@@ -19,6 +19,7 @@ import {
   isVisitMeasuredV3
 } from "../scanner/summary";
 import {
+  beaconEndpointModeLabelV3,
   getContactIdentifierCategoriesV3,
   isAdblockListsUnavailableV3,
   type ScanReportV3
@@ -80,11 +81,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   const beaconRows = report.leadArm.beacons
     .map((b) => {
       const contactIds = getContactIdentifierCategoriesV3(b.identifierCategories);
-      const endpointMode = b.serverSideTagging
-        ? "Server-side tagging"
-        : b.firstPartyEndpoint
-          ? "First-party proxy"
-          : "Third-party";
+      const endpointMode = beaconEndpointModeLabelV3(b);
       return `<tr><td>${esc(b.platform)}</td><td>${esc(b.endpointHost)}</td><td>${endpointMode}</td><td>${esc(b.events.join(", "))}</td><td>${esc(contactIds.join(", ") || "none")}</td></tr>`;
     })
     .join("");

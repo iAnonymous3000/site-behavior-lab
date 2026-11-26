@@ -25,10 +25,12 @@ import {
   isVisitMeasuredV3
 } from "@/lib/v3/scanner/summary";
 import {
+  beaconEndpointModeLabelV3,
   filterTrackingCnameCloaksV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
+  isServerSideTaggingBeaconV3,
   type ProbeCoverageV3,
   type ScanArmV3,
   type ScanPhaseName,
@@ -92,6 +94,10 @@ export function ReportViewV3({
         inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: activeArm.finalUrl })
       ),
     [activeArm.cnameCloaks, activeArm.finalUrl, report.canonicalDomain]
+  );
+  const activeSgtmEndpoints = useMemo(
+    () => activeArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length,
+    [activeArm.beacons]
   );
 
   const probeStats = useMemo(() => {
@@ -336,7 +342,7 @@ export function ReportViewV3({
               ? "Beacon check unavailable"
               : !activeMeasured && activeArm.loadOutcome !== "timeout"
                 ? "Not measured"
-                : `${formatArmProbeCountV3(activeArm, "beacons", s.serverSideTaggingEndpoints)} first-party sGTM / CAPI`}
+                : `${formatArmProbeCountV3(activeArm, "beacons", activeSgtmEndpoints)} first-party sGTM / CAPI`}
           </div>
         </div>
         <div className={styles.kpiCard}>
@@ -862,13 +868,16 @@ export function ReportViewV3({
                         </td>
                         <td className={styles.mono}>{b.endpointHost}</td>
                         <td>
-                          {b.serverSideTagging ? (
-                            <span className={`${styles.chip} ${styles.chipWarn}`}>Server-side tagging</span>
-                          ) : b.firstPartyEndpoint ? (
-                            <span className={`${styles.chip} ${styles.chipInfo}`}>First-party proxy</span>
-                          ) : (
-                            "Third-party"
-                          )}
+                          {(() => {
+                            const mode = beaconEndpointModeLabelV3(b);
+                            if (mode === "Server-side tagging") {
+                              return <span className={`${styles.chip} ${styles.chipWarn}`}>{mode}</span>;
+                            }
+                            if (mode === "First-party proxy") {
+                              return <span className={`${styles.chip} ${styles.chipInfo}`}>{mode}</span>;
+                            }
+                            return mode;
+                          })()}
                         </td>
                         <td className={styles.mono}>
                           {b.events.join(", ") || "none"}

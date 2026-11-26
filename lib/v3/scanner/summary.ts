@@ -14,6 +14,7 @@ import {
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
+  isServerSideTaggingBeaconV3,
   type ArmSummaryV3,
   BeaconEventSummaryV3,
   CnameCloakV3,
@@ -166,7 +167,7 @@ export function buildArmSummaryV3(input: {
   const thirdPartyCookies = input.cookies.filter((c) => c.thirdParty).length;
   const longLivedCookies = input.cookies.filter((c) => c.ttlDays !== null && c.ttlDays > 30).length;
   const partitionedCookies = input.cookies.filter((c) => c.partitionKey !== null).length;
-  const serverSideTaggingEndpoints = input.beacons.filter((b) => b.serverSideTagging).length;
+  const serverSideTaggingEndpoints = input.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
   // Plain JS document.cookie writes and routine UA-CH Client Hints calls
   // (made by standard analytics libraries for Chromium UA-reduction) remain in
   // telemetry for inspection, but must NOT inflate active fingerprinting counts.
@@ -446,7 +447,7 @@ export function buildReportHighlightsV3(
       });
     }
 
-    const sgtmBeacons = leadArm.beacons.filter((b) => b.serverSideTagging);
+    const sgtmBeacons = leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b));
     if (sgtmBeacons.length > 0) {
       highlights.push({
         id: "server-side-tagging",

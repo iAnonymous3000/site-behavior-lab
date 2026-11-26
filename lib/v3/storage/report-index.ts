@@ -17,6 +17,7 @@ import { extractAllArmEntitiesV3 } from "../scanner/summary";
 import {
   filterTrackingCnameCloaksV3,
   inferFirstPartySiteDomainV3,
+  isServerSideTaggingBeaconV3,
   type CorpusOverviewStatsV3,
   type EntityFootprintResultV3,
   type IndexedReportRowV3,
@@ -188,6 +189,7 @@ export class D1ReportIndexStoreV3 {
       finalUrl: report.leadArm.finalUrl
     });
     const trackingCnameCloaks = filterTrackingCnameCloaksV3(report.leadArm.cnameCloaks, siteDomain);
+    const sgtmEndpointsCount = report.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
     const entitiesToIndex =
       report.leadArm.network.length > 0
         ? extractAllArmEntitiesV3({
@@ -246,7 +248,7 @@ export class D1ReportIndexStoreV3 {
           s.websocketsTotal,
           s.serviceWorkersTotal,
           s.beaconPlatforms,
-          s.serverSideTaggingEndpoints,
+          sgtmEndpointsCount,
           trackingCnameCloaks.length,
           s.fingerprintKindsCount,
           s.keystrokeLeaksCount,
@@ -301,7 +303,7 @@ export class D1ReportIndexStoreV3 {
             beacon.platform,
             beacon.format,
             beacon.endpointHost,
-            beacon.serverSideTagging ? 1 : 0,
+            isServerSideTaggingBeaconV3(beacon) ? 1 : 0,
             beacon.identifierCategories.length > 0 ? 1 : 0,
             beacon.requests
           );

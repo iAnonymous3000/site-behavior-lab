@@ -293,6 +293,48 @@ export type BeaconEventSummaryV3 = {
   complete: boolean;
 };
 
+/** Decoder formats whose first-party endpoints represent an identified server-side tagging product. */
+export const SERVER_SIDE_TAGGING_FORMATS_V3: ReadonlySet<string> = new Set([
+  "ga4",
+  "meta-pixel",
+  "tiktok-pixel",
+  "cloudflare-zaraz"
+]);
+
+/**
+ * Derive whether a beacon row represents an identified server-side tagging
+ * product from `firstPartyEndpoint` and `format` (so stored reports created
+ * before the proxy relabel never call a generic first-party proxy sGTM).
+ */
+export function isServerSideTaggingBeaconV3(
+  beacon: Pick<BeaconEventSummaryV3, "firstPartyEndpoint" | "format" | "endpointHost">
+): boolean {
+  if (beacon.format === "cloudflare-zaraz") return true;
+  if (!beacon.firstPartyEndpoint) return false;
+  if (!SERVER_SIDE_TAGGING_FORMATS_V3.has(beacon.format)) return false;
+  const host = (beacon.endpointHost ?? "").toLowerCase();
+  const matches = (suffix: string) => host === suffix || host.endsWith(`.${suffix}`);
+  if (beacon.format === "ga4") {
+    return !(matches("google-analytics.com") || matches("analytics.google.com") || matches("doubleclick.net"));
+  }
+  if (beacon.format === "meta-pixel") {
+    return !matches("facebook.com");
+  }
+  if (beacon.format === "tiktok-pixel") {
+    return !(matches("analytics.tiktok.com") || matches("business-api.tiktok.com"));
+  }
+  return true;
+}
+
+/** Reader-facing endpoint mode derived from `firstPartyEndpoint` and `format`. */
+export function beaconEndpointModeLabelV3(
+  beacon: Pick<BeaconEventSummaryV3, "firstPartyEndpoint" | "format" | "endpointHost">
+): "Server-side tagging" | "First-party proxy" | "Third-party" {
+  if (isServerSideTaggingBeaconV3(beacon)) return "Server-side tagging";
+  if (beacon.firstPartyEndpoint) return "First-party proxy";
+  return "Third-party";
+}
+
 export type CnameCloakV3 = {
   host: string;
   cnameChain: string[];

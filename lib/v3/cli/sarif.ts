@@ -12,6 +12,7 @@ import {
   filterTrackingCnameCloaksV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
+  isServerSideTaggingBeaconV3,
   type ScanReportV3
 } from "../schema";
 
@@ -239,7 +240,7 @@ export function reportToSarifV3(
   }
 
   for (const beacon of arm.beacons) {
-    if (beacon.serverSideTagging) {
+    if (isServerSideTaggingBeaconV3(beacon)) {
       usedRuleIds.add("SBL-SGTM-ENDPOINT");
       results.push({
         ruleId: "SBL-SGTM-ENDPOINT",

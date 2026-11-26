@@ -13,6 +13,7 @@ import {
   filterTrackingCnameCloaksV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
+  isServerSideTaggingBeaconV3,
   type DiffComparabilityV3,
   DiffFamilyComparabilityV3,
   DiffFamilyNameV3,
@@ -360,12 +361,14 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
   }
 
   if (comparability.families.beacons.status === "comparable") {
-    if (currS.serverSideTaggingEndpoints > prevS.serverSideTaggingEndpoints) {
+    const prevSgtmBeacons = previous.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b));
+    const currSgtmBeacons = current.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b));
+    if (currSgtmBeacons.length > prevSgtmBeacons.length) {
       regressions.push({
         kind: "new-server-side-tagging",
         severity: "high",
         title: `New first-party server-side tagging endpoint detected`,
-        detail: `Endpoints: ${current.leadArm.beacons.filter((b) => b.serverSideTagging).map((b) => b.endpointHost).join(", ")}.`
+        detail: `Endpoints: ${currSgtmBeacons.map((b) => b.endpointHost).join(", ")}.`
       });
     }
 

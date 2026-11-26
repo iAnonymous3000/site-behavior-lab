@@ -581,3 +581,139 @@ test("shared CNAME tracking rule with exact www exclusion applies across summary
     close();
   }
 });
+
+test("stored reports derive first-party proxy vs server-side tagging from firstPartyEndpoint and format across highlights, UI, PDF, CLI, SARIF, watch-diff, and index", async () => {
+  const storedProxyReport = makeSyntheticReportV3({
+    reportId: "20261126-dddd0000000000000000000000000001",
+    canonicalDomain: "proxy.example",
+    finalUrl: "https://proxy.example/"
+  });
+  // Simulate a pre-fix stored report that marked Adobe Web SDK & Segment first-party proxies as serverSideTagging: true.
+  storedProxyReport.leadArm.beacons = [
+    {
+      platform: "Adobe Experience Platform",
+      product: "Adobe Experience Platform Web SDK",
+      format: "adobe-web-sdk",
+      endpointHost: "edge.proxy.example",
+      firstPartyEndpoint: true,
+      serverSideTagging: true,
+      phases: ["passive-load"],
+      events: ["page_view"],
+      scrollDepths: [],
+      consentModeSignals: [],
+      identifierCategories: [],
+      requests: 3,
+      complete: true
+    },
+    {
+      platform: "Twilio Segment",
+      product: "Segment (First-Party Proxy)",
+      format: "segment",
+      endpointHost: "seg.proxy.example",
+      firstPartyEndpoint: true,
+      serverSideTagging: true,
+      phases: ["passive-load"],
+      events: ["page"],
+      scrollDepths: [],
+      consentModeSignals: [],
+      identifierCategories: [],
+      requests: 2,
+      complete: true
+    }
+  ];
+  storedProxyReport.leadArm.summary.beaconPlatforms = 2;
+  storedProxyReport.leadArm.summary.serverSideTaggingEndpoints = 2;
+
+  // 1. Highlights must NOT emit "First-party server-side tagging detected".
+  const highlights = buildReportHighlightsV3(storedProxyReport.leadArm, storedProxyReport.canonicalDomain);
+  assert.equal(
+    highlights.some((h) => h.id === "server-side-tagging" || /server-side tagging detected/i.test(h.title)),
+    false,
+    `stored first-party proxy rows must not raise server-side tagging highlight: ${JSON.stringify(highlights)}`
+  );
+
+  // 2. Public view sets serverSideTagging: false on proxy rows and serverSideTaggingEndpoints: 0.
+  const pub = toPublicScanReportV3(storedProxyReport);
+  assert.equal(pub.leadArm.summary.serverSideTaggingEndpoints, 0);
+  assert.ok(pub.leadArm.beacons.every((b) => b.serverSideTagging === false));
+
+  // 3. ReportViewV3 Beacons tab & KPI render "First-party proxy" and 0 sGTM (never "Server-side tagging").
+  const viewHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: storedProxyReport,
+    initialTab: "beacons"
+  });
+  assert.match(viewHtml, /First-party proxy/);
+  assert.doesNotMatch(viewHtml, />Server-side tagging</);
+  assert.match(viewHtml, /0 first-party sGTM \/ CAPI/);
+
+  // 4. PDF HTML renders "First-party proxy" (never "Server-side tagging").
+  const pdfHtml = renderReportV3PrintHtml(storedProxyReport);
+  assert.match(pdfHtml, /<td>First-party proxy<\/td>/);
+  assert.doesNotMatch(pdfHtml, /<td>Server-side tagging<\/td>/);
+
+  // 5. CLI `--fail-on sgtm`, Markdown, and SARIF do not flag stored proxy rows.
+  assert.equal(evaluateFailOnRulesV3(storedProxyReport, null, ["sgtm"]).length, 0);
+  const md = formatReportMarkdownV3(storedProxyReport);
+  assert.match(md, /\| Beacons \(1st-party sGTM\) \| 2 \(0\) \|/);
+  const sarif = reportToSarifV3(storedProxyReport);
+  assert.equal(sarif.runs[0].results.some((r) => r.ruleId === "SBL-SGTM-ENDPOINT"), false);
+
+  // 6. watch-diff must not raise new-server-side-tagging for stored proxy rows.
+  const prevClean = makeSyntheticReportV3({
+    reportId: "20261126-dddd0000000000000000000000000000",
+    canonicalDomain: "proxy.example",
+    finalUrl: "https://proxy.example/"
+  });
+  const diff = diffScanReportsV3(prevClean, storedProxyReport);
+  assert.equal(diff.regressions.some((r) => r.kind === "new-server-side-tagging"), false);
+
+  // 7. Index store excludes stored proxy rows from serverSideTaggingEndpoints and sitesWithServerSideTagging,
+  //    while still counting genuine first-party GA4 sGTM endpoints.
+  const realSgtmReport = makeSyntheticReportV3({
+    reportId: "20261126-dddd0000000000000000000000000002",
+    canonicalDomain: "sgtm.example",
+    finalUrl: "https://sgtm.example/"
+  });
+  realSgtmReport.leadArm.beacons = [
+    {
+      platform: "Google Analytics (sGTM)",
+      product: "GA4 via Server-Side Tag Manager",
+      format: "ga4",
+      endpointHost: "metrics.sgtm.example",
+      firstPartyEndpoint: true,
+      serverSideTagging: true,
+      phases: ["passive-load"],
+      events: ["page_view"],
+      scrollDepths: [],
+      consentModeSignals: [],
+      identifierCategories: [],
+      requests: 1,
+      complete: true
+    }
+  ];
+  realSgtmReport.leadArm.summary.beaconPlatforms = 1;
+  realSgtmReport.leadArm.summary.serverSideTaggingEndpoints = 1;
+
+  const { store: index, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    await index.indexReport(storedProxyReport, {
+      r2Key: `v3/reports/${storedProxyReport.reportId}.json`,
+      visibility: "corpus"
+    });
+    const proxyRow = await index.getReportMeta(storedProxyReport.reportId);
+    assert.equal(proxyRow?.serverSideTaggingEndpoints, 0);
+    let stats = await index.getCorpusOverviewStats();
+    assert.equal(stats.sitesWithServerSideTagging, 0);
+
+    await index.indexReport(realSgtmReport, {
+      r2Key: `v3/reports/${realSgtmReport.reportId}.json`,
+      visibility: "corpus"
+    });
+    const sgtmRow = await index.getReportMeta(realSgtmReport.reportId);
+    assert.equal(sgtmRow?.serverSideTaggingEndpoints, 1);
+    stats = await index.getCorpusOverviewStats();
+    assert.equal(stats.sitesWithServerSideTagging, 1);
+  } finally {
+    close();
+  }
+});

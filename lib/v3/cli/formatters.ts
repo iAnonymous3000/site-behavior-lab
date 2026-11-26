@@ -25,6 +25,7 @@ import {
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
+  isServerSideTaggingBeaconV3,
   validateScanReportV3,
   type ScanReportV3
 } from "../schema";
@@ -142,11 +143,12 @@ export function evaluateFailOnRulesV3(
         pushIncompleteIfNeeded(rule, "network");
       }
     } else if (rule === "sgtm") {
-      if (s.serverSideTaggingEndpoints > 0) {
+      const sgtmEndpoints = arm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
+      if (sgtmEndpoints > 0) {
         violations.push({
           rule,
           kind: "policy-violation",
-          message: `First-party server-side tagging endpoints detected (${s.serverSideTaggingEndpoints}).`
+          message: `First-party server-side tagging endpoints detected (${sgtmEndpoints}).`
         });
       } else if (!pushIncompleteIfNeeded(rule, "beacons")) {
         pushIncompleteIfNeeded(rule, "network");
@@ -301,12 +303,13 @@ export function formatReportMarkdownV3(
       : !measured && arm.loadOutcome !== "timeout"
         ? "Not measured"
         : `${formatCountWithCoverageV3(s.shieldsBlockedStandard, partialNetwork)} / ${formatCountWithCoverageV3(s.shieldsBlockedAggressive, partialNetwork)}`;
+  const sgtmEndpoints = arm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
   const beaconsCell =
     arm.probes.beacons.status === "unavailable" || arm.probes.network.status === "unavailable"
       ? "Unavailable"
       : !measured && arm.loadOutcome !== "timeout"
         ? "Not measured"
-        : `${formatArmProbeCountV3(arm, "beacons", s.beaconPlatforms)} (${formatArmProbeCountV3(arm, "beacons", s.serverSideTaggingEndpoints)})`;
+        : `${formatArmProbeCountV3(arm, "beacons", s.beaconPlatforms)} (${formatArmProbeCountV3(arm, "beacons", sgtmEndpoints)})`;
   lines.push(`| Third-party domains | ${domainsCell} |`);
   lines.push(`| Tracking / total requests | ${requestsCell} |`);
   lines.push(`| Shields matched (Std / Agg) | ${shieldsCell} |`);

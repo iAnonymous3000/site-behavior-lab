@@ -13,6 +13,7 @@ import { buildReportHighlightsV3 } from "./scanner/summary";
 import {
   filterTrackingCnameCloaksV3,
   inferFirstPartySiteDomainV3,
+  isServerSideTaggingBeaconV3,
   type ArmSummaryV3,
   type ComparisonDeltaV3,
   type ConsentBannerAuditV3,
@@ -72,8 +73,13 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
     finalUrl: arm.finalUrl
   });
   const filteredCnameCloaks = filterTrackingCnameCloaksV3(arm.cnameCloaks, siteDomain);
+  const projectedBeacons = arm.beacons.map((b) => ({
+    ...b,
+    serverSideTagging: isServerSideTaggingBeaconV3(b)
+  }));
   return {
     ...arm,
+    beacons: projectedBeacons,
     cnameCloaks: filteredCnameCloaks,
     consent: {
       ...arm.consent,
@@ -81,6 +87,7 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
     },
     summary: {
       ...sanitizeSummary(arm.summary),
+      serverSideTaggingEndpoints: projectedBeacons.filter((b) => b.serverSideTagging).length,
       cnameCloaksCount: filteredCnameCloaks.length
     }
   };
