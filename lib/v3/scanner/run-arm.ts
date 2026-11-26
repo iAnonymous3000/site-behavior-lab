@@ -529,6 +529,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     let fieldsTyped = 0;
     let iframeFieldsTyped = 0;
     let shadowDomFieldsTyped = 0;
+    let readbackFailedFields = 0;
+    let readbackFailedFrames = 0;
     const fieldTypeSet = new Set<string>();
     const typedFrames: Array<{ canary: string; origin: string }> = [];
 
@@ -556,7 +558,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
               5_000,
               null
             );
-            if (!res || res.fieldsTyped === 0) continue;
+            if (!res) continue;
+            if (res.readbackFailedFields > 0) {
+              readbackFailedFields += res.readbackFailedFields;
+            }
+            if (res.fieldsTyped === 0) {
+              if (res.readbackFailedFields > 0) readbackFailedFrames += 1;
+              continue;
+            }
             typedFrames.push({ canary: frameCanary, origin: frameOrigin });
             fieldsTyped += res.fieldsTyped;
             shadowDomFieldsTyped += res.shadowDomFieldsTyped;
@@ -570,20 +579,33 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           // Trigger visibilitychange/pagehide beacons gently only after short dwell
           await sleep(inputDwellMs);
           await collector.snapshotPhaseState();
+          if (readbackFailedFrames > 0) {
+            probes.keystrokes = {
+              status: "partial",
+              reason: "input-readback-failed",
+              omittedCount: readbackFailedFields
+            };
+          }
           phases.push({
             name: "active-input",
             startedAtMs: inputStart,
             endedAtMs: Date.now() - startedAt,
-            status: "completed"
+            status: readbackFailedFrames > 0 ? "partial" : "completed",
+            ...(readbackFailedFrames > 0 ? { reason: "input-readback-failed" } : {})
           });
         } else {
-          probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
+          const skipReason = readbackFailedFields > 0 ? "input-readback-failed" : "no-eligible-input-fields";
+          probes.keystrokes = {
+            status: "skipped",
+            reason: skipReason,
+            ...(readbackFailedFields > 0 ? { omittedCount: readbackFailedFields } : {})
+          };
           phases.push({
             name: "active-input",
             startedAtMs: inputStart,
             endedAtMs: Date.now() - startedAt,
             status: "skipped",
-            reason: "no-eligible-input-fields"
+            reason: skipReason
           });
         }
       } catch {

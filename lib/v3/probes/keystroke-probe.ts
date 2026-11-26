@@ -13,6 +13,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
+import { partyKey } from "../../domain-utils";
 import type { KeystrokeLeakV3, KeystrokeTransportV3, ScanPhaseName } from "../schema";
 
 export const MAX_DECOMPRESSED_BODY_BYTES = 1024 * 1024;
@@ -131,16 +132,14 @@ function isKnownSearchAutocompleteUrl(url: string): boolean {
   return SEARCH_AUTOCOMPLETE_ENDPOINTS.some((re) => re.test(url));
 }
 
-function isSameFrameOrigin(candidateUrl: string, typedFrameOrigin: string): boolean {
+function isSameFrameSite(candidateUrl: string, typedFrameOrigin: string): boolean {
   try {
     const target = new URL(candidateUrl);
     const source = new URL(typedFrameOrigin);
-    const normProto = (p: string) => (p === "ws:" ? "http:" : p === "wss:" ? "https:" : p);
-    return (
-      normProto(target.protocol) === normProto(source.protocol) &&
-      target.hostname.toLowerCase() === source.hostname.toLowerCase() &&
-      target.port === source.port
-    );
+    const targetHost = target.hostname.toLowerCase();
+    const sourceHost = source.hostname.toLowerCase();
+    if (!targetHost || !sourceHost) return false;
+    return partyKey(targetHost).toLowerCase() === partyKey(sourceHost).toLowerCase();
   } catch {
     return false;
   }
@@ -150,7 +149,7 @@ function isSameFrameOrigin(candidateUrl: string, typedFrameOrigin: string): bool
  * Inspect captured HTTP requests & WebSocket frames for values from the typing test.
  * Flags third-party recipients AND first-party hosts that are CNAME-cloaked to
  * a third-party tracker (`cloakTargetByHost`), while excluding transfers sent only
- * to the origin of the frame where the value was typed.
+ * to the registrable domain of the frame where the value was typed.
  */
 export function detectKeystrokeLeaksV3(
   encodings: readonly SentinelEncodingV3[],
@@ -165,7 +164,7 @@ export function detectKeystrokeLeaksV3(
   for (const candidate of candidates) {
     const domain = candidate.domain.toLowerCase();
     const cnameTarget = cloakMap?.get(domain);
-    if (!cnameTarget && typedFrameOrigin && isSameFrameOrigin(candidate.url, typedFrameOrigin)) {
+    if (!cnameTarget && typedFrameOrigin && isSameFrameSite(candidate.url, typedFrameOrigin)) {
       continue;
     }
     const effectivelyThirdParty = candidate.thirdParty || Boolean(cnameTarget);
@@ -226,6 +225,8 @@ export function detectKeystrokeLeaksV3(
 
 export type InPageTypingResultV3 = {
   fieldsTyped: number;
+  fieldsAttempted: number;
+  readbackFailedFields: number;
   shadowDomFieldsTyped: number;
   fieldTypes: string[];
 };
@@ -299,9 +300,12 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
   collect(document, false);
 
   let shadowDomFieldsTyped = 0;
+  let fieldsAttempted = 0;
+  let readbackFailedFields = 0;
   const fieldTypes: string[] = [];
 
   for (const item of found) {
+    fieldsAttempted += 1;
     try {
       const valueToType = item.fieldType === "email" ? `${args.canary}@example.invalid` : args.canary;
       item.el.focus();
@@ -317,14 +321,18 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
       if (readback === valueToType || readback.includes(args.canary)) {
         fieldTypes.push(item.fieldType);
         if (item.inShadow) shadowDomFieldsTyped += 1;
+      } else {
+        readbackFailedFields += 1;
       }
     } catch {
-      // Ignore individual element failure
+      readbackFailedFields += 1;
     }
   }
 
   return {
     fieldsTyped: fieldTypes.length,
+    fieldsAttempted,
+    readbackFailedFields,
     shadowDomFieldsTyped,
     fieldTypes: Array.from(new Set(fieldTypes)).sort()
   };

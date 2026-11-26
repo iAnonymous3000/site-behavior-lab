@@ -1191,6 +1191,172 @@ test("dedicated worker OffscreenCanvas fingerprinting reaches the report through
   assert.equal(fallbackReport.leadArm.probes.fingerprinting.reason, "worker-fingerprinting-unobserved");
 });
 
+test("the typing test excludes sibling subdomains of the typed frame and reports readback-failed frames as not tested", async (t) => {
+  // 1. Unit check: sibling host of the same registrable domain is excluded; distinct third party is caught.
+  const canary = createKeystrokeCanaryV3("c200112233445566");
+  const encodings = buildSentinelEncodingsV3(canary);
+  const leaks = detectKeystrokeLeaksV3(
+    encodings,
+    [
+      {
+        domain: "api.vendor.example",
+        registrableDomain: "vendor.example",
+        thirdParty: true,
+        url: `https://api.vendor.example/submit?v=${canary}`,
+        phase: "active-input"
+      },
+      {
+        domain: "ingest.other-tracker.example",
+        registrableDomain: "other-tracker.example",
+        thirdParty: true,
+        url: `https://ingest.other-tracker.example/collect?v=${canary}`,
+        phase: "active-input"
+      }
+    ],
+    { typedFrameOrigin: "https://widget.vendor.example" }
+  );
+  assert.equal(leaks.length, 1, `expected sibling vendor subdomain excluded, got ${JSON.stringify(leaks)}`);
+  assert.equal(leaks[0].domain, "ingest.other-tracker.example");
+
+  // 2. Real-browser sibling-subdomain fixture: page on 127.0.0.1 embeds iframe on widget.vendor.localhost
+  //    posting typed value to api.vendor.localhost (same registrable domain vendor.localhost -> no leak).
+  assert.equal(partyKey("widget.vendor.localhost"), "vendor.localhost");
+  assert.equal(partyKey("api.vendor.localhost"), "vendor.localhost");
+  let siblingApiHit = false;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/widget-frame") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html><body>
+        <input id="w-email" type="email" name="email" style="width:200px;height:30px;" />
+        <script>
+          const port = location.port;
+          document.getElementById("w-email").addEventListener("input", (e) => {
+            fetch("http://api.vendor.localhost:" + port + "/sibling-save", {
+              method: "POST",
+              mode: "no-cors",
+              body: e.target.value
+            });
+          });
+        </script>
+      </body></html>`);
+      return;
+    }
+    if (req.url === "/sibling-save") {
+      siblingApiHit = true;
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (req.url === "/revert-frame") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html><body>
+        <input id="revert-input" type="email" name="email" style="width:200px;height:30px;" />
+        <script>
+          document.getElementById("revert-input").addEventListener("input", (e) => {
+            e.target.value = "";
+          });
+        </script>
+      </body></html>`);
+      return;
+    }
+    if (req.url === "/mixed-revert") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html><body>
+        <h1>Mixed Frame Readback Fixture</h1>
+        <input id="ok-email" type="email" name="email" style="width:200px;height:30px;" />
+        <iframe src="/revert-frame" width="320" height="120"></iframe>
+      </body></html>`);
+      return;
+    }
+    if (req.url === "/revert-only") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html><body>
+        <h1>Readback Failure Fixture</h1>
+        <input id="revert-only" type="email" name="email" style="width:200px;height:30px;" />
+        <script>
+          document.getElementById("revert-only").addEventListener("input", (e) => {
+            e.target.value = "";
+          });
+        </script>
+      </body></html>`);
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><body>
+      <h1>Sibling Subdomain Widget Fixture</h1>
+      <iframe id="widget" src="http://widget.vendor.localhost:${(server.address() as { port: number }).port}/widget-frame" width="320" height="120"></iframe>
+    </body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const siblingReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/`,
+      scrollCheck: false,
+      activeInputProbe: true,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 300,
+      inputDwellMs: 400,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  assert.equal(siblingApiHit, true, "widget iframe must post to sibling api.localhost");
+  assert.equal(siblingReport.leadArm.keystrokes.fieldsTyped, 1);
+  assert.equal(
+    siblingReport.leadArm.keystrokes.leaks.length,
+    0,
+    `sibling subdomain post must not be reported as third-party leak: ${JSON.stringify(siblingReport.leadArm.keystrokes.leaks)}`
+  );
+
+  // 3. Real-browser readback-failure fixture: eligible input reverts value -> reported as not tested (input-readback-failed).
+  const revertReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/revert-only`,
+      scrollCheck: false,
+      activeInputProbe: true,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 250,
+      inputDwellMs: 250,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  assert.equal(revertReport.leadArm.keystrokes.fieldsTyped, 0);
+  assert.equal(revertReport.leadArm.probes.keystrokes.status, "skipped");
+  assert.equal(revertReport.leadArm.probes.keystrokes.reason, "input-readback-failed");
+
+  // 4. Two-frame fixture where main frame succeeds and an iframe fails readback -> partial with input-readback-failed.
+  const mixedReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/mixed-revert`,
+      scrollCheck: false,
+      activeInputProbe: true,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 250,
+      inputDwellMs: 250,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  assert.equal(mixedReport.leadArm.keystrokes.fieldsTyped, 1);
+  assert.equal(mixedReport.leadArm.probes.keystrokes.status, "partial");
+  assert.equal(mixedReport.leadArm.probes.keystrokes.reason, "input-readback-failed");
+});
+
 
 
 
