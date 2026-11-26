@@ -1,0 +1,368 @@
+import { SCANNER_V3_VERSION } from "./v3/scanner";
+import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
+import {
+  SCAN_REPORT_V3_SCHEMA_VERSION,
+  type IndexedReportRowV3,
+  type ProbeCoverageV3,
+  type ProbeName,
+  type ScanArmV3,
+  type ScanReportV3
+} from "./v3/schema";
+
+export function makeCompleteProbesV3(
+  overrides: Partial<Record<ProbeName, ProbeCoverageV3>> = {}
+): Record<ProbeName, ProbeCoverageV3> {
+  return {
+    network: { status: "complete" },
+    websockets: { status: "complete" },
+    serviceWorkers: { status: "complete" },
+    cookies: { status: "complete" },
+    storage: { status: "complete" },
+    beacons: { status: "complete" },
+    cname: { status: "complete" },
+    fingerprinting: { status: "complete" },
+    keystrokes: { status: "complete" },
+    consent: { status: "complete" },
+    policy: { status: "complete" },
+    ...overrides
+  };
+}
+
+export function makeSyntheticArmV3(overrides: Partial<ScanArmV3> = {}): ScanArmV3 {
+  const base: ScanArmV3 = {
+    armId: "baseline",
+    label: "Baseline visit",
+    conditions: {
+      device: "desktop",
+      gpcEnabled: false,
+      shieldsMode: "off",
+      consentMode: "observe",
+      scrollCheck: true,
+      activeInputProbe: true,
+      policyCheck: true
+    },
+    finalUrl: "https://shop.example/",
+    httpStatus: 200,
+    loadOutcome: "ok",
+    durationMs: 2_500,
+    phases: [
+      { name: "passive-load", startedAtMs: 0, endedAtMs: 1200, status: "completed" },
+      { name: "consent-choice", startedAtMs: 1200, endedAtMs: 1400, status: "completed" },
+      { name: "scroll-interaction", startedAtMs: 1400, endedAtMs: 1800, status: "completed" },
+      { name: "active-input", startedAtMs: 1800, endedAtMs: 2200, status: "completed" },
+      { name: "policy-check", startedAtMs: 2200, endedAtMs: 2500, status: "completed" }
+    ],
+    probes: makeCompleteProbesV3(),
+    network: [
+      {
+        id: 1,
+        phase: "passive-load",
+        url: "https://shop.example/",
+        domain: "shop.example",
+        registrableDomain: "shop.example",
+        method: "GET",
+        resourceType: "document",
+        status: 200,
+        thirdParty: false,
+        protocol: "h2",
+        encodedBytes: 24_000,
+        startedAtMs: 0,
+        durationMs: 180,
+        redirectChain: [],
+        responseHeaders: {},
+        requestHeaders: {},
+        entity: null,
+        shields: {
+          matched: false,
+          shouldBlockStandard: false,
+          shouldBlockAggressive: false,
+          blocked: false,
+          rule: null,
+          list: null,
+          exception: null,
+          redirect: null,
+          rewrittenUrl: null,
+          important: false
+        },
+        initiator: { type: "other" }
+      },
+      {
+        id: 2,
+        phase: "passive-load",
+        url: "https://www.google-analytics.com/g/collect",
+        domain: "www.google-analytics.com",
+        registrableDomain: "google-analytics.com",
+        method: "POST",
+        resourceType: "fetch",
+        status: 204,
+        thirdParty: true,
+        protocol: "h2",
+        encodedBytes: 0,
+        startedAtMs: 320,
+        durationMs: 45,
+        redirectChain: [],
+        responseHeaders: {},
+        requestHeaders: {},
+        entity: {
+          entity: "Google Analytics",
+          parentOrg: "Alphabet",
+          category: "analytics",
+          region: "US",
+          confidence: "curated",
+          matchedDomain: "google-analytics.com"
+        },
+        shields: {
+          matched: true,
+          shouldBlockStandard: true,
+          shouldBlockAggressive: true,
+          blocked: false,
+          rule: "||google-analytics.com^",
+          list: "easyprivacy.txt",
+          exception: null,
+          redirect: null,
+          rewrittenUrl: null,
+          important: false
+        },
+        initiator: {
+          type: "script",
+          scriptUrl: "https://shop.example/app.js",
+          scriptDomain: "shop.example"
+        }
+      }
+    ],
+    websockets: [],
+    serviceWorkers: [],
+    cookies: [
+      {
+        name: "_ga",
+        domain: "shop.example",
+        registrableDomain: "shop.example",
+        path: "/",
+        sameSite: "Lax",
+        secure: true,
+        httpOnly: false,
+        session: false,
+        thirdParty: false,
+        ttlDays: 400,
+        partitionKey: null,
+        setVia: "js",
+        phase: "passive-load",
+        entity: {
+          entity: "Google Analytics",
+          parentOrg: "Alphabet",
+          category: "analytics",
+          region: "US",
+          confidence: "curated",
+          matchedDomain: "google-analytics.com"
+        }
+      }
+    ],
+    storage: [],
+    beacons: [],
+    cnameCloaks: [],
+    fingerprinting: [],
+    keystrokes: {
+      fieldsTyped: 1,
+      iframeFieldsTyped: 0,
+      shadowDomFieldsTyped: 0,
+      fieldTypes: ["email"],
+      leaks: []
+    },
+    consent: {
+      mode: "observe",
+      banner: {
+        detected: true,
+        cmp: "OneTrust",
+        hasFirstLayerAccept: true,
+        hasFirstLayerReject: false,
+        hasSettingsEntry: true
+      },
+      interaction: {
+        attempted: false,
+        clicked: false,
+        layer: null
+      },
+      verification: {
+        tcf: { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" },
+        gpp: { present: false, applicableSections: [], state: "unavailable" },
+        usp: { present: false, optOutSale: null },
+        googleConsentMode: [],
+        cmpCookies: [],
+        consistency: "unavailable"
+      }
+    },
+    policy: null,
+    summary: buildArmSummaryV3({
+      network: [],
+      websockets: [],
+      serviceWorkers: [],
+      cookies: [],
+      storage: [],
+      beacons: [],
+      cnameCloaks: [],
+      fingerprinting: [],
+      keystrokes: { fieldsTyped: 1, iframeFieldsTyped: 0, shadowDomFieldsTyped: 0, fieldTypes: ["email"], leaks: [] },
+      consent: {
+        mode: "observe",
+        banner: {
+          detected: true,
+          cmp: "OneTrust",
+          hasFirstLayerAccept: true,
+          hasFirstLayerReject: false,
+          hasSettingsEntry: true
+        },
+        interaction: { attempted: false, clicked: false, layer: null },
+        verification: {
+          tcf: { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" },
+          gpp: { present: false, applicableSections: [], state: "unavailable" },
+          usp: { present: false, optOutSale: null },
+          googleConsentMode: [],
+          cmpCookies: [],
+          consistency: "unavailable"
+        }
+      }
+    })
+  };
+
+  const merged: ScanArmV3 = {
+    ...base,
+    ...overrides,
+    conditions: { ...base.conditions, ...(overrides.conditions ?? {}) },
+    probes: { ...base.probes, ...(overrides.probes ?? {}) },
+    keystrokes: { ...base.keystrokes, ...(overrides.keystrokes ?? {}) },
+    consent: overrides.consent ?? base.consent
+  };
+
+  if (!overrides.summary) {
+    merged.summary = buildArmSummaryV3({
+      network: merged.network,
+      websockets: merged.websockets,
+      serviceWorkers: merged.serviceWorkers,
+      cookies: merged.cookies,
+      storage: merged.storage,
+      beacons: merged.beacons,
+      cnameCloaks: merged.cnameCloaks,
+      fingerprinting: merged.fingerprinting,
+      keystrokes: merged.keystrokes,
+      consent: merged.consent
+    });
+  }
+  return merged;
+}
+
+export function makeSyntheticReportV3(overrides: Partial<ScanReportV3> = {}): ScanReportV3 {
+  const leadArm = overrides.leadArm ?? makeSyntheticArmV3();
+  const report: ScanReportV3 = {
+    schemaVersion: SCAN_REPORT_V3_SCHEMA_VERSION,
+    reportId: overrides.reportId ?? "20261126-11112222333344445555666677778888",
+    scannedAt: overrides.scannedAt ?? "2026-11-26T12:00:00.000Z",
+    targetUrl: overrides.targetUrl ?? "https://shop.example/",
+    finalUrl: overrides.finalUrl ?? leadArm.finalUrl,
+    canonicalDomain: overrides.canonicalDomain ?? "shop.example",
+    provenance: {
+      schemaVersion: SCAN_REPORT_V3_SCHEMA_VERSION,
+      scannerVersion: SCANNER_V3_VERSION,
+      buildCommit: "deadbeef1234",
+      engineVersions: {
+        chromium: "136.0.0.0",
+        playwright: "1.65.1",
+        adblockRust: "0.9.6",
+        filterListsDigest: "lists-digest-v1",
+        entityCatalogDigest: "catalog-digest-v1"
+      },
+      egressRegion: "us-east",
+      locale: "en-US",
+      timezone: "America/New_York",
+      acquisition: "live-api",
+      ...(overrides.provenance ?? {})
+    },
+    leadArm,
+    comparisonArms: overrides.comparisonArms ?? [],
+    comparisons: overrides.comparisons ?? [],
+    highlights: overrides.highlights ?? buildReportHighlightsV3(leadArm)
+  };
+  return report;
+}
+
+/** Build a synthetic stored report carrying legacy pre-fix dark-pattern score, flags, and highlight titles. */
+export function makeLegacyStoredReportV3(): ScanReportV3 {
+  const report = makeSyntheticReportV3({
+    reportId: "20261126-aaaa1111bbbb2222cccc3333dddd4444",
+    canonicalDomain: "news.example",
+    targetUrl: "https://news.example/",
+    finalUrl: "https://news.example/"
+  });
+  report.leadArm.finalUrl = "https://news.example/";
+  report.leadArm.consent.banner = {
+    detected: true,
+    cmp: null,
+    hasFirstLayerAccept: true,
+    hasFirstLayerReject: false,
+    hasSettingsEntry: false
+  };
+  (report.leadArm.consent.banner as Record<string, unknown>).darkPatternScore = 75;
+  (report.leadArm.consent.banner as Record<string, unknown>).darkPatternFlags = [
+    "reject-hidden-in-settings",
+    "asymmetric-clicks",
+    "cookie-wall"
+  ];
+  (report.leadArm.consent.banner as Record<string, unknown>).clicksToAccept = 1;
+  (report.leadArm.consent.banner as Record<string, unknown>).clicksToReject = null;
+  (report.leadArm.summary as Record<string, unknown>).darkPatternScore = 75;
+  report.highlights = [
+    {
+      id: "consent-dark-patterns",
+      severity: "high",
+      category: "consent",
+      title: "Consent banner scored 75/100 on dark-pattern audit",
+      detail: "Generic banner flagged reject-hidden-in-settings, asymmetric-clicks, cookie-wall."
+    },
+    {
+      id: "legacy-stored-title",
+      severity: "medium",
+      category: "third-parties",
+      title: "Legacy stored highlight title that must not leak publicly",
+      detail: "Legacy stored detail text."
+    }
+  ];
+  return report;
+}
+
+export function makeIndexedRowV3(overrides: Partial<IndexedReportRowV3> = {}): IndexedReportRowV3 {
+  return {
+    reportId: "20261126-11112222333344445555666677778888",
+    canonicalDomain: "shop.example",
+    finalUrl: "https://shop.example/",
+    scannedAt: "2026-11-26T12:00:00.000Z",
+    visibility: "corpus",
+    egressRegion: "us-east",
+    device: "desktop",
+    loadOutcome: "ok",
+    httpStatus: 200,
+    totalRequests: 25,
+    thirdPartyRequests: 12,
+    thirdPartyDomains: 5,
+    trackingRequests: 8,
+    shieldsBlockedStandard: 4,
+    shieldsBlockedAggressive: 6,
+    distinctEntities: 4,
+    distinctParentOrgs: 3,
+    cookiesTotal: 6,
+    thirdPartyCookies: 2,
+    longLivedCookies: 3,
+    partitionedCookies: 0,
+    storageKeysTotal: 4,
+    websocketsTotal: 0,
+    serviceWorkersTotal: 0,
+    beaconPlatforms: 1,
+    serverSideTaggingEndpoints: 0,
+    cnameCloaksCount: 0,
+    fingerprintKindsCount: 0,
+    keystrokeLeaksCount: 0,
+    keystrokeFieldsTyped: 1,
+    r2Key: "v3/reports/20261126-11112222333344445555666677778888.json",
+    reportDigest: "a".repeat(64),
+    expiresAt: null,
+    ...overrides
+  };
+}

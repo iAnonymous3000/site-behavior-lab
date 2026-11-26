@@ -1,0 +1,139 @@
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+
+const rootDir = process.cwd();
+const unitDistDir = path.join(rootDir, ".unit-test-dist");
+const nodeRequire = createRequire(__filename);
+const moduleCache = new Map<string, Record<string, unknown>>();
+
+const CSS_PROXY: Record<string, string> = new Proxy(
+  {},
+  {
+    get(_target, prop) {
+      return typeof prop === "string" ? prop : "";
+    }
+  }
+);
+
+function resolveSourceFile(basePath: string): string | null {
+  const candidates = [
+    basePath,
+    `${basePath}.tsx`,
+    `${basePath}.ts`,
+    `${basePath}.js`,
+    path.join(basePath, "index.tsx"),
+    path.join(basePath, "index.ts"),
+    path.join(basePath, "index.js")
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+function resolveCompiledLibFile(absSource: string): string | null {
+  const rel = path.relative(rootDir, absSource);
+  if (!rel.startsWith(`lib${path.sep}`)) return null;
+  const compiled = path.join(unitDistDir, rel.replace(/\.tsx?$/, ".js"));
+  return existsSync(compiled) ? compiled : null;
+}
+
+/**
+ * Load a TypeScript/TSX component module from the repository and execute it
+ * in-process so behavioral tests can assert against real `renderToStaticMarkup`
+ * HTML output without inspecting source text.
+ */
+export function loadTsxModule<T = Record<string, unknown>>(relPath: string): T {
+  const absTarget = resolveSourceFile(path.resolve(rootDir, relPath));
+  if (!absTarget) {
+    throw new Error(`Could not resolve module: ${relPath}`);
+  }
+  return loadAbsoluteModule(absTarget) as T;
+}
+
+function loadAbsoluteModule(absFile: string): Record<string, unknown> {
+  const cached = moduleCache.get(absFile);
+  if (cached) return cached;
+
+  const compiledLib = resolveCompiledLibFile(absFile);
+  if (compiledLib) {
+    const loaded = nodeRequire(compiledLib) as Record<string, unknown>;
+    moduleCache.set(absFile, loaded);
+    return loaded;
+  }
+
+  const source = readFileSync(absFile, "utf8");
+  const transpiled = ts.transpileModule(source, {
+    fileName: absFile,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+      allowSyntheticDefaultImports: true
+    }
+  });
+
+  const mod: { exports: Record<string, unknown> } = { exports: {} };
+  moduleCache.set(absFile, mod.exports);
+
+  const localRequire = (specifier: string): unknown => {
+    if (specifier.endsWith(".css")) {
+      return CSS_PROXY;
+    }
+    if (specifier === "next/link") {
+      return {
+        __esModule: true,
+        default: (props: { href: string; children?: React.ReactNode; [key: string]: unknown }) =>
+          React.createElement("a", props, props.children)
+      };
+    }
+    if (specifier === "next/navigation") {
+      return {
+        notFound: () => {
+          throw new Error("NEXT_NOT_FOUND");
+        }
+      };
+    }
+    if (specifier.startsWith("@/")) {
+      const target = resolveSourceFile(path.join(rootDir, specifier.slice(2)));
+      if (!target) throw new Error(`Unresolved alias import ${specifier} from ${absFile}`);
+      return loadAbsoluteModule(target);
+    }
+    if (specifier.startsWith(".")) {
+      const target = resolveSourceFile(path.resolve(path.dirname(absFile), specifier));
+      if (!target) throw new Error(`Unresolved relative import ${specifier} from ${absFile}`);
+      return loadAbsoluteModule(target);
+    }
+    return nodeRequire(specifier);
+  };
+
+  const fn = new Function(
+    "exports",
+    "require",
+    "module",
+    "__filename",
+    "__dirname",
+    transpiled.outputText
+  );
+  fn(mod.exports, localRequire, mod, absFile, path.dirname(absFile));
+  moduleCache.set(absFile, mod.exports);
+  return mod.exports;
+}
+
+export function renderTsxComponent<P extends Record<string, unknown>>(
+  relPath: string,
+  exportName: string,
+  props: P
+): string {
+  const mod = loadTsxModule<Record<string, React.ComponentType<P>>>(relPath);
+  const Component = mod[exportName];
+  if (typeof Component !== "function") {
+    throw new Error(`Export "${exportName}" in ${relPath} is not a React component function`);
+  }
+  return renderToStaticMarkup(React.createElement(Component, props));
+}

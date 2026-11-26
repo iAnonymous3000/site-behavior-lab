@@ -14,14 +14,16 @@ const V3_LOCATION = {
 
 export function SiteHistoryViewV3({
   domain,
-  history
+  history,
+  initialDiff = null
 }: {
   domain: string;
   history: IndexedReportRowV3[];
+  initialDiff?: TemporalReportDiffV3 | null;
 }) {
   const [currentId, setCurrentId] = useState(history[0]?.reportId ?? "");
   const [previousId, setPreviousId] = useState(history[1]?.reportId ?? "");
-  const [diff, setDiff] = useState<TemporalReportDiffV3 | null>(null);
+  const [diff, setDiff] = useState<TemporalReportDiffV3 | null>(initialDiff);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
 
@@ -124,17 +126,19 @@ export function SiteHistoryViewV3({
                 ? "Comparable evidence"
                 : diff.comparability.status === "partial"
                   ? `Partial comparability (${diff.comparability.insufficientEvidence.length} unevaluable)`
-                  : "Insufficient evidence"}
+                  : diff.comparability.reasons.length > 0
+                    ? "Not comparable"
+                    : "Insufficient evidence"}
             </span>
           </div>
 
           {diff.comparability.reasons.length > 0 && (
             <div className={`${styles.highlightItem} ${styles.hlHigh}`} style={{ marginTop: 12 }}>
               <div className={styles.highlightTitle}>
-                Insufficient evidence to judge regressions or improvements
+                These two visits are not comparable
               </div>
               <div className={styles.highlightDetail}>
-                Raw metric deltas remain shown below for inspection, but automated verdicts are withheld:
+                Metric deltas and entity changes are hidden because these visits cannot be compared directly:
                 <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
                   {diff.comparability.reasons.map((reason, idx) => (
                     <li key={idx}>{reason}</li>
@@ -172,20 +176,22 @@ export function SiteHistoryViewV3({
             </div>
           )}
 
-          <div className={styles.kpiGrid} style={{ marginTop: 12 }}>
-            <div className={styles.kpiCard}>
-              <div className={styles.kpiValue}>{signed(diff.metrics.thirdPartyDomainsDelta)}</div>
-              <div className={styles.kpiLabel}>3P Domains Δ</div>
+          {diff.comparability.reasons.length === 0 && (
+            <div className={styles.kpiGrid} style={{ marginTop: 12 }}>
+              <div className={styles.kpiCard}>
+                <div className={styles.kpiValue}>{signed(diff.metrics.thirdPartyDomainsDelta)}</div>
+                <div className={styles.kpiLabel}>3P Domains Δ</div>
+              </div>
+              <div className={styles.kpiCard}>
+                <div className={styles.kpiValue}>{signed(diff.metrics.thirdPartyRequestsDelta)}</div>
+                <div className={styles.kpiLabel}>3P Requests Δ</div>
+              </div>
+              <div className={styles.kpiCard}>
+                <div className={styles.kpiValue}>{signed(diff.metrics.cookiesDelta)}</div>
+                <div className={styles.kpiLabel}>Cookies Δ</div>
+              </div>
             </div>
-            <div className={styles.kpiCard}>
-              <div className={styles.kpiValue}>{signed(diff.metrics.thirdPartyRequestsDelta)}</div>
-              <div className={styles.kpiLabel}>3P Requests Δ</div>
-            </div>
-            <div className={styles.kpiCard}>
-              <div className={styles.kpiValue}>{signed(diff.metrics.cookiesDelta)}</div>
-              <div className={styles.kpiLabel}>Cookies Δ</div>
-            </div>
-          </div>
+          )}
 
           {diff.regressions.length > 0 ? (
             <div style={{ marginTop: 16 }}>
@@ -223,18 +229,20 @@ export function SiteHistoryViewV3({
             </div>
           )}
 
-          <div className={styles.chipsRow} style={{ marginTop: 14 }}>
-            {diff.entitiesAdded.map((e) => (
-              <span key={`add-${e}`} className={`${styles.chip} ${styles.chipLoud}`}>
-                + Entity: {e}
-              </span>
-            ))}
-            {diff.entitiesRemoved.map((e) => (
-              <span key={`rem-${e}`} className={`${styles.chip} ${styles.chipOk}`}>
-                − Entity: {e}
-              </span>
-            ))}
-          </div>
+          {diff.comparability.reasons.length === 0 && (
+            <div className={styles.chipsRow} style={{ marginTop: 14 }}>
+              {diff.entitiesAdded.map((e) => (
+                <span key={`add-${e}`} className={`${styles.chip} ${styles.chipLoud}`}>
+                  + Entity: {e}
+                </span>
+              ))}
+              {diff.entitiesRemoved.map((e) => (
+                <span key={`rem-${e}`} className={`${styles.chip} ${styles.chipOk}`}>
+                  - Entity: {e}
+                </span>
+              ))}
+            </div>
+          )}
         </section>
       )}
 

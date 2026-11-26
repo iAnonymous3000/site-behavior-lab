@@ -35,7 +35,7 @@ import type { CnameResolverFnV3 } from "../probes/cname-probe";
 import { runScanArmV3, type SharedArmCachesV3 } from "./run-arm";
 import { buildComparisonDeltaV3, buildReportHighlightsV3, canCompareArmsV3 } from "./summary";
 
-export const SCANNER_V3_VERSION = "sbl-v3.0.0";
+export const SCANNER_V3_VERSION = "sbl-v3.1.0";
 
 export type ScanRequestV3 = {
   url: string;

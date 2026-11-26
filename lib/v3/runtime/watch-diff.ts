@@ -147,6 +147,28 @@ export function evaluateDiffComparabilityV3(
     );
   }
 
+  if (previous.provenance.scannerVersion !== current.provenance.scannerVersion) {
+    globalReasons.push(
+      `Not comparable: scanner versions differ (baseline ${previous.provenance.scannerVersion}, current ${current.provenance.scannerVersion}).`
+    );
+  }
+  if (
+    previous.provenance.engineVersions.filterListsDigest !==
+    current.provenance.engineVersions.filterListsDigest
+  ) {
+    globalReasons.push(
+      `Not comparable: filter-list digests differ (baseline ${previous.provenance.engineVersions.filterListsDigest}, current ${current.provenance.engineVersions.filterListsDigest}).`
+    );
+  }
+  if (
+    previous.provenance.engineVersions.entityCatalogDigest !==
+    current.provenance.engineVersions.entityCatalogDigest
+  ) {
+    globalReasons.push(
+      `Not comparable: entity-catalog digests differ (baseline ${previous.provenance.engineVersions.entityCatalogDigest}, current ${current.provenance.engineVersions.entityCatalogDigest}).`
+    );
+  }
+
   if (prevArm.conditions.device !== currArm.conditions.device) {
     globalReasons.push(
       `Insufficient evidence: visit device conditions differ (baseline=${prevArm.conditions.device}, current=${currArm.conditions.device}).`
@@ -178,6 +200,11 @@ export function evaluateDiffComparabilityV3(
   if (previous.provenance.egressRegion !== current.provenance.egressRegion) {
     notes.push(
       `Egress regions differ (${previous.provenance.egressRegion} vs ${current.provenance.egressRegion}); geo-dependent consent banners or vendors may vary.`
+    );
+  }
+  if (previous.provenance.buildCommit !== current.provenance.buildCommit) {
+    notes.push(
+      `Build commits differ (${previous.provenance.buildCommit} vs ${current.provenance.buildCommit}).`
     );
   }
 
