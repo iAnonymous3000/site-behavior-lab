@@ -15,6 +15,7 @@ import path from "node:path";
 import { reportV3Digest } from "../redaction";
 import { extractAllArmEntitiesV3 } from "../scanner/summary";
 import {
+  countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   inferFirstPartySiteDomainV3,
   isServerSideTaggingBeaconV3,
@@ -250,7 +251,7 @@ export class D1ReportIndexStoreV3 {
           s.beaconPlatforms,
           sgtmEndpointsCount,
           trackingCnameCloaks.length,
-          s.fingerprintKindsCount,
+          countElevatedFingerprintKindsV3(report.leadArm.fingerprinting),
           s.keystrokeLeaksCount,
           report.leadArm.keystrokes.fieldsTyped,
           report.leadArm.probes.network.status,

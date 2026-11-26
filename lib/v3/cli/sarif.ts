@@ -15,6 +15,7 @@ import {
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isServerSideTaggingBeaconV3,
+  isSingleWebgpuProbeOnlyV3,
   type ScanReportV3
 } from "../schema";
 
@@ -280,7 +281,7 @@ export function reportToSarifV3(
     usedRuleIds.add("SBL-FINGERPRINTING");
     results.push({
       ruleId: "SBL-FINGERPRINTING",
-      level: HIGH_ENTROPY_FP.has(fp.kind) ? "warning" : "note",
+      level: HIGH_ENTROPY_FP.has(fp.kind) && !isSingleWebgpuProbeOnlyV3(fp) ? "warning" : "note",
       message: {
         text: `Observed ${fp.kind} signal (${fp.count} calls) across realms: ${fp.realms.join(", ")}${fp.scriptDomains.length > 0 ? ` (scripts: ${fp.scriptDomains.join(", ")})` : ""}.`
       },

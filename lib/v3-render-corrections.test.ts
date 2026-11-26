@@ -298,6 +298,16 @@ test("counts outside highlights are gated on load outcome and probe coverage acr
     }
   ];
   partialReport.leadArm.summary.cnameCloaksCount = 1;
+  partialReport.leadArm.fingerprinting = [
+    {
+      kind: "canvas",
+      count: 1,
+      realms: ["main"],
+      apis: ["canvas2d.toDataURL"],
+      scriptDomains: ["fp.example.com"],
+      evidence: {}
+    }
+  ];
   partialReport.leadArm.summary.fingerprintKindsCount = 1;
   partialReport.leadArm.summary.keystrokeLeaksCount = 1;
   partialReport.leadArm.summary.totalRequests = 12;
@@ -1192,4 +1202,84 @@ test("v3-accuracy-fixes labels test asserts rendered HTML rather than reading TS
   } finally {
     await rm(emptyCwd, { recursive: true, force: true });
   }
+});
+
+test("single bare WebGPU requestAdapter call is not treated as a high-severity fingerprinting signal", async () => {
+  // 1. Single bare webgpu.requestAdapter() call stays in telemetry but is NOT counted as high-severity fingerprinting.
+  const singleWebgpu = makeSyntheticReportV3({
+    reportId: "20261126-ffff0000000000000000000000000001"
+  });
+  singleWebgpu.leadArm.fingerprinting = [
+    {
+      kind: "webgpu",
+      count: 1,
+      realms: ["main"],
+      apis: ["webgpu.requestAdapter"],
+      scriptDomains: ["app.shop.example"],
+      evidence: { adapterRequests: 1 }
+    }
+  ];
+  const rebuiltSingle = buildArmSummaryV3({
+    network: singleWebgpu.leadArm.network,
+    websockets: singleWebgpu.leadArm.websockets,
+    serviceWorkers: singleWebgpu.leadArm.serviceWorkers,
+    cookies: singleWebgpu.leadArm.cookies,
+    storage: singleWebgpu.leadArm.storage,
+    beacons: singleWebgpu.leadArm.beacons,
+    cnameCloaks: singleWebgpu.leadArm.cnameCloaks,
+    fingerprinting: singleWebgpu.leadArm.fingerprinting,
+    keystrokes: singleWebgpu.leadArm.keystrokes,
+    consent: singleWebgpu.leadArm.consent
+  });
+  assert.equal(
+    rebuiltSingle.fingerprintKindsCount,
+    0,
+    "single webgpu.requestAdapter call must not increment fingerprintKindsCount"
+  );
+  singleWebgpu.leadArm.summary = rebuiltSingle;
+
+  const singleHighlights = buildReportHighlightsV3(singleWebgpu.leadArm);
+  assert.equal(
+    singleHighlights.some((h) => h.id === "fingerprinting-and-replay"),
+    false,
+    "single webgpu.requestAdapter call must not produce a high-severity fingerprinting highlight"
+  );
+  const singleSarif = reportToSarifV3(singleWebgpu);
+  const webgpuSarif = singleSarif.runs[0].results.find((r) => r.ruleId === "SBL-FINGERPRINTING");
+  assert.ok(webgpuSarif, "single webgpu telemetry may still appear as a note");
+  assert.equal(webgpuSarif.level, "note", "single webgpu.requestAdapter must not be warning-level in SARIF");
+  assert.equal(evaluateFailOnRulesV3(singleWebgpu, null, ["fingerprinting"]).length, 0);
+
+  // 2. WebGPU requestAdapter + requestAdapterInfo IS still elevated high-entropy fingerprinting.
+  const probedWebgpu = makeSyntheticReportV3({
+    reportId: "20261126-ffff0000000000000000000000000002"
+  });
+  probedWebgpu.leadArm.fingerprinting = [
+    {
+      kind: "webgpu",
+      count: 2,
+      realms: ["main"],
+      apis: ["webgpu.requestAdapter", "webgpu.requestAdapterInfo"],
+      scriptDomains: ["fp.tracker.example"],
+      evidence: { adapterRequests: 1, adapterInfoReads: 1 }
+    }
+  ];
+  const rebuiltProbed = buildArmSummaryV3({
+    network: probedWebgpu.leadArm.network,
+    websockets: probedWebgpu.leadArm.websockets,
+    serviceWorkers: probedWebgpu.leadArm.serviceWorkers,
+    cookies: probedWebgpu.leadArm.cookies,
+    storage: probedWebgpu.leadArm.storage,
+    beacons: probedWebgpu.leadArm.beacons,
+    cnameCloaks: probedWebgpu.leadArm.cnameCloaks,
+    fingerprinting: probedWebgpu.leadArm.fingerprinting,
+    keystrokes: probedWebgpu.leadArm.keystrokes,
+    consent: probedWebgpu.leadArm.consent
+  });
+  assert.equal(rebuiltProbed.fingerprintKindsCount, 1);
+  probedWebgpu.leadArm.summary = rebuiltProbed;
+  assert.ok(buildReportHighlightsV3(probedWebgpu.leadArm).some((h) => h.id === "fingerprinting-and-replay"));
+  const probedSarif = reportToSarifV3(probedWebgpu).runs[0].results.find((r) => r.ruleId === "SBL-FINGERPRINTING");
+  assert.equal(probedSarif?.level, "warning");
+  assert.equal(evaluateFailOnRulesV3(probedWebgpu, null, ["fingerprinting"]).length, 1);
 });

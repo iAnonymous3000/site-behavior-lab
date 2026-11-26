@@ -26,6 +26,7 @@ import {
 } from "@/lib/v3/scanner/summary";
 import {
   beaconEndpointModeLabelV3,
+  countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
   formatProbeReasonV3,
@@ -383,7 +384,7 @@ export function ReportViewV3({
               forceNotRun: activeArm.keystrokes.fieldsTyped === 0
             })}{" "}
             / {formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)} /{" "}
-            {formatArmProbeCountV3(activeArm, "fingerprinting", s.fingerprintKindsCount)}
+            {formatArmProbeCountV3(activeArm, "fingerprinting", countElevatedFingerprintKindsV3(activeArm.fingerprinting))}
           </div>
           <div className={styles.kpiLabel}>Typing Test / CNAME / FP</div>
           <div className={styles.kpiSub}>

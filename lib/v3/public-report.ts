@@ -11,6 +11,7 @@
 
 import { buildReportHighlightsV3 } from "./scanner/summary";
 import {
+  countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   inferFirstPartySiteDomainV3,
   isServerSideTaggingBeaconV3,
@@ -88,7 +89,8 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
     summary: {
       ...sanitizeSummary(arm.summary),
       serverSideTaggingEndpoints: projectedBeacons.filter((b) => b.serverSideTagging).length,
-      cnameCloaksCount: filteredCnameCloaks.length
+      cnameCloaksCount: filteredCnameCloaks.length,
+      fingerprintKindsCount: countElevatedFingerprintKindsV3(arm.fingerprinting)
     }
   };
 }

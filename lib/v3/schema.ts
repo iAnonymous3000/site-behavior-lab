@@ -489,6 +489,31 @@ export type FingerprintDetectionV3 = {
   evidence: Record<string, string | number | boolean | string[]>;
 };
 
+/**
+ * True when a WebGPU telemetry record reflects only a single capability check
+ * (a lone `navigator.gpu.requestAdapter()` call) without adapter-info probing
+ * or repeated adapter requests.
+ */
+export function isSingleWebgpuProbeOnlyV3(
+  fp: Pick<FingerprintDetectionV3, "kind" | "count" | "apis">
+): boolean {
+  if (fp.kind !== "webgpu") return false;
+  const hasAdapterInfoRead = fp.apis.some(
+    (api) => api === "webgpu.requestAdapterInfo" || api === "webgpu.adapter.info"
+  );
+  return fp.count <= 1 && !hasAdapterInfoRead;
+}
+
+/** Count elevated fingerprinting / DOM-replay signal kinds excluding telemetry-only signals. */
+export function countElevatedFingerprintKindsV3(detections: readonly FingerprintDetectionV3[]): number {
+  return detections.filter(
+    (f) =>
+      f.kind !== "document-cookie-writes" &&
+      f.kind !== "client-hints-high-entropy" &&
+      !isSingleWebgpuProbeOnlyV3(f)
+  ).length;
+}
+
 export type KeystrokeTransportV3 =
   | "http-url"
   | "http-body"

@@ -10,6 +10,7 @@
 
 import { isTrackingCategoryV3 } from "../entity-catalog";
 import {
+  countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
   formatProbeReasonV3,
@@ -17,6 +18,7 @@ import {
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isServerSideTaggingBeaconV3,
+  isSingleWebgpuProbeOnlyV3,
   type ArmSummaryV3,
   BeaconEventSummaryV3,
   CnameCloakV3,
@@ -170,12 +172,10 @@ export function buildArmSummaryV3(input: {
   const longLivedCookies = input.cookies.filter((c) => c.ttlDays !== null && c.ttlDays > 30).length;
   const partitionedCookies = input.cookies.filter((c) => c.partitionKey !== null).length;
   const serverSideTaggingEndpoints = input.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
-  // Plain JS document.cookie writes and routine UA-CH Client Hints calls
-  // (made by standard analytics libraries for Chromium UA-reduction) remain in
-  // telemetry for inspection, but must NOT inflate active fingerprinting counts.
-  const fingerprintKindsCount = input.fingerprinting.filter(
-    (f) => f.kind !== "document-cookie-writes" && f.kind !== "client-hints-high-entropy"
-  ).length;
+  // Plain JS document.cookie writes, routine UA-CH Client Hints calls, and
+  // lone WebGPU capability checks remain in telemetry for inspection, but must
+  // NOT inflate active fingerprinting counts.
+  const fingerprintKindsCount = countElevatedFingerprintKindsV3(input.fingerprinting);
 
   return {
     totalRequests: contactedRequests,
@@ -468,7 +468,13 @@ export function buildReportHighlightsV3(
 
   if (leadArm.probes.fingerprinting.status !== "unavailable" && leadArm.probes.fingerprinting.status !== "skipped") {
     const replayFp = leadArm.fingerprinting.filter(
-      (f) => f.kind === "canvas" || f.kind === "webgl" || f.kind === "audio" || f.kind === "webgpu" || f.kind === "mutation-observer-replay"
+      (f) =>
+        (f.kind === "canvas" ||
+          f.kind === "webgl" ||
+          f.kind === "audio" ||
+          f.kind === "webgpu" ||
+          f.kind === "mutation-observer-replay") &&
+        !isSingleWebgpuProbeOnlyV3(f)
     );
     if (replayFp.length > 0) {
       highlights.push({

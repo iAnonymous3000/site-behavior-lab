@@ -21,6 +21,7 @@ import {
   isVisitMeasuredV3
 } from "../scanner/summary";
 import {
+  countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
   formatProbeReasonV3,
@@ -156,11 +157,12 @@ export function evaluateFailOnRulesV3(
         pushIncompleteIfNeeded(rule, "network");
       }
     } else if (rule === "fingerprinting") {
-      if (s.fingerprintKindsCount > 0) {
+      const elevatedFpCount = countElevatedFingerprintKindsV3(arm.fingerprinting);
+      if (elevatedFpCount > 0) {
         violations.push({
           rule,
           kind: "policy-violation",
-          message: `Fingerprinting or DOM-replay signals detected (${s.fingerprintKindsCount} kinds).`
+          message: `Fingerprinting or DOM-replay signals detected (${elevatedFpCount} kinds).`
         });
       } else {
         pushIncompleteIfNeeded(rule, "fingerprinting");
@@ -341,7 +343,7 @@ export function formatReportMarkdownV3(
     inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
   );
   const cnameCell = formatArmProbeCountV3(arm, "cname", trackingCnameCloaks.length);
-  const fpCell = formatArmProbeCountV3(arm, "fingerprinting", s.fingerprintKindsCount);
+  const fpCell = formatArmProbeCountV3(arm, "fingerprinting", countElevatedFingerprintKindsV3(arm.fingerprinting));
   lines.push(`| The typing test / CNAME / Fingerprinting | ${keystrokeCell} / ${cnameCell} / ${fpCell} |`);
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)

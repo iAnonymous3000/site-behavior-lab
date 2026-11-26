@@ -197,6 +197,22 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     if (typeof navigator !== "undefined" && navigator.gpu) {
       wrapMethod(Object.getPrototypeOf(navigator.gpu), "requestAdapter", "webgpu.requestAdapter");
     }
+    if (typeof GPUAdapter !== "undefined" && GPUAdapter.prototype) {
+      wrapMethod(GPUAdapter.prototype, "requestAdapterInfo", "webgpu.requestAdapterInfo");
+      try {
+        const infoDesc = Object.getOwnPropertyDescriptor(GPUAdapter.prototype, "info");
+        if (infoDesc && infoDesc.get && infoDesc.configurable) {
+          Object.defineProperty(GPUAdapter.prototype, "info", {
+            configurable: true,
+            enumerable: infoDesc.enumerable,
+            get() {
+              record("webgpu.adapter.info");
+              return infoDesc.get.call(this);
+            }
+          });
+        }
+      } catch {}
+    }
 
     // 5. High-Entropy Client Hints (strictly allowlisted W3C hint names)
     if (typeof navigator !== "undefined" && navigator.userAgentData) {
@@ -503,14 +519,21 @@ export function analyzeFingerprintTelemetryV3(
   const detections: FingerprintDetectionV3[] = [];
   const collectMeta = collectRawEventMeta;
 
-  // 1. WebGPU adapter fingerprinting
+  // 1. WebGPU adapter telemetry (adapter-info reads and repeated probing count as elevated)
   const webgpuEvents = events.filter((e) => e.api.startsWith("webgpu."));
   if (webgpuEvents.length > 0) {
+    const adapterRequests = webgpuEvents.filter((e) => e.api === "webgpu.requestAdapter").length;
+    const adapterInfoReads = webgpuEvents.filter(
+      (e) => e.api === "webgpu.requestAdapterInfo" || e.api === "webgpu.adapter.info"
+    ).length;
     detections.push({
       kind: "webgpu",
       count: webgpuEvents.length,
       ...collectMeta(webgpuEvents),
-      evidence: { adapterRequests: webgpuEvents.length }
+      evidence: {
+        adapterRequests,
+        ...(adapterInfoReads > 0 ? { adapterInfoReads } : {})
+      }
     });
   }
 

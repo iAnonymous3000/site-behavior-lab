@@ -10,10 +10,12 @@
 
 import { extractAllArmEntitiesV3 } from "../scanner/summary";
 import {
+  countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isServerSideTaggingBeaconV3,
+  isSingleWebgpuProbeOnlyV3,
   type DiffComparabilityV3,
   DiffFamilyComparabilityV3,
   DiffFamilyNameV3,
@@ -326,8 +328,8 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
   const beaconsAdded = [...currBeacons].filter((b) => !prevBeacons.has(b)).sort();
   const beaconsRemoved = [...prevBeacons].filter((b) => !currBeacons.has(b)).sort();
 
-  const prevFps = new Set(previous.leadArm.fingerprinting.map((f) => f.kind));
-  const currFps = new Set(current.leadArm.fingerprinting.map((f) => f.kind));
+  const prevFps = new Set(previous.leadArm.fingerprinting.filter((f) => !isSingleWebgpuProbeOnlyV3(f)).map((f) => f.kind));
+  const currFps = new Set(current.leadArm.fingerprinting.filter((f) => !isSingleWebgpuProbeOnlyV3(f)).map((f) => f.kind));
   const fingerprintsAdded = [...currFps].filter((f) => !prevFps.has(f)).sort();
   const fingerprintsRemoved = [...prevFps].filter((f) => !currFps.has(f)).sort();
 
@@ -460,7 +462,9 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       longLivedCookiesDelta: currS.longLivedCookies - prevS.longLivedCookies,
       keystrokeLeaksDelta: currS.keystrokeLeaksCount - prevS.keystrokeLeaksCount,
       cnameCloaksDelta: currCnameCloaks.length - prevCnameCloaks.length,
-      fingerprintKindsDelta: currS.fingerprintKindsCount - prevS.fingerprintKindsCount
+      fingerprintKindsDelta:
+        countElevatedFingerprintKindsV3(current.leadArm.fingerprinting) -
+        countElevatedFingerprintKindsV3(previous.leadArm.fingerprinting)
     },
     entitiesAdded,
     entitiesRemoved,
