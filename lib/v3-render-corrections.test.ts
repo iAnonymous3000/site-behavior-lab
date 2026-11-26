@@ -1170,3 +1170,26 @@ test("v3-accuracy-fixes legacy-report test passes with no public/v3 directory pr
     await rm(emptyCwd, { recursive: true, force: true });
   }
 });
+
+test("v3-accuracy-fixes labels test asserts rendered HTML rather than reading TSX source files from cwd", async () => {
+  const emptyCwd = await mkdtemp(path.join(tmpdir(), "sbl-no-tsx-src-read-"));
+  try {
+    const compiledTest = path.resolve(__dirname, "v3-accuracy-fixes.test.js");
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const res = spawnSync(
+      process.execPath,
+      [
+        "--test",
+        "--test-name-pattern=labels restrict personal identifiers",
+        compiledTest
+      ],
+      { cwd: emptyCwd, env, encoding: "utf8" }
+    );
+    const combined = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
+    assert.equal(res.status, 0, `expected exit 0 via rendered HTML without cwd source reads, got ${res.status}:\n${combined.slice(0, 600)}`);
+    assert.match(combined, /pass 1/);
+  } finally {
+    await rm(emptyCwd, { recursive: true, force: true });
+  }
+});

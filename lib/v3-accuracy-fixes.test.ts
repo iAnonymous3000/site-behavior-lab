@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import http from "node:http";
-import path from "node:path";
 import { test } from "node:test";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { getDetailedAdblockEngine } from "./adblock-engine";
@@ -13,6 +11,7 @@ import {
   verifyReportV3Json
 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
+import { getCatalogDirectoryV3 } from "./v3/dev-mode";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
@@ -34,7 +33,7 @@ import {
 } from "./v3/scanner/summary";
 import { validateScanReportV3, type NetworkRequestV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
-import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { renderTsxComponent } from "./v3-test-render";
 
 test("stored v3 reports with legacy dark-pattern scores and highlights render factual consent controls without scores, flags, or stored titles", async () => {
@@ -832,15 +831,38 @@ test("Shields marks blocked only when stopped, excludes blocked rows from contac
   assert.equal(shieldsUnavailableArm.probes.network.reason, "adblock-engine-unavailable");
   assert.equal(canCompareArmsV3(shieldsUnavailableArm, shieldsUnavailableArm), false);
 
-  // 4. ReportViewV3 must not label unblocked matches as "Std block" or "Agg block".
-  const reportViewSource = readFileSync(
-    path.join(process.cwd(), "app", "_components", "v3", "ReportViewV3.tsx"),
-    "utf8"
-  );
-  assert.equal(reportViewSource.includes('"Std block"'), false);
-  assert.equal(reportViewSource.includes('"Agg block"'), false);
-  assert.equal(reportViewSource.includes('"Block (Std)"'), false);
-  assert.equal(reportViewSource.includes('"Block (Agg)"'), false);
+  // 4. Rendered ReportViewV3 must label unblocked matches as "Matched (Std)" / "Matched (Agg)"
+  //    (never "Std block", "Agg block", "Block (Std)", or "Block (Agg)") and reserve "Blocked" for stopped requests.
+  const shieldsReport = makeSyntheticReportV3();
+  shieldsReport.leadArm.network = [
+    firstPartyDoc,
+    matchedNotBlockedTracker,
+    {
+      ...matchedNotBlockedTracker,
+      id: 4,
+      url: "https://agg.tracker.example/pixel.gif",
+      domain: "agg.tracker.example",
+      shields: {
+        ...matchedNotBlockedTracker.shields,
+        shouldBlockStandard: false,
+        shouldBlockAggressive: true,
+        blocked: false,
+        rule: "||agg.tracker.example^"
+      }
+    },
+    blockedTracker
+  ];
+  const shieldsHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: shieldsReport,
+    initialDevMode: true
+  });
+  assert.match(shieldsHtml, /Matched \(Std\)/);
+  assert.match(shieldsHtml, /Matched \(Agg\)/);
+  assert.match(shieldsHtml, />Blocked</);
+  assert.equal(shieldsHtml.includes("Std block"), false);
+  assert.equal(shieldsHtml.includes("Agg block"), false);
+  assert.equal(shieldsHtml.includes("Block (Std)"), false);
+  assert.equal(shieldsHtml.includes("Block (Agg)"), false);
 });
 
 test("worker requests are either captured or mark network coverage partial when a worker attaches", async (t) => {
@@ -1060,19 +1082,51 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
   const piiFail = evaluateFailOnRulesV3(report, null, ["beacon-pii"]);
   assert.equal(piiFail.length, 0, "beacon-pii gate must ignore non-contact categories");
 
-  // 3. UI sources must contain no "Causality" heading, no fixed "Redaction verified (v3)", and no em/en dashes.
-  for (const rel of [
-    "app/_components/v3/ReportViewV3.tsx",
-    "app/_components/v3/SiteHistoryViewV3.tsx",
-    "app/_components/v3/CorpusExplorerV3.tsx",
-    "app/_components/v3/CatalogExplorerV3.tsx",
-    "app/v3/sites/[domain]/page.tsx"
-  ]) {
-    const src = readFileSync(path.join(process.cwd(), rel), "utf8");
-    assert.equal(src.includes("Redaction verified (v3)"), false, `${rel} must not contain fixed Redaction verified (v3)`);
-    assert.equal(src.includes("Interactive Causality"), false, `${rel} must not contain Causality heading`);
-    assert.equal(src.includes("—"), false, `${rel} must not contain em dash`);
-    assert.equal(src.includes("–"), false, `${rel} must not contain en dash`);
+  // 3. Rendered UI components must contain no "Causality" heading, no fixed "Redaction verified (v3)", and no em/en dashes.
+  const row = makeIndexedRowV3({ canonicalDomain: report.canonicalDomain });
+  const catalog = getCatalogDirectoryV3();
+  const renderedSurfaces: [string, string][] = [
+    [
+      "ReportViewV3",
+      renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+        report,
+        initialScopeOpen: true,
+        initialDevMode: true
+      })
+    ],
+    [
+      "SiteHistoryViewV3",
+      renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+        domain: report.canonicalDomain,
+        history: [row]
+      })
+    ],
+    [
+      "CorpusExplorerV3",
+      renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+        initialItems: [row]
+      })
+    ],
+    [
+      "DeepCorpusSection",
+      renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+        initialItems: [row]
+      })
+    ],
+    [
+      "CatalogExplorerV3",
+      renderTsxComponent("app/_components/v3/CatalogExplorerV3.tsx", "CatalogExplorerV3", {
+        entries: catalog.entries.slice(0, 5),
+        parentOrgs: catalog.parentOrgs.slice(0, 5),
+        totalDomains: catalog.stats.domains
+      })
+    ]
+  ];
+  for (const [name, html] of renderedSurfaces) {
+    assert.equal(html.includes("Redaction verified (v3)"), false, `${name} must not render fixed Redaction verified (v3)`);
+    assert.equal(html.includes("Interactive Causality"), false, `${name} must not render Causality heading`);
+    assert.equal(html.includes("—"), false, `${name} must not render em dash`);
+    assert.equal(html.includes("–"), false, `${name} must not render en dash`);
   }
 });
 

@@ -5,7 +5,9 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
-const rootDir = process.cwd();
+const rootDir = __dirname.endsWith(path.join(".unit-test-dist", "lib"))
+  ? path.resolve(__dirname, "..", "..")
+  : path.resolve(__dirname, "..");
 const unitDistDir = path.join(rootDir, ".unit-test-dist");
 const nodeRequire = createRequire(__filename);
 const moduleCache = new Map<string, Record<string, unknown>>();
