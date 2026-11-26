@@ -53,6 +53,7 @@ import {
 import { analyzePolicyTextV3, selectPrivacyPolicyUrlV3, type PolicyLinkCandidateV3 } from "../probes/policy-probe";
 import type {
   ArmConditionsV3,
+  ComparisonAxisV3,
   ConsentSummaryV3,
   PolicySummaryV3,
   ProbeCoverageV3,
@@ -73,6 +74,7 @@ export type SharedArmCachesV3 = {
 export type RunArmOptionsV3 = {
   armId: string;
   label: string;
+  axis?: ComparisonAxisV3;
   targetUrl: string;
   conditions: ArmConditionsV3;
   browser: Browser;
@@ -836,15 +838,21 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       consent
     });
 
+    const isConsentLabelArm =
+      options.axis !== undefined
+        ? options.axis === "consent-accept" || options.axis === "consent-reject"
+        : options.armId === "baseline" ||
+          options.armId === "consent-accept" ||
+          options.armId === "consent-reject";
     let effectiveLabel = options.label;
-    if (options.conditions.consentMode === "accept-all") {
+    if (isConsentLabelArm && options.conditions.consentMode === "accept-all") {
       effectiveLabel =
         loadOutcome !== "ok"
           ? `Consent: Accept All requested (${loadOutcome})`
           : consent.interaction.clicked
             ? "Consent: Accept All clicked"
             : "Consent: Accept All requested (no accept control clicked)";
-    } else if (options.conditions.consentMode === "reject-all") {
+    } else if (isConsentLabelArm && options.conditions.consentMode === "reject-all") {
       effectiveLabel =
         loadOutcome !== "ok"
           ? `Consent: Reject All requested (${loadOutcome})`

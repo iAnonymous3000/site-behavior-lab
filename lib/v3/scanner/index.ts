@@ -230,6 +230,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
           runScanArmV3({
             armId: spec.armId,
             label: spec.label,
+            axis: spec.axis,
             targetUrl,
             conditions: spec.conditions,
             browser,

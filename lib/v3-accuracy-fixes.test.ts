@@ -1065,6 +1065,53 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
   }
 });
 
+test("comparison arms keep their intervention labels when the lead arm uses a consent mode", async () => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><head><title>Consent Lead Label Fixture</title></head><body>
+      <h1>Consent Lead Label Fixture</h1>
+      <div id="cookie-banner" role="dialog">
+        <p>We use cookies and privacy settings on this page.</p>
+        <button id="accept-all" type="button" style="width:120px;height:36px">Accept All</button>
+      </div>
+    </body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const baseUrl = `http://127.0.0.1:${addr.port}/`;
+
+  try {
+    const report = await scanSiteV3(
+      {
+        url: baseUrl,
+        consentMode: "accept-all",
+        comparisons: ["shields-standard", "gpc"],
+        scrollCheck: false,
+        activeInputProbe: false,
+        policyCheck: false
+      },
+      {
+        allowLoopbackFixture: true,
+        passiveDwellMs: 250,
+        resolveCnameChain: async () => ({ chain: [], terminated: true })
+      }
+    );
+
+    assert.equal(report.leadArm.label, "Consent: Accept All clicked");
+    const shieldsArm = report.comparisonArms.find((a) => a.armId === "shields-standard");
+    const gpcArm = report.comparisonArms.find((a) => a.armId === "gpc-enabled");
+    assert.ok(shieldsArm, "expected shields-standard comparison arm");
+    assert.ok(gpcArm, "expected gpc-enabled comparison arm");
+    assert.equal(shieldsArm.label, "Brave Shields (Standard)");
+    assert.equal(gpcArm.label, "Global Privacy Control (Sec-GPC: 1)");
+  } finally {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
 
 
 
