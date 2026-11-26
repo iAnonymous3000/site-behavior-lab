@@ -45,12 +45,14 @@ export function ReportViewV3({
   report,
   embedded = false,
   initialTab = "requests",
-  initialScopeOpen = false
+  initialScopeOpen = false,
+  initialDevMode = false
 }: {
   report: ScanReportV3;
   embedded?: boolean;
   initialTab?: EvidenceTab;
   initialScopeOpen?: boolean;
+  initialDevMode?: boolean;
 }) {
   const allArms = useMemo(
     () => [report.leadArm, ...report.comparisonArms],
@@ -58,7 +60,7 @@ export function ReportViewV3({
   );
   const [selectedArmId, setSelectedArmId] = useState(report.leadArm.armId);
   const [scopeOpen, setScopeOpen] = useState(initialScopeOpen);
-  const [devMode, setDevMode] = useState(false);
+  const [devMode, setDevMode] = useState(initialDevMode);
   const [activeTab, setActiveTab] = useState<EvidenceTab>(initialTab);
 
   // Request table filters
@@ -273,7 +275,7 @@ export function ReportViewV3({
               <strong>Measurement Boundaries</strong>
               <p style={{ margin: "6px 0 0", color: "var(--a-slate)" }}>
                 Observations reflect one controlled unauthenticated visit per arm. Cookie values, storage values, query
-                strings, and keystroke probe sentinels are stripped at the persistence boundary and never stored.
+                strings, and typing test values are stripped at the persistence boundary and never stored.
               </p>
             </div>
           </div>
@@ -614,7 +616,7 @@ export function ReportViewV3({
                     <th>Action</th>
                     <th className={styles.num}>Hits</th>
                     <th>Target Hosts</th>
-                    <th>Originating Script(s)</th>
+                    <th>Recorded Script(s)</th>
                   </tr>
                 </thead>
                 <tbody>

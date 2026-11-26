@@ -81,7 +81,7 @@ Exit codes:
   0  Pass (and baseline comparable when regression gate is enabled)
   1  Invocation or runtime error
   2  Policy gate or confirmed privacy regression failure
-  3  Unevaluable baseline comparison (insufficient comparable evidence)
+  3  Unevaluable check or baseline comparison (insufficient evidence)
 `;
 
 export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}): Promise<number> {
@@ -278,7 +278,12 @@ async function handleScanCommand(
         }
         return 2;
       }
-      err(`\nBaseline comparison unevaluable: insufficient evidence (${violations.length} notice${violations.length === 1 ? "" : "s"}):\n`);
+      const isBaselineUnevaluable =
+        diff !== null &&
+        violations.some((v) => v.rule === "comparability" || v.rule === "regressions" || v.rule === "new-entities");
+      err(
+        `\n${isBaselineUnevaluable ? "Baseline comparison unevaluable" : "Check unevaluable"}: insufficient evidence (${violations.length} notice${violations.length === 1 ? "" : "s"}):\n`
+      );
       for (const v of violations) {
         err(`  - [${v.rule}] ${v.message}\n`);
       }

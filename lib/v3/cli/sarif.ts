@@ -228,7 +228,7 @@ export function reportToSarifV3(
       ruleId: "SBL-CNAME-CLOAK",
       level: "warning",
       message: {
-        text: `First-party host ${cloak.host} CNAME-cloaks ${cloak.entity.entity} (${cloak.targetDomain}) across ${cloak.requestCount} requests.`
+        text: `First-party host ${cloak.host} resolves via CNAME to ${cloak.entity.entity} (${cloak.targetDomain}) across ${cloak.requestCount} requests.`
       },
       partialFingerprints: makeFingerprint("SBL-CNAME-CLOAK", `${report.canonicalDomain}:${cloak.host}:${cloak.targetDomain}`),
       locations: makeLocation(artifactUri),

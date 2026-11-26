@@ -1041,3 +1041,62 @@ test("typing test KPI cards and table badges name what their counts measure and 
   assert.doesNotMatch(deepHtml, />2 typing test</);
   assert.match(deepHtml, /2 typing test transmissions/);
 });
+
+test("leftover wording is cleaned across ReportViewV3, SARIF, CLI help, and single-scan exit-3 stderr", async () => {
+  // 1. ReportViewV3 scope drawer & Developer Mode table avoid "keystroke probe sentinels" and "Originating Script(s)".
+  const report = makeSyntheticReportV3();
+  report.leadArm.network[1].shields.matched = true;
+  report.leadArm.network[1].shields.rule = "||analytics.tracker.example^";
+  report.leadArm.cnameCloaks = [
+    {
+      host: "metrics.shop.example",
+      cnameChain: ["metrics.shop.example", "omtrdc.net"],
+      targetDomain: "omtrdc.net",
+      entity: {
+        entity: "Adobe Analytics",
+        parentOrg: "Adobe",
+        category: "analytics",
+        region: "US",
+        confidence: "cname-uncloaked",
+        matchedDomain: "omtrdc.net"
+      },
+      shieldsMatched: false,
+      requestCount: 3
+    }
+  ];
+  const viewHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report,
+    initialScopeOpen: true,
+    initialDevMode: true
+  });
+  assert.doesNotMatch(viewHtml, /keystroke probe sentinels/i);
+  assert.match(viewHtml, /typing test values/);
+  assert.doesNotMatch(viewHtml, /Originating Script\(s\)/);
+  assert.match(viewHtml, /Recorded Script\(s\)/);
+
+  // 2. SARIF CNAME message uses "resolves via CNAME to", not "CNAME-cloaks".
+  const sarif = reportToSarifV3(report);
+  const cnameMsg = sarif.runs[0].results.find((r) => r.ruleId === "SBL-CNAME-CLOAK")?.message.text ?? "";
+  assert.doesNotMatch(cnameMsg, /CNAME-cloaks/);
+  assert.match(cnameMsg, /resolves via CNAME to/);
+
+  // 3. CLI help text and single-scan exit-3 stderr do not name a baseline when no baseline was passed.
+  let helpOut = "";
+  const helpCode = await runSblCli(["--help"], { stdout: (s) => { helpOut += s; }, stderr: () => {} });
+  assert.equal(helpCode, 0);
+  assert.match(helpOut, /3\s+Unevaluable check or baseline comparison/i);
+
+  const failedScan = makeSyntheticReportV3();
+  failedScan.leadArm.loadOutcome = "http-error";
+  failedScan.leadArm.httpStatus = 503;
+  let stderr = "";
+  const exitCode = await runSblCli(["scan", "https://shop.example/", "--fail-on", "third-parties>5"], {
+    scanImpl: async () => failedScan,
+    closeBrowserImpl: async () => {},
+    stdout: () => {},
+    stderr: (s) => { stderr += s; }
+  });
+  assert.equal(exitCode, 3);
+  assert.doesNotMatch(stderr, /Baseline comparison unevaluable/i);
+  assert.match(stderr, /Check unevaluable: insufficient evidence/i);
+});
