@@ -1,0 +1,480 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import { test } from "node:test";
+import { chromium, type Browser } from "playwright";
+import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
+import { reportToSarifV3 } from "./v3/cli/sarif";
+import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
+import { runScanArmV3 } from "./v3/scanner/run-arm";
+import { buildReportHighlightsV3 } from "./v3/scanner/summary";
+import { validateScanReportV3 } from "./v3/schema";
+
+const NO_CNAME = async () => ({ chain: [], terminated: true });
+
+async function startFixtureServer(
+  handler: http.RequestListener
+): Promise<{ server: http.Server; port: number; close: () => Promise<void> }> {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  return {
+    server,
+    port: addr.port,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve()))
+  };
+}
+
+test("v3 failure fixture: HTTP error returns http-error with no claim of absence", async (t) => {
+  const fixture = await startFixtureServer((_req, res) => {
+    res.writeHead(500, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html><body><h1>Internal Server Error</h1></body></html>");
+  });
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/error-500`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: NO_CNAME }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(report.leadArm.loadOutcome, "http-error");
+  assert.equal(report.leadArm.httpStatus, 500);
+  const highlights = buildReportHighlightsV3(report.leadArm);
+  assert.equal(highlights[0]?.id, "visit-incomplete");
+  assert.match(highlights[0]?.title ?? "", /HTTP 500/i);
+  assert.equal(highlights.some((h) => h.id === "minimal-footprint"), false);
+  const sarif = reportToSarifV3(report);
+  assert.ok(sarif.runs[0].results.some((r) => r.ruleId === "SBL-INCOMPLETE-SCAN"));
+});
+
+test("v3 failure fixture: navigation error to closed port returns navigation-error with no claim of absence", async (t) => {
+  // Reserve an ephemeral loopback port and close it immediately so navigation fails deterministically.
+  const temp = await startFixtureServer((_req, res) => {
+    res.writeHead(200);
+    res.end("ok");
+  });
+  const closedPort = temp.port;
+  await temp.close();
+  t.after(async () => {
+    await closeSharedBrowserV3();
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${closedPort}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, navigationTimeoutMs: 3_000, passiveDwellMs: 200, resolveCnameChain: NO_CNAME }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(report.leadArm.loadOutcome, "navigation-error");
+  assert.equal(report.leadArm.httpStatus, null);
+  const highlights = buildReportHighlightsV3(report.leadArm);
+  assert.equal(highlights[0]?.id, "visit-incomplete");
+  assert.equal(highlights.some((h) => h.id === "minimal-footprint"), false);
+  const sarif = reportToSarifV3(report);
+  assert.ok(sarif.runs[0].results.some((r) => r.ruleId === "SBL-INCOMPLETE-SCAN"));
+});
+
+test("v3 failure fixture: visit deadline timeout returns timeout and skips later phases", async (t) => {
+  const openResponses: http.ServerResponse[] = [];
+  const fixture = await startFixtureServer((_req, res) => {
+    openResponses.push(res);
+    // Intentionally never respond so the navigation/arm deadline fires.
+  });
+  t.after(async () => {
+    for (const r of openResponses) {
+      try {
+        r.destroy();
+      } catch {}
+    }
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/slow`,
+      scrollCheck: true,
+      activeInputProbe: true,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      navigationTimeoutMs: 700,
+      armDeadlineMs: 1_100,
+      passiveDwellMs: 200,
+      resolveCnameChain: NO_CNAME
+    }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(report.leadArm.loadOutcome, "timeout");
+  const highlights = buildReportHighlightsV3(report.leadArm);
+  assert.equal(highlights[0]?.id, "visit-incomplete");
+  assert.match(highlights[0]?.title ?? "", /timed out/i);
+  assert.equal(highlights.some((h) => h.id === "minimal-footprint"), false);
+  const sarif = reportToSarifV3(report);
+  assert.ok(sarif.runs[0].results.some((r) => r.ruleId === "SBL-INCOMPLETE-SCAN"));
+});
+
+test("v3 failure fixture: CDP Network.enable attach failure marks all network-derived probes unavailable", async (t) => {
+  const fixture = await startFixtureServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html><body><h1>Attach Failure Fixture</h1></body></html>");
+  });
+  const realBrowser = await chromium.launch({ headless: true });
+  t.after(async () => {
+    await realBrowser.close();
+    await fixture.close();
+  });
+
+  // Wrap Browser.newContext so CDP Network.enable rejects inside a real Chromium visit.
+  const wrappedBrowser = {
+    newContext: async (...args: Parameters<Browser["newContext"]>) => {
+      const ctx = await realBrowser.newContext(...args);
+      const origNewCdp = ctx.newCDPSession.bind(ctx);
+      ctx.newCDPSession = async (page) => {
+        const cdp = await origNewCdp(page);
+        const origSend = cdp.send.bind(cdp);
+        cdp.send = ((method: string, params?: Record<string, unknown>) => {
+          if (method === "Network.enable") {
+            return Promise.reject(new Error("simulated Network.enable failure"));
+          }
+          return origSend(method as never, params as never);
+        }) as typeof cdp.send;
+        return cdp;
+      };
+      return ctx;
+    }
+  } as unknown as Browser;
+
+  const { arm } = await runScanArmV3({
+    armId: "baseline",
+    label: "Baseline visit",
+    targetUrl: `http://127.0.0.1:${fixture.port}/`,
+    conditions: {
+      device: "desktop",
+      gpcEnabled: false,
+      shieldsMode: "off",
+      consentMode: "observe",
+      scrollCheck: false,
+      activeInputProbe: true,
+      policyCheck: false
+    },
+    browser: wrappedBrowser,
+    adblockEngine: null,
+    passiveDwellMs: 250,
+    resolveCnameChain: NO_CNAME
+  });
+
+  assert.equal(arm.probes.network.status, "unavailable");
+  assert.equal(arm.probes.network.reason, "network-enable-failed");
+  assert.equal(arm.probes.websockets.status, "unavailable");
+  assert.equal(arm.probes.serviceWorkers.status, "unavailable");
+  assert.equal(arm.probes.beacons.status, "unavailable");
+  assert.equal(arm.probes.cname.status, "unavailable");
+  assert.equal(arm.probes.keystrokes.status, "unavailable");
+  const highlights = buildReportHighlightsV3(arm);
+  assert.equal(highlights[0]?.id, "network-unavailable");
+  assert.equal(highlights.some((h) => h.id === "minimal-footprint"), false);
+});
+
+test("v3 failure fixture: Brave Shields blocked route stops tracker requests and excludes blocked hosts from contacted counts", async (t) => {
+  let trackerHits = 0;
+  const trackerFixture = await startFixtureServer((req, res) => {
+    if (req.url === "/fbevents.js") {
+      trackerHits += 1;
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end("window.__fbLoaded = true;");
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const pageFixture = await startFixtureServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>Shields Fixture</h1>
+      <script src="http://localhost:${trackerFixture.port}/fbevents.js"></script>
+    </body></html>`);
+  });
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await pageFixture.close();
+    await trackerFixture.close();
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${pageFixture.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false,
+      comparisons: ["shields-standard", "shields-aggressive"]
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 350, resolveCnameChain: NO_CNAME }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  // Baseline hits localhost once; both Shields arms abort the route so trackerHits stays 1.
+  assert.equal(trackerHits, 1, "only the unblocked baseline arm should reach /fbevents.js");
+  assert.equal(report.leadArm.summary.thirdPartyDomains, 1);
+  const baseFb = report.leadArm.network.find((r) => r.url.includes("/fbevents.js"));
+  assert.ok(baseFb);
+  assert.equal(baseFb.shields.matched, true);
+  assert.equal(baseFb.shields.blocked, false);
+
+  for (const armId of ["shields-standard", "shields-aggressive"]) {
+    const shieldsArm = report.comparisonArms.find((a) => a.armId === armId);
+    assert.ok(shieldsArm, `${armId} arm must be present`);
+    assert.equal(shieldsArm.loadOutcome, "ok");
+    assert.equal(shieldsArm.summary.thirdPartyDomains, 0, `${armId} must exclude blocked host from contacted 3P domains`);
+    const blockedReq = shieldsArm.network.find((r) => r.url.includes("/fbevents.js"));
+    assert.ok(blockedReq, `${armId} should record the attempted request row`);
+    assert.equal(blockedReq.shields.blocked, true, `${armId} must mark the stopped route as blocked`);
+    const delta = report.comparisons.find((c) => c.variantArmId === armId);
+    assert.ok(delta, `${armId} must emit a valid comparison delta`);
+    assert.ok(delta.shieldsBlockedCount >= 1);
+    assert.equal(delta.thirdPartyDomainsDelta, -1);
+  }
+});
+
+test("v3 failure fixture: worker request marks network coverage partial when worker attaches", async (t) => {
+  let workerFetched = false;
+  const fixture = await startFixtureServer((req, res) => {
+    if (req.url === "/worker.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(`fetch("/from-worker").then(() => postMessage("ok"));`);
+      return;
+    }
+    if (req.url === "/from-worker") {
+      workerFetched = true;
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>Worker Fixture</h1>
+      <script>new Worker("/worker.js");</script>
+    </body></html>`);
+  });
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 450, resolveCnameChain: NO_CNAME }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(workerFetched, true);
+  assert.equal(report.leadArm.probes.network.status, "partial");
+  assert.equal(report.leadArm.probes.network.reason, "worker-requests-unobserved");
+  assert.equal(report.leadArm.probes.beacons.status, "partial");
+  assert.equal(report.leadArm.probes.cname.status, "partial");
+});
+
+test("v3 failure fixture: second-layer modal with only a save button is never treated as reject-all", async (t) => {
+  const fixture = await startFixtureServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>Save-Only Consent Fixture</h1>
+      <div id="onetrust-banner-sdk" role="dialog" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:16px;">
+        <p>We use cookies and privacy partners for analytics.</p>
+        <button id="onetrust-accept-btn-handler" style="width:160px;height:44px;">Accept All</button>
+        <button id="onetrust-pc-btn-handler" style="width:160px;height:44px;">Cookie Settings</button>
+      </div>
+      <div id="ot-pc-content" style="display:none;position:fixed;top:20px;left:20px;background:#eee;padding:16px;">
+        <label><input type="checkbox" checked /> Advertising</label>
+        <button class="save-preference-btn-handler" style="width:160px;height:40px;">Save Preferences</button>
+      </div>
+      <script>
+        document.getElementById("onetrust-pc-btn-handler").addEventListener("click", () => {
+          document.getElementById("ot-pc-content").style.display = "block";
+        });
+      </script>
+    </body></html>`);
+  });
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false,
+      comparisons: ["consent-reject"]
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 300, resolveCnameChain: NO_CNAME }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  const rejectArm = report.comparisonArms.find((a) => a.armId === "consent-reject");
+  assert.ok(rejectArm);
+  assert.equal(rejectArm.consent.interaction.clicked, false);
+  assert.match(rejectArm.label, /no reject control clicked/i);
+  assert.equal(report.comparisons.length, 0, "unclicked reject arm must not emit a comparison delta");
+});
+
+test("v3 failure fixture: request cap marks network and dependent probes partial with omitted count", async (t) => {
+  const fixture = await startFixtureServer((req, res) => {
+    if (req.url?.startsWith("/asset/")) {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>Busy Page Fixture</h1>
+      <form><input type="email" name="email" style="width:200px;height:30px;" /></form>
+      <script>
+        for (let i = 0; i < 6; i++) fetch("/asset/" + i);
+      </script>
+    </body></html>`);
+  });
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/`,
+      scrollCheck: false,
+      activeInputProbe: true,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 400,
+      inputDwellMs: 250,
+      maxRequests: 3,
+      resolveCnameChain: NO_CNAME
+    }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(report.leadArm.network.length, 3);
+  assert.equal(report.leadArm.probes.network.status, "partial");
+  assert.equal(report.leadArm.probes.network.reason, "request-cap-reached");
+  assert.ok((report.leadArm.probes.network.omittedCount ?? 0) >= 3);
+  assert.equal(report.leadArm.probes.beacons.status, "partial");
+  assert.equal(report.leadArm.probes.cname.status, "partial");
+  assert.equal(report.leadArm.probes.keystrokes.status, "partial");
+  const highlights = buildReportHighlightsV3(report.leadArm);
+  assert.ok(highlights.some((h) => h.id === "partial-capture"));
+  assert.equal(highlights.some((h) => h.id === "minimal-footprint"), false);
+});
+
+test("v3 clean fixture: plain static page produces zero findings across highlights, SARIF, and CLI gates", async (t) => {
+  const fixture = await startFixtureServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en">
+      <head><title>Clean Static Page</title></head>
+      <body>
+        <h1>Plain Document</h1>
+        <p>No third-party scripts, no cookies, no storage, no beacons, and no trackers.</p>
+        <form>
+          <label for="contact-email">Newsletter</label>
+          <input id="contact-email" type="email" name="email" style="width:220px;height:32px;" />
+        </form>
+      </body>
+    </html>`);
+  });
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/`,
+      scrollCheck: true,
+      activeInputProbe: true,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 300,
+      scrollDwellMs: 250,
+      inputDwellMs: 250,
+      resolveCnameChain: NO_CNAME
+    }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  const arm = report.leadArm;
+  assert.equal(arm.loadOutcome, "ok");
+  assert.equal(arm.httpStatus, 200);
+  assert.equal(arm.probes.network.status, "complete");
+  assert.equal(arm.probes.keystrokes.status, "complete");
+  assert.equal(arm.keystrokes.fieldsTyped, 1);
+  assert.equal(arm.summary.thirdPartyDomains, 0);
+  assert.equal(arm.summary.thirdPartyRequests, 0);
+  assert.equal(arm.summary.trackingRequests, 0);
+  assert.equal(arm.summary.cookiesTotal, 0);
+  assert.equal(arm.summary.storageKeysTotal, 0);
+  assert.equal(arm.summary.beaconPlatforms, 0);
+  assert.equal(arm.summary.serverSideTaggingEndpoints, 0);
+  assert.equal(arm.summary.cnameCloaksCount, 0);
+  assert.equal(arm.summary.fingerprintKindsCount, 0);
+  assert.equal(arm.summary.keystrokeLeaksCount, 0);
+
+  const highlights = buildReportHighlightsV3(arm);
+  assert.deepEqual(
+    highlights.map((h) => h.id),
+    ["minimal-footprint"],
+    `clean page must produce no elevated findings: ${JSON.stringify(highlights)}`
+  );
+
+  const sarif = reportToSarifV3(report);
+  assert.deepEqual(
+    sarif.runs[0].results,
+    [],
+    `clean page must emit zero SARIF results: ${JSON.stringify(sarif.runs[0].results)}`
+  );
+
+  const violations = evaluateFailOnRulesV3(report, null, [
+    "keystrokes",
+    "cname",
+    "sgtm",
+    "fingerprinting",
+    "beacon-pii",
+    "third-parties>0"
+  ]);
+  assert.deepEqual(
+    violations,
+    [],
+    `clean page must pass every --fail-on gate: ${JSON.stringify(violations)}`
+  );
+});

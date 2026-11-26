@@ -85,6 +85,7 @@ export type RunArmOptionsV3 = {
   scrollDwellMs?: number;
   inputDwellMs?: number;
   armDeadlineMs?: number;
+  maxRequests?: number;
   signal?: AbortSignal;
   resolveCnameChain?: CnameResolverFnV3;
   sharedCaches?: SharedArmCachesV3;
@@ -264,7 +265,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       firstPartyHost,
       shieldsMode: options.conditions.shieldsMode,
       adblockEngine: options.adblockEngine,
-      startedAtEpochMs: startedAt
+      startedAtEpochMs: startedAt,
+      maxRequests: options.maxRequests
     });
 
     const cdpAttached = await collector.attach();

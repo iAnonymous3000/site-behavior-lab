@@ -65,6 +65,7 @@ export type ScanSiteV3Deps = {
   scrollDwellMs?: number;
   inputDwellMs?: number;
   armDeadlineMs?: number;
+  maxRequests?: number;
   signal?: AbortSignal;
 };
 
@@ -241,6 +242,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
             scrollDwellMs: deps.scrollDwellMs,
             inputDwellMs: deps.inputDwellMs,
             armDeadlineMs: deps.armDeadlineMs,
+            maxRequests: deps.maxRequests,
             signal: deps.signal,
             resolveCnameChain: deps.resolveCnameChain,
             sharedCaches

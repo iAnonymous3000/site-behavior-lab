@@ -108,6 +108,8 @@ export type CdpCollectorOptionsV3 = {
   shieldsMode: ShieldsModeV3;
   adblockEngine: AdblockEngineArg;
   startedAtEpochMs: number;
+  /** Optional override for the per-arm request cap (defaults to MAX_V3_REQUESTS). */
+  maxRequests?: number;
 };
 
 export type CollectedStorageAndCookiesV3 = {
@@ -128,6 +130,7 @@ export class CdpSessionCollectorV3 {
   private readonly shieldsMode: ShieldsModeV3;
   private readonly adblockEngine: AdblockEngineArg;
   private readonly startedAtEpochMs: number;
+  private readonly maxRequests: number;
 
   private cdp: CDPSession | null = null;
   private attachFailureReason: string | null = null;
@@ -162,6 +165,10 @@ export class CdpSessionCollectorV3 {
     this.shieldsMode = options.shieldsMode;
     this.adblockEngine = options.adblockEngine;
     this.startedAtEpochMs = options.startedAtEpochMs;
+    this.maxRequests =
+      typeof options.maxRequests === "number" && Number.isFinite(options.maxRequests) && options.maxRequests >= 1
+        ? Math.floor(options.maxRequests)
+        : MAX_V3_REQUESTS;
   }
 
   /** Recompute first-party classification when initial navigation redirects to a new domain. */
@@ -496,7 +503,7 @@ export class CdpSessionCollectorV3 {
       return;
     }
 
-    if (this.orderedRequests.length >= MAX_V3_REQUESTS) {
+    if (this.orderedRequests.length >= this.maxRequests) {
       this.omittedRequests += 1;
       return;
     }
