@@ -10,6 +10,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import net from "node:net";
 import { chromium, type Browser } from "playwright";
 import { adblockListMeta, checkAdblockDetailed, getDetailedAdblockEngine } from "../../adblock-engine";
 import { browserProcessEnvironment } from "../../browser-process-env";
@@ -75,6 +76,24 @@ const SHARED_BROWSER_IDLE_SHUTDOWN_MS = 90_000;
 let sharedBrowserPromise: Promise<Browser> | null = null;
 let sharedBrowserIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let activeScansV3 = 0;
+const sharedBrowserDevtoolsPorts = new WeakMap<Browser, number>();
+
+function reserveLoopbackPort(): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      server.close((err) => {
+        if (err) reject(err);
+        else if (port <= 0) reject(new Error("Could not reserve a loopback DevTools port."));
+        else resolve(port);
+      });
+    });
+  });
+}
 
 function scheduleSharedBrowserIdleShutdown(): void {
   if (sharedBrowserIdleTimer) clearTimeout(sharedBrowserIdleTimer);
@@ -92,19 +111,25 @@ async function acquireSharedBrowser(): Promise<Browser> {
     sharedBrowserIdleTimer = null;
   }
   if (!sharedBrowserPromise) {
-    sharedBrowserPromise = chromium.launch({
-      headless: true,
-      chromiumSandbox: chromiumSandboxEnabled(),
-      env: browserProcessEnvironment(),
-      args: [
-        "--disable-background-networking",
-        "--disable-sync",
-        "--metrics-recording-only",
-        // Block non-proxied WebRTC UDP ICE/STUN so scanned pages cannot probe
-        // RFC1918/loopback/internal container addresses outside PublicScanProxy.
-        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
-      ]
-    });
+    sharedBrowserPromise = (async () => {
+      const devtoolsPort = await reserveLoopbackPort();
+      const browser = await chromium.launch({
+        headless: true,
+        chromiumSandbox: chromiumSandboxEnabled(),
+        env: browserProcessEnvironment(),
+        args: [
+          "--disable-background-networking",
+          "--disable-sync",
+          "--metrics-recording-only",
+          // Block non-proxied WebRTC UDP ICE/STUN so scanned pages cannot probe
+          // RFC1918/loopback/internal container addresses outside PublicScanProxy.
+          "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+          `--remote-debugging-port=${devtoolsPort}`
+        ]
+      });
+      sharedBrowserDevtoolsPorts.set(browser, devtoolsPort);
+      return browser;
+    })();
     sharedBrowserPromise.catch(() => {
       sharedBrowserPromise = null;
     });
@@ -234,6 +259,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
             targetUrl,
             conditions: spec.conditions,
             browser,
+            devtoolsPort: sharedBrowserDevtoolsPorts.get(browser),
             adblockEngine,
             proxyServer: proxy?.server,
             locale: request.locale,

@@ -18,11 +18,22 @@ import {
   PAGE_SUBJECT_UNVERIFIED_STATE,
   SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_STATE
 } from "../../bot-wall-classifier";
+import {
+  DedicatedWorkerAttachSession,
+  DedicatedWorkerWitness,
+  devtoolsBrowserWebSocketUrl,
+  openDevtoolsBrowserChannel,
+  type WorkerRealmInstaller
+} from "../../devtools-worker-channel";
 import { partyKey } from "../../domain-utils";
 import {
   collectFingerprintObservationsWithCoverage,
   fingerprintObserverInitScript
 } from "../../fingerprint-observer";
+import {
+  FingerprintWorkerRealmInstaller,
+  WORKER_REALM_READOUT_SETTLE_MS
+} from "../../worker-fingerprint-realm";
 import { isTrackingCategoryV3 } from "../entity-catalog";
 import { summarizeBeaconEventsV3 } from "../probes/beacons";
 import {
@@ -78,6 +89,8 @@ export type RunArmOptionsV3 = {
   targetUrl: string;
   conditions: ArmConditionsV3;
   browser: Browser;
+  /** Optional loopback DevTools port on `browser` used to attach to paused worker realms. */
+  devtoolsPort?: number;
   adblockEngine: AdblockEngineArg;
   proxyServer?: string;
   locale?: string;
@@ -224,6 +237,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   });
 
   let collector: CdpSessionCollectorV3 | null = null;
+  let workerRealmSession: DedicatedWorkerAttachSession | null = null;
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   let deadlineExceeded = false;
   const assertNotAborted = () => {
@@ -261,6 +275,25 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     const page = await context.newPage();
+    const dedicatedWorkerWitness = new DedicatedWorkerWitness();
+    page.on("worker", (worker) => {
+      dedicatedWorkerWitness.observe(worker.url());
+    });
+    const fingerprintWorkerInstaller = new FingerprintWorkerRealmInstaller(firstPartyReg);
+    const workerRealmInstallers: WorkerRealmInstaller[] = [fingerprintWorkerInstaller];
+    if (typeof options.devtoolsPort === "number" && options.devtoolsPort > 0) {
+      try {
+        workerRealmSession = await establishWorkerRealmSessionV3(
+          context,
+          page,
+          options.devtoolsPort,
+          workerRealmInstallers
+        );
+      } catch {
+        workerRealmSession = null;
+      }
+    }
+
     collector = new CdpSessionCollectorV3({
       page,
       context,
@@ -637,8 +670,13 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const beacons = summarizeBeaconEventsV3(collector.buildBeaconInputs());
     const websockets = collector.buildWebSockets();
     const serviceWorkers = collector.buildServiceWorkers();
+    const workerReadout = fingerprintWorkerInstaller.readout({
+      session: workerRealmSession,
+      witness: dedicatedWorkerWitness,
+      settleMs: WORKER_REALM_READOUT_SETTLE_MS
+    });
     const refFp = await withEvalTimeout(
-      collectFingerprintObservationsWithCoverage(page.frames()),
+      collectFingerprintObservationsWithCoverage(page.frames(), workerReadout),
       5_000,
       null
     );
@@ -646,8 +684,20 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       refFp?.observations.detections ?? [],
       collected.fingerprintEvents
     );
+    const unreadWorkerRealms = refFp ? Math.max(0, refFp.attemptedWorkerRealms - refFp.readableWorkerRealms) : 0;
+    const unobservedServiceWorkers = serviceWorkers.length;
     if (!refFp) {
       probes.fingerprinting = { status: "partial", reason: "observer-read-timeout" };
+    } else if (unreadWorkerRealms > 0 || unobservedServiceWorkers > 0) {
+      probes.fingerprinting = {
+        status: "partial",
+        reason: "worker-fingerprinting-unobserved",
+        omittedCount:
+          unreadWorkerRealms +
+          unobservedServiceWorkers +
+          Math.max(0, refFp.attemptedFrames - refFp.readableFrames) +
+          refFp.summaryWithheldFrames
+      };
     } else if (refFp.readableFrames < refFp.attemptedFrames || refFp.summaryWithheldFrames > 0) {
       probes.fingerprinting = {
         status: "partial",
@@ -890,8 +940,48 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   } finally {
     if (deadlineTimer) clearTimeout(deadlineTimer);
     options.signal?.removeEventListener("abort", onAbort);
+    if (workerRealmSession) workerRealmSession.close();
     if (collector) await collector.detach();
     await context.close().catch(() => {});
+  }
+}
+
+async function establishWorkerRealmSessionV3(
+  context: BrowserContext,
+  page: Page,
+  devtoolsPort: number,
+  installers: readonly WorkerRealmInstaller[]
+): Promise<DedicatedWorkerAttachSession> {
+  const targetSession = await context.newCDPSession(page);
+  let pageTargetId: string;
+  let browserContextId: string;
+  try {
+    const info = (await targetSession.send("Target.getTargetInfo")) as {
+      targetInfo?: { targetId?: unknown; browserContextId?: unknown };
+    };
+    const targetId = info.targetInfo?.targetId;
+    const contextId = info.targetInfo?.browserContextId;
+    if (typeof targetId !== "string" || targetId.length === 0) {
+      throw new Error("Measured page target id was unavailable.");
+    }
+    if (typeof contextId !== "string" || contextId.length === 0) {
+      throw new Error("Measured page browser context id was unavailable.");
+    }
+    pageTargetId = targetId;
+    browserContextId = contextId;
+  } finally {
+    await targetSession.detach().catch(() => {});
+  }
+  const wsUrl = await devtoolsBrowserWebSocketUrl(devtoolsPort);
+  const channel = await openDevtoolsBrowserChannel(wsUrl);
+  const session = new DedicatedWorkerAttachSession(channel, installers);
+  try {
+    await session.watchSharedWorkers(browserContextId);
+    await session.attachToPage(pageTargetId);
+    return session;
+  } catch (error) {
+    session.close();
+    throw error;
   }
 }
 

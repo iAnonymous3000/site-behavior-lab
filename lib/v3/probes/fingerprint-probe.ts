@@ -298,10 +298,16 @@ export function mergeReferenceFingerprintDetectionsV3(
           e.api !== "offscreen2d.measureText"
       );
       const meta = collectRawEventMeta(matched);
+      const inferredRealms: FingerprintRealmV3[] =
+        meta.realms.length > 0
+          ? meta.realms
+          : ref.evidence.readApis.some((api) => /offscreen/i.test(api))
+            ? ["dedicated-worker"]
+            : ["main"];
       detections.push({
         kind: "canvas",
         count: ref.count,
-        realms: meta.realms.length > 0 ? meta.realms : ["main"],
+        realms: inferredRealms,
         apis: [...new Set([...ref.evidence.readApis, ...meta.apis])].sort(),
         scriptDomains: meta.scriptDomains,
         evidence: {

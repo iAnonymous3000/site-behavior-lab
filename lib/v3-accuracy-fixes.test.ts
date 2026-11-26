@@ -1112,6 +1112,85 @@ test("comparison arms keep their intervention labels when the lead arm uses a co
   }
 });
 
+test("dedicated worker OffscreenCanvas fingerprinting reaches the report through the reference observer, and unobserved workers mark fingerprinting partial", async (t) => {
+  const server = http.createServer((req, res) => {
+    if (req.url === "/fp-worker.js") {
+      res.writeHead(200, { "content-type": "application/javascript; charset=utf-8" });
+      res.end(`
+        (async () => {
+          const canvas = new OffscreenCanvas(240, 60);
+          const ctx = canvas.getContext("2d");
+          ctx.font = "16px sans-serif";
+          ctx.fillText("WorkerFingerprintSample0123456789", 10, 30);
+          await canvas.convertToBlob();
+          postMessage("done");
+        })();
+      `);
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><head><title>Worker Canvas Fixture</title></head><body>
+      <h1>Worker Canvas Fixture</h1>
+      <script>
+        const w = new Worker("/fp-worker.js");
+        w.onmessage = () => { window.__workerCanvasDone = true; };
+      </script>
+    </body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const baseUrl = `http://127.0.0.1:${addr.port}/`;
+  const plainBrowser = await chromium.launch({ headless: true });
+
+  t.after(async () => {
+    await plainBrowser.close();
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  // 1. Default shared browser reads the reference fingerprint observer in dedicated workers too.
+  const report = await scanSiteV3(
+    {
+      url: baseUrl,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 500,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+
+  const canvasDetection = report.leadArm.fingerprinting.find((d) => d.kind === "canvas");
+  assert.ok(
+    canvasDetection,
+    `expected dedicated worker OffscreenCanvas fingerprinting to reach leadArm.fingerprinting, got ${JSON.stringify(report.leadArm.fingerprinting)}`
+  );
+  assert.equal(report.leadArm.probes.fingerprinting.status, "complete");
+
+  // 2. When a browser has no DevTools worker channel, a running worker marks fingerprinting partial.
+  const fallbackReport = await scanSiteV3(
+    {
+      url: baseUrl,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    {
+      browser: plainBrowser,
+      allowLoopbackFixture: true,
+      passiveDwellMs: 500,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  assert.equal(fallbackReport.leadArm.probes.fingerprinting.status, "partial");
+  assert.equal(fallbackReport.leadArm.probes.fingerprinting.reason, "worker-fingerprinting-unobserved");
+});
+
 
 
 
