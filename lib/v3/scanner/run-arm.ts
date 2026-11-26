@@ -442,8 +442,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         name: "passive-load",
         startedAtMs: passiveStart,
         endedAtMs: Date.now() - startedAt,
-        status: loadOutcome === "ok" ? "completed" : "partial",
-        ...(passivePhaseReason ? { reason: passivePhaseReason } : loadOutcome !== "ok" ? { reason: loadOutcome } : {})
+        status: !deadlineExceeded && loadOutcome === "ok" ? "completed" : "partial",
+        ...(deadlineExceeded
+          ? { reason: "arm-deadline-exceeded" }
+          : passivePhaseReason
+            ? { reason: passivePhaseReason }
+            : loadOutcome !== "ok"
+              ? { reason: loadOutcome }
+              : {})
       });
     } catch (err) {
       assertNotAborted();
@@ -475,16 +481,21 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           name: "consent-choice",
           startedAtMs: consentStart,
           endedAtMs: Date.now() - startedAt,
-          status: "completed"
+          status: deadlineExceeded ? "partial" : "completed",
+          ...(deadlineExceeded ? { reason: "arm-deadline-exceeded" } : {})
         });
       } catch {
         assertNotAborted();
-        probes.consent = { status: "partial", reason: "consent-probe-error" };
+        probes.consent = {
+          status: "partial",
+          reason: deadlineExceeded ? "arm-deadline-exceeded" : "consent-probe-error"
+        };
         phases.push({
           name: "consent-choice",
           startedAtMs: consentStart,
           endedAtMs: Date.now() - startedAt,
-          status: "partial"
+          status: "partial",
+          ...(deadlineExceeded ? { reason: "arm-deadline-exceeded" } : {})
         });
       }
     } else {
@@ -511,7 +522,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           name: "scroll-interaction",
           startedAtMs: scrollStart,
           endedAtMs: Date.now() - startedAt,
-          status: "completed"
+          status: deadlineExceeded ? "partial" : "completed",
+          ...(deadlineExceeded ? { reason: "arm-deadline-exceeded" } : {})
         });
       } catch {
         assertNotAborted();
@@ -519,7 +531,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           name: "scroll-interaction",
           startedAtMs: scrollStart,
           endedAtMs: Date.now() - startedAt,
-          status: "partial"
+          status: "partial",
+          ...(deadlineExceeded ? { reason: "arm-deadline-exceeded" } : {})
         });
       }
     } else {
@@ -601,8 +614,12 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
             name: "active-input",
             startedAtMs: inputStart,
             endedAtMs: Date.now() - startedAt,
-            status: readbackFailedFrames > 0 ? "partial" : "completed",
-            ...(readbackFailedFrames > 0 ? { reason: "input-readback-failed" } : {})
+            status: deadlineExceeded || readbackFailedFrames > 0 ? "partial" : "completed",
+            ...(deadlineExceeded
+              ? { reason: "arm-deadline-exceeded" }
+              : readbackFailedFrames > 0
+                ? { reason: "input-readback-failed" }
+                : {})
           });
         } else {
           const skipReason = readbackFailedFields > 0 ? "input-readback-failed" : "no-eligible-input-fields";
@@ -880,7 +897,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           name: "policy-check",
           startedAtMs: policyStart,
           endedAtMs: Date.now() - startedAt,
-          status: policy ? "completed" : "partial"
+          status: !deadlineExceeded && policy ? "completed" : "partial",
+          ...(deadlineExceeded ? { reason: "arm-deadline-exceeded" } : {})
         });
       } catch {
         assertNotAborted();

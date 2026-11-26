@@ -495,3 +495,155 @@ test("v3 clean fixture: plain static page produces zero findings across highligh
     `clean page must pass every --fail-on gate: ${JSON.stringify(violations)}`
   );
 });
+
+test("v3 failure fixture: arm deadline firing after an HTTP 200 load records timeout, skips later phases, marks probes partial, and drops comparisons", async (t) => {
+  const fixture = await startFixtureServer((req, res) => {
+    if (req.url === "/app.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end("document.cookie = 'sbl_post_load=1; path=/';");
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Set-Cookie": "sbl_server_cookie=1; Path=/"
+    });
+    res.end(`<!doctype html><html lang="en"><head><title>Post-Load Deadline Fixture</title></head>
+      <body style="min-height: 2400px;">
+        <h1>Post-Load Deadline Fixture</h1>
+        <form><input type="email" name="email" style="width:200px;height:30px;" /></form>
+        <script src="/app.js"></script>
+      </body></html>`);
+  });
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+
+  // Page completes passive-load (HTTP 200) cleanly in ~500ms; armDeadlineMs fires mid-scroll during scrollDwellMs.
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/`,
+      scrollCheck: true,
+      activeInputProbe: true,
+      policyCheck: true,
+      comparisons: ["gpc"]
+    },
+    {
+      allowLoopbackFixture: true,
+      navigationTimeoutMs: 5_000,
+      passiveDwellMs: 250,
+      scrollDwellMs: 1_500,
+      inputDwellMs: 800,
+      armDeadlineMs: 1_500,
+      resolveCnameChain: NO_CNAME
+    }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(report.leadArm.httpStatus, 200, "page must have completed HTTP 200 navigation before deadline fired");
+  const passivePhase = report.leadArm.phases.find((p) => p.name === "passive-load");
+  assert.equal(passivePhase?.status, "completed", "passive-load must complete before post-load deadline fires");
+  assert.equal(report.leadArm.loadOutcome, "timeout", "deadline firing after HTTP 200 must record loadOutcome timeout");
+  assert.equal(report.leadArm.probes.network.status, "partial");
+  assert.equal(report.leadArm.probes.network.reason, "arm-deadline-exceeded");
+  assert.equal(report.leadArm.probes.cookies.status, "partial");
+  assert.equal(report.leadArm.probes.cookies.reason, "arm-deadline-exceeded");
+  const scrollPhase = report.leadArm.phases.find((p) => p.name === "scroll-interaction");
+  assert.ok(scrollPhase, "expected scroll-interaction phase record");
+  assert.equal(scrollPhase.status, "partial", "scroll phase interrupted by arm deadline must be marked partial");
+  assert.equal(scrollPhase.reason, "arm-deadline-exceeded");
+  const inputPhase = report.leadArm.phases.find((p) => p.name === "active-input");
+  assert.equal(inputPhase?.status, "skipped");
+  assert.equal(inputPhase?.reason, "arm-deadline-exceeded");
+  assert.equal(report.comparisons.length, 0, "comparison deltas must be dropped when an arm times out after load");
+
+  const highlights = buildReportHighlightsV3(report.leadArm);
+  assert.equal(highlights[0]?.id, "visit-incomplete");
+  assert.match(highlights[0]?.title ?? "", /timed out/i);
+  assert.equal(highlights.some((h) => h.id === "minimal-footprint"), false);
+  const sarif = reportToSarifV3(report);
+  assert.ok(sarif.runs[0].results.some((r) => r.ruleId === "SBL-INCOMPLETE-SCAN"));
+});
+
+test("v3 failure fixture: plain HTTP 403 returns http-error with no claim of absence", async (t) => {
+  const fixture = await startFixtureServer((_req, res) => {
+    res.writeHead(403, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(
+      "<!doctype html><html lang='en'><head><title>Forbidden</title></head><body><h1>403 Forbidden</h1><p>You do not have permission to access this resource.</p></body></html>"
+    );
+  });
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/restricted`,
+      scrollCheck: false,
+      activeInputProbe: true,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: NO_CNAME }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(report.leadArm.httpStatus, 403);
+  assert.equal(report.leadArm.loadOutcome, "http-error");
+  assert.equal(report.leadArm.probes.consent.status, "skipped");
+  assert.equal(report.leadArm.probes.keystrokes.status, "skipped");
+  const highlights = buildReportHighlightsV3(report.leadArm);
+  assert.equal(highlights[0]?.id, "visit-incomplete");
+  assert.match(highlights[0]?.title ?? "", /HTTP 403/i);
+  assert.equal(highlights.some((h) => h.id === "minimal-footprint"), false);
+  const sarif = reportToSarifV3(report);
+  assert.ok(sarif.runs[0].results.some((r) => r.ruleId === "SBL-INCOMPLETE-SCAN"));
+  const gate = evaluateFailOnRulesV3(report, null, ["third-parties>0"]);
+  assert.equal(gate.length, 1);
+  assert.equal(gate[0].kind, "insufficient-evidence");
+});
+
+test("v3 failure fixture: HTTP 403 with a challenge body returns bot-wall rather than generic http-error", async (t) => {
+  const fixture = await startFixtureServer((_req, res) => {
+    res.writeHead(403, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en">
+      <head><title>Storefront</title></head>
+      <body>
+        <h1>Please verify you are a human</h1>
+        <p>Press &amp; Hold to confirm you are a human (and not a bot).</p>
+      </body>
+    </html>`);
+  });
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/`,
+      scrollCheck: false,
+      activeInputProbe: true,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: NO_CNAME }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(report.leadArm.httpStatus, 403);
+  assert.equal(report.leadArm.loadOutcome, "bot-wall");
+  assert.equal(report.leadArm.probes.consent.status, "skipped");
+  assert.equal(report.leadArm.probes.keystrokes.status, "skipped");
+  const highlights = buildReportHighlightsV3(report.leadArm);
+  assert.equal(highlights[0]?.id, "visit-incomplete");
+  assert.match(highlights[0]?.title ?? "", /challenge or block page/i);
+  assert.equal(highlights.some((h) => h.id === "minimal-footprint"), false);
+  const sarif = reportToSarifV3(report);
+  assert.ok(sarif.runs[0].results.some((r) => r.ruleId === "SBL-INCOMPLETE-SCAN"));
+  const gate = evaluateFailOnRulesV3(report, null, ["third-parties>0"]);
+  assert.equal(gate.length, 1);
+  assert.equal(gate[0].kind, "insufficient-evidence");
+});
