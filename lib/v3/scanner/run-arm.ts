@@ -2,8 +2,8 @@
  * Single-arm execution engine for Site Behavior Lab v3.
  *
  * Runs one isolated BrowserContext with:
- *  - Flattened CDP telemetry collector (O(1) network, WebSockets, SW, cookies,
- *    IndexedDB, CacheStorage, initiator call stacks)
+ *  - Page CDP telemetry collector (network, WebSockets, Service Worker registrations,
+ *    cookies, IndexedDB, CacheStorage, initiator call stacks)
  *  - Optional Shields request interception (Standard vs Aggressive + $removeparam)
  *  - Optional GPC header + `navigator.globalPrivacyControl = true`
  *  - Persisted phases: passive-load -> consent-choice -> scroll-interaction ->
@@ -596,6 +596,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // Build network, beacons, websockets, service workers, fingerprinting
     const network = collector.buildNetworkRequests(finalUrl);
     const omittedRequests = collector.getOmittedRequestCount();
+    const observedWorkers = collector.getObservedWorkerCount();
     if (omittedRequests > 0 && probes.network.status !== "unavailable") {
       probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: omittedRequests };
       if (probes.beacons.status === "complete") {
@@ -606,6 +607,17 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       }
       if (probes.keystrokes.status === "complete") {
         probes.keystrokes = { status: "partial", reason: "request-cap-reached" };
+      }
+    } else if (observedWorkers > 0 && probes.network.status === "complete") {
+      probes.network = { status: "partial", reason: "worker-requests-unobserved" };
+      if (probes.beacons.status === "complete") {
+        probes.beacons = { status: "partial", reason: "worker-requests-unobserved" };
+      }
+      if (probes.cname.status === "complete") {
+        probes.cname = { status: "partial", reason: "worker-requests-unobserved" };
+      }
+      if (probes.keystrokes.status === "complete") {
+        probes.keystrokes = { status: "partial", reason: "worker-requests-unobserved" };
       }
     }
     const omittedWs = collector.getOmittedWebSocketCount();

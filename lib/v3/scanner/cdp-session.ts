@@ -1,17 +1,20 @@
 /**
- * Single flattened CDP session collector for Site Behavior Lab v3.
+ * Page-level CDP session collector for Site Behavior Lab v3.
  *
- * Replaces ~6,000 LOC of Playwright-fighting worker-CDP race machinery with
- * one clean flattened CDP target collector that observes:
- *  - Main page, OOPIFs, Dedicated Workers, SharedWorkers, and Service Workers
- *  - O(1) Map-indexed network requests, redirects, allowlisted headers, and
- *    initiator call stacks
+ * Uses one Playwright page `CDPSession` to observe:
+ *  - Page network requests, redirects, allowlisted headers, and initiator call stacks
  *  - WebSocket connections, frame counts, byte totals, and transient outgoing
- *    frames for active keystroke-exfiltration detection
- *  - Service Worker registrations
- *  - CDP `Storage.getCookies` (exact TTL + CHIPS `partitionKey`)
- *  - CDP `IndexedDB` and `CacheStorage` inventories across all frame origins
- *  - Main/iframe/worker fingerprint telemetry snapshots
+ *    frames for the typing test
+ *  - Service Worker registrations (`ServiceWorker.workerRegistrationUpdated` /
+ *    `workerVersionUpdated`)
+ *  - CDP `Storage.getCookies` (TTL and CHIPS `partitionKey`)
+ *  - CDP `IndexedDB` and `CacheStorage` inventories across accessible frame origins
+ *  - Document and Playwright-accessible worker telemetry snapshots
+ *
+ * Child worker targets (Dedicated Workers, SharedWorkers, Service Workers) do
+ * not get separate `Network.enable` sessions here; when any worker attaches
+ * during a visit, `getObservedWorkerCount()` reports it so the scanner marks
+ * network coverage partial (`worker-requests-unobserved`).
  */
 
 import type { BrowserContext, CDPSession, Page } from "playwright";
@@ -145,6 +148,7 @@ export class CdpSessionCollectorV3 {
   private readonly swScopeByRegistrationId = new Map<string, string>();
   private readonly serviceWorkers = new Map<string, ServiceWorkerRecordV3>();
   private readonly attachedWorkers = new Map<string, AttachedWorkerSession>();
+  private observedWorkerCount = 0;
   private readonly workerTelemetry: RawFingerprintEventV3[] = [];
   private readonly firstSeenCookiePhase = new Map<string, ScanPhaseName>();
   private readonly firstSeenStoragePhase = new Map<string, ScanPhaseName>();
@@ -292,6 +296,10 @@ export class CdpSessionCollectorV3 {
     return this.omittedWebSockets;
   }
 
+  getObservedWorkerCount(): number {
+    return this.observedWorkerCount + this.serviceWorkers.size;
+  }
+
   async attach(): Promise<boolean> {
     this.attachFailureReason = null;
     this.bindPlaywrightWorkerHooks();
@@ -329,6 +337,7 @@ export class CdpSessionCollectorV3 {
     ) => {
       if (this.instrumentedWorkers.has(worker)) return;
       this.instrumentedWorkers.add(worker);
+      this.observedWorkerCount += 1;
       void worker.evaluate(buildFingerprintInitScriptV3(realm)).catch(() => {});
     };
 
@@ -372,6 +381,7 @@ export class CdpSessionCollectorV3 {
             : type === "service_worker"
               ? "service-worker"
               : "dedicated-worker";
+        this.observedWorkerCount += 1;
         this.attachedWorkers.set(sessionId, { sessionId, targetType: type, realm });
       }
     });

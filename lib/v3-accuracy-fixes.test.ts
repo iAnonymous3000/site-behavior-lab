@@ -842,6 +842,66 @@ test("Shields marks blocked only when stopped, excludes blocked rows from contac
   assert.equal(reportViewSource.includes('"Block (Agg)"'), false);
 });
 
+test("worker requests are either captured or mark network coverage partial when a worker attaches", async (t) => {
+  let workerPingHit = false;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/w.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(`
+        fetch("/worker-ping").then(() => postMessage("done")).catch(() => postMessage("err"));
+      `);
+      return;
+    }
+    if (req.url === "/worker-ping") {
+      workerPingHit = true;
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>Worker Fixture</h1>
+      <script>
+        const w = new Worker("/w.js");
+        w.onmessage = () => { window.__workerDone = true; };
+      </script>
+    </body></html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 500, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+
+  assert.equal(workerPingHit, true, "fixture worker must actually send /worker-ping");
+  const capturedWorkerPing = report.leadArm.network.some((r) => r.url.includes("/worker-ping"));
+  const markedPartialForWorker =
+    report.leadArm.probes.network.status === "partial" &&
+    (report.leadArm.probes.network.reason ?? "").includes("worker");
+  assert.ok(
+    capturedWorkerPing || markedPartialForWorker,
+    `worker fetch /worker-ping was neither captured nor disclosed via partial network probe: status=${report.leadArm.probes.network.status}, reason=${report.leadArm.probes.network.reason ?? "none"}`
+  );
+  if (!capturedWorkerPing) {
+    assert.equal(report.leadArm.probes.beacons.status, "partial");
+    assert.equal(report.leadArm.probes.cname.status, "partial");
+    const highlights = buildReportHighlightsV3(report.leadArm);
+    assert.ok(highlights.some((h) => h.id === "partial-capture"));
+  }
+});
+
 
 
 
