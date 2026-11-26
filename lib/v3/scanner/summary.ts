@@ -238,6 +238,7 @@ export function formatCountWithCoverageV3(count: number, incomplete: boolean): s
 export function canCompareArmsV3(baseline: ScanArmV3, variant: ScanArmV3): boolean {
   if (baseline.loadOutcome !== "ok" || variant.loadOutcome !== "ok") return false;
   if (baseline.probes.network.status !== "complete" || variant.probes.network.status !== "complete") return false;
+  if (baseline.conditions.consentMode !== "observe" && !baseline.consent.interaction.clicked) return false;
   if (variant.conditions.consentMode !== "observe" && !variant.consent.interaction.clicked) return false;
   return true;
 }

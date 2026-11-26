@@ -445,6 +445,10 @@ export function summarizeBeaconEventsV3(inputs: readonly BeaconInputV3[]): Beaco
     const decoded = decodeBeaconRequestV3(input);
     if (!decoded) continue;
     const key = `${decoded.platform}|${decoded.endpointHost}`;
+    const phaseGcm: GoogleConsentModeSignalV3[] = decoded.consentModeSignals.map((gcm) => ({
+      ...gcm,
+      phase: input.phase
+    }));
     const existing = groups.get(key);
     if (existing) {
       existing.requests += 1;
@@ -454,14 +458,14 @@ export function summarizeBeaconEventsV3(inputs: readonly BeaconInputV3[]): Beaco
       for (const ev of decoded.events) addUnique(existing.events, ev);
       for (const sd of decoded.scrollDepths) addUnique(existing.scrollDepths, sd);
       for (const id of decoded.identifierCategories) addUnique(existing.identifierCategories, id);
-      for (const gcm of decoded.consentModeSignals) {
+      for (const gcm of phaseGcm) {
         if (!existing.consentModeSignals.some((c) => JSON.stringify(c) === JSON.stringify(gcm))) {
           existing.consentModeSignals.push(gcm);
         }
       }
     } else {
       const dedupedGcm: GoogleConsentModeSignalV3[] = [];
-      for (const gcm of decoded.consentModeSignals) {
+      for (const gcm of phaseGcm) {
         if (!dedupedGcm.some((c) => JSON.stringify(c) === JSON.stringify(gcm))) {
           dedupedGcm.push(gcm);
         }

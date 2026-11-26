@@ -12,6 +12,8 @@ import {
 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
+import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
+import { evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { CdpSessionCollectorV3 } from "./v3/scanner/cdp-session";
@@ -219,4 +221,103 @@ test("failed, partial, challenge, and Network.enable-failed visits never claim a
   );
   assert.match(challengeReport.highlights[0]?.title ?? "", /challenge|block/i);
 });
+
+test("consent verification judges only post-click signals, refuses save-only buttons as reject, and labels arms by what was clicked", async (t) => {
+  // 1. Pre-click denied (passive-load) + post-click granted (consent-choice) on same GA4 endpoint
+  //    MUST preserve phase per signal and verify Accept All (never "contradicted").
+  const beacons = summarizeBeaconEventsV3([
+    {
+      url: "https://www.google-analytics.com/g/collect?v=2&tid=G-TEST1&en=page_view&gcs=G100",
+      thirdParty: true,
+      phase: "passive-load"
+    },
+    {
+      url: "https://www.google-analytics.com/g/collect?v=2&tid=G-TEST1&en=user_engagement&gcs=G111",
+      thirdParty: true,
+      phase: "consent-choice"
+    }
+  ]);
+  assert.equal(beacons.length, 1);
+  assert.equal(beacons[0].consentModeSignals.length, 2);
+  assert.equal(beacons[0].consentModeSignals.some((s) => s.gcs === "G100" && Reflect.get(s, "phase") === "passive-load"), true);
+  assert.equal(beacons[0].consentModeSignals.some((s) => s.gcs === "G111" && Reflect.get(s, "phase") === "consent-choice"), true);
+
+  const verification = evaluateConsentVerificationV3({
+    mode: "accept-all",
+    clicked: true,
+    apis: {
+      tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
+      gpp: { present: false, applicableSections: [], gppStringPresent: false },
+      usp: { present: false, uspString: null }
+    },
+    googleConsentMode: beacons[0].consentModeSignals,
+    rawCmpCookies: []
+  });
+  assert.equal(verification.consistency, "verified");
+
+  // 2. Live fixture with a 2nd-layer modal that ONLY has "Save preferences" (plus pre-ticked marketing)
+  //    MUST NOT click Save as Reject All, MUST label arm as no reject control clicked, and MUST drop its delta.
+  const server = http.createServer((req, res) => {
+    const url = req.url ?? "/";
+    if (url === "/" || url.startsWith("/?")) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html>
+<html lang="en">
+<head><title>Save-Only Consent Modal Fixture</title></head>
+<body>
+  <h1>Store</h1>
+  <div id="cookie-banner" role="dialog" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:16px;">
+    <p>We use cookies for analytics and privacy preferences.</p>
+    <button id="onetrust-accept-btn-handler" style="width:160px;height:40px;">Accept All</button>
+    <button id="onetrust-pc-btn-handler" style="width:160px;height:40px;">Cookie Settings</button>
+  </div>
+  <div id="pref-modal" style="display:none;position:fixed;top:20px;left:20px;background:#eee;padding:16px;">
+    <label><input type="checkbox" checked /> Marketing cookies</label>
+    <button class="save-preference-btn-handler" style="width:160px;height:40px;">Save preferences</button>
+  </div>
+  <script>
+    document.getElementById("onetrust-pc-btn-handler").addEventListener("click", () => {
+      document.getElementById("pref-modal").style.display = "block";
+    });
+    document.querySelector(".save-preference-btn-handler").addEventListener("click", () => {
+      window.__saveWasClicked = true;
+    });
+  </script>
+</body>
+</html>`);
+      return;
+    }
+    res.writeHead(204);
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false,
+      comparisons: ["consent-reject"]
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 300, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+
+  const rejectArm = report.comparisonArms.find((a) => a.armId === "consent-reject");
+  assert.ok(rejectArm);
+  assert.equal(rejectArm.consent.interaction.clicked, false, "Save preferences must not count as Reject All clicked");
+  assert.match(rejectArm.label, /no reject control clicked/i);
+  assert.equal(
+    report.comparisons.some((c) => c.variantArmId === "consent-reject"),
+    false,
+    "comparison delta must be dropped when no reject control was clicked"
+  );
+});
+
 

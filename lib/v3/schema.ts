@@ -232,6 +232,8 @@ export type GoogleConsentModeSignalV3 = {
   analyticsStorage: "granted" | "denied" | "unknown";
   adUserData?: "granted" | "denied" | "unknown";
   adPersonalization?: "granted" | "denied" | "unknown";
+  /** Visit phase in which the request carrying this consent signal was sent. */
+  phase?: ScanPhaseName;
 };
 
 export type BeaconEventSummaryV3 = {

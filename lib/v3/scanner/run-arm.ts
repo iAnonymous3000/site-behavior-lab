@@ -563,11 +563,10 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           })
         : [];
 
-    // Complete consent verification with post-consent Google Consent Mode beacons & CMP cookies
-    const relevantGcmBeacons = consent.interaction.clicked
-      ? beacons.filter((b) => b.phases.some((p) => p !== "passive-load"))
-      : beacons;
-    const allGcm = relevantGcmBeacons.flatMap((b) => b.consentModeSignals);
+    // Complete consent verification with post-click Google Consent Mode signals & CMP cookies
+    const allGcm = consent.interaction.clicked
+      ? beacons.flatMap((b) => b.consentModeSignals.filter((sig) => sig.phase !== "passive-load"))
+      : beacons.flatMap((b) => b.consentModeSignals);
     if (!consent.banner.cmp) {
       consent.banner.cmp = detectCmpFromDomainsAndCookies(
         network.map((r) => r.domain),
@@ -698,10 +697,27 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       consent
     });
 
+    let effectiveLabel = options.label;
+    if (options.conditions.consentMode === "accept-all") {
+      effectiveLabel =
+        loadOutcome !== "ok"
+          ? `Consent: Accept All requested (${loadOutcome})`
+          : consent.interaction.clicked
+            ? "Consent: Accept All clicked"
+            : "Consent: Accept All requested (no accept control clicked)";
+    } else if (options.conditions.consentMode === "reject-all") {
+      effectiveLabel =
+        loadOutcome !== "ok"
+          ? `Consent: Reject All requested (${loadOutcome})`
+          : consent.interaction.clicked
+            ? "Consent: Reject All clicked"
+            : "Consent: Reject All requested (no reject control clicked)";
+    }
+
     return {
       arm: {
         armId: options.armId,
-        label: options.label,
+        label: effectiveLabel,
         conditions: options.conditions,
         finalUrl,
         httpStatus,
@@ -956,11 +972,11 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
             }
           }
         }
-        const REJECT_OR_SAVE = /^(reject all|refuse all|decline all|confirm my choices|save preferences|save settings|save & exit)$/i;
+        const EXPLICIT_REJECT = /^(reject all|refuse all|decline all|deny all|reject non-essential|necessary only|essential only)$/i;
         for (const btn of queryAllRoots("button").slice(0, 150)) {
           if (!isVisible(btn)) continue;
           const text = (btn.innerText || "").trim();
-          if (REJECT_OR_SAVE.test(text)) {
+          if (EXPLICIT_REJECT.test(text)) {
             btn.click();
             return { clicked: true, selector: undefined as string | undefined, matchedText: text };
           }

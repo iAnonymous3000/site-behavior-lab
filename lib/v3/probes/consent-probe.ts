@@ -28,56 +28,56 @@ export const CMP_RULES_V3: readonly CmpRuleV3[] = [
     accept: ["#onetrust-accept-btn-handler", "#accept-recommended-btn-handler"],
     reject: ["#onetrust-reject-all-handler"],
     settings: ["#onetrust-pc-btn-handler", ".cookie-setting-link"],
-    secondLayerReject: [".ot-pc-refuse-all-handler", ".save-preference-btn-handler"]
+    secondLayerReject: [".ot-pc-refuse-all-handler"]
   },
   {
     cmp: "Cookiebot",
     accept: ["#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll", "#CybotCookiebotDialogBodyButtonAccept"],
     reject: ["#CybotCookiebotDialogBodyLevelButtonLevelOptinDeclineAll", "#CybotCookiebotDialogBodyButtonDecline"],
     settings: ["#CybotCookiebotDialogBodyEdgeMoreDetailsLink", "#CybotCookiebotDialogBodyButtonDetails"],
-    secondLayerReject: ["#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowallSelection"]
+    secondLayerReject: ["#CybotCookiebotDialogBodyLevelButtonLevelOptinDeclineAll", "#CybotCookiebotDialogBodyButtonDecline"]
   },
   {
     cmp: "Didomi",
     accept: ["#didomi-notice-agree-button"],
     reject: ["#didomi-notice-disagree-button", ".didomi-continue-without-agreeing"],
     settings: ["#didomi-notice-learn-more-button"],
-    secondLayerReject: [".didomi-components-button--secondary", "button[aria-label*='Disagree' i]"]
+    secondLayerReject: ["button[aria-label*='Disagree' i]", ".didomi-continue-without-agreeing"]
   },
   {
     cmp: "Usercentrics",
     accept: ["[data-testid='uc-accept-all-button']"],
     reject: ["[data-testid='uc-deny-all-button']"],
     settings: ["[data-testid='uc-customize-button']"],
-    secondLayerReject: ["[data-testid='uc-deny-all-button']", "[data-testid='uc-save-button']"]
+    secondLayerReject: ["[data-testid='uc-deny-all-button']"]
   },
   {
     cmp: "TrustArc",
     accept: ["#truste-consent-button", "#truste-consent-track .call", ".truste_box_overlay .call", ".pdynamicbutton .call"],
     reject: ["#truste-consent-required"],
     settings: ["#truste-show-consent"],
-    secondLayerReject: [".rejectAll", ".pdynamicbutton .shp"]
+    secondLayerReject: [".rejectAll", "#truste-consent-required"]
   },
   {
     cmp: "Sourcepoint",
     accept: [".sp_choice_type_11", ".message-button.sp_choice_type_ACCEPT_ALL"],
     reject: [".sp_choice_type_13", ".message-button.sp_choice_type_REJECT_ALL"],
     settings: [".sp_choice_type_12"],
-    secondLayerReject: [".sp_choice_type_13", ".sp_choice_type_SAVE_AND_EXIT"]
+    secondLayerReject: [".sp_choice_type_13", ".message-button.sp_choice_type_REJECT_ALL"]
   },
   {
     cmp: "CookieYes",
     accept: ["[data-cky-tag='accept-button']", ".cky-btn-accept"],
     reject: ["[data-cky-tag='reject-button']", ".cky-btn-reject"],
     settings: ["[data-cky-tag='settings-button']", ".cky-btn-customize"],
-    secondLayerReject: ["[data-cky-tag='detail-reject-button']", "[data-cky-tag='detail-save-button']"]
+    secondLayerReject: ["[data-cky-tag='detail-reject-button']", "[data-cky-tag='reject-button']"]
   },
   {
     cmp: "Osano",
     accept: [".osano-cm-accept-all", ".osano-cm-accept"],
     reject: [".osano-cm-denyAll", ".osano-cm-deny"],
     settings: [".osano-cm-manage"],
-    secondLayerReject: [".osano-cm-save"]
+    secondLayerReject: [".osano-cm-denyAll", ".osano-cm-deny"]
   },
   {
     cmp: "Quantcast Choice",
@@ -91,28 +91,28 @@ export const CMP_RULES_V3: readonly CmpRuleV3[] = [
     accept: [".cmplz-accept"],
     reject: [".cmplz-deny"],
     settings: [".cmplz-view-preferences"],
-    secondLayerReject: [".cmplz-save-preferences"]
+    secondLayerReject: [".cmplz-deny"]
   },
   {
     cmp: "Iubenda",
     accept: [".iubenda-cs-accept-btn"],
     reject: [".iubenda-cs-reject-btn"],
     settings: [".iubenda-cs-customize-btn"],
-    secondLayerReject: [".iubenda-cs-reject-btn", "#iubFooterBtn"]
+    secondLayerReject: [".iubenda-cs-reject-btn"]
   },
   {
     cmp: "Termly",
     accept: ["[data-tid='banner-accept']"],
     reject: ["[data-tid='banner-decline']"],
     settings: ["[data-tid='banner-preferences']"],
-    secondLayerReject: ["[data-tid='preferences-save']"]
+    secondLayerReject: ["[data-tid='banner-decline']"]
   },
   {
     cmp: "ConsentManager",
     accept: [".cmpboxbtnyes"],
     reject: [".cmpboxbtnno"],
     settings: [".cmpboxbtncustom"],
-    secondLayerReject: [".cmpboxbtnno", ".cmpboxbtnsave"]
+    secondLayerReject: [".cmpboxbtnno"]
   }
 ];
 
@@ -341,7 +341,12 @@ export function evaluateConsentVerificationV3(input: {
     }
   }
 
-  // 5. Consistency verdict against requested action
+  // 5. Consistency verdict against requested action (judge ONLY post-click GCM signals)
+  const relevantGcm =
+    input.mode !== "observe" && input.clicked
+      ? input.googleConsentMode.filter((gcm) => gcm.phase !== "passive-load")
+      : input.googleConsentMode;
+
   let consistency: ConsentVerificationV3["consistency"] = "unavailable";
   if (input.mode !== "observe" && input.clicked) {
     const signals: ConsentSignalStateV3[] = [];
@@ -349,7 +354,7 @@ export function evaluateConsentVerificationV3(input: {
     for (const c of cmpCookies) {
       if (c.state !== "unavailable" && c.state !== "unknown") signals.push(c.state);
     }
-    for (const gcm of input.googleConsentMode) {
+    for (const gcm of relevantGcm) {
       if (gcm.adStorage === "granted" && gcm.analyticsStorage === "granted") signals.push("granted");
       else if (gcm.adStorage === "denied" && gcm.analyticsStorage === "denied") signals.push("denied");
       else if (gcm.adStorage !== "unknown" || gcm.analyticsStorage !== "unknown") signals.push("mixed");
@@ -384,7 +389,7 @@ export function evaluateConsentVerificationV3(input: {
       present: input.apis.usp.present,
       optOutSale
     },
-    googleConsentMode: [...input.googleConsentMode],
+    googleConsentMode: [...relevantGcm],
     cmpCookies,
     consistency
   };
