@@ -164,11 +164,6 @@ export function DeepCorpusSection({
             <div className={styles.kpiLabel}>1st-party sGTM / CAPI</div>
             <div className={styles.kpiSub}>{stats.sitesWithCnameCloaks} CNAME-cloaked</div>
           </div>
-          <div className={styles.kpiCard}>
-            <div className={styles.kpiValue}>{stats.sitesWithFingerprinting}</div>
-            <div className={styles.kpiLabel}>Fingerprinting signals</div>
-            <div className={styles.kpiSub}>Sites with recorded signals</div>
-          </div>
         </div>
       )}
 

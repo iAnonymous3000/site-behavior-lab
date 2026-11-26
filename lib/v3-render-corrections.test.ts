@@ -15,7 +15,7 @@ import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 import { createFsBlobStoreV3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { loadTsxModule, renderTsxComponent } from "./v3-test-render";
+import { loadTsxModule, renderTsxComponent, renderTsxElement } from "./v3-test-render";
 
 test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched scanner version or digests not comparable and hides deltas and entity chips", () => {
   assert.notEqual(SCANNER_V3_VERSION, "sbl-v3.0.0", "SCANNER_V3_VERSION must be bumped after rule changes");
@@ -716,4 +716,89 @@ test("stored reports derive first-party proxy vs server-side tagging from firstP
   } finally {
     close();
   }
+});
+
+test("removed consent score slots are removed rather than replaced with Fingerprinting Signals cards or Tracking requests row", async () => {
+  const row = makeIndexedRowV3({
+    canonicalDomain: "example.com",
+    thirdPartyDomains: 5,
+    cookiesTotal: 3,
+    trackingRequests: 17,
+    fingerprintKindsCount: 2
+  });
+  const stats = {
+    totalReports: 1,
+    distinctSites: 1,
+    medianThirdPartyDomains: 5,
+    sitesWithKeystrokeLeaks: 0,
+    sitesWithKeystrokeProbeExercised: 1,
+    sitesWithCnameCloaks: 0,
+    sitesWithServerSideTagging: 0,
+    sitesWithFingerprinting: 1,
+    topEntities: [],
+    topParentOrgs: []
+  };
+
+  const explorerHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+    initialItems: [row],
+    initialStats: stats
+  });
+  assert.doesNotMatch(explorerHtml, /Fingerprinting Signals/i);
+
+  const deepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+    initialItems: [row],
+    initialStats: stats
+  });
+  assert.doesNotMatch(deepHtml, /Fingerprinting signals/i);
+
+  const sitePageMod = loadTsxModule<{
+    default: (props: { params: Promise<{ domain: string }> }) => Promise<import("react").ReactElement>;
+  }>("app/sites/[domain]/page.tsx", {
+    "@/lib/corpus-overview": {
+      entryEligibleForCorpusRollups: () => false,
+      loadCorpusOverview: async () => ({
+        entries: [
+          {
+            id: "2026-11-20-example-com",
+            siteKey: "example.com",
+            domain: "example.com",
+            requestedUrl: "https://example.com/",
+            scannedAt: "2026-11-20T00:00:00.000Z",
+            headline: "Contacted 3 third-party domains.",
+            device: "desktop",
+            thirdPartyRequests: 5,
+            trackerRequests: 2,
+            thirdPartyCookies: 1,
+            requestEvidenceComplete: true,
+            cookieEvidenceComplete: true,
+            capped: false,
+            runOutcome: "complete",
+            consentMode: "passive",
+            gpc: false,
+            shieldsMode: "none",
+            reportKind: "corpus",
+            corpusCohort: { id: "v2-r2" },
+            sinceLastScan: null
+          }
+        ]
+      })
+    },
+    "@/lib/report-source": {
+      readStoredReportForId: async () => ({ outcome: "missing" })
+    },
+    "@/lib/current-scan-cohort": {
+      loadCommittedCorpusStats: async () => ({ sites: 1 })
+    },
+    "@/lib/v3/public-seed-snapshot": {
+      findSeededV3SiteSnapshot: () => row
+    }
+  });
+  const siteElement = await sitePageMod.default({ params: Promise.resolve({ domain: "example.com" }) });
+  const siteHtml = renderTsxElement(siteElement);
+  assert.match(siteHtml, /Concurrent Shields, GPC, and deep signal snapshot/);
+  const deepSectionMatch = /<section[^>]*aria-labelledby="deep-inspection-title"[\s\S]*?<\/section>/.exec(siteHtml);
+  assert.ok(deepSectionMatch, "expected deep-inspection section on site profile page");
+  assert.match(deepSectionMatch[0], /Third-party domains/);
+  assert.match(deepSectionMatch[0], /Total cookies/);
+  assert.doesNotMatch(deepSectionMatch[0], /Tracking requests/i);
 });

@@ -415,11 +415,6 @@ export function CorpusExplorerV3({
             <div className={styles.kpiLabel}>1st-Party sGTM / CAPI</div>
             <div className={styles.kpiSub}>{stats.sitesWithCnameCloaks} CNAME-cloaked</div>
           </div>
-          <div className={styles.kpiCard}>
-            <div className={styles.kpiValue}>{stats.sitesWithFingerprinting}</div>
-            <div className={styles.kpiLabel}>Fingerprinting Signals</div>
-            <div className={styles.kpiSub}>Sites with recorded signals</div>
-          </div>
         </section>
       )}
 

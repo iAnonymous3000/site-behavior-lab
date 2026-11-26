@@ -239,10 +239,6 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
               <dt>Total cookies</dt>
               <dd>{deepSnapshot.cookiesTotal.toLocaleString()}</dd>
             </div>
-            <div>
-              <dt>Tracking requests</dt>
-              <dd>{deepSnapshot.trackingRequests.toLocaleString()}</dd>
-            </div>
           </dl>
           <div className="page-actions">
             <a className="secondary-button" href={deepReportHref}>

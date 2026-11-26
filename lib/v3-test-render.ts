@@ -47,20 +47,28 @@ function resolveCompiledLibFile(absSource: string): string | null {
  * in-process so behavioral tests can assert against real `renderToStaticMarkup`
  * HTML output without inspecting source text.
  */
-export function loadTsxModule<T = Record<string, unknown>>(relPath: string): T {
+export function loadTsxModule<T = Record<string, unknown>>(
+  relPath: string,
+  mocks?: Record<string, unknown>
+): T {
   const absTarget = resolveSourceFile(path.resolve(rootDir, relPath));
   if (!absTarget) {
     throw new Error(`Could not resolve module: ${relPath}`);
   }
-  return loadAbsoluteModule(absTarget) as T;
+  return loadAbsoluteModule(absTarget, mocks) as T;
 }
 
-function loadAbsoluteModule(absFile: string): Record<string, unknown> {
-  const cached = moduleCache.get(absFile);
-  if (cached) return cached;
+function loadAbsoluteModule(
+  absFile: string,
+  mocks?: Record<string, unknown>
+): Record<string, unknown> {
+  if (!mocks) {
+    const cached = moduleCache.get(absFile);
+    if (cached) return cached;
+  }
 
   const compiledLib = resolveCompiledLibFile(absFile);
-  if (compiledLib) {
+  if (compiledLib && !mocks) {
     const loaded = nodeRequire(compiledLib) as Record<string, unknown>;
     moduleCache.set(absFile, loaded);
     return loaded;
@@ -79,9 +87,14 @@ function loadAbsoluteModule(absFile: string): Record<string, unknown> {
   });
 
   const mod: { exports: Record<string, unknown> } = { exports: {} };
-  moduleCache.set(absFile, mod.exports);
+  if (!mocks) {
+    moduleCache.set(absFile, mod.exports);
+  }
 
   const localRequire = (specifier: string): unknown => {
+    if (mocks && Object.prototype.hasOwnProperty.call(mocks, specifier)) {
+      return mocks[specifier];
+    }
     if (specifier.endsWith(".css")) {
       return { __esModule: true, default: CSS_PROXY };
     }
@@ -131,8 +144,14 @@ function loadAbsoluteModule(absFile: string): Record<string, unknown> {
     transpiled.outputText
   );
   fn(mod.exports, localRequire, mod, absFile, path.dirname(absFile));
-  moduleCache.set(absFile, mod.exports);
+  if (!mocks) {
+    moduleCache.set(absFile, mod.exports);
+  }
   return mod.exports;
+}
+
+export function renderTsxElement(element: React.ReactElement): string {
+  return renderToStaticMarkup(element);
 }
 
 export function renderTsxComponent<P extends Record<string, unknown>>(
