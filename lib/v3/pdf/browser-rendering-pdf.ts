@@ -20,6 +20,8 @@ import {
 } from "../scanner/summary";
 import {
   beaconEndpointModeLabelV3,
+  formatLoadOutcomeV3,
+  formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   isAdblockListsUnavailableV3,
   type ScanReportV3
@@ -117,17 +119,18 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
     ks.leaks.length > 0
       ? `The typing test: ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; ${ks.leaks.length} pre-submission transmission(s) observed.`
       : ks.fieldsTyped === 0
-        ? `The typing test: not exercised (0 eligible input fields, so pre-submission transmission could not be tested${ksProbe.reason && ksProbe.reason !== "no-eligible-input-fields" ? `, ${ksProbe.reason}` : ""}).`
+        ? `The typing test: not exercised (0 eligible input fields, so pre-submission transmission could not be tested${ksProbe.reason && ksProbe.reason !== "no-eligible-input-fields" ? `, ${formatProbeReasonV3(ksProbe.reason)}` : ""}).`
         : ksProbe.status === "partial" || ksProbe.status === "unavailable"
-          ? `The typing test: ${ksProbe.status} (${ksProbe.reason ?? "incomplete"}) across ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"}; no pre-submission transmission observed, but capture may be incomplete.`
+          ? `The typing test: ${ksProbe.status} (${formatProbeReasonV3(ksProbe.reason) ?? "incomplete"}) across ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"}; no pre-submission transmission observed, but capture may be incomplete.`
           : `The typing test: complete (${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; no pre-submission keystroke transmission observed).`;
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
     .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && entry[1].status !== "complete")
-    .map(
-      ([name, p]) =>
-        `<li><code>${esc(name)}</code>: <strong>${esc(p.status)}</strong>${p.reason ? ` (${esc(p.reason)})` : ""}${p.omittedCount ? `, ${p.omittedCount} omitted` : ""}</li>`
-    )
+    .map(([name, p]) => {
+      const reasonText =
+        p.reason === "no-eligible-input-fields" ? p.reason : formatProbeReasonV3(p.reason);
+      return `<li><code>${esc(name)}</code>: <strong>${esc(p.status)}</strong>${reasonText ? ` (${esc(reasonText)})` : ""}${p.omittedCount ? `, ${p.omittedCount} omitted` : ""}</li>`;
+    })
     .join("");
 
   const adblockUnavailable = isAdblockListsUnavailableV3(arm);
@@ -187,7 +190,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
     <div class="meta">
       Report ID: ${esc(report.reportId)} · Scanned: ${esc(report.scannedAt)} · Region: ${esc(report.provenance.egressRegion)} · Device: ${esc(report.leadArm.conditions.device)}
     </div>
-    <div class="meta">Final URL: ${esc(report.finalUrl)} · Outcome: ${esc(report.leadArm.loadOutcome)} (HTTP ${report.leadArm.httpStatus ?? "n/a"})</div>
+    <div class="meta">Final URL: ${esc(report.finalUrl)} · Outcome: ${esc(formatLoadOutcomeV3(report.leadArm.loadOutcome))} (HTTP ${report.leadArm.httpStatus ?? "n/a"})</div>
   </header>
 
   <section class="grid">

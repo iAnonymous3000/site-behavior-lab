@@ -10,6 +10,8 @@ import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "../scanner";
 import {
   filterTrackingCnameCloaksV3,
+  formatLoadOutcomeV3,
+  formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isServerSideTaggingBeaconV3,
@@ -177,8 +179,8 @@ export function reportToSarifV3(
     usedRuleIds.add("SBL-INCOMPLETE-SCAN");
     const reasonDetail =
       arm.loadOutcome !== "ok"
-        ? `loadOutcome=${arm.loadOutcome}${arm.httpStatus !== null ? ` (HTTP ${arm.httpStatus})` : ""}`
-        : `network probe=${arm.probes.network.status}${arm.probes.network.reason ? ` (${arm.probes.network.reason})` : ""}`;
+        ? `${formatLoadOutcomeV3(arm.loadOutcome)}${arm.httpStatus !== null ? ` (HTTP ${arm.httpStatus})` : ""}`
+        : `network capture was ${arm.probes.network.status}${arm.probes.network.reason ? ` (${formatProbeReasonV3(arm.probes.network.reason)})` : ""}`;
     results.push({
       ruleId: "SBL-INCOMPLETE-SCAN",
       level: "warning",

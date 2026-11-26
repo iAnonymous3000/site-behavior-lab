@@ -66,13 +66,14 @@ import {
   typeCanaryInDocument
 } from "../probes/keystroke-probe";
 import { analyzePolicyTextV3, selectPrivacyPolicyUrlV3, type PolicyLinkCandidateV3 } from "../probes/policy-probe";
-import type {
-  ArmConditionsV3,
-  ComparisonAxisV3,
-  ConsentSummaryV3,
-  PolicySummaryV3,
-  ScanArmV3,
-  ScanPhaseRecordV3
+import {
+  formatLoadOutcomeV3,
+  type ArmConditionsV3,
+  type ComparisonAxisV3,
+  type ConsentSummaryV3,
+  type PolicySummaryV3,
+  type ScanArmV3,
+  type ScanPhaseRecordV3
 } from "../schema";
 import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS } from "./cdp-session";
 import { buildArmSummaryV3 } from "./summary";
@@ -432,7 +433,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           loadOutcome = isConsentWall ? "consent-wall" : "bot-wall";
           passivePhaseReason = loadOutcome;
         } else if (subjectState === PAGE_SUBJECT_UNVERIFIED_STATE && loadOutcome === "ok") {
-          loadOutcome = "navigation-error";
+          loadOutcome = "page-unverified";
           passivePhaseReason = "page-subject-unverified";
         }
       }
@@ -955,14 +956,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     if (isConsentLabelArm && options.conditions.consentMode === "accept-all") {
       effectiveLabel =
         loadOutcome !== "ok"
-          ? `Consent: Accept All requested (${loadOutcome})`
+          ? `Consent: Accept All requested (${formatLoadOutcomeV3(loadOutcome)})`
           : consent.interaction.clicked
             ? "Consent: Accept All clicked"
             : "Consent: Accept All requested (no accept control clicked)";
     } else if (isConsentLabelArm && options.conditions.consentMode === "reject-all") {
       effectiveLabel =
         loadOutcome !== "ok"
-          ? `Consent: Reject All requested (${loadOutcome})`
+          ? `Consent: Reject All requested (${formatLoadOutcomeV3(loadOutcome)})`
           : consent.interaction.clicked
             ? "Consent: Reject All clicked"
             : "Consent: Reject All requested (no reject control clicked)";

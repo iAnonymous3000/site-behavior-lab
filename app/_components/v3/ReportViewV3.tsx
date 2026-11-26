@@ -27,6 +27,8 @@ import {
 import {
   beaconEndpointModeLabelV3,
   filterTrackingCnameCloaksV3,
+  formatLoadOutcomeV3,
+  formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
@@ -159,7 +161,7 @@ export function ReportViewV3({
             <p className={styles.subtitle}>
               <span className={styles.mono}>{report.finalUrl}</span> · Scanned{" "}
               {formatUtcTimestamp(report.scannedAt)} · HTTP {activeArm.httpStatus ?? "n/a"} (
-              {activeArm.loadOutcome})
+              {formatLoadOutcomeV3(activeArm.loadOutcome)})
             </p>
           </div>
           <div className={styles.actionsRow}>
@@ -262,7 +264,7 @@ export function ReportViewV3({
                 {probeStats.entries.map(([name, info]) => (
                   <li key={name}>
                     <code>{name}</code>: <strong>{info.status}</strong>
-                    {info.reason ? ` (${info.reason})` : ""}
+                    {info.reason ? ` (${formatProbeReasonV3(info.reason)})` : ""}
                   </li>
                 ))}
               </ul>
@@ -292,7 +294,7 @@ export function ReportViewV3({
           <div className={styles.kpiSub}>
             {activeMeasured || activeArm.loadOutcome === "timeout"
               ? `${formatCountWithCoverageV3(s.distinctEntities, activePartialNet)} entities · ${formatCountWithCoverageV3(s.distinctParentOrgs, activePartialNet)} parent orgs`
-              : `Outcome: ${activeArm.loadOutcome}`}
+              : `Outcome: ${formatLoadOutcomeV3(activeArm.loadOutcome)}`}
           </div>
         </div>
         <div className={styles.kpiCard}>
@@ -451,7 +453,7 @@ export function ReportViewV3({
                     <div className={styles.deltaRow}>
                       <span>
                         {arm.loadOutcome !== "ok"
-                          ? `Not compared (${arm.loadOutcome})`
+                          ? `Not compared (${formatLoadOutcomeV3(arm.loadOutcome)})`
                           : arm.conditions.consentMode !== "observe" && !arm.consent.interaction.clicked
                             ? "Not compared (no control clicked)"
                             : "Not compared (incomplete capture)"}
@@ -1008,8 +1010,10 @@ export function ReportViewV3({
               {activeArm.probes.consent.status !== "complete" && (
                 <p className={styles.subtitle}>
                   Consent probe {activeArm.probes.consent.status}
-                  {activeArm.probes.consent.reason ? ` (${activeArm.probes.consent.reason})` : ""}; consent control
-                  observations may be incomplete.
+                  {activeArm.probes.consent.reason
+                    ? ` (${formatProbeReasonV3(activeArm.probes.consent.reason)})`
+                    : ""}
+                  ; consent control observations may be incomplete.
                 </p>
               )}
               <div className={styles.chipsRow}>
@@ -1113,7 +1117,9 @@ export function ReportViewV3({
             {activeArm.probes.cname.status !== "complete" && (
               <div className={styles.highlightItem}>
                 CNAME uncloaking probe {activeArm.probes.cname.status}
-                {activeArm.probes.cname.reason ? ` (${activeArm.probes.cname.reason})` : ""}
+                {activeArm.probes.cname.reason
+                  ? ` (${formatProbeReasonV3(activeArm.probes.cname.reason)})`
+                  : ""}
                 {activeArm.probes.cname.omittedCount
                   ? `, ${activeArm.probes.cname.omittedCount} host lookup(s) omitted or failed.`
                   : "."}
@@ -1123,7 +1129,9 @@ export function ReportViewV3({
             {activeArm.probes.fingerprinting.status !== "complete" && (
               <div className={styles.highlightItem}>
                 Fingerprinting probe {activeArm.probes.fingerprinting.status}
-                {activeArm.probes.fingerprinting.reason ? ` (${activeArm.probes.fingerprinting.reason})` : ""}
+                {activeArm.probes.fingerprinting.reason
+                  ? ` (${formatProbeReasonV3(activeArm.probes.fingerprinting.reason)})`
+                  : ""}
                 {activeArm.probes.fingerprinting.omittedCount
                   ? `, ${activeArm.probes.fingerprinting.omittedCount} event(s) omitted.`
                   : "."}
@@ -1151,14 +1159,17 @@ export function ReportViewV3({
                   pre-submission transmission
                   {activeArm.probes.keystrokes.reason &&
                   activeArm.probes.keystrokes.reason !== "no-eligible-input-fields"
-                    ? ` (${activeArm.probes.keystrokes.reason})`
+                    ? ` (${formatProbeReasonV3(activeArm.probes.keystrokes.reason)})`
                     : ""}
                   .
                 </p>
               ) : activeArm.probes.keystrokes.status === "partial" || activeArm.probes.keystrokes.status === "unavailable" ? (
                 <p className={styles.subtitle}>
                   The typing test was {activeArm.probes.keystrokes.status}
-                  {activeArm.probes.keystrokes.reason ? ` (${activeArm.probes.keystrokes.reason})` : ""};{" "}
+                  {activeArm.probes.keystrokes.reason
+                    ? ` (${formatProbeReasonV3(activeArm.probes.keystrokes.reason)})`
+                    : ""}
+                  ;{" "}
                   {activeArm.keystrokes.fieldsTyped}{" "}
                   {activeArm.keystrokes.fieldsTyped === 1 ? "field was" : "fields were"} exercised with no observed
                   pre-submission transmission, but capture may be incomplete.
@@ -1229,7 +1240,7 @@ function formatMissingPolicyNotice(probe: { status: string; reason?: string }): 
     return "A privacy policy page was fetched, but readable policy text could not be extracted.";
   }
   if (probe.status === "skipped") {
-    return `Privacy policy check was skipped during this visit${probe.reason ? ` (${probe.reason})` : ""}.`;
+    return `Privacy policy check was skipped during this visit${probe.reason ? ` (${formatProbeReasonV3(probe.reason)})` : ""}.`;
   }
   if (probe.reason === "policy-probe-error") {
     return "Privacy policy inspection could not complete due to an error during this visit.";

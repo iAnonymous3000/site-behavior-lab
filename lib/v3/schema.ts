@@ -263,6 +263,62 @@ export function isAdblockListsUnavailableV3(arm: Pick<ScanArmV3, "probes">): boo
   );
 }
 
+const LOAD_OUTCOME_LABELS_V3: Record<string, string> = {
+  ok: "page loaded",
+  "bot-wall": "blocked by a challenge or anti-bot page",
+  "consent-wall": "blocked by a consent interstitial",
+  "http-error": "returned an HTTP error response",
+  "navigation-error": "page failed to load",
+  timeout: "visit timed out before finishing",
+  unavailable: "visit did not run because a required check was unavailable",
+  "page-unverified": "page text could not be read to verify the page"
+};
+
+/** Map an internal `loadOutcome` token to a plain reader-facing phrase. */
+export function formatLoadOutcomeV3(outcome: string): string {
+  return LOAD_OUTCOME_LABELS_V3[outcome] ?? "visit did not complete";
+}
+
+const PROBE_REASON_LABELS_V3: Record<string, string> = {
+  "cdp-attach-failed": "browser network observer could not attach",
+  "network-enable-failed": "browser network logging could not start",
+  "page-subject-unverified": "page text could not be read to verify the page",
+  "adblock-engine-unavailable": "the ad-block filter engine did not load",
+  "observer-read-timeout": "the fingerprinting observer timed out before it could be read",
+  "probe-disabled": "this check was disabled for this visit",
+  "request-cap-reached": "the per-visit request recording limit was reached",
+  "worker-requests-unobserved": "one or more background workers ran outside network capture",
+  "worker-fingerprinting-unobserved": "one or more background workers could not be inspected for fingerprinting",
+  "arm-deadline-exceeded": "the visit reached its time limit before finishing",
+  "input-readback-failed": "typed test values did not remain in the form field",
+  "no-eligible-input-fields": "no eligible input fields were found on this page",
+  "observer-summary-withheld": "a frame exceeded observer recording limits",
+  "unreadable-frame": "one or more frames could not be read",
+  "event-cap-reached": "the per-visit fingerprinting event limit was reached",
+  "dns-lookup-failures": "one or more DNS CNAME lookups failed",
+  "host-cap-reached": "the per-visit CNAME host lookup limit was reached",
+  "websocket-cap-reached": "the per-visit WebSocket recording limit was reached",
+  "cookie-cap-reached": "the per-visit cookie recording limit was reached",
+  "storage-cap-reached": "the per-visit storage recording limit was reached",
+  "proxy-capture-limit-reached": "the network proxy reached its capture limit",
+  "proxy-upstream-failure": "the network proxy hit an upstream connection failure",
+  "proxy-non-public-target-blocked": "a non-public address target was blocked",
+  "consent-probe-error": "the consent check stopped with an error",
+  "input-probe-error": "the typing test stopped with an error",
+  "policy-fetch-failed": "fetching the privacy policy page failed",
+  "policy-text-unreadable": "readable text could not be extracted from the privacy policy page",
+  "no-policy-link-found": "no privacy policy link was found on the page",
+  "policy-probe-error": "the privacy policy check stopped with an error"
+};
+
+/** Map an internal probe reason token to a plain reader-facing phrase. */
+export function formatProbeReasonV3(reason?: string | null): string | null {
+  if (!reason) return null;
+  if (PROBE_REASON_LABELS_V3[reason]) return PROBE_REASON_LABELS_V3[reason];
+  if (LOAD_OUTCOME_LABELS_V3[reason]) return LOAD_OUTCOME_LABELS_V3[reason];
+  return "check was incomplete";
+}
+
 export type GoogleConsentModeSignalV3 = {
   /** Raw `gcs` flag (e.g. "G111", "G100") when observed on GA4/Ads beacons. */
   gcs?: string;
@@ -572,7 +628,15 @@ export type ScanArmV3 = {
   conditions: ArmConditionsV3;
   finalUrl: string;
   httpStatus: number | null;
-  loadOutcome: "ok" | "bot-wall" | "consent-wall" | "http-error" | "navigation-error" | "timeout" | "unavailable";
+  loadOutcome:
+    | "ok"
+    | "bot-wall"
+    | "consent-wall"
+    | "http-error"
+    | "navigation-error"
+    | "timeout"
+    | "unavailable"
+    | "page-unverified";
   durationMs: number;
   phases: ScanPhaseRecordV3[];
   probes: Record<ProbeName, ProbeCoverageV3> & { adblockLists?: ProbeCoverageV3 };

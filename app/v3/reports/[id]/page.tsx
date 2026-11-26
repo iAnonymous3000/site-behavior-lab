@@ -8,6 +8,7 @@ import styles from "@/app/v3/v3.module.css";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
 import { formatCountWithCoverageV3, isPartialNetworkCoverageV3 } from "@/lib/v3/scanner/summary";
+import { formatLoadOutcomeV3 } from "@/lib/v3/schema";
 import { loadReportV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import "@/app/_design/fonts.css";
 import "@/app/_design/tokens.css";
@@ -42,7 +43,7 @@ export async function generateMetadata(context: {
   const partialNet = isPartialNetworkCoverageV3(arm);
   const description =
     arm.loadOutcome !== "ok"
-      ? `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: visit ended with ${arm.loadOutcome}.`
+      ? `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${formatLoadOutcomeV3(arm.loadOutcome)}.`
       : arm.probes.network.status === "unavailable"
         ? `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: network capture was unavailable.`
         : `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${formatCountWithCoverageV3(arm.summary.thirdPartyDomains, partialNet)} third-party domains, ${formatCountWithCoverageV3(arm.summary.cookiesTotal, arm.probes.cookies.status === "partial")} cookies.`;

@@ -22,6 +22,8 @@ import {
 } from "../scanner/summary";
 import {
   filterTrackingCnameCloaksV3,
+  formatLoadOutcomeV3,
+  formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
@@ -96,7 +98,7 @@ export function evaluateFailOnRulesV3(
       violations.push({
         rule,
         kind: "insufficient-evidence",
-        message: `Insufficient evidence to evaluate ${rule}: visit ended with loadOutcome=${arm.loadOutcome}.`
+        message: `Insufficient evidence to evaluate ${rule}: ${formatLoadOutcomeV3(arm.loadOutcome)}.`
       });
       return true;
     }
@@ -105,7 +107,7 @@ export function evaluateFailOnRulesV3(
       violations.push({
         rule,
         kind: "insufficient-evidence",
-        message: `Insufficient evidence to evaluate ${rule}: ${probeName} probe was ${probe.status}${probe.reason ? ` (${probe.reason})` : ""}.`
+        message: `Insufficient evidence to evaluate ${rule}: ${probeName} check was ${probe.status}${probe.reason ? ` (${formatProbeReasonV3(probe.reason)})` : ""}.`
       });
       return true;
     }
@@ -270,7 +272,7 @@ export function formatReportMarkdownV3(
   lines.push(`## Site Behavior Lab v3: \`${report.canonicalDomain}\``);
   lines.push("");
   lines.push(
-    `- **URL:** \`${report.finalUrl}\` · **Outcome:** \`${arm.loadOutcome}\` · **Region:** \`${report.provenance.egressRegion}\` · **Device:** \`${arm.conditions.device}\``
+    `- **URL:** \`${report.finalUrl}\` · **Outcome:** ${formatLoadOutcomeV3(arm.loadOutcome)} · **Region:** \`${report.provenance.egressRegion}\` · **Device:** \`${arm.conditions.device}\``
   );
   lines.push(`- **Report ID:** \`${report.reportId}\` · **SHA-256:** \`${reportV3Digest(report).slice(0, 16)}...\``);
   lines.push("");
@@ -344,7 +346,11 @@ export function formatReportMarkdownV3(
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
     .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && entry[1].status !== "complete")
-    .map(([name, p]) => `${name}: ${p.status}${p.reason ? ` (${p.reason})` : ""}`);
+    .map(([name, p]) => {
+      const reasonText =
+        p.reason === "no-eligible-input-fields" ? p.reason : formatProbeReasonV3(p.reason);
+      return `${name}: ${p.status}${reasonText ? ` (${reasonText})` : ""}`;
+    });
   if (nonCompleteProbes.length > 0) {
     lines.push("");
     lines.push(`- **Probe coverage notes:** ${nonCompleteProbes.join("; ")}`);

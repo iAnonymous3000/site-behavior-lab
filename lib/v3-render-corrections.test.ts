@@ -864,3 +864,142 @@ test("consent absence wording prints only after a good load with a complete cons
   const cleanMd = formatReportMarkdownV3(cleanReport);
   assert.match(cleanMd, /\| Consent controls \| None detected \|/);
 });
+
+test("reader text maps internal load outcomes and probe reason tokens to plain sentences and never calls a page-text read timeout Page did not load", async () => {
+  // 1. Failed visit (bot-wall) with comparison arm (http-error) and internal reason tokens:
+  //    ReportViewV3 (with scope open and privacy-signals tab), PDF HTML, Markdown, SARIF, CLI gate, and page metadata
+  //    must emit zero raw internal tokens.
+  const botReport = makeSyntheticReportV3({
+    reportId: "20261126-eeee0000000000000000000000000001"
+  });
+  botReport.leadArm.loadOutcome = "bot-wall";
+  botReport.leadArm.httpStatus = 403;
+  botReport.leadArm.probes.network = { status: "unavailable", reason: "cdp-attach-failed" };
+  botReport.leadArm.probes.beacons = { status: "unavailable", reason: "network-enable-failed" };
+  botReport.leadArm.probes.cname = { status: "partial", reason: "adblock-engine-unavailable" };
+  botReport.leadArm.probes.fingerprinting = { status: "partial", reason: "observer-read-timeout" };
+  botReport.leadArm.probes.keystrokes = { status: "skipped", reason: "probe-disabled" };
+  botReport.leadArm.probes.consent = { status: "skipped", reason: "bot-wall" };
+  botReport.leadArm.probes.policy = { status: "skipped", reason: "probe-disabled" };
+  botReport.comparisonArms = [
+    {
+      ...botReport.leadArm,
+      armId: "gpc-enabled",
+      label: "Global Privacy Control (Sec-GPC: 1)",
+      loadOutcome: "http-error",
+      httpStatus: 503
+    }
+  ];
+
+  const partialReasonsReport = makeSyntheticReportV3({
+    reportId: "20261126-eeee0000000000000000000000000002"
+  });
+  partialReasonsReport.leadArm.loadOutcome = "ok";
+  partialReasonsReport.leadArm.probes.network = {
+    status: "partial",
+    reason: "request-cap-reached",
+    omittedCount: 15
+  };
+  partialReasonsReport.leadArm.probes.beacons = {
+    status: "partial",
+    reason: "worker-requests-unobserved"
+  };
+
+  const bannedTokens = [
+    "loadOutcome=",
+    "bot-wall",
+    "consent-wall",
+    "http-error",
+    "navigation-error",
+    "cdp-attach-failed",
+    "network-enable-failed",
+    "page-subject-unverified",
+    "adblock-engine-unavailable",
+    "observer-read-timeout",
+    "probe-disabled",
+    "request-cap-reached",
+    "worker-requests-unobserved"
+  ];
+
+  const html1 = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: botReport,
+    initialTab: "privacy-signals",
+    initialScopeOpen: true
+  });
+  const html2 = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: partialReasonsReport,
+    initialTab: "policy",
+    initialScopeOpen: true
+  });
+  const pdf1 = renderReportV3PrintHtml(botReport);
+  const pdf2 = renderReportV3PrintHtml(partialReasonsReport);
+  const md1 = formatReportMarkdownV3(botReport);
+  const md2 = formatReportMarkdownV3(partialReasonsReport);
+  const sarif1 = reportToSarifV3(botReport).runs[0].results.map((r) => r.message.text).join("\n");
+  const sarif2 = reportToSarifV3(partialReasonsReport).runs[0].results.map((r) => r.message.text).join("\n");
+  const gate1 = evaluateFailOnRulesV3(botReport, null, ["third-parties>0"]).map((v) => v.message).join("\n");
+  const gate2 = evaluateFailOnRulesV3(partialReasonsReport, null, ["sgtm", "third-parties>100"])
+    .map((v) => v.message)
+    .join("\n");
+
+  const pageMod = loadTsxModule<{
+    generateMetadata: (ctx: { params: Promise<{ id: string }> }) => Promise<{ description?: string }>;
+  }>("app/v3/reports/[id]/page.tsx", {
+    "@/lib/v3/runtime/store-context": {
+      getV3RuntimeContext: async () => ({
+        blobStore: {},
+        reportIndex: { getReportMeta: async () => null }
+      })
+    },
+    "@/lib/v3/storage/blob-store": {
+      V3_REPORT_ID_RE: /^20\d{6}-[a-f0-9]{32}$/,
+      loadReportV3: async () => botReport
+    }
+  });
+  const meta = await pageMod.generateMetadata({ params: Promise.resolve({ id: botReport.reportId }) });
+
+  const surfaces: [string, string][] = [
+    ["ReportViewV3 (failed)", html1],
+    ["ReportViewV3 (partial)", html2],
+    ["PDF (failed)", pdf1],
+    ["PDF (partial)", pdf2],
+    ["Markdown (failed)", md1],
+    ["Markdown (partial)", md2],
+    ["SARIF (failed)", sarif1],
+    ["SARIF (partial)", sarif2],
+    ["CLI gate (failed)", gate1],
+    ["CLI gate (partial)", gate2],
+    ["Report page metadata", String(meta.description ?? "")]
+  ];
+
+  for (const [surfaceName, text] of surfaces) {
+    for (const token of bannedTokens) {
+      assert.equal(
+        text.includes(token),
+        false,
+        `${surfaceName} leaked internal token "${token}": ${text.slice(0, 400)}`
+      );
+    }
+  }
+
+  // 2. Page-text read timeout (`page-subject-unverified`) must NOT say "Page did not load".
+  const unverifiedReport = makeSyntheticReportV3({
+    reportId: "20261126-eeee0000000000000000000000000003"
+  });
+  unverifiedReport.leadArm.httpStatus = 200;
+  unverifiedReport.leadArm.loadOutcome = "navigation-error";
+  unverifiedReport.leadArm.phases = [
+    {
+      name: "passive-load",
+      startedAtMs: 0,
+      endedAtMs: 1500,
+      status: "partial",
+      reason: "page-subject-unverified"
+    }
+  ];
+  const unverifiedHighlights = buildReportHighlightsV3(unverifiedReport.leadArm);
+  assert.equal(unverifiedHighlights.length, 1);
+  assert.doesNotMatch(unverifiedHighlights[0].title, /Page did not load/i);
+  assert.match(unverifiedHighlights[0].title, /could not be read|not verified/i);
+  assert.doesNotMatch(unverifiedHighlights[0].detail, /navigation-error|page-subject-unverified/);
+});

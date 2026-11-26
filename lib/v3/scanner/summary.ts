@@ -11,6 +11,8 @@
 import { isTrackingCategoryV3 } from "../entity-catalog";
 import {
   filterTrackingCnameCloaksV3,
+  formatLoadOutcomeV3,
+  formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
@@ -336,8 +338,12 @@ export function buildReportHighlightsV3(
   }
 
   if (leadArm.loadOutcome !== "ok") {
-    const title =
-      leadArm.loadOutcome === "bot-wall"
+    const pageTextUnverified =
+      leadArm.loadOutcome === "page-unverified" ||
+      leadArm.phases.some((p) => p.reason === "page-subject-unverified");
+    const title = pageTextUnverified
+      ? "Page text could not be read, so the site was not verified"
+      : leadArm.loadOutcome === "bot-wall"
         ? "Visit hit a challenge or block page, so the site was not measured"
         : leadArm.loadOutcome === "consent-wall"
           ? "Visit hit a blocking consent interstitial, so the site was not measured"
@@ -348,10 +354,11 @@ export function buildReportHighlightsV3(
               : leadArm.loadOutcome === "unavailable"
                 ? "Visit could not run because a required check was unavailable"
                 : "Page did not load, so the site was not measured";
-    const detail =
-      leadArm.loadOutcome === "timeout" && netStatus !== "unavailable" && s.thirdPartyDomains > 0
+    const detail = pageTextUnverified
+      ? "The page responded, but its text could not be read before verification timed out, so no claim of absence can be made from this visit."
+      : leadArm.loadOutcome === "timeout" && netStatus !== "unavailable" && s.thirdPartyDomains > 0
         ? `Partial capture before timeout recorded at least ${s.thirdPartyDomains} third-party ${plural(s.thirdPartyDomains, "domain")} across at least ${s.totalRequests} requests.`
-        : `Visit ended with outcome "${leadArm.loadOutcome}"${leadArm.httpStatus !== null ? ` (HTTP ${leadArm.httpStatus})` : ""}. No claim of absence can be made from this visit.`;
+        : `Visit did not complete: ${formatLoadOutcomeV3(leadArm.loadOutcome)}${leadArm.httpStatus !== null ? ` (HTTP ${leadArm.httpStatus})` : ""}. No claim of absence can be made from this visit.`;
     highlights.push({
       id: "visit-incomplete",
       severity: "info",
@@ -368,7 +375,7 @@ export function buildReportHighlightsV3(
       severity: "info",
       category: "third-parties",
       title: "Network capture was unavailable for this visit",
-      detail: `The network collector could not record requests (${leadArm.probes.network.reason ?? "unavailable"}), so network-based checks did not run.`
+      detail: `The network collector could not record requests (${formatProbeReasonV3(leadArm.probes.network.reason) ?? "network capture was unavailable"}), so network-based checks did not run.`
     });
     return highlights;
   }
@@ -382,7 +389,7 @@ export function buildReportHighlightsV3(
       severity: "info",
       category: "third-parties",
       title: "Partial network capture recorded during this visit",
-      detail: `Network capture was incomplete (${leadArm.probes.network.reason ?? "partial"}${typeof omitted === "number" && omitted > 0 ? `, ${omitted} omitted` : ""}), so counts are lower bounds and no absence is stated.`
+      detail: `Network capture was incomplete (${formatProbeReasonV3(leadArm.probes.network.reason) ?? "capture did not finish"}${typeof omitted === "number" && omitted > 0 ? `, ${omitted} omitted` : ""}), so counts are lower bounds and no absence is stated.`
     });
   }
   if (adblockUnavailable) {
