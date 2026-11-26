@@ -16,7 +16,11 @@ import {
 } from "./v3/probes/beacons";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
 import { buildConsentBannerFactsV3, evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
-import { analyzeFingerprintTelemetryV3 } from "./v3/probes/fingerprint-probe";
+import {
+  analyzeFingerprintTelemetryV3,
+  combineFingerprintDetectionsV3,
+  type RawFingerprintEventV3
+} from "./v3/probes/fingerprint-probe";
 import {
   buildSentinelEncodingsV3,
   createKeystrokeCanaryV3,
@@ -211,8 +215,8 @@ test("parallel CNAME probe uncloaks third-party trackers while ignoring plain CD
   assert.equal(outcome.cloakTargetByHost.get("metrics.shop.example"), "shop.eulerian.net");
 });
 
-test("fingerprint analyzer detects WebGPU, High-Entropy Client Hints, DOM font probing, MutationObserver replay, and worker canvas", () => {
-  const detections = analyzeFingerprintTelemetryV3([
+test("fingerprint analyzer detects WebGPU, High-Entropy Client Hints, DOM font probing, MutationObserver replay, and merges reference detections", () => {
+  const rawEvents: RawFingerprintEventV3[] = [
     { api: "offscreen2d.fillText", realm: "dedicated-worker", scriptDomain: "fp.example" },
     { api: "offscreenCanvas.convertToBlob", realm: "dedicated-worker", scriptDomain: "fp.example", detail: { w: 200, h: 50 } },
     { api: "webgpu.requestAdapter", realm: "main", scriptDomain: "fp.example" },
@@ -230,7 +234,38 @@ test("fingerprint analyzer detects WebGPU, High-Entropy Client Hints, DOM font p
       detail: { root: true, subtree: true, attributes: true, characterData: true, childList: true }
     },
     { api: "document.cookie.write", realm: "main", scriptDomain: "site.example" }
-  ]);
+  ];
+
+  // v3-only analyzer must NOT emit loose canvas/webgl/audio/webrtc detections on its own.
+  assert.deepEqual(
+    analyzeFingerprintTelemetryV3(rawEvents).map((d) => d.kind),
+    [
+      "webgpu",
+      "client-hints-high-entropy",
+      "dom-font-enumeration",
+      "mutation-observer-replay",
+      "document-cookie-writes"
+    ]
+  );
+
+  // Combining with reference observer detections preserves exact reference evidence and attaches calling script domains.
+  const detections = combineFingerprintDetectionsV3(
+    [
+      {
+        kind: "canvas-fingerprinting",
+        heuristic: "openwpm-canvas-v1",
+        count: 1,
+        evidence: {
+          readApis: ["offscreenCanvas.convertToBlob"],
+          maxCanvasWidth: 200,
+          maxCanvasHeight: 50,
+          maxDistinctTextCharacters: 14,
+          maxTextWriteCalls: 1
+        }
+      }
+    ],
+    rawEvents
+  );
 
   const kinds = detections.map((d) => d.kind);
   assert.deepEqual(kinds, [
@@ -242,6 +277,7 @@ test("fingerprint analyzer detects WebGPU, High-Entropy Client Hints, DOM font p
     "document-cookie-writes"
   ]);
   assert.deepEqual(detections[0].realms, ["dedicated-worker"]);
+  assert.deepEqual(detections[0].scriptDomains, ["fp.example"]);
 });
 
 test("keystroke probe catches gzip-compressed POST bodies, WebSocket frames, and CNAME-cloaked collectors", () => {

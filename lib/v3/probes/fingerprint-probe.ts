@@ -18,6 +18,7 @@
  * without a browser and safe to inject into pages, iframes, and workers.
  */
 
+import type { FingerprintDetectionSummary } from "../../types";
 import type { FingerprintDetectionV3, FingerprintRealmV3, FingerprintSignalKindV3 } from "../schema";
 
 export const FINGERPRINT_V3_GLOBAL_KEY = "__sblV3FpTelemetry";
@@ -57,7 +58,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     function extractScriptDomain() {
       try {
         const stack = new Error().stack || "";
-        const lines = stack.split("\\n").slice(2, 8);
+        const lines = stack.split("\\n").slice(1, 20);
         for (const line of lines) {
           const match = /https?:\\/\\/[^\\s)]+/i.exec(line);
           if (match && match[0]) {
@@ -111,11 +112,13 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     if (typeof CanvasRenderingContext2D !== "undefined") {
       wrapMethod(CanvasRenderingContext2D.prototype, "getImageData", "canvas2d.getImageData", (_ctx, args) => ({ w: Number(args[2]) || 0, h: Number(args[3]) || 0 }));
       wrapMethod(CanvasRenderingContext2D.prototype, "fillText", "canvas2d.fillText", (_ctx, args) => ({ len: String(args[0] || "").length }));
+      wrapMethod(CanvasRenderingContext2D.prototype, "strokeText", "canvas2d.strokeText", (_ctx, args) => ({ len: String(args[0] || "").length }));
       wrapMethod(CanvasRenderingContext2D.prototype, "measureText", "canvas2d.measureText", (ctx, args) => ({ font: String(ctx.font || "").slice(0, 64), len: String(args[0] || "").length }));
     }
     if (typeof OffscreenCanvasRenderingContext2D !== "undefined") {
       wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "getImageData", "offscreen2d.getImageData");
       wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "fillText", "offscreen2d.fillText");
+      wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "strokeText", "offscreen2d.strokeText");
       wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "measureText", "offscreen2d.measureText", (ctx) => ({ font: String(ctx.font || "").slice(0, 64) }));
     }
 
@@ -132,6 +135,15 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     }
 
     // 3. AudioContext
+    if (typeof BaseAudioContext !== "undefined") {
+      wrapMethod(BaseAudioContext.prototype, "createAnalyser", "audio.createAnalyser");
+      wrapMethod(BaseAudioContext.prototype, "createDynamicsCompressor", "audio.createDynamicsCompressor");
+      wrapMethod(BaseAudioContext.prototype, "createOscillator", "audio.createOscillator");
+    } else if (typeof OfflineAudioContext !== "undefined") {
+      wrapMethod(OfflineAudioContext.prototype, "createAnalyser", "audio.createAnalyser");
+      wrapMethod(OfflineAudioContext.prototype, "createDynamicsCompressor", "audio.createDynamicsCompressor");
+      wrapMethod(OfflineAudioContext.prototype, "createOscillator", "audio.createOscillator");
+    }
     if (typeof OfflineAudioContext !== "undefined") {
       wrapMethod(OfflineAudioContext.prototype, "startRendering", "audio.startRendering");
     }
@@ -182,6 +194,9 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     // 8. WebRTC
     if (typeof RTCPeerConnection !== "undefined") {
       const OrigRTC = RTCPeerConnection;
+      wrapMethod(OrigRTC.prototype, "createDataChannel", "webrtc.RTCPeerConnection.createDataChannel");
+      wrapMethod(OrigRTC.prototype, "createOffer", "webrtc.RTCPeerConnection.createOffer");
+      wrapMethod(OrigRTC.prototype, "setLocalDescription", "webrtc.RTCPeerConnection.setLocalDescription");
       try {
         const WrappedRTC = function(...args) {
           record("webrtc.RTCPeerConnection");
@@ -238,89 +253,157 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
   })();`;
 }
 
-/** Pure heuristic classifier converting raw telemetry events into FingerprintDetectionV3[]. */
+const SIGNAL_KIND_ORDER: readonly FingerprintSignalKindV3[] = [
+  "canvas",
+  "canvas-font",
+  "webgl",
+  "audio",
+  "webgpu",
+  "client-hints-high-entropy",
+  "dom-font-enumeration",
+  "mutation-observer-replay",
+  "webrtc",
+  "screen-hardware",
+  "document-cookie-writes"
+];
+
+function collectRawEventMeta(matched: readonly RawFingerprintEventV3[]) {
+  return {
+    realms: [...new Set(matched.map((e) => e.realm))].sort(),
+    apis: [...new Set(matched.map((e) => e.api))].sort(),
+    scriptDomains: [...new Set(matched.map((e) => e.scriptDomain).filter((d): d is string => Boolean(d)))].sort()
+  };
+}
+
+/**
+ * Convert reference detections from `lib/fingerprint-observer.ts` into v3
+ * `FingerprintDetectionV3[]` records and attach calling script domains and
+ * execution realms captured by v3's stack-recording wrapper.
+ */
+export function mergeReferenceFingerprintDetectionsV3(
+  refDetections: readonly FingerprintDetectionSummary[],
+  rawEvents: readonly RawFingerprintEventV3[]
+): FingerprintDetectionV3[] {
+  const detections: FingerprintDetectionV3[] = [];
+
+  for (const ref of refDetections) {
+    if (ref.kind === "canvas-fingerprinting") {
+      const matched = rawEvents.filter(
+        (e) =>
+          (e.api.startsWith("canvas.") ||
+            e.api.startsWith("canvas2d.") ||
+            e.api.startsWith("offscreenCanvas.") ||
+            e.api.startsWith("offscreen2d.")) &&
+          e.api !== "canvas2d.measureText" &&
+          e.api !== "offscreen2d.measureText"
+      );
+      const meta = collectRawEventMeta(matched);
+      detections.push({
+        kind: "canvas",
+        count: ref.count,
+        realms: meta.realms.length > 0 ? meta.realms : ["main"],
+        apis: [...new Set([...ref.evidence.readApis, ...meta.apis])].sort(),
+        scriptDomains: meta.scriptDomains,
+        evidence: {
+          readApis: [...ref.evidence.readApis],
+          maxCanvasWidth: ref.evidence.maxCanvasWidth,
+          maxCanvasHeight: ref.evidence.maxCanvasHeight,
+          maxDistinctTextCharacters: ref.evidence.maxDistinctTextCharacters,
+          maxTextWriteCalls: ref.evidence.maxTextWriteCalls
+        }
+      });
+    } else if (ref.kind === "canvas-font-fingerprinting") {
+      const matched = rawEvents.filter(
+        (e) => e.api === "canvas2d.measureText" || e.api === "offscreen2d.measureText"
+      );
+      const meta = collectRawEventMeta(matched);
+      detections.push({
+        kind: "canvas-font",
+        count: ref.count,
+        realms: meta.realms.length > 0 ? meta.realms : ["main"],
+        apis: meta.apis.length > 0 ? meta.apis : ["canvas2d.measureText"],
+        scriptDomains: meta.scriptDomains,
+        evidence: {
+          measureTextCalls: ref.evidence.measureTextCalls,
+          maxDistinctFonts: ref.evidence.maxDistinctFonts,
+          maxDistinctTextSamples: ref.evidence.maxDistinctTextSamples,
+          maxTextLength: ref.evidence.maxTextLength
+        }
+      });
+    } else if (ref.kind === "webgl-fingerprinting") {
+      const matched = rawEvents.filter((e) => e.api.startsWith("webgl."));
+      const meta = collectRawEventMeta(matched);
+      detections.push({
+        kind: "webgl",
+        count: ref.count,
+        realms: meta.realms.length > 0 ? meta.realms : ["main"],
+        apis: [...new Set([...ref.evidence.readApis, ...meta.apis])].sort(),
+        scriptDomains: meta.scriptDomains,
+        evidence: {
+          readApis: [...ref.evidence.readApis],
+          parameters: [...ref.evidence.parameters],
+          getParameterCalls: ref.evidence.getParameterCalls,
+          readPixelsCalls: ref.evidence.readPixelsCalls
+        }
+      });
+    } else if (ref.kind === "audio-fingerprinting") {
+      const matched = rawEvents.filter((e) => e.api.startsWith("audio."));
+      const meta = collectRawEventMeta(matched);
+      detections.push({
+        kind: "audio",
+        count: ref.count,
+        realms: meta.realms.length > 0 ? meta.realms : ["main"],
+        apis: [...new Set([...ref.evidence.apis, ...meta.apis])].sort(),
+        scriptDomains: meta.scriptDomains,
+        evidence: {
+          apis: [...ref.evidence.apis],
+          offlineRenderCalls: ref.evidence.offlineRenderCalls,
+          oscillatorCalls: ref.evidence.oscillatorCalls,
+          compressorCalls: ref.evidence.compressorCalls,
+          analyserCalls: ref.evidence.analyserCalls
+        }
+      });
+    } else if (ref.kind === "webrtc-fingerprinting") {
+      const matched = rawEvents.filter((e) => e.api.startsWith("webrtc."));
+      const meta = collectRawEventMeta(matched);
+      const refApis: string[] = [];
+      if (ref.evidence.constructorCalls > 0) refApis.push("webrtc.RTCPeerConnection");
+      if (ref.evidence.createDataChannelCalls > 0) refApis.push("webrtc.RTCPeerConnection.createDataChannel");
+      if (ref.evidence.createOfferCalls > 0) refApis.push("webrtc.RTCPeerConnection.createOffer");
+      if (ref.evidence.setLocalDescriptionCalls > 0) refApis.push("webrtc.RTCPeerConnection.setLocalDescription");
+      detections.push({
+        kind: "webrtc",
+        count: ref.count,
+        realms: meta.realms.length > 0 ? meta.realms : ["main"],
+        apis: [...new Set([...refApis, ...meta.apis])].sort(),
+        scriptDomains: meta.scriptDomains,
+        evidence: {
+          constructorCalls: ref.evidence.constructorCalls,
+          createDataChannelCalls: ref.evidence.createDataChannelCalls,
+          createOfferCalls: ref.evidence.createOfferCalls,
+          setLocalDescriptionCalls: ref.evidence.setLocalDescriptionCalls
+        }
+      });
+    }
+  }
+
+  return detections.sort((a, b) => SIGNAL_KIND_ORDER.indexOf(a.kind) - SIGNAL_KIND_ORDER.indexOf(b.kind));
+}
+
+/**
+ * Pure classifier for v3-only signals not covered by `lib/fingerprint-observer.ts`:
+ * WebGPU, High-Entropy Client Hints, DOM font enumeration, MutationObserver
+ * replay, and JS `document.cookie` writes. Canvas, canvas-font, WebGL, Audio,
+ * and WebRTC detections come exclusively from the shared reference observer via
+ * `mergeReferenceFingerprintDetectionsV3`.
+ */
 export function analyzeFingerprintTelemetryV3(
   events: readonly RawFingerprintEventV3[]
 ): FingerprintDetectionV3[] {
   const detections: FingerprintDetectionV3[] = [];
+  const collectMeta = collectRawEventMeta;
 
-  const collectMeta = (matched: readonly RawFingerprintEventV3[]) => ({
-    realms: [...new Set(matched.map((e) => e.realm))].sort(),
-    apis: [...new Set(matched.map((e) => e.api))].sort(),
-    scriptDomains: [...new Set(matched.map((e) => e.scriptDomain).filter((d): d is string => Boolean(d)))].sort()
-  });
-
-  // 1. Canvas fingerprinting: require text rendering + readback OR repeated
-  //    non-trivial readbacks (eliminating single-call icon/WebP feature checks).
-  const canvasReads = events.filter(
-    (e) =>
-      e.api === "canvas.toDataURL" ||
-      e.api === "canvas.toBlob" ||
-      e.api === "canvas2d.getImageData" ||
-      e.api === "offscreenCanvas.convertToBlob" ||
-      e.api === "offscreen2d.getImageData"
-  );
-  const canvasText = events.filter((e) => e.api === "canvas2d.fillText" || e.api === "offscreen2d.fillText");
-  const hasNonTrivialReadback = canvasReads.some(
-    (e) => Number(e.detail?.w ?? 0) >= 16 && Number(e.detail?.h ?? 0) >= 16
-  );
-  if (canvasReads.length > 0 && (canvasText.length > 0 || (canvasReads.length >= 2 && hasNonTrivialReadback))) {
-    const combined = [...canvasReads, ...canvasText];
-    detections.push({
-      kind: "canvas",
-      count: canvasReads.length,
-      ...collectMeta(combined),
-      evidence: {
-        readCalls: canvasReads.length,
-        textWriteCalls: canvasText.length
-      }
-    });
-  }
-
-  // 2. Canvas font probing (>= 8 measureText calls across >= 4 distinct fonts)
-  const measureCalls = events.filter((e) => e.api === "canvas2d.measureText" || e.api === "offscreen2d.measureText");
-  const distinctCanvasFonts = new Set(measureCalls.map((e) => String(e.detail?.font ?? "")).filter(Boolean));
-  if (measureCalls.length >= 8 && distinctCanvasFonts.size >= 4) {
-    detections.push({
-      kind: "canvas-font",
-      count: measureCalls.length,
-      ...collectMeta(measureCalls),
-      evidence: {
-        measureTextCalls: measureCalls.length,
-        distinctFonts: distinctCanvasFonts.size
-      }
-    });
-  }
-
-  // 3. WebGL fingerprinting
-  const webglEvents = events.filter((e) => e.api.startsWith("webgl."));
-  const webglEntropyReads = webglEvents.filter(
-    (e) => e.api === "webgl.readPixels" || e.api === "webgl.getSupportedExtensions" || Number(e.detail?.param ?? 0) > 0
-  );
-  if (webglEntropyReads.length >= 2 || webglEvents.some((e) => e.api === "webgl.readPixels")) {
-    detections.push({
-      kind: "webgl",
-      count: webglEntropyReads.length,
-      ...collectMeta(webglEntropyReads),
-      evidence: {
-        entropyCalls: webglEntropyReads.length,
-        readPixelsCalls: webglEvents.filter((e) => e.api === "webgl.readPixels").length
-      }
-    });
-  }
-
-  // 4. AudioContext fingerprinting
-  const audioEvents = events.filter((e) => e.api.startsWith("audio."));
-  if (audioEvents.length > 0) {
-    detections.push({
-      kind: "audio",
-      count: audioEvents.length,
-      ...collectMeta(audioEvents),
-      evidence: { calls: audioEvents.length }
-    });
-  }
-
-  // 5. WebGPU adapter fingerprinting
+  // 1. WebGPU adapter fingerprinting
   const webgpuEvents = events.filter((e) => e.api.startsWith("webgpu."));
   if (webgpuEvents.length > 0) {
     detections.push({
@@ -331,7 +414,7 @@ export function analyzeFingerprintTelemetryV3(
     });
   }
 
-  // 6. High-Entropy Client Hints (allowlist standard W3C hint tokens and require
+  // 2. High-Entropy Client Hints (allowlist standard W3C hint tokens and require
   //    at least one genuinely high-entropy hint beyond low-entropy brands/mobile/platform)
   const ALLOWED_HINTS = new Set([
     "architecture", "bitness", "brands", "formFactors", "fullVersionList",
@@ -364,7 +447,7 @@ export function analyzeFingerprintTelemetryV3(
     }
   }
 
-  // 7. DOM / CSS font enumeration (`document.fonts.check` bursts >= 10 distinct fonts)
+  // 3. DOM / CSS font enumeration (`document.fonts.check` bursts >= 10 distinct fonts)
   const fontChecks = events.filter((e) => e.api === "fonts.check");
   const distinctDomFonts = new Set(fontChecks.map((e) => String(e.detail?.font ?? "")).filter(Boolean));
   if (distinctDomFonts.size >= 10) {
@@ -379,7 +462,7 @@ export function analyzeFingerprintTelemetryV3(
     });
   }
 
-  // 8. MutationObserver DOM-wide replay (requires root + subtree + attributes + characterData to avoid OneTrust/GTM/React false positives)
+  // 4. MutationObserver DOM-wide replay (requires root + subtree + attributes + characterData to avoid OneTrust/GTM/React false positives)
   const replayObservers = events.filter(
     (e) =>
       e.api === "mutationObserver.observe" &&
@@ -399,18 +482,7 @@ export function analyzeFingerprintTelemetryV3(
     });
   }
 
-  // 9. WebRTC
-  const rtcEvents = events.filter((e) => e.api === "webrtc.RTCPeerConnection");
-  if (rtcEvents.length > 0) {
-    detections.push({
-      kind: "webrtc",
-      count: rtcEvents.length,
-      ...collectMeta(rtcEvents),
-      evidence: { connectionsCreated: rtcEvents.length }
-    });
-  }
-
-  // 10. JS document.cookie writes
+  // 5. JS document.cookie writes
   const jsCookieWrites = events.filter((e) => e.api === "document.cookie.write");
   if (jsCookieWrites.length > 0) {
     detections.push({
@@ -421,18 +493,17 @@ export function analyzeFingerprintTelemetryV3(
     });
   }
 
-  const order: readonly FingerprintSignalKindV3[] = [
-    "canvas",
-    "canvas-font",
-    "webgl",
-    "audio",
-    "webgpu",
-    "client-hints-high-entropy",
-    "dom-font-enumeration",
-    "mutation-observer-replay",
-    "webrtc",
-    "screen-hardware",
-    "document-cookie-writes"
+  return detections.sort((a, b) => SIGNAL_KIND_ORDER.indexOf(a.kind) - SIGNAL_KIND_ORDER.indexOf(b.kind));
+}
+
+/** Combine reference observer detections with v3-only telemetry detections. */
+export function combineFingerprintDetectionsV3(
+  refDetections: readonly FingerprintDetectionSummary[],
+  rawEvents: readonly RawFingerprintEventV3[]
+): FingerprintDetectionV3[] {
+  const merged = [
+    ...mergeReferenceFingerprintDetectionsV3(refDetections, rawEvents),
+    ...analyzeFingerprintTelemetryV3(rawEvents)
   ];
-  return detections.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+  return merged.sort((a, b) => SIGNAL_KIND_ORDER.indexOf(a.kind) - SIGNAL_KIND_ORDER.indexOf(b.kind));
 }

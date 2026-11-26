@@ -960,6 +960,7 @@ export function ReportViewV3({
                     <tr>
                       <th>Signal Kind</th>
                       <th>Realms</th>
+                      <th>Calling Scripts</th>
                       <th className={styles.num}>Calls</th>
                       <th>APIs</th>
                     </tr>
@@ -969,6 +970,9 @@ export function ReportViewV3({
                       <tr key={f.kind}>
                         <td className={styles.mono}>{f.kind}</td>
                         <td className={styles.mono}>{f.realms.join(", ")}</td>
+                        <td className={styles.mono}>
+                          {f.scriptDomains.length > 0 ? f.scriptDomains.join(", ") : "inline / unknown"}
+                        </td>
                         <td className={styles.num}>{f.count}</td>
                         <td className={styles.mono}>{f.apis.join(", ")}</td>
                       </tr>

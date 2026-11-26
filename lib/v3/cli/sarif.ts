@@ -269,11 +269,11 @@ export function reportToSarifV3(
       ruleId: "SBL-FINGERPRINTING",
       level: HIGH_ENTROPY_FP.has(fp.kind) ? "warning" : "note",
       message: {
-        text: `Observed ${fp.kind} signal (${fp.count} calls) across realms: ${fp.realms.join(", ")}.`
+        text: `Observed ${fp.kind} signal (${fp.count} calls) across realms: ${fp.realms.join(", ")}${fp.scriptDomains.length > 0 ? ` (scripts: ${fp.scriptDomains.join(", ")})` : ""}.`
       },
       partialFingerprints: makeFingerprint("SBL-FINGERPRINTING", `${report.canonicalDomain}:${fp.kind}`),
       locations: makeLocation(artifactUri),
-      properties: { kind: fp.kind, realms: fp.realms, apis: fp.apis }
+      properties: { kind: fp.kind, realms: fp.realms, apis: fp.apis, scriptDomains: fp.scriptDomains }
     });
   }
 

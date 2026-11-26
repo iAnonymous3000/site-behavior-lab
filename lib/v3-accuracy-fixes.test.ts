@@ -505,6 +505,127 @@ test("CNAME probe excludes apex and www and flags only tracking categories or fi
   );
 });
 
+test("fingerprinting probe uses reference rules to reject benign API calls and attributes real detections to calling script", async (t) => {
+  const scriptServer = http.createServer((req, res) => {
+    if (req.url === "/fp.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(`
+        (function runFp() {
+          const c = document.createElement("canvas");
+          c.width = 200;
+          c.height = 50;
+          const ctx = c.getContext("2d");
+          ctx.fillText("ABCDEFGHIJKLMN", 10, 25);
+          c.toDataURL();
+
+          if (typeof RTCPeerConnection !== "undefined") {
+            const pc = new RTCPeerConnection();
+            pc.createDataChannel("probe");
+            pc.close();
+          }
+        })();
+      `);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => scriptServer.listen(0, "127.0.0.1", resolve));
+  const scriptAddr = scriptServer.address();
+  assert.ok(scriptAddr && typeof scriptAddr !== "string");
+
+  const pageServer = http.createServer((req, res) => {
+    if (req.url === "/benign") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html lang="en"><body>
+        <h1>Benign Page</h1>
+        <script>
+          // 1. Short emoji / icon canvas check (< 10 distinct characters)
+          const c = document.createElement("canvas");
+          c.width = 32; c.height = 32;
+          const ctx = c.getContext("2d");
+          ctx.fillText("ab", 2, 16);
+          c.toDataURL();
+
+          // 2. Ordinary WebGL capability checks without readPixels
+          const wc = document.createElement("canvas");
+          const gl = wc.getContext("webgl");
+          if (gl) {
+            gl.getParameter(gl.VENDOR);
+            gl.getParameter(gl.RENDERER);
+            gl.getSupportedExtensions();
+          }
+
+          // 3. RTCPeerConnection constructor alone without offer/dataChannel/setLocalDescription
+          if (typeof RTCPeerConnection !== "undefined") {
+            const pc = new RTCPeerConnection();
+            pc.close();
+          }
+        </script>
+      </body></html>`);
+      return;
+    }
+    if (req.url === "/real-fp") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html lang="en"><body>
+        <h1>FP Page</h1>
+        <script src="http://localhost:${scriptAddr.port}/fp.js"></script>
+      </body></html>`);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
+  const pageAddr = pageServer.address();
+  assert.ok(pageAddr && typeof pageAddr !== "string");
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => pageServer.close(() => resolve()));
+    await new Promise<void>((resolve) => scriptServer.close(() => resolve()));
+  });
+
+  const benignReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${pageAddr.port}/benign`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 300, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  const benignKinds = benignReport.leadArm.fingerprinting.map((f) => f.kind);
+  assert.deepEqual(
+    benignKinds,
+    [],
+    `benign canvas/WebGL/WebRTC calls must not trigger fingerprinting: ${JSON.stringify(benignKinds)}`
+  );
+
+  const fpReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${pageAddr.port}/real-fp`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 300, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  const canvasDet = fpReport.leadArm.fingerprinting.find((f) => f.kind === "canvas");
+  assert.ok(canvasDet, "real >=10-char >=16x16 canvas fingerprint must be detected");
+  assert.ok(
+    canvasDet.scriptDomains.includes("localhost"),
+    `canvas detection must attribute calling script domain: ${JSON.stringify(canvasDet.scriptDomains)}`
+  );
+  const rtcDet = fpReport.leadArm.fingerprinting.find((f) => f.kind === "webrtc");
+  assert.ok(rtcDet, "real WebRTC createDataChannel fingerprint must be detected");
+  assert.ok(
+    rtcDet.scriptDomains.includes("localhost"),
+    `webrtc detection must attribute calling script domain: ${JSON.stringify(rtcDet.scriptDomains)}`
+  );
+});
+
+
 
 
 

@@ -19,6 +19,10 @@ import {
   SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_STATE
 } from "../../bot-wall-classifier";
 import { partyKey } from "../../domain-utils";
+import {
+  collectFingerprintObservationsWithCoverage,
+  fingerprintObserverInitScript
+} from "../../fingerprint-observer";
 import { isTrackingCategoryV3 } from "../entity-catalog";
 import { summarizeBeaconEventsV3 } from "../probes/beacons";
 import {
@@ -36,7 +40,10 @@ import {
   readAllConsentApisInPage,
   type BannerInspectionMetricsV3
 } from "../probes/consent-probe";
-import { analyzeFingerprintTelemetryV3, buildFingerprintInitScriptV3 } from "../probes/fingerprint-probe";
+import {
+  buildFingerprintInitScriptV3,
+  combineFingerprintDetectionsV3
+} from "../probes/fingerprint-probe";
 import {
   buildSentinelEncodingsV3,
   createKeystrokeCanaryV3,
@@ -159,7 +166,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   let loadOutcome: ScanArmV3["loadOutcome"] = "ok";
 
   try {
-    // Install fingerprint + JS-cookie init script (and GPC navigator property when enabled).
+    // Install the shared reference fingerprint observer first, then the v3
+    // stack-attribution and v3-only probe wrapper outside it (plus GPC when enabled).
+    await context.addInitScript(fingerprintObserverInitScript, firstPartyReg);
     await context.addInitScript(buildFingerprintInitScriptV3("main"));
     if (options.conditions.gpcEnabled) {
       await context.addInitScript(() => {
@@ -536,8 +545,24 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const beacons = summarizeBeaconEventsV3(collector.buildBeaconInputs());
     const websockets = collector.buildWebSockets();
     const serviceWorkers = collector.buildServiceWorkers();
-    const fingerprinting = analyzeFingerprintTelemetryV3(collected.fingerprintEvents);
-    if (collected.droppedFingerprintEvents > 0) {
+    const refFp = await withEvalTimeout(
+      collectFingerprintObservationsWithCoverage(page.frames()),
+      5_000,
+      null
+    );
+    const fingerprinting = combineFingerprintDetectionsV3(
+      refFp?.observations.detections ?? [],
+      collected.fingerprintEvents
+    );
+    if (!refFp) {
+      probes.fingerprinting = { status: "partial", reason: "observer-read-timeout" };
+    } else if (refFp.readableFrames < refFp.attemptedFrames || refFp.summaryWithheldFrames > 0) {
+      probes.fingerprinting = {
+        status: "partial",
+        reason: refFp.summaryWithheldFrames > 0 ? "observer-summary-withheld" : "unreadable-frame",
+        omittedCount: Math.max(0, refFp.attemptedFrames - refFp.readableFrames) + refFp.summaryWithheldFrames
+      };
+    } else if (collected.droppedFingerprintEvents > 0) {
       probes.fingerprinting = {
         status: "partial",
         reason: "event-cap-reached",
