@@ -57,6 +57,7 @@ export function extractAllArmEntitiesV3(input: {
   >();
 
   for (const req of input.network) {
+    if (req.shields.blocked) continue;
     if (cloakedHosts.has(req.domain.toLowerCase())) continue;
     if (!req.entity) continue;
     if (req.thirdParty || isTrackingCategoryV3(req.entity.category)) {
@@ -117,6 +118,7 @@ export function buildArmSummaryV3(input: {
 }): ArmSummaryV3 {
   const thirdPartyDomains = new Set<string>();
 
+  let contactedRequests = 0;
   let thirdPartyRequests = 0;
   let trackingRequests = 0;
   let shieldsMatchedRequests = 0;
@@ -124,13 +126,15 @@ export function buildArmSummaryV3(input: {
   let shieldsBlockedAggressive = 0;
 
   for (const req of input.network) {
+    if (req.shields.matched) shieldsMatchedRequests += 1;
+    if (req.shields.shouldBlockStandard) shieldsBlockedStandard += 1;
+    if (req.shields.shouldBlockAggressive) shieldsBlockedAggressive += 1;
+    if (req.shields.blocked) continue;
+    contactedRequests += 1;
     if (req.thirdParty) {
       thirdPartyRequests += 1;
       thirdPartyDomains.add(req.registrableDomain);
     }
-    if (req.shields.matched) shieldsMatchedRequests += 1;
-    if (req.shields.shouldBlockStandard) shieldsBlockedStandard += 1;
-    if (req.shields.shouldBlockAggressive) shieldsBlockedAggressive += 1;
 
     if (req.entity) {
       if (isTrackingCategoryV3(req.entity.category) || req.shields.shouldBlockAggressive) {
@@ -160,7 +164,7 @@ export function buildArmSummaryV3(input: {
   ).length;
 
   return {
-    totalRequests: input.network.length,
+    totalRequests: contactedRequests,
     thirdPartyRequests,
     thirdPartyDomains: thirdPartyDomains.size,
     trackingRequests,
@@ -248,6 +252,17 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
   const highlights: ReportHighlightV3[] = [];
   const s = leadArm.summary;
   const netStatus = leadArm.probes.network.status;
+
+  if (leadArm.probes.network.reason === "adblock-engine-unavailable") {
+    highlights.push({
+      id: "shields-unavailable",
+      severity: "info",
+      category: "third-parties",
+      title: "Brave Shields filter engine was unavailable for this visit",
+      detail: "The filter engine did not load, so this Shields visit did not run and no comparison or claim of absence is reported."
+    });
+    return highlights;
+  }
 
   if (leadArm.loadOutcome !== "ok") {
     const title =
@@ -396,7 +411,7 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
       severity: s.thirdPartyDomains >= 25 ? "medium" : "info",
       category: "third-parties",
       title: `Contacted ${domainCount} third-party ${plural(s.thirdPartyDomains, "domain")} across ${orgCount} corporate ${plural(s.distinctParentOrgs, "group")}`,
-      detail: `${trackingCount} of ${totalCount} requests matched tracking services or Brave Shields filter rules (${s.shieldsBlockedStandard} standard / ${s.shieldsBlockedAggressive} aggressive).`
+      detail: `${trackingCount} of ${totalCount} requests matched tracking services or Brave Shields filter rules (matched ${s.shieldsBlockedStandard} standard / ${s.shieldsBlockedAggressive} aggressive).`
     });
   } else if (netStatus === "complete") {
     highlights.push({

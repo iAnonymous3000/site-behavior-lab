@@ -486,7 +486,7 @@ export function ReportViewV3({
                     <a
                       key={ent.entity}
                       href={resolveV3StaticPageUrl(`/catalog/?entity=${encodeURIComponent(ent.entity)}#vendor-simulator`, STATIC_BASE_PATH)}
-                      className={`${styles.chip} ${ent.shieldsBlocked > 0 ? styles.chipLoud : styles.chipInfo}`}
+                      className={`${styles.chip} ${ent.trackingRequests > 0 ? styles.chipLoud : styles.chipInfo}`}
                       style={{ textDecoration: "none" }}
                     >
                       {ent.entity} ({ent.parentOrg}) · {ent.requests}
@@ -530,9 +530,9 @@ export function ReportViewV3({
                       <td>{r.list}</td>
                       <td className={styles.mono}>
                         {r.shouldBlockStandard
-                          ? "Block (Std)"
+                          ? "Matched (Std)"
                           : r.shouldBlockAggressive
-                            ? "Block (Agg)"
+                            ? "Matched (Agg)"
                             : r.hasUrlRewrite
                               ? "$removeparam"
                               : "Matched"}
@@ -692,7 +692,13 @@ export function ReportViewV3({
                         {req.shields.matched ? (
                           <>
                             <span className={`${styles.chip} ${styles.chipLoud}`}>
-                              {req.shields.blocked ? "Blocked" : req.shields.shouldBlockStandard ? "Std block" : "Agg block"}
+                              {req.shields.blocked
+                                ? "Blocked"
+                                : req.shields.shouldBlockStandard
+                                  ? "Matched (Std)"
+                                  : req.shields.shouldBlockAggressive
+                                    ? "Matched (Agg)"
+                                    : "Matched"}
                             </span>
                             {req.shields.rule && <div style={{ marginTop: 4 }}>{req.shields.rule}</div>}
                             {req.shields.list && <div style={{ color: "var(--a-slate)" }}>{req.shields.list}</div>}

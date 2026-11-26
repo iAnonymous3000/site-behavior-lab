@@ -11,7 +11,7 @@
 
 import { randomBytes } from "node:crypto";
 import { chromium, type Browser } from "playwright";
-import { adblockListMeta, getDetailedAdblockEngine } from "../../adblock-engine";
+import { adblockListMeta, checkAdblockDetailed, getDetailedAdblockEngine } from "../../adblock-engine";
 import { browserProcessEnvironment } from "../../browser-process-env";
 import { chromiumSandboxEnabled } from "../../chromium-sandbox";
 import { partyKey } from "../../domain-utils";
@@ -55,6 +55,8 @@ export type ScanRequestV3 = {
 
 export type ScanSiteV3Deps = {
   browser?: Browser;
+  /** Optional override for the adblock engine (null simulates engine load failure). */
+  adblockEngine?: Parameters<typeof checkAdblockDetailed>[0] | null;
   /** Explicit test-only escape hatch for scanning local 127.0.0.1 fixture servers. */
   allowLoopbackFixture?: boolean;
   resolveCnameChain?: CnameResolverFnV3;
@@ -150,7 +152,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
 
   activeScansV3 += 1;
   try {
-    const adblockEngine = await getDetailedAdblockEngine();
+    const adblockEngine = deps.adblockEngine !== undefined ? deps.adblockEngine : await getDetailedAdblockEngine();
     const browser = deps.browser ?? (await acquireSharedBrowser());
 
     const leadConditions: ArmConditionsV3 = {

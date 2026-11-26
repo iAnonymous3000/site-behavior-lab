@@ -665,10 +665,7 @@ export class CdpSessionCollectorV3 {
         adblockType,
         entry.method
       );
-      const blocked =
-        (this.shieldsMode !== "off" && entry.blockedByRoute) ||
-        (this.shieldsMode === "standard" && shieldsResult.shouldBlockStandard) ||
-        (this.shieldsMode === "aggressive" && shieldsResult.shouldBlockAggressive);
+      const blocked = Boolean(this.shieldsMode !== "off" && entry.blockedByRoute);
       const entity = attributeDomainV3(entry.domain, {
         shieldsMatched: shieldsResult.shouldBlockAggressive,
         registrableDomain: entry.registrableDomain
@@ -710,28 +707,32 @@ export class CdpSessionCollectorV3 {
   }
 
   buildBeaconInputs(): BeaconInputV3[] {
-    return this.orderedRequests.map((entry) => ({
-      url: entry.rawUrl,
-      method: entry.method,
-      postData: entry.rawPostData,
-      contentType: entry.rawContentType,
-      thirdParty: entry.thirdParty,
-      phase: entry.phase
-    }));
+    return this.orderedRequests
+      .filter((entry) => !(this.shieldsMode !== "off" && entry.blockedByRoute))
+      .map((entry) => ({
+        url: entry.rawUrl,
+        method: entry.method,
+        postData: entry.rawPostData,
+        contentType: entry.rawContentType,
+        thirdParty: entry.thirdParty,
+        phase: entry.phase
+      }));
   }
 
   buildKeystrokeCandidates(): KeystrokePayloadCandidateV3[] {
-    const httpCandidates: KeystrokePayloadCandidateV3[] = this.orderedRequests.map((entry) => ({
-      domain: entry.domain,
-      registrableDomain: entry.registrableDomain,
-      thirdParty: entry.thirdParty,
-      url: entry.rawUrl,
-      body: entry.rawPostData,
-      contentEncoding: entry.rawContentEncoding,
-      resourceType: entry.resourceType,
-      isWebSocketFrame: false,
-      phase: entry.phase
-    }));
+    const httpCandidates: KeystrokePayloadCandidateV3[] = this.orderedRequests
+      .filter((entry) => !(this.shieldsMode !== "off" && entry.blockedByRoute))
+      .map((entry) => ({
+        domain: entry.domain,
+        registrableDomain: entry.registrableDomain,
+        thirdParty: entry.thirdParty,
+        url: entry.rawUrl,
+        body: entry.rawPostData,
+        contentEncoding: entry.rawContentEncoding,
+        resourceType: entry.resourceType,
+        isWebSocketFrame: false,
+        phase: entry.phase
+      }));
     return [...httpCandidates, ...this.wsKeystrokeCandidates];
   }
 

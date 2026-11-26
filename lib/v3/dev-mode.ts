@@ -141,7 +141,7 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
   } catch {}
 
   for (const req of arm.network) {
-    if (!req.thirdParty) continue;
+    if (!req.thirdParty || req.shields.blocked) continue;
 
     // Pick the outermost/first-party frame if present in the call stack, else top scriptUrl
     const init = req.initiator;
@@ -223,7 +223,7 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
     }
     ent.requests += 1;
     if (isTracking) ent.trackingRequests += 1;
-    if (req.shields.shouldBlockStandard || req.shields.blocked) ent.shieldsBlocked += 1;
+    if (req.shields.blocked) ent.shieldsBlocked += 1;
     ent.domains.add(req.domain);
   }
 
@@ -283,13 +283,18 @@ export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
 
   return arm.phases.map((p) => {
     const reqs = reqByPhase.get(p.name) ?? [];
+    let totalRequests = 0;
     let thirdPartyRequests = 0;
     let trackingRequests = 0;
     let shieldsBlocked = 0;
     for (const r of reqs) {
+      if (r.shields.blocked) {
+        shieldsBlocked += 1;
+        continue;
+      }
+      totalRequests += 1;
       if (r.thirdParty) thirdPartyRequests += 1;
       if (isTrackingRequest(r)) trackingRequests += 1;
-      if (r.shields.shouldBlockStandard || r.shields.blocked) shieldsBlocked += 1;
     }
 
     return {
@@ -299,7 +304,7 @@ export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
       startedAtMs: p.startedAtMs,
       endedAtMs: p.endedAtMs,
       durationMs: Math.max(0, p.endedAtMs - p.startedAtMs),
-      totalRequests: reqs.length,
+      totalRequests,
       thirdPartyRequests,
       trackingRequests,
       shieldsBlocked,

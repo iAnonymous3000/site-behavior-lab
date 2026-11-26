@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
-import type { BrowserContext, Page } from "playwright";
+import { chromium, type BrowserContext, type Page } from "playwright";
+import { getDetailedAdblockEngine } from "./adblock-engine";
 import { partyKey } from "./domain-utils";
 import {
   evaluateFailOnRulesV3,
@@ -15,7 +16,7 @@ import { reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
-import { evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
+import { emptyConsentSummaryV3, evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
 import {
   buildSentinelEncodingsV3,
   createKeystrokeCanaryV3,
@@ -24,7 +25,13 @@ import {
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { CdpSessionCollectorV3 } from "./v3/scanner/cdp-session";
-import { buildReportHighlightsV3 } from "./v3/scanner/summary";
+import { runScanArmV3 } from "./v3/scanner/run-arm";
+import {
+  buildArmSummaryV3,
+  buildReportHighlightsV3,
+  canCompareArmsV3,
+  extractAllArmEntitiesV3
+} from "./v3/scanner/summary";
 import { validateScanReportV3, type NetworkRequestV3, type ScanReportV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
@@ -623,6 +630,216 @@ test("fingerprinting probe uses reference rules to reject benign API calls and a
     rtcDet.scriptDomains.includes("localhost"),
     `webrtc detection must attribute calling script domain: ${JSON.stringify(rtcDet.scriptDomains)}`
   );
+});
+
+test("Shields marks blocked only when stopped, excludes blocked rows from contacted hosts, and marks Shields unavailable without adblock engine", async (t) => {
+  // 1. Blocked requests must not be counted as contacted third-party hosts or entities.
+  const firstPartyDoc: NetworkRequestV3 = {
+    id: 1,
+    phase: "passive-load",
+    url: "https://shop.example/",
+    domain: "shop.example",
+    registrableDomain: "shop.example",
+    method: "GET",
+    resourceType: "document",
+    status: 200,
+    thirdParty: false,
+    protocol: "h2",
+    encodedBytes: 2048,
+    startedAtMs: 0,
+    durationMs: 20,
+    redirectChain: [],
+    responseHeaders: {},
+    requestHeaders: {},
+    entity: null,
+    shields: {
+      matched: false,
+      shouldBlockStandard: false,
+      shouldBlockAggressive: false,
+      blocked: false,
+      rule: null,
+      list: null,
+      exception: null,
+      redirect: null,
+      rewrittenUrl: null,
+      important: false
+    },
+    initiator: null
+  };
+  const blockedTracker: NetworkRequestV3 = {
+    ...firstPartyDoc,
+    id: 2,
+    url: "https://www.google-analytics.com/g/collect",
+    domain: "www.google-analytics.com",
+    registrableDomain: "google-analytics.com",
+    resourceType: "fetch",
+    status: null,
+    thirdParty: true,
+    encodedBytes: 0,
+    entity: {
+      entity: "Google Analytics",
+      parentOrg: "Alphabet",
+      category: "analytics",
+      region: "US",
+      confidence: "curated",
+      matchedDomain: "google-analytics.com"
+    },
+    shields: {
+      matched: true,
+      shouldBlockStandard: true,
+      shouldBlockAggressive: true,
+      blocked: true,
+      rule: "||google-analytics.com/g/collect$third-party",
+      list: "EasyPrivacy",
+      exception: null,
+      redirect: null,
+      rewrittenUrl: null,
+      important: false
+    }
+  };
+  const matchedNotBlockedTracker: NetworkRequestV3 = {
+    ...blockedTracker,
+    id: 3,
+    url: "https://connect.facebook.net/en_US/fbevents.js",
+    domain: "connect.facebook.net",
+    registrableDomain: "facebook.net",
+    resourceType: "script",
+    status: 200,
+    entity: {
+      entity: "Meta Pixel",
+      parentOrg: "Meta",
+      category: "advertising",
+      region: "US",
+      confidence: "curated",
+      matchedDomain: "facebook.net"
+    },
+    shields: {
+      matched: true,
+      shouldBlockStandard: true,
+      shouldBlockAggressive: true,
+      blocked: false,
+      rule: "||connect.facebook.net/en_US/fbevents.js",
+      list: "EasyPrivacy",
+      exception: null,
+      redirect: null,
+      rewrittenUrl: null,
+      important: false
+    }
+  };
+
+  const summary = buildArmSummaryV3({
+    network: [firstPartyDoc, blockedTracker, matchedNotBlockedTracker],
+    websockets: [],
+    serviceWorkers: [],
+    cookies: [],
+    storage: [],
+    beacons: [],
+    cnameCloaks: [],
+    fingerprinting: [],
+    keystrokes: { fieldsTyped: 0, iframeFieldsTyped: 0, shadowDomFieldsTyped: 0, fieldTypes: [], leaks: [] },
+    consent: emptyConsentSummaryV3("observe")
+  });
+  assert.equal(summary.thirdPartyDomains, 1, "blocked tracker host must not be counted as a contacted third-party domain");
+  assert.equal(summary.thirdPartyRequests, 1, "blocked tracker request must not be counted as a contacted third-party request");
+  assert.equal(summary.totalRequests, 2, "total contacted requests must exclude blocked requests");
+  const entities = extractAllArmEntitiesV3({ network: [firstPartyDoc, blockedTracker, matchedNotBlockedTracker], cnameCloaks: [] });
+  assert.deepEqual(
+    entities.map((e) => e.entity),
+    ["Meta Pixel"],
+    "blocked tracker must not appear in contacted entities"
+  );
+
+  // 2. CdpSessionCollectorV3 must set blocked=true ONLY when actually stopped by the route.
+  const adblockEngine = await getDetailedAdblockEngine();
+  assert.ok(adblockEngine, "bundled adblock engine should load");
+  const fakeHandlers = new Map<string, (params: Record<string, unknown>) => void>();
+  const fakeCdp = {
+    on: (ev: string, fn: (params: Record<string, unknown>) => void) => fakeHandlers.set(ev, fn),
+    send: async () => ({}),
+    detach: async () => {}
+  };
+  const fakePage = { workers: () => [], on: () => {}, frames: () => [] } as unknown as Page;
+  const fakeContext = {
+    serviceWorkers: () => [],
+    on: () => {},
+    newCDPSession: async () => fakeCdp
+  } as unknown as BrowserContext;
+  const collector = new CdpSessionCollectorV3({
+    page: fakePage,
+    context: fakeContext,
+    firstPartyHost: "shop.example",
+    shieldsMode: "standard",
+    adblockEngine,
+    startedAtEpochMs: Date.now()
+  });
+  await collector.attach();
+  const reqWillBeSent = fakeHandlers.get("Network.requestWillBeSent");
+  assert.ok(reqWillBeSent);
+  reqWillBeSent({
+    requestId: "r-unblocked",
+    request: { url: "https://www.google-analytics.com/g/collect?v=2&tid=G-1", method: "POST" },
+    type: "Fetch",
+    timestamp: 1
+  });
+  reqWillBeSent({
+    requestId: "r-stopped",
+    request: { url: "https://connect.facebook.net/en_US/fbevents.js", method: "GET" },
+    type: "Script",
+    timestamp: 2
+  });
+  collector.markRouteBlocked("https://connect.facebook.net/en_US/fbevents.js");
+  const built = collector.buildNetworkRequests("https://shop.example/");
+  const unblockedRow = built.find((r) => r.domain === "www.google-analytics.com");
+  const stoppedRow = built.find((r) => r.domain === "connect.facebook.net");
+  assert.ok(unblockedRow && stoppedRow);
+  assert.equal(unblockedRow.shields.shouldBlockStandard, true);
+  assert.equal(unblockedRow.shields.blocked, false, "matched request that was not stopped must not be marked blocked");
+  assert.equal(stoppedRow.shields.blocked, true, "request stopped by Shields route must be marked blocked");
+
+  // 3. Shields arm with missing adblock engine must be unavailable, not complete.
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html lang='en'><body><h1>Shop</h1></body></html>");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const browser = await chromium.launch({ headless: true });
+  t.after(async () => {
+    await browser.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const { arm: shieldsUnavailableArm } = await runScanArmV3({
+    armId: "shields-standard",
+    label: "Brave Shields (Standard)",
+    targetUrl: `http://127.0.0.1:${addr.port}/`,
+    conditions: {
+      device: "desktop",
+      gpcEnabled: false,
+      shieldsMode: "standard",
+      consentMode: "observe",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    browser,
+    adblockEngine: null,
+    passiveDwellMs: 200
+  });
+  assert.equal(shieldsUnavailableArm.probes.network.status, "unavailable");
+  assert.equal(shieldsUnavailableArm.probes.network.reason, "adblock-engine-unavailable");
+  assert.equal(canCompareArmsV3(shieldsUnavailableArm, shieldsUnavailableArm), false);
+
+  // 4. ReportViewV3 must not label unblocked matches as "Std block" or "Agg block".
+  const reportViewSource = readFileSync(
+    path.join(process.cwd(), "app", "_components", "v3", "ReportViewV3.tsx"),
+    "utf8"
+  );
+  assert.equal(reportViewSource.includes('"Std block"'), false);
+  assert.equal(reportViewSource.includes('"Agg block"'), false);
+  assert.equal(reportViewSource.includes('"Block (Std)"'), false);
+  assert.equal(reportViewSource.includes('"Block (Agg)"'), false);
 });
 
 

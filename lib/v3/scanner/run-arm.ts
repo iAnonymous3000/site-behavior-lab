@@ -133,6 +133,82 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     throw new Error("Scan arm aborted before browser context creation");
   }
 
+  // If a Shields visit was requested but the ad-block engine failed to load,
+  // refuse to run the arm unblocked and mark the visit unavailable.
+  if (options.conditions.shieldsMode !== "off" && !options.adblockEngine) {
+    const reason = "adblock-engine-unavailable";
+    const unavailableProbes: Record<ProbeName, ProbeCoverageV3> = {
+      network: { status: "unavailable", reason },
+      websockets: { status: "unavailable", reason },
+      serviceWorkers: { status: "unavailable", reason },
+      cookies: { status: "unavailable", reason },
+      storage: { status: "unavailable", reason },
+      beacons: { status: "unavailable", reason },
+      cname: { status: "unavailable", reason },
+      fingerprinting: { status: "unavailable", reason },
+      keystrokes: options.conditions.activeInputProbe
+        ? { status: "unavailable", reason }
+        : { status: "skipped", reason: "probe-disabled" },
+      consent: { status: "unavailable", reason },
+      policy: options.conditions.policyCheck
+        ? { status: "unavailable", reason }
+        : { status: "skipped", reason: "probe-disabled" }
+    };
+    const emptyConsent = emptyConsentSummaryV3(options.conditions.consentMode);
+    const emptyKeystrokes = {
+      fieldsTyped: 0,
+      iframeFieldsTyped: 0,
+      shadowDomFieldsTyped: 0,
+      fieldTypes: [],
+      leaks: []
+    };
+    return {
+      arm: {
+        armId: options.armId,
+        label: options.label,
+        conditions: options.conditions,
+        finalUrl: options.targetUrl,
+        httpStatus: null,
+        loadOutcome: "navigation-error",
+        durationMs: Math.max(0, Date.now() - startedAt),
+        phases: [
+          {
+            name: "passive-load",
+            startedAtMs: 0,
+            endedAtMs: Math.max(0, Date.now() - startedAt),
+            status: "skipped",
+            reason
+          }
+        ],
+        probes: unavailableProbes,
+        network: [],
+        websockets: [],
+        serviceWorkers: [],
+        cookies: [],
+        storage: [],
+        beacons: [],
+        cnameCloaks: [],
+        fingerprinting: [],
+        keystrokes: emptyKeystrokes,
+        consent: emptyConsent,
+        policy: null,
+        summary: buildArmSummaryV3({
+          network: [],
+          websockets: [],
+          serviceWorkers: [],
+          cookies: [],
+          storage: [],
+          beacons: [],
+          cnameCloaks: [],
+          fingerprinting: [],
+          keystrokes: emptyKeystrokes,
+          consent: emptyConsent
+        })
+      },
+      sentinelsUsed: []
+    };
+  }
+
   const context: BrowserContext = await options.browser.newContext({
     viewport: options.conditions.device === "mobile" ? MOBILE_VIEWPORT : DESKTOP_VIEWPORT,
     isMobile: options.conditions.device === "mobile",
@@ -572,13 +648,17 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     // Parallel DNS CNAME uncloaking (reuses shared cache across concurrent arms!)
     const resolveCname = wrapSharedCnameResolver(options.resolveCnameChain, options.sharedCaches);
-    const cnameOutcome: CnameProbeOutcomeV3 = await runCnameProbeV3(network, firstPartyHost, {
-      registrableDomain: partyKey,
-      resolveCnameChain: resolveCname,
-      shieldsMatchHost: (targetHost) =>
-        checkAdblockDetailed(options.adblockEngine, `https://${targetHost}/`, finalUrl, "script", "GET")
-          .shouldBlockAggressive
-    });
+    const cnameOutcome: CnameProbeOutcomeV3 = await runCnameProbeV3(
+      network.filter((r) => !r.shields.blocked),
+      firstPartyHost,
+      {
+        registrableDomain: partyKey,
+        resolveCnameChain: resolveCname,
+        shieldsMatchHost: (targetHost) =>
+          checkAdblockDetailed(options.adblockEngine, `https://${targetHost}/`, finalUrl, "script", "GET")
+            .shouldBlockAggressive
+      }
+    );
     if (probes.cname.status !== "unavailable" && (cnameOutcome.omittedCandidateCount > 0 || cnameOutcome.failedLookups > 0)) {
       probes.cname = {
         status: "partial",
