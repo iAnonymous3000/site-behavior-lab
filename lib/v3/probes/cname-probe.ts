@@ -8,7 +8,7 @@
  */
 
 import dns from "node:dns/promises";
-import { attributeDomainV3 } from "../entity-catalog";
+import { attributeDomainV3, isTrackingCategoryV3 } from "../entity-catalog";
 import type { CnameCloakV3, NetworkRequestV3 } from "../schema";
 
 export type CnameChainResultV3 = {
@@ -89,7 +89,7 @@ export async function runCnameProbeV3(
   for (const req of requests) {
     if (req.thirdParty) continue;
     const host = normalizeHost(req.domain);
-    if (!host || host === firstPartyReg) continue;
+    if (!host || host === firstPartyReg || host === `www.${firstPartyReg}`) continue;
     if (options.registrableDomain(host).toLowerCase() !== firstPartyReg) continue;
     requestCounts.set(host, (requestCounts.get(host) ?? 0) + 1);
   }
@@ -139,8 +139,9 @@ export async function runCnameProbeV3(
           shieldsMatched,
           registrableDomain: targetReg
         });
-        // Skip plain CDN/infra CNAMEs unless Shields explicitly flags them.
-        if (!attribution || (attribution.category === "cdn-infra" && !shieldsMatched)) {
+        // Only record a CNAME target as a tracker when its catalog category is
+        // a tracking category or a Brave Shields filter list matched it.
+        if (!attribution || (!isTrackingCategoryV3(attribution.category) && !shieldsMatched)) {
           continue;
         }
         matchedCloak = {

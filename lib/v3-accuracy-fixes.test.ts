@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
 import type { BrowserContext, Page } from "playwright";
+import { partyKey } from "./domain-utils";
 import {
   evaluateFailOnRulesV3,
   formatDiffMarkdownV3,
@@ -13,6 +14,7 @@ import {
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
+import { runCnameProbeV3 } from "./v3/probes/cname-probe";
 import { evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
 import {
   buildSentinelEncodingsV3,
@@ -23,7 +25,7 @@ import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { CdpSessionCollectorV3 } from "./v3/scanner/cdp-session";
 import { buildReportHighlightsV3 } from "./v3/scanner/summary";
-import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
+import { validateScanReportV3, type NetworkRequestV3, type ScanReportV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
 test("stored v3 reports with legacy dark-pattern scores and highlights render factual consent controls without scores, flags, or stored titles", async () => {
@@ -433,6 +435,76 @@ test("the typing test excludes same-origin iframe traffic, requires readback bef
   assert.match(typingHl.title, /the typing test/i);
   assert.doesNotMatch(`${typingHl.title} ${typingHl.detail}`, /exfiltration/i);
 });
+
+test("CNAME probe excludes apex and www and flags only tracking categories or filter-list matches", async () => {
+  const mkReq = (domain: string, id: number): NetworkRequestV3 => ({
+    id,
+    phase: "passive-load",
+    url: `https://${domain}/hit`,
+    domain,
+    registrableDomain: "shop.example",
+    method: "GET",
+    resourceType: "fetch",
+    status: 200,
+    thirdParty: false,
+    protocol: "h2",
+    encodedBytes: 50,
+    startedAtMs: 10,
+    durationMs: 5,
+    redirectChain: [],
+    requestHeaders: {},
+    responseHeaders: {},
+    entity: null,
+    shields: {
+      matched: false,
+      shouldBlockStandard: false,
+      shouldBlockAggressive: false,
+      blocked: false,
+      rule: null,
+      list: null,
+      exception: null,
+      redirect: null,
+      rewrittenUrl: null,
+      important: false
+    },
+    initiator: null
+  });
+
+  const outcome = await runCnameProbeV3(
+    [
+      mkReq("shop.example", 1),
+      mkReq("www.shop.example", 2),
+      mkReq("consent.shop.example", 3),
+      mkReq("errors.shop.example", 4),
+      mkReq("bot.shop.example", 5),
+      mkReq("metrics.shop.example", 6),
+      mkReq("custom.shop.example", 7)
+    ],
+    "www.shop.example",
+    {
+      registrableDomain: partyKey,
+      shieldsMatchHost: (target) => target === "opaque.tracker.example",
+      resolveCnameChain: async (host) => {
+        if (host === "shop.example") return { chain: ["apex.eulerian.net"], terminated: true };
+        if (host === "www.shop.example") return { chain: ["www.eulerian.net"], terminated: true };
+        if (host === "consent.shop.example") return { chain: ["cdn.cookielaw.org"], terminated: true };
+        if (host === "errors.shop.example") return { chain: ["ingest.sentry.io"], terminated: true };
+        if (host === "bot.shop.example") return { chain: ["edge.datadome.co"], terminated: true };
+        if (host === "metrics.shop.example") return { chain: ["shop.eulerian.net"], terminated: true };
+        if (host === "custom.shop.example") return { chain: ["opaque.tracker.example"], terminated: true };
+        return { chain: [], terminated: true };
+      }
+    }
+  );
+
+  const flaggedHosts = outcome.cloaks.map((c) => c.host).sort();
+  assert.deepEqual(
+    flaggedHosts,
+    ["custom.shop.example", "metrics.shop.example"],
+    `expected only tracking category or Shields match, got: ${JSON.stringify(flaggedHosts)}`
+  );
+});
+
 
 
 

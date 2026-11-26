@@ -312,18 +312,21 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
     });
   }
 
+  const trackingCnameCloaks = leadArm.cnameCloaks.filter(
+    (c) => (isTrackingCategoryV3(c.entity.category) || c.shieldsMatched) && !c.host.toLowerCase().startsWith("www.")
+  );
   if (
-    leadArm.cnameCloaks.length > 0 &&
+    trackingCnameCloaks.length > 0 &&
     leadArm.probes.cname.status !== "unavailable" &&
     leadArm.probes.cname.status !== "skipped"
   ) {
-    const names = [...new Set(leadArm.cnameCloaks.map((c) => c.entity.entity))];
+    const names = [...new Set(trackingCnameCloaks.map((c) => c.entity.entity))];
     highlights.push({
       id: "cname-cloaking",
       severity: "high",
       category: "cname-cloaking",
-      title: `${leadArm.cnameCloaks.length} first-party ${plural(leadArm.cnameCloaks.length, "subdomain")} CNAME-cloaked to third-party trackers`,
-      detail: `DNS CNAME uncloaking linked ${leadArm.cnameCloaks.map((c) => c.host).slice(0, 3).join(", ")} to ${names.slice(0, 4).join(", ")}.`
+      title: `${trackingCnameCloaks.length} first-party ${plural(trackingCnameCloaks.length, "subdomain")} resolved via CNAME to third-party tracking hosts`,
+      detail: `DNS CNAME resolution linked ${trackingCnameCloaks.map((c) => c.host).slice(0, 3).join(", ")} to ${names.slice(0, 4).join(", ")}.`
     });
   }
 

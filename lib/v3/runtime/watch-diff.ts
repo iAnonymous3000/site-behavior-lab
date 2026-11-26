@@ -300,11 +300,11 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       regressions.push({
         kind: "new-cname-cloak",
         severity: "high",
-        title: `New CNAME-cloaked tracking subdomain detected (+${currS.cnameCloaksCount - prevS.cnameCloaksCount})`,
-        detail: `Cloaked hosts: ${current.leadArm.cnameCloaks.map((c) => `${c.host} -> ${c.entity.entity}`).join(", ")}.`
+        title: `New first-party CNAME delegation to a tracking host (+${currS.cnameCloaksCount - prevS.cnameCloaksCount})`,
+        detail: `CNAME targets: ${current.leadArm.cnameCloaks.map((c) => `${c.host} -> ${c.entity.entity}`).join(", ")}.`
       });
     } else if (currS.cnameCloaksCount < prevS.cnameCloaksCount) {
-      improvements.push(`CNAME-cloaked trackers dropped from ${prevS.cnameCloaksCount} to ${currS.cnameCloaksCount}.`);
+      improvements.push(`First-party CNAME tracking delegations dropped from ${prevS.cnameCloaksCount} to ${currS.cnameCloaksCount}.`);
     }
   }
 

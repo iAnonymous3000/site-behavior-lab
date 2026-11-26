@@ -926,7 +926,7 @@ export function ReportViewV3({
 
             {activeArm.cnameCloaks.length > 0 && (
               <div className={styles.tableWrap}>
-                <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>CNAME-Cloaked Trackers</h3>
+                <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>First-Party CNAME Delegation to Tracking Services</h3>
                 <table className={styles.table}>
                   <thead>
                     <tr>
