@@ -22,7 +22,7 @@ import type {
   ScanReportV3,
   ServiceCategoryV3
 } from "../schema";
-import { pdfBlobKeyV3, type BlobStoreV3 } from "./blob-store";
+import { legacyPdfBlobKeyV3, pdfBlobKeyV3, type BlobStoreV3 } from "./blob-store";
 
 export type {
   CorpusOverviewStatsV3,
@@ -594,6 +594,7 @@ export class D1ReportIndexStoreV3 {
       try {
         await blobStore.delete(r2Key);
         await blobStore.delete(pdfBlobKeyV3(reportId)).catch(() => {});
+        await blobStore.delete(legacyPdfBlobKeyV3(reportId)).catch(() => {});
         await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
         await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [reportId]);
         const res = await this.db.run(`DELETE FROM reports WHERE report_id = ?`, [reportId]);

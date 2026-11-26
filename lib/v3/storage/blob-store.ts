@@ -36,13 +36,27 @@ export type BlobStoreV3 = {
 };
 
 export const V3_REPORT_ID_RE = /^\d{8}-[a-f0-9]{16,64}$/;
+export const PDF_RENDERER_VERSION_V3 = "v2";
 
 export function reportBlobKeyV3(reportId: string, prefix = "v3/reports/"): string {
   assertSafeReportIdV3(reportId);
   return `${prefix}${reportId}.json`;
 }
 
-export function pdfBlobKeyV3(reportId: string, prefix = "v3/pdfs/"): string {
+export function pdfBlobKeyV3(
+  reportId: string,
+  prefix = "v3/pdfs/",
+  rendererVersion = PDF_RENDERER_VERSION_V3
+): string {
+  assertSafeReportIdV3(reportId);
+  const safeVersion = rendererVersion.replace(/[^a-z0-9._-]/gi, "");
+  if (!safeVersion) {
+    throw new Error(`Invalid PDF renderer version: ${rendererVersion}`);
+  }
+  return `${prefix}${safeVersion}/${reportId}.pdf`;
+}
+
+export function legacyPdfBlobKeyV3(reportId: string, prefix = "v3/pdfs/"): string {
   assertSafeReportIdV3(reportId);
   return `${prefix}${reportId}.pdf`;
 }

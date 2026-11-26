@@ -3,11 +3,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
+import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
-import { createFsBlobStoreV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
+import { createFsBlobStoreV3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule, renderTsxComponent } from "./v3-test-render";
@@ -191,4 +191,43 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
   assert.doesNotMatch(pdfHtml, /darkPatternScore|darkPatternFlags|75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
   const directHtml = renderReportV3PrintHtml(legacy);
   assert.doesNotMatch(directHtml, /darkPatternScore|darkPatternFlags|75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
+});
+
+test("PDF cache key includes renderer version so stale pre-fix cached PDFs are not served", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-pdf-key-"));
+  t.after(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const report = makeLegacyStoredReportV3();
+  const store = createFsBlobStoreV3(dir);
+  const oldKey = `v3/pdfs/${report.reportId}.pdf`;
+  const currentKey = pdfBlobKeyV3(report.reportId);
+  assert.notEqual(currentKey, oldKey, "pdfBlobKeyV3 must include a renderer version token");
+
+  await store.putBinary(oldKey, new Uint8Array(Buffer.from("%PDF-1.4\nSTALE_SCORE_75")), "application/pdf");
+
+  let renderCalls = 0;
+  const first = await renderReportV3Pdf(report, {
+    cacheStore: store,
+    localHtmlToPdf: async () => {
+      renderCalls += 1;
+      return new Uint8Array(Buffer.from("%PDF-1.7\nFRESH_PUBLIC_RENDER"));
+    }
+  });
+  assert.equal(renderCalls, 1);
+  assert.equal(first.source, "local-fallback");
+  assert.match(Buffer.from(first.pdf).toString("utf8"), /FRESH_PUBLIC_RENDER/);
+  assert.doesNotMatch(Buffer.from(first.pdf).toString("utf8"), /STALE_SCORE_75/);
+
+  const second = await renderReportV3Pdf(report, {
+    cacheStore: store,
+    localHtmlToPdf: async () => {
+      renderCalls += 1;
+      return new Uint8Array(Buffer.from("%PDF-1.7\nSHOULD_NOT_RUN"));
+    }
+  });
+  assert.equal(renderCalls, 1);
+  assert.equal(second.source, "r2-cache");
+  assert.match(Buffer.from(second.pdf).toString("utf8"), /FRESH_PUBLIC_RENDER/);
 });

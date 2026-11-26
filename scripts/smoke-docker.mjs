@@ -749,8 +749,9 @@ async function assertV3RuntimeEndpoints(baseUrl, r2Fixture) {
   }
   if (r2Fixture) {
     const r2Keys = new Set(r2Fixture.snapshot().map((o) => o.key));
-    if (!r2Keys.has(`v3/pdfs/${freshId}.pdf`)) {
-      throw new Error(`Fresh v3 report PDF did not cache v3/pdfs/${freshId}.pdf in R2.`);
+    const versionedPdfKey = `v3/pdfs/v2/${freshId}.pdf`;
+    if (!r2Keys.has(versionedPdfKey)) {
+      throw new Error(`Fresh v3 report PDF did not cache ${versionedPdfKey} in R2.`);
     }
   }
 
@@ -764,7 +765,7 @@ function assertPublicR2V3Bundles(objects) {
   if (reports.length < 2) {
     throw new Error("Public-v3/R2 Docker smoke did not persist both single and Shields comparison v3 reports.");
   }
-  const pdfs = objects.filter(({ key }) => /^v3\/pdfs\/[0-9]{8}-[0-9a-f]{16,64}\.pdf$/.test(key));
+  const pdfs = objects.filter(({ key }) => /^v3\/pdfs\/[a-z0-9._-]+\/[0-9]{8}-[0-9a-f]{16,64}\.pdf$/i.test(key));
   if (pdfs.length < 1) {
     throw new Error("Public-v3/R2 Docker smoke did not cache a rendered v3 PDF in R2.");
   }
