@@ -75,6 +75,12 @@ export function ReportViewV3({
   const activeAdblockUnavailable = isAdblockListsUnavailableV3(activeArm);
   const activePartialCookies = activeArm.probes.cookies.status === "partial" || activeArm.loadOutcome === "timeout";
   const activePartialStorage = activeArm.probes.storage.status === "partial" || activeArm.loadOutcome === "timeout";
+  const activeConsentComplete =
+    activeArm.loadOutcome === "ok" && activeArm.probes.consent.status === "complete";
+  const activeConsentIncompleteLabel =
+    activeArm.loadOutcome === "ok" && activeArm.probes.consent.status === "partial"
+      ? "Check did not finish"
+      : "Check did not run";
   const leadMeasured = isVisitMeasuredV3(report.leadArm);
   const leadPartialNet = isPartialNetworkCoverageV3(report.leadArm);
   const leadPartialCookies =
@@ -347,13 +353,23 @@ export function ReportViewV3({
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
-            {activeArm.consent.banner.detected ? "Found" : "None"}
+            {activeArm.consent.banner.detected
+              ? "Found"
+              : activeConsentComplete
+                ? "None"
+                : activeArm.loadOutcome === "ok" && activeArm.probes.consent.status === "partial"
+                  ? "Incomplete"
+                  : "Not run"}
           </div>
           <div className={styles.kpiLabel}>Consent Controls</div>
           <div className={styles.kpiSub}>
             {activeArm.consent.banner.detected
               ? activeArm.consent.banner.cmp ?? "Consent control detected"
-              : "Not detected by this scanner"}
+              : activeConsentComplete
+                ? "Not detected by this scanner"
+                : activeArm.loadOutcome === "ok" && activeArm.probes.consent.status === "partial"
+                  ? "Consent check did not finish"
+                  : "Consent check did not run"}
           </div>
         </div>
         <div className={styles.kpiCard}>
@@ -984,7 +1000,9 @@ export function ReportViewV3({
                 Consent Controls (
                 {activeArm.consent.banner.detected
                   ? activeArm.consent.banner.cmp ?? "consent control detected"
-                  : "not detected by this scanner"}
+                  : activeConsentComplete
+                    ? "not detected by this scanner"
+                    : activeConsentIncompleteLabel.toLowerCase()}
                 )
               </strong>
               {activeArm.probes.consent.status !== "complete" && (
@@ -996,19 +1014,36 @@ export function ReportViewV3({
               )}
               <div className={styles.chipsRow}>
                 <span className={styles.chip}>
-                  Consent control: {activeArm.consent.banner.detected ? "Found" : "Not detected by this scanner"}
+                  Consent control:{" "}
+                  {activeArm.consent.banner.detected
+                    ? "Found"
+                    : activeConsentComplete
+                      ? "Not detected by this scanner"
+                      : activeConsentIncompleteLabel}
                 </span>
                 <span className={styles.chip}>
                   Accept control:{" "}
-                  {activeArm.consent.banner.hasFirstLayerAccept ? "Found" : "Not detected by this scanner"}
+                  {activeArm.consent.banner.hasFirstLayerAccept
+                    ? "Found"
+                    : activeConsentComplete
+                      ? "Not detected by this scanner"
+                      : activeConsentIncompleteLabel}
                 </span>
                 <span className={styles.chip}>
                   Reject control:{" "}
-                  {activeArm.consent.banner.hasFirstLayerReject ? "Found" : "Not detected by this scanner"}
+                  {activeArm.consent.banner.hasFirstLayerReject
+                    ? "Found"
+                    : activeConsentComplete
+                      ? "Not detected by this scanner"
+                      : activeConsentIncompleteLabel}
                 </span>
                 <span className={styles.chip}>
                   Settings entry:{" "}
-                  {activeArm.consent.banner.hasSettingsEntry ? "Found" : "Not detected by this scanner"}
+                  {activeArm.consent.banner.hasSettingsEntry
+                    ? "Found"
+                    : activeConsentComplete
+                      ? "Not detected by this scanner"
+                      : activeConsentIncompleteLabel}
                 </span>
                 <span className={styles.chip}>
                   Verification: {activeArm.consent.verification.consistency} (TCF:

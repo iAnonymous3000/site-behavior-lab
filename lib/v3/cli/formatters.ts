@@ -316,9 +316,15 @@ export function formatReportMarkdownV3(
   lines.push(`| Cookies (>30d / CHIPS) | ${cookiesCell} |`);
   lines.push(`| Beacons (1st-party sGTM) | ${beaconsCell} |`);
   const banner = report.leadArm.consent.banner;
+  const consentComplete = arm.loadOutcome === "ok" && arm.probes.consent.status === "complete";
+  const consentPartial = arm.loadOutcome === "ok" && arm.probes.consent.status === "partial";
   const consentCell = banner.detected
-    ? `${banner.cmp ?? "Detected"} (accept: ${banner.hasFirstLayerAccept ? "found" : "not detected by this scanner"}, reject: ${banner.hasFirstLayerReject ? "found" : "not detected by this scanner"}, settings: ${banner.hasSettingsEntry ? "found" : "not detected by this scanner"})`
-    : "None detected";
+    ? `${banner.cmp ?? "Detected"} (accept: ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject: ${banner.hasFirstLayerReject ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, settings: ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"})`
+    : consentComplete
+      ? "None detected"
+      : consentPartial
+        ? "Check did not finish"
+        : "Check did not run";
   lines.push(`| Consent controls | ${consentCell} |`);
   const keystrokeCell =
     arm.probes.keystrokes.status === "unavailable" || arm.probes.network.status === "unavailable"

@@ -802,3 +802,65 @@ test("removed consent score slots are removed rather than replaced with Fingerpr
   assert.match(deepSectionMatch[0], /Total cookies/);
   assert.doesNotMatch(deepSectionMatch[0], /Tracking requests/i);
 });
+
+test("consent absence wording prints only after a good load with a complete consent check across report UI, PDF, and Markdown", () => {
+  // 1. Failed load (bot-wall) with skipped consent probe must say the check did not run (never "None" / "None detected").
+  const failedReport = makeSyntheticReportV3();
+  failedReport.leadArm.loadOutcome = "bot-wall";
+  failedReport.leadArm.probes.consent = { status: "skipped", reason: "bot-wall" };
+  failedReport.leadArm.consent.banner.detected = false;
+
+  const failedHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: failedReport,
+    initialTab: "privacy-signals"
+  });
+  assert.doesNotMatch(failedHtml, />None<\/div><div class="kpiLabel">Consent Controls/);
+  assert.doesNotMatch(failedHtml, /Not detected by this scanner/i);
+  assert.match(failedHtml, /Not run<\/div><div class="kpiLabel">Consent Controls/);
+  assert.match(failedHtml, /Consent check did not run/i);
+
+  const failedPdf = renderReportV3PrintHtml(failedReport);
+  assert.doesNotMatch(failedPdf, /None detected/);
+  assert.doesNotMatch(failedPdf, /none detected by this scanner/i);
+  assert.match(failedPdf, /Not run/);
+  assert.match(failedPdf, /consent check did not run/i);
+
+  const failedMd = formatReportMarkdownV3(failedReport);
+  assert.doesNotMatch(failedMd, /\| Consent controls \| None detected \|/);
+  assert.match(failedMd, /\| Consent controls \| Check did not run \|/);
+
+  // 2. Good load with partial consent probe must say incomplete / did not finish (never absence).
+  const partialConsentReport = makeSyntheticReportV3();
+  partialConsentReport.leadArm.loadOutcome = "ok";
+  partialConsentReport.leadArm.probes.consent = { status: "partial", reason: "consent-probe-error" };
+  partialConsentReport.leadArm.consent.banner.detected = false;
+
+  const partialHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: partialConsentReport,
+    initialTab: "privacy-signals"
+  });
+  assert.doesNotMatch(partialHtml, />None<\/div><div class="kpiLabel">Consent Controls/);
+  assert.doesNotMatch(partialHtml, /Not detected by this scanner/i);
+  assert.match(partialHtml, /Consent check did not finish/i);
+
+  const partialPdf = renderReportV3PrintHtml(partialConsentReport);
+  assert.doesNotMatch(partialPdf, /None detected/);
+  assert.match(partialPdf, /consent check did not finish/i);
+
+  const partialMd = formatReportMarkdownV3(partialConsentReport);
+  assert.match(partialMd, /\| Consent controls \| Check did not finish \|/);
+
+  // 3. Good load with complete consent probe and no banner still prints absence wording.
+  const cleanReport = makeSyntheticReportV3();
+  cleanReport.leadArm.loadOutcome = "ok";
+  cleanReport.leadArm.probes.consent = { status: "complete" };
+  cleanReport.leadArm.consent.banner.detected = false;
+  const cleanHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: cleanReport
+  });
+  assert.match(cleanHtml, />None<\/div><div class="kpiLabel">Consent Controls/);
+  const cleanPdf = renderReportV3PrintHtml(cleanReport);
+  assert.match(cleanPdf, /Consent controls: none detected by this scanner\./);
+  const cleanMd = formatReportMarkdownV3(cleanReport);
+  assert.match(cleanMd, /\| Consent controls \| None detected \|/);
+});
