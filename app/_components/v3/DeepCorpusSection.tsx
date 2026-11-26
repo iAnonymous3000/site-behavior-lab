@@ -175,7 +175,7 @@ export function DeepCorpusSection({
             type="text"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="e.g. webmd.com"
+            placeholder="e.g. example.com"
           />
         </label>
         <label className={styles.fieldLabel}>

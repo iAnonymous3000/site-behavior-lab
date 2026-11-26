@@ -1138,3 +1138,11 @@ test("SARIF rules preserve stable rule ids and names for SBL-KEYSTROKE-EXFIL and
   assert.equal(rules.get("SBL-KEYSTROKE-EXFIL")?.name, "PreSubmissionKeystrokeExfiltration");
   assert.equal(rules.get("SBL-CNAME-CLOAK")?.name, "CnameCloakedTracker");
 });
+
+test("DeepCorpusSection uses example.com as its domain filter placeholder", () => {
+  const html = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+    initialItems: [makeIndexedRowV3()]
+  });
+  assert.doesNotMatch(html, /webmd\.com/i);
+  assert.match(html, /placeholder="e\.g\. example\.com"/);
+});
