@@ -26,6 +26,7 @@ import {
   evaluateFailOnRulesV3,
   formatDiffMarkdownV3,
   formatReportMarkdownV3,
+  isRetiredFailOnRuleV3,
   verifyReportV3Json
 } from "./formatters";
 import { diffToSarifV3, reportToSarifV3 } from "./sarif";
@@ -172,7 +173,13 @@ async function handleScanCommand(
       diffBaselinePath = args[++i];
     } else if (flag === "--fail-on" && args[i + 1]) {
       for (const piece of args[++i].split(",")) {
-        if (piece.trim()) failOnRules.push(piece.trim());
+        const trimmed = piece.trim();
+        if (!trimmed) continue;
+        if (isRetiredFailOnRuleV3(trimmed)) {
+          err(`Invalid --fail-on rule "${trimmed}": this rule was retired because consent scores were removed.\n`);
+          return 1;
+        }
+        failOnRules.push(trimmed);
       }
     } else if (flag === "--fail-on-insufficient-evidence") {
       failOnInsufficientEvidence = true;
@@ -255,6 +262,14 @@ async function handleScanCommand(
       });
     }
     if (violations.length > 0) {
+      const invalidRules = violations.filter((v) => v.kind === "invalid-rule");
+      if (invalidRules.length > 0) {
+        err(`\nInvalid --fail-on rule:\n`);
+        for (const v of invalidRules) {
+          err(`  - [${v.rule}] ${v.message}\n`);
+        }
+        return 1;
+      }
       const hasConfirmedViolation = violations.some((v) => v.kind !== "insufficient-evidence");
       if (hasConfirmedViolation) {
         err(`\nPolicy gate failed (${violations.length} finding${violations.length === 1 ? "" : "s"}):\n`);

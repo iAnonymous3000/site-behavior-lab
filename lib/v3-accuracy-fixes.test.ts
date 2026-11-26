@@ -81,10 +81,10 @@ test("stored v3 reports with legacy dark-pattern scores and highlights render fa
     "SARIF must not emit SBL-DARK-PATTERNS"
   );
 
-  // CLI --fail-on no longer evaluates dark-pattern scores; rejects as unknown rule.
+  // CLI --fail-on refuses the retired dark-patterns rule.
   const failOn = evaluateFailOnRulesV3(stored, null, ["dark-patterns>=35"]);
   assert.equal(failOn.length, 1);
-  assert.match(failOn[0].message, /Unknown --fail-on policy rule/i);
+  assert.match(failOn[0].message, /retired/i);
 
   // Site-history diff emits no dark-pattern regression or darkPatternScoreDelta.
   const baseline = structuredClone(stored);

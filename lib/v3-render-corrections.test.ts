@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
+import { runSblCli } from "./v3/cli/index";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
@@ -230,4 +232,36 @@ test("PDF cache key includes renderer version so stale pre-fix cached PDFs are n
   assert.equal(renderCalls, 1);
   assert.equal(second.source, "r2-cache");
   assert.match(Buffer.from(second.pdf).toString("utf8"), /FRESH_PUBLIC_RENDER/);
+});
+
+test("CLI refuses retired dark-patterns fail-on rule with exit code 1 and action.yml omits it", async () => {
+  const report = makeSyntheticReportV3();
+  const evalViolations = evaluateFailOnRulesV3(report, null, ["dark-patterns>=35"]);
+  assert.equal(evalViolations.length, 1);
+  assert.match(evalViolations[0].message, /retired/i);
+
+  let stdout = "";
+  let stderr = "";
+  let scanCalled = false;
+  const exitCode = await runSblCli(["scan", "https://shop.example", "--fail-on", "dark-patterns>=35"], {
+    scanImpl: async () => {
+      scanCalled = true;
+      return report;
+    },
+    closeBrowserImpl: async () => {},
+    stdout: (chunk) => {
+      stdout += chunk;
+    },
+    stderr: (chunk) => {
+      stderr += chunk;
+    }
+  });
+  assert.equal(exitCode, 1, `expected exit code 1 for retired rule, got ${exitCode} (stderr=${stderr})`);
+  assert.equal(scanCalled, false, "CLI should refuse retired --fail-on rule before scanning");
+  assert.match(stderr, /retired/i);
+  assert.doesNotMatch(stderr, /Policy gate failed/i);
+  assert.equal(stdout, "");
+
+  const actionYml = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
+  assert.doesNotMatch(actionYml, /dark-patterns/i);
 });

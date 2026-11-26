@@ -28,8 +28,13 @@ import {
 export type PolicyGateViolationV3 = {
   rule: string;
   message: string;
-  kind?: "policy-violation" | "insufficient-evidence";
+  kind?: "policy-violation" | "insufficient-evidence" | "invalid-rule";
 };
+
+export function isRetiredFailOnRuleV3(rawRule: string): boolean {
+  const rule = rawRule.trim().toLowerCase();
+  return rule === "dark-patterns" || rule.startsWith("dark-patterns>=") || rule.startsWith("dark-patterns>");
+}
 
 export type VerifyReportOptionsV3 = {
   /** Expected canonical JSON SHA-256 or raw UTF-8 file SHA-256 (64 lowercase hex chars). */
@@ -102,7 +107,13 @@ export function evaluateFailOnRulesV3(
     const rule = rawRule.trim().toLowerCase();
     if (!rule) continue;
 
-    if (rule === "keystrokes") {
+    if (isRetiredFailOnRuleV3(rule)) {
+      violations.push({
+        rule,
+        kind: "invalid-rule",
+        message: `The --fail-on rule "${rawRule}" was retired because consent scores were removed.`
+      });
+    } else if (rule === "keystrokes") {
       if (s.keystrokeLeaksCount > 0) {
         violations.push({
           rule,

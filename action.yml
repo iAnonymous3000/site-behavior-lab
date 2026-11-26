@@ -25,7 +25,7 @@ inputs:
     required: false
     default: ""
   fail-on:
-    description: "Comma-separated CI policy gates (keystrokes,cname,sgtm,fingerprinting,beacon-pii,dark-patterns>=35,third-parties>20,new-entities,regressions)."
+    description: "Comma-separated CI policy gates (keystrokes,cname,sgtm,fingerprinting,beacon-pii,third-parties>20,new-entities,regressions)."
     required: false
     default: "keystrokes,cname"
   fail-on-insufficient-evidence:
