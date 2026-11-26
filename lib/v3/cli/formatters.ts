@@ -21,7 +21,9 @@ import {
   isVisitMeasuredV3
 } from "../scanner/summary";
 import {
+  filterTrackingCnameCloaksV3,
   getContactIdentifierCategoriesV3,
+  inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   validateScanReportV3,
   type ScanReportV3
@@ -83,6 +85,10 @@ export function evaluateFailOnRulesV3(
   const violations: PolicyGateViolationV3[] = [];
   const arm = report.leadArm;
   const s = arm.summary;
+  const trackingCnameCloaks = filterTrackingCnameCloaksV3(
+    arm.cnameCloaks,
+    inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
+  );
 
   const pushIncompleteIfNeeded = (rule: string, probeName: keyof typeof arm.probes): boolean => {
     if (arm.loadOutcome !== "ok") {
@@ -126,11 +132,11 @@ export function evaluateFailOnRulesV3(
         pushIncompleteIfNeeded(rule, "keystrokes");
       }
     } else if (rule === "cname") {
-      if (s.cnameCloaksCount > 0) {
+      if (trackingCnameCloaks.length > 0) {
         violations.push({
           rule,
           kind: "policy-violation",
-          message: `CNAME uncloaking linked first-party subdomains to third-party trackers (${s.cnameCloaksCount} host${s.cnameCloaksCount === 1 ? "" : "s"}).`
+          message: `CNAME uncloaking linked first-party subdomains to third-party tracking hosts (${trackingCnameCloaks.length} host${trackingCnameCloaks.length === 1 ? "" : "s"}).`
         });
       } else if (!pushIncompleteIfNeeded(rule, "cname")) {
         pushIncompleteIfNeeded(rule, "network");
@@ -319,7 +325,11 @@ export function formatReportMarkdownV3(
         : report.leadArm.keystrokes.fieldsTyped === 0
           ? "n/t (0 fields)"
           : `${formatArmProbeCountV3(arm, "keystrokes", s.keystrokeLeaksCount)} (${report.leadArm.keystrokes.fieldsTyped} ${report.leadArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"})`;
-  const cnameCell = formatArmProbeCountV3(arm, "cname", s.cnameCloaksCount);
+  const trackingCnameCloaks = filterTrackingCnameCloaksV3(
+    arm.cnameCloaks,
+    inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
+  );
+  const cnameCell = formatArmProbeCountV3(arm, "cname", trackingCnameCloaks.length);
   const fpCell = formatArmProbeCountV3(arm, "fingerprinting", s.fingerprintKindsCount);
   lines.push(`| The typing test / CNAME / Fingerprinting | ${keystrokeCell} / ${cnameCell} / ${fpCell} |`);
 
@@ -331,7 +341,7 @@ export function formatReportMarkdownV3(
     lines.push(`- **Probe coverage notes:** ${nonCompleteProbes.join("; ")}`);
   }
 
-  const computedHighlights = buildReportHighlightsV3(report.leadArm);
+  const computedHighlights = buildReportHighlightsV3(report.leadArm, report.canonicalDomain);
   if (computedHighlights.length > 0) {
     lines.push("");
     lines.push("### Key Behaviors");

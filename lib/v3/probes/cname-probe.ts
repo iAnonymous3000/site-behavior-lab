@@ -8,8 +8,13 @@
  */
 
 import dns from "node:dns/promises";
-import { attributeDomainV3, isTrackingCategoryV3 } from "../entity-catalog";
-import type { CnameCloakV3, NetworkRequestV3 } from "../schema";
+import { attributeDomainV3 } from "../entity-catalog";
+import {
+  isExcludedCnameHostV3,
+  isTrackingCnameCloakV3,
+  type CnameCloakV3,
+  type NetworkRequestV3
+} from "../schema";
 
 export type CnameChainResultV3 = {
   chain: string[];
@@ -89,7 +94,7 @@ export async function runCnameProbeV3(
   for (const req of requests) {
     if (req.thirdParty) continue;
     const host = normalizeHost(req.domain);
-    if (!host || host === firstPartyReg || host === `www.${firstPartyReg}`) continue;
+    if (!host || isExcludedCnameHostV3(host, firstPartyReg)) continue;
     if (options.registrableDomain(host).toLowerCase() !== firstPartyReg) continue;
     requestCounts.set(host, (requestCounts.get(host) ?? 0) + 1);
   }
@@ -139,9 +144,9 @@ export async function runCnameProbeV3(
           shieldsMatched,
           registrableDomain: targetReg
         });
-        // Only record a CNAME target as a tracker when its catalog category is
-        // a tracking category or a Brave Shields filter list matched it.
-        if (!attribution || (!isTrackingCategoryV3(attribution.category) && !shieldsMatched)) {
+        // Only record a CNAME target as a tracker when it passes the shared
+        // apex/www exclusion and tracking-category / Brave Shields rule.
+        if (!attribution || !isTrackingCnameCloakV3({ host, entity: attribution, shieldsMatched }, firstPartyReg)) {
           continue;
         }
         matchedCloak = {

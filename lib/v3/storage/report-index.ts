@@ -14,14 +14,16 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { reportV3Digest } from "../redaction";
 import { extractAllArmEntitiesV3 } from "../scanner/summary";
-import type {
-  CorpusOverviewStatsV3,
-  EntityFootprintResultV3,
-  IndexedReportRowV3,
-  IndexedReportVisibilityV3,
-  ProbeCoverageStatus,
-  ScanReportV3,
-  ServiceCategoryV3
+import {
+  filterTrackingCnameCloaksV3,
+  inferFirstPartySiteDomainV3,
+  type CorpusOverviewStatsV3,
+  type EntityFootprintResultV3,
+  type IndexedReportRowV3,
+  type IndexedReportVisibilityV3,
+  type ProbeCoverageStatus,
+  type ScanReportV3,
+  type ServiceCategoryV3
 } from "../schema";
 import { legacyPdfBlobKeyV3, pdfBlobKeyV3, type BlobStoreV3 } from "./blob-store";
 
@@ -181,8 +183,19 @@ export class D1ReportIndexStoreV3 {
     const s = report.leadArm.summary;
     const visibility = meta.visibility ?? "public";
     const digest = reportV3Digest(report);
+    const siteDomain = inferFirstPartySiteDomainV3({
+      canonicalDomain: report.canonicalDomain,
+      finalUrl: report.leadArm.finalUrl
+    });
+    const trackingCnameCloaks = filterTrackingCnameCloaksV3(report.leadArm.cnameCloaks, siteDomain);
     const entitiesToIndex =
-      report.leadArm.network.length > 0 ? extractAllArmEntitiesV3(report.leadArm) : s.topEntities;
+      report.leadArm.network.length > 0
+        ? extractAllArmEntitiesV3({
+            network: report.leadArm.network,
+            cnameCloaks: trackingCnameCloaks,
+            firstPartyDomain: siteDomain
+          })
+        : s.topEntities;
 
     let inTxn = false;
     if (this.db.supportsTransactions !== false) {
@@ -234,7 +247,7 @@ export class D1ReportIndexStoreV3 {
           s.serviceWorkersTotal,
           s.beaconPlatforms,
           s.serverSideTaggingEndpoints,
-          s.cnameCloaksCount,
+          trackingCnameCloaks.length,
           s.fingerprintKindsCount,
           s.keystrokeLeaksCount,
           report.leadArm.keystrokes.fieldsTyped,

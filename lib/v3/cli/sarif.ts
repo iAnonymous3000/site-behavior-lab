@@ -8,7 +8,12 @@
 import { sha256Hex } from "../../sha256";
 import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "../scanner";
-import { getContactIdentifierCategoriesV3, type ScanReportV3 } from "../schema";
+import {
+  filterTrackingCnameCloaksV3,
+  getContactIdentifierCategoriesV3,
+  inferFirstPartySiteDomainV3,
+  type ScanReportV3
+} from "../schema";
 
 export type SarifLevel = "error" | "warning" | "note";
 
@@ -210,7 +215,11 @@ export function reportToSarifV3(
     });
   }
 
-  for (const cloak of arm.cnameCloaks) {
+  const trackingCnameCloaks = filterTrackingCnameCloaksV3(
+    arm.cnameCloaks,
+    inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
+  );
+  for (const cloak of trackingCnameCloaks) {
     usedRuleIds.add("SBL-CNAME-CLOAK");
     results.push({
       ruleId: "SBL-CNAME-CLOAK",

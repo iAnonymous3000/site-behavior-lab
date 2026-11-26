@@ -8,7 +8,12 @@
  */
 
 import { sha256Hex } from "../sha256";
-import type { EntityAttributionV3, EntityRegionV3, ServiceCategoryV3 } from "./schema";
+import {
+  isTrackingServiceCategoryV3,
+  type EntityAttributionV3,
+  type EntityRegionV3,
+  type ServiceCategoryV3
+} from "./schema";
 
 export type EntityCatalogEntryV3 = {
   entity: string;
@@ -346,16 +351,7 @@ export function attributeDomainV3(
 
 /** Whether a service category counts as a tracking/behavioral/ad/identity service. */
 export function isTrackingCategoryV3(category: ServiceCategoryV3): boolean {
-  return (
-    category === "advertising" ||
-    category === "analytics" ||
-    category === "session-replay" ||
-    category === "cdp" ||
-    category === "identity-broker" ||
-    category === "marketing-automation" ||
-    category === "server-side-tagging" ||
-    category === "tag-manager"
-  );
+  return isTrackingServiceCategoryV3(category);
 }
 
 /** Detect common server-side tagging URL / header / cookie signatures on a first-party host. */

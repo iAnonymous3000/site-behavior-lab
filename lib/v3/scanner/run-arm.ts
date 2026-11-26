@@ -941,7 +941,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       cnameCloaks: cnameOutcome.cloaks,
       fingerprinting,
       keystrokes,
-      consent
+      consent,
+      firstPartyDomain: firstPartyReg
     });
 
     const isConsentLabelArm =

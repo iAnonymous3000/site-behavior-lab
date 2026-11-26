@@ -72,6 +72,22 @@ export type ServiceCategoryV3 =
   | "server-side-tagging"
   | "other";
 
+export const TRACKING_SERVICE_CATEGORIES_V3: ReadonlySet<ServiceCategoryV3> = new Set([
+  "advertising",
+  "analytics",
+  "session-replay",
+  "cdp",
+  "identity-broker",
+  "marketing-automation",
+  "server-side-tagging",
+  "tag-manager"
+]);
+
+/** True when a catalog service category represents tracking, analytics, or ad tech. */
+export function isTrackingServiceCategoryV3(category: ServiceCategoryV3): boolean {
+  return TRACKING_SERVICE_CATEGORIES_V3.has(category);
+}
+
 export type EntityRegionV3 = "US" | "EU" | "UK" | "APAC" | "CN" | "RU" | "LATAM" | "GLOBAL";
 
 export type EntityAttributionV3 = {
@@ -285,6 +301,66 @@ export type CnameCloakV3 = {
   shieldsMatched: boolean;
   requestCount: number;
 };
+
+function normalizeCnameHostV3(host: string): string {
+  return host.trim().toLowerCase().replace(/^\.+|\.+$/g, "");
+}
+
+/**
+ * Derive the first-party site domain (without leading `www.`) for apex/`www.`
+ * CNAME exclusion from a report's canonical domain or final URL.
+ */
+export function inferFirstPartySiteDomainV3(input: {
+  canonicalDomain?: string | null;
+  finalUrl?: string | null;
+}): string | null {
+  if (input.canonicalDomain) {
+    const d = normalizeCnameHostV3(input.canonicalDomain);
+    if (d) return d.startsWith("www.") ? d.slice(4) : d;
+  }
+  if (input.finalUrl) {
+    try {
+      const host = normalizeCnameHostV3(new URL(input.finalUrl).hostname);
+      if (host) return host.startsWith("www.") ? host.slice(4) : host;
+    } catch {}
+  }
+  return null;
+}
+
+/**
+ * Shared apex and exact `www.<site>` host exclusion rule used by both the CNAME
+ * probe and all summary/render/export consumers.
+ */
+export function isExcludedCnameHostV3(host: string, firstPartyDomain?: string | null): boolean {
+  const normalized = normalizeCnameHostV3(host);
+  if (!normalized) return true;
+  if (!firstPartyDomain) return false;
+  const site = normalizeCnameHostV3(firstPartyDomain);
+  if (!site) return false;
+  const bareSite = site.startsWith("www.") ? site.slice(4) : site;
+  return normalized === bareSite || normalized === `www.${bareSite}`;
+}
+
+/**
+ * Shared CNAME tracking classification: exclude the site apex and exact
+ * `www.<site>`, and keep only rows whose target is a tracking category or
+ * matched Brave Shields filter lists.
+ */
+export function isTrackingCnameCloakV3(
+  cloak: Pick<CnameCloakV3, "host" | "entity" | "shieldsMatched">,
+  firstPartyDomain?: string | null
+): boolean {
+  if (isExcludedCnameHostV3(cloak.host, firstPartyDomain)) return false;
+  return isTrackingServiceCategoryV3(cloak.entity.category) || Boolean(cloak.shieldsMatched);
+}
+
+/** Filter CNAME rows through the single shared tracking and apex/`www.` rule. */
+export function filterTrackingCnameCloaksV3(
+  cloaks: readonly CnameCloakV3[],
+  firstPartyDomain?: string | null
+): CnameCloakV3[] {
+  return cloaks.filter((cloak) => isTrackingCnameCloakV3(cloak, firstPartyDomain));
+}
 
 export type FingerprintSignalKindV3 =
   | "canvas"

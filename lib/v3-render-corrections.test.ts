@@ -3,11 +3,14 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
+import { evaluateFailOnRulesV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
+import { reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
+import { toPublicScanReportV3 } from "./v3/public-report";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
+import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 import { createFsBlobStoreV3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
@@ -276,6 +279,23 @@ test("counts outside highlights are gated on load outcome and probe coverage acr
   partialReport.leadArm.probes.fingerprinting = { status: "partial", reason: "event-cap-reached", omittedCount: 4 };
   partialReport.leadArm.probes.keystrokes = { status: "partial", reason: "request-cap-reached" };
   partialReport.leadArm.summary.beaconPlatforms = 2;
+  partialReport.leadArm.cnameCloaks = [
+    {
+      host: "metrics.example.com",
+      cnameChain: ["metrics.example.com", "omtrdc.net"],
+      targetDomain: "omtrdc.net",
+      entity: {
+        entity: "Adobe Analytics",
+        parentOrg: "Adobe",
+        category: "analytics",
+        region: "US",
+        confidence: "cname-uncloaked",
+        matchedDomain: "omtrdc.net"
+      },
+      shieldsMatched: false,
+      requestCount: 2
+    }
+  ];
   partialReport.leadArm.summary.cnameCloaksCount = 1;
   partialReport.leadArm.summary.fingerprintKindsCount = 1;
   partialReport.leadArm.summary.keystrokeLeaksCount = 1;
@@ -367,4 +387,197 @@ test("counts outside highlights are gated on load outcome and probe coverage acr
   assert.match(historyHtml, /at least 11/);
   assert.match(historyHtml, /at least 6/);
   assert.match(historyHtml, /Not measured/);
+});
+
+test("shared CNAME tracking rule with exact www exclusion applies across summary, highlights, public view, report UI, SARIF, CLI, watch-diff, and index", async () => {
+  const report = makeSyntheticReportV3({
+    canonicalDomain: "shop.example",
+    finalUrl: "https://www.shop.example/"
+  });
+  report.leadArm.finalUrl = "https://www.shop.example/";
+  report.leadArm.cnameCloaks = [
+    {
+      host: "shop.example",
+      cnameChain: ["shop.example", "edge.criteo.com"],
+      targetDomain: "criteo.com",
+      entity: {
+        entity: "Criteo",
+        parentOrg: "Criteo",
+        category: "advertising",
+        region: "EU",
+        confidence: "cname-uncloaked",
+        matchedDomain: "criteo.com"
+      },
+      shieldsMatched: true,
+      requestCount: 1
+    },
+    {
+      host: "www.shop.example",
+      cnameChain: ["www.shop.example", "edge.criteo.com"],
+      targetDomain: "criteo.com",
+      entity: {
+        entity: "Criteo",
+        parentOrg: "Criteo",
+        category: "advertising",
+        region: "EU",
+        confidence: "cname-uncloaked",
+        matchedDomain: "criteo.com"
+      },
+      shieldsMatched: true,
+      requestCount: 2
+    },
+    {
+      host: "consent.shop.example",
+      cnameChain: ["consent.shop.example", "cdn.cookielaw.org"],
+      targetDomain: "cookielaw.org",
+      entity: {
+        entity: "OneTrust",
+        parentOrg: "OneTrust",
+        category: "consent-platform",
+        region: "US",
+        confidence: "cname-uncloaked",
+        matchedDomain: "cookielaw.org"
+      },
+      shieldsMatched: false,
+      requestCount: 2
+    },
+    {
+      host: "www.sub.shop.example",
+      cnameChain: ["www.sub.shop.example", "collector.criteo.com"],
+      targetDomain: "criteo.com",
+      entity: {
+        entity: "Criteo",
+        parentOrg: "Criteo",
+        category: "advertising",
+        region: "EU",
+        confidence: "cname-uncloaked",
+        matchedDomain: "criteo.com"
+      },
+      shieldsMatched: true,
+      requestCount: 3
+    },
+    {
+      host: "metrics.shop.example",
+      cnameChain: ["metrics.shop.example", "omtrdc.net"],
+      targetDomain: "omtrdc.net",
+      entity: {
+        entity: "Adobe Analytics",
+        parentOrg: "Adobe",
+        category: "analytics",
+        region: "US",
+        confidence: "cname-uncloaked",
+        matchedDomain: "omtrdc.net"
+      },
+      shieldsMatched: false,
+      requestCount: 4
+    }
+  ];
+  // Simulate a pre-fix stored report whose summary.cnameCloaksCount stored all 5 unfiltered rows.
+  report.leadArm.summary.cnameCloaksCount = 5;
+
+  // 1. Summary side (`buildArmSummaryV3`) applies the exact shared rule (keeps www.sub.shop.example + metrics.shop.example = 2).
+  const rebuiltSummary = buildArmSummaryV3({
+    network: report.leadArm.network,
+    websockets: report.leadArm.websockets,
+    serviceWorkers: report.leadArm.serviceWorkers,
+    cookies: report.leadArm.cookies,
+    storage: report.leadArm.storage,
+    beacons: report.leadArm.beacons,
+    cnameCloaks: report.leadArm.cnameCloaks,
+    fingerprinting: report.leadArm.fingerprinting,
+    keystrokes: report.leadArm.keystrokes,
+    consent: report.leadArm.consent,
+    firstPartyDomain: "shop.example"
+  } as Parameters<typeof buildArmSummaryV3>[0]);
+  assert.equal(rebuiltSummary.cnameCloaksCount, 2, "buildArmSummaryV3 must filter CNAME rows using the shared rule");
+
+  // 2. Highlights keep www.sub.shop.example and metrics.shop.example (2), excluding apex, www.shop.example, and consent-platform.
+  const highlights = buildReportHighlightsV3(report.leadArm);
+  const cnameHl = highlights.find((h) => h.id === "cname-cloaking");
+  assert.ok(cnameHl, "expected cname-cloaking highlight");
+  assert.match(cnameHl.title, /^2 first-party subdomains resolved via CNAME/);
+  assert.match(cnameHl.detail, /www\.sub\.shop\.example/);
+  assert.match(cnameHl.detail, /metrics\.shop\.example/);
+  assert.doesNotMatch(cnameHl.detail, /consent\.shop\.example/);
+  assert.doesNotMatch(cnameHl.detail, /\bwww\.shop\.example\b/);
+
+  // 3. Public view drops non-tracking/apex/www CNAME rows and recomputes summary.cnameCloaksCount.
+  const pub = toPublicScanReportV3(report);
+  assert.deepEqual(
+    pub.leadArm.cnameCloaks.map((c) => c.host),
+    ["www.sub.shop.example", "metrics.shop.example"]
+  );
+  assert.equal(pub.leadArm.summary.cnameCloaksCount, 2);
+
+  // 4. ReportViewV3 KPI, tab count, and privacy-signals CNAME table all show 2 rows (even if passed raw stored report).
+  const viewHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report,
+    initialTab: "privacy-signals"
+  });
+  assert.match(viewHtml, /CNAME \(2\)/);
+  assert.doesNotMatch(viewHtml, /CNAME \(5\)/);
+  assert.match(viewHtml, /www\.sub\.shop\.example/);
+  assert.match(viewHtml, /metrics\.shop\.example/);
+  assert.doesNotMatch(viewHtml, /consent\.shop\.example/);
+  assert.match(viewHtml, /\/ 2 \/ 0/);
+
+  // 5. SARIF emits only the 2 tracking CNAME rows.
+  const sarif = reportToSarifV3(report);
+  const cnameSarif = sarif.runs[0].results.filter((r) => r.ruleId === "SBL-CNAME-CLOAK");
+  assert.equal(cnameSarif.length, 2);
+  assert.deepEqual(
+    cnameSarif.map((r) => (r.properties as { host?: string })?.host),
+    ["www.sub.shop.example", "metrics.shop.example"]
+  );
+
+  // 6. CLI `--fail-on cname` and Markdown use the filtered count (2, and pass when only non-tracking/www rows exist).
+  const gateHits = evaluateFailOnRulesV3(report, null, ["cname"]);
+  assert.equal(gateHits.length, 1);
+  assert.match(gateHits[0].message, /\(2 hosts\)/);
+  const md = formatReportMarkdownV3(report);
+  assert.match(md, /\/ 2 \/ 0/);
+
+  const nonTrackingOnly = makeSyntheticReportV3({
+    reportId: "20261126-cccc0000000000000000000000000020",
+    scannedAt: "2026-11-26T15:00:00.000Z",
+    canonicalDomain: "shop.example",
+    finalUrl: "https://www.shop.example/"
+  });
+  nonTrackingOnly.leadArm.finalUrl = "https://www.shop.example/";
+  nonTrackingOnly.leadArm.cnameCloaks = report.leadArm.cnameCloaks.slice(0, 3);
+  nonTrackingOnly.leadArm.summary.cnameCloaksCount = 3;
+  assert.equal(evaluateFailOnRulesV3(nonTrackingOnly, null, ["cname"]).length, 0);
+
+  // 7. watch-diff compares filtered CNAME counts (not stored unfiltered rows).
+  const prevClean = makeSyntheticReportV3({
+    reportId: "20261126-aaaa0000000000000000000000000010",
+    canonicalDomain: "shop.example",
+    finalUrl: "https://www.shop.example/"
+  });
+  const diffNonTracking = diffScanReportsV3(prevClean, nonTrackingOnly);
+  assert.equal(diffNonTracking.metrics.cnameCloaksDelta, 0);
+  assert.equal(diffNonTracking.regressions.some((r) => r.kind === "new-cname-cloak"), false);
+  const diffTracking = diffScanReportsV3(prevClean, report);
+  assert.equal(diffTracking.metrics.cnameCloaksDelta, 2);
+  const cnameReg = diffTracking.regressions.find((r) => r.kind === "new-cname-cloak");
+  assert.ok(cnameReg);
+  assert.doesNotMatch(cnameReg.detail, /consent\.shop\.example/);
+
+  // 8. Index store counts only filtered tracking CNAMEs (both row and corpus stats).
+  const { store: index, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    await index.indexReport(report, { r2Key: `v3/reports/${report.reportId}.json`, visibility: "corpus" });
+    const row = await index.getReportMeta(report.reportId);
+    assert.equal(row?.cnameCloaksCount, 2);
+    await index.indexReport(nonTrackingOnly, {
+      r2Key: `v3/reports/${nonTrackingOnly.reportId}.json`,
+      visibility: "corpus"
+    });
+    const nonTrackRow = await index.getReportMeta(nonTrackingOnly.reportId);
+    assert.equal(nonTrackRow?.cnameCloaksCount, 0);
+    const stats = await index.getCorpusOverviewStats();
+    assert.equal(stats.sitesWithCnameCloaks, 0, "latest corpus row for shop.example has 0 tracking CNAMEs");
+  } finally {
+    close();
+  }
 });

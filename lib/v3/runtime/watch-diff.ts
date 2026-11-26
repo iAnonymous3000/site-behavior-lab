@@ -10,7 +10,9 @@
 
 import { extractAllArmEntitiesV3 } from "../scanner/summary";
 import {
+  filterTrackingCnameCloaksV3,
   getContactIdentifierCategoriesV3,
+  inferFirstPartySiteDomainV3,
   type DiffComparabilityV3,
   DiffFamilyComparabilityV3,
   DiffFamilyNameV3,
@@ -284,15 +286,36 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
   const currS = current.leadArm.summary;
   const comparability = evaluateDiffComparabilityV3(previous, current);
 
+  const prevSiteDomain = inferFirstPartySiteDomainV3({
+    canonicalDomain: previous.canonicalDomain,
+    finalUrl: previous.leadArm.finalUrl
+  });
+  const currSiteDomain = inferFirstPartySiteDomainV3({
+    canonicalDomain: current.canonicalDomain,
+    finalUrl: current.leadArm.finalUrl
+  });
+  const prevCnameCloaks = filterTrackingCnameCloaksV3(previous.leadArm.cnameCloaks, prevSiteDomain);
+  const currCnameCloaks = filterTrackingCnameCloaksV3(current.leadArm.cnameCloaks, currSiteDomain);
+
   const prevEntities = new Set(
-    (previous.leadArm.network.length > 0 ? extractAllArmEntitiesV3(previous.leadArm) : prevS.topEntities).map(
-      (e) => e.entity
-    )
+    (previous.leadArm.network.length > 0
+      ? extractAllArmEntitiesV3({
+          network: previous.leadArm.network,
+          cnameCloaks: prevCnameCloaks,
+          firstPartyDomain: prevSiteDomain
+        })
+      : prevS.topEntities
+    ).map((e) => e.entity)
   );
   const currEntities = new Set(
-    (current.leadArm.network.length > 0 ? extractAllArmEntitiesV3(current.leadArm) : currS.topEntities).map(
-      (e) => e.entity
-    )
+    (current.leadArm.network.length > 0
+      ? extractAllArmEntitiesV3({
+          network: current.leadArm.network,
+          cnameCloaks: currCnameCloaks,
+          firstPartyDomain: currSiteDomain
+        })
+      : currS.topEntities
+    ).map((e) => e.entity)
   );
   const entitiesAdded = [...currEntities].filter((e) => !prevEntities.has(e)).sort();
   const entitiesRemoved = [...prevEntities].filter((e) => !currEntities.has(e)).sort();
@@ -324,15 +347,15 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
   }
 
   if (comparability.families.cname.status === "comparable") {
-    if (currS.cnameCloaksCount > prevS.cnameCloaksCount) {
+    if (currCnameCloaks.length > prevCnameCloaks.length) {
       regressions.push({
         kind: "new-cname-cloak",
         severity: "high",
-        title: `New first-party CNAME delegation to a tracking host (+${currS.cnameCloaksCount - prevS.cnameCloaksCount})`,
-        detail: `CNAME targets: ${current.leadArm.cnameCloaks.map((c) => `${c.host} -> ${c.entity.entity}`).join(", ")}.`
+        title: `New first-party CNAME delegation to a tracking host (+${currCnameCloaks.length - prevCnameCloaks.length})`,
+        detail: `CNAME targets: ${currCnameCloaks.map((c) => `${c.host} -> ${c.entity.entity}`).join(", ")}.`
       });
-    } else if (currS.cnameCloaksCount < prevS.cnameCloaksCount) {
-      improvements.push(`First-party CNAME tracking delegations dropped from ${prevS.cnameCloaksCount} to ${currS.cnameCloaksCount}.`);
+    } else if (currCnameCloaks.length < prevCnameCloaks.length) {
+      improvements.push(`First-party CNAME tracking delegations dropped from ${prevCnameCloaks.length} to ${currCnameCloaks.length}.`);
     }
   }
 
@@ -433,7 +456,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       cookiesDelta: currS.cookiesTotal - prevS.cookiesTotal,
       longLivedCookiesDelta: currS.longLivedCookies - prevS.longLivedCookies,
       keystrokeLeaksDelta: currS.keystrokeLeaksCount - prevS.keystrokeLeaksCount,
-      cnameCloaksDelta: currS.cnameCloaksCount - prevS.cnameCloaksCount,
+      cnameCloaksDelta: currCnameCloaks.length - prevCnameCloaks.length,
       fingerprintKindsDelta: currS.fingerprintKindsCount - prevS.fingerprintKindsCount
     },
     entitiesAdded,

@@ -10,12 +10,14 @@
  */
 
 import { buildReportHighlightsV3 } from "./scanner/summary";
-import type {
-  ArmSummaryV3,
-  ComparisonDeltaV3,
-  ConsentBannerAuditV3,
-  ScanArmV3,
-  ScanReportV3
+import {
+  filterTrackingCnameCloaksV3,
+  inferFirstPartySiteDomainV3,
+  type ArmSummaryV3,
+  type ComparisonDeltaV3,
+  type ConsentBannerAuditV3,
+  type ScanArmV3,
+  type ScanReportV3
 } from "./schema";
 
 function sanitizeBanner(banner: ConsentBannerAuditV3): ConsentBannerAuditV3 {
@@ -64,14 +66,23 @@ function sanitizeSummary(summary: ArmSummaryV3): ArmSummaryV3 {
   };
 }
 
-function sanitizeArm(arm: ScanArmV3): ScanArmV3 {
+function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
+  const siteDomain = inferFirstPartySiteDomainV3({
+    canonicalDomain,
+    finalUrl: arm.finalUrl
+  });
+  const filteredCnameCloaks = filterTrackingCnameCloaksV3(arm.cnameCloaks, siteDomain);
   return {
     ...arm,
+    cnameCloaks: filteredCnameCloaks,
     consent: {
       ...arm.consent,
       banner: sanitizeBanner(arm.consent.banner)
     },
-    summary: sanitizeSummary(arm.summary)
+    summary: {
+      ...sanitizeSummary(arm.summary),
+      cnameCloaksCount: filteredCnameCloaks.length
+    }
   };
 }
 
@@ -99,8 +110,8 @@ function sanitizeComparison(delta: ComparisonDeltaV3): ComparisonDeltaV3 {
  * `highlights` with freshly computed highlights derived from recorded facts.
  */
 export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
-  const leadArm = sanitizeArm(report.leadArm);
-  const comparisonArms = report.comparisonArms.map(sanitizeArm);
+  const leadArm = sanitizeArm(report.leadArm, report.canonicalDomain);
+  const comparisonArms = report.comparisonArms.map((arm) => sanitizeArm(arm, report.canonicalDomain));
   const comparisons = report.comparisons.map(sanitizeComparison);
   return {
     schemaVersion: report.schemaVersion,
@@ -113,6 +124,6 @@ export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
     leadArm,
     comparisonArms,
     comparisons,
-    highlights: buildReportHighlightsV3(leadArm)
+    highlights: buildReportHighlightsV3(leadArm, report.canonicalDomain)
   };
 }

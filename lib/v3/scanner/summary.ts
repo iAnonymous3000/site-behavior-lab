@@ -10,7 +10,9 @@
 
 import { isTrackingCategoryV3 } from "../entity-catalog";
 import {
+  filterTrackingCnameCloaksV3,
   getContactIdentifierCategoriesV3,
+  inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   type ArmSummaryV3,
   BeaconEventSummaryV3,
@@ -47,8 +49,10 @@ export type ArmEntityRollupV3 = {
 export function extractAllArmEntitiesV3(input: {
   network: readonly NetworkRequestV3[];
   cnameCloaks: readonly CnameCloakV3[];
+  firstPartyDomain?: string | null;
 }): ArmEntityRollupV3[] {
-  const cloakedHosts = new Set(input.cnameCloaks.map((c) => c.host.toLowerCase()));
+  const trackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
+  const cloakedHosts = new Set(trackingCnameCloaks.map((c) => c.host.toLowerCase()));
   const entities = new Map<
     string,
     {
@@ -81,7 +85,7 @@ export function extractAllArmEntitiesV3(input: {
     }
   }
 
-  for (const cloak of input.cnameCloaks) {
+  for (const cloak of trackingCnameCloaks) {
     const existing = entities.get(cloak.entity.entity);
     if (existing) {
       existing.requests += cloak.requestCount;
@@ -119,6 +123,7 @@ export function buildArmSummaryV3(input: {
   fingerprinting: readonly FingerprintDetectionV3[];
   keystrokes: KeystrokeSummaryV3;
   consent: ConsentSummaryV3;
+  firstPartyDomain?: string | null;
 }): ArmSummaryV3 {
   const thirdPartyDomains = new Set<string>();
 
@@ -149,9 +154,11 @@ export function buildArmSummaryV3(input: {
     }
   }
 
+  const trackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
   const allEntities = extractAllArmEntitiesV3({
     network: input.network,
-    cnameCloaks: input.cnameCloaks
+    cnameCloaks: trackingCnameCloaks,
+    firstPartyDomain: input.firstPartyDomain
   });
   const parentOrgs = new Set(allEntities.map((e) => e.parentOrg));
   const topEntities = allEntities.slice(0, 15);
@@ -186,7 +193,7 @@ export function buildArmSummaryV3(input: {
     serviceWorkersTotal: input.serviceWorkers.length,
     beaconPlatforms: new Set(input.beacons.map((b) => b.platform)).size,
     serverSideTaggingEndpoints,
-    cnameCloaksCount: input.cnameCloaks.length,
+    cnameCloaksCount: trackingCnameCloaks.length,
     fingerprintKindsCount,
     keystrokeLeaksCount: input.keystrokes.leaks.length,
     topEntities
@@ -198,8 +205,16 @@ export function buildComparisonDeltaV3(
   variant: ScanArmV3,
   axis: ComparisonAxisV3
 ): ComparisonDeltaV3 {
-  const baseAll = extractAllArmEntitiesV3(baseline);
-  const variantAll = extractAllArmEntitiesV3(variant);
+  const baseAll = extractAllArmEntitiesV3({
+    network: baseline.network,
+    cnameCloaks: baseline.cnameCloaks,
+    firstPartyDomain: inferFirstPartySiteDomainV3({ finalUrl: baseline.finalUrl })
+  });
+  const variantAll = extractAllArmEntitiesV3({
+    network: variant.network,
+    cnameCloaks: variant.cnameCloaks,
+    firstPartyDomain: inferFirstPartySiteDomainV3({ finalUrl: variant.finalUrl })
+  });
   const baseEntities = new Set(
     baseAll.length > 0 ? baseAll.map((e) => e.entity) : baseline.summary.topEntities.map((e) => e.entity)
   );
@@ -300,7 +315,10 @@ export function canCompareArmsV3(baseline: ScanArmV3, variant: ScanArmV3): boole
 }
 
 /** Generate site-behavior-first highlights gated on load outcome and probe status. */
-export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[] {
+export function buildReportHighlightsV3(
+  leadArm: ScanArmV3,
+  canonicalDomain?: string | null
+): ReportHighlightV3[] {
   const highlights: ReportHighlightV3[] = [];
   const s = leadArm.summary;
   const netStatus = leadArm.probes.network.status;
@@ -391,9 +409,11 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
     });
   }
 
-  const trackingCnameCloaks = leadArm.cnameCloaks.filter(
-    (c) => (isTrackingCategoryV3(c.entity.category) || c.shieldsMatched) && !c.host.toLowerCase().startsWith("www.")
-  );
+  const siteDomain = inferFirstPartySiteDomainV3({
+    canonicalDomain,
+    finalUrl: leadArm.finalUrl
+  });
+  const trackingCnameCloaks = filterTrackingCnameCloaksV3(leadArm.cnameCloaks, siteDomain);
   if (
     trackingCnameCloaks.length > 0 &&
     leadArm.probes.cname.status !== "unavailable" &&

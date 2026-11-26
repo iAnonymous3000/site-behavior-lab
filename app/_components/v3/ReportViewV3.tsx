@@ -25,7 +25,9 @@ import {
   isVisitMeasuredV3
 } from "@/lib/v3/scanner/summary";
 import {
+  filterTrackingCnameCloaksV3,
   getContactIdentifierCategoriesV3,
+  inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   type ProbeCoverageV3,
   type ScanArmV3,
@@ -37,19 +39,23 @@ type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "pol
 
 export function ReportViewV3({
   report,
-  embedded = false
+  embedded = false,
+  initialTab = "requests",
+  initialScopeOpen = false
 }: {
   report: ScanReportV3;
   embedded?: boolean;
+  initialTab?: EvidenceTab;
+  initialScopeOpen?: boolean;
 }) {
   const allArms = useMemo(
     () => [report.leadArm, ...report.comparisonArms],
     [report]
   );
   const [selectedArmId, setSelectedArmId] = useState(report.leadArm.armId);
-  const [scopeOpen, setScopeOpen] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(initialScopeOpen);
   const [devMode, setDevMode] = useState(false);
-  const [activeTab, setActiveTab] = useState<EvidenceTab>("requests");
+  const [activeTab, setActiveTab] = useState<EvidenceTab>(initialTab);
 
   // Request table filters
   const [reqQuery, setReqQuery] = useState("");
@@ -75,7 +81,18 @@ export function ReportViewV3({
   const phaseTimeline = useMemo(() => buildPhaseTimelineV3(activeArm), [activeArm]);
   const causalityRoots = useMemo(() => buildInitiatorCausalityTreeV3(activeArm), [activeArm]);
   const devRules = useMemo(() => buildDeveloperRuleBreakdownV3(activeArm), [activeArm]);
-  const computedHighlights = useMemo(() => buildReportHighlightsV3(report.leadArm), [report.leadArm]);
+  const computedHighlights = useMemo(
+    () => buildReportHighlightsV3(report.leadArm, report.canonicalDomain),
+    [report.leadArm, report.canonicalDomain]
+  );
+  const activeCnameCloaks = useMemo(
+    () =>
+      filterTrackingCnameCloaksV3(
+        activeArm.cnameCloaks,
+        inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: activeArm.finalUrl })
+      ),
+    [activeArm.cnameCloaks, activeArm.finalUrl, report.canonicalDomain]
+  );
 
   const probeStats = useMemo(() => {
     const entries = Object.entries(activeArm.probes).filter(
@@ -339,7 +356,7 @@ export function ReportViewV3({
               notRunLabel: "n/t",
               forceNotRun: activeArm.keystrokes.fieldsTyped === 0
             })}{" "}
-            / {formatArmProbeCountV3(activeArm, "cname", s.cnameCloaksCount)} /{" "}
+            / {formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)} /{" "}
             {formatArmProbeCountV3(activeArm, "fingerprinting", s.fingerprintKindsCount)}
           </div>
           <div className={styles.kpiLabel}>Typing Test / CNAME / FP</div>
@@ -616,7 +633,7 @@ export function ReportViewV3({
               ["cookies", `Cookies (${activeArm.cookies.length}) & Storage (${activeArm.storage.length})`],
               [
                 "privacy-signals",
-                `Consent, CNAME (${activeArm.cnameCloaks.length}), FP (${activeArm.fingerprinting.length}) & Typing Test (${activeArm.keystrokes.fieldsTyped === 0 ? "n/t" : activeArm.keystrokes.leaks.length})`
+                `Consent, CNAME (${activeCnameCloaks.length}), FP (${activeArm.fingerprinting.length}) & Typing Test (${activeArm.keystrokes.fieldsTyped === 0 ? "n/t" : activeArm.keystrokes.leaks.length})`
               ],
               ["policy", "Privacy Policy"]
             ] as [EvidenceTab, string][]
@@ -991,7 +1008,7 @@ export function ReportViewV3({
               </div>
             </div>
 
-            {activeArm.cnameCloaks.length > 0 && (
+            {activeCnameCloaks.length > 0 && (
               <div className={styles.tableWrap}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>First-Party CNAME Delegation to Tracking Services</h3>
                 <table className={styles.table}>
@@ -1004,7 +1021,7 @@ export function ReportViewV3({
                     </tr>
                   </thead>
                   <tbody>
-                    {activeArm.cnameCloaks.map((c) => (
+                    {activeCnameCloaks.map((c) => (
                       <tr key={c.host}>
                         <td className={styles.mono}>{c.host}</td>
                         <td className={styles.mono}>{c.cnameChain.join(" → ")}</td>
