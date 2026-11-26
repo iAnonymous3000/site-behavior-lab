@@ -9,6 +9,7 @@
  */
 
 import { isTrackingCategoryV3 } from "../entity-catalog";
+import { getContactIdentifierCategoriesV3 } from "../probes/beacons";
 import type {
   ArmSummaryV3,
   BeaconEventSummaryV3,
@@ -346,15 +347,19 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
   }
 
   if (leadArm.probes.beacons.status !== "unavailable" && leadArm.probes.beacons.status !== "skipped") {
-    const piiBeacons = leadArm.beacons.filter((b) => b.identifierCategories.length > 0);
+    const piiBeacons = leadArm.beacons.filter(
+      (b) => getContactIdentifierCategoriesV3(b.identifierCategories).length > 0
+    );
     if (piiBeacons.length > 0) {
-      const categories = [...new Set(piiBeacons.flatMap((b) => b.identifierCategories))];
+      const categories = [
+        ...new Set(piiBeacons.flatMap((b) => getContactIdentifierCategoriesV3(b.identifierCategories)))
+      ];
       highlights.push({
         id: "beacon-identifiers",
         severity: "high",
         category: "beacons",
         title: `Tracking beacons attached personal-identifier fields (${categories.join(", ")})`,
-        detail: `Observed populated identifier parameters on ${piiBeacons.map((b) => b.platform).slice(0, 4).join(", ")} requests (values never stored).`
+        detail: `Observed populated contact-data parameters on ${piiBeacons.map((b) => b.platform).slice(0, 4).join(", ")} requests (values never stored).`
       });
     }
 
@@ -396,8 +401,8 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
       id: "policy-unmentioned-entities",
       severity: "medium",
       category: "policy",
-      title: `${leadArm.policy.unmentionedEntities.length} observed tracking ${plural(leadArm.policy.unmentionedEntities.length, "company", "companies")} not named in privacy policy`,
-      detail: `Unmentioned in ${leadArm.policy.url}: ${leadArm.policy.unmentionedEntities.slice(0, 5).join(", ")}.`
+      title: `${leadArm.policy.unmentionedEntities.length} observed tracking ${plural(leadArm.policy.unmentionedEntities.length, "company", "companies")} not found in the page that was read`,
+      detail: `Not found in ${leadArm.policy.url}: ${leadArm.policy.unmentionedEntities.slice(0, 5).join(", ")}.`
     });
   }
 

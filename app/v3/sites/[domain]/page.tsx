@@ -34,7 +34,7 @@ export async function generateMetadata(context: {
   const normalized = safeDecodeDomain(domain);
   if (!normalized) return { title: "Site not found" };
   return {
-    title: `${normalized} — Scan History & Temporal Diff`,
+    title: `${normalized}: Scan History and Temporal Diff`,
     description: `Historical multi-arm privacy scans and side-by-side regression diffs for ${normalized}.`
   };
 }

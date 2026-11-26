@@ -63,7 +63,7 @@ export function SiteHistoryViewV3({
   return (
     <>
       <section className={styles.panel}>
-        <h1 className={styles.title}>{domain} — Scan History &amp; Temporal Diff</h1>
+        <h1 className={styles.title}>{domain}: Scan History and Temporal Diff</h1>
         <p className={styles.subtitle}>
           {history.length} archived v3 snapshot{history.length === 1 ? "" : "s"}. Select any two scans below to
           inspect metric deltas, added/removed trackers, and automated privacy regression alerts.
@@ -76,7 +76,7 @@ export function SiteHistoryViewV3({
               <select className={styles.select} value={previousId} onChange={(e) => setPreviousId(e.target.value)}>
                 {history.map((h) => (
                   <option key={h.reportId} value={h.reportId}>
-                    {formatUtcTimestamp(h.scannedAt)} ({h.egressRegion}) — {h.reportId.slice(0, 17)}
+                    {formatUtcTimestamp(h.scannedAt)} ({h.egressRegion}): {h.reportId.slice(0, 17)}
                   </option>
                 ))}
               </select>
@@ -86,7 +86,7 @@ export function SiteHistoryViewV3({
               <select className={styles.select} value={currentId} onChange={(e) => setCurrentId(e.target.value)}>
                 {history.map((h) => (
                   <option key={h.reportId} value={h.reportId}>
-                    {formatUtcTimestamp(h.scannedAt)} ({h.egressRegion}) — {h.reportId.slice(0, 17)}
+                    {formatUtcTimestamp(h.scannedAt)} ({h.egressRegion}): {h.reportId.slice(0, 17)}
                   </option>
                 ))}
               </select>
@@ -192,16 +192,7 @@ export function SiteHistoryViewV3({
               <h3 style={{ margin: "0 0 8px", fontSize: 15 }}>Regression Alerts ({diff.regressions.length})</h3>
               <ul className={styles.highlightsList}>
                 {diff.regressions.map((r, i) => (
-                  <li
-                    key={`${r.kind}-${i}`}
-                    className={`${styles.highlightItem} ${
-                      r.severity === "critical"
-                        ? styles.hlCritical
-                        : r.severity === "high"
-                          ? styles.hlHigh
-                          : styles.hlMedium
-                    }`}
-                  >
+                  <li key={`${r.kind}-${i}`} className={styles.highlightItem}>
                     <div className={styles.highlightTitle}>{r.title}</div>
                     <div className={styles.highlightDetail}>{r.detail}</div>
                   </li>
@@ -287,6 +278,7 @@ export function SiteHistoryViewV3({
 }
 
 function signed(n: number): string {
+  if (n === 0) return "no change";
   return n > 0 ? `+${n}` : String(n);
 }
 

@@ -234,7 +234,7 @@ export function CatalogExplorerV3({
                     <tr key={s.domain}>
                       <td className={styles.mono}>{s.domain}</td>
                       <td>{s.vendors.join(", ")}</td>
-                      <td className={styles.num}>{s.requests > 0 ? s.requests.toLocaleString() : "—"}</td>
+                      <td className={styles.num}>{s.requests > 0 ? s.requests.toLocaleString() : "-"}</td>
                       <td>
                         <a
                           href={resolveV3DynamicPageUrl(`/v3/reports/${s.reportId}`, V3_LOCATION)}

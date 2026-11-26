@@ -8,6 +8,7 @@
  * probe coverage.
  */
 
+import { getContactIdentifierCategoriesV3 } from "../probes/beacons";
 import { extractAllArmEntitiesV3 } from "../scanner/summary";
 import type {
   DiffComparabilityV3,
@@ -319,10 +320,12 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
     }
 
     const prevPiiBeacons = new Set(
-      previous.leadArm.beacons.flatMap((b) => b.identifierCategories.map((c) => `${b.platform}:${c}`))
+      previous.leadArm.beacons.flatMap((b) =>
+        getContactIdentifierCategoriesV3(b.identifierCategories).map((c) => `${b.platform}:${c}`)
+      )
     );
     const currPiiBeacons = current.leadArm.beacons.flatMap((b) =>
-      b.identifierCategories.map((c) => `${b.platform}:${c}`)
+      getContactIdentifierCategoriesV3(b.identifierCategories).map((c) => `${b.platform}:${c}`)
     );
     const newPii = [...new Set(currPiiBeacons.filter((x) => !prevPiiBeacons.has(x)))];
     if (newPii.length > 0) {
@@ -330,7 +333,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
         kind: "new-beacon-identifiers",
         severity: "high",
         title: `Tracking beacons added new personal-identifier parameters`,
-        detail: `Newly observed identifier fields: ${newPii.join(", ")}.`
+        detail: `Newly observed contact-data fields: ${newPii.join(", ")}.`
       });
     }
   }
@@ -383,8 +386,8 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       regressions.push({
         kind: "policy-disclosure-regression",
         severity: "medium",
-        title: `Unmentioned tracking companies in privacy policy grew (${prevUnmentioned} -> ${currUnmentioned})`,
-        detail: `Current unmentioned: ${(current.leadArm.policy?.unmentionedEntities ?? []).slice(0, 6).join(", ")}.`
+        title: `Observed tracking companies not found in the policy page that was read grew (${prevUnmentioned} -> ${currUnmentioned})`,
+        detail: `Not found in the page that was read: ${(current.leadArm.policy?.unmentionedEntities ?? []).slice(0, 6).join(", ")}.`
       });
     }
   }

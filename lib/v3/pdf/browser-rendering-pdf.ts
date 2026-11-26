@@ -10,6 +10,7 @@
  *     object reads.
  */
 
+import { getContactIdentifierCategoriesV3 } from "../probes/beacons";
 import { reportV3Digest } from "../redaction";
 import {
   buildReportHighlightsV3,
@@ -73,10 +74,15 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
     .join("");
 
   const beaconRows = report.leadArm.beacons
-    .map(
-      (b) =>
-        `<tr><td>${esc(b.platform)}</td><td>${esc(b.endpointHost)}</td><td>${b.serverSideTagging ? "Yes (1st-party)" : "No"}</td><td>${esc(b.events.join(", "))}</td><td>${esc(b.identifierCategories.join(", ") || "—")}</td></tr>`
-    )
+    .map((b) => {
+      const contactIds = getContactIdentifierCategoriesV3(b.identifierCategories);
+      const endpointMode = b.serverSideTagging
+        ? "Server-side tagging"
+        : b.firstPartyEndpoint
+          ? "First-party proxy"
+          : "Third-party";
+      return `<tr><td>${esc(b.platform)}</td><td>${esc(b.endpointHost)}</td><td>${endpointMode}</td><td>${esc(b.events.join(", "))}</td><td>${esc(contactIds.join(", ") || "none")}</td></tr>`;
+    })
     .join("");
 
   const comparisonRows = comparableDeltas
@@ -107,7 +113,7 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
     .filter(([, p]) => p.status !== "complete")
     .map(
       ([name, p]) =>
-        `<li><code>${esc(name)}</code>: <strong>${esc(p.status)}</strong>${p.reason ? ` (${esc(p.reason)})` : ""}${p.omittedCount ? ` — ${p.omittedCount} omitted` : ""}</li>`
+        `<li><code>${esc(name)}</code>: <strong>${esc(p.status)}</strong>${p.reason ? ` (${esc(p.reason)})` : ""}${p.omittedCount ? `, ${p.omittedCount} omitted` : ""}</li>`
     )
     .join("");
 
@@ -135,7 +141,7 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
 <head>
 <meta charset="utf-8" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';" />
-<title>Site Behavior Lab Report — ${esc(report.canonicalDomain)}</title>
+<title>Site Behavior Lab Report: ${esc(report.canonicalDomain)}</title>
 <style>
   @page { size: A4; margin: 16mm; }
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111827; font-size: 11px; line-height: 1.45; margin: 0; }
@@ -161,7 +167,7 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
 </head>
 <body>
   <header>
-    <h1>${esc(report.canonicalDomain)} — Privacy &amp; Behavior Evidence</h1>
+    <h1>${esc(report.canonicalDomain)}: Privacy &amp; Behavior Evidence</h1>
     <div class="meta">
       Report ID: ${esc(report.reportId)} · Scanned: ${esc(report.scannedAt)} · Region: ${esc(report.provenance.egressRegion)} · Device: ${esc(report.leadArm.conditions.device)}
     </div>
@@ -188,7 +194,7 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
   ${
     beaconRows
       ? `<h2>Decoded Beacons &amp; Server-Side Tagging</h2>
-  <table><thead><tr><th>Platform</th><th>Endpoint Host</th><th>Server-Side</th><th>Events</th><th>Identifier Fields</th></tr></thead><tbody>${beaconRows}</tbody></table>`
+  <table><thead><tr><th>Platform</th><th>Endpoint Host</th><th>Endpoint Mode</th><th>Events</th><th>Personal-Identifier Fields</th></tr></thead><tbody>${beaconRows}</tbody></table>`
       : ""
   }
 
@@ -328,6 +334,7 @@ function esc(value: string): string {
 }
 
 function signed(n: number): string {
+  if (n === 0) return "no change";
   return n > 0 ? `+${n}` : String(n);
 }
 

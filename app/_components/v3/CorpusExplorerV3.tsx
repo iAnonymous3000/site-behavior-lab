@@ -372,7 +372,7 @@ export function CorpusExplorerV3() {
       {liveResult && (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div className={styles.panel} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <strong>Live Scan Complete — Report {liveResult.report.reportId}</strong>
+            <strong>Live Scan Complete: Report {liveResult.report.reportId}</strong>
             <a href={resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)} className={`${styles.btn} ${styles.btnPrimary}`}>
               Open Permalink
             </a>

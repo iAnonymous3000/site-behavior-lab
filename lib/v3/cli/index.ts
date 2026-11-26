@@ -263,7 +263,7 @@ async function handleScanCommand(
         }
         return 2;
       }
-      err(`\nBaseline comparison unevaluable — insufficient evidence (${violations.length} notice${violations.length === 1 ? "" : "s"}):\n`);
+      err(`\nBaseline comparison unevaluable: insufficient evidence (${violations.length} notice${violations.length === 1 ? "" : "s"}):\n`);
       for (const v of violations) {
         err(`  - [${v.rule}] ${v.message}\n`);
       }
@@ -340,7 +340,7 @@ async function handleDiffCommand(
             : diff.comparability.insufficientEvidence
                 .map((item) => `${item.family}: ${item.reason}`)
                 .join(" ");
-        err(`Baseline comparison unevaluable — insufficient evidence (${diff.comparability.status}): ${detail}\n`);
+        err(`Baseline comparison unevaluable: insufficient evidence (${diff.comparability.status}): ${detail}\n`);
         return 3;
       }
     }
@@ -444,7 +444,7 @@ function handleCatalogCommand(args: string[], out: (s: string) => void): number 
   } else {
     out(`Site Behavior Lab v3 Entity Catalog (${matches.length}/${dir.entries.length} entities):\n`);
     for (const e of matches.slice(0, 40)) {
-      out(`  ${e.entity} [${e.parentOrg}] (${e.category}, ${e.region}) — ${e.domains.slice(0, 4).join(", ")}\n`);
+      out(`  ${e.entity} [${e.parentOrg}] (${e.category}, ${e.region}): ${e.domains.slice(0, 4).join(", ")}\n`);
     }
     if (matches.length > 40) {
       out(`  ... and ${matches.length - 40} more (pass --json to list all).\n`);

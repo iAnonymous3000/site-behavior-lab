@@ -902,6 +902,169 @@ test("worker requests are either captured or mark network coverage partial when 
   }
 });
 
+test("labels restrict personal identifiers to contact data, distinguish first-party proxies, use accurate policy/zero-delta wording, and remove causality/fixed-redaction/dashes", () => {
+  // 1. zip, gender, uid, user_id must NOT be labeled as personal-identifier fields;
+  //    contact data (email, phone, name, street address) MUST still be detected.
+  const beacons = summarizeBeaconEventsV3([
+    {
+      url: "https://analytics.shop.example/v1/t",
+      method: "POST",
+      postData: JSON.stringify({
+        type: "identify",
+        anonymousId: "anon-1",
+        traits: { zip: "94105", gender: "f", uid: "u123", user_id: "u123" }
+      }),
+      thirdParty: false,
+      phase: "passive-load"
+    },
+    {
+      url: "https://metrics.shop.example/2/httpapi",
+      method: "POST",
+      postData: JSON.stringify({
+        events: [{ event_type: "page_view", user_id: "u999", user_properties: { zip: "10001", gender: "m" } }]
+      }),
+      thirdParty: false,
+      phase: "passive-load"
+    },
+    {
+      url: "https://collect.shop.example/tr?id=111&ev=PageView&ud[zp]=94105&ud[ge]=m",
+      method: "GET",
+      thirdParty: false,
+      phase: "passive-load"
+    },
+    {
+      url: "https://collect.shop.example/tr?id=111&ev=Lead&ud[em]=abc&ud[ph]=123",
+      method: "GET",
+      thirdParty: false,
+      phase: "passive-load"
+    }
+  ]);
+
+  // First-party Segment and Amplitude proxies are first-party proxies, NOT identified server-side tagging products.
+  const seg = beacons.find((b) => b.format === "segment");
+  const amp = beacons.find((b) => b.format === "amplitude");
+  const meta = beacons.find((b) => b.format === "meta-pixel");
+  assert.ok(seg && amp && meta);
+  assert.equal(seg.firstPartyEndpoint, true);
+  assert.equal(seg.serverSideTagging, false, "first-party Segment proxy must not be labeled server-side tagging");
+  assert.equal(amp.firstPartyEndpoint, true);
+  assert.equal(amp.serverSideTagging, false, "first-party Amplitude proxy must not be labeled server-side tagging");
+  assert.equal(meta.serverSideTagging, true, "first-party Meta CAPI Gateway stays identified server-side tagging");
+  assert.deepEqual(seg.identifierCategories, [], `zip/gender/uid must not produce identifier categories: ${JSON.stringify(seg.identifierCategories)}`);
+  assert.deepEqual(amp.identifierCategories, [], `Amplitude user_id/zip/gender must not produce identifier categories: ${JSON.stringify(amp.identifierCategories)}`);
+  assert.deepEqual(meta.identifierCategories, ["email", "phone"], `Meta zip/gender must be excluded while email/phone stay: ${JSON.stringify(meta.identifierCategories)}`);
+
+  // 2. Stored report with legacy non-contact categories (gender/external_id), policy gaps, and zero deltas
+  const reportPath = path.join(
+    process.cwd(),
+    "public",
+    "v3",
+    "reports",
+    "20261126-3d225e053b2d250434eabde46b050aa4.json"
+  );
+  const report = JSON.parse(readFileSync(reportPath, "utf8")) as ScanReportV3;
+  report.leadArm.loadOutcome = "ok";
+  report.leadArm.probes.network = { status: "complete" };
+  report.leadArm.probes.beacons = { status: "complete" };
+  report.leadArm.probes.policy = { status: "complete" };
+  report.leadArm.beacons = [
+    {
+      platform: "Twilio Segment",
+      product: "Segment (First-Party Proxy)",
+      format: "segment",
+      endpointHost: "seg.example.com",
+      firstPartyEndpoint: true,
+      serverSideTagging: false,
+      phases: ["passive-load"],
+      events: ["page"],
+      scrollDepths: [],
+      consentModeSignals: [],
+      identifierCategories: ["gender", "external_id"],
+      requests: 1,
+      complete: true
+    }
+  ];
+  report.leadArm.policy = {
+    url: "https://example.com/privacy",
+    fromIframe: false,
+    language: "en",
+    textLength: 5000,
+    claims: [],
+    mentionedEntities: [],
+    unmentionedEntities: ["Google Analytics"]
+  };
+  report.comparisons = [
+    {
+      baselineArmId: report.leadArm.armId,
+      variantArmId: report.comparisonArms[0]?.armId ?? "gpc-enabled",
+      axis: "gpc",
+      requestsDelta: 0,
+      thirdPartyRequestsDelta: 0,
+      thirdPartyDomainsDelta: 0,
+      cookiesDelta: 0,
+      beaconsDelta: 0,
+      fingerprintKindsDelta: 0,
+      keystrokeLeaksDelta: 0,
+      entitiesRemoved: [],
+      entitiesAdded: [],
+      shieldsBlockedCount: 0
+    }
+  ];
+  if (report.comparisonArms[0]) {
+    report.comparisonArms[0].loadOutcome = "ok";
+    report.comparisonArms[0].probes.network = { status: "complete" };
+  }
+
+  const highlights = buildReportHighlightsV3(report.leadArm);
+  assert.equal(
+    highlights.some((h) => h.id === "beacon-identifiers"),
+    false,
+    "non-contact categories (gender/external_id) must never produce a personal-identifier highlight"
+  );
+  const policyHl = highlights.find((h) => h.id === "policy-unmentioned-entities");
+  assert.ok(policyHl, "policy highlight should be present");
+  assert.match(policyHl.title, /not found in the page that was read/i);
+  assert.equal(/not named in privacy policy/i.test(policyHl.title), false);
+
+  const printHtml = renderReportV3PrintHtml(report);
+  assert.match(printHtml, /First-party proxy/);
+  assert.match(printHtml, /no change/);
+  assert.equal(printHtml.includes("—"), false, "print HTML must contain no em dashes");
+  assert.equal(printHtml.includes("–"), false, "print HTML must contain no en dashes");
+
+  const md = formatReportMarkdownV3(report);
+  assert.match(md, /no change/);
+  assert.equal(md.includes("—"), false, "Markdown report must contain no em dashes");
+
+  const sarif = reportToSarifV3(report);
+  assert.equal(
+    sarif.runs[0].results.some((r) => r.ruleId === "SBL-BEACON-PII"),
+    false,
+    "SARIF must not emit SBL-BEACON-PII for non-contact categories"
+  );
+  const policySarif = sarif.runs[0].results.find((r) => r.ruleId === "SBL-POLICY-GAP");
+  assert.ok(policySarif);
+  assert.match(policySarif.message.text, /not found in the page that was read/i);
+
+  const piiFail = evaluateFailOnRulesV3(report, null, ["beacon-pii"]);
+  assert.equal(piiFail.length, 0, "beacon-pii gate must ignore non-contact categories");
+
+  // 3. UI sources must contain no "Causality" heading, no fixed "Redaction verified (v3)", and no em/en dashes.
+  for (const rel of [
+    "app/_components/v3/ReportViewV3.tsx",
+    "app/_components/v3/SiteHistoryViewV3.tsx",
+    "app/_components/v3/CorpusExplorerV3.tsx",
+    "app/_components/v3/CatalogExplorerV3.tsx",
+    "app/v3/sites/[domain]/page.tsx"
+  ]) {
+    const src = readFileSync(path.join(process.cwd(), rel), "utf8");
+    assert.equal(src.includes("Redaction verified (v3)"), false, `${rel} must not contain fixed Redaction verified (v3)`);
+    assert.equal(src.includes("Interactive Causality"), false, `${rel} must not contain Causality heading`);
+    assert.equal(src.includes("—"), false, `${rel} must not contain em dash`);
+    assert.equal(src.includes("–"), false, `${rel} must not contain en dash`);
+  }
+});
+
 
 
 

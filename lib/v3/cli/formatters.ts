@@ -5,6 +5,7 @@
 
 import { sha256Hex } from "../../sha256";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
+import { getContactIdentifierCategoriesV3 } from "../probes/beacons";
 import {
   assertNoUnredactedSecretsV3,
   canonicalJsonV3,
@@ -140,13 +141,13 @@ export function evaluateFailOnRulesV3(
       }
     } else if (rule === "beacon-pii") {
       const pii = report.leadArm.beacons.flatMap((b) =>
-        b.identifierCategories.filter((c) => c !== "external_id")
+        getContactIdentifierCategoriesV3(b.identifierCategories)
       );
       if (pii.length > 0) {
         violations.push({
           rule,
           kind: "policy-violation",
-          message: `Beacons transmitted personal identifier fields (${[...new Set(pii)].join(", ")}).`
+          message: `Beacons transmitted personal-identifier fields (${[...new Set(pii)].join(", ")}).`
         });
       } else if (!pushIncompleteIfNeeded(rule, "beacons")) {
         pushIncompleteIfNeeded(rule, "network");
@@ -581,5 +582,6 @@ export function verifyReportV3Json(
 }
 
 function signed(n: number): string {
+  if (n === 0) return "no change";
   return n > 0 ? `+${n}` : String(n);
 }

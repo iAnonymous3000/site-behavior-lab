@@ -16,6 +16,7 @@ import {
   rootInitiatorDomainV3,
   UNKNOWN_INITIATOR_KEY_V3
 } from "@/lib/v3/dev-mode";
+import { getContactIdentifierCategoriesV3 } from "@/lib/v3/probes/beacons";
 import {
   buildReportHighlightsV3,
   canCompareArmsV3,
@@ -187,7 +188,6 @@ export function ReportViewV3({
             {probeStats.partial > 0 ? ` · ${probeStats.partial} partial` : ""}
             {probeStats.unavailable > 0 ? ` · ${probeStats.unavailable} unavailable` : ""}
           </span>
-          <span className={`${styles.chip} ${styles.chipOk}`}>Redaction verified (v3)</span>
           <button
             type="button"
             className={styles.btn}
@@ -221,7 +221,7 @@ export function ReportViewV3({
                 {probeStats.entries.map(([name, info]) => (
                   <li key={name}>
                     <code>{name}</code>: <strong>{info.status}</strong>
-                    {info.reason ? ` — ${info.reason}` : ""}
+                    {info.reason ? ` (${info.reason})` : ""}
                   </li>
                 ))}
               </ul>
@@ -347,9 +347,9 @@ export function ReportViewV3({
                   <strong>{arm.label}</strong>
                   {delta ? (
                     <div className={styles.deltaRow}>
-                      <span>Req {signed(delta.requestsDelta)}</span>
-                      <span>3P {signed(delta.thirdPartyDomainsDelta)}</span>
-                      <span>Cookies {signed(delta.cookiesDelta)}</span>
+                      <span>Req: {signed(delta.requestsDelta)}</span>
+                      <span>3P: {signed(delta.thirdPartyDomainsDelta)}</span>
+                      <span>Cookies: {signed(delta.cookiesDelta)}</span>
                       {delta.shieldsBlockedCount > 0 && <span>Blocked {delta.shieldsBlockedCount}</span>}
                     </div>
                   ) : (
@@ -419,15 +419,15 @@ export function ReportViewV3({
         </div>
       </section>
 
-      {/* Interactive On-Screen Causality / Initiator Graph */}
+      {/* Request Initiator Breakdown */}
       <section className={styles.panel}>
         <div className={styles.heroHeader}>
           <div>
             <h2 className={styles.sectionTitle}>
-              Interactive Causality &amp; Initiator Graph ({causalityRoots.length} originating triggers)
+              Request Initiator Breakdown ({causalityRoots.length} recorded initiators)
             </h2>
             <p className={styles.subtitle}>
-              Click any originating script or tag manager to filter the request evidence log below.
+              Click any recorded script or tag manager to filter the request evidence log below.
             </p>
           </div>
           {reqInitiatorFilter && (
@@ -585,11 +585,11 @@ export function ReportViewV3({
         {activeTab === "requests" && (
           <>
             {activeArm.probes.network.status !== "complete" && (
-              <div className={`${styles.highlightItem} ${styles.hlMedium}`} style={{ marginBottom: 12 }}>
+              <div className={styles.highlightItem} style={{ marginBottom: 12 }}>
                 Network capture coverage: <strong>{activeArm.probes.network.status}</strong>
                 {activeArm.probes.network.reason ? ` (${activeArm.probes.network.reason})` : ""}
                 {activeArm.probes.network.omittedCount
-                  ? ` — ${activeArm.probes.network.omittedCount} record(s) omitted or dropped.`
+                  ? `, ${activeArm.probes.network.omittedCount} record(s) omitted or dropped.`
                   : "."}
               </div>
             )}
@@ -666,7 +666,7 @@ export function ReportViewV3({
                   {pageRequests.map((req) => (
                     <tr key={req.id}>
                       <td className={styles.mono}>
-                        {req.method} {req.status ?? "—"}
+                        {req.method} {req.status ?? "-"}
                         <div style={{ color: "var(--a-slate)" }}>{req.resourceType}</div>
                       </td>
                       <td className={styles.mono}>
@@ -704,7 +704,7 @@ export function ReportViewV3({
                             {req.shields.list && <div style={{ color: "var(--a-slate)" }}>{req.shields.list}</div>}
                           </>
                         ) : (
-                          "—"
+                          "-"
                         )}
                       </td>
                       {devMode && (
@@ -732,7 +732,7 @@ export function ReportViewV3({
 
             <div className={styles.pagination}>
               <span>
-                Showing {filteredRequests.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1}–
+                Showing {filteredRequests.length === 0 ? 0 : (currentPage - 1) * PAGE_SIZE + 1} to{" "}
                 {Math.min(currentPage * PAGE_SIZE, filteredRequests.length)} of {filteredRequests.length} matching
                 requests
               </span>
@@ -771,51 +771,56 @@ export function ReportViewV3({
                   <tr>
                     <th>Platform</th>
                     <th>Endpoint Host</th>
-                    <th>Server-Side</th>
+                    <th>Endpoint Mode</th>
                     <th>Events &amp; Scroll</th>
                     <th>Consent Mode</th>
-                    <th>Identifier Fields</th>
+                    <th>Personal-Identifier Fields</th>
                     <th className={styles.num}>Requests</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {activeArm.beacons.map((b, i) => (
-                    <tr key={`${b.platform}-${b.endpointHost}-${i}`}>
-                      <td>
-                        <strong>{b.platform}</strong>
-                        <div style={{ color: "var(--a-slate)" }}>{b.product}</div>
-                      </td>
-                      <td className={styles.mono}>{b.endpointHost}</td>
-                      <td>
-                        {b.serverSideTagging ? (
-                          <span className={`${styles.chip} ${styles.chipWarn}`}>1st-party sGTM / CAPI</span>
-                        ) : (
-                          "Standard"
-                        )}
-                      </td>
-                      <td className={styles.mono}>
-                        {b.events.join(", ") || "—"}
-                        {b.scrollDepths.length > 0 ? ` (scroll: ${b.scrollDepths.join("%, ")}%)` : ""}
-                      </td>
-                      <td className={styles.mono}>
-                        {b.consentModeSignals.length > 0
-                          ? b.consentModeSignals
-                              .map((c) => `${c.gcs ?? "gcd"} (ad:${c.adStorage}, an:${c.analyticsStorage})`)
-                              .join("; ")
-                          : "—"}
-                      </td>
-                      <td className={styles.mono}>
-                        {b.identifierCategories.length > 0 ? (
-                          <span className={`${styles.chip} ${styles.chipLoud}`}>
-                            {b.identifierCategories.join(", ")}
-                          </span>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td className={styles.num}>{b.requests}</td>
-                    </tr>
-                  ))}
+                  {activeArm.beacons.map((b, i) => {
+                    const contactIds = getContactIdentifierCategoriesV3(b.identifierCategories);
+                    return (
+                      <tr key={`${b.platform}-${b.endpointHost}-${i}`}>
+                        <td>
+                          <strong>{b.platform}</strong>
+                          <div style={{ color: "var(--a-slate)" }}>{b.product}</div>
+                        </td>
+                        <td className={styles.mono}>{b.endpointHost}</td>
+                        <td>
+                          {b.serverSideTagging ? (
+                            <span className={`${styles.chip} ${styles.chipWarn}`}>Server-side tagging</span>
+                          ) : b.firstPartyEndpoint ? (
+                            <span className={`${styles.chip} ${styles.chipInfo}`}>First-party proxy</span>
+                          ) : (
+                            "Third-party"
+                          )}
+                        </td>
+                        <td className={styles.mono}>
+                          {b.events.join(", ") || "none"}
+                          {b.scrollDepths.length > 0 ? ` (scroll: ${b.scrollDepths.join("%, ")}%)` : ""}
+                        </td>
+                        <td className={styles.mono}>
+                          {b.consentModeSignals.length > 0
+                            ? b.consentModeSignals
+                                .map((c) => `${c.gcs ?? "gcd"} (ad:${c.adStorage}, an:${c.analyticsStorage})`)
+                                .join("; ")
+                            : "none"}
+                        </td>
+                        <td className={styles.mono}>
+                          {contactIds.length > 0 ? (
+                            <span className={`${styles.chip} ${styles.chipLoud}`}>
+                              {contactIds.join(", ")}
+                            </span>
+                          ) : (
+                            "none"
+                          )}
+                        </td>
+                        <td className={styles.num}>{b.requests}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             )}
@@ -847,7 +852,7 @@ export function ReportViewV3({
                         {c.partitionKey ? ` · CHIPS (${c.partitionKey})` : ""}
                       </td>
                       <td className={styles.mono}>{c.setVia}</td>
-                      <td className={styles.num}>{c.session ? "Session" : c.ttlDays ?? "—"}</td>
+                      <td className={styles.num}>{c.session ? "Session" : c.ttlDays ?? "-"}</td>
                       <td className={styles.mono}>
                         {[c.secure ? "Secure" : "", c.httpOnly ? "HttpOnly" : "", c.sameSite]
                           .filter(Boolean)
@@ -989,21 +994,21 @@ export function ReportViewV3({
             )}
 
             {activeArm.probes.cname.status !== "complete" && (
-              <div className={`${styles.highlightItem} ${styles.hlMedium}`}>
+              <div className={styles.highlightItem}>
                 CNAME uncloaking probe {activeArm.probes.cname.status}
                 {activeArm.probes.cname.reason ? ` (${activeArm.probes.cname.reason})` : ""}
                 {activeArm.probes.cname.omittedCount
-                  ? ` — ${activeArm.probes.cname.omittedCount} host lookup(s) omitted or failed.`
+                  ? `, ${activeArm.probes.cname.omittedCount} host lookup(s) omitted or failed.`
                   : "."}
               </div>
             )}
 
             {activeArm.probes.fingerprinting.status !== "complete" && (
-              <div className={`${styles.highlightItem} ${styles.hlMedium}`}>
+              <div className={styles.highlightItem}>
                 Fingerprinting probe {activeArm.probes.fingerprinting.status}
                 {activeArm.probes.fingerprinting.reason ? ` (${activeArm.probes.fingerprinting.reason})` : ""}
                 {activeArm.probes.fingerprinting.omittedCount
-                  ? ` — ${activeArm.probes.fingerprinting.omittedCount} event(s) omitted.`
+                  ? `, ${activeArm.probes.fingerprinting.omittedCount} event(s) omitted.`
                   : "."}
               </div>
             )}
@@ -1085,7 +1090,7 @@ export function ReportViewV3({
                   ))}
                   {activeArm.policy.unmentionedEntities.map((u) => (
                     <span key={u} className={`${styles.chip} ${styles.chipWarn}`}>
-                      Not mentioned: {u}
+                      Not found in page: {u}
                     </span>
                   ))}
                 </div>
@@ -1116,6 +1121,7 @@ function formatMissingPolicyNotice(probe: { status: string; reason?: string }): 
 }
 
 function signed(n: number): string {
+  if (n === 0) return "no change";
   return n > 0 ? `+${n}` : String(n);
 }
 

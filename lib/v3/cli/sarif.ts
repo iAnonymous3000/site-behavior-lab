@@ -6,6 +6,7 @@
  */
 
 import { sha256Hex } from "../../sha256";
+import { getContactIdentifierCategoriesV3 } from "../probes/beacons";
 import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "../scanner";
 import type { ScanReportV3 } from "../schema";
@@ -86,9 +87,9 @@ const RULES: Record<string, SarifRule> = {
   "SBL-BEACON-PII": {
     id: "SBL-BEACON-PII",
     name: "BeaconPersonalIdentifiers",
-    shortDescription: { text: "Tracking beacon transmits personal-identifier parameters" },
-    fullDescription: { text: "A decoded tracking beacon included populated personal identifier parameters (such as email, phone, or user ID)." },
-    help: { text: "Strip personal identifiers from tracking requests or ensure explicit prior user consent." },
+    shortDescription: { text: "Tracking beacon transmits personal-identifier contact parameters" },
+    fullDescription: { text: "A decoded tracking beacon included populated contact-data parameters (such as email, phone, name, or street address)." },
+    help: { text: "Strip personal contact data from tracking requests or ensure explicit prior user consent." },
     defaultConfiguration: { level: "error" },
     properties: { tags: ["privacy", "pii", "beacons"] }
   },
@@ -104,8 +105,8 @@ const RULES: Record<string, SarifRule> = {
   "SBL-POLICY-GAP": {
     id: "SBL-POLICY-GAP",
     name: "UndisclosedTrackingEntities",
-    shortDescription: { text: "Observed tracking entities are not mentioned in the discovered privacy policy" },
-    fullDescription: { text: "Third-party tracking companies observed on the page were not named in the site's discovered privacy policy." },
+    shortDescription: { text: "Observed tracking entities were not found in the policy page that was read" },
+    fullDescription: { text: "Third-party tracking companies observed on the page were not found in the text of the privacy policy page that was read." },
     help: { text: "Update the privacy policy vendor list or remove unintended third-party tags." },
     defaultConfiguration: { level: "note" },
     properties: { tags: ["privacy", "policy-disclosure"] }
@@ -243,19 +244,20 @@ export function reportToSarifV3(
         properties: { platform: beacon.platform, events: beacon.events }
       });
     }
-    if (beacon.identifierCategories.length > 0) {
+    const contactIds = getContactIdentifierCategoriesV3(beacon.identifierCategories);
+    if (contactIds.length > 0) {
       usedRuleIds.add("SBL-BEACON-PII");
       results.push({
         ruleId: "SBL-BEACON-PII",
         level: "error",
         message: {
-          text: `${beacon.platform} beacon at ${beacon.endpointHost} includes personal identifier fields: ${beacon.identifierCategories.join(", ")}.`
+          text: `${beacon.platform} beacon at ${beacon.endpointHost} includes personal-identifier fields: ${contactIds.join(", ")}.`
         },
-        partialFingerprints: makeFingerprint("SBL-BEACON-PII", `${report.canonicalDomain}:${beacon.platform}:${beacon.identifierCategories.join(",")}`),
+        partialFingerprints: makeFingerprint("SBL-BEACON-PII", `${report.canonicalDomain}:${beacon.platform}:${contactIds.join(",")}`),
         locations: makeLocation(artifactUri),
         properties: {
           platform: beacon.platform,
-          identifierCategories: beacon.identifierCategories
+          identifierCategories: contactIds
         }
       });
     }
@@ -283,7 +285,7 @@ export function reportToSarifV3(
       ruleId: "SBL-POLICY-GAP",
       level: "note",
       message: {
-        text: `${arm.policy.unmentionedEntities.length} observed tracking entities were not mentioned in ${arm.policy.url}: ${arm.policy.unmentionedEntities.slice(0, 8).join(", ")}.`
+        text: `${arm.policy.unmentionedEntities.length} observed tracking entities were not found in the page that was read (${arm.policy.url}): ${arm.policy.unmentionedEntities.slice(0, 8).join(", ")}.`
       },
       partialFingerprints: makeFingerprint("SBL-POLICY-GAP", `${report.canonicalDomain}:${arm.policy.url}`),
       locations: makeLocation(artifactUri),
@@ -297,7 +299,7 @@ export function reportToSarifV3(
       results.push({
         ruleId: "SBL-REGRESSION",
         level: reg.severity === "critical" || reg.severity === "high" ? "error" : "warning",
-        message: { text: `[${reg.kind}] ${reg.title} — ${reg.detail}` },
+        message: { text: `[${reg.kind}] ${reg.title}: ${reg.detail}` },
         partialFingerprints: makeFingerprint("SBL-REGRESSION", `${report.canonicalDomain}:${reg.kind}`),
         locations: makeLocation(artifactUri),
         properties: {
@@ -388,7 +390,7 @@ export function diffToSarifV3(diff: TemporalReportDiffV3, artifactUri = "sbl-dif
     return {
       ruleId: "SBL-REGRESSION",
       level: reg.severity === "critical" || reg.severity === "high" ? "error" : "warning",
-      message: { text: `[${reg.kind}] ${reg.title} — ${reg.detail}` },
+      message: { text: `[${reg.kind}] ${reg.title}: ${reg.detail}` },
       partialFingerprints: makeFingerprint("SBL-REGRESSION", `${diff.canonicalDomain}:${reg.kind}`),
       locations: makeLocation(artifactUri),
       properties: {

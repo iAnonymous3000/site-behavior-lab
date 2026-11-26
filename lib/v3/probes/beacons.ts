@@ -143,22 +143,24 @@ const IDENTIFIER_KEY_MAP: Readonly<Record<string, IdentifierCategoryV3>> = {
   ln: "name",
   first_name: "name",
   last_name: "name",
-  zp: "address",
-  zip: "address",
-  zip_code: "address",
   street_address: "address",
-  address: "address",
-  db: "date_of_birth",
-  dob: "date_of_birth",
-  date_of_birth: "date_of_birth",
-  birthday: "date_of_birth",
-  gender: "gender",
-  external_id: "external_id",
-  externalid: "external_id",
-  user_id: "external_id",
-  userid: "external_id",
-  uid: "external_id"
+  address: "address"
 };
+
+/** Only direct contact-data categories are labeled as personal-identifier fields. */
+export const CONTACT_IDENTIFIER_CATEGORIES: ReadonlySet<IdentifierCategoryV3> = new Set([
+  "email",
+  "phone",
+  "name",
+  "address"
+]);
+
+/** Filter identifier categories to contact data only (handles both new and stored reports). */
+export function getContactIdentifierCategoriesV3(
+  categories: readonly IdentifierCategoryV3[]
+): IdentifierCategoryV3[] {
+  return categories.filter((c) => CONTACT_IDENTIFIER_CATEGORIES.has(c));
+}
 
 const FIELD_ORDER: readonly IdentifierCategoryV3[] = [
   "email",
@@ -705,11 +707,11 @@ function decodeAdobeClassic(
 
   return {
     platform: "Adobe Analytics",
-    product: firstPartyEndpoint ? "Adobe Analytics (First-Party / CNAME)" : "Adobe Analytics",
+    product: firstPartyEndpoint ? "Adobe Analytics (First-Party Proxy)" : "Adobe Analytics",
     format: "adobe-classic",
     endpointHost: host,
     firstPartyEndpoint,
-    serverSideTagging: firstPartyEndpoint,
+    serverSideTagging: false,
     events,
     scrollDepths,
     consentModeSignals: [],
@@ -748,11 +750,11 @@ function decodeAdobeWebSdk(
 
   return {
     platform: "Adobe Experience Platform",
-    product: firstPartyEndpoint ? "Adobe Web SDK (First-Party Edge)" : "Adobe Web SDK",
+    product: firstPartyEndpoint ? "Adobe Web SDK (First-Party Proxy)" : "Adobe Web SDK",
     format: "adobe-web-sdk",
     endpointHost: host,
     firstPartyEndpoint,
-    serverSideTagging: firstPartyEndpoint,
+    serverSideTagging: false,
     events,
     scrollDepths: [],
     consentModeSignals: [],
@@ -866,7 +868,7 @@ function decodeSegment(
     format: "segment",
     endpointHost: host,
     firstPartyEndpoint,
-    serverSideTagging: firstPartyEndpoint,
+    serverSideTagging: false,
     events,
     scrollDepths: [],
     consentModeSignals: [],
@@ -911,7 +913,6 @@ function decodeAmplitude(
     if (evType === "[Amplitude] Page Viewed" || evType === "page_view") events.push("page_view");
     else if (evType === "session_start" || evType === "session_end") events.push(evType);
     else if (evType) events.push(CUSTOM_EVENT_LABEL);
-    if (typeof ev.user_id === "string" && ev.user_id.trim()) ids.add("external_id");
     extractIdentifiersFromObject(ev.user_properties, ids);
   }
   return {
@@ -920,7 +921,7 @@ function decodeAmplitude(
     format: "amplitude",
     endpointHost: host,
     firstPartyEndpoint,
-    serverSideTagging: firstPartyEndpoint,
+    serverSideTagging: false,
     events: events.length > 0 ? events : [CUSTOM_EVENT_LABEL],
     scrollDepths: [],
     consentModeSignals: [],
@@ -1010,11 +1011,11 @@ function decodePostHog(
   if (events.length === 0) events.push(pathLower.startsWith("/s/") ? "session_replay" : "capture");
   return {
     platform: "PostHog",
-    product: "PostHog Product Analytics",
+    product: firstPartyEndpoint ? "PostHog (First-Party Proxy)" : "PostHog Product Analytics",
     format: "posthog",
     endpointHost: host,
     firstPartyEndpoint,
-    serverSideTagging: firstPartyEndpoint,
+    serverSideTagging: false,
     events,
     scrollDepths: [],
     consentModeSignals: [],
