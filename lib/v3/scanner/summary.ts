@@ -11,6 +11,7 @@
 import { isTrackingCategoryV3 } from "../entity-catalog";
 import {
   getContactIdentifierCategoriesV3,
+  isAdblockListsUnavailableV3,
   type ArmSummaryV3,
   BeaconEventSummaryV3,
   CnameCloakV3,
@@ -325,7 +326,9 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
             ? `Page returned HTTP ${leadArm.httpStatus ?? "error"}, so the site was not measured`
             : leadArm.loadOutcome === "timeout"
               ? "Visit timed out before completing"
-              : "Page did not load, so the site was not measured";
+              : leadArm.loadOutcome === "unavailable"
+                ? "Visit could not run because a required check was unavailable"
+                : "Page did not load, so the site was not measured";
     const detail =
       leadArm.loadOutcome === "timeout" && netStatus !== "unavailable" && s.thirdPartyDomains > 0
         ? `Partial capture before timeout recorded at least ${s.thirdPartyDomains} third-party ${plural(s.thirdPartyDomains, "domain")} across at least ${s.totalRequests} requests.`
@@ -352,6 +355,7 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
   }
 
   const partialNetwork = netStatus === "partial";
+  const adblockUnavailable = isAdblockListsUnavailableV3(leadArm);
   if (partialNetwork) {
     const omitted = leadArm.probes.network.omittedCount;
     highlights.push({
@@ -360,6 +364,15 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
       category: "third-parties",
       title: "Partial network capture recorded during this visit",
       detail: `Network capture was incomplete (${leadArm.probes.network.reason ?? "partial"}${typeof omitted === "number" && omitted > 0 ? `, ${omitted} omitted` : ""}), so counts are lower bounds and no absence is stated.`
+    });
+  }
+  if (adblockUnavailable) {
+    highlights.push({
+      id: "adblock-lists-unavailable",
+      severity: "info",
+      category: "third-parties",
+      title: "Brave Shields filter lists were unavailable for this visit",
+      detail: "The ad-block filter engine did not load, so list-based Shields matching and tracking-request counts are unavailable."
     });
   }
 
@@ -465,7 +478,9 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
       severity: s.thirdPartyDomains >= 25 ? "medium" : "info",
       category: "third-parties",
       title: `Contacted ${domainCount} third-party ${plural(s.thirdPartyDomains, "domain")} across ${orgCount} corporate ${plural(s.distinctParentOrgs, "group")}`,
-      detail: `${trackingCount} of ${totalCount} requests matched tracking services or Brave Shields filter rules (matched ${s.shieldsBlockedStandard} standard / ${s.shieldsBlockedAggressive} aggressive).`
+      detail: adblockUnavailable
+        ? `Recorded ${totalCount} total requests; Brave Shields filter-list matching was unavailable during this visit.`
+        : `${trackingCount} of ${totalCount} requests matched tracking services or Brave Shields filter rules (matched ${s.shieldsBlockedStandard} standard / ${s.shieldsBlockedAggressive} aggressive).`
     });
   } else if (netStatus === "complete") {
     highlights.push({

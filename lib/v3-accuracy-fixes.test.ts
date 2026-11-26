@@ -34,6 +34,7 @@ import {
 } from "./v3/scanner/summary";
 import { validateScanReportV3, type NetworkRequestV3, type ScanReportV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
+import { renderTsxComponent } from "./v3-test-render";
 
 test("stored v3 reports with legacy dark-pattern scores and highlights render factual consent controls without scores, flags, or stored titles", async () => {
   const reportPath = path.join(
@@ -1523,6 +1524,90 @@ test("dedicated worker network requests are captured so comparisons stay intact,
   assert.equal(fallback.leadArm.probes.network.status, "partial");
   assert.equal(fallback.leadArm.probes.network.reason, "worker-requests-unobserved");
   assert.equal(fallback.comparisons.length, 0);
+});
+
+test("missing ad-block engine marks list-based checks unavailable on every arm and does not record a navigation error on the Shields stub", async (t) => {
+  const server = http.createServer((req, res) => {
+    if (req.url === "/tracker.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end("window.__t = 1;");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>Adblock Engine Unavailable Fixture</h1>
+      <script src="http://localhost:${(server.address() as { port: number }).port}/tracker.js"></script>
+    </body></html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const baseUrl = `http://127.0.0.1:${addr.port}/`;
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: baseUrl,
+      comparisons: ["shields-standard"],
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    {
+      adblockEngine: null,
+      allowLoopbackFixture: true,
+      passiveDwellMs: 300,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+
+  // 1. Shields stub must NOT record a navigation error.
+  const shieldsArm = report.comparisonArms[0];
+  assert.ok(shieldsArm, "expected shields-standard comparison arm");
+  assert.equal(shieldsArm.loadOutcome, "unavailable", "Shields stub must record loadOutcome unavailable, not navigation-error");
+  assert.notEqual(shieldsArm.loadOutcome, "navigation-error");
+  assert.equal(shieldsArm.probes.network.status, "unavailable");
+  assert.equal(shieldsArm.probes.network.reason, "adblock-engine-unavailable");
+  assert.equal(
+    (shieldsArm.probes as Record<string, { status: string; reason?: string }>).adblockLists?.status,
+    "unavailable"
+  );
+
+  // 2. Baseline arm must mark list-based checks unavailable (never 0 matched / complete).
+  assert.equal(report.leadArm.loadOutcome, "ok");
+  assert.equal(
+    (report.leadArm.probes as Record<string, { status: string; reason?: string }>).adblockLists?.status,
+    "unavailable",
+    "baseline arm must mark adblockLists probe unavailable when ad-block engine is missing"
+  );
+  assert.equal(
+    (report.leadArm.probes as Record<string, { status: string; reason?: string }>).adblockLists?.reason,
+    "adblock-engine-unavailable"
+  );
+  assert.equal(report.leadArm.probes.cname.status, "partial");
+  assert.equal(report.leadArm.probes.cname.reason, "adblock-engine-unavailable");
+  assert.equal(report.provenance.engineVersions.filterListsDigest, "unavailable");
+
+  // 3. Highlights, rendered report HTML, PDF HTML, and Markdown must not present 0 list matches as complete.
+  const highlights = buildReportHighlightsV3(report.leadArm);
+  assert.ok(
+    highlights.some((h) => h.id === "adblock-lists-unavailable"),
+    `expected adblock-lists-unavailable highlight, got ${highlights.map((h) => h.id).join(", ")}`
+  );
+  for (const h of highlights) {
+    assert.doesNotMatch(h.detail, /matched 0 standard \/ 0 aggressive/i);
+  }
+  const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
+  assert.doesNotMatch(html, /Shields matched: 0 std \/ 0 agg/);
+  assert.match(html, /Shields filter lists unavailable/i);
+  const pdfHtml = renderReportV3PrintHtml(report);
+  assert.match(pdfHtml, /adblockLists|Unavailable/);
+  const md = formatReportMarkdownV3(report);
+  assert.match(md, /\| Shields matched \(Std \/ Agg\) \| Unavailable \|/);
 });
 
 

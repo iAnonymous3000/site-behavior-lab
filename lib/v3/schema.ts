@@ -239,6 +239,14 @@ export function getContactIdentifierCategoriesV3(
   return categories.filter((c) => CONTACT_IDENTIFIER_CATEGORIES.has(c));
 }
 
+/** True when the ad-block filter engine was unavailable for this visit arm. */
+export function isAdblockListsUnavailableV3(arm: Pick<ScanArmV3, "probes">): boolean {
+  return (
+    arm.probes.adblockLists?.status === "unavailable" ||
+    arm.probes.network.reason === "adblock-engine-unavailable"
+  );
+}
+
 export type GoogleConsentModeSignalV3 = {
   /** Raw `gcs` flag (e.g. "G111", "G100") when observed on GA4/Ads beacons. */
   gcs?: string;
@@ -443,10 +451,10 @@ export type ScanArmV3 = {
   conditions: ArmConditionsV3;
   finalUrl: string;
   httpStatus: number | null;
-  loadOutcome: "ok" | "bot-wall" | "consent-wall" | "http-error" | "navigation-error" | "timeout";
+  loadOutcome: "ok" | "bot-wall" | "consent-wall" | "http-error" | "navigation-error" | "timeout" | "unavailable";
   durationMs: number;
   phases: ScanPhaseRecordV3[];
-  probes: Record<ProbeName, ProbeCoverageV3>;
+  probes: Record<ProbeName, ProbeCoverageV3> & { adblockLists?: ProbeCoverageV3 };
   network: NetworkRequestV3[];
   websockets: WebSocketRecordV3[];
   serviceWorkers: ServiceWorkerRecordV3[];

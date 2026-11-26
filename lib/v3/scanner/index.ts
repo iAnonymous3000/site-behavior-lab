@@ -373,7 +373,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
             chromium: browser.version(),
             playwright: NODE_PLAYWRIGHT_VERSION,
             adblockRust: NODE_ADBLOCK_ENGINE_VERSION,
-            filterListsDigest: listMeta?.manifestDigest ?? "unknown",
+            filterListsDigest: adblockEngine ? (listMeta?.manifestDigest ?? "unknown") : "unavailable",
             entityCatalogDigest: GLOBAL_ENTITY_CATALOG_V3_STATS.digest
           },
           egressRegion:

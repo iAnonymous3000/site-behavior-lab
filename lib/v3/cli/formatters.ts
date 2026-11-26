@@ -22,6 +22,7 @@ import {
 } from "../scanner/summary";
 import {
   getContactIdentifierCategoriesV3,
+  isAdblockListsUnavailableV3,
   validateScanReportV3,
   type ScanReportV3
 } from "../schema";
@@ -93,7 +94,7 @@ export function evaluateFailOnRulesV3(
       return true;
     }
     const probe = arm.probes[probeName];
-    if (probe.status === "partial" || probe.status === "unavailable") {
+    if (probe && (probe.status === "partial" || probe.status === "unavailable")) {
       violations.push({
         rule,
         kind: "insufficient-evidence",
@@ -273,12 +274,15 @@ export function formatReportMarkdownV3(
       : !measured && arm.loadOutcome !== "timeout"
         ? "Not measured"
         : `**${formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork)}** (${formatCountWithCoverageV3(s.distinctEntities, partialNetwork)} entities / ${formatCountWithCoverageV3(s.distinctParentOrgs, partialNetwork)} parent orgs)`;
+  const adblockUnavailable = isAdblockListsUnavailableV3(arm);
   const requestsCell =
     arm.probes.network.status === "unavailable"
       ? "Unavailable"
       : !measured && arm.loadOutcome !== "timeout"
         ? "Not measured"
-        : `**${formatCountWithCoverageV3(s.trackingRequests, partialNetwork)}** / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`;
+        : adblockUnavailable
+          ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`
+          : `**${formatCountWithCoverageV3(s.trackingRequests, partialNetwork)}** / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`;
   const cookiesCell =
     arm.probes.cookies.status === "unavailable"
       ? "Unavailable"
@@ -286,7 +290,7 @@ export function formatReportMarkdownV3(
         ? "Not measured"
         : `${formatCountWithCoverageV3(s.cookiesTotal, partialCookies)} (${s.longLivedCookies} / ${s.partitionedCookies})`;
   const shieldsCell =
-    arm.probes.network.status === "unavailable"
+    arm.probes.network.status === "unavailable" || adblockUnavailable
       ? "Unavailable"
       : !measured && arm.loadOutcome !== "timeout"
         ? "Not measured"
@@ -320,7 +324,7 @@ export function formatReportMarkdownV3(
   lines.push(`| The typing test / CNAME / Fingerprinting | ${keystrokeCell} / ${cnameCell} / ${fpCell} |`);
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
-    .filter(([, p]) => p.status !== "complete")
+    .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && entry[1].status !== "complete")
     .map(([name, p]) => `${name}: ${p.status}${p.reason ? ` (${p.reason})` : ""}`);
   if (nonCompleteProbes.length > 0) {
     lines.push("");

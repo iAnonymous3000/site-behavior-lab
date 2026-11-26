@@ -70,8 +70,6 @@ import type {
   ComparisonAxisV3,
   ConsentSummaryV3,
   PolicySummaryV3,
-  ProbeCoverageV3,
-  ProbeName,
   ScanArmV3,
   ScanPhaseRecordV3
 } from "../schema";
@@ -130,7 +128,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
   const phases: ScanPhaseRecordV3[] = [];
   const sentinelsUsed: string[] = [];
-  const probes: Record<ProbeName, ProbeCoverageV3> = {
+  const probes: ScanArmV3["probes"] = {
     network: { status: "complete" },
     websockets: { status: "complete" },
     serviceWorkers: { status: "complete" },
@@ -145,7 +143,10 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     consent: { status: "complete" },
     policy: options.conditions.policyCheck
       ? { status: "complete" }
-      : { status: "skipped", reason: "probe-disabled" }
+      : { status: "skipped", reason: "probe-disabled" },
+    adblockLists: options.adblockEngine
+      ? { status: "complete" }
+      : { status: "unavailable", reason: "adblock-engine-unavailable" }
   };
 
   if (options.signal?.aborted) {
@@ -156,7 +157,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   // refuse to run the arm unblocked and mark the visit unavailable.
   if (options.conditions.shieldsMode !== "off" && !options.adblockEngine) {
     const reason = "adblock-engine-unavailable";
-    const unavailableProbes: Record<ProbeName, ProbeCoverageV3> = {
+    const unavailableProbes: ScanArmV3["probes"] = {
       network: { status: "unavailable", reason },
       websockets: { status: "unavailable", reason },
       serviceWorkers: { status: "unavailable", reason },
@@ -171,7 +172,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       consent: { status: "unavailable", reason },
       policy: options.conditions.policyCheck
         ? { status: "unavailable", reason }
-        : { status: "skipped", reason: "probe-disabled" }
+        : { status: "skipped", reason: "probe-disabled" },
+      adblockLists: { status: "unavailable", reason }
     };
     const emptyConsent = emptyConsentSummaryV3(options.conditions.consentMode);
     const emptyKeystrokes = {
@@ -188,7 +190,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         conditions: options.conditions,
         finalUrl: options.targetUrl,
         httpStatus: null,
-        loadOutcome: "navigation-error",
+        loadOutcome: "unavailable",
         durationMs: Math.max(0, Date.now() - startedAt),
         phases: [
           {
@@ -771,6 +773,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         reason: cnameOutcome.failedLookups > 0 ? "dns-lookup-failures" : "host-cap-reached",
         omittedCount: cnameOutcome.omittedCandidateCount + cnameOutcome.failedLookups
       };
+    } else if (!options.adblockEngine && probes.cname.status === "complete") {
+      probes.cname = { status: "partial", reason: "adblock-engine-unavailable" };
     }
 
     // Typing test transmission detection across HTTP URL/body/gzip/beacon + WebSocket frames + CNAME cloaks
@@ -894,14 +898,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     assertNotAborted();
     if (deadlineExceeded) {
       if (loadOutcome === "ok") loadOutcome = "timeout";
-      for (const probeName of Object.keys(probes) as ProbeName[]) {
-        if (probes[probeName].status === "complete") {
+      for (const probeName of Object.keys(probes) as (keyof ScanArmV3["probes"])[]) {
+        if (probes[probeName]?.status === "complete") {
           probes[probeName] = { status: "partial", reason: "arm-deadline-exceeded" };
         }
       }
     } else if (loadOutcome !== "ok") {
-      for (const probeName of Object.keys(probes) as ProbeName[]) {
-        if (probes[probeName].status === "complete") {
+      for (const probeName of Object.keys(probes) as (keyof ScanArmV3["probes"])[]) {
+        if (probes[probeName]?.status === "complete") {
           probes[probeName] = { status: "partial", reason: loadOutcome };
         }
       }

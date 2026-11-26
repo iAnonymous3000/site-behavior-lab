@@ -18,7 +18,11 @@ import {
   isPartialNetworkCoverageV3,
   isVisitMeasuredV3
 } from "../scanner/summary";
-import { getContactIdentifierCategoriesV3, type ScanReportV3 } from "../schema";
+import {
+  getContactIdentifierCategoriesV3,
+  isAdblockListsUnavailableV3,
+  type ScanReportV3
+} from "../schema";
 import { pdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
 
 export type CloudflareBrowserRenderingConfig = {
@@ -110,13 +114,14 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
           : `The typing test: complete (${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; no pre-submission keystroke transmission observed).`;
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
-    .filter(([, p]) => p.status !== "complete")
+    .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && entry[1].status !== "complete")
     .map(
       ([name, p]) =>
         `<li><code>${esc(name)}</code>: <strong>${esc(p.status)}</strong>${p.reason ? ` (${esc(p.reason)})` : ""}${p.omittedCount ? `, ${p.omittedCount} omitted` : ""}</li>`
     )
     .join("");
 
+  const adblockUnavailable = isAdblockListsUnavailableV3(arm);
   const thirdPartyDomainsLabel =
     arm.probes.network.status === "unavailable"
       ? "Unavailable"
@@ -128,7 +133,9 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
       ? "Unavailable"
       : !measured && arm.loadOutcome !== "timeout"
         ? "Not measured"
-        : `${formatCountWithCoverageV3(s.trackingRequests, partialNetwork)} / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`;
+        : adblockUnavailable
+          ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`
+          : `${formatCountWithCoverageV3(s.trackingRequests, partialNetwork)} / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`;
   const cookiesLabel =
     arm.probes.cookies.status === "unavailable"
       ? "Unavailable"

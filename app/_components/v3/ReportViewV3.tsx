@@ -26,7 +26,8 @@ import {
 } from "@/lib/v3/scanner/summary";
 import {
   getContactIdentifierCategoriesV3,
-  type ProbeName,
+  isAdblockListsUnavailableV3,
+  type ProbeCoverageV3,
   type ScanArmV3,
   type ScanPhaseName,
   type ScanReportV3
@@ -63,6 +64,7 @@ export function ReportViewV3({
   const s = activeArm.summary;
   const activeMeasured = isVisitMeasuredV3(activeArm);
   const activePartialNet = isPartialNetworkCoverageV3(activeArm);
+  const activeAdblockUnavailable = isAdblockListsUnavailableV3(activeArm);
   const activePartialCookies = activeArm.probes.cookies.status === "partial" || activeArm.loadOutcome === "timeout";
   const activePartialStorage = activeArm.probes.storage.status === "partial" || activeArm.loadOutcome === "timeout";
   const leadMeasured = isVisitMeasuredV3(report.leadArm);
@@ -76,10 +78,9 @@ export function ReportViewV3({
   const computedHighlights = useMemo(() => buildReportHighlightsV3(report.leadArm), [report.leadArm]);
 
   const probeStats = useMemo(() => {
-    const entries = Object.entries(activeArm.probes) as [
-      ProbeName,
-      { status: string; reason?: string; omittedCount?: number }
-    ][];
+    const entries = Object.entries(activeArm.probes).filter(
+      (entry): entry is [string, ProbeCoverageV3] => Boolean(entry[1])
+    );
     const complete = entries.filter(([, p]) => p.status === "complete").length;
     const partial = entries.filter(([, p]) => p.status === "partial").length;
     const skipped = entries.filter(([, p]) => p.status === "skipped").length;
@@ -271,15 +272,19 @@ export function ReportViewV3({
               ? "Unavailable"
               : !activeMeasured && activeArm.loadOutcome !== "timeout"
                 ? "Not measured"
-                : `${formatCountWithCoverageV3(s.trackingRequests, activePartialNet)} / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`}
+                : activeAdblockUnavailable
+                  ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`
+                  : `${formatCountWithCoverageV3(s.trackingRequests, activePartialNet)} / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`}
           </div>
           <div className={styles.kpiLabel}>Tracking / Total Req</div>
           <div className={styles.kpiSub}>
             {activeArm.probes.network.status === "unavailable"
               ? "Shields matching unavailable"
-              : !activeMeasured && activeArm.loadOutcome !== "timeout"
-                ? "Not measured"
-                : `Shields matched: ${formatCountWithCoverageV3(s.shieldsBlockedStandard, activePartialNet)} std / ${formatCountWithCoverageV3(s.shieldsBlockedAggressive, activePartialNet)} agg`}
+              : activeAdblockUnavailable
+                ? "Shields filter lists unavailable"
+                : !activeMeasured && activeArm.loadOutcome !== "timeout"
+                  ? "Not measured"
+                  : `Shields matched: ${formatCountWithCoverageV3(s.shieldsBlockedStandard, activePartialNet)} std / ${formatCountWithCoverageV3(s.shieldsBlockedAggressive, activePartialNet)} agg`}
           </div>
         </div>
         <div className={styles.kpiCard}>
