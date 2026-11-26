@@ -12,7 +12,13 @@ import {
   reportV3Digest
 } from "../redaction";
 import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
-import { buildReportHighlightsV3 } from "../scanner/summary";
+import {
+  buildReportHighlightsV3,
+  canCompareArmsV3,
+  formatCountWithCoverageV3,
+  isPartialNetworkCoverageV3,
+  isVisitMeasuredV3
+} from "../scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "../schema";
 
 export type PolicyGateViolationV3 = {
@@ -64,7 +70,29 @@ export function evaluateFailOnRulesV3(
   rules: readonly string[]
 ): PolicyGateViolationV3[] {
   const violations: PolicyGateViolationV3[] = [];
-  const s = report.leadArm.summary;
+  const arm = report.leadArm;
+  const s = arm.summary;
+
+  const pushIncompleteIfNeeded = (rule: string, probeName: keyof typeof arm.probes): boolean => {
+    if (arm.loadOutcome !== "ok") {
+      violations.push({
+        rule,
+        kind: "insufficient-evidence",
+        message: `Insufficient evidence to evaluate ${rule}: visit ended with loadOutcome=${arm.loadOutcome}.`
+      });
+      return true;
+    }
+    const probe = arm.probes[probeName];
+    if (probe.status === "partial" || probe.status === "unavailable") {
+      violations.push({
+        rule,
+        kind: "insufficient-evidence",
+        message: `Insufficient evidence to evaluate ${rule}: ${probeName} probe was ${probe.status}${probe.reason ? ` (${probe.reason})` : ""}.`
+      });
+      return true;
+    }
+    return false;
+  };
 
   for (const rawRule of rules) {
     const rule = rawRule.trim().toLowerCase();
@@ -74,29 +102,41 @@ export function evaluateFailOnRulesV3(
       if (s.keystrokeLeaksCount > 0) {
         violations.push({
           rule,
-          message: `Keystroke exfiltration detected (${s.keystrokeLeaksCount} leak${s.keystrokeLeaksCount === 1 ? "" : "s"}).`
+          kind: "policy-violation",
+          message: `The typing test recorded transmitted input (${s.keystrokeLeaksCount} transmission${s.keystrokeLeaksCount === 1 ? "" : "s"}).`
         });
+      } else {
+        pushIncompleteIfNeeded(rule, "keystrokes");
       }
     } else if (rule === "cname") {
       if (s.cnameCloaksCount > 0) {
         violations.push({
           rule,
-          message: `CNAME-cloaked trackers detected (${s.cnameCloaksCount} host${s.cnameCloaksCount === 1 ? "" : "s"}).`
+          kind: "policy-violation",
+          message: `CNAME uncloaking linked first-party subdomains to third-party trackers (${s.cnameCloaksCount} host${s.cnameCloaksCount === 1 ? "" : "s"}).`
         });
+      } else if (!pushIncompleteIfNeeded(rule, "cname")) {
+        pushIncompleteIfNeeded(rule, "network");
       }
     } else if (rule === "sgtm") {
       if (s.serverSideTaggingEndpoints > 0) {
         violations.push({
           rule,
+          kind: "policy-violation",
           message: `First-party server-side tagging endpoints detected (${s.serverSideTaggingEndpoints}).`
         });
+      } else if (!pushIncompleteIfNeeded(rule, "beacons")) {
+        pushIncompleteIfNeeded(rule, "network");
       }
     } else if (rule === "fingerprinting") {
       if (s.fingerprintKindsCount > 0) {
         violations.push({
           rule,
+          kind: "policy-violation",
           message: `Fingerprinting or DOM-replay signals detected (${s.fingerprintKindsCount} kinds).`
         });
+      } else {
+        pushIncompleteIfNeeded(rule, "fingerprinting");
       }
     } else if (rule === "beacon-pii") {
       const pii = report.leadArm.beacons.flatMap((b) =>
@@ -105,8 +145,11 @@ export function evaluateFailOnRulesV3(
       if (pii.length > 0) {
         violations.push({
           rule,
+          kind: "policy-violation",
           message: `Beacons transmitted personal identifier fields (${[...new Set(pii)].join(", ")}).`
         });
+      } else if (!pushIncompleteIfNeeded(rule, "beacons")) {
+        pushIncompleteIfNeeded(rule, "network");
       }
     } else if (rule.startsWith("third-parties>")) {
       const rawLimit = rule.slice(rule.indexOf(">") + 1).trim();
@@ -121,8 +164,11 @@ export function evaluateFailOnRulesV3(
       if (s.thirdPartyDomains > limit) {
         violations.push({
           rule,
+          kind: "policy-violation",
           message: `Third-party domains (${s.thirdPartyDomains}) exceeded ceiling (${limit}).`
         });
+      } else {
+        pushIncompleteIfNeeded(rule, "network");
       }
     } else if (rule === "new-entities") {
       if (!diff) {
@@ -189,22 +235,44 @@ export function formatReportMarkdownV3(
   report: ScanReportV3,
   diff?: TemporalReportDiffV3 | null
 ): string {
-  const s = report.leadArm.summary;
+  const arm = report.leadArm;
+  const s = arm.summary;
+  const measured = isVisitMeasuredV3(arm);
+  const partialNetwork = isPartialNetworkCoverageV3(arm);
+  const partialCookies = arm.probes.cookies.status === "partial" || arm.loadOutcome === "timeout";
   const lines: string[] = [];
 
-  lines.push(`## Site Behavior Lab v3 — \`${report.canonicalDomain}\``);
+  lines.push(`## Site Behavior Lab v3: \`${report.canonicalDomain}\``);
   lines.push("");
   lines.push(
-    `- **URL:** \`${report.finalUrl}\` · **Region:** \`${report.provenance.egressRegion}\` · **Device:** \`${report.leadArm.conditions.device}\``
+    `- **URL:** \`${report.finalUrl}\` · **Outcome:** \`${arm.loadOutcome}\` · **Region:** \`${report.provenance.egressRegion}\` · **Device:** \`${arm.conditions.device}\``
   );
   lines.push(`- **Report ID:** \`${report.reportId}\` · **SHA-256:** \`${reportV3Digest(report).slice(0, 16)}...\``);
   lines.push("");
   lines.push("| Metric | Observed |");
   lines.push("| --- | ---: |");
-  lines.push(`| Third-party domains | **${s.thirdPartyDomains}** (${s.distinctEntities} entities / ${s.distinctParentOrgs} parent orgs) |`);
-  lines.push(`| Tracking / total requests | **${s.trackingRequests}** / ${s.totalRequests} |`);
-  lines.push(`| Shields blocked (Std / Agg) | ${s.shieldsBlockedStandard} / ${s.shieldsBlockedAggressive} |`);
-  lines.push(`| Cookies (>30d / CHIPS) | ${s.cookiesTotal} (${s.longLivedCookies} / ${s.partitionedCookies}) |`);
+  const domainsCell =
+    arm.probes.network.status === "unavailable"
+      ? "Unavailable"
+      : !measured && arm.loadOutcome !== "timeout"
+        ? "Not measured"
+        : `**${formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork)}** (${formatCountWithCoverageV3(s.distinctEntities, partialNetwork)} entities / ${formatCountWithCoverageV3(s.distinctParentOrgs, partialNetwork)} parent orgs)`;
+  const requestsCell =
+    arm.probes.network.status === "unavailable"
+      ? "Unavailable"
+      : !measured && arm.loadOutcome !== "timeout"
+        ? "Not measured"
+        : `**${formatCountWithCoverageV3(s.trackingRequests, partialNetwork)}** / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`;
+  const cookiesCell =
+    arm.probes.cookies.status === "unavailable"
+      ? "Unavailable"
+      : !measured && arm.loadOutcome !== "timeout"
+        ? "Not measured"
+        : `${formatCountWithCoverageV3(s.cookiesTotal, partialCookies)} (${s.longLivedCookies} / ${s.partitionedCookies})`;
+  lines.push(`| Third-party domains | ${domainsCell} |`);
+  lines.push(`| Tracking / total requests | ${requestsCell} |`);
+  lines.push(`| Shields matched (Std / Agg) | ${s.shieldsBlockedStandard} / ${s.shieldsBlockedAggressive} |`);
+  lines.push(`| Cookies (>30d / CHIPS) | ${cookiesCell} |`);
   lines.push(`| Beacons (1st-party sGTM) | ${s.beaconPlatforms} (${s.serverSideTaggingEndpoints}) |`);
   const banner = report.leadArm.consent.banner;
   const consentCell = banner.detected
@@ -234,12 +302,17 @@ export function formatReportMarkdownV3(
     }
   }
 
-  if (report.comparisons.length > 0) {
+  const armById = new Map(report.comparisonArms.map((a) => [a.armId, a]));
+  const comparableDeltas = report.comparisons.filter((c) => {
+    const variant = armById.get(c.variantArmId);
+    return variant ? canCompareArmsV3(arm, variant) : arm.loadOutcome === "ok" && arm.probes.network.status === "complete";
+  });
+  if (comparableDeltas.length > 0) {
     lines.push("");
     lines.push("### Concurrent Intervention Comparisons (vs. Baseline)");
     lines.push("| Intervention | Requests Δ | 3P Domains Δ | Cookies Δ | Shields Blocked |");
     lines.push("| --- | ---: | ---: | ---: | ---: |");
-    for (const c of report.comparisons) {
+    for (const c of comparableDeltas) {
       lines.push(
         `| ${c.axis} | ${signed(c.requestsDelta)} | ${signed(c.thirdPartyDomainsDelta)} | ${signed(c.cookiesDelta)} | ${c.shieldsBlockedCount} |`
       );

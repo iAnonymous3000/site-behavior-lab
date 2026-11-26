@@ -6,6 +6,7 @@ import { SiteChrome } from "@/app/_components/site-chrome";
 import { ReportViewV3 } from "@/app/_components/v3/ReportViewV3";
 import styles from "@/app/v3/v3.module.css";
 import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
+import { formatCountWithCoverageV3, isPartialNetworkCoverageV3 } from "@/lib/v3/scanner/summary";
 import { loadReportV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import "@/app/_design/fonts.css";
 import "@/app/_design/tokens.css";
@@ -36,9 +37,17 @@ export async function generateMetadata(context: {
   if (!report) {
     return { title: "Report not found", robots: { index: false, follow: false } };
   }
+  const arm = report.leadArm;
+  const partialNet = isPartialNetworkCoverageV3(arm);
+  const description =
+    arm.loadOutcome !== "ok"
+      ? `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: visit ended with ${arm.loadOutcome}.`
+      : arm.probes.network.status === "unavailable"
+        ? `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: network capture was unavailable.`
+        : `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${formatCountWithCoverageV3(arm.summary.thirdPartyDomains, partialNet)} third-party domains, ${formatCountWithCoverageV3(arm.summary.cookiesTotal, arm.probes.cookies.status === "partial")} cookies.`;
   return {
     title: `${report.canonicalDomain}: Multi-Arm Behavior Report`,
-    description: `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${report.leadArm.summary.thirdPartyDomains} third-party domains, ${report.leadArm.summary.cookiesTotal} cookies.`,
+    description,
     robots: { index: false, follow: false, noarchive: true }
   };
 }

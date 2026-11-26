@@ -127,6 +127,7 @@ export class CdpSessionCollectorV3 {
   private readonly startedAtEpochMs: number;
 
   private cdp: CDPSession | null = null;
+  private attachFailureReason: string | null = null;
   private currentPhase: ScanPhaseName = "passive-load";
   private mainFrameId: string | null = null;
   private nextRequestSeq = 1;
@@ -279,18 +280,27 @@ export class CdpSessionCollectorV3 {
     return this.omittedRequests;
   }
 
+  getRecordedRequestCount(): number {
+    return this.orderedRequests.length;
+  }
+
+  getAttachFailureReason(): string | null {
+    return this.attachFailureReason;
+  }
+
   getOmittedWebSocketCount(): number {
     return this.omittedWebSockets;
   }
 
   async attach(): Promise<boolean> {
+    this.attachFailureReason = null;
     this.bindPlaywrightWorkerHooks();
     try {
       const cdp = await this.context.newCDPSession(this.page);
       this.cdp = cdp;
       this.bindCdpListeners(cdp);
 
-      await Promise.allSettled([
+      const [networkRes] = await Promise.allSettled([
         cdp.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }),
         cdp.send("Runtime.enable"),
         cdp.send("ServiceWorker.enable"),
@@ -300,8 +310,14 @@ export class CdpSessionCollectorV3 {
           flatten: true
         })
       ]);
+      if (networkRes.status === "rejected") {
+        this.attachFailureReason = "network-enable-failed";
+        await this.detach();
+        return false;
+      }
       return true;
     } catch {
+      this.attachFailureReason = "cdp-attach-failed";
       return false;
     }
   }

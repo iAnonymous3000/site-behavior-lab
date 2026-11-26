@@ -131,6 +131,19 @@ const RULES: Record<string, SarifRule> = {
     },
     defaultConfiguration: { level: "warning" },
     properties: { tags: ["privacy", "comparability", "insufficient-evidence"] }
+  },
+  "SBL-INCOMPLETE-SCAN": {
+    id: "SBL-INCOMPLETE-SCAN",
+    name: "IncompleteScanCoverage",
+    shortDescription: { text: "Visit did not complete cleanly or lost network capture data" },
+    fullDescription: {
+      text: "The scanned visit ended with a non-ok load outcome or incomplete network capture, so results are partial or unmeasured and cannot be read as clean."
+    },
+    help: {
+      text: "Inspect the visit outcome and probe coverage before treating this scan result as complete."
+    },
+    defaultConfiguration: { level: "warning" },
+    properties: { tags: ["privacy", "coverage", "insufficient-evidence"] }
   }
 };
 
@@ -153,6 +166,28 @@ export function reportToSarifV3(
   const usedRuleIds = new Set<string>();
   const arm = report.leadArm;
   const targetUri = report.finalUrl || report.targetUrl;
+
+  if (arm.loadOutcome !== "ok" || arm.probes.network.status !== "complete") {
+    usedRuleIds.add("SBL-INCOMPLETE-SCAN");
+    const reasonDetail =
+      arm.loadOutcome !== "ok"
+        ? `loadOutcome=${arm.loadOutcome}${arm.httpStatus !== null ? ` (HTTP ${arm.httpStatus})` : ""}`
+        : `network probe=${arm.probes.network.status}${arm.probes.network.reason ? ` (${arm.probes.network.reason})` : ""}`;
+    results.push({
+      ruleId: "SBL-INCOMPLETE-SCAN",
+      level: "warning",
+      message: {
+        text: `Visit did not complete with full network coverage for ${report.canonicalDomain}: ${reasonDetail}.`
+      },
+      partialFingerprints: makeFingerprint("SBL-INCOMPLETE-SCAN", `${report.canonicalDomain}:${arm.loadOutcome}:${arm.probes.network.status}`),
+      locations: makeLocation(artifactUri),
+      properties: {
+        loadOutcome: arm.loadOutcome,
+        httpStatus: arm.httpStatus,
+        networkProbe: arm.probes.network
+      }
+    });
+  }
 
   for (const leak of arm.keystrokes.leaks) {
     usedRuleIds.add("SBL-KEYSTROKE-EXFIL");

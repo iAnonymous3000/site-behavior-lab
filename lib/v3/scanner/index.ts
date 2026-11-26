@@ -32,7 +32,7 @@ import {
 } from "../schema";
 import type { CnameResolverFnV3 } from "../probes/cname-probe";
 import { runScanArmV3, type SharedArmCachesV3 } from "./run-arm";
-import { buildComparisonDeltaV3, buildReportHighlightsV3 } from "./summary";
+import { buildComparisonDeltaV3, buildReportHighlightsV3, canCompareArmsV3 } from "./summary";
 
 export const SCANNER_V3_VERSION = "sbl-v3.0.0";
 
@@ -280,11 +280,16 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
               reason,
               omittedCount: prevOmitted + totalProxyImpact + nonPublicBlocks
             };
-          } else {
+          } else if (res.arm.probes.network.status !== "unavailable") {
             res.arm.probes.network = {
               ...res.arm.probes.network,
               omittedCount: prevOmitted + totalProxyImpact + nonPublicBlocks
             };
+          }
+          for (const dep of ["beacons", "cname", "keystrokes"] as const) {
+            if (res.arm.probes[dep].status === "complete") {
+              res.arm.probes[dep] = { status: "partial", reason };
+            }
           }
         }
       }
@@ -292,9 +297,13 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
 
     const [leadResult, ...comparisonResults] = armResults;
     const allSentinels = armResults.flatMap((r) => r.sentinelsUsed);
-    const comparisons = comparisonResults.map((res, idx) =>
-      buildComparisonDeltaV3(leadResult.arm, res.arm, armSpecs[idx + 1].axis ?? "custom")
-    );
+    const comparisons = comparisonResults
+      .map((res, idx) =>
+        canCompareArmsV3(leadResult.arm, res.arm)
+          ? buildComparisonDeltaV3(leadResult.arm, res.arm, armSpecs[idx + 1].axis ?? "custom")
+          : null
+      )
+      .filter((delta): delta is NonNullable<typeof delta> => delta !== null);
 
     const resolveSafeCanonicalDomain = (finalUrlCandidate: string, fallbackTarget: string): string => {
       for (const candidate of [finalUrlCandidate, fallbackTarget]) {

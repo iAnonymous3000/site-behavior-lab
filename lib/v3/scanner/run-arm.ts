@@ -13,6 +13,11 @@
 
 import type { Browser, BrowserContext, Page } from "playwright";
 import { checkAdblockDetailed, mapRequestType } from "../../adblock-engine";
+import {
+  classifyPageSubject,
+  PAGE_SUBJECT_UNVERIFIED_STATE,
+  SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_STATE
+} from "../../bot-wall-classifier";
 import { partyKey } from "../../domain-utils";
 import { isTrackingCategoryV3 } from "../entity-catalog";
 import { summarizeBeaconEventsV3 } from "../probes/beacons";
@@ -179,8 +184,15 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     const cdpAttached = await collector.attach();
     if (!cdpAttached) {
-      probes.websockets = { status: "unavailable", reason: "cdp-attach-failed" };
-      probes.serviceWorkers = { status: "unavailable", reason: "cdp-attach-failed" };
+      const attachReason = collector.getAttachFailureReason() ?? "cdp-attach-failed";
+      probes.network = { status: "unavailable", reason: attachReason };
+      probes.websockets = { status: "unavailable", reason: attachReason };
+      probes.serviceWorkers = { status: "unavailable", reason: attachReason };
+      probes.beacons = { status: "unavailable", reason: attachReason };
+      probes.cname = { status: "unavailable", reason: attachReason };
+      if (options.conditions.activeInputProbe) {
+        probes.keystrokes = { status: "unavailable", reason: attachReason };
+      }
     }
 
     // Optional Shields enforcement route at BrowserContext level (Standard vs
@@ -258,11 +270,47 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       await page.waitForLoadState("networkidle", { timeout: Math.min(4_000, passiveDwellMs) }).catch(() => {});
       await sleep(Math.min(passiveDwellMs, 1_500));
       await collector.snapshotPhaseState();
+
+      // Classify block pages / challenge interstitials using the shared reference classifier.
+      let passivePhaseReason: string | undefined;
+      if (!deadlineExceeded) {
+        const pageTitle = await withEvalTimeout(page.title().catch(() => ""), 2_000, "");
+        const pageTextRead = await withEvalTimeout(
+          page
+            .evaluate(() => {
+              const text = (document.body?.innerText || document.documentElement?.innerText || "").slice(0, 16_000);
+              return { available: true as const, value: text };
+            })
+            .catch(() => ({ available: false as const, value: "" })),
+          3_000,
+          { available: false as const, value: "" }
+        );
+        const subjectState = classifyPageSubject({
+          pageTitle,
+          pageText: pageTextRead.value,
+          pageTextAvailable: pageTextRead.available,
+          status: httpStatus,
+          navigationSettled: true,
+          totalRequests: collector.getRecordedRequestCount()
+        });
+        if (subjectState === SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_STATE) {
+          const isConsentWall = /^(?:before you continue|consent required|cookie consent required)/i.test(
+            pageTitle.trim()
+          );
+          loadOutcome = isConsentWall ? "consent-wall" : "bot-wall";
+          passivePhaseReason = loadOutcome;
+        } else if (subjectState === PAGE_SUBJECT_UNVERIFIED_STATE && loadOutcome === "ok") {
+          loadOutcome = "navigation-error";
+          passivePhaseReason = "page-subject-unverified";
+        }
+      }
+
       phases.push({
         name: "passive-load",
         startedAtMs: passiveStart,
         endedAtMs: Date.now() - startedAt,
-        status: loadOutcome === "ok" ? "completed" : "partial"
+        status: loadOutcome === "ok" ? "completed" : "partial",
+        ...(passivePhaseReason ? { reason: passivePhaseReason } : loadOutcome !== "ok" ? { reason: loadOutcome } : {})
       });
     } catch (err) {
       assertNotAborted();
@@ -362,7 +410,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const fieldTypeSet = new Set<string>();
     let canary: string | null = null;
 
-    if (options.conditions.activeInputProbe && loadOutcome === "ok" && !deadlineExceeded) {
+    if (options.conditions.activeInputProbe && loadOutcome === "ok" && !deadlineExceeded && probes.network.status !== "unavailable") {
       try {
         canary = createKeystrokeCanaryV3();
         sentinelsUsed.push(canary);
@@ -422,10 +470,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     } else {
       const skipReason = !options.conditions.activeInputProbe
         ? "probe-disabled"
-        : deadlineExceeded
-          ? "arm-deadline-exceeded"
-          : loadOutcome;
-      probes.keystrokes = { status: "skipped", reason: skipReason };
+        : probes.network.status === "unavailable"
+          ? (probes.network.reason ?? "cdp-attach-failed")
+          : deadlineExceeded
+            ? "arm-deadline-exceeded"
+            : loadOutcome;
+      if (probes.keystrokes.status !== "unavailable") {
+        probes.keystrokes = { status: "skipped", reason: skipReason };
+      }
       phases.push({
         name: "active-input",
         startedAtMs: inputStart,
@@ -452,11 +504,20 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // Build network, beacons, websockets, service workers, fingerprinting
     const network = collector.buildNetworkRequests(finalUrl);
     const omittedRequests = collector.getOmittedRequestCount();
-    if (omittedRequests > 0) {
+    if (omittedRequests > 0 && probes.network.status !== "unavailable") {
       probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: omittedRequests };
+      if (probes.beacons.status === "complete") {
+        probes.beacons = { status: "partial", reason: "request-cap-reached" };
+      }
+      if (probes.cname.status === "complete") {
+        probes.cname = { status: "partial", reason: "request-cap-reached" };
+      }
+      if (probes.keystrokes.status === "complete") {
+        probes.keystrokes = { status: "partial", reason: "request-cap-reached" };
+      }
     }
     const omittedWs = collector.getOmittedWebSocketCount();
-    if (omittedWs > 0) {
+    if (omittedWs > 0 && probes.websockets.status !== "unavailable") {
       probes.websockets = { status: "partial", reason: "websocket-cap-reached", omittedCount: omittedWs };
     }
     if (collected.omittedCookies > 0) {
@@ -486,7 +547,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         checkAdblockDetailed(options.adblockEngine, `https://${targetHost}/`, finalUrl, "script", "GET")
           .shouldBlockAggressive
     });
-    if (cnameOutcome.omittedCandidateCount > 0 || cnameOutcome.failedLookups > 0) {
+    if (probes.cname.status !== "unavailable" && (cnameOutcome.omittedCandidateCount > 0 || cnameOutcome.failedLookups > 0)) {
       probes.cname = {
         status: "partial",
         reason: cnameOutcome.failedLookups > 0 ? "dns-lookup-failures" : "host-cap-reached",

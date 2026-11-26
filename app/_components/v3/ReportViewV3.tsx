@@ -16,7 +16,13 @@ import {
   rootInitiatorDomainV3,
   UNKNOWN_INITIATOR_KEY_V3
 } from "@/lib/v3/dev-mode";
-import { buildReportHighlightsV3 } from "@/lib/v3/scanner/summary";
+import {
+  buildReportHighlightsV3,
+  canCompareArmsV3,
+  formatCountWithCoverageV3,
+  isPartialNetworkCoverageV3,
+  isVisitMeasuredV3
+} from "@/lib/v3/scanner/summary";
 import type { ProbeName, ScanArmV3, ScanPhaseName, ScanReportV3 } from "@/lib/v3/schema";
 
 type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "policy";
@@ -48,6 +54,9 @@ export function ReportViewV3({
   const activeArm: ScanArmV3 =
     allArms.find((a) => a.armId === selectedArmId) ?? report.leadArm;
   const s = activeArm.summary;
+  const activeMeasured = isVisitMeasuredV3(activeArm);
+  const activePartialNet = isPartialNetworkCoverageV3(activeArm);
+  const activePartialCookies = activeArm.probes.cookies.status === "partial" || activeArm.loadOutcome === "timeout";
 
   const phaseTimeline = useMemo(() => buildPhaseTimelineV3(activeArm), [activeArm]);
   const causalityRoots = useMemo(() => buildInitiatorCausalityTreeV3(activeArm), [activeArm]);
@@ -231,23 +240,41 @@ export function ReportViewV3({
       {/* Layer 1: KPI Strip */}
       <section className={styles.kpiGrid} aria-label="Key behavioral metrics">
         <div className={styles.kpiCard}>
-          <div className={styles.kpiValue}>{s.thirdPartyDomains}</div>
+          <div className={styles.kpiValue}>
+            {activeArm.probes.network.status === "unavailable"
+              ? "Unavailable"
+              : !activeMeasured && activeArm.loadOutcome !== "timeout"
+                ? "Not measured"
+                : formatCountWithCoverageV3(s.thirdPartyDomains, activePartialNet)}
+          </div>
           <div className={styles.kpiLabel}>Third-Party Domains</div>
           <div className={styles.kpiSub}>
-            {s.distinctEntities} entities · {s.distinctParentOrgs} parent orgs
+            {activeMeasured || activeArm.loadOutcome === "timeout"
+              ? `${formatCountWithCoverageV3(s.distinctEntities, activePartialNet)} entities · ${formatCountWithCoverageV3(s.distinctParentOrgs, activePartialNet)} parent orgs`
+              : `Outcome: ${activeArm.loadOutcome}`}
           </div>
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
-            {s.trackingRequests} / {s.totalRequests}
+            {activeArm.probes.network.status === "unavailable"
+              ? "Unavailable"
+              : !activeMeasured && activeArm.loadOutcome !== "timeout"
+                ? "Not measured"
+                : `${formatCountWithCoverageV3(s.trackingRequests, activePartialNet)} / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`}
           </div>
           <div className={styles.kpiLabel}>Tracking / Total Req</div>
           <div className={styles.kpiSub}>
-            Shields: {s.shieldsBlockedStandard} std / {s.shieldsBlockedAggressive} agg
+            Shields matched: {s.shieldsBlockedStandard} std / {s.shieldsBlockedAggressive} agg
           </div>
         </div>
         <div className={styles.kpiCard}>
-          <div className={styles.kpiValue}>{s.cookiesTotal}</div>
+          <div className={styles.kpiValue}>
+            {activeArm.probes.cookies.status === "unavailable"
+              ? "Unavailable"
+              : !activeMeasured && activeArm.loadOutcome !== "timeout"
+                ? "Not measured"
+                : formatCountWithCoverageV3(s.cookiesTotal, activePartialCookies)}
+          </div>
           <div className={styles.kpiLabel}>Cookies ({s.longLivedCookies} &gt;30d)</div>
           <div className={styles.kpiSub}>
             {s.thirdPartyCookies} 3P · {s.partitionedCookies} CHIPS · {s.storageKeysTotal} storage keys
@@ -305,7 +332,8 @@ export function ReportViewV3({
               </div>
             </button>
             {report.comparisonArms.map((arm) => {
-              const delta = report.comparisons.find((c) => c.variantArmId === arm.armId);
+              const comparable = canCompareArmsV3(report.leadArm, arm);
+              const delta = comparable ? report.comparisons.find((c) => c.variantArmId === arm.armId) : undefined;
               return (
                 <button
                   key={arm.armId}
@@ -317,12 +345,22 @@ export function ReportViewV3({
                   }}
                 >
                   <strong>{arm.label}</strong>
-                  {delta && (
+                  {delta ? (
                     <div className={styles.deltaRow}>
                       <span>Req {signed(delta.requestsDelta)}</span>
                       <span>3P {signed(delta.thirdPartyDomainsDelta)}</span>
                       <span>Cookies {signed(delta.cookiesDelta)}</span>
                       {delta.shieldsBlockedCount > 0 && <span>Blocked {delta.shieldsBlockedCount}</span>}
+                    </div>
+                  ) : (
+                    <div className={styles.deltaRow}>
+                      <span>
+                        {arm.loadOutcome !== "ok"
+                          ? `Not compared (${arm.loadOutcome})`
+                          : arm.conditions.consentMode !== "observe" && !arm.consent.interaction.clicked
+                            ? "Not compared (no control clicked)"
+                            : "Not compared (incomplete capture)"}
+                      </span>
                     </div>
                   )}
                 </button>
@@ -406,7 +444,11 @@ export function ReportViewV3({
         </div>
 
         {causalityRoots.length === 0 ? (
-          <div className={styles.emptyState}>No third-party requests recorded in this arm.</div>
+          <div className={styles.emptyState}>
+            {activeArm.loadOutcome !== "ok" || activeArm.probes.network.status !== "complete"
+              ? "Third-party request data is unavailable or incomplete for this visit."
+              : "No third-party requests recorded in this arm."}
+          </div>
         ) : (
           <div className={styles.causalityGrid} style={{ marginTop: 12 }}>
             {causalityRoots.slice(0, devMode ? 25 : 8).map((root) => (

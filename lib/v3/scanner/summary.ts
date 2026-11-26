@@ -219,12 +219,88 @@ export function buildComparisonDeltaV3(
   };
 }
 
-/** Generate site-behavior-first highlights ordered by severity. */
+export function isPartialNetworkCoverageV3(arm: ScanArmV3): boolean {
+  return arm.probes.network.status === "partial" || arm.loadOutcome === "timeout";
+}
+
+export function isVisitMeasuredV3(arm: ScanArmV3): boolean {
+  return arm.loadOutcome === "ok" && arm.probes.network.status !== "unavailable";
+}
+
+export function formatCountWithCoverageV3(count: number, incomplete: boolean): string {
+  return incomplete ? `at least ${count}` : String(count);
+}
+
+/**
+ * Only emit numeric arm comparison deltas when both arms loaded the site cleanly
+ * and completed network capture (and, for consent-action arms, clicked a control).
+ */
+export function canCompareArmsV3(baseline: ScanArmV3, variant: ScanArmV3): boolean {
+  if (baseline.loadOutcome !== "ok" || variant.loadOutcome !== "ok") return false;
+  if (baseline.probes.network.status !== "complete" || variant.probes.network.status !== "complete") return false;
+  if (variant.conditions.consentMode !== "observe" && !variant.consent.interaction.clicked) return false;
+  return true;
+}
+
+/** Generate site-behavior-first highlights gated on load outcome and probe status. */
 export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[] {
   const highlights: ReportHighlightV3[] = [];
   const s = leadArm.summary;
+  const netStatus = leadArm.probes.network.status;
 
-  if (leadArm.keystrokes.leaks.length > 0) {
+  if (leadArm.loadOutcome !== "ok") {
+    const title =
+      leadArm.loadOutcome === "bot-wall"
+        ? "Visit hit a challenge or block page, so the site was not measured"
+        : leadArm.loadOutcome === "consent-wall"
+          ? "Visit hit a blocking consent interstitial, so the site was not measured"
+          : leadArm.loadOutcome === "http-error"
+            ? `Page returned HTTP ${leadArm.httpStatus ?? "error"}, so the site was not measured`
+            : leadArm.loadOutcome === "timeout"
+              ? "Visit timed out before completing"
+              : "Page did not load, so the site was not measured";
+    const detail =
+      leadArm.loadOutcome === "timeout" && netStatus !== "unavailable" && s.thirdPartyDomains > 0
+        ? `Partial capture before timeout recorded at least ${s.thirdPartyDomains} third-party ${plural(s.thirdPartyDomains, "domain")} across at least ${s.totalRequests} requests.`
+        : `Visit ended with outcome "${leadArm.loadOutcome}"${leadArm.httpStatus !== null ? ` (HTTP ${leadArm.httpStatus})` : ""}. No claim of absence can be made from this visit.`;
+    highlights.push({
+      id: "visit-incomplete",
+      severity: "info",
+      category: "third-parties",
+      title,
+      detail
+    });
+    return highlights;
+  }
+
+  if (netStatus === "unavailable") {
+    highlights.push({
+      id: "network-unavailable",
+      severity: "info",
+      category: "third-parties",
+      title: "Network capture was unavailable for this visit",
+      detail: `The network collector could not record requests (${leadArm.probes.network.reason ?? "unavailable"}), so network-based checks did not run.`
+    });
+    return highlights;
+  }
+
+  const partialNetwork = netStatus === "partial";
+  if (partialNetwork) {
+    const omitted = leadArm.probes.network.omittedCount;
+    highlights.push({
+      id: "partial-capture",
+      severity: "info",
+      category: "third-parties",
+      title: "Partial network capture recorded during this visit",
+      detail: `Network capture was incomplete (${leadArm.probes.network.reason ?? "partial"}${typeof omitted === "number" && omitted > 0 ? `, ${omitted} omitted` : ""}), so counts are lower bounds and no absence is stated.`
+    });
+  }
+
+  if (
+    leadArm.keystrokes.leaks.length > 0 &&
+    leadArm.probes.keystrokes.status !== "unavailable" &&
+    leadArm.probes.keystrokes.status !== "skipped"
+  ) {
     const recipients = [...new Set(leadArm.keystrokes.leaks.map((l) => l.cnameTarget ?? l.domain))];
     highlights.push({
       id: "keystroke-exfiltration",
@@ -235,7 +311,11 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
     });
   }
 
-  if (leadArm.cnameCloaks.length > 0) {
+  if (
+    leadArm.cnameCloaks.length > 0 &&
+    leadArm.probes.cname.status !== "unavailable" &&
+    leadArm.probes.cname.status !== "skipped"
+  ) {
     const names = [...new Set(leadArm.cnameCloaks.map((c) => c.entity.entity))];
     highlights.push({
       id: "cname-cloaking",
@@ -246,43 +326,52 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
     });
   }
 
-  const piiBeacons = leadArm.beacons.filter((b) => b.identifierCategories.length > 0);
-  if (piiBeacons.length > 0) {
-    const categories = [...new Set(piiBeacons.flatMap((b) => b.identifierCategories))];
-    highlights.push({
-      id: "beacon-identifiers",
-      severity: "high",
-      category: "beacons",
-      title: `Tracking beacons attached personal-identifier fields (${categories.join(", ")})`,
-      detail: `Observed populated identifier parameters on ${piiBeacons.map((b) => b.platform).slice(0, 4).join(", ")} requests (values never stored).`
-    });
+  if (leadArm.probes.beacons.status !== "unavailable" && leadArm.probes.beacons.status !== "skipped") {
+    const piiBeacons = leadArm.beacons.filter((b) => b.identifierCategories.length > 0);
+    if (piiBeacons.length > 0) {
+      const categories = [...new Set(piiBeacons.flatMap((b) => b.identifierCategories))];
+      highlights.push({
+        id: "beacon-identifiers",
+        severity: "high",
+        category: "beacons",
+        title: `Tracking beacons attached personal-identifier fields (${categories.join(", ")})`,
+        detail: `Observed populated identifier parameters on ${piiBeacons.map((b) => b.platform).slice(0, 4).join(", ")} requests (values never stored).`
+      });
+    }
+
+    const sgtmBeacons = leadArm.beacons.filter((b) => b.serverSideTagging);
+    if (sgtmBeacons.length > 0) {
+      highlights.push({
+        id: "server-side-tagging",
+        severity: "high",
+        category: "server-side-tagging",
+        title: `First-party server-side tagging detected on ${sgtmBeacons.length} ${plural(sgtmBeacons.length, "endpoint")}`,
+        detail: `First-party hosts (${sgtmBeacons.map((b) => b.endpointHost).slice(0, 3).join(", ")}) carried ${sgtmBeacons.map((b) => b.product).slice(0, 3).join(", ")}.`
+      });
+    }
   }
 
-  const sgtmBeacons = leadArm.beacons.filter((b) => b.serverSideTagging);
-  if (sgtmBeacons.length > 0) {
-    highlights.push({
-      id: "server-side-tagging",
-      severity: "high",
-      category: "server-side-tagging",
-      title: `First-party server-side tagging detected on ${sgtmBeacons.length} ${plural(sgtmBeacons.length, "endpoint")}`,
-      detail: `First-party hosts (${sgtmBeacons.map((b) => b.endpointHost).slice(0, 3).join(", ")}) carried ${sgtmBeacons.map((b) => b.product).slice(0, 3).join(", ")}.`
-    });
+  if (leadArm.probes.fingerprinting.status !== "unavailable" && leadArm.probes.fingerprinting.status !== "skipped") {
+    const replayFp = leadArm.fingerprinting.filter(
+      (f) => f.kind === "canvas" || f.kind === "webgl" || f.kind === "audio" || f.kind === "webgpu" || f.kind === "mutation-observer-replay"
+    );
+    if (replayFp.length > 0) {
+      highlights.push({
+        id: "fingerprinting-and-replay",
+        severity: "high",
+        category: "fingerprinting",
+        title: `${replayFp.length} high-entropy fingerprinting or DOM-replay ${plural(replayFp.length, "signal")} observed`,
+        detail: `Detected ${replayFp.map((f) => f.kind).join(", ")} across ${[...new Set(replayFp.flatMap((f) => f.realms))].join(", ")}.`
+      });
+    }
   }
 
-  const replayFp = leadArm.fingerprinting.filter(
-    (f) => f.kind === "canvas" || f.kind === "webgl" || f.kind === "audio" || f.kind === "webgpu" || f.kind === "mutation-observer-replay"
-  );
-  if (replayFp.length > 0) {
-    highlights.push({
-      id: "fingerprinting-and-replay",
-      severity: "high",
-      category: "fingerprinting",
-      title: `${replayFp.length} high-entropy fingerprinting or DOM-replay ${plural(replayFp.length, "signal")} observed`,
-      detail: `Detected ${replayFp.map((f) => f.kind).join(", ")} across ${[...new Set(replayFp.flatMap((f) => f.realms))].join(", ")}.`
-    });
-  }
-
-  if (leadArm.policy && leadArm.policy.unmentionedEntities.length > 0) {
+  if (
+    leadArm.policy &&
+    leadArm.policy.unmentionedEntities.length > 0 &&
+    leadArm.probes.policy.status === "complete" &&
+    netStatus === "complete"
+  ) {
     highlights.push({
       id: "policy-unmentioned-entities",
       severity: "medium",
@@ -293,14 +382,18 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
   }
 
   if (s.thirdPartyDomains > 0) {
+    const domainCount = formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork);
+    const orgCount = formatCountWithCoverageV3(s.distinctParentOrgs, partialNetwork);
+    const trackingCount = formatCountWithCoverageV3(s.trackingRequests, partialNetwork);
+    const totalCount = formatCountWithCoverageV3(s.totalRequests, partialNetwork);
     highlights.push({
       id: "third-party-footprint",
       severity: s.thirdPartyDomains >= 25 ? "medium" : "info",
       category: "third-parties",
-      title: `Contacted ${s.thirdPartyDomains} third-party ${plural(s.thirdPartyDomains, "domain")} across ${s.distinctParentOrgs} corporate ${plural(s.distinctParentOrgs, "group")}`,
-      detail: `${s.trackingRequests} of ${s.totalRequests} requests matched tracking services or Brave Shields filter rules (${s.shieldsBlockedStandard} standard / ${s.shieldsBlockedAggressive} aggressive).`
+      title: `Contacted ${domainCount} third-party ${plural(s.thirdPartyDomains, "domain")} across ${orgCount} corporate ${plural(s.distinctParentOrgs, "group")}`,
+      detail: `${trackingCount} of ${totalCount} requests matched tracking services or Brave Shields filter rules (${s.shieldsBlockedStandard} standard / ${s.shieldsBlockedAggressive} aggressive).`
     });
-  } else {
+  } else if (netStatus === "complete") {
     highlights.push({
       id: "minimal-footprint",
       severity: "info",

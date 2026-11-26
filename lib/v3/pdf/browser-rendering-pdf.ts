@@ -11,7 +11,13 @@
  */
 
 import { reportV3Digest } from "../redaction";
-import { buildReportHighlightsV3 } from "../scanner/summary";
+import {
+  buildReportHighlightsV3,
+  canCompareArmsV3,
+  formatCountWithCoverageV3,
+  isPartialNetworkCoverageV3,
+  isVisitMeasuredV3
+} from "../scanner/summary";
 import type { ScanReportV3 } from "../schema";
 import { pdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
 
@@ -39,9 +45,18 @@ export type RenderPdfResultV3 = {
  * `ScanReportV3` suitable for Cloudflare Browser Rendering or browser print.
  */
 export function renderReportV3PrintHtml(report: ScanReportV3): string {
-  const s = report.leadArm.summary;
+  const arm = report.leadArm;
+  const s = arm.summary;
   const digest = reportV3Digest(report);
-  const computedHighlights = buildReportHighlightsV3(report.leadArm);
+  const computedHighlights = buildReportHighlightsV3(arm);
+  const measured = isVisitMeasuredV3(arm);
+  const partialNetwork = isPartialNetworkCoverageV3(arm);
+  const partialCookies = arm.probes.cookies.status === "partial" || arm.loadOutcome === "timeout";
+  const armById = new Map(report.comparisonArms.map((a) => [a.armId, a]));
+  const comparableDeltas = report.comparisons.filter((c) => {
+    const variant = armById.get(c.variantArmId);
+    return variant ? canCompareArmsV3(arm, variant) : arm.loadOutcome === "ok" && arm.probes.network.status === "complete";
+  });
 
   const highlightRows = computedHighlights
     .map(
@@ -64,7 +79,7 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
     )
     .join("");
 
-  const comparisonRows = report.comparisons
+  const comparisonRows = comparableDeltas
     .map(
       (c) =>
         `<tr><td>${esc(c.axis)}</td><td class="num">${signed(c.requestsDelta)}</td><td class="num">${signed(c.thirdPartyDomainsDelta)}</td><td class="num">${signed(c.cookiesDelta)}</td><td class="num">${c.shieldsBlockedCount}</td></tr>`
@@ -95,6 +110,25 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
         `<li><code>${esc(name)}</code>: <strong>${esc(p.status)}</strong>${p.reason ? ` (${esc(p.reason)})` : ""}${p.omittedCount ? ` — ${p.omittedCount} omitted` : ""}</li>`
     )
     .join("");
+
+  const thirdPartyDomainsLabel =
+    arm.probes.network.status === "unavailable"
+      ? "Unavailable"
+      : !measured && arm.loadOutcome !== "timeout"
+        ? "Not measured"
+        : formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork);
+  const requestsLabel =
+    arm.probes.network.status === "unavailable"
+      ? "Unavailable"
+      : !measured && arm.loadOutcome !== "timeout"
+        ? "Not measured"
+        : `${formatCountWithCoverageV3(s.trackingRequests, partialNetwork)} / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`;
+  const cookiesLabel =
+    arm.probes.cookies.status === "unavailable"
+      ? "Unavailable"
+      : !measured && arm.loadOutcome !== "timeout"
+        ? "Not measured"
+        : `${formatCountWithCoverageV3(s.cookiesTotal, partialCookies)} (${s.longLivedCookies} >30d)`;
 
   return `<!doctype html>
 <html lang="en">
@@ -135,9 +169,9 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
   </header>
 
   <section class="grid">
-    <div class="card"><div class="val">${s.thirdPartyDomains}</div><div class="lbl">Third-Party Domains</div></div>
-    <div class="card"><div class="val">${s.trackingRequests} / ${s.totalRequests}</div><div class="lbl">Tracking / Total Req</div></div>
-    <div class="card"><div class="val">${s.cookiesTotal} (${s.longLivedCookies} &gt;30d)</div><div class="lbl">Cookies</div></div>
+    <div class="card"><div class="val">${esc(thirdPartyDomainsLabel)}</div><div class="lbl">Third-Party Domains</div></div>
+    <div class="card"><div class="val">${esc(requestsLabel)}</div><div class="lbl">Tracking / Total Req</div></div>
+    <div class="card"><div class="val">${esc(cookiesLabel)}</div><div class="lbl">Cookies</div></div>
     <div class="card"><div class="val">${esc(consentCardValue)}</div><div class="lbl">Consent Controls</div></div>
   </section>
 

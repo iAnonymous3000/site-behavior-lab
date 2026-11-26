@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
+import type { BrowserContext, Page } from "playwright";
 import {
   evaluateFailOnRulesV3,
   formatDiffMarkdownV3,
@@ -11,6 +13,8 @@ import {
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
+import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
+import { CdpSessionCollectorV3 } from "./v3/scanner/cdp-session";
 import { buildReportHighlightsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
@@ -94,3 +98,125 @@ test("stored v3 reports with legacy dark-pattern scores and highlights render fa
     close();
   }
 });
+
+test("failed, partial, challenge, and Network.enable-failed visits never claim absence and qualify partial counts with at least", async (t) => {
+  // 1. Real stored partial report must print "at least" counts in highlights, print HTML, and CLI Markdown.
+  const partialPath = path.join(
+    process.cwd(),
+    "public",
+    "v3",
+    "reports",
+    "20261126-09ca3f4a390e57b404b9b8c36442fd37.json"
+  );
+  const partialReport = JSON.parse(readFileSync(partialPath, "utf8")) as ScanReportV3;
+  assert.equal(partialReport.leadArm.probes.network.status, "partial");
+
+  const partialHighlights = buildReportHighlightsV3(partialReport.leadArm);
+  assert.ok(
+    partialHighlights.some((h) => /at least/i.test(h.title)),
+    `partial visit highlights must qualify counts with "at least": ${JSON.stringify(partialHighlights)}`
+  );
+  assert.match(renderReportV3PrintHtml(partialReport), /at least /i);
+  assert.match(formatReportMarkdownV3(partialReport), /at least /i);
+
+  // 2. Failed visit (HTTP 403) with 0 third parties must state refusal and never claim absence.
+  const failedReport = structuredClone(partialReport);
+  failedReport.leadArm.loadOutcome = "http-error";
+  failedReport.leadArm.httpStatus = 403;
+  failedReport.leadArm.summary.thirdPartyDomains = 0;
+  failedReport.leadArm.summary.thirdPartyRequests = 0;
+  failedReport.leadArm.network = [];
+  failedReport.leadArm.beacons = [];
+  failedReport.leadArm.cnameCloaks = [];
+  failedReport.leadArm.fingerprinting = [];
+  failedReport.leadArm.keystrokes.leaks = [];
+  const failedHighlights = buildReportHighlightsV3(failedReport.leadArm);
+  assert.ok(failedHighlights.length >= 1);
+  assert.match(failedHighlights[0].title, /HTTP 403|not measured|did not load/i);
+  assert.equal(
+    failedHighlights.some((h) => /No third-party domains contacted/i.test(h.title)),
+    false,
+    "failed visit must never claim zero third parties"
+  );
+  const failedGate = evaluateFailOnRulesV3(failedReport, null, ["third-parties>10"]);
+  assert.equal(failedGate.length, 1);
+  assert.equal(failedGate[0].kind, "insufficient-evidence");
+  const failedSarif = reportToSarifV3(failedReport);
+  assert.ok(failedSarif.runs[0].results.some((r) => r.ruleId === "SBL-INCOMPLETE-SCAN"));
+
+  // 3. Partial visit with 0 third parties must never claim absence either.
+  const partialZero = structuredClone(failedReport);
+  partialZero.leadArm.loadOutcome = "ok";
+  partialZero.leadArm.httpStatus = 200;
+  partialZero.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 5 };
+  const partialZeroHighlights = buildReportHighlightsV3(partialZero.leadArm);
+  assert.equal(
+    partialZeroHighlights.some((h) => /No third-party domains contacted/i.test(h.title)),
+    false,
+    "partial network capture must never claim absence"
+  );
+
+  // 4. CdpSessionCollectorV3.attach() MUST fail when Network.enable rejects.
+  const fakeCdp = {
+    on() {},
+    async send(method: string) {
+      if (method === "Network.enable") throw new Error("Network domain disabled");
+      return {};
+    },
+    async detach() {}
+  };
+  const fakePage = {
+    workers: () => [],
+    on() {}
+  } as unknown as Page;
+  const fakeContext = {
+    serviceWorkers: () => [],
+    on() {},
+    newCDPSession: async () => fakeCdp
+  } as unknown as BrowserContext;
+  const collector = new CdpSessionCollectorV3({
+    page: fakePage,
+    context: fakeContext,
+    firstPartyHost: "example.test",
+    shieldsMode: "off",
+    adblockEngine: null,
+    startedAtEpochMs: Date.now()
+  });
+  const attached = await collector.attach();
+  assert.equal(attached, false, "attach() must return false when Network.enable fails");
+
+  // 5. HTTP-200 bot challenge page is classified as bot-wall and not measured as the site.
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html>
+<html lang="en">
+<head><title>Attention Required! | Cloudflare</title></head>
+<body>
+  <h1>Sorry, we just need to make sure you're not a robot.</h1>
+  <p>Please complete the security verification to continue.</p>
+  <form><input type="email" name="email" /></form>
+</body>
+</html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const challengeReport = await scanSiteV3(
+    { url: `http://127.0.0.1:${addr.port}/`, scrollCheck: true, activeInputProbe: true, policyCheck: true },
+    { allowLoopbackFixture: true, passiveDwellMs: 300, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(challengeReport.leadArm.loadOutcome, "bot-wall");
+  assert.equal(challengeReport.leadArm.keystrokes.fieldsTyped, 0);
+  assert.equal(challengeReport.leadArm.probes.keystrokes.status, "skipped");
+  assert.equal(
+    challengeReport.highlights.some((h) => /No third-party domains contacted/i.test(h.title)),
+    false
+  );
+  assert.match(challengeReport.highlights[0]?.title ?? "", /challenge|block/i);
+});
+
