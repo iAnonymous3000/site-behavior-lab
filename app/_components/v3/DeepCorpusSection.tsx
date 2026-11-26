@@ -34,7 +34,6 @@ export function DeepCorpusSection() {
   const [hasCname, setHasCname] = useState(false);
   const [hasSgtm, setHasSgtm] = useState(false);
   const [hasFp, setHasFp] = useState(false);
-  const [highDarkPattern, setHighDarkPattern] = useState(false);
 
   const loadStats = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -65,7 +64,6 @@ export function DeepCorpusSection() {
         if (hasCname) qs.set("cname", "1");
         if (hasSgtm) qs.set("sgtm", "1");
         if (hasFp) qs.set("fingerprinting", "1");
-        if (highDarkPattern) qs.set("minDarkPatternScore", "35");
 
         const resp = await fetch(resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE), { signal });
         if (resp.ok) {
@@ -93,15 +91,14 @@ export function DeepCorpusSection() {
           hasKeystrokes,
           hasCname,
           hasSgtm,
-          hasFp,
-          highDarkPattern
+          hasFp
         });
         setItems(filtered);
         setTotal(filtered.length);
         setStats((prev) => prev ?? fallback.stats);
       }
     },
-    [q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp, highDarkPattern]
+    [q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
   );
 
   useEffect(() => {
@@ -130,7 +127,7 @@ export function DeepCorpusSection() {
         </div>
         <p>
           Search concurrent multi-arm visits by corporate parent, tracking vendor, first-party server-side tagging
-          (sGTM/CAPI), CNAME cloaking, pre-submit keystroke transmission, fingerprinting, and CMP dark-pattern scores.
+          (sGTM/CAPI), CNAME uncloaking, the typing test, fingerprinting, and consent controls.
         </p>
       </div>
 
@@ -161,22 +158,22 @@ export function DeepCorpusSection() {
             <div className={styles.kpiSub}>{stats.sitesWithCnameCloaks} CNAME-cloaked</div>
           </div>
           <div className={styles.kpiCard}>
-            <div className={styles.kpiValue}>{stats.sitesWithDarkPatterns}</div>
-            <div className={styles.kpiLabel}>CMP dark patterns ≥35</div>
-            <div className={styles.kpiSub}>{stats.sitesWithFingerprinting} with fingerprinting</div>
+            <div className={styles.kpiValue}>{stats.sitesWithFingerprinting}</div>
+            <div className={styles.kpiLabel}>Fingerprinting signals</div>
+            <div className={styles.kpiSub}>Sites with recorded signals</div>
           </div>
         </div>
       )}
 
       <div className={styles.formGrid}>
         <label className={styles.fieldLabel}>
-          Filter domain or finding
+          Filter domain
           <input
             className={styles.input}
             type="text"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="e.g. webmd.com, sGTM, keystroke…"
+            placeholder="e.g. webmd.com"
           />
         </label>
         <label className={styles.fieldLabel}>
@@ -204,7 +201,6 @@ export function DeepCorpusSection() {
           <select className={styles.select} value={sort} onChange={(e) => setSort(e.target.value)}>
             <option value="third-parties">Most 3P domains</option>
             <option value="newest">Most recent</option>
-            <option value="dark-patterns">Highest CMP dark-pattern score</option>
             <option value="tracking-requests">Most tracking requests</option>
             <option value="cookies">Most cookies</option>
           </select>
@@ -214,7 +210,7 @@ export function DeepCorpusSection() {
       <div className={styles.checkboxRow}>
         <label className={styles.checkboxLabel}>
           <input type="checkbox" checked={hasKeystrokes} onChange={(e) => setHasKeystrokes(e.target.checked)} />
-          Keystroke leaks
+          Typing test transmissions
         </label>
         <label className={styles.checkboxLabel}>
           <input type="checkbox" checked={hasCname} onChange={(e) => setHasCname(e.target.checked)} />
@@ -227,10 +223,6 @@ export function DeepCorpusSection() {
         <label className={styles.checkboxLabel}>
           <input type="checkbox" checked={hasFp} onChange={(e) => setHasFp(e.target.checked)} />
           Fingerprinting / DOM replay
-        </label>
-        <label className={styles.checkboxLabel}>
-          <input type="checkbox" checked={highDarkPattern} onChange={(e) => setHighDarkPattern(e.target.checked)} />
-          CMP dark patterns ≥35
         </label>
       </div>
 
@@ -249,7 +241,6 @@ export function DeepCorpusSection() {
                 >
                   {row.canonicalDomain}
                 </a>
-                {row.topHighlight && <p className={styles.corpusHighlight}>{row.topHighlight}</p>}
               </div>
 
               <div>
@@ -264,10 +255,6 @@ export function DeepCorpusSection() {
                   </span>
                   <span>
                     <strong>{row.cookiesTotal}</strong> <span className={styles.corpusMetricLabel}>cookies</span>
-                  </span>
-                  <span>
-                    <strong>{row.darkPatternScore}/100</strong>{" "}
-                    <span className={styles.corpusMetricLabel}>CMP score</span>
                   </span>
                 </div>
                 {(row.keystrokeLeaksCount > 0 ||

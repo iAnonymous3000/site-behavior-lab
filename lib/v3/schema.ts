@@ -6,7 +6,7 @@
  * consent choice, scroll interaction, active keystroke probe, privacy policy),
  * CDP-native network/WebSocket/ServiceWorker/cookie/storage/call-stack
  * evidence, full adblock-rust BlockerResult metadata, unified host-agnostic
- * beacon/pixel/server-side-tagging events, dark-pattern CMP scoring, and
+ * beacon/pixel/server-side-tagging events, consent control observations, and
  * multi-arm comparisons.
  *
  * Security invariant: no raw visitor PII, no cookie values, no storage values,
@@ -313,24 +313,13 @@ export type KeystrokeSummaryV3 = {
   leaks: KeystrokeLeakV3[];
 };
 
-export type DarkPatternFlagV3 =
-  | "asymmetric-clicks"
-  | "reject-hidden-in-settings"
-  | "pre-ticked-non-essential"
-  | "prominence-asymmetry"
-  | "cookie-wall";
-
 export type ConsentBannerAuditV3 = {
   detected: boolean;
   cmp: string | null;
   hasFirstLayerAccept: boolean;
   hasFirstLayerReject: boolean;
   hasSettingsEntry: boolean;
-  clicksToAccept: number | null;
-  clicksToReject: number | null;
-  darkPatternFlags: DarkPatternFlagV3[];
-  /** 0 (symmetric / clean) to 100 (severe dark patterns). */
-  darkPatternScore: number;
+  secondLayerRejectDetected?: boolean;
 };
 
 export type ConsentSignalStateV3 = "granted" | "denied" | "mixed" | "unknown" | "unavailable";
@@ -422,7 +411,6 @@ export type ArmSummaryV3 = {
   cnameCloaksCount: number;
   fingerprintKindsCount: number;
   keystrokeLeaksCount: number;
-  darkPatternScore: number;
   topEntities: {
     entity: string;
     parentOrg: string;
@@ -659,8 +647,6 @@ export type IndexedReportRowV3 = {
   fingerprintKindsCount: number;
   keystrokeLeaksCount: number;
   keystrokeFieldsTyped?: number;
-  darkPatternScore: number;
-  topHighlight: string | null;
   r2Key: string;
   reportDigest: string;
   expiresAt: string | null;
@@ -690,7 +676,6 @@ export type CorpusOverviewStatsV3 = {
   sitesWithCnameCloaks: number;
   sitesWithServerSideTagging: number;
   sitesWithFingerprinting: number;
-  sitesWithDarkPatterns: number;
   topEntities: { entity: string; parentOrg: string; category: string; siteCount: number }[];
   topParentOrgs: { parentOrg: string; siteCount: number }[];
 };
@@ -703,7 +688,6 @@ export type WatchRegressionKindV3 =
   | "new-fingerprint-signal"
   | "new-tracking-entities"
   | "third-party-domain-spike"
-  | "dark-pattern-regression"
   | "policy-disclosure-regression";
 
 export type WatchRegressionAlertV3 = {
@@ -766,7 +750,6 @@ export type TemporalReportDiffV3 = {
     thirdPartyDomainsDelta: number;
     cookiesDelta: number;
     longLivedCookiesDelta: number;
-    darkPatternScoreDelta: number;
     keystrokeLeaksDelta: number;
     cnameCloaksDelta: number;
     fingerprintKindsDelta: number;

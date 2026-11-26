@@ -348,21 +348,6 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
     }
   }
 
-  if (comparability.families.consent.status === "comparable") {
-    if (currS.darkPatternScore >= prevS.darkPatternScore + 15) {
-      regressions.push({
-        kind: "dark-pattern-regression",
-        severity: "medium",
-        title: `Consent banner dark-pattern score increased (${prevS.darkPatternScore} -> ${currS.darkPatternScore})`,
-        detail: `Flags: ${current.leadArm.consent.banner.darkPatternFlags.join(", ")}.`
-      });
-    } else if (currS.darkPatternScore <= prevS.darkPatternScore - 15) {
-      improvements.push(
-        `Consent dark-pattern score improved from ${prevS.darkPatternScore} to ${currS.darkPatternScore}.`
-      );
-    }
-  }
-
   const tpDelta = currS.thirdPartyDomains - prevS.thirdPartyDomains;
   if (comparability.families.network.status === "comparable") {
     if (tpDelta >= 5 || (prevS.thirdPartyDomains > 0 && tpDelta / prevS.thirdPartyDomains >= 0.25 && tpDelta >= 3)) {
@@ -417,7 +402,6 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       thirdPartyDomainsDelta: tpDelta,
       cookiesDelta: currS.cookiesTotal - prevS.cookiesTotal,
       longLivedCookiesDelta: currS.longLivedCookies - prevS.longLivedCookies,
-      darkPatternScoreDelta: currS.darkPatternScore - prevS.darkPatternScore,
       keystrokeLeaksDelta: currS.keystrokeLeaksCount - prevS.keystrokeLeaksCount,
       cnameCloaksDelta: currS.cnameCloaksCount - prevS.cnameCloaksCount,
       fingerprintKindsDelta: currS.fingerprintKindsCount - prevS.fingerprintKindsCount

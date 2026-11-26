@@ -221,11 +221,11 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
         <section className="site-profile-section" aria-labelledby="deep-inspection-title">
           <p className="eyebrow">Multi-arm deep inspection</p>
           <h2 id="deep-inspection-title">
-            {deepSnapshot.topHighlight ?? "Concurrent Shields, GPC, and deep signal snapshot"}
+            Concurrent Shields, GPC, and deep signal snapshot
           </h2>
           <p className="site-profile-visit">
             Measured {formatDate(deepSnapshot.scannedAt)} · {deepSnapshot.egressRegion} · {deepSnapshot.device}
-            {deepSnapshot.keystrokeLeaksCount > 0 ? ` · ${deepSnapshot.keystrokeLeaksCount} keystroke leak(s)` : ""}
+            {deepSnapshot.keystrokeLeaksCount > 0 ? ` · ${deepSnapshot.keystrokeLeaksCount} typing test transmission(s)` : ""}
             {deepSnapshot.cnameCloaksCount > 0 ? ` · ${deepSnapshot.cnameCloaksCount} CNAME cloak(s)` : ""}
             {deepSnapshot.serverSideTaggingEndpoints > 0 ? ` · ${deepSnapshot.serverSideTaggingEndpoints} 1st-party sGTM/CAPI endpoint(s)` : ""}
             {deepSnapshot.fingerprintKindsCount > 0 ? ` · ${deepSnapshot.fingerprintKindsCount} fingerprinting signal(s)` : ""}
@@ -240,8 +240,8 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
               <dd>{deepSnapshot.cookiesTotal.toLocaleString()}</dd>
             </div>
             <div>
-              <dt>CMP dark-pattern score</dt>
-              <dd>{deepSnapshot.darkPatternScore}/100</dd>
+              <dt>Tracking requests</dt>
+              <dd>{deepSnapshot.trackingRequests.toLocaleString()}</dd>
             </div>
           </dl>
           <div className="page-actions">

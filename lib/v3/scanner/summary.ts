@@ -3,9 +3,9 @@
  * Site Behavior Lab v3 reports.
  *
  * Replaces the old boilerplate Shields-delta-only headline with site-behavior-
- * first highlights ordered by real behavioral severity (keystroke leaks,
- * CNAME cloaking, server-side tagging, fingerprinting/replay, consent dark
- * patterns, long-lived third-party tracking, policy contradictions).
+ * first highlights ordered by recorded observations (the typing test,
+ * CNAME uncloaking, server-side tagging, fingerprinting/replay,
+ * long-lived third-party tracking, policy checks).
  */
 
 import { isTrackingCategoryV3 } from "../entity-catalog";
@@ -181,7 +181,6 @@ export function buildArmSummaryV3(input: {
     cnameCloaksCount: input.cnameCloaks.length,
     fingerprintKindsCount,
     keystrokeLeaksCount: input.keystrokes.leaks.length,
-    darkPatternScore: input.consent.banner.darkPatternScore,
     topEntities
   };
 }
@@ -280,16 +279,6 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
       category: "fingerprinting",
       title: `${replayFp.length} high-entropy fingerprinting or DOM-replay ${plural(replayFp.length, "signal")} observed`,
       detail: `Detected ${replayFp.map((f) => f.kind).join(", ")} across ${[...new Set(replayFp.flatMap((f) => f.realms))].join(", ")}.`
-    });
-  }
-
-  if (leadArm.consent.banner.detected && leadArm.consent.banner.darkPatternScore >= 35) {
-    highlights.push({
-      id: "consent-dark-patterns",
-      severity: "medium",
-      category: "consent",
-      title: `Consent banner scored ${leadArm.consent.banner.darkPatternScore}/100 on dark-pattern audit`,
-      detail: `Observed flags: ${leadArm.consent.banner.darkPatternFlags.join(", ")}.`
     });
   }
 

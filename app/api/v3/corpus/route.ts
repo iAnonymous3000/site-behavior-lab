@@ -29,7 +29,6 @@ const VALID_CATEGORIES = new Set<ServiceCategoryV3>([
 const VALID_SORTS = new Set<NonNullable<CorpusQueryFiltersV3["sort"]>>([
   "newest",
   "third-parties",
-  "dark-patterns",
   "tracking-requests",
   "cookies"
 ]);
@@ -91,7 +90,6 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
       hasCnameCloaks: params.get("cname") === "1",
       hasServerSideTagging: params.get("sgtm") === "1",
       hasFingerprinting: params.get("fingerprinting") === "1",
-      minDarkPatternScore: parseOptionalInt(params.get("minDarkPatternScore")),
       minThirdPartyDomains: parseOptionalInt(params.get("minThirdPartyDomains")),
       sort,
       limit: parsePositiveInt(params.get("limit"), 50, 200),

@@ -16,6 +16,7 @@ import {
   rootInitiatorDomainV3,
   UNKNOWN_INITIATOR_KEY_V3
 } from "@/lib/v3/dev-mode";
+import { buildReportHighlightsV3 } from "@/lib/v3/scanner/summary";
 import type { ProbeName, ScanArmV3, ScanPhaseName, ScanReportV3 } from "@/lib/v3/schema";
 
 type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "policy";
@@ -51,6 +52,7 @@ export function ReportViewV3({
   const phaseTimeline = useMemo(() => buildPhaseTimelineV3(activeArm), [activeArm]);
   const causalityRoots = useMemo(() => buildInitiatorCausalityTreeV3(activeArm), [activeArm]);
   const devRules = useMemo(() => buildDeveloperRuleBreakdownV3(activeArm), [activeArm]);
+  const computedHighlights = useMemo(() => buildReportHighlightsV3(report.leadArm), [report.leadArm]);
 
   const probeStats = useMemo(() => {
     const entries = Object.entries(activeArm.probes) as [
@@ -257,12 +259,14 @@ export function ReportViewV3({
           <div className={styles.kpiSub}>{s.serverSideTaggingEndpoints} first-party sGTM / CAPI</div>
         </div>
         <div className={styles.kpiCard}>
-          <div className={styles.kpiValue}>{s.darkPatternScore}/100</div>
-          <div className={styles.kpiLabel}>CMP Dark-Pattern Score</div>
+          <div className={styles.kpiValue}>
+            {activeArm.consent.banner.detected ? "Found" : "None"}
+          </div>
+          <div className={styles.kpiLabel}>Consent Controls</div>
           <div className={styles.kpiSub}>
             {activeArm.consent.banner.detected
-              ? activeArm.consent.banner.cmp ?? "Generic banner"
-              : "No banner observed"}
+              ? activeArm.consent.banner.cmp ?? "Consent control detected"
+              : "Not detected by this scanner"}
           </div>
         </div>
         <div className={styles.kpiCard}>
@@ -332,22 +336,11 @@ export function ReportViewV3({
       <section className={styles.panel}>
         <h2 className={styles.sectionTitle}>Key Observed Behaviors</h2>
         <ul className={styles.highlightsList}>
-          {report.highlights.length === 0 ? (
+          {computedHighlights.length === 0 ? (
             <li className={styles.highlightItem}>No elevated behavioral signals observed during this visit.</li>
           ) : (
-            report.highlights.map((h) => (
-              <li
-                key={h.id}
-                className={`${styles.highlightItem} ${
-                  h.severity === "critical"
-                    ? styles.hlCritical
-                    : h.severity === "high"
-                      ? styles.hlHigh
-                      : h.severity === "medium"
-                        ? styles.hlMedium
-                        : ""
-                }`}
-              >
+            computedHighlights.map((h) => (
+              <li key={h.id} className={styles.highlightItem}>
                 <div className={styles.highlightTitle}>{h.title}</div>
                 <div className={styles.highlightDetail}>{h.detail}</div>
               </li>
@@ -853,41 +846,40 @@ export function ReportViewV3({
           <div style={{ display: "grid", gap: 16 }}>
             <div className={styles.causalityCard}>
               <strong>
-                Consent Banner Audit — Score {activeArm.consent.banner.darkPatternScore}/100 (
-                {activeArm.consent.banner.cmp ?? "No CMP detected"})
+                Consent Controls (
+                {activeArm.consent.banner.detected
+                  ? activeArm.consent.banner.cmp ?? "consent control detected"
+                  : "not detected by this scanner"}
+                )
               </strong>
               {activeArm.probes.consent.status !== "complete" && (
                 <p className={styles.subtitle}>
                   Consent probe {activeArm.probes.consent.status}
-                  {activeArm.probes.consent.reason ? ` (${activeArm.probes.consent.reason})` : ""}; banner audit may be
-                  incomplete.
+                  {activeArm.probes.consent.reason ? ` (${activeArm.probes.consent.reason})` : ""}; consent control
+                  observations may be incomplete.
                 </p>
               )}
               <div className={styles.chipsRow}>
                 <span className={styles.chip}>
-                  Layer 1 Accept: {activeArm.consent.banner.hasFirstLayerAccept ? "Yes" : "No"}
+                  Consent control: {activeArm.consent.banner.detected ? "Found" : "Not detected by this scanner"}
                 </span>
                 <span className={styles.chip}>
-                  Layer 1 Reject: {activeArm.consent.banner.hasFirstLayerReject ? "Yes" : "No"}
+                  Accept control:{" "}
+                  {activeArm.consent.banner.hasFirstLayerAccept ? "Found" : "Not detected by this scanner"}
                 </span>
                 <span className={styles.chip}>
-                  Clicks Accept/Reject: {activeArm.consent.banner.clicksToAccept ?? "—"} /{" "}
-                  {activeArm.consent.banner.clicksToReject ?? "—"}
+                  Reject control:{" "}
+                  {activeArm.consent.banner.hasFirstLayerReject ? "Found" : "Not detected by this scanner"}
+                </span>
+                <span className={styles.chip}>
+                  Settings entry:{" "}
+                  {activeArm.consent.banner.hasSettingsEntry ? "Found" : "Not detected by this scanner"}
                 </span>
                 <span className={styles.chip}>
                   Verification: {activeArm.consent.verification.consistency} (TCF:
                   {activeArm.consent.verification.tcf.state}, GPP:{activeArm.consent.verification.gpp.state})
                 </span>
               </div>
-              {activeArm.consent.banner.darkPatternFlags.length > 0 && (
-                <div className={styles.chipsRow}>
-                  {activeArm.consent.banner.darkPatternFlags.map((flag) => (
-                    <span key={flag} className={`${styles.chip} ${styles.chipWarn}`}>
-                      {flag}
-                    </span>
-                  ))}
-                </div>
-              )}
             </div>
 
             {activeArm.cnameCloaks.length > 0 && (

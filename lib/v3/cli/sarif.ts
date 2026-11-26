@@ -101,15 +101,6 @@ const RULES: Record<string, SarifRule> = {
     defaultConfiguration: { level: "warning" },
     properties: { tags: ["privacy", "fingerprinting"] }
   },
-  "SBL-DARK-PATTERNS": {
-    id: "SBL-DARK-PATTERNS",
-    name: "ConsentBannerDarkPatterns",
-    shortDescription: { text: "Consent banner exhibits elevated dark-pattern score" },
-    fullDescription: { text: "The site's consent banner showed asymmetric accept/reject paths, hidden reject options, pre-ticked boxes, or a cookie wall." },
-    help: { text: "Provide an equally prominent Layer-1 Reject All button with no pre-checked non-essential categories." },
-    defaultConfiguration: { level: "warning" },
-    properties: { tags: ["privacy", "consent", "dark-patterns"] }
-  },
   "SBL-POLICY-GAP": {
     id: "SBL-POLICY-GAP",
     name: "UndisclosedTrackingEntities",
@@ -124,7 +115,7 @@ const RULES: Record<string, SarifRule> = {
     name: "PrivacyBehaviorRegression",
     shortDescription: { text: "Privacy behavior regressed relative to baseline scan" },
     fullDescription: { text: "One or more privacy metrics or tracking behaviors regressed compared to the baseline scan report." },
-    help: { text: "Inspect the diff report and revert or gate newly introduced trackers, beacons, or dark patterns." },
+    help: { text: "Inspect the diff report and review newly introduced third-party requests, beacons, or signals." },
     defaultConfiguration: { level: "error" },
     properties: { tags: ["privacy", "regression"] }
   },
@@ -248,23 +239,6 @@ export function reportToSarifV3(
       partialFingerprints: makeFingerprint("SBL-FINGERPRINTING", `${report.canonicalDomain}:${fp.kind}`),
       locations: makeLocation(artifactUri),
       properties: { kind: fp.kind, realms: fp.realms, apis: fp.apis }
-    });
-  }
-
-  if (arm.consent.banner.darkPatternScore >= 35) {
-    usedRuleIds.add("SBL-DARK-PATTERNS");
-    results.push({
-      ruleId: "SBL-DARK-PATTERNS",
-      level: "warning",
-      message: {
-        text: `Consent banner (${arm.consent.banner.cmp ?? "unknown CMP"}) scored ${arm.consent.banner.darkPatternScore}/100 for dark patterns: ${arm.consent.banner.darkPatternFlags.join(", ")}.`
-      },
-      partialFingerprints: makeFingerprint("SBL-DARK-PATTERNS", `${report.canonicalDomain}:${arm.consent.banner.cmp ?? "generic"}`),
-      locations: makeLocation(artifactUri),
-      properties: {
-        score: arm.consent.banner.darkPatternScore,
-        flags: arm.consent.banner.darkPatternFlags
-      }
     });
   }
 

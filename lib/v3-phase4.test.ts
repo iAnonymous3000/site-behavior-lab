@@ -173,11 +173,7 @@ function makeFixtureReport(opts: {
           cmp: opts.darkPatternScore > 0 ? "OneTrust" : null,
           hasFirstLayerAccept: opts.darkPatternScore > 0,
           hasFirstLayerReject: opts.darkPatternScore < 25,
-          hasSettingsEntry: opts.darkPatternScore > 0,
-          clicksToAccept: opts.darkPatternScore > 0 ? 1 : null,
-          clicksToReject: opts.darkPatternScore >= 35 ? 3 : 1,
-          darkPatternFlags: opts.darkPatternScore >= 35 ? ["reject-hidden-in-settings", "asymmetric-clicks"] : [],
-          darkPatternScore: opts.darkPatternScore
+          hasSettingsEntry: opts.darkPatternScore > 0
         },
         interaction: { attempted: false, clicked: false, layer: null },
         verification: {
@@ -220,7 +216,6 @@ function makeFixtureReport(opts: {
         cnameCloaksCount: cn,
         fingerprintKindsCount: fp ? 1 : 0,
         keystrokeLeaksCount: ks,
-        darkPatternScore: opts.darkPatternScore,
         topEntities
       }
     },
@@ -270,7 +265,7 @@ test("SARIF 2.1.0 exporter emits valid rules & results for reports and regressio
   assert.ok(ruleIds.has("SBL-SGTM-ENDPOINT"));
   assert.ok(ruleIds.has("SBL-BEACON-PII"));
   assert.ok(ruleIds.has("SBL-FINGERPRINTING"));
-  assert.ok(ruleIds.has("SBL-DARK-PATTERNS"));
+  assert.equal(ruleIds.has("SBL-DARK-PATTERNS"), false);
   assert.ok(ruleIds.has("SBL-POLICY-GAP"));
   assert.ok(ruleIds.has("SBL-REGRESSION"));
 
@@ -293,7 +288,6 @@ test("evaluateFailOnRulesV3 enforces every CI privacy gate cleanly", () => {
       "sgtm",
       "fingerprinting",
       "beacon-pii",
-      "dark-patterns>=35",
       "third-parties>10"
     ]),
     []
@@ -318,12 +312,11 @@ test("evaluateFailOnRulesV3 enforces every CI privacy gate cleanly", () => {
     "sgtm",
     "fingerprinting",
     "beacon-pii",
-    "dark-patterns>=35",
     "third-parties>10",
     "new-entities",
     "regressions"
   ]);
-  assert.equal(violations.length, 9);
+  assert.equal(violations.length, 8);
 });
 
 test("verifyReportV3Json passes redacted reports and rejects unredacted secrets", () => {

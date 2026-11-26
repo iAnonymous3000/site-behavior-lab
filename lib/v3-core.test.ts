@@ -15,7 +15,7 @@ import {
   summarizeBeaconEventsV3
 } from "./v3/probes/beacons";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
-import { computeDarkPatternAuditV3, evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
+import { buildConsentBannerFactsV3, evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
 import { analyzeFingerprintTelemetryV3 } from "./v3/probes/fingerprint-probe";
 import {
   buildSentinelEncodingsV3,
@@ -295,29 +295,26 @@ test("keystroke probe catches gzip-compressed POST bodies, WebSocket frames, and
   assert.ok(leaks.some((l) => l.domain === "metrics.shop.example" && l.cnameTarget === "shop.eulerian.net"));
 });
 
-test("consent dark-pattern scorer and multi-standard verification detect contradictions and hidden reject paths", () => {
-  const audit = computeDarkPatternAuditV3(
+test("consent control observation and multi-standard verification record facts without scoring", () => {
+  const banner = buildConsentBannerFactsV3(
     {
       detected: true,
       cmp: "OneTrust",
       hasFirstLayerAccept: true,
       hasFirstLayerReject: false,
-      hasSettingsEntry: true,
-      acceptAreaPx: 12_000,
-      rejectAreaPx: null,
-      cookieWallDetected: true,
-      preTickedNonEssentialCount: 2
+      hasSettingsEntry: true
     },
     { secondLayerRejectFound: true }
   );
 
-  assert.equal(audit.clicksToAccept, 1);
-  assert.equal(audit.clicksToReject, 2);
-  assert.ok(audit.darkPatternFlags.includes("reject-hidden-in-settings"));
-  assert.ok(audit.darkPatternFlags.includes("asymmetric-clicks"));
-  assert.ok(audit.darkPatternFlags.includes("pre-ticked-non-essential"));
-  assert.ok(audit.darkPatternFlags.includes("cookie-wall"));
-  assert.equal(audit.darkPatternScore, 100);
+  assert.equal(banner.detected, true);
+  assert.equal(banner.cmp, "OneTrust");
+  assert.equal(banner.hasFirstLayerAccept, true);
+  assert.equal(banner.hasFirstLayerReject, false);
+  assert.equal(banner.hasSettingsEntry, true);
+  assert.equal(banner.secondLayerRejectDetected, true);
+  assert.equal("darkPatternScore" in (banner as Record<string, unknown>), false);
+  assert.equal("darkPatternFlags" in (banner as Record<string, unknown>), false);
 
   const verification = evaluateConsentVerificationV3({
     mode: "reject-all",
@@ -433,11 +430,7 @@ test("v3 redaction is idempotent, strips queries/tokens/emails, and validates cl
           cmp: null,
           hasFirstLayerAccept: false,
           hasFirstLayerReject: false,
-          hasSettingsEntry: false,
-          clicksToAccept: null,
-          clicksToReject: null,
-          darkPatternFlags: [],
-          darkPatternScore: 0
+          hasSettingsEntry: false
         },
         interaction: { attempted: false, clicked: false, layer: null },
         verification: {

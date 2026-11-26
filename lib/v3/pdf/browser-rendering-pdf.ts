@@ -11,6 +11,7 @@
  */
 
 import { reportV3Digest } from "../redaction";
+import { buildReportHighlightsV3 } from "../scanner/summary";
 import type { ScanReportV3 } from "../schema";
 import { pdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
 
@@ -40,11 +41,12 @@ export type RenderPdfResultV3 = {
 export function renderReportV3PrintHtml(report: ScanReportV3): string {
   const s = report.leadArm.summary;
   const digest = reportV3Digest(report);
+  const computedHighlights = buildReportHighlightsV3(report.leadArm);
 
-  const highlightRows = report.highlights
+  const highlightRows = computedHighlights
     .map(
       (h) =>
-        `<li class="hl hl-${esc(h.severity)}"><strong>${esc(h.title)}</strong><div>${esc(h.detail)}</div></li>`
+        `<li class="hl"><strong>${esc(h.title)}</strong><div>${esc(h.detail)}</div></li>`
     )
     .join("");
 
@@ -68,6 +70,12 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
         `<tr><td>${esc(c.axis)}</td><td class="num">${signed(c.requestsDelta)}</td><td class="num">${signed(c.thirdPartyDomainsDelta)}</td><td class="num">${signed(c.cookiesDelta)}</td><td class="num">${c.shieldsBlockedCount}</td></tr>`
     )
     .join("");
+
+  const banner = report.leadArm.consent.banner;
+  const consentCardValue = banner.detected ? (banner.cmp ?? "Detected") : "None detected";
+  const consentControlsLine = banner.detected
+    ? `Consent controls (${banner.cmp ?? "unidentified control"}): accept control ${banner.hasFirstLayerAccept ? "found" : "not detected by this scanner"}, reject control ${banner.hasFirstLayerReject ? "found" : "not detected by this scanner"}, settings entry ${banner.hasSettingsEntry ? "found" : "not detected by this scanner"}.`
+    : "Consent controls: none detected by this scanner.";
 
   const ks = report.leadArm.keystrokes;
   const ksProbe = report.leadArm.probes.keystrokes;
@@ -130,7 +138,7 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
     <div class="card"><div class="val">${s.thirdPartyDomains}</div><div class="lbl">Third-Party Domains</div></div>
     <div class="card"><div class="val">${s.trackingRequests} / ${s.totalRequests}</div><div class="lbl">Tracking / Total Req</div></div>
     <div class="card"><div class="val">${s.cookiesTotal} (${s.longLivedCookies} &gt;30d)</div><div class="lbl">Cookies</div></div>
-    <div class="card"><div class="val">${s.darkPatternScore}/100</div><div class="lbl">CMP Dark Pattern Score</div></div>
+    <div class="card"><div class="val">${esc(consentCardValue)}</div><div class="lbl">Consent Controls</div></div>
   </section>
 
   <h2>Key Observed Behaviors</h2>
@@ -158,6 +166,7 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
   }
 
   <h2>Probe Coverage &amp; Measurement Scope</h2>
+  <p>${esc(consentControlsLine)}</p>
   <p>${esc(keystrokeCoverageLine)}</p>
   ${
     nonCompleteProbes

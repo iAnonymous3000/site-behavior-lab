@@ -12,6 +12,7 @@ import {
   reportV3Digest
 } from "../redaction";
 import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
+import { buildReportHighlightsV3 } from "../scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "../schema";
 
 export type PolicyGateViolationV3 = {
@@ -52,8 +53,7 @@ export type VerifyReportResultV3 = {
  *  - `cname` (fail if any CNAME-cloaked tracker is found)
  *  - `sgtm` (fail if any first-party server-side tagging endpoint is found)
  *  - `fingerprinting` (fail if any fingerprinting/DOM-replay signal is found)
- *  - `beacon-pii` (fail if any beacon carries email/phone/name/address/dob/gender)
- *  - `dark-patterns` or `dark-patterns>=N` (default threshold 35)
+ *  - `beacon-pii` (fail if any beacon carries contact-data identifier fields)
  *  - `third-parties>N` (fail if third-party domains exceed N)
  *  - `new-entities` (with `--diff`: fail if any new entity appeared)
  *  - `regressions` (with `--diff`: fail if any regression alert was raised)
@@ -106,25 +106,6 @@ export function evaluateFailOnRulesV3(
         violations.push({
           rule,
           message: `Beacons transmitted personal identifier fields (${[...new Set(pii)].join(", ")}).`
-        });
-      }
-    } else if (rule === "dark-patterns" || rule.startsWith("dark-patterns>=")) {
-      let threshold = 35;
-      if (rule.includes(">=")) {
-        const rawThreshold = rule.slice(rule.indexOf(">=") + 2).trim();
-        if (!/^\d+(?:\.\d+)?$/.test(rawThreshold)) {
-          violations.push({
-            rule,
-            message: `Invalid numeric threshold in --fail-on rule: "${rawRule}".`
-          });
-          continue;
-        }
-        threshold = Number(rawThreshold);
-      }
-      if (s.darkPatternScore >= threshold) {
-        violations.push({
-          rule,
-          message: `Consent banner dark-pattern score ${s.darkPatternScore} >= ${threshold}.`
         });
       }
     } else if (rule.startsWith("third-parties>")) {
@@ -225,7 +206,11 @@ export function formatReportMarkdownV3(
   lines.push(`| Shields blocked (Std / Agg) | ${s.shieldsBlockedStandard} / ${s.shieldsBlockedAggressive} |`);
   lines.push(`| Cookies (>30d / CHIPS) | ${s.cookiesTotal} (${s.longLivedCookies} / ${s.partitionedCookies}) |`);
   lines.push(`| Beacons (1st-party sGTM) | ${s.beaconPlatforms} (${s.serverSideTaggingEndpoints}) |`);
-  lines.push(`| CMP dark-pattern score | **${s.darkPatternScore}/100** |`);
+  const banner = report.leadArm.consent.banner;
+  const consentCell = banner.detected
+    ? `${banner.cmp ?? "Detected"} (accept: ${banner.hasFirstLayerAccept ? "found" : "not detected by this scanner"}, reject: ${banner.hasFirstLayerReject ? "found" : "not detected by this scanner"}, settings: ${banner.hasSettingsEntry ? "found" : "not detected by this scanner"})`
+    : "None detected";
+  lines.push(`| Consent controls | ${consentCell} |`);
   const keystrokeCell =
     report.leadArm.keystrokes.fieldsTyped === 0
       ? "n/t (0 fields)"
@@ -240,11 +225,12 @@ export function formatReportMarkdownV3(
     lines.push(`- **Probe coverage notes:** ${nonCompleteProbes.join("; ")}`);
   }
 
-  if (report.highlights.length > 0) {
+  const computedHighlights = buildReportHighlightsV3(report.leadArm);
+  if (computedHighlights.length > 0) {
     lines.push("");
     lines.push("### Key Behaviors");
-    for (const h of report.highlights) {
-      lines.push(`- **[${h.severity.toUpperCase()}]** ${h.title} — ${h.detail}`);
+    for (const h of computedHighlights) {
+      lines.push(`- **${h.title}**: ${h.detail}`);
     }
   }
 
@@ -309,7 +295,6 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
   lines.push(`| Third-party domains | ${signed(diff.metrics.thirdPartyDomainsDelta)} |`);
   lines.push(`| Third-party requests | ${signed(diff.metrics.thirdPartyRequestsDelta)} |`);
   lines.push(`| Cookies | ${signed(diff.metrics.cookiesDelta)} |`);
-  lines.push(`| CMP dark-pattern score | ${signed(diff.metrics.darkPatternScoreDelta)} |`);
   lines.push(`| Keystroke leaks | ${signed(diff.metrics.keystrokeLeaksDelta)} |`);
   lines.push(`| CNAME cloaks | ${signed(diff.metrics.cnameCloaksDelta)} |`);
 
@@ -331,7 +316,7 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
     lines.push("");
     lines.push("#### Regression Alerts");
     for (const r of diff.regressions) {
-      lines.push(`- **[${r.severity.toUpperCase()}]** ${r.title} — ${r.detail}`);
+      lines.push(`- **${r.title}**: ${r.detail}`);
     }
   } else if (diff.comparability.status === "comparable") {
     lines.push("");

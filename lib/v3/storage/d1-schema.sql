@@ -32,8 +32,6 @@ CREATE TABLE IF NOT EXISTS reports (
   fingerprint_kinds_count INTEGER NOT NULL DEFAULT 0,
   keystroke_leaks_count INTEGER NOT NULL DEFAULT 0,
   keystroke_fields_typed INTEGER NOT NULL DEFAULT 0,
-  dark_pattern_score INTEGER NOT NULL DEFAULT 0,
-  top_highlight TEXT,
   r2_key TEXT NOT NULL,
   report_digest TEXT NOT NULL,
   expires_at TEXT
@@ -42,7 +40,6 @@ CREATE TABLE IF NOT EXISTS reports (
 CREATE INDEX IF NOT EXISTS idx_reports_domain_time ON reports(canonical_domain, scanned_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reports_visibility_time ON reports(visibility, scanned_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reports_third_party ON reports(visibility, third_party_domains DESC);
-CREATE INDEX IF NOT EXISTS idx_reports_dark_pattern ON reports(visibility, dark_pattern_score DESC);
 CREATE INDEX IF NOT EXISTS idx_reports_expires_at ON reports(expires_at) WHERE expires_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS report_entities (

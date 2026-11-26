@@ -68,7 +68,6 @@ export function CorpusExplorerV3() {
   const [hasCname, setHasCname] = useState(false);
   const [hasSgtm, setHasSgtm] = useState(false);
   const [hasFp, setHasFp] = useState(false);
-  const [highDarkPattern, setHighDarkPattern] = useState(false);
 
   const turnstileRequired = health?.turnstileRequired === true;
   const turnstileSiteKeyConfigured = Boolean(LIVE_SCAN_TURNSTILE_SITE_KEY);
@@ -116,7 +115,6 @@ export function CorpusExplorerV3() {
         if (hasCname) qs.set("cname", "1");
         if (hasSgtm) qs.set("sgtm", "1");
         if (hasFp) qs.set("fingerprinting", "1");
-        if (highDarkPattern) qs.set("minDarkPatternScore", "35");
 
         const listResp = await fetch(
           resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE),
@@ -149,8 +147,7 @@ export function CorpusExplorerV3() {
             hasKeystrokes,
             hasCname,
             hasSgtm,
-            hasFp,
-            highDarkPattern
+            hasFp
           });
           setItems(filtered);
           setTotal(filtered.length);
@@ -162,7 +159,7 @@ export function CorpusExplorerV3() {
         if (!signal?.aborted) setLoadingCorpus(false);
       }
     },
-    [q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp, highDarkPattern]
+    [q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
   );
 
   useEffect(() => {
@@ -244,8 +241,8 @@ export function CorpusExplorerV3() {
       <section className={styles.panel}>
         <h1 className={styles.title}>Live v3 Privacy &amp; Behavior Scanner</h1>
         <p className={styles.subtitle}>
-          Runs isolated concurrent CDP browser arms with full Brave Shields rule attribution, CNAME uncloaking,
-          18-protocol beacon &amp; sGTM decoding, Shadow DOM keystroke auditing, and 2-layer CMP dark-pattern scoring.
+          Runs isolated concurrent browser visits with Brave Shields rule attribution, CNAME uncloaking,
+          18-protocol beacon decoding, the typing test across open Shadow DOM fields, and consent control checks.
         </p>
 
         <form onSubmit={handleRunScan} style={{ marginTop: 16 }}>
@@ -412,9 +409,9 @@ export function CorpusExplorerV3() {
             <div className={styles.kpiSub}>{stats.sitesWithCnameCloaks} CNAME-cloaked</div>
           </div>
           <div className={styles.kpiCard}>
-            <div className={styles.kpiValue}>{stats.sitesWithDarkPatterns}</div>
-            <div className={styles.kpiLabel}>CMP Dark Patterns ≥35</div>
-            <div className={styles.kpiSub}>{stats.sitesWithFingerprinting} with fingerprinting</div>
+            <div className={styles.kpiValue}>{stats.sitesWithFingerprinting}</div>
+            <div className={styles.kpiLabel}>Fingerprinting Signals</div>
+            <div className={styles.kpiSub}>Sites with recorded signals</div>
           </div>
         </section>
       )}
@@ -424,12 +421,12 @@ export function CorpusExplorerV3() {
         <h2 className={styles.sectionTitle}>Searchable Evidence Corpus ({total} matching sites)</h2>
         <div className={styles.formGrid}>
           <label className={styles.fieldLabel}>
-            Search domain or highlight
+            Search domain
             <input
               className={styles.input}
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="e.g. cnn.com, sGTM, keystroke..."
+              placeholder="e.g. example.com"
             />
           </label>
           <label className={styles.fieldLabel}>
@@ -455,7 +452,6 @@ export function CorpusExplorerV3() {
             <select className={styles.select} value={sort} onChange={(e) => setSort(e.target.value)}>
               <option value="newest">Most recent</option>
               <option value="third-parties">Most 3P domains</option>
-              <option value="dark-patterns">Highest CMP dark-pattern score</option>
               <option value="tracking-requests">Most tracking requests</option>
               <option value="cookies">Most cookies</option>
             </select>
@@ -465,7 +461,7 @@ export function CorpusExplorerV3() {
         <div className={styles.checkboxRow}>
           <label className={styles.checkboxLabel}>
             <input type="checkbox" checked={hasKeystrokes} onChange={(e) => setHasKeystrokes(e.target.checked)} />
-            Keystroke leaks
+            Typing test transmissions
           </label>
           <label className={styles.checkboxLabel}>
             <input type="checkbox" checked={hasCname} onChange={(e) => setHasCname(e.target.checked)} />
@@ -478,10 +474,6 @@ export function CorpusExplorerV3() {
           <label className={styles.checkboxLabel}>
             <input type="checkbox" checked={hasFp} onChange={(e) => setHasFp(e.target.checked)} />
             Fingerprinting / DOM replay
-          </label>
-          <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={highDarkPattern} onChange={(e) => setHighDarkPattern(e.target.checked)} />
-            CMP Dark Patterns ≥35
           </label>
         </div>
 
@@ -507,7 +499,6 @@ export function CorpusExplorerV3() {
                   <th className={styles.num}>3P Domains</th>
                   <th className={styles.num}>Tracking Req</th>
                   <th className={styles.num}>Cookies</th>
-                  <th className={styles.num}>Dark Pattern</th>
                   <th>Signals</th>
                   <th>Actions</th>
                 </tr>
@@ -522,15 +513,11 @@ export function CorpusExplorerV3() {
                       >
                         {row.canonicalDomain}
                       </a>
-                      {row.topHighlight && (
-                        <div style={{ color: "var(--a-slate)", maxWidth: 320 }}>{row.topHighlight}</div>
-                      )}
                     </td>
                     <td className={styles.mono}>{row.egressRegion}</td>
                     <td className={styles.num}>{row.thirdPartyDomains}</td>
                     <td className={styles.num}>{row.trackingRequests}</td>
                     <td className={styles.num}>{row.cookiesTotal}</td>
-                    <td className={styles.num}>{row.darkPatternScore}/100</td>
                     <td>
                       <div className={styles.chipsRow} style={{ marginTop: 0 }}>
                         {row.keystrokeLeaksCount > 0 && (

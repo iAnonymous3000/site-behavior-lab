@@ -24,7 +24,7 @@ import {
 } from "../probes/cname-probe";
 import {
   CMP_RULES_V3,
-  computeDarkPatternAuditV3,
+  buildConsentBannerFactsV3,
   detectCmpFromDomainsAndCookies,
   emptyConsentSummaryV3,
   evaluateConsentVerificationV3,
@@ -747,12 +747,6 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
             return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
           };
 
-          const areaOf = (el: HTMLElement | null): number | null => {
-            if (!el) return null;
-            const r = el.getBoundingClientRect();
-            return Math.round(r.width * r.height);
-          };
-
           const findFirst = (selectors: string[]): { el: HTMLElement; selector: string } | null => {
             for (const sel of selectors) {
               for (const el of queryAllRoots(sel)) {
@@ -804,22 +798,6 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
           }
 
           const detected = Boolean(acceptMatch || rejectMatch || settingsMatch);
-          const bodyOverflowHidden =
-            window.top === window &&
-            window.getComputedStyle(document.body || document.documentElement).overflow === "hidden";
-          const cookieWallDetected = detected && bodyOverflowHidden;
-
-          let preTickedNonEssentialCount = 0;
-          if (detected) {
-            const checks = queryAllRoots("input[type='checkbox']:checked").slice(0, 40);
-            for (const cb of checks) {
-              if (!(cb instanceof HTMLInputElement) || cb.disabled) continue;
-              const label = (cb.closest("label")?.textContent || cb.getAttribute("aria-label") || "").toLowerCase();
-              if (/analytics|marketing|advertising|targeting|personalization|performance/.test(label)) {
-                preTickedNonEssentialCount += 1;
-              }
-            }
-          }
 
           let clicked = false;
           let layer: 1 | 2 | null = null;
@@ -851,11 +829,7 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
             cmp,
             hasFirstLayerAccept: Boolean(acceptMatch),
             hasFirstLayerReject: Boolean(rejectMatch),
-            hasSettingsEntry: Boolean(settingsMatch),
-            acceptAreaPx: areaOf(acceptMatch?.el ?? null),
-            rejectAreaPx: areaOf(rejectMatch?.el ?? null),
-            cookieWallDetected,
-            preTickedNonEssentialCount
+            hasSettingsEntry: Boolean(settingsMatch)
           };
 
           return {
@@ -913,19 +887,11 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
           const r = el.getBoundingClientRect();
           return r.width >= 10 && r.height >= 10 && window.getComputedStyle(el).display !== "none";
         };
-        let preTicked = 0;
-        for (const cb of queryAllRoots("input[type='checkbox']:checked").slice(0, 40)) {
-          if (!(cb instanceof HTMLInputElement) || cb.disabled) continue;
-          const label = (cb.closest("label")?.textContent || cb.getAttribute("aria-label") || "").toLowerCase();
-          if (/analytics|marketing|advertising|targeting|personalization|performance/.test(label)) {
-            preTicked += 1;
-          }
-        }
         for (const sel of selectors) {
           for (const el of queryAllRoots(sel)) {
             if (isVisible(el)) {
               el.click();
-              return { clicked: true, selector: sel, matchedText: undefined as string | undefined, preTicked };
+              return { clicked: true, selector: sel, matchedText: undefined as string | undefined };
             }
           }
         }
@@ -935,16 +901,15 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
           const text = (btn.innerText || "").trim();
           if (REJECT_OR_SAVE.test(text)) {
             btn.click();
-            return { clicked: true, selector: undefined as string | undefined, matchedText: text, preTicked };
+            return { clicked: true, selector: undefined as string | undefined, matchedText: text };
           }
         }
-        return { clicked: false, selector: undefined, matchedText: undefined, preTicked };
+        return { clicked: false, selector: undefined, matchedText: undefined };
       }, inspect.secondLayerSelectors),
       4_000,
-      { clicked: false, selector: undefined, matchedText: undefined, preTicked: 0 }
-    ).catch(() => ({ clicked: false, selector: undefined, matchedText: undefined, preTicked: 0 }));
+      { clicked: false, selector: undefined, matchedText: undefined }
+    ).catch(() => ({ clicked: false, selector: undefined, matchedText: undefined }));
 
-    inspect.metrics.preTickedNonEssentialCount += second.preTicked;
     if (second.clicked) {
       secondLayerRejectFound = true;
       finalClicked = true;
@@ -954,7 +919,9 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
     }
   }
 
-  result.banner = computeDarkPatternAuditV3(inspect.metrics, { secondLayerRejectFound });
+  result.banner = buildConsentBannerFactsV3(inspect.metrics, {
+    ...(inspect.needsSecondLayer && mode === "reject-all" ? { secondLayerRejectFound } : {})
+  });
   result.interaction = {
     attempted: mode !== "observe",
     clicked: finalClicked,

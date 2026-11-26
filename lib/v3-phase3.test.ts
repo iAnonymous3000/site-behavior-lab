@@ -213,11 +213,7 @@ function makeSampleArm(): ScanArmV3 {
         cmp: null,
         hasFirstLayerAccept: false,
         hasFirstLayerReject: false,
-        hasSettingsEntry: false,
-        clicksToAccept: null,
-        clicksToReject: null,
-        darkPatternFlags: [],
-        darkPatternScore: 0
+        hasSettingsEntry: false
       },
       interaction: { attempted: false, clicked: false, layer: null },
       verification: {
@@ -252,7 +248,6 @@ function makeSampleArm(): ScanArmV3 {
       cnameCloaksCount: 0,
       fingerprintKindsCount: 0,
       keystrokeLeaksCount: 0,
-      darkPatternScore: 0,
       topEntities: []
     }
   };

@@ -40,7 +40,6 @@ export type CorpusSnapshotFilterStateV3 = {
   hasCname: boolean;
   hasSgtm: boolean;
   hasFp: boolean;
-  highDarkPattern: boolean;
 };
 
 const snapshotCacheByUrl = new Map<string, Promise<StaticCorpusSnapshotV3 | null>>();
@@ -86,7 +85,7 @@ export function filterStaticCorpusSnapshotV3(
 
   const matched = snapshot.items.filter((row) => {
     if (qNorm) {
-      const hay = `${row.canonicalDomain} ${row.finalUrl} ${row.topHighlight ?? ""}`.toLowerCase();
+      const hay = `${row.canonicalDomain} ${row.finalUrl}`.toLowerCase();
       if (!hay.includes(qNorm)) return false;
     }
     if (entitySet && !entitySet.has(row.canonicalDomain)) return false;
@@ -95,13 +94,11 @@ export function filterStaticCorpusSnapshotV3(
     if (filters.hasCname && row.cnameCloaksCount <= 0) return false;
     if (filters.hasSgtm && row.serverSideTaggingEndpoints <= 0) return false;
     if (filters.hasFp && row.fingerprintKindsCount <= 0) return false;
-    if (filters.highDarkPattern && row.darkPatternScore < 35) return false;
     return true;
   });
 
   return matched.sort((a, b) => {
     if (filters.sort === "third-parties") return b.thirdPartyDomains - a.thirdPartyDomains;
-    if (filters.sort === "dark-patterns") return b.darkPatternScore - a.darkPatternScore;
     if (filters.sort === "tracking-requests") return b.trackingRequests - a.trackingRequests;
     if (filters.sort === "cookies") return b.cookiesTotal - a.cookiesTotal;
     return b.scannedAt.localeCompare(a.scannedAt);

@@ -37,8 +37,8 @@ export async function generateMetadata(context: {
     return { title: "Report not found", robots: { index: false, follow: false } };
   }
   return {
-    title: `${report.canonicalDomain} — Multi-Arm Behavior Report`,
-    description: `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${report.leadArm.summary.thirdPartyDomains} third-party domains, ${report.leadArm.summary.cookiesTotal} cookies, dark-pattern score ${report.leadArm.summary.darkPatternScore}/100.`,
+    title: `${report.canonicalDomain}: Multi-Arm Behavior Report`,
+    description: `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${report.leadArm.summary.thirdPartyDomains} third-party domains, ${report.leadArm.summary.cookiesTotal} cookies.`,
     robots: { index: false, follow: false, noarchive: true }
   };
 }

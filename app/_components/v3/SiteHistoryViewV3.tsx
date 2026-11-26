@@ -185,10 +185,6 @@ export function SiteHistoryViewV3({
               <div className={styles.kpiValue}>{signed(diff.metrics.cookiesDelta)}</div>
               <div className={styles.kpiLabel}>Cookies Δ</div>
             </div>
-            <div className={styles.kpiCard}>
-              <div className={styles.kpiValue}>{signed(diff.metrics.darkPatternScoreDelta)}</div>
-              <div className={styles.kpiLabel}>Dark Pattern Score Δ</div>
-            </div>
           </div>
 
           {diff.regressions.length > 0 ? (
@@ -262,7 +258,6 @@ export function SiteHistoryViewV3({
                 <th className={styles.num}>3P Domains</th>
                 <th className={styles.num}>Tracking Req</th>
                 <th className={styles.num}>Cookies</th>
-                <th className={styles.num}>Dark Pattern</th>
                 <th>Actions</th>
               </tr>
             </thead>
@@ -276,7 +271,6 @@ export function SiteHistoryViewV3({
                   <td className={styles.num}>{row.thirdPartyDomains}</td>
                   <td className={styles.num}>{row.trackingRequests}</td>
                   <td className={styles.num}>{row.cookiesTotal}</td>
-                  <td className={styles.num}>{row.darkPatternScore}/100</td>
                   <td>
                     <a href={resolveV3DynamicPageUrl(`/v3/reports/${row.reportId}`, V3_LOCATION)} className={styles.btn}>
                       Open Report

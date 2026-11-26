@@ -63,8 +63,7 @@ export type CorpusQueryFiltersV3 = {
   hasCnameCloaks?: boolean;
   hasServerSideTagging?: boolean;
   hasFingerprinting?: boolean;
-  minDarkPatternScore?: number;
-  sort?: "newest" | "third-parties" | "dark-patterns" | "tracking-requests" | "cookies";
+  sort?: "newest" | "third-parties" | "tracking-requests" | "cookies";
   limit?: number;
   offset?: number;
 };
@@ -106,8 +105,6 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     fingerprint_kinds_count INTEGER NOT NULL DEFAULT 0,
     keystroke_leaks_count INTEGER NOT NULL DEFAULT 0,
     keystroke_fields_typed INTEGER NOT NULL DEFAULT 0,
-    dark_pattern_score INTEGER NOT NULL DEFAULT 0,
-    top_highlight TEXT,
     r2_key TEXT NOT NULL,
     report_digest TEXT NOT NULL,
     expires_at TEXT
@@ -115,7 +112,6 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_reports_domain_time ON reports(canonical_domain, scanned_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_reports_visibility_time ON reports(visibility, scanned_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_reports_third_party ON reports(visibility, third_party_domains DESC)`,
-  `CREATE INDEX IF NOT EXISTS idx_reports_dark_pattern ON reports(visibility, dark_pattern_score DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_reports_expires_at ON reports(expires_at) WHERE expires_at IS NOT NULL`,
   `CREATE TABLE IF NOT EXISTS report_entities (
     report_id TEXT NOT NULL,
@@ -172,7 +168,6 @@ export class D1ReportIndexStoreV3 {
     const s = report.leadArm.summary;
     const visibility = meta.visibility ?? "public";
     const digest = reportV3Digest(report);
-    const topHighlight = report.highlights[0]?.title ?? null;
     const entitiesToIndex =
       report.leadArm.network.length > 0 ? extractAllArmEntitiesV3(report.leadArm) : s.topEntities;
 
@@ -195,9 +190,9 @@ export class D1ReportIndexStoreV3 {
           distinct_parent_orgs, cookies_total, third_party_cookies, long_lived_cookies,
           partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
           beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
-          fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed, dark_pattern_score, top_highlight,
+          fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
           r2_key, report_digest, expires_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           report.reportId,
           report.canonicalDomain.toLowerCase(),
@@ -229,8 +224,6 @@ export class D1ReportIndexStoreV3 {
           s.fingerprintKindsCount,
           s.keystrokeLeaksCount,
           report.leadArm.keystrokes.fieldsTyped,
-          s.darkPatternScore,
-          topHighlight,
           meta.r2Key,
           digest,
           meta.expiresAt ?? null
@@ -350,10 +343,10 @@ export class D1ReportIndexStoreV3 {
     if (filters.query && filters.query.trim()) {
       const normalized = escapeLikePattern(normalizeSearchDomain(filters.query.slice(0, 128)));
       clauses.push(
-        `(r.canonical_domain LIKE ? ESCAPE '\\' OR r.final_url LIKE ? ESCAPE '\\' OR r.top_highlight LIKE ? ESCAPE '\\')`
+        `(r.canonical_domain LIKE ? ESCAPE '\\' OR r.final_url LIKE ? ESCAPE '\\')`
       );
       const pat = `%${normalized}%`;
-      params.push(pat, pat, pat);
+      params.push(pat, pat);
     }
     if (filters.entity) {
       clauses.push(`EXISTS (SELECT 1 FROM report_entities e WHERE e.report_id = r.report_id AND lower(e.entity) = lower(?))`);
@@ -379,22 +372,16 @@ export class D1ReportIndexStoreV3 {
     if (filters.hasCnameCloaks) clauses.push(`r.cname_cloaks_count > 0`);
     if (filters.hasServerSideTagging) clauses.push(`r.server_side_tagging_endpoints > 0`);
     if (filters.hasFingerprinting) clauses.push(`r.fingerprint_kinds_count > 0`);
-    if (typeof filters.minDarkPatternScore === "number") {
-      clauses.push(`r.dark_pattern_score >= ?`);
-      params.push(filters.minDarkPatternScore);
-    }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const orderBy =
       filters.sort === "third-parties"
         ? `ORDER BY r.third_party_domains DESC, r.scanned_at DESC`
-        : filters.sort === "dark-patterns"
-          ? `ORDER BY r.dark_pattern_score DESC, r.scanned_at DESC`
-          : filters.sort === "tracking-requests"
-            ? `ORDER BY r.tracking_requests DESC, r.scanned_at DESC`
-            : filters.sort === "cookies"
-              ? `ORDER BY r.cookies_total DESC, r.scanned_at DESC`
-              : `ORDER BY r.scanned_at DESC, r.report_id DESC`;
+        : filters.sort === "tracking-requests"
+          ? `ORDER BY r.tracking_requests DESC, r.scanned_at DESC`
+          : filters.sort === "cookies"
+            ? `ORDER BY r.cookies_total DESC, r.scanned_at DESC`
+            : `ORDER BY r.scanned_at DESC, r.report_id DESC`;
 
     const limit = Math.max(1, Math.min(200, Math.floor(filters.limit ?? 50)));
     const offset = Math.max(0, Math.floor(filters.offset ?? 0));
@@ -511,8 +498,7 @@ export class D1ReportIndexStoreV3 {
          SUM(CASE WHEN keystroke_fields_typed > 0 THEN 1 ELSE 0 END) AS ks_tested,
          SUM(CASE WHEN cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
          SUM(CASE WHEN server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
-         SUM(CASE WHEN fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp,
-         SUM(CASE WHEN dark_pattern_score >= 35 THEN 1 ELSE 0 END) AS dp
+         SUM(CASE WHEN fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
        FROM latest`
     );
 
@@ -555,7 +541,6 @@ export class D1ReportIndexStoreV3 {
       sitesWithCnameCloaks: Number(totals?.cname ?? 0),
       sitesWithServerSideTagging: Number(totals?.sgtm ?? 0),
       sitesWithFingerprinting: Number(totals?.fp ?? 0),
-      sitesWithDarkPatterns: Number(totals?.dp ?? 0),
       topEntities: topEntitiesRows.map((r) => ({
         entity: String(r.entity),
         parentOrg: String(r.parent_org),
@@ -820,8 +805,6 @@ function mapRow(r: Record<string, unknown>): IndexedReportRowV3 {
     fingerprintKindsCount: Number(r.fingerprint_kinds_count ?? 0),
     keystrokeLeaksCount: Number(r.keystroke_leaks_count ?? 0),
     keystrokeFieldsTyped: Number(r.keystroke_fields_typed ?? 0),
-    darkPatternScore: Number(r.dark_pattern_score ?? 0),
-    topHighlight: r.top_highlight === null || r.top_highlight === undefined ? null : String(r.top_highlight),
     r2Key: String(r.r2_key),
     reportDigest: String(r.report_digest),
     expiresAt: r.expires_at === null || r.expires_at === undefined ? null : String(r.expires_at)

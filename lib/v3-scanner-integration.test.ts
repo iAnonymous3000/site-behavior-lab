@@ -193,16 +193,18 @@ test("v3 CDP-native scanner executes concurrent multi-arm scans against a live f
   assert.equal(lead.keystrokes.shadowDomFieldsTyped, 1);
   assert.equal(lead.probes.keystrokes.status, "complete");
 
-  // 7. Consent dark-pattern audit on baseline + 2nd-layer reject on comparison arm!
+  // 7. Consent control observations on baseline + 2nd-layer reject on comparison arm
   assert.equal(lead.consent.banner.detected, true);
   assert.equal(lead.consent.banner.cmp, "OneTrust");
-  assert.ok(lead.consent.banner.darkPatternFlags.includes("reject-hidden-in-settings"));
+  assert.equal(lead.consent.banner.hasFirstLayerAccept, true);
+  assert.equal(lead.consent.banner.hasFirstLayerReject, false);
+  assert.equal(lead.consent.banner.hasSettingsEntry, true);
   const rejectArm = report.comparisonArms.find((a) => a.armId === "consent-reject");
   assert.ok(rejectArm);
   assert.equal(rejectArm.consent.interaction.clicked, true);
   assert.equal(rejectArm.consent.interaction.layer, 2);
   assert.equal(rejectArm.consent.verification.tcf.state, "denied");
-  assert.ok(rejectArm.consent.banner.darkPatternFlags.includes("pre-ticked-non-essential"));
+  assert.equal(rejectArm.consent.banner.secondLayerRejectDetected, true);
 
   // 8. GPC comparison arm actually sent Sec-GPC: 1
   assert.ok(receivedGpcHeaders.includes("1"));

@@ -210,11 +210,7 @@ function makeReport(overrides: {
           cmp: "OneTrust",
           hasFirstLayerAccept: true,
           hasFirstLayerReject: darkPatternScore < 25,
-          hasSettingsEntry: true,
-          clicksToAccept: 1,
-          clicksToReject: darkPatternScore >= 25 ? 3 : 1,
-          darkPatternScore,
-          darkPatternFlags: darkPatternScore >= 25 ? ["reject-hidden-in-settings", "prominence-asymmetry"] : []
+          hasSettingsEntry: true
         },
         interaction: {
           attempted: false,
@@ -261,7 +257,6 @@ function makeReport(overrides: {
         cnameCloaksCount: cnameCount,
         fingerprintKindsCount: fpKinds.length,
         keystrokeLeaksCount: keystrokeCount,
-        darkPatternScore,
         topEntities
       }
     },
@@ -350,7 +345,6 @@ test("D1ReportIndexStoreV3 supports indexing, faceted search, site history, reve
       hasCnameCloaks: true,
       hasServerSideTagging: true,
       hasFingerprinting: true,
-      minDarkPatternScore: 40,
       parentOrg: "Meta"
     });
     assert.equal(filtered.total, 1);
@@ -380,7 +374,6 @@ test("D1ReportIndexStoreV3 supports indexing, faceted search, site history, reve
     assert.equal(stats.sitesWithCnameCloaks, 1);
     assert.equal(stats.sitesWithServerSideTagging, 1);
     assert.equal(stats.sitesWithFingerprinting, 1);
-    assert.equal(stats.sitesWithDarkPatterns, 1);
     assert.equal(stats.topParentOrgs[0].parentOrg, "Alphabet");
 
     // Expiry cleanup
@@ -453,12 +446,16 @@ test("renderReportV3PrintHtml escapes XSS and renderReportV3Pdf offloads + cache
       reportId: "20261125-fedcba9876543210fedcba9876543210",
       canonicalDomain: "xss.example",
       scannedAt: "2026-11-25T12:00:00.000Z",
-      topHighlightTitle: `<script>alert("xss")</script>`
+      topHighlightTitle: `<script>alert("stored-xss")</script>`,
+      topEntities: [
+        { entity: `<script>alert("xss")</script>`, parentOrg: "TestOrg", category: "analytics", requests: 2, domains: 1 }
+      ]
     });
 
     const html = renderReportV3PrintHtml(report);
     assert.match(html, /Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';"/);
     assert.doesNotMatch(html, /<script>alert/);
+    assert.doesNotMatch(html, /stored-xss/, "stored highlight titles must not be rendered verbatim");
     assert.match(html, /&lt;script&gt;alert\(&quot;xss&quot;\)&lt;\/script&gt;/);
     assert.match(html, /Canonical SHA-256: [a-f0-9]{64}/);
 
@@ -644,7 +641,6 @@ test("diffScanReportsV3 identifies regressions and improvements accurately", () 
   assert.ok(kinds.has("new-server-side-tagging"));
   assert.ok(kinds.has("new-beacon-identifiers"));
   assert.ok(kinds.has("new-fingerprint-signal"));
-  assert.ok(kinds.has("dark-pattern-regression"));
   assert.ok(kinds.has("third-party-domain-spike"));
   assert.ok(kinds.has("policy-disclosure-regression"));
   assert.equal(diff.regressions.find((r) => r.kind === "new-keystroke-leak")?.severity, "critical");
@@ -656,7 +652,6 @@ test("diffScanReportsV3 identifies regressions and improvements accurately", () 
   assert.equal(improved.regressions.length, 0);
   assert.ok(improved.improvements.some((s) => /Keystroke leaks dropped/i.test(s)));
   assert.ok(improved.improvements.some((s) => /Removed fingerprinting signals/i.test(s)));
-  assert.ok(improved.improvements.some((s) => /dark-pattern score improved/i.test(s)));
   assert.ok(improved.improvements.some((s) => /Third-party domains reduced/i.test(s)));
 });
 
@@ -1070,7 +1065,6 @@ test("shared static corpus snapshot filter and vendor footprint builder stay det
       sitesWithCnameCloaks: 1,
       sitesWithServerSideTagging: 1,
       sitesWithFingerprinting: 0,
-      sitesWithDarkPatterns: 1,
       topEntities: [],
       topParentOrgs: []
     },
@@ -1106,8 +1100,6 @@ test("shared static corpus snapshot filter and vendor footprint builder stay det
         fingerprintKindsCount: 0,
         keystrokeLeaksCount: 0,
         keystrokeFieldsTyped: 1,
-        darkPatternScore: 45,
-        topHighlight: "CNAME cloak",
         r2Key: "v3/reports/20261126-11111111111111111111111111111111.json",
         reportDigest: "a".repeat(64),
         expiresAt: null
@@ -1143,8 +1135,6 @@ test("shared static corpus snapshot filter and vendor footprint builder stay det
         fingerprintKindsCount: 0,
         keystrokeLeaksCount: 0,
         keystrokeFieldsTyped: 0,
-        darkPatternScore: 10,
-        topHighlight: null,
         r2Key: "v3/reports/20261126-22222222222222222222222222222222.json",
         reportDigest: "b".repeat(64),
         expiresAt: null
@@ -1164,8 +1154,7 @@ test("shared static corpus snapshot filter and vendor footprint builder stay det
     hasKeystrokes: false,
     hasCname: false,
     hasSgtm: false,
-    hasFp: false,
-    highDarkPattern: false
+    hasFp: false
   });
   assert.deepEqual(sorted.map((r) => r.canonicalDomain), ["beta.example", "alpha.example"]);
 
@@ -1177,8 +1166,7 @@ test("shared static corpus snapshot filter and vendor footprint builder stay det
     hasKeystrokes: false,
     hasCname: true,
     hasSgtm: true,
-    hasFp: false,
-    highDarkPattern: true
+    hasFp: false
   });
   assert.deepEqual(filtered.map((r) => r.canonicalDomain), ["alpha.example"]);
 

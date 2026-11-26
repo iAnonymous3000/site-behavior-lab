@@ -1,7 +1,7 @@
 /**
- * Upgraded 2-layer CMP interaction, dark-pattern scorecard, and multi-standard
- * consent verification probe (`__tcfapi`, `__gpp`, `__uspapi`, Google Consent
- * Mode `gcs`/`gcd`, and major CMP cookies) for Site Behavior Lab v3.
+ * Upgraded 2-layer CMP interaction, factual consent control observation, and
+ * multi-standard consent verification probe (`__tcfapi`, `__gpp`, `__uspapi`,
+ * Google Consent Mode `gcs`/`gcd`, and major CMP cookies) for Site Behavior Lab v3.
  */
 
 import type {
@@ -11,7 +11,6 @@ import type {
   ConsentSummaryV3,
   ConsentVerificationV3,
   CookieRecordV3,
-  DarkPatternFlagV3,
   GoogleConsentModeSignalV3
 } from "../schema";
 
@@ -123,17 +122,13 @@ export type BannerInspectionMetricsV3 = {
   hasFirstLayerAccept: boolean;
   hasFirstLayerReject: boolean;
   hasSettingsEntry: boolean;
-  acceptAreaPx: number | null;
-  rejectAreaPx: number | null;
-  cookieWallDetected: boolean;
-  preTickedNonEssentialCount: number;
 };
 
 /**
- * Pure dark-pattern scorer (0–100) based on objective, verifiable UI geometry
- * and click-path observations from a consent banner audit.
+ * Record observed consent controls from a single page inspection without
+ * assigning any score or judgment flags.
  */
-export function computeDarkPatternAuditV3(
+export function buildConsentBannerFactsV3(
   metrics: BannerInspectionMetricsV3,
   options?: { secondLayerRejectFound?: boolean }
 ): ConsentBannerAuditV3 {
@@ -143,54 +138,8 @@ export function computeDarkPatternAuditV3(
       cmp: metrics.cmp,
       hasFirstLayerAccept: false,
       hasFirstLayerReject: false,
-      hasSettingsEntry: false,
-      clicksToAccept: null,
-      clicksToReject: null,
-      darkPatternFlags: [],
-      darkPatternScore: 0
+      hasSettingsEntry: false
     };
-  }
-
-  const flags: DarkPatternFlagV3[] = [];
-  let score = 0;
-
-  const clicksToAccept = metrics.hasFirstLayerAccept ? 1 : null;
-  const clicksToReject = metrics.hasFirstLayerReject
-    ? 1
-    : options?.secondLayerRejectFound
-      ? 2
-      : metrics.hasSettingsEntry
-        ? 2
-        : null;
-
-  if (metrics.hasFirstLayerAccept && !metrics.hasFirstLayerReject) {
-    flags.push("reject-hidden-in-settings");
-    score += 35;
-  }
-
-  if (clicksToAccept !== null && (clicksToReject === null || clicksToReject > clicksToAccept)) {
-    flags.push("asymmetric-clicks");
-    score += 20;
-  }
-
-  if (metrics.preTickedNonEssentialCount > 0) {
-    flags.push("pre-ticked-non-essential");
-    score += 25;
-  }
-
-  if (
-    metrics.acceptAreaPx !== null &&
-    metrics.rejectAreaPx !== null &&
-    metrics.rejectAreaPx > 0 &&
-    metrics.acceptAreaPx / metrics.rejectAreaPx >= 1.75
-  ) {
-    flags.push("prominence-asymmetry");
-    score += 15;
-  }
-
-  if (metrics.cookieWallDetected) {
-    flags.push("cookie-wall");
-    score += 20;
   }
 
   return {
@@ -199,10 +148,9 @@ export function computeDarkPatternAuditV3(
     hasFirstLayerAccept: metrics.hasFirstLayerAccept,
     hasFirstLayerReject: metrics.hasFirstLayerReject,
     hasSettingsEntry: metrics.hasSettingsEntry,
-    clicksToAccept,
-    clicksToReject,
-    darkPatternFlags: flags,
-    darkPatternScore: Math.min(100, score)
+    ...(options?.secondLayerRejectFound !== undefined
+      ? { secondLayerRejectDetected: options.secondLayerRejectFound }
+      : {})
   };
 }
 
@@ -450,11 +398,7 @@ export function emptyConsentSummaryV3(mode: ConsentModeV3): ConsentSummaryV3 {
       cmp: null,
       hasFirstLayerAccept: false,
       hasFirstLayerReject: false,
-      hasSettingsEntry: false,
-      clicksToAccept: null,
-      clicksToReject: null,
-      darkPatternFlags: [],
-      darkPatternScore: 0
+      hasSettingsEntry: false
     },
     interaction: {
       attempted: mode !== "observe",
