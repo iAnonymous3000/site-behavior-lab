@@ -6,10 +6,9 @@
  */
 
 import { sha256Hex } from "../../sha256";
-import { getContactIdentifierCategoriesV3 } from "../probes/beacons";
 import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "../scanner";
-import type { ScanReportV3 } from "../schema";
+import { getContactIdentifierCategoriesV3, type ScanReportV3 } from "../schema";
 
 export type SarifLevel = "error" | "warning" | "note";
 

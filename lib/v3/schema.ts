@@ -224,6 +224,21 @@ export type IdentifierCategoryV3 =
   | "gender"
   | "external_id";
 
+/** Only direct contact-data categories are labeled as personal-identifier fields. */
+export const CONTACT_IDENTIFIER_CATEGORIES: ReadonlySet<IdentifierCategoryV3> = new Set([
+  "email",
+  "phone",
+  "name",
+  "address"
+]);
+
+/** Filter identifier categories to contact data only (handles both new and stored reports). */
+export function getContactIdentifierCategoriesV3(
+  categories: readonly IdentifierCategoryV3[]
+): IdentifierCategoryV3[] {
+  return categories.filter((c) => CONTACT_IDENTIFIER_CATEGORIES.has(c));
+}
+
 export type GoogleConsentModeSignalV3 = {
   /** Raw `gcs` flag (e.g. "G111", "G100") when observed on GA4/Ads beacons. */
   gcs?: string;

@@ -10,7 +10,6 @@
  *     object reads.
  */
 
-import { getContactIdentifierCategoriesV3 } from "../probes/beacons";
 import { reportV3Digest } from "../redaction";
 import {
   buildReportHighlightsV3,
@@ -19,7 +18,7 @@ import {
   isPartialNetworkCoverageV3,
   isVisitMeasuredV3
 } from "../scanner/summary";
-import type { ScanReportV3 } from "../schema";
+import { getContactIdentifierCategoriesV3, type ScanReportV3 } from "../schema";
 import { pdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
 
 export type CloudflareBrowserRenderingConfig = {

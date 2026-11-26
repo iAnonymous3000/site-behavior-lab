@@ -8,10 +8,10 @@
  * probe coverage.
  */
 
-import { getContactIdentifierCategoriesV3 } from "../probes/beacons";
 import { extractAllArmEntitiesV3 } from "../scanner/summary";
-import type {
-  DiffComparabilityV3,
+import {
+  getContactIdentifierCategoriesV3,
+  type DiffComparabilityV3,
   DiffFamilyComparabilityV3,
   DiffFamilyNameV3,
   DiffInsufficientEvidenceItemV3,

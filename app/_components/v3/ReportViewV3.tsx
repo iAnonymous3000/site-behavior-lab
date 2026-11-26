@@ -16,7 +16,6 @@ import {
   rootInitiatorDomainV3,
   UNKNOWN_INITIATOR_KEY_V3
 } from "@/lib/v3/dev-mode";
-import { getContactIdentifierCategoriesV3 } from "@/lib/v3/probes/beacons";
 import {
   buildReportHighlightsV3,
   canCompareArmsV3,
@@ -24,7 +23,13 @@ import {
   isPartialNetworkCoverageV3,
   isVisitMeasuredV3
 } from "@/lib/v3/scanner/summary";
-import type { ProbeName, ScanArmV3, ScanPhaseName, ScanReportV3 } from "@/lib/v3/schema";
+import {
+  getContactIdentifierCategoriesV3,
+  type ProbeName,
+  type ScanArmV3,
+  type ScanPhaseName,
+  type ScanReportV3
+} from "@/lib/v3/schema";
 
 type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "policy";
 

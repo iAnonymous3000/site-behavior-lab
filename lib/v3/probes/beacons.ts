@@ -147,20 +147,7 @@ const IDENTIFIER_KEY_MAP: Readonly<Record<string, IdentifierCategoryV3>> = {
   address: "address"
 };
 
-/** Only direct contact-data categories are labeled as personal-identifier fields. */
-export const CONTACT_IDENTIFIER_CATEGORIES: ReadonlySet<IdentifierCategoryV3> = new Set([
-  "email",
-  "phone",
-  "name",
-  "address"
-]);
-
-/** Filter identifier categories to contact data only (handles both new and stored reports). */
-export function getContactIdentifierCategoriesV3(
-  categories: readonly IdentifierCategoryV3[]
-): IdentifierCategoryV3[] {
-  return categories.filter((c) => CONTACT_IDENTIFIER_CATEGORIES.has(c));
-}
+export { CONTACT_IDENTIFIER_CATEGORIES, getContactIdentifierCategoriesV3 } from "../schema";
 
 const FIELD_ORDER: readonly IdentifierCategoryV3[] = [
   "email",

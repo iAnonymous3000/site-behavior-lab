@@ -9,9 +9,9 @@
  */
 
 import { isTrackingCategoryV3 } from "../entity-catalog";
-import { getContactIdentifierCategoriesV3 } from "../probes/beacons";
-import type {
-  ArmSummaryV3,
+import {
+  getContactIdentifierCategoriesV3,
+  type ArmSummaryV3,
   BeaconEventSummaryV3,
   CnameCloakV3,
   ComparisonAxisV3,

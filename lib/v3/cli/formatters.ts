@@ -5,7 +5,6 @@
 
 import { sha256Hex } from "../../sha256";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
-import { getContactIdentifierCategoriesV3 } from "../probes/beacons";
 import {
   assertNoUnredactedSecretsV3,
   canonicalJsonV3,
@@ -20,7 +19,11 @@ import {
   isPartialNetworkCoverageV3,
   isVisitMeasuredV3
 } from "../scanner/summary";
-import { validateScanReportV3, type ScanReportV3 } from "../schema";
+import {
+  getContactIdentifierCategoriesV3,
+  validateScanReportV3,
+  type ScanReportV3
+} from "../schema";
 
 export type PolicyGateViolationV3 = {
   rule: string;
