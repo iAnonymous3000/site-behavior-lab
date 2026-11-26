@@ -32,20 +32,20 @@ import {
   canCompareArmsV3,
   extractAllArmEntitiesV3
 } from "./v3/scanner/summary";
-import { validateScanReportV3, type NetworkRequestV3, type ScanReportV3 } from "./v3/schema";
+import { validateScanReportV3, type NetworkRequestV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
+import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { renderTsxComponent } from "./v3-test-render";
 
 test("stored v3 reports with legacy dark-pattern scores and highlights render factual consent controls without scores, flags, or stored titles", async () => {
-  const reportPath = path.join(
-    process.cwd(),
-    "public",
-    "v3",
-    "reports",
-    "20261126-3d225e053b2d250434eabde46b050aa4.json"
-  );
-  const raw = readFileSync(reportPath, "utf8");
-  const stored = JSON.parse(raw) as ScanReportV3;
+  const stored = makeLegacyStoredReportV3();
+  const raw = JSON.stringify(stored);
+
+  // Confirm the synthetic legacy fixture actually carries the fields being stripped (never vacuous).
+  assert.equal((stored.leadArm.summary as Record<string, unknown>).darkPatternScore, 75);
+  assert.equal((stored.leadArm.consent.banner as Record<string, unknown>).darkPatternScore, 75);
+  assert.ok(Array.isArray((stored.leadArm.consent.banner as Record<string, unknown>).darkPatternFlags));
+  assert.ok(stored.highlights.some((h) => h.id === "consent-dark-patterns" && /75\/100/.test(h.title)));
 
   // Stored report still validates and verifies cleanly without rewriting bytes.
   assert.deepEqual(validateScanReportV3(stored), []);
@@ -117,15 +117,15 @@ test("stored v3 reports with legacy dark-pattern scores and highlights render fa
 });
 
 test("failed, partial, challenge, and Network.enable-failed visits never claim absence and qualify partial counts with at least", async (t) => {
-  // 1. Real stored partial report must print "at least" counts in highlights, print HTML, and CLI Markdown.
-  const partialPath = path.join(
-    process.cwd(),
-    "public",
-    "v3",
-    "reports",
-    "20261126-09ca3f4a390e57b404b9b8c36442fd37.json"
-  );
-  const partialReport = JSON.parse(readFileSync(partialPath, "utf8")) as ScanReportV3;
+  // 1. Partial stored report must print "at least" counts in highlights, print HTML, and CLI Markdown.
+  const partialReport = makeSyntheticReportV3({
+    reportId: "20261126-22223333444455556666777788889999"
+  });
+  partialReport.leadArm.probes.network = {
+    status: "partial",
+    reason: "request-cap-reached",
+    omittedCount: 12
+  };
   assert.equal(partialReport.leadArm.probes.network.status, "partial");
 
   const partialHighlights = buildReportHighlightsV3(partialReport.leadArm);
@@ -956,14 +956,24 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
   assert.deepEqual(meta.identifierCategories, ["email", "phone"], `Meta zip/gender must be excluded while email/phone stay: ${JSON.stringify(meta.identifierCategories)}`);
 
   // 2. Stored report with legacy non-contact categories (gender/external_id), policy gaps, and zero deltas
-  const reportPath = path.join(
-    process.cwd(),
-    "public",
-    "v3",
-    "reports",
-    "20261126-3d225e053b2d250434eabde46b050aa4.json"
-  );
-  const report = JSON.parse(readFileSync(reportPath, "utf8")) as ScanReportV3;
+  const report = makeSyntheticReportV3({
+    reportId: "20261126-33334444555566667777888899990000",
+    comparisonArms: [
+      makeSyntheticArmV3({
+        armId: "gpc-enabled",
+        label: "Global Privacy Control (Sec-GPC: 1)",
+        conditions: {
+          device: "desktop",
+          gpcEnabled: true,
+          shieldsMode: "off",
+          consentMode: "observe",
+          scrollCheck: true,
+          activeInputProbe: true,
+          policyCheck: false
+        }
+      })
+    ]
+  });
   report.leadArm.loadOutcome = "ok";
   report.leadArm.probes.network = { status: "complete" };
   report.leadArm.probes.beacons = { status: "complete" };

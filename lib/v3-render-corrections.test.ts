@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1145,4 +1146,27 @@ test("DeepCorpusSection uses example.com as its domain filter placeholder", () =
   });
   assert.doesNotMatch(html, /webmd\.com/i);
   assert.match(html, /placeholder="e\.g\. example\.com"/);
+});
+
+test("v3-accuracy-fixes legacy-report test passes with no public/v3 directory present", async () => {
+  const emptyCwd = await mkdtemp(path.join(tmpdir(), "sbl-no-public-v3-"));
+  try {
+    const compiledTest = path.resolve(__dirname, "v3-accuracy-fixes.test.js");
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const res = spawnSync(
+      process.execPath,
+      [
+        "--test",
+        "--test-name-pattern=stored v3 reports with legacy dark-pattern scores",
+        compiledTest
+      ],
+      { cwd: emptyCwd, env, encoding: "utf8" }
+    );
+    const combined = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
+    assert.equal(res.status, 0, `expected exit 0 without public/v3, got ${res.status}:\n${combined.slice(0, 600)}`);
+    assert.match(combined, /pass 1/);
+  } finally {
+    await rm(emptyCwd, { recursive: true, force: true });
+  }
 });
