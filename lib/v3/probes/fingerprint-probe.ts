@@ -101,24 +101,65 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       } catch {}
     }
 
-    // 1. Canvas & OffscreenCanvas
+    // 1. Canvas & OffscreenCanvas (per-canvas identity + distinct char count for exact script attribution)
+    const canvasMetaMap = new WeakMap();
+    let nextCanvasId = 1;
+    function getCanvasMeta(canvasObj) {
+      if (!canvasObj || typeof canvasObj !== "object") return { id: 0, chars: new Set(), textWrites: 0 };
+      let meta = canvasMetaMap.get(canvasObj);
+      if (!meta) {
+        meta = { id: nextCanvasId++, chars: new Set(), textWrites: 0 };
+        canvasMetaMap.set(canvasObj, meta);
+      }
+      return meta;
+    }
+    function recordCanvasText(ctx, textVal) {
+      const canvasObj = ctx && ctx.canvas ? ctx.canvas : null;
+      const meta = getCanvasMeta(canvasObj);
+      meta.textWrites += 1;
+      const str = String(textVal || "");
+      for (let i = 0; i < str.length && meta.chars.size < 64; i += 1) {
+        meta.chars.add(str[i]);
+      }
+      return {
+        cid: meta.id,
+        w: (canvasObj && canvasObj.width) || 0,
+        h: (canvasObj && canvasObj.height) || 0,
+        len: str.length,
+        distinct: meta.chars.size
+      };
+    }
+    function recordCanvasRead(canvasObj, w, h) {
+      const meta = getCanvasMeta(canvasObj);
+      return {
+        cid: meta.id,
+        w: w || 0,
+        h: h || 0,
+        distinct: meta.chars.size,
+        textWrites: meta.textWrites
+      };
+    }
     if (typeof HTMLCanvasElement !== "undefined") {
-      wrapMethod(HTMLCanvasElement.prototype, "toDataURL", "canvas.toDataURL", (el) => ({ w: el.width || 0, h: el.height || 0 }));
-      wrapMethod(HTMLCanvasElement.prototype, "toBlob", "canvas.toBlob", (el) => ({ w: el.width || 0, h: el.height || 0 }));
+      wrapMethod(HTMLCanvasElement.prototype, "toDataURL", "canvas.toDataURL", (el) => recordCanvasRead(el, el.width, el.height));
+      wrapMethod(HTMLCanvasElement.prototype, "toBlob", "canvas.toBlob", (el) => recordCanvasRead(el, el.width, el.height));
     }
     if (typeof OffscreenCanvas !== "undefined") {
-      wrapMethod(OffscreenCanvas.prototype, "convertToBlob", "offscreenCanvas.convertToBlob", (el) => ({ w: el.width || 0, h: el.height || 0 }));
+      wrapMethod(OffscreenCanvas.prototype, "convertToBlob", "offscreenCanvas.convertToBlob", (el) => recordCanvasRead(el, el.width, el.height));
     }
     if (typeof CanvasRenderingContext2D !== "undefined") {
-      wrapMethod(CanvasRenderingContext2D.prototype, "getImageData", "canvas2d.getImageData", (_ctx, args) => ({ w: Number(args[2]) || 0, h: Number(args[3]) || 0 }));
-      wrapMethod(CanvasRenderingContext2D.prototype, "fillText", "canvas2d.fillText", (_ctx, args) => ({ len: String(args[0] || "").length }));
-      wrapMethod(CanvasRenderingContext2D.prototype, "strokeText", "canvas2d.strokeText", (_ctx, args) => ({ len: String(args[0] || "").length }));
+      wrapMethod(CanvasRenderingContext2D.prototype, "getImageData", "canvas2d.getImageData", (ctx, args) =>
+        recordCanvasRead(ctx && ctx.canvas, Number(args[2]) || (ctx && ctx.canvas && ctx.canvas.width) || 0, Number(args[3]) || (ctx && ctx.canvas && ctx.canvas.height) || 0)
+      );
+      wrapMethod(CanvasRenderingContext2D.prototype, "fillText", "canvas2d.fillText", (ctx, args) => recordCanvasText(ctx, args[0]));
+      wrapMethod(CanvasRenderingContext2D.prototype, "strokeText", "canvas2d.strokeText", (ctx, args) => recordCanvasText(ctx, args[0]));
       wrapMethod(CanvasRenderingContext2D.prototype, "measureText", "canvas2d.measureText", (ctx, args) => ({ font: String(ctx.font || "").slice(0, 64), len: String(args[0] || "").length }));
     }
     if (typeof OffscreenCanvasRenderingContext2D !== "undefined") {
-      wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "getImageData", "offscreen2d.getImageData");
-      wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "fillText", "offscreen2d.fillText");
-      wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "strokeText", "offscreen2d.strokeText");
+      wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "getImageData", "offscreen2d.getImageData", (ctx, args) =>
+        recordCanvasRead(ctx && ctx.canvas, Number(args[2]) || (ctx && ctx.canvas && ctx.canvas.width) || 0, Number(args[3]) || (ctx && ctx.canvas && ctx.canvas.height) || 0)
+      );
+      wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "fillText", "offscreen2d.fillText", (ctx, args) => recordCanvasText(ctx, args[0]));
+      wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "strokeText", "offscreen2d.strokeText", (ctx, args) => recordCanvasText(ctx, args[0]));
       wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "measureText", "offscreen2d.measureText", (ctx) => ({ font: String(ctx.font || "").slice(0, 64) }));
     }
 
@@ -288,15 +329,32 @@ export function mergeReferenceFingerprintDetectionsV3(
 
   for (const ref of refDetections) {
     if (ref.kind === "canvas-fingerprinting") {
-      const matched = rawEvents.filter(
-        (e) =>
-          (e.api.startsWith("canvas.") ||
-            e.api.startsWith("canvas2d.") ||
-            e.api.startsWith("offscreenCanvas.") ||
-            e.api.startsWith("offscreen2d.")) &&
-          e.api !== "canvas2d.measureText" &&
-          e.api !== "offscreen2d.measureText"
-      );
+      const CANVAS_READ_APIS = new Set([
+        "canvas.toDataURL",
+        "canvas.toBlob",
+        "canvas2d.getImageData",
+        "offscreenCanvas.convertToBlob",
+        "offscreen2d.getImageData"
+      ]);
+      const qualifiedCids = new Set<number>();
+      for (const e of rawEvents) {
+        if (!CANVAS_READ_APIS.has(e.api)) continue;
+        const cid = Number(e.detail?.cid ?? 0);
+        const w = Number(e.detail?.w ?? 0);
+        const h = Number(e.detail?.h ?? 0);
+        const distinct = Number(e.detail?.distinct ?? 0);
+        const textWrites = Number(e.detail?.textWrites ?? 0);
+        if (cid > 0 && w >= 16 && h >= 16 && distinct >= 10 && textWrites >= 1) {
+          qualifiedCids.add(cid);
+        }
+      }
+      const matched =
+        qualifiedCids.size > 0
+          ? rawEvents.filter((e) => {
+              const cid = Number(e.detail?.cid ?? 0);
+              return cid > 0 && qualifiedCids.has(cid);
+            })
+          : [];
       const meta = collectRawEventMeta(matched);
       const inferredRealms: FingerprintRealmV3[] =
         meta.realms.length > 0
@@ -319,9 +377,25 @@ export function mergeReferenceFingerprintDetectionsV3(
         }
       });
     } else if (ref.kind === "canvas-font-fingerprinting") {
-      const matched = rawEvents.filter(
+      const measureEvents = rawEvents.filter(
         (e) => e.api === "canvas2d.measureText" || e.api === "offscreen2d.measureText"
       );
+      const fontsByScript = new Map<string, Set<string>>();
+      for (const e of measureEvents) {
+        if (!e.scriptDomain) continue;
+        const font = String(e.detail?.font ?? "");
+        if (!font) continue;
+        let set = fontsByScript.get(e.scriptDomain);
+        if (!set) {
+          set = new Set();
+          fontsByScript.set(e.scriptDomain, set);
+        }
+        set.add(font);
+      }
+      const qualifyingScripts = new Set(
+        [...fontsByScript.entries()].filter(([, fonts]) => fonts.size >= 20).map(([domain]) => domain)
+      );
+      const matched = measureEvents.filter((e) => e.scriptDomain !== null && qualifyingScripts.has(e.scriptDomain));
       const meta = collectRawEventMeta(matched);
       detections.push({
         kind: "canvas-font",
@@ -337,7 +411,14 @@ export function mergeReferenceFingerprintDetectionsV3(
         }
       });
     } else if (ref.kind === "webgl-fingerprinting") {
-      const matched = rawEvents.filter((e) => e.api.startsWith("webgl."));
+      const matched = rawEvents.filter((e) => {
+        if (e.api === "webgl.readPixels") return ref.evidence.readPixelsCalls > 0;
+        if (e.api === "webgl.getParameter") return ref.evidence.getParameterCalls > 0 && Number(e.detail?.param ?? 0) > 0;
+        if (e.api === "webgl.getSupportedExtensions") {
+          return ref.evidence.readApis.some((a) => /getSupportedExtensions/i.test(a));
+        }
+        return false;
+      });
       const meta = collectRawEventMeta(matched);
       detections.push({
         kind: "webgl",
@@ -353,7 +434,15 @@ export function mergeReferenceFingerprintDetectionsV3(
         }
       });
     } else if (ref.kind === "audio-fingerprinting") {
-      const matched = rawEvents.filter((e) => e.api.startsWith("audio."));
+      const matched = rawEvents.filter((e) => {
+        if (e.api === "audio.startRendering") return ref.evidence.offlineRenderCalls > 0;
+        if (e.api === "audio.createOscillator") return ref.evidence.oscillatorCalls > 0;
+        if (e.api === "audio.createDynamicsCompressor") return ref.evidence.compressorCalls > 0;
+        if (e.api === "audio.createAnalyser" || e.api === "audio.getFloatFrequencyData" || e.api === "audio.getByteFrequencyData") {
+          return ref.evidence.analyserCalls > 0;
+        }
+        return false;
+      });
       const meta = collectRawEventMeta(matched);
       detections.push({
         kind: "audio",
@@ -370,7 +459,12 @@ export function mergeReferenceFingerprintDetectionsV3(
         }
       });
     } else if (ref.kind === "webrtc-fingerprinting") {
-      const matched = rawEvents.filter((e) => e.api.startsWith("webrtc."));
+      const matched = rawEvents.filter((e) => {
+        if (e.api === "webrtc.RTCPeerConnection.createDataChannel") return ref.evidence.createDataChannelCalls > 0;
+        if (e.api === "webrtc.RTCPeerConnection.createOffer") return ref.evidence.createOfferCalls > 0;
+        if (e.api === "webrtc.RTCPeerConnection.setLocalDescription") return ref.evidence.setLocalDescriptionCalls > 0;
+        return false;
+      });
       const meta = collectRawEventMeta(matched);
       const refApis: string[] = [];
       if (ref.evidence.constructorCalls > 0) refApis.push("webrtc.RTCPeerConnection");

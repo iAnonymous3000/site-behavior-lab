@@ -430,13 +430,12 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
       (f) => f.kind === "canvas" || f.kind === "webgl" || f.kind === "audio" || f.kind === "webgpu" || f.kind === "mutation-observer-replay"
     );
     if (replayFp.length > 0) {
-      const scripts = [...new Set(replayFp.flatMap((f) => f.scriptDomains))];
       highlights.push({
         id: "fingerprinting-and-replay",
         severity: "high",
         category: "fingerprinting",
         title: `${replayFp.length} high-entropy fingerprinting or DOM-replay ${plural(replayFp.length, "signal")} observed`,
-        detail: `Detected ${replayFp.map((f) => f.kind).join(", ")} across ${[...new Set(replayFp.flatMap((f) => f.realms))].join(", ")}${scripts.length > 0 ? ` from ${scripts.slice(0, 4).join(", ")}` : ""}.`
+        detail: `Detected ${replayFp.map((f) => f.kind).join(", ")} across ${[...new Set(replayFp.flatMap((f) => f.realms))].join(", ")}.`
       });
     }
   }

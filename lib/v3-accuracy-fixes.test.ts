@@ -1357,6 +1357,94 @@ test("the typing test excludes sibling subdomains of the typed frame and reports
   assert.equal(mixedReport.leadArm.probes.keystrokes.reason, "input-readback-failed");
 });
 
+test("fingerprint script attribution never blames an unrelated benign script in the same API family", async (t) => {
+  const server = http.createServer((req, res) => {
+    if (req.url === "/benign.js") {
+      res.writeHead(200, { "content-type": "application/javascript; charset=utf-8" });
+      res.end(`(() => {
+        // Benign emoji feature check on a tiny canvas (<16x16, <10 chars) + benign RTCPeerConnection constructor
+        const c = document.createElement("canvas");
+        c.width = 12;
+        c.height = 12;
+        const ctx = c.getContext("2d");
+        ctx.fillText("ok", 1, 10);
+        c.toDataURL();
+        try { new RTCPeerConnection(); } catch {}
+      })();`);
+      return;
+    }
+    if (req.url === "/fp.js") {
+      res.writeHead(200, { "content-type": "application/javascript; charset=utf-8" });
+      res.end(`(() => {
+        // Real canvas fingerprint (>=16x16, >=10 distinct chars) + WebRTC data channel
+        const c = document.createElement("canvas");
+        c.width = 240;
+        c.height = 60;
+        const ctx = c.getContext("2d");
+        ctx.font = "16px sans-serif";
+        ctx.fillText("FingerprintPayload0123456789", 10, 30);
+        c.toDataURL();
+        try {
+          const pc = new RTCPeerConnection();
+          pc.createDataChannel("fp");
+        } catch {}
+      })();`);
+      return;
+    }
+    const port = (server.address() as { port: number }).port;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><head><title>Two Script FP Fixture</title></head><body>
+      <h1>Two Script FP Fixture</h1>
+      <script src="http://benign.localhost:${port}/benign.js"></script>
+      <script src="http://fp.localhost:${port}/fp.js"></script>
+    </body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 300,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+
+  const canvasDet = report.leadArm.fingerprinting.find((f) => f.kind === "canvas");
+  assert.ok(canvasDet, "expected real canvas fingerprint detection");
+  assert.equal(
+    canvasDet.scriptDomains.includes("benign.localhost"),
+    false,
+    `benign emoji canvas script must not be attributed to canvas fingerprint: ${JSON.stringify(canvasDet.scriptDomains)}`
+  );
+  assert.equal(canvasDet.scriptDomains.includes("fp.localhost"), true);
+
+  const rtcDet = report.leadArm.fingerprinting.find((f) => f.kind === "webrtc");
+  assert.ok(rtcDet, "expected real WebRTC fingerprint detection");
+  assert.equal(
+    rtcDet.scriptDomains.includes("benign.localhost"),
+    false,
+    `benign RTCPeerConnection constructor script must not be attributed: ${JSON.stringify(rtcDet.scriptDomains)}`
+  );
+  assert.equal(rtcDet.scriptDomains.includes("fp.localhost"), true);
+
+  const fpHighlight = buildReportHighlightsV3(report.leadArm).find((h) => h.id === "fingerprinting-and-replay");
+  assert.ok(fpHighlight, "expected fingerprinting highlight");
+  assert.doesNotMatch(fpHighlight.detail, /benign\.localhost| from /i);
+});
+
 
 
 
