@@ -23,6 +23,9 @@ import {
   DedicatedWorkerWitness,
   devtoolsBrowserWebSocketUrl,
   openDevtoolsBrowserChannel,
+  type AttachedWorker,
+  type DevtoolsChannel,
+  type DevtoolsEvent,
   type WorkerRealmInstaller
 } from "../../devtools-worker-channel";
 import { partyKey } from "../../domain-utils";
@@ -72,7 +75,7 @@ import type {
   ScanArmV3,
   ScanPhaseRecordV3
 } from "../schema";
-import { CdpSessionCollectorV3 } from "./cdp-session";
+import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS } from "./cdp-session";
 import { buildArmSummaryV3 } from "./summary";
 
 type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
@@ -275,12 +278,26 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     const page = await context.newPage();
+    collector = new CdpSessionCollectorV3({
+      page,
+      context,
+      firstPartyHost,
+      shieldsMode: options.conditions.shieldsMode,
+      adblockEngine: options.adblockEngine,
+      startedAtEpochMs: startedAt,
+      maxRequests: options.maxRequests
+    });
+
     const dedicatedWorkerWitness = new DedicatedWorkerWitness();
     page.on("worker", (worker) => {
       dedicatedWorkerWitness.observe(worker.url());
     });
+    const workerNetworkInstaller = new WorkerNetworkCaptureInstallerV3(collector);
     const fingerprintWorkerInstaller = new FingerprintWorkerRealmInstaller(firstPartyReg);
-    const workerRealmInstallers: WorkerRealmInstaller[] = [fingerprintWorkerInstaller];
+    const workerRealmInstallers: WorkerRealmInstaller[] = [
+      workerNetworkInstaller,
+      fingerprintWorkerInstaller
+    ];
     if (typeof options.devtoolsPort === "number" && options.devtoolsPort > 0) {
       try {
         workerRealmSession = await establishWorkerRealmSessionV3(
@@ -293,16 +310,6 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         workerRealmSession = null;
       }
     }
-
-    collector = new CdpSessionCollectorV3({
-      page,
-      context,
-      firstPartyHost,
-      shieldsMode: options.conditions.shieldsMode,
-      adblockEngine: options.adblockEngine,
-      startedAtEpochMs: startedAt,
-      maxRequests: options.maxRequests
-    });
 
     const cdpAttached = await collector.attach();
     if (!cdpAttached) {
@@ -655,7 +662,18 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // Build network, beacons, websockets, service workers, fingerprinting
     const network = collector.buildNetworkRequests(finalUrl);
     const omittedRequests = collector.getOmittedRequestCount();
-    const observedWorkers = collector.getObservedWorkerCount();
+    const dedicatedWorkersObserved = Math.max(
+      dedicatedWorkerWitness.count(),
+      collector.getObservedDedicatedWorkerCount()
+    );
+    const sharedWorkersObserved =
+      (workerRealmSession?.discoveredSharedWorkerCount() ?? 0) + collector.getObservedSharedWorkerCount();
+    const serviceWorkersObserved = collector.getObservedServiceWorkerCount();
+    const hasUnobservedWorkers = workerNetworkInstaller.hasUnobservedWorkerTraffic({
+      dedicatedWitnessCount: dedicatedWorkersObserved,
+      sharedWorkerCount: sharedWorkersObserved,
+      serviceWorkerCount: serviceWorkersObserved
+    });
     if (omittedRequests > 0 && probes.network.status !== "unavailable") {
       probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: omittedRequests };
       if (probes.beacons.status === "complete") {
@@ -667,7 +685,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       if (probes.keystrokes.status === "complete") {
         probes.keystrokes = { status: "partial", reason: "request-cap-reached" };
       }
-    } else if (observedWorkers > 0 && probes.network.status === "complete") {
+    } else if (hasUnobservedWorkers && probes.network.status === "complete") {
       probes.network = { status: "partial", reason: "worker-requests-unobserved" };
       if (probes.beacons.status === "complete") {
         probes.beacons = { status: "partial", reason: "worker-requests-unobserved" };
@@ -965,6 +983,76 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     if (workerRealmSession) workerRealmSession.close();
     if (collector) await collector.detach();
     await context.close().catch(() => {});
+  }
+}
+
+class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {
+  readonly workerKinds = ["dedicated"] as const;
+  private readonly collector: CdpSessionCollectorV3;
+  private readonly capturedSessions = new Set<string>();
+  private readonly liveCapturedSessions = new Set<string>();
+  private readonly failedSessions = new Set<string>();
+  private channelLostWithLiveWorker = false;
+
+  constructor(collector: CdpSessionCollectorV3) {
+    this.collector = collector;
+  }
+
+  async install(worker: AttachedWorker, channel: DevtoolsChannel): Promise<void> {
+    if (worker.kind !== "dedicated") return;
+    if (!worker.waitingForDebugger) {
+      this.failedSessions.add(worker.sessionId);
+      return;
+    }
+    try {
+      await channel.send(
+        "Network.enable",
+        { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS },
+        worker.sessionId
+      );
+      if (worker.released) {
+        this.failedSessions.add(worker.sessionId);
+        return;
+      }
+      this.capturedSessions.add(worker.sessionId);
+      if (!worker.detached) this.liveCapturedSessions.add(worker.sessionId);
+    } catch {
+      this.failedSessions.add(worker.sessionId);
+    }
+  }
+
+  concluded(worker: AttachedWorker): void {
+    if (worker.kind !== "dedicated") return;
+    if (!this.capturedSessions.has(worker.sessionId) && !worker.detachedWhilePaused) {
+      this.failedSessions.add(worker.sessionId);
+    }
+  }
+
+  onEvent(event: DevtoolsEvent): void {
+    if (event.method === "Target.detachedFromTarget") {
+      const sid = typeof event.params.sessionId === "string" ? event.params.sessionId : "";
+      if (sid) this.liveCapturedSessions.delete(sid);
+      return;
+    }
+    if (!event.sessionId || !this.capturedSessions.has(event.sessionId)) return;
+    if (!event.method.startsWith("Network.")) return;
+    this.collector.handleWorkerNetworkEvent(event.sessionId, "dedicated", event.method, event.params);
+  }
+
+  onChannelClosed(): void {
+    if (this.liveCapturedSessions.size > 0) {
+      this.channelLostWithLiveWorker = true;
+    }
+  }
+
+  hasUnobservedWorkerTraffic(counts: {
+    dedicatedWitnessCount: number;
+    sharedWorkerCount: number;
+    serviceWorkerCount: number;
+  }): boolean {
+    if (counts.sharedWorkerCount > 0 || counts.serviceWorkerCount > 0) return true;
+    if (this.failedSessions.size > 0 || this.channelLostWithLiveWorker) return true;
+    return this.capturedSessions.size < counts.dedicatedWitnessCount;
   }
 }
 

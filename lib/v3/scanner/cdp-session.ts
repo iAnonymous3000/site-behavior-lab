@@ -1,8 +1,10 @@
 /**
- * Page-level CDP session collector for Site Behavior Lab v3.
+ * Page-level and dedicated-worker CDP telemetry collector for Site Behavior Lab v3.
  *
- * Uses one Playwright page `CDPSession` to observe:
- *  - Page network requests, redirects, allowlisted headers, and initiator call stacks
+ * Uses one Playwright page `CDPSession` plus optional flat-protocol DevTools
+ * `Network.enable` sessions on paused dedicated worker targets to observe:
+ *  - Page and dedicated-worker network requests, redirects, allowlisted headers,
+ *    and initiator call stacks
  *  - WebSocket connections, frame counts, byte totals, and transient outgoing
  *    frames for the typing test
  *  - Service Worker registrations (`ServiceWorker.workerRegistrationUpdated` /
@@ -11,10 +13,10 @@
  *  - CDP `IndexedDB` and `CacheStorage` inventories across accessible frame origins
  *  - Document and Playwright-accessible worker telemetry snapshots
  *
- * Child worker targets (Dedicated Workers, SharedWorkers, Service Workers) do
- * not get separate `Network.enable` sessions here; when any worker attaches
- * during a visit, `getObservedWorkerCount()` reports it so the scanner marks
- * network coverage partial (`worker-requests-unobserved`).
+ * SharedWorkers, Service Workers, and any dedicated worker whose flat-protocol
+ * `Network.enable` attach could not complete before its first statement are
+ * reported as unobserved so the scanner marks network coverage partial
+ * (`worker-requests-unobserved`).
  */
 
 import type { BrowserContext, CDPSession, Page } from "playwright";
@@ -48,7 +50,7 @@ export const MAX_V3_REQUESTS = 1_500;
 export const MAX_V3_WEBSOCKETS = 64;
 export const MAX_V3_COOKIES = 500;
 export const MAX_V3_STORAGE = 1_000;
-const MAX_TRANSIENT_BODY_CHARS = 64_000;
+export const MAX_TRANSIENT_BODY_CHARS = 64_000;
 const MAX_TOTAL_POST_DATA_BYTES = 12 * 1024 * 1024;
 const FRAME_EVAL_TIMEOUT_MS = 5_000;
 
@@ -151,7 +153,9 @@ export class CdpSessionCollectorV3 {
   private readonly swScopeByRegistrationId = new Map<string, string>();
   private readonly serviceWorkers = new Map<string, ServiceWorkerRecordV3>();
   private readonly attachedWorkers = new Map<string, AttachedWorkerSession>();
-  private observedWorkerCount = 0;
+  private observedDedicatedWorkerCount = 0;
+  private observedSharedWorkerCount = 0;
+  private observedServiceWorkerCount = 0;
   private readonly workerTelemetry: RawFingerprintEventV3[] = [];
   private readonly firstSeenCookiePhase = new Map<string, ScanPhaseName>();
   private readonly firstSeenStoragePhase = new Map<string, ScanPhaseName>();
@@ -304,7 +308,70 @@ export class CdpSessionCollectorV3 {
   }
 
   getObservedWorkerCount(): number {
-    return this.observedWorkerCount + this.serviceWorkers.size;
+    return (
+      this.observedDedicatedWorkerCount +
+      this.observedSharedWorkerCount +
+      this.observedServiceWorkerCount +
+      this.serviceWorkers.size
+    );
+  }
+
+  getObservedDedicatedWorkerCount(): number {
+    return this.observedDedicatedWorkerCount;
+  }
+
+  getObservedSharedWorkerCount(): number {
+    return this.observedSharedWorkerCount;
+  }
+
+  getObservedServiceWorkerCount(): number {
+    return this.observedServiceWorkerCount + this.serviceWorkers.size;
+  }
+
+  /**
+   * Ingest a `Network.*` CDP event emitted from an attached worker session on
+   * the flat-protocol DevTools worker channel, namespacing `requestId` by
+   * `sessionId` so worker requests never collide with page requests.
+   */
+  handleWorkerNetworkEvent(
+    sessionId: string,
+    workerType: "dedicated" | "shared" | "service",
+    method: string,
+    params: Record<string, unknown>
+  ): void {
+    const rawReqId = params.requestId;
+    const scopedParams =
+      typeof rawReqId === "string" && rawReqId.length > 0
+        ? { ...params, requestId: `${sessionId}:${rawReqId}` }
+        : params;
+
+    if (method === "Network.requestWillBeSent") {
+      this.onRequestWillBeSent(scopedParams, workerType);
+    } else if (method === "Network.requestWillBeSentExtraInfo") {
+      this.onRequestExtraInfo(scopedParams);
+    } else if (method === "Network.responseReceived") {
+      this.onResponseReceived(scopedParams);
+    } else if (method === "Network.responseReceivedExtraInfo") {
+      this.onResponseExtraInfo(scopedParams);
+    } else if (method === "Network.loadingFinished") {
+      this.onLoadingFinished(scopedParams);
+    } else if (method === "Network.loadingFailed") {
+      const id = String(scopedParams.requestId ?? "");
+      const entry = this.requestsByCdpId.get(id);
+      if (entry && this.shieldsMode !== "off" && this.blockedUrlSet.has(entry.rawUrl)) {
+        entry.blockedByRoute = true;
+      }
+    } else if (method === "Network.webSocketCreated") {
+      this.onWebSocketCreated(scopedParams);
+    } else if (method === "Network.webSocketFrameSent") {
+      this.onWebSocketFrame(scopedParams, "sent");
+    } else if (method === "Network.webSocketFrameReceived") {
+      this.onWebSocketFrame(scopedParams, "received");
+    } else if (method === "Network.webSocketClosed") {
+      const id = String(scopedParams.requestId ?? "");
+      const ws = this.websocketsById.get(id);
+      if (ws) ws.closedAtMs = Math.max(0, Date.now() - this.startedAtEpochMs);
+    }
   }
 
   async attach(): Promise<boolean> {
@@ -344,7 +411,9 @@ export class CdpSessionCollectorV3 {
     ) => {
       if (this.instrumentedWorkers.has(worker)) return;
       this.instrumentedWorkers.add(worker);
-      this.observedWorkerCount += 1;
+      if (realm === "dedicated-worker") this.observedDedicatedWorkerCount += 1;
+      else if (realm === "shared-worker") this.observedSharedWorkerCount += 1;
+      else if (realm === "service-worker") this.observedServiceWorkerCount += 1;
       void worker.evaluate(buildFingerprintInitScriptV3(realm)).catch(() => {});
     };
 
@@ -388,7 +457,8 @@ export class CdpSessionCollectorV3 {
             : type === "service_worker"
               ? "service-worker"
               : "dedicated-worker";
-        this.observedWorkerCount += 1;
+        if (type === "shared_worker") this.observedSharedWorkerCount += 1;
+        else if (type === "service_worker") this.observedServiceWorkerCount += 1;
         this.attachedWorkers.set(sessionId, { sessionId, targetType: type, realm });
       }
     });
@@ -482,7 +552,10 @@ export class CdpSessionCollectorV3 {
     }
   }
 
-  private onRequestWillBeSent(params: Record<string, unknown>): void {
+  private onRequestWillBeSent(
+    params: Record<string, unknown>,
+    workerType?: "dedicated" | "shared" | "service"
+  ): void {
     const requestId = String(params.requestId ?? "");
     const req = params.request as Record<string, unknown> | undefined;
     const rawUrl = typeof req?.url === "string" ? req.url : "";
@@ -547,7 +620,11 @@ export class CdpSessionCollectorV3 {
       redirectChain: [],
       responseHeaders: {},
       requestHeaders: extractAllowlistedRequestHeaders(headers),
-      initiator: parseInitiator(params.initiator, frameId),
+      initiator: (() => {
+        const parsed = parseInitiator(params.initiator, frameId);
+        if (!workerType) return parsed;
+        return parsed ? { ...parsed, workerType } : { type: "other" as const, workerType };
+      })(),
       rawPostData,
       rawContentType: headers["content-type"] ?? null,
       rawContentEncoding: headers["content-encoding"] ?? null,

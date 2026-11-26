@@ -254,7 +254,7 @@ test("v3 failure fixture: Brave Shields blocked route stops tracker requests and
   }
 });
 
-test("v3 failure fixture: worker request marks network coverage partial when worker attaches", async (t) => {
+test("v3 failure fixture: unattached worker marks network coverage partial while attached worker requests are captured", async (t) => {
   let workerFetched = false;
   const fixture = await startFixtureServer((req, res) => {
     if (req.url === "/worker.js") {
@@ -275,12 +275,15 @@ test("v3 failure fixture: worker request marks network coverage partial when wor
     </body></html>`);
   });
 
+  const plainBrowser = await chromium.launch({ headless: true });
   t.after(async () => {
+    await plainBrowser.close();
     await closeSharedBrowserV3();
     await fixture.close();
   });
 
-  const report = await scanSiteV3(
+  // 1. Default shared browser captures dedicated worker requests cleanly.
+  const capturedReport = await scanSiteV3(
     {
       url: `http://127.0.0.1:${fixture.port}/`,
       scrollCheck: false,
@@ -289,13 +292,27 @@ test("v3 failure fixture: worker request marks network coverage partial when wor
     },
     { allowLoopbackFixture: true, passiveDwellMs: 450, resolveCnameChain: NO_CNAME }
   );
-
-  assert.deepEqual(validateScanReportV3(report), []);
+  assert.deepEqual(validateScanReportV3(capturedReport), []);
   assert.equal(workerFetched, true);
-  assert.equal(report.leadArm.probes.network.status, "partial");
-  assert.equal(report.leadArm.probes.network.reason, "worker-requests-unobserved");
-  assert.equal(report.leadArm.probes.beacons.status, "partial");
-  assert.equal(report.leadArm.probes.cname.status, "partial");
+  assert.ok(capturedReport.leadArm.network.some((r) => r.url.includes("/from-worker")));
+  assert.equal(capturedReport.leadArm.probes.network.status, "complete");
+
+  // 2. Without a DevTools worker channel, worker requests are unobserved and dependent probes mark partial.
+  const unobservedReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { browser: plainBrowser, allowLoopbackFixture: true, passiveDwellMs: 450, resolveCnameChain: NO_CNAME }
+  );
+
+  assert.deepEqual(validateScanReportV3(unobservedReport), []);
+  assert.equal(unobservedReport.leadArm.probes.network.status, "partial");
+  assert.equal(unobservedReport.leadArm.probes.network.reason, "worker-requests-unobserved");
+  assert.equal(unobservedReport.leadArm.probes.beacons.status, "partial");
+  assert.equal(unobservedReport.leadArm.probes.cname.status, "partial");
 });
 
 test("v3 failure fixture: second-layer modal with only a save button is never treated as reject-all", async (t) => {

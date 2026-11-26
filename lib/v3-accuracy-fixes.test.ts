@@ -1445,6 +1445,86 @@ test("fingerprint script attribution never blames an unrelated benign script in 
   assert.doesNotMatch(fpHighlight.detail, /benign\.localhost| from /i);
 });
 
+test("dedicated worker network requests are captured so comparisons stay intact, while unattached workers still mark network partial", async (t) => {
+  let workerHits = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/net-worker.js") {
+      res.writeHead(200, { "content-type": "application/javascript; charset=utf-8" });
+      res.end(`fetch("/from-dedicated-worker").then(() => postMessage("ok")).catch(() => postMessage("err"));`);
+      return;
+    }
+    if (req.url === "/from-dedicated-worker") {
+      workerHits += 1;
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><head><title>Worker Network Fixture</title></head><body>
+      <h1>Worker Network Fixture</h1>
+      <script>
+        const w = new Worker("/net-worker.js");
+        w.onmessage = () => { window.__workerNetDone = true; };
+      </script>
+    </body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const baseUrl = `http://127.0.0.1:${addr.port}/`;
+  const plainBrowser = await chromium.launch({ headless: true });
+
+  t.after(async () => {
+    await plainBrowser.close();
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  // 1. Default shared browser attaches to paused dedicated worker targets, captures /from-dedicated-worker,
+  //    keeps network coverage complete, and preserves comparison deltas.
+  const report = await scanSiteV3(
+    {
+      url: baseUrl,
+      comparisons: ["gpc"],
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 500,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  assert.ok(workerHits >= 2, `expected both arms to fetch /from-dedicated-worker, got ${workerHits}`);
+  const workerReq = report.leadArm.network.find((r) => r.url.includes("/from-dedicated-worker"));
+  assert.ok(workerReq, "expected /from-dedicated-worker to be captured in leadArm.network");
+  assert.equal(workerReq.initiator?.workerType, "dedicated");
+  assert.equal(report.leadArm.probes.network.status, "complete");
+  assert.equal(report.comparisons.length, 1, "comparison delta should remain available when worker requests are captured");
+
+  // 2. When a browser exposes no DevTools worker channel, worker traffic cannot be captured and network stays partial.
+  const fallback = await scanSiteV3(
+    {
+      url: baseUrl,
+      comparisons: ["gpc"],
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    {
+      browser: plainBrowser,
+      allowLoopbackFixture: true,
+      passiveDwellMs: 500,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  assert.equal(fallback.leadArm.probes.network.status, "partial");
+  assert.equal(fallback.leadArm.probes.network.reason, "worker-requests-unobserved");
+  assert.equal(fallback.comparisons.length, 0);
+});
+
 
 
 
