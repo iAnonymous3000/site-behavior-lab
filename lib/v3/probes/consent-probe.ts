@@ -272,6 +272,8 @@ export async function readAllConsentApisInPage(timeoutMs = 1200): Promise<RawCon
   return { tcf, gpp, usp };
 }
 
+export const CONSENT_POST_CLICK_SETTLE_MS = 300;
+
 /**
  * Pure interpreter mapping observed CMP APIs, Google Consent Mode beacons,
  * and CMP cookie values (read transiently in memory, never persisted) into
@@ -280,6 +282,8 @@ export async function readAllConsentApisInPage(timeoutMs = 1200): Promise<RawCon
 export function evaluateConsentVerificationV3(input: {
   mode: ConsentModeV3;
   clicked: boolean;
+  clickedAtMs?: number;
+  settleMs?: number;
   apis: RawConsentApisSnapshotV3;
   googleConsentMode: readonly GoogleConsentModeSignalV3[];
   rawCmpCookies: readonly { name: string; value: string }[];
@@ -341,10 +345,16 @@ export function evaluateConsentVerificationV3(input: {
     }
   }
 
-  // 5. Consistency verdict against requested action (judge ONLY post-click GCM signals)
+  // 5. Consistency verdict against requested action (judge ONLY post-click settled GCM signals)
+  const settleMs = input.settleMs ?? CONSENT_POST_CLICK_SETTLE_MS;
   const relevantGcm =
     input.mode !== "observe" && input.clicked
-      ? input.googleConsentMode.filter((gcm) => gcm.phase !== "passive-load")
+      ? input.googleConsentMode.filter((gcm) => {
+          if (typeof input.clickedAtMs === "number" && typeof gcm.startedAtMs === "number") {
+            return gcm.startedAtMs >= input.clickedAtMs + settleMs;
+          }
+          return gcm.phase !== "passive-load";
+        })
       : input.googleConsentMode;
 
   let consistency: ConsentVerificationV3["consistency"] = "unavailable";

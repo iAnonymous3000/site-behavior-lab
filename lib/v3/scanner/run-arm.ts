@@ -47,6 +47,7 @@ import {
 } from "../probes/cname-probe";
 import {
   CMP_RULES_V3,
+  CONSENT_POST_CLICK_SETTLE_MS,
   buildConsentBannerFactsV3,
   detectCmpFromDomainsAndCookies,
   emptyConsentSummaryV3,
@@ -464,7 +465,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     collector.setPhase("consent-choice");
     if (loadOutcome === "ok" && !deadlineExceeded) {
       try {
-        consent = await runConsentPhaseInPage(page, options.conditions.consentMode);
+        consent = await runConsentPhaseInPage(page, options.conditions.consentMode, startedAt);
         if (consent.interaction.clicked) {
           await sleep(1_200);
           await collector.snapshotPhaseState();
@@ -709,7 +710,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     if (collected.omittedStorage > 0) {
       probes.storage = { status: "partial", reason: "storage-cap-reached", omittedCount: collected.omittedStorage };
     }
-    const beacons = summarizeBeaconEventsV3(collector.buildBeaconInputs());
+    const beaconInputs = collector.buildBeaconInputs();
+    const beacons = summarizeBeaconEventsV3(beaconInputs);
     const websockets = collector.buildWebSockets();
     const serviceWorkers = collector.buildServiceWorkers();
     const workerReadout = fingerprintWorkerInstaller.readout({
@@ -798,10 +800,19 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       return merged.sort((a, b) => a.domain.localeCompare(b.domain) || a.transport.localeCompare(b.transport));
     })();
 
-    // Complete consent verification with post-click Google Consent Mode signals & CMP cookies
-    const allGcm = consent.interaction.clicked
-      ? beacons.flatMap((b) => b.consentModeSignals.filter((sig) => sig.phase !== "passive-load"))
-      : beacons.flatMap((b) => b.consentModeSignals);
+    // Complete consent verification with post-click settled Google Consent Mode signals & CMP cookies
+    const allGcm =
+      consent.interaction.clicked && typeof consent.interaction.clickedAtMs === "number"
+        ? summarizeBeaconEventsV3(
+            beaconInputs.filter(
+              (b) =>
+                typeof b.startedAtMs === "number" &&
+                b.startedAtMs >= consent.interaction.clickedAtMs! + CONSENT_POST_CLICK_SETTLE_MS
+            )
+          ).flatMap((b) => b.consentModeSignals)
+        : consent.interaction.clicked
+          ? beacons.flatMap((b) => b.consentModeSignals.filter((sig) => sig.phase !== "passive-load"))
+          : beacons.flatMap((b) => b.consentModeSignals);
     if (!consent.banner.cmp) {
       consent.banner.cmp = detectCmpFromDomainsAndCookies(
         network.map((r) => r.domain),
@@ -811,6 +822,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     consent.verification = evaluateConsentVerificationV3({
       mode: options.conditions.consentMode,
       clicked: consent.interaction.clicked,
+      clickedAtMs: consent.interaction.clickedAtMs,
       apis: consentApis,
       googleConsentMode: allGcm,
       rawCmpCookies: collected.rawCmpCookies
@@ -1117,7 +1129,11 @@ async function runBoundedScroll(page: Page, dwellMs: number): Promise<void> {
   await sleep(Math.min(dwellMs, 1_500));
 }
 
-async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"]): Promise<ConsentSummaryV3> {
+async function runConsentPhaseInPage(
+  page: Page,
+  mode: ConsentSummaryV3["mode"],
+  armStartedAt: number
+): Promise<ConsentSummaryV3> {
   const result = emptyConsentSummaryV3(mode);
   const rules = CMP_RULES_V3.map((r) => ({
     cmp: r.cmp,
@@ -1134,6 +1150,7 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
   let inspect: {
     metrics: BannerInspectionMetricsV3;
     clicked: boolean;
+    clickedAtEpochMs?: number;
     layer: 1 | 2 | null;
     selector?: string;
     matchedText?: string;
@@ -1175,10 +1192,17 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
             return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
           };
 
-          const findFirst = (selectors: string[]): { el: HTMLElement; selector: string } | null => {
+          const buttonLabel = (el: HTMLElement): string =>
+            (el.innerText || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+
+          const NON_REJECT_LABEL_RE =
+            /^(more options|options|settings|manage|manage options|manage preferences|manage cookies|customize|preferences|save|save\s*&\s*exit|save and exit|save preferences|save settings|save choices|confirm|confirm my choices|confirm choices|accept|accept all|agree|allow all)$/i;
+          const SETTINGS_LABEL_RE = /(more options|options|settings|manage|customize|preferences)/i;
+
+          const findFirst = (selectors: string[]): { el: HTMLElement; selector: string; text: string } | null => {
             for (const sel of selectors) {
               for (const el of queryAllRoots(sel)) {
-                if (isVisible(el)) return { el, selector: sel };
+                if (isVisible(el)) return { el, selector: sel, text: buttonLabel(el) };
               }
             }
             return null;
@@ -1198,7 +1222,15 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
               cmp = rule.cmp;
               matchedRule = rule;
               if (a) acceptMatch = a;
-              if (r) rejectMatch = r;
+              if (r) {
+                if (r.text && NON_REJECT_LABEL_RE.test(r.text)) {
+                  if (!s && SETTINGS_LABEL_RE.test(r.text)) {
+                    settingsMatch = r;
+                  }
+                } else {
+                  rejectMatch = r;
+                }
+              }
               if (s) settingsMatch = s;
               break;
             }
@@ -1207,12 +1239,12 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
           // Generic fallback across visible buttons inside consent-like containers
           if (!acceptMatch && !rejectMatch) {
             const ACCEPT_RE = /^(accept all|accept cookies|allow all|agree|i agree|got it|accept|yes, i'm happy|i'm ok with that)$/i;
-            const REJECT_RE = /^(reject all|decline all|deny all|refuse all|reject|decline|necessary only|essential only)$/i;
-            const SETTINGS_RE = /^(cookie settings|manage preferences|manage cookies|manage my cookies|customize|preferences|options|settings)$/i;
+            const REJECT_RE = /^(reject all|decline all|deny all|refuse all|reject|decline|disagree|necessary only|essential only)$/i;
+            const SETTINGS_RE = /^(cookie settings|manage preferences|manage cookies|manage my cookies|more options|customize|preferences|options|settings)$/i;
             const buttons = queryAllRoots("button, a[role='button'], input[type='button']").slice(0, 200);
             for (const btn of buttons) {
               if (!isVisible(btn)) continue;
-              const text = (btn.innerText || btn.getAttribute("aria-label") || "").trim();
+              const text = buttonLabel(btn);
               if (!text || text.length > 48) continue;
               const container =
                 btn.closest("[id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='sp_message' i], [role='dialog']") ??
@@ -1228,6 +1260,7 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
           const detected = Boolean(acceptMatch || rejectMatch || settingsMatch);
 
           let clicked = false;
+          let clickedAtEpochMs: number | undefined;
           let layer: 1 | 2 | null = null;
           let selector: string | undefined;
           let matchedText: string | undefined;
@@ -1236,6 +1269,7 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
           if (arg.mode === "accept-all" && acceptMatch) {
             acceptMatch.el.click();
             clicked = true;
+            clickedAtEpochMs = Date.now();
             layer = 1;
             selector = acceptMatch.selector;
             matchedText = acceptMatch.text;
@@ -1243,6 +1277,7 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
             if (rejectMatch) {
               rejectMatch.el.click();
               clicked = true;
+              clickedAtEpochMs = Date.now();
               layer = 1;
               selector = rejectMatch.selector;
               matchedText = rejectMatch.text;
@@ -1263,6 +1298,7 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
           return {
             metrics,
             clicked,
+            clickedAtEpochMs,
             layer,
             selector,
             matchedText,
@@ -1291,6 +1327,7 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
 
   let secondLayerRejectFound = false;
   let finalClicked = inspect.clicked;
+  let finalClickedAtEpochMs = inspect.clickedAtEpochMs;
   let finalLayer: 1 | 2 | null = inspect.layer;
   let finalSelector = inspect.selector;
   let finalMatchedText = inspect.matchedText;
@@ -1315,32 +1352,54 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
           const r = el.getBoundingClientRect();
           return r.width >= 10 && r.height >= 10 && window.getComputedStyle(el).display !== "none";
         };
+        const buttonLabel = (el: HTMLElement): string =>
+          (el.innerText || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+        const NON_REJECT_LABEL_RE =
+          /^(more options|options|settings|manage|manage options|manage preferences|manage cookies|customize|preferences|save|save\s*&\s*exit|save and exit|save preferences|save settings|save choices|confirm|confirm my choices|confirm choices|accept|accept all|agree|allow all)$/i;
         for (const sel of selectors) {
           for (const el of queryAllRoots(sel)) {
-            if (isVisible(el)) {
-              el.click();
-              return { clicked: true, selector: sel, matchedText: undefined as string | undefined };
-            }
+            if (!isVisible(el)) continue;
+            const text = buttonLabel(el);
+            if (text && NON_REJECT_LABEL_RE.test(text)) continue;
+            el.click();
+            return {
+              clicked: true,
+              clickedAtEpochMs: Date.now() as number | undefined,
+              selector: sel as string | undefined,
+              matchedText: (text || undefined) as string | undefined
+            };
           }
         }
-        const EXPLICIT_REJECT = /^(reject all|refuse all|decline all|deny all|reject non-essential|necessary only|essential only)$/i;
+        const EXPLICIT_REJECT =
+          /^(reject all|refuse all|decline all|deny all|disagree|disagree to all|reject non-essential|necessary only|essential only)$/i;
         for (const btn of queryAllRoots("button").slice(0, 150)) {
           if (!isVisible(btn)) continue;
-          const text = (btn.innerText || "").trim();
+          const text = buttonLabel(btn);
           if (EXPLICIT_REJECT.test(text)) {
             btn.click();
-            return { clicked: true, selector: undefined as string | undefined, matchedText: text };
+            return {
+              clicked: true,
+              clickedAtEpochMs: Date.now() as number | undefined,
+              selector: undefined as string | undefined,
+              matchedText: text as string | undefined
+            };
           }
         }
-        return { clicked: false, selector: undefined, matchedText: undefined };
+        return {
+          clicked: false,
+          clickedAtEpochMs: undefined as number | undefined,
+          selector: undefined as string | undefined,
+          matchedText: undefined as string | undefined
+        };
       }, inspect.secondLayerSelectors),
       4_000,
-      { clicked: false, selector: undefined, matchedText: undefined }
-    ).catch(() => ({ clicked: false, selector: undefined, matchedText: undefined }));
+      { clicked: false, clickedAtEpochMs: undefined, selector: undefined, matchedText: undefined }
+    ).catch(() => ({ clicked: false, clickedAtEpochMs: undefined, selector: undefined, matchedText: undefined }));
 
     if (second.clicked) {
       secondLayerRejectFound = true;
       finalClicked = true;
+      finalClickedAtEpochMs = second.clickedAtEpochMs ?? Date.now();
       finalLayer = 2;
       finalSelector = second.selector;
       finalMatchedText = second.matchedText;
@@ -1350,10 +1409,15 @@ async function runConsentPhaseInPage(page: Page, mode: ConsentSummaryV3["mode"])
   result.banner = buildConsentBannerFactsV3(inspect.metrics, {
     ...(inspect.needsSecondLayer && mode === "reject-all" ? { secondLayerRejectFound } : {})
   });
+  const clickedAtMs =
+    finalClicked && typeof finalClickedAtEpochMs === "number"
+      ? Math.max(0, finalClickedAtEpochMs - armStartedAt)
+      : undefined;
   result.interaction = {
     attempted: mode !== "observe",
     clicked: finalClicked,
     layer: finalLayer,
+    ...(clickedAtMs !== undefined ? { clickedAtMs } : {}),
     ...(finalSelector ? { selector: finalSelector } : {}),
     ...(finalMatchedText ? { matchedText: finalMatchedText } : {}),
     ...(activeFrame !== page.mainFrame() && activeFrame.url() ? { frameUrl: activeFrame.url() } : {})

@@ -62,6 +62,7 @@ export type BeaconInputV3 = {
   contentType?: string | null;
   thirdParty: boolean;
   phase: ScanPhaseName;
+  startedAtMs?: number;
 };
 
 type DecodedBeacon = {
@@ -436,7 +437,8 @@ export function summarizeBeaconEventsV3(inputs: readonly BeaconInputV3[]): Beaco
     const key = `${decoded.platform}|${decoded.endpointHost}`;
     const phaseGcm: GoogleConsentModeSignalV3[] = decoded.consentModeSignals.map((gcm) => ({
       ...gcm,
-      phase: input.phase
+      phase: input.phase,
+      ...(typeof input.startedAtMs === "number" ? { startedAtMs: input.startedAtMs } : {})
     }));
     const existing = groups.get(key);
     if (existing) {

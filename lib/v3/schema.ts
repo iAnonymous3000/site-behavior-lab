@@ -257,6 +257,8 @@ export type GoogleConsentModeSignalV3 = {
   adPersonalization?: "granted" | "denied" | "unknown";
   /** Visit phase in which the request carrying this consent signal was sent. */
   phase?: ScanPhaseName;
+  /** Milliseconds from arm start when the request carrying this consent signal started. */
+  startedAtMs?: number;
 };
 
 export type BeaconEventSummaryV3 = {
@@ -381,6 +383,7 @@ export type ConsentSummaryV3 = {
     attempted: boolean;
     clicked: boolean;
     layer: 1 | 2 | null;
+    clickedAtMs?: number;
     selector?: string;
     matchedText?: string;
     frameUrl?: string;

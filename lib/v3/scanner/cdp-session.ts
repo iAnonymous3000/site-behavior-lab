@@ -809,7 +809,8 @@ export class CdpSessionCollectorV3 {
         postData: entry.rawPostData,
         contentType: entry.rawContentType,
         thirdParty: entry.thirdParty,
-        phase: entry.phase
+        phase: entry.phase,
+        startedAtMs: entry.startedAtMs
       }));
   }
 

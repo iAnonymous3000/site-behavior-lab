@@ -1610,6 +1610,199 @@ test("missing ad-block engine marks list-based checks unavailable on every arm a
   assert.match(md, /\| Shields matched \(Std \/ Agg\) \| Unavailable \|/);
 });
 
+test("consent verification records click time with settle window on delayed-update and Quantcast-shaped fixtures", async (t) => {
+  // 1. Delayed-update fixture: sends gcs=G100 on load and +30ms after Accept click
+  //    (in-flight pre-update beacon), then sends gcs=G111 at +450ms after click.
+  const delayedServer = http.createServer((req, res) => {
+    const url = req.url ?? "/";
+    if (url === "/" || url.startsWith("/?")) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html lang="en"><body>
+        <h1>Delayed Consent Update Fixture</h1>
+        <div id="cookie-banner" role="dialog" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:16px;">
+          <p>We use cookies for analytics and advertising.</p>
+          <button id="onetrust-accept-btn-handler" style="width:160px;height:40px;">Accept All</button>
+          <button id="onetrust-reject-all-handler" style="width:160px;height:40px;">Reject All</button>
+        </div>
+        <script>
+          fetch("/g/collect?v=2&tid=G-DELAY1&en=page_view&gcs=G100");
+          document.getElementById("onetrust-accept-btn-handler").addEventListener("click", () => {
+            // In-flight beacon with pre-update consent state right after click
+            setTimeout(() => {
+              fetch("/g/collect?v=2&tid=G-DELAY1&en=scroll&gcs=G100");
+            }, 30);
+            // Delayed async consent update finishes and emits granted beacon
+            setTimeout(() => {
+              fetch("/g/collect?v=2&tid=G-DELAY1&en=user_engagement&gcs=G111");
+            }, 450);
+          });
+        </script>
+      </body></html>`);
+      return;
+    }
+    res.writeHead(204);
+    res.end();
+  });
+
+  // 2a. Quantcast-shaped save-only fixture:
+  //     Layer 1 has button[mode='secondary']="MORE OPTIONS" (NOT Reject All) and button[mode='primary']="AGREE".
+  //     Layer 2 has ONLY button[mode='secondary']="SAVE & EXIT" (NOT Reject All).
+  const quantcastSaveOnlyServer = http.createServer((req, res) => {
+    const url = req.url ?? "/";
+    if (url === "/" || url.startsWith("/?")) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html lang="en"><body>
+        <h1>Quantcast Save-Only Fixture</h1>
+        <div class="qc-cmp2-summary-buttons" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:16px;">
+          <p>We value your privacy and use cookies.</p>
+          <button mode="secondary" id="qc-more" style="width:160px;height:40px;">MORE OPTIONS</button>
+          <button mode="primary" id="qc-agree" style="width:160px;height:40px;">AGREE</button>
+        </div>
+        <div class="qc-cmp2-buttons-desktop" id="qc-layer2" style="display:none;position:fixed;top:20px;left:20px;background:#eee;padding:16px;">
+          <button mode="secondary" id="qc-save" style="width:160px;height:40px;">SAVE &amp; EXIT</button>
+          <button mode="primary" id="qc-accept2" style="width:160px;height:40px;">ACCEPT ALL</button>
+        </div>
+        <script>
+          document.getElementById("qc-more").addEventListener("click", () => {
+            document.getElementById("qc-layer2").style.display = "block";
+          });
+        </script>
+      </body></html>`);
+      return;
+    }
+    res.writeHead(204);
+    res.end();
+  });
+
+  // 2b. Quantcast-shaped 2-layer reject fixture:
+  //     Clicking "MORE OPTIONS" fires a pre-click gcs=G111 beacon inside the consent-choice phase.
+  //     Clicking Layer-2 "REJECT ALL" fires an async gcs=G100 beacon and updates __tcfapi at +450ms.
+  const quantcastRejectServer = http.createServer((req, res) => {
+    const url = req.url ?? "/";
+    if (url === "/" || url.startsWith("/?")) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html lang="en"><body>
+        <h1>Quantcast Two-Layer Reject Fixture</h1>
+        <div class="qc-cmp2-summary-buttons" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:16px;">
+          <p>We value your privacy and use cookies.</p>
+          <button mode="secondary" id="qc-more" style="width:160px;height:40px;">MORE OPTIONS</button>
+          <button mode="primary" id="qc-agree" style="width:160px;height:40px;">AGREE</button>
+        </div>
+        <div class="qc-cmp2-buttons-desktop" id="qc-layer2" style="display:none;position:fixed;top:20px;left:20px;background:#eee;padding:16px;">
+          <button mode="secondary" id="qc-reject" style="width:160px;height:40px;">REJECT ALL</button>
+          <button mode="primary" id="qc-accept2" style="width:160px;height:40px;">ACCEPT ALL</button>
+        </div>
+        <script>
+          let tcfConsents = { "1": true, "2": true };
+          window.__tcfapi = (cmd, _ver, cb) => {
+            if (cmd === "getTCData") {
+              cb({ gdprApplies: true, eventStatus: "useractioncomplete", purpose: { consents: tcfConsents } }, true);
+            }
+          };
+          document.getElementById("qc-more").addEventListener("click", () => {
+            // Fires BEFORE the Layer-2 Reject All click, inside the consent-choice phase!
+            fetch("/g/collect?v=2&tid=G-QCREJ1&en=page_view&gcs=G111");
+            document.getElementById("qc-layer2").style.display = "block";
+          });
+          document.getElementById("qc-reject").addEventListener("click", () => {
+            // Async settle update after Reject All click
+            setTimeout(() => {
+              tcfConsents = { "1": false, "2": false };
+              fetch("/g/collect?v=2&tid=G-QCREJ1&en=user_engagement&gcs=G100");
+            }, 450);
+          });
+        </script>
+      </body></html>`);
+      return;
+    }
+    res.writeHead(204);
+    res.end();
+  });
+
+  await Promise.all([
+    new Promise<void>((resolve) => delayedServer.listen(0, "127.0.0.1", resolve)),
+    new Promise<void>((resolve) => quantcastSaveOnlyServer.listen(0, "127.0.0.1", resolve)),
+    new Promise<void>((resolve) => quantcastRejectServer.listen(0, "127.0.0.1", resolve))
+  ]);
+  const delayedAddr = delayedServer.address();
+  const qcSaveAddr = quantcastSaveOnlyServer.address();
+  const qcRejAddr = quantcastRejectServer.address();
+  assert.ok(delayedAddr && typeof delayedAddr !== "string");
+  assert.ok(qcSaveAddr && typeof qcSaveAddr !== "string");
+  assert.ok(qcRejAddr && typeof qcRejAddr !== "string");
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await Promise.all([
+      new Promise<void>((resolve) => delayedServer.close(() => resolve())),
+      new Promise<void>((resolve) => quantcastSaveOnlyServer.close(() => resolve())),
+      new Promise<void>((resolve) => quantcastRejectServer.close(() => resolve()))
+    ]);
+  });
+
+  // 1. Delayed-update Accept All: must ignore pre-settle G100 and verify settled G111.
+  const delayedReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${delayedAddr.port}/`,
+      consentMode: "accept-all",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(delayedReport.leadArm.consent.interaction.clicked, true);
+  assert.equal(
+    typeof (delayedReport.leadArm.consent.interaction as { clickedAtMs?: number }).clickedAtMs,
+    "number",
+    "consent interaction must record clickedAtMs"
+  );
+  assert.equal(
+    delayedReport.leadArm.consent.verification.consistency,
+    "verified",
+    `expected delayed-update Accept All to verify settled G111 instead of pre-settle G100, got ${delayedReport.leadArm.consent.verification.consistency} (${JSON.stringify(delayedReport.leadArm.consent.verification.googleConsentMode)})`
+  );
+
+  // 2a. Quantcast save-only: "MORE OPTIONS" is settings (not reject), "SAVE & EXIT" is not reject.
+  const qcSaveReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${qcSaveAddr.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false,
+      comparisons: ["consent-reject"]
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  const qcSaveArm = qcSaveReport.comparisonArms.find((a) => a.armId === "consent-reject");
+  assert.ok(qcSaveArm);
+  assert.equal(qcSaveArm.consent.banner.cmp, "Quantcast Choice");
+  assert.equal(qcSaveArm.consent.banner.hasFirstLayerReject, false, "MORE OPTIONS must not count as first-layer reject");
+  assert.equal(qcSaveArm.consent.banner.hasSettingsEntry, true, "MORE OPTIONS must count as settings entry");
+  assert.equal(qcSaveArm.consent.interaction.clicked, false, "SAVE & EXIT must not count as Reject All clicked");
+  assert.equal(qcSaveReport.comparisons.length, 0);
+
+  // 2b. Quantcast two-layer reject: pre-click G111 on "MORE OPTIONS" must not contradict Layer-2 Reject All.
+  const qcRejReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${qcRejAddr.port}/`,
+      consentMode: "reject-all",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(qcRejReport.leadArm.consent.banner.cmp, "Quantcast Choice");
+  assert.equal(qcRejReport.leadArm.consent.interaction.clicked, true);
+  assert.equal(qcRejReport.leadArm.consent.interaction.layer, 2);
+  assert.equal(
+    qcRejReport.leadArm.consent.verification.consistency,
+    "verified",
+    `expected Quantcast Layer-2 Reject All to ignore pre-click G111 and verify settled G100, got ${qcRejReport.leadArm.consent.verification.consistency} (${JSON.stringify(qcRejReport.leadArm.consent.verification.googleConsentMode)})`
+  );
+});
+
 
 
 
