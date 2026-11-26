@@ -99,6 +99,16 @@ function loadAbsoluteModule(absFile: string): Record<string, unknown> {
         }
       };
     }
+    if (specifier === "next/server") {
+      class MockNextResponse extends Response {
+        static override json(body: unknown, init?: ResponseInit): Response {
+          const headers = new Headers(init?.headers);
+          if (!headers.has("content-type")) headers.set("content-type", "application/json; charset=utf-8");
+          return new Response(JSON.stringify(body), { ...init, headers });
+        }
+      }
+      return { NextResponse: MockNextResponse };
+    }
     if (specifier.startsWith("@/")) {
       const target = resolveSourceFile(path.join(rootDir, specifier.slice(2)));
       if (!target) throw new Error(`Unresolved alias import ${specifier} from ${absFile}`);

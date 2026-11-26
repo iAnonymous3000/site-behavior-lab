@@ -5,6 +5,7 @@ import { staticAssetPath } from "@/app/client-runtime";
 import { SiteChrome } from "@/app/_components/site-chrome";
 import { ReportViewV3 } from "@/app/_components/v3/ReportViewV3";
 import styles from "@/app/v3/v3.module.css";
+import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
 import { formatCountWithCoverageV3, isPartialNetworkCoverageV3 } from "@/lib/v3/scanner/summary";
 import { loadReportV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
@@ -26,7 +27,7 @@ const loadCachedReportV3 = cache(async (id: string) => {
   if (!report || (meta?.expiresAt && Date.parse(meta.expiresAt) <= Date.now())) {
     return null;
   }
-  return report;
+  return toPublicScanReportV3(report);
 });
 
 export async function generateMetadata(context: {

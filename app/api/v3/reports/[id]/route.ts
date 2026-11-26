@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
+import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
 import { loadReportV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import { corsPreflight, withScanCors } from "../../../cors";
@@ -47,7 +48,9 @@ async function handleGetReportV3(
         ? "public, max-age=300"
         : "private, no-store";
 
-    return new NextResponse(JSON.stringify(report), {
+    const publicReport = toPublicScanReportV3(report);
+
+    return new NextResponse(JSON.stringify(publicReport), {
       status: 200,
       headers: {
         "content-type": "application/json; charset=utf-8",

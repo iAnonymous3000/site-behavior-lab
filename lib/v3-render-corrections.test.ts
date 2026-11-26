@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
-import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { renderTsxComponent } from "./v3-test-render";
+import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
+import { createFsBlobStoreV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
+import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
+import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { loadTsxModule, renderTsxComponent } from "./v3-test-render";
 
 test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched scanner version or digests not comparable and hides deltas and entity chips", () => {
   assert.notEqual(SCANNER_V3_VERSION, "sbl-v3.0.0", "SCANNER_V3_VERSION must be bumped after rule changes");
@@ -98,4 +105,90 @@ test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched sca
   assert.doesNotMatch(notComparableHtml, /Cookies Δ/);
   assert.doesNotMatch(notComparableHtml, /\+ Entity:/);
   assert.doesNotMatch(notComparableHtml, /Entity: Criteo/);
+});
+
+function findElementPropsByComponentName(node: unknown, targetName: string): Record<string, unknown> | null {
+  if (!node || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findElementPropsByComponentName(item, targetName);
+      if (found) return found;
+    }
+    return null;
+  }
+  const el = node as { type?: unknown; props?: Record<string, unknown> };
+  if (typeof el.type === "function" && (el.type as { name?: string }).name === targetName) {
+    return el.props ?? null;
+  }
+  if (el.props && "children" in el.props) {
+    return findElementPropsByComponentName(el.props.children, targetName);
+  }
+  return null;
+}
+
+test("public JSON route, report page props, and PDF HTML drop legacy dark-pattern scores, flags, and stored highlight titles", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-public-view-"));
+  const prevDataDir = process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR;
+  const prevSeedDir = process.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR;
+  process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR = dir;
+  process.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR = "none";
+
+  t.after(async () => {
+    if (prevDataDir === undefined) delete process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR;
+    else process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR = prevDataDir;
+    if (prevSeedDir === undefined) delete process.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR;
+    else process.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR = prevSeedDir;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const legacy = makeLegacyStoredReportV3();
+  const blobStore = createFsBlobStoreV3(path.join(dir, "blobs"));
+  const key = reportBlobKeyV3(legacy.reportId);
+  await blobStore.putJson(key, JSON.stringify(legacy));
+  const { store, close } = await openNodeSqliteReportIndex(path.join(dir, "v3-index.sqlite"));
+  try {
+    await store.indexReport(legacy, { r2Key: key, visibility: "public" });
+  } finally {
+    close();
+  }
+
+  // 1. JSON API route (`GET /api/v3/reports/[id]`) must strip legacy scores, flags, and stored highlight titles.
+  const jsonRoute = loadTsxModule<{
+    GET: (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
+  }>("app/api/v3/reports/[id]/route.ts");
+  const jsonResp = await jsonRoute.GET(
+    new Request(`https://sitebehavior.org/api/v3/reports/${legacy.reportId}`),
+    { params: Promise.resolve({ id: legacy.reportId }) }
+  );
+  assert.equal(jsonResp.status, 200);
+  const jsonBody = await jsonResp.text();
+  assert.doesNotMatch(jsonBody, /darkPatternScore|darkPatternFlags|clicksToAccept|clicksToReject/);
+  assert.doesNotMatch(jsonBody, /75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
+  const parsedJson = JSON.parse(jsonBody) as ScanReportV3;
+  assert.deepEqual(validateScanReportV3(parsedJson), []);
+
+  // 2. Report page (`app/v3/reports/[id]/page.tsx`) must pass only the sanitized public view in props to ReportViewV3.
+  const pageMod = loadTsxModule<{
+    default: (ctx: { params: Promise<{ id: string }> }) => Promise<unknown>;
+  }>("app/v3/reports/[id]/page.tsx");
+  const pageTree = await pageMod.default({ params: Promise.resolve({ id: legacy.reportId }) });
+  const viewProps = findElementPropsByComponentName(pageTree, "ReportViewV3");
+  assert.ok(viewProps && viewProps.report, "expected V3ReportPage to pass a report prop to ReportViewV3");
+  const serializedProps = JSON.stringify(viewProps.report);
+  assert.doesNotMatch(serializedProps, /darkPatternScore|darkPatternFlags|clicksToAccept|clicksToReject/);
+  assert.doesNotMatch(serializedProps, /75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
+
+  // 3. PDF print HTML route & direct renderer must drop legacy scores, flags, and stored highlight titles.
+  const pdfRoute = loadTsxModule<{
+    GET: (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
+  }>("app/api/v3/reports/[id]/pdf/route.ts");
+  const pdfHtmlResp = await pdfRoute.GET(
+    new Request(`https://sitebehavior.org/api/v3/reports/${legacy.reportId}/pdf?format=html`),
+    { params: Promise.resolve({ id: legacy.reportId }) }
+  );
+  assert.equal(pdfHtmlResp.status, 200);
+  const pdfHtml = await pdfHtmlResp.text();
+  assert.doesNotMatch(pdfHtml, /darkPatternScore|darkPatternFlags|75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
+  const directHtml = renderReportV3PrintHtml(legacy);
+  assert.doesNotMatch(directHtml, /darkPatternScore|darkPatternFlags|75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
 });

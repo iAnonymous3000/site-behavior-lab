@@ -10,9 +10,9 @@
  *     object reads.
  */
 
+import { toPublicScanReportV3 } from "../public-report";
 import { reportV3Digest } from "../redaction";
 import {
-  buildReportHighlightsV3,
   canCompareArmsV3,
   formatCountWithCoverageV3,
   isPartialNetworkCoverageV3,
@@ -44,11 +44,12 @@ export type RenderPdfResultV3 = {
  * Render a self-contained, strict-CSP, XSS-escaped print HTML document for a
  * `ScanReportV3` suitable for Cloudflare Browser Rendering or browser print.
  */
-export function renderReportV3PrintHtml(report: ScanReportV3): string {
+export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
+  const report = toPublicScanReportV3(rawReport);
   const arm = report.leadArm;
   const s = arm.summary;
-  const digest = reportV3Digest(report);
-  const computedHighlights = buildReportHighlightsV3(arm);
+  const digest = reportV3Digest(rawReport);
+  const computedHighlights = report.highlights;
   const measured = isVisitMeasuredV3(arm);
   const partialNetwork = isPartialNetworkCoverageV3(arm);
   const partialCookies = arm.probes.cookies.status === "partial" || arm.loadOutcome === "timeout";
