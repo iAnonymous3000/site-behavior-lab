@@ -1003,3 +1003,41 @@ test("reader text maps internal load outcomes and probe reason tokens to plain s
   assert.match(unverifiedHighlights[0].title, /could not be read|not verified/i);
   assert.doesNotMatch(unverifiedHighlights[0].detail, /navigation-error|page-subject-unverified/);
 });
+
+test("typing test KPI cards and table badges name what their counts measure and CNAME gate uses filtered count", () => {
+  const row = makeIndexedRowV3({
+    canonicalDomain: "forms.example",
+    keystrokeLeaksCount: 2,
+    keystrokeFieldsTyped: 3
+  });
+  const stats = {
+    totalReports: 1,
+    distinctSites: 1,
+    medianThirdPartyDomains: 4,
+    sitesWithKeystrokeLeaks: 1,
+    sitesWithKeystrokeProbeExercised: 1,
+    sitesWithCnameCloaks: 0,
+    sitesWithServerSideTagging: 0,
+    sitesWithFingerprinting: 0,
+    topEntities: [],
+    topParentOrgs: []
+  };
+
+  const explorerHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+    initialItems: [row],
+    initialStats: stats
+  });
+  assert.doesNotMatch(explorerHtml, />The Typing Test</);
+  assert.match(explorerHtml, /Sites with Typing Test Transmissions/i);
+  assert.doesNotMatch(explorerHtml, />2 typing test</);
+  assert.match(explorerHtml, /2 typing test transmissions/);
+
+  const deepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+    initialItems: [row],
+    initialStats: stats
+  });
+  assert.doesNotMatch(deepHtml, />The typing test</);
+  assert.match(deepHtml, /Sites with typing test transmissions/);
+  assert.doesNotMatch(deepHtml, />2 typing test</);
+  assert.match(deepHtml, /2 typing test transmissions/);
+});
