@@ -265,3 +265,106 @@ test("CLI refuses retired dark-patterns fail-on rule with exit code 1 and action
   const actionYml = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
   assert.doesNotMatch(actionYml, /dark-patterns/i);
 });
+
+test("counts outside highlights are gated on load outcome and probe coverage across report KPIs, lead strip, corpus, deep-corpus, and history tables", () => {
+  // 1. Partial report with comparison arm: Beacon, Typing/CNAME/FP KPIs and lead strip card must print "at least N".
+  const partialReport = makeSyntheticReportV3();
+  partialReport.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 10 };
+  partialReport.leadArm.probes.cookies = { status: "partial", reason: "cookie-cap-reached", omittedCount: 2 };
+  partialReport.leadArm.probes.beacons = { status: "partial", reason: "request-cap-reached" };
+  partialReport.leadArm.probes.cname = { status: "partial", reason: "host-cap-reached", omittedCount: 3 };
+  partialReport.leadArm.probes.fingerprinting = { status: "partial", reason: "event-cap-reached", omittedCount: 4 };
+  partialReport.leadArm.probes.keystrokes = { status: "partial", reason: "request-cap-reached" };
+  partialReport.leadArm.summary.beaconPlatforms = 2;
+  partialReport.leadArm.summary.cnameCloaksCount = 1;
+  partialReport.leadArm.summary.fingerprintKindsCount = 1;
+  partialReport.leadArm.summary.keystrokeLeaksCount = 1;
+  partialReport.leadArm.summary.totalRequests = 12;
+  partialReport.leadArm.summary.thirdPartyDomains = 4;
+  partialReport.leadArm.summary.cookiesTotal = 5;
+  partialReport.comparisonArms = [
+    {
+      ...partialReport.leadArm,
+      armId: "gpc-enabled",
+      label: "Global Privacy Control (Sec-GPC: 1)"
+    }
+  ];
+
+  const partialViewHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: partialReport
+  });
+  // Lead strip card must qualify counts with "at least"
+  assert.match(partialViewHtml, /at least 12 req/);
+  assert.match(partialViewHtml, /at least 4 3P domains/);
+  assert.match(partialViewHtml, /at least 5 cookies/);
+  // Beacon KPI and Typing/CNAME/FP KPI must qualify partial counts with "at least"
+  assert.match(partialViewHtml, /at least 2<\/div><div class="kpiLabel">Beacon Platforms/);
+  assert.match(partialViewHtml, /at least 1 \/ at least 1 \/ at least 1/);
+
+  // 2. Failed visit (bot-wall): Beacon and Typing/CNAME/FP KPIs and lead strip card must say "Not measured".
+  const blockedReport = makeSyntheticReportV3();
+  blockedReport.leadArm.loadOutcome = "bot-wall";
+  blockedReport.leadArm.summary.beaconPlatforms = 0;
+  blockedReport.leadArm.summary.cnameCloaksCount = 0;
+  blockedReport.leadArm.summary.fingerprintKindsCount = 0;
+  blockedReport.leadArm.summary.totalRequests = 0;
+  blockedReport.leadArm.summary.thirdPartyDomains = 0;
+  blockedReport.leadArm.summary.cookiesTotal = 0;
+  blockedReport.comparisonArms = [
+    {
+      ...blockedReport.leadArm,
+      armId: "gpc-enabled",
+      label: "Global Privacy Control (Sec-GPC: 1)"
+    }
+  ];
+  const blockedViewHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: blockedReport
+  });
+  assert.match(blockedViewHtml, /Not measured<\/div><div class="kpiLabel">Beacon Platforms/);
+  assert.doesNotMatch(blockedViewHtml, />0 req</);
+
+  // 3. CorpusExplorerV3, DeepCorpusSection, and SiteHistoryViewV3 tables must gate rows on loadOutcome and probe status.
+  const partialRow = makeIndexedRowV3({
+    reportId: "20261126-aaaa0000000000000000000000000001",
+    canonicalDomain: "partial.example",
+    loadOutcome: "ok",
+    thirdPartyDomains: 7,
+    trackingRequests: 11,
+    cookiesTotal: 6,
+    networkProbeStatus: "partial",
+    cookiesProbeStatus: "partial"
+  } as Record<string, unknown>);
+  const failedRow = makeIndexedRowV3({
+    reportId: "20261126-bbbb0000000000000000000000000002",
+    canonicalDomain: "blocked.example",
+    loadOutcome: "bot-wall",
+    thirdPartyDomains: 0,
+    trackingRequests: 0,
+    cookiesTotal: 0
+  });
+
+  const explorerHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+    initialItems: [partialRow, failedRow]
+  });
+  assert.match(explorerHtml, /at least 7/);
+  assert.match(explorerHtml, /at least 11/);
+  assert.match(explorerHtml, /at least 6/);
+  assert.match(explorerHtml, /Not measured/);
+
+  const deepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+    initialItems: [partialRow, failedRow]
+  });
+  assert.match(deepHtml, /at least 7/);
+  assert.match(deepHtml, /at least 11/);
+  assert.match(deepHtml, /at least 6/);
+  assert.match(deepHtml, /Not measured/);
+
+  const historyHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+    domain: "partial.example",
+    history: [partialRow, failedRow]
+  });
+  assert.match(historyHtml, /at least 7/);
+  assert.match(historyHtml, /at least 11/);
+  assert.match(historyHtml, /at least 6/);
+  assert.match(historyHtml, /Not measured/);
+});

@@ -664,6 +664,8 @@ export type IndexedReportRowV3 = {
   fingerprintKindsCount: number;
   keystrokeLeaksCount: number;
   keystrokeFieldsTyped?: number;
+  networkProbeStatus?: ProbeCoverageStatus;
+  cookiesProbeStatus?: ProbeCoverageStatus;
   r2Key: string;
   reportDigest: string;
   expiresAt: string | null;

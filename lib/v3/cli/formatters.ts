@@ -15,6 +15,7 @@ import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
 import {
   buildReportHighlightsV3,
   canCompareArmsV3,
+  formatArmProbeCountV3,
   formatCountWithCoverageV3,
   isPartialNetworkCoverageV3,
   isVisitMeasuredV3
@@ -284,21 +285,39 @@ export function formatReportMarkdownV3(
       : !measured && arm.loadOutcome !== "timeout"
         ? "Not measured"
         : `${formatCountWithCoverageV3(s.cookiesTotal, partialCookies)} (${s.longLivedCookies} / ${s.partitionedCookies})`;
+  const shieldsCell =
+    arm.probes.network.status === "unavailable"
+      ? "Unavailable"
+      : !measured && arm.loadOutcome !== "timeout"
+        ? "Not measured"
+        : `${formatCountWithCoverageV3(s.shieldsBlockedStandard, partialNetwork)} / ${formatCountWithCoverageV3(s.shieldsBlockedAggressive, partialNetwork)}`;
+  const beaconsCell =
+    arm.probes.beacons.status === "unavailable" || arm.probes.network.status === "unavailable"
+      ? "Unavailable"
+      : !measured && arm.loadOutcome !== "timeout"
+        ? "Not measured"
+        : `${formatArmProbeCountV3(arm, "beacons", s.beaconPlatforms)} (${formatArmProbeCountV3(arm, "beacons", s.serverSideTaggingEndpoints)})`;
   lines.push(`| Third-party domains | ${domainsCell} |`);
   lines.push(`| Tracking / total requests | ${requestsCell} |`);
-  lines.push(`| Shields matched (Std / Agg) | ${s.shieldsBlockedStandard} / ${s.shieldsBlockedAggressive} |`);
+  lines.push(`| Shields matched (Std / Agg) | ${shieldsCell} |`);
   lines.push(`| Cookies (>30d / CHIPS) | ${cookiesCell} |`);
-  lines.push(`| Beacons (1st-party sGTM) | ${s.beaconPlatforms} (${s.serverSideTaggingEndpoints}) |`);
+  lines.push(`| Beacons (1st-party sGTM) | ${beaconsCell} |`);
   const banner = report.leadArm.consent.banner;
   const consentCell = banner.detected
     ? `${banner.cmp ?? "Detected"} (accept: ${banner.hasFirstLayerAccept ? "found" : "not detected by this scanner"}, reject: ${banner.hasFirstLayerReject ? "found" : "not detected by this scanner"}, settings: ${banner.hasSettingsEntry ? "found" : "not detected by this scanner"})`
     : "None detected";
   lines.push(`| Consent controls | ${consentCell} |`);
   const keystrokeCell =
-    report.leadArm.keystrokes.fieldsTyped === 0
-      ? "n/t (0 fields)"
-      : `${s.keystrokeLeaksCount} (${report.leadArm.keystrokes.fieldsTyped} ${report.leadArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"})`;
-  lines.push(`| The typing test / CNAME / Fingerprinting | ${keystrokeCell} / ${s.cnameCloaksCount} / ${s.fingerprintKindsCount} |`);
+    arm.probes.keystrokes.status === "unavailable" || arm.probes.network.status === "unavailable"
+      ? "Unavailable"
+      : !measured && arm.loadOutcome !== "timeout"
+        ? "Not measured"
+        : report.leadArm.keystrokes.fieldsTyped === 0
+          ? "n/t (0 fields)"
+          : `${formatArmProbeCountV3(arm, "keystrokes", s.keystrokeLeaksCount)} (${report.leadArm.keystrokes.fieldsTyped} ${report.leadArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"})`;
+  const cnameCell = formatArmProbeCountV3(arm, "cname", s.cnameCloaksCount);
+  const fpCell = formatArmProbeCountV3(arm, "fingerprinting", s.fingerprintKindsCount);
+  lines.push(`| The typing test / CNAME / Fingerprinting | ${keystrokeCell} / ${cnameCell} / ${fpCell} |`);
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
     .filter(([, p]) => p.status !== "complete")

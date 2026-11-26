@@ -83,7 +83,7 @@ function loadAbsoluteModule(absFile: string): Record<string, unknown> {
 
   const localRequire = (specifier: string): unknown => {
     if (specifier.endsWith(".css")) {
-      return CSS_PROXY;
+      return { __esModule: true, default: CSS_PROXY };
     }
     if (specifier === "next/link") {
       return {

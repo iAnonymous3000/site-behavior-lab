@@ -19,6 +19,7 @@ import {
 import {
   buildReportHighlightsV3,
   canCompareArmsV3,
+  formatArmProbeCountV3,
   formatCountWithCoverageV3,
   isPartialNetworkCoverageV3,
   isVisitMeasuredV3
@@ -63,6 +64,11 @@ export function ReportViewV3({
   const activeMeasured = isVisitMeasuredV3(activeArm);
   const activePartialNet = isPartialNetworkCoverageV3(activeArm);
   const activePartialCookies = activeArm.probes.cookies.status === "partial" || activeArm.loadOutcome === "timeout";
+  const activePartialStorage = activeArm.probes.storage.status === "partial" || activeArm.loadOutcome === "timeout";
+  const leadMeasured = isVisitMeasuredV3(report.leadArm);
+  const leadPartialNet = isPartialNetworkCoverageV3(report.leadArm);
+  const leadPartialCookies =
+    report.leadArm.probes.cookies.status === "partial" || report.leadArm.loadOutcome === "timeout";
 
   const phaseTimeline = useMemo(() => buildPhaseTimelineV3(activeArm), [activeArm]);
   const causalityRoots = useMemo(() => buildInitiatorCausalityTreeV3(activeArm), [activeArm]);
@@ -269,7 +275,11 @@ export function ReportViewV3({
           </div>
           <div className={styles.kpiLabel}>Tracking / Total Req</div>
           <div className={styles.kpiSub}>
-            Shields matched: {s.shieldsBlockedStandard} std / {s.shieldsBlockedAggressive} agg
+            {activeArm.probes.network.status === "unavailable"
+              ? "Shields matching unavailable"
+              : !activeMeasured && activeArm.loadOutcome !== "timeout"
+                ? "Not measured"
+                : `Shields matched: ${formatCountWithCoverageV3(s.shieldsBlockedStandard, activePartialNet)} std / ${formatCountWithCoverageV3(s.shieldsBlockedAggressive, activePartialNet)} agg`}
           </div>
         </div>
         <div className={styles.kpiCard}>
@@ -280,15 +290,32 @@ export function ReportViewV3({
                 ? "Not measured"
                 : formatCountWithCoverageV3(s.cookiesTotal, activePartialCookies)}
           </div>
-          <div className={styles.kpiLabel}>Cookies ({s.longLivedCookies} &gt;30d)</div>
+          <div className={styles.kpiLabel}>
+            Cookies
+            {activeMeasured || activeArm.loadOutcome === "timeout"
+              ? ` (${formatCountWithCoverageV3(s.longLivedCookies, activePartialCookies)} >30d)`
+              : ""}
+          </div>
           <div className={styles.kpiSub}>
-            {s.thirdPartyCookies} 3P · {s.partitionedCookies} CHIPS · {s.storageKeysTotal} storage keys
+            {activeArm.probes.cookies.status === "unavailable"
+              ? "Cookie capture unavailable"
+              : !activeMeasured && activeArm.loadOutcome !== "timeout"
+                ? "Not measured"
+                : `${formatCountWithCoverageV3(s.thirdPartyCookies, activePartialCookies)} 3P · ${formatCountWithCoverageV3(s.partitionedCookies, activePartialCookies)} CHIPS · ${formatCountWithCoverageV3(s.storageKeysTotal, activePartialStorage)} storage keys`}
           </div>
         </div>
         <div className={styles.kpiCard}>
-          <div className={styles.kpiValue}>{s.beaconPlatforms}</div>
+          <div className={styles.kpiValue}>
+            {formatArmProbeCountV3(activeArm, "beacons", s.beaconPlatforms)}
+          </div>
           <div className={styles.kpiLabel}>Beacon Platforms</div>
-          <div className={styles.kpiSub}>{s.serverSideTaggingEndpoints} first-party sGTM / CAPI</div>
+          <div className={styles.kpiSub}>
+            {activeArm.probes.beacons.status === "unavailable" || activeArm.probes.network.status === "unavailable"
+              ? "Beacon check unavailable"
+              : !activeMeasured && activeArm.loadOutcome !== "timeout"
+                ? "Not measured"
+                : `${formatArmProbeCountV3(activeArm, "beacons", s.serverSideTaggingEndpoints)} first-party sGTM / CAPI`}
+          </div>
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
@@ -303,15 +330,20 @@ export function ReportViewV3({
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
-            {activeArm.keystrokes.fieldsTyped === 0 ? "n/t" : s.keystrokeLeaksCount} / {s.cnameCloaksCount} /{" "}
-            {s.fingerprintKindsCount}
+            {formatArmProbeCountV3(activeArm, "keystrokes", s.keystrokeLeaksCount, {
+              notRunLabel: "n/t",
+              forceNotRun: activeArm.keystrokes.fieldsTyped === 0
+            })}{" "}
+            / {formatArmProbeCountV3(activeArm, "cname", s.cnameCloaksCount)} /{" "}
+            {formatArmProbeCountV3(activeArm, "fingerprinting", s.fingerprintKindsCount)}
           </div>
           <div className={styles.kpiLabel}>Typing Test / CNAME / FP</div>
           <div className={styles.kpiSub}>
             {activeArm.keystrokes.fieldsTyped === 0
               ? "The typing test: 0 fields (not run)"
               : `The typing test: ${activeArm.keystrokes.fieldsTyped} ${activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"}`}{" "}
-            · {s.websocketsTotal} WS · {s.serviceWorkersTotal} SW
+            · {formatArmProbeCountV3(activeArm, "websockets", s.websocketsTotal)} WS ·{" "}
+            {formatArmProbeCountV3(activeArm, "serviceWorkers", s.serviceWorkersTotal)} SW
           </div>
         </div>
       </section>
@@ -331,9 +363,23 @@ export function ReportViewV3({
             >
               <strong>{report.leadArm.label}</strong>
               <div className={styles.deltaRow}>
-                <span>{report.leadArm.summary.totalRequests} req</span>
-                <span>{report.leadArm.summary.thirdPartyDomains} 3P domains</span>
-                <span>{report.leadArm.summary.cookiesTotal} cookies</span>
+                {report.leadArm.probes.network.status === "unavailable" ? (
+                  <span>Capture unavailable</span>
+                ) : !leadMeasured && report.leadArm.loadOutcome !== "timeout" ? (
+                  <span>Not measured</span>
+                ) : (
+                  <>
+                    <span>{formatCountWithCoverageV3(report.leadArm.summary.totalRequests, leadPartialNet)} req</span>
+                    <span>
+                      {formatCountWithCoverageV3(report.leadArm.summary.thirdPartyDomains, leadPartialNet)} 3P domains
+                    </span>
+                    <span>
+                      {report.leadArm.probes.cookies.status === "unavailable"
+                        ? "Cookies unavailable"
+                        : `${formatCountWithCoverageV3(report.leadArm.summary.cookiesTotal, leadPartialCookies)} cookies`}
+                    </span>
+                  </>
+                )}
               </div>
             </button>
             {report.comparisonArms.map((arm) => {

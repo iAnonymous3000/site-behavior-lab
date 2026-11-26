@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import { resolveV3ApiUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
+import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
 import type { IndexedReportRowV3, TemporalReportDiffV3 } from "@/lib/v3/schema";
 
 const V3_LOCATION = {
@@ -267,9 +268,9 @@ export function SiteHistoryViewV3({
                   <td className={styles.mono}>
                     {row.egressRegion} / {row.device}
                   </td>
-                  <td className={styles.num}>{row.thirdPartyDomains}</td>
-                  <td className={styles.num}>{row.trackingRequests}</td>
-                  <td className={styles.num}>{row.cookiesTotal}</td>
+                  <td className={styles.num}>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</td>
+                  <td className={styles.num}>{formatIndexedCountV3(row, "network", row.trackingRequests)}</td>
+                  <td className={styles.num}>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
                   <td>
                     <a href={resolveV3DynamicPageUrl(`/v3/reports/${row.reportId}`, V3_LOCATION)} className={styles.btn}>
                       Open Report

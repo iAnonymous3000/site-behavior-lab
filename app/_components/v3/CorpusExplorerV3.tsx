@@ -20,6 +20,7 @@ import {
   filterStaticCorpusSnapshotV3,
   loadStaticCorpusSnapshotV3
 } from "@/lib/v3/corpus-snapshot-client";
+import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
 import type {
   ComparisonAxisV3,
   CorpusOverviewStatsV3,
@@ -37,7 +38,13 @@ const V3_LOCATION = {
   basePath: STATIC_BASE_PATH
 };
 
-export function CorpusExplorerV3() {
+export function CorpusExplorerV3({
+  initialItems,
+  initialStats = null
+}: {
+  initialItems?: IndexedReportRowV3[];
+  initialStats?: CorpusOverviewStatsV3 | null;
+} = {}) {
   // Live scanner form state
   const [scanUrl, setScanUrl] = useState("");
   const [device, setDevice] = useState<ScanDeviceV3>("desktop");
@@ -55,10 +62,10 @@ export function CorpusExplorerV3() {
   const [accessToken, setAccessToken] = useState("");
 
   // Faceted corpus search state
-  const [stats, setStats] = useState<CorpusOverviewStatsV3 | null>(null);
-  const [items, setItems] = useState<IndexedReportRowV3[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loadingCorpus, setLoadingCorpus] = useState(true);
+  const [stats, setStats] = useState<CorpusOverviewStatsV3 | null>(initialStats);
+  const [items, setItems] = useState<IndexedReportRowV3[]>(initialItems ?? []);
+  const [total, setTotal] = useState(initialItems?.length ?? 0);
+  const [loadingCorpus, setLoadingCorpus] = useState(initialItems === undefined);
   const [corpusError, setCorpusError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [entity, setEntity] = useState("");
@@ -515,9 +522,9 @@ export function CorpusExplorerV3() {
                       </a>
                     </td>
                     <td className={styles.mono}>{row.egressRegion}</td>
-                    <td className={styles.num}>{row.thirdPartyDomains}</td>
-                    <td className={styles.num}>{row.trackingRequests}</td>
-                    <td className={styles.num}>{row.cookiesTotal}</td>
+                    <td className={styles.num}>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</td>
+                    <td className={styles.num}>{formatIndexedCountV3(row, "network", row.trackingRequests)}</td>
+                    <td className={styles.num}>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
                     <td>
                       <div className={styles.chipsRow} style={{ marginTop: 0 }}>
                         {row.keystrokeLeaksCount > 0 && (

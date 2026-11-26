@@ -19,8 +19,10 @@ import {
   ConsentSummaryV3,
   CookieRecordV3,
   FingerprintDetectionV3,
+  IndexedReportRowV3,
   KeystrokeSummaryV3,
   NetworkRequestV3,
+  ProbeName,
   ReportHighlightV3,
   ScanArmV3,
   ServiceWorkerRecordV3,
@@ -234,6 +236,54 @@ export function isVisitMeasuredV3(arm: ScanArmV3): boolean {
 
 export function formatCountWithCoverageV3(count: number, incomplete: boolean): string {
   return incomplete ? `at least ${count}` : String(count);
+}
+
+const NETWORK_DEPENDENT_PROBES = new Set<ProbeName>(["network", "beacons", "cname", "keystrokes"]);
+
+/**
+ * Format a numeric count for an indexed corpus/history row gated on load outcome
+ * and probe coverage so failed visits never read as zero and partial visits read
+ * "at least N".
+ */
+export function formatIndexedCountV3(
+  row: Pick<IndexedReportRowV3, "loadOutcome" | "networkProbeStatus" | "cookiesProbeStatus">,
+  family: "network" | "cookies",
+  count: number
+): string {
+  const probeStatus = family === "network" ? row.networkProbeStatus : row.cookiesProbeStatus;
+  if (probeStatus === "unavailable") return "Unavailable";
+  if (row.loadOutcome !== "ok" && row.loadOutcome !== "timeout") return "Not measured";
+  if (probeStatus === "partial" || row.loadOutcome === "timeout") {
+    return formatCountWithCoverageV3(count, true);
+  }
+  return String(count);
+}
+
+/**
+ * Format a numeric metric on a ScanArmV3 gated on load outcome and probe status.
+ */
+export function formatArmProbeCountV3(
+  arm: ScanArmV3,
+  probeName: ProbeName,
+  count: number,
+  options?: { notRunLabel?: string; forceNotRun?: boolean }
+): string {
+  const probe = arm.probes[probeName];
+  const networkDep = NETWORK_DEPENDENT_PROBES.has(probeName);
+  if (probe.status === "unavailable" || (networkDep && arm.probes.network.status === "unavailable")) {
+    return "Unavailable";
+  }
+  if (arm.loadOutcome !== "ok" && arm.loadOutcome !== "timeout") {
+    return "Not measured";
+  }
+  if (options?.forceNotRun || probe.status === "skipped") {
+    return options?.notRunLabel ?? "Not run";
+  }
+  const partial =
+    probe.status === "partial" ||
+    arm.loadOutcome === "timeout" ||
+    (networkDep && arm.probes.network.status === "partial");
+  return formatCountWithCoverageV3(count, partial);
 }
 
 /**

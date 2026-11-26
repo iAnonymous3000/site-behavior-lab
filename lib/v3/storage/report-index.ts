@@ -19,6 +19,7 @@ import type {
   EntityFootprintResultV3,
   IndexedReportRowV3,
   IndexedReportVisibilityV3,
+  ProbeCoverageStatus,
   ScanReportV3,
   ServiceCategoryV3
 } from "../schema";
@@ -105,6 +106,8 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     fingerprint_kinds_count INTEGER NOT NULL DEFAULT 0,
     keystroke_leaks_count INTEGER NOT NULL DEFAULT 0,
     keystroke_fields_typed INTEGER NOT NULL DEFAULT 0,
+    network_probe_status TEXT NOT NULL DEFAULT 'complete',
+    cookies_probe_status TEXT NOT NULL DEFAULT 'complete',
     r2_key TEXT NOT NULL,
     report_digest TEXT NOT NULL,
     expires_at TEXT
@@ -159,6 +162,16 @@ export class D1ReportIndexStoreV3 {
     } catch {
       // Column already exists.
     }
+    try {
+      await this.db.exec(`ALTER TABLE reports ADD COLUMN network_probe_status TEXT NOT NULL DEFAULT 'complete'`);
+    } catch {
+      // Column already exists.
+    }
+    try {
+      await this.db.exec(`ALTER TABLE reports ADD COLUMN cookies_probe_status TEXT NOT NULL DEFAULT 'complete'`);
+    } catch {
+      // Column already exists.
+    }
   }
 
   async indexReport(
@@ -191,8 +204,9 @@ export class D1ReportIndexStoreV3 {
           partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
           beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
           fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
+          network_probe_status, cookies_probe_status,
           r2_key, report_digest, expires_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           report.reportId,
           report.canonicalDomain.toLowerCase(),
@@ -224,6 +238,8 @@ export class D1ReportIndexStoreV3 {
           s.fingerprintKindsCount,
           s.keystrokeLeaksCount,
           report.leadArm.keystrokes.fieldsTyped,
+          report.leadArm.probes.network.status,
+          report.leadArm.probes.cookies.status,
           meta.r2Key,
           digest,
           meta.expiresAt ?? null
@@ -806,6 +822,12 @@ function mapRow(r: Record<string, unknown>): IndexedReportRowV3 {
     fingerprintKindsCount: Number(r.fingerprint_kinds_count ?? 0),
     keystrokeLeaksCount: Number(r.keystroke_leaks_count ?? 0),
     keystrokeFieldsTyped: Number(r.keystroke_fields_typed ?? 0),
+    ...(typeof r.network_probe_status === "string"
+      ? { networkProbeStatus: r.network_probe_status as ProbeCoverageStatus }
+      : {}),
+    ...(typeof r.cookies_probe_status === "string"
+      ? { cookiesProbeStatus: r.cookies_probe_status as ProbeCoverageStatus }
+      : {}),
     r2Key: String(r.r2_key),
     reportDigest: String(r.report_digest),
     expiresAt: r.expires_at === null || r.expires_at === undefined ? null : String(r.expires_at)

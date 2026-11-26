@@ -8,6 +8,7 @@ import {
   filterStaticCorpusSnapshotV3,
   loadStaticCorpusSnapshotV3
 } from "@/lib/v3/corpus-snapshot-client";
+import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
 import type { CorpusOverviewStatsV3, IndexedReportRowV3 } from "@/lib/v3/schema";
 
 const V3_LOCATION = {
@@ -21,11 +22,17 @@ const V3_LOCATION = {
  * Uses semantic list rows rather than a <table> so it fits narrow screens cleanly
  * without conflicting with the main site-profile evidence table above.
  */
-export function DeepCorpusSection() {
-  const [stats, setStats] = useState<CorpusOverviewStatsV3 | null>(null);
-  const [items, setItems] = useState<IndexedReportRowV3[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
+export function DeepCorpusSection({
+  initialItems,
+  initialStats = null
+}: {
+  initialItems?: IndexedReportRowV3[];
+  initialStats?: CorpusOverviewStatsV3 | null;
+} = {}) {
+  const [stats, setStats] = useState<CorpusOverviewStatsV3 | null>(initialStats);
+  const [items, setItems] = useState<IndexedReportRowV3[]>(initialItems ?? []);
+  const [total, setTotal] = useState(initialItems?.length ?? 0);
+  const [loading, setLoading] = useState(initialItems === undefined);
   const [q, setQ] = useState("");
   const [entity, setEntity] = useState("");
   const [parentOrg, setParentOrg] = useState("");
@@ -246,15 +253,16 @@ export function DeepCorpusSection() {
               <div>
                 <div className={styles.corpusMetrics}>
                   <span>
-                    <strong>{row.thirdPartyDomains}</strong>{" "}
+                    <strong>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</strong>{" "}
                     <span className={styles.corpusMetricLabel}>3P domains</span>
                   </span>
                   <span>
-                    <strong>{row.trackingRequests}</strong>{" "}
+                    <strong>{formatIndexedCountV3(row, "network", row.trackingRequests)}</strong>{" "}
                     <span className={styles.corpusMetricLabel}>tracking req</span>
                   </span>
                   <span>
-                    <strong>{row.cookiesTotal}</strong> <span className={styles.corpusMetricLabel}>cookies</span>
+                    <strong>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</strong>{" "}
+                    <span className={styles.corpusMetricLabel}>cookies</span>
                   </span>
                 </div>
                 {(row.keystrokeLeaksCount > 0 ||
