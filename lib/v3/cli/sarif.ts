@@ -66,7 +66,7 @@ const SARIF_SCHEMA =
 const RULES: Record<string, SarifRule> = {
   "SBL-KEYSTROKE-EXFIL": {
     id: "SBL-KEYSTROKE-EXFIL",
-    name: "PreSubmissionTypingTestTransmission",
+    name: "PreSubmissionKeystrokeExfiltration",
     shortDescription: { text: "The typing test recorded form input sent before submission" },
     fullDescription: { text: "A test value typed into a form field appeared in a network request to another host before form submission." },
     help: { text: "Inspect session-replay, analytics, and third-party scripts attached to form fields for pre-submission input transmission." },
@@ -75,7 +75,7 @@ const RULES: Record<string, SarifRule> = {
   },
   "SBL-CNAME-CLOAK": {
     id: "SBL-CNAME-CLOAK",
-    name: "CnameTrackingDelegation",
+    name: "CnameCloakedTracker",
     shortDescription: { text: "First-party subdomain resolves via CNAME to a tracking service" },
     fullDescription: { text: "A first-party DNS subdomain delegates via CNAME to a third-party tracking infrastructure host or filter-list matched target." },
     help: { text: "Review CNAME delegation to third-party tracking endpoints and verify user consent and disclosures." },

@@ -1100,3 +1100,41 @@ test("leftover wording is cleaned across ReportViewV3, SARIF, CLI help, and sing
   assert.doesNotMatch(stderr, /Baseline comparison unevaluable/i);
   assert.match(stderr, /Check unevaluable: insufficient evidence/i);
 });
+
+test("SARIF rules preserve stable rule ids and names for SBL-KEYSTROKE-EXFIL and SBL-CNAME-CLOAK", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.keystrokes.leaks = [
+    {
+      domain: "ingest.tracker.example",
+      registrableDomain: "tracker.example",
+      thirdParty: true,
+      transport: "http-body",
+      encoding: "plain",
+      phase: "active-input"
+    }
+  ];
+  report.leadArm.summary.keystrokeLeaksCount = 1;
+  report.leadArm.cnameCloaks = [
+    {
+      host: "metrics.shop.example",
+      cnameChain: ["metrics.shop.example", "omtrdc.net"],
+      targetDomain: "omtrdc.net",
+      entity: {
+        entity: "Adobe Analytics",
+        parentOrg: "Adobe",
+        category: "analytics",
+        region: "US",
+        confidence: "cname-uncloaked",
+        matchedDomain: "omtrdc.net"
+      },
+      shieldsMatched: false,
+      requestCount: 2
+    }
+  ];
+  report.leadArm.summary.cnameCloaksCount = 1;
+
+  const sarif = reportToSarifV3(report);
+  const rules = new Map(sarif.runs[0].tool.driver.rules.map((r) => [r.id, r]));
+  assert.equal(rules.get("SBL-KEYSTROKE-EXFIL")?.name, "PreSubmissionKeystrokeExfiltration");
+  assert.equal(rules.get("SBL-CNAME-CLOAK")?.name, "CnameCloakedTracker");
+});
