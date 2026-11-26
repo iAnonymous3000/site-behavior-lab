@@ -283,7 +283,7 @@ export function formatReportMarkdownV3(
     report.leadArm.keystrokes.fieldsTyped === 0
       ? "n/t (0 fields)"
       : `${s.keystrokeLeaksCount} (${report.leadArm.keystrokes.fieldsTyped} ${report.leadArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"})`;
-  lines.push(`| Keystroke leaks / CNAME cloaks / Fingerprinting | ${keystrokeCell} / ${s.cnameCloaksCount} / ${s.fingerprintKindsCount} |`);
+  lines.push(`| The typing test / CNAME / Fingerprinting | ${keystrokeCell} / ${s.cnameCloaksCount} / ${s.fingerprintKindsCount} |`);
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
     .filter(([, p]) => p.status !== "complete")
@@ -368,7 +368,7 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
   lines.push(`| Third-party domains | ${signed(diff.metrics.thirdPartyDomainsDelta)} |`);
   lines.push(`| Third-party requests | ${signed(diff.metrics.thirdPartyRequestsDelta)} |`);
   lines.push(`| Cookies | ${signed(diff.metrics.cookiesDelta)} |`);
-  lines.push(`| Keystroke leaks | ${signed(diff.metrics.keystrokeLeaksDelta)} |`);
+  lines.push(`| Typing test transmissions | ${signed(diff.metrics.keystrokeLeaksDelta)} |`);
   lines.push(`| CNAME cloaks | ${signed(diff.metrics.cnameCloaksDelta)} |`);
 
   if (diff.comparability.reasons.length > 0) {

@@ -401,34 +401,41 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     assertNotAborted();
 
-    // --- Phase 4: Active keystroke / input-exfiltration probe ---
+    // --- Phase 4: The typing test ---
     const inputStart = Date.now() - startedAt;
     collector.setPhase("active-input");
     let fieldsTyped = 0;
     let iframeFieldsTyped = 0;
     let shadowDomFieldsTyped = 0;
     const fieldTypeSet = new Set<string>();
-    let canary: string | null = null;
+    const typedFrames: Array<{ canary: string; origin: string }> = [];
 
     if (options.conditions.activeInputProbe && loadOutcome === "ok" && !deadlineExceeded && probes.network.status !== "unavailable") {
       try {
-        canary = createKeystrokeCanaryV3();
-        sentinelsUsed.push(canary);
         const frames = page.frames();
         for (const frame of frames) {
           if (fieldsTyped >= 6) break;
           const url = frame.url();
           if (!url.startsWith("http://") && !url.startsWith("https://")) continue;
+          let frameOrigin: string;
+          try {
+            frameOrigin = new URL(url).origin;
+          } catch {
+            continue;
+          }
+          const frameCanary = createKeystrokeCanaryV3();
+          sentinelsUsed.push(frameCanary);
           try {
             const res = await withEvalTimeout(
               frame.evaluate(typeCanaryInDocument, {
-                canary,
+                canary: frameCanary,
                 maxFields: 6 - fieldsTyped
               }),
               5_000,
               null
             );
-            if (!res) continue;
+            if (!res || res.fieldsTyped === 0) continue;
+            typedFrames.push({ canary: frameCanary, origin: frameOrigin });
             fieldsTyped += res.fieldsTyped;
             shadowDomFieldsTyped += res.shadowDomFieldsTyped;
             if (frame !== page.mainFrame()) iframeFieldsTyped += res.fieldsTyped;
@@ -555,13 +562,26 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       };
     }
 
-    // Keystroke leak detection across HTTP URL/body/gzip/beacon + WebSocket frames + CNAME cloaks
-    const keystrokeLeaks =
-      canary && fieldsTyped > 0
-        ? detectKeystrokeLeaksV3(buildSentinelEncodingsV3(canary), collector.buildKeystrokeCandidates(), {
-            cloakTargetByHost: cnameOutcome.cloakTargetByHost
-          })
-        : [];
+    // Typing test transmission detection across HTTP URL/body/gzip/beacon + WebSocket frames + CNAME cloaks
+    const keystrokeLeaks = (() => {
+      if (typedFrames.length === 0 || fieldsTyped === 0) return [];
+      const candidates = collector.buildKeystrokeCandidates();
+      const merged: ReturnType<typeof detectKeystrokeLeaksV3> = [];
+      const seen = new Set<string>();
+      for (const tf of typedFrames) {
+        const found = detectKeystrokeLeaksV3(buildSentinelEncodingsV3(tf.canary), candidates, {
+          cloakTargetByHost: cnameOutcome.cloakTargetByHost,
+          typedFrameOrigin: tf.origin
+        });
+        for (const leak of found) {
+          const k = `${leak.domain}|${leak.transport}|${leak.encoding}|${leak.phase}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          merged.push(leak);
+        }
+      }
+      return merged.sort((a, b) => a.domain.localeCompare(b.domain) || a.transport.localeCompare(b.transport));
+    })();
 
     // Complete consent verification with post-click Google Consent Mode signals & CMP cookies
     const allGcm = consent.interaction.clicked

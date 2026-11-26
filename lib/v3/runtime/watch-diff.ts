@@ -287,7 +287,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       regressions.push({
         kind: "new-keystroke-leak",
         severity: "critical",
-        title: `New pre-submission keystroke exfiltration detected (+${currS.keystrokeLeaksCount - prevS.keystrokeLeaksCount})`,
+        title: `The typing test recorded new pre-submission transmissions (+${currS.keystrokeLeaksCount - prevS.keystrokeLeaksCount})`,
         detail: `Recipients: ${[...new Set(current.leadArm.keystrokes.leaks.map((l) => l.cnameTarget ?? l.domain))].join(", ")}.`
       });
     } else if (currS.keystrokeLeaksCount < prevS.keystrokeLeaksCount) {

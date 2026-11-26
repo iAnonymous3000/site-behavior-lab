@@ -14,6 +14,11 @@ import { reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
 import { evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
+import {
+  buildSentinelEncodingsV3,
+  createKeystrokeCanaryV3,
+  detectKeystrokeLeaksV3
+} from "./v3/probes/keystroke-probe";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { CdpSessionCollectorV3 } from "./v3/scanner/cdp-session";
@@ -319,5 +324,115 @@ test("consent verification judges only post-click signals, refuses save-only but
     "comparison delta must be dropped when no reject control was clicked"
   );
 });
+
+test("the typing test excludes same-origin iframe traffic, requires readback before counting fields, and avoids exfiltration wording", async (t) => {
+  // 1. Unit check: value typed in cross-site iframe sent to iframe's own origin is NOT a third-party transfer.
+  const canary = createKeystrokeCanaryV3("1122334455667788");
+  const encodings = buildSentinelEncodingsV3(canary);
+  const leaks = detectKeystrokeLeaksV3(
+    encodings,
+    [
+      {
+        domain: "widget.example",
+        registrableDomain: "widget.example",
+        thirdParty: true,
+        url: "https://widget.example/autosave",
+        body: JSON.stringify({ draft: canary }),
+        phase: "active-input"
+      },
+      {
+        domain: "tracker.other.example",
+        registrableDomain: "other.example",
+        thirdParty: true,
+        url: "https://tracker.other.example/collect",
+        body: JSON.stringify({ typed: canary }),
+        phase: "active-input"
+      }
+    ],
+    { typedFrameOrigin: "https://widget.example" }
+  );
+  assert.equal(leaks.length, 1, "must ignore value sent only to the typed frame's own origin");
+  assert.equal(leaks[0].domain, "tracker.other.example");
+
+  // 2. Live fixture: main frame reverts typed value (must not count as typed);
+  //    cross-site iframe accepts value and POSTs to its own origin (must not count as leak).
+  const iframeServer = http.createServer((req, res) => {
+    const url = req.url ?? "/";
+    if (url === "/widget") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html><body>
+        <form><input id="note" type="text" name="message" style="width:200px;height:30px;" /></form>
+        <script>
+          document.getElementById("note").addEventListener("input", (e) => {
+            fetch("/save", { method: "POST", body: JSON.stringify({ val: e.target.value }) });
+          });
+        </script>
+      </body></html>`);
+      return;
+    }
+    res.writeHead(204);
+    res.end();
+  });
+  await new Promise<void>((resolve) => iframeServer.listen(0, "127.0.0.1", resolve));
+  const iframeAddr = iframeServer.address();
+  assert.ok(iframeAddr && typeof iframeAddr !== "string");
+
+  const mainServer = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>Main Page</h1>
+      <form><input id="reverted" type="email" name="email" style="width:200px;height:30px;" /></form>
+      <iframe src="http://localhost:${iframeAddr.port}/widget" width="320" height="120"></iframe>
+      <script>
+        document.getElementById("reverted").addEventListener("input", (e) => {
+          e.target.value = "";
+        });
+      </script>
+    </body></html>`);
+  });
+  await new Promise<void>((resolve) => mainServer.listen(0, "127.0.0.1", resolve));
+  const mainAddr = mainServer.address();
+  assert.ok(mainAddr && typeof mainAddr !== "string");
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => mainServer.close(() => resolve()));
+    await new Promise<void>((resolve) => iframeServer.close(() => resolve()));
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${mainAddr.port}/`,
+      scrollCheck: false,
+      activeInputProbe: true,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 300,
+      inputDwellMs: 400,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+
+  assert.equal(report.leadArm.keystrokes.fieldsTyped, 1, "reverted input must not be counted as typed");
+  assert.equal(report.leadArm.keystrokes.iframeFieldsTyped, 1);
+  assert.equal(
+    report.leadArm.keystrokes.leaks.length,
+    0,
+    `iframe sending to its own origin must not be flagged as a leak: ${JSON.stringify(report.leadArm.keystrokes.leaks)}`
+  );
+
+  // 3. Highlight wording uses "the typing test" and never uses "exfiltration".
+  const withLeak = structuredClone(report.leadArm);
+  withLeak.keystrokes.leaks = leaks;
+  withLeak.summary.keystrokeLeaksCount = leaks.length;
+  const highlights = buildReportHighlightsV3(withLeak);
+  const typingHl = highlights.find((h) => h.category === "keystrokes");
+  assert.ok(typingHl);
+  assert.match(typingHl.title, /the typing test/i);
+  assert.doesNotMatch(`${typingHl.title} ${typingHl.detail}`, /exfiltration/i);
+});
+
 
 

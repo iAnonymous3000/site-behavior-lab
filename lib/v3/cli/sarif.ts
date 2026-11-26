@@ -58,12 +58,12 @@ const SARIF_SCHEMA =
 const RULES: Record<string, SarifRule> = {
   "SBL-KEYSTROKE-EXFIL": {
     id: "SBL-KEYSTROKE-EXFIL",
-    name: "PreSubmissionKeystrokeExfiltration",
-    shortDescription: { text: "Pre-submission keystroke exfiltration detected" },
-    fullDescription: { text: "Synthetic input typed into a form field was transmitted over the network before form submission." },
-    help: { text: "Audit session-replay, analytics, and third-party scripts attached to form fields and disable pre-submit keystroke capture." },
+    name: "PreSubmissionTypingTestTransmission",
+    shortDescription: { text: "The typing test recorded form input sent before submission" },
+    fullDescription: { text: "A test value typed into a form field appeared in a network request to another host before form submission." },
+    help: { text: "Inspect session-replay, analytics, and third-party scripts attached to form fields for pre-submission input transmission." },
     defaultConfiguration: { level: "error" },
-    properties: { tags: ["privacy", "security", "keystroke-exfiltration"] }
+    properties: { tags: ["privacy", "security", "typing-test"] }
   },
   "SBL-CNAME-CLOAK": {
     id: "SBL-CNAME-CLOAK",
@@ -195,7 +195,7 @@ export function reportToSarifV3(
       ruleId: "SBL-KEYSTROKE-EXFIL",
       level: "error",
       message: {
-        text: `Keystroke input transmitted before form submission to ${leak.cnameTarget ?? leak.domain} via ${leak.transport} (${leak.encoding}).`
+        text: `The typing test recorded typed input sent before submission to ${leak.cnameTarget ?? leak.domain} via ${leak.transport} (${leak.encoding}).`
       },
       partialFingerprints: makeFingerprint("SBL-KEYSTROKE-EXFIL", `${report.canonicalDomain}:${leak.domain}:${leak.transport}`),
       locations: makeLocation(artifactUri),

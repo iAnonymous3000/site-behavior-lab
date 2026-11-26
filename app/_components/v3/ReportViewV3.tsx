@@ -301,11 +301,11 @@ export function ReportViewV3({
             {activeArm.keystrokes.fieldsTyped === 0 ? "n/t" : s.keystrokeLeaksCount} / {s.cnameCloaksCount} /{" "}
             {s.fingerprintKindsCount}
           </div>
-          <div className={styles.kpiLabel}>Keystroke / CNAME / FP</div>
+          <div className={styles.kpiLabel}>Typing Test / CNAME / FP</div>
           <div className={styles.kpiSub}>
             {activeArm.keystrokes.fieldsTyped === 0
-              ? "Keystrokes: 0 fields (untested)"
-              : `Keystrokes: ${activeArm.keystrokes.fieldsTyped} ${activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"}`}{" "}
+              ? "The typing test: 0 fields (not run)"
+              : `The typing test: ${activeArm.keystrokes.fieldsTyped} ${activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"}`}{" "}
             · {s.websocketsTotal} WS · {s.serviceWorkersTotal} SW
           </div>
         </div>
@@ -560,7 +560,7 @@ export function ReportViewV3({
               ["cookies", `Cookies (${activeArm.cookies.length}) & Storage (${activeArm.storage.length})`],
               [
                 "privacy-signals",
-                `Consent, CNAME (${activeArm.cnameCloaks.length}), FP (${activeArm.fingerprinting.length}) & Keystrokes (${activeArm.keystrokes.fieldsTyped === 0 ? "n/t" : activeArm.keystrokes.leaks.length})`
+                `Consent, CNAME (${activeArm.cnameCloaks.length}), FP (${activeArm.fingerprinting.length}) & Typing Test (${activeArm.keystrokes.fieldsTyped === 0 ? "n/t" : activeArm.keystrokes.leaks.length})`
               ],
               ["policy", "Privacy Policy"]
             ] as [EvidenceTab, string][]
@@ -1000,8 +1000,8 @@ export function ReportViewV3({
 
             <div className={styles.causalityCard}>
               <strong>
-                Active Keystroke Probe ({activeArm.keystrokes.fieldsTyped}{" "}
-                {activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"} typed —{" "}
+                The typing test ({activeArm.keystrokes.fieldsTyped}{" "}
+                {activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"} typed:{" "}
                 {activeArm.keystrokes.iframeFieldsTyped} iframe, {activeArm.keystrokes.shadowDomFieldsTyped} Shadow DOM)
               </strong>
               {activeArm.keystrokes.leaks.length > 0 ? (
@@ -1015,17 +1015,17 @@ export function ReportViewV3({
                 </ul>
               ) : activeArm.keystrokes.fieldsTyped === 0 ? (
                 <p className={styles.subtitle}>
-                  No eligible input fields were exercised during this visit, so pre-submission keystroke transmission
-                  could not be tested
+                  No eligible input fields were exercised during this visit, so the typing test could not check
+                  pre-submission transmission
                   {activeArm.probes.keystrokes.reason &&
                   activeArm.probes.keystrokes.reason !== "no-eligible-input-fields"
                     ? ` (${activeArm.probes.keystrokes.reason})`
                     : ""}
                   .
                 </p>
-              ) : activeArm.probes.keystrokes.status === "partial" ? (
+              ) : activeArm.probes.keystrokes.status === "partial" || activeArm.probes.keystrokes.status === "unavailable" ? (
                 <p className={styles.subtitle}>
-                  Active keystroke probe was partial
+                  The typing test was {activeArm.probes.keystrokes.status}
                   {activeArm.probes.keystrokes.reason ? ` (${activeArm.probes.keystrokes.reason})` : ""};{" "}
                   {activeArm.keystrokes.fieldsTyped}{" "}
                   {activeArm.keystrokes.fieldsTyped === 1 ? "field was" : "fields were"} exercised with no observed
@@ -1033,8 +1033,9 @@ export function ReportViewV3({
                 </p>
               ) : (
                 <p className={styles.subtitle}>
-                  No pre-submission keystroke transmission observed across {activeArm.keystrokes.fieldsTyped} exercised
-                  input {activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"}.
+                  The typing test exercised {activeArm.keystrokes.fieldsTyped} input{" "}
+                  {activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"} and recorded no pre-submission
+                  transmission to third-party hosts.
                 </p>
               )}
             </div>

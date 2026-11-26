@@ -145,7 +145,7 @@ export function DeepCorpusSection() {
           </div>
           <div className={styles.kpiCard}>
             <div className={styles.kpiValue}>{stats.sitesWithKeystrokeLeaks}</div>
-            <div className={styles.kpiLabel}>Keystroke leaks</div>
+            <div className={styles.kpiLabel}>The typing test</div>
             <div className={styles.kpiSub}>
               {typeof stats.sitesWithKeystrokeProbeExercised === "number"
                 ? `Tested on ${stats.sitesWithKeystrokeProbeExercised}/${stats.distinctSites} sites with eligible inputs`
@@ -264,7 +264,7 @@ export function DeepCorpusSection() {
                   <div className={styles.chipsRow} style={{ marginTop: 8 }}>
                     {row.keystrokeLeaksCount > 0 && (
                       <span className={`${styles.chip} ${styles.chipLoud}`}>
-                        {row.keystrokeLeaksCount} keystroke
+                        {row.keystrokeLeaksCount} typing test
                       </span>
                     )}
                     {row.cnameCloaksCount > 0 && (

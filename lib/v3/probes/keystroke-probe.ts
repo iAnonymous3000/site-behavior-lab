@@ -131,23 +131,43 @@ function isKnownSearchAutocompleteUrl(url: string): boolean {
   return SEARCH_AUTOCOMPLETE_ENDPOINTS.some((re) => re.test(url));
 }
 
+function isSameFrameOrigin(candidateUrl: string, typedFrameOrigin: string): boolean {
+  try {
+    const target = new URL(candidateUrl);
+    const source = new URL(typedFrameOrigin);
+    const normProto = (p: string) => (p === "ws:" ? "http:" : p === "wss:" ? "https:" : p);
+    return (
+      normProto(target.protocol) === normProto(source.protocol) &&
+      target.hostname.toLowerCase() === source.hostname.toLowerCase() &&
+      target.port === source.port
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Inspect captured HTTP requests & WebSocket frames for keystroke canary leaks.
+ * Inspect captured HTTP requests & WebSocket frames for values from the typing test.
  * Flags third-party recipients AND first-party hosts that are CNAME-cloaked to
- * a third-party tracker (`cloakTargetByHost`).
+ * a third-party tracker (`cloakTargetByHost`), while excluding transfers sent only
+ * to the origin of the frame where the value was typed.
  */
 export function detectKeystrokeLeaksV3(
   encodings: readonly SentinelEncodingV3[],
   candidates: readonly KeystrokePayloadCandidateV3[],
-  options?: { cloakTargetByHost?: ReadonlyMap<string, string> }
+  options?: { cloakTargetByHost?: ReadonlyMap<string, string>; typedFrameOrigin?: string }
 ): KeystrokeLeakV3[] {
   const leaks: KeystrokeLeakV3[] = [];
   const seen = new Set<string>();
   const cloakMap = options?.cloakTargetByHost;
+  const typedFrameOrigin = options?.typedFrameOrigin;
 
   for (const candidate of candidates) {
     const domain = candidate.domain.toLowerCase();
     const cnameTarget = cloakMap?.get(domain);
+    if (!cnameTarget && typedFrameOrigin && isSameFrameOrigin(candidate.url, typedFrameOrigin)) {
+      continue;
+    }
     const effectivelyThirdParty = candidate.thirdParty || Boolean(cnameTarget);
     if (!effectivelyThirdParty) continue;
 
@@ -293,8 +313,11 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
       item.el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, composed: true, key: "a" }));
       item.el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
       item.el.blur();
-      fieldTypes.push(item.fieldType);
-      if (item.inShadow) shadowDomFieldsTyped += 1;
+      const readback = String(item.el.value ?? "");
+      if (readback === valueToType || readback.includes(args.canary)) {
+        fieldTypes.push(item.fieldType);
+        if (item.inShadow) shadowDomFieldsTyped += 1;
+      }
     } catch {
       // Ignore individual element failure
     }

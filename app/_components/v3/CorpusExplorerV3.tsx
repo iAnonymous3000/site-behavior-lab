@@ -396,11 +396,11 @@ export function CorpusExplorerV3() {
           </div>
           <div className={styles.kpiCard}>
             <div className={styles.kpiValue}>{stats.sitesWithKeystrokeLeaks}</div>
-            <div className={styles.kpiLabel}>Keystroke Exfiltration</div>
+            <div className={styles.kpiLabel}>The Typing Test</div>
             <div className={styles.kpiSub}>
               {typeof stats.sitesWithKeystrokeProbeExercised === "number"
                 ? `Tested on ${stats.sitesWithKeystrokeProbeExercised}/${stats.distinctSites} sites with eligible inputs`
-                : "Sites leaking pre-submit input"}
+                : "Sites with pre-submit transmission"}
             </div>
           </div>
           <div className={styles.kpiCard}>
@@ -522,7 +522,7 @@ export function CorpusExplorerV3() {
                       <div className={styles.chipsRow} style={{ marginTop: 0 }}>
                         {row.keystrokeLeaksCount > 0 && (
                           <span className={`${styles.chip} ${styles.chipLoud}`}>
-                            {row.keystrokeLeaksCount} keystroke
+                            {row.keystrokeLeaksCount} typing test
                           </span>
                         )}
                         {row.cnameCloaksCount > 0 && (

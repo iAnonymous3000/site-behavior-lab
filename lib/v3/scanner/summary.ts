@@ -304,11 +304,11 @@ export function buildReportHighlightsV3(leadArm: ScanArmV3): ReportHighlightV3[]
   ) {
     const recipients = [...new Set(leadArm.keystrokes.leaks.map((l) => l.cnameTarget ?? l.domain))];
     highlights.push({
-      id: "keystroke-exfiltration",
+      id: "typing-test-transmission",
       severity: "critical",
       category: "keystrokes",
-      title: `Typed form input transmitted before submission to ${recipients.length} ${plural(recipients.length, "recipient")}`,
-      detail: `Synthetic canary observed leaving via ${[...new Set(leadArm.keystrokes.leaks.map((l) => l.transport))].join(", ")} to ${recipients.slice(0, 4).join(", ")}.`
+      title: `The typing test recorded typed input sent before submission to ${recipients.length} ${plural(recipients.length, "recipient")}`,
+      detail: `A test value typed into a form field appeared in ${[...new Set(leadArm.keystrokes.leaks.map((l) => l.transport))].join(", ")} requests to ${recipients.slice(0, 4).join(", ")} before submission.`
     });
   }
 

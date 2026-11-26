@@ -96,12 +96,12 @@ export function renderReportV3PrintHtml(report: ScanReportV3): string {
   const ksProbe = report.leadArm.probes.keystrokes;
   const keystrokeCoverageLine =
     ks.leaks.length > 0
-      ? `Active keystroke probe: ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; ${ks.leaks.length} pre-submission transmission(s) observed.`
+      ? `The typing test: ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; ${ks.leaks.length} pre-submission transmission(s) observed.`
       : ks.fieldsTyped === 0
-        ? `Active keystroke probe: not exercised (0 eligible input fields, so pre-submission keystroke transmission could not be tested${ksProbe.reason && ksProbe.reason !== "no-eligible-input-fields" ? ` — ${ksProbe.reason}` : ""}).`
-        : ksProbe.status === "partial"
-          ? `Active keystroke probe: partial (${ksProbe.reason ?? "incomplete"}) across ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"}; no pre-submission transmission observed, but capture may be incomplete.`
-          : `Active keystroke probe: complete (${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; no pre-submission keystroke transmission observed).`;
+        ? `The typing test: not exercised (0 eligible input fields, so pre-submission transmission could not be tested${ksProbe.reason && ksProbe.reason !== "no-eligible-input-fields" ? `, ${ksProbe.reason}` : ""}).`
+        : ksProbe.status === "partial" || ksProbe.status === "unavailable"
+          ? `The typing test: ${ksProbe.status} (${ksProbe.reason ?? "incomplete"}) across ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"}; no pre-submission transmission observed, but capture may be incomplete.`
+          : `The typing test: complete (${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; no pre-submission keystroke transmission observed).`;
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
     .filter(([, p]) => p.status !== "complete")
