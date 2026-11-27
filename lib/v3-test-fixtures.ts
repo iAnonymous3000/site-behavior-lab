@@ -285,13 +285,62 @@ export function makeSyntheticReportV3(overrides: Partial<ScanReportV3> = {}): Sc
   return report;
 }
 
-/** Build a synthetic stored report carrying legacy pre-fix dark-pattern score, flags, and highlight titles. */
+/** Build a synthetic stored report carrying legacy pre-fix dark-pattern score, flags, comparison arm fields, and highlight titles. */
 export function makeLegacyStoredReportV3(): ScanReportV3 {
+  const comparisonArm = makeSyntheticArmV3({
+    armId: "gpc-enabled",
+    label: "Global Privacy Control (Sec-GPC: 1)",
+    finalUrl: "https://news.example/",
+    conditions: {
+      device: "desktop",
+      gpcEnabled: true,
+      shieldsMode: "off",
+      consentMode: "observe",
+      scrollCheck: true,
+      activeInputProbe: true,
+      policyCheck: false
+    }
+  });
+  comparisonArm.consent.banner = {
+    detected: true,
+    cmp: null,
+    hasFirstLayerAccept: true,
+    hasFirstLayerReject: false,
+    hasSettingsEntry: true
+  };
+  (comparisonArm.consent.banner as Record<string, unknown>).darkPatternScore = 60;
+  (comparisonArm.consent.banner as Record<string, unknown>).darkPatternFlags = [
+    "cookie-wall",
+    "preselected-categories"
+  ];
+  (comparisonArm.consent.banner as Record<string, unknown>).clicksToAccept = 1;
+  (comparisonArm.consent.banner as Record<string, unknown>).clicksToReject = 3;
+  (comparisonArm.summary as Record<string, unknown>).darkPatternScore = 60;
+
+  const comparisonDelta = {
+    baselineArmId: "baseline",
+    variantArmId: "gpc-enabled",
+    axis: "gpc" as const,
+    requestsDelta: 0,
+    thirdPartyRequestsDelta: 0,
+    thirdPartyDomainsDelta: 0,
+    cookiesDelta: 0,
+    beaconsDelta: 0,
+    fingerprintKindsDelta: 0,
+    keystrokeLeaksDelta: 0,
+    entitiesRemoved: [],
+    entitiesAdded: [],
+    shieldsBlockedCount: 0
+  };
+  (comparisonDelta as Record<string, unknown>).darkPatternScoreDelta = -15;
+
   const report = makeSyntheticReportV3({
     reportId: "20261126-aaaa1111bbbb2222cccc3333dddd4444",
     canonicalDomain: "news.example",
     targetUrl: "https://news.example/",
-    finalUrl: "https://news.example/"
+    finalUrl: "https://news.example/",
+    comparisonArms: [comparisonArm],
+    comparisons: [comparisonDelta]
   });
   report.leadArm.finalUrl = "https://news.example/";
   report.leadArm.consent.banner = {

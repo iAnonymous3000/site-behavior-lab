@@ -156,6 +156,11 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
   });
 
   const legacy = makeLegacyStoredReportV3();
+  assert.equal(legacy.comparisonArms.length, 1, "legacy fixture must carry a comparison arm to test comparison sanitizers");
+  assert.equal(legacy.comparisons.length, 1, "legacy fixture must carry a comparison delta to test comparison sanitizers");
+  assert.equal((legacy.comparisonArms[0].summary as Record<string, unknown>).darkPatternScore, 60);
+  assert.equal((legacy.comparisonArms[0].consent.banner as Record<string, unknown>).darkPatternScore, 60);
+  assert.equal((legacy.comparisons[0] as Record<string, unknown>).darkPatternScoreDelta, -15);
   const blobStore = createFsBlobStoreV3(path.join(dir, "blobs"));
   const key = reportBlobKeyV3(legacy.reportId);
   await blobStore.putJson(key, JSON.stringify(legacy));
@@ -170,7 +175,7 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
     close();
   }
 
-  // 1. JSON API route (`GET /api/v3/reports/[id]`) must strip legacy scores, flags, and stored highlight titles.
+  // 1. JSON API route (`GET /api/v3/reports/[id]`) must strip legacy scores, flags, and stored highlight titles across lead arm, comparison arms, and comparisons.
   const jsonRoute = loadTsxModule<{
     GET: (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
   }>("app/api/v3/reports/[id]/route.ts");
@@ -180,9 +185,18 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
   );
   assert.equal(jsonResp.status, 200);
   const jsonBody = await jsonResp.text();
-  assert.doesNotMatch(jsonBody, /darkPatternScore|darkPatternFlags|clicksToAccept|clicksToReject/);
+  assert.doesNotMatch(
+    jsonBody,
+    /darkPatternScore|darkPatternFlags|darkPatternScoreDelta|clicksToAccept|clicksToReject|preselected-categories/
+  );
   assert.doesNotMatch(jsonBody, /75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
   const parsedJson = JSON.parse(jsonBody) as ScanReportV3;
+  assert.equal(parsedJson.comparisonArms.length, 1);
+  assert.equal(parsedJson.comparisons.length, 1);
+  assert.equal("darkPatternScore" in parsedJson.comparisonArms[0].summary, false);
+  assert.equal("darkPatternScore" in parsedJson.comparisonArms[0].consent.banner, false);
+  assert.equal("darkPatternFlags" in parsedJson.comparisonArms[0].consent.banner, false);
+  assert.equal("darkPatternScoreDelta" in parsedJson.comparisons[0], false);
   assert.deepEqual(validateScanReportV3(parsedJson), []);
 
   // 2. Report page (`app/v3/reports/[id]/page.tsx`) must pass only the sanitized public view in props to ReportViewV3.
@@ -193,7 +207,10 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
   const viewProps = findElementPropsByComponentName(pageTree, "ReportViewV3");
   assert.ok(viewProps && viewProps.report, "expected V3ReportPage to pass a report prop to ReportViewV3");
   const serializedProps = JSON.stringify(viewProps.report);
-  assert.doesNotMatch(serializedProps, /darkPatternScore|darkPatternFlags|clicksToAccept|clicksToReject/);
+  assert.doesNotMatch(
+    serializedProps,
+    /darkPatternScore|darkPatternFlags|darkPatternScoreDelta|clicksToAccept|clicksToReject|preselected-categories/
+  );
   assert.doesNotMatch(serializedProps, /75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
 
   // 3. PDF print HTML route & direct renderer must drop legacy scores, flags, and stored highlight titles.
@@ -206,13 +223,19 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
   );
   assert.equal(pdfHtmlResp.status, 200);
   const pdfHtml = await pdfHtmlResp.text();
-  assert.doesNotMatch(pdfHtml, /darkPatternScore|darkPatternFlags|75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
+  assert.doesNotMatch(
+    pdfHtml,
+    /darkPatternScore|darkPatternFlags|darkPatternScoreDelta|75\/100|reject-hidden-in-settings|preselected-categories|Legacy stored highlight title/
+  );
   assert.ok(
     pdfHtml.includes(`Canonical SHA-256: ${indexedDigest}.`),
     `PDF route HTML footer Canonical SHA-256 must match index digest ${indexedDigest}`
   );
   const directHtml = renderReportV3PrintHtml(legacy);
-  assert.doesNotMatch(directHtml, /darkPatternScore|darkPatternFlags|75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
+  assert.doesNotMatch(
+    directHtml,
+    /darkPatternScore|darkPatternFlags|darkPatternScoreDelta|75\/100|reject-hidden-in-settings|preselected-categories|Legacy stored highlight title/
+  );
   assert.ok(
     directHtml.includes(`Canonical SHA-256: ${indexedDigest}.`),
     `Direct PDF print HTML footer Canonical SHA-256 must match index digest ${indexedDigest}`
@@ -952,16 +975,28 @@ test("reader text maps internal load outcomes and probe reason tokens to plain s
     "worker-requests-unobserved"
   ];
 
-  const html1 = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
-    report: botReport,
-    initialTab: "privacy-signals",
-    initialScopeOpen: true
-  });
-  const html2 = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
-    report: partialReasonsReport,
-    initialTab: "policy",
-    initialScopeOpen: true
-  });
+  const allTabs = ["requests", "beacons", "cookies", "privacy-signals", "policy"] as const;
+  const tabSurfaces: [string, string][] = [];
+  for (const tab of allTabs) {
+    tabSurfaces.push([
+      `ReportViewV3 (failed, tab=${tab})`,
+      renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+        report: botReport,
+        initialTab: tab,
+        initialScopeOpen: true,
+        initialDevMode: true
+      })
+    ]);
+    tabSurfaces.push([
+      `ReportViewV3 (partial, tab=${tab})`,
+      renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+        report: partialReasonsReport,
+        initialTab: tab,
+        initialScopeOpen: true,
+        initialDevMode: true
+      })
+    ]);
+  }
   const pdf1 = renderReportV3PrintHtml(botReport);
   const pdf2 = renderReportV3PrintHtml(partialReasonsReport);
   const md1 = formatReportMarkdownV3(botReport);
@@ -990,8 +1025,7 @@ test("reader text maps internal load outcomes and probe reason tokens to plain s
   const meta = await pageMod.generateMetadata({ params: Promise.resolve({ id: botReport.reportId }) });
 
   const surfaces: [string, string][] = [
-    ["ReportViewV3 (failed)", html1],
-    ["ReportViewV3 (partial)", html2],
+    ...tabSurfaces,
     ["PDF (failed)", pdf1],
     ["PDF (partial)", pdf2],
     ["Markdown (failed)", md1],

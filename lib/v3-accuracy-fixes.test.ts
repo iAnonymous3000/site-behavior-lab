@@ -45,6 +45,11 @@ test("stored v3 reports with legacy dark-pattern scores and highlights render fa
   assert.equal((stored.leadArm.summary as Record<string, unknown>).darkPatternScore, 75);
   assert.equal((stored.leadArm.consent.banner as Record<string, unknown>).darkPatternScore, 75);
   assert.ok(Array.isArray((stored.leadArm.consent.banner as Record<string, unknown>).darkPatternFlags));
+  assert.equal(stored.comparisonArms.length, 1);
+  assert.equal((stored.comparisonArms[0].summary as Record<string, unknown>).darkPatternScore, 60);
+  assert.equal((stored.comparisonArms[0].consent.banner as Record<string, unknown>).darkPatternScore, 60);
+  assert.equal(stored.comparisons.length, 1);
+  assert.equal((stored.comparisons[0] as Record<string, unknown>).darkPatternScoreDelta, -15);
   assert.ok(stored.highlights.some((h) => h.id === "consent-dark-patterns" && /75\/100/.test(h.title)));
 
   // Stored report still validates and verifies cleanly without rewriting bytes.
@@ -1084,23 +1089,42 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
   const piiFail = evaluateFailOnRulesV3(report, null, ["beacon-pii"]);
   assert.equal(piiFail.length, 0, "beacon-pii gate must ignore non-contact categories");
 
-  // 3. Rendered UI components must contain no "Causality" heading, no fixed "Redaction verified (v3)", and no em/en dashes.
+  // 3. Rendered UI components across all tabs, scope drawer, dev mode, and history diff must contain no "Causality" heading, no fixed "Redaction verified (v3)", and no em/en dashes.
   const row = makeIndexedRowV3({ canonicalDomain: report.canonicalDomain });
   const catalog = getCatalogDirectoryV3();
+  const historyDiff = diffScanReportsV3(report, report);
+  const allReportTabs = ["requests", "beacons", "cookies", "privacy-signals", "policy"] as const;
   const renderedSurfaces: [string, string][] = [
     [
-      "ReportViewV3",
+      "ReportViewV3 (default)",
       renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
-        report,
-        initialScopeOpen: true,
-        initialDevMode: true
+        report
       })
     ],
+    ...allReportTabs.map(
+      (tab): [string, string] => [
+        `ReportViewV3 (tab=${tab}, scope+dev)`,
+        renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+          report,
+          initialTab: tab,
+          initialScopeOpen: true,
+          initialDevMode: true
+        })
+      ]
+    ),
     [
-      "SiteHistoryViewV3",
+      "SiteHistoryViewV3 (default)",
       renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
         domain: report.canonicalDomain,
         history: [row]
+      })
+    ],
+    [
+      "SiteHistoryViewV3 (with diff)",
+      renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+        domain: report.canonicalDomain,
+        history: [row],
+        initialDiff: historyDiff
       })
     ],
     [
