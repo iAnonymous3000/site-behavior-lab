@@ -138,7 +138,22 @@ export function DeepCorpusSection({
         </p>
       </div>
 
-      {stats && (
+      {stats && (() => {
+        const allStatusUnknown =
+          stats.distinctSites > 0 &&
+          (typeof stats.measuredNetworkSites !== "number" ||
+            (stats.measuredNetworkSites === 0 && stats.knownNetworkStatusSites === 0));
+        const noMeasuredSites =
+          stats.distinctSites > 0 && !allStatusUnknown && stats.measuredNetworkSites === 0;
+        const ksStatusUnknown =
+          stats.distinctSites > 0 &&
+          (stats.knownNetworkStatusSites === 0 || typeof stats.sitesWithKeystrokeProbeExercised !== "number");
+        const derivedUnavailable =
+          stats.distinctSites > 0 &&
+          (allStatusUnknown ||
+            typeof stats.derivedCountsCurrentSites !== "number" ||
+            stats.derivedCountsCurrentSites === 0);
+        return (
         <div className={styles.kpiGrid} aria-label="Multi-arm index summary">
           <div className={styles.kpiCard}>
             <div className={styles.kpiValue}>{stats.distinctSites}</div>
@@ -147,18 +162,18 @@ export function DeepCorpusSection({
           </div>
           <div className={styles.kpiCard}>
             <div className={styles.kpiValue}>
-              {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
-                ? "Not measured"
-                : stats.distinctSites > 0 && typeof stats.measuredNetworkSites !== "number"
-                  ? "Unknown"
+              {allStatusUnknown
+                ? "Unknown"
+                : noMeasuredSites
+                  ? "Not measured"
                   : stats.medianThirdPartyDomains}
             </div>
             <div className={styles.kpiLabel}>Median 3P domains</div>
             <div className={styles.kpiSub}>
-              {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
-                ? `0/${stats.distinctSites} complete visits`
-                : stats.distinctSites > 0 && typeof stats.measuredNetworkSites !== "number"
-                  ? "Coverage status unknown"
+              {allStatusUnknown
+                ? "Coverage status unknown"
+                : noMeasuredSites
+                  ? `0/${stats.distinctSites} complete visits`
                   : typeof stats.measuredNetworkSites === "number" && stats.measuredNetworkSites < stats.distinctSites
                     ? `Across ${stats.measuredNetworkSites}/${stats.distinctSites} complete visits`
                     : "Latest complete visit per site"}
@@ -166,44 +181,41 @@ export function DeepCorpusSection({
           </div>
           <div className={styles.kpiCard}>
             <div className={styles.kpiValue}>
-              {stats.distinctSites > 0 && stats.sitesWithKeystrokeProbeExercised === 0
-                ? "Not tested"
-                : stats.distinctSites > 0 && typeof stats.sitesWithKeystrokeProbeExercised !== "number"
-                  ? "Unknown"
+              {ksStatusUnknown
+                ? "Unknown"
+                : stats.distinctSites > 0 && stats.sitesWithKeystrokeProbeExercised === 0
+                  ? "Not tested"
                   : stats.sitesWithKeystrokeLeaks}
             </div>
             <div className={styles.kpiLabel}>Sites with typing test transmissions</div>
             <div className={styles.kpiSub}>
-              {typeof stats.sitesWithKeystrokeProbeExercised === "number"
-                ? `Tested on ${stats.sitesWithKeystrokeProbeExercised}/${stats.distinctSites} sites with eligible inputs`
-                : "Coverage status unknown"}
+              {ksStatusUnknown
+                ? "Coverage status unknown"
+                : `Tested on ${stats.sitesWithKeystrokeProbeExercised}/${stats.distinctSites} sites with eligible inputs`}
             </div>
           </div>
           <div className={styles.kpiCard}>
             <div className={styles.kpiValue}>
-              {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
+              {noMeasuredSites
                 ? "Not measured"
-                : stats.distinctSites > 0 &&
-                    (typeof stats.measuredNetworkSites !== "number" ||
-                      typeof stats.derivedCountsCurrentSites !== "number" ||
-                      stats.derivedCountsCurrentSites === 0)
+                : derivedUnavailable
                   ? "Unknown"
                   : stats.sitesWithServerSideTagging}
             </div>
             <div className={styles.kpiLabel}>1st-party sGTM / CAPI</div>
             <div className={styles.kpiSub}>
-              {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
+              {noMeasuredSites
                 ? "Not measured"
-                : stats.distinctSites > 0 &&
-                    (typeof stats.measuredNetworkSites !== "number" ||
-                      typeof stats.derivedCountsCurrentSites !== "number" ||
-                      stats.derivedCountsCurrentSites === 0)
+                : derivedUnavailable
                   ? "Needs current-rule index"
-                  : `${stats.sitesWithCnameCloaks} CNAME-cloaked`}
+                  : stats.distinctSites > 0
+                    ? `${stats.sitesWithCnameCloaks} CNAME-cloaked · Across ${stats.derivedCountsCurrentSites}/${stats.distinctSites} current-rule sites`
+                    : `${stats.sitesWithCnameCloaks} CNAME-cloaked`}
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       <div className={styles.formGrid}>
         <label className={styles.fieldLabel}>

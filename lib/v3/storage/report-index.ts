@@ -205,9 +205,9 @@ export class D1ReportIndexStoreV3 {
     });
     const trackingCnameCloaks = filterTrackingCnameCloaksV3(report.leadArm.cnameCloaks, siteDomain);
     const sgtmEndpointsCount = report.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
-    const adblockListsStatus: ProbeCoverageStatus = isAdblockListsUnavailableV3(report.leadArm)
+    const adblockListsStatus: ProbeCoverageStatus | null = isAdblockListsUnavailableV3(report.leadArm)
       ? "unavailable"
-      : (report.leadArm.probes.adblockLists?.status ?? "complete");
+      : (report.leadArm.probes.adblockLists?.status ?? null);
     const indexedTrackingRequests =
       adblockListsStatus === "unavailable"
         ? 0
@@ -561,6 +561,7 @@ export class D1ReportIndexStoreV3 {
        SELECT
          (SELECT COUNT(*) FROM reports WHERE visibility IN ('public', 'corpus')) AS total_reports,
          COUNT(*) AS distinct_sites,
+         SUM(CASE WHEN network_probe_status IS NOT NULL THEN 1 ELSE 0 END) AS known_network_status_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' THEN 1 ELSE 0 END) AS measured_network_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS derived_current_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
@@ -577,6 +578,7 @@ export class D1ReportIndexStoreV3 {
       ]
     );
 
+    const knownNetworkStatusSites = Number(totals?.known_network_status_sites ?? 0);
     const measuredNetworkSites = Number(totals?.measured_network_sites ?? 0);
     const derivedCountsCurrentSites = Number(totals?.derived_current_sites ?? 0);
     const medianRow =
@@ -611,6 +613,7 @@ export class D1ReportIndexStoreV3 {
     return {
       totalReports: Number(totals?.total_reports ?? 0),
       distinctSites: Number(totals?.distinct_sites ?? 0),
+      knownNetworkStatusSites,
       measuredNetworkSites,
       derivedCountsCurrentSites,
       medianThirdPartyDomains,

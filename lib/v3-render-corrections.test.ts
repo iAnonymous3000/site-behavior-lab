@@ -2007,16 +2007,32 @@ test("tracking request counts exclude first-party list matches and old-rule Trac
   assert.doesNotMatch(oldExplorer, /2 FP/);
   assert.doesNotMatch(oldDeep, /2 FP/);
 
-  // 3. Re-indexed row from indexReport stores third-party-only tracking count (1, not 2) and renders it
+  // 3. Re-indexed row without probes.adblockLists writes NULL (renders Unknown), while a row with complete probes.adblockLists stores third-party-only tracking count (1) and renders it
   const { store, close } = await openNodeSqliteReportIndex(":memory:");
   try {
     report.leadArm.summary.trackingRequests = 2; // simulate stored report that counted 1st-party list match
+    delete report.leadArm.probes.adblockLists;
     await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
-    const indexed = await store.getReportMeta(report.reportId);
-    assert.ok(indexed);
-    assert.equal(indexed.trackingRequests, 1, "indexReport must store third-party-only trackingRequests");
+    const indexedNoProbe = await store.getReportMeta(report.reportId);
+    assert.ok(indexedNoProbe);
+    assert.equal(indexedNoProbe.trackingRequests, 1, "indexReport must store third-party-only trackingRequests");
+    assert.equal(
+      indexedNoProbe.adblockListsProbeStatus,
+      undefined,
+      "missing probes.adblockLists must write NULL so adblockListsProbeStatus reads as unknown"
+    );
+    const noProbeExplorer = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+      initialItems: [indexedNoProbe]
+    });
+    assert.match(noProbeExplorer, />Unknown<\/td>/, "missing probes.adblockLists must render Tracking cell as Unknown");
+
+    report.leadArm.probes.adblockLists = { status: "complete" };
+    await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
+    const indexedWithProbe = await store.getReportMeta(report.reportId);
+    assert.ok(indexedWithProbe);
+    assert.equal(indexedWithProbe.adblockListsProbeStatus, "complete");
     const newExplorer = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
-      initialItems: [indexed]
+      initialItems: [indexedWithProbe]
     });
     assert.match(newExplorer, />1<\/td>/);
   } finally {
@@ -2302,4 +2318,93 @@ test("public view builds arms field by field without forwarding unknown keys and
   assert.equal(exitCode, 1, `dark-patterns<10 must exit 1 (retired rule), got ${exitCode}: ${stderr}`);
   assert.match(stderr, /retired/i);
   assert.doesNotMatch(stderr, /Policy gate failed/i);
+});
+
+test("corpus KPI cards show Unknown when every row has unknown status and show current-rule denominator on sGTM/CNAME card", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    const { D1ReportIndexStoreV3 } = await import("./v3/storage/report-index");
+    const store = new D1ReportIndexStoreV3({
+      exec: (sql: string) => { sqlite.exec(sql); },
+      run: (sql: string, params: readonly unknown[] = []) => {
+        const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+        return { changes: Number(res.changes ?? 0) };
+      },
+      all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+      first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+    });
+    await store.init();
+
+    // 1. Two rows with load_outcome='ok' and NULL coverage statuses (pre-migration rows whose status is unknown, not failed)
+    sqlite.exec(`INSERT INTO reports (
+      report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+      load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+      tracking_requests, cookies_total, keystroke_fields_typed, r2_key, report_digest
+    ) VALUES
+      ('20261118-aaaa0000000000000000000000000001', 'alpha.example', 'https://alpha.example/',
+       '2026-11-18T12:00:00.000Z', 'corpus', 'us-east', 'desktop', 'ok', 200, 12, 5, 3, 4, 2, 1,
+       'v3/reports/20261118-aaaa0000000000000000000000000001.json', '${"a".repeat(64)}'),
+      ('20261118-aaaa0000000000000000000000000002', 'beta.example', 'https://beta.example/',
+       '2026-11-18T12:00:00.000Z', 'corpus', 'us-east', 'desktop', 'ok', 200, 20, 8, 5, 6, 3, 1,
+       'v3/reports/20261118-aaaa0000000000000000000000000002.json', '${"b".repeat(64)}')`);
+
+    const unknownStats = await store.getCorpusOverviewStats();
+    const unknownExplorer = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+      initialStats: unknownStats
+    });
+    const unknownDeep = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+      initialStats: unknownStats
+    });
+    for (const [label, html] of [
+      ["CorpusExplorerV3", unknownExplorer],
+      ["DeepCorpusSection", unknownDeep]
+    ] as const) {
+      assert.doesNotMatch(html, /Not measured/, `${label} must not print Not measured when every row has unknown status`);
+      assert.doesNotMatch(html, /0\/2 complete visits/, `${label} must not print 0/2 complete visits when every row has unknown status`);
+      assert.doesNotMatch(html, /Not tested/, `${label} must not print Not tested when every row has unknown status`);
+      assert.match(html, /Unknown<\/div><div class="kpiLabel">Median 3P [Dd]omains/);
+      assert.match(html, /Unknown<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions/);
+      assert.match(html, /Unknown<\/div><div class="kpiLabel">1st-[Pp]arty sGTM \/ CAPI/);
+    }
+
+    // 2. Add one current-rule site so 1 of 3 sites has current-rule derived counts; sGTM/CNAME card must state denominator
+    const currentRep = makeSyntheticReportV3({
+      reportId: "20261127-aaaa0000000000000000000000000003",
+      canonicalDomain: "gamma.example",
+      finalUrl: "https://gamma.example/"
+    });
+    currentRep.leadArm.probes.adblockLists = { status: "complete" };
+    currentRep.leadArm.beacons = [
+      {
+        platform: "Google Analytics 4",
+        product: "Google Analytics 4",
+        format: "ga4",
+        endpointHost: "metrics.gamma.example",
+        firstPartyEndpoint: true,
+        serverSideTagging: true,
+        events: ["page_view"],
+        scrollDepths: [],
+        identifierCategories: [],
+        consentModeSignals: [],
+        requests: 1,
+        phases: ["passive-load"],
+        complete: true
+      }
+    ];
+    await store.indexReport(currentRep, { r2Key: reportBlobKeyV3(currentRep.reportId), visibility: "corpus" });
+    const mixedStats = await store.getCorpusOverviewStats();
+    const mixedExplorer = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+      initialStats: mixedStats
+    });
+    const mixedDeep = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+      initialStats: mixedStats
+    });
+    assert.match(mixedExplorer, /0 CNAME-cloaked · Across 1\/3 current-rule sites/);
+    assert.match(mixedDeep, /0 CNAME-cloaked · Across 1\/3 current-rule sites/);
+  } finally {
+    sqlite.close();
+  }
 });
