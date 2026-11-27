@@ -23,7 +23,7 @@ import {
   detectKeystrokeLeaksV3
 } from "./v3/probes/keystroke-probe";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
-import { closeSharedBrowserV3, getActiveSharedBrowserDevtoolsPortV3, scanSiteV3 } from "./v3/scanner";
+import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { CdpSessionCollectorV3 } from "./v3/scanner/cdp-session";
 import { runScanArmV3 } from "./v3/scanner/run-arm";
 import {
@@ -2431,12 +2431,39 @@ test("WebGL, audio, and WebRTC fingerprinting never blame unrelated API-family s
 });
 
 test("scanned page cannot connect to the browser's live DevTools debugger WebSocket URL", async (t) => {
+  const scannerModule = await import("./v3/scanner");
+  const cliModule = await import("./v3/cli/index");
+  assert.equal(
+    "getActiveSharedBrowserDevtoolsPortV3" in scannerModule,
+    false,
+    "product scanner module must not export a DevTools port test hook"
+  );
+  assert.equal(
+    "getActiveSharedBrowserDevtoolsPortV3" in cliModule,
+    false,
+    "product CLI module must not export a DevTools port test hook"
+  );
+
+  // Ensure a fresh shared browser launch so the launch spy captures the exact
+  // --remote-debugging-port argument passed by acquireSharedBrowser().
+  await closeSharedBrowserV3();
   let observedDevtoolsPort: number | null = null;
+  const originalLaunch = chromium.launch.bind(chromium);
+  chromium.launch = (async (options?: Parameters<typeof chromium.launch>[0]) => {
+    for (const arg of options?.args ?? []) {
+      const m = /^--remote-debugging-port=(\d+)$/.exec(arg);
+      if (m) observedDevtoolsPort = Number.parseInt(m[1], 10);
+    }
+    return originalLaunch(options);
+  }) as typeof chromium.launch;
+
   let observedWsUrl: string | null = null;
+  type WsEventRecord = { type: "open" | "error" | "close" | "timer" | "throw"; code?: number; wasClean?: boolean };
   let probeResult: {
     wsUrlAttempted: string;
-    wsOpened: boolean;
-    wsClosedOrErrored: boolean;
+    outcome: "open" | "error" | "close" | "timer" | "throw";
+    closeCode: number | null;
+    events: WsEventRecord[];
     httpFetchBlocked: boolean;
   } | null = null;
 
@@ -2450,7 +2477,6 @@ test("scanned page cannot connect to the browser's live DevTools debugger WebSoc
       return;
     }
 
-    observedDevtoolsPort = await getActiveSharedBrowserDevtoolsPortV3();
     if (!observedDevtoolsPort) {
       res.writeHead(500);
       res.end("missing devtools port");
@@ -2476,25 +2502,40 @@ test("scanned page cannot connect to the browser's live DevTools debugger WebSoc
             httpFetchBlocked = true;
           }
           const wsOutcome = await new Promise((resolve) => {
-            let wsOpened = false;
+            const events = [];
             let settled = false;
-            const done = (closedOrErrored) => {
+            let errorGraceTimer = null;
+            const finish = (outcome, closeCode) => {
               if (settled) return;
               settled = true;
-              resolve({ wsOpened, wsClosedOrErrored: closedOrErrored });
+              if (errorGraceTimer) clearTimeout(errorGraceTimer);
+              clearTimeout(deadlineTimer);
+              resolve({ outcome, closeCode: typeof closeCode === "number" ? closeCode : null, events });
             };
+            const deadlineTimer = setTimeout(() => {
+              events.push({ type: "timer" });
+              finish("timer", null);
+            }, 1500);
             try {
               const ws = new WebSocket(wsUrl);
               ws.onopen = () => {
-                wsOpened = true;
+                events.push({ type: "open" });
                 try { ws.close(); } catch {}
-                done(false);
+                finish("open", null);
               };
-              ws.onerror = () => done(true);
-              ws.onclose = () => done(!wsOpened);
-              setTimeout(() => done(!wsOpened), 1500);
+              ws.onerror = () => {
+                events.push({ type: "error" });
+                if (!errorGraceTimer) {
+                  errorGraceTimer = setTimeout(() => finish("error", null), 200);
+                }
+              };
+              ws.onclose = (ev) => {
+                events.push({ type: "close", code: ev.code, wasClean: ev.wasClean });
+                finish("close", ev.code);
+              };
             } catch {
-              done(true);
+              events.push({ type: "throw" });
+              finish("throw", null);
             }
           });
           await fetch("/probe-result", {
@@ -2502,8 +2543,9 @@ test("scanned page cannot connect to the browser's live DevTools debugger WebSoc
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               wsUrlAttempted: wsUrl,
-              wsOpened: wsOutcome.wsOpened,
-              wsClosedOrErrored: wsOutcome.wsClosedOrErrored,
+              outcome: wsOutcome.outcome,
+              closeCode: wsOutcome.closeCode,
+              events: wsOutcome.events,
               httpFetchBlocked
             })
           });
@@ -2518,6 +2560,7 @@ test("scanned page cannot connect to the browser's live DevTools debugger WebSoc
   const baseUrl = `http://127.0.0.1:${addr.port}/`;
 
   t.after(async () => {
+    chromium.launch = originalLaunch;
     await closeSharedBrowserV3();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
@@ -2545,14 +2588,44 @@ test("scanned page cannot connect to the browser's live DevTools debugger WebSoc
   );
   const finalProbe = probeResult as {
     wsUrlAttempted: string;
-    wsOpened: boolean;
-    wsClosedOrErrored: boolean;
+    outcome: "open" | "error" | "close" | "timer" | "throw";
+    closeCode: number | null;
+    events: WsEventRecord[];
     httpFetchBlocked: boolean;
   } | null;
   assert.ok(finalProbe !== null, "expected fixture page to report its WebSocket probe outcome");
   assert.equal(finalProbe.wsUrlAttempted, observedWsUrl, "page must attempt the exact real debugger WebSocket URL");
-  assert.equal(finalProbe.wsOpened, false, "scanned page must NOT be able to open the browser DevTools WebSocket");
-  assert.equal(finalProbe.wsClosedOrErrored, true, "browser must reject the page's DevTools WebSocket attempt");
+  assert.notEqual(
+    finalProbe.outcome,
+    "open",
+    `scanned page must NOT be able to open the browser DevTools WebSocket: ${JSON.stringify(finalProbe)}`
+  );
+  assert.notEqual(
+    finalProbe.outcome,
+    "timer",
+    `DevTools WebSocket check must record an explicit refusal event, not a 1.5s timeout: ${JSON.stringify(finalProbe)}`
+  );
+  assert.ok(
+    finalProbe.outcome === "close" || finalProbe.outcome === "error",
+    `browser must explicitly refuse the DevTools WebSocket with error/close, got ${JSON.stringify(finalProbe)}`
+  );
+  assert.equal(
+    finalProbe.events.some((e) => e.type === "open" || e.type === "timer"),
+    false,
+    `WebSocket refusal log must not include open or timer: ${JSON.stringify(finalProbe.events)}`
+  );
+  assert.equal(
+    finalProbe.events.some((e) => e.type === "error" || e.type === "close"),
+    true,
+    `WebSocket refusal log must contain error or close: ${JSON.stringify(finalProbe.events)}`
+  );
+  if (finalProbe.outcome === "close") {
+    assert.equal(
+      typeof finalProbe.closeCode,
+      "number",
+      `close event must record numeric CloseEvent.code: ${JSON.stringify(finalProbe)}`
+    );
+  }
   assert.equal(finalProbe.httpFetchBlocked, true, "page must not be able to read /json/version cross-origin");
 });
 

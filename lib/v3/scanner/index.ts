@@ -156,17 +156,6 @@ export async function closeSharedBrowserV3(): Promise<void> {
   } catch {}
 }
 
-/** Return the active shared browser's loopback DevTools port, if running (used by security tests). */
-export async function getActiveSharedBrowserDevtoolsPortV3(): Promise<number | null> {
-  if (!sharedBrowserPromise) return null;
-  try {
-    const b = await sharedBrowserPromise;
-    return sharedBrowserDevtoolsPorts.get(b) ?? null;
-  } catch {
-    return null;
-  }
-}
-
 /** Execute a full v3 scan (lead arm + concurrent comparison arms) and return a redacted ScanReportV3. */
 export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = {}): Promise<ScanReportV3> {
   let targetUrl: string;
