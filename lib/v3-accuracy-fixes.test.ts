@@ -627,9 +627,10 @@ test("fingerprinting probe uses reference rules to reject benign API calls and a
   );
   const rtcDet = fpReport.leadArm.fingerprinting.find((f) => f.kind === "webrtc");
   assert.ok(rtcDet, "real WebRTC createDataChannel fingerprint must be detected");
-  assert.ok(
-    rtcDet.scriptDomains.includes("localhost"),
-    `webrtc detection must attribute calling script domain: ${JSON.stringify(rtcDet.scriptDomains)}`
+  assert.deepEqual(
+    rtcDet.scriptDomains,
+    [],
+    `webrtc detection omits unattributed script domains: ${JSON.stringify(rtcDet.scriptDomains)}`
   );
 });
 
@@ -1500,12 +1501,11 @@ test("fingerprint script attribution never blames an unrelated benign script in 
 
   const rtcDet = report.leadArm.fingerprinting.find((f) => f.kind === "webrtc");
   assert.ok(rtcDet, "expected real WebRTC fingerprint detection");
-  assert.equal(
-    rtcDet.scriptDomains.includes("benign.localhost"),
-    false,
-    `benign RTCPeerConnection constructor script must not be attributed: ${JSON.stringify(rtcDet.scriptDomains)}`
+  assert.deepEqual(
+    rtcDet.scriptDomains,
+    [],
+    `webrtc detection must not attribute API-family scripts: ${JSON.stringify(rtcDet.scriptDomains)}`
   );
-  assert.equal(rtcDet.scriptDomains.includes("fp.localhost"), true);
 
   const fpHighlight = buildReportHighlightsV3(report.leadArm).find((h) => h.id === "fingerprinting-and-replay");
   assert.ok(fpHighlight, "expected fingerprinting highlight");
@@ -2297,6 +2297,79 @@ test("absent or failed DevTools worker channel marks network and fingerprinting 
   assert.equal(failedAttach.arm.probes.fingerprinting.reason, "worker-channel-unavailable");
   assert.equal(failedAttach.arm.probes.network.status, "partial");
   assert.equal(failedAttach.arm.probes.network.reason, "worker-channel-unavailable");
+});
+
+test("WebGL, audio, and WebRTC fingerprinting never blame unrelated API-family scripts in Calling Scripts column or SARIF", () => {
+  const detections = mergeReferenceFingerprintDetectionsV3(
+    [
+      {
+        kind: "webgl-fingerprinting",
+        heuristic: "webgl-entropy-read-v1",
+        count: 1,
+        evidence: {
+          readApis: ["WebGLRenderingContext.getParameter"],
+          parameters: ["UNMASKED_RENDERER_WEBGL"],
+          getParameterCalls: 2,
+          readPixelsCalls: 0
+        }
+      },
+      {
+        kind: "audio-fingerprinting",
+        heuristic: "audio-rendering-v1",
+        count: 1,
+        evidence: {
+          apis: ["OfflineAudioContext.startRendering", "BaseAudioContext.createAnalyser"],
+          offlineRenderCalls: 1,
+          oscillatorCalls: 1,
+          compressorCalls: 1,
+          analyserCalls: 1
+        }
+      },
+      {
+        kind: "webrtc-fingerprinting",
+        heuristic: "webrtc-peerconnection-v1",
+        count: 1,
+        evidence: {
+          constructorCalls: 1,
+          createDataChannelCalls: 1,
+          createOfferCalls: 1,
+          setLocalDescriptionCalls: 1
+        }
+      }
+    ],
+    [
+      { api: "webgl.getParameter", realm: "main", scriptDomain: "benign-map.example", detail: { param: 3379 } },
+      { api: "audio.createAnalyser", realm: "main", scriptDomain: "benign-player.example" },
+      { api: "webrtc.RTCPeerConnection.createOffer", realm: "main", scriptDomain: "benign-call.example" }
+    ],
+    {
+      "webgl-fingerprinting": ["main"],
+      "audio-fingerprinting": ["main"],
+      "webrtc-fingerprinting": ["main"]
+    }
+  );
+
+  for (const kind of ["webgl", "audio", "webrtc"] as const) {
+    const det = detections.find((d) => d.kind === kind);
+    assert.ok(det, `expected ${kind} detection`);
+    assert.deepEqual(
+      det.scriptDomains,
+      [],
+      `${kind} must not attribute unrelated API-family scripts, got ${JSON.stringify(det.scriptDomains)}`
+    );
+  }
+
+  const report = makeSyntheticReportV3({ reportId: "20261126-88880000000000000000000000000001" });
+  report.leadArm.fingerprinting = detections;
+  const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report,
+    initialTab: "privacy-signals"
+  });
+  assert.doesNotMatch(html, /benign-map\.example|benign-player\.example|benign-call\.example/);
+
+  const sarif = reportToSarifV3(report);
+  const sarifJson = JSON.stringify(sarif);
+  assert.doesNotMatch(sarifJson, /benign-map\.example|benign-player\.example|benign-call\.example/);
 });
 
 

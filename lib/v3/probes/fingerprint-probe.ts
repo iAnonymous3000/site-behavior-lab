@@ -441,21 +441,12 @@ export function mergeReferenceFingerprintDetectionsV3(
         }
       });
     } else if (ref.kind === "webgl-fingerprinting") {
-      const matched = rawEvents.filter((e) => {
-        if (e.api === "webgl.readPixels") return ref.evidence.readPixelsCalls > 0;
-        if (e.api === "webgl.getParameter") return ref.evidence.getParameterCalls > 0 && Number(e.detail?.param ?? 0) > 0;
-        if (e.api === "webgl.getSupportedExtensions") {
-          return ref.evidence.readApis.some((a) => /getSupportedExtensions/i.test(a));
-        }
-        return false;
-      });
-      const meta = collectRawEventMeta(matched);
       detections.push({
         kind: "webgl",
         count: ref.count,
-        realms: resolveReferenceRealms(ref.kind, meta.realms, realmsByKind),
-        apis: [...new Set([...ref.evidence.readApis, ...meta.apis])].sort(),
-        scriptDomains: meta.scriptDomains,
+        realms: resolveReferenceRealms(ref.kind, [], realmsByKind),
+        apis: [...new Set(ref.evidence.readApis)].sort(),
+        scriptDomains: [],
         evidence: {
           readApis: [...ref.evidence.readApis],
           parameters: [...ref.evidence.parameters],
@@ -464,22 +455,12 @@ export function mergeReferenceFingerprintDetectionsV3(
         }
       });
     } else if (ref.kind === "audio-fingerprinting") {
-      const matched = rawEvents.filter((e) => {
-        if (e.api === "audio.startRendering") return ref.evidence.offlineRenderCalls > 0;
-        if (e.api === "audio.createOscillator") return ref.evidence.oscillatorCalls > 0;
-        if (e.api === "audio.createDynamicsCompressor") return ref.evidence.compressorCalls > 0;
-        if (e.api === "audio.createAnalyser" || e.api === "audio.getFloatFrequencyData" || e.api === "audio.getByteFrequencyData") {
-          return ref.evidence.analyserCalls > 0;
-        }
-        return false;
-      });
-      const meta = collectRawEventMeta(matched);
       detections.push({
         kind: "audio",
         count: ref.count,
-        realms: resolveReferenceRealms(ref.kind, meta.realms, realmsByKind),
-        apis: [...new Set([...ref.evidence.apis, ...meta.apis])].sort(),
-        scriptDomains: meta.scriptDomains,
+        realms: resolveReferenceRealms(ref.kind, [], realmsByKind),
+        apis: [...new Set(ref.evidence.apis)].sort(),
+        scriptDomains: [],
         evidence: {
           apis: [...ref.evidence.apis],
           offlineRenderCalls: ref.evidence.offlineRenderCalls,
@@ -489,13 +470,6 @@ export function mergeReferenceFingerprintDetectionsV3(
         }
       });
     } else if (ref.kind === "webrtc-fingerprinting") {
-      const matched = rawEvents.filter((e) => {
-        if (e.api === "webrtc.RTCPeerConnection.createDataChannel") return ref.evidence.createDataChannelCalls > 0;
-        if (e.api === "webrtc.RTCPeerConnection.createOffer") return ref.evidence.createOfferCalls > 0;
-        if (e.api === "webrtc.RTCPeerConnection.setLocalDescription") return ref.evidence.setLocalDescriptionCalls > 0;
-        return false;
-      });
-      const meta = collectRawEventMeta(matched);
       const refApis: string[] = [];
       if (ref.evidence.constructorCalls > 0) refApis.push("webrtc.RTCPeerConnection");
       if (ref.evidence.createDataChannelCalls > 0) refApis.push("webrtc.RTCPeerConnection.createDataChannel");
@@ -504,9 +478,9 @@ export function mergeReferenceFingerprintDetectionsV3(
       detections.push({
         kind: "webrtc",
         count: ref.count,
-        realms: resolveReferenceRealms(ref.kind, meta.realms, realmsByKind),
-        apis: [...new Set([...refApis, ...meta.apis])].sort(),
-        scriptDomains: meta.scriptDomains,
+        realms: resolveReferenceRealms(ref.kind, [], realmsByKind),
+        apis: [...new Set(refApis)].sort(),
+        scriptDomains: [],
         evidence: {
           constructorCalls: ref.evidence.constructorCalls,
           createDataChannelCalls: ref.evidence.createDataChannelCalls,
