@@ -72,7 +72,7 @@ const RULES: Record<string, SarifRule> = {
     fullDescription: { text: "A test value typed into a form field appeared in a network request to another host before form submission." },
     help: { text: "Inspect session-replay, analytics, and third-party scripts attached to form fields for pre-submission input transmission." },
     defaultConfiguration: { level: "error" },
-    properties: { tags: ["privacy", "security", "typing-test"] }
+    properties: { tags: ["privacy", "security", "keystroke-exfiltration"] }
   },
   "SBL-CNAME-CLOAK": {
     id: "SBL-CNAME-CLOAK",

@@ -1154,6 +1154,10 @@ test("SARIF rules preserve stable rule ids and names for SBL-KEYSTROKE-EXFIL and
   const sarif = reportToSarifV3(report);
   const rules = new Map(sarif.runs[0].tool.driver.rules.map((r) => [r.id, r]));
   assert.equal(rules.get("SBL-KEYSTROKE-EXFIL")?.name, "PreSubmissionKeystrokeExfiltration");
+  assert.ok(
+    rules.get("SBL-KEYSTROKE-EXFIL")?.properties?.tags?.includes("keystroke-exfiltration"),
+    `SBL-KEYSTROKE-EXFIL must keep machine tag keystroke-exfiltration, got ${JSON.stringify(rules.get("SBL-KEYSTROKE-EXFIL")?.properties?.tags)}`
+  );
   assert.equal(rules.get("SBL-CNAME-CLOAK")?.name, "CnameCloakedTracker");
 });
 
