@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { evaluateFailOnRulesV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
+import { evaluateFailOnRulesV3, formatDiffMarkdownV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
@@ -73,26 +73,32 @@ test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched sca
   assert.equal(versionDiff.regressions.length, 0);
   assert.equal(versionDiff.improvements.length, 0);
 
-  // Filter list digest mismatch must also be not comparable.
+  // Filter list digest mismatch affects only list-based comparisons.
   const listChanged = makeSyntheticReportV3({
     reportId: "20261126-33333333333333333333333333333333",
     scannedAt: "2026-11-26T13:00:00.000Z"
   });
   listChanged.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
   const listDiff = diffScanReportsV3(current, listChanged);
-  assert.equal(listDiff.comparability.status, "insufficient-evidence");
-  assert.ok(listDiff.comparability.reasons.some((r) => /not comparable/i.test(r) && /filter[- ]list/i.test(r)));
-  assert.equal(listDiff.regressions.length, 0);
+  assert.equal(listDiff.comparability.status, "partial");
+  assert.equal(listDiff.comparability.families.lists.status, "insufficient-evidence");
+  assert.ok(listDiff.comparability.families.lists.reasons.some((r) => /not comparable/i.test(r) && /filter lists/i.test(r)));
+  assert.equal(listDiff.comparability.families.network.status, "comparable");
 
-  // Entity catalog digest mismatch must also be not comparable.
+  // Entity catalog digest mismatch affects only entity-based families (entities, cname, policy).
   const catalogChanged = makeSyntheticReportV3({
     reportId: "20261126-44444444444444444444444444444444",
     scannedAt: "2026-11-26T14:00:00.000Z"
   });
   catalogChanged.provenance.engineVersions.entityCatalogDigest = "catalog-digest-v2";
   const catalogDiff = diffScanReportsV3(current, catalogChanged);
-  assert.equal(catalogDiff.comparability.status, "insufficient-evidence");
-  assert.ok(catalogDiff.comparability.reasons.some((r) => /not comparable/i.test(r) && /entity[- ]catalog/i.test(r)));
+  assert.equal(catalogDiff.comparability.status, "partial");
+  assert.equal(catalogDiff.comparability.families.entities.status, "insufficient-evidence");
+  assert.equal(catalogDiff.comparability.families.cname.status, "insufficient-evidence");
+  assert.ok(
+    catalogDiff.comparability.families.entities.reasons.some((r) => /not comparable/i.test(r) && /entity catalog/i.test(r))
+  );
+  assert.equal(catalogDiff.comparability.families.network.status, "comparable");
   assert.equal(catalogDiff.regressions.length, 0);
 
   // SiteHistoryViewV3 must hide raw delta cards and +Entity/-Entity chips when visits are not comparable.
@@ -1282,4 +1288,88 @@ test("single bare WebGPU requestAdapter call is not treated as a high-severity f
   const probedSarif = reportToSarifV3(probedWebgpu).runs[0].results.find((r) => r.ruleId === "SBL-FINGERPRINTING");
   assert.equal(probedSarif?.level, "warning");
   assert.equal(evaluateFailOnRulesV3(probedWebgpu, null, ["fingerprinting"]).length, 1);
+});
+
+test("digest mismatches scope comparability to list-based or entity-based families and diff Markdown hides tables and entity lists on non-comparable pairs", () => {
+  const base = makeSyntheticReportV3({
+    reportId: "20261126-77770000000000000000000000000001",
+    scannedAt: "2026-11-26T10:00:00.000Z"
+  });
+  const next = makeSyntheticReportV3({
+    reportId: "20261126-77770000000000000000000000000002",
+    scannedAt: "2026-11-26T11:00:00.000Z"
+  });
+  next.leadArm.network = [
+    ...next.leadArm.network,
+    {
+      ...next.leadArm.network[1],
+      id: 3,
+      domain: "static.criteo.net",
+      registrableDomain: "criteo.net",
+      url: "https://static.criteo.net/js/ld/ld.js",
+      entity: {
+        entity: "Criteo",
+        parentOrg: "Criteo",
+        category: "advertising",
+        region: "EU",
+        confidence: "curated",
+        matchedDomain: "criteo.net"
+      }
+    }
+  ];
+  next.leadArm.summary.thirdPartyDomains = 2;
+  next.leadArm.summary.thirdPartyRequests = 2;
+
+  // 1. Scanner version mismatch makes the whole pair not comparable and hides the table and entity list in diff Markdown.
+  const versionDiff = diffScanReportsV3(
+    { ...base, provenance: { ...base.provenance, scannerVersion: "sbl-v3.0.0" } },
+    next
+  );
+  assert.equal(versionDiff.comparability.status, "insufficient-evidence");
+  assert.ok(versionDiff.comparability.reasons.length > 0);
+  const versionMd = formatDiffMarkdownV3(versionDiff);
+  assert.doesNotMatch(versionMd, /\| Metric \| Delta \|/, "diff Markdown must hide metric table when whole pair is not comparable");
+  assert.doesNotMatch(versionMd, /\*\*Entities added:\*\*/, "diff Markdown must hide Entities added when whole pair is not comparable");
+
+  // 2. Filter-list digest mismatch affects ONLY list-based comparisons; network/entities/cname/keystrokes stay comparable.
+  const listChanged = structuredClone(next);
+  listChanged.provenance.engineVersions.filterListsDigest = "lists-digest-new";
+  const listDiff = diffScanReportsV3(base, listChanged);
+  assert.equal(listDiff.comparability.status, "partial", `expected partial comparability on filter-list change, got ${listDiff.comparability.status}`);
+  assert.equal(listDiff.comparability.reasons.length, 0);
+  assert.equal((listDiff.comparability.families as Record<string, { status: string }>).lists?.status, "insufficient-evidence");
+  assert.equal(listDiff.comparability.families.network.status, "comparable");
+  assert.equal(listDiff.comparability.families.cname.status, "comparable");
+  assert.equal(listDiff.comparability.families.fingerprinting.status, "comparable");
+
+  // 3. Entity-catalog digest mismatch affects ONLY entity-based families (entities, cname, policy);
+  //    network/lists/fingerprinting stay comparable, and entity lists/chips are hidden in UI and Markdown.
+  const catalogChanged = structuredClone(next);
+  catalogChanged.provenance.engineVersions.entityCatalogDigest = "catalog-digest-new";
+  const catalogDiff = diffScanReportsV3(base, catalogChanged);
+  assert.equal(catalogDiff.comparability.status, "partial", `expected partial comparability on catalog change, got ${catalogDiff.comparability.status}`);
+  assert.equal(catalogDiff.comparability.reasons.length, 0);
+  assert.equal((catalogDiff.comparability.families as Record<string, { status: string }>).entities?.status, "insufficient-evidence");
+  assert.equal(catalogDiff.comparability.families.cname.status, "insufficient-evidence");
+  assert.equal(catalogDiff.comparability.families.policy.status, "insufficient-evidence");
+  assert.equal(catalogDiff.comparability.families.network.status, "comparable");
+  assert.equal(catalogDiff.comparability.families.fingerprinting.status, "comparable");
+  assert.equal(
+    catalogDiff.regressions.some((r) => r.kind === "new-tracking-entities" || r.kind === "new-cname-cloak"),
+    false,
+    "entity-catalog change must suppress new-tracking-entities and new-cname-cloak regressions"
+  );
+  const catalogMd = formatDiffMarkdownV3(catalogDiff);
+  assert.match(catalogMd, /\| Metric \| Delta \|/, "network deltas remain visible when only entity catalog changed");
+  assert.doesNotMatch(catalogMd, /\*\*Entities added:\*\*/, "entity list must be hidden when entity catalog changed");
+  const catalogHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+    domain: "shop.example",
+    history: [
+      makeIndexedRowV3({ reportId: catalogChanged.reportId, scannedAt: catalogChanged.scannedAt }),
+      makeIndexedRowV3({ reportId: base.reportId, scannedAt: base.scannedAt })
+    ],
+    initialDiff: catalogDiff
+  });
+  assert.match(catalogHtml, /3P Domains Δ/);
+  assert.doesNotMatch(catalogHtml, /\+ Entity:/);
 });

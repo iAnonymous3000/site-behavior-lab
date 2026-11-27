@@ -230,7 +230,7 @@ export function SiteHistoryViewV3({
             </div>
           )}
 
-          {diff.comparability.reasons.length === 0 && (
+          {diff.comparability.reasons.length === 0 && diff.comparability.families.entities?.status === "comparable" && (
             <div className={styles.chipsRow} style={{ marginTop: 14 }}>
               {diff.entitiesAdded.map((e) => (
                 <span key={`add-${e}`} className={`${styles.chip} ${styles.chipLoud}`}>

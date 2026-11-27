@@ -945,6 +945,8 @@ export type DiffFamilyNameV3 =
   | "fingerprinting"
   | "consent"
   | "network"
+  | "lists"
+  | "entities"
   | "policy";
 
 export type DiffFamilyComparabilityV3 = {

@@ -206,11 +206,11 @@ export function evaluateFailOnRulesV3(
           kind: "insufficient-evidence",
           message: `--fail-on new-entities requires --diff <baseline.json> to compare against.`
         });
-      } else if (diff.comparability.families.network.status !== "comparable") {
+      } else if (diff.comparability.families.entities.status !== "comparable") {
         violations.push({
           rule,
           kind: "insufficient-evidence",
-          message: `Insufficient evidence to evaluate new-entities against baseline: ${diff.comparability.families.network.reasons.join(" ")}`
+          message: `Insufficient evidence to evaluate new-entities against baseline: ${diff.comparability.families.entities.reasons.join(" ")}`
         });
       } else if (diff.entitiesAdded.length > 0) {
         violations.push({
@@ -427,14 +427,18 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
   if (diff.comparability.notes.length > 0) {
     lines.push(`- **Context notes:** ${diff.comparability.notes.join(" ")}`);
   }
-  lines.push("");
-  lines.push("| Metric | Delta |");
-  lines.push("| --- | ---: |");
-  lines.push(`| Third-party domains | ${signed(diff.metrics.thirdPartyDomainsDelta)} |`);
-  lines.push(`| Third-party requests | ${signed(diff.metrics.thirdPartyRequestsDelta)} |`);
-  lines.push(`| Cookies | ${signed(diff.metrics.cookiesDelta)} |`);
-  lines.push(`| Typing test transmissions | ${signed(diff.metrics.keystrokeLeaksDelta)} |`);
-  lines.push(`| CNAME cloaks | ${signed(diff.metrics.cnameCloaksDelta)} |`);
+  if (diff.comparability.reasons.length === 0) {
+    lines.push("");
+    lines.push("| Metric | Delta |");
+    lines.push("| --- | ---: |");
+    lines.push(`| Third-party domains | ${signed(diff.metrics.thirdPartyDomainsDelta)} |`);
+    lines.push(`| Third-party requests | ${signed(diff.metrics.thirdPartyRequestsDelta)} |`);
+    lines.push(`| Cookies | ${signed(diff.metrics.cookiesDelta)} |`);
+    lines.push(`| Typing test transmissions | ${signed(diff.metrics.keystrokeLeaksDelta)} |`);
+    lines.push(
+      `| CNAME cloaks | ${diff.comparability.families.cname.status === "comparable" ? signed(diff.metrics.cnameCloaksDelta) : "Not comparable"} |`
+    );
+  }
 
   if (diff.comparability.reasons.length > 0) {
     lines.push("");
@@ -477,12 +481,14 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
     }
   }
 
-  if (diff.entitiesAdded.length > 0) {
-    lines.push("");
-    lines.push(`**Entities added:** ${diff.entitiesAdded.join(", ")}`);
-  }
-  if (diff.entitiesRemoved.length > 0) {
-    lines.push(`**Entities removed:** ${diff.entitiesRemoved.join(", ")}`);
+  if (diff.comparability.reasons.length === 0 && diff.comparability.families.entities.status === "comparable") {
+    if (diff.entitiesAdded.length > 0) {
+      lines.push("");
+      lines.push(`**Entities added:** ${diff.entitiesAdded.join(", ")}`);
+    }
+    if (diff.entitiesRemoved.length > 0) {
+      lines.push(`**Entities removed:** ${diff.entitiesRemoved.join(", ")}`);
+    }
   }
 
   return `${lines.join("\n")}\n`;

@@ -14,6 +14,7 @@ import {
   filterTrackingCnameCloaksV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
+  isAdblockListsUnavailableV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
   type DiffComparabilityV3,
@@ -45,6 +46,8 @@ const ALL_DIFF_FAMILIES: readonly DiffFamilyNameV3[] = [
   "fingerprinting",
   "consent",
   "network",
+  "lists",
+  "entities",
   "policy"
 ];
 
@@ -157,22 +160,6 @@ export function evaluateDiffComparabilityV3(
       `Not comparable: scanner versions differ (baseline ${previous.provenance.scannerVersion}, current ${current.provenance.scannerVersion}).`
     );
   }
-  if (
-    previous.provenance.engineVersions.filterListsDigest !==
-    current.provenance.engineVersions.filterListsDigest
-  ) {
-    globalReasons.push(
-      `Not comparable: filter-list digests differ (baseline ${previous.provenance.engineVersions.filterListsDigest}, current ${current.provenance.engineVersions.filterListsDigest}).`
-    );
-  }
-  if (
-    previous.provenance.engineVersions.entityCatalogDigest !==
-    current.provenance.engineVersions.entityCatalogDigest
-  ) {
-    globalReasons.push(
-      `Not comparable: entity-catalog digests differ (baseline ${previous.provenance.engineVersions.entityCatalogDigest}, current ${current.provenance.engineVersions.entityCatalogDigest}).`
-    );
-  }
 
   if (prevArm.conditions.device !== currArm.conditions.device) {
     globalReasons.push(
@@ -236,9 +223,28 @@ export function evaluateDiffComparabilityV3(
       ? `Insufficient evidence: scrollCheck visit condition differed (baseline=${String(prevArm.conditions.scrollCheck)}, current=${String(currArm.conditions.scrollCheck)}).`
       : null;
 
+  const filterListsChangedReason =
+    previous.provenance.engineVersions.filterListsDigest !== current.provenance.engineVersions.filterListsDigest
+      ? "Not comparable: the tracker filter lists changed between visits."
+      : null;
+  const entityCatalogChangedReason =
+    previous.provenance.engineVersions.entityCatalogDigest !== current.provenance.engineVersions.entityCatalogDigest
+      ? "Not comparable: the entity catalog changed between visits."
+      : null;
+  const listUnavailableReasons: string[] = [];
+  if (isAdblockListsUnavailableV3(prevArm)) {
+    listUnavailableReasons.push("Insufficient evidence for filter lists: the filter engine was unavailable in the baseline visit.");
+  }
+  if (isAdblockListsUnavailableV3(currArm)) {
+    listUnavailableReasons.push("Insufficient evidence for filter lists: the filter engine was unavailable in the current visit.");
+  }
+
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {
     keystrokes: evaluateKeystrokeComparability(prevArm, currArm),
-    cname: evaluateProbePair("CNAME uncloaking", prevArm.probes.cname, currArm.probes.cname),
+    cname: [
+      ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
+      ...evaluateProbePair("CNAME uncloaking", prevArm.probes.cname, currArm.probes.cname)
+    ],
     beacons: [
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...evaluateProbePair("beacons", prevArm.probes.beacons, currArm.probes.beacons),
@@ -250,7 +256,21 @@ export function evaluateDiffComparabilityV3(
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...evaluateProbePair("network", prevArm.probes.network, currArm.probes.network)
     ],
-    policy: evaluatePolicyComparability(prevArm, currArm)
+    lists: [
+      ...(filterListsChangedReason ? [filterListsChangedReason] : []),
+      ...listUnavailableReasons,
+      ...(scrollMismatchReason ? [scrollMismatchReason] : []),
+      ...evaluateProbePair("network (required for filter-list matching)", prevArm.probes.network, currArm.probes.network)
+    ],
+    entities: [
+      ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
+      ...(scrollMismatchReason ? [scrollMismatchReason] : []),
+      ...evaluateProbePair("network (required for entity attribution)", prevArm.probes.network, currArm.probes.network)
+    ],
+    policy: [
+      ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
+      ...evaluatePolicyComparability(prevArm, currArm)
+    ]
   };
 
   const insufficientEvidence: DiffInsufficientEvidenceItemV3[] = [];
@@ -414,7 +434,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
         severity: "medium",
         title: `Third-party domain count jumped by +${tpDelta} (${prevS.thirdPartyDomains} -> ${currS.thirdPartyDomains})`,
         detail:
-          entitiesAdded.length > 0
+          comparability.families.entities.status === "comparable" && entitiesAdded.length > 0
             ? `Newly observed entities: ${entitiesAdded.slice(0, 6).join(", ")}.`
             : "Review network waterfall for newly added hosts."
       });
@@ -423,15 +443,19 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
         `Third-party domains reduced from ${prevS.thirdPartyDomains} to ${currS.thirdPartyDomains}.`
       );
     }
+  }
 
-    if (entitiesAdded.length > 0 && !regressions.some((r) => r.kind === "third-party-domain-spike")) {
-      regressions.push({
-        kind: "new-tracking-entities",
-        severity: "medium",
-        title: `${entitiesAdded.length} new tracking/service ${entitiesAdded.length === 1 ? "entity" : "entities"} appeared`,
-        detail: `Added: ${entitiesAdded.slice(0, 8).join(", ")}.`
-      });
-    }
+  if (
+    comparability.families.entities.status === "comparable" &&
+    entitiesAdded.length > 0 &&
+    !regressions.some((r) => r.kind === "third-party-domain-spike")
+  ) {
+    regressions.push({
+      kind: "new-tracking-entities",
+      severity: "medium",
+      title: `${entitiesAdded.length} new tracking/service ${entitiesAdded.length === 1 ? "entity" : "entities"} appeared`,
+      detail: `Added: ${entitiesAdded.slice(0, 8).join(", ")}.`
+    });
   }
 
   if (comparability.families.policy.status === "comparable") {
