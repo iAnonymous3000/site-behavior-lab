@@ -672,7 +672,7 @@ export function ReportViewV3({
               ["cookies", `Cookies (${activeArm.cookies.length}) & Storage (${activeArm.storage.length})`],
               [
                 "privacy-signals",
-                `Consent, CNAME (${activeCnameCloaks.length}), FP (${activeArm.fingerprinting.length}) & Typing Test (${activeArm.keystrokes.fieldsTyped === 0 ? "n/t" : activeArm.keystrokes.leaks.length})`
+                `Consent, CNAME (${activeCnameCloaks.length}), FP (${countElevatedFingerprintKindsV3(activeArm.fingerprinting)}) & Typing Test (${activeArm.keystrokes.fieldsTyped === 0 ? "n/t" : activeArm.keystrokes.leaks.length})`
               ],
               ["policy", "Privacy Policy"]
             ] as [EvidenceTab, string][]

@@ -493,17 +493,12 @@ export type FingerprintDetectionV3 = {
 
 /**
  * True when a WebGPU telemetry record reflects only a single capability check
- * (a lone `navigator.gpu.requestAdapter()` call) without adapter-info probing
- * or repeated adapter requests.
+ * (a lone `navigator.gpu.requestAdapter()` call).
  */
 export function isSingleWebgpuProbeOnlyV3(
-  fp: Pick<FingerprintDetectionV3, "kind" | "count" | "apis">
+  fp: Pick<FingerprintDetectionV3, "kind" | "count">
 ): boolean {
-  if (fp.kind !== "webgpu") return false;
-  const hasAdapterInfoRead = fp.apis.some(
-    (api) => api === "webgpu.requestAdapterInfo" || api === "webgpu.adapter.info"
-  );
-  return fp.count <= 1 && !hasAdapterInfoRead;
+  return fp.kind === "webgpu" && fp.count <= 1;
 }
 
 /** Count elevated fingerprinting / DOM-replay signal kinds excluding telemetry-only signals. */

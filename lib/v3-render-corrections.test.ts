@@ -8,11 +8,12 @@ import { evaluateFailOnRulesV3, formatDiffMarkdownV3, formatReportMarkdownV3 } f
 import { runSblCli } from "./v3/cli/index";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
+import { buildFingerprintInitScriptV3 } from "./v3/probes/fingerprint-probe";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
-import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
+import { isSingleWebgpuProbeOnlyV3, validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 import { createFsBlobStoreV3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
@@ -1256,7 +1257,39 @@ test("single bare WebGPU requestAdapter call is not treated as a high-severity f
   assert.equal(webgpuSarif.level, "note", "single webgpu.requestAdapter must not be warning-level in SARIF");
   assert.equal(evaluateFailOnRulesV3(singleWebgpu, null, ["fingerprinting"]).length, 0);
 
-  // 2. WebGPU requestAdapter + requestAdapterInfo IS still elevated high-entropy fingerprinting.
+  // FP tab label must match the elevated FP KPI count (0), not raw fingerprinting array length.
+  singleWebgpu.leadArm.fingerprinting.push({
+    kind: "document-cookie-writes",
+    count: 3,
+    realms: ["main"],
+    apis: ["document.cookie.write"],
+    scriptDomains: ["shop.example"],
+    evidence: { writeCalls: 3 }
+  });
+  const singleHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: singleWebgpu
+  });
+  assert.match(singleHtml, /FP \(0\)/, "FP tab label must match elevated FP KPI count (0)");
+  assert.doesNotMatch(singleHtml, /FP \(2\)/, "FP tab label must not count telemetry-only entries");
+
+  // 2. No adapter.info wrapper or adapter.info severity rule (per rule 8).
+  const initScript = buildFingerprintInitScriptV3("main");
+  assert.doesNotMatch(initScript, /requestAdapterInfo|webgpu\.adapter\.info/, "init script must not wrap adapter.info or requestAdapterInfo");
+  const legacyAdapterInfoRecord = {
+    kind: "webgpu" as const,
+    count: 1,
+    realms: ["main" as const],
+    apis: ["webgpu.requestAdapter", "webgpu.adapter.info"],
+    scriptDomains: ["renderer.shop.example"],
+    evidence: { adapterRequests: 1, adapterInfoReads: 1 }
+  };
+  assert.equal(
+    isSingleWebgpuProbeOnlyV3(legacyAdapterInfoRecord),
+    true,
+    "adapter.info must not elevate a single WebGPU call"
+  );
+
+  // 3. Repeated WebGPU requestAdapter probing (count >= 2) stays elevated.
   const probedWebgpu = makeSyntheticReportV3({
     reportId: "20261126-ffff0000000000000000000000000002"
   });
@@ -1265,9 +1298,9 @@ test("single bare WebGPU requestAdapter call is not treated as a high-severity f
       kind: "webgpu",
       count: 2,
       realms: ["main"],
-      apis: ["webgpu.requestAdapter", "webgpu.requestAdapterInfo"],
+      apis: ["webgpu.requestAdapter"],
       scriptDomains: ["fp.tracker.example"],
-      evidence: { adapterRequests: 1, adapterInfoReads: 1 }
+      evidence: { adapterRequests: 2 }
     }
   ];
   const rebuiltProbed = buildArmSummaryV3({
