@@ -1373,3 +1373,49 @@ test("digest mismatches scope comparability to list-based or entity-based famili
   assert.match(catalogHtml, /3P Domains Δ/);
   assert.doesNotMatch(catalogHtml, /\+ Entity:/);
 });
+
+test("unavailable filter lists mark waterfall, initiator cards, CLI initiator lines, and indexed tracking_requests unavailable", async () => {
+  const report = makeSyntheticReportV3({
+    reportId: "20261126-88880000000000000000000000000001"
+  });
+  report.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  report.leadArm.summary.trackingRequests = 1;
+
+  // 1. ReportViewV3 phase waterfall & initiator cards must show unavailable instead of "1 trk" / "1 tracking"
+  const reportHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report
+  });
+  assert.doesNotMatch(reportHtml, /\b\d+\s+trk\b/i, "phase waterfall must not print numeric trk when filter lists are unavailable");
+  assert.doesNotMatch(reportHtml, /\b\d+\s+tracking\b/i, "initiator cards must not print numeric tracking when filter lists are unavailable");
+  assert.match(reportHtml, /tracking unavailable/i, "waterfall and initiator cards must show tracking unavailable");
+
+  // 2. CLI Markdown initiator line must show tracking unavailable instead of "1 tracking"
+  const md = formatReportMarkdownV3(report);
+  assert.doesNotMatch(md, /\(\d+ req, \d+ tracking\)/i, "CLI initiator line must not print numeric tracking when filter lists are unavailable");
+  assert.match(md, /tracking unavailable/i, "CLI initiator line must show tracking unavailable");
+
+  // 3. Index column tracking_requests must persist adblockListsProbeStatus="unavailable" and render Unavailable across corpus/history tables
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
+    const meta = await store.getReportMeta(report.reportId);
+    assert.ok(meta, "indexed report meta must exist");
+    assert.equal(meta.adblockListsProbeStatus, "unavailable");
+
+    const corpusHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+      initialItems: [meta]
+    });
+    const deepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+      initialItems: [meta]
+    });
+    const historyHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+      domain: report.canonicalDomain,
+      history: [meta]
+    });
+    assert.match(corpusHtml, />Unavailable<\/td>/, "CorpusExplorerV3 must show Unavailable for tracking_requests");
+    assert.match(deepHtml, /<strong>Unavailable<\/strong>\s*<span[^>]*>tracking req<\/span>/, "DeepCorpusSection must show Unavailable for tracking req");
+    assert.match(historyHtml, />Unavailable<\/td>/, "SiteHistoryViewV3 must show Unavailable for tracking_requests");
+  } finally {
+    close();
+  }
+});

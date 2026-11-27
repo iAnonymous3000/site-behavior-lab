@@ -265,10 +265,27 @@ const NETWORK_DEPENDENT_PROBES = new Set<ProbeName>(["network", "beacons", "cnam
  * "at least N".
  */
 export function formatIndexedCountV3(
-  row: Pick<IndexedReportRowV3, "loadOutcome" | "networkProbeStatus" | "cookiesProbeStatus">,
-  family: "network" | "cookies",
+  row: Pick<
+    IndexedReportRowV3,
+    "loadOutcome" | "networkProbeStatus" | "cookiesProbeStatus" | "adblockListsProbeStatus"
+  >,
+  family: "network" | "cookies" | "lists",
   count: number
 ): string {
+  if (family === "lists") {
+    if (row.networkProbeStatus === "unavailable" || row.adblockListsProbeStatus === "unavailable") {
+      return "Unavailable";
+    }
+    if (row.loadOutcome !== "ok" && row.loadOutcome !== "timeout") return "Not measured";
+    if (
+      row.networkProbeStatus === "partial" ||
+      row.adblockListsProbeStatus === "partial" ||
+      row.loadOutcome === "timeout"
+    ) {
+      return formatCountWithCoverageV3(count, true);
+    }
+    return String(count);
+  }
   const probeStatus = family === "network" ? row.networkProbeStatus : row.cookiesProbeStatus;
   if (probeStatus === "unavailable") return "Unavailable";
   if (row.loadOutcome !== "ok" && row.loadOutcome !== "timeout") return "Not measured";

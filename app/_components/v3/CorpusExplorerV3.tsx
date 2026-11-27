@@ -518,7 +518,7 @@ export function CorpusExplorerV3({
                     </td>
                     <td className={styles.mono}>{row.egressRegion}</td>
                     <td className={styles.num}>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</td>
-                    <td className={styles.num}>{formatIndexedCountV3(row, "network", row.trackingRequests)}</td>
+                    <td className={styles.num}>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</td>
                     <td className={styles.num}>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
                     <td>
                       <div className={styles.chipsRow} style={{ marginTop: 0 }}>

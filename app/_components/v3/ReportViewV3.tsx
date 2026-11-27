@@ -492,7 +492,8 @@ export function ReportViewV3({
         <h2 className={styles.sectionTitle}>Visit Phase Waterfall ({activeArm.label})</h2>
         <div className={styles.waterfallList}>
           {phaseTimeline.map((row) => {
-            const trackCount = Math.min(row.totalRequests, row.trackingRequests);
+            const trackUnavailable = activeAdblockUnavailable || row.trackingUnavailable === true;
+            const trackCount = trackUnavailable ? 0 : Math.min(row.totalRequests, row.trackingRequests);
             const nonTrack3p = Math.max(0, Math.min(row.thirdPartyRequests, row.totalRequests - trackCount));
             const firstParty = Math.max(0, row.totalRequests - trackCount - nonTrack3p);
             const p1 = (firstParty / maxPhaseReq) * 100;
@@ -504,13 +505,20 @@ export function ReportViewV3({
                   <strong>{row.label}</strong>{" "}
                   <span style={{ color: "var(--a-slate)" }}>({row.durationMs}ms)</span>
                 </div>
-                <div className={styles.waterfallBarTrack} title={`${row.totalRequests} requests (${row.trackingRequests} tracking)`}>
+                <div
+                  className={styles.waterfallBarTrack}
+                  title={
+                    trackUnavailable
+                      ? `${row.totalRequests} requests (tracking unavailable)`
+                      : `${row.totalRequests} requests (${row.trackingRequests} tracking)`
+                  }
+                >
                   <div className={styles.waterfallSeg1p} style={{ width: `${p1}%` }} />
                   <div className={styles.waterfallSeg3p} style={{ width: `${p3}%` }} />
                   <div className={styles.waterfallSegTrack} style={{ width: `${pt}%` }} />
                 </div>
                 <div className={styles.mono}>
-                  {row.totalRequests} req · {row.trackingRequests} trk
+                  {row.totalRequests} req · {trackUnavailable ? "tracking unavailable" : `${row.trackingRequests} trk`}
                   {row.beacons > 0 ? ` · ${row.beacons} bcn` : ""}
                 </div>
               </div>
@@ -578,7 +586,11 @@ export function ReportViewV3({
                     </span>
                   </div>
                   <div className={styles.mono} style={{ fontSize: 12 }}>
-                    {root.totalRequests} req · {root.trackingRequests} tracking · {root.distinctEntities} entities
+                    {root.totalRequests} req ·{" "}
+                    {activeAdblockUnavailable || root.trackingUnavailable
+                      ? "tracking unavailable"
+                      : `${root.trackingRequests} tracking`}{" "}
+                    · {root.distinctEntities} entities
                   </div>
                 </div>
                 <div className={styles.causalityEntities}>
@@ -586,7 +598,7 @@ export function ReportViewV3({
                     <a
                       key={ent.entity}
                       href={resolveV3StaticPageUrl(`/catalog/?entity=${encodeURIComponent(ent.entity)}#vendor-simulator`, STATIC_BASE_PATH)}
-                      className={`${styles.chip} ${ent.trackingRequests > 0 ? styles.chipLoud : styles.chipInfo}`}
+                      className={`${styles.chip} ${!activeAdblockUnavailable && !root.trackingUnavailable && ent.trackingRequests > 0 ? styles.chipLoud : styles.chipInfo}`}
                       style={{ textDecoration: "none" }}
                     >
                       {ent.entity} ({ent.parentOrg}) · {ent.requests}

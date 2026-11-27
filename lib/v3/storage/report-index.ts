@@ -18,6 +18,7 @@ import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   inferFirstPartySiteDomainV3,
+  isAdblockListsUnavailableV3,
   isServerSideTaggingBeaconV3,
   type CorpusOverviewStatsV3,
   type EntityFootprintResultV3,
@@ -112,6 +113,7 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     keystroke_fields_typed INTEGER NOT NULL DEFAULT 0,
     network_probe_status TEXT NOT NULL DEFAULT 'complete',
     cookies_probe_status TEXT NOT NULL DEFAULT 'complete',
+    adblock_lists_probe_status TEXT,
     r2_key TEXT NOT NULL,
     report_digest TEXT NOT NULL,
     expires_at TEXT
@@ -176,6 +178,11 @@ export class D1ReportIndexStoreV3 {
     } catch {
       // Column already exists.
     }
+    try {
+      await this.db.exec(`ALTER TABLE reports ADD COLUMN adblock_lists_probe_status TEXT`);
+    } catch {
+      // Column already exists.
+    }
   }
 
   async indexReport(
@@ -191,6 +198,10 @@ export class D1ReportIndexStoreV3 {
     });
     const trackingCnameCloaks = filterTrackingCnameCloaksV3(report.leadArm.cnameCloaks, siteDomain);
     const sgtmEndpointsCount = report.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
+    const adblockListsStatus: ProbeCoverageStatus = isAdblockListsUnavailableV3(report.leadArm)
+      ? "unavailable"
+      : (report.leadArm.probes.adblockLists?.status ?? "complete");
+    const indexedTrackingRequests = adblockListsStatus === "unavailable" ? 0 : s.trackingRequests;
     const entitiesToIndex =
       report.leadArm.network.length > 0
         ? extractAllArmEntitiesV3({
@@ -220,9 +231,9 @@ export class D1ReportIndexStoreV3 {
           partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
           beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
           fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
-          network_probe_status, cookies_probe_status,
+          network_probe_status, cookies_probe_status, adblock_lists_probe_status,
           r2_key, report_digest, expires_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           report.reportId,
           report.canonicalDomain.toLowerCase(),
@@ -236,7 +247,7 @@ export class D1ReportIndexStoreV3 {
           s.totalRequests,
           s.thirdPartyRequests,
           s.thirdPartyDomains,
-          s.trackingRequests,
+          indexedTrackingRequests,
           s.shieldsBlockedStandard,
           s.shieldsBlockedAggressive,
           s.distinctEntities,
@@ -256,6 +267,7 @@ export class D1ReportIndexStoreV3 {
           report.leadArm.keystrokes.fieldsTyped,
           report.leadArm.probes.network.status,
           report.leadArm.probes.cookies.status,
+          adblockListsStatus,
           meta.r2Key,
           digest,
           meta.expiresAt ?? null
@@ -843,6 +855,9 @@ function mapRow(r: Record<string, unknown>): IndexedReportRowV3 {
       : {}),
     ...(typeof r.cookies_probe_status === "string"
       ? { cookiesProbeStatus: r.cookies_probe_status as ProbeCoverageStatus }
+      : {}),
+    ...(typeof r.adblock_lists_probe_status === "string"
+      ? { adblockListsProbeStatus: r.adblock_lists_probe_status as ProbeCoverageStatus }
       : {}),
     r2Key: String(r.r2_key),
     reportDigest: String(r.report_digest),

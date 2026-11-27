@@ -252,7 +252,7 @@ export function DeepCorpusSection({
                     <span className={styles.corpusMetricLabel}>3P domains</span>
                   </span>
                   <span>
-                    <strong>{formatIndexedCountV3(row, "network", row.trackingRequests)}</strong>{" "}
+                    <strong>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</strong>{" "}
                     <span className={styles.corpusMetricLabel}>tracking req</span>
                   </span>
                   <span>

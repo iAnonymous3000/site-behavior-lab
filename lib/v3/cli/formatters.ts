@@ -389,8 +389,10 @@ export function formatReportMarkdownV3(
     lines.push("");
     lines.push("### Top Originating Initiators (Root Cause)");
     for (const r of roots) {
+      const trackingLabel =
+        adblockUnavailable || r.trackingUnavailable ? "tracking unavailable" : `${r.trackingRequests} tracking`;
       lines.push(
-        `- \`${r.label}\` (${r.totalRequests} req, ${r.trackingRequests} tracking) → ${r.entities.map((e) => e.entity).slice(0, 5).join(", ")}`
+        `- \`${r.label}\` (${r.totalRequests} req, ${trackingLabel}) → ${r.entities.map((e) => e.entity).slice(0, 5).join(", ")}`
       );
     }
   }

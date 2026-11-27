@@ -886,6 +886,7 @@ export type IndexedReportRowV3 = {
   keystrokeFieldsTyped?: number;
   networkProbeStatus?: ProbeCoverageStatus;
   cookiesProbeStatus?: ProbeCoverageStatus;
+  adblockListsProbeStatus?: ProbeCoverageStatus;
   r2Key: string;
   reportDigest: string;
   expiresAt: string | null;

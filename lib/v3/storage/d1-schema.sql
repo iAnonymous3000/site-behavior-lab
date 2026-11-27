@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS reports (
   fingerprint_kinds_count INTEGER NOT NULL DEFAULT 0,
   keystroke_leaks_count INTEGER NOT NULL DEFAULT 0,
   keystroke_fields_typed INTEGER NOT NULL DEFAULT 0,
+  adblock_lists_probe_status TEXT,
   r2_key TEXT NOT NULL,
   report_digest TEXT NOT NULL,
   expires_at TEXT

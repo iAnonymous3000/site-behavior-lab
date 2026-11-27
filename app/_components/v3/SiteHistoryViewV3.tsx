@@ -269,7 +269,7 @@ export function SiteHistoryViewV3({
                     {row.egressRegion} / {row.device}
                   </td>
                   <td className={styles.num}>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</td>
-                  <td className={styles.num}>{formatIndexedCountV3(row, "network", row.trackingRequests)}</td>
+                  <td className={styles.num}>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</td>
                   <td className={styles.num}>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
                   <td>
                     <a href={resolveV3DynamicPageUrl(`/v3/reports/${row.reportId}`, V3_LOCATION)} className={styles.btn}>

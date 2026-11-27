@@ -5,12 +5,13 @@
  */
 
 import { GLOBAL_ENTITY_CATALOG_V3, GLOBAL_ENTITY_CATALOG_V3_STATS } from "./entity-catalog";
-import type {
-  EntityRegionV3,
-  NetworkRequestV3,
-  ScanArmV3,
-  ScanPhaseName,
-  ServiceCategoryV3
+import {
+  isAdblockListsUnavailableV3,
+  type EntityRegionV3,
+  type NetworkRequestV3,
+  type ScanArmV3,
+  type ScanPhaseName,
+  type ServiceCategoryV3
 } from "./schema";
 
 export type CausalityEntityNodeV3 = {
@@ -39,6 +40,7 @@ export type CausalityRootNodeV3 = {
   isFirstPartyScript: boolean;
   totalRequests: number;
   trackingRequests: number;
+  trackingUnavailable?: boolean;
   shieldsMatchedRequests: number;
   distinctEntities: number;
   entities: CausalityEntityNodeV3[];
@@ -54,6 +56,7 @@ export type PhaseWaterfallRowV3 = {
   totalRequests: number;
   thirdPartyRequests: number;
   trackingRequests: number;
+  trackingUnavailable?: boolean;
   shieldsBlocked: number;
   beacons: number;
   websockets: number;
@@ -107,6 +110,7 @@ export function rootInitiatorDomainV3(req: NetworkRequestV3): string {
  * no source domain or stack) so the Causality Graph and request filters agree.
  */
 export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNodeV3[] {
+  const adblockUnavailable = isAdblockListsUnavailableV3(arm);
   const byRoot = new Map<
     string,
     {
@@ -200,9 +204,9 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
     }
 
     root.totalRequests += 1;
-    const isTracking = isTrackingRequest(req);
+    const isTracking = !adblockUnavailable && isTrackingRequest(req);
     if (isTracking) root.trackingRequests += 1;
-    if (req.shields.matched) root.shieldsMatchedRequests += 1;
+    if (!adblockUnavailable && req.shields.matched) root.shieldsMatchedRequests += 1;
 
     const entityName = req.entity?.entity ?? req.registrableDomain;
     const parentOrg = req.entity?.parentOrg ?? "Independent / Unattributed";
@@ -252,6 +256,7 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
         isFirstPartyScript: node.isFirstPartyScript,
         totalRequests: node.totalRequests,
         trackingRequests: node.trackingRequests,
+        ...(adblockUnavailable ? { trackingUnavailable: true } : {}),
         shieldsMatchedRequests: node.shieldsMatchedRequests,
         distinctEntities: entities.length,
         entities
@@ -262,6 +267,7 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
 
 /** Build phase-by-phase waterfall counts for the on-screen Phase Timeline visual. */
 export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
+  const adblockUnavailable = isAdblockListsUnavailableV3(arm);
   const reqByPhase = new Map<ScanPhaseName, NetworkRequestV3[]>();
   for (const req of arm.network) {
     const arr = reqByPhase.get(req.phase) ?? [];
@@ -294,7 +300,7 @@ export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
       }
       totalRequests += 1;
       if (r.thirdParty) thirdPartyRequests += 1;
-      if (isTrackingRequest(r)) trackingRequests += 1;
+      if (!adblockUnavailable && isTrackingRequest(r)) trackingRequests += 1;
     }
 
     return {
@@ -307,6 +313,7 @@ export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
       totalRequests,
       thirdPartyRequests,
       trackingRequests,
+      ...(adblockUnavailable ? { trackingUnavailable: true } : {}),
       shieldsBlocked,
       beacons: beaconsByPhase.get(p.name) ?? 0,
       websockets: wsByPhase.get(p.name) ?? 0
