@@ -1198,13 +1198,19 @@ export function ReportViewV3({
                 </ul>
               ) : activeArm.keystrokes.fieldsTyped === 0 ? (
                 <p className={styles.subtitle}>
-                  No eligible input fields were exercised during this visit, so the typing test could not check
-                  pre-submission transmission
-                  {activeArm.probes.keystrokes.reason &&
-                  activeArm.probes.keystrokes.reason !== "no-eligible-input-fields"
-                    ? ` (${formatProbeReasonV3(activeArm.probes.keystrokes.reason)})`
-                    : ""}
-                  .
+                  {activeArm.probes.keystrokes.reason === "input-readback-failed" ? (
+                    "The typing test could not run because the typed values did not stay in the field."
+                  ) : (
+                    <>
+                      No eligible input fields were exercised during this visit, so the typing test could not check
+                      pre-submission transmission
+                      {activeArm.probes.keystrokes.reason &&
+                      activeArm.probes.keystrokes.reason !== "no-eligible-input-fields"
+                        ? ` (${formatProbeReasonV3(activeArm.probes.keystrokes.reason)})`
+                        : ""}
+                      .
+                    </>
+                  )}
                 </p>
               ) : activeArm.probes.keystrokes.status === "partial" || activeArm.probes.keystrokes.status === "unavailable" ? (
                 <p className={styles.subtitle}>

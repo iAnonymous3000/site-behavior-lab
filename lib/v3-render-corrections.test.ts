@@ -2202,3 +2202,58 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     `PDF HTML changed while PDF_RENDERER_VERSION_V3 stayed ${PDF_RENDERER_VERSION_V3}; bump PDF_RENDERER_VERSION_V3 and update the pin`
   );
 });
+
+test("typing test wording says typed values did not stay in the field when input readback fails", () => {
+  const readbackReport = makeSyntheticReportV3({
+    reportId: "20261126-f2000000000000000000000000000001"
+  });
+  readbackReport.leadArm.keystrokes.fieldsTyped = 0;
+  readbackReport.leadArm.keystrokes.leaks = [];
+  readbackReport.leadArm.summary.keystrokeLeaksCount = 0;
+  readbackReport.leadArm.probes.keystrokes = {
+    status: "skipped",
+    reason: "input-readback-failed"
+  };
+
+  const viewHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: readbackReport,
+    initialTab: "privacy-signals"
+  });
+  assert.doesNotMatch(
+    viewHtml,
+    /No eligible input fields were exercised/i,
+    "readback failure must not print under No eligible input fields were exercised"
+  );
+  assert.match(
+    viewHtml,
+    /The typing test could not run because the typed values did not stay in the field\./
+  );
+
+  const pdfHtml = renderReportV3PrintHtml(readbackReport);
+  assert.doesNotMatch(
+    pdfHtml,
+    /0 eligible input fields/i,
+    "PDF readback failure must not blame 0 eligible input fields"
+  );
+  assert.match(
+    pdfHtml,
+    /The typing test: could not run because the typed values did not stay in the field\./
+  );
+
+  // Confirm ordinary no-eligible-input-fields still uses the eligible-fields wording.
+  const noFieldsReport = makeSyntheticReportV3({
+    reportId: "20261126-f2000000000000000000000000000002"
+  });
+  noFieldsReport.leadArm.keystrokes.fieldsTyped = 0;
+  noFieldsReport.leadArm.keystrokes.leaks = [];
+  noFieldsReport.leadArm.summary.keystrokeLeaksCount = 0;
+  noFieldsReport.leadArm.probes.keystrokes = {
+    status: "skipped",
+    reason: "no-eligible-input-fields"
+  };
+  const noFieldsHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: noFieldsReport,
+    initialTab: "privacy-signals"
+  });
+  assert.match(noFieldsHtml, /No eligible input fields were exercised during this visit/);
+});
