@@ -5,6 +5,7 @@
  */
 
 import { GLOBAL_ENTITY_CATALOG_V3, GLOBAL_ENTITY_CATALOG_V3_STATS } from "./entity-catalog";
+import { isThirdPartyTrackingRequestV3 } from "./scanner/summary";
 import {
   isAdblockListsUnavailableV3,
   type EntityRegionV3,
@@ -204,7 +205,7 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
     }
 
     root.totalRequests += 1;
-    const isTracking = !adblockUnavailable && isTrackingRequest(req);
+    const isTracking = !adblockUnavailable && isThirdPartyTrackingRequestV3(req);
     if (isTracking) root.trackingRequests += 1;
     if (!adblockUnavailable && req.shields.matched) root.shieldsMatchedRequests += 1;
 
@@ -301,7 +302,7 @@ export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
       totalRequests += 1;
       if (r.thirdParty) {
         thirdPartyRequests += 1;
-        if (!adblockUnavailable && isTrackingRequest(r)) trackingRequests += 1;
+        if (!adblockUnavailable && isThirdPartyTrackingRequestV3(r)) trackingRequests += 1;
       }
     }
 
@@ -437,20 +438,6 @@ export function getCatalogDirectoryV3(): {
     entries,
     parentOrgs
   };
-}
-
-function isTrackingRequest(req: NetworkRequestV3): boolean {
-  if (req.shields.shouldBlockStandard || req.shields.shouldBlockAggressive) return true;
-  const cat = req.entity?.category;
-  return (
-    cat === "advertising" ||
-    cat === "analytics" ||
-    cat === "session-replay" ||
-    cat === "cdp" ||
-    cat === "identity-broker" ||
-    cat === "marketing-automation" ||
-    cat === "server-side-tagging"
-  );
 }
 
 function truncatePath(rawUrl: string): string {

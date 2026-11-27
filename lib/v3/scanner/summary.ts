@@ -118,18 +118,20 @@ export function extractAllArmEntitiesV3(input: {
     .sort((a, b) => b.requests - a.requests || a.entity.localeCompare(b.entity));
 }
 
+/** Single canonical predicate for a contacted third-party tracking request. */
+export function isThirdPartyTrackingRequestV3(req: NetworkRequestV3): boolean {
+  if (req.shields.blocked || !req.thirdParty) return false;
+  if (req.entity) {
+    return isTrackingCategoryV3(req.entity.category) || req.shields.shouldBlockAggressive;
+  }
+  return req.shields.shouldBlockAggressive;
+}
+
 /** Count contacted third-party tracking requests, excluding first-party list matches. */
 export function countThirdPartyTrackingRequestsV3(network: readonly NetworkRequestV3[]): number {
   let trackingRequests = 0;
   for (const req of network) {
-    if (req.shields.blocked || !req.thirdParty) continue;
-    if (req.entity) {
-      if (isTrackingCategoryV3(req.entity.category) || req.shields.shouldBlockAggressive) {
-        trackingRequests += 1;
-      }
-    } else if (req.shields.shouldBlockAggressive) {
-      trackingRequests += 1;
-    }
+    if (isThirdPartyTrackingRequestV3(req)) trackingRequests += 1;
   }
   return trackingRequests;
 }
@@ -165,13 +167,7 @@ export function buildArmSummaryV3(input: {
     if (req.thirdParty) {
       thirdPartyRequests += 1;
       thirdPartyDomains.add(req.registrableDomain);
-      if (req.entity) {
-        if (isTrackingCategoryV3(req.entity.category) || req.shields.shouldBlockAggressive) {
-          trackingRequests += 1;
-        }
-      } else if (req.shields.shouldBlockAggressive) {
-        trackingRequests += 1;
-      }
+      if (isThirdPartyTrackingRequestV3(req)) trackingRequests += 1;
     }
   }
 
@@ -548,7 +544,17 @@ export function buildReportHighlightsV3(
   if (s.thirdPartyDomains > 0) {
     const domainCount = formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork);
     const orgCount = formatCountWithCoverageV3(s.distinctParentOrgs, partialNetwork);
-    const trackingCount = formatCountWithCoverageV3(s.trackingRequests, partialNetwork);
+    const thirdPartyTracking =
+      leadArm.network.length > 0 ? countThirdPartyTrackingRequestsV3(leadArm.network) : s.trackingRequests;
+    const thirdPartyStandard =
+      leadArm.network.length > 0
+        ? leadArm.network.filter((r) => !r.shields.blocked && r.thirdParty && r.shields.shouldBlockStandard).length
+        : s.shieldsBlockedStandard;
+    const thirdPartyAggressive =
+      leadArm.network.length > 0
+        ? leadArm.network.filter((r) => !r.shields.blocked && r.thirdParty && r.shields.shouldBlockAggressive).length
+        : s.shieldsBlockedAggressive;
+    const trackingCount = formatCountWithCoverageV3(thirdPartyTracking, partialNetwork);
     const totalCount = formatCountWithCoverageV3(s.totalRequests, partialNetwork);
     highlights.push({
       id: "third-party-footprint",
@@ -557,7 +563,7 @@ export function buildReportHighlightsV3(
       title: `Contacted ${domainCount} third-party ${plural(s.thirdPartyDomains, "domain")} across ${orgCount} corporate ${plural(s.distinctParentOrgs, "group")}`,
       detail: adblockUnavailable
         ? `Recorded ${totalCount} total requests; Brave Shields filter-list matching was unavailable during this visit.`
-        : `${trackingCount} of ${totalCount} requests matched tracking services or Brave Shields filter rules (matched ${s.shieldsBlockedStandard} standard / ${s.shieldsBlockedAggressive} aggressive).`
+        : `${trackingCount} of ${totalCount} requests were contacted third-party tracking requests (Brave Shields matched ${thirdPartyStandard} standard / ${thirdPartyAggressive} aggressive among contacted third-party requests).`
     });
   } else if (netStatus === "complete") {
     highlights.push({

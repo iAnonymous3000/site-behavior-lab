@@ -2265,7 +2265,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   const html = renderReportV3PrintHtml(fixedFixture);
   const actualSha256 = createHash("sha256").update(html, "utf8").digest("hex");
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
-    v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d"
+    v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
+    v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845"
   };
   assert.equal(
     actualSha256,
@@ -2462,4 +2463,139 @@ test("corpus KPI cards show Unknown when every row has unknown status and show c
   } finally {
     sqlite.close();
   }
+});
+
+test("third-parties highlight counts the same contacted third-party rows and dev-mode shares the single tracking rule", async () => {
+  const { buildInitiatorCausalityTreeV3, buildPhaseTimelineV3 } = await import("./v3/dev-mode");
+  const report = makeSyntheticReportV3({
+    reportId: "20261127-bbbb0000000000000000000000000001",
+    canonicalDomain: "shop.example"
+  });
+  // First-party request that matches Shields standard + aggressive: must NOT inflate highlight or tracking counts
+  report.leadArm.network[0].thirdParty = false;
+  report.leadArm.network[0].shields.matched = true;
+  report.leadArm.network[0].shields.shouldBlockStandard = true;
+  report.leadArm.network[0].shields.shouldBlockAggressive = true;
+  report.leadArm.network[0].shields.blocked = false;
+  // network[1] is contacted third-party analytics matching standard + aggressive (counts = 1)
+  // Add: (1) third-party tag-manager without list match -> MUST count under single rule
+  //      (2) third-party cdn with shouldBlockStandard=true, shouldBlockAggressive=false -> MUST NOT count under single rule
+  //      (3) blocked third-party tracker -> MUST NOT count as contacted tracking
+  const base3p = report.leadArm.network[1];
+  report.leadArm.network.push(
+    {
+      ...structuredClone(base3p),
+      id: 3,
+      url: "https://tags.manager.example/container.js",
+      domain: "tags.manager.example",
+      registrableDomain: "manager.example",
+      entity: {
+        entity: "Example Tag Manager",
+        parentOrg: "Example Corp",
+        category: "tag-manager",
+        region: "US",
+        confidence: "curated",
+        matchedDomain: "manager.example"
+      },
+      shields: {
+        ...base3p.shields,
+        matched: false,
+        shouldBlockStandard: false,
+        shouldBlockAggressive: false,
+        blocked: false,
+        rule: null,
+        list: null
+      }
+    },
+    {
+      ...structuredClone(base3p),
+      id: 4,
+      url: "https://assets.cdn.example/widget.js",
+      domain: "assets.cdn.example",
+      registrableDomain: "cdn.example",
+      entity: {
+        entity: "Example CDN",
+        parentOrg: "Example CDN Corp",
+        category: "other",
+        region: "US",
+        confidence: "curated",
+        matchedDomain: "cdn.example"
+      },
+      shields: {
+        ...base3p.shields,
+        matched: true,
+        shouldBlockStandard: true,
+        shouldBlockAggressive: false,
+        blocked: false,
+        rule: "||cdn.example/widget.js^"
+      }
+    },
+    {
+      ...structuredClone(base3p),
+      id: 5,
+      url: "https://blocked.tracker.example/pixel.js",
+      domain: "blocked.tracker.example",
+      registrableDomain: "tracker.example",
+      shields: {
+        ...base3p.shields,
+        matched: true,
+        shouldBlockStandard: true,
+        shouldBlockAggressive: true,
+        blocked: true
+      }
+    }
+  );
+
+  const summary = buildArmSummaryV3({
+    network: report.leadArm.network,
+    websockets: report.leadArm.websockets,
+    serviceWorkers: report.leadArm.serviceWorkers,
+    cookies: report.leadArm.cookies,
+    storage: report.leadArm.storage,
+    beacons: report.leadArm.beacons,
+    cnameCloaks: report.leadArm.cnameCloaks,
+    fingerprinting: report.leadArm.fingerprinting,
+    keystrokes: report.leadArm.keystrokes,
+    consent: report.leadArm.consent,
+    firstPartyDomain: report.canonicalDomain
+  });
+  report.leadArm.summary = summary;
+  // Expected contacted third-party tracking requests: network[1] (analytics+agg) + id 3 (tag-manager) = 2
+  assert.equal(summary.trackingRequests, 2);
+
+  // Waterfall and initiator tree must match the exact same single rule (2, not 3 or 4)
+  const timeline = buildPhaseTimelineV3(report.leadArm);
+  assert.equal(
+    timeline[0].trackingRequests,
+    2,
+    `waterfall must share single tracking rule (expected 2, got ${timeline[0].trackingRequests})`
+  );
+  const tree = buildInitiatorCausalityTreeV3(report.leadArm);
+  const totalTreeTracking = tree.reduce((sum, node) => sum + node.trackingRequests, 0);
+  assert.equal(
+    totalTreeTracking,
+    2,
+    `initiator tree must share single tracking rule (expected 2, got ${totalTreeTracking})`
+  );
+  const allTreeEntities = tree.flatMap((n) => n.entities);
+  assert.equal(
+    allTreeEntities.find((e) => e.entity === "Example Tag Manager")?.trackingRequests,
+    1,
+    "dev-mode must count tag-manager category under the single tracking rule"
+  );
+  assert.equal(
+    allTreeEntities.find((e) => e.entity === "Example CDN")?.trackingRequests,
+    0,
+    "dev-mode must not count standard-only non-tracking category under the single tracking rule"
+  );
+
+  // Highlight detail must count contacted third-party rows consistently across all three numbers:
+  // tracking=2, standard=2 (id 2 + id 4; NOT id 1 first-party or id 5 blocked), aggressive=1 (id 2 only; NOT id 1 or id 5)
+  const hl = buildReportHighlightsV3(report.leadArm, report.canonicalDomain).find((h) => h.id === "third-party-footprint");
+  assert.ok(hl);
+  assert.match(
+    hl.detail,
+    /2 of 4 requests were contacted third-party tracking requests \(Brave Shields matched 2 standard \/ 1 aggressive among contacted third-party requests\)\./,
+    `highlight numbers must count the same contacted third-party rows, got: ${hl.detail}`
+  );
 });
