@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +15,7 @@ import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
 import { isSingleWebgpuProbeOnlyV3, validateScanReportV3, type ScanReportV3 } from "./v3/schema";
-import { createFsBlobStoreV3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
+import { createFsBlobStoreV3, PDF_RENDERER_VERSION_V3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule, renderTsxComponent, renderTsxElement } from "./v3-test-render";
@@ -2177,4 +2178,40 @@ test("reader text replaces leftover keystroke, probe, Root Cause, n/t, and basel
   assert.match(viewHtml, /Consent check partial/);
   assert.match(viewHtml, /CNAME uncloaking check partial/);
   assert.match(viewHtml, /Fingerprinting check partial/);
+});
+
+test("PDF renderer HTML drift guard fails if print HTML changes without bumping PDF_RENDERER_VERSION_V3", () => {
+  const fixedFixture = makeSyntheticReportV3({
+    reportId: "20261126-f1000000000000000000000000000001",
+    scannedAt: "2026-11-26T12:00:00.000Z",
+    canonicalDomain: "shop.example",
+    targetUrl: "https://shop.example/",
+    finalUrl: "https://shop.example/",
+    provenance: {
+      schemaVersion: 3,
+      scannerVersion: "sbl-v3.1.0",
+      buildCommit: "deadbeef1234",
+      engineVersions: {
+        chromium: "136.0.0.0",
+        playwright: "1.65.1",
+        adblockRust: "0.9.6",
+        filterListsDigest: "lists-digest-v1",
+        entityCatalogDigest: "catalog-digest-v1"
+      },
+      egressRegion: "us-east",
+      locale: "en-US",
+      timezone: "America/New_York",
+      acquisition: "live-api"
+    }
+  });
+  const html = renderReportV3PrintHtml(fixedFixture);
+  const actualSha256 = createHash("sha256").update(html, "utf8").digest("hex");
+  const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
+    v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d"
+  };
+  assert.equal(
+    actualSha256,
+    PINNED_PDF_HTML_BY_VERSION[PDF_RENDERER_VERSION_V3],
+    `PDF HTML changed while PDF_RENDERER_VERSION_V3 stayed ${PDF_RENDERER_VERSION_V3}; bump PDF_RENDERER_VERSION_V3 and update the pin`
+  );
 });

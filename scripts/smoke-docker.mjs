@@ -15,6 +15,7 @@ import {
 } from "./http-response.mjs";
 import { savedReportRetainsScreenshot } from "./smoke-deployed-scanner-report.mjs";
 import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
+import { PDF_RENDERER_VERSION_V3 } from "../lib/v3/pdf-renderer-version.ts";
 import { pdfPageCount, pdfText, pdfTextIncludes } from "./pdf-text-lib.mjs";
 import { assertReportExportAcceptance, PDF_EXPORT_WITNESSES } from "./report-export-acceptance.mjs";
 import { startSmokeR2Server } from "./smoke-r2-server.mjs";
@@ -42,6 +43,8 @@ const healthResponseMaxBytes = 256 * 1024;
 // file is still in its temporal dead zone at that point: the function
 // declaration hoists, the binding does not, and the smoke died on exactly that.
 const printableRouteMaxBytes = 8 * 1024 * 1024;
+const escapedPdfRendererVersionV3 = PDF_RENDERER_VERSION_V3.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const versionedV3PdfKeyRe = new RegExp(`^v3/pdfs/${escapedPdfRendererVersionV3}/[0-9]{8}-[0-9a-f]{16,64}\\.pdf$`);
 // The renderer's own ceiling, imported rather than restated: the route refuses
 // anything larger, so a response above it is a contract violation and not a big
 // report. lib/report-pdf-limits.ts exists so this file can have the number
@@ -749,8 +752,8 @@ async function assertV3RuntimeEndpoints(baseUrl, r2Fixture) {
   }
   if (r2Fixture) {
     const r2Keys = new Set(r2Fixture.snapshot().map((o) => o.key));
-    const versionedPdfKey = `v3/pdfs/v2/${freshId}.pdf`;
-    if (!r2Keys.has(versionedPdfKey)) {
+    const versionedPdfKey = `v3/pdfs/${PDF_RENDERER_VERSION_V3}/${freshId}.pdf`;
+    if (!versionedV3PdfKeyRe.test(versionedPdfKey) || !r2Keys.has(versionedPdfKey)) {
       throw new Error(`Fresh v3 report PDF did not cache ${versionedPdfKey} in R2.`);
     }
   }
@@ -765,7 +768,7 @@ function assertPublicR2V3Bundles(objects) {
   if (reports.length < 2) {
     throw new Error("Public-v3/R2 Docker smoke did not persist both single and Shields comparison v3 reports.");
   }
-  const pdfs = objects.filter(({ key }) => /^v3\/pdfs\/[a-z0-9._-]+\/[0-9]{8}-[0-9a-f]{16,64}\.pdf$/i.test(key));
+  const pdfs = objects.filter(({ key }) => versionedV3PdfKeyRe.test(key));
   if (pdfs.length < 1) {
     throw new Error("Public-v3/R2 Docker smoke did not cache a rendered v3 PDF in R2.");
   }

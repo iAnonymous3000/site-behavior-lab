@@ -18,6 +18,7 @@ import path from "node:path";
 import { AwsClient } from "aws4fetch";
 import { readDurableScanJobInternalResponseBytes } from "../../durable-scan-job-internal-response";
 import { redactScanReportV3 } from "../redaction";
+import { PDF_RENDERER_VERSION_V3 } from "../pdf-renderer-version";
 import { validateScanReportV3, type ScanReportV3 } from "../schema";
 
 const R2_FETCH_TIMEOUT_MS = 10_000;
@@ -36,7 +37,7 @@ export type BlobStoreV3 = {
 };
 
 export const V3_REPORT_ID_RE = /^\d{8}-[a-f0-9]{16,64}$/;
-export const PDF_RENDERER_VERSION_V3 = "v2";
+export { PDF_RENDERER_VERSION_V3 };
 
 export function reportBlobKeyV3(reportId: string, prefix = "v3/reports/"): string {
   assertSafeReportIdV3(reportId);
