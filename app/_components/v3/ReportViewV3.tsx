@@ -29,6 +29,7 @@ import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
+  formatProbeNameV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
@@ -266,7 +267,7 @@ export function ReportViewV3({
               <ul style={{ margin: "6px 0 0", paddingLeft: 16 }}>
                 {probeStats.entries.map(([name, info]) => (
                   <li key={name}>
-                    <code>{name}</code>: <strong>{info.status}</strong>
+                    {formatProbeNameV3(name)}: <strong>{info.status}</strong>
                     {info.reason ? ` (${formatProbeReasonV3(info.reason)})` : ""}
                   </li>
                 ))}
@@ -726,7 +727,7 @@ export function ReportViewV3({
             {activeArm.probes.network.status !== "complete" && (
               <div className={styles.highlightItem} style={{ marginBottom: 12 }}>
                 Network capture coverage: <strong>{activeArm.probes.network.status}</strong>
-                {activeArm.probes.network.reason ? ` (${activeArm.probes.network.reason})` : ""}
+                {activeArm.probes.network.reason ? ` (${formatProbeReasonV3(activeArm.probes.network.reason)})` : ""}
                 {activeArm.probes.network.omittedCount
                   ? `, ${activeArm.probes.network.omittedCount} record(s) omitted or dropped.`
                   : "."}

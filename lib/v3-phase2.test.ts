@@ -962,13 +962,13 @@ test("v3 PDF HTML, Markdown formatter, and corpus index distinguish unexercised 
 
   const untestedHtml = renderReportV3PrintHtml(untested);
   assert.match(untestedHtml, /not exercised \(0 eligible input fields/);
-  assert.match(untestedHtml, /no-eligible-input-fields/);
+  assert.match(untestedHtml, /no eligible input fields were found on this page/);
   const testedHtml = renderReportV3PrintHtml(tested);
   assert.match(testedHtml, /complete \(2 fields exercised; no pre-submission keystroke transmission observed\)/);
 
   const untestedMd = formatReportMarkdownV3(untested);
   assert.match(untestedMd, /n\/t \(0 fields\)/);
-  assert.match(untestedMd, /keystrokes: skipped \(no-eligible-input-fields\)/);
+  assert.match(untestedMd, /The typing test: skipped \(no eligible input fields were found on this page\)/);
   const testedMd = formatReportMarkdownV3(tested);
   assert.match(testedMd, /0 \(2 fields\)/);
 
@@ -1240,7 +1240,7 @@ test("diffScanReportsV3 gates keystroke, condition, and load-outcome judgments o
   timeoutVisit.leadArm.loadOutcome = "timeout";
   const loadMismatch = diffScanReportsV3(cleanTestedVisit, timeoutVisit);
   assert.equal(loadMismatch.comparability.status, "insufficient-evidence");
-  assert.match(loadMismatch.comparability.reasons.join(" "), /loadOutcome=ok/i);
+  assert.match(loadMismatch.comparability.reasons.join(" "), /both visits must load cleanly to compare changes/i);
   assert.equal(loadMismatch.regressions.length, 0);
 
   // 5. Staging vs. production remains inspectable and comparable with a context note

@@ -21,6 +21,7 @@ import {
 import {
   beaconEndpointModeLabelV3,
   formatLoadOutcomeV3,
+  formatProbeNameV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   isAdblockListsUnavailableV3,
@@ -127,9 +128,8 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
     .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && entry[1].status !== "complete")
     .map(([name, p]) => {
-      const reasonText =
-        p.reason === "no-eligible-input-fields" ? p.reason : formatProbeReasonV3(p.reason);
-      return `<li><code>${esc(name)}</code>: <strong>${esc(p.status)}</strong>${reasonText ? ` (${esc(reasonText)})` : ""}${p.omittedCount ? `, ${p.omittedCount} omitted` : ""}</li>`;
+      const reasonText = formatProbeReasonV3(p.reason);
+      return `<li>${esc(formatProbeNameV3(name))}: <strong>${esc(p.status)}</strong>${reasonText ? ` (${esc(reasonText)})` : ""}${p.omittedCount ? `, ${p.omittedCount} omitted` : ""}</li>`;
     })
     .join("");
 

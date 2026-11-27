@@ -320,6 +320,43 @@ export function formatProbeReasonV3(reason?: string | null): string | null {
   return "check was incomplete";
 }
 
+const PROBE_NAME_LABELS_V3: Record<string, string> = {
+  network: "Network capture",
+  websockets: "WebSockets",
+  serviceWorkers: "Service workers",
+  cookies: "Cookies",
+  storage: "Browser storage",
+  beacons: "Beacons",
+  cname: "CNAME uncloaking",
+  fingerprinting: "Fingerprinting",
+  keystrokes: "The typing test",
+  consent: "Consent controls",
+  policy: "Privacy policy",
+  adblockLists: "Brave Shields filter lists"
+};
+
+/** Map an internal probe key (such as `adblockLists` or `serviceWorkers`) to a reader-facing name. */
+export function formatProbeNameV3(name: string): string {
+  return PROBE_NAME_LABELS_V3[name] ?? "Check";
+}
+
+const DIFF_FAMILY_LABELS_V3: Record<string, string> = {
+  keystrokes: "The typing test",
+  cname: "CNAME uncloaking",
+  beacons: "Beacons",
+  fingerprinting: "Fingerprinting",
+  consent: "Consent controls",
+  network: "Network capture",
+  lists: "Tracker filter lists",
+  entities: "Third-party entities",
+  policy: "Privacy policy"
+};
+
+/** Map an internal watch-diff family identifier to a reader-facing label. */
+export function formatDiffFamilyNameV3(family: string): string {
+  return DIFF_FAMILY_LABELS_V3[family] ?? "Comparison check";
+}
+
 export type GoogleConsentModeSignalV3 = {
   /** Raw `gcs` flag (e.g. "G111", "G100") when observed on GA4/Ads beacons. */
   gcs?: string;

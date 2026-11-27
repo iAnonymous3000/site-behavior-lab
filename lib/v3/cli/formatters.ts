@@ -23,7 +23,9 @@ import {
 import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
+  formatDiffFamilyNameV3,
   formatLoadOutcomeV3,
+  formatProbeNameV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
@@ -349,9 +351,8 @@ export function formatReportMarkdownV3(
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
     .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && entry[1].status !== "complete")
     .map(([name, p]) => {
-      const reasonText =
-        p.reason === "no-eligible-input-fields" ? p.reason : formatProbeReasonV3(p.reason);
-      return `${name}: ${p.status}${reasonText ? ` (${reasonText})` : ""}`;
+      const reasonText = formatProbeReasonV3(p.reason);
+      return `${formatProbeNameV3(name)}: ${p.status}${reasonText ? ` (${reasonText})` : ""}`;
     });
   if (nonCompleteProbes.length > 0) {
     lines.push("");
@@ -423,7 +424,7 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
     diff.comparability.status === "comparable"
       ? "comparable"
       : diff.comparability.status === "partial"
-        ? `partial (${diff.comparability.insufficientEvidence.map((i) => i.family).join(", ")}: insufficient evidence)`
+        ? `partial (${diff.comparability.insufficientEvidence.map((i) => formatDiffFamilyNameV3(i.family)).join(", ")}: insufficient evidence)`
         : "insufficient evidence";
   lines.push(`- **Comparability:** ${compLabel}`);
   if (diff.comparability.notes.length > 0) {
@@ -452,7 +453,7 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
     lines.push("");
     lines.push("#### Insufficient Evidence");
     for (const item of diff.comparability.insufficientEvidence) {
-      lines.push(`- **${item.family}:** ${item.reason}`);
+      lines.push(`- **${formatDiffFamilyNameV3(item.family)}:** ${item.reason}`);
     }
   }
 

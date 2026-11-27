@@ -2019,3 +2019,74 @@ test("tracking request counts exclude first-party list matches and old-rule Trac
     close();
   }
 });
+
+test("requests tab, probe coverage lists, watch-diff reasons, and family labels map remaining raw tokens to plain reader text", () => {
+  // 1. Default Requests tab + scope drawer + PDF + Markdown must map network reason, probe keys (including adblockLists), and no-eligible-input-fields
+  const report = makeSyntheticReportV3();
+  report.leadArm.probes.network = { status: "partial", reason: "worker-requests-unobserved" };
+  report.leadArm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
+  report.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  report.leadArm.keystrokes.fieldsTyped = 0;
+
+  const defaultTabHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report,
+    initialScopeOpen: true
+  });
+  assert.doesNotMatch(defaultTabHtml, /worker-requests-unobserved/, "Requests tab must not print raw network reason token");
+  assert.doesNotMatch(defaultTabHtml, /no-eligible-input-fields/, "ReportViewV3 must not print raw no-eligible-input-fields token");
+  assert.doesNotMatch(defaultTabHtml, /<code>adblockLists<\/code>|<code>serviceWorkers<\/code>/, "scope drawer must not print raw probe keys");
+  assert.match(defaultTabHtml, /Brave Shields filter lists/);
+  assert.match(defaultTabHtml, /one or more background workers ran outside network capture/);
+
+  const pdfHtml = renderReportV3PrintHtml(report);
+  assert.doesNotMatch(pdfHtml, /no-eligible-input-fields|adblockLists|worker-requests-unobserved/);
+  assert.match(pdfHtml, /Brave Shields filter lists/);
+  assert.match(pdfHtml, /no eligible input fields were found on this page/);
+
+  const md = formatReportMarkdownV3(report);
+  assert.doesNotMatch(md, /no-eligible-input-fields|adblockLists|worker-requests-unobserved|keystrokes:/);
+  assert.match(md, /Brave Shields filter lists/);
+  assert.match(md, /The typing test: skipped \(no eligible input fields were found on this page\)/);
+
+  // 2. Watch-diff reasons, context notes, SiteHistoryViewV3 family labels, and diff Markdown must avoid raw tokens, commits, and scanner version strings
+  const prev = makeSyntheticReportV3({ reportId: "20261120-55550000000000000000000000000001" });
+  prev.provenance.buildCommit = "aaa111222333";
+  prev.leadArm.probes.network = { status: "partial", reason: "request-cap-reached" };
+  prev.leadArm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
+  prev.leadArm.keystrokes.fieldsTyped = 0;
+  const curr = makeSyntheticReportV3({ reportId: "20261126-55550000000000000000000000000002" });
+  curr.provenance.buildCommit = "bbb444555666";
+  curr.provenance.engineVersions.filterListsDigest = "lists-digest-new";
+  curr.leadArm.conditions.scrollCheck = false;
+
+  const partialDiff = diffScanReportsV3(prev, curr);
+  const diffText = [
+    ...partialDiff.comparability.reasons,
+    ...partialDiff.comparability.notes,
+    ...partialDiff.comparability.insufficientEvidence.map((i) => i.reason)
+  ].join("\n");
+  assert.doesNotMatch(diffText, /request-cap-reached|no-eligible-input-fields|scrollCheck|aaa111222333|bbb444555666|activeInputProbe|policyCheck|loadOutcome=/);
+  assert.match(diffText, /scanner build changed/i);
+
+  const historyHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+    domain: curr.canonicalDomain,
+    history: [
+      makeIndexedRowV3({ reportId: curr.reportId, scannedAt: curr.scannedAt }),
+      makeIndexedRowV3({ reportId: prev.reportId, scannedAt: prev.scannedAt })
+    ],
+    initialDiff: partialDiff
+  });
+  assert.doesNotMatch(historyHtml, /<strong>keystrokes:<\/strong>|<strong>lists:<\/strong>|<strong>network:<\/strong>/);
+  assert.match(historyHtml, /<strong>The typing test:<\/strong>/);
+  assert.match(historyHtml, /<strong>Tracker filter lists:<\/strong>/);
+
+  const versionPrev = makeSyntheticReportV3({ reportId: "20261120-55550000000000000000000000000003" });
+  versionPrev.provenance.scannerVersion = "sbl-v3.0.0";
+  const versionDiff = diffScanReportsV3(versionPrev, curr);
+  assert.doesNotMatch(versionDiff.comparability.reasons.join(" "), /sbl-v3\.0\.0/, "scanner version reason must be in words, not raw version strings");
+
+  const loadFailCurr = makeSyntheticReportV3({ reportId: "20261126-55550000000000000000000000000004" });
+  loadFailCurr.leadArm.loadOutcome = "bot-wall";
+  const loadFailDiff = diffScanReportsV3(makeSyntheticReportV3(), loadFailCurr);
+  assert.doesNotMatch(loadFailDiff.comparability.reasons.join(" "), /loadOutcome=|bot-wall/);
+});

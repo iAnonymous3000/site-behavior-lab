@@ -5,7 +5,7 @@ import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/clien
 import styles from "@/app/v3/v3.module.css";
 import { resolveV3ApiUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
-import type { IndexedReportRowV3, TemporalReportDiffV3 } from "@/lib/v3/schema";
+import { formatDiffFamilyNameV3, type IndexedReportRowV3, type TemporalReportDiffV3 } from "@/lib/v3/schema";
 
 const V3_LOCATION = {
   staticExport: STATIC_EXPORT,
@@ -159,7 +159,7 @@ export function SiteHistoryViewV3({
                 <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
                   {diff.comparability.insufficientEvidence.map((item) => (
                     <li key={item.family}>
-                      <strong>{item.family}:</strong> {item.reason}
+                      <strong>{formatDiffFamilyNameV3(item.family)}:</strong> {item.reason}
                     </li>
                   ))}
                 </ul>

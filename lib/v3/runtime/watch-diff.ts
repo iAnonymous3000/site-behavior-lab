@@ -12,6 +12,8 @@ import { extractAllArmEntitiesV3 } from "../scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
+  formatLoadOutcomeV3,
+  formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
@@ -53,7 +55,14 @@ const ALL_DIFF_FAMILIES: readonly DiffFamilyNameV3[] = [
 
 function formatProbeNote(probe: ProbeCoverageV3 | undefined): string {
   if (!probe) return "unknown";
-  return probe.reason ? `${probe.status}: ${probe.reason}` : probe.status;
+  const reason = formatProbeReasonV3(probe.reason);
+  return reason ? `${probe.status} (${reason})` : probe.status;
+}
+
+function formatConsentModeLabel(mode: ScanArmV3["conditions"]["consentMode"]): string {
+  if (mode === "accept-all") return "accept all";
+  if (mode === "reject-all") return "reject all";
+  return "passive observation";
 }
 
 function evaluateProbePair(
@@ -64,12 +73,12 @@ function evaluateProbePair(
   const reasons: string[] = [];
   if (!prevProbe || prevProbe.status !== "complete") {
     reasons.push(
-      `Insufficient evidence for ${label}: baseline probe was ${formatProbeNote(prevProbe)}.`
+      `Insufficient evidence for ${label}: baseline check was ${formatProbeNote(prevProbe)}.`
     );
   }
   if (!currProbe || currProbe.status !== "complete") {
     reasons.push(
-      `Insufficient evidence for ${label}: current probe was ${formatProbeNote(currProbe)}.`
+      `Insufficient evidence for ${label}: current check was ${formatProbeNote(currProbe)}.`
     );
   }
   return reasons;
@@ -79,7 +88,7 @@ function evaluateKeystrokeComparability(prevArm: ScanArmV3, currArm: ScanArmV3):
   const reasons: string[] = [];
   if (!prevArm.conditions.activeInputProbe || !currArm.conditions.activeInputProbe) {
     reasons.push(
-      `Insufficient evidence for keystrokes: activeInputProbe condition differed or was disabled (baseline=${String(prevArm.conditions.activeInputProbe)}, current=${String(currArm.conditions.activeInputProbe)}).`
+      `Insufficient evidence for the typing test: the typing test setting differed or was disabled (baseline: ${prevArm.conditions.activeInputProbe ? "enabled" : "disabled"}; current: ${currArm.conditions.activeInputProbe ? "enabled" : "disabled"}).`
     );
     return reasons;
   }
@@ -91,44 +100,44 @@ function evaluateKeystrokeComparability(prevArm: ScanArmV3, currArm: ScanArmV3):
 
   if (prevFields === 0 && currFields === 0) {
     reasons.push(
-      `Insufficient evidence for keystrokes: neither visit exercised an eligible input field (baseline=${formatProbeNote(prevArm.probes.keystrokes)}, current=${formatProbeNote(currArm.probes.keystrokes)}), so pre-submission keystroke transmission could not be compared.`
+      `Insufficient evidence for the typing test: neither visit exercised an eligible input field (baseline: ${formatProbeNote(prevArm.probes.keystrokes)}; current: ${formatProbeNote(currArm.probes.keystrokes)}), so pre-submission transmission could not be compared.`
     );
     return reasons;
   }
   if (prevFields > 0 && currFields === 0) {
     reasons.push(
-      `Insufficient evidence for keystrokes: baseline exercised ${prevFields} input ${prevFields === 1 ? "field" : "fields"} (${prevLeaks} transmitted-input ${prevLeaks === 1 ? "finding" : "findings"}), but current typed into 0 fields (${formatProbeNote(currArm.probes.keystrokes)}), so pre-submission transmission could not be tested in the current visit.`
+      `Insufficient evidence for the typing test: baseline exercised ${prevFields} input ${prevFields === 1 ? "field" : "fields"} (${prevLeaks} transmitted-input ${prevLeaks === 1 ? "finding" : "findings"}), but current typed into 0 fields (${formatProbeNote(currArm.probes.keystrokes)}), so pre-submission transmission could not be tested in the current visit.`
     );
     return reasons;
   }
   if (prevFields === 0 && currFields > 0) {
     reasons.push(
-      `Insufficient evidence for keystrokes: baseline typed into 0 fields (${formatProbeNote(prevArm.probes.keystrokes)}), so pre-submission transmission could not be tested in the baseline visit (current exercised ${currFields} ${currFields === 1 ? "field" : "fields"}, ${currLeaks} ${currLeaks === 1 ? "finding" : "findings"}).`
+      `Insufficient evidence for the typing test: baseline typed into 0 fields (${formatProbeNote(prevArm.probes.keystrokes)}), so pre-submission transmission could not be tested in the baseline visit (current exercised ${currFields} ${currFields === 1 ? "field" : "fields"}, ${currLeaks} ${currLeaks === 1 ? "finding" : "findings"}).`
     );
     return reasons;
   }
 
-  return evaluateProbePair("keystrokes", prevArm.probes.keystrokes, currArm.probes.keystrokes);
+  return evaluateProbePair("the typing test", prevArm.probes.keystrokes, currArm.probes.keystrokes);
 }
 
 function evaluatePolicyComparability(prevArm: ScanArmV3, currArm: ScanArmV3): string[] {
   const reasons: string[] = [];
   if (!prevArm.conditions.policyCheck || !currArm.conditions.policyCheck) {
     reasons.push(
-      `Insufficient evidence for policy disclosure: policyCheck was disabled (baseline=${String(prevArm.conditions.policyCheck)}, current=${String(currArm.conditions.policyCheck)}).`
+      `Insufficient evidence for privacy policy disclosure: the privacy policy check was disabled (baseline: ${prevArm.conditions.policyCheck ? "enabled" : "disabled"}; current: ${currArm.conditions.policyCheck ? "enabled" : "disabled"}).`
     );
     return reasons;
   }
-  reasons.push(...evaluateProbePair("policy", prevArm.probes.policy, currArm.probes.policy));
-  reasons.push(...evaluateProbePair("network (required for policy cross-check)", prevArm.probes.network, currArm.probes.network));
+  reasons.push(...evaluateProbePair("privacy policy", prevArm.probes.policy, currArm.probes.policy));
+  reasons.push(...evaluateProbePair("network capture (required for policy cross-check)", prevArm.probes.network, currArm.probes.network));
   if (!prevArm.policy) {
     reasons.push(
-      `Insufficient evidence for policy disclosure: no readable privacy policy was analyzed in baseline (${formatProbeNote(prevArm.probes.policy)}).`
+      `Insufficient evidence for privacy policy disclosure: no readable privacy policy was analyzed in baseline (${formatProbeNote(prevArm.probes.policy)}).`
     );
   }
   if (!currArm.policy) {
     reasons.push(
-      `Insufficient evidence for policy disclosure: no readable privacy policy was analyzed in current (${formatProbeNote(currArm.probes.policy)}).`
+      `Insufficient evidence for privacy policy disclosure: no readable privacy policy was analyzed in current (${formatProbeNote(currArm.probes.policy)}).`
     );
   }
   return [...new Set(reasons)];
@@ -145,40 +154,40 @@ export function evaluateDiffComparabilityV3(
 
   if (previous.reportId === current.reportId) {
     globalReasons.push(
-      `Insufficient evidence: both inputs refer to the same report (${previous.reportId}); choose two distinct visits to judge change.`
+      "Insufficient evidence: both inputs refer to the same report; choose two distinct visits to judge change."
     );
   }
 
   if (prevArm.loadOutcome !== "ok" || currArm.loadOutcome !== "ok") {
     globalReasons.push(
-      `Insufficient evidence: both visits must complete with loadOutcome=ok to judge regressions or improvements (baseline=${prevArm.loadOutcome}, current=${currArm.loadOutcome}).`
+      `Insufficient evidence: both visits must load cleanly to compare changes (baseline: ${formatLoadOutcomeV3(prevArm.loadOutcome)}; current: ${formatLoadOutcomeV3(currArm.loadOutcome)}).`
     );
   }
 
   if (previous.provenance.scannerVersion !== current.provenance.scannerVersion) {
     globalReasons.push(
-      `Not comparable: scanner versions differ (baseline ${previous.provenance.scannerVersion}, current ${current.provenance.scannerVersion}).`
+      "Not comparable: the scanner version changed between visits."
     );
   }
 
   if (prevArm.conditions.device !== currArm.conditions.device) {
     globalReasons.push(
-      `Insufficient evidence: visit device conditions differ (baseline=${prevArm.conditions.device}, current=${currArm.conditions.device}).`
+      `Insufficient evidence: visit device conditions differ (baseline: ${prevArm.conditions.device}; current: ${currArm.conditions.device}).`
     );
   }
   if (prevArm.conditions.gpcEnabled !== currArm.conditions.gpcEnabled) {
     globalReasons.push(
-      `Insufficient evidence: GPC visit conditions differ (baseline=${String(prevArm.conditions.gpcEnabled)}, current=${String(currArm.conditions.gpcEnabled)}).`
+      `Insufficient evidence: Global Privacy Control settings differ (baseline: ${prevArm.conditions.gpcEnabled ? "enabled" : "disabled"}; current: ${currArm.conditions.gpcEnabled ? "enabled" : "disabled"}).`
     );
   }
   if (prevArm.conditions.shieldsMode !== currArm.conditions.shieldsMode) {
     globalReasons.push(
-      `Insufficient evidence: Shields visit conditions differ (baseline=${prevArm.conditions.shieldsMode}, current=${currArm.conditions.shieldsMode}).`
+      `Insufficient evidence: Brave Shields settings differ (baseline: ${prevArm.conditions.shieldsMode}; current: ${currArm.conditions.shieldsMode}).`
     );
   }
   if (prevArm.conditions.consentMode !== currArm.conditions.consentMode) {
     globalReasons.push(
-      `Insufficient evidence: consent-interaction visit conditions differ (baseline=${prevArm.conditions.consentMode}, current=${currArm.conditions.consentMode}).`
+      `Insufficient evidence: consent interaction settings differ (baseline: ${formatConsentModeLabel(prevArm.conditions.consentMode)}; current: ${formatConsentModeLabel(currArm.conditions.consentMode)}).`
     );
   }
 
@@ -195,9 +204,7 @@ export function evaluateDiffComparabilityV3(
     );
   }
   if (previous.provenance.buildCommit !== current.provenance.buildCommit) {
-    notes.push(
-      `Build commits differ (${previous.provenance.buildCommit} vs ${current.provenance.buildCommit}).`
-    );
+    notes.push("The scanner build changed between visits.");
   }
 
   const families = {} as Record<DiffFamilyNameV3, DiffFamilyComparabilityV3>;
@@ -220,7 +227,7 @@ export function evaluateDiffComparabilityV3(
 
   const scrollMismatchReason =
     prevArm.conditions.scrollCheck !== currArm.conditions.scrollCheck
-      ? `Insufficient evidence: scrollCheck visit condition differed (baseline=${String(prevArm.conditions.scrollCheck)}, current=${String(currArm.conditions.scrollCheck)}).`
+      ? `Insufficient evidence: scroll settings differed between visits (baseline: ${prevArm.conditions.scrollCheck ? "enabled" : "disabled"}; current: ${currArm.conditions.scrollCheck ? "enabled" : "disabled"}).`
       : null;
 
   const filterListsChangedReason =
