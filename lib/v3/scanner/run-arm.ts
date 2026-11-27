@@ -828,7 +828,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     } else if (unreadWorkerRealms > 0 || unobservedServiceWorkers > 0) {
       probes.fingerprinting = {
         status: "partial",
-        reason: deadlineExceeded ? "arm-deadline-exceeded" : "worker-fingerprinting-unobserved",
+        reason: unreadWorkerRealms > 0 && deadlineExceeded ? "arm-deadline-exceeded" : "worker-fingerprinting-unobserved",
         omittedCount:
           unreadWorkerRealms +
           unobservedServiceWorkers +
@@ -836,14 +836,16 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           canvasWithheldFrames
       };
     } else if (refFp.readableFrames < refFp.attemptedFrames || canvasWithheldFrames > 0) {
+      const unreadableFrames = Math.max(0, refFp.attemptedFrames - refFp.readableFrames);
       probes.fingerprinting = {
         status: "partial",
-        reason: deadlineExceeded
-          ? "arm-deadline-exceeded"
-          : canvasWithheldFrames > 0
-            ? "observer-summary-withheld"
-            : "unreadable-frame",
-        omittedCount: Math.max(0, refFp.attemptedFrames - refFp.readableFrames) + canvasWithheldFrames
+        reason:
+          unreadableFrames > 0 && deadlineExceeded
+            ? "arm-deadline-exceeded"
+            : canvasWithheldFrames > 0
+              ? "observer-summary-withheld"
+              : "unreadable-frame",
+        omittedCount: unreadableFrames + canvasWithheldFrames
       };
     } else if (workerChannelUnavailable) {
       probes.fingerprinting = {
@@ -1019,26 +1021,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     assertNotAborted();
-    const preservedNonDeadlineReasons = new Set([
-      "probe-disabled",
-      "adblock-engine-unavailable",
-      "network-enable-failed",
-      "cdp-attach-failed",
-      "arm-deadline-exceeded"
-    ]);
     if (deadlineExceeded) {
       if (loadOutcome === "ok") loadOutcome = "timeout";
       for (const probeName of Object.keys(probes) as (keyof ScanArmV3["probes"])[]) {
-        const current = probes[probeName];
-        if (!current) continue;
-        if (current.status === "complete") {
+        if (probes[probeName]?.status === "complete") {
           probes[probeName] = { status: "partial", reason: "arm-deadline-exceeded" };
-        } else if (!current.reason || !preservedNonDeadlineReasons.has(current.reason)) {
-          probes[probeName] = {
-            status: current.status === "skipped" ? "skipped" : "partial",
-            reason: "arm-deadline-exceeded",
-            ...(current.omittedCount !== undefined ? { omittedCount: current.omittedCount } : {})
-          };
         }
       }
     } else if (loadOutcome !== "ok") {

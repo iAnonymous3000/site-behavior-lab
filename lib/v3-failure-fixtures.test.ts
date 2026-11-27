@@ -761,3 +761,106 @@ test("v3 failure fixture: arm deadline firing during the typing test attributes 
   const policyPhase = policyReport.leadArm.phases.find((p) => p.name === "policy-check");
   assert.equal(policyPhase?.reason, "arm-deadline-exceeded");
 });
+
+test("v3 failure fixture: late deadline preserves prior request-cap-reached, no-eligible-input-fields, and canvas-bound causes", async (t) => {
+  const openPolicyResponses: http.ServerResponse[] = [];
+  const fixture = await startFixtureServer((req, res) => {
+    if (req.url === "/privacy") {
+      openPolicyResponses.push(res);
+      return;
+    }
+    if (req.url?.startsWith("/asset-")) {
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("ok");
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en">
+      <head><title>Prior Cause Before Late Deadline</title></head>
+      <body>
+        <h1>Prior Cause Before Late Deadline</h1>
+        <a href="/privacy">Privacy Policy</a>
+        <script>
+          for (let i = 0; i < 6; i++) {
+            fetch("/asset-" + i);
+          }
+          for (let i = 0; i < 270; i++) {
+            const c = document.createElement("canvas");
+            c.width = 40;
+            c.height = 20;
+            const ctx = c.getContext("2d");
+            if (ctx) ctx.fillText("c" + i, 2, 12);
+          }
+        </script>
+      </body>
+    </html>`);
+  });
+
+  const browser = await chromium.launch({ headless: true });
+  t.after(async () => {
+    for (const r of openPolicyResponses) {
+      try {
+        r.destroy();
+      } catch {}
+    }
+    await browser.close();
+    await fixture.close();
+  });
+
+  const result = await runScanArmV3({
+    browser,
+    armId: "baseline",
+    label: "Baseline visit",
+    targetUrl: `http://127.0.0.1:${fixture.port}/`,
+    conditions: {
+      device: "desktop",
+      gpcEnabled: false,
+      shieldsMode: "off",
+      consentMode: "observe",
+      scrollCheck: false,
+      activeInputProbe: true,
+      policyCheck: true
+    },
+    locale: "en-US",
+    timezone: "America/New_York",
+    adblockEngine: null,
+    navigationTimeoutMs: 5_000,
+    passiveDwellMs: 350,
+    armDeadlineMs: 1_500,
+    maxRequests: 2,
+    resolveCnameChain: NO_CNAME
+  });
+
+  const arm = result.arm;
+  assert.equal(arm.loadOutcome, "timeout");
+  assert.equal(
+    arm.probes.policy.reason,
+    "arm-deadline-exceeded",
+    `expected policy probe to record arm-deadline-exceeded, got ${JSON.stringify(arm.probes.policy)}`
+  );
+  assert.equal(arm.probes.network.status, "partial");
+  assert.equal(
+    arm.probes.network.reason,
+    "request-cap-reached",
+    `expected request-cap-reached to survive late deadline, got ${JSON.stringify(arm.probes.network)}`
+  );
+  assert.ok(
+    typeof arm.probes.network.omittedCount === "number" && arm.probes.network.omittedCount >= 4,
+    `expected omittedCount >= 4 to survive late deadline, got ${JSON.stringify(arm.probes.network)}`
+  );
+  assert.equal(arm.probes.keystrokes.status, "skipped");
+  assert.equal(
+    arm.probes.keystrokes.reason,
+    "no-eligible-input-fields",
+    `expected no-eligible-input-fields to survive late deadline, got ${JSON.stringify(arm.probes.keystrokes)}`
+  );
+  assert.equal(arm.probes.fingerprinting.status, "partial");
+  assert.equal(
+    arm.probes.fingerprinting.reason,
+    "observer-summary-withheld",
+    `expected canvas bound to keep observer-summary-withheld across late deadline, got ${JSON.stringify(arm.probes.fingerprinting)}`
+  );
+  // Complete probes (e.g. cookies) are still marked partial with arm-deadline-exceeded by the end sweep.
+  assert.equal(arm.probes.cookies.status, "partial");
+  assert.equal(arm.probes.cookies.reason, "arm-deadline-exceeded");
+});
