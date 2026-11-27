@@ -2960,6 +2960,68 @@ test("consent verification rejects post-click-phase signals before click+settle 
   assert.equal(result.arm.probes.consent.reason, "consent-click-time-unavailable");
 });
 
+test("Quantcast-shaped banner with More options and Partners secondary buttons never clicks Partners as reject", async (t) => {
+  let partnersClicked = false;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/partners-clicked") {
+      partnersClicked = true;
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>Quantcast Partners Fixture</h1>
+      <div class="qc-cmp2-summary-buttons" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:16px;">
+        <p>We value your privacy and use cookies.</p>
+        <button mode="secondary" id="qc-more" style="width:140px;height:40px;">More options</button>
+        <button mode="secondary" id="qc-partners" style="width:140px;height:40px;">Partners</button>
+        <button mode="primary" id="qc-agree" style="width:140px;height:40px;">Agree</button>
+      </div>
+      <div class="qc-cmp2-buttons-desktop" id="qc-layer2" style="display:none;position:fixed;top:20px;left:20px;background:#eee;padding:16px;">
+        <button mode="secondary" id="qc-l2-save" style="width:140px;height:40px;">Save &amp; Exit</button>
+        <button mode="secondary" id="qc-l2-partners" style="width:140px;height:40px;">Partners</button>
+      </div>
+      <script>
+        document.getElementById("qc-more").addEventListener("click", () => {
+          document.getElementById("qc-layer2").style.display = "block";
+        });
+        document.getElementById("qc-partners").addEventListener("click", () => {
+          fetch("/partners-clicked");
+        });
+        document.getElementById("qc-l2-partners").addEventListener("click", () => {
+          fetch("/partners-clicked");
+        });
+      </script>
+    </body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/`,
+      consentMode: "reject-all",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+
+  assert.equal(report.leadArm.consent.banner.detected, true);
+  assert.equal(report.leadArm.consent.banner.cmp, "Quantcast Choice");
+  assert.equal(report.leadArm.consent.banner.hasFirstLayerReject, false, "Partners must not be treated as a first-layer reject button");
+  assert.equal(report.leadArm.consent.interaction.clicked, false, `no reject button should be clicked, got ${JSON.stringify(report.leadArm.consent.interaction)}`);
+  assert.equal(partnersClicked, false, "Partners button must never be clicked");
+});
+
 
 
 

@@ -1306,6 +1306,8 @@ async function runConsentPhaseInPage(
 
           const NON_REJECT_LABEL_RE =
             /^(more options|options|settings|manage|manage options|manage preferences|manage cookies|customize|preferences|save|save\s*&\s*exit|save and exit|save preferences|save settings|save choices|confirm|confirm my choices|confirm choices|accept|accept all|agree|allow all)$/i;
+          const REJECT_LABEL_RE =
+            /^(reject all|decline all|deny all|refuse all|reject|decline|disagree|disagree to all|reject non-essential|necessary only|essential only)$/i;
           const SETTINGS_LABEL_RE = /(more options|options|settings|manage|customize|preferences)/i;
 
           const findFirst = (selectors: string[]): { el: HTMLElement; selector: string; text: string } | null => {
@@ -1327,17 +1329,22 @@ async function runConsentPhaseInPage(
             const a = findFirst(rule.accept);
             const s = findFirst(rule.settings);
             let anyRejectSelectorVisible = false;
+            let visibleRejectMatches = 0;
             let realReject: { el: HTMLElement; selector: string; text: string } | null = null;
             let settingsFromReject: { el: HTMLElement; selector: string; text: string } | null = null;
             for (const sel of rule.reject) {
               for (const el of queryAllRoots(sel)) {
                 if (!isVisible(el)) continue;
                 anyRejectSelectorVisible = true;
+                visibleRejectMatches += 1;
                 const text = buttonLabel(el);
                 if (text && NON_REJECT_LABEL_RE.test(text)) {
                   if (!settingsFromReject && SETTINGS_LABEL_RE.test(text)) {
                     settingsFromReject = { el, selector: sel, text };
                   }
+                  continue;
+                }
+                if (visibleRejectMatches > 1 && (!text || !REJECT_LABEL_RE.test(text))) {
                   continue;
                 }
                 realReject = { el, selector: sel, text };
@@ -1475,11 +1482,16 @@ async function runConsentPhaseInPage(
           (el.innerText || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
         const NON_REJECT_LABEL_RE =
           /^(more options|options|settings|manage|manage options|manage preferences|manage cookies|customize|preferences|save|save\s*&\s*exit|save and exit|save preferences|save settings|save choices|confirm|confirm my choices|confirm choices|accept|accept all|agree|allow all)$/i;
+        const EXPLICIT_REJECT =
+          /^(reject all|refuse all|decline all|deny all|disagree|disagree to all|reject non-essential|necessary only|essential only)$/i;
+        let visibleSecondLayerMatches = 0;
         for (const sel of selectors) {
           for (const el of queryAllRoots(sel)) {
             if (!isVisible(el)) continue;
+            visibleSecondLayerMatches += 1;
             const text = buttonLabel(el);
             if (text && NON_REJECT_LABEL_RE.test(text)) continue;
+            if (visibleSecondLayerMatches > 1 && (!text || !EXPLICIT_REJECT.test(text))) continue;
             el.click();
             return {
               clicked: true,
@@ -1488,8 +1500,6 @@ async function runConsentPhaseInPage(
             };
           }
         }
-        const EXPLICIT_REJECT =
-          /^(reject all|refuse all|decline all|deny all|disagree|disagree to all|reject non-essential|necessary only|essential only)$/i;
         for (const btn of queryAllRoots("button").slice(0, 150)) {
           if (!isVisible(btn)) continue;
           const text = buttonLabel(btn);
