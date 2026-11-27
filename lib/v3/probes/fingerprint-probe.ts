@@ -337,9 +337,29 @@ function collectRawEventMeta(matched: readonly RawFingerprintEventV3[]) {
  * `FingerprintDetectionV3[]` records and attach calling script domains and
  * execution realms captured by v3's stack-recording wrapper.
  */
+export type ReferenceDetectionRealmsV3 = Partial<
+  Record<FingerprintDetectionSummary["kind"], readonly FingerprintRealmV3[]>
+>;
+
+function resolveReferenceRealms(
+  refKind: FingerprintDetectionSummary["kind"],
+  metaRealms: readonly FingerprintRealmV3[],
+  realmsByKind?: ReferenceDetectionRealmsV3
+): FingerprintRealmV3[] {
+  const recorded = realmsByKind?.[refKind];
+  if (recorded && recorded.length > 0) {
+    return [...new Set(recorded)];
+  }
+  if (metaRealms.length > 0) {
+    return [...new Set(metaRealms)];
+  }
+  return ["unknown"];
+}
+
 export function mergeReferenceFingerprintDetectionsV3(
   refDetections: readonly FingerprintDetectionSummary[],
-  rawEvents: readonly RawFingerprintEventV3[]
+  rawEvents: readonly RawFingerprintEventV3[],
+  realmsByKind?: ReferenceDetectionRealmsV3
 ): FingerprintDetectionV3[] {
   const detections: FingerprintDetectionV3[] = [];
 
@@ -372,16 +392,10 @@ export function mergeReferenceFingerprintDetectionsV3(
             })
           : [];
       const meta = collectRawEventMeta(matched);
-      const inferredRealms: FingerprintRealmV3[] =
-        meta.realms.length > 0
-          ? meta.realms
-          : ref.evidence.readApis.some((api) => /offscreen/i.test(api))
-            ? ["dedicated-worker"]
-            : ["main"];
       detections.push({
         kind: "canvas",
         count: ref.count,
-        realms: inferredRealms,
+        realms: resolveReferenceRealms(ref.kind, meta.realms, realmsByKind),
         apis: [...new Set([...ref.evidence.readApis, ...meta.apis])].sort(),
         scriptDomains: meta.scriptDomains,
         evidence: {
@@ -416,7 +430,7 @@ export function mergeReferenceFingerprintDetectionsV3(
       detections.push({
         kind: "canvas-font",
         count: ref.count,
-        realms: meta.realms.length > 0 ? meta.realms : ["main"],
+        realms: resolveReferenceRealms(ref.kind, meta.realms, realmsByKind),
         apis: meta.apis.length > 0 ? meta.apis : ["canvas2d.measureText"],
         scriptDomains: meta.scriptDomains,
         evidence: {
@@ -439,7 +453,7 @@ export function mergeReferenceFingerprintDetectionsV3(
       detections.push({
         kind: "webgl",
         count: ref.count,
-        realms: meta.realms.length > 0 ? meta.realms : ["main"],
+        realms: resolveReferenceRealms(ref.kind, meta.realms, realmsByKind),
         apis: [...new Set([...ref.evidence.readApis, ...meta.apis])].sort(),
         scriptDomains: meta.scriptDomains,
         evidence: {
@@ -463,7 +477,7 @@ export function mergeReferenceFingerprintDetectionsV3(
       detections.push({
         kind: "audio",
         count: ref.count,
-        realms: meta.realms.length > 0 ? meta.realms : ["main"],
+        realms: resolveReferenceRealms(ref.kind, meta.realms, realmsByKind),
         apis: [...new Set([...ref.evidence.apis, ...meta.apis])].sort(),
         scriptDomains: meta.scriptDomains,
         evidence: {
@@ -490,7 +504,7 @@ export function mergeReferenceFingerprintDetectionsV3(
       detections.push({
         kind: "webrtc",
         count: ref.count,
-        realms: meta.realms.length > 0 ? meta.realms : ["main"],
+        realms: resolveReferenceRealms(ref.kind, meta.realms, realmsByKind),
         apis: [...new Set([...refApis, ...meta.apis])].sort(),
         scriptDomains: meta.scriptDomains,
         evidence: {
@@ -622,10 +636,11 @@ export function analyzeFingerprintTelemetryV3(
 /** Combine reference observer detections with v3-only telemetry detections. */
 export function combineFingerprintDetectionsV3(
   refDetections: readonly FingerprintDetectionSummary[],
-  rawEvents: readonly RawFingerprintEventV3[]
+  rawEvents: readonly RawFingerprintEventV3[],
+  realmsByKind?: ReferenceDetectionRealmsV3
 ): FingerprintDetectionV3[] {
   const merged = [
-    ...mergeReferenceFingerprintDetectionsV3(refDetections, rawEvents),
+    ...mergeReferenceFingerprintDetectionsV3(refDetections, rawEvents, realmsByKind),
     ...analyzeFingerprintTelemetryV3(rawEvents)
   ];
   return merged.sort((a, b) => SIGNAL_KIND_ORDER.indexOf(a.kind) - SIGNAL_KIND_ORDER.indexOf(b.kind));

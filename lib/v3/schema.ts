@@ -478,7 +478,8 @@ export type FingerprintRealmV3 =
   | "iframe"
   | "dedicated-worker"
   | "shared-worker"
-  | "service-worker";
+  | "service-worker"
+  | "unknown";
 
 export type FingerprintDetectionV3 = {
   kind: FingerprintSignalKindV3;

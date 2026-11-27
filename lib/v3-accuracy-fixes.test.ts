@@ -16,6 +16,7 @@ import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
 import { emptyConsentSummaryV3, evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
+import { mergeReferenceFingerprintDetectionsV3 } from "./v3/probes/fingerprint-probe";
 import {
   buildSentinelEncodingsV3,
   createKeystrokeCanaryV3,
@@ -1235,6 +1236,7 @@ test("dedicated worker OffscreenCanvas fingerprinting reaches the report through
     canvasDetection,
     `expected dedicated worker OffscreenCanvas fingerprinting to reach leadArm.fingerprinting, got ${JSON.stringify(report.leadArm.fingerprinting)}`
   );
+  assert.deepEqual(canvasDetection.realms, ["dedicated-worker"]);
   assert.equal(report.leadArm.probes.fingerprinting.status, "complete");
 
   // 2. When a browser has no DevTools worker channel, a running worker marks fingerprinting partial.
@@ -2079,6 +2081,152 @@ test("consent click timing uses the CDP monotonic clock and ignores page Date.no
     50,
     `late-arriving CDP event must use CDP timestamp (50ms), not Node arrival time (~5080ms), got ${lateBeacon.startedAtMs}`
   );
+});
+
+test("fingerprint realms come from the readout and never guess dedicated-worker from API names or default to main", async (t) => {
+  // 1. Unit check: without readout realms or matching raw events, never infer "dedicated-worker"
+  //    from OffscreenCanvas API names and never default canvas-font/webgl/audio/webrtc to "main".
+  const detections = mergeReferenceFingerprintDetectionsV3(
+    [
+      {
+        kind: "canvas-fingerprinting",
+        heuristic: "openwpm-canvas-v1",
+        count: 1,
+        evidence: {
+          readApis: ["OffscreenCanvas.convertToBlob"],
+          maxCanvasWidth: 240,
+          maxCanvasHeight: 60,
+          maxDistinctTextCharacters: 20,
+          maxTextWriteCalls: 1
+        }
+      },
+      {
+        kind: "canvas-font-fingerprinting",
+        heuristic: "canvas-font-probing-v1",
+        count: 1,
+        evidence: {
+          measureTextCalls: 12,
+          maxDistinctFonts: 6,
+          maxDistinctTextSamples: 2,
+          maxTextLength: 24
+        }
+      },
+      {
+        kind: "webgl-fingerprinting",
+        heuristic: "webgl-entropy-read-v1",
+        count: 1,
+        evidence: {
+          readApis: ["WebGLRenderingContext.getParameter"],
+          parameters: ["UNMASKED_RENDERER_WEBGL"],
+          getParameterCalls: 1,
+          readPixelsCalls: 0
+        }
+      },
+      {
+        kind: "audio-fingerprinting",
+        heuristic: "audio-rendering-v1",
+        count: 1,
+        evidence: {
+          apis: ["OfflineAudioContext.startRendering"],
+          offlineRenderCalls: 1,
+          oscillatorCalls: 1,
+          compressorCalls: 1,
+          analyserCalls: 0
+        }
+      },
+      {
+        kind: "webrtc-fingerprinting",
+        heuristic: "webrtc-peerconnection-v1",
+        count: 1,
+        evidence: {
+          constructorCalls: 1,
+          createDataChannelCalls: 1,
+          createOfferCalls: 1,
+          setLocalDescriptionCalls: 1
+        }
+      }
+    ],
+    []
+  );
+
+  for (const kind of ["canvas", "canvas-font", "webgl", "audio", "webrtc"] as const) {
+    const found = detections.find((d) => d.kind === kind);
+    assert.ok(found, `expected ${kind} detection`);
+    assert.deepEqual(
+      found.realms,
+      ["unknown"],
+      `${kind} without recorded realm must report ["unknown"], not ${JSON.stringify(found.realms)}`
+    );
+  }
+
+  // 2. Real-browser check: OffscreenCanvas in the main document must report ["main"] (not "dedicated-worker"),
+  //    and OffscreenCanvas in a dedicated worker must report ["dedicated-worker"].
+  const server = http.createServer((req, res) => {
+    if (req.url === "/worker-only.js") {
+      res.writeHead(200, { "content-type": "application/javascript; charset=utf-8" });
+      res.end(`
+        (async () => {
+          const canvas = new OffscreenCanvas(240, 60);
+          const ctx = canvas.getContext("2d");
+          ctx.font = "16px sans-serif";
+          ctx.fillText("DedicatedWorkerCanvasSample0123456", 10, 30);
+          await canvas.convertToBlob();
+          postMessage("ok");
+        })();
+      `);
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    if (req.url === "/main-offscreen") {
+      res.end(`<!doctype html><html><body><h1>Main OffscreenCanvas</h1><script>
+        (async () => {
+          const c = new OffscreenCanvas(240, 60);
+          const ctx = c.getContext("2d");
+          ctx.font = "16px sans-serif";
+          ctx.fillText("MainThreadOffscreenSample012345678", 10, 30);
+          await c.convertToBlob();
+        })();
+      </script></body></html>`);
+      return;
+    }
+    res.end(`<!doctype html><html><body><h1>Worker Only Canvas</h1><script>
+      new Worker("/worker-only.js");
+    </script></body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+
+  const mainReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/main-offscreen`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 350, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  const mainCanvas = mainReport.leadArm.fingerprinting.find((d) => d.kind === "canvas");
+  assert.ok(mainCanvas, "expected main-thread OffscreenCanvas detection");
+  assert.deepEqual(mainCanvas.realms, ["main"]);
+
+  const workerReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 450, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  const workerCanvas = workerReport.leadArm.fingerprinting.find((d) => d.kind === "canvas");
+  assert.ok(workerCanvas, "expected worker OffscreenCanvas detection");
+  assert.deepEqual(workerCanvas.realms, ["dedicated-worker"]);
 });
 
 

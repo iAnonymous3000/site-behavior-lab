@@ -57,7 +57,8 @@ import {
 } from "../probes/consent-probe";
 import {
   buildFingerprintInitScriptV3,
-  combineFingerprintDetectionsV3
+  combineFingerprintDetectionsV3,
+  type ReferenceDetectionRealmsV3
 } from "../probes/fingerprint-probe";
 import {
   buildSentinelEncodingsV3,
@@ -732,19 +733,70 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const beacons = summarizeBeaconEventsV3(beaconInputs);
     const websockets = collector.buildWebSockets();
     const serviceWorkers = collector.buildServiceWorkers();
-    const workerReadout = fingerprintWorkerInstaller.readout({
-      session: workerRealmSession,
-      witness: dedicatedWorkerWitness,
-      settleMs: WORKER_REALM_READOUT_SETTLE_MS
-    });
-    const refFp = await withEvalTimeout(
-      collectFingerprintObservationsWithCoverage(page.frames(), workerReadout),
+    const resolvedWorkerReadout = await withEvalTimeout(
+      fingerprintWorkerInstaller.readout({
+        session: workerRealmSession,
+        witness: dedicatedWorkerWitness,
+        settleMs: WORKER_REALM_READOUT_SETTLE_MS
+      }),
       5_000,
       null
     );
+    const refFp =
+      resolvedWorkerReadout === null
+        ? null
+        : await withEvalTimeout(
+            collectFingerprintObservationsWithCoverage(page.frames(), resolvedWorkerReadout),
+            5_000,
+            null
+          );
+    const realmsByRefKind: ReferenceDetectionRealmsV3 = {};
+    if (refFp && refFp.observations.detections.length > 0 && resolvedWorkerReadout) {
+      const recordRealmKinds = (
+        detections: readonly { kind: keyof ReferenceDetectionRealmsV3 }[],
+        realm: "main" | "iframe" | "dedicated-worker" | "shared-worker"
+      ) => {
+        for (const d of detections) {
+          const existing = realmsByRefKind[d.kind] ?? [];
+          if (!existing.includes(realm)) {
+            realmsByRefKind[d.kind] = [...existing, realm];
+          }
+        }
+      };
+      const mainFrame = page.mainFrame();
+      const childFrames = page.frames().filter((f) => f !== mainFrame);
+      const mainFp = await withEvalTimeout(collectFingerprintObservationsWithCoverage([mainFrame]), 2_000, null);
+      if (mainFp) recordRealmKinds(mainFp.observations.detections, "main");
+      if (childFrames.length > 0) {
+        const iframeFp = await withEvalTimeout(collectFingerprintObservationsWithCoverage(childFrames), 2_000, null);
+        if (iframeFp) recordRealmKinds(iframeFp.observations.detections, "iframe");
+      }
+      const dedicatedCount = resolvedWorkerReadout.diagnostics.readable;
+      const dedicatedSnapshots = resolvedWorkerReadout.readableSnapshots.slice(0, dedicatedCount);
+      const sharedSnapshots = resolvedWorkerReadout.readableSnapshots.slice(dedicatedCount);
+      if (dedicatedSnapshots.length > 0) {
+        const dedicatedFp = await collectFingerprintObservationsWithCoverage([], {
+          readableSnapshots: dedicatedSnapshots,
+          unscopedSnapshots: [],
+          unreadRealms: 0,
+          sharedWorkersEndedAtOnce: 0
+        });
+        recordRealmKinds(dedicatedFp.observations.detections, "dedicated-worker");
+      }
+      if (sharedSnapshots.length > 0) {
+        const sharedFp = await collectFingerprintObservationsWithCoverage([], {
+          readableSnapshots: sharedSnapshots,
+          unscopedSnapshots: [],
+          unreadRealms: 0,
+          sharedWorkersEndedAtOnce: 0
+        });
+        recordRealmKinds(sharedFp.observations.detections, "shared-worker");
+      }
+    }
     const fingerprinting = combineFingerprintDetectionsV3(
       refFp?.observations.detections ?? [],
-      collected.fingerprintEvents
+      collected.fingerprintEvents,
+      realmsByRefKind
     );
     const unreadWorkerRealms = refFp ? Math.max(0, refFp.attemptedWorkerRealms - refFp.readableWorkerRealms) : 0;
     const unobservedServiceWorkers = serviceWorkers.length;
