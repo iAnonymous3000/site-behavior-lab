@@ -19,6 +19,7 @@ import { readStoredReportForId } from "@/lib/report-source";
 import { siteNameStep } from "@/lib/site-name-size";
 import { resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import { findSeededV3SiteSnapshot } from "@/lib/v3/public-seed-snapshot";
+import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
 import { RecordLimits } from "@/app/_design/front-page-record";
 import { RequestFigure } from "@/app/_design/request-figure";
 import { SiteNameText } from "@/app/_design/site-name";
@@ -233,11 +234,11 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
           <dl className="site-profile-metrics">
             <div>
               <dt>Third-party domains</dt>
-              <dd>{deepSnapshot.thirdPartyDomains.toLocaleString()}</dd>
+              <dd>{formatIndexedCountV3(deepSnapshot, "network", deepSnapshot.thirdPartyDomains)}</dd>
             </div>
             <div>
               <dt>Total cookies</dt>
-              <dd>{deepSnapshot.cookiesTotal.toLocaleString()}</dd>
+              <dd>{formatIndexedCountV3(deepSnapshot, "cookies", deepSnapshot.cookiesTotal)}</dd>
             </div>
           </dl>
           <div className="page-actions">

@@ -538,20 +538,21 @@ export class D1ReportIndexStoreV3 {
        SELECT
          (SELECT COUNT(*) FROM reports WHERE visibility IN ('public', 'corpus')) AS total_reports,
          COUNT(*) AS distinct_sites,
-         SUM(CASE WHEN keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
-         SUM(CASE WHEN keystroke_fields_typed > 0 THEN 1 ELSE 0 END) AS ks_tested,
-         SUM(CASE WHEN cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
-         SUM(CASE WHEN server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
-         SUM(CASE WHEN fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' THEN 1 ELSE 0 END) AS measured_network_sites,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND keystroke_fields_typed > 0 THEN 1 ELSE 0 END) AS ks_tested,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
        FROM latest`
     );
 
-    const distinctSites = Number(totals?.distinct_sites ?? 0);
+    const measuredNetworkSites = Number(totals?.measured_network_sites ?? 0);
     const medianRow =
-      distinctSites > 0
+      measuredNetworkSites > 0
         ? await this.db.first<{ third_party_domains: number }>(
-            `${latestCte} SELECT third_party_domains FROM latest ORDER BY third_party_domains ASC LIMIT 1 OFFSET ?`,
-            [Math.floor(distinctSites / 2)]
+            `${latestCte} SELECT third_party_domains FROM latest WHERE load_outcome = 'ok' AND network_probe_status = 'complete' ORDER BY third_party_domains ASC LIMIT 1 OFFSET ?`,
+            [Math.floor(measuredNetworkSites / 2)]
           )
         : null;
     const medianThirdPartyDomains = Number(medianRow?.third_party_domains ?? 0);
@@ -579,6 +580,7 @@ export class D1ReportIndexStoreV3 {
     return {
       totalReports: Number(totals?.total_reports ?? 0),
       distinctSites: Number(totals?.distinct_sites ?? 0),
+      measuredNetworkSites,
       medianThirdPartyDomains,
       sitesWithKeystrokeLeaks: Number(totals?.ks ?? 0),
       sitesWithKeystrokeProbeExercised: Number(totals?.ks_tested ?? 0),

@@ -146,23 +146,55 @@ export function DeepCorpusSection({
             <div className={styles.kpiSub}>{stats.totalReports} multi-arm snapshots</div>
           </div>
           <div className={styles.kpiCard}>
-            <div className={styles.kpiValue}>{stats.medianThirdPartyDomains}</div>
+            <div className={styles.kpiValue}>
+              {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
+                ? "Not measured"
+                : stats.distinctSites > 0 && typeof stats.measuredNetworkSites !== "number"
+                  ? "Unknown"
+                  : stats.medianThirdPartyDomains}
+            </div>
             <div className={styles.kpiLabel}>Median 3P domains</div>
-            <div className={styles.kpiSub}>Latest visit per site</div>
+            <div className={styles.kpiSub}>
+              {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
+                ? `0/${stats.distinctSites} complete visits`
+                : stats.distinctSites > 0 && typeof stats.measuredNetworkSites !== "number"
+                  ? "Coverage status unknown"
+                  : typeof stats.measuredNetworkSites === "number" && stats.measuredNetworkSites < stats.distinctSites
+                    ? `Across ${stats.measuredNetworkSites}/${stats.distinctSites} complete visits`
+                    : "Latest complete visit per site"}
+            </div>
           </div>
           <div className={styles.kpiCard}>
-            <div className={styles.kpiValue}>{stats.sitesWithKeystrokeLeaks}</div>
+            <div className={styles.kpiValue}>
+              {stats.distinctSites > 0 && stats.sitesWithKeystrokeProbeExercised === 0
+                ? "Not tested"
+                : stats.distinctSites > 0 && typeof stats.sitesWithKeystrokeProbeExercised !== "number"
+                  ? "Unknown"
+                  : stats.sitesWithKeystrokeLeaks}
+            </div>
             <div className={styles.kpiLabel}>Sites with typing test transmissions</div>
             <div className={styles.kpiSub}>
               {typeof stats.sitesWithKeystrokeProbeExercised === "number"
                 ? `Tested on ${stats.sitesWithKeystrokeProbeExercised}/${stats.distinctSites} sites with eligible inputs`
-                : "Pre-submit input transmitted"}
+                : "Coverage status unknown"}
             </div>
           </div>
           <div className={styles.kpiCard}>
-            <div className={styles.kpiValue}>{stats.sitesWithServerSideTagging}</div>
+            <div className={styles.kpiValue}>
+              {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
+                ? "Not measured"
+                : stats.distinctSites > 0 && typeof stats.measuredNetworkSites !== "number"
+                  ? "Unknown"
+                  : stats.sitesWithServerSideTagging}
+            </div>
             <div className={styles.kpiLabel}>1st-party sGTM / CAPI</div>
-            <div className={styles.kpiSub}>{stats.sitesWithCnameCloaks} CNAME-cloaked</div>
+            <div className={styles.kpiSub}>
+              {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
+                ? "Not measured"
+                : stats.distinctSites > 0 && typeof stats.measuredNetworkSites !== "number"
+                  ? "Coverage status unknown"
+                  : `${stats.sitesWithCnameCloaks} CNAME-cloaked`}
+            </div>
           </div>
         </div>
       )}

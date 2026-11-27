@@ -922,6 +922,7 @@ export type EntityFootprintResultV3 = {
 export type CorpusOverviewStatsV3 = {
   totalReports: number;
   distinctSites: number;
+  measuredNetworkSites?: number;
   medianThirdPartyDomains: number;
   sitesWithKeystrokeLeaks: number;
   sitesWithKeystrokeProbeExercised?: number;

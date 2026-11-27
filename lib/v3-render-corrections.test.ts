@@ -1615,3 +1615,120 @@ test("missing coverage status reads as Unknown rather than complete, pre-migrati
     sqlite.close();
   }
 });
+
+test("site page list, corpus KPI cards, evidence tab labels, and phase waterfall gate counts on load outcome and probe coverage", async () => {
+  // 1. Site page deep snapshot list must gate Third-party domains and Total cookies via formatIndexedCountV3
+  const renderSiteDeepSection = async (snapshot: ReturnType<typeof makeIndexedRowV3>) => {
+    const sitePageMod = loadTsxModule<{
+      default: (props: { params: Promise<{ domain: string }> }) => Promise<import("react").ReactElement>;
+    }>("app/sites/[domain]/page.tsx", {
+      "@/lib/corpus-overview": {
+        entryEligibleForCorpusRollups: () => false,
+        loadCorpusOverview: async () => ({
+          entries: [
+            {
+              id: "2026-11-20-example-com",
+              siteKey: "example.com",
+              domain: "example.com",
+              requestedUrl: "https://example.com/",
+              scannedAt: "2026-11-20T00:00:00.000Z",
+              headline: "Contacted 3 third-party domains.",
+              device: "desktop",
+              thirdPartyRequests: 5,
+              trackerRequests: 2,
+              thirdPartyCookies: 1,
+              requestEvidenceComplete: true,
+              cookieEvidenceComplete: true,
+              capped: false,
+              runOutcome: "complete",
+              consentMode: "passive",
+              gpc: false,
+              shieldsMode: "none",
+              reportKind: "corpus",
+              corpusCohort: { id: "v2-r2" },
+              sinceLastScan: null
+            }
+          ]
+        })
+      },
+      "@/lib/report-source": { readStoredReportForId: async () => ({ outcome: "missing" }) },
+      "@/lib/current-scan-cohort": { loadCommittedCorpusStats: async () => ({ sites: 1 }) },
+      "@/lib/v3/public-seed-snapshot": { findSeededV3SiteSnapshot: () => snapshot }
+    });
+    const html = renderTsxElement(await sitePageMod.default({ params: Promise.resolve({ domain: "example.com" }) }));
+    const m = /<section[^>]*aria-labelledby="deep-inspection-title"[\s\S]*?<\/section>/.exec(html);
+    assert.ok(m, "expected deep-inspection section");
+    return m[0];
+  };
+
+  const partialSiteHtml = await renderSiteDeepSection(
+    makeIndexedRowV3({
+      canonicalDomain: "example.com",
+      thirdPartyDomains: 5,
+      cookiesTotal: 3,
+      networkProbeStatus: "partial",
+      cookiesProbeStatus: "partial"
+    })
+  );
+  assert.match(partialSiteHtml, /<dd>at least 5<\/dd>/, "site page must qualify partial 3P domains with at least");
+  assert.match(partialSiteHtml, /<dd>at least 3<\/dd>/, "site page must qualify partial cookies with at least");
+
+  const blockedSiteHtml = await renderSiteDeepSection(
+    makeIndexedRowV3({
+      canonicalDomain: "example.com",
+      loadOutcome: "bot-wall",
+      thirdPartyDomains: 0,
+      cookiesTotal: 0
+    })
+  );
+  assert.match(blockedSiteHtml, /<dd>Not measured<\/dd>/, "site page must show Not measured on bot-wall");
+  assert.doesNotMatch(blockedSiteHtml, /<dd>0<\/dd>/);
+
+  // 2. Corpus KPI cards must gate median/signal KPIs when no sites have complete measured visits
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    const blockedReport = makeSyntheticReportV3({
+      reportId: "20261126-77770000000000000000000000000091",
+      canonicalDomain: "blocked.example"
+    });
+    blockedReport.leadArm.loadOutcome = "bot-wall";
+    blockedReport.leadArm.keystrokes.fieldsTyped = 0;
+    blockedReport.leadArm.summary.thirdPartyDomains = 0;
+    await store.indexReport(blockedReport, { r2Key: reportBlobKeyV3(blockedReport.reportId), visibility: "corpus" });
+    const stats = await store.getCorpusOverviewStats();
+    const explorerHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+      initialStats: stats
+    });
+    assert.match(explorerHtml, /Not measured<\/div><div class="kpiLabel">Median 3P Domains/);
+    assert.match(explorerHtml, /Not tested<\/div><div class="kpiLabel">Sites with Typing Test Transmissions/);
+    assert.match(explorerHtml, /Not measured<\/div><div class="kpiLabel">1st-Party sGTM \/ CAPI/);
+    const deepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+      initialStats: stats
+    });
+    assert.match(deepHtml, /Not measured<\/div><div class="kpiLabel">Median 3P domains/);
+  } finally {
+    close();
+  }
+
+  // 3. Evidence tab labels & phase waterfall must gate on loadOutcome and probe coverage
+  const failedReport = makeSyntheticReportV3();
+  failedReport.leadArm.loadOutcome = "bot-wall";
+  const failedReportHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: failedReport
+  });
+  assert.match(failedReportHtml, /Requests \(Not measured\)/);
+  assert.match(failedReportHtml, /Beacons &amp; sGTM \(Not measured\)/);
+  assert.match(failedReportHtml, /Cookies \(Not measured\) &amp; Storage \(Not measured\)/);
+  assert.match(failedReportHtml, /CNAME \(Not measured\), FP \(Not measured\)/);
+  assert.doesNotMatch(failedReportHtml, /\d+ req · \d+ trk/, "waterfall must not print bare req/trk on failed visit");
+
+  const partialReport = makeSyntheticReportV3();
+  partialReport.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 2 };
+  partialReport.leadArm.probes.cookies = { status: "partial", reason: "cookie-cap-reached", omittedCount: 1 };
+  const partialReportHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: partialReport
+  });
+  assert.match(partialReportHtml, /Requests \(at least 2\)/);
+  assert.match(partialReportHtml, /Cookies \(at least 1\)/);
+  assert.match(partialReportHtml, /at least 2 req · at least 1 trk/);
+});

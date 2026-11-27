@@ -492,13 +492,30 @@ export function ReportViewV3({
         <h2 className={styles.sectionTitle}>Visit Phase Waterfall ({activeArm.label})</h2>
         <div className={styles.waterfallList}>
           {phaseTimeline.map((row) => {
+            const netUnavailable = activeArm.probes.network.status === "unavailable";
+            const visitUnmeasured = !activeMeasured && activeArm.loadOutcome !== "timeout";
             const trackUnavailable = activeAdblockUnavailable || row.trackingUnavailable === true;
-            const trackCount = trackUnavailable ? 0 : Math.min(row.totalRequests, row.trackingRequests);
-            const nonTrack3p = Math.max(0, Math.min(row.thirdPartyRequests, row.totalRequests - trackCount));
-            const firstParty = Math.max(0, row.totalRequests - trackCount - nonTrack3p);
+            const trackCount =
+              netUnavailable || visitUnmeasured || trackUnavailable
+                ? 0
+                : Math.min(row.totalRequests, row.trackingRequests);
+            const nonTrack3p =
+              netUnavailable || visitUnmeasured
+                ? 0
+                : Math.max(0, Math.min(row.thirdPartyRequests, row.totalRequests - trackCount));
+            const firstParty =
+              netUnavailable || visitUnmeasured
+                ? 0
+                : Math.max(0, row.totalRequests - trackCount - nonTrack3p);
             const p1 = (firstParty / maxPhaseReq) * 100;
             const p3 = (nonTrack3p / maxPhaseReq) * 100;
             const pt = (trackCount / maxPhaseReq) * 100;
+            const reqLabel = formatCountWithCoverageV3(row.totalRequests, activePartialNet);
+            const trkLabel = trackUnavailable
+              ? "tracking unavailable"
+              : `${formatCountWithCoverageV3(row.trackingRequests, activePartialNet)} trk`;
+            const bcnLabel =
+              row.beacons > 0 ? ` · ${formatCountWithCoverageV3(row.beacons, activePartialNet)} bcn` : "";
             return (
               <div key={row.phase} className={styles.waterfallRow}>
                 <div>
@@ -508,9 +525,13 @@ export function ReportViewV3({
                 <div
                   className={styles.waterfallBarTrack}
                   title={
-                    trackUnavailable
-                      ? `${row.totalRequests} requests (tracking unavailable)`
-                      : `${row.totalRequests} requests (${row.trackingRequests} tracking)`
+                    netUnavailable
+                      ? "Network capture unavailable"
+                      : visitUnmeasured
+                        ? "Visit not measured"
+                        : trackUnavailable
+                          ? `${reqLabel} requests (tracking unavailable)`
+                          : `${reqLabel} requests (${formatCountWithCoverageV3(row.trackingRequests, activePartialNet)} tracking)`
                   }
                 >
                   <div className={styles.waterfallSeg1p} style={{ width: `${p1}%` }} />
@@ -518,8 +539,11 @@ export function ReportViewV3({
                   <div className={styles.waterfallSegTrack} style={{ width: `${pt}%` }} />
                 </div>
                 <div className={styles.mono}>
-                  {row.totalRequests} req · {trackUnavailable ? "tracking unavailable" : `${row.trackingRequests} trk`}
-                  {row.beacons > 0 ? ` · ${row.beacons} bcn` : ""}
+                  {netUnavailable
+                    ? "Capture unavailable"
+                    : visitUnmeasured
+                      ? "Not measured"
+                      : `${reqLabel} req · ${trkLabel}${bcnLabel}`}
                 </div>
               </div>
             );
@@ -667,12 +691,15 @@ export function ReportViewV3({
         <div className={styles.tabs} role="tablist" aria-label="Evidence sections">
           {(
             [
-              ["requests", `Requests (${activeArm.network.length})`],
-              ["beacons", `Beacons & sGTM (${activeArm.beacons.length})`],
-              ["cookies", `Cookies (${activeArm.cookies.length}) & Storage (${activeArm.storage.length})`],
+              ["requests", `Requests (${formatArmProbeCountV3(activeArm, "network", activeArm.network.length)})`],
+              ["beacons", `Beacons & sGTM (${formatArmProbeCountV3(activeArm, "beacons", activeArm.beacons.length)})`],
+              [
+                "cookies",
+                `Cookies (${formatArmProbeCountV3(activeArm, "cookies", activeArm.cookies.length)}) & Storage (${formatArmProbeCountV3(activeArm, "storage", activeArm.storage.length)})`
+              ],
               [
                 "privacy-signals",
-                `Consent, CNAME (${activeCnameCloaks.length}), FP (${countElevatedFingerprintKindsV3(activeArm.fingerprinting)}) & Typing Test (${activeArm.keystrokes.fieldsTyped === 0 ? "n/t" : activeArm.keystrokes.leaks.length})`
+                `Consent, CNAME (${formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}), FP (${formatArmProbeCountV3(activeArm, "fingerprinting", countElevatedFingerprintKindsV3(activeArm.fingerprinting))}) & Typing Test (${formatArmProbeCountV3(activeArm, "keystrokes", activeArm.keystrokes.leaks.length, { notRunLabel: "n/t", forceNotRun: activeArm.keystrokes.fieldsTyped === 0 })})`
               ],
               ["policy", "Privacy Policy"]
             ] as [EvidenceTab, string][]
