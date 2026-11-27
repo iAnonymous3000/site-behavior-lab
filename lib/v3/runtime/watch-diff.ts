@@ -372,7 +372,9 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
         detail: `Recipients: ${[...new Set(current.leadArm.keystrokes.leaks.map((l) => l.cnameTarget ?? l.domain))].join(", ")}.`
       });
     } else if (currS.keystrokeLeaksCount < prevS.keystrokeLeaksCount) {
-      improvements.push(`Keystroke leaks dropped from ${prevS.keystrokeLeaksCount} to ${currS.keystrokeLeaksCount}.`);
+      improvements.push(
+        `Pre-submission typing test transmissions dropped from ${prevS.keystrokeLeaksCount} to ${currS.keystrokeLeaksCount}.`
+      );
     }
   }
 

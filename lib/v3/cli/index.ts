@@ -68,7 +68,7 @@ Scan options:
   --save-report <path>              Also write raw ScanReportV3 JSON to a file
   --diff <baseline.json>            Compare scan result against a baseline ScanReportV3 JSON file
   --fail-on <rules>                 Comma-separated CI policy gates (keystrokes,cname,sgtm,fingerprinting,beacon-pii,third-parties>20,new-entities,regressions)
-  --fail-on-insufficient-evidence   Exit with code 3 when a --diff baseline comparison lacks comparable evidence
+  --fail-on-insufficient-evidence   Exit with code 3 when a check or baseline comparison lacks comparable evidence
   --index                           Persist report into local v3 store & SQLite corpus index
   --allow-loopback                  Permit scanning localhost/127.0.0.1 staging servers
 

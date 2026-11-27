@@ -650,7 +650,7 @@ test("diffScanReportsV3 identifies regressions and improvements accurately", () 
   // Reverse diff detects improvements
   const improved = diffScanReportsV3(regressed, prev);
   assert.equal(improved.regressions.length, 0);
-  assert.ok(improved.improvements.some((s) => /Keystroke leaks dropped/i.test(s)));
+  assert.ok(improved.improvements.some((s) => /Pre-submission typing test transmissions dropped/i.test(s)));
   assert.ok(improved.improvements.some((s) => /Removed fingerprinting signals/i.test(s)));
   assert.ok(improved.improvements.some((s) => /Third-party domains reduced/i.test(s)));
 });
@@ -964,10 +964,10 @@ test("v3 PDF HTML, Markdown formatter, and corpus index distinguish unexercised 
   assert.match(untestedHtml, /not exercised \(0 eligible input fields/);
   assert.match(untestedHtml, /no eligible input fields were found on this page/);
   const testedHtml = renderReportV3PrintHtml(tested);
-  assert.match(testedHtml, /complete \(2 fields exercised; no pre-submission keystroke transmission observed\)/);
+  assert.match(testedHtml, /complete \(2 fields exercised; no pre-submission transmission observed\)/);
 
   const untestedMd = formatReportMarkdownV3(untested);
-  assert.match(untestedMd, /n\/t \(0 fields\)/);
+  assert.match(untestedMd, /not tested \(0 fields\)/);
   assert.match(untestedMd, /The typing test: skipped \(no eligible input fields were found on this page\)/);
   const testedMd = formatReportMarkdownV3(tested);
   assert.match(testedMd, /0 \(2 fields\)/);

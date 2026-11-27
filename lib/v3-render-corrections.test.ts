@@ -2090,3 +2090,75 @@ test("requests tab, probe coverage lists, watch-diff reasons, and family labels 
   const loadFailDiff = diffScanReportsV3(makeSyntheticReportV3(), loadFailCurr);
   assert.doesNotMatch(loadFailDiff.comparability.reasons.join(" "), /loadOutcome=|bot-wall/);
 });
+
+test("reader text replaces leftover keystroke, probe, Root Cause, n/t, and baseline-only exit-3 help wording", async () => {
+  // 1. PDF HTML must not say "keystroke" or "Probe Coverage"
+  const tested = makeSyntheticReportV3();
+  tested.leadArm.keystrokes.fieldsTyped = 2;
+  tested.leadArm.keystrokes.leaks = [];
+  tested.leadArm.probes.keystrokes = { status: "complete" };
+  const testedPdf = renderReportV3PrintHtml(tested);
+  assert.doesNotMatch(testedPdf, /keystroke/i, "PDF HTML must not use keystroke wording");
+  assert.match(testedPdf, /no pre-submission transmission observed/);
+  assert.doesNotMatch(testedPdf, /Probe Coverage/);
+  assert.match(testedPdf, /Check Coverage/);
+
+  // 2. watch-diff improvement sentence must not say "Keystroke leaks dropped"
+  const withLeak = makeSyntheticReportV3({ reportId: "20261120-66660000000000000000000000000001" });
+  withLeak.leadArm.keystrokes.fieldsTyped = 2;
+  withLeak.leadArm.keystrokes.leaks = [
+    {
+      domain: "collector.tracker.example",
+      registrableDomain: "tracker.example",
+      thirdParty: true,
+      transport: "http-body",
+      encoding: "plain",
+      phase: "active-input"
+    }
+  ];
+  withLeak.leadArm.summary.keystrokeLeaksCount = 1;
+  const clean = makeSyntheticReportV3({ reportId: "20261126-66660000000000000000000000000002" });
+  clean.leadArm.keystrokes.fieldsTyped = 2;
+  clean.leadArm.keystrokes.leaks = [];
+  clean.leadArm.summary.keystrokeLeaksCount = 0;
+  const impDiff = diffScanReportsV3(withLeak, clean);
+  assert.doesNotMatch(impDiff.improvements.join(" "), /keystroke/i);
+  assert.match(impDiff.improvements.join(" "), /Pre-submission typing test transmissions dropped from 1 to 0/);
+
+  // 3. CLI help exit-3 line must cover any check or baseline comparison
+  let helpOut = "";
+  const helpCode = await runSblCli(["--help"], { stdout: (s) => { helpOut += s; } });
+  assert.equal(helpCode, 0);
+  assert.match(helpOut, /--fail-on-insufficient-evidence\s+Exit with code 3 when a check or baseline comparison lacks comparable evidence/);
+
+  // 4. Markdown formatter must not say "Root Cause" or "n/t"
+  const untested = makeSyntheticReportV3();
+  untested.leadArm.keystrokes.fieldsTyped = 0;
+  untested.leadArm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
+  const md = formatReportMarkdownV3(untested);
+  assert.doesNotMatch(md, /Root Cause/i);
+  assert.match(md, /### Top Recorded Request Initiators/);
+  assert.doesNotMatch(md, /\bn\/t\b/);
+  assert.match(md, /not tested \(0 fields\)/);
+
+  // 5. ReportViewV3 must say "check" instead of "probe" in reader headings and "not tested" instead of "n/t"
+  const viewReport = makeSyntheticReportV3();
+  viewReport.leadArm.keystrokes.fieldsTyped = 0;
+  viewReport.leadArm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
+  viewReport.leadArm.probes.consent = { status: "partial", reason: "consent-probe-error" };
+  viewReport.leadArm.probes.cname = { status: "partial", reason: "dns-lookup-failures" };
+  viewReport.leadArm.probes.fingerprinting = { status: "partial", reason: "observer-read-timeout" };
+  const viewHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: viewReport,
+    initialTab: "privacy-signals",
+    initialScopeOpen: true
+  });
+  assert.doesNotMatch(viewHtml, /\bn\/t\b/, "ReportViewV3 must say not tested instead of n/t");
+  assert.match(viewHtml, /not tested/);
+  assert.doesNotMatch(viewHtml, /Probes:|Probe Coverage|Consent probe|CNAME uncloaking probe|Fingerprinting probe/);
+  assert.match(viewHtml, /Checks:/);
+  assert.match(viewHtml, /Check Coverage/);
+  assert.match(viewHtml, /Consent check partial/);
+  assert.match(viewHtml, /CNAME uncloaking check partial/);
+  assert.match(viewHtml, /Fingerprinting check partial/);
+});

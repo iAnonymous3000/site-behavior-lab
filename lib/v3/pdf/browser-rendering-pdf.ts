@@ -123,7 +123,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
         ? `The typing test: not exercised (0 eligible input fields, so pre-submission transmission could not be tested${ksProbe.reason && ksProbe.reason !== "no-eligible-input-fields" ? `, ${formatProbeReasonV3(ksProbe.reason)}` : ""}).`
         : ksProbe.status === "partial" || ksProbe.status === "unavailable"
           ? `The typing test: ${ksProbe.status} (${formatProbeReasonV3(ksProbe.reason) ?? "incomplete"}) across ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"}; no pre-submission transmission observed, but capture may be incomplete.`
-          : `The typing test: complete (${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; no pre-submission keystroke transmission observed).`;
+          : `The typing test: complete (${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; no pre-submission transmission observed).`;
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
     .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && entry[1].status !== "complete")
@@ -224,13 +224,13 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
       : ""
   }
 
-  <h2>Probe Coverage &amp; Measurement Scope</h2>
+  <h2>Check Coverage &amp; Measurement Scope</h2>
   <p>${esc(consentControlsLine)}</p>
   <p>${esc(keystrokeCoverageLine)}</p>
   ${
     nonCompleteProbes
       ? `<ul>${nonCompleteProbes}</ul>`
-      : `<p>All ${Object.keys(report.leadArm.probes).length} probes reported complete coverage for this visit.</p>`
+      : `<p>All ${Object.keys(report.leadArm.probes).length} checks reported complete coverage for this visit.</p>`
   }
 
   <footer>

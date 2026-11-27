@@ -338,7 +338,7 @@ export function formatReportMarkdownV3(
       : !measured && arm.loadOutcome !== "timeout"
         ? "Not measured"
         : report.leadArm.keystrokes.fieldsTyped === 0
-          ? "n/t (0 fields)"
+          ? "not tested (0 fields)"
           : `${formatArmProbeCountV3(arm, "keystrokes", s.keystrokeLeaksCount)} (${report.leadArm.keystrokes.fieldsTyped} ${report.leadArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"})`;
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(
     arm.cnameCloaks,
@@ -356,7 +356,7 @@ export function formatReportMarkdownV3(
     });
   if (nonCompleteProbes.length > 0) {
     lines.push("");
-    lines.push(`- **Probe coverage notes:** ${nonCompleteProbes.join("; ")}`);
+    lines.push(`- **Check coverage notes:** ${nonCompleteProbes.join("; ")}`);
   }
 
   const computedHighlights = buildReportHighlightsV3(report.leadArm, report.canonicalDomain);
@@ -388,7 +388,7 @@ export function formatReportMarkdownV3(
   const roots = buildInitiatorCausalityTreeV3(report.leadArm).slice(0, 5);
   if (roots.length > 0) {
     lines.push("");
-    lines.push("### Top Originating Initiators (Root Cause)");
+    lines.push("### Top Recorded Request Initiators");
     for (const r of roots) {
       const trackingLabel =
         adblockUnavailable || r.trackingUnavailable ? "tracking unavailable" : `${r.trackingRequests} tracking`;

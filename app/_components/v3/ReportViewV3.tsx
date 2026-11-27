@@ -230,7 +230,7 @@ export function ReportViewV3({
               probeStats.partial > 0 || probeStats.unavailable > 0 ? styles.chipWarn : styles.chipOk
             }`}
           >
-            Probes: {probeStats.complete}/{probeStats.total} complete
+            Checks: {probeStats.complete}/{probeStats.total} complete
             {probeStats.skipped > 0 ? ` · ${probeStats.skipped} skipped` : ""}
             {probeStats.partial > 0 ? ` · ${probeStats.partial} partial` : ""}
             {probeStats.unavailable > 0 ? ` · ${probeStats.unavailable} unavailable` : ""}
@@ -263,7 +263,7 @@ export function ReportViewV3({
               </div>
             </div>
             <div>
-              <strong>Probe Coverage</strong>
+              <strong>Check Coverage</strong>
               <ul style={{ margin: "6px 0 0", paddingLeft: 16 }}>
                 {probeStats.entries.map(([name, info]) => (
                   <li key={name}>
@@ -381,7 +381,7 @@ export function ReportViewV3({
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
             {formatArmProbeCountV3(activeArm, "keystrokes", s.keystrokeLeaksCount, {
-              notRunLabel: "n/t",
+              notRunLabel: "not tested",
               forceNotRun: activeArm.keystrokes.fieldsTyped === 0
             })}{" "}
             / {formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)} /{" "}
@@ -700,7 +700,7 @@ export function ReportViewV3({
               ],
               [
                 "privacy-signals",
-                `Consent, CNAME (${formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}), FP (${formatArmProbeCountV3(activeArm, "fingerprinting", countElevatedFingerprintKindsV3(activeArm.fingerprinting))}) & Typing Test (${formatArmProbeCountV3(activeArm, "keystrokes", activeArm.keystrokes.leaks.length, { notRunLabel: "n/t", forceNotRun: activeArm.keystrokes.fieldsTyped === 0 })})`
+                `Consent, CNAME (${formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}), FP (${formatArmProbeCountV3(activeArm, "fingerprinting", countElevatedFingerprintKindsV3(activeArm.fingerprinting))}) & Typing Test (${formatArmProbeCountV3(activeArm, "keystrokes", activeArm.keystrokes.leaks.length, { notRunLabel: "not tested", forceNotRun: activeArm.keystrokes.fieldsTyped === 0 })})`
               ],
               ["policy", "Privacy Policy"]
             ] as [EvidenceTab, string][]
@@ -1052,7 +1052,7 @@ export function ReportViewV3({
               </strong>
               {activeArm.probes.consent.status !== "complete" && (
                 <p className={styles.subtitle}>
-                  Consent probe {activeArm.probes.consent.status}
+                  Consent check {activeArm.probes.consent.status}
                   {activeArm.probes.consent.reason
                     ? ` (${formatProbeReasonV3(activeArm.probes.consent.reason)})`
                     : ""}
@@ -1159,7 +1159,7 @@ export function ReportViewV3({
 
             {activeArm.probes.cname.status !== "complete" && (
               <div className={styles.highlightItem}>
-                CNAME uncloaking probe {activeArm.probes.cname.status}
+                CNAME uncloaking check {activeArm.probes.cname.status}
                 {activeArm.probes.cname.reason
                   ? ` (${formatProbeReasonV3(activeArm.probes.cname.reason)})`
                   : ""}
@@ -1171,7 +1171,7 @@ export function ReportViewV3({
 
             {activeArm.probes.fingerprinting.status !== "complete" && (
               <div className={styles.highlightItem}>
-                Fingerprinting probe {activeArm.probes.fingerprinting.status}
+                Fingerprinting check {activeArm.probes.fingerprinting.status}
                 {activeArm.probes.fingerprinting.reason
                   ? ` (${formatProbeReasonV3(activeArm.probes.fingerprinting.reason)})`
                   : ""}
