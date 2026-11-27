@@ -111,8 +111,8 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     fingerprint_kinds_count INTEGER NOT NULL DEFAULT 0,
     keystroke_leaks_count INTEGER NOT NULL DEFAULT 0,
     keystroke_fields_typed INTEGER NOT NULL DEFAULT 0,
-    network_probe_status TEXT NOT NULL DEFAULT 'complete',
-    cookies_probe_status TEXT NOT NULL DEFAULT 'complete',
+    network_probe_status TEXT,
+    cookies_probe_status TEXT,
     adblock_lists_probe_status TEXT,
     r2_key TEXT NOT NULL,
     report_digest TEXT NOT NULL,
@@ -169,12 +169,12 @@ export class D1ReportIndexStoreV3 {
       // Column already exists.
     }
     try {
-      await this.db.exec(`ALTER TABLE reports ADD COLUMN network_probe_status TEXT NOT NULL DEFAULT 'complete'`);
+      await this.db.exec(`ALTER TABLE reports ADD COLUMN network_probe_status TEXT`);
     } catch {
       // Column already exists.
     }
     try {
-      await this.db.exec(`ALTER TABLE reports ADD COLUMN cookies_probe_status TEXT NOT NULL DEFAULT 'complete'`);
+      await this.db.exec(`ALTER TABLE reports ADD COLUMN cookies_probe_status TEXT`);
     } catch {
       // Column already exists.
     }

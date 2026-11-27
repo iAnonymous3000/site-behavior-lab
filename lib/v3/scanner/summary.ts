@@ -277,6 +277,7 @@ export function formatIndexedCountV3(
       return "Unavailable";
     }
     if (row.loadOutcome !== "ok" && row.loadOutcome !== "timeout") return "Not measured";
+    if (!row.networkProbeStatus || !row.adblockListsProbeStatus) return "Unknown";
     if (
       row.networkProbeStatus === "partial" ||
       row.adblockListsProbeStatus === "partial" ||
@@ -284,15 +285,22 @@ export function formatIndexedCountV3(
     ) {
       return formatCountWithCoverageV3(count, true);
     }
-    return String(count);
+    if (row.networkProbeStatus === "complete" && row.adblockListsProbeStatus === "complete") {
+      return String(count);
+    }
+    return "Unknown";
   }
   const probeStatus = family === "network" ? row.networkProbeStatus : row.cookiesProbeStatus;
   if (probeStatus === "unavailable") return "Unavailable";
   if (row.loadOutcome !== "ok" && row.loadOutcome !== "timeout") return "Not measured";
+  if (!probeStatus) return "Unknown";
   if (probeStatus === "partial" || row.loadOutcome === "timeout") {
     return formatCountWithCoverageV3(count, true);
   }
-  return String(count);
+  if (probeStatus === "complete") {
+    return String(count);
+  }
+  return "Unknown";
 }
 
 /**

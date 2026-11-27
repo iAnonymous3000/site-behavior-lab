@@ -1502,3 +1502,116 @@ test("validateScanReportV3 accepts all eight loadOutcome values and rejects unkn
     `validateScanReportV3 must reject unknown comparisonArms[0].loadOutcome, got ${JSON.stringify(badCompIssues)}`
   );
 });
+
+test("missing coverage status reads as Unknown rather than complete, pre-migration DB rows stay NULL, and d1-schema.sql matches code", async () => {
+  // 1. Row object with absent probe status fields must print Unknown (never bare count)
+  const missingStatusRow = makeIndexedRowV3({
+    reportId: "20261126-99990000000000000000000000000001",
+    canonicalDomain: "legacy-row.example",
+    loadOutcome: "ok",
+    thirdPartyDomains: 9,
+    trackingRequests: 14,
+    cookiesTotal: 12,
+    networkProbeStatus: undefined,
+    cookiesProbeStatus: undefined,
+    adblockListsProbeStatus: undefined
+  });
+  const corpusHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+    initialItems: [missingStatusRow]
+  });
+  assert.doesNotMatch(corpusHtml, />9<\/td>/, "missing networkProbeStatus must not print bare 3P domain count");
+  assert.doesNotMatch(corpusHtml, />14<\/td>/, "missing adblockListsProbeStatus must not print bare tracking count");
+  assert.doesNotMatch(corpusHtml, />12<\/td>/, "missing cookiesProbeStatus must not print bare cookie count");
+  assert.match(corpusHtml, />Unknown<\/td>/, "missing probe status must render Unknown");
+
+  // 2. Real pre-migration SQLite DB created BEFORE coverage status columns existed:
+  //    migrating via D1ReportIndexStoreV3.init() must leave status columns NULL (undefined), never 'complete'.
+  const { DatabaseSync } = await import("node:sqlite");
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    sqlite.exec(`CREATE TABLE reports (
+      report_id TEXT PRIMARY KEY,
+      canonical_domain TEXT NOT NULL,
+      final_url TEXT NOT NULL,
+      scanned_at TEXT NOT NULL,
+      visibility TEXT NOT NULL DEFAULT 'public',
+      egress_region TEXT NOT NULL DEFAULT 'local',
+      device TEXT NOT NULL DEFAULT 'desktop',
+      load_outcome TEXT NOT NULL DEFAULT 'ok',
+      http_status INTEGER,
+      total_requests INTEGER NOT NULL DEFAULT 0,
+      third_party_requests INTEGER NOT NULL DEFAULT 0,
+      third_party_domains INTEGER NOT NULL DEFAULT 0,
+      tracking_requests INTEGER NOT NULL DEFAULT 0,
+      shields_blocked_standard INTEGER NOT NULL DEFAULT 0,
+      shields_blocked_aggressive INTEGER NOT NULL DEFAULT 0,
+      distinct_entities INTEGER NOT NULL DEFAULT 0,
+      distinct_parent_orgs INTEGER NOT NULL DEFAULT 0,
+      cookies_total INTEGER NOT NULL DEFAULT 0,
+      third_party_cookies INTEGER NOT NULL DEFAULT 0,
+      long_lived_cookies INTEGER NOT NULL DEFAULT 0,
+      partitioned_cookies INTEGER NOT NULL DEFAULT 0,
+      storage_keys_total INTEGER NOT NULL DEFAULT 0,
+      websockets_total INTEGER NOT NULL DEFAULT 0,
+      service_workers_total INTEGER NOT NULL DEFAULT 0,
+      beacon_platforms INTEGER NOT NULL DEFAULT 0,
+      server_side_tagging_endpoints INTEGER NOT NULL DEFAULT 0,
+      cname_cloaks_count INTEGER NOT NULL DEFAULT 0,
+      fingerprint_kinds_count INTEGER NOT NULL DEFAULT 0,
+      keystroke_leaks_count INTEGER NOT NULL DEFAULT 0,
+      r2_key TEXT NOT NULL,
+      report_digest TEXT NOT NULL,
+      expires_at TEXT
+    )`);
+    sqlite.exec(`INSERT INTO reports (
+      report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+      load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+      tracking_requests, cookies_total, r2_key, report_digest
+    ) VALUES (
+      '20261120-99990000000000000000000000000002', 'premig.example', 'https://premig.example/',
+      '2026-11-20T12:00:00.000Z', 'corpus', 'us-east', 'desktop', 'ok', 200, 30, 15, 8, 5, 7,
+      'v3/reports/20261120-99990000000000000000000000000002.json', '${"b".repeat(64)}'
+    )`);
+
+    const { D1ReportIndexStoreV3, V3_INDEX_SCHEMA_STATEMENTS } = await import("./v3/storage/report-index");
+    const store = new D1ReportIndexStoreV3({
+      exec: (sql) => { sqlite.exec(sql); },
+      run: (sql, params = []) => {
+        const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+        return { changes: Number(res.changes ?? 0) };
+      },
+      all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+      first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+    });
+    await store.init();
+
+    const migrated = await store.getReportMeta("20261120-99990000000000000000000000000002");
+    assert.ok(migrated, "pre-migration row must survive init()");
+    assert.equal(migrated.networkProbeStatus, undefined, "pre-migration row networkProbeStatus must be undefined, never 'complete'");
+    assert.equal(migrated.cookiesProbeStatus, undefined, "pre-migration row cookiesProbeStatus must be undefined, never 'complete'");
+    assert.equal(migrated.adblockListsProbeStatus, undefined, "pre-migration row adblockListsProbeStatus must be undefined");
+
+    const migratedDeepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+      initialItems: [migrated]
+    });
+    assert.match(migratedDeepHtml, /<strong>Unknown<\/strong>\s*<span[^>]*>3P domains<\/span>/);
+    assert.match(migratedDeepHtml, /<strong>Unknown<\/strong>\s*<span[^>]*>tracking req<\/span>/);
+    assert.match(migratedDeepHtml, /<strong>Unknown<\/strong>\s*<span[^>]*>cookies<\/span>/);
+
+    // 3. lib/v3/storage/d1-schema.sql reports columns must match V3_INDEX_SCHEMA_STATEMENTS exactly.
+    const d1Sql = await readFile(path.resolve(__dirname, "../../lib/v3/storage/d1-schema.sql"), "utf8");
+    const extractReportsCols = (sql: string) => {
+      const m = sql.match(/CREATE TABLE IF NOT EXISTS reports\s*\(([\s\S]*?)\);?/i);
+      assert.ok(m, "expected CREATE TABLE reports statement");
+      return m[1]
+        .split("\n")
+        .map((line) => line.replace(/--.*$/, "").trim().replace(/,$/, ""))
+        .filter((line) => line.length > 0 && !line.startsWith("PRIMARY KEY") && !line.startsWith("FOREIGN KEY"));
+    };
+    assert.deepEqual(extractReportsCols(d1Sql), extractReportsCols(V3_INDEX_SCHEMA_STATEMENTS[0]));
+  } finally {
+    sqlite.close();
+  }
+});
