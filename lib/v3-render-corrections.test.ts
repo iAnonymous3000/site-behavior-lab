@@ -2257,3 +2257,49 @@ test("typing test wording says typed values did not stay in the field when input
   });
   assert.match(noFieldsHtml, /No eligible input fields were exercised during this visit/);
 });
+
+test("public view builds arms field by field without forwarding unknown keys and CLI refuses any dark-patterns rule prefix", async () => {
+  const report = makeLegacyStoredReportV3();
+  (report.leadArm as Record<string, unknown>).unexpectedArmField = "must-not-pass-through";
+  (report.leadArm.consent as Record<string, unknown>).unexpectedConsentField = "must-not-pass-through";
+  (report.comparisonArms[0] as Record<string, unknown>).unexpectedComparisonArmField = "must-not-pass-through";
+
+  const pub = toPublicScanReportV3(report);
+  assert.equal("unexpectedArmField" in pub.leadArm, false, "toPublicScanReportV3 must not forward unknown leadArm keys");
+  assert.equal("unexpectedConsentField" in pub.leadArm.consent, false, "toPublicScanReportV3 must not forward unknown consent keys");
+  assert.equal(
+    "unexpectedComparisonArmField" in pub.comparisonArms[0],
+    false,
+    "toPublicScanReportV3 must not forward unknown comparisonArm keys"
+  );
+  assert.deepEqual(validateScanReportV3(pub), []);
+  assert.equal(pub.leadArm.armId, report.leadArm.armId);
+  assert.equal(pub.comparisonArms[0].armId, report.comparisonArms[0].armId);
+
+  const retiredVariants = [
+    "dark-patterns<10",
+    "dark-patterns=0",
+    "dark-patterns<=5",
+    "dark-patterns>0",
+    "dark-patterns>=35",
+    "dark-patterns",
+    "dark-patterns-score"
+  ];
+  for (const rule of retiredVariants) {
+    const violations = evaluateFailOnRulesV3(pub, null, [rule]);
+    assert.equal(violations.length, 1, `expected single invalid-rule violation for ${rule}`);
+    assert.equal(violations[0].kind, "invalid-rule", `expected invalid-rule kind for ${rule}`);
+    assert.match(violations[0].message, /retired/i, `expected retired message for ${rule}, got ${violations[0].message}`);
+  }
+
+  let stderr = "";
+  const exitCode = await runSblCli(["scan", "https://news.example/", "--fail-on", "dark-patterns<10"], {
+    scanImpl: async () => pub,
+    closeBrowserImpl: async () => {},
+    stdout: () => {},
+    stderr: (s) => { stderr += s; }
+  });
+  assert.equal(exitCode, 1, `dark-patterns<10 must exit 1 (retired rule), got ${exitCode}: ${stderr}`);
+  assert.match(stderr, /retired/i);
+  assert.doesNotMatch(stderr, /Policy gate failed/i);
+});

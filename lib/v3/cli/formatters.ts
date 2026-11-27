@@ -43,7 +43,7 @@ export type PolicyGateViolationV3 = {
 
 export function isRetiredFailOnRuleV3(rawRule: string): boolean {
   const rule = rawRule.trim().toLowerCase();
-  return rule === "dark-patterns" || rule.startsWith("dark-patterns>=") || rule.startsWith("dark-patterns>");
+  return rule.startsWith("dark-patterns");
 }
 
 export type VerifyReportOptionsV3 = {

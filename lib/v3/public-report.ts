@@ -35,12 +35,20 @@ function sanitizeBanner(banner: ConsentBannerAuditV3): ConsentBannerAuditV3 {
   };
 }
 
-function sanitizeSummary(summary: ArmSummaryV3): ArmSummaryV3 {
+function sanitizeSummary(
+  summary: ArmSummaryV3,
+  derived: {
+    trackingRequests: number;
+    serverSideTaggingEndpoints: number;
+    cnameCloaksCount: number;
+    fingerprintKindsCount: number;
+  }
+): ArmSummaryV3 {
   return {
     totalRequests: summary.totalRequests,
     thirdPartyRequests: summary.thirdPartyRequests,
     thirdPartyDomains: summary.thirdPartyDomains,
-    trackingRequests: summary.trackingRequests,
+    trackingRequests: derived.trackingRequests,
     shieldsMatchedRequests: summary.shieldsMatchedRequests,
     shieldsBlockedStandard: summary.shieldsBlockedStandard,
     shieldsBlockedAggressive: summary.shieldsBlockedAggressive,
@@ -54,9 +62,9 @@ function sanitizeSummary(summary: ArmSummaryV3): ArmSummaryV3 {
     websocketsTotal: summary.websocketsTotal,
     serviceWorkersTotal: summary.serviceWorkersTotal,
     beaconPlatforms: summary.beaconPlatforms,
-    serverSideTaggingEndpoints: summary.serverSideTaggingEndpoints,
-    cnameCloaksCount: summary.cnameCloaksCount,
-    fingerprintKindsCount: summary.fingerprintKindsCount,
+    serverSideTaggingEndpoints: derived.serverSideTaggingEndpoints,
+    cnameCloaksCount: derived.cnameCloaksCount,
+    fingerprintKindsCount: derived.fingerprintKindsCount,
     keystrokeLeaksCount: summary.keystrokeLeaksCount,
     topEntities: summary.topEntities.map((entry) => ({
       entity: entry.entity,
@@ -75,19 +83,55 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
   });
   const filteredCnameCloaks = filterTrackingCnameCloaksV3(arm.cnameCloaks, siteDomain);
   const projectedBeacons = arm.beacons.map((b) => ({
-    ...b,
-    serverSideTagging: isServerSideTaggingBeaconV3(b)
+    platform: b.platform,
+    product: b.product,
+    format: b.format,
+    endpointHost: b.endpointHost,
+    firstPartyEndpoint: b.firstPartyEndpoint,
+    serverSideTagging: isServerSideTaggingBeaconV3(b),
+    phases: b.phases,
+    events: b.events,
+    scrollDepths: b.scrollDepths,
+    consentModeSignals: b.consentModeSignals,
+    identifierCategories: b.identifierCategories,
+    requests: b.requests,
+    complete: b.complete
   }));
   return {
-    ...arm,
+    armId: arm.armId,
+    label: arm.label,
+    conditions: {
+      device: arm.conditions.device,
+      gpcEnabled: arm.conditions.gpcEnabled,
+      shieldsMode: arm.conditions.shieldsMode,
+      consentMode: arm.conditions.consentMode,
+      scrollCheck: arm.conditions.scrollCheck,
+      activeInputProbe: arm.conditions.activeInputProbe,
+      policyCheck: arm.conditions.policyCheck
+    },
+    finalUrl: arm.finalUrl,
+    httpStatus: arm.httpStatus,
+    loadOutcome: arm.loadOutcome,
+    durationMs: arm.durationMs,
+    phases: arm.phases,
+    probes: arm.probes,
+    network: arm.network,
+    websockets: arm.websockets,
+    serviceWorkers: arm.serviceWorkers,
+    cookies: arm.cookies,
+    storage: arm.storage,
     beacons: projectedBeacons,
     cnameCloaks: filteredCnameCloaks,
+    fingerprinting: arm.fingerprinting,
+    keystrokes: arm.keystrokes,
     consent: {
-      ...arm.consent,
-      banner: sanitizeBanner(arm.consent.banner)
+      mode: arm.consent.mode,
+      banner: sanitizeBanner(arm.consent.banner),
+      interaction: arm.consent.interaction,
+      verification: arm.consent.verification
     },
-    summary: {
-      ...sanitizeSummary(arm.summary),
+    policy: arm.policy,
+    summary: sanitizeSummary(arm.summary, {
       trackingRequests:
         arm.network.length > 0
           ? countThirdPartyTrackingRequestsV3(arm.network)
@@ -95,7 +139,7 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
       serverSideTaggingEndpoints: projectedBeacons.filter((b) => b.serverSideTagging).length,
       cnameCloaksCount: filteredCnameCloaks.length,
       fingerprintKindsCount: countElevatedFingerprintKindsV3(arm.fingerprinting)
-    }
+    })
   };
 }
 
