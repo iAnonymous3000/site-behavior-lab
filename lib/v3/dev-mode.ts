@@ -299,8 +299,10 @@ export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
         continue;
       }
       totalRequests += 1;
-      if (r.thirdParty) thirdPartyRequests += 1;
-      if (!adblockUnavailable && isTrackingRequest(r)) trackingRequests += 1;
+      if (r.thirdParty) {
+        thirdPartyRequests += 1;
+        if (!adblockUnavailable && isTrackingRequest(r)) trackingRequests += 1;
+      }
     }
 
     return {

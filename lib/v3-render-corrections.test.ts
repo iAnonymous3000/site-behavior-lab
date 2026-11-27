@@ -1944,3 +1944,78 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     `www.shop.example must be excluded from CNAME entities when canonicalDomain="shop.example" is passed, got ${JSON.stringify(delta.entitiesRemoved)}`
   );
 });
+
+test("tracking request counts exclude first-party list matches and old-rule Tracking columns print Unknown", async () => {
+  // 1. First-party request matching Shields aggressive list must NOT be counted in trackingRequests
+  const report = makeSyntheticReportV3({
+    reportId: "20261126-dddd0000000000000000000000000001",
+    canonicalDomain: "shop.example"
+  });
+  report.leadArm.network[0].thirdParty = false;
+  report.leadArm.network[0].shields.matched = true;
+  report.leadArm.network[0].shields.shouldBlockAggressive = true;
+  report.leadArm.network[0].shields.rule = "||shop.example/banner.js^";
+  // network[1] is the single third-party analytics request (thirdParty=true)
+  const rebuilt = buildArmSummaryV3({
+    network: report.leadArm.network,
+    websockets: report.leadArm.websockets,
+    serviceWorkers: report.leadArm.serviceWorkers,
+    cookies: report.leadArm.cookies,
+    storage: report.leadArm.storage,
+    beacons: report.leadArm.beacons,
+    cnameCloaks: report.leadArm.cnameCloaks,
+    fingerprinting: report.leadArm.fingerprinting,
+    keystrokes: report.leadArm.keystrokes,
+    consent: report.leadArm.consent,
+    firstPartyDomain: report.canonicalDomain
+  });
+  assert.equal(
+    rebuilt.trackingRequests,
+    1,
+    `first-party list match must not inflate trackingRequests, got ${rebuilt.trackingRequests}`
+  );
+
+  // 2. Old-rule indexed row (without derivedCountsVersion) must print Unknown in Tracking columns
+  const oldRow = makeIndexedRowV3({
+    reportId: "20261119-dddd0000000000000000000000000002",
+    canonicalDomain: "oldtracking.example",
+    thirdPartyDomains: 4,
+    trackingRequests: 19,
+    cookiesTotal: 3,
+    fingerprintKindsCount: 2,
+    derivedCountsVersion: undefined
+  });
+  const oldExplorer = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+    initialItems: [oldRow]
+  });
+  const oldDeep = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+    initialItems: [oldRow]
+  });
+  const oldHistory = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+    domain: oldRow.canonicalDomain,
+    history: [oldRow]
+  });
+  assert.doesNotMatch(oldExplorer, />19<\/td>/, "old-rule row must not print old Tracking Req count in CorpusExplorerV3");
+  assert.match(oldExplorer, />Unknown<\/td>/);
+  assert.doesNotMatch(oldDeep, /<strong>19<\/strong>\s*<span[^>]*>tracking req<\/span>/, "old-rule row must not print old tracking req in DeepCorpusSection");
+  assert.match(oldDeep, /<strong>Unknown<\/strong>\s*<span[^>]*>tracking req<\/span>/);
+  assert.doesNotMatch(oldHistory, />19<\/td>/, "old-rule row must not print old Tracking Req count in SiteHistoryViewV3");
+  assert.doesNotMatch(oldExplorer, /2 FP/);
+  assert.doesNotMatch(oldDeep, /2 FP/);
+
+  // 3. Re-indexed row from indexReport stores third-party-only tracking count (1, not 2) and renders it
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    report.leadArm.summary.trackingRequests = 2; // simulate stored report that counted 1st-party list match
+    await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
+    const indexed = await store.getReportMeta(report.reportId);
+    assert.ok(indexed);
+    assert.equal(indexed.trackingRequests, 1, "indexReport must store third-party-only trackingRequests");
+    const newExplorer = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+      initialItems: [indexed]
+    });
+    assert.match(newExplorer, />1<\/td>/);
+  } finally {
+    close();
+  }
+});

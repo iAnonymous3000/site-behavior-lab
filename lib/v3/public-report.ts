@@ -9,7 +9,7 @@
  * fields and stored titles are never exposed while stored bytes stay untouched.
  */
 
-import { buildReportHighlightsV3 } from "./scanner/summary";
+import { buildReportHighlightsV3, countThirdPartyTrackingRequestsV3 } from "./scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
@@ -88,6 +88,10 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
     },
     summary: {
       ...sanitizeSummary(arm.summary),
+      trackingRequests:
+        arm.network.length > 0
+          ? countThirdPartyTrackingRequestsV3(arm.network)
+          : arm.summary.trackingRequests,
       serverSideTaggingEndpoints: projectedBeacons.filter((b) => b.serverSideTagging).length,
       cnameCloaksCount: filteredCnameCloaks.length,
       fingerprintKindsCount: countElevatedFingerprintKindsV3(arm.fingerprinting)

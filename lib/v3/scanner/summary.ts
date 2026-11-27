@@ -15,6 +15,7 @@ import {
   formatLoadOutcomeV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
+  hasCurrentDerivedCountsV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isServerSideTaggingBeaconV3,
@@ -117,6 +118,22 @@ export function extractAllArmEntitiesV3(input: {
     .sort((a, b) => b.requests - a.requests || a.entity.localeCompare(b.entity));
 }
 
+/** Count contacted third-party tracking requests, excluding first-party list matches. */
+export function countThirdPartyTrackingRequestsV3(network: readonly NetworkRequestV3[]): number {
+  let trackingRequests = 0;
+  for (const req of network) {
+    if (req.shields.blocked || !req.thirdParty) continue;
+    if (req.entity) {
+      if (isTrackingCategoryV3(req.entity.category) || req.shields.shouldBlockAggressive) {
+        trackingRequests += 1;
+      }
+    } else if (req.shields.shouldBlockAggressive) {
+      trackingRequests += 1;
+    }
+  }
+  return trackingRequests;
+}
+
 export function buildArmSummaryV3(input: {
   network: readonly NetworkRequestV3[];
   websockets: readonly WebSocketRecordV3[];
@@ -148,14 +165,13 @@ export function buildArmSummaryV3(input: {
     if (req.thirdParty) {
       thirdPartyRequests += 1;
       thirdPartyDomains.add(req.registrableDomain);
-    }
-
-    if (req.entity) {
-      if (isTrackingCategoryV3(req.entity.category) || req.shields.shouldBlockAggressive) {
+      if (req.entity) {
+        if (isTrackingCategoryV3(req.entity.category) || req.shields.shouldBlockAggressive) {
+          trackingRequests += 1;
+        }
+      } else if (req.shields.shouldBlockAggressive) {
         trackingRequests += 1;
       }
-    } else if (req.shields.shouldBlockAggressive) {
-      trackingRequests += 1;
     }
   }
 
@@ -268,7 +284,7 @@ const NETWORK_DEPENDENT_PROBES = new Set<ProbeName>(["network", "beacons", "cnam
 export function formatIndexedCountV3(
   row: Pick<
     IndexedReportRowV3,
-    "loadOutcome" | "networkProbeStatus" | "cookiesProbeStatus" | "adblockListsProbeStatus"
+    "loadOutcome" | "networkProbeStatus" | "cookiesProbeStatus" | "adblockListsProbeStatus" | "derivedCountsVersion"
   >,
   family: "network" | "cookies" | "lists",
   count: number
@@ -278,6 +294,7 @@ export function formatIndexedCountV3(
       return "Unavailable";
     }
     if (row.loadOutcome !== "ok" && row.loadOutcome !== "timeout") return "Not measured";
+    if (!hasCurrentDerivedCountsV3(row)) return "Unknown";
     if (!row.networkProbeStatus || !row.adblockListsProbeStatus) return "Unknown";
     if (
       row.networkProbeStatus === "partial" ||

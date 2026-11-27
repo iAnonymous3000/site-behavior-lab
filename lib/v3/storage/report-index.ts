@@ -13,7 +13,7 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { reportV3Digest } from "../redaction";
-import { extractAllArmEntitiesV3 } from "../scanner/summary";
+import { countThirdPartyTrackingRequestsV3, extractAllArmEntitiesV3 } from "../scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
   DERIVED_COUNTS_VERSION_V3,
@@ -208,7 +208,12 @@ export class D1ReportIndexStoreV3 {
     const adblockListsStatus: ProbeCoverageStatus = isAdblockListsUnavailableV3(report.leadArm)
       ? "unavailable"
       : (report.leadArm.probes.adblockLists?.status ?? "complete");
-    const indexedTrackingRequests = adblockListsStatus === "unavailable" ? 0 : s.trackingRequests;
+    const indexedTrackingRequests =
+      adblockListsStatus === "unavailable"
+        ? 0
+        : report.leadArm.network.length > 0
+          ? countThirdPartyTrackingRequestsV3(report.leadArm.network)
+          : s.trackingRequests;
     const entitiesToIndex =
       report.leadArm.network.length > 0
         ? extractAllArmEntitiesV3({
