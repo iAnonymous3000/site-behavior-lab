@@ -815,9 +815,43 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     );
     const unreadWorkerRealms = refFp ? Math.max(0, refFp.attemptedWorkerRealms - refFp.readableWorkerRealms) : 0;
     const unobservedServiceWorkers = serviceWorkers.length;
-    const canvasWithheldFrames = refFp
-      ? refFp.canvasEvidenceBoundedFrames + refFp.canvasFontEvidenceBoundedFrames
-      : 0;
+    let canvasWithheldFrames = 0;
+    if (refFp) {
+      if (refFp.canvasEvidenceBoundedFrames > 0 && refFp.canvasFontEvidenceBoundedFrames > 0) {
+        let distinct = 0;
+        let allEvaluated = true;
+        for (const frame of page.frames()) {
+          const frameFp = await withEvalTimeout(collectFingerprintObservationsWithCoverage([frame]), 1_000, null);
+          if (!frameFp) {
+            allEvaluated = false;
+            continue;
+          }
+          if (frameFp.canvasEvidenceBoundedFrames > 0 || frameFp.canvasFontEvidenceBoundedFrames > 0) {
+            distinct += 1;
+          }
+        }
+        if (resolvedWorkerReadout) {
+          for (const snap of [
+            ...resolvedWorkerReadout.readableSnapshots,
+            ...resolvedWorkerReadout.unscopedSnapshots
+          ]) {
+            const workerFp = await collectFingerprintObservationsWithCoverage([], {
+              readableSnapshots: [snap],
+              unscopedSnapshots: [],
+              unreadRealms: 0,
+              sharedWorkersEndedAtOnce: 0
+            });
+            if (workerFp.canvasEvidenceBoundedFrames > 0 || workerFp.canvasFontEvidenceBoundedFrames > 0) {
+              distinct += 1;
+            }
+          }
+        }
+        const minPossible = Math.max(refFp.canvasEvidenceBoundedFrames, refFp.canvasFontEvidenceBoundedFrames);
+        canvasWithheldFrames = allEvaluated ? Math.max(distinct, minPossible) : minPossible;
+      } else {
+        canvasWithheldFrames = refFp.canvasEvidenceBoundedFrames + refFp.canvasFontEvidenceBoundedFrames;
+      }
+    }
     if (!refFp) {
       probes.fingerprinting = {
         status: "partial",

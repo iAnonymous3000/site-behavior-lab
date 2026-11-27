@@ -5,6 +5,10 @@ import { chromium, type BrowserContext, type Page } from "playwright";
 import { getDetailedAdblockEngine } from "./adblock-engine";
 import { partyKey } from "./domain-utils";
 import {
+  collectFingerprintObservationsWithCoverage,
+  fingerprintObserverInitScript
+} from "./fingerprint-observer";
+import {
   evaluateFailOnRulesV3,
   formatDiffMarkdownV3,
   formatReportMarkdownV3,
@@ -1092,10 +1096,87 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
   const piiFail = evaluateFailOnRulesV3(report, null, ["beacon-pii"]);
   assert.equal(piiFail.length, 0, "beacon-pii gate must ignore non-contact categories");
 
-  // 3. Rendered UI components across all tabs, scope drawer, dev mode, and history diff must contain no "Causality" heading, no fixed "Redaction verified (v3)", and no em/en dashes.
-  const row = makeIndexedRowV3({ canonicalDomain: report.canonicalDomain });
+  // 3. Rendered UI components across all tabs, scope drawer, dev mode, and comparable history diff must contain no "Causality" heading, no fixed "Redaction verified (v3)", and no em/en dashes.
+  const prevHistoryReport = structuredClone(report);
+  prevHistoryReport.leadArm.fingerprinting = [
+    { kind: "canvas", count: 1, realms: ["main"], apis: ["canvas2d.toDataURL"], scriptDomains: ["fp.example"], evidence: {} }
+  ];
+  prevHistoryReport.leadArm.summary = buildArmSummaryV3(prevHistoryReport.leadArm);
+
+  const nextReport = structuredClone(report);
+  nextReport.reportId = "20261126-44445555666677778888999900001111";
+  nextReport.scannedAt = "2026-11-26T13:00:00.000Z";
+  nextReport.leadArm.fingerprinting = [];
+  nextReport.leadArm.network = [
+    nextReport.leadArm.network[0],
+    {
+      ...nextReport.leadArm.network[1],
+      id: 2,
+      url: "https://pixel.vendor.example/collect",
+      domain: "pixel.vendor.example",
+      registrableDomain: "vendor.example",
+      entity: {
+        entity: "Pixel Vendor",
+        parentOrg: "Vendor Group",
+        category: "advertising",
+        region: "US",
+        confidence: "curated",
+        matchedDomain: "vendor.example"
+      }
+    },
+    {
+      ...nextReport.leadArm.network[1],
+      id: 3,
+      url: "https://metrics.adnetwork.example/event",
+      domain: "metrics.adnetwork.example",
+      registrableDomain: "adnetwork.example",
+      entity: {
+        entity: "Ad Metrics",
+        parentOrg: "Ad Network Corp",
+        category: "analytics",
+        region: "US",
+        confidence: "curated",
+        matchedDomain: "adnetwork.example"
+      }
+    }
+  ];
+  nextReport.leadArm.cookies = [];
+  nextReport.leadArm.summary = buildArmSummaryV3(nextReport.leadArm);
+
+  const row = makeIndexedRowV3({
+    reportId: prevHistoryReport.reportId,
+    canonicalDomain: prevHistoryReport.canonicalDomain,
+    scannedAt: prevHistoryReport.scannedAt
+  });
+  const nextRow = makeIndexedRowV3({
+    reportId: nextReport.reportId,
+    canonicalDomain: nextReport.canonicalDomain,
+    scannedAt: nextReport.scannedAt
+  });
   const catalog = getCatalogDirectoryV3();
-  const historyDiff = diffScanReportsV3(report, report);
+  const historyDiff = diffScanReportsV3(prevHistoryReport, nextReport);
+  assert.equal(
+    historyDiff.comparability.status,
+    "comparable",
+    `expected comparable history diff pair, got ${JSON.stringify(historyDiff.comparability)}`
+  );
+  assert.ok(historyDiff.entitiesAdded.length > 0, "comparable history diff must exercise added entity chips");
+  assert.ok(historyDiff.entitiesRemoved.length > 0, "comparable history diff must exercise removed entity chips");
+  assert.ok(historyDiff.regressions.length > 0, "comparable history diff must exercise regression alerts list");
+  assert.ok(historyDiff.improvements.length > 0, "comparable history diff must exercise improvements list");
+
+  const historyWithDiffHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+    domain: report.canonicalDomain,
+    history: [nextRow, row],
+    initialDiff: historyDiff
+  });
+  assert.match(historyWithDiffHtml, /Comparable evidence/);
+  assert.match(historyWithDiffHtml, /3P Domains Δ/);
+  assert.match(historyWithDiffHtml, /Regression Alerts/);
+  assert.match(historyWithDiffHtml, /Observed Improvements/);
+  assert.match(historyWithDiffHtml, /\+ Entity: Pixel Vendor/);
+  assert.match(historyWithDiffHtml, /- Entity: Google Analytics/);
+
   const allReportTabs = ["requests", "beacons", "cookies", "privacy-signals", "policy"] as const;
   const renderedSurfaces: [string, string][] = [
     [
@@ -1119,17 +1200,10 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
       "SiteHistoryViewV3 (default)",
       renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
         domain: report.canonicalDomain,
-        history: [row]
+        history: [nextRow, row]
       })
     ],
-    [
-      "SiteHistoryViewV3 (with diff)",
-      renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
-        domain: report.canonicalDomain,
-        history: [row],
-        initialDiff: historyDiff
-      })
-    ],
+    ["SiteHistoryViewV3 (with comparable diff)", historyWithDiffHtml],
     [
       "CorpusExplorerV3",
       renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
@@ -1945,6 +2019,24 @@ test("listener attribution loss alone leaves v3 fingerprinting complete, while c
       </body></html>`);
       return;
     }
+    if (req.url === "/both-canvas-bounds") {
+      res.end(`<!doctype html><html><head><title>Both Canvas Bounds Fixture</title></head><body>
+        <h1>Both Canvas Bounds Fixture</h1>
+        <script>
+          for (let i = 0; i < 270; i++) {
+            const c = document.createElement("canvas");
+            c.width = 40;
+            c.height = 20;
+            const ctx = c.getContext("2d");
+            if (ctx) {
+              ctx.fillText("s" + i, 2, 12);
+              if (i === 0) ctx.measureText("x".repeat(5000));
+            }
+          }
+        </script>
+      </body></html>`);
+      return;
+    }
     res.end(`<!doctype html><html><head><title>Listener Attribution Saturated Fixture</title></head><body>
       <h1>Listener Attribution Saturated Fixture</h1>
       <script>
@@ -1958,12 +2050,46 @@ test("listener attribution loss alone leaves v3 fingerprinting complete, while c
   });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const observerBrowser = await chromium.launch({ headless: true });
   t.after(async () => {
+    await observerBrowser.close();
     await closeSharedBrowserV3();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
   const addr = server.address();
   assert.ok(addr && typeof addr !== "string");
+
+  // Directly verify the listener fixture actually triggered listenerAttributionLostFrames === 1
+  // so the complete-status assertion below cannot pass vacuously.
+  const verifyObserverFlags = async (urlPath: string) => {
+    const ctx = await observerBrowser.newContext();
+    try {
+      await ctx.addInitScript(fingerprintObserverInitScript);
+      const page = await ctx.newPage();
+      await page.goto(`http://127.0.0.1:${addr.port}${urlPath}`, { waitUntil: "load" });
+      await page.waitForTimeout(250);
+      return await collectFingerprintObservationsWithCoverage(page.frames());
+    } finally {
+      await ctx.close();
+    }
+  };
+
+  const directListenerObs = await verifyObserverFlags("/");
+  assert.equal(
+    directListenerObs.listenerAttributionLostFrames,
+    1,
+    `listener fixture must actually set listenerAttributionLostFrames=1, got ${JSON.stringify({
+      listenerAttributionLostFrames: directListenerObs.listenerAttributionLostFrames,
+      canvasEvidenceBoundedFrames: directListenerObs.canvasEvidenceBoundedFrames,
+      canvasFontEvidenceBoundedFrames: directListenerObs.canvasFontEvidenceBoundedFrames
+    })}`
+  );
+  assert.equal(directListenerObs.canvasEvidenceBoundedFrames, 0);
+  assert.equal(directListenerObs.canvasFontEvidenceBoundedFrames, 0);
+
+  const directBothCanvasObs = await verifyObserverFlags("/both-canvas-bounds");
+  assert.equal(directBothCanvasObs.canvasEvidenceBoundedFrames, 1, "fixture must trip canvasEvidenceBounded in main frame");
+  assert.equal(directBothCanvasObs.canvasFontEvidenceBoundedFrames, 1, "fixture must trip canvasFontEvidenceBounded in main frame");
 
   const listenerOnlyReport = await scanSiteV3(
     {
@@ -1995,6 +2121,28 @@ test("listener attribution loss alone leaves v3 fingerprinting complete, while c
     `canvas evidence bound must still mark v3 fingerprinting partial, got ${JSON.stringify(canvasBoundedReport.leadArm.probes.fingerprinting)}`
   );
   assert.equal(canvasBoundedReport.leadArm.probes.fingerprinting.reason, "observer-summary-withheld");
+  assert.equal(canvasBoundedReport.leadArm.probes.fingerprinting.omittedCount, 1);
+
+  const bothCanvasBoundsReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/both-canvas-bounds`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 350, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(
+    bothCanvasBoundsReport.leadArm.probes.fingerprinting.status,
+    "partial",
+    `dual canvas bounds must mark v3 fingerprinting partial, got ${JSON.stringify(bothCanvasBoundsReport.leadArm.probes.fingerprinting)}`
+  );
+  assert.equal(bothCanvasBoundsReport.leadArm.probes.fingerprinting.reason, "observer-summary-withheld");
+  assert.equal(
+    bothCanvasBoundsReport.leadArm.probes.fingerprinting.omittedCount,
+    1,
+    `a single frame hitting both canvas bounds must be counted once in omittedCount, got ${JSON.stringify(bothCanvasBoundsReport.leadArm.probes.fingerprinting)}`
+  );
 });
 
 test("consent click timing uses the CDP monotonic clock and ignores page Date.now tampering and late CDP arrival", async (t) => {
