@@ -563,7 +563,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       try {
         const frames = page.frames();
         for (const frame of frames) {
-          if (fieldsTyped >= 6) break;
+          if (fieldsTyped >= 6 || deadlineExceeded) break;
           const url = frame.url();
           if (!url.startsWith("http://") && !url.startsWith("https://")) continue;
           let frameOrigin: string;
@@ -603,8 +603,12 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         if (fieldsTyped > 0) {
           // Trigger visibilitychange/pagehide beacons gently only after short dwell
           await sleep(inputDwellMs);
-          await collector.snapshotPhaseState();
-          if (readbackFailedFrames > 0) {
+          if (!deadlineExceeded) {
+            await collector.snapshotPhaseState();
+          }
+          if (deadlineExceeded) {
+            probes.keystrokes = { status: "partial", reason: "arm-deadline-exceeded" };
+          } else if (readbackFailedFrames > 0) {
             probes.keystrokes = {
               status: "partial",
               reason: "input-readback-failed",
@@ -621,6 +625,15 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
               : readbackFailedFrames > 0
                 ? { reason: "input-readback-failed" }
                 : {})
+          });
+        } else if (deadlineExceeded) {
+          probes.keystrokes = { status: "partial", reason: "arm-deadline-exceeded" };
+          phases.push({
+            name: "active-input",
+            startedAtMs: inputStart,
+            endedAtMs: Date.now() - startedAt,
+            status: "partial",
+            reason: "arm-deadline-exceeded"
           });
         } else {
           const skipReason = readbackFailedFields > 0 ? "input-readback-failed" : "no-eligible-input-fields";
@@ -639,12 +652,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         }
       } catch {
         assertNotAborted();
-        probes.keystrokes = { status: "partial", reason: "input-probe-error" };
+        const reason = deadlineExceeded ? "arm-deadline-exceeded" : "input-probe-error";
+        probes.keystrokes = { status: "partial", reason };
         phases.push({
           name: "active-input",
           startedAtMs: inputStart,
           endedAtMs: Date.now() - startedAt,
-          status: "partial"
+          status: "partial",
+          reason
         });
       }
     } else {
@@ -806,11 +821,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       ? refFp.canvasEvidenceBoundedFrames + refFp.canvasFontEvidenceBoundedFrames
       : 0;
     if (!refFp) {
-      probes.fingerprinting = { status: "partial", reason: "observer-read-timeout" };
+      probes.fingerprinting = {
+        status: "partial",
+        reason: deadlineExceeded ? "arm-deadline-exceeded" : "observer-read-timeout"
+      };
     } else if (unreadWorkerRealms > 0 || unobservedServiceWorkers > 0) {
       probes.fingerprinting = {
         status: "partial",
-        reason: "worker-fingerprinting-unobserved",
+        reason: deadlineExceeded ? "arm-deadline-exceeded" : "worker-fingerprinting-unobserved",
         omittedCount:
           unreadWorkerRealms +
           unobservedServiceWorkers +
@@ -820,7 +838,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     } else if (refFp.readableFrames < refFp.attemptedFrames || canvasWithheldFrames > 0) {
       probes.fingerprinting = {
         status: "partial",
-        reason: canvasWithheldFrames > 0 ? "observer-summary-withheld" : "unreadable-frame",
+        reason: deadlineExceeded
+          ? "arm-deadline-exceeded"
+          : canvasWithheldFrames > 0
+            ? "observer-summary-withheld"
+            : "unreadable-frame",
         omittedCount: Math.max(0, refFp.attemptedFrames - refFp.readableFrames) + canvasWithheldFrames
       };
     } else if (workerChannelUnavailable) {
@@ -947,13 +969,19 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
               observedEntities
             });
             if (!policy) {
-              probes.policy = { status: "unavailable", reason: "policy-text-unreadable" };
+              probes.policy = deadlineExceeded
+                ? { status: "partial", reason: "arm-deadline-exceeded" }
+                : { status: "unavailable", reason: "policy-text-unreadable" };
             }
           } else {
-            probes.policy = { status: "unavailable", reason: "policy-fetch-failed" };
+            probes.policy = deadlineExceeded
+              ? { status: "partial", reason: "arm-deadline-exceeded" }
+              : { status: "unavailable", reason: "policy-fetch-failed" };
           }
         } else {
-          probes.policy = { status: "unavailable", reason: "no-policy-link-found" };
+          probes.policy = deadlineExceeded
+            ? { status: "partial", reason: "arm-deadline-exceeded" }
+            : { status: "unavailable", reason: "no-policy-link-found" };
         }
         phases.push({
           name: "policy-check",
@@ -964,12 +992,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         });
       } catch {
         assertNotAborted();
-        probes.policy = { status: "unavailable", reason: "policy-probe-error" };
+        const reason = deadlineExceeded ? "arm-deadline-exceeded" : "policy-probe-error";
+        probes.policy = { status: deadlineExceeded ? "partial" : "unavailable", reason };
         phases.push({
           name: "policy-check",
           startedAtMs: policyStart,
           endedAtMs: Date.now() - startedAt,
-          status: "failed"
+          status: deadlineExceeded ? "partial" : "failed",
+          reason
         });
       }
     } else {
@@ -989,11 +1019,26 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     assertNotAborted();
+    const preservedNonDeadlineReasons = new Set([
+      "probe-disabled",
+      "adblock-engine-unavailable",
+      "network-enable-failed",
+      "cdp-attach-failed",
+      "arm-deadline-exceeded"
+    ]);
     if (deadlineExceeded) {
       if (loadOutcome === "ok") loadOutcome = "timeout";
       for (const probeName of Object.keys(probes) as (keyof ScanArmV3["probes"])[]) {
-        if (probes[probeName]?.status === "complete") {
+        const current = probes[probeName];
+        if (!current) continue;
+        if (current.status === "complete") {
           probes[probeName] = { status: "partial", reason: "arm-deadline-exceeded" };
+        } else if (!current.reason || !preservedNonDeadlineReasons.has(current.reason)) {
+          probes[probeName] = {
+            status: current.status === "skipped" ? "skipped" : "partial",
+            reason: "arm-deadline-exceeded",
+            ...(current.omittedCount !== undefined ? { omittedCount: current.omittedCount } : {})
+          };
         }
       }
     } else if (loadOutcome !== "ok") {

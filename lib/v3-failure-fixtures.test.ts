@@ -647,3 +647,112 @@ test("v3 failure fixture: HTTP 403 with a challenge body returns bot-wall rather
   assert.equal(gate.length, 1);
   assert.equal(gate[0].kind, "insufficient-evidence");
 });
+
+test("v3 failure fixture: arm deadline firing during the typing test attributes deadline to active-input, fingerprinting, and end-sweep probes", async (t) => {
+  const fixture = await startFixtureServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en">
+      <head><title>Typing Deadline Fixture</title></head>
+      <body>
+        <h1>Typing Deadline Fixture</h1>
+        <form>
+          <input type="email" name="email" style="width:220px;height:32px;" />
+        </form>
+        <a href="/privacy">Privacy Policy</a>
+      </body>
+    </html>`);
+  });
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+
+  // passive-load finishes in ~300ms; active-input types the field then waits inputDwellMs (2200ms)
+  // while armDeadlineMs (1200ms) fires during the typing test and closes the BrowserContext.
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/`,
+      scrollCheck: false,
+      activeInputProbe: true,
+      policyCheck: true
+    },
+    {
+      allowLoopbackFixture: true,
+      navigationTimeoutMs: 5_000,
+      passiveDwellMs: 150,
+      inputDwellMs: 2_200,
+      armDeadlineMs: 1_200,
+      resolveCnameChain: NO_CNAME
+    }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(report.leadArm.httpStatus, 200);
+  assert.equal(report.leadArm.loadOutcome, "timeout");
+  const passivePhase = report.leadArm.phases.find((p) => p.name === "passive-load");
+  assert.equal(passivePhase?.status, "completed");
+  const inputPhase = report.leadArm.phases.find((p) => p.name === "active-input");
+  assert.ok(inputPhase, "expected active-input phase record");
+  assert.equal(inputPhase.status, "partial", `expected active-input partial when deadline fires during typing test, got ${JSON.stringify(inputPhase)}`);
+  assert.equal(inputPhase.reason, "arm-deadline-exceeded", `expected active-input phase reason arm-deadline-exceeded, got ${JSON.stringify(inputPhase)}`);
+  assert.equal(
+    report.leadArm.probes.keystrokes.reason,
+    "arm-deadline-exceeded",
+    `expected keystrokes probe reason arm-deadline-exceeded, got ${JSON.stringify(report.leadArm.probes.keystrokes)}`
+  );
+  assert.equal(
+    report.leadArm.probes.fingerprinting.reason,
+    "arm-deadline-exceeded",
+    `expected fingerprinting probe reason arm-deadline-exceeded after deadline closed context, got ${JSON.stringify(report.leadArm.probes.fingerprinting)}`
+  );
+  assert.equal(
+    report.leadArm.probes.policy.reason,
+    "arm-deadline-exceeded",
+    `expected policy probe reason arm-deadline-exceeded, got ${JSON.stringify(report.leadArm.probes.policy)}`
+  );
+
+  // Also verify deadline firing during policy-check attributes arm-deadline-exceeded (not policy-fetch-failed)
+  const openPolicyResponses: http.ServerResponse[] = [];
+  const slowPolicyFixture = await startFixtureServer((req, res) => {
+    if (req.url === "/privacy") {
+      openPolicyResponses.push(res);
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body><h1>Policy Deadline</h1><a href="/privacy">Privacy Policy</a></body></html>`);
+  });
+  t.after(async () => {
+    for (const r of openPolicyResponses) {
+      try {
+        r.destroy();
+      } catch {}
+    }
+    await slowPolicyFixture.close();
+  });
+
+  const policyReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${slowPolicyFixture.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: true
+    },
+    {
+      allowLoopbackFixture: true,
+      navigationTimeoutMs: 5_000,
+      passiveDwellMs: 100,
+      armDeadlineMs: 1_200,
+      resolveCnameChain: NO_CNAME
+    }
+  );
+  assert.deepEqual(validateScanReportV3(policyReport), []);
+  assert.equal(policyReport.leadArm.loadOutcome, "timeout");
+  assert.equal(
+    policyReport.leadArm.probes.policy.reason,
+    "arm-deadline-exceeded",
+    `expected policy probe reason arm-deadline-exceeded when deadline fires during policy fetch, got ${JSON.stringify(policyReport.leadArm.probes.policy)}`
+  );
+  const policyPhase = policyReport.leadArm.phases.find((p) => p.name === "policy-check");
+  assert.equal(policyPhase?.reason, "arm-deadline-exceeded");
+});
