@@ -2229,6 +2229,76 @@ test("fingerprint realms come from the readout and never guess dedicated-worker 
   assert.deepEqual(workerCanvas.realms, ["dedicated-worker"]);
 });
 
+test("absent or failed DevTools worker channel marks network and fingerprinting partial even on a page with no workers", async (t) => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html><head><title>Plain Page</title></head><body><h1>Plain Page</h1></body></html>");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const baseUrl = `http://127.0.0.1:${addr.port}/`;
+  const plainBrowser = await chromium.launch({ headless: true });
+
+  t.after(async () => {
+    await plainBrowser.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  // 1. Passed-in browser without a DevTools worker channel
+  const passedInReport = await scanSiteV3(
+    {
+      url: baseUrl,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    {
+      browser: plainBrowser,
+      allowLoopbackFixture: true,
+      passiveDwellMs: 200,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  assert.equal(
+    passedInReport.leadArm.probes.fingerprinting.status,
+    "partial",
+    `expected fingerprinting partial when worker channel is absent, got ${JSON.stringify(passedInReport.leadArm.probes.fingerprinting)}`
+  );
+  assert.equal(passedInReport.leadArm.probes.fingerprinting.reason, "worker-channel-unavailable");
+  assert.equal(
+    passedInReport.leadArm.probes.network.status,
+    "partial",
+    `expected network partial when worker channel is absent, got ${JSON.stringify(passedInReport.leadArm.probes.network)}`
+  );
+  assert.equal(passedInReport.leadArm.probes.network.reason, "worker-channel-unavailable");
+
+  // 2. Unreachable DevTools port (attach fails)
+  const failedAttach = await runScanArmV3({
+    armId: "baseline",
+    label: "Baseline",
+    targetUrl: baseUrl,
+    conditions: {
+      device: "desktop",
+      gpcEnabled: false,
+      shieldsMode: "off",
+      consentMode: "observe",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    browser: plainBrowser,
+    devtoolsPort: 1,
+    adblockEngine: null,
+    passiveDwellMs: 200,
+    resolveCnameChain: async () => ({ chain: [], terminated: true })
+  });
+  assert.equal(failedAttach.arm.probes.fingerprinting.status, "partial");
+  assert.equal(failedAttach.arm.probes.fingerprinting.reason, "worker-channel-unavailable");
+  assert.equal(failedAttach.arm.probes.network.status, "partial");
+  assert.equal(failedAttach.arm.probes.network.reason, "worker-channel-unavailable");
+});
+
 
 
 

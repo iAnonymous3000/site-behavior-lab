@@ -691,6 +691,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const sharedWorkersObserved =
       (workerRealmSession?.discoveredSharedWorkerCount() ?? 0) + collector.getObservedSharedWorkerCount();
     const serviceWorkersObserved = collector.getObservedServiceWorkerCount();
+    const workerChannelUnavailable = !workerRealmSession || workerRealmSession.isChannelLost();
     const hasUnobservedWorkers = workerNetworkInstaller.hasUnobservedWorkerTraffic({
       dedicatedWitnessCount: dedicatedWorkersObserved,
       sharedWorkerCount: sharedWorkersObserved,
@@ -707,16 +708,17 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       if (probes.keystrokes.status === "complete") {
         probes.keystrokes = { status: "partial", reason: "request-cap-reached" };
       }
-    } else if (hasUnobservedWorkers && probes.network.status === "complete") {
-      probes.network = { status: "partial", reason: "worker-requests-unobserved" };
+    } else if ((hasUnobservedWorkers || workerChannelUnavailable) && probes.network.status === "complete") {
+      const workerNetReason = hasUnobservedWorkers ? "worker-requests-unobserved" : "worker-channel-unavailable";
+      probes.network = { status: "partial", reason: workerNetReason };
       if (probes.beacons.status === "complete") {
-        probes.beacons = { status: "partial", reason: "worker-requests-unobserved" };
+        probes.beacons = { status: "partial", reason: workerNetReason };
       }
       if (probes.cname.status === "complete") {
-        probes.cname = { status: "partial", reason: "worker-requests-unobserved" };
+        probes.cname = { status: "partial", reason: workerNetReason };
       }
       if (probes.keystrokes.status === "complete") {
-        probes.keystrokes = { status: "partial", reason: "worker-requests-unobserved" };
+        probes.keystrokes = { status: "partial", reason: workerNetReason };
       }
     }
     const omittedWs = collector.getOmittedWebSocketCount();
@@ -820,6 +822,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         status: "partial",
         reason: canvasWithheldFrames > 0 ? "observer-summary-withheld" : "unreadable-frame",
         omittedCount: Math.max(0, refFp.attemptedFrames - refFp.readableFrames) + canvasWithheldFrames
+      };
+    } else if (workerChannelUnavailable) {
+      probes.fingerprinting = {
+        status: "partial",
+        reason: "worker-channel-unavailable"
       };
     } else if (collected.droppedFingerprintEvents > 0) {
       probes.fingerprinting = {
