@@ -441,14 +441,18 @@ export class D1ReportIndexStoreV3 {
     }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
-    const orderBy =
-      filters.sort === "third-parties"
-        ? `ORDER BY r.third_party_domains DESC, r.scanned_at DESC`
-        : filters.sort === "tracking-requests"
-          ? `ORDER BY r.tracking_requests DESC, r.scanned_at DESC`
-          : filters.sort === "cookies"
-            ? `ORDER BY r.cookies_total DESC, r.scanned_at DESC`
-            : `ORDER BY r.scanned_at DESC, r.report_id DESC`;
+    const orderParams: unknown[] = [];
+    let orderBy: string;
+    if (filters.sort === "third-parties") {
+      orderBy = `ORDER BY r.third_party_domains DESC, r.scanned_at DESC`;
+    } else if (filters.sort === "tracking-requests") {
+      orderParams.push(DERIVED_COUNTS_VERSION_V3);
+      orderBy = `ORDER BY CASE WHEN r.derived_counts_version = ? THEN r.tracking_requests ELSE -1 END DESC, r.scanned_at DESC`;
+    } else if (filters.sort === "cookies") {
+      orderBy = `ORDER BY r.cookies_total DESC, r.scanned_at DESC`;
+    } else {
+      orderBy = `ORDER BY r.scanned_at DESC, r.report_id DESC`;
+    }
 
     const limit = Math.max(1, Math.min(200, Math.floor(filters.limit ?? 50)));
     const offset = Math.max(0, Math.floor(filters.offset ?? 0));
@@ -456,7 +460,7 @@ export class D1ReportIndexStoreV3 {
     const countRow = await this.db.first<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM reports r ${where}`, params);
     const rows = await this.db.all<Record<string, unknown>>(
       `SELECT r.* FROM reports r ${where} ${orderBy} LIMIT ? OFFSET ?`,
-      [...params, limit, offset]
+      [...params, ...orderParams, limit, offset]
     );
 
     return {

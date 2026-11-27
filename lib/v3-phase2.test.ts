@@ -27,7 +27,7 @@ import {
   signWorkerDispatchPayloadV3,
   verifyWorkerDispatchSignatureV3
 } from "./v3/runtime/worker-dispatch";
-import type { ScanReportV3 } from "./v3/schema";
+import { DERIVED_COUNTS_VERSION_V3, type ScanReportV3 } from "./v3/schema";
 import {
   assertSafeReportIdV3,
   createFsBlobStoreV3,
@@ -1100,6 +1100,7 @@ test("shared static corpus snapshot filter and vendor footprint builder stay det
         fingerprintKindsCount: 0,
         keystrokeLeaksCount: 0,
         keystrokeFieldsTyped: 1,
+        derivedCountsVersion: DERIVED_COUNTS_VERSION_V3,
         r2Key: "v3/reports/20261126-11111111111111111111111111111111.json",
         reportDigest: "a".repeat(64),
         expiresAt: null
@@ -1135,6 +1136,7 @@ test("shared static corpus snapshot filter and vendor footprint builder stay det
         fingerprintKindsCount: 0,
         keystrokeLeaksCount: 0,
         keystrokeFieldsTyped: 0,
+        derivedCountsVersion: DERIVED_COUNTS_VERSION_V3,
         r2Key: "v3/reports/20261126-22222222222222222222222222222222.json",
         reportDigest: "b".repeat(64),
         expiresAt: null

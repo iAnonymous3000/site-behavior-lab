@@ -7,10 +7,11 @@
  * implementation.
  */
 
-import type {
-  CorpusOverviewStatsV3,
-  EntityFootprintResultV3,
-  IndexedReportRowV3
+import {
+  hasCurrentDerivedCountsV3,
+  type CorpusOverviewStatsV3,
+  type EntityFootprintResultV3,
+  type IndexedReportRowV3
 } from "./schema";
 
 export type StaticVendorSiteStatV3 = {
@@ -91,15 +92,18 @@ export function filterStaticCorpusSnapshotV3(
     if (entitySet && !entitySet.has(row.canonicalDomain)) return false;
     if (parentSet && !parentSet.has(row.canonicalDomain)) return false;
     if (filters.hasKeystrokes && row.keystrokeLeaksCount <= 0) return false;
-    if (filters.hasCname && row.cnameCloaksCount <= 0) return false;
-    if (filters.hasSgtm && row.serverSideTaggingEndpoints <= 0) return false;
-    if (filters.hasFp && row.fingerprintKindsCount <= 0) return false;
+    if (filters.hasCname && (!hasCurrentDerivedCountsV3(row) || row.cnameCloaksCount <= 0)) return false;
+    if (filters.hasSgtm && (!hasCurrentDerivedCountsV3(row) || row.serverSideTaggingEndpoints <= 0)) return false;
+    if (filters.hasFp && (!hasCurrentDerivedCountsV3(row) || row.fingerprintKindsCount <= 0)) return false;
     return true;
   });
 
   return matched.sort((a, b) => {
     if (filters.sort === "third-parties") return b.thirdPartyDomains - a.thirdPartyDomains;
-    if (filters.sort === "tracking-requests") return b.trackingRequests - a.trackingRequests;
+    if (filters.sort === "tracking-requests") {
+      const score = (row: IndexedReportRowV3) => (hasCurrentDerivedCountsV3(row) ? row.trackingRequests : -1);
+      return score(b) - score(a) || b.scannedAt.localeCompare(a.scannedAt);
+    }
     if (filters.sort === "cookies") return b.cookiesTotal - a.cookiesTotal;
     return b.scannedAt.localeCompare(a.scannedAt);
   });

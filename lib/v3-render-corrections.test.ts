@@ -13,7 +13,13 @@ import { toPublicScanReportV3 } from "./v3/public-report";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
-import { isSingleWebgpuProbeOnlyV3, validateScanReportV3, type ScanReportV3 } from "./v3/schema";
+import {
+  DERIVED_COUNTS_VERSION_V3,
+  isSingleWebgpuProbeOnlyV3,
+  validateScanReportV3,
+  type ScanReportV3
+} from "./v3/schema";
+import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 import { createFsBlobStoreV3, PDF_RENDERER_VERSION_V3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
@@ -1858,15 +1864,15 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     newReport.leadArm.cnameCloaks = [
       {
         host: "metrics.newrule.example",
-        cnameChain: ["metrics.newrule.example", "edge.criteo.com"],
-        targetDomain: "criteo.com",
+        cnameChain: ["metrics.newrule.example", "edge.adnetwork.example"],
+        targetDomain: "adnetwork.example",
         entity: {
-          entity: "Criteo",
-          parentOrg: "Criteo",
+          entity: "Example Ad Network",
+          parentOrg: "Example Ad Corp",
           category: "advertising",
           region: "EU",
           confidence: "cname-uncloaked",
-          matchedDomain: "criteo.com"
+          matchedDomain: "adnetwork.example"
         },
         shieldsMatched: true,
         requestCount: 1
@@ -1903,11 +1909,75 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
 
     const newRow = await store.getReportMeta(newReport.reportId);
     assert.ok(newRow);
-    assert.ok(newRow.derivedCountsVersion, "new-rule row must record derivedCountsVersion");
+    assert.equal(newRow.derivedCountsVersion, DERIVED_COUNTS_VERSION_V3, "new-rule row must record current derivedCountsVersion");
     const combinedStats = await store.getCorpusOverviewStats();
     assert.equal(combinedStats.sitesWithCnameCloaks, 1, "only new-rule row contributes to sitesWithCnameCloaks");
     assert.equal(combinedStats.sitesWithServerSideTagging, 1, "only new-rule row contributes to sitesWithServerSideTagging");
     assert.equal(combinedStats.sitesWithFingerprinting, 1, "only new-rule row contributes to sitesWithFingerprinting");
+
+    // D1 filters and tracking-requests sort must exclude/demote old-rule rows without current derivedCountsVersion
+    const cnameFiltered = await store.queryCorpus({ hasCnameCloaks: true });
+    assert.deepEqual(
+      cnameFiltered.items.map((r) => r.canonicalDomain),
+      ["newrule.example"],
+      "D1 hasCnameCloaks filter must leave out old-rule row"
+    );
+    const sgtmFiltered = await store.queryCorpus({ hasServerSideTagging: true });
+    assert.deepEqual(
+      sgtmFiltered.items.map((r) => r.canonicalDomain),
+      ["newrule.example"],
+      "D1 hasServerSideTagging filter must leave out old-rule row"
+    );
+    const fpFiltered = await store.queryCorpus({ hasFingerprinting: true });
+    assert.deepEqual(
+      fpFiltered.items.map((r) => r.canonicalDomain),
+      ["newrule.example"],
+      "D1 hasFingerprinting filter must leave out old-rule row"
+    );
+    const trackingSorted = await store.queryCorpus({ sort: "tracking-requests" });
+    assert.deepEqual(
+      trackingSorted.items.map((r) => r.canonicalDomain),
+      ["newrule.example", "oldrule.example"],
+      "D1 tracking-requests sort must rank current-rule row ahead of old-rule row"
+    );
+
+    // Static snapshot filter & sort must apply the exact same derivedCountsVersion rule
+    const staticSnapshot = {
+      schemaVersion: 1 as const,
+      generatedAt: "2026-11-27T00:00:00.000Z",
+      stats: combinedStats,
+      items: [oldRow, newRow]
+    };
+    const baseFilter = {
+      q: "",
+      entity: "",
+      parentOrg: "",
+      sort: "newest",
+      hasKeystrokes: false,
+      hasCname: false,
+      hasSgtm: false,
+      hasFp: false
+    };
+    assert.deepEqual(
+      filterStaticCorpusSnapshotV3(staticSnapshot, { ...baseFilter, hasCname: true }).map((r) => r.canonicalDomain),
+      ["newrule.example"],
+      "static snapshot hasCname filter must leave out old-rule row"
+    );
+    assert.deepEqual(
+      filterStaticCorpusSnapshotV3(staticSnapshot, { ...baseFilter, hasSgtm: true }).map((r) => r.canonicalDomain),
+      ["newrule.example"],
+      "static snapshot hasSgtm filter must leave out old-rule row"
+    );
+    assert.deepEqual(
+      filterStaticCorpusSnapshotV3(staticSnapshot, { ...baseFilter, hasFp: true }).map((r) => r.canonicalDomain),
+      ["newrule.example"],
+      "static snapshot hasFp filter must leave out old-rule row"
+    );
+    assert.deepEqual(
+      filterStaticCorpusSnapshotV3(staticSnapshot, { ...baseFilter, sort: "tracking-requests" }).map((r) => r.canonicalDomain),
+      ["newrule.example", "oldrule.example"],
+      "static snapshot tracking-requests sort must rank current-rule row ahead of old-rule row"
+    );
 
     const newCorpusHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
       initialItems: [newRow],
@@ -1979,15 +2049,15 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
   base.leadArm.cnameCloaks = [
     {
       host: "www.shop.example",
-      cnameChain: ["www.shop.example", "cdn.criteo.com"],
-      targetDomain: "criteo.com",
+      cnameChain: ["www.shop.example", "cdn.adnetwork.example"],
+      targetDomain: "adnetwork.example",
       entity: {
-        entity: "Criteo",
-        parentOrg: "Criteo",
+        entity: "Example Ad Network",
+        parentOrg: "Example Ad Corp",
         category: "advertising",
         region: "EU",
         confidence: "cname-uncloaked",
-        matchedDomain: "criteo.com"
+        matchedDomain: "adnetwork.example"
       },
       shieldsMatched: true,
       requestCount: 1
@@ -2598,4 +2668,181 @@ test("third-parties highlight counts the same contacted third-party rows and dev
     /2 of 4 requests were contacted third-party tracking requests \(Brave Shields matched 2 standard \/ 1 aggressive among contacted third-party requests\)\./,
     `highlight numbers must count the same contacted third-party rows, got: ${hl.detail}`
   );
+});
+
+test("derived counts drift guard pins CNAME, sGTM, FP, and tracking counts for DERIVED_COUNTS_VERSION_V3", async () => {
+  const fixedFixture = makeSyntheticReportV3({
+    reportId: "20261127-dc000000000000000000000000000001",
+    scannedAt: "2026-11-27T12:00:00.000Z",
+    canonicalDomain: "shop.example",
+    targetUrl: "https://shop.example/",
+    finalUrl: "https://shop.example/"
+  });
+  fixedFixture.leadArm.probes.adblockLists = { status: "complete" };
+  // Network: 1P list match (excluded), 3P analytics+agg (counted), 3P tag-manager (counted), 3P standard-only other (excluded), blocked 3P (excluded)
+  fixedFixture.leadArm.network[0].shields.matched = true;
+  fixedFixture.leadArm.network[0].shields.shouldBlockStandard = true;
+  fixedFixture.leadArm.network[0].shields.shouldBlockAggressive = true;
+  const base3p = fixedFixture.leadArm.network[1];
+  fixedFixture.leadArm.network.push(
+    {
+      ...structuredClone(base3p),
+      id: 3,
+      url: "https://tags.manager.example/gtm.js",
+      domain: "tags.manager.example",
+      registrableDomain: "manager.example",
+      entity: {
+        entity: "Example Tag Manager",
+        parentOrg: "Example Corp",
+        category: "tag-manager",
+        region: "US",
+        confidence: "curated",
+        matchedDomain: "manager.example"
+      },
+      shields: { ...base3p.shields, matched: false, shouldBlockStandard: false, shouldBlockAggressive: false, blocked: false, rule: null, list: null }
+    },
+    {
+      ...structuredClone(base3p),
+      id: 4,
+      url: "https://assets.other.example/lib.js",
+      domain: "assets.other.example",
+      registrableDomain: "other.example",
+      entity: {
+        entity: "Example Assets",
+        parentOrg: "Example Assets Corp",
+        category: "other",
+        region: "US",
+        confidence: "curated",
+        matchedDomain: "other.example"
+      },
+      shields: { ...base3p.shields, matched: true, shouldBlockStandard: true, shouldBlockAggressive: false, blocked: false }
+    },
+    {
+      ...structuredClone(base3p),
+      id: 5,
+      url: "https://blocked.tracker.example/p.js",
+      domain: "blocked.tracker.example",
+      registrableDomain: "tracker.example",
+      shields: { ...base3p.shields, matched: true, shouldBlockStandard: true, shouldBlockAggressive: true, blocked: true }
+    }
+  );
+  // CNAME: apex (excluded), www (excluded), non-tracking CDN (excluded), tracking CNAME (counted)
+  fixedFixture.leadArm.cnameCloaks = [
+    {
+      host: "shop.example",
+      cnameChain: ["shop.example", "edge.adnetwork.example"],
+      targetDomain: "adnetwork.example",
+      entity: { entity: "Example Ad Network", parentOrg: "Example Ad Corp", category: "advertising", region: "EU", confidence: "cname-uncloaked", matchedDomain: "adnetwork.example" },
+      shieldsMatched: true,
+      requestCount: 1
+    },
+    {
+      host: "www.shop.example",
+      cnameChain: ["www.shop.example", "edge.adnetwork.example"],
+      targetDomain: "adnetwork.example",
+      entity: { entity: "Example Ad Network", parentOrg: "Example Ad Corp", category: "advertising", region: "EU", confidence: "cname-uncloaked", matchedDomain: "adnetwork.example" },
+      shieldsMatched: true,
+      requestCount: 1
+    },
+    {
+      host: "static.shop.example",
+      cnameChain: ["static.shop.example", "edge.cdn.example"],
+      targetDomain: "cdn.example",
+      entity: { entity: "Example CDN", parentOrg: "Example CDN Corp", category: "cdn-infra", region: "US", confidence: "cname-uncloaked", matchedDomain: "cdn.example" },
+      shieldsMatched: false,
+      requestCount: 1
+    },
+    {
+      host: "metrics.shop.example",
+      cnameChain: ["metrics.shop.example", "edge.adnetwork.example"],
+      targetDomain: "adnetwork.example",
+      entity: { entity: "Example Ad Network", parentOrg: "Example Ad Corp", category: "advertising", region: "EU", confidence: "cname-uncloaked", matchedDomain: "adnetwork.example" },
+      shieldsMatched: true,
+      requestCount: 1
+    }
+  ];
+  // Beacons: 1P GA4 (sGTM=true), 1P Segment proxy (sGTM=false), 3P Meta Pixel (sGTM=false)
+  fixedFixture.leadArm.beacons = [
+    {
+      platform: "Google Analytics 4",
+      product: "Google Analytics 4",
+      format: "ga4",
+      endpointHost: "metrics.shop.example",
+      firstPartyEndpoint: true,
+      serverSideTagging: true,
+      events: ["page_view"],
+      scrollDepths: [],
+      identifierCategories: [],
+      consentModeSignals: [],
+      requests: 1,
+      phases: ["passive-load"],
+      complete: true
+    },
+    {
+      platform: "Twilio Segment",
+      product: "Segment",
+      format: "segment",
+      endpointHost: "events.shop.example",
+      firstPartyEndpoint: true,
+      serverSideTagging: true, // stale stored flag must be ignored by isServerSideTaggingBeaconV3
+      events: ["page"],
+      scrollDepths: [],
+      identifierCategories: [],
+      consentModeSignals: [],
+      requests: 1,
+      phases: ["passive-load"],
+      complete: true
+    },
+    {
+      platform: "Meta Pixel",
+      product: "Meta Pixel",
+      format: "meta-pixel",
+      endpointHost: "pixel.thirdparty.example",
+      firstPartyEndpoint: false,
+      serverSideTagging: false,
+      events: ["PageView"],
+      scrollDepths: [],
+      identifierCategories: [],
+      consentModeSignals: [],
+      requests: 1,
+      phases: ["passive-load"],
+      complete: true
+    }
+  ];
+  // Fingerprinting: lone WebGPU (excluded), document-cookie-writes (excluded), canvas (counted)
+  fixedFixture.leadArm.fingerprinting = [
+    { kind: "webgpu", count: 1, realms: ["main"], apis: ["webgpu.requestAdapter"], scriptDomains: [], evidence: {} },
+    { kind: "document-cookie-writes", count: 3, realms: ["main"], apis: ["document.cookie"], scriptDomains: [], evidence: {} },
+    { kind: "canvas", count: 2, realms: ["main"], apis: ["canvas2d.toDataURL"], scriptDomains: [], evidence: {} }
+  ];
+
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    await store.indexReport(fixedFixture, { r2Key: reportBlobKeyV3(fixedFixture.reportId), visibility: "corpus" });
+    const row = await store.getReportMeta(fixedFixture.reportId);
+    assert.ok(row);
+    const derived = {
+      cnameCloaksCount: row.cnameCloaksCount,
+      serverSideTaggingEndpoints: row.serverSideTaggingEndpoints,
+      fingerprintKindsCount: row.fingerprintKindsCount,
+      trackingRequests: row.trackingRequests
+    };
+    assert.deepEqual(derived, {
+      cnameCloaksCount: 1,
+      serverSideTaggingEndpoints: 1,
+      fingerprintKindsCount: 1,
+      trackingRequests: 2
+    });
+    const actualSha256 = createHash("sha256").update(JSON.stringify(derived), "utf8").digest("hex");
+    const PINNED_DERIVED_COUNTS_BY_VERSION: Record<string, string> = {
+      "v3.1": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130"
+    };
+    assert.equal(
+      actualSha256,
+      PINNED_DERIVED_COUNTS_BY_VERSION[DERIVED_COUNTS_VERSION_V3],
+      `Derived counts changed while DERIVED_COUNTS_VERSION_V3 stayed ${DERIVED_COUNTS_VERSION_V3}; bump DERIVED_COUNTS_VERSION_V3 and update the pin`
+    );
+  } finally {
+    close();
+  }
 });
