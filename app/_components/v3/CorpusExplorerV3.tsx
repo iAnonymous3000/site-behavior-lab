@@ -21,13 +21,14 @@ import {
   loadStaticCorpusSnapshotV3
 } from "@/lib/v3/corpus-snapshot-client";
 import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
-import type {
-  ComparisonAxisV3,
-  CorpusOverviewStatsV3,
-  IndexedReportRowV3,
-  ScanDeviceV3,
-  ScanRegionIdV3,
-  ScanReportV3
+import {
+  hasCurrentDerivedCountsV3,
+  type ComparisonAxisV3,
+  type CorpusOverviewStatsV3,
+  type IndexedReportRowV3,
+  type ScanDeviceV3,
+  type ScanRegionIdV3,
+  type ScanReportV3
 } from "@/lib/v3/schema";
 import { ReportViewV3 } from "./ReportViewV3";
 import { TurnstileCheckV3 } from "./TurnstileCheckV3";
@@ -434,7 +435,10 @@ export function CorpusExplorerV3({
             <div className={styles.kpiValue}>
               {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
                 ? "Not measured"
-                : stats.distinctSites > 0 && typeof stats.measuredNetworkSites !== "number"
+                : stats.distinctSites > 0 &&
+                    (typeof stats.measuredNetworkSites !== "number" ||
+                      typeof stats.derivedCountsCurrentSites !== "number" ||
+                      stats.derivedCountsCurrentSites === 0)
                   ? "Unknown"
                   : stats.sitesWithServerSideTagging}
             </div>
@@ -442,8 +446,11 @@ export function CorpusExplorerV3({
             <div className={styles.kpiSub}>
               {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
                 ? "Not measured"
-                : stats.distinctSites > 0 && typeof stats.measuredNetworkSites !== "number"
-                  ? "Coverage status unknown"
+                : stats.distinctSites > 0 &&
+                    (typeof stats.measuredNetworkSites !== "number" ||
+                      typeof stats.derivedCountsCurrentSites !== "number" ||
+                      stats.derivedCountsCurrentSites === 0)
+                  ? "Needs current-rule index"
                   : `${stats.sitesWithCnameCloaks} CNAME-cloaked`}
             </div>
           </div>
@@ -560,13 +567,13 @@ export function CorpusExplorerV3({
                             {row.keystrokeLeaksCount === 1 ? "transmission" : "transmissions"}
                           </span>
                         )}
-                        {row.cnameCloaksCount > 0 && (
+                        {hasCurrentDerivedCountsV3(row) && row.cnameCloaksCount > 0 && (
                           <span className={`${styles.chip} ${styles.chipWarn}`}>{row.cnameCloaksCount} CNAME</span>
                         )}
-                        {row.serverSideTaggingEndpoints > 0 && (
+                        {hasCurrentDerivedCountsV3(row) && row.serverSideTaggingEndpoints > 0 && (
                           <span className={`${styles.chip} ${styles.chipWarn}`}>sGTM</span>
                         )}
-                        {row.fingerprintKindsCount > 0 && (
+                        {hasCurrentDerivedCountsV3(row) && row.fingerprintKindsCount > 0 && (
                           <span className={`${styles.chip} ${styles.chipInfo}`}>{row.fingerprintKindsCount} FP</span>
                         )}
                       </div>

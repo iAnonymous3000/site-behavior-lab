@@ -20,6 +20,7 @@ import { siteNameStep } from "@/lib/site-name-size";
 import { resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import { findSeededV3SiteSnapshot } from "@/lib/v3/public-seed-snapshot";
 import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
+import { hasCurrentDerivedCountsV3 } from "@/lib/v3/schema";
 import { RecordLimits } from "@/app/_design/front-page-record";
 import { RequestFigure } from "@/app/_design/request-figure";
 import { SiteNameText } from "@/app/_design/site-name";
@@ -227,9 +228,9 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
           <p className="site-profile-visit">
             Measured {formatDate(deepSnapshot.scannedAt)} · {deepSnapshot.egressRegion} · {deepSnapshot.device}
             {deepSnapshot.keystrokeLeaksCount > 0 ? ` · ${deepSnapshot.keystrokeLeaksCount} typing test transmission(s)` : ""}
-            {deepSnapshot.cnameCloaksCount > 0 ? ` · ${deepSnapshot.cnameCloaksCount} CNAME cloak(s)` : ""}
-            {deepSnapshot.serverSideTaggingEndpoints > 0 ? ` · ${deepSnapshot.serverSideTaggingEndpoints} 1st-party sGTM/CAPI endpoint(s)` : ""}
-            {deepSnapshot.fingerprintKindsCount > 0 ? ` · ${deepSnapshot.fingerprintKindsCount} fingerprinting signal(s)` : ""}
+            {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.cnameCloaksCount > 0 ? ` · ${deepSnapshot.cnameCloaksCount} CNAME cloak(s)` : ""}
+            {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.serverSideTaggingEndpoints > 0 ? ` · ${deepSnapshot.serverSideTaggingEndpoints} 1st-party sGTM/CAPI endpoint(s)` : ""}
+            {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.fingerprintKindsCount > 0 ? ` · ${deepSnapshot.fingerprintKindsCount} fingerprinting signal(s)` : ""}
           </p>
           <dl className="site-profile-metrics">
             <div>

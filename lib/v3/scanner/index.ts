@@ -339,13 +339,6 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
 
     const [leadResult, ...comparisonResults] = armResults;
     const allSentinels = armResults.flatMap((r) => r.sentinelsUsed);
-    const comparisons = comparisonResults
-      .map((res, idx) =>
-        canCompareArmsV3(leadResult.arm, res.arm)
-          ? buildComparisonDeltaV3(leadResult.arm, res.arm, armSpecs[idx + 1].axis ?? "custom")
-          : null
-      )
-      .filter((delta): delta is NonNullable<typeof delta> => delta !== null);
 
     const resolveSafeCanonicalDomain = (finalUrlCandidate: string, fallbackTarget: string): string => {
       for (const candidate of [finalUrlCandidate, fallbackTarget]) {
@@ -362,6 +355,13 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
       return new URL(fallbackTarget).hostname.toLowerCase();
     };
     const canonicalDomain = resolveSafeCanonicalDomain(leadResult.arm.finalUrl, targetUrl);
+    const comparisons = comparisonResults
+      .map((res, idx) =>
+        canCompareArmsV3(leadResult.arm, res.arm)
+          ? buildComparisonDeltaV3(leadResult.arm, res.arm, armSpecs[idx + 1].axis ?? "custom", canonicalDomain)
+          : null
+      )
+      .filter((delta): delta is NonNullable<typeof delta> => delta !== null);
     const listMeta = adblockListMeta();
 
     const now = new Date();
@@ -407,7 +407,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     const redacted: ScanReportV3 = redactScanReportV3(
       {
         ...preRedactedReport,
-        highlights: buildReportHighlightsV3(preRedactedReport.leadArm)
+        highlights: buildReportHighlightsV3(preRedactedReport.leadArm, canonicalDomain)
       },
       allSentinels
     );

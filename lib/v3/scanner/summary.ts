@@ -206,17 +206,18 @@ export function buildArmSummaryV3(input: {
 export function buildComparisonDeltaV3(
   baseline: ScanArmV3,
   variant: ScanArmV3,
-  axis: ComparisonAxisV3
+  axis: ComparisonAxisV3,
+  canonicalDomain?: string | null
 ): ComparisonDeltaV3 {
   const baseAll = extractAllArmEntitiesV3({
     network: baseline.network,
     cnameCloaks: baseline.cnameCloaks,
-    firstPartyDomain: inferFirstPartySiteDomainV3({ finalUrl: baseline.finalUrl })
+    firstPartyDomain: inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: baseline.finalUrl })
   });
   const variantAll = extractAllArmEntitiesV3({
     network: variant.network,
     cnameCloaks: variant.cnameCloaks,
-    firstPartyDomain: inferFirstPartySiteDomainV3({ finalUrl: variant.finalUrl })
+    firstPartyDomain: inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: variant.finalUrl })
   });
   const baseEntities = new Set(
     baseAll.length > 0 ? baseAll.map((e) => e.entity) : baseline.summary.topEntities.map((e) => e.entity)

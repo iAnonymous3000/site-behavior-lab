@@ -1732,3 +1732,215 @@ test("site page list, corpus KPI cards, evidence tab labels, and phase waterfall
   assert.match(partialReportHtml, /Cookies \(at least 1\)/);
   assert.match(partialReportHtml, /at least 2 req · at least 1 trk/);
 });
+
+test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KPI contributions while new-rule rows show them, and CNAME site input is consistent", async () => {
+  // 1. Old-rule row (no derivedCountsVersion) vs new-rule row (written by indexReport)
+  const { DatabaseSync } = await import("node:sqlite");
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    const { D1ReportIndexStoreV3 } = await import("./v3/storage/report-index");
+    const store = new D1ReportIndexStoreV3({
+      exec: (sql: string) => { sqlite.exec(sql); },
+      run: (sql: string, params: readonly unknown[] = []) => {
+        const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+        return { changes: Number(res.changes ?? 0) };
+      },
+      all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+      first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+    });
+    await store.init();
+
+    // Insert an old-rule row directly without derived_counts_version (simulating pre-H3 row already in D1)
+    sqlite.exec(`INSERT INTO reports (
+      report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+      load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+      tracking_requests, cookies_total, server_side_tagging_endpoints, cname_cloaks_count,
+      fingerprint_kinds_count, network_probe_status, cookies_probe_status, adblock_lists_probe_status,
+      r2_key, report_digest
+    ) VALUES (
+      '20261119-aaaa0000000000000000000000000001', 'oldrule.example', 'https://oldrule.example/',
+      '2026-11-19T12:00:00.000Z', 'corpus', 'us-east', 'desktop', 'ok', 200, 20, 10, 4, 6, 3,
+      2, 3, 2, 'complete', 'complete', 'complete',
+      'v3/reports/20261119-aaaa0000000000000000000000000001.json', '${"c".repeat(64)}'
+    )`);
+
+    const oldRow = await store.getReportMeta("20261119-aaaa0000000000000000000000000001");
+    assert.ok(oldRow);
+    const oldStats = await store.getCorpusOverviewStats();
+    assert.equal(oldStats.sitesWithCnameCloaks, 0, "old-rule row must not contribute to sitesWithCnameCloaks");
+    assert.equal(oldStats.sitesWithServerSideTagging, 0, "old-rule row must not contribute to sitesWithServerSideTagging");
+    assert.equal(oldStats.sitesWithFingerprinting, 0, "old-rule row must not contribute to sitesWithFingerprinting");
+
+    const oldCorpusHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+      initialItems: [oldRow],
+      initialStats: oldStats
+    });
+    assert.doesNotMatch(oldCorpusHtml, /3 CNAME/, "old-rule row must not render CNAME chip");
+    assert.doesNotMatch(oldCorpusHtml, />sGTM</, "old-rule row must not render sGTM chip");
+    assert.doesNotMatch(oldCorpusHtml, /2 FP/, "old-rule row must not render FP chip");
+    assert.match(oldCorpusHtml, /Unknown<\/div><div class="kpiLabel">1st-Party sGTM \/ CAPI/);
+
+    const oldDeepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+      initialItems: [oldRow],
+      initialStats: oldStats
+    });
+    assert.doesNotMatch(oldDeepHtml, /3 CNAME/);
+    assert.doesNotMatch(oldDeepHtml, />sGTM</);
+    assert.doesNotMatch(oldDeepHtml, /2 FP/);
+
+    // Now index a current-rule report with real CNAME, sGTM, and elevated FP
+    const newReport = makeSyntheticReportV3({
+      reportId: "20261126-aaaa0000000000000000000000000002",
+      canonicalDomain: "newrule.example",
+      finalUrl: "https://newrule.example/"
+    });
+    newReport.leadArm.cnameCloaks = [
+      {
+        host: "metrics.newrule.example",
+        cnameChain: ["metrics.newrule.example", "edge.criteo.com"],
+        targetDomain: "criteo.com",
+        entity: {
+          entity: "Criteo",
+          parentOrg: "Criteo",
+          category: "advertising",
+          region: "EU",
+          confidence: "cname-uncloaked",
+          matchedDomain: "criteo.com"
+        },
+        shieldsMatched: true,
+        requestCount: 1
+      }
+    ];
+    newReport.leadArm.beacons = [
+      {
+        platform: "Google Analytics 4",
+        product: "Google Analytics 4",
+        format: "ga4",
+        endpointHost: "metrics.newrule.example",
+        firstPartyEndpoint: true,
+        serverSideTagging: true,
+        events: ["page_view"],
+        scrollDepths: [],
+        identifierCategories: [],
+        consentModeSignals: [],
+        requests: 1,
+        phases: ["passive-load"],
+        complete: true
+      }
+    ];
+    newReport.leadArm.fingerprinting = [
+      {
+        kind: "canvas",
+        count: 1,
+        realms: ["main"],
+        apis: ["canvas2d.toDataURL"],
+        scriptDomains: [],
+        evidence: {}
+      }
+    ];
+    await store.indexReport(newReport, { r2Key: reportBlobKeyV3(newReport.reportId), visibility: "corpus" });
+
+    const newRow = await store.getReportMeta(newReport.reportId);
+    assert.ok(newRow);
+    assert.ok(newRow.derivedCountsVersion, "new-rule row must record derivedCountsVersion");
+    const combinedStats = await store.getCorpusOverviewStats();
+    assert.equal(combinedStats.sitesWithCnameCloaks, 1, "only new-rule row contributes to sitesWithCnameCloaks");
+    assert.equal(combinedStats.sitesWithServerSideTagging, 1, "only new-rule row contributes to sitesWithServerSideTagging");
+    assert.equal(combinedStats.sitesWithFingerprinting, 1, "only new-rule row contributes to sitesWithFingerprinting");
+
+    const newCorpusHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+      initialItems: [newRow],
+      initialStats: combinedStats
+    });
+    assert.match(newCorpusHtml, /1 CNAME/);
+    assert.match(newCorpusHtml, />sGTM</);
+    assert.match(newCorpusHtml, /1 FP/);
+
+    // Site page must also hide old-rule CNAME/sGTM/FP lines while rendering current-rule rows
+    const renderSiteForRow = async (snapshot: typeof oldRow) => {
+      const sitePageMod = loadTsxModule<{
+        default: (props: { params: Promise<{ domain: string }> }) => Promise<import("react").ReactElement>;
+      }>("app/sites/[domain]/page.tsx", {
+        "@/lib/corpus-overview": {
+          entryEligibleForCorpusRollups: () => false,
+          loadCorpusOverview: async () => ({
+            entries: [
+              {
+                id: "2026-11-20-example-com",
+                siteKey: "example.com",
+                domain: "example.com",
+                requestedUrl: "https://example.com/",
+                scannedAt: snapshot.scannedAt,
+                headline: "Contacted 4 third-party domains.",
+                device: "desktop",
+                thirdPartyRequests: 5,
+                trackerRequests: 2,
+                thirdPartyCookies: 1,
+                requestEvidenceComplete: true,
+                cookieEvidenceComplete: true,
+                capped: false,
+                runOutcome: "complete",
+                consentMode: "passive",
+                gpc: false,
+                shieldsMode: "none",
+                reportKind: "corpus",
+                corpusCohort: { id: "v2-r2" },
+                sinceLastScan: null
+              }
+            ]
+          })
+        },
+        "@/lib/report-source": { readStoredReportForId: async () => ({ outcome: "missing" }) },
+        "@/lib/current-scan-cohort": { loadCommittedCorpusStats: async () => ({ sites: 1 }) },
+        "@/lib/v3/public-seed-snapshot": { findSeededV3SiteSnapshot: () => snapshot }
+      });
+      return renderTsxElement(await sitePageMod.default({ params: Promise.resolve({ domain: "example.com" }) }));
+    };
+    const oldSiteHtml = await renderSiteForRow(oldRow);
+    assert.doesNotMatch(oldSiteHtml, /CNAME cloak\(s\)/);
+    assert.doesNotMatch(oldSiteHtml, /1st-party sGTM\/CAPI endpoint\(s\)/);
+    assert.doesNotMatch(oldSiteHtml, /fingerprinting signal\(s\)/);
+    const newSiteHtml = await renderSiteForRow(newRow);
+    assert.match(newSiteHtml, /1 CNAME cloak\(s\)/);
+    assert.match(newSiteHtml, /1 1st-party sGTM\/CAPI endpoint\(s\)/);
+    assert.match(newSiteHtml, /1 fingerprinting signal\(s\)/);
+  } finally {
+    sqlite.close();
+  }
+
+  // 2. Consistent canonicalDomain input to buildComparisonDeltaV3 CNAME rule:
+  //    when finalUrl is on m.shop.example, canonicalDomain="shop.example" must still exclude www.shop.example CNAME.
+  const { buildComparisonDeltaV3 } = await import("./v3/scanner/summary");
+  const base = makeSyntheticReportV3({ canonicalDomain: "shop.example", finalUrl: "https://m.shop.example/" });
+  base.leadArm.finalUrl = "https://m.shop.example/";
+  base.leadArm.network = [];
+  base.leadArm.summary.topEntities = [];
+  base.leadArm.cnameCloaks = [
+    {
+      host: "www.shop.example",
+      cnameChain: ["www.shop.example", "cdn.criteo.com"],
+      targetDomain: "criteo.com",
+      entity: {
+        entity: "Criteo",
+        parentOrg: "Criteo",
+        category: "advertising",
+        region: "EU",
+        confidence: "cname-uncloaked",
+        matchedDomain: "criteo.com"
+      },
+      shieldsMatched: true,
+      requestCount: 1
+    }
+  ];
+  const variant = structuredClone(base.leadArm);
+  variant.armId = "gpc-enabled";
+  variant.cnameCloaks = [];
+  const delta = buildComparisonDeltaV3(base.leadArm, variant, "gpc", "shop.example");
+  assert.deepEqual(
+    delta.entitiesRemoved,
+    [],
+    `www.shop.example must be excluded from CNAME entities when canonicalDomain="shop.example" is passed, got ${JSON.stringify(delta.entitiesRemoved)}`
+  );
+});

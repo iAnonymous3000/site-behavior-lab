@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS reports (
   network_probe_status TEXT,
   cookies_probe_status TEXT,
   adblock_lists_probe_status TEXT,
+  derived_counts_version TEXT,
   r2_key TEXT NOT NULL,
   report_digest TEXT NOT NULL,
   expires_at TEXT

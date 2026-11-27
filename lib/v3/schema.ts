@@ -865,6 +865,16 @@ export type ScanRegionIdV3 = "auto" | "us-east" | "eu-central" | "ap-northeast";
 
 export type IndexedReportVisibilityV3 = "public" | "unlisted" | "corpus";
 
+/** Version tag recorded on index rows whose derived counts (CNAME, sGTM, FP, tracking) used current rules. */
+export const DERIVED_COUNTS_VERSION_V3 = "v3.1";
+
+/** True when an indexed row's derived counts were written under the current rule set. */
+export function hasCurrentDerivedCountsV3(
+  row: Pick<IndexedReportRowV3, "derivedCountsVersion">
+): boolean {
+  return row.derivedCountsVersion === DERIVED_COUNTS_VERSION_V3;
+}
+
 export type IndexedReportRowV3 = {
   reportId: string;
   canonicalDomain: string;
@@ -899,6 +909,7 @@ export type IndexedReportRowV3 = {
   networkProbeStatus?: ProbeCoverageStatus;
   cookiesProbeStatus?: ProbeCoverageStatus;
   adblockListsProbeStatus?: ProbeCoverageStatus;
+  derivedCountsVersion?: string;
   r2Key: string;
   reportDigest: string;
   expiresAt: string | null;
@@ -923,6 +934,7 @@ export type CorpusOverviewStatsV3 = {
   totalReports: number;
   distinctSites: number;
   measuredNetworkSites?: number;
+  derivedCountsCurrentSites?: number;
   medianThirdPartyDomains: number;
   sitesWithKeystrokeLeaks: number;
   sitesWithKeystrokeProbeExercised?: number;

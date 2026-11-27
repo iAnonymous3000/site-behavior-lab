@@ -9,7 +9,7 @@ import {
   loadStaticCorpusSnapshotV3
 } from "@/lib/v3/corpus-snapshot-client";
 import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
-import type { CorpusOverviewStatsV3, IndexedReportRowV3 } from "@/lib/v3/schema";
+import { hasCurrentDerivedCountsV3, type CorpusOverviewStatsV3, type IndexedReportRowV3 } from "@/lib/v3/schema";
 
 const V3_LOCATION = {
   staticExport: STATIC_EXPORT,
@@ -183,7 +183,10 @@ export function DeepCorpusSection({
             <div className={styles.kpiValue}>
               {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
                 ? "Not measured"
-                : stats.distinctSites > 0 && typeof stats.measuredNetworkSites !== "number"
+                : stats.distinctSites > 0 &&
+                    (typeof stats.measuredNetworkSites !== "number" ||
+                      typeof stats.derivedCountsCurrentSites !== "number" ||
+                      stats.derivedCountsCurrentSites === 0)
                   ? "Unknown"
                   : stats.sitesWithServerSideTagging}
             </div>
@@ -191,8 +194,11 @@ export function DeepCorpusSection({
             <div className={styles.kpiSub}>
               {stats.distinctSites > 0 && stats.measuredNetworkSites === 0
                 ? "Not measured"
-                : stats.distinctSites > 0 && typeof stats.measuredNetworkSites !== "number"
-                  ? "Coverage status unknown"
+                : stats.distinctSites > 0 &&
+                    (typeof stats.measuredNetworkSites !== "number" ||
+                      typeof stats.derivedCountsCurrentSites !== "number" ||
+                      stats.derivedCountsCurrentSites === 0)
+                  ? "Needs current-rule index"
                   : `${stats.sitesWithCnameCloaks} CNAME-cloaked`}
             </div>
           </div>
@@ -293,9 +299,10 @@ export function DeepCorpusSection({
                   </span>
                 </div>
                 {(row.keystrokeLeaksCount > 0 ||
-                  row.cnameCloaksCount > 0 ||
-                  row.serverSideTaggingEndpoints > 0 ||
-                  row.fingerprintKindsCount > 0) && (
+                  (hasCurrentDerivedCountsV3(row) &&
+                    (row.cnameCloaksCount > 0 ||
+                      row.serverSideTaggingEndpoints > 0 ||
+                      row.fingerprintKindsCount > 0))) && (
                   <div className={styles.chipsRow} style={{ marginTop: 8 }}>
                     {row.keystrokeLeaksCount > 0 && (
                       <span className={`${styles.chip} ${styles.chipLoud}`}>
@@ -303,13 +310,13 @@ export function DeepCorpusSection({
                         {row.keystrokeLeaksCount === 1 ? "transmission" : "transmissions"}
                       </span>
                     )}
-                    {row.cnameCloaksCount > 0 && (
+                    {hasCurrentDerivedCountsV3(row) && row.cnameCloaksCount > 0 && (
                       <span className={`${styles.chip} ${styles.chipWarn}`}>{row.cnameCloaksCount} CNAME</span>
                     )}
-                    {row.serverSideTaggingEndpoints > 0 && (
+                    {hasCurrentDerivedCountsV3(row) && row.serverSideTaggingEndpoints > 0 && (
                       <span className={`${styles.chip} ${styles.chipWarn}`}>sGTM</span>
                     )}
-                    {row.fingerprintKindsCount > 0 && (
+                    {hasCurrentDerivedCountsV3(row) && row.fingerprintKindsCount > 0 && (
                       <span className={`${styles.chip} ${styles.chipInfo}`}>{row.fingerprintKindsCount} FP</span>
                     )}
                   </div>

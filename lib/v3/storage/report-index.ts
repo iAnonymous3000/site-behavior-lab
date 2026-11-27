@@ -16,6 +16,7 @@ import { reportV3Digest } from "../redaction";
 import { extractAllArmEntitiesV3 } from "../scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
+  DERIVED_COUNTS_VERSION_V3,
   filterTrackingCnameCloaksV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
@@ -114,6 +115,7 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     network_probe_status TEXT,
     cookies_probe_status TEXT,
     adblock_lists_probe_status TEXT,
+    derived_counts_version TEXT,
     r2_key TEXT NOT NULL,
     report_digest TEXT NOT NULL,
     expires_at TEXT
@@ -183,6 +185,11 @@ export class D1ReportIndexStoreV3 {
     } catch {
       // Column already exists.
     }
+    try {
+      await this.db.exec(`ALTER TABLE reports ADD COLUMN derived_counts_version TEXT`);
+    } catch {
+      // Column already exists.
+    }
   }
 
   async indexReport(
@@ -232,8 +239,9 @@ export class D1ReportIndexStoreV3 {
           beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
           fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
           network_probe_status, cookies_probe_status, adblock_lists_probe_status,
+          derived_counts_version,
           r2_key, report_digest, expires_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           report.reportId,
           report.canonicalDomain.toLowerCase(),
@@ -268,6 +276,7 @@ export class D1ReportIndexStoreV3 {
           report.leadArm.probes.network.status,
           report.leadArm.probes.cookies.status,
           adblockListsStatus,
+          DERIVED_COUNTS_VERSION_V3,
           meta.r2Key,
           digest,
           meta.expiresAt ?? null
@@ -413,9 +422,18 @@ export class D1ReportIndexStoreV3 {
       params.push(filters.minThirdPartyDomains);
     }
     if (filters.hasKeystrokeLeaks) clauses.push(`r.keystroke_leaks_count > 0`);
-    if (filters.hasCnameCloaks) clauses.push(`r.cname_cloaks_count > 0`);
-    if (filters.hasServerSideTagging) clauses.push(`r.server_side_tagging_endpoints > 0`);
-    if (filters.hasFingerprinting) clauses.push(`r.fingerprint_kinds_count > 0`);
+    if (filters.hasCnameCloaks) {
+      clauses.push(`r.cname_cloaks_count > 0 AND r.derived_counts_version = ?`);
+      params.push(DERIVED_COUNTS_VERSION_V3);
+    }
+    if (filters.hasServerSideTagging) {
+      clauses.push(`r.server_side_tagging_endpoints > 0 AND r.derived_counts_version = ?`);
+      params.push(DERIVED_COUNTS_VERSION_V3);
+    }
+    if (filters.hasFingerprinting) {
+      clauses.push(`r.fingerprint_kinds_count > 0 AND r.derived_counts_version = ?`);
+      params.push(DERIVED_COUNTS_VERSION_V3);
+    }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const orderBy =
@@ -539,15 +557,23 @@ export class D1ReportIndexStoreV3 {
          (SELECT COUNT(*) FROM reports WHERE visibility IN ('public', 'corpus')) AS total_reports,
          COUNT(*) AS distinct_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' THEN 1 ELSE 0 END) AS measured_network_sites,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS derived_current_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND keystroke_fields_typed > 0 THEN 1 ELSE 0 END) AS ks_tested,
-         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
-         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
-         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
-       FROM latest`
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
+       FROM latest`,
+      [
+        DERIVED_COUNTS_VERSION_V3,
+        DERIVED_COUNTS_VERSION_V3,
+        DERIVED_COUNTS_VERSION_V3,
+        DERIVED_COUNTS_VERSION_V3
+      ]
     );
 
     const measuredNetworkSites = Number(totals?.measured_network_sites ?? 0);
+    const derivedCountsCurrentSites = Number(totals?.derived_current_sites ?? 0);
     const medianRow =
       measuredNetworkSites > 0
         ? await this.db.first<{ third_party_domains: number }>(
@@ -581,6 +607,7 @@ export class D1ReportIndexStoreV3 {
       totalReports: Number(totals?.total_reports ?? 0),
       distinctSites: Number(totals?.distinct_sites ?? 0),
       measuredNetworkSites,
+      derivedCountsCurrentSites,
       medianThirdPartyDomains,
       sitesWithKeystrokeLeaks: Number(totals?.ks ?? 0),
       sitesWithKeystrokeProbeExercised: Number(totals?.ks_tested ?? 0),
@@ -860,6 +887,9 @@ function mapRow(r: Record<string, unknown>): IndexedReportRowV3 {
       : {}),
     ...(typeof r.adblock_lists_probe_status === "string"
       ? { adblockListsProbeStatus: r.adblock_lists_probe_status as ProbeCoverageStatus }
+      : {}),
+    ...(typeof r.derived_counts_version === "string"
+      ? { derivedCountsVersion: r.derived_counts_version }
       : {}),
     r2Key: String(r.r2_key),
     reportDigest: String(r.report_digest),
