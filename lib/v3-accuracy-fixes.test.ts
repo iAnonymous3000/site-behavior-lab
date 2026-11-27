@@ -1867,6 +1867,77 @@ test("consent verification records click time with settle window on delayed-upda
   );
 });
 
+test("listener attribution loss alone leaves v3 fingerprinting complete, while canvas bounds mark it partial", async (t) => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    if (req.url === "/canvas-bounded") {
+      res.end(`<!doctype html><html><head><title>Canvas Bounded Fixture</title></head><body>
+        <h1>Canvas Bounded Fixture</h1>
+        <script>
+          for (let i = 0; i < 270; i++) {
+            const c = document.createElement("canvas");
+            c.width = 40;
+            c.height = 20;
+            const ctx = c.getContext("2d");
+            if (ctx) ctx.fillText("s" + i, 2, 12);
+          }
+        </script>
+      </body></html>`);
+      return;
+    }
+    res.end(`<!doctype html><html><head><title>Listener Attribution Saturated Fixture</title></head><body>
+      <h1>Listener Attribution Saturated Fixture</h1>
+      <script>
+        function recurse(depth) {
+          if (depth > 0) return recurse(depth - 1);
+          window.addEventListener("mousemove", function () {});
+        }
+        setTimeout(function () { recurse(560); }, 0);
+      </script>
+    </body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+
+  const listenerOnlyReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 350, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(
+    listenerOnlyReport.leadArm.probes.fingerprinting.status,
+    "complete",
+    `listener attribution loss alone must leave v3 fingerprinting complete, got ${JSON.stringify(listenerOnlyReport.leadArm.probes.fingerprinting)}`
+  );
+
+  const canvasBoundedReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/canvas-bounded`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 350, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(
+    canvasBoundedReport.leadArm.probes.fingerprinting.status,
+    "partial",
+    `canvas evidence bound must still mark v3 fingerprinting partial, got ${JSON.stringify(canvasBoundedReport.leadArm.probes.fingerprinting)}`
+  );
+  assert.equal(canvasBoundedReport.leadArm.probes.fingerprinting.reason, "observer-summary-withheld");
+});
+
+
 
 
 

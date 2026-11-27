@@ -748,6 +748,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     );
     const unreadWorkerRealms = refFp ? Math.max(0, refFp.attemptedWorkerRealms - refFp.readableWorkerRealms) : 0;
     const unobservedServiceWorkers = serviceWorkers.length;
+    const canvasWithheldFrames = refFp
+      ? refFp.canvasEvidenceBoundedFrames + refFp.canvasFontEvidenceBoundedFrames
+      : 0;
     if (!refFp) {
       probes.fingerprinting = { status: "partial", reason: "observer-read-timeout" };
     } else if (unreadWorkerRealms > 0 || unobservedServiceWorkers > 0) {
@@ -758,13 +761,13 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           unreadWorkerRealms +
           unobservedServiceWorkers +
           Math.max(0, refFp.attemptedFrames - refFp.readableFrames) +
-          refFp.summaryWithheldFrames
+          canvasWithheldFrames
       };
-    } else if (refFp.readableFrames < refFp.attemptedFrames || refFp.summaryWithheldFrames > 0) {
+    } else if (refFp.readableFrames < refFp.attemptedFrames || canvasWithheldFrames > 0) {
       probes.fingerprinting = {
         status: "partial",
-        reason: refFp.summaryWithheldFrames > 0 ? "observer-summary-withheld" : "unreadable-frame",
-        omittedCount: Math.max(0, refFp.attemptedFrames - refFp.readableFrames) + refFp.summaryWithheldFrames
+        reason: canvasWithheldFrames > 0 ? "observer-summary-withheld" : "unreadable-frame",
+        omittedCount: Math.max(0, refFp.attemptedFrames - refFp.readableFrames) + canvasWithheldFrames
       };
     } else if (collected.droppedFingerprintEvents > 0) {
       probes.fingerprinting = {
