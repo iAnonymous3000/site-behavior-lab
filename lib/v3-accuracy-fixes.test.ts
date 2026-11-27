@@ -2585,6 +2585,155 @@ test("Brave Shields arm blocks filter-listed requests made from a dedicated work
   assert.equal(delta.thirdPartyDomainsDelta, -1);
 });
 
+test("consent detection searches past non-reject CMP matches, keeps matched CMP banners detected, and clicks Disagree and Disagree to all", async (t) => {
+  let activeCase: "second-match" | "save-only-cmp" | "generic-disagree" | "disagree-two-layer" = "second-match";
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    if (activeCase === "second-match") {
+      // Quantcast Choice rule matches button[mode='secondary']; first visible match is "More Options" (non-reject),
+      // second visible match is "Disagree" (real reject).
+      res.end(`<!doctype html><html><body>
+        <h1>Second-Match CMP Fixture</h1>
+        <div class="qc-cmp2-summary-buttons">
+          <button mode="primary" style="width:140px;height:40px;">Agree</button>
+          <button mode="secondary" style="width:140px;height:40px;">More Options</button>
+          <button mode="secondary" style="width:140px;height:40px;">Disagree</button>
+        </div>
+      </body></html>`);
+      return;
+    }
+    if (activeCase === "save-only-cmp") {
+      // Quantcast Choice rule matches button[mode='secondary'] whose label is "Save" (dropped as non-reject, not settings).
+      // Banner must still stay detected=true because the CMP rule matched it.
+      res.end(`<!doctype html><html><body>
+        <h1>Save-Only CMP Fixture</h1>
+        <div class="qc-cmp2-summary-buttons">
+          <button mode="secondary" style="width:140px;height:40px;">Save</button>
+        </div>
+      </body></html>`);
+      return;
+    }
+    if (activeCase === "generic-disagree") {
+      // Generic fallback banner with layer-1 "Disagree" button
+      res.end(`<!doctype html><html><body>
+        <h1>Generic Disagree Fixture</h1>
+        <div id="cookie-banner" role="dialog" style="padding:16px;">
+          <p>We use cookies and privacy preferences on this site.</p>
+          <button id="btn-agree" style="width:140px;height:40px;">Agree</button>
+          <button id="btn-disagree" style="width:140px;height:40px;">Disagree</button>
+        </div>
+      </body></html>`);
+      return;
+    }
+    // Generic banner with layer-1 "Cookie Settings" and layer-2 "Disagree to all"
+    res.end(`<!doctype html><html><body>
+      <h1>Disagree Two-Layer Fixture</h1>
+      <div id="cookie-banner" role="dialog" style="padding:16px;">
+        <p>We use cookies and privacy preferences on this site.</p>
+        <button id="btn-accept" style="width:140px;height:40px;">Accept All</button>
+        <button id="btn-settings" style="width:140px;height:40px;">Cookie Settings</button>
+      </div>
+      <div id="layer2" style="display:none;padding:16px;">
+        <button id="btn-disagree-all" style="width:160px;height:40px;">Disagree to all</button>
+      </div>
+      <script>
+        document.getElementById("btn-settings").addEventListener("click", () => {
+          document.getElementById("layer2").style.display = "block";
+        });
+      </script>
+    </body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const baseUrl = `http://127.0.0.1:${addr.port}/`;
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  // (b) CMP reject selector with a non-reject first match still finds the real reject match behind it
+  activeCase = "second-match";
+  const secondMatchReport = await scanSiteV3(
+    {
+      url: baseUrl,
+      consentMode: "reject-all",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(secondMatchReport.leadArm.consent.banner.detected, true);
+  assert.equal(secondMatchReport.leadArm.consent.banner.cmp, "Quantcast Choice");
+  assert.equal(
+    secondMatchReport.leadArm.consent.banner.hasFirstLayerReject,
+    true,
+    "real reject match behind a non-reject button matching the same CMP selector must be found"
+  );
+  assert.equal(secondMatchReport.leadArm.consent.interaction.clicked, true);
+  assert.equal(secondMatchReport.leadArm.consent.interaction.layer, 1);
+  assert.equal(secondMatchReport.leadArm.consent.interaction.matchedText, "Disagree");
+
+  // (c) Matched CMP banner whose only reject selector button is filtered out stays detected=true
+  activeCase = "save-only-cmp";
+  const saveOnlyReport = await scanSiteV3(
+    {
+      url: baseUrl,
+      consentMode: "reject-all",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(
+    saveOnlyReport.leadArm.consent.banner.detected,
+    true,
+    "matched CMP banner must stay detected=true even when its matched reject button is filtered out"
+  );
+  assert.equal(saveOnlyReport.leadArm.consent.banner.cmp, "Quantcast Choice");
+  assert.equal(saveOnlyReport.leadArm.consent.banner.hasFirstLayerReject, false);
+  assert.equal(saveOnlyReport.leadArm.consent.interaction.clicked, false);
+
+  // (a1) Generic layer-1 "Disagree" is clicked as reject-all
+  activeCase = "generic-disagree";
+  const genericDisagreeReport = await scanSiteV3(
+    {
+      url: baseUrl,
+      consentMode: "reject-all",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(genericDisagreeReport.leadArm.consent.banner.detected, true);
+  assert.equal(genericDisagreeReport.leadArm.consent.banner.hasFirstLayerReject, true);
+  assert.equal(genericDisagreeReport.leadArm.consent.interaction.clicked, true);
+  assert.equal(genericDisagreeReport.leadArm.consent.interaction.layer, 1);
+  assert.equal(genericDisagreeReport.leadArm.consent.interaction.matchedText, "Disagree");
+
+  // (a2) Second-layer "Disagree to all" is clicked as reject-all
+  activeCase = "disagree-two-layer";
+  const disagreeAllReport = await scanSiteV3(
+    {
+      url: baseUrl,
+      consentMode: "reject-all",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(disagreeAllReport.leadArm.consent.banner.detected, true);
+  assert.equal(disagreeAllReport.leadArm.consent.interaction.clicked, true);
+  assert.equal(disagreeAllReport.leadArm.consent.interaction.layer, 2);
+  assert.equal(disagreeAllReport.leadArm.consent.interaction.matchedText, "Disagree to all");
+});
+
 
 
 

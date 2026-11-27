@@ -1343,22 +1343,33 @@ async function runConsentPhaseInPage(
 
           for (const rule of arg.rules) {
             const a = findFirst(rule.accept);
-            const r = findFirst(rule.reject);
             const s = findFirst(rule.settings);
-            if (a || r || s) {
+            let anyRejectSelectorVisible = false;
+            let realReject: { el: HTMLElement; selector: string; text: string } | null = null;
+            let settingsFromReject: { el: HTMLElement; selector: string; text: string } | null = null;
+            for (const sel of rule.reject) {
+              for (const el of queryAllRoots(sel)) {
+                if (!isVisible(el)) continue;
+                anyRejectSelectorVisible = true;
+                const text = buttonLabel(el);
+                if (text && NON_REJECT_LABEL_RE.test(text)) {
+                  if (!settingsFromReject && SETTINGS_LABEL_RE.test(text)) {
+                    settingsFromReject = { el, selector: sel, text };
+                  }
+                  continue;
+                }
+                realReject = { el, selector: sel, text };
+                break;
+              }
+              if (realReject) break;
+            }
+            if (a || anyRejectSelectorVisible || s) {
               cmp = rule.cmp;
               matchedRule = rule;
               if (a) acceptMatch = a;
-              if (r) {
-                if (r.text && NON_REJECT_LABEL_RE.test(r.text)) {
-                  if (!s && SETTINGS_LABEL_RE.test(r.text)) {
-                    settingsMatch = r;
-                  }
-                } else {
-                  rejectMatch = r;
-                }
-              }
+              if (realReject) rejectMatch = realReject;
               if (s) settingsMatch = s;
+              else if (settingsFromReject) settingsMatch = settingsFromReject;
               break;
             }
           }
@@ -1384,7 +1395,7 @@ async function runConsentPhaseInPage(
             }
           }
 
-          const detected = Boolean(acceptMatch || rejectMatch || settingsMatch);
+          const detected = Boolean(matchedRule || acceptMatch || rejectMatch || settingsMatch);
 
           let clicked = false;
           let layer: 1 | 2 | null = null;
