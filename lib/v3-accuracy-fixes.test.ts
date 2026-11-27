@@ -2504,6 +2504,87 @@ test("scanned page cannot connect to the browser's live DevTools debugger WebSoc
   assert.equal(finalProbe.httpFetchBlocked, true, "page must not be able to read /json/version cross-origin");
 });
 
+test("Brave Shields arm blocks filter-listed requests made from a dedicated worker", async (t) => {
+  let trackerHits = 0;
+  const trackerServer = http.createServer((req, res) => {
+    if (req.url === "/fbevents.js") {
+      trackerHits += 1;
+      res.writeHead(200, {
+        "Content-Type": "application/javascript; charset=utf-8",
+        "Access-Control-Allow-Origin": "*"
+      });
+      res.end("window.__fbWorkerTest = true;");
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise<void>((resolve) => trackerServer.listen(0, "127.0.0.1", resolve));
+  const trackerAddr = trackerServer.address();
+  assert.ok(trackerAddr && typeof trackerAddr !== "string");
+  const trackerUrl = `http://localhost:${trackerAddr.port}/fbevents.js`;
+
+  const pageServer = http.createServer((req, res) => {
+    if (req.url === "/worker.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(`fetch(${JSON.stringify(trackerUrl)}).then(() => postMessage("loaded"), () => postMessage("blocked"));`);
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><head><title>Shields Worker Fixture</title></head><body>
+      <h1>Shields Worker Fixture</h1>
+      <script>
+        const w = new Worker("/worker.js");
+        w.onmessage = (e) => { window.__workerResult = e.data; };
+      </script>
+    </body></html>`);
+  });
+  await new Promise<void>((resolve) => pageServer.listen(0, "127.0.0.1", resolve));
+  const pageAddr = pageServer.address();
+  assert.ok(pageAddr && typeof pageAddr !== "string");
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => pageServer.close(() => resolve()));
+    await new Promise<void>((resolve) => trackerServer.close(() => resolve()));
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${pageAddr.port}/`,
+      comparisons: ["shields-standard"],
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 600,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(trackerHits, 1, `expected Shields arm to block worker request so trackerHits === 1, got ${trackerHits}`);
+  const baseReq = report.leadArm.network.find((r) => r.url.includes("/fbevents.js"));
+  assert.ok(baseReq, "baseline arm must capture worker request to /fbevents.js");
+  assert.equal(baseReq.initiator?.workerType, "dedicated");
+  assert.equal(baseReq.shields.blocked, false);
+
+  const shieldsArm = report.comparisonArms.find((a) => a.armId === "shields-standard");
+  assert.ok(shieldsArm, "shields-standard arm must exist");
+  assert.equal(shieldsArm.loadOutcome, "ok");
+  assert.equal(shieldsArm.summary.thirdPartyDomains, 0, "blocked worker tracker host must not count as contacted 3P domain");
+  const blockedReq = shieldsArm.network.find((r) => r.url.includes("/fbevents.js"));
+  assert.ok(blockedReq, "shields-standard arm must record attempted worker request");
+  assert.equal(blockedReq.initiator?.workerType, "dedicated", "blocked request must be attributed to dedicated worker");
+  assert.equal(blockedReq.shields.blocked, true, "shields-standard arm must mark worker request as blocked");
+  const delta = report.comparisons.find((c) => c.variantArmId === "shields-standard");
+  assert.ok(delta, "shields-standard comparison delta should be emitted when worker request is blocked");
+  assert.ok(delta.shieldsBlockedCount >= 1);
+  assert.equal(delta.thirdPartyDomainsDelta, -1);
+});
+
 
 
 
