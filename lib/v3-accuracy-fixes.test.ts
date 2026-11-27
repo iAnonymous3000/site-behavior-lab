@@ -1140,6 +1140,7 @@ test("comparison arms keep their intervention labels when the lead arm uses a co
       <div id="cookie-banner" role="dialog">
         <p>We use cookies and privacy settings on this page.</p>
         <button id="accept-all" type="button" style="width:120px;height:36px">Accept All</button>
+        <button id="reject-all" type="button" style="width:120px;height:36px">Reject All</button>
       </div>
     </body></html>`);
   });
@@ -1173,6 +1174,30 @@ test("comparison arms keep their intervention labels when the lead arm uses a co
     assert.ok(gpcArm, "expected gpc-enabled comparison arm");
     assert.equal(shieldsArm.label, "Brave Shields (Standard)");
     assert.equal(gpcArm.label, "Global Privacy Control (Sec-GPC: 1)");
+
+    const rejectReport = await scanSiteV3(
+      {
+        url: baseUrl,
+        consentMode: "reject-all",
+        comparisons: ["shields-standard", "gpc"],
+        scrollCheck: false,
+        activeInputProbe: false,
+        policyCheck: false
+      },
+      {
+        allowLoopbackFixture: true,
+        passiveDwellMs: 250,
+        resolveCnameChain: async () => ({ chain: [], terminated: true })
+      }
+    );
+
+    assert.equal(rejectReport.leadArm.label, "Consent: Reject All clicked");
+    const rejectShieldsArm = rejectReport.comparisonArms.find((a) => a.armId === "shields-standard");
+    const rejectGpcArm = rejectReport.comparisonArms.find((a) => a.armId === "gpc-enabled");
+    assert.ok(rejectShieldsArm, "expected shields-standard comparison arm on reject-all lead");
+    assert.ok(rejectGpcArm, "expected gpc-enabled comparison arm on reject-all lead");
+    assert.equal(rejectShieldsArm.label, "Brave Shields (Standard)");
+    assert.equal(rejectGpcArm.label, "Global Privacy Control (Sec-GPC: 1)");
   } finally {
     await closeSharedBrowserV3();
     await new Promise<void>((resolve) => server.close(() => resolve()));
