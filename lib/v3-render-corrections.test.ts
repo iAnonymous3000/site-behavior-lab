@@ -49,16 +49,16 @@ test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched sca
     {
       ...current.leadArm.network[1],
       id: 3,
-      domain: "static.criteo.net",
-      registrableDomain: "criteo.net",
-      url: "https://static.criteo.net/js/ld/ld.js",
+      domain: "static.adnetwork.example",
+      registrableDomain: "adnetwork.example",
+      url: "https://static.adnetwork.example/js/ld/ld.js",
       entity: {
-        entity: "Criteo",
-        parentOrg: "Criteo",
+        entity: "Example Ad Network",
+        parentOrg: "Example Ad Corp",
         category: "advertising",
         region: "EU",
         confidence: "curated",
-        matchedDomain: "criteo.net"
+        matchedDomain: "adnetwork.example"
       }
     }
   ];
@@ -74,7 +74,7 @@ test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched sca
   assert.equal(versionDiff.regressions.length, 0);
   assert.equal(versionDiff.improvements.length, 0);
 
-  // Filter list digest mismatch affects only list-based comparisons.
+  // Filter list digest mismatch affects only CNAME comparability (no separate "lists" family).
   const listChanged = makeSyntheticReportV3({
     reportId: "20261126-33333333333333333333333333333333",
     scannedAt: "2026-11-26T13:00:00.000Z"
@@ -82,9 +82,11 @@ test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched sca
   listChanged.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
   const listDiff = diffScanReportsV3(current, listChanged);
   assert.equal(listDiff.comparability.status, "partial");
-  assert.equal(listDiff.comparability.families.lists.status, "insufficient-evidence");
-  assert.ok(listDiff.comparability.families.lists.reasons.some((r) => /not comparable/i.test(r) && /filter lists/i.test(r)));
+  assert.equal("lists" in listDiff.comparability.families, false);
+  assert.equal(listDiff.comparability.families.cname.status, "insufficient-evidence");
+  assert.ok(listDiff.comparability.families.cname.reasons.some((r) => /not comparable/i.test(r) && /filter lists/i.test(r)));
   assert.equal(listDiff.comparability.families.network.status, "comparable");
+  assert.equal(listDiff.regressions.length, 0);
 
   // Entity catalog digest mismatch affects only entity-based families (entities, cname, policy).
   const catalogChanged = makeSyntheticReportV3({
@@ -1332,25 +1334,35 @@ test("digest mismatches scope comparability to list-based or entity-based famili
     reportId: "20261126-77770000000000000000000000000001",
     scannedAt: "2026-11-26T10:00:00.000Z"
   });
+  base.leadArm.policy = {
+    url: "https://shop.example/privacy",
+    language: "en",
+    textLength: 4000,
+    fromIframe: false,
+    claims: [],
+    mentionedEntities: ["Google Analytics"],
+    unmentionedEntities: []
+  };
   const next = makeSyntheticReportV3({
     reportId: "20261126-77770000000000000000000000000002",
     scannedAt: "2026-11-26T11:00:00.000Z"
   });
+  next.leadArm.policy = structuredClone(base.leadArm.policy);
   next.leadArm.network = [
     ...next.leadArm.network,
     {
       ...next.leadArm.network[1],
       id: 3,
-      domain: "static.criteo.net",
-      registrableDomain: "criteo.net",
-      url: "https://static.criteo.net/js/ld/ld.js",
+      domain: "static.adnetwork.example",
+      registrableDomain: "adnetwork.example",
+      url: "https://static.adnetwork.example/js/ld/ld.js",
       entity: {
-        entity: "Criteo",
-        parentOrg: "Criteo",
+        entity: "Example Ad Network",
+        parentOrg: "Example Ad Corp",
         category: "advertising",
         region: "EU",
         confidence: "curated",
-        matchedDomain: "criteo.net"
+        matchedDomain: "adnetwork.example"
       }
     }
   ];
@@ -1368,16 +1380,59 @@ test("digest mismatches scope comparability to list-based or entity-based famili
   assert.doesNotMatch(versionMd, /\| Metric \| Delta \|/, "diff Markdown must hide metric table when whole pair is not comparable");
   assert.doesNotMatch(versionMd, /\*\*Entities added:\*\*/, "diff Markdown must hide Entities added when whole pair is not comparable");
 
-  // 2. Filter-list digest mismatch affects ONLY list-based comparisons; network/entities/cname/keystrokes stay comparable.
-  const listChanged = structuredClone(next);
+  // 2. Filter-list digest mismatch affects ONLY CNAME comparability (no separate "lists" family);
+  //    CNAME delta prints as Not comparable in Markdown and nowhere as a number, other deltas print, and regressions=0.
+  const listChanged = structuredClone(base);
+  listChanged.reportId = "20261126-77770000000000000000000000000003";
+  listChanged.scannedAt = "2026-11-26T11:30:00.000Z";
   listChanged.provenance.engineVersions.filterListsDigest = "lists-digest-new";
+  listChanged.leadArm.cnameCloaks = [
+    {
+      host: "metrics.shop.example",
+      cnameChain: ["metrics.shop.example", "edge.analytics.example"],
+      targetDomain: "analytics.example",
+      entity: {
+        entity: "Google Analytics",
+        parentOrg: "Alphabet",
+        category: "analytics",
+        region: "US",
+        confidence: "cname-uncloaked",
+        matchedDomain: "analytics.example"
+      },
+      shieldsMatched: true,
+      requestCount: 1
+    }
+  ];
+  listChanged.leadArm.summary.cnameCloaksCount = 1;
   const listDiff = diffScanReportsV3(base, listChanged);
   assert.equal(listDiff.comparability.status, "partial", `expected partial comparability on filter-list change, got ${listDiff.comparability.status}`);
   assert.equal(listDiff.comparability.reasons.length, 0);
-  assert.equal((listDiff.comparability.families as Record<string, { status: string }>).lists?.status, "insufficient-evidence");
+  assert.equal("lists" in listDiff.comparability.families, false, "diff must not include a separate lists family");
+  assert.deepEqual(
+    listDiff.comparability.insufficientEvidence.map((i) => i.family),
+    ["cname"],
+    `only cname should be not comparable on a filter-list-only change, got ${JSON.stringify(listDiff.comparability.insufficientEvidence)}`
+  );
+  assert.equal(listDiff.comparability.families.cname.status, "insufficient-evidence");
   assert.equal(listDiff.comparability.families.network.status, "comparable");
-  assert.equal(listDiff.comparability.families.cname.status, "comparable");
+  assert.equal(listDiff.comparability.families.entities.status, "comparable");
   assert.equal(listDiff.comparability.families.fingerprinting.status, "comparable");
+  assert.equal(listDiff.regressions.length, 0, "filter-list-only change must suppress CNAME regression and yield 0 regressions");
+  const listMd = formatDiffMarkdownV3(listDiff);
+  assert.match(listMd, /\| Metric \| Delta \|/, "other metric deltas remain visible on a filter-list-only change");
+  assert.match(listMd, /\| CNAME cloaks \| Not comparable \|/, "Markdown CNAME row must print Not comparable when cname family is not comparable");
+  assert.doesNotMatch(listMd, /\| CNAME cloaks \| [+-]?\d+ \|/, "Markdown CNAME row must not print numeric delta when cname family is not comparable");
+  const listHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+    domain: "shop.example",
+    history: [
+      makeIndexedRowV3({ reportId: listChanged.reportId, scannedAt: listChanged.scannedAt }),
+      makeIndexedRowV3({ reportId: base.reportId, scannedAt: base.scannedAt })
+    ],
+    initialDiff: listDiff
+  });
+  assert.match(listHtml, /3P Domains Δ/);
+  assert.match(listHtml, /<strong>CNAME uncloaking:<\/strong>/);
+  assert.doesNotMatch(listHtml, /CNAME cloaks.*[+-]?\d+/i);
 
   // 3. Entity-catalog digest mismatch affects ONLY entity-based families (entities, cname, policy);
   //    network/lists/fingerprinting stay comparable, and entity lists/chips are hidden in UI and Markdown.
@@ -2096,9 +2151,9 @@ test("requests tab, probe coverage lists, watch-diff reasons, and family labels 
     ],
     initialDiff: partialDiff
   });
-  assert.doesNotMatch(historyHtml, /<strong>keystrokes:<\/strong>|<strong>lists:<\/strong>|<strong>network:<\/strong>/);
+  assert.doesNotMatch(historyHtml, /<strong>keystrokes:<\/strong>|<strong>cname:<\/strong>|<strong>network:<\/strong>/);
   assert.match(historyHtml, /<strong>The typing test:<\/strong>/);
-  assert.match(historyHtml, /<strong>Tracker filter lists:<\/strong>/);
+  assert.match(historyHtml, /<strong>CNAME uncloaking:<\/strong>/);
 
   const versionPrev = makeSyntheticReportV3({ reportId: "20261120-55550000000000000000000000000003" });
   versionPrev.provenance.scannerVersion = "sbl-v3.0.0";

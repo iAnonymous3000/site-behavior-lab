@@ -48,7 +48,6 @@ const ALL_DIFF_FAMILIES: readonly DiffFamilyNameV3[] = [
   "fingerprinting",
   "consent",
   "network",
-  "lists",
   "entities",
   "policy"
 ];
@@ -240,15 +239,17 @@ export function evaluateDiffComparabilityV3(
       : null;
   const listUnavailableReasons: string[] = [];
   if (isAdblockListsUnavailableV3(prevArm)) {
-    listUnavailableReasons.push("Insufficient evidence for filter lists: the filter engine was unavailable in the baseline visit.");
+    listUnavailableReasons.push("Insufficient evidence for CNAME uncloaking: the filter engine was unavailable in the baseline visit.");
   }
   if (isAdblockListsUnavailableV3(currArm)) {
-    listUnavailableReasons.push("Insufficient evidence for filter lists: the filter engine was unavailable in the current visit.");
+    listUnavailableReasons.push("Insufficient evidence for CNAME uncloaking: the filter engine was unavailable in the current visit.");
   }
 
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {
     keystrokes: evaluateKeystrokeComparability(prevArm, currArm),
     cname: [
+      ...(filterListsChangedReason ? [filterListsChangedReason] : []),
+      ...listUnavailableReasons,
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
       ...evaluateProbePair("CNAME uncloaking", prevArm.probes.cname, currArm.probes.cname)
     ],
@@ -262,12 +263,6 @@ export function evaluateDiffComparabilityV3(
     network: [
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...evaluateProbePair("network", prevArm.probes.network, currArm.probes.network)
-    ],
-    lists: [
-      ...(filterListsChangedReason ? [filterListsChangedReason] : []),
-      ...listUnavailableReasons,
-      ...(scrollMismatchReason ? [scrollMismatchReason] : []),
-      ...evaluateProbePair("network (required for filter-list matching)", prevArm.probes.network, currArm.probes.network)
     ],
     entities: [
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
