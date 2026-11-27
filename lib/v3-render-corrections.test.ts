@@ -2270,11 +2270,14 @@ test("reader text replaces leftover keystroke, probe, Root Cause, n/t, and basel
   assert.doesNotMatch(impDiff.improvements.join(" "), /keystroke/i);
   assert.match(impDiff.improvements.join(" "), /Pre-submission typing test transmissions dropped from 1 to 0/);
 
-  // 3. CLI help exit-3 line must cover any check or baseline comparison
+  // 3. CLI help exit-3 line must state that --fail-on-insufficient-evidence applies with --diff while --fail-on checks already exit 3 on incomplete evidence
   let helpOut = "";
   const helpCode = await runSblCli(["--help"], { stdout: (s) => { helpOut += s; } });
   assert.equal(helpCode, 0);
-  assert.match(helpOut, /--fail-on-insufficient-evidence\s+Exit with code 3 when a check or baseline comparison lacks comparable evidence/);
+  assert.match(
+    helpOut,
+    /--fail-on-insufficient-evidence\s+With --diff, exit with code 3 when the baseline comparison lacks comparable evidence \(--fail-on checks already exit 3 on incomplete evidence\)/
+  );
 
   // 4. Markdown formatter must not say "Root Cause" or "n/t"
   const untested = makeSyntheticReportV3();
