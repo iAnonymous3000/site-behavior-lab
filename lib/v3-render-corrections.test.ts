@@ -2849,3 +2849,102 @@ test("derived counts drift guard pins CNAME, sGTM, FP, and tracking counts for D
     close();
   }
 });
+
+test("Calling Scripts column prints No script attributed instead of inline / unknown, and watch-diff uses readback wording when typed values did not stay", () => {
+  // (a) ReportViewV3 Calling Scripts column for unattributed WebGL, audio, and WebRTC signals
+  const fpReport = makeSyntheticReportV3({
+    reportId: "20261127-e1000000000000000000000000000001"
+  });
+  fpReport.leadArm.fingerprinting = [
+    { kind: "webgl", count: 2, realms: ["main"], apis: ["webgl.readPixels"], scriptDomains: [], evidence: {} },
+    { kind: "audio", count: 1, realms: ["main"], apis: ["OfflineAudioContext.startRendering"], scriptDomains: [], evidence: {} },
+    { kind: "webrtc", count: 1, realms: ["main"], apis: ["RTCPeerConnection.createOffer"], scriptDomains: [], evidence: {} },
+    { kind: "canvas", count: 1, realms: ["main"], apis: ["canvas2d.toDataURL"], scriptDomains: ["fp.example"], evidence: {} }
+  ];
+  const fpHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: fpReport,
+    initialTab: "privacy-signals"
+  });
+  assert.doesNotMatch(fpHtml, /inline\s*\/\s*unknown/i, "Calling Scripts must not claim inline / unknown");
+  const attributedMatches = fpHtml.match(/No script attributed/g) ?? [];
+  assert.equal(attributedMatches.length, 3, `expected 3 unattributed rows to print No script attributed, got ${attributedMatches.length}`);
+  assert.match(fpHtml, /fp\.example/);
+
+  // (b) watch-diff keystroke comparability uses readback wording instead of claiming no eligible input field
+  const makeKeystrokeReport = (
+    reportId: string,
+    scannedAt: string,
+    fieldsTyped: number,
+    probe: { status: "complete" | "partial" | "skipped"; reason?: string }
+  ) => {
+    const rep = makeSyntheticReportV3({ reportId, scannedAt });
+    rep.leadArm.keystrokes.fieldsTyped = fieldsTyped;
+    rep.leadArm.keystrokes.leaks = [];
+    rep.leadArm.summary.keystrokeLeaksCount = 0;
+    rep.leadArm.probes.keystrokes = probe;
+    return rep;
+  };
+
+  const bothReadbackPrev = makeKeystrokeReport(
+    "20261127-e1000000000000000000000000000002",
+    "2026-11-27T01:00:00.000Z",
+    0,
+    { status: "skipped", reason: "input-readback-failed" }
+  );
+  const bothReadbackCurr = makeKeystrokeReport(
+    "20261127-e1000000000000000000000000000003",
+    "2026-11-27T02:00:00.000Z",
+    0,
+    { status: "skipped", reason: "input-readback-failed" }
+  );
+  const bothReadbackDiff = diffScanReportsV3(bothReadbackPrev, bothReadbackCurr);
+  assert.equal(bothReadbackDiff.comparability.families.keystrokes.status, "insufficient-evidence");
+  const bothReasons = bothReadbackDiff.comparability.families.keystrokes.reasons.join(" ");
+  assert.doesNotMatch(bothReasons, /neither visit exercised an eligible input field/i);
+  assert.match(bothReasons, /the typing test could not run in either visit because the typed values did not stay in the field/i);
+
+  const noFieldsCurr = makeKeystrokeReport(
+    "20261127-e1000000000000000000000000000004",
+    "2026-11-27T03:00:00.000Z",
+    0,
+    { status: "skipped", reason: "no-eligible-input-fields" }
+  );
+  const mixedZeroDiff = diffScanReportsV3(bothReadbackPrev, noFieldsCurr);
+  const mixedZeroReasons = mixedZeroDiff.comparability.families.keystrokes.reasons.join(" ");
+  assert.doesNotMatch(mixedZeroReasons, /neither visit exercised an eligible input field/i);
+  assert.match(mixedZeroReasons, /the typing test could not run in the baseline visit because the typed values did not stay in the field/i);
+
+  const typedBaseline = makeKeystrokeReport(
+    "20261127-e1000000000000000000000000000005",
+    "2026-11-27T01:00:00.000Z",
+    1,
+    { status: "complete" }
+  );
+  const typedToReadbackDiff = diffScanReportsV3(typedBaseline, bothReadbackCurr);
+  const typedToReadbackReasons = typedToReadbackDiff.comparability.families.keystrokes.reasons.join(" ");
+  assert.doesNotMatch(typedToReadbackReasons, /typed into 0 fields/i);
+  assert.match(typedToReadbackReasons, /the typing test could not run in the current visit because the typed values did not stay in the field/i);
+
+  const readbackToTypedDiff = diffScanReportsV3(bothReadbackPrev, makeKeystrokeReport(
+    "20261127-e1000000000000000000000000000006",
+    "2026-11-27T04:00:00.000Z",
+    1,
+    { status: "complete" }
+  ));
+  const readbackToTypedReasons = readbackToTypedDiff.comparability.families.keystrokes.reasons.join(" ");
+  assert.doesNotMatch(readbackToTypedReasons, /typed into 0 fields/i);
+  assert.match(readbackToTypedReasons, /the typing test could not run in the baseline visit because the typed values did not stay in the field/i);
+
+  // Confirm ordinary no-eligible-input-fields pair still reports that neither visit exercised an eligible input field.
+  const bothNoFieldsDiff = diffScanReportsV3(
+    makeKeystrokeReport("20261127-e1000000000000000000000000000007", "2026-11-27T01:00:00.000Z", 0, {
+      status: "skipped",
+      reason: "no-eligible-input-fields"
+    }),
+    noFieldsCurr
+  );
+  assert.match(
+    bothNoFieldsDiff.comparability.families.keystrokes.reasons.join(" "),
+    /neither visit exercised an eligible input field/i
+  );
+});

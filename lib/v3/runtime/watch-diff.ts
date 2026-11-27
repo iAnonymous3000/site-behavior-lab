@@ -97,22 +97,48 @@ function evaluateKeystrokeComparability(prevArm: ScanArmV3, currArm: ScanArmV3):
   const prevLeaks = prevArm.keystrokes.leaks.length;
   const currLeaks = currArm.keystrokes.leaks.length;
 
+  const prevReadbackFailed = prevArm.probes.keystrokes.reason === "input-readback-failed";
+  const currReadbackFailed = currArm.probes.keystrokes.reason === "input-readback-failed";
+
   if (prevFields === 0 && currFields === 0) {
-    reasons.push(
-      `Insufficient evidence for the typing test: neither visit exercised an eligible input field (baseline: ${formatProbeNote(prevArm.probes.keystrokes)}; current: ${formatProbeNote(currArm.probes.keystrokes)}), so pre-submission transmission could not be compared.`
-    );
+    if (prevReadbackFailed && currReadbackFailed) {
+      reasons.push(
+        `Insufficient evidence for the typing test: the typing test could not run in either visit because the typed values did not stay in the field (baseline: ${formatProbeNote(prevArm.probes.keystrokes)}; current: ${formatProbeNote(currArm.probes.keystrokes)}), so pre-submission transmission could not be compared.`
+      );
+    } else if (prevReadbackFailed || currReadbackFailed) {
+      const whichVisit = prevReadbackFailed ? "the baseline visit" : "the current visit";
+      reasons.push(
+        `Insufficient evidence for the typing test: the typing test could not run in ${whichVisit} because the typed values did not stay in the field (baseline: ${formatProbeNote(prevArm.probes.keystrokes)}; current: ${formatProbeNote(currArm.probes.keystrokes)}), so pre-submission transmission could not be compared.`
+      );
+    } else {
+      reasons.push(
+        `Insufficient evidence for the typing test: neither visit exercised an eligible input field (baseline: ${formatProbeNote(prevArm.probes.keystrokes)}; current: ${formatProbeNote(currArm.probes.keystrokes)}), so pre-submission transmission could not be compared.`
+      );
+    }
     return reasons;
   }
   if (prevFields > 0 && currFields === 0) {
-    reasons.push(
-      `Insufficient evidence for the typing test: baseline exercised ${prevFields} input ${prevFields === 1 ? "field" : "fields"} (${prevLeaks} transmitted-input ${prevLeaks === 1 ? "finding" : "findings"}), but current typed into 0 fields (${formatProbeNote(currArm.probes.keystrokes)}), so pre-submission transmission could not be tested in the current visit.`
-    );
+    if (currReadbackFailed) {
+      reasons.push(
+        `Insufficient evidence for the typing test: baseline exercised ${prevFields} input ${prevFields === 1 ? "field" : "fields"} (${prevLeaks} transmitted-input ${prevLeaks === 1 ? "finding" : "findings"}), but the typing test could not run in the current visit because the typed values did not stay in the field (${formatProbeNote(currArm.probes.keystrokes)}), so pre-submission transmission could not be compared.`
+      );
+    } else {
+      reasons.push(
+        `Insufficient evidence for the typing test: baseline exercised ${prevFields} input ${prevFields === 1 ? "field" : "fields"} (${prevLeaks} transmitted-input ${prevLeaks === 1 ? "finding" : "findings"}), but current typed into 0 fields (${formatProbeNote(currArm.probes.keystrokes)}), so pre-submission transmission could not be tested in the current visit.`
+      );
+    }
     return reasons;
   }
   if (prevFields === 0 && currFields > 0) {
-    reasons.push(
-      `Insufficient evidence for the typing test: baseline typed into 0 fields (${formatProbeNote(prevArm.probes.keystrokes)}), so pre-submission transmission could not be tested in the baseline visit (current exercised ${currFields} ${currFields === 1 ? "field" : "fields"}, ${currLeaks} ${currLeaks === 1 ? "finding" : "findings"}).`
-    );
+    if (prevReadbackFailed) {
+      reasons.push(
+        `Insufficient evidence for the typing test: the typing test could not run in the baseline visit because the typed values did not stay in the field (${formatProbeNote(prevArm.probes.keystrokes)}), so pre-submission transmission could not be compared (current exercised ${currFields} ${currFields === 1 ? "field" : "fields"}, ${currLeaks} ${currLeaks === 1 ? "finding" : "findings"}).`
+      );
+    } else {
+      reasons.push(
+        `Insufficient evidence for the typing test: baseline typed into 0 fields (${formatProbeNote(prevArm.probes.keystrokes)}), so pre-submission transmission could not be tested in the baseline visit (current exercised ${currFields} ${currFields === 1 ? "field" : "fields"}, ${currLeaks} ${currLeaks === 1 ? "finding" : "findings"}).`
+      );
+    }
     return reasons;
   }
 

@@ -1146,7 +1146,7 @@ export function ReportViewV3({
                         <td className={styles.mono}>{f.kind}</td>
                         <td className={styles.mono}>{f.realms.join(", ")}</td>
                         <td className={styles.mono}>
-                          {f.scriptDomains.length > 0 ? f.scriptDomains.join(", ") : "inline / unknown"}
+                          {f.scriptDomains.length > 0 ? f.scriptDomains.join(", ") : "No script attributed"}
                         </td>
                         <td className={styles.num}>{f.count}</td>
                         <td className={styles.mono}>{f.apis.join(", ")}</td>
