@@ -1565,7 +1565,13 @@ test("dedicated worker network requests are captured so comparisons stay intact,
     }
   );
   assert.ok(workerHits >= 2, `expected both arms to fetch /from-dedicated-worker, got ${workerHits}`);
-  const workerReq = report.leadArm.network.find((r) => r.url.includes("/from-dedicated-worker"));
+  const workerReqs = report.leadArm.network.filter((r) => r.url.includes("/from-dedicated-worker"));
+  assert.equal(
+    workerReqs.length,
+    1,
+    `expected exactly 1 network row for /from-dedicated-worker, got ${workerReqs.length}`
+  );
+  const workerReq = workerReqs[0];
   assert.ok(workerReq, "expected /from-dedicated-worker to be captured in leadArm.network");
   assert.equal(workerReq.initiator?.workerType, "dedicated");
   assert.equal(report.leadArm.probes.network.status, "complete");

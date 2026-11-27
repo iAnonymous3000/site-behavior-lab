@@ -294,7 +294,12 @@ test("v3 failure fixture: unattached worker marks network coverage partial while
   );
   assert.deepEqual(validateScanReportV3(capturedReport), []);
   assert.equal(workerFetched, true);
-  assert.ok(capturedReport.leadArm.network.some((r) => r.url.includes("/from-worker")));
+  const workerReqs = capturedReport.leadArm.network.filter((r) => r.url.includes("/from-worker"));
+  assert.equal(
+    workerReqs.length,
+    1,
+    `expected exactly 1 network row for /from-worker, got ${workerReqs.length}`
+  );
   assert.equal(capturedReport.leadArm.probes.network.status, "complete");
 
   // 2. Without a DevTools worker channel, worker requests are unobserved and dependent probes mark partial.
