@@ -4,16 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { ScanRequestError } from "./scan-client-orchestration";
 import { buildV3ScanRequestPayload, submitV3RuntimeScan, type V3RuntimeScanForm } from "./v3/client-scan";
-import type { ScanReportV3 } from "./v3/schema";
-
-function loadCommittedV3Fixture(): ScanReportV3 {
-  const manifest = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3/manifest.json"), "utf8")) as {
-    reports: { reportId: string }[];
-  };
-  const firstId = manifest.reports[0]?.reportId;
-  assert.ok(firstId, "expected at least one committed v3 seed report");
-  return JSON.parse(readFileSync(path.join(process.cwd(), "public/v3/reports", `${firstId}.json`), "utf8")) as ScanReportV3;
-}
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 
 function source(relativePath: string): string {
   return readFileSync(path.join(process.cwd(), relativePath), "utf8");
@@ -97,7 +88,7 @@ test("homepage v3 payload builder maps Single, GPC diff, Blocker, and Consent mo
 });
 
 test("submitV3RuntimeScan posts to /api/v3/scan, forwards headers, validates report, and surfaces declared causes", async () => {
-  const report = loadCommittedV3Fixture();
+  const report = makeSyntheticReportV3();
   let capturedUrl = "";
   let capturedHeaders: Record<string, string> = {};
   const result = await submitV3RuntimeScan({

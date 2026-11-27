@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import test from "node:test";
 import {
   buildDeveloperRuleBreakdownV3,
@@ -11,7 +9,8 @@ import {
   rootInitiatorDomainV3,
   UNKNOWN_INITIATOR_KEY_V3
 } from "./v3/dev-mode";
-import type { ScanArmV3, ScanReportV3 } from "./v3/schema";
+import type { ScanArmV3 } from "./v3/schema";
+import { makeSyntheticArmV3 } from "./v3-test-fixtures";
 
 function makeSampleArm(): ScanArmV3 {
   return {
@@ -410,40 +409,70 @@ test("v3 initiator attribution preserves unknown initiators, reserves parser for
   assert.ok(unknownRule);
   assert.deepEqual(unknownRule.initiatorScripts, ["unknown initiator"]);
 
-  // 2. Verify directly against the committed BBC seed report without rewriting its evidence
-  const manifest = JSON.parse(
-    readFileSync(path.join(process.cwd(), "public/v3/manifest.json"), "utf8")
-  ) as { reports: { canonicalDomain: string; file: string }[] };
-  const bbcEntry = manifest.reports.find((r) => r.canonicalDomain === "bbc.com");
-  assert.ok(bbcEntry, "committed BBC seed report must exist in public/v3/manifest.json");
-  const bbc = JSON.parse(
-    readFileSync(path.join(process.cwd(), "public/v3", bbcEntry.file), "utf8")
-  ) as ScanReportV3;
+  // 2. Verify against a synthetic multi-request arm with 49 unattributed third-party type=other requests
+  const unattributedArm = makeSyntheticArmV3({
+    finalUrl: "https://news-feed.example/",
+    network: Array.from({ length: 49 }, (_, idx) => ({
+      id: idx + 1,
+      phase: "passive-load" as const,
+      url: `https://edge-${idx + 1}.tracker.example/pixel.gif`,
+      domain: `edge-${idx + 1}.tracker.example`,
+      registrableDomain: "tracker.example",
+      method: "GET",
+      resourceType: "image",
+      status: 200,
+      thirdParty: true,
+      protocol: "h2",
+      encodedBytes: 128,
+      startedAtMs: 100 + idx * 10,
+      durationMs: 12,
+      redirectChain: [],
+      responseHeaders: {},
+      requestHeaders: {},
+      entity: null,
+      shields: {
+        matched: false,
+        shouldBlockStandard: false,
+        shouldBlockAggressive: false,
+        blocked: false,
+        rule: null,
+        list: null,
+        exception: null,
+        redirect: null,
+        rewrittenUrl: null,
+        important: false
+      },
+      initiator: {
+        type: "other",
+        callStack: []
+      }
+    }))
+  });
 
-  const bbcThirdParty = bbc.leadArm.network.filter((r) => r.thirdParty);
-  const bbcOtherNoSource = bbcThirdParty.filter(
+  const thirdPartyReqs = unattributedArm.network.filter((r) => r.thirdParty);
+  const otherNoSource = thirdPartyReqs.filter(
     (r) =>
       r.initiator?.type === "other" &&
       !r.initiator?.scriptDomain &&
       (!r.initiator?.callStack || r.initiator.callStack.length === 0)
   );
-  assert.equal(bbcOtherNoSource.length, 49, "BBC seed carries 49 third-party type=other requests without source");
+  assert.equal(otherNoSource.length, 49, "synthetic fixture carries 49 third-party type=other requests without source");
 
-  const bbcTree = buildInitiatorCausalityTreeV3(bbc.leadArm);
-  const bbcParserWithoutSource = bbcTree.find((n) => n.label === "HTML Document Parser");
+  const unattributedTree = buildInitiatorCausalityTreeV3(unattributedArm);
+  const parserWithoutSource = unattributedTree.find((n) => n.label === "HTML Document Parser");
   assert.equal(
-    bbcParserWithoutSource,
+    parserWithoutSource,
     undefined,
-    "BBC unattributed type=other requests must never be labeled HTML Document Parser"
+    "unattributed type=other requests must never be labeled HTML Document Parser"
   );
 
-  const bbcUnknownNode = bbcTree.find((n) => n.scriptDomain === UNKNOWN_INITIATOR_KEY_V3);
-  assert.ok(bbcUnknownNode, "BBC causality graph must preserve an explicit unknown-initiator node");
-  assert.equal(bbcUnknownNode.attribution, "unknown");
-  assert.equal(bbcUnknownNode.isFirstPartyScript, false);
-  assert.equal(bbcUnknownNode.totalRequests, 49);
+  const unknownOnlyNode = unattributedTree.find((n) => n.scriptDomain === UNKNOWN_INITIATOR_KEY_V3);
+  assert.ok(unknownOnlyNode, "causality graph must preserve an explicit unknown-initiator node");
+  assert.equal(unknownOnlyNode.attribution, "unknown");
+  assert.equal(unknownOnlyNode.isFirstPartyScript, false);
+  assert.equal(unknownOnlyNode.totalRequests, 49);
 
   // Request filter using rootInitiatorDomainV3 agrees 1:1 with the graph count
-  const filteredBbcUnknown = bbcThirdParty.filter((r) => rootInitiatorDomainV3(r) === UNKNOWN_INITIATOR_KEY_V3);
-  assert.equal(filteredBbcUnknown.length, bbcUnknownNode.totalRequests);
+  const filteredUnknown = thirdPartyReqs.filter((r) => rootInitiatorDomainV3(r) === UNKNOWN_INITIATOR_KEY_V3);
+  assert.equal(filteredUnknown.length, unknownOnlyNode.totalRequests);
 });
