@@ -10,7 +10,6 @@ import {
   renderReportV3Pdf,
   renderReportV3PrintHtml
 } from "@/lib/v3/pdf/browser-rendering-pdf";
-import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
 import { loadReportV3, pdfBlobKeyV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import { corsPreflight, withScanCors } from "../../../../cors";
@@ -61,11 +60,12 @@ async function handleReportPdfV3(
       );
     }
 
-    const publicReport = toPublicScanReportV3(report);
     const isPublic = meta?.visibility === "corpus" || meta?.visibility === "public";
 
     if (isHtmlPreview) {
-      const html = renderReportV3PrintHtml(publicReport);
+      // Pass the stored report so `renderReportV3PrintHtml` projects the body through
+      // `toPublicScanReportV3` while hashing the stored report for Canonical SHA-256.
+      const html = renderReportV3PrintHtml(report);
       return new NextResponse(html, {
         status: 200,
         headers: {
@@ -95,7 +95,7 @@ async function handleReportPdfV3(
       source = "r2-cache";
     } else {
       assertReportPdfRateLimit(clientKey);
-      const rendered = await renderReportV3Pdf(publicReport, {
+      const rendered = await renderReportV3Pdf(report, {
         cacheStore: ctx.blobStore,
         cloudflareBrowserRendering: ctx.browserRendering,
         localHtmlToPdf: (html) => renderHtmlToPdfLocallyV3(html, { signal: request.signal })

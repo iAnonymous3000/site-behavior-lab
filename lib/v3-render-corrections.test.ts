@@ -159,8 +159,12 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
   const key = reportBlobKeyV3(legacy.reportId);
   await blobStore.putJson(key, JSON.stringify(legacy));
   const { store, close } = await openNodeSqliteReportIndex(path.join(dir, "v3-index.sqlite"));
+  let indexedDigest = "";
   try {
     await store.indexReport(legacy, { r2Key: key, visibility: "public" });
+    const meta = await store.getReportMeta(legacy.reportId);
+    assert.ok(meta, "expected indexed report metadata");
+    indexedDigest = meta.reportDigest;
   } finally {
     close();
   }
@@ -202,8 +206,16 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
   assert.equal(pdfHtmlResp.status, 200);
   const pdfHtml = await pdfHtmlResp.text();
   assert.doesNotMatch(pdfHtml, /darkPatternScore|darkPatternFlags|75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
+  assert.ok(
+    pdfHtml.includes(`Canonical SHA-256: ${indexedDigest}.`),
+    `PDF route HTML footer Canonical SHA-256 must match index digest ${indexedDigest}`
+  );
   const directHtml = renderReportV3PrintHtml(legacy);
   assert.doesNotMatch(directHtml, /darkPatternScore|darkPatternFlags|75\/100|reject-hidden-in-settings|Legacy stored highlight title/);
+  assert.ok(
+    directHtml.includes(`Canonical SHA-256: ${indexedDigest}.`),
+    `Direct PDF print HTML footer Canonical SHA-256 must match index digest ${indexedDigest}`
+  );
 });
 
 test("PDF cache key includes renderer version so stale pre-fix cached PDFs are not served", async (t) => {
