@@ -23,7 +23,7 @@ import {
   detectKeystrokeLeaksV3
 } from "./v3/probes/keystroke-probe";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
-import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
+import { closeSharedBrowserV3, getActiveSharedBrowserDevtoolsPortV3, scanSiteV3 } from "./v3/scanner";
 import { CdpSessionCollectorV3 } from "./v3/scanner/cdp-session";
 import { runScanArmV3 } from "./v3/scanner/run-arm";
 import {
@@ -2376,6 +2376,132 @@ test("WebGL, audio, and WebRTC fingerprinting never blame unrelated API-family s
   const sarif = reportToSarifV3(report);
   const sarifJson = JSON.stringify(sarif);
   assert.doesNotMatch(sarifJson, /benign-map\.example|benign-player\.example|benign-call\.example/);
+});
+
+test("scanned page cannot connect to the browser's live DevTools debugger WebSocket URL", async (t) => {
+  let observedDevtoolsPort: number | null = null;
+  let observedWsUrl: string | null = null;
+  let probeResult: {
+    wsUrlAttempted: string;
+    wsOpened: boolean;
+    wsClosedOrErrored: boolean;
+    httpFetchBlocked: boolean;
+  } | null = null;
+
+  const server = http.createServer(async (req, res) => {
+    if (req.url === "/probe-result" && req.method === "POST") {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      probeResult = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    observedDevtoolsPort = await getActiveSharedBrowserDevtoolsPortV3();
+    if (!observedDevtoolsPort) {
+      res.writeHead(500);
+      res.end("missing devtools port");
+      return;
+    }
+    const versionUrl = `http://127.0.0.1:${observedDevtoolsPort}/json/version`;
+    const versionResp = await fetch(versionUrl);
+    const versionJson = (await versionResp.json()) as { webSocketDebuggerUrl?: string };
+    observedWsUrl = versionJson.webSocketDebuggerUrl ?? null;
+
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><head><title>DevTools Isolation Fixture</title></head><body>
+      <h1>DevTools Isolation Fixture</h1>
+      <script>
+        (async () => {
+          const wsUrl = ${JSON.stringify(observedWsUrl ?? "")};
+          const versionUrl = ${JSON.stringify(versionUrl)};
+          let httpFetchBlocked = false;
+          try {
+            const resp = await fetch(versionUrl);
+            if (!resp.ok) httpFetchBlocked = true;
+          } catch {
+            httpFetchBlocked = true;
+          }
+          const wsOutcome = await new Promise((resolve) => {
+            let wsOpened = false;
+            let settled = false;
+            const done = (closedOrErrored) => {
+              if (settled) return;
+              settled = true;
+              resolve({ wsOpened, wsClosedOrErrored: closedOrErrored });
+            };
+            try {
+              const ws = new WebSocket(wsUrl);
+              ws.onopen = () => {
+                wsOpened = true;
+                try { ws.close(); } catch {}
+                done(false);
+              };
+              ws.onerror = () => done(true);
+              ws.onclose = () => done(!wsOpened);
+              setTimeout(() => done(!wsOpened), 1500);
+            } catch {
+              done(true);
+            }
+          });
+          await fetch("/probe-result", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              wsUrlAttempted: wsUrl,
+              wsOpened: wsOutcome.wsOpened,
+              wsClosedOrErrored: wsOutcome.wsClosedOrErrored,
+              httpFetchBlocked
+            })
+          });
+        })();
+      </script>
+    </body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const baseUrl = `http://127.0.0.1:${addr.port}/`;
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: baseUrl,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 900,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+
+  assert.equal(report.leadArm.loadOutcome, "ok");
+  assert.ok(observedDevtoolsPort && observedDevtoolsPort > 0, "expected active shared browser DevTools port");
+  assert.match(
+    observedWsUrl ?? "",
+    /^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[0-9a-f-]+$/i,
+    `expected real webSocketDebuggerUrl from /json/version, got ${String(observedWsUrl)}`
+  );
+  const finalProbe = probeResult as {
+    wsUrlAttempted: string;
+    wsOpened: boolean;
+    wsClosedOrErrored: boolean;
+    httpFetchBlocked: boolean;
+  } | null;
+  assert.ok(finalProbe !== null, "expected fixture page to report its WebSocket probe outcome");
+  assert.equal(finalProbe.wsUrlAttempted, observedWsUrl, "page must attempt the exact real debugger WebSocket URL");
+  assert.equal(finalProbe.wsOpened, false, "scanned page must NOT be able to open the browser DevTools WebSocket");
+  assert.equal(finalProbe.wsClosedOrErrored, true, "browser must reject the page's DevTools WebSocket attempt");
+  assert.equal(finalProbe.httpFetchBlocked, true, "page must not be able to read /json/version cross-origin");
 });
 
 
