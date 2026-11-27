@@ -249,12 +249,14 @@ test("consent verification judges only post-click signals, refuses save-only but
     {
       url: "https://www.google-analytics.com/g/collect?v=2&tid=G-TEST1&en=page_view&gcs=G100",
       thirdParty: true,
-      phase: "passive-load"
+      phase: "passive-load",
+      startedAtMs: 100
     },
     {
       url: "https://www.google-analytics.com/g/collect?v=2&tid=G-TEST1&en=user_engagement&gcs=G111",
       thirdParty: true,
-      phase: "consent-choice"
+      phase: "consent-choice",
+      startedAtMs: 900
     }
   ]);
   assert.equal(beacons.length, 1);
@@ -265,6 +267,7 @@ test("consent verification judges only post-click signals, refuses save-only but
   const verification = evaluateConsentVerificationV3({
     mode: "accept-all",
     clicked: true,
+    clickedAtMs: 500,
     apis: {
       tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
       gpp: { present: false, applicableSections: [], gppStringPresent: false },
@@ -2781,6 +2784,180 @@ test("consent detection searches past non-reject CMP matches, keeps matched CMP 
   assert.equal(disagreeAllReport.leadArm.consent.interaction.clicked, true);
   assert.equal(disagreeAllReport.leadArm.consent.interaction.layer, 2);
   assert.equal(disagreeAllReport.leadArm.consent.interaction.matchedText, "Disagree to all");
+});
+
+test("consent verification rejects post-click-phase signals before click+settle and marks missing CDP click time unverifiable", async (t) => {
+  const emptyApis = {
+    tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
+    gpp: { present: false, applicableSections: [], gppStringPresent: false },
+    usp: { present: false, uspString: null }
+  };
+
+  // 1. Direct test of single click-time rule: a signal tagged with a post-click phase ("consent-choice")
+  //    whose CDP timestamp falls before clickedAtMs + settleMs MUST NOT count.
+  const preSettleOnly = evaluateConsentVerificationV3({
+    mode: "reject-all",
+    clicked: true,
+    clickedAtMs: 1_000,
+    settleMs: 250,
+    apis: emptyApis,
+    googleConsentMode: [
+      {
+        gcs: "G111",
+        adStorage: "granted",
+        analyticsStorage: "granted",
+        phase: "consent-choice",
+        startedAtMs: 1_100
+      }
+    ],
+    rawCmpCookies: []
+  });
+  assert.equal(
+    preSettleOnly.consistency,
+    "inconclusive",
+    `post-click-phase signal before click+settle must not count, got ${preSettleOnly.consistency}`
+  );
+  assert.deepEqual(preSettleOnly.googleConsentMode, []);
+
+  // Once a signal arrives at or after clickedAtMs + settleMs, it counts.
+  const settledDenied = evaluateConsentVerificationV3({
+    mode: "reject-all",
+    clicked: true,
+    clickedAtMs: 1_000,
+    settleMs: 250,
+    apis: emptyApis,
+    googleConsentMode: [
+      {
+        gcs: "G111",
+        adStorage: "granted",
+        analyticsStorage: "granted",
+        phase: "consent-choice",
+        startedAtMs: 1_100
+      },
+      {
+        gcs: "G100",
+        adStorage: "denied",
+        analyticsStorage: "denied",
+        phase: "consent-choice",
+        startedAtMs: 1_300
+      }
+    ],
+    rawCmpCookies: []
+  });
+  assert.equal(settledDenied.consistency, "verified");
+  assert.equal(settledDenied.googleConsentMode.length, 1);
+  assert.equal(settledDenied.googleConsentMode[0].gcs, "G100");
+
+  // 2. Direct test: missing clickedAtMs on a clicked arm must NOT fall back to phase filtering.
+  const missingClickTimeDirect = evaluateConsentVerificationV3({
+    mode: "accept-all",
+    clicked: true,
+    clickedAtMs: undefined,
+    apis: emptyApis,
+    googleConsentMode: [
+      {
+        gcs: "G111",
+        adStorage: "granted",
+        analyticsStorage: "granted",
+        phase: "consent-choice",
+        startedAtMs: 1_300
+      }
+    ],
+    rawCmpCookies: []
+  });
+  assert.equal(
+    missingClickTimeDirect.consistency,
+    "unavailable",
+    `missing clickedAtMs must be unverifiable (unavailable), not phase-judged, got ${missingClickTimeDirect.consistency}`
+  );
+
+  // 3. Live fixture: force CDP Performance.getMetrics to fail so click time cannot be sampled.
+  const server = http.createServer((req, res) => {
+    if ((req.url ?? "/").startsWith("/g/collect")) {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>Failed CDP Click Clock Fixture</h1>
+      <div id="onetrust-banner-sdk" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:16px;">
+        <p>We use cookies and privacy settings.</p>
+        <button id="onetrust-accept-btn-handler" style="width:160px;height:40px;">Accept All</button>
+      </div>
+      <script>
+        document.getElementById("onetrust-accept-btn-handler").addEventListener("click", () => {
+          setTimeout(() => {
+            fetch("/g/collect?v=2&tid=G-NOCLK&en=user_engagement&gcs=G111");
+          }, 350);
+        });
+      </script>
+    </body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const realBrowser = await chromium.launch({ headless: true });
+  t.after(async () => {
+    await realBrowser.close();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+
+  const wrappedBrowser = {
+    newContext: async (...args: Parameters<typeof realBrowser.newContext>) => {
+      const ctx = await realBrowser.newContext(...args);
+      const origNewCdp = ctx.newCDPSession.bind(ctx);
+      (ctx as unknown as { newCDPSession: typeof ctx.newCDPSession }).newCDPSession = async (target) => {
+        const session = await origNewCdp(target);
+        const origSend = session.send.bind(session);
+        (session as unknown as { send: (method: string, params?: Record<string, unknown>) => Promise<unknown> }).send =
+          async (method: string, params?: Record<string, unknown>) => {
+            if (method === "Performance.getMetrics") {
+              throw new Error("forced Performance.getMetrics failure");
+            }
+            return origSend(method as never, params as never);
+          };
+        return session;
+      };
+      return ctx;
+    }
+  } as unknown as Parameters<typeof runScanArmV3>[0]["browser"];
+
+  const result = await runScanArmV3({
+    browser: wrappedBrowser,
+    armId: "consent-accept",
+    label: "Accept all cookies",
+    targetUrl: `http://127.0.0.1:${addr.port}/`,
+    conditions: {
+      device: "desktop",
+      gpcEnabled: false,
+      shieldsMode: "off",
+      consentMode: "accept-all",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    locale: "en-US",
+    timezone: "America/New_York",
+    adblockEngine: null,
+    passiveDwellMs: 250,
+    resolveCnameChain: async () => ({ chain: [], terminated: true })
+  });
+
+  assert.equal(result.arm.consent.interaction.clicked, true);
+  assert.equal(result.arm.consent.interaction.clickedAtMs, undefined);
+  assert.equal(
+    result.arm.consent.verification.consistency,
+    "unavailable",
+    `failed CDP click clock must produce unavailable verification, got ${result.arm.consent.verification.consistency}`
+  );
+  assert.equal(
+    result.arm.probes.consent.status,
+    "partial",
+    `failed CDP click clock must mark consent probe partial with reason, got ${JSON.stringify(result.arm.probes.consent)}`
+  );
+  assert.equal(result.arm.probes.consent.reason, "consent-click-time-unavailable");
 });
 
 

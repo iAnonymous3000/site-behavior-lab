@@ -345,20 +345,20 @@ export function evaluateConsentVerificationV3(input: {
     }
   }
 
-  // 5. Consistency verdict against requested action (judge ONLY post-click settled GCM signals)
+  // 5. Consistency verdict against requested action (judge ONLY post-click settled GCM signals on the CDP clock)
   const settleMs = input.settleMs ?? CONSENT_POST_CLICK_SETTLE_MS;
+  const hasClickTime = typeof input.clickedAtMs === "number" && Number.isFinite(input.clickedAtMs);
   const relevantGcm =
     input.mode !== "observe" && input.clicked
-      ? input.googleConsentMode.filter((gcm) => {
-          if (typeof input.clickedAtMs === "number" && typeof gcm.startedAtMs === "number") {
-            return gcm.startedAtMs >= input.clickedAtMs + settleMs;
-          }
-          return gcm.phase !== "passive-load";
-        })
+      ? hasClickTime
+        ? input.googleConsentMode.filter(
+            (gcm) => typeof gcm.startedAtMs === "number" && gcm.startedAtMs >= input.clickedAtMs! + settleMs
+          )
+        : []
       : input.googleConsentMode;
 
   let consistency: ConsentVerificationV3["consistency"] = "unavailable";
-  if (input.mode !== "observe" && input.clicked) {
+  if (input.mode !== "observe" && input.clicked && hasClickTime) {
     const signals: ConsentSignalStateV3[] = [];
     if (tcfState !== "unavailable" && tcfState !== "unknown") signals.push(tcfState);
     for (const c of cmpCookies) {

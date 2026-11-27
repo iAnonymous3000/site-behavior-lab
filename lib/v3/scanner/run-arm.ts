@@ -47,7 +47,6 @@ import {
 } from "../probes/cname-probe";
 import {
   CMP_RULES_V3,
-  CONSENT_POST_CLICK_SETTLE_MS,
   buildConsentBannerFactsV3,
   detectCmpFromDomainsAndCookies,
   emptyConsentSummaryV3,
@@ -746,8 +745,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     if (collected.omittedStorage > 0) {
       probes.storage = { status: "partial", reason: "storage-cap-reached", omittedCount: collected.omittedStorage };
     }
-    const beaconInputs = collector.buildBeaconInputs();
-    const beacons = summarizeBeaconEventsV3(beaconInputs);
+    const beacons = summarizeBeaconEventsV3(collector.buildBeaconInputs());
     const websockets = collector.buildWebSockets();
     const serviceWorkers = collector.buildServiceWorkers();
     const resolvedWorkerReadout = await withEvalTimeout(
@@ -905,18 +903,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     })();
 
     // Complete consent verification with post-click settled Google Consent Mode signals & CMP cookies
-    const allGcm =
-      consent.interaction.clicked && typeof consent.interaction.clickedAtMs === "number"
-        ? summarizeBeaconEventsV3(
-            beaconInputs.filter(
-              (b) =>
-                typeof b.startedAtMs === "number" &&
-                b.startedAtMs >= consent.interaction.clickedAtMs! + CONSENT_POST_CLICK_SETTLE_MS
-            )
-          ).flatMap((b) => b.consentModeSignals)
-        : consent.interaction.clicked
-          ? beacons.flatMap((b) => b.consentModeSignals.filter((sig) => sig.phase !== "passive-load"))
-          : beacons.flatMap((b) => b.consentModeSignals);
+    const allGcm = beacons.flatMap((b) => b.consentModeSignals);
     if (!consent.banner.cmp) {
       consent.banner.cmp = detectCmpFromDomainsAndCookies(
         network.map((r) => r.domain),
@@ -931,6 +918,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       googleConsentMode: allGcm,
       rawCmpCookies: collected.rawCmpCookies
     });
+    if (
+      options.conditions.consentMode !== "observe" &&
+      consent.interaction.clicked &&
+      typeof consent.interaction.clickedAtMs !== "number" &&
+      probes.consent.status === "complete"
+    ) {
+      probes.consent = { status: "partial", reason: "consent-click-time-unavailable" };
+    }
 
     // --- Phase 5: Multilingual / iframe-aware privacy policy check ---
     let policy: PolicySummaryV3 | null = null;

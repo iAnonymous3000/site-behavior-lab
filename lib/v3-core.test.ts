@@ -323,12 +323,13 @@ test("consent control observation and multi-standard verification record facts w
   const verification = evaluateConsentVerificationV3({
     mode: "reject-all",
     clicked: true,
+    clickedAtMs: 500,
     apis: {
       tcf: { present: true, gdprApplies: true, eventStatus: "useractioncomplete", purposeConsents: { "1": true, "3": true } },
       gpp: { present: true, applicableSections: [7], gppStringPresent: true },
       usp: { present: true, uspString: "1YYN" }
     },
-    googleConsentMode: [{ gcs: "G111", adStorage: "granted", analyticsStorage: "granted" }],
+    googleConsentMode: [{ gcs: "G111", adStorage: "granted", analyticsStorage: "granted", startedAtMs: 900 }],
     rawCmpCookies: [{ name: "OptanonConsent", value: "groups=C0001:1,C0002:1,C0004:1" }]
   });
 
