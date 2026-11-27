@@ -135,6 +135,7 @@ export class CdpSessionCollectorV3 {
   private readonly maxRequests: number;
 
   private cdp: CDPSession | null = null;
+  private cdpClockOriginSec: number | null = null;
   private attachFailureReason: string | null = null;
   private currentPhase: ScanPhaseName = "passive-load";
   private mainFrameId: string | null = null;
@@ -384,6 +385,7 @@ export class CdpSessionCollectorV3 {
 
       const [networkRes] = await Promise.allSettled([
         cdp.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }),
+        cdp.send("Performance.enable"),
         cdp.send("Runtime.enable"),
         cdp.send("ServiceWorker.enable"),
         cdp.send("Target.setAutoAttach", {
@@ -397,11 +399,42 @@ export class CdpSessionCollectorV3 {
         await this.detach();
         return false;
       }
+      const originSec = await this.readCdpClockSec();
+      if (originSec !== null) {
+        this.cdpClockOriginSec = originSec;
+      }
       return true;
     } catch {
       this.attachFailureReason = "cdp-attach-failed";
       return false;
     }
+  }
+
+  private async readCdpClockSec(): Promise<number | null> {
+    if (!this.cdp) return null;
+    try {
+      const res = (await raceTimeout(
+        this.cdp.send("Performance.getMetrics") as Promise<{ metrics?: Array<{ name?: string; value?: number }> }>,
+        1_000,
+        null
+      )) as { metrics?: Array<{ name?: string; value?: number }> } | null;
+      const ts = res?.metrics?.find((m) => m.name === "Timestamp")?.value;
+      return typeof ts === "number" && Number.isFinite(ts) && ts > 0 ? ts : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Sample the Chromium monotonic CDP clock in milliseconds relative to this
+   * arm's CDP clock origin (same clock as `Network.requestWillBeSent`
+   * `params.timestamp`, immune to page `Date.now()` tampering and IPC lag).
+   */
+  async nowCdpTimestampMs(): Promise<number | null> {
+    const ts = await this.readCdpClockSec();
+    if (ts === null) return null;
+    if (this.cdpClockOriginSec === null) this.cdpClockOriginSec = ts;
+    return Math.max(0, Math.round((ts - this.cdpClockOriginSec) * 1000));
   }
 
   private bindPlaywrightWorkerHooks(): void {
@@ -601,6 +634,18 @@ export class CdpSessionCollectorV3 {
       }
     }
 
+    const cdpTimestamp =
+      typeof params.timestamp === "number" && Number.isFinite(params.timestamp) && params.timestamp > 0
+        ? params.timestamp
+        : 0;
+    if (cdpTimestamp > 0 && this.cdpClockOriginSec === null) {
+      this.cdpClockOriginSec = cdpTimestamp;
+    }
+    const startedAtMs =
+      cdpTimestamp > 0 && this.cdpClockOriginSec !== null
+        ? Math.max(0, Math.round((cdpTimestamp - this.cdpClockOriginSec) * 1000))
+        : Math.max(0, Date.now() - this.startedAtEpochMs);
+
     const record: MutableRequest = {
       id: this.nextRequestSeq++,
       cdpRequestId: requestId,
@@ -614,8 +659,8 @@ export class CdpSessionCollectorV3 {
       thirdParty: reg !== this.firstPartyReg,
       protocol: null,
       encodedBytes: 0,
-      startedAtMs: Math.max(0, Date.now() - this.startedAtEpochMs),
-      cdpTimestamp: typeof params.timestamp === "number" ? params.timestamp : 0,
+      startedAtMs,
+      cdpTimestamp,
       durationMs: null,
       redirectChain: [],
       responseHeaders: {},

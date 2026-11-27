@@ -472,7 +472,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     collector.setPhase("consent-choice");
     if (loadOutcome === "ok" && !deadlineExceeded) {
       try {
-        consent = await runConsentPhaseInPage(page, options.conditions.consentMode, startedAt);
+        consent = await runConsentPhaseInPage(page, options.conditions.consentMode, () => collector!.nowCdpTimestampMs());
         if (consent.interaction.clicked) {
           await sleep(1_200);
           await collector.snapshotPhaseState();
@@ -1155,7 +1155,7 @@ async function runBoundedScroll(page: Page, dwellMs: number): Promise<void> {
 async function runConsentPhaseInPage(
   page: Page,
   mode: ConsentSummaryV3["mode"],
-  armStartedAt: number
+  sampleClickClockMs: () => Promise<number | null>
 ): Promise<ConsentSummaryV3> {
   const result = emptyConsentSummaryV3(mode);
   const rules = CMP_RULES_V3.map((r) => ({
@@ -1173,13 +1173,13 @@ async function runConsentPhaseInPage(
   let inspect: {
     metrics: BannerInspectionMetricsV3;
     clicked: boolean;
-    clickedAtEpochMs?: number;
     layer: 1 | 2 | null;
     selector?: string;
     matchedText?: string;
     needsSecondLayer: boolean;
     secondLayerSelectors: string[];
   } | null = null;
+  let layer1ClickedAtMs: number | undefined;
 
   for (const frame of candidateFrames) {
     const fUrl = frame.url();
@@ -1283,7 +1283,6 @@ async function runConsentPhaseInPage(
           const detected = Boolean(acceptMatch || rejectMatch || settingsMatch);
 
           let clicked = false;
-          let clickedAtEpochMs: number | undefined;
           let layer: 1 | 2 | null = null;
           let selector: string | undefined;
           let matchedText: string | undefined;
@@ -1292,7 +1291,6 @@ async function runConsentPhaseInPage(
           if (arg.mode === "accept-all" && acceptMatch) {
             acceptMatch.el.click();
             clicked = true;
-            clickedAtEpochMs = Date.now();
             layer = 1;
             selector = acceptMatch.selector;
             matchedText = acceptMatch.text;
@@ -1300,7 +1298,6 @@ async function runConsentPhaseInPage(
             if (rejectMatch) {
               rejectMatch.el.click();
               clicked = true;
-              clickedAtEpochMs = Date.now();
               layer = 1;
               selector = rejectMatch.selector;
               matchedText = rejectMatch.text;
@@ -1321,7 +1318,6 @@ async function runConsentPhaseInPage(
           return {
             metrics,
             clicked,
-            clickedAtEpochMs,
             layer,
             selector,
             matchedText,
@@ -1335,6 +1331,9 @@ async function runConsentPhaseInPage(
       null
     ).catch(() => null);
 
+    if (candidate?.clicked) {
+      layer1ClickedAtMs = (await sampleClickClockMs()) ?? undefined;
+    }
     if (candidate?.metrics.detected) {
       inspect = candidate;
       activeFrame = frame;
@@ -1350,7 +1349,7 @@ async function runConsentPhaseInPage(
 
   let secondLayerRejectFound = false;
   let finalClicked = inspect.clicked;
-  let finalClickedAtEpochMs = inspect.clickedAtEpochMs;
+  let clickedAtMs = layer1ClickedAtMs;
   let finalLayer: 1 | 2 | null = inspect.layer;
   let finalSelector = inspect.selector;
   let finalMatchedText = inspect.matchedText;
@@ -1387,7 +1386,6 @@ async function runConsentPhaseInPage(
             el.click();
             return {
               clicked: true,
-              clickedAtEpochMs: Date.now() as number | undefined,
               selector: sel as string | undefined,
               matchedText: (text || undefined) as string | undefined
             };
@@ -1402,7 +1400,6 @@ async function runConsentPhaseInPage(
             btn.click();
             return {
               clicked: true,
-              clickedAtEpochMs: Date.now() as number | undefined,
               selector: undefined as string | undefined,
               matchedText: text as string | undefined
             };
@@ -1410,19 +1407,18 @@ async function runConsentPhaseInPage(
         }
         return {
           clicked: false,
-          clickedAtEpochMs: undefined as number | undefined,
           selector: undefined as string | undefined,
           matchedText: undefined as string | undefined
         };
       }, inspect.secondLayerSelectors),
       4_000,
-      { clicked: false, clickedAtEpochMs: undefined, selector: undefined, matchedText: undefined }
-    ).catch(() => ({ clicked: false, clickedAtEpochMs: undefined, selector: undefined, matchedText: undefined }));
+      { clicked: false, selector: undefined, matchedText: undefined }
+    ).catch(() => ({ clicked: false, selector: undefined, matchedText: undefined }));
 
     if (second.clicked) {
       secondLayerRejectFound = true;
       finalClicked = true;
-      finalClickedAtEpochMs = second.clickedAtEpochMs ?? Date.now();
+      clickedAtMs = (await sampleClickClockMs()) ?? undefined;
       finalLayer = 2;
       finalSelector = second.selector;
       finalMatchedText = second.matchedText;
@@ -1432,10 +1428,6 @@ async function runConsentPhaseInPage(
   result.banner = buildConsentBannerFactsV3(inspect.metrics, {
     ...(inspect.needsSecondLayer && mode === "reject-all" ? { secondLayerRejectFound } : {})
   });
-  const clickedAtMs =
-    finalClicked && typeof finalClickedAtEpochMs === "number"
-      ? Math.max(0, finalClickedAtEpochMs - armStartedAt)
-      : undefined;
   result.interaction = {
     attempted: mode !== "observe",
     clicked: finalClicked,

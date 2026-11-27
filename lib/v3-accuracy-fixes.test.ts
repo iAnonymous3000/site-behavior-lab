@@ -1937,6 +1937,151 @@ test("listener attribution loss alone leaves v3 fingerprinting complete, while c
   assert.equal(canvasBoundedReport.leadArm.probes.fingerprinting.reason, "observer-summary-withheld");
 });
 
+test("consent click timing uses the CDP monotonic clock and ignores page Date.now tampering and late CDP arrival", async (t) => {
+  // Fixture 1: page replaces Date.now with a spoofed future timestamp (+60s).
+  // Under page Date.now(), clickedAtMs jumps 60s ahead and drops the real settled G111 beacon.
+  // Fixture 2: page replaces Date.now with 0 and fires a pre-click G111 beacon inside consent-choice
+  // before Layer-2 Reject All clicks. Under page Date.now(), clickedAtMs=0 includes the pre-click G111.
+  const server = http.createServer((req, res) => {
+    const url = req.url ?? "/";
+    if (url === "/future-date") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html lang="en"><body>
+        <h1>Tampered Future Date Fixture</h1>
+        <div id="onetrust-banner-sdk" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:16px;">
+          <p>We use cookies and privacy settings.</p>
+          <button id="onetrust-accept-btn-handler" style="width:160px;height:40px;">Accept All</button>
+        </div>
+        <script>
+          const realNow = Date.now.bind(Date);
+          Date.now = () => realNow() + 60000;
+          fetch("/g/collect?v=2&tid=G-CLK1&en=page_view&gcs=G100");
+          document.getElementById("onetrust-accept-btn-handler").addEventListener("click", () => {
+            setTimeout(() => {
+              fetch("/g/collect?v=2&tid=G-CLK1&en=user_engagement&gcs=G111");
+            }, 450);
+          });
+        </script>
+      </body></html>`);
+      return;
+    }
+    if (url === "/zero-date") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html lang="en"><body>
+        <h1>Tampered Zero Date Fixture</h1>
+        <div class="qc-cmp2-summary-buttons" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:16px;">
+          <p>We value your privacy and use cookies.</p>
+          <button mode="secondary" id="qc-more" style="width:160px;height:40px;">MORE OPTIONS</button>
+          <button mode="primary" id="qc-agree" style="width:160px;height:40px;">AGREE</button>
+        </div>
+        <div class="qc-cmp2-buttons-desktop" id="qc-layer2" style="display:none;position:fixed;top:20px;left:20px;background:#eee;padding:16px;">
+          <button mode="secondary" id="qc-reject" style="width:160px;height:40px;">REJECT ALL</button>
+        </div>
+        <script>
+          Date.now = () => 0;
+          document.getElementById("qc-more").addEventListener("click", () => {
+            // Pre-click beacon fired inside consent-choice before Layer-2 Reject All
+            fetch("/g/collect?v=2&tid=G-CLK2&en=page_view&gcs=G111");
+            document.getElementById("qc-layer2").style.display = "block";
+          });
+          document.getElementById("qc-reject").addEventListener("click", () => {
+            setTimeout(() => {
+              fetch("/g/collect?v=2&tid=G-CLK2&en=user_engagement&gcs=G100");
+            }, 450);
+          });
+        </script>
+      </body></html>`);
+      return;
+    }
+    res.writeHead(204);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+
+  const futureReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/future-date`,
+      consentMode: "accept-all",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(futureReport.leadArm.consent.interaction.clicked, true);
+  assert.ok(
+    typeof futureReport.leadArm.consent.interaction.clickedAtMs === "number" &&
+      futureReport.leadArm.consent.interaction.clickedAtMs < 30_000,
+    `clickedAtMs must not follow spoofed +60s page Date.now(), got ${futureReport.leadArm.consent.interaction.clickedAtMs}`
+  );
+  assert.equal(
+    futureReport.leadArm.consent.verification.consistency,
+    "verified",
+    `expected Accept All with spoofed future Date.now() to verify settled G111, got ${futureReport.leadArm.consent.verification.consistency}`
+  );
+
+  const zeroReport = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/zero-date`,
+      consentMode: "reject-all",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(zeroReport.leadArm.consent.interaction.clicked, true);
+  assert.ok(
+    typeof zeroReport.leadArm.consent.interaction.clickedAtMs === "number" &&
+      zeroReport.leadArm.consent.interaction.clickedAtMs > 100,
+    `clickedAtMs must not follow spoofed 0 page Date.now(), got ${zeroReport.leadArm.consent.interaction.clickedAtMs}`
+  );
+  assert.equal(
+    zeroReport.leadArm.consent.verification.consistency,
+    "verified",
+    `expected Reject All with spoofed Date.now()=0 to ignore pre-click G111 and verify settled G100, got ${zeroReport.leadArm.consent.verification.consistency}`
+  );
+
+  // Late CDP arrival check: request timestamp comes from CDP's monotonic params.timestamp,
+  // never Node's Date.now() when the CDP event arrives late.
+  const collector = new CdpSessionCollectorV3({
+    page: { workers: () => [], on: () => {}, frames: () => [] } as unknown as Page,
+    context: { serviceWorkers: () => [], on: () => {} } as unknown as BrowserContext,
+    firstPartyHost: "shop.example",
+    shieldsMode: "off",
+    adblockEngine: null,
+    startedAtEpochMs: Date.now() - 5_000
+  });
+  collector.setPhase("consent-choice");
+  collector.handleWorkerNetworkEvent("s1", "dedicated", "Network.requestWillBeSent", {
+    requestId: "r-origin",
+    timestamp: 100.0,
+    request: { url: "https://shop.example/", method: "GET", headers: {} }
+  });
+  await new Promise((r) => setTimeout(r, 80));
+  collector.handleWorkerNetworkEvent("s1", "dedicated", "Network.requestWillBeSent", {
+    requestId: "r-late-preclick",
+    timestamp: 100.05,
+    request: { url: "https://shop.example/g/collect?v=2&tid=G-LATE&en=pv&gcs=G100", method: "GET", headers: {} }
+  });
+  const beaconInputs = collector.buildBeaconInputs();
+  const lateBeacon = beaconInputs.find((b) => b.url.includes("tid=G-LATE"));
+  assert.ok(lateBeacon);
+  assert.equal(
+    lateBeacon.startedAtMs,
+    50,
+    `late-arriving CDP event must use CDP timestamp (50ms), not Node arrival time (~5080ms), got ${lateBeacon.startedAtMs}`
+  );
+});
+
+
 
 
 
