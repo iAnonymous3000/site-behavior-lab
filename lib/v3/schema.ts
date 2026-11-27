@@ -644,21 +644,28 @@ export type ArmSummaryV3 = {
   }[];
 };
 
+export const LOAD_OUTCOMES_V3 = [
+  "ok",
+  "bot-wall",
+  "consent-wall",
+  "http-error",
+  "navigation-error",
+  "timeout",
+  "unavailable",
+  "page-unverified"
+] as const;
+
+export type LoadOutcomeV3 = (typeof LOAD_OUTCOMES_V3)[number];
+
+const VALID_LOAD_OUTCOMES = new Set<string>(LOAD_OUTCOMES_V3);
+
 export type ScanArmV3 = {
   armId: string;
   label: string;
   conditions: ArmConditionsV3;
   finalUrl: string;
   httpStatus: number | null;
-  loadOutcome:
-    | "ok"
-    | "bot-wall"
-    | "consent-wall"
-    | "http-error"
-    | "navigation-error"
-    | "timeout"
-    | "unavailable"
-    | "page-unverified";
+  loadOutcome: LoadOutcomeV3;
   durationMs: number;
   phases: ScanPhaseRecordV3[];
   probes: Record<ProbeName, ProbeCoverageV3> & { adblockLists?: ProbeCoverageV3 };
@@ -808,6 +815,9 @@ export function validateScanReportV3(value: unknown): string[] {
 function validateArm(arm: Partial<ScanArmV3>, prefix: string): string[] {
   const issues: string[] = [];
   if (typeof arm.armId !== "string" || !arm.armId) issues.push(`${prefix}.armId is required`);
+  if (typeof arm.loadOutcome !== "string" || !VALID_LOAD_OUTCOMES.has(arm.loadOutcome)) {
+    issues.push(`${prefix}.loadOutcome must be one of: ${LOAD_OUTCOMES_V3.join(", ")}`);
+  }
   if (!arm.probes || typeof arm.probes !== "object") {
     issues.push(`${prefix}.probes is required`);
   } else {
@@ -816,6 +826,13 @@ function validateArm(arm: Partial<ScanArmV3>, prefix: string): string[] {
       if (!entry || !["complete", "partial", "unavailable", "skipped"].includes(entry.status)) {
         issues.push(`${prefix}.probes.${probe} must have a valid status`);
       }
+    }
+    if (
+      arm.probes.adblockLists !== undefined &&
+      (!arm.probes.adblockLists ||
+        !["complete", "partial", "unavailable", "skipped"].includes(arm.probes.adblockLists.status))
+    ) {
+      issues.push(`${prefix}.probes.adblockLists must have a valid status when present`);
     }
   }
   if (!Array.isArray(arm.network)) issues.push(`${prefix}.network must be an array`);

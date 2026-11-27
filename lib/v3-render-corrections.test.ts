@@ -1452,3 +1452,53 @@ test("unavailable filter lists mark waterfall, initiator cards, CLI initiator li
     close();
   }
 });
+
+test("validateScanReportV3 accepts all eight loadOutcome values and rejects unknown or missing loadOutcome", () => {
+  const validOutcomes = [
+    "ok",
+    "bot-wall",
+    "consent-wall",
+    "http-error",
+    "navigation-error",
+    "timeout",
+    "unavailable",
+    "page-unverified"
+  ] as const;
+
+  for (const outcome of validOutcomes) {
+    const report = makeSyntheticReportV3();
+    report.leadArm.loadOutcome = outcome;
+    assert.deepEqual(
+      validateScanReportV3(report),
+      [],
+      `validateScanReportV3 must accept valid loadOutcome=${outcome}`
+    );
+  }
+
+  const badLead = makeSyntheticReportV3();
+  (badLead.leadArm as Record<string, unknown>).loadOutcome = "mystery-outcome";
+  const badLeadIssues = validateScanReportV3(badLead);
+  assert.ok(
+    badLeadIssues.some((issue) => /leadArm\.loadOutcome/i.test(issue)),
+    `validateScanReportV3 must reject unknown leadArm.loadOutcome, got ${JSON.stringify(badLeadIssues)}`
+  );
+
+  const missingLead = makeSyntheticReportV3();
+  delete (missingLead.leadArm as Record<string, unknown>).loadOutcome;
+  const missingLeadIssues = validateScanReportV3(missingLead);
+  assert.ok(
+    missingLeadIssues.some((issue) => /leadArm\.loadOutcome/i.test(issue)),
+    `validateScanReportV3 must reject missing leadArm.loadOutcome, got ${JSON.stringify(missingLeadIssues)}`
+  );
+
+  const badComparison = makeSyntheticReportV3();
+  const compArm = structuredClone(badComparison.leadArm);
+  compArm.armId = "gpc-enabled";
+  (compArm as Record<string, unknown>).loadOutcome = "bogus";
+  badComparison.comparisonArms = [compArm];
+  const badCompIssues = validateScanReportV3(badComparison);
+  assert.ok(
+    badCompIssues.some((issue) => /comparisonArms\[0\]\.loadOutcome/i.test(issue)),
+    `validateScanReportV3 must reject unknown comparisonArms[0].loadOutcome, got ${JSON.stringify(badCompIssues)}`
+  );
+});
