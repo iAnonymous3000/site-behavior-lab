@@ -91,7 +91,10 @@ test("Docker smoke proves filesystem and public v3/R2 bundles plus historical pr
   assert.match(smoke, /SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND=r2/);
   assert.match(smoke, /scripts\/smoke-deployed-scanner\.mjs/);
   assert.match(smoke, /v3\\\/reports\\\//);
-  assert.match(smoke, /v3\\\/pdfs\\\//);
+  assert.match(
+    smoke,
+    /new RegExp\(`\^v3\/pdfs\/\$\{escapedPdfRendererVersionV3\}\/\[0-9\]\{8\}-\[0-9a-f\]\{16,64\}\\\\\.pdf\$`\)/
+  );
   assert.match(smoke, /report\.schemaVersion !== 3 \|\| savedReportRetainsScreenshot\(report\)/);
   assert.match(smoke, /startSmokeR2Server\(\{ bucket, host: await dockerR2BindHost\(\) \}\)/);
   assert.match(smoke, /const expectedRequestRows = historicalReportExpectedRequestRows\(report\)/);
