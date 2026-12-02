@@ -91,7 +91,7 @@ export function filterStaticCorpusSnapshotV3(
     }
     if (entitySet && !entitySet.has(row.canonicalDomain)) return false;
     if (parentSet && !parentSet.has(row.canonicalDomain)) return false;
-    if (filters.hasKeystrokes && row.keystrokeLeaksCount <= 0) return false;
+    if (filters.hasKeystrokes && (!hasCurrentDerivedCountsV3(row) || row.keystrokeLeaksCount <= 0)) return false;
     if (filters.hasCname && (!hasCurrentDerivedCountsV3(row) || row.cnameCloaksCount <= 0)) return false;
     if (filters.hasSgtm && (!hasCurrentDerivedCountsV3(row) || row.serverSideTaggingEndpoints <= 0)) return false;
     if (filters.hasFp && (!hasCurrentDerivedCountsV3(row) || row.fingerprintKindsCount <= 0)) return false;

@@ -227,7 +227,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
           </h2>
           <p className="site-profile-visit">
             Measured {formatDate(deepSnapshot.scannedAt)} · {deepSnapshot.egressRegion} · {deepSnapshot.device}
-            {deepSnapshot.keystrokeLeaksCount > 0 ? ` · ${deepSnapshot.keystrokeLeaksCount} typing test transmission(s)` : ""}
+            {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.keystrokeLeaksCount > 0 ? ` · ${deepSnapshot.keystrokeLeaksCount} typing test transmission(s)` : ""}
             {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.cnameCloaksCount > 0 ? ` · ${deepSnapshot.cnameCloaksCount} CNAME cloak(s)` : ""}
             {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.serverSideTaggingEndpoints > 0 ? ` · ${deepSnapshot.serverSideTaggingEndpoints} 1st-party sGTM/CAPI endpoint(s)` : ""}
             {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.fingerprintKindsCount > 0 ? ` · ${deepSnapshot.fingerprintKindsCount} fingerprinting signal(s)` : ""}

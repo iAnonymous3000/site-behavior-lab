@@ -434,7 +434,10 @@ export class D1ReportIndexStoreV3 {
       clauses.push(`r.third_party_domains >= ?`);
       params.push(filters.minThirdPartyDomains);
     }
-    if (filters.hasKeystrokeLeaks) clauses.push(`r.keystroke_leaks_count > 0`);
+    if (filters.hasKeystrokeLeaks) {
+      clauses.push(`r.keystroke_leaks_count > 0 AND r.derived_counts_version = ?`);
+      params.push(DERIVED_COUNTS_VERSION_V3);
+    }
     if (filters.hasCnameCloaks) {
       clauses.push(`r.cname_cloaks_count > 0 AND r.derived_counts_version = ?`);
       params.push(DERIVED_COUNTS_VERSION_V3);

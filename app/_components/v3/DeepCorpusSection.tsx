@@ -240,11 +240,11 @@ export function DeepCorpusSection({
                     <span className={styles.corpusMetricLabel}>cookies</span>
                   </span>
                 </div>
-                {(row.keystrokeLeaksCount > 0 ||
-                  (hasCurrentDerivedCountsV3(row) &&
-                    (row.cnameCloaksCount > 0 ||
-                      row.serverSideTaggingEndpoints > 0 ||
-                      row.fingerprintKindsCount > 0))) && (
+                {hasCurrentDerivedCountsV3(row) &&
+                  (row.keystrokeLeaksCount > 0 ||
+                    row.cnameCloaksCount > 0 ||
+                    row.serverSideTaggingEndpoints > 0 ||
+                    row.fingerprintKindsCount > 0) && (
                   <div className={styles.chipsRow} style={{ marginTop: 8 }}>
                     {row.keystrokeLeaksCount > 0 && (
                       <span className={`${styles.chip} ${styles.chipLoud}`}>

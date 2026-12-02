@@ -4072,3 +4072,133 @@ test("L4: a diff of two sbl-v3.0.0 reports withholds the typing test, fingerprin
   const controlDiff = diffScanReportsV3(control.previous, control.current);
   assert.deepEqual(controlDiff.regressions.map((r) => r.kind).sort(), ["new-fingerprint-signal", "new-keystroke-leak"]);
 });
+
+test("L5: typing test counts from rows indexed before the current derived-counts version render no chip, line or filter match", async () => {
+  const oldRow = makeIndexedRowV3({
+    reportId: "20261119-a5000000000000000000000000000001",
+    canonicalDomain: "oldks.example",
+    finalUrl: "https://oldks.example/",
+    keystrokeLeaksCount: 2,
+    derivedCountsVersion: undefined
+  });
+  const newRow = makeIndexedRowV3({
+    reportId: "20261126-a5000000000000000000000000000002",
+    canonicalDomain: "newks.example",
+    finalUrl: "https://newks.example/",
+    keystrokeLeaksCount: 2
+  });
+  const CHIP = "2 typing test";
+
+  for (const [file, name] of [
+    ["app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3"],
+    ["app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection"]
+  ] as const) {
+    const oldHtml = renderTsxComponent(file, name, { initialItems: [oldRow] });
+    assert.equal(oldHtml.includes(CHIP), false, `${name} must not render a typing test chip for an older row`);
+    const newHtml = renderTsxComponent(file, name, { initialItems: [newRow] });
+    assert.equal(newHtml.includes(CHIP), true, `${name} control: a current row renders its typing test chip`);
+  }
+
+  const renderSiteLine = async (snapshot: typeof oldRow) => {
+    const sitePageMod = loadTsxModule<{
+      default: (props: { params: Promise<{ domain: string }> }) => Promise<import("react").ReactElement>;
+    }>("app/sites/[domain]/page.tsx", {
+      "@/lib/corpus-overview": {
+        entryEligibleForCorpusRollups: () => false,
+        loadCorpusOverview: async () => ({
+          entries: [
+            {
+              id: "2026-11-20-example-com",
+              siteKey: "example.com",
+              domain: "example.com",
+              requestedUrl: "https://example.com/",
+              scannedAt: snapshot.scannedAt,
+              headline: "Contacted 4 third-party domains.",
+              device: "desktop",
+              thirdPartyRequests: 5,
+              trackerRequests: 2,
+              thirdPartyCookies: 1,
+              requestEvidenceComplete: true,
+              cookieEvidenceComplete: true,
+              capped: false,
+              runOutcome: "complete",
+              consentMode: "passive",
+              gpc: false,
+              shieldsMode: "none",
+              reportKind: "corpus",
+              corpusCohort: { id: "v2-r2" },
+              sinceLastScan: null
+            }
+          ]
+        })
+      },
+      "@/lib/report-source": { readStoredReportForId: async () => ({ outcome: "missing" }) },
+      "@/lib/current-scan-cohort": { loadCommittedCorpusStats: async () => ({ sites: 1 }) },
+      "@/lib/v3/public-seed-snapshot": { findSeededV3SiteSnapshot: () => snapshot }
+    });
+    const html = renderTsxElement(await sitePageMod.default({ params: Promise.resolve({ domain: "example.com" }) }));
+    const start = html.indexOf("Measured ");
+    assert.ok(start >= 0, "site page must render the deep snapshot line");
+    return html.slice(start, html.indexOf("</p>", start));
+  };
+  assert.equal((await renderSiteLine(oldRow)).includes("typing test transmission"), false);
+  assert.equal((await renderSiteLine(newRow)).includes("2 typing test transmission(s)"), true);
+
+  // D1 filter: an older row with a stored count is left out.
+  const { DatabaseSync } = await import("node:sqlite");
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    const { D1ReportIndexStoreV3 } = await import("./v3/storage/report-index");
+    const store = new D1ReportIndexStoreV3({
+      exec: (sql: string) => { sqlite.exec(sql); },
+      run: (sql: string, params: readonly unknown[] = []) => {
+        const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+        return { changes: Number(res.changes ?? 0) };
+      },
+      all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+      first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+    });
+    await store.init();
+    sqlite.exec(`INSERT INTO reports (
+      report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+      load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+      tracking_requests, cookies_total, keystroke_leaks_count, keystroke_fields_typed,
+      network_probe_status, cookies_probe_status, adblock_lists_probe_status, r2_key, report_digest
+    ) VALUES (
+      '20261119-a5000000000000000000000000000001', 'oldks.example', 'https://oldks.example/',
+      '2026-11-19T12:00:00.000Z', 'corpus', 'us-east', 'desktop', 'ok', 200, 20, 10, 4, 6, 3, 2, 1,
+      'complete', 'complete', 'complete',
+      'v3/reports/20261119-a5000000000000000000000000000001.json', '${"d".repeat(64)}'
+    )`);
+    const leakReport = makeSyntheticReportV3({
+      reportId: "20261126-a5000000000000000000000000000002",
+      canonicalDomain: "newks.example",
+      finalUrl: "https://newks.example/"
+    });
+    leakReport.leadArm.keystrokes.leaks = [
+      {
+        domain: "leak.tracker.example",
+        registrableDomain: "tracker.example",
+        thirdParty: true,
+        transport: "http-body",
+        encoding: "raw",
+        phase: "active-input"
+      }
+    ];
+    leakReport.leadArm.summary = buildArmSummaryV3(leakReport.leadArm);
+    await store.indexReport(leakReport, { r2Key: reportBlobKeyV3(leakReport.reportId), visibility: "corpus" });
+    const filtered = await store.queryCorpus({ hasKeystrokeLeaks: true });
+    assert.deepEqual(filtered.items.map((r) => r.canonicalDomain), ["newks.example"]);
+  } finally {
+    sqlite.close();
+  }
+
+  // Static snapshot filter: same rule.
+  const snapshotFiltered = filterStaticCorpusSnapshotV3(
+    { schemaVersion: 1 as const, generatedAt: "2026-11-27T00:00:00.000Z", stats: undefined as never, items: [oldRow, newRow] },
+    { q: "", entity: "", parentOrg: "", sort: "newest", hasKeystrokes: true, hasCname: false, hasSgtm: false, hasFp: false }
+  );
+  assert.deepEqual(snapshotFiltered.map((r) => r.canonicalDomain), ["newks.example"]);
+});
