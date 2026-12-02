@@ -991,6 +991,8 @@ export type CorpusOverviewStatsV3 = {
   distinctSites: number;
   knownNetworkStatusSites?: number;
   measuredNetworkSites?: number;
+  knownKeystrokeStatusSites?: number;
+  sitesWithKeystrokePartialCapture?: number;
   derivedCountsCurrentSites?: number;
   medianThirdPartyDomains: number;
   sitesWithKeystrokeLeaks: number;

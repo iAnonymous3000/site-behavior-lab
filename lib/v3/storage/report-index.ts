@@ -568,13 +568,19 @@ export class D1ReportIndexStoreV3 {
          SUM(CASE WHEN network_probe_status IS NOT NULL THEN 1 ELSE 0 END) AS known_network_status_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' THEN 1 ELSE 0 END) AS measured_network_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS derived_current_sites,
-         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
-         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND keystroke_fields_typed > 0 THEN 1 ELSE 0 END) AS ks_tested,
+         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? THEN 1 ELSE 0 END) AS known_keystroke_status_sites,
+         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND keystroke_fields_typed > 0 AND keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
+         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND keystroke_fields_typed > 0 THEN 1 ELSE 0 END) AS ks_tested,
+         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND keystroke_fields_typed > 0 AND (network_probe_status != 'complete' OR load_outcome != 'ok') THEN 1 ELSE 0 END) AS ks_partial,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
        FROM latest`,
       [
+        DERIVED_COUNTS_VERSION_V3,
+        DERIVED_COUNTS_VERSION_V3,
+        DERIVED_COUNTS_VERSION_V3,
+        DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
@@ -584,6 +590,8 @@ export class D1ReportIndexStoreV3 {
 
     const knownNetworkStatusSites = Number(totals?.known_network_status_sites ?? 0);
     const measuredNetworkSites = Number(totals?.measured_network_sites ?? 0);
+    const knownKeystrokeStatusSites = Number(totals?.known_keystroke_status_sites ?? 0);
+    const sitesWithKeystrokePartialCapture = Number(totals?.ks_partial ?? 0);
     const derivedCountsCurrentSites = Number(totals?.derived_current_sites ?? 0);
     const medianRow =
       measuredNetworkSites > 0
@@ -619,6 +627,8 @@ export class D1ReportIndexStoreV3 {
       distinctSites: Number(totals?.distinct_sites ?? 0),
       knownNetworkStatusSites,
       measuredNetworkSites,
+      knownKeystrokeStatusSites,
+      sitesWithKeystrokePartialCapture,
       derivedCountsCurrentSites,
       medianThirdPartyDomains,
       sitesWithKeystrokeLeaks: Number(totals?.ks ?? 0),

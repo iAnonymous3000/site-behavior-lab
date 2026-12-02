@@ -3177,3 +3177,198 @@ test("missing consent click time keeps controls checked, prints click-time sente
   const observeDiff = diffScanReportsV3(observeReport, observeCurr);
   assert.equal(observeDiff.comparability.families.consent.status, "comparable");
 });
+
+test("shared corpus summary cards cover all-unknown, mixed, partial-network typing test, all-known, and old-snapshot stats in both CorpusExplorerV3 and DeepCorpusSection", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { D1ReportIndexStoreV3 } = await import("./v3/storage/report-index");
+
+  const renderBoth = (stats: import("./v3/schema").CorpusOverviewStatsV3) => ({
+    explorer: renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+      initialStats: stats
+    }),
+    deep: renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+      initialStats: stats
+    })
+  });
+
+  // 1. Old static snapshot stats lacking new status fields -> every metric card reads Unknown (including typing test)
+  const oldSnapshotStats: import("./v3/schema").CorpusOverviewStatsV3 = {
+    totalReports: 19,
+    distinctSites: 19,
+    medianThirdPartyDomains: 12,
+    sitesWithKeystrokeLeaks: 0,
+    sitesWithKeystrokeProbeExercised: 9,
+    sitesWithCnameCloaks: 2,
+    sitesWithServerSideTagging: 1,
+    sitesWithFingerprinting: 16,
+    topEntities: [],
+    topParentOrgs: []
+  };
+  const oldSnapRendered = renderBoth(oldSnapshotStats);
+  for (const [name, html] of Object.entries(oldSnapRendered)) {
+    assert.doesNotMatch(html, /Tested on 9\/19/, `${name} must not print old snapshot typing denominator`);
+    assert.doesNotMatch(html, /Not tested|Not measured|Needs current-rule index/, `${name} must treat old snapshot as Unknown`);
+    assert.match(html, /Unknown<\/div><div class="kpiLabel">Median 3P [Dd]omains<\/div><div class="kpiSub">Coverage status unknown/);
+    assert.match(html, /Unknown<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Coverage status unknown/);
+    assert.match(html, /Unknown<\/div><div class="kpiLabel">1st-[Pp]arty sGTM \/ CAPI<\/div><div class="kpiSub">Coverage status unknown/);
+  }
+
+  // 2. Live SQLite mix: 2 pre-migration NULL-status rows + 1 known bot-wall row + 1 partial-network typed row + 1 complete leak row
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    const store = new D1ReportIndexStoreV3({
+      exec: (sql: string) => { sqlite.exec(sql); },
+      run: (sql: string, params: readonly unknown[] = []) => {
+        const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+        return { changes: Number(res.changes ?? 0) };
+      },
+      all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+      first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+    });
+    await store.init();
+
+    // Two pre-migration rows with NULL network_probe_status and NULL derived_counts_version
+    sqlite.exec(`INSERT INTO reports (
+      report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+      load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+      tracking_requests, cookies_total, keystroke_fields_typed, r2_key, report_digest
+    ) VALUES
+      ('20261118-cc000000000000000000000000000001', 'legacy1.example', 'https://legacy1.example/',
+       '2026-11-18T12:00:00.000Z', 'corpus', 'us-east', 'desktop', 'ok', 200, 12, 5, 3, 4, 2, 1,
+       'v3/reports/20261118-cc000000000000000000000000000001.json', '${"a".repeat(64)}'),
+      ('20261118-cc000000000000000000000000000002', 'legacy2.example', 'https://legacy2.example/',
+       '2026-11-18T12:00:00.000Z', 'corpus', 'us-east', 'desktop', 'ok', 200, 20, 8, 5, 6, 3, 1,
+       'v3/reports/20261118-cc000000000000000000000000000002.json', '${"b".repeat(64)}')`);
+
+    // Add 1 known bot-wall row beside the 2 unknown rows (mixed with 0 measured / 0 typed)
+    const blockedRep = makeSyntheticReportV3({
+      reportId: "20261201-cc000000000000000000000000000003",
+      canonicalDomain: "blocked-mix.example",
+      finalUrl: "https://blocked-mix.example/"
+    });
+    blockedRep.leadArm.loadOutcome = "bot-wall";
+    blockedRep.leadArm.keystrokes.fieldsTyped = 0;
+    blockedRep.leadArm.keystrokes.leaks = [];
+    blockedRep.leadArm.summary.keystrokeLeaksCount = 0;
+    await store.indexReport(blockedRep, { r2Key: reportBlobKeyV3(blockedRep.reportId), visibility: "corpus" });
+
+    const mixedZeroStats = await store.getCorpusOverviewStats();
+    assert.equal(mixedZeroStats.distinctSites, 3);
+    assert.equal(mixedZeroStats.knownNetworkStatusSites, 1);
+    assert.equal(mixedZeroStats.measuredNetworkSites, 0);
+    assert.equal(mixedZeroStats.knownKeystrokeStatusSites, 1);
+    assert.equal(mixedZeroStats.sitesWithKeystrokeProbeExercised, 0);
+    const mixedZeroRendered = renderBoth(mixedZeroStats);
+    for (const [name, html] of Object.entries(mixedZeroRendered)) {
+      assert.doesNotMatch(html, /Not measured/, `${name} must not print Not measured over unknown rows`);
+      assert.doesNotMatch(html, /Not tested/, `${name} must not print Not tested over unknown rows`);
+      assert.doesNotMatch(html, /0\/3 complete visits/, `${name} must not blame unknown rows as 0/3 complete`);
+      assert.match(html, /0\/1 complete among known-status sites \(2 status unknown\)/);
+      assert.match(html, /Tested on 0\/1 known-status sites \(2 status unknown\)/);
+    }
+
+    // Add 1 partial-network visit that typed into 1 field with 0 leaks -> counts as tested AND prints "at least 0"!
+    const partialKsRep = makeSyntheticReportV3({
+      reportId: "20261201-cc000000000000000000000000000004",
+      canonicalDomain: "partial-ks.example",
+      finalUrl: "https://partial-ks.example/"
+    });
+    partialKsRep.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 5 };
+    partialKsRep.leadArm.keystrokes.fieldsTyped = 1;
+    partialKsRep.leadArm.keystrokes.leaks = [];
+    partialKsRep.leadArm.summary.keystrokeLeaksCount = 0;
+    await store.indexReport(partialKsRep, { r2Key: reportBlobKeyV3(partialKsRep.reportId), visibility: "corpus" });
+
+    const partialKsStats = await store.getCorpusOverviewStats();
+    assert.equal(partialKsStats.knownKeystrokeStatusSites, 2);
+    assert.equal(partialKsStats.sitesWithKeystrokeProbeExercised, 1, "partial-network visit that typed a field must count as tested");
+    assert.equal(partialKsStats.sitesWithKeystrokePartialCapture, 1);
+    assert.equal(partialKsStats.sitesWithKeystrokeLeaks, 0);
+    const partialKsRendered = renderBoth(partialKsStats);
+    for (const [name, html] of Object.entries(partialKsRendered)) {
+      assert.doesNotMatch(html, /Not tested/, `${name} must not print Not tested when partial-network visit ran typing test`);
+      assert.match(
+        html,
+        /at least 0<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 1\/2 known-status sites \(2 status unknown\)/
+      );
+    }
+
+    // Add 1 complete visit with 1 typing leak + 1 sGTM endpoint -> typing card prints "at least 1" and median prints known-status denominator
+    const completeLeakRep = makeSyntheticReportV3({
+      reportId: "20261201-cc000000000000000000000000000005",
+      canonicalDomain: "complete-leak.example",
+      finalUrl: "https://complete-leak.example/"
+    });
+    completeLeakRep.leadArm.keystrokes.fieldsTyped = 2;
+    completeLeakRep.leadArm.keystrokes.leaks = [
+      {
+        domain: "collect.tracker.example",
+        registrableDomain: "tracker.example",
+        thirdParty: true,
+        transport: "http-body",
+        encoding: "raw",
+        phase: "active-input"
+      }
+    ];
+    completeLeakRep.leadArm.summary.keystrokeLeaksCount = 1;
+    await store.indexReport(completeLeakRep, { r2Key: reportBlobKeyV3(completeLeakRep.reportId), visibility: "corpus" });
+
+    const mixedCompleteStats = await store.getCorpusOverviewStats();
+    assert.equal(mixedCompleteStats.distinctSites, 5);
+    assert.equal(mixedCompleteStats.knownNetworkStatusSites, 3);
+    assert.equal(mixedCompleteStats.measuredNetworkSites, 1);
+    assert.equal(mixedCompleteStats.knownKeystrokeStatusSites, 3);
+    assert.equal(mixedCompleteStats.sitesWithKeystrokeProbeExercised, 2);
+    assert.equal(mixedCompleteStats.sitesWithKeystrokeLeaks, 1);
+    assert.equal(mixedCompleteStats.sitesWithKeystrokePartialCapture, 1);
+    const mixedCompleteRendered = renderBoth(mixedCompleteStats);
+    for (const [name, html] of Object.entries(mixedCompleteRendered)) {
+      assert.match(html, /Across 1\/3 known-status sites \(2 status unknown\)/, `${name} must show known-status denominator for median`);
+      assert.match(html, /at least 1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 2\/3 known-status sites \(2 status unknown\)/);
+      assert.match(html, /0 CNAME-cloaked · Across 1\/5 current-rule sites/);
+    }
+  } finally {
+    sqlite.close();
+  }
+
+  // 3. All-known stats: (a) 0 complete / 0 typed prints Not measured / Not tested in BOTH components; (b) old-rule prints plain wording (no "Needs current-rule index").
+  const allKnownUnmeasured: import("./v3/schema").CorpusOverviewStatsV3 = {
+    totalReports: 2,
+    distinctSites: 2,
+    knownNetworkStatusSites: 2,
+    measuredNetworkSites: 0,
+    knownKeystrokeStatusSites: 2,
+    sitesWithKeystrokePartialCapture: 0,
+    derivedCountsCurrentSites: 0,
+    medianThirdPartyDomains: 0,
+    sitesWithKeystrokeLeaks: 0,
+    sitesWithKeystrokeProbeExercised: 0,
+    sitesWithCnameCloaks: 0,
+    sitesWithServerSideTagging: 0,
+    sitesWithFingerprinting: 0,
+    topEntities: [],
+    topParentOrgs: []
+  };
+  const allKnownUnmeasuredRendered = renderBoth(allKnownUnmeasured);
+  for (const [name, html] of Object.entries(allKnownUnmeasuredRendered)) {
+    assert.match(html, /Not measured<\/div><div class="kpiLabel">Median 3P [Dd]omains<\/div><div class="kpiSub">0\/2 complete visits/, `${name} must show Not measured for all-known unmeasured`);
+    assert.match(html, /Not tested<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 0\/2 sites with eligible inputs/, `${name} must show Not tested for all-known untested`);
+    assert.match(html, /Not measured<\/div><div class="kpiLabel">1st-[Pp]arty sGTM \/ CAPI<\/div><div class="kpiSub">0\/2 complete visits/, `${name} must show Not measured on sGTM card for all-known unmeasured`);
+  }
+
+  const allKnownOldRules: import("./v3/schema").CorpusOverviewStatsV3 = {
+    ...allKnownUnmeasured,
+    measuredNetworkSites: 2,
+    medianThirdPartyDomains: 6,
+    sitesWithKeystrokeProbeExercised: 2,
+    sitesWithKeystrokeLeaks: 1
+  };
+  const allKnownOldRulesRendered = renderBoth(allKnownOldRules);
+  for (const [name, html] of Object.entries(allKnownOldRulesRendered)) {
+    assert.doesNotMatch(html, /Needs current-rule index/, `${name} must replace Needs current-rule index with plain words`);
+    assert.match(html, /Unknown<\/div><div class="kpiLabel">1st-[Pp]arty sGTM \/ CAPI<\/div><div class="kpiSub">Recorded under older scanner rules/);
+    assert.match(html, />1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 2\/2 sites with eligible inputs/);
+  }
+});

@@ -31,6 +31,7 @@ import {
   type ScanReportV3
 } from "@/lib/v3/schema";
 import { ReportViewV3 } from "./ReportViewV3";
+import { CORPUS_EXPLORER_CARD_LABELS_V3, CorpusSummaryCardsV3 } from "./CorpusSummaryCardsV3";
 import { TurnstileCheckV3 } from "./TurnstileCheckV3";
 
 const V3_LOCATION = {
@@ -390,84 +391,14 @@ export function CorpusExplorerV3({
       )}
 
       {/* O(1) SQL Corpus Overview KPIs */}
-      {stats && (() => {
-        const allStatusUnknown =
-          stats.distinctSites > 0 &&
-          (typeof stats.measuredNetworkSites !== "number" ||
-            (stats.measuredNetworkSites === 0 && stats.knownNetworkStatusSites === 0));
-        const noMeasuredSites =
-          stats.distinctSites > 0 && !allStatusUnknown && stats.measuredNetworkSites === 0;
-        const ksStatusUnknown =
-          stats.distinctSites > 0 &&
-          (stats.knownNetworkStatusSites === 0 || typeof stats.sitesWithKeystrokeProbeExercised !== "number");
-        const derivedUnavailable =
-          stats.distinctSites > 0 &&
-          (allStatusUnknown ||
-            typeof stats.derivedCountsCurrentSites !== "number" ||
-            stats.derivedCountsCurrentSites === 0);
-        return (
-        <section className={styles.kpiGrid} aria-label="Corpus overview statistics">
-          <div className={styles.kpiCard}>
-            <div className={styles.kpiValue}>{stats.distinctSites}</div>
-            <div className={styles.kpiLabel}>Indexed Sites</div>
-            <div className={styles.kpiSub}>{stats.totalReports} total v3 snapshots</div>
-          </div>
-          <div className={styles.kpiCard}>
-            <div className={styles.kpiValue}>
-              {allStatusUnknown
-                ? "Unknown"
-                : noMeasuredSites
-                  ? "Not measured"
-                  : stats.medianThirdPartyDomains}
-            </div>
-            <div className={styles.kpiLabel}>Median 3P Domains</div>
-            <div className={styles.kpiSub}>
-              {allStatusUnknown
-                ? "Coverage status unknown"
-                : noMeasuredSites
-                  ? `0/${stats.distinctSites} complete visits`
-                  : typeof stats.measuredNetworkSites === "number" && stats.measuredNetworkSites < stats.distinctSites
-                    ? `Across ${stats.measuredNetworkSites}/${stats.distinctSites} complete visits`
-                    : "Latest complete visit per site"}
-            </div>
-          </div>
-          <div className={styles.kpiCard}>
-            <div className={styles.kpiValue}>
-              {ksStatusUnknown
-                ? "Unknown"
-                : stats.distinctSites > 0 && stats.sitesWithKeystrokeProbeExercised === 0
-                  ? "Not tested"
-                  : stats.sitesWithKeystrokeLeaks}
-            </div>
-            <div className={styles.kpiLabel}>Sites with Typing Test Transmissions</div>
-            <div className={styles.kpiSub}>
-              {ksStatusUnknown
-                ? "Coverage status unknown"
-                : `Tested on ${stats.sitesWithKeystrokeProbeExercised}/${stats.distinctSites} sites with eligible inputs`}
-            </div>
-          </div>
-          <div className={styles.kpiCard}>
-            <div className={styles.kpiValue}>
-              {noMeasuredSites
-                ? "Not measured"
-                : derivedUnavailable
-                  ? "Unknown"
-                  : stats.sitesWithServerSideTagging}
-            </div>
-            <div className={styles.kpiLabel}>1st-Party sGTM / CAPI</div>
-            <div className={styles.kpiSub}>
-              {noMeasuredSites
-                ? "Not measured"
-                : derivedUnavailable
-                  ? "Needs current-rule index"
-                  : stats.distinctSites > 0
-                    ? `${stats.sitesWithCnameCloaks} CNAME-cloaked · Across ${stats.derivedCountsCurrentSites}/${stats.distinctSites} current-rule sites`
-                    : `${stats.sitesWithCnameCloaks} CNAME-cloaked`}
-            </div>
-          </div>
-        </section>
-        );
-      })()}
+      {stats && (
+        <CorpusSummaryCardsV3
+          stats={stats}
+          labels={CORPUS_EXPLORER_CARD_LABELS_V3}
+          ariaLabel="Corpus overview statistics"
+          asSection
+        />
+      )}
 
       {/* Faceted Searchable Corpus Explorer */}
       <section className={styles.panel}>
