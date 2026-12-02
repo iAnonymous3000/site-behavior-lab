@@ -952,14 +952,6 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       googleConsentMode: allGcm,
       rawCmpCookies: collected.rawCmpCookies
     });
-    if (
-      options.conditions.consentMode !== "observe" &&
-      consent.interaction.clicked &&
-      typeof consent.interaction.clickedAtMs !== "number" &&
-      probes.consent.status === "complete"
-    ) {
-      probes.consent = { status: "partial", reason: "consent-click-time-unavailable" };
-    }
 
     // --- Phase 5: Multilingual / iframe-aware privacy policy check ---
     let policy: PolicySummaryV3 | null = null;

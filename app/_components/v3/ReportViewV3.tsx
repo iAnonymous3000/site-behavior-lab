@@ -34,6 +34,7 @@ import {
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
+  isConsentClickTimeUnavailableV3,
   isServerSideTaggingBeaconV3,
   type ProbeCoverageV3,
   type ScanArmV3,
@@ -1093,8 +1094,15 @@ export function ReportViewV3({
                       : activeConsentIncompleteLabel}
                 </span>
                 <span className={styles.chip}>
-                  Verification: {activeArm.consent.verification.consistency} (TCF:
-                  {activeArm.consent.verification.tcf.state}, GPP:{activeArm.consent.verification.gpp.state})
+                  Verification:{" "}
+                  {isConsentClickTimeUnavailableV3(activeArm.consent)
+                    ? "the choice could not be verified because the click time could not be read"
+                    : activeArm.consent.mode === "observe"
+                      ? "not checked (observe-only visit)"
+                      : !activeArm.consent.interaction.clicked
+                        ? "not checked (no consent control clicked)"
+                        : activeArm.consent.verification.consistency}{" "}
+                  (TCF:{activeArm.consent.verification.tcf.state}, GPP:{activeArm.consent.verification.gpp.state})
                 </span>
               </div>
             </div>

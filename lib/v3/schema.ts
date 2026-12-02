@@ -608,7 +608,19 @@ export type ConsentVerificationV3 = {
     state: ConsentSignalStateV3;
   }[];
   consistency: "verified" | "contradicted" | "inconclusive" | "unavailable";
+  reason?: string;
 };
+
+/** Whether a clicked consent choice could not be verified because its CDP click time was unavailable. */
+export function isConsentClickTimeUnavailableV3(consent: ConsentSummaryV3): boolean {
+  return (
+    consent.mode !== "observe" &&
+    consent.interaction.clicked &&
+    consent.verification.consistency === "unavailable" &&
+    (consent.verification.reason === "consent-click-time-unavailable" ||
+      typeof consent.interaction.clickedAtMs !== "number")
+  );
+}
 
 export type ConsentSummaryV3 = {
   mode: ConsentModeV3;
@@ -889,6 +901,12 @@ function validateArm(arm: Partial<ScanArmV3>, prefix: string): string[] {
         issues.push(`${prefix}.storage[${i}] must never persist storage values`);
       }
     }
+  }
+  if (
+    arm.consent?.verification?.reason !== undefined &&
+    typeof arm.consent.verification.reason !== "string"
+  ) {
+    issues.push(`${prefix}.consent.verification.reason must be a string when present`);
   }
   if (!Array.isArray(arm.phases)) issues.push(`${prefix}.phases must be an array`);
   if (!arm.summary || typeof arm.summary !== "object") issues.push(`${prefix}.summary is required`);

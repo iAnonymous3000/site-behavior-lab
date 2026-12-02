@@ -358,7 +358,10 @@ export function evaluateConsentVerificationV3(input: {
       : input.googleConsentMode;
 
   let consistency: ConsentVerificationV3["consistency"] = "unavailable";
-  if (input.mode !== "observe" && input.clicked && hasClickTime) {
+  let reason: string | undefined;
+  if (input.mode !== "observe" && input.clicked && !hasClickTime) {
+    reason = "consent-click-time-unavailable";
+  } else if (input.mode !== "observe" && input.clicked && hasClickTime) {
     const signals: ConsentSignalStateV3[] = [];
     if (tcfState !== "unavailable" && tcfState !== "unknown") signals.push(tcfState);
     for (const c of cmpCookies) {
@@ -401,7 +404,8 @@ export function evaluateConsentVerificationV3(input: {
     },
     googleConsentMode: [...relevantGcm],
     cmpCookies,
-    consistency
+    consistency,
+    ...(reason ? { reason } : {})
   };
 }
 

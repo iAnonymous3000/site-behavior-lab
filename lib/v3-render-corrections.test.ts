@@ -3075,3 +3075,105 @@ test("filter-list digest change or unavailable filter engine excludes list-attri
   const sameListsDiff = diffScanReportsV3(prev, currSameLists);
   assert.deepEqual(sameListsDiff.entitiesAdded, ["listonly.example"]);
 });
+
+test("missing consent click time keeps controls checked, prints click-time sentence only on clicked visits, keeps observe-only wording distinct, and withholds consent diffs", () => {
+  // 1. Clicked consent arm whose CDP click time was unavailable (control search still completed)
+  const missingClockReport = makeSyntheticReportV3({
+    reportId: "20261201-b2000000000000000000000000000001",
+    scannedAt: "2026-12-01T02:00:00.000Z"
+  });
+  missingClockReport.leadArm.conditions.consentMode = "reject-all";
+  missingClockReport.leadArm.probes.consent = { status: "complete" };
+  missingClockReport.leadArm.consent = {
+    mode: "reject-all",
+    banner: {
+      detected: true,
+      cmp: "OneTrust",
+      hasFirstLayerAccept: true,
+      hasFirstLayerReject: false,
+      hasSettingsEntry: true
+    },
+    interaction: {
+      attempted: true,
+      clicked: true,
+      layer: 2
+    },
+    verification: {
+      tcf: { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" },
+      gpp: { present: false, applicableSections: [], state: "unavailable" },
+      usp: { present: false, optOutSale: null },
+      googleConsentMode: [],
+      cmpCookies: [],
+      consistency: "unavailable",
+      reason: "consent-click-time-unavailable"
+    }
+  };
+  assert.deepEqual(validateScanReportV3(missingClockReport), []);
+
+  const missingClockHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: missingClockReport,
+    initialTab: "privacy-signals"
+  });
+  assert.doesNotMatch(missingClockHtml, /Check did not finish|not checked completely|Consent check partial/i);
+  assert.match(missingClockHtml, /Accept control: Found/);
+  assert.match(missingClockHtml, /Reject control: Not detected by this scanner/);
+  assert.match(missingClockHtml, /the choice could not be verified because the click time could not be read/);
+
+  const missingClockPdf = renderReportV3PrintHtml(missingClockReport);
+  assert.doesNotMatch(missingClockPdf, /did not finish|not checked completely/i);
+  assert.match(missingClockPdf, /accept control found, reject control not detected by this scanner/);
+  assert.match(missingClockPdf, /The choice could not be verified because the click time could not be read\./);
+
+  const missingClockMd = formatReportMarkdownV3(missingClockReport);
+  assert.doesNotMatch(missingClockMd, /Check did not finish|not checked completely/i);
+  assert.match(missingClockMd, /accept: found, reject: not detected by this scanner/);
+  assert.match(missingClockMd, /the choice could not be verified because the click time could not be read/);
+
+  // 2. Observe-only visit keeps its own wording and never prints the missing-click-time sentence or raw "Verification: unavailable"
+  const observeReport = makeSyntheticReportV3({
+    reportId: "20261201-b2000000000000000000000000000002",
+    scannedAt: "2026-12-01T01:00:00.000Z"
+  });
+  observeReport.leadArm.conditions.consentMode = "observe";
+  observeReport.leadArm.consent.mode = "observe";
+  observeReport.leadArm.consent.interaction = { attempted: false, clicked: false, layer: null };
+  observeReport.leadArm.consent.verification.consistency = "unavailable";
+  delete observeReport.leadArm.consent.verification.reason;
+
+  const observeHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: observeReport,
+    initialTab: "privacy-signals"
+  });
+  assert.doesNotMatch(observeHtml, /the choice could not be verified because the click time could not be read/i);
+  assert.doesNotMatch(observeHtml, /Verification:\s*unavailable/i);
+  assert.match(observeHtml, /Verification: not checked \(observe-only visit\)/);
+
+  const observePdf = renderReportV3PrintHtml(observeReport);
+  assert.doesNotMatch(observePdf, /the choice could not be verified because the click time could not be read/i);
+
+  const observeMd = formatReportMarkdownV3(observeReport);
+  assert.doesNotMatch(observeMd, /the choice could not be verified because the click time could not be read/i);
+
+  // 3. Diff pair where one choice could not be verified marks consent insufficient-evidence and reports no consent change.
+  const verifiedBaseline = structuredClone(missingClockReport);
+  verifiedBaseline.reportId = "20261201-b2000000000000000000000000000003";
+  verifiedBaseline.scannedAt = "2026-12-01T01:00:00.000Z";
+  verifiedBaseline.leadArm.consent.interaction.clickedAtMs = 400;
+  verifiedBaseline.leadArm.consent.verification.consistency = "verified";
+  delete verifiedBaseline.leadArm.consent.verification.reason;
+
+  const consentDiff = diffScanReportsV3(verifiedBaseline, missingClockReport);
+  assert.equal(consentDiff.comparability.status, "partial");
+  assert.equal(consentDiff.comparability.families.consent.status, "insufficient-evidence");
+  assert.match(
+    consentDiff.comparability.families.consent.reasons.join(" "),
+    /the choice could not be verified in the current visit because the click time could not be read/i
+  );
+
+  // Two observe-only visits keep consent family comparable.
+  const observeCurr = structuredClone(observeReport);
+  observeCurr.reportId = "20261201-b2000000000000000000000000000004";
+  observeCurr.scannedAt = "2026-12-01T03:00:00.000Z";
+  const observeDiff = diffScanReportsV3(observeReport, observeCurr);
+  assert.equal(observeDiff.comparability.families.consent.status, "comparable");
+});

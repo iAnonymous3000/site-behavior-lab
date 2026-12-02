@@ -3174,11 +3174,15 @@ test("consent verification rejects post-click-phase signals before click+settle 
     `failed CDP click clock must produce unavailable verification, got ${result.arm.consent.verification.consistency}`
   );
   assert.equal(
-    result.arm.probes.consent.status,
-    "partial",
-    `failed CDP click clock must mark consent probe partial with reason, got ${JSON.stringify(result.arm.probes.consent)}`
+    result.arm.consent.verification.reason,
+    "consent-click-time-unavailable",
+    `failed CDP click clock must record verification reason, got ${JSON.stringify(result.arm.consent.verification)}`
   );
-  assert.equal(result.arm.probes.consent.reason, "consent-click-time-unavailable");
+  assert.equal(
+    result.arm.probes.consent.status,
+    "complete",
+    `consent control search still finished when only click time was unavailable, got ${JSON.stringify(result.arm.probes.consent)}`
+  );
 });
 
 test("Quantcast-shaped banner with More options and Partners secondary buttons never clicks Partners as reject", async (t) => {

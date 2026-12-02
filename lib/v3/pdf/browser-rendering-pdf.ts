@@ -25,6 +25,7 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   isAdblockListsUnavailableV3,
+  isConsentClickTimeUnavailableV3,
   type ScanReportV3
 } from "../schema";
 import { pdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
@@ -106,13 +107,16 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
       : consentPartial
         ? "Incomplete"
         : "Not run";
-  const consentControlsLine = banner.detected
+  const consentClickTimeNote = isConsentClickTimeUnavailableV3(report.leadArm.consent)
+    ? " The choice could not be verified because the click time could not be read."
+    : "";
+  const consentControlsLine = (banner.detected
     ? `Consent controls (${banner.cmp ?? "unidentified control"}): accept control ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject control ${banner.hasFirstLayerReject ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, settings entry ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}.`
     : consentComplete
       ? "Consent controls: none detected by this scanner."
       : consentPartial
         ? "Consent controls: the consent check did not finish during this visit."
-        : "Consent controls: the consent check did not run during this visit.";
+        : "Consent controls: the consent check did not run during this visit.") + consentClickTimeNote;
 
   const ks = report.leadArm.keystrokes;
   const ksProbe = report.leadArm.probes.keystrokes;

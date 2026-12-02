@@ -17,6 +17,7 @@ import {
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
+  isConsentClickTimeUnavailableV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
   type DiffComparabilityV3,
@@ -299,7 +300,19 @@ export function evaluateDiffComparabilityV3(
       ...evaluateProbePair("network (required for beacons)", prevArm.probes.network, currArm.probes.network)
     ],
     fingerprinting: evaluateProbePair("fingerprinting", prevArm.probes.fingerprinting, currArm.probes.fingerprinting),
-    consent: evaluateProbePair("consent", prevArm.probes.consent, currArm.probes.consent),
+    consent: [
+      ...evaluateProbePair("consent", prevArm.probes.consent, currArm.probes.consent),
+      ...(isConsentClickTimeUnavailableV3(prevArm.consent)
+        ? [
+            "Insufficient evidence for consent controls: the choice could not be verified in the baseline visit because the click time could not be read."
+          ]
+        : []),
+      ...(isConsentClickTimeUnavailableV3(currArm.consent)
+        ? [
+            "Insufficient evidence for consent controls: the choice could not be verified in the current visit because the click time could not be read."
+          ]
+        : [])
+    ],
     network: [
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...evaluateProbePair("network", prevArm.probes.network, currArm.probes.network)
