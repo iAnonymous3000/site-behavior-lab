@@ -76,7 +76,7 @@ export default function MethodologyPage() {
           A historical on-demand check after scrolling (retired alongside legacy <code>POST /api/scan</code>) ran as a
           separate visit that scrolled its page by script only once its own report was built, showing third-party hosts
           first contacted after scrolling began, call-stack hosts, GA4 and Adobe Analytics events, and same-visit
-          Brave Shields list matches in its immediate result only — never saved, shared, exported, or printed.
+          Brave Shields list matches in its immediate result only (never saved, shared, exported, or printed).
         </p>
         <p>
           The scanner never disguises itself: it is an honest automated browser. Sites that block automation are

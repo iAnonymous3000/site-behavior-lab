@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import React from "react";
 import { evaluateFailOnRulesV3, formatDiffMarkdownV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
 import { diffToSarifV3, reportToSarifV3 } from "./v3/cli/sarif";
@@ -4557,4 +4558,14 @@ test("L15: the deep corpus intro names only the filters the section offers", () 
   }
   const controls = textAfterV3(html, "Filter domain", "</section>") ?? "";
   assert.equal(/consent/i.test(controls.replace(/<[^>]*>/g, " ")), false, "no consent filter or sort is offered");
+});
+
+test("L16: the methodology page renders no em or en dash", () => {
+  const html = renderTsxElement(
+    React.createElement(loadTsxModule<{ default: () => React.ReactElement }>("app/methodology/page.tsx").default)
+  );
+  assert.equal(html.includes("never saved, shared, exported, or printed"), true);
+  for (const dash of [String.fromCodePoint(0x2014), String.fromCodePoint(0x2013)]) {
+    assert.equal(html.includes(dash), false, `methodology page must not render U+${dash.codePointAt(0)?.toString(16)}`);
+  }
 });
