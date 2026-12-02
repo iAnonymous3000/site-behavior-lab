@@ -373,7 +373,7 @@ export function formatReportMarkdownV3(
   );
   const cnameCell = formatArmProbeCountV3(arm, "cname", trackingCnameCloaks.length);
   const fpCell = formatArmProbeCountV3(arm, "fingerprinting", countElevatedFingerprintKindsV3(arm.fingerprinting));
-  lines.push(`| The typing test / CNAME / Fingerprinting | ${keystrokeCell} / ${cnameCell} / ${fpCell} |`);
+  lines.push(`| Typing test transmissions / CNAME cloaks / Elevated fingerprinting kinds | ${keystrokeCell} / ${cnameCell} / ${fpCell} |`);
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
     .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && entry[1].status !== "complete")

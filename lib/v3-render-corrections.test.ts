@@ -3802,7 +3802,7 @@ test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing t
   const md = formatReportMarkdownV3(oldRep);
   assert.ok(md.includes(OLDER_SCANNER_WITHHELD_NOTICE_V3), "Markdown must show older-scanner notice");
   assert.doesNotMatch(md, /contradicted|Save preferences|#save-prefs|leak\.tracker\.example|fp\.tracker\.example|not tested \(0 fields\)/i);
-  assert.match(md, /\| The typing test \/ CNAME \/ Fingerprinting \| Unavailable \/ 1 \/ Unavailable \|/);
+  assert.match(md, /\| Typing test transmissions \/ CNAME cloaks \/ Elevated fingerprinting kinds \| Unavailable \/ 1 \/ Unavailable \|/);
   assert.match(md, /\| Tracking \/ total requests \| \*\*1\*\* \/ 2 \|/);
   assert.match(md, /metrics\.shop\.example/);
   assert.match(md, /sgtm\.shop\.example/);
@@ -4475,4 +4475,11 @@ test("L10: the beacon identifier column is headed Contact-Data Fields on the pag
     assert.equal(html.includes("<th>Contact-Data Fields</th>"), true, `${surface} must head the column Contact-Data Fields`);
     assert.equal(html.includes("Personal-Identifier"), false, `${surface} must not say Personal-Identifier`);
   }
+});
+
+test("L11: the Markdown summary row names what each of its three counts counts", () => {
+  const md = formatReportMarkdownV3(makeSyntheticReportV3({ reportId: "20261202-ab000000000000000000000000000001" }));
+  const row = md.split("\n").find((line) => line.includes(" / CNAME"));
+  assert.ok(row);
+  assert.equal(row.startsWith("| Typing test transmissions / CNAME cloaks / Elevated fingerprinting kinds | "), true, row);
 });
