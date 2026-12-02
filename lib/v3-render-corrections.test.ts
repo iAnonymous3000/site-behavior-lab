@@ -3397,7 +3397,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
   const allKnownUnmeasuredRendered = renderBoth(allKnownUnmeasured);
   for (const [name, html] of Object.entries(allKnownUnmeasuredRendered)) {
     assert.match(html, /Not measured<\/div><div class="kpiLabel">Median 3P [Dd]omains<\/div><div class="kpiSub">0\/2 complete visits/, `${name} must show Not measured for all-known unmeasured`);
-    assert.match(html, /Not tested<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 0\/2 sites with eligible inputs/, `${name} must show Not tested for all-known untested`);
+    assert.match(html, /Not tested<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 0\/2 sites</, `${name} must show Not tested for all-known untested`);
     assert.match(html, /Not measured<\/div><div class="kpiLabel">1st-[Pp]arty sGTM \/ CAPI<\/div><div class="kpiSub">0\/2 complete visits/, `${name} must show Not measured on sGTM card for all-known unmeasured`);
   }
 
@@ -3412,7 +3412,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
   for (const [name, html] of Object.entries(allKnownOldRulesRendered)) {
     assert.doesNotMatch(html, /Needs current-rule index/, `${name} must replace Needs current-rule index with plain words`);
     assert.match(html, /Unknown<\/div><div class="kpiLabel">1st-[Pp]arty sGTM \/ CAPI<\/div><div class="kpiSub">Recorded under older scanner rules/);
-    assert.match(html, />1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 2\/2 sites with eligible inputs/);
+    assert.match(html, />1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 2\/2 sites</);
   }
 });
 
@@ -4507,4 +4507,39 @@ test("L13: the older-scanner notice names what is not shown without claiming wit
   );
   assert.equal(rule?.fullDescription?.text, NOTICE);
   assert.equal(sarif.runs[0].results.find((r) => r.ruleId === "SBL-OLDER-SCANNER")?.message.text, NOTICE);
+});
+
+function kpiSubForLabelV3(html: string, labelPattern: RegExp): string | null {
+  const match = labelPattern.exec(html);
+  if (!match) return null;
+  return textAfterV3(html.slice(match.index), '<div class="kpiSub">', "</div>");
+}
+
+test("L14: the all-known corpus typing card counts every known-status site without claiming eligible inputs", () => {
+  const stats: import("./v3/schema").CorpusOverviewStatsV3 = {
+    totalReports: 3,
+    distinctSites: 3,
+    knownNetworkStatusSites: 3,
+    measuredNetworkSites: 3,
+    knownKeystrokeStatusSites: 3,
+    sitesWithKeystrokePartialCapture: 0,
+    derivedCountsCurrentSites: 3,
+    medianThirdPartyDomains: 4,
+    sitesWithKeystrokeLeaks: 0,
+    sitesWithKeystrokeProbeExercised: 1,
+    sitesWithCnameCloaks: 0,
+    sitesWithServerSideTagging: 0,
+    sitesWithFingerprinting: 0,
+    topEntities: [],
+    topParentOrgs: []
+  };
+  const TYPING_LABEL = /<div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div>/;
+  for (const [file, name] of [
+    ["app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3"],
+    ["app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection"]
+  ] as const) {
+    assert.equal(kpiSubForLabelV3(renderTsxComponent(file, name, { initialStats: stats }), TYPING_LABEL), "Tested on 1/3 sites", name);
+    const untested = renderTsxComponent(file, name, { initialStats: { ...stats, sitesWithKeystrokeProbeExercised: 0 } });
+    assert.equal(kpiSubForLabelV3(untested, TYPING_LABEL), "Tested on 0/3 sites", name);
+  }
 });

@@ -119,7 +119,7 @@ export function buildCorpusSummaryCardsV3(
         typingSub = `Tested on 0/${knownKs} known-status sites (${unknownKs} status unknown)`;
       } else {
         typingValue = "Not tested";
-        typingSub = `Tested on 0/${knownKs} sites with eligible inputs`;
+        typingSub = `Tested on 0/${knownKs} sites`;
       }
     } else {
       typingValue =
@@ -127,7 +127,7 @@ export function buildCorpusSummaryCardsV3(
       typingSub =
         unknownKs > 0
           ? `Tested on ${testedKs}/${knownKs} known-status sites (${unknownKs} status unknown)`
-          : `Tested on ${testedKs}/${knownKs} sites with eligible inputs`;
+          : `Tested on ${testedKs}/${knownKs} sites`;
     }
   }
 
