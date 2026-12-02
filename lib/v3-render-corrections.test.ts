@@ -3453,3 +3453,55 @@ test("--fail-on keystrokes exits 3 on readback-failed or disabled typing test an
   assert.equal(skippedCname.code, 3, `skipped cname check must exit 3, got ${skippedCname.code}: ${skippedCname.stderr}`);
   assert.equal(skippedCname.violations[0].kind, "insufficient-evidence");
 });
+
+test("unprojected older-rule report recounts Tracking / Total Req from network rows in ReportViewV3 and sbl summary", async () => {
+  const fs = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+
+  const oldRuleReport = makeSyntheticReportV3({
+    reportId: "20261201-d7000000000000000000000000000001"
+  });
+  // First-party request matched by Shields list inflated stored trackingRequests under the older rule (2 instead of 1).
+  oldRuleReport.leadArm.network[0].thirdParty = false;
+  oldRuleReport.leadArm.network[0].shields.matched = true;
+  oldRuleReport.leadArm.network[0].shields.shouldBlockStandard = true;
+  oldRuleReport.leadArm.network[0].shields.shouldBlockAggressive = true;
+  oldRuleReport.leadArm.summary.trackingRequests = 2;
+
+  // 1. Web upload path (ReportViewV3 rendered directly without toPublicScanReportV3)
+  const uploadHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: oldRuleReport
+  });
+  assert.match(
+    uploadHtml,
+    />1 \/ 2<\/div><div class="kpiLabel">Tracking \/ Total Req<\/div>/,
+    "ReportViewV3 Tracking / Total Req card must recount from network rows rather than showing stale summary.trackingRequests"
+  );
+  assert.doesNotMatch(uploadHtml, />2 \/ 2<\/div><div class="kpiLabel">Tracking \/ Total Req<\/div>/);
+  assert.match(uploadHtml, /1 of 2 requests were contacted third-party tracking requests/);
+  assert.match(uploadHtml, /2 req · 1 trk/);
+
+  // 2. CLI `sbl summary <file>` path (formats raw JSON without toPublicScanReportV3)
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "sbl-j7-"));
+  const reportFile = path.join(tmpDir, "old-rule-report.json");
+  try {
+    await fs.writeFile(reportFile, JSON.stringify(oldRuleReport), "utf8");
+    let summaryOut = "";
+    let summaryErr = "";
+    const code = await runSblCli(["summary", reportFile], {
+      stdout: (s) => { summaryOut += s; },
+      stderr: (s) => { summaryErr += s; }
+    });
+    assert.equal(code, 0, `sbl summary failed: ${summaryErr}`);
+    assert.match(
+      summaryOut,
+      /\| Tracking \/ total requests \| \*\*1\*\* \/ 2 \|/,
+      "sbl summary must recount tracking requests from network rows to match the highlight"
+    );
+    assert.doesNotMatch(summaryOut, /\| Tracking \/ total requests \| \*\*2\*\* \/ 2 \|/);
+    assert.match(summaryOut, /1 of 2 requests were contacted third-party tracking requests/);
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

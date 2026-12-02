@@ -15,6 +15,7 @@ import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
 import {
   buildReportHighlightsV3,
   canCompareArmsV3,
+  countThirdPartyTrackingRequestsV3,
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
   isPartialNetworkCoverageV3,
@@ -295,6 +296,8 @@ export function formatReportMarkdownV3(
         ? "Not measured"
         : `**${formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork)}** (${formatCountWithCoverageV3(s.distinctEntities, partialNetwork)} entities / ${formatCountWithCoverageV3(s.distinctParentOrgs, partialNetwork)} parent orgs)`;
   const adblockUnavailable = isAdblockListsUnavailableV3(arm);
+  const trackingRequestsCount =
+    arm.network.length > 0 ? countThirdPartyTrackingRequestsV3(arm.network) : s.trackingRequests;
   const requestsCell =
     arm.probes.network.status === "unavailable"
       ? "Unavailable"
@@ -302,7 +305,7 @@ export function formatReportMarkdownV3(
         ? "Not measured"
         : adblockUnavailable
           ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`
-          : `**${formatCountWithCoverageV3(s.trackingRequests, partialNetwork)}** / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`;
+          : `**${formatCountWithCoverageV3(trackingRequestsCount, partialNetwork)}** / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`;
   const cookiesCell =
     arm.probes.cookies.status === "unavailable"
       ? "Unavailable"

@@ -19,6 +19,7 @@ import {
 import {
   buildReportHighlightsV3,
   canCompareArmsV3,
+  countThirdPartyTrackingRequestsV3,
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
   isPartialNetworkCoverageV3,
@@ -112,6 +113,13 @@ export function ReportViewV3({
   const activeSgtmEndpoints = useMemo(
     () => activeArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length,
     [activeArm.beacons]
+  );
+  const activeTrackingRequests = useMemo(
+    () =>
+      activeArm.network.length > 0
+        ? countThirdPartyTrackingRequestsV3(activeArm.network)
+        : s.trackingRequests,
+    [activeArm.network, s.trackingRequests]
   );
 
   const probeStats = useMemo(() => {
@@ -311,7 +319,7 @@ export function ReportViewV3({
                 ? "Not measured"
                 : activeAdblockUnavailable
                   ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`
-                  : `${formatCountWithCoverageV3(s.trackingRequests, activePartialNet)} / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`}
+                  : `${formatCountWithCoverageV3(activeTrackingRequests, activePartialNet)} / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`}
           </div>
           <div className={styles.kpiLabel}>Tracking / Total Req</div>
           <div className={styles.kpiSub}>
