@@ -539,14 +539,18 @@ export function isSingleWebgpuProbeOnlyV3(
   return fp.kind === "webgpu" && fp.count <= 1;
 }
 
+/** Whether a fingerprinting / DOM-replay detection counts as an elevated signal kind. */
+export function isElevatedFingerprintDetectionV3(f: FingerprintDetectionV3): boolean {
+  return (
+    f.kind !== "document-cookie-writes" &&
+    f.kind !== "client-hints-high-entropy" &&
+    !isSingleWebgpuProbeOnlyV3(f)
+  );
+}
+
 /** Count elevated fingerprinting / DOM-replay signal kinds excluding telemetry-only signals. */
 export function countElevatedFingerprintKindsV3(detections: readonly FingerprintDetectionV3[]): number {
-  return detections.filter(
-    (f) =>
-      f.kind !== "document-cookie-writes" &&
-      f.kind !== "client-hints-high-entropy" &&
-      !isSingleWebgpuProbeOnlyV3(f)
-  ).length;
+  return detections.filter(isElevatedFingerprintDetectionV3).length;
 }
 
 export type KeystrokeTransportV3 =

@@ -1269,7 +1269,8 @@ test("single bare WebGPU requestAdapter call is not treated as a high-severity f
   assert.equal(webgpuSarif.level, "note", "single webgpu.requestAdapter must not be warning-level in SARIF");
   assert.equal(evaluateFailOnRulesV3(singleWebgpu, null, ["fingerprinting"]).length, 0);
 
-  // FP tab label must match the elevated FP KPI count (0), not raw fingerprinting array length.
+  // FP tab label counts the rows shown in its table (2), while the summary card explicitly labels Elevated FP (0),
+  // and the fingerprinting table marks non-elevated rows Informational vs Elevated.
   singleWebgpu.leadArm.fingerprinting.push({
     kind: "document-cookie-writes",
     count: 3,
@@ -1279,10 +1280,40 @@ test("single bare WebGPU requestAdapter call is not treated as a high-severity f
     evidence: { writeCalls: 3 }
   });
   const singleHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
-    report: singleWebgpu
+    report: singleWebgpu,
+    initialTab: "privacy-signals"
   });
-  assert.match(singleHtml, /FP \(0\)/, "FP tab label must match elevated FP KPI count (0)");
-  assert.doesNotMatch(singleHtml, /FP \(2\)/, "FP tab label must not count telemetry-only entries");
+  assert.match(singleHtml, /FP \(2\)/, "FP tab label must count the 2 rows shown in its table");
+  assert.match(
+    singleHtml,
+    /\/ 0<\/div><div class="kpiLabel">Typing Test \/ CNAME \/ Elevated FP<\/div>/,
+    "summary card must explicitly label Elevated FP and show 0 for telemetry-only entries"
+  );
+  assert.equal(
+    (singleHtml.match(/<td>Informational<\/td>/g) ?? []).length,
+    2,
+    "table must mark both telemetry-only rows Informational"
+  );
+  assert.doesNotMatch(singleHtml, /<td>Elevated<\/td>/);
+
+  // Mixed elevated + informational rows: card counts Elevated FP (1), tab counts all 3 table rows (FP (3)), and table marks 1 Elevated + 2 Informational.
+  const mixedFp = structuredClone(singleWebgpu);
+  mixedFp.leadArm.fingerprinting.push({
+    kind: "canvas",
+    count: 2,
+    realms: ["main"],
+    apis: ["canvas2d.toDataURL"],
+    scriptDomains: ["fp.example"],
+    evidence: {}
+  });
+  const mixedFpHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: mixedFp,
+    initialTab: "privacy-signals"
+  });
+  assert.match(mixedFpHtml, /FP \(3\)/, "FP tab label must count all 3 rows rendered in the table");
+  assert.match(mixedFpHtml, /\/ 1<\/div><div class="kpiLabel">Typing Test \/ CNAME \/ Elevated FP<\/div>/);
+  assert.equal((mixedFpHtml.match(/<td>Elevated<\/td>/g) ?? []).length, 1);
+  assert.equal((mixedFpHtml.match(/<td>Informational<\/td>/g) ?? []).length, 2);
 
   // 2. No adapter.info wrapper or adapter.info severity rule (per rule 8).
   const initScript = buildFingerprintInitScriptV3("main");

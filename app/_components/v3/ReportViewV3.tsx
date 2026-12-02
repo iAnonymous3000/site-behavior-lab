@@ -35,6 +35,7 @@ import {
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
+  isElevatedFingerprintDetectionV3,
   isServerSideTaggingBeaconV3,
   type ProbeCoverageV3,
   type ScanArmV3,
@@ -388,7 +389,7 @@ export function ReportViewV3({
             / {formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)} /{" "}
             {formatArmProbeCountV3(activeArm, "fingerprinting", countElevatedFingerprintKindsV3(activeArm.fingerprinting))}
           </div>
-          <div className={styles.kpiLabel}>Typing Test / CNAME / FP</div>
+          <div className={styles.kpiLabel}>Typing Test / CNAME / Elevated FP</div>
           <div className={styles.kpiSub}>
             {activeArm.keystrokes.fieldsTyped === 0
               ? "The typing test: 0 fields (not run)"
@@ -701,7 +702,7 @@ export function ReportViewV3({
               ],
               [
                 "privacy-signals",
-                `Consent, CNAME (${formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}), FP (${formatArmProbeCountV3(activeArm, "fingerprinting", countElevatedFingerprintKindsV3(activeArm.fingerprinting))}) & Typing Test (${formatArmProbeCountV3(activeArm, "keystrokes", activeArm.keystrokes.leaks.length, { notRunLabel: "not tested", forceNotRun: activeArm.keystrokes.fieldsTyped === 0 })})`
+                `Consent, CNAME (${formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}), FP (${formatArmProbeCountV3(activeArm, "fingerprinting", activeArm.fingerprinting.length)}) & Typing Test (${formatArmProbeCountV3(activeArm, "keystrokes", activeArm.keystrokes.leaks.length, { notRunLabel: "not tested", forceNotRun: activeArm.keystrokes.fieldsTyped === 0 })})`
               ],
               ["policy", "Privacy Policy"]
             ] as [EvidenceTab, string][]
@@ -1142,6 +1143,7 @@ export function ReportViewV3({
                   <thead>
                     <tr>
                       <th>Signal Kind</th>
+                      <th>Level</th>
                       <th>Realms</th>
                       <th>Calling Scripts</th>
                       <th className={styles.num}>Calls</th>
@@ -1152,6 +1154,7 @@ export function ReportViewV3({
                     {activeArm.fingerprinting.map((f) => (
                       <tr key={f.kind}>
                         <td className={styles.mono}>{f.kind}</td>
+                        <td>{isElevatedFingerprintDetectionV3(f) ? "Elevated" : "Informational"}</td>
                         <td className={styles.mono}>{f.realms.join(", ")}</td>
                         <td className={styles.mono}>
                           {f.scriptDomains.length > 0 ? f.scriptDomains.join(", ") : "No script attributed"}
