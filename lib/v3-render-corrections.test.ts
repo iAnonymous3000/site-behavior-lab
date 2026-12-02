@@ -16,6 +16,7 @@ import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
 import {
   DERIVED_COUNTS_VERSION_V3,
+  isPreV31ScannerVersionV3,
   isSingleWebgpuProbeOnlyV3,
   formatLoadOutcomeV3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
@@ -4568,4 +4569,52 @@ test("L16: the methodology page renders no em or en dash", () => {
   for (const dash of [String.fromCodePoint(0x2014), String.fromCodePoint(0x2013)]) {
     assert.equal(html.includes(dash), false, `methodology page must not render U+${dash.codePointAt(0)?.toString(16)}`);
   }
+});
+
+test("L17a: --fail-on keystrokes and fingerprinting on an sbl-v3.0.0 report give insufficient evidence, never a policy violation", () => {
+  const report = makeSyntheticReportV3({ reportId: "20261101-ad000000000000000000000000000001" });
+  report.provenance.scannerVersion = "sbl-v3.0.0";
+  report.leadArm.keystrokes.leaks = [
+    {
+      domain: "leak.tracker.example",
+      registrableDomain: "tracker.example",
+      thirdParty: true,
+      transport: "http-body",
+      encoding: "raw",
+      phase: "active-input"
+    }
+  ];
+  report.leadArm.summary.keystrokeLeaksCount = 1;
+  report.leadArm.fingerprinting = [
+    { kind: "canvas", count: 3, realms: ["main"], apis: ["canvas.toDataURL"], scriptDomains: ["fp.tracker.example"], evidence: {} }
+  ];
+  report.leadArm.summary.fingerprintKindsCount = 1;
+  const violations = evaluateFailOnRulesV3(report, null, ["keystrokes", "fingerprinting"]);
+  assert.deepEqual(
+    violations.map((v) => [v.rule, v.kind]),
+    [
+      ["keystrokes", "insufficient-evidence"],
+      ["fingerprinting", "insufficient-evidence"]
+    ]
+  );
+});
+
+test("L17b: isPreV31ScannerVersionV3 over released, older, newer, empty, missing and unparseable versions", () => {
+  const table: [string | undefined, boolean][] = [
+    ["sbl-v3.0.0", true],
+    ["sbl-v3.0.10", true],
+    ["sbl-v3.1.0", false],
+    ["sbl-v3.10.0", false],
+    ["sbl-v2.9.0", true],
+    ["sbl-v4.0.0", false],
+    ["", true],
+    [undefined, true],
+    ["scanner-build-1234", true]
+  ];
+  for (const [version, expected] of table) {
+    assert.equal(isPreV31ScannerVersionV3(version), expected, `isPreV31ScannerVersionV3(${JSON.stringify(version)})`);
+  }
+  const missing = makeSyntheticReportV3({ reportId: "20261101-ae000000000000000000000000000001" });
+  delete (missing.provenance as Partial<typeof missing.provenance>).scannerVersion;
+  assert.equal(isPreV31ScannerVersionV3(missing.provenance.scannerVersion), true, "a report with no scannerVersion field");
 });
