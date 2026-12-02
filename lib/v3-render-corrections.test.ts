@@ -3907,3 +3907,26 @@ test("L1: a CNAME cloak whose target only a filter list knows is not an added en
     ["policy-violation"]
   );
 });
+
+test("L2: the filter-list comparability note appears only when the entities family is comparable", () => {
+  const previous = makeSyntheticReportV3({ reportId: "20261201-a2000000000000000000000000000001" });
+  const current = makeSyntheticReportV3({ reportId: "20261202-a2000000000000000000000000000002" });
+  current.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+
+  const listsOnly = diffScanReportsV3(previous, current);
+  assert.equal(listsOnly.comparability.families.entities.status, "comparable");
+  assert.equal(listsOnly.comparability.notes.filter((n) => /still compared/.test(n)).length, 1);
+
+  current.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 4 };
+  const partialNetwork = diffScanReportsV3(previous, current);
+  assert.equal(partialNetwork.comparability.families.entities.status, "insufficient-evidence");
+  assert.deepEqual(partialNetwork.comparability.notes.filter((n) => /still compared/.test(n)), []);
+
+  const scrollPrev = makeSyntheticReportV3({ reportId: "20261201-a2000000000000000000000000000003" });
+  scrollPrev.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  const scrollCurr = makeSyntheticReportV3({ reportId: "20261202-a2000000000000000000000000000004" });
+  scrollCurr.leadArm.conditions = { ...scrollCurr.leadArm.conditions, scrollCheck: false };
+  const scrollMismatch = diffScanReportsV3(scrollPrev, scrollCurr);
+  assert.equal(scrollMismatch.comparability.families.entities.status, "insufficient-evidence");
+  assert.deepEqual(scrollMismatch.comparability.notes.filter((n) => /still compared/.test(n)), []);
+});

@@ -275,18 +275,6 @@ export function evaluateDiffComparabilityV3(
   if (currListsUnavailable) {
     listUnavailableReasons.push("Insufficient evidence for CNAME uncloaking: the filter engine was unavailable in the current visit.");
   }
-  if (!entityCatalogChangedReason) {
-    if (prevListsUnavailable || currListsUnavailable) {
-      notes.push(
-        "The filter engine was unavailable in at least one visit; entities matched only by filter lists were excluded from entity comparisons, while curated catalog entities are still compared."
-      );
-    } else if (filterListsChanged) {
-      notes.push(
-        "Filter lists changed between visits; entities matched only by filter lists were excluded from entity comparisons, while curated catalog entities are still compared."
-      );
-    }
-  }
-
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {
     keystrokes: evaluateKeystrokeComparability(prevArm, currArm),
     cname: [
@@ -345,6 +333,18 @@ export function evaluateDiffComparabilityV3(
       });
     } else {
       families[family] = { status: "comparable", reasons: [] };
+    }
+  }
+
+  if (families.entities.status === "comparable") {
+    if (prevListsUnavailable || currListsUnavailable) {
+      notes.push(
+        "The filter engine was unavailable in at least one visit; entities matched only by filter lists were excluded from entity comparisons, while curated catalog entities are still compared."
+      );
+    } else if (filterListsChanged) {
+      notes.push(
+        "Filter lists changed between visits; entities matched only by filter lists were excluded from entity comparisons, while curated catalog entities are still compared."
+      );
     }
   }
 
