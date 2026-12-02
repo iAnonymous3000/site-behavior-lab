@@ -18,6 +18,7 @@ import {
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
+  isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
   type DiffComparabilityV3,
@@ -275,8 +276,16 @@ export function evaluateDiffComparabilityV3(
   if (currListsUnavailable) {
     listUnavailableReasons.push("Insufficient evidence for CNAME uncloaking: the filter engine was unavailable in the current visit.");
   }
+  // The typing test, fingerprinting and consent rules changed in sbl-v3.1.0, so
+  // a visit recorded before it cannot be judged under either rule set.
+  const olderScannerReason =
+    isPreV31ScannerVersionV3(previous.provenance.scannerVersion) ||
+    isPreV31ScannerVersionV3(current.provenance.scannerVersion)
+      ? "Insufficient evidence: at least one visit was recorded by an older scanner version, whose typing test, fingerprinting and consent rules have since changed."
+      : null;
+
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {
-    keystrokes: evaluateKeystrokeComparability(prevArm, currArm),
+    keystrokes: olderScannerReason ? [olderScannerReason] : evaluateKeystrokeComparability(prevArm, currArm),
     cname: [
       ...(filterListsChangedReason ? [filterListsChangedReason] : []),
       ...listUnavailableReasons,
@@ -288,20 +297,24 @@ export function evaluateDiffComparabilityV3(
       ...evaluateProbePair("beacons", prevArm.probes.beacons, currArm.probes.beacons),
       ...evaluateProbePair("network (required for beacons)", prevArm.probes.network, currArm.probes.network)
     ],
-    fingerprinting: evaluateProbePair("fingerprinting", prevArm.probes.fingerprinting, currArm.probes.fingerprinting),
-    consent: [
-      ...evaluateProbePair("consent", prevArm.probes.consent, currArm.probes.consent),
-      ...(isConsentClickTimeUnavailableV3(prevArm.consent)
-        ? [
-            "Insufficient evidence for consent controls: the choice could not be verified in the baseline visit because the click time could not be read."
-          ]
-        : []),
-      ...(isConsentClickTimeUnavailableV3(currArm.consent)
-        ? [
-            "Insufficient evidence for consent controls: the choice could not be verified in the current visit because the click time could not be read."
-          ]
-        : [])
-    ],
+    fingerprinting: olderScannerReason
+      ? [olderScannerReason]
+      : evaluateProbePair("fingerprinting", prevArm.probes.fingerprinting, currArm.probes.fingerprinting),
+    consent: olderScannerReason
+      ? [olderScannerReason]
+      : [
+        ...evaluateProbePair("consent", prevArm.probes.consent, currArm.probes.consent),
+        ...(isConsentClickTimeUnavailableV3(prevArm.consent)
+          ? [
+              "Insufficient evidence for consent controls: the choice could not be verified in the baseline visit because the click time could not be read."
+            ]
+          : []),
+        ...(isConsentClickTimeUnavailableV3(currArm.consent)
+          ? [
+              "Insufficient evidence for consent controls: the choice could not be verified in the current visit because the click time could not be read."
+            ]
+          : [])
+      ],
     network: [
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...evaluateProbePair("network", prevArm.probes.network, currArm.probes.network)

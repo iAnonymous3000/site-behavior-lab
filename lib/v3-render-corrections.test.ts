@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { evaluateFailOnRulesV3, formatDiffMarkdownV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
-import { reportToSarifV3 } from "./v3/cli/sarif";
+import { diffToSarifV3, reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { buildFingerprintInitScriptV3 } from "./v3/probes/fingerprint-probe";
 import { toPublicScanReportV3 } from "./v3/public-report";
@@ -3998,4 +3998,77 @@ test("L3: a consent-mode visit with no click prints no click-time sentence, a ba
     (bad.leadArm.consent.verification as Record<string, unknown>).reason = reason;
     assert.equal(validateScanReportV3(bad).length > 0, true, `reason ${String(reason)} must fail validation`);
   }
+});
+
+test("L4: a diff of two sbl-v3.0.0 reports withholds the typing test, fingerprinting and consent families and still reports network changes", () => {
+  const OLDER_DIFF_REASON =
+    "Insufficient evidence: at least one visit was recorded by an older scanner version, whose typing test, fingerprinting and consent rules have since changed.";
+  const buildOlderPair = (withThirdPartyChange: boolean) => {
+    const previous = makeSyntheticReportV3({ reportId: "20261101-a4000000000000000000000000000001" });
+    const current = makeSyntheticReportV3({ reportId: "20261102-a4000000000000000000000000000002" });
+    for (const r of [previous, current]) {
+      r.provenance.scannerVersion = "sbl-v3.0.0";
+      r.leadArm.conditions.consentMode = "reject-all";
+      r.leadArm.consent = {
+        ...r.leadArm.consent,
+        mode: "reject-all",
+        interaction: { attempted: true, clicked: true, layer: 1 },
+        verification: { ...r.leadArm.consent.verification, consistency: "verified" }
+      };
+    }
+    current.leadArm.consent.verification.consistency = "contradicted";
+    current.leadArm.fingerprinting = [
+      { kind: "canvas", count: 3, realms: ["main"], apis: ["canvas.toDataURL"], scriptDomains: ["fp.tracker.example"], evidence: {} }
+    ];
+    current.leadArm.summary.fingerprintKindsCount = 1;
+    current.leadArm.keystrokes.leaks = [
+      {
+        domain: "leak.tracker.example",
+        registrableDomain: "tracker.example",
+        thirdParty: true,
+        transport: "http-body",
+        encoding: "raw",
+        phase: "active-input"
+      }
+    ];
+    current.leadArm.summary.keystrokeLeaksCount = 1;
+    if (withThirdPartyChange) {
+      current.leadArm.summary.thirdPartyDomains = previous.leadArm.summary.thirdPartyDomains + 6;
+    }
+    return { previous, current };
+  };
+
+  const { previous, current } = buildOlderPair(false);
+  const diff = diffScanReportsV3(previous, current);
+  for (const family of ["keystrokes", "fingerprinting", "consent"] as const) {
+    assert.equal(diff.comparability.families[family].status, "insufficient-evidence", family);
+    assert.deepEqual(diff.comparability.families[family].reasons, [OLDER_DIFF_REASON], family);
+  }
+  assert.equal(diff.comparability.families.network.status, "comparable");
+  assert.deepEqual(diff.regressions.map((r) => r.kind), []);
+  assert.deepEqual(diff.improvements, []);
+
+  const markdownRows = formatDiffMarkdownV3(diff)
+    .split("\n")
+    .filter((line) => line.startsWith("| Typing test transmissions |"));
+  assert.deepEqual(markdownRows, ["| Typing test transmissions | Not comparable |"]);
+
+  const regressionViolations = evaluateFailOnRulesV3(current, diff, ["regressions"]);
+  assert.equal(regressionViolations.some((v) => v.kind === "policy-violation"), false);
+  assert.equal(
+    diffToSarifV3(diff).runs[0].results.some((r) => r.ruleId === "SBL-REGRESSION"),
+    false
+  );
+
+  // The same older pair with a third-party domain change still reports the network regression.
+  const withNetwork = buildOlderPair(true);
+  const networkDiff = diffScanReportsV3(withNetwork.previous, withNetwork.current);
+  assert.deepEqual(networkDiff.regressions.map((r) => r.kind), ["third-party-domain-spike"]);
+
+  // Control: the same pair recorded by the current scanner reports the three families.
+  const control = buildOlderPair(false);
+  control.previous.provenance.scannerVersion = SCANNER_V3_VERSION;
+  control.current.provenance.scannerVersion = SCANNER_V3_VERSION;
+  const controlDiff = diffScanReportsV3(control.previous, control.current);
+  assert.deepEqual(controlDiff.regressions.map((r) => r.kind).sort(), ["new-fingerprint-signal", "new-keystroke-leak"]);
 });
