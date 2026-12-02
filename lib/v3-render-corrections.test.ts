@@ -16,6 +16,7 @@ import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary
 import {
   DERIVED_COUNTS_VERSION_V3,
   isSingleWebgpuProbeOnlyV3,
+  OLDER_SCANNER_WITHHELD_NOTICE_V3,
   validateScanReportV3,
   type ScanReportV3
 } from "./v3/schema";
@@ -3571,4 +3572,266 @@ test("diff Markdown rows and SiteHistoryViewV3 delta cards print Not comparable 
   });
   assert.match(cookiesOnlyHistory, /no change<\/div><div class="kpiLabel">3P Domains Δ<\/div>/);
   assert.match(cookiesOnlyHistory, /Not comparable<\/div><div class="kpiLabel">Cookies Δ<\/div>/);
+});
+
+test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing test, and fingerprinting across public view, page, PDF, Markdown, SARIF, and index while keeping recomputed and raw evidence", async () => {
+  const buildFixture = (scannerVersion: string) => {
+    const rep = makeSyntheticReportV3({
+      reportId: "20261201-f9000000000000000000000000000001",
+      canonicalDomain: "shop.example",
+      targetUrl: "https://shop.example/",
+      finalUrl: "https://shop.example/"
+    });
+    rep.provenance.scannerVersion = scannerVersion;
+    // Raw evidence + older-rule inflated trackingRequests (2 instead of 1)
+    rep.leadArm.network[0].thirdParty = false;
+    rep.leadArm.network[0].shields.matched = true;
+    rep.leadArm.network[0].shields.shouldBlockStandard = true;
+    rep.leadArm.network[0].shields.shouldBlockAggressive = true;
+    rep.leadArm.summary.trackingRequests = 2;
+    rep.leadArm.cookies = [
+      {
+        name: "sid",
+        domain: "shop.example",
+        registrableDomain: "shop.example",
+        path: "/",
+        thirdParty: false,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+        partitionKey: null,
+        session: false,
+        ttlDays: 30,
+        setVia: "http",
+        phase: "passive-load",
+        entity: null
+      }
+    ];
+    rep.leadArm.storage = [
+      {
+        area: "localStorage",
+        origin: "https://shop.example",
+        domain: "shop.example",
+        thirdParty: false,
+        keyOrStore: "cart_id",
+        valueBytes: 12,
+        phase: "passive-load",
+        entity: null
+      }
+    ];
+    rep.leadArm.summary.cookiesTotal = 1;
+    rep.leadArm.summary.storageKeysTotal = 1;
+    // Recomputable CNAME cloak + first-party sGTM beacon
+    rep.leadArm.cnameCloaks = [
+      {
+        host: "metrics.shop.example",
+        cnameChain: ["metrics.shop.example", "edge.adnetwork.example"],
+        targetDomain: "adnetwork.example",
+        entity: {
+          entity: "Example Ad Network",
+          parentOrg: "Example Ad Corp",
+          category: "advertising",
+          region: "EU",
+          confidence: "cname-uncloaked",
+          matchedDomain: "adnetwork.example"
+        },
+        shieldsMatched: true,
+        requestCount: 2
+      }
+    ];
+    rep.leadArm.summary.cnameCloaksCount = 1;
+    rep.leadArm.beacons = [
+      {
+        platform: "Google Analytics 4",
+        product: "Google Analytics 4",
+        format: "ga4",
+        endpointHost: "sgtm.shop.example",
+        firstPartyEndpoint: true,
+        serverSideTagging: true,
+        events: ["page_view"],
+        scrollDepths: [],
+        identifierCategories: [],
+        consentModeSignals: [],
+        requests: 2,
+        phases: ["passive-load"],
+        complete: true
+      }
+    ];
+    rep.leadArm.summary.beaconPlatforms = 1;
+    rep.leadArm.summary.serverSideTaggingEndpoints = 1;
+    // Replaced-rule findings: contradicted consent verdict + clicked-control label, typing test transmission, fingerprinting row
+    rep.leadArm.conditions.consentMode = "reject-all";
+    rep.leadArm.label = "Consent: Reject All clicked";
+    rep.leadArm.consent = {
+      mode: "reject-all",
+      banner: {
+        detected: true,
+        cmp: "OneTrust",
+        hasFirstLayerAccept: true,
+        hasFirstLayerReject: false,
+        hasSettingsEntry: true
+      },
+      interaction: {
+        attempted: true,
+        clicked: true,
+        layer: 1,
+        matchedText: "Save preferences",
+        selector: "#save-prefs"
+      },
+      verification: {
+        tcf: { present: true, gdprApplies: true, eventStatus: "useractioncomplete", state: "granted" },
+        gpp: { present: false, applicableSections: [], state: "unavailable" },
+        usp: { present: false, optOutSale: null },
+        googleConsentMode: [{ gcs: "G111", adStorage: "granted", analyticsStorage: "granted" }],
+        cmpCookies: [{ cmp: "OneTrust", cookieName: "OptanonConsent", state: "granted" }],
+        consistency: "contradicted"
+      }
+    };
+    rep.leadArm.keystrokes = {
+      fieldsTyped: 1,
+      iframeFieldsTyped: 0,
+      shadowDomFieldsTyped: 0,
+      fieldTypes: ["email"],
+      leaks: [
+        {
+          domain: "leak.tracker.example",
+          registrableDomain: "tracker.example",
+          thirdParty: true,
+          transport: "http-body",
+          encoding: "raw",
+          phase: "active-input"
+        }
+      ]
+    };
+    rep.leadArm.summary.keystrokeLeaksCount = 1;
+    rep.leadArm.fingerprinting = [
+      {
+        kind: "canvas",
+        count: 3,
+        realms: ["main"],
+        apis: ["canvas2d.toDataURL"],
+        scriptDomains: ["fp.tracker.example"],
+        evidence: {}
+      }
+    ];
+    rep.leadArm.summary.fingerprintKindsCount = 1;
+    return rep;
+  };
+
+  const oldRep = buildFixture("sbl-v3.0.0");
+
+  // 1. Public view
+  const pub = toPublicScanReportV3(oldRep);
+  assert.deepEqual(validateScanReportV3(pub), []);
+  assert.equal(pub.leadArm.label, "Consent: Reject All requested");
+  assert.equal(pub.leadArm.consent.interaction.clicked, false);
+  assert.equal(pub.leadArm.consent.interaction.matchedText, undefined);
+  assert.equal(pub.leadArm.consent.interaction.selector, undefined);
+  assert.equal(pub.leadArm.consent.verification.consistency, "unavailable");
+  assert.equal(pub.leadArm.consent.verification.reason, "recorded-by-older-scanner");
+  assert.deepEqual(pub.leadArm.consent.verification.googleConsentMode, []);
+  assert.deepEqual(pub.leadArm.consent.verification.cmpCookies, []);
+  assert.equal(pub.leadArm.consent.banner.detected, true, "banner control presence facts stay");
+  assert.deepEqual(pub.leadArm.keystrokes.leaks, []);
+  assert.equal(pub.leadArm.keystrokes.fieldsTyped, 0);
+  assert.equal(pub.leadArm.summary.keystrokeLeaksCount, 0);
+  assert.deepEqual(pub.leadArm.probes.keystrokes, { status: "unavailable", reason: "recorded-by-older-scanner" });
+  assert.deepEqual(pub.leadArm.fingerprinting, []);
+  assert.equal(pub.leadArm.summary.fingerprintKindsCount, 0);
+  assert.deepEqual(pub.leadArm.probes.fingerprinting, { status: "unavailable", reason: "recorded-by-older-scanner" });
+  // Recomputed + raw evidence kept
+  assert.equal(pub.leadArm.summary.trackingRequests, 1);
+  assert.equal(pub.leadArm.cnameCloaks.length, 1);
+  assert.equal(pub.leadArm.summary.cnameCloaksCount, 1);
+  assert.equal(pub.leadArm.summary.serverSideTaggingEndpoints, 1);
+  assert.equal(pub.leadArm.network.length, 2);
+  assert.equal(pub.leadArm.cookies.length, 1);
+  assert.equal(pub.leadArm.storage.length, 1);
+  // Highlights carry one-sentence notice, zero old-rule findings, and keep recomputed findings
+  assert.ok(pub.highlights.some((h) => h.id === "older-scanner-withheld" && h.detail === OLDER_SCANNER_WITHHELD_NOTICE_V3));
+  assert.equal(pub.highlights.some((h) => h.id === "typing-test-transmission" || h.id === "fingerprinting-and-replay"), false);
+  assert.ok(pub.highlights.some((h) => h.id === "cname-cloaking"));
+  assert.ok(pub.highlights.some((h) => h.id === "server-side-tagging"));
+
+  // 2. Report page (both projected and raw unprojected sbl-v3.0.0 input)
+  for (const [label, input] of [
+    ["projected", pub],
+    ["unprojected", oldRep]
+  ] as const) {
+    const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+      report: input,
+      initialTab: "privacy-signals"
+    });
+    assert.ok(pageHtml.includes(OLDER_SCANNER_WITHHELD_NOTICE_V3), `${label} page must show older-scanner notice`);
+    assert.doesNotMatch(
+      pageHtml,
+      /contradicted|Save preferences|#save-prefs|Reject All clicked|leak\.tracker\.example|fp\.tracker\.example|No eligible input fields were exercised/i,
+      `${label} page must not expose replaced-rule findings`
+    );
+    assert.match(pageHtml, /Unavailable \/ 1 \/ Unavailable<\/div><div class="kpiLabel">Typing Test \/ CNAME \/ Elevated FP/);
+    assert.match(pageHtml, /FP \(Unavailable\) &amp; Typing Test \(Unavailable\)/);
+    assert.match(pageHtml, /Verification: withheld \(older scanner version\)/);
+    assert.match(pageHtml, /The typing test \(withheld\)/);
+    assert.match(pageHtml, />1 \/ 2<\/div><div class="kpiLabel">Tracking \/ Total Req/);
+    assert.match(pageHtml, /metrics\.shop\.example/);
+    assert.match(pageHtml, /sgtm\.shop\.example/);
+  }
+
+  // 3. PDF print HTML
+  const pdfHtml = renderReportV3PrintHtml(oldRep);
+  assert.ok(pdfHtml.includes(OLDER_SCANNER_WITHHELD_NOTICE_V3), "PDF HTML must show older-scanner notice");
+  assert.doesNotMatch(
+    pdfHtml,
+    /contradicted|Save preferences|#save-prefs|leak\.tracker\.example|fp\.tracker\.example|not exercised \(0 eligible input fields/i
+  );
+  assert.match(pdfHtml, /The typing test: withheld \(recorded by an older scanner version\)\./);
+  assert.match(pdfHtml, /metrics\.shop\.example/);
+  assert.match(pdfHtml, /sgtm\.shop\.example/);
+
+  // 4. Markdown
+  const md = formatReportMarkdownV3(oldRep);
+  assert.ok(md.includes(OLDER_SCANNER_WITHHELD_NOTICE_V3), "Markdown must show older-scanner notice");
+  assert.doesNotMatch(md, /contradicted|Save preferences|#save-prefs|leak\.tracker\.example|fp\.tracker\.example|not tested \(0 fields\)/i);
+  assert.match(md, /\| The typing test \/ CNAME \/ Fingerprinting \| Unavailable \/ 1 \/ Unavailable \|/);
+  assert.match(md, /\| Tracking \/ total requests \| \*\*1\*\* \/ 2 \|/);
+  assert.match(md, /metrics\.shop\.example/);
+  assert.match(md, /sgtm\.shop\.example/);
+
+  // 5. SARIF
+  const sarif = reportToSarifV3(oldRep);
+  const sarifRuleIds = new Set(sarif.runs[0].results.map((r) => r.ruleId));
+  assert.equal(sarifRuleIds.has("SBL-KEYSTROKE-EXFIL"), false, "SARIF must omit SBL-KEYSTROKE-EXFIL on pre-v3.1 report");
+  assert.equal(sarifRuleIds.has("SBL-FINGERPRINTING"), false, "SARIF must omit SBL-FINGERPRINTING on pre-v3.1 report");
+  assert.equal(sarifRuleIds.has("SBL-CNAME-CLOAK"), true, "SARIF keeps recomputed CNAME result");
+  assert.equal(sarifRuleIds.has("SBL-SGTM-ENDPOINT"), true, "SARIF keeps recomputed sGTM result");
+  const olderSarifNote = sarif.runs[0].results.find((r) => r.ruleId === "SBL-OLDER-SCANNER");
+  assert.ok(olderSarifNote, "SARIF must emit SBL-OLDER-SCANNER note on pre-v3.1 report");
+  assert.equal(olderSarifNote.level, "note");
+  assert.equal(olderSarifNote.message.text, OLDER_SCANNER_WITHHELD_NOTICE_V3);
+
+  // 6. Index hydration must not stamp current-rule FP/keystroke counts from pre-v3.1 reports
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    await store.indexReport(oldRep, { r2Key: reportBlobKeyV3(oldRep.reportId), visibility: "corpus" });
+    const row = await store.getReportMeta(oldRep.reportId);
+    assert.ok(row);
+    assert.equal(row.fingerprintKindsCount, 0);
+    assert.equal(row.keystrokeLeaksCount, 0);
+    assert.equal(row.keystrokeFieldsTyped, 0);
+    assert.equal(row.derivedCountsVersion, undefined);
+  } finally {
+    close();
+  }
+
+  // 7. Control: sbl-v3.1.0 report with identical findings DOES emit them and omits the older-scanner notice
+  const currentRep = buildFixture(SCANNER_V3_VERSION);
+  const currentPub = toPublicScanReportV3(currentRep);
+  assert.equal(currentPub.leadArm.consent.verification.consistency, "contradicted");
+  assert.equal(currentPub.leadArm.keystrokes.leaks.length, 1);
+  assert.equal(currentPub.leadArm.fingerprinting.length, 1);
+  assert.equal(currentPub.highlights.some((h) => h.id === "older-scanner-withheld"), false);
+  const currentSarifRules = new Set(reportToSarifV3(currentRep).runs[0].results.map((r) => r.ruleId));
+  assert.equal(currentSarifRules.has("SBL-KEYSTROKE-EXFIL"), true);
+  assert.equal(currentSarifRules.has("SBL-FINGERPRINTING"), true);
+  assert.equal(currentSarifRules.has("SBL-OLDER-SCANNER"), false);
 });

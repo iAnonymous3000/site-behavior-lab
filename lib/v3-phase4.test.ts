@@ -13,6 +13,7 @@ import { runSblCli } from "./v3/cli/index";
 import { diffToSarifV3, reportToSarifV3 } from "./v3/cli/sarif";
 import { redactScanReportV3 } from "./v3/redaction";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
+import { SCANNER_V3_VERSION } from "./v3/scanner";
 import type { ScanReportV3 } from "./v3/schema";
 
 function makeFixtureReport(opts: {
@@ -59,7 +60,7 @@ function makeFixtureReport(opts: {
     canonicalDomain: opts.domain,
     provenance: {
       schemaVersion: 3,
-      scannerVersion: "sbl-v3.0.0",
+      scannerVersion: SCANNER_V3_VERSION,
       buildCommit: "test-sha",
       engineVersions: {
         chromium: "159.0.0.0",

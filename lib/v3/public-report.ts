@@ -14,6 +14,7 @@ import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   inferFirstPartySiteDomainV3,
+  isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   type ArmSummaryV3,
   type ComparisonDeltaV3,
@@ -42,6 +43,7 @@ function sanitizeSummary(
     serverSideTaggingEndpoints: number;
     cnameCloaksCount: number;
     fingerprintKindsCount: number;
+    keystrokeLeaksCount: number;
   }
 ): ArmSummaryV3 {
   return {
@@ -65,7 +67,7 @@ function sanitizeSummary(
     serverSideTaggingEndpoints: derived.serverSideTaggingEndpoints,
     cnameCloaksCount: derived.cnameCloaksCount,
     fingerprintKindsCount: derived.fingerprintKindsCount,
-    keystrokeLeaksCount: summary.keystrokeLeaksCount,
+    keystrokeLeaksCount: derived.keystrokeLeaksCount,
     topEntities: summary.topEntities.map((entry) => ({
       entity: entry.entity,
       parentOrg: entry.parentOrg,
@@ -76,7 +78,7 @@ function sanitizeSummary(
   };
 }
 
-function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
+function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, olderScanner: boolean): ScanArmV3 {
   const siteDomain = inferFirstPartySiteDomainV3({
     canonicalDomain,
     finalUrl: arm.finalUrl
@@ -97,9 +99,50 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
     requests: b.requests,
     complete: b.complete
   }));
+  const label =
+    olderScanner && arm.conditions.consentMode === "accept-all"
+      ? "Consent: Accept All requested"
+      : olderScanner && arm.conditions.consentMode === "reject-all"
+        ? "Consent: Reject All requested"
+        : arm.label;
+  const probes = olderScanner
+    ? {
+        ...arm.probes,
+        fingerprinting: { status: "unavailable" as const, reason: "recorded-by-older-scanner" },
+        keystrokes: { status: "unavailable" as const, reason: "recorded-by-older-scanner" }
+      }
+    : arm.probes;
+  const fingerprinting = olderScanner ? [] : arm.fingerprinting;
+  const keystrokes = olderScanner
+    ? {
+        fieldsTyped: 0,
+        iframeFieldsTyped: 0,
+        shadowDomFieldsTyped: 0,
+        fieldTypes: [],
+        leaks: []
+      }
+    : arm.keystrokes;
+  const interaction = olderScanner
+    ? {
+        attempted: Boolean(arm.consent.interaction.attempted),
+        clicked: false,
+        layer: null
+      }
+    : arm.consent.interaction;
+  const verification = olderScanner
+    ? {
+        tcf: { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" as const },
+        gpp: { present: false, applicableSections: [], state: "unavailable" as const },
+        usp: { present: false, optOutSale: null },
+        googleConsentMode: [],
+        cmpCookies: [],
+        consistency: "unavailable" as const,
+        reason: "recorded-by-older-scanner"
+      }
+    : arm.consent.verification;
   return {
     armId: arm.armId,
-    label: arm.label,
+    label,
     conditions: {
       device: arm.conditions.device,
       gpcEnabled: arm.conditions.gpcEnabled,
@@ -114,7 +157,7 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
     loadOutcome: arm.loadOutcome,
     durationMs: arm.durationMs,
     phases: arm.phases,
-    probes: arm.probes,
+    probes,
     network: arm.network,
     websockets: arm.websockets,
     serviceWorkers: arm.serviceWorkers,
@@ -122,13 +165,13 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
     storage: arm.storage,
     beacons: projectedBeacons,
     cnameCloaks: filteredCnameCloaks,
-    fingerprinting: arm.fingerprinting,
-    keystrokes: arm.keystrokes,
+    fingerprinting,
+    keystrokes,
     consent: {
       mode: arm.consent.mode,
       banner: sanitizeBanner(arm.consent.banner),
-      interaction: arm.consent.interaction,
-      verification: arm.consent.verification
+      interaction,
+      verification
     },
     policy: arm.policy,
     summary: sanitizeSummary(arm.summary, {
@@ -138,12 +181,13 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string): ScanArmV3 {
           : arm.summary.trackingRequests,
       serverSideTaggingEndpoints: projectedBeacons.filter((b) => b.serverSideTagging).length,
       cnameCloaksCount: filteredCnameCloaks.length,
-      fingerprintKindsCount: countElevatedFingerprintKindsV3(arm.fingerprinting)
+      fingerprintKindsCount: olderScanner ? 0 : countElevatedFingerprintKindsV3(arm.fingerprinting),
+      keystrokeLeaksCount: olderScanner ? 0 : arm.summary.keystrokeLeaksCount
     })
   };
 }
 
-function sanitizeComparison(delta: ComparisonDeltaV3): ComparisonDeltaV3 {
+function sanitizeComparison(delta: ComparisonDeltaV3, olderScanner: boolean): ComparisonDeltaV3 {
   return {
     baselineArmId: delta.baselineArmId,
     variantArmId: delta.variantArmId,
@@ -153,8 +197,8 @@ function sanitizeComparison(delta: ComparisonDeltaV3): ComparisonDeltaV3 {
     thirdPartyDomainsDelta: delta.thirdPartyDomainsDelta,
     cookiesDelta: delta.cookiesDelta,
     beaconsDelta: delta.beaconsDelta,
-    fingerprintKindsDelta: delta.fingerprintKindsDelta,
-    keystrokeLeaksDelta: delta.keystrokeLeaksDelta,
+    fingerprintKindsDelta: olderScanner ? 0 : delta.fingerprintKindsDelta,
+    keystrokeLeaksDelta: olderScanner ? 0 : delta.keystrokeLeaksDelta,
     entitiesRemoved: [...delta.entitiesRemoved],
     entitiesAdded: [...delta.entitiesAdded],
     shieldsBlockedCount: delta.shieldsBlockedCount
@@ -163,13 +207,17 @@ function sanitizeComparison(delta: ComparisonDeltaV3): ComparisonDeltaV3 {
 
 /**
  * Project a stored `ScanReportV3` into its public view: drops legacy consent
- * score/flag fields from all arms and comparisons, and replaces all stored
+ * score/flag fields from all arms and comparisons, withholds findings from
+ * replaced rules on reports older than `sbl-v3.1.0`, and replaces all stored
  * `highlights` with freshly computed highlights derived from recorded facts.
  */
 export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
-  const leadArm = sanitizeArm(report.leadArm, report.canonicalDomain);
-  const comparisonArms = report.comparisonArms.map((arm) => sanitizeArm(arm, report.canonicalDomain));
-  const comparisons = report.comparisons.map(sanitizeComparison);
+  const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
+  const leadArm = sanitizeArm(report.leadArm, report.canonicalDomain, olderScanner);
+  const comparisonArms = report.comparisonArms.map((arm) =>
+    sanitizeArm(arm, report.canonicalDomain, olderScanner)
+  );
+  const comparisons = report.comparisons.map((delta) => sanitizeComparison(delta, olderScanner));
   return {
     schemaVersion: report.schemaVersion,
     reportId: report.reportId,

@@ -27,6 +27,7 @@ import {
   signWorkerDispatchPayloadV3,
   verifyWorkerDispatchSignatureV3
 } from "./v3/runtime/worker-dispatch";
+import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { DERIVED_COUNTS_VERSION_V3, type ScanReportV3 } from "./v3/schema";
 import {
   assertSafeReportIdV3,
@@ -97,7 +98,7 @@ function makeReport(overrides: {
     canonicalDomain: domain,
     provenance: {
       schemaVersion: 3,
-      scannerVersion: "sbl-v3.0.0",
+      scannerVersion: SCANNER_V3_VERSION,
       buildCommit: "test-commit",
       engineVersions: {
         chromium: "159.0.0.0",

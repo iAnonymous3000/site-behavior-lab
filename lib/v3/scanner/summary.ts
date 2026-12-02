@@ -20,6 +20,7 @@ import {
   isAdblockListsUnavailableV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
+  OLDER_SCANNER_WITHHELD_NOTICE_V3,
   type ArmSummaryV3,
   BeaconEventSummaryV3,
   CnameCloakV3,
@@ -369,6 +370,20 @@ export function buildReportHighlightsV3(
   const highlights: ReportHighlightV3[] = [];
   const s = leadArm.summary;
   const netStatus = leadArm.probes.network.status;
+
+  if (
+    leadArm.probes.keystrokes.reason === "recorded-by-older-scanner" ||
+    leadArm.probes.fingerprinting.reason === "recorded-by-older-scanner" ||
+    leadArm.consent.verification.reason === "recorded-by-older-scanner"
+  ) {
+    highlights.push({
+      id: "older-scanner-withheld",
+      severity: "info",
+      category: "third-parties",
+      title: "Recorded by an older scanner version",
+      detail: OLDER_SCANNER_WITHHELD_NOTICE_V3
+    });
+  }
 
   if (leadArm.probes.network.reason === "adblock-engine-unavailable") {
     highlights.push({

@@ -5,6 +5,7 @@
 
 import { sha256Hex } from "../../sha256";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
+import { toPublicScanReportV3 } from "../public-report";
 import {
   assertNoUnredactedSecretsV3,
   canonicalJsonV3,
@@ -32,6 +33,7 @@ import {
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
+  isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   validateScanReportV3,
   type ScanReportV3
@@ -86,10 +88,13 @@ export type VerifyReportResultV3 = {
  *  - `regressions` (with `--diff`: fail if any regression alert was raised)
  */
 export function evaluateFailOnRulesV3(
-  report: ScanReportV3,
+  rawReport: ScanReportV3,
   diff: TemporalReportDiffV3 | null,
   rules: readonly string[]
 ): PolicyGateViolationV3[] {
+  const report = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion)
+    ? toPublicScanReportV3(rawReport)
+    : rawReport;
   const violations: PolicyGateViolationV3[] = [];
   const arm = report.leadArm;
   const s = arm.summary;
@@ -270,9 +275,12 @@ export function evaluateFailOnRulesV3(
 
 /** Format a `ScanReportV3` (plus optional diff) as crisp GitHub-Flavored Markdown for PR comments & step summaries. */
 export function formatReportMarkdownV3(
-  report: ScanReportV3,
+  rawReport: ScanReportV3,
   diff?: TemporalReportDiffV3 | null
 ): string {
+  const report = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion)
+    ? toPublicScanReportV3(rawReport)
+    : rawReport;
   const arm = report.leadArm;
   const s = arm.summary;
   const measured = isVisitMeasuredV3(arm);
@@ -285,7 +293,7 @@ export function formatReportMarkdownV3(
   lines.push(
     `- **URL:** \`${report.finalUrl}\` · **Outcome:** ${formatLoadOutcomeV3(arm.loadOutcome)} · **Region:** \`${report.provenance.egressRegion}\` · **Device:** \`${arm.conditions.device}\``
   );
-  lines.push(`- **Report ID:** \`${report.reportId}\` · **SHA-256:** \`${reportV3Digest(report).slice(0, 16)}...\``);
+  lines.push(`- **Report ID:** \`${report.reportId}\` · **SHA-256:** \`${reportV3Digest(rawReport).slice(0, 16)}...\``);
   lines.push("");
   lines.push("| Metric | Observed |");
   lines.push("| --- | ---: |");

@@ -6,6 +6,7 @@
  */
 
 import { sha256Hex } from "../../sha256";
+import { toPublicScanReportV3 } from "../public-report";
 import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "../scanner";
 import {
@@ -14,8 +15,10 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
+  isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
+  OLDER_SCANNER_WITHHELD_NOTICE_V3,
   type ScanReportV3
 } from "../schema";
 
@@ -153,6 +156,21 @@ const RULES: Record<string, SarifRule> = {
     },
     defaultConfiguration: { level: "warning" },
     properties: { tags: ["privacy", "coverage", "insufficient-evidence"] }
+  },
+  "SBL-OLDER-SCANNER": {
+    id: "SBL-OLDER-SCANNER",
+    name: "OlderScannerVersionWithheld",
+    shortDescription: {
+      text: "Report recorded by an older scanner version; findings from replaced rules are withheld"
+    },
+    fullDescription: {
+      text: OLDER_SCANNER_WITHHELD_NOTICE_V3
+    },
+    help: {
+      text: "Re-scan the target with the current scanner version to record consent verification, typing test, and fingerprinting results under current rules."
+    },
+    defaultConfiguration: { level: "note" },
+    properties: { tags: ["privacy", "provenance", "withheld"] }
   }
 };
 
@@ -167,14 +185,35 @@ function makeFingerprint(ruleId: string, key: string): { primaryLocationLineHash
 
 /** Export a single `ScanReportV3` (and optional `TemporalReportDiffV3`) as SARIF 2.1.0 JSON. */
 export function reportToSarifV3(
-  report: ScanReportV3,
+  rawReport: ScanReportV3,
   diff?: TemporalReportDiffV3 | null,
   artifactUri = "sbl-report.v3.json"
 ): SarifLogV210 {
+  const olderScanner = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion);
+  const report = olderScanner ? toPublicScanReportV3(rawReport) : rawReport;
   const results: SarifResult[] = [];
   const usedRuleIds = new Set<string>();
   const arm = report.leadArm;
   const targetUri = report.finalUrl || report.targetUrl;
+
+  if (olderScanner) {
+    usedRuleIds.add("SBL-OLDER-SCANNER");
+    results.push({
+      ruleId: "SBL-OLDER-SCANNER",
+      level: "note",
+      message: {
+        text: OLDER_SCANNER_WITHHELD_NOTICE_V3
+      },
+      partialFingerprints: makeFingerprint(
+        "SBL-OLDER-SCANNER",
+        `${report.canonicalDomain}:${report.provenance.scannerVersion}`
+      ),
+      locations: makeLocation(artifactUri),
+      properties: {
+        scannerVersion: report.provenance.scannerVersion
+      }
+    });
+  }
 
   if (arm.loadOutcome !== "ok" || arm.probes.network.status !== "complete") {
     usedRuleIds.add("SBL-INCOMPLETE-SCAN");

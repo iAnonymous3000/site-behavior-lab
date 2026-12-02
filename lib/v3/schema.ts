@@ -255,6 +255,29 @@ export function getContactIdentifierCategoriesV3(
   return categories.filter((c) => CONTACT_IDENTIFIER_CATEGORIES.has(c));
 }
 
+/**
+ * One-sentence reader notice shown on reports recorded by a scanner version
+ * older than `sbl-v3.1.0`, whose consent verification, clicked consent labels,
+ * typing test, and fingerprinting rules were replaced and cannot be recomputed
+ * from stored evidence.
+ */
+export const OLDER_SCANNER_WITHHELD_NOTICE_V3 =
+  "This visit was recorded by an older scanner version, so consent verification, clicked consent labels, typing test results, and fingerprinting findings are withheld.";
+
+/**
+ * True when a report was recorded by a scanner version older than `sbl-v3.1.0`
+ * (or when the scanner version cannot be parsed).
+ */
+export function isPreV31ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  if (typeof scannerVersion !== "string") return true;
+  const match = /^sbl-v(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/i.exec(scannerVersion.trim());
+  if (!match) return true;
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  if (major !== 3) return major < 3;
+  return minor < 1;
+}
+
 /** True when the ad-block filter engine was unavailable for this visit arm. */
 export function isAdblockListsUnavailableV3(arm: Pick<ScanArmV3, "probes">): boolean {
   return (
@@ -311,7 +334,8 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "policy-fetch-failed": "fetching the privacy policy page failed",
   "policy-text-unreadable": "readable text could not be extracted from the privacy policy page",
   "no-policy-link-found": "no privacy policy link was found on the page",
-  "policy-probe-error": "the privacy policy check stopped with an error"
+  "policy-probe-error": "the privacy policy check stopped with an error",
+  "recorded-by-older-scanner": "withheld because this visit was recorded by an older scanner version"
 };
 
 /** Map an internal probe reason token to a plain reader-facing phrase. */

@@ -16,6 +16,7 @@ import {
   rootInitiatorDomainV3,
   UNKNOWN_INITIATOR_KEY_V3
 } from "@/lib/v3/dev-mode";
+import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import {
   buildReportHighlightsV3,
   canCompareArmsV3,
@@ -37,6 +38,7 @@ import {
   isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
   isElevatedFingerprintDetectionV3,
+  isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   type ProbeCoverageV3,
   type ScanArmV3,
@@ -47,7 +49,7 @@ import {
 type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "policy";
 
 export function ReportViewV3({
-  report,
+  report: rawReport,
   embedded = false,
   initialTab = "requests",
   initialScopeOpen = false,
@@ -59,6 +61,11 @@ export function ReportViewV3({
   initialScopeOpen?: boolean;
   initialDevMode?: boolean;
 }) {
+  const olderScanner = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion);
+  const report = useMemo(
+    () => (olderScanner ? toPublicScanReportV3(rawReport) : rawReport),
+    [olderScanner, rawReport]
+  );
   const allArms = useMemo(
     () => [report.leadArm, ...report.comparisonArms],
     [report]
@@ -399,9 +406,11 @@ export function ReportViewV3({
           </div>
           <div className={styles.kpiLabel}>Typing Test / CNAME / Elevated FP</div>
           <div className={styles.kpiSub}>
-            {activeArm.keystrokes.fieldsTyped === 0
-              ? "The typing test: 0 fields (not run)"
-              : `The typing test: ${activeArm.keystrokes.fieldsTyped} ${activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"}`}{" "}
+            {activeArm.probes.keystrokes.reason === "recorded-by-older-scanner"
+              ? "The typing test: withheld (older scanner)"
+              : activeArm.keystrokes.fieldsTyped === 0
+                ? "The typing test: 0 fields (not run)"
+                : `The typing test: ${activeArm.keystrokes.fieldsTyped} ${activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"}`}{" "}
             · {formatArmProbeCountV3(activeArm, "websockets", s.websocketsTotal)} WS ·{" "}
             {formatArmProbeCountV3(activeArm, "serviceWorkers", s.serviceWorkersTotal)} SW
           </div>
@@ -468,9 +477,11 @@ export function ReportViewV3({
                       <span>
                         {arm.loadOutcome !== "ok"
                           ? `Not compared (${formatLoadOutcomeV3(arm.loadOutcome)})`
-                          : arm.conditions.consentMode !== "observe" && !arm.consent.interaction.clicked
-                            ? "Not compared (no control clicked)"
-                            : "Not compared (incomplete capture)"}
+                          : arm.consent.verification.reason === "recorded-by-older-scanner"
+                            ? "Not compared (older scanner version)"
+                            : arm.conditions.consentMode !== "observe" && !arm.consent.interaction.clicked
+                              ? "Not compared (no control clicked)"
+                              : "Not compared (incomplete capture)"}
                       </span>
                     </div>
                   )}
@@ -1104,14 +1115,20 @@ export function ReportViewV3({
                 </span>
                 <span className={styles.chip}>
                   Verification:{" "}
-                  {isConsentClickTimeUnavailableV3(activeArm.consent)
-                    ? "the choice could not be verified because the click time could not be read"
-                    : activeArm.consent.mode === "observe"
-                      ? "not checked (observe-only visit)"
-                      : !activeArm.consent.interaction.clicked
-                        ? "not checked (no consent control clicked)"
-                        : activeArm.consent.verification.consistency}{" "}
-                  (TCF:{activeArm.consent.verification.tcf.state}, GPP:{activeArm.consent.verification.gpp.state})
+                  {activeArm.consent.verification.reason === "recorded-by-older-scanner" ? (
+                    "withheld (older scanner version)"
+                  ) : (
+                    <>
+                      {isConsentClickTimeUnavailableV3(activeArm.consent)
+                        ? "the choice could not be verified because the click time could not be read"
+                        : activeArm.consent.mode === "observe"
+                          ? "not checked (observe-only visit)"
+                          : !activeArm.consent.interaction.clicked
+                            ? "not checked (no consent control clicked)"
+                            : activeArm.consent.verification.consistency}{" "}
+                      (TCF:{activeArm.consent.verification.tcf.state}, GPP:{activeArm.consent.verification.gpp.state})
+                    </>
+                  )}
                 </span>
               </div>
             </div>
@@ -1202,11 +1219,21 @@ export function ReportViewV3({
 
             <div className={styles.causalityCard}>
               <strong>
-                The typing test ({activeArm.keystrokes.fieldsTyped}{" "}
-                {activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"} typed:{" "}
-                {activeArm.keystrokes.iframeFieldsTyped} iframe, {activeArm.keystrokes.shadowDomFieldsTyped} Shadow DOM)
+                {activeArm.probes.keystrokes.reason === "recorded-by-older-scanner" ? (
+                  "The typing test (withheld)"
+                ) : (
+                  <>
+                    The typing test ({activeArm.keystrokes.fieldsTyped}{" "}
+                    {activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"} typed:{" "}
+                    {activeArm.keystrokes.iframeFieldsTyped} iframe, {activeArm.keystrokes.shadowDomFieldsTyped} Shadow DOM)
+                  </>
+                )}
               </strong>
-              {activeArm.keystrokes.leaks.length > 0 ? (
+              {activeArm.probes.keystrokes.reason === "recorded-by-older-scanner" ? (
+                <p className={styles.subtitle}>
+                  Typing test results are withheld because this visit was recorded by an older scanner version.
+                </p>
+              ) : activeArm.keystrokes.leaks.length > 0 ? (
                 <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
                   {activeArm.keystrokes.leaks.map((l, idx) => (
                     <li key={idx} className={styles.mono}>

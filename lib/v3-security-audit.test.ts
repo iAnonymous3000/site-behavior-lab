@@ -31,6 +31,7 @@ import { analyzePolicyTextV3 } from "./v3/probes/policy-probe";
 import { assertNoUnredactedSecretsV3, redactScanReportV3, redactUrlV3 } from "./v3/redaction";
 import { resolveRegionalUpstreamsFromEnv, resolveV3DataDir } from "./v3/runtime/store-context";
 import { dispatchScanV3, verifyWorkerDispatchSignatureV3 } from "./v3/runtime/worker-dispatch";
+import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
@@ -45,7 +46,7 @@ function minimalReport(id: string, domain: string): ScanReportV3 {
     canonicalDomain: domain,
     provenance: {
       schemaVersion: 3,
-      scannerVersion: "sbl-v3.0.0",
+      scannerVersion: SCANNER_V3_VERSION,
       buildCommit: "test",
       engineVersions: {
         chromium: "159.0",

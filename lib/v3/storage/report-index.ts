@@ -20,6 +20,7 @@ import {
   filterTrackingCnameCloaksV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
+  isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   type CorpusOverviewStatsV3,
   type EntityFootprintResultV3,
@@ -203,6 +204,13 @@ export class D1ReportIndexStoreV3 {
       canonicalDomain: report.canonicalDomain,
       finalUrl: report.leadArm.finalUrl
     });
+    const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
+    const indexedFingerprintKindsCount = olderScanner
+      ? 0
+      : countElevatedFingerprintKindsV3(report.leadArm.fingerprinting);
+    const indexedKeystrokeLeaksCount = olderScanner ? 0 : s.keystrokeLeaksCount;
+    const indexedKeystrokeFieldsTyped = olderScanner ? 0 : report.leadArm.keystrokes.fieldsTyped;
+    const indexedDerivedCountsVersion = olderScanner ? null : DERIVED_COUNTS_VERSION_V3;
     const trackingCnameCloaks = filterTrackingCnameCloaksV3(report.leadArm.cnameCloaks, siteDomain);
     const sgtmEndpointsCount = report.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
     const adblockListsStatus: ProbeCoverageStatus | null = isAdblockListsUnavailableV3(report.leadArm)
@@ -275,13 +283,13 @@ export class D1ReportIndexStoreV3 {
           s.beaconPlatforms,
           sgtmEndpointsCount,
           trackingCnameCloaks.length,
-          countElevatedFingerprintKindsV3(report.leadArm.fingerprinting),
-          s.keystrokeLeaksCount,
-          report.leadArm.keystrokes.fieldsTyped,
+          indexedFingerprintKindsCount,
+          indexedKeystrokeLeaksCount,
+          indexedKeystrokeFieldsTyped,
           report.leadArm.probes.network.status,
           report.leadArm.probes.cookies.status,
           adblockListsStatus,
-          DERIVED_COUNTS_VERSION_V3,
+          indexedDerivedCountsVersion,
           meta.r2Key,
           digest,
           meta.expiresAt ?? null
