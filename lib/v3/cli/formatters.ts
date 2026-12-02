@@ -107,7 +107,12 @@ export function evaluateFailOnRulesV3(
       return true;
     }
     const probe = arm.probes[probeName];
-    if (probe && (probe.status === "partial" || probe.status === "unavailable")) {
+    if (
+      probe &&
+      (probe.status === "partial" ||
+        probe.status === "unavailable" ||
+        (probe.status === "skipped" && probe.reason !== "no-eligible-input-fields"))
+    ) {
       violations.push({
         rule,
         kind: "insufficient-evidence",

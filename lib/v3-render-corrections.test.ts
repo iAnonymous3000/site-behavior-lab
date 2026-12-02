@@ -2270,14 +2270,15 @@ test("reader text replaces leftover keystroke, probe, Root Cause, n/t, and basel
   assert.doesNotMatch(impDiff.improvements.join(" "), /keystroke/i);
   assert.match(impDiff.improvements.join(" "), /Pre-submission typing test transmissions dropped from 1 to 0/);
 
-  // 3. CLI help exit-3 line must state that --fail-on-insufficient-evidence applies with --diff while --fail-on checks already exit 3 on incomplete evidence
+  // 3. CLI help exit-3 line must state that --fail-on-insufficient-evidence applies with --diff
   let helpOut = "";
   const helpCode = await runSblCli(["--help"], { stdout: (s) => { helpOut += s; } });
   assert.equal(helpCode, 0);
   assert.match(
     helpOut,
-    /--fail-on-insufficient-evidence\s+With --diff, exit with code 3 when the baseline comparison lacks comparable evidence \(--fail-on checks already exit 3 on incomplete evidence\)/
+    /--fail-on-insufficient-evidence\s+With --diff, exit with code 3 when the baseline comparison lacks comparable evidence\n/
   );
+  assert.match(helpOut, /3\s+Unevaluable check or baseline comparison \(insufficient evidence\)/);
 
   // 4. Markdown formatter must not say "Root Cause" or "n/t"
   const untested = makeSyntheticReportV3();
@@ -3371,4 +3372,53 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
     assert.match(html, /Unknown<\/div><div class="kpiLabel">1st-[Pp]arty sGTM \/ CAPI<\/div><div class="kpiSub">Recorded under older scanner rules/);
     assert.match(html, />1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 2\/2 sites with eligible inputs/);
   }
+});
+
+test("--fail-on keystrokes exits 3 on readback-failed or disabled typing test and exits 0 on no-eligible-input-fields", async () => {
+  const runGate = async (probe: { status: "complete" | "partial" | "skipped" | "unavailable"; reason?: string }, rule = "keystrokes") => {
+    const rep = makeSyntheticReportV3();
+    rep.leadArm.keystrokes.fieldsTyped = 0;
+    rep.leadArm.keystrokes.leaks = [];
+    rep.leadArm.summary.keystrokeLeaksCount = 0;
+    if (rule === "keystrokes") {
+      rep.leadArm.probes.keystrokes = probe;
+      if (probe.reason === "probe-disabled") {
+        rep.leadArm.conditions.activeInputProbe = false;
+      }
+    } else if (rule === "cname") {
+      rep.leadArm.cnameCloaks = [];
+      rep.leadArm.summary.cnameCloaksCount = 0;
+      rep.leadArm.probes.cname = probe;
+    }
+    let stderr = "";
+    const code = await runSblCli(["scan", "https://shop.example/", "--fail-on", rule], {
+      scanImpl: async () => rep,
+      closeBrowserImpl: async () => {},
+      stdout: () => {},
+      stderr: (s) => { stderr += s; }
+    });
+    return { code, stderr, violations: evaluateFailOnRulesV3(rep, null, [rule]) };
+  };
+
+  // 1. input-readback-failed -> exit 3 (insufficient evidence)
+  const readback = await runGate({ status: "skipped", reason: "input-readback-failed" });
+  assert.equal(readback.code, 3, `readback-failed visit must exit 3, got ${readback.code}: ${readback.stderr}`);
+  assert.equal(readback.violations.length, 1);
+  assert.equal(readback.violations[0].kind, "insufficient-evidence");
+
+  // 2. probe-disabled -> exit 3 (insufficient evidence)
+  const disabled = await runGate({ status: "skipped", reason: "probe-disabled" });
+  assert.equal(disabled.code, 3, `typing-test-disabled visit must exit 3, got ${disabled.code}: ${disabled.stderr}`);
+  assert.equal(disabled.violations.length, 1);
+  assert.equal(disabled.violations[0].kind, "insufficient-evidence");
+
+  // 3. no-eligible-input-fields -> exit 0 (no field to type into cannot transmit typed values)
+  const noFields = await runGate({ status: "skipped", reason: "no-eligible-input-fields" });
+  assert.equal(noFields.code, 0, `no-eligible-input-fields visit must exit 0, got ${noFields.code}: ${noFields.stderr}`);
+  assert.deepEqual(noFields.violations, []);
+
+  // 4. Other --fail-on rules also exit 3 when their check was skipped with a non-no-eligible-input-fields reason
+  const skippedCname = await runGate({ status: "skipped", reason: "probe-disabled" }, "cname");
+  assert.equal(skippedCname.code, 3, `skipped cname check must exit 3, got ${skippedCname.code}: ${skippedCname.stderr}`);
+  assert.equal(skippedCname.violations[0].kind, "insufficient-evidence");
 });
