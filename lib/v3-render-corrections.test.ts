@@ -3471,7 +3471,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
   const allKnownOldRulesRendered = renderBoth(allKnownOldRules);
   for (const [name, html] of Object.entries(allKnownOldRulesRendered)) {
     assertPageNoMatchV3(html, /Needs current-rule index/, `${name} must replace Needs current-rule index with plain words`);
-    assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">1st-[Pp]arty sGTM \/ CAPI<\/div><div class="kpiSub">Recorded under older scanner rules/);
+    assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">1st-[Pp]arty sGTM \/ CAPI<\/div><div class="kpiSub">Not counted under current rules/);
     assertPageMatchV3(html, />1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 2\/2 sites</);
   }
 });

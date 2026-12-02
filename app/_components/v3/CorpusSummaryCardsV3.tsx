@@ -153,7 +153,7 @@ export function buildCorpusSummaryCardsV3(
       }
     } else if (derivedCurrent === 0) {
       sgtmValue = "Unknown";
-      sgtmSub = "Recorded under older scanner rules";
+      sgtmSub = "Not counted under current rules";
     } else {
       sgtmValue = String(stats.sitesWithServerSideTagging);
       sgtmSub = `${stats.sitesWithCnameCloaks} CNAME-cloaked · Across ${derivedCurrent}/${stats.distinctSites} current-rule sites`;
