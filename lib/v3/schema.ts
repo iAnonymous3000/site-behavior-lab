@@ -257,12 +257,12 @@ export function getContactIdentifierCategoriesV3(
 
 /**
  * One-sentence reader notice shown on reports recorded by a scanner version
- * older than `sbl-v3.1.0`, whose consent verification, clicked consent labels,
- * typing test, and fingerprinting rules were replaced and cannot be recomputed
- * from stored evidence.
+ * older than `sbl-v3.1.0` (or one that cannot be parsed), whose consent
+ * verification, typing test, and fingerprinting rules were replaced and cannot
+ * be recomputed from stored evidence.
  */
 export const OLDER_SCANNER_WITHHELD_NOTICE_V3 =
-  "This visit was recorded by an older scanner version, so consent verification, clicked consent labels, typing test results, and fingerprinting findings are withheld.";
+  "This visit was recorded by an older or unrecognized scanner version whose consent verification, typing test and fingerprinting rules have since changed, so results from those checks are not shown.";
 
 /**
  * True when a report was recorded by a scanner version older than `sbl-v3.1.0`

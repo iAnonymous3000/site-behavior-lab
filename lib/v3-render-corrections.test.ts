@@ -4483,3 +4483,28 @@ test("L11: the Markdown summary row names what each of its three counts counts",
   assert.ok(row);
   assert.equal(row.startsWith("| Typing test transmissions / CNAME cloaks / Elevated fingerprinting kinds | "), true, row);
 });
+
+test("L13: the older-scanner notice names what is not shown without claiming withheld labels or findings", () => {
+  const NOTICE =
+    "This visit was recorded by an older or unrecognized scanner version whose consent verification, typing test and fingerprinting rules have since changed, so results from those checks are not shown.";
+  assert.equal(OLDER_SCANNER_WITHHELD_NOTICE_V3, NOTICE);
+
+  const report = makeSyntheticReportV3({ reportId: "20261101-ac000000000000000000000000000001" });
+  report.provenance.scannerVersion = "sbl-v3.0.0";
+  const page = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
+  assert.equal(page.includes(NOTICE), true, "page must print the notice");
+  assert.equal(renderReportV3PrintHtml(report).includes(NOTICE), true, "PDF must print the notice");
+  assert.equal(formatReportMarkdownV3(report).includes(NOTICE), true, "Markdown must print the notice");
+
+  const highlight = toPublicScanReportV3(report).highlights.find((h) => h.id === "older-scanner-withheld");
+  assert.equal(highlight?.title, "Recorded by an older or unrecognized scanner version");
+
+  const sarif = reportToSarifV3(report);
+  const rule = sarif.runs[0].tool.driver.rules?.find((r) => r.id === "SBL-OLDER-SCANNER");
+  assert.equal(
+    rule?.shortDescription?.text,
+    "Report recorded by an older or unrecognized scanner version; results from replaced rules are not shown"
+  );
+  assert.equal(rule?.fullDescription?.text, NOTICE);
+  assert.equal(sarif.runs[0].results.find((r) => r.ruleId === "SBL-OLDER-SCANNER")?.message.text, NOTICE);
+});

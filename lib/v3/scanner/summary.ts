@@ -382,7 +382,7 @@ export function buildReportHighlightsV3(
       id: "older-scanner-withheld",
       severity: "info",
       category: "third-parties",
-      title: "Recorded by an older scanner version",
+      title: "Recorded by an older or unrecognized scanner version",
       detail: OLDER_SCANNER_WITHHELD_NOTICE_V3
     });
   }

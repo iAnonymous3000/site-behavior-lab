@@ -161,7 +161,7 @@ const RULES: Record<string, SarifRule> = {
     id: "SBL-OLDER-SCANNER",
     name: "OlderScannerVersionWithheld",
     shortDescription: {
-      text: "Report recorded by an older scanner version; findings from replaced rules are withheld"
+      text: "Report recorded by an older or unrecognized scanner version; results from replaced rules are not shown"
     },
     fullDescription: {
       text: OLDER_SCANNER_WITHHELD_NOTICE_V3
