@@ -72,6 +72,7 @@ import {
   type ComparisonAxisV3,
   type ConsentSummaryV3,
   type PolicySummaryV3,
+  type ProbeCoverageV3,
   type ScanArmV3,
   type ScanPhaseRecordV3
 } from "../schema";
@@ -116,6 +117,78 @@ export type RunArmResultV3 = {
 
 const DESKTOP_VIEWPORT = { width: 1366, height: 860 };
 const MOBILE_VIEWPORT = { width: 390, height: 844 };
+
+export type FingerprintingCoverageInputV3 = {
+  observerReadReturned: boolean;
+  unreadWorkerRealms: number;
+  unobservedServiceWorkers: number;
+  unreadableFrames: number;
+  canvasWithheldFrames: number;
+  workerChannelUnavailable: boolean;
+  droppedFingerprintEvents: number;
+  deadlineExceeded: boolean;
+};
+
+/**
+ * Pure status and primary-reason resolver for the fingerprinting check.
+ *
+ * When `deadlineExceeded` is true, any time-dependent omission (observer read
+ * timeout, unread worker realm, or unreadable frame) attributes the cause to
+ * `arm-deadline-exceeded`, even when a service worker or canvas bound is also
+ * present. Time-independent causes alone (service worker, canvas bound, worker
+ * channel unavailable, event cap) keep their own reasons.
+ */
+export function resolveFingerprintingProbeCoverageV3(
+  input: FingerprintingCoverageInputV3
+): ProbeCoverageV3 {
+  if (!input.observerReadReturned) {
+    return {
+      status: "partial",
+      reason: input.deadlineExceeded ? "arm-deadline-exceeded" : "observer-read-timeout"
+    };
+  }
+  const omittedCount =
+    input.unreadWorkerRealms +
+    input.unobservedServiceWorkers +
+    input.unreadableFrames +
+    input.canvasWithheldFrames;
+  const hasTimeDependentOmission = input.unreadWorkerRealms > 0 || input.unreadableFrames > 0;
+  if (omittedCount > 0) {
+    if (hasTimeDependentOmission && input.deadlineExceeded) {
+      return {
+        status: "partial",
+        reason: "arm-deadline-exceeded",
+        omittedCount
+      };
+    }
+    if (input.unreadWorkerRealms > 0 || input.unobservedServiceWorkers > 0) {
+      return {
+        status: "partial",
+        reason: "worker-fingerprinting-unobserved",
+        omittedCount
+      };
+    }
+    return {
+      status: "partial",
+      reason: input.canvasWithheldFrames > 0 ? "observer-summary-withheld" : "unreadable-frame",
+      omittedCount
+    };
+  }
+  if (input.workerChannelUnavailable) {
+    return {
+      status: "partial",
+      reason: "worker-channel-unavailable"
+    };
+  }
+  if (input.droppedFingerprintEvents > 0) {
+    return {
+      status: "partial",
+      reason: "event-cap-reached",
+      omittedCount: input.droppedFingerprintEvents
+    };
+  }
+  return { status: "complete" };
+}
 
 export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResultV3> {
   const startedAt = Date.now();
@@ -852,44 +925,18 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         canvasWithheldFrames = refFp.canvasEvidenceBoundedFrames + refFp.canvasFontEvidenceBoundedFrames;
       }
     }
-    if (!refFp) {
-      probes.fingerprinting = {
-        status: "partial",
-        reason: deadlineExceeded ? "arm-deadline-exceeded" : "observer-read-timeout"
-      };
-    } else if (unreadWorkerRealms > 0 || unobservedServiceWorkers > 0) {
-      probes.fingerprinting = {
-        status: "partial",
-        reason: unreadWorkerRealms > 0 && deadlineExceeded ? "arm-deadline-exceeded" : "worker-fingerprinting-unobserved",
-        omittedCount:
-          unreadWorkerRealms +
-          unobservedServiceWorkers +
-          Math.max(0, refFp.attemptedFrames - refFp.readableFrames) +
-          canvasWithheldFrames
-      };
-    } else if (refFp.readableFrames < refFp.attemptedFrames || canvasWithheldFrames > 0) {
-      const unreadableFrames = Math.max(0, refFp.attemptedFrames - refFp.readableFrames);
-      probes.fingerprinting = {
-        status: "partial",
-        reason:
-          unreadableFrames > 0 && deadlineExceeded
-            ? "arm-deadline-exceeded"
-            : canvasWithheldFrames > 0
-              ? "observer-summary-withheld"
-              : "unreadable-frame",
-        omittedCount: unreadableFrames + canvasWithheldFrames
-      };
-    } else if (workerChannelUnavailable) {
-      probes.fingerprinting = {
-        status: "partial",
-        reason: "worker-channel-unavailable"
-      };
-    } else if (collected.droppedFingerprintEvents > 0) {
-      probes.fingerprinting = {
-        status: "partial",
-        reason: "event-cap-reached",
-        omittedCount: collected.droppedFingerprintEvents
-      };
+    const fpCoverage = resolveFingerprintingProbeCoverageV3({
+      observerReadReturned: refFp !== null,
+      unreadWorkerRealms,
+      unobservedServiceWorkers,
+      unreadableFrames: refFp ? Math.max(0, refFp.attemptedFrames - refFp.readableFrames) : 0,
+      canvasWithheldFrames,
+      workerChannelUnavailable,
+      droppedFingerprintEvents: collected.droppedFingerprintEvents,
+      deadlineExceeded
+    });
+    if (fpCoverage.status !== "complete") {
+      probes.fingerprinting = fpCoverage;
     }
 
     // Parallel DNS CNAME uncloaking (reuses shared cache across concurrent arms!)

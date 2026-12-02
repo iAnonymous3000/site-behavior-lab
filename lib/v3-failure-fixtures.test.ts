@@ -5,7 +5,7 @@ import { chromium, type Browser } from "playwright";
 import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
-import { runScanArmV3 } from "./v3/scanner/run-arm";
+import { resolveFingerprintingProbeCoverageV3, runScanArmV3 } from "./v3/scanner/run-arm";
 import { buildReportHighlightsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3 } from "./v3/schema";
 
@@ -863,4 +863,168 @@ test("v3 failure fixture: late deadline preserves prior request-cap-reached, no-
   // Complete probes (e.g. cookies) are still marked partial with arm-deadline-exceeded by the end sweep.
   assert.equal(arm.probes.cookies.status, "partial");
   assert.equal(arm.probes.cookies.reason, "arm-deadline-exceeded");
+});
+
+test("resolveFingerprintingProbeCoverageV3 attributes deadline only to time-dependent omissions across single and combined cases", () => {
+  const base = {
+    observerReadReturned: true,
+    unreadWorkerRealms: 0,
+    unobservedServiceWorkers: 0,
+    unreadableFrames: 0,
+    canvasWithheldFrames: 0,
+    workerChannelUnavailable: false,
+    droppedFingerprintEvents: 0
+  };
+
+  // Clean read
+  assert.deepEqual(resolveFingerprintingProbeCoverageV3({ ...base, deadlineExceeded: false }), { status: "complete" });
+  assert.deepEqual(resolveFingerprintingProbeCoverageV3({ ...base, deadlineExceeded: true }), { status: "complete" });
+
+  // Observer read failed to return
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, observerReadReturned: false, deadlineExceeded: false }),
+    { status: "partial", reason: "observer-read-timeout" }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, observerReadReturned: false, deadlineExceeded: true }),
+    { status: "partial", reason: "arm-deadline-exceeded" }
+  );
+
+  // Unread worker realm alone (time-dependent)
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, unreadWorkerRealms: 1, deadlineExceeded: false }),
+    { status: "partial", reason: "worker-fingerprinting-unobserved", omittedCount: 1 }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, unreadWorkerRealms: 1, deadlineExceeded: true }),
+    { status: "partial", reason: "arm-deadline-exceeded", omittedCount: 1 }
+  );
+
+  // Service worker alone (time-independent -> keeps own reason even when deadline fired)
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, unobservedServiceWorkers: 1, deadlineExceeded: false }),
+    { status: "partial", reason: "worker-fingerprinting-unobserved", omittedCount: 1 }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, unobservedServiceWorkers: 1, deadlineExceeded: true }),
+    { status: "partial", reason: "worker-fingerprinting-unobserved", omittedCount: 1 }
+  );
+
+  // Unreadable frame alone (time-dependent)
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, unreadableFrames: 1, deadlineExceeded: false }),
+    { status: "partial", reason: "unreadable-frame", omittedCount: 1 }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, unreadableFrames: 1, deadlineExceeded: true }),
+    { status: "partial", reason: "arm-deadline-exceeded", omittedCount: 1 }
+  );
+
+  // Canvas bound alone (time-independent -> keeps own reason even when deadline fired)
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, canvasWithheldFrames: 1, deadlineExceeded: false }),
+    { status: "partial", reason: "observer-summary-withheld", omittedCount: 1 }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, canvasWithheldFrames: 1, deadlineExceeded: true }),
+    { status: "partial", reason: "observer-summary-withheld", omittedCount: 1 }
+  );
+
+  // Combined: service worker + unreadable frame -> names deadline when fired, worker when not fired
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({
+      ...base,
+      unobservedServiceWorkers: 1,
+      unreadableFrames: 1,
+      deadlineExceeded: false
+    }),
+    { status: "partial", reason: "worker-fingerprinting-unobserved", omittedCount: 2 }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({
+      ...base,
+      unobservedServiceWorkers: 1,
+      unreadableFrames: 1,
+      deadlineExceeded: true
+    }),
+    { status: "partial", reason: "arm-deadline-exceeded", omittedCount: 2 }
+  );
+
+  // Combined: service worker + unread worker realm -> names deadline when fired
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({
+      ...base,
+      unobservedServiceWorkers: 1,
+      unreadWorkerRealms: 2,
+      deadlineExceeded: false
+    }),
+    { status: "partial", reason: "worker-fingerprinting-unobserved", omittedCount: 3 }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({
+      ...base,
+      unobservedServiceWorkers: 1,
+      unreadWorkerRealms: 2,
+      deadlineExceeded: true
+    }),
+    { status: "partial", reason: "arm-deadline-exceeded", omittedCount: 3 }
+  );
+
+  // Combined: canvas bound + unreadable frame -> names deadline when fired, canvas bound when not fired
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({
+      ...base,
+      canvasWithheldFrames: 1,
+      unreadableFrames: 1,
+      deadlineExceeded: false
+    }),
+    { status: "partial", reason: "observer-summary-withheld", omittedCount: 2 }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({
+      ...base,
+      canvasWithheldFrames: 1,
+      unreadableFrames: 1,
+      deadlineExceeded: true
+    }),
+    { status: "partial", reason: "arm-deadline-exceeded", omittedCount: 2 }
+  );
+
+  // Combined: service worker + canvas bound (both time-independent -> never names deadline)
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({
+      ...base,
+      unobservedServiceWorkers: 1,
+      canvasWithheldFrames: 1,
+      deadlineExceeded: false
+    }),
+    { status: "partial", reason: "worker-fingerprinting-unobserved", omittedCount: 2 }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({
+      ...base,
+      unobservedServiceWorkers: 1,
+      canvasWithheldFrames: 1,
+      deadlineExceeded: true
+    }),
+    { status: "partial", reason: "worker-fingerprinting-unobserved", omittedCount: 2 }
+  );
+
+  // Worker channel unavailable and event cap reached (time-independent)
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, workerChannelUnavailable: true, deadlineExceeded: false }),
+    { status: "partial", reason: "worker-channel-unavailable" }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, workerChannelUnavailable: true, deadlineExceeded: true }),
+    { status: "partial", reason: "worker-channel-unavailable" }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, droppedFingerprintEvents: 4, deadlineExceeded: false }),
+    { status: "partial", reason: "event-cap-reached", omittedCount: 4 }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({ ...base, droppedFingerprintEvents: 4, deadlineExceeded: true }),
+    { status: "partial", reason: "event-cap-reached", omittedCount: 4 }
+  );
 });
