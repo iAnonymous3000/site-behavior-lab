@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -167,4 +168,20 @@ export function renderTsxComponent<P extends Record<string, unknown>>(
     throw new Error(`Export "${exportName}" in ${relPath} is not a React component function`);
   }
   return renderToStaticMarkup(React.createElement(Component, props));
+}
+
+/**
+ * assert.match and assert.doesNotMatch over a whole rendered page, PDF or
+ * Markdown document, reporting a failure as a boolean so the message stays
+ * short: a failing assert.match whose actual is a whole page could hang the
+ * spec reporter instead of failing.
+ */
+export function assertPageMatchV3(page: string, pattern: RegExp, message?: string): void {
+  pattern.lastIndex = 0;
+  assert.equal(pattern.test(page), true, message ?? `expected the document to match ${pattern}`);
+}
+
+export function assertPageNoMatchV3(page: string, pattern: RegExp, message?: string): void {
+  pattern.lastIndex = 0;
+  assert.equal(pattern.test(page), false, message ?? `expected the document not to match ${pattern}`);
 }

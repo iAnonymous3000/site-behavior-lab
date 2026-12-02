@@ -15,6 +15,7 @@ import { redactScanReportV3 } from "./v3/redaction";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import type { ScanReportV3 } from "./v3/schema";
+import { assertPageMatchV3, assertPageNoMatchV3 } from "./v3-test-render";
 
 function makeFixtureReport(opts: {
   reportId: string;
@@ -401,7 +402,7 @@ test("runSblCli executes scan, diff, verify, catalog, and CI exit codes end-to-e
     );
 
     assert.equal(code, 2, "Expected exit code 2 when --fail-on gate triggers");
-    assert.match(stderr, /Policy gate failed/);
+    assertPageMatchV3(stderr, /Policy gate failed/);
     const sarifWritten = JSON.parse(await readFile(sarifPath, "utf8"));
     assert.equal(sarifWritten.version, "2.1.0");
     assert.ok(sarifWritten.runs[0].results.some((r: { ruleId: string }) => r.ruleId === "SBL-KEYSTROKE-EXFIL"));
@@ -434,8 +435,8 @@ test("runSblCli executes scan, diff, verify, catalog, and CI exit codes end-to-e
       }
     });
     assert.equal(diffCode, 2);
-    assert.match(stdout, /Baseline Diff/);
-    assert.match(stdout, /Regression Alerts/);
+    assertPageMatchV3(stdout, /Baseline Diff/);
+    assertPageMatchV3(stdout, /Regression Alerts/);
 
     // Catalog CLI search
     stdout = "";
@@ -450,8 +451,8 @@ test("runSblCli executes scan, diff, verify, catalog, and CI exit codes end-to-e
 
     // Markdown formatter smoke check
     const md = formatReportMarkdownV3(staging, diffScanReportsV3(baseline, staging));
-    assert.match(md, /Site Behavior Lab v3/);
-    assert.match(formatDiffMarkdownV3(diffScanReportsV3(baseline, staging)), /Entities added.*Criteo/);
+    assertPageMatchV3(md, /Site Behavior Lab v3/);
+    assertPageMatchV3(formatDiffMarkdownV3(diffScanReportsV3(baseline, staging)), /Entities added.*Criteo/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -460,17 +461,17 @@ test("runSblCli executes scan, diff, verify, catalog, and CI exit codes end-to-e
 test("action.yml defines the reusable composite GitHub Action backed by bin/sbl.mjs", async () => {
   const root = process.cwd();
   const actionYml = await readFile(path.join(root, "action.yml"), "utf8");
-  assert.match(actionYml, /using:\s*"composite"/);
-  assert.match(actionYml, /bin\/sbl\.mjs/);
-  assert.match(actionYml, /--format sarif/);
-  assert.match(actionYml, /GITHUB_STEP_SUMMARY/);
+  assertPageMatchV3(actionYml, /using:\s*"composite"/);
+  assertPageMatchV3(actionYml, /bin\/sbl\.mjs/);
+  assertPageMatchV3(actionYml, /--format sarif/);
+  assertPageMatchV3(actionYml, /GITHUB_STEP_SUMMARY/);
 
   const pkg = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
   assert.equal(pkg.bin?.sbl, "./bin/sbl.mjs");
-  assert.match(actionYml, /fail-on-insufficient-evidence/);
-  assert.match(actionYml, /baseline-comparability/);
-  assert.match(actionYml, /--fail-on-insufficient-evidence/);
-  assert.match(actionYml, /insufficient-evidence/);
+  assertPageMatchV3(actionYml, /fail-on-insufficient-evidence/);
+  assertPageMatchV3(actionYml, /baseline-comparability/);
+  assertPageMatchV3(actionYml, /--fail-on-insufficient-evidence/);
+  assertPageMatchV3(actionYml, /insufficient-evidence/);
 });
 
 test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit code 3 instead of a silent pass", async () => {
@@ -512,10 +513,10 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
       }
     });
     assert.equal(diffCode, 3, `Expected exit code 3 for unevaluable baseline diff, got ${diffCode}`);
-    assert.match(stdout, /#### Insufficient Evidence/);
-    assert.match(stdout, /typed into 0 fields/i);
-    assert.doesNotMatch(stdout, /No privacy regressions detected relative to baseline\./);
-    assert.match(stderr, /insufficient evidence/i);
+    assertPageMatchV3(stdout, /#### Insufficient Evidence/);
+    assertPageMatchV3(stdout, /typed into 0 fields/i);
+    assertPageNoMatchV3(stdout, /No privacy regressions detected relative to baseline\./);
+    assertPageMatchV3(stderr, /insufficient evidence/i);
 
     // 2. Reverse order (0 fields -> leak) with sbl diff --fail-on-regression also exits 3 (insufficient evidence)
     stderr = "";
@@ -526,7 +527,7 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
       }
     });
     assert.equal(reverseDiffCode, 3);
-    assert.match(stderr, /baseline typed into 0 fields/i);
+    assertPageMatchV3(stderr, /baseline typed into 0 fields/i);
 
     // 3. sbl scan --diff --fail-on regressions exits 3 and emits SBL-DIFF-INSUFFICIENT-EVIDENCE in SARIF
     stdout = "";
@@ -556,7 +557,7 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
       }
     );
     assert.equal(scanCode, 3, `Expected exit code 3 for unevaluable --fail-on regressions, got ${scanCode}`);
-    assert.match(stderr, /insufficient evidence/i);
+    assertPageMatchV3(stderr, /insufficient evidence/i);
     const sarif = JSON.parse(await readFile(sarifPath, "utf8"));
     assert.ok(
       sarif.runs[0].results.some((r: { ruleId: string }) => r.ruleId === "SBL-DIFF-INSUFFICIENT-EVIDENCE"),
