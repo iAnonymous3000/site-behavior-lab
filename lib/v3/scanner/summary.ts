@@ -56,8 +56,12 @@ export function extractAllArmEntitiesV3(input: {
   network: readonly NetworkRequestV3[];
   cnameCloaks: readonly CnameCloakV3[];
   firstPartyDomain?: string | null;
+  excludeListAttributed?: boolean;
 }): ArmEntityRollupV3[] {
-  const trackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
+  const allTrackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
+  const trackingCnameCloaks = input.excludeListAttributed
+    ? allTrackingCnameCloaks.filter((c) => c.entity.confidence !== "shields-list")
+    : allTrackingCnameCloaks;
   const cloakedHosts = new Set(trackingCnameCloaks.map((c) => c.host.toLowerCase()));
   const entities = new Map<
     string,
@@ -74,6 +78,7 @@ export function extractAllArmEntitiesV3(input: {
     if (req.shields.blocked) continue;
     if (cloakedHosts.has(req.domain.toLowerCase())) continue;
     if (!req.entity) continue;
+    if (input.excludeListAttributed && req.entity.confidence === "shields-list") continue;
     if (req.thirdParty || isTrackingCategoryV3(req.entity.category)) {
       const existing = entities.get(req.entity.entity);
       if (existing) {

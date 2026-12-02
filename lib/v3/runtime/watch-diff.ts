@@ -255,20 +255,34 @@ export function evaluateDiffComparabilityV3(
       ? `Insufficient evidence: scroll settings differed between visits (baseline: ${prevArm.conditions.scrollCheck ? "enabled" : "disabled"}; current: ${currArm.conditions.scrollCheck ? "enabled" : "disabled"}).`
       : null;
 
-  const filterListsChangedReason =
-    previous.provenance.engineVersions.filterListsDigest !== current.provenance.engineVersions.filterListsDigest
-      ? "Not comparable: the tracker filter lists changed between visits."
-      : null;
+  const filterListsChanged =
+    previous.provenance.engineVersions.filterListsDigest !== current.provenance.engineVersions.filterListsDigest;
+  const filterListsChangedReason = filterListsChanged
+    ? "Not comparable: the tracker filter lists changed between visits."
+    : null;
   const entityCatalogChangedReason =
     previous.provenance.engineVersions.entityCatalogDigest !== current.provenance.engineVersions.entityCatalogDigest
       ? "Not comparable: the entity catalog changed between visits."
       : null;
+  const prevListsUnavailable = isAdblockListsUnavailableV3(prevArm);
+  const currListsUnavailable = isAdblockListsUnavailableV3(currArm);
   const listUnavailableReasons: string[] = [];
-  if (isAdblockListsUnavailableV3(prevArm)) {
+  if (prevListsUnavailable) {
     listUnavailableReasons.push("Insufficient evidence for CNAME uncloaking: the filter engine was unavailable in the baseline visit.");
   }
-  if (isAdblockListsUnavailableV3(currArm)) {
+  if (currListsUnavailable) {
     listUnavailableReasons.push("Insufficient evidence for CNAME uncloaking: the filter engine was unavailable in the current visit.");
+  }
+  if (!entityCatalogChangedReason) {
+    if (prevListsUnavailable || currListsUnavailable) {
+      notes.push(
+        "The filter engine was unavailable in at least one visit; entities matched only by filter lists were excluded from entity comparisons, while curated catalog entities are still compared."
+      );
+    } else if (filterListsChanged) {
+      notes.push(
+        "Filter lists changed between visits; entities matched only by filter lists were excluded from entity comparisons, while curated catalog entities are still compared."
+      );
+    }
   }
 
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {
@@ -348,12 +362,18 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
   const prevCnameCloaks = filterTrackingCnameCloaksV3(previous.leadArm.cnameCloaks, prevSiteDomain);
   const currCnameCloaks = filterTrackingCnameCloaksV3(current.leadArm.cnameCloaks, currSiteDomain);
 
+  const excludeListAttributedEntities =
+    previous.provenance.engineVersions.filterListsDigest !== current.provenance.engineVersions.filterListsDigest ||
+    isAdblockListsUnavailableV3(previous.leadArm) ||
+    isAdblockListsUnavailableV3(current.leadArm);
+
   const prevEntities = new Set(
     (previous.leadArm.network.length > 0
       ? extractAllArmEntitiesV3({
           network: previous.leadArm.network,
           cnameCloaks: prevCnameCloaks,
-          firstPartyDomain: prevSiteDomain
+          firstPartyDomain: prevSiteDomain,
+          excludeListAttributed: excludeListAttributedEntities
         })
       : prevS.topEntities
     ).map((e) => e.entity)
@@ -363,7 +383,8 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       ? extractAllArmEntitiesV3({
           network: current.leadArm.network,
           cnameCloaks: currCnameCloaks,
-          firstPartyDomain: currSiteDomain
+          firstPartyDomain: currSiteDomain,
+          excludeListAttributed: excludeListAttributedEntities
         })
       : currS.topEntities
     ).map((e) => e.entity)

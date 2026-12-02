@@ -2948,3 +2948,130 @@ test("Calling Scripts column prints No script attributed instead of inline / unk
     /neither visit exercised an eligible input field/i
   );
 });
+
+test("filter-list digest change or unavailable filter engine excludes list-attributed entities while keeping curated entity changes", () => {
+  const makeBaseReport = (reportId: string, scannedAt: string, filterListsDigest: string) => {
+    const rep = makeSyntheticReportV3({ reportId, scannedAt });
+    rep.provenance.engineVersions.filterListsDigest = filterListsDigest;
+    rep.leadArm.probes.adblockLists = { status: "complete" };
+    rep.leadArm.policy = {
+      url: "https://shop.example/privacy",
+      fromIframe: false,
+      language: "en",
+      textLength: 4000,
+      claims: [],
+      mentionedEntities: ["Google Analytics"],
+      unmentionedEntities: []
+    };
+    return rep;
+  };
+
+  const makeListAttributedRequest = (id: number, host: string) => ({
+    ...makeSyntheticReportV3().leadArm.network[1],
+    id,
+    url: `https://${host}/pixel.js`,
+    domain: host,
+    registrableDomain: host,
+    entity: {
+      entity: host,
+      parentOrg: host,
+      category: "other" as const,
+      region: "GLOBAL" as const,
+      confidence: "shields-list" as const,
+      matchedDomain: host
+    }
+  });
+
+  const makeCuratedRequest = (id: number, host: string, entityName: string, parentOrg: string) => ({
+    ...makeSyntheticReportV3().leadArm.network[1],
+    id,
+    url: `https://${host}/collect`,
+    domain: host,
+    registrableDomain: host,
+    entity: {
+      entity: entityName,
+      parentOrg,
+      category: "advertising" as const,
+      region: "US" as const,
+      confidence: "curated" as const,
+      matchedDomain: host
+    }
+  });
+
+  // 1. Filter-list digest change where a host gains a shields-list entity -> no entity regression, no added entity, no new-entities failure.
+  const prev = makeBaseReport("20261201-a1000000000000000000000000000001", "2026-12-01T01:00:00.000Z", "lists-v1");
+  const currListOnly = makeBaseReport("20261201-a1000000000000000000000000000002", "2026-12-01T02:00:00.000Z", "lists-v2");
+  currListOnly.leadArm.network.push(makeListAttributedRequest(10, "listonly.example"));
+  currListOnly.leadArm.summary = buildArmSummaryV3(currListOnly.leadArm);
+
+  const listOnlyDiff = diffScanReportsV3(prev, currListOnly);
+  assert.equal(listOnlyDiff.comparability.status, "partial");
+  assert.equal(listOnlyDiff.comparability.families.cname.status, "insufficient-evidence");
+  assert.equal(listOnlyDiff.comparability.families.entities.status, "comparable");
+  assert.ok(
+    listOnlyDiff.comparability.notes.some((n) => /entities matched only by filter lists were excluded/i.test(n)),
+    `expected context note explaining list-attributed entity exclusion, got ${JSON.stringify(listOnlyDiff.comparability.notes)}`
+  );
+  assert.deepEqual(listOnlyDiff.entitiesAdded, [], "list-attributed entity must not be reported as added on list digest change");
+  assert.deepEqual(listOnlyDiff.entitiesRemoved, [], "list-attributed entity must not be reported as removed on list digest change");
+  assert.equal(listOnlyDiff.regressions.length, 0, `list-only entity must not trigger regression: ${JSON.stringify(listOnlyDiff.regressions)}`);
+  assert.deepEqual(
+    evaluateFailOnRulesV3(currListOnly, listOnlyDiff, ["new-entities"]),
+    [],
+    "--fail-on new-entities must not fail for a list-attributed entity after a filter-list change"
+  );
+  assert.doesNotMatch(formatDiffMarkdownV3(listOnlyDiff), /listonly\.example/);
+
+  // 2. Same list-change pair with a curated entity ALSO added -> curated entity IS reported, list-attributed is NOT.
+  const currWithCurated = structuredClone(currListOnly);
+  currWithCurated.reportId = "20261201-a1000000000000000000000000000003";
+  currWithCurated.leadArm.network.push(makeCuratedRequest(11, "curated.example", "Curated Tracker", "Curated Corp"));
+  currWithCurated.leadArm.summary = buildArmSummaryV3(currWithCurated.leadArm);
+
+  const withCuratedDiff = diffScanReportsV3(prev, currWithCurated);
+  assert.deepEqual(withCuratedDiff.entitiesAdded, ["Curated Tracker"]);
+  assert.ok(
+    withCuratedDiff.regressions.some((r) => r.kind === "new-tracking-entities" && r.detail.includes("Curated Tracker") && !r.detail.includes("listonly.example")),
+    `expected curated entity regression without list-attributed host, got ${JSON.stringify(withCuratedDiff.regressions)}`
+  );
+  const newEntityViolations = evaluateFailOnRulesV3(currWithCurated, withCuratedDiff, ["new-entities"]);
+  assert.equal(newEntityViolations.length, 1);
+  assert.equal(newEntityViolations[0].kind, "policy-violation");
+  assert.match(newEntityViolations[0].message, /Curated Tracker/);
+  assert.doesNotMatch(newEntityViolations[0].message, /listonly\.example/);
+
+  // 3. Filter engine did not load in one visit -> list-attributed entity neither added nor removed, while curated still works.
+  const prevEngineDown = makeBaseReport("20261201-a1000000000000000000000000000004", "2026-12-01T01:00:00.000Z", "lists-v1");
+  prevEngineDown.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  const currEngineUp = makeBaseReport("20261201-a1000000000000000000000000000005", "2026-12-01T02:00:00.000Z", "lists-v1");
+  currEngineUp.leadArm.network.push(makeListAttributedRequest(12, "engine-only.example"));
+  currEngineUp.leadArm.summary = buildArmSummaryV3(currEngineUp.leadArm);
+
+  const engineUpDiff = diffScanReportsV3(prevEngineDown, currEngineUp);
+  assert.deepEqual(engineUpDiff.entitiesAdded, [], "list-attributed entity must not read as added when baseline filter engine was unavailable");
+  assert.deepEqual(engineUpDiff.entitiesRemoved, []);
+  assert.equal(engineUpDiff.regressions.length, 0);
+  assert.deepEqual(evaluateFailOnRulesV3(currEngineUp, engineUpDiff, ["new-entities"]), []);
+  assert.ok(
+    engineUpDiff.comparability.notes.some((n) => /filter engine was unavailable/i.test(n)),
+    `expected context note when filter engine unavailable, got ${JSON.stringify(engineUpDiff.comparability.notes)}`
+  );
+
+  // Reverse direction: current engine unavailable must not report baseline list-attributed entity as removed.
+  const prevWithList = makeBaseReport("20261201-a1000000000000000000000000000006", "2026-12-01T01:00:00.000Z", "lists-v1");
+  prevWithList.leadArm.network.push(makeListAttributedRequest(13, "engine-only.example"));
+  prevWithList.leadArm.summary = buildArmSummaryV3(prevWithList.leadArm);
+  const currEngineDown = makeBaseReport("20261201-a1000000000000000000000000000007", "2026-12-01T02:00:00.000Z", "lists-v1");
+  currEngineDown.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+
+  const engineDownDiff = diffScanReportsV3(prevWithList, currEngineDown);
+  assert.deepEqual(engineDownDiff.entitiesAdded, []);
+  assert.deepEqual(engineDownDiff.entitiesRemoved, [], "list-attributed entity must not read as removed when current filter engine was unavailable");
+
+  // 4. Control: identical filter-list digest and both engines available -> list-attributed entity IS reported.
+  const currSameLists = makeBaseReport("20261201-a1000000000000000000000000000008", "2026-12-01T02:00:00.000Z", "lists-v1");
+  currSameLists.leadArm.network.push(makeListAttributedRequest(14, "listonly.example"));
+  currSameLists.leadArm.summary = buildArmSummaryV3(currSameLists.leadArm);
+  const sameListsDiff = diffScanReportsV3(prev, currSameLists);
+  assert.deepEqual(sameListsDiff.entitiesAdded, ["listonly.example"]);
+});
