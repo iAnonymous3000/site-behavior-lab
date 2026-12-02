@@ -4681,3 +4681,36 @@ test("L17f: the older public view does not carry the stored fingerprinting and t
     [[2, 1]]
   );
 });
+
+test("L17g: a typed visit that timed out with complete network capture makes the corpus typing card a floor", async () => {
+  const report = makeSyntheticReportV3({
+    reportId: "20261202-b1000000000000000000000000000001",
+    canonicalDomain: "timedout.example",
+    finalUrl: "https://timedout.example/"
+  });
+  report.leadArm.loadOutcome = "timeout";
+  report.leadArm.probes.network = { status: "complete" };
+  report.leadArm.keystrokes.fieldsTyped = 1;
+  report.leadArm.keystrokes.leaks = [
+    {
+      domain: "leak.tracker.example",
+      registrableDomain: "tracker.example",
+      thirdParty: true,
+      transport: "http-body",
+      encoding: "raw",
+      phase: "active-input"
+    }
+  ];
+  report.leadArm.summary = buildArmSummaryV3(report.leadArm);
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
+    const stats = await store.getCorpusOverviewStats();
+    assert.equal(stats.sitesWithKeystrokeLeaks, 1);
+    assert.equal(stats.sitesWithKeystrokePartialCapture, 1);
+    const html = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", { initialStats: stats });
+    assert.equal(kpiValueForLabelV3(html, "Sites with Typing Test Transmissions"), "at least 1");
+  } finally {
+    close();
+  }
+});
