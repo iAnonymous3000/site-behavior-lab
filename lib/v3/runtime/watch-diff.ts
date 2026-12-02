@@ -281,7 +281,7 @@ export function evaluateDiffComparabilityV3(
   const olderScannerReason =
     isPreV31ScannerVersionV3(previous.provenance.scannerVersion) ||
     isPreV31ScannerVersionV3(current.provenance.scannerVersion)
-      ? "Insufficient evidence: at least one visit was recorded by an older scanner version, whose typing test, fingerprinting and consent rules have since changed."
+      ? "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose typing test, fingerprinting and consent rules have since changed."
       : null;
 
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {

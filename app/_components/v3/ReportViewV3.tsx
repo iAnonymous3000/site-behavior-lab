@@ -618,7 +618,8 @@ export function ReportViewV3({
             {activeArm.loadOutcome !== "ok" || activeArm.probes.network.status !== "complete"
               ? "Third-party request data is unavailable or incomplete for this visit."
               : // The tree skips first-party rows and Shields-blocked rows, which were never sent.
-                "No third-party requests were sent in this arm."}
+                // WebSocket connections are recorded apart from HTTP requests and never enter it.
+                "No third-party HTTP requests were sent in this arm."}
           </div>
         ) : (
           <div className={styles.causalityGrid} style={{ marginTop: 12 }}>

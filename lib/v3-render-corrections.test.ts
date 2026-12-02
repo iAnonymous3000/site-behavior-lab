@@ -16,6 +16,7 @@ import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
 import {
   DERIVED_COUNTS_VERSION_V3,
+  isConsentClickTimeUnavailableV3,
   isPreV31ScannerVersionV3,
   isSingleWebgpuProbeOnlyV3,
   formatLoadOutcomeV3,
@@ -4002,6 +4003,20 @@ test("L3: a consent-mode visit with no click prints no click-time sentence, a ba
   assert.equal(renderReportV3PrintHtml(noClick).includes(CLICK_TIME), false, "PDF must not print the click-time sentence");
   assert.equal(formatReportMarkdownV3(noClick).includes(CLICK_TIME), false, "Markdown must not print the click-time sentence");
 
+  // A stored reason alone never makes the sentence print: the visit must be a consent-mode visit with a click.
+  const reasonNoClick = makeNoClickConsentReportV3("20261202-a3000000000000000000000000000006");
+  reasonNoClick.leadArm.consent.verification.reason = "consent-click-time-unavailable";
+  assert.equal(isConsentClickTimeUnavailableV3(reasonNoClick.leadArm.consent), false, "no click: the click-time check must be false");
+  const reasonObserve = makeNoClickConsentReportV3("20261202-a3000000000000000000000000000007");
+  reasonObserve.leadArm.consent.mode = "observe";
+  reasonObserve.leadArm.consent.interaction = { attempted: false, clicked: true, layer: 1 };
+  reasonObserve.leadArm.consent.verification.reason = "consent-click-time-unavailable";
+  assert.equal(isConsentClickTimeUnavailableV3(reasonObserve.leadArm.consent), false, "observe mode: the click-time check must be false");
+  const reasonClicked = makeNoClickConsentReportV3("20261202-a3000000000000000000000000000008");
+  reasonClicked.leadArm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
+  reasonClicked.leadArm.consent.verification.reason = "consent-click-time-unavailable";
+  assert.equal(isConsentClickTimeUnavailableV3(reasonClicked.leadArm.consent), true, "a clicked consent-mode visit with the reason must be true");
+
   // Only the baseline visit lacks its click time.
   const baseline = makeNoClickConsentReportV3("20261201-a3000000000000000000000000000002");
   baseline.leadArm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
@@ -4030,7 +4045,7 @@ test("L3: a consent-mode visit with no click prints no click-time sentence, a ba
 
 test("L4: a diff of two sbl-v3.0.0 reports withholds the typing test, fingerprinting and consent families and still reports network changes", () => {
   const OLDER_DIFF_REASON =
-    "Insufficient evidence: at least one visit was recorded by an older scanner version, whose typing test, fingerprinting and consent rules have since changed.";
+    "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose typing test, fingerprinting and consent rules have since changed.";
   const buildOlderPair = (withThirdPartyChange: boolean) => {
     const previous = makeSyntheticReportV3({ reportId: "20261101-a4000000000000000000000000000001" });
     const current = makeSyntheticReportV3({ reportId: "20261102-a4000000000000000000000000000002" });
@@ -4466,7 +4481,7 @@ test("L9: the initiator empty state is true when Shields blocked every third-par
   const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report, initialTab: "requests" });
   const emptyState = textAfterV3(html, "recorded initiators)", "</section>");
   assert.ok(emptyState);
-  assert.equal(emptyState.includes("No third-party requests were sent in this arm."), true, emptyState);
+  assert.equal(emptyState.includes("No third-party HTTP requests were sent in this arm."), true, emptyState);
   assert.equal(html.includes("No third-party requests recorded in this arm."), false);
 });
 
