@@ -8,7 +8,7 @@
  * long-lived third-party tracking, policy checks).
  */
 
-import { isTrackingCategoryV3 } from "../entity-catalog";
+import { isTrackingCategoryV3, lookupEntityV3 } from "../entity-catalog";
 import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
@@ -60,10 +60,12 @@ export function extractAllArmEntitiesV3(input: {
   excludeListAttributed?: boolean;
 }): ArmEntityRollupV3[] {
   const allTrackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
+  // Every stored cloak carries confidence "cname-uncloaked", so a cloak whose
+  // target only a filter list attributed is told apart by the curated catalog.
   const trackingCnameCloaks = input.excludeListAttributed
-    ? allTrackingCnameCloaks.filter((c) => c.entity.confidence !== "shields-list")
+    ? allTrackingCnameCloaks.filter((c) => lookupEntityV3(c.targetDomain) !== null)
     : allTrackingCnameCloaks;
-  const cloakedHosts = new Set(trackingCnameCloaks.map((c) => c.host.toLowerCase()));
+  const cloakedHosts = new Set(allTrackingCnameCloaks.map((c) => c.host.toLowerCase()));
   const entities = new Map<
     string,
     {

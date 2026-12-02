@@ -18,9 +18,11 @@ import {
   isSingleWebgpuProbeOnlyV3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
   validateScanReportV3,
+  type CnameCloakV3,
   type ScanReportV3
 } from "./v3/schema";
 import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
+import { lookupEntityV3 } from "./v3/entity-catalog";
 import { createFsBlobStoreV3, PDF_RENDERER_VERSION_V3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
@@ -3834,4 +3836,74 @@ test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing t
   assert.equal(currentSarifRules.has("SBL-KEYSTROKE-EXFIL"), true);
   assert.equal(currentSarifRules.has("SBL-FINGERPRINTING"), true);
   assert.equal(currentSarifRules.has("SBL-OLDER-SCANNER"), false);
+});
+
+function makeCnameCloakFixtureV3(targetDomain: string, entityName: string, category: "other" | "analytics"): CnameCloakV3 {
+  return {
+    host: "metrics.shop.example",
+    cnameChain: [targetDomain],
+    targetDomain,
+    entity: {
+      entity: entityName,
+      parentOrg: entityName,
+      category,
+      region: "GLOBAL",
+      confidence: "cname-uncloaked" as const,
+      matchedDomain: targetDomain
+    },
+    shieldsMatched: true,
+    requestCount: 2
+  };
+}
+
+test("L1: a CNAME cloak whose target only a filter list knows is not an added entity when the lists change or the engine is missing", () => {
+  assert.equal(lookupEntityV3("collect.listonly.example"), null, "fixture target must not be in the curated catalog");
+  assert.ok(lookupEntityV3("shop.eulerian.net"), "control target must be in the curated catalog");
+
+  const buildPair = (cloak: ReturnType<typeof makeCnameCloakFixtureV3>, currentDigest: string) => {
+    const previous = makeSyntheticReportV3({ reportId: "20261201-a1000000000000000000000000000001" });
+    const current = makeSyntheticReportV3({ reportId: "20261202-a1000000000000000000000000000002" });
+    current.provenance.engineVersions.filterListsDigest = currentDigest;
+    current.leadArm.cnameCloaks = [cloak];
+    return { previous, current };
+  };
+
+  const listOnly = makeCnameCloakFixtureV3("collect.listonly.example", "listonly.example", "other");
+
+  // List change: the list-only cloak must not enter the entity sets.
+  const changed = buildPair(listOnly, "lists-digest-v2");
+  const changedDiff = diffScanReportsV3(changed.previous, changed.current);
+  assert.equal(changedDiff.comparability.families.entities.status, "comparable");
+  assert.deepEqual(changedDiff.entitiesAdded, []);
+  assert.equal(changedDiff.regressions.some((r) => r.kind === "new-tracking-entities"), false);
+  assert.deepEqual(
+    evaluateFailOnRulesV3(changed.current, changedDiff, ["new-entities"]).map((v) => v.kind),
+    []
+  );
+
+  // Engine missing in the current visit: same result.
+  const engineMissing = buildPair(listOnly, "lists-digest-v1");
+  engineMissing.current.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  const engineDiff = diffScanReportsV3(engineMissing.previous, engineMissing.current);
+  assert.deepEqual(engineDiff.entitiesAdded, []);
+
+  // Control: equal list digests and a loaded engine report the list-only cloak.
+  const same = buildPair(listOnly, "lists-digest-v1");
+  const sameDiff = diffScanReportsV3(same.previous, same.current);
+  assert.deepEqual(sameDiff.entitiesAdded, ["listonly.example"]);
+  assert.equal(sameDiff.regressions.some((r) => r.kind === "new-tracking-entities"), true);
+  assert.deepEqual(
+    evaluateFailOnRulesV3(same.current, sameDiff, ["new-entities"]).map((v) => v.kind),
+    ["policy-violation"]
+  );
+
+  // A cloak whose target the curated catalog knows is still reported across a list change.
+  const curated = buildPair(makeCnameCloakFixtureV3("shop.eulerian.net", "Eulerian", "analytics"), "lists-digest-v2");
+  const curatedDiff = diffScanReportsV3(curated.previous, curated.current);
+  assert.deepEqual(curatedDiff.entitiesAdded, ["Eulerian"]);
+  assert.equal(curatedDiff.regressions.some((r) => r.kind === "new-tracking-entities"), true);
+  assert.deepEqual(
+    evaluateFailOnRulesV3(curated.current, curatedDiff, ["new-entities"]).map((v) => v.kind),
+    ["policy-violation"]
+  );
 });
