@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -594,25 +595,44 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
   }
 });
 
-test("L12: action.yml names a --fail-on check, not the baseline, when exit 3 comes with no baseline or a comparable one", async () => {
+test("L12: action.yml names a --fail-on check, not the baseline, when exit 3 comes with no baseline gate", async () => {
   const actionYml = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
-  const start = actionYml.indexOf('elif [ "$SCAN_EXIT" -eq 3 ]; then');
-  assert.ok(start >= 0, "action.yml must branch on exit 3");
-  const block = actionYml.slice(start, actionYml.indexOf("\n        fi\n", start));
-  const checkBranch = block.indexOf('if [ "$COMPARABILITY" = "none" ] || [ "$COMPARABILITY" = "comparable" ]; then');
-  assert.ok(checkBranch >= 0, `exit 3 must branch on the comparability (block: ${block.slice(0, 400)})`);
-  const elseAt = block.indexOf("else", checkBranch);
-  assert.ok(elseAt > checkBranch);
-  assert.equal(
-    block.slice(checkBranch, elseAt).includes(
-      'echo "::error title=Site Behavior Lab check unevaluable::A --fail-on check lacked the evidence to decide; the step log names the check and the reason."'
-    ),
-    true
-  );
-  assert.equal(
-    block.slice(elseAt).includes(
-      "echo \"::error title=Site Behavior Lab baseline comparison unevaluable::Baseline comparability is '${COMPARABILITY}'. Visit conditions, load outcome, or probe coverage prevented a comparable regression judgment.\""
-    ),
-    true
-  );
+  // Run the step's own outcome block in bash for each case, so the test reads what the action prints.
+  const from = actionYml.indexOf('        OUTCOME="error"\n');
+  const to = actionYml.indexOf('\n        if [ "$SCAN_EXIT" -eq 0 ] && [ "$COMPARABILITY" != "none" ]', from);
+  assert.ok(from >= 0 && to > from, "action.yml must keep its outcome block");
+  const block = actionYml.slice(from, to);
+  const CHECK =
+    "::error title=Site Behavior Lab check unevaluable::A --fail-on check lacked the evidence to decide; the step log names the check and the reason.";
+  const BASELINE = "::error title=Site Behavior Lab baseline comparison unevaluable::Baseline comparability is ";
+  const run = (comparability: string, failOnInsufficient: string): string => {
+    const out = spawnSync("bash", ["-c", `set -euo pipefail\n${block}\necho "OUTCOME=$OUTCOME"`], {
+      encoding: "utf8",
+      env: {
+        PATH: process.env.PATH ?? "/usr/bin:/bin",
+        SCAN_EXIT: "3",
+        COMPARABILITY: comparability,
+        SBL_FAIL_ON_INSUFFICIENT: failOnInsufficient
+      }
+    });
+    assert.equal(out.status, 0, `bash failed: ${out.stderr}`);
+    assert.equal(out.signal, null);
+    assert.ok(out.stdout.includes("OUTCOME=insufficient-evidence"), out.stdout);
+    return out.stdout;
+  };
+  for (const [comparability, gate] of [
+    ["none", "true"],
+    ["comparable", "true"],
+    ["partial", "false"],
+    ["insufficient-evidence", "false"]
+  ]) {
+    const printed = run(comparability, gate);
+    assert.ok(printed.includes(CHECK), `${comparability}/${gate}: ${printed}`);
+    assert.equal(printed.includes(BASELINE), false, `${comparability}/${gate}: ${printed}`);
+  }
+  for (const comparability of ["partial", "insufficient-evidence"]) {
+    const printed = run(comparability, "true");
+    assert.ok(printed.includes(`${BASELINE}'${comparability}'.`), printed);
+    assert.equal(printed.includes(CHECK), false, printed);
+  }
 });

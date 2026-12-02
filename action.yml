@@ -136,7 +136,7 @@ runs:
           OUTCOME="policy-violation"
         elif [ "$SCAN_EXIT" -eq 3 ]; then
           OUTCOME="insufficient-evidence"
-          if [ "$COMPARABILITY" = "none" ] || [ "$COMPARABILITY" = "comparable" ]; then
+          if [ "$SBL_FAIL_ON_INSUFFICIENT" = "false" ] || [ "$COMPARABILITY" = "none" ] || [ "$COMPARABILITY" = "comparable" ]; then
             echo "::error title=Site Behavior Lab check unevaluable::A --fail-on check lacked the evidence to decide; the step log names the check and the reason."
           else
             echo "::error title=Site Behavior Lab baseline comparison unevaluable::Baseline comparability is '${COMPARABILITY}'. Visit conditions, load outcome, or probe coverage prevented a comparable regression judgment."
