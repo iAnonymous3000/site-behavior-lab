@@ -135,7 +135,7 @@ export function DeepCorpusSection({
         </div>
         <p>
           Search concurrent multi-arm visits by corporate parent, tracking vendor, first-party server-side tagging
-          (sGTM/CAPI), CNAME uncloaking, the typing test, fingerprinting, and consent controls.
+          (sGTM/CAPI), CNAME uncloaking, the typing test, and fingerprinting.
         </p>
       </div>
 

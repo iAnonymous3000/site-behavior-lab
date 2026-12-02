@@ -4543,3 +4543,18 @@ test("L14: the all-known corpus typing card counts every known-status site witho
     assert.equal(kpiSubForLabelV3(untested, TYPING_LABEL), "Tested on 0/3 sites", name);
   }
 });
+
+test("L15: the deep corpus intro names only the filters the section offers", () => {
+  const html = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {});
+  const intro = textAfterV3(html, "matching sites)</h2></div><p>", "</p>");
+  assert.equal(
+    intro,
+    "Search concurrent multi-arm visits by corporate parent, tracking vendor, first-party server-side tagging (sGTM/CAPI), CNAME uncloaking, the typing test, and fingerprinting."
+  );
+  // Every named signal has a filter on the page, and no consent filter or sort exists.
+  for (const control of ["Parent organization", "Vendor / entity", "Server-side tagging (sGTM/CAPI)", "CNAME cloaking", "Typing test transmissions", "Fingerprinting / DOM replay"]) {
+    assert.equal(html.includes(control), true, control);
+  }
+  const controls = textAfterV3(html, "Filter domain", "</section>") ?? "";
+  assert.equal(/consent/i.test(controls.replace(/<[^>]*>/g, " ")), false, "no consent filter or sort is offered");
+});
