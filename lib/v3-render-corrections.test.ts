@@ -4663,3 +4663,21 @@ test("L17e: a visit with no network rows keeps its stored tracking request count
   const md = formatReportMarkdownV3(report);
   assert.equal(md.split("\n").find((line) => line.startsWith("| Tracking / total requests |")), "| Tracking / total requests | **3** / 7 |");
 });
+
+test("L17f: the older public view does not carry the stored fingerprinting and typing test comparison deltas", () => {
+  const older = makeLegacyStoredReportV3();
+  older.provenance.scannerVersion = "sbl-v3.0.0";
+  older.comparisons = older.comparisons.map((c) => ({ ...c, fingerprintKindsDelta: 2, keystrokeLeaksDelta: 1 }));
+  const pub = toPublicScanReportV3(older);
+  assert.deepEqual(
+    pub.comparisons.map((c) => [c.fingerprintKindsDelta, c.keystrokeLeaksDelta]),
+    [[0, 0]]
+  );
+  // Control: a current report keeps them.
+  const current = structuredClone(older);
+  current.provenance.scannerVersion = SCANNER_V3_VERSION;
+  assert.deepEqual(
+    toPublicScanReportV3(current).comparisons.map((c) => [c.fingerprintKindsDelta, c.keystrokeLeaksDelta]),
+    [[2, 1]]
+  );
+});
