@@ -25,7 +25,7 @@ import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 import { lookupEntityV3 } from "./v3/entity-catalog";
 import { createFsBlobStoreV3, PDF_RENDERER_VERSION_V3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
-import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule, renderTsxComponent, renderTsxElement } from "./v3-test-render";
 
 test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched scanner version or digests not comparable and hides deltas and entity chips", () => {
@@ -4201,4 +4201,52 @@ test("L5: typing test counts from rows indexed before the current derived-counts
     { q: "", entity: "", parentOrg: "", sort: "newest", hasKeystrokes: true, hasCname: false, hasSgtm: false, hasFp: false }
   );
   assert.deepEqual(snapshotFiltered.map((r) => r.canonicalDomain), ["newks.example"]);
+});
+
+test("L6: an older report relabels only the arms the scanner labels by consent", () => {
+  const rejectLead = makeSyntheticArmV3({
+    armId: "baseline",
+    label: "Consent: Reject All",
+    conditions: {
+      device: "desktop",
+      gpcEnabled: false,
+      shieldsMode: "off",
+      consentMode: "reject-all",
+      scrollCheck: true,
+      activeInputProbe: true,
+      policyCheck: true
+    }
+  });
+  const shieldsArm = makeSyntheticArmV3({
+    armId: "shields-standard",
+    label: "Brave Shields (Standard)",
+    conditions: { ...rejectLead.conditions, shieldsMode: "standard", policyCheck: false }
+  });
+  const gpcArm = makeSyntheticArmV3({
+    armId: "gpc-enabled",
+    label: "Global Privacy Control (Sec-GPC: 1)",
+    conditions: { ...rejectLead.conditions, gpcEnabled: true, policyCheck: false }
+  });
+  const acceptArm = makeSyntheticArmV3({
+    armId: "consent-accept",
+    label: "Consent: Accept All",
+    conditions: { ...rejectLead.conditions, consentMode: "accept-all", policyCheck: false }
+  });
+  const report = makeSyntheticReportV3({
+    reportId: "20261101-a6000000000000000000000000000001",
+    leadArm: rejectLead,
+    comparisonArms: [shieldsArm, gpcArm, acceptArm]
+  });
+  report.provenance.scannerVersion = "sbl-v3.0.0";
+
+  const pub = toPublicScanReportV3(report);
+  assert.equal(pub.leadArm.label, "Consent: Reject All requested");
+  assert.deepEqual(
+    pub.comparisonArms.map((arm) => [arm.armId, arm.label]),
+    [
+      ["shields-standard", "Brave Shields (Standard)"],
+      ["gpc-enabled", "Global Privacy Control (Sec-GPC: 1)"],
+      ["consent-accept", "Consent: Accept All requested"]
+    ]
+  );
 });

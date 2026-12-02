@@ -78,6 +78,9 @@ function sanitizeSummary(
   };
 }
 
+/** Arm ids whose label the scanner builds from the consent action (lib/v3/scanner/run-arm.ts). */
+const CONSENT_LABEL_ARM_IDS_V3: ReadonlySet<string> = new Set(["baseline", "consent-accept", "consent-reject"]);
+
 function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, olderScanner: boolean): ScanArmV3 {
   const siteDomain = inferFirstPartySiteDomainV3({
     canonicalDomain,
@@ -99,10 +102,14 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, olderScanner: bool
     requests: b.requests,
     complete: b.complete
   }));
+  // The scanner labels by consent only the lead arm and the two consent
+  // comparison arms; Shields and GPC arms inherit the lead's consentMode but
+  // keep their own labels.
+  const consentLabelArm = CONSENT_LABEL_ARM_IDS_V3.has(arm.armId);
   const label =
-    olderScanner && arm.conditions.consentMode === "accept-all"
+    olderScanner && consentLabelArm && arm.conditions.consentMode === "accept-all"
       ? "Consent: Accept All requested"
-      : olderScanner && arm.conditions.consentMode === "reject-all"
+      : olderScanner && consentLabelArm && arm.conditions.consentMode === "reject-all"
         ? "Consent: Reject All requested"
         : arm.label;
   const probes = olderScanner
