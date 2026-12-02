@@ -4432,3 +4432,20 @@ test("L8: a consent check cut by a late arm deadline names the time limit on the
   assert.equal(skipped.pdfCard, "Not run");
   assert.equal(skipped.mdRow, "| Consent controls | Check did not run |");
 });
+
+test("L9: the initiator empty state is true when Shields blocked every third-party request", () => {
+  const blockedArm = makeSyntheticArmV3({
+    conditions: { ...makeSyntheticArmV3().conditions, shieldsMode: "standard" }
+  });
+  blockedArm.network = blockedArm.network.map((req) =>
+    req.thirdParty ? { ...req, status: null, shields: { ...req.shields, blocked: true } } : req
+  );
+  assert.equal(blockedArm.network.some((r) => r.thirdParty && !r.shields.blocked), false);
+  assert.equal(blockedArm.network.some((r) => r.thirdParty && r.shields.blocked), true);
+  const report = makeSyntheticReportV3({ reportId: "20261202-a9000000000000000000000000000001", leadArm: blockedArm });
+  const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report, initialTab: "requests" });
+  const emptyState = textAfterV3(html, "recorded initiators)", "</section>");
+  assert.ok(emptyState);
+  assert.equal(emptyState.includes("No third-party requests were sent in this arm."), true, emptyState);
+  assert.equal(html.includes("No third-party requests recorded in this arm."), false);
+});

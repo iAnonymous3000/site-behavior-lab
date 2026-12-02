@@ -617,7 +617,8 @@ export function ReportViewV3({
           <div className={styles.emptyState}>
             {activeArm.loadOutcome !== "ok" || activeArm.probes.network.status !== "complete"
               ? "Third-party request data is unavailable or incomplete for this visit."
-              : "No third-party requests recorded in this arm."}
+              : // The tree skips first-party rows and Shields-blocked rows, which were never sent.
+                "No third-party requests were sent in this arm."}
           </div>
         ) : (
           <div className={styles.causalityGrid} style={{ marginTop: 12 }}>
