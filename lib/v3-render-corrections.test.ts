@@ -3801,7 +3801,7 @@ test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing t
     );
     assertPageMatchV3(pageHtml, /Unavailable \/ 1 \/ Unavailable<\/div><div class="kpiLabel">Typing Test \/ CNAME \/ Elevated FP/);
     assertPageMatchV3(pageHtml, /FP \(Unavailable\) &amp; Typing Test \(Unavailable\)/);
-    assertPageMatchV3(pageHtml, /Verification: withheld \(older scanner version\)/);
+    assertPageMatchV3(pageHtml, /Verification: withheld \(older or unrecognized scanner version\)/);
     assertPageMatchV3(pageHtml, /The typing test \(withheld\)/);
     assertPageMatchV3(pageHtml, />1 \/ 2<\/div><div class="kpiLabel">Tracking \/ Total Req/);
     assertPageMatchV3(pageHtml, /metrics\.shop\.example/);
@@ -3815,7 +3815,7 @@ test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing t
     pdfHtml,
     /contradicted|Save preferences|#save-prefs|leak\.tracker\.example|fp\.tracker\.example|not exercised \(0 eligible input fields/i
   );
-  assertPageMatchV3(pdfHtml, /The typing test: withheld \(recorded by an older scanner version\)\./);
+  assertPageMatchV3(pdfHtml, /The typing test: withheld \(recorded by an older or unrecognized scanner version\)\./);
   assertPageMatchV3(pdfHtml, /metrics\.shop\.example/);
   assertPageMatchV3(pdfHtml, /sgtm\.shop\.example/);
 
@@ -4347,7 +4347,7 @@ test("L7: a comparison card names why it was not compared from both arms", () =>
     interaction: { attempted: true, clicked: true, layer: 1, clickedAtMs: 300 }
   };
   olderConsent.provenance.scannerVersion = "sbl-v3.0.0";
-  assert.equal(renderCard(olderConsent, "Consent: Accept All requested"), "Not compared (older scanner version)");
+  assert.equal(renderCard(olderConsent, "Consent: Accept All requested"), "Not compared (older or unrecognized scanner version)");
 
   // (3) A consent-mode lead with no control clicked, and a variant that clicked.
   const rejectConditions = { ...conditions, consentMode: "reject-all" as const };

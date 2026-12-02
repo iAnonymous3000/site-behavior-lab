@@ -416,7 +416,7 @@ export function ReportViewV3({
           <div className={styles.kpiLabel}>Typing Test / CNAME / Elevated FP</div>
           <div className={styles.kpiSub}>
             {activeArm.probes.keystrokes.reason === "recorded-by-older-scanner"
-              ? "The typing test: withheld (older scanner)"
+              ? "The typing test: withheld (older or unrecognized scanner version)"
               : activeArm.keystrokes.fieldsTyped === 0
                 ? "The typing test: 0 fields (not run)"
                 : `The typing test: ${activeArm.keystrokes.fieldsTyped} ${activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"}`}{" "}
@@ -492,7 +492,7 @@ export function ReportViewV3({
                             : olderScanner &&
                                 (arm.conditions.consentMode !== "observe" ||
                                   report.leadArm.conditions.consentMode !== "observe")
-                              ? "Not compared (older scanner version)"
+                              ? "Not compared (older or unrecognized scanner version)"
                               : [arm, report.leadArm].some(
                                     (a) => a.conditions.consentMode !== "observe" && !a.consent.interaction.clicked
                                   )
@@ -1134,7 +1134,7 @@ export function ReportViewV3({
                 <span className={styles.chip}>
                   Verification:{" "}
                   {activeArm.consent.verification.reason === "recorded-by-older-scanner" ? (
-                    "withheld (older scanner version)"
+                    "withheld (older or unrecognized scanner version)"
                   ) : (
                     <>
                       {isConsentClickTimeUnavailableV3(activeArm.consent)
@@ -1249,7 +1249,7 @@ export function ReportViewV3({
               </strong>
               {activeArm.probes.keystrokes.reason === "recorded-by-older-scanner" ? (
                 <p className={styles.subtitle}>
-                  Typing test results are withheld because this visit was recorded by an older scanner version.
+                  Typing test results are withheld because this visit was recorded by an older or unrecognized scanner version.
                 </p>
               ) : activeArm.keystrokes.leaks.length > 0 ? (
                 <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>

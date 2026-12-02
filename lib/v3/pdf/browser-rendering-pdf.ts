@@ -126,7 +126,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   const ksProbe = report.leadArm.probes.keystrokes;
   const keystrokeCoverageLine =
     ksProbe.reason === "recorded-by-older-scanner"
-      ? "The typing test: withheld (recorded by an older scanner version)."
+      ? "The typing test: withheld (recorded by an older or unrecognized scanner version)."
       : ks.leaks.length > 0
       ? `The typing test: ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; ${ks.leaks.length} pre-submission transmission(s) observed.`
       : ks.fieldsTyped === 0

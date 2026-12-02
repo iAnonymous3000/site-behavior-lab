@@ -335,7 +335,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "policy-text-unreadable": "readable text could not be extracted from the privacy policy page",
   "no-policy-link-found": "no privacy policy link was found on the page",
   "policy-probe-error": "the privacy policy check stopped with an error",
-  "recorded-by-older-scanner": "withheld because this visit was recorded by an older scanner version"
+  "recorded-by-older-scanner": "withheld because this visit was recorded by an older or unrecognized scanner version"
 };
 
 /** Map an internal probe reason token to a plain reader-facing phrase. */
