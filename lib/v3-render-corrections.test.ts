@@ -3519,6 +3519,22 @@ test("unprojected older-rule report recounts Tracking / Total Req from network r
   }
 });
 
+/** The value text of the KPI card whose label is exactly `label`, or null. */
+function kpiValueForLabelV3(html: string, label: string): string | null {
+  const labelAt = html.indexOf(`<div class="kpiLabel">${label}</div>`);
+  if (labelAt < 0) return null;
+  const before = html.slice(0, labelAt);
+  const valueAt = before.lastIndexOf('<div class="kpiValue">');
+  if (valueAt < 0) return null;
+  return before.slice(valueAt + '<div class="kpiValue">'.length, before.lastIndexOf("</div>"));
+}
+
+/** The Delta cell of a diff Markdown metric row, or null. */
+function diffMarkdownCellV3(md: string, metric: string): string | null {
+  const row = md.split("\n").find((line) => line.startsWith(`| ${metric} | `));
+  return row ? row.slice(`| ${metric} | `.length, row.lastIndexOf(" |")) : null;
+}
+
 test("diff Markdown rows and SiteHistoryViewV3 delta cards print Not comparable instead of no change or numbers when their family is not comparable", () => {
   const prev = makeSyntheticReportV3({
     reportId: "20261201-e8000000000000000000000000000001",
@@ -3542,15 +3558,11 @@ test("diff Markdown rows and SiteHistoryViewV3 delta cards print Not comparable 
   assert.equal(diff.comparability.families.cname.status, "comparable");
 
   const md = formatDiffMarkdownV3(diff);
-  assert.match(md, /\| Third-party domains \| Not comparable \|/);
-  assert.match(md, /\| Third-party requests \| Not comparable \|/);
-  assert.match(md, /\| Cookies \| Not comparable \|/);
-  assert.match(md, /\| Typing test transmissions \| Not comparable \|/);
-  assert.match(md, /\| CNAME cloaks \| no change \|/);
-  assert.doesNotMatch(md, /\| Third-party domains \| no change \|/);
-  assert.doesNotMatch(md, /\| Third-party requests \| no change \|/);
-  assert.doesNotMatch(md, /\| Cookies \| no change \|/);
-  assert.doesNotMatch(md, /\| Typing test transmissions \| no change \|/);
+  assert.equal(diffMarkdownCellV3(md, "Third-party domains"), "Not comparable");
+  assert.equal(diffMarkdownCellV3(md, "Third-party requests"), "Not comparable");
+  assert.equal(diffMarkdownCellV3(md, "Cookies"), "Not comparable");
+  assert.equal(diffMarkdownCellV3(md, "Typing test transmissions"), "Not comparable");
+  assert.equal(diffMarkdownCellV3(md, "CNAME cloaks"), "no change");
 
   const historyHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
     domain: prev.canonicalDomain,
@@ -3560,10 +3572,9 @@ test("diff Markdown rows and SiteHistoryViewV3 delta cards print Not comparable 
     ],
     initialDiff: diff
   });
-  assert.match(historyHtml, /Not comparable<\/div><div class="kpiLabel">3P Domains Δ<\/div>/);
-  assert.match(historyHtml, /Not comparable<\/div><div class="kpiLabel">3P Requests Δ<\/div>/);
-  assert.match(historyHtml, /Not comparable<\/div><div class="kpiLabel">Cookies Δ<\/div>/);
-  assert.doesNotMatch(historyHtml, /no change<\/div><div class="kpiLabel">(3P Domains|3P Requests|Cookies) Δ<\/div>/);
+  assert.equal(kpiValueForLabelV3(historyHtml, "3P Domains Δ"), "Not comparable");
+  assert.equal(kpiValueForLabelV3(historyHtml, "3P Requests Δ"), "Not comparable");
+  assert.equal(kpiValueForLabelV3(historyHtml, "Cookies Δ"), "Not comparable");
 
   // Confirm when ONLY cookies is partial, network cards still print deltas while ONLY Cookies prints Not comparable.
   const cookiesOnlyCurr = makeSyntheticReportV3({
@@ -3575,15 +3586,16 @@ test("diff Markdown rows and SiteHistoryViewV3 delta cards print Not comparable 
   assert.equal(cookiesOnlyDiff.comparability.families.network.status, "comparable");
   assert.equal(cookiesOnlyDiff.comparability.families.cookies.status, "insufficient-evidence");
   const cookiesOnlyMd = formatDiffMarkdownV3(cookiesOnlyDiff);
-  assert.match(cookiesOnlyMd, /\| Third-party domains \| no change \|/);
-  assert.match(cookiesOnlyMd, /\| Cookies \| Not comparable \|/);
+  assert.equal(diffMarkdownCellV3(cookiesOnlyMd, "Third-party domains"), "no change");
+  assert.equal(diffMarkdownCellV3(cookiesOnlyMd, "Cookies"), "Not comparable");
   const cookiesOnlyHistory = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
     domain: prev.canonicalDomain,
     history: [makeIndexedRowV3({ reportId: cookiesOnlyCurr.reportId }), makeIndexedRowV3({ reportId: prev.reportId })],
     initialDiff: cookiesOnlyDiff
   });
-  assert.match(cookiesOnlyHistory, /no change<\/div><div class="kpiLabel">3P Domains Δ<\/div>/);
-  assert.match(cookiesOnlyHistory, /Not comparable<\/div><div class="kpiLabel">Cookies Δ<\/div>/);
+  assert.equal(kpiValueForLabelV3(cookiesOnlyHistory, "3P Domains Δ"), "no change");
+  assert.equal(kpiValueForLabelV3(cookiesOnlyHistory, "3P Requests Δ"), "no change");
+  assert.equal(kpiValueForLabelV3(cookiesOnlyHistory, "Cookies Δ"), "Not comparable");
 });
 
 test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing test, and fingerprinting across public view, page, PDF, Markdown, SARIF, and index while keeping recomputed and raw evidence", async () => {
