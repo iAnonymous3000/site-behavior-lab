@@ -640,14 +640,19 @@ export type ConsentVerificationV3 = {
   reason?: string;
 };
 
+/** The only stored consent verification reasons: the probe's missing click time and the public view's older-scanner withholding. */
+const CONSENT_VERIFICATION_REASONS_V3: ReadonlySet<unknown> = new Set([
+  "consent-click-time-unavailable",
+  "recorded-by-older-scanner"
+]);
+
 /** Whether a clicked consent choice could not be verified because its CDP click time was unavailable. */
 export function isConsentClickTimeUnavailableV3(consent: ConsentSummaryV3): boolean {
   return (
     consent.mode !== "observe" &&
     consent.interaction.clicked &&
     consent.verification.consistency === "unavailable" &&
-    (consent.verification.reason === "consent-click-time-unavailable" ||
-      typeof consent.interaction.clickedAtMs !== "number")
+    consent.verification.reason === "consent-click-time-unavailable"
   );
 }
 
@@ -933,9 +938,11 @@ function validateArm(arm: Partial<ScanArmV3>, prefix: string): string[] {
   }
   if (
     arm.consent?.verification?.reason !== undefined &&
-    typeof arm.consent.verification.reason !== "string"
+    !CONSENT_VERIFICATION_REASONS_V3.has(arm.consent.verification.reason)
   ) {
-    issues.push(`${prefix}.consent.verification.reason must be a string when present`);
+    issues.push(
+      `${prefix}.consent.verification.reason must be "consent-click-time-unavailable" or "recorded-by-older-scanner" when present`
+    );
   }
   if (!Array.isArray(arm.phases)) issues.push(`${prefix}.phases must be an array`);
   if (!arm.summary || typeof arm.summary !== "object") issues.push(`${prefix}.summary is required`);

@@ -3930,3 +3930,72 @@ test("L2: the filter-list comparability note appears only when the entities fami
   assert.equal(scrollMismatch.comparability.families.entities.status, "insufficient-evidence");
   assert.deepEqual(scrollMismatch.comparability.notes.filter((n) => /still compared/.test(n)), []);
 });
+
+function chipTextV3(html: string, label: string): string | null {
+  const start = html.indexOf(`${label}:`);
+  if (start < 0) return null;
+  const end = html.indexOf("</span>", start);
+  return html.slice(start, end < 0 ? undefined : end);
+}
+
+function makeNoClickConsentReportV3(reportId: string): ScanReportV3 {
+  const report = makeSyntheticReportV3({ reportId });
+  report.leadArm.conditions.consentMode = "reject-all";
+  report.leadArm.probes.consent = { status: "complete" };
+  report.leadArm.consent = {
+    mode: "reject-all",
+    banner: { detected: true, cmp: "OneTrust", hasFirstLayerAccept: true, hasFirstLayerReject: false, hasSettingsEntry: true },
+    interaction: { attempted: true, clicked: false, layer: null },
+    verification: {
+      tcf: { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" },
+      gpp: { present: false, applicableSections: [], state: "unavailable" },
+      usp: { present: false, optOutSale: null },
+      googleConsentMode: [],
+      cmpCookies: [],
+      consistency: "unavailable"
+    }
+  };
+  return report;
+}
+
+test("L3: a consent-mode visit with no click prints no click-time sentence, a baseline-only missing click time blocks the consent family, and the stored reason is a closed set", () => {
+  const CLICK_TIME = "click time could not be read";
+  const noClick = makeNoClickConsentReportV3("20261202-a3000000000000000000000000000001");
+  assert.deepEqual(validateScanReportV3(noClick), []);
+
+  const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: noClick,
+    initialTab: "privacy-signals"
+  });
+  const verificationChip = chipTextV3(pageHtml, "Verification");
+  assert.ok(verificationChip);
+  assert.equal(verificationChip.includes("not checked (no consent control clicked)"), true, verificationChip);
+  assert.equal(pageHtml.includes(CLICK_TIME), false, "page must not print the click-time sentence when no control was clicked");
+  assert.equal(renderReportV3PrintHtml(noClick).includes(CLICK_TIME), false, "PDF must not print the click-time sentence");
+  assert.equal(formatReportMarkdownV3(noClick).includes(CLICK_TIME), false, "Markdown must not print the click-time sentence");
+
+  // Only the baseline visit lacks its click time.
+  const baseline = makeNoClickConsentReportV3("20261201-a3000000000000000000000000000002");
+  baseline.leadArm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
+  baseline.leadArm.consent.verification.reason = "consent-click-time-unavailable";
+  const current = makeNoClickConsentReportV3("20261202-a3000000000000000000000000000003");
+  current.leadArm.consent.interaction = { attempted: true, clicked: true, layer: 1, clickedAtMs: 400 };
+  current.leadArm.consent.verification.consistency = "verified";
+  const diff = diffScanReportsV3(baseline, current);
+  assert.equal(diff.comparability.families.consent.status, "insufficient-evidence");
+  assert.deepEqual(diff.comparability.families.consent.reasons, [
+    "Insufficient evidence for consent controls: the choice could not be verified in the baseline visit because the click time could not be read."
+  ]);
+
+  // The stored reason accepts only the two values the product writes.
+  for (const reason of ["consent-click-time-unavailable", "recorded-by-older-scanner"]) {
+    const ok = makeNoClickConsentReportV3("20261202-a3000000000000000000000000000004");
+    ok.leadArm.consent.verification.reason = reason;
+    assert.deepEqual(validateScanReportV3(ok), [], reason);
+  }
+  for (const reason of [42, "other"] as unknown[]) {
+    const bad = makeNoClickConsentReportV3("20261202-a3000000000000000000000000000005");
+    (bad.leadArm.consent.verification as Record<string, unknown>).reason = reason;
+    assert.equal(validateScanReportV3(bad).length > 0, true, `reason ${String(reason)} must fail validation`);
+  }
+});
