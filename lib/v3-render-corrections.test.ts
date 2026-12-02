@@ -4653,3 +4653,13 @@ test("L17d: a diff with no cookies family reads Not comparable for cookies in Ma
   assert.equal(kpiValueForLabelV3(historyHtml, "Cookies Δ"), "Not comparable");
   assert.equal(kpiValueForLabelV3(historyHtml, "3P Domains Δ"), "no change");
 });
+
+test("L17e: a visit with no network rows keeps its stored tracking request count on the page and in the summary", () => {
+  const report = makeSyntheticReportV3({ reportId: "20261202-b0000000000000000000000000000001" });
+  report.leadArm.network = [];
+  report.leadArm.summary = { ...report.leadArm.summary, trackingRequests: 3, totalRequests: 7 };
+  const page = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
+  assert.equal(kpiValueForLabelV3(page, "Tracking / Total Req"), "3 / 7");
+  const md = formatReportMarkdownV3(report);
+  assert.equal(md.split("\n").find((line) => line.startsWith("| Tracking / total requests |")), "| Tracking / total requests | **3** / 7 |");
+});
