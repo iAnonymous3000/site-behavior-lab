@@ -592,3 +592,26 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("L12: action.yml names a --fail-on check, not the baseline, when exit 3 comes with no baseline or a comparable one", async () => {
+  const actionYml = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
+  const start = actionYml.indexOf('elif [ "$SCAN_EXIT" -eq 3 ]; then');
+  assert.ok(start >= 0, "action.yml must branch on exit 3");
+  const block = actionYml.slice(start, actionYml.indexOf("\n        fi\n", start));
+  const checkBranch = block.indexOf('if [ "$COMPARABILITY" = "none" ] || [ "$COMPARABILITY" = "comparable" ]; then');
+  assert.ok(checkBranch >= 0, `exit 3 must branch on the comparability (block: ${block.slice(0, 400)})`);
+  const elseAt = block.indexOf("else", checkBranch);
+  assert.ok(elseAt > checkBranch);
+  assert.equal(
+    block.slice(checkBranch, elseAt).includes(
+      'echo "::error title=Site Behavior Lab check unevaluable::A --fail-on check lacked the evidence to decide; the step log names the check and the reason."'
+    ),
+    true
+  );
+  assert.equal(
+    block.slice(elseAt).includes(
+      "echo \"::error title=Site Behavior Lab baseline comparison unevaluable::Baseline comparability is '${COMPARABILITY}'. Visit conditions, load outcome, or probe coverage prevented a comparable regression judgment.\""
+    ),
+    true
+  );
+});
