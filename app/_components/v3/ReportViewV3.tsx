@@ -93,8 +93,19 @@ export function ReportViewV3({
   const activePartialStorage = activeArm.probes.storage.status === "partial" || activeArm.loadOutcome === "timeout";
   const activeConsentComplete =
     activeArm.loadOutcome === "ok" && activeArm.probes.consent.status === "complete";
-  const activeConsentIncompleteLabel =
-    activeArm.loadOutcome === "ok" && activeArm.probes.consent.status === "partial"
+  // A late arm deadline marks a consent check that ran as partial, so the
+  // stored reason (not the load outcome) says why it is incomplete.
+  const activeConsentDeadline =
+    activeArm.probes.consent.status === "partial" && activeArm.probes.consent.reason === "arm-deadline-exceeded";
+  const deadlineWords = formatProbeReasonV3("arm-deadline-exceeded") ?? "";
+  const activeConsentIncompleteSentence = activeConsentDeadline
+    ? deadlineWords.charAt(0).toUpperCase() + deadlineWords.slice(1)
+    : activeArm.probes.consent.status === "partial"
+      ? "Consent check did not finish"
+      : "Consent check did not run";
+  const activeConsentIncompleteLabel = activeConsentDeadline
+    ? activeConsentIncompleteSentence
+    : activeArm.probes.consent.status === "partial"
       ? "Check did not finish"
       : "Check did not run";
   const leadMeasured = isVisitMeasuredV3(report.leadArm);
@@ -380,7 +391,7 @@ export function ReportViewV3({
               ? "Found"
               : activeConsentComplete
                 ? "None"
-                : activeArm.loadOutcome === "ok" && activeArm.probes.consent.status === "partial"
+                : activeArm.probes.consent.status === "partial"
                   ? "Incomplete"
                   : "Not run"}
           </div>
@@ -390,9 +401,7 @@ export function ReportViewV3({
               ? activeArm.consent.banner.cmp ?? "Consent control detected"
               : activeConsentComplete
                 ? "Not detected by this scanner"
-                : activeArm.loadOutcome === "ok" && activeArm.probes.consent.status === "partial"
-                  ? "Consent check did not finish"
-                  : "Consent check did not run"}
+                : activeConsentIncompleteSentence}
           </div>
         </div>
         <div className={styles.kpiCard}>

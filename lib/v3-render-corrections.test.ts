@@ -4357,3 +4357,78 @@ test("L7: a comparison card names why it was not compared from both arms", () =>
     `Not compared (${formatLoadOutcomeV3("timeout")})`
   );
 });
+
+function textAfterV3(html: string, marker: string, endMarker: string): string | null {
+  const start = html.indexOf(marker);
+  if (start < 0) return null;
+  const from = start + marker.length;
+  const end = html.indexOf(endMarker, from);
+  return html.slice(from, end < 0 ? undefined : end);
+}
+
+test("L8: a consent check cut by a late arm deadline names the time limit on the page, PDF and Markdown", () => {
+  const buildReport = (consentProbe: ScanArmV3["probes"]["consent"], loadOutcome: ScanArmV3["loadOutcome"]) => {
+    const report = makeSyntheticReportV3({ reportId: "20261202-a8000000000000000000000000000001" });
+    report.leadArm.loadOutcome = loadOutcome;
+    report.leadArm.probes = makeCompleteProbesV3(
+      loadOutcome === "timeout"
+        ? Object.fromEntries(
+            Object.keys(makeCompleteProbesV3()).map((name) => [name, { status: "partial", reason: "arm-deadline-exceeded" }])
+          )
+        : {}
+    );
+    report.leadArm.probes.consent = consentProbe;
+    report.leadArm.consent.banner = {
+      detected: false,
+      cmp: null,
+      hasFirstLayerAccept: false,
+      hasFirstLayerReject: false,
+      hasSettingsEntry: false
+    };
+    return report;
+  };
+  const read = (report: ScanReportV3) => {
+    const page = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+      report,
+      initialTab: "privacy-signals"
+    });
+    const pdf = renderReportV3PrintHtml(report);
+    const md = formatReportMarkdownV3(report);
+    return {
+      kpiValueLast: (() => {
+        const before = page.slice(0, page.indexOf('<div class="kpiLabel">Consent Controls</div>'));
+        return before.slice(before.lastIndexOf('<div class="kpiValue">') + '<div class="kpiValue">'.length, before.lastIndexOf("</div>"));
+      })(),
+      kpiSub: textAfterV3(page, '<div class="kpiLabel">Consent Controls</div><div class="kpiSub">', "</div>"),
+      acceptChip: chipTextV3(page, "Accept control"),
+      pdfCard: (() => {
+        const before = pdf.slice(0, pdf.indexOf('<div class="lbl">Consent Controls</div>'));
+        return before.slice(before.lastIndexOf('<div class="val">') + '<div class="val">'.length, before.lastIndexOf("</div>"));
+      })(),
+      pdfLine: textAfterV3(pdf, "Consent controls", "<"),
+      mdRow: md.split("\n").find((line) => line.startsWith("| Consent controls |")) ?? null
+    };
+  };
+
+  const deadline = read(buildReport({ status: "partial", reason: "arm-deadline-exceeded" }, "timeout"));
+  assert.equal(deadline.kpiValueLast, "Incomplete");
+  assert.equal(deadline.kpiSub, "The visit reached its time limit before finishing");
+  assert.equal(deadline.acceptChip, "Accept control: The visit reached its time limit before finishing");
+  assert.equal(deadline.pdfCard, "Incomplete");
+  assert.equal(deadline.pdfLine, ": the visit reached its time limit before finishing.");
+  assert.equal(deadline.mdRow, "| Consent controls | The visit reached its time limit before finishing |");
+
+  // A partial consent check for another reason still reads "did not finish".
+  const otherPartial = read(buildReport({ status: "partial", reason: "consent-probe-error" }, "timeout"));
+  assert.equal(otherPartial.kpiSub, "Consent check did not finish");
+  assert.equal(otherPartial.acceptChip, "Accept control: Check did not finish");
+  assert.equal(otherPartial.pdfLine, ": the consent check did not finish during this visit.");
+  assert.equal(otherPartial.mdRow, "| Consent controls | Check did not finish |");
+
+  // A consent check that did not run still says so.
+  const skipped = read(buildReport({ status: "skipped", reason: "arm-deadline-exceeded" }, "timeout"));
+  assert.equal(skipped.kpiValueLast, "Not run");
+  assert.equal(skipped.kpiSub, "Consent check did not run");
+  assert.equal(skipped.pdfCard, "Not run");
+  assert.equal(skipped.mdRow, "| Consent controls | Check did not run |");
+});
