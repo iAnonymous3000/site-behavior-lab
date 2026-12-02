@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -267,6 +267,57 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
     directHtml.includes(`Canonical SHA-256: ${indexedDigest}.`),
     `Direct PDF print HTML footer Canonical SHA-256 must match index digest ${indexedDigest}`
   );
+});
+
+// Production serves public/v3 as plain static files, so no read-time projection
+// hides a field there: the committed files themselves must carry none of the
+// removed score fields, and each must still match its manifest entry so cold
+// starts hydrate it.
+test("committed public/v3 seed files match their manifest, validate, and carry no removed score fields", async () => {
+  const seedDir = path.join(process.cwd(), "public", "v3");
+  const manifest = JSON.parse(await readFile(path.join(seedDir, "manifest.json"), "utf8")) as {
+    schemaVersion: number;
+    reports: { reportId: string; file: string; sha256: string; bytes: number }[];
+  };
+  assert.equal(manifest.schemaVersion, 1);
+  assert.ok(Array.isArray(manifest.reports) && manifest.reports.length > 0, "the manifest must list at least one report");
+
+  const problems: string[] = [];
+  const removedScoreKey = /^(darkPattern|clicksTo)|^sitesWithDarkPatterns$/i;
+  const walk = (value: unknown, where: string): void => {
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => walk(item, `${where}[${index}]`));
+      return;
+    }
+    if (value && typeof value === "object") {
+      for (const [key, child] of Object.entries(value)) {
+        if (removedScoreKey.test(key)) problems.push(`${where}.${key}`);
+        walk(child, `${where}.${key}`);
+      }
+    }
+  };
+
+  const listed = new Set<string>();
+  for (const entry of manifest.reports) {
+    if (entry.file !== `reports/${entry.reportId}.json`) problems.push(`${entry.reportId}: file ${entry.file}`);
+    listed.add(`${entry.reportId}.json`);
+    const text = await readFile(path.join(seedDir, "reports", `${entry.reportId}.json`), "utf8");
+    if (createHash("sha256").update(text, "utf8").digest("hex") !== entry.sha256) problems.push(`${entry.file}: sha256`);
+    if (Buffer.byteLength(text, "utf8") !== entry.bytes) problems.push(`${entry.file}: bytes`);
+    const report = JSON.parse(text) as ScanReportV3;
+    if (report.reportId !== entry.reportId) problems.push(`${entry.file}: reportId`);
+    if (validateScanReportV3(report).length > 0) problems.push(`${entry.file}: schema`);
+    walk(report, entry.file);
+    for (const highlight of report.highlights ?? []) {
+      if (/dark-pattern/i.test(`${highlight.title} ${highlight.detail}`)) problems.push(`${entry.file}: highlight ${highlight.id}`);
+    }
+  }
+  walk(manifest, "manifest.json");
+  walk(JSON.parse(await readFile(path.join(seedDir, "corpus-snapshot.json"), "utf8")), "corpus-snapshot.json");
+  for (const name of await readdir(path.join(seedDir, "reports"))) {
+    if (name.endsWith(".json") && !listed.has(name)) problems.push(`reports/${name}: not in the manifest`);
+  }
+  assert.deepEqual(problems, []);
 });
 
 test("PDF cache key includes renderer version so stale pre-fix cached PDFs are not served", async (t) => {
