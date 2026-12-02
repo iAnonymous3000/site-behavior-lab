@@ -1028,3 +1028,43 @@ test("resolveFingerprintingProbeCoverageV3 attributes deadline only to time-depe
     { status: "partial", reason: "event-cap-reached", omittedCount: 4 }
   );
 });
+
+test("v3 failure fixture: a frame the fingerprinting observer cannot read marks the check partial with unreadable-frame", async (t) => {
+  // The frame locks a page-defined Error.prepareStackTrace the observer cannot
+  // neutralize, then registers a listener outside any current script, so the
+  // observer has no trustworthy stack and withholds that frame's snapshot.
+  const fixture = await startFixtureServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    if (req.url === "/locked-frame") {
+      res.end(`<!doctype html><html><body><p>Locked frame</p><script>
+        Object.defineProperty(Error, "prepareStackTrace", { value: () => "x", writable: false, configurable: false });
+        setTimeout(function () { document.addEventListener("mousemove", function () {}); }, 0);
+      </script></body></html>`);
+      return;
+    }
+    res.end(`<!doctype html><html lang="en"><head><title>Frame Fixture</title></head>
+      <body><h1>Page with one unreadable frame</h1><iframe src="/locked-frame" title="locked"></iframe></body></html>`);
+  });
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+
+  const report = await scanSiteV3(
+    {
+      url: `http://fixture.localhost:${fixture.port}/`,
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 300, resolveCnameChain: NO_CNAME }
+  );
+
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(report.leadArm.loadOutcome, "ok");
+  assert.deepEqual(report.leadArm.probes.fingerprinting, {
+    status: "partial",
+    reason: "unreadable-frame",
+    omittedCount: 1
+  });
+});
