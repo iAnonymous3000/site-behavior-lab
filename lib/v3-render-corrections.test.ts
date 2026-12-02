@@ -4714,3 +4714,26 @@ test("L17g: a typed visit that timed out with complete network capture makes the
     close();
   }
 });
+
+test("L17h: the all-known median card names how many known sites had a complete visit when some did not", () => {
+  const stats: import("./v3/schema").CorpusOverviewStatsV3 = {
+    totalReports: 3,
+    distinctSites: 3,
+    knownNetworkStatusSites: 3,
+    measuredNetworkSites: 2,
+    knownKeystrokeStatusSites: 3,
+    sitesWithKeystrokePartialCapture: 0,
+    derivedCountsCurrentSites: 2,
+    medianThirdPartyDomains: 5,
+    sitesWithKeystrokeLeaks: 0,
+    sitesWithKeystrokeProbeExercised: 1,
+    sitesWithCnameCloaks: 0,
+    sitesWithServerSideTagging: 0,
+    sitesWithFingerprinting: 0,
+    topEntities: [],
+    topParentOrgs: []
+  };
+  const html = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", { initialStats: stats });
+  assert.equal(kpiValueForLabelV3(html, "Median 3P Domains"), "5");
+  assert.equal(kpiSubForLabelV3(html, /<div class="kpiLabel">Median 3P Domains<\/div>/), "Across 2/3 complete visits");
+});
