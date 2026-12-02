@@ -3505,3 +3505,70 @@ test("unprojected older-rule report recounts Tracking / Total Req from network r
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("diff Markdown rows and SiteHistoryViewV3 delta cards print Not comparable instead of no change or numbers when their family is not comparable", () => {
+  const prev = makeSyntheticReportV3({
+    reportId: "20261201-e8000000000000000000000000000001",
+    scannedAt: "2026-12-01T01:00:00.000Z"
+  });
+  const curr = makeSyntheticReportV3({
+    reportId: "20261201-e8000000000000000000000000000002",
+    scannedAt: "2026-12-01T02:00:00.000Z"
+  });
+  // Make network, cookies, and keystrokes each non-comparable while keeping identical counts (0 delta -> would have printed "no change"!).
+  curr.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 3 };
+  curr.leadArm.probes.cookies = { status: "partial", reason: "cookie-cap-reached", omittedCount: 2 };
+  curr.leadArm.keystrokes.fieldsTyped = 0;
+  curr.leadArm.probes.keystrokes = { status: "skipped", reason: "input-readback-failed" };
+
+  const diff = diffScanReportsV3(prev, curr);
+  assert.equal(diff.comparability.status, "partial");
+  assert.equal(diff.comparability.families.network.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.cookies.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.keystrokes.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.cname.status, "comparable");
+
+  const md = formatDiffMarkdownV3(diff);
+  assert.match(md, /\| Third-party domains \| Not comparable \|/);
+  assert.match(md, /\| Third-party requests \| Not comparable \|/);
+  assert.match(md, /\| Cookies \| Not comparable \|/);
+  assert.match(md, /\| Typing test transmissions \| Not comparable \|/);
+  assert.match(md, /\| CNAME cloaks \| no change \|/);
+  assert.doesNotMatch(md, /\| Third-party domains \| no change \|/);
+  assert.doesNotMatch(md, /\| Third-party requests \| no change \|/);
+  assert.doesNotMatch(md, /\| Cookies \| no change \|/);
+  assert.doesNotMatch(md, /\| Typing test transmissions \| no change \|/);
+
+  const historyHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+    domain: prev.canonicalDomain,
+    history: [
+      makeIndexedRowV3({ reportId: curr.reportId, canonicalDomain: curr.canonicalDomain, scannedAt: curr.scannedAt }),
+      makeIndexedRowV3({ reportId: prev.reportId, canonicalDomain: prev.canonicalDomain, scannedAt: prev.scannedAt })
+    ],
+    initialDiff: diff
+  });
+  assert.match(historyHtml, /Not comparable<\/div><div class="kpiLabel">3P Domains Δ<\/div>/);
+  assert.match(historyHtml, /Not comparable<\/div><div class="kpiLabel">3P Requests Δ<\/div>/);
+  assert.match(historyHtml, /Not comparable<\/div><div class="kpiLabel">Cookies Δ<\/div>/);
+  assert.doesNotMatch(historyHtml, /no change<\/div><div class="kpiLabel">(3P Domains|3P Requests|Cookies) Δ<\/div>/);
+
+  // Confirm when ONLY cookies is partial, network cards still print deltas while ONLY Cookies prints Not comparable.
+  const cookiesOnlyCurr = makeSyntheticReportV3({
+    reportId: "20261201-e8000000000000000000000000000003",
+    scannedAt: "2026-12-01T03:00:00.000Z"
+  });
+  cookiesOnlyCurr.leadArm.probes.cookies = { status: "partial", reason: "cookie-cap-reached", omittedCount: 1 };
+  const cookiesOnlyDiff = diffScanReportsV3(prev, cookiesOnlyCurr);
+  assert.equal(cookiesOnlyDiff.comparability.families.network.status, "comparable");
+  assert.equal(cookiesOnlyDiff.comparability.families.cookies.status, "insufficient-evidence");
+  const cookiesOnlyMd = formatDiffMarkdownV3(cookiesOnlyDiff);
+  assert.match(cookiesOnlyMd, /\| Third-party domains \| no change \|/);
+  assert.match(cookiesOnlyMd, /\| Cookies \| Not comparable \|/);
+  const cookiesOnlyHistory = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+    domain: prev.canonicalDomain,
+    history: [makeIndexedRowV3({ reportId: cookiesOnlyCurr.reportId }), makeIndexedRowV3({ reportId: prev.reportId })],
+    initialDiff: cookiesOnlyDiff
+  });
+  assert.match(cookiesOnlyHistory, /no change<\/div><div class="kpiLabel">3P Domains Δ<\/div>/);
+  assert.match(cookiesOnlyHistory, /Not comparable<\/div><div class="kpiLabel">Cookies Δ<\/div>/);
+});

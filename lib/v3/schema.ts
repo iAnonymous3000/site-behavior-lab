@@ -349,6 +349,7 @@ const DIFF_FAMILY_LABELS_V3: Record<string, string> = {
   fingerprinting: "Fingerprinting",
   consent: "Consent controls",
   network: "Network capture",
+  cookies: "Cookies",
   entities: "Third-party entities",
   policy: "Privacy policy"
 };
@@ -1034,6 +1035,7 @@ export type DiffFamilyNameV3 =
   | "fingerprinting"
   | "consent"
   | "network"
+  | "cookies"
   | "entities"
   | "policy";
 

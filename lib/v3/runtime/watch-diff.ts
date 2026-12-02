@@ -49,6 +49,7 @@ const ALL_DIFF_FAMILIES: readonly DiffFamilyNameV3[] = [
   "fingerprinting",
   "consent",
   "network",
+  "cookies",
   "entities",
   "policy"
 ];
@@ -316,6 +317,10 @@ export function evaluateDiffComparabilityV3(
     network: [
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...evaluateProbePair("network", prevArm.probes.network, currArm.probes.network)
+    ],
+    cookies: [
+      ...(scrollMismatchReason ? [scrollMismatchReason] : []),
+      ...evaluateProbePair("cookies", prevArm.probes.cookies, currArm.probes.cookies)
     ],
     entities: [
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),

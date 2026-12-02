@@ -443,15 +443,29 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
     lines.push(`- **Context notes:** ${diff.comparability.notes.join(" ")}`);
   }
   if (diff.comparability.reasons.length === 0) {
+    const networkComparable = diff.comparability.families.network?.status === "comparable";
+    const cookiesComparable = diff.comparability.families.cookies
+      ? diff.comparability.families.cookies.status === "comparable"
+      : networkComparable;
+    const keystrokesComparable = diff.comparability.families.keystrokes?.status === "comparable";
+    const cnameComparable = diff.comparability.families.cname?.status === "comparable";
     lines.push("");
     lines.push("| Metric | Delta |");
     lines.push("| --- | ---: |");
-    lines.push(`| Third-party domains | ${signed(diff.metrics.thirdPartyDomainsDelta)} |`);
-    lines.push(`| Third-party requests | ${signed(diff.metrics.thirdPartyRequestsDelta)} |`);
-    lines.push(`| Cookies | ${signed(diff.metrics.cookiesDelta)} |`);
-    lines.push(`| Typing test transmissions | ${signed(diff.metrics.keystrokeLeaksDelta)} |`);
     lines.push(
-      `| CNAME cloaks | ${diff.comparability.families.cname.status === "comparable" ? signed(diff.metrics.cnameCloaksDelta) : "Not comparable"} |`
+      `| Third-party domains | ${networkComparable ? signed(diff.metrics.thirdPartyDomainsDelta) : "Not comparable"} |`
+    );
+    lines.push(
+      `| Third-party requests | ${networkComparable ? signed(diff.metrics.thirdPartyRequestsDelta) : "Not comparable"} |`
+    );
+    lines.push(
+      `| Cookies | ${cookiesComparable ? signed(diff.metrics.cookiesDelta) : "Not comparable"} |`
+    );
+    lines.push(
+      `| Typing test transmissions | ${keystrokesComparable ? signed(diff.metrics.keystrokeLeaksDelta) : "Not comparable"} |`
+    );
+    lines.push(
+      `| CNAME cloaks | ${cnameComparable ? signed(diff.metrics.cnameCloaksDelta) : "Not comparable"} |`
     );
   }
 

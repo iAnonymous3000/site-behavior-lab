@@ -180,15 +180,29 @@ export function SiteHistoryViewV3({
           {diff.comparability.reasons.length === 0 && (
             <div className={styles.kpiGrid} style={{ marginTop: 12 }}>
               <div className={styles.kpiCard}>
-                <div className={styles.kpiValue}>{signed(diff.metrics.thirdPartyDomainsDelta)}</div>
+                <div className={styles.kpiValue}>
+                  {diff.comparability.families.network?.status === "comparable"
+                    ? signed(diff.metrics.thirdPartyDomainsDelta)
+                    : "Not comparable"}
+                </div>
                 <div className={styles.kpiLabel}>3P Domains Δ</div>
               </div>
               <div className={styles.kpiCard}>
-                <div className={styles.kpiValue}>{signed(diff.metrics.thirdPartyRequestsDelta)}</div>
+                <div className={styles.kpiValue}>
+                  {diff.comparability.families.network?.status === "comparable"
+                    ? signed(diff.metrics.thirdPartyRequestsDelta)
+                    : "Not comparable"}
+                </div>
                 <div className={styles.kpiLabel}>3P Requests Δ</div>
               </div>
               <div className={styles.kpiCard}>
-                <div className={styles.kpiValue}>{signed(diff.metrics.cookiesDelta)}</div>
+                <div className={styles.kpiValue}>
+                  {(diff.comparability.families.cookies
+                    ? diff.comparability.families.cookies.status === "comparable"
+                    : diff.comparability.families.network?.status === "comparable")
+                    ? signed(diff.metrics.cookiesDelta)
+                    : "Not comparable"}
+                </div>
                 <div className={styles.kpiLabel}>Cookies Δ</div>
               </div>
             </div>
