@@ -459,9 +459,7 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
   }
   if (diff.comparability.reasons.length === 0) {
     const networkComparable = diff.comparability.families.network?.status === "comparable";
-    const cookiesComparable = diff.comparability.families.cookies
-      ? diff.comparability.families.cookies.status === "comparable"
-      : networkComparable;
+    const cookiesComparable = diff.comparability.families.cookies?.status === "comparable";
     const keystrokesComparable = diff.comparability.families.keystrokes?.status === "comparable";
     const cnameComparable = diff.comparability.families.cname?.status === "comparable";
     lines.push("");

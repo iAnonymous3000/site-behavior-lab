@@ -197,9 +197,7 @@ export function SiteHistoryViewV3({
               </div>
               <div className={styles.kpiCard}>
                 <div className={styles.kpiValue}>
-                  {(diff.comparability.families.cookies
-                    ? diff.comparability.families.cookies.status === "comparable"
-                    : diff.comparability.families.network?.status === "comparable")
+                  {diff.comparability.families.cookies?.status === "comparable"
                     ? signed(diff.metrics.cookiesDelta)
                     : "Not comparable"}
                 </div>

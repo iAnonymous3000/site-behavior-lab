@@ -4636,3 +4636,20 @@ test("L17b: isPreV31ScannerVersionV3 over released, older, newer, empty, missing
   delete (missing.provenance as Partial<typeof missing.provenance>).scannerVersion;
   assert.equal(isPreV31ScannerVersionV3(missing.provenance.scannerVersion), true, "a report with no scannerVersion field");
 });
+
+test("L17d: a diff with no cookies family reads Not comparable for cookies in Markdown and the history card", () => {
+  const prev = makeSyntheticReportV3({ reportId: "20261201-af000000000000000000000000000001", scannedAt: "2026-12-01T01:00:00.000Z" });
+  const curr = makeSyntheticReportV3({ reportId: "20261201-af000000000000000000000000000002", scannedAt: "2026-12-01T02:00:00.000Z" });
+  const diff = diffScanReportsV3(prev, curr);
+  assert.equal(diff.comparability.families.network.status, "comparable");
+  delete (diff.comparability.families as Partial<typeof diff.comparability.families>).cookies;
+
+  assert.equal(diffMarkdownCellV3(formatDiffMarkdownV3(diff), "Cookies"), "Not comparable");
+  const historyHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+    domain: prev.canonicalDomain,
+    history: [makeIndexedRowV3({ reportId: curr.reportId }), makeIndexedRowV3({ reportId: prev.reportId })],
+    initialDiff: diff
+  });
+  assert.equal(kpiValueForLabelV3(historyHtml, "Cookies Δ"), "Not comparable");
+  assert.equal(kpiValueForLabelV3(historyHtml, "3P Domains Δ"), "no change");
+});
