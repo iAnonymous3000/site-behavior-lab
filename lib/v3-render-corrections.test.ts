@@ -16,16 +16,24 @@ import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary
 import {
   DERIVED_COUNTS_VERSION_V3,
   isSingleWebgpuProbeOnlyV3,
+  formatLoadOutcomeV3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
   validateScanReportV3,
   type CnameCloakV3,
+  type ScanArmV3,
   type ScanReportV3
 } from "./v3/schema";
 import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 import { lookupEntityV3 } from "./v3/entity-catalog";
 import { createFsBlobStoreV3, PDF_RENDERER_VERSION_V3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
-import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import {
+  makeCompleteProbesV3,
+  makeIndexedRowV3,
+  makeLegacyStoredReportV3,
+  makeSyntheticArmV3,
+  makeSyntheticReportV3
+} from "./v3-test-fixtures";
 import { loadTsxModule, renderTsxComponent, renderTsxElement } from "./v3-test-render";
 
 test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched scanner version or digests not comparable and hides deltas and entity chips", () => {
@@ -4248,5 +4256,104 @@ test("L6: an older report relabels only the arms the scanner labels by consent",
       ["gpc-enabled", "Global Privacy Control (Sec-GPC: 1)"],
       ["consent-accept", "Consent: Accept All requested"]
     ]
+  );
+});
+
+function comparisonCardReasonV3(html: string, label: string): string | null {
+  const start = html.indexOf(`<strong>${label}</strong>`);
+  if (start < 0) return null;
+  const end = html.indexOf("</button>", start);
+  const card = html.slice(start, end < 0 ? undefined : end);
+  const reasonStart = card.indexOf("Not compared (");
+  if (reasonStart < 0) return null;
+  return card.slice(reasonStart, card.indexOf("</span>", reasonStart));
+}
+
+test("L7: a comparison card names why it was not compared from both arms", () => {
+  const conditions = makeSyntheticArmV3().conditions;
+  const gpcArm = (overrides: Partial<ScanArmV3> = {}) =>
+    makeSyntheticArmV3({
+      armId: "gpc-enabled",
+      label: "Global Privacy Control (Sec-GPC: 1)",
+      ...overrides,
+      conditions: { ...conditions, gpcEnabled: true, policyCheck: false, ...(overrides.conditions ?? {}) }
+    });
+  const renderCard = (report: ScanReportV3, label: string) =>
+    comparisonCardReasonV3(
+      renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report, initialTab: "requests" }),
+      label
+    );
+
+  // (1) A failed lead arm with a clean variant names the lead's load outcome.
+  const failedLead = makeSyntheticReportV3({
+    reportId: "20261202-a7000000000000000000000000000001",
+    leadArm: makeSyntheticArmV3({ loadOutcome: "navigation-error", httpStatus: null }),
+    comparisonArms: [gpcArm()]
+  });
+  assert.equal(
+    renderCard(failedLead, "Global Privacy Control (Sec-GPC: 1)"),
+    `Not compared (${formatLoadOutcomeV3("navigation-error")})`
+  );
+
+  // (2) An older report where an arm is a consent arm.
+  const olderConsent = makeSyntheticReportV3({
+    reportId: "20261101-a7000000000000000000000000000002",
+    comparisonArms: [
+      makeSyntheticArmV3({
+        armId: "consent-accept",
+        label: "Consent: Accept All",
+        conditions: { ...conditions, consentMode: "accept-all", policyCheck: false }
+      })
+    ]
+  });
+  olderConsent.comparisonArms[0].consent = {
+    ...olderConsent.comparisonArms[0].consent,
+    mode: "accept-all",
+    interaction: { attempted: true, clicked: true, layer: 1, clickedAtMs: 300 }
+  };
+  olderConsent.provenance.scannerVersion = "sbl-v3.0.0";
+  assert.equal(renderCard(olderConsent, "Consent: Accept All requested"), "Not compared (older scanner version)");
+
+  // (3) A consent-mode lead with no control clicked, and a variant that clicked.
+  const rejectConditions = { ...conditions, consentMode: "reject-all" as const };
+  const noClickLead = makeSyntheticArmV3({ conditions: rejectConditions });
+  noClickLead.consent = { ...noClickLead.consent, mode: "reject-all", interaction: { attempted: true, clicked: false, layer: null } };
+  const clickedGpc = gpcArm({ conditions: rejectConditions });
+  clickedGpc.consent = {
+    ...clickedGpc.consent,
+    mode: "reject-all",
+    interaction: { attempted: true, clicked: true, layer: 1, clickedAtMs: 300 }
+  };
+  const noClick = makeSyntheticReportV3({
+    reportId: "20261202-a7000000000000000000000000000003",
+    leadArm: noClickLead,
+    comparisonArms: [clickedGpc]
+  });
+  assert.equal(renderCard(noClick, "Global Privacy Control (Sec-GPC: 1)"), "Not compared (no control clicked)");
+
+  // (4) An older observe-only report whose variant capture was incomplete.
+  const olderPartial = makeSyntheticReportV3({
+    reportId: "20261101-a7000000000000000000000000000004",
+    comparisonArms: [gpcArm({ probes: makeCompleteProbesV3({ network: { status: "partial", reason: "request-cap-reached", omittedCount: 3 } }) })]
+  });
+  olderPartial.provenance.scannerVersion = "sbl-v3.0.0";
+  assert.equal(renderCard(olderPartial, "Global Privacy Control (Sec-GPC: 1)"), "Not compared (incomplete capture)");
+
+  // (4) A current report whose lead capture was incomplete.
+  const partialLead = makeSyntheticReportV3({
+    reportId: "20261202-a7000000000000000000000000000005",
+    leadArm: makeSyntheticArmV3({ probes: makeCompleteProbesV3({ network: { status: "partial", reason: "request-cap-reached", omittedCount: 3 } }) }),
+    comparisonArms: [gpcArm()]
+  });
+  assert.equal(renderCard(partialLead, "Global Privacy Control (Sec-GPC: 1)"), "Not compared (incomplete capture)");
+
+  // (1) A failed variant names its own load outcome.
+  const failedVariant = makeSyntheticReportV3({
+    reportId: "20261202-a7000000000000000000000000000006",
+    comparisonArms: [gpcArm({ loadOutcome: "timeout" })]
+  });
+  assert.equal(
+    renderCard(failedVariant, "Global Privacy Control (Sec-GPC: 1)"),
+    `Not compared (${formatLoadOutcomeV3("timeout")})`
   );
 });

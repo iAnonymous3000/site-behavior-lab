@@ -475,13 +475,20 @@ export function ReportViewV3({
                   ) : (
                     <div className={styles.deltaRow}>
                       <span>
+                        {/* The same arms and order as canCompareArmsV3: load, then consent, then capture. */}
                         {arm.loadOutcome !== "ok"
                           ? `Not compared (${formatLoadOutcomeV3(arm.loadOutcome)})`
-                          : arm.consent.verification.reason === "recorded-by-older-scanner"
-                            ? "Not compared (older scanner version)"
-                            : arm.conditions.consentMode !== "observe" && !arm.consent.interaction.clicked
-                              ? "Not compared (no control clicked)"
-                              : "Not compared (incomplete capture)"}
+                          : report.leadArm.loadOutcome !== "ok"
+                            ? `Not compared (${formatLoadOutcomeV3(report.leadArm.loadOutcome)})`
+                            : olderScanner &&
+                                (arm.conditions.consentMode !== "observe" ||
+                                  report.leadArm.conditions.consentMode !== "observe")
+                              ? "Not compared (older scanner version)"
+                              : [arm, report.leadArm].some(
+                                    (a) => a.conditions.consentMode !== "observe" && !a.consent.interaction.clicked
+                                  )
+                                ? "Not compared (no control clicked)"
+                                : "Not compared (incomplete capture)"}
                       </span>
                     </div>
                   )}
