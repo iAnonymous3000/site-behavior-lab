@@ -177,11 +177,13 @@ export function renderTsxComponent<P extends Record<string, unknown>>(
  * spec reporter instead of failing.
  */
 export function assertPageMatchV3(page: string, pattern: RegExp, message?: string): void {
+  assert.equal(typeof page, "string", "the document must be a string");
   pattern.lastIndex = 0;
   assert.equal(pattern.test(page), true, message ?? `expected the document to match ${pattern}`);
 }
 
 export function assertPageNoMatchV3(page: string, pattern: RegExp, message?: string): void {
+  assert.equal(typeof page, "string", "the document must be a string");
   pattern.lastIndex = 0;
   assert.equal(pattern.test(page), false, message ?? `expected the document not to match ${pattern}`);
 }

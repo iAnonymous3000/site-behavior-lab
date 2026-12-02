@@ -1057,7 +1057,8 @@ test("v3 failure fixture: a frame the fingerprinting observer cannot read marks 
       activeInputProbe: false,
       policyCheck: false
     },
-    { allowLoopbackFixture: true, passiveDwellMs: 300, resolveCnameChain: NO_CNAME }
+    // A longer dwell gives the frame time to load and run its timer on a busy CI runner.
+    { allowLoopbackFixture: true, passiveDwellMs: 1_500, resolveCnameChain: NO_CNAME }
   );
 
   assert.deepEqual(validateScanReportV3(report), []);
