@@ -3854,6 +3854,14 @@ test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing t
     assertPageMatchV3(pageHtml, /FP \(Unavailable\) &amp; Typing Test \(Unavailable\)/);
     assertPageMatchV3(pageHtml, /Verification: withheld \(older or unrecognized scanner version\)/);
     assertPageMatchV3(pageHtml, /The typing test \(withheld\)/);
+    assert.ok(
+      pageHtml.includes("The typing test: withheld (older or unrecognized scanner version)"),
+      `${label} page typing KPI must name an older or unrecognized scanner version`
+    );
+    assert.ok(
+      pageHtml.includes("Typing test results are withheld because this visit was recorded by an older or unrecognized scanner version."),
+      `${label} page typing section must name an older or unrecognized scanner version`
+    );
     assertPageMatchV3(pageHtml, />1 \/ 2<\/div><div class="kpiLabel">Tracking \/ Total Req/);
     assertPageMatchV3(pageHtml, /metrics\.shop\.example/);
     assertPageMatchV3(pageHtml, /sgtm\.shop\.example/);
@@ -3867,6 +3875,10 @@ test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing t
     /contradicted|Save preferences|#save-prefs|leak\.tracker\.example|fp\.tracker\.example|not exercised \(0 eligible input fields/i
   );
   assertPageMatchV3(pdfHtml, /The typing test: withheld \(recorded by an older or unrecognized scanner version\)\./);
+  assert.ok(
+    pdfHtml.includes("withheld because this visit was recorded by an older or unrecognized scanner version"),
+    "PDF check coverage lines must name an older or unrecognized scanner version"
+  );
   assertPageMatchV3(pdfHtml, /metrics\.shop\.example/);
   assertPageMatchV3(pdfHtml, /sgtm\.shop\.example/);
 
