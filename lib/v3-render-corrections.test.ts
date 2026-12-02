@@ -4449,3 +4449,30 @@ test("L9: the initiator empty state is true when Shields blocked every third-par
   assert.equal(emptyState.includes("No third-party requests were sent in this arm."), true, emptyState);
   assert.equal(html.includes("No third-party requests recorded in this arm."), false);
 });
+
+test("L10: the beacon identifier column is headed Contact-Data Fields on the page and PDF", () => {
+  const report = makeSyntheticReportV3({ reportId: "20261202-aa000000000000000000000000000001" });
+  report.leadArm.beacons = [
+    {
+      platform: "Meta Pixel",
+      product: "Meta Pixel",
+      format: "meta",
+      endpointHost: "pixel.tracker.example",
+      firstPartyEndpoint: false,
+      serverSideTagging: false,
+      events: ["PageView"],
+      scrollDepths: [],
+      identifierCategories: ["date_of_birth", "gender", "external_id"],
+      consentModeSignals: [],
+      requests: 1,
+      phases: ["passive-load"],
+      complete: true
+    }
+  ];
+  const page = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report, initialTab: "beacons" });
+  const pdf = renderReportV3PrintHtml(report);
+  for (const [surface, html] of [["page", page], ["PDF", pdf]] as const) {
+    assert.equal(html.includes("<th>Contact-Data Fields</th>"), true, `${surface} must head the column Contact-Data Fields`);
+    assert.equal(html.includes("Personal-Identifier"), false, `${surface} must not say Personal-Identifier`);
+  }
+});

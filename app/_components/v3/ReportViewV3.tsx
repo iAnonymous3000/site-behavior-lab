@@ -952,7 +952,7 @@ export function ReportViewV3({
                     <th>Endpoint Mode</th>
                     <th>Events &amp; Scroll</th>
                     <th>Consent Mode</th>
-                    <th>Personal-Identifier Fields</th>
+                    <th>Contact-Data Fields</th>
                     <th className={styles.num}>Requests</th>
                   </tr>
                 </thead>

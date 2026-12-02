@@ -225,7 +225,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   ${
     beaconRows
       ? `<h2>Decoded Beacons &amp; Server-Side Tagging</h2>
-  <table><thead><tr><th>Platform</th><th>Endpoint Host</th><th>Endpoint Mode</th><th>Events</th><th>Personal-Identifier Fields</th></tr></thead><tbody>${beaconRows}</tbody></table>`
+  <table><thead><tr><th>Platform</th><th>Endpoint Host</th><th>Endpoint Mode</th><th>Events</th><th>Contact-Data Fields</th></tr></thead><tbody>${beaconRows}</tbody></table>`
       : ""
   }
 
