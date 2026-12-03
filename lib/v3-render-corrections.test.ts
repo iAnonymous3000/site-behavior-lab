@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import React from "react";
 import { evaluateFailOnRulesV3, formatDiffMarkdownV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
-import { runSblCli } from "./v3/cli/index";
+import { formatInvalidFailOnRulesStderrV3, runSblCli } from "./v3/cli/index";
 import { diffToSarifV3, reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { buildFingerprintInitScriptV3 } from "./v3/probes/fingerprint-probe";
@@ -5887,4 +5887,20 @@ test("beacon-identifiers highlight lists each platform once when multiple beacon
     hl.detail,
     "Observed populated contact-data parameters on Google Ads, Meta Pixel requests (values never stored)."
   );
+});
+
+test("CLI pluralizes Invalid --fail-on rules when more than one invalid rule is supplied", () => {
+  const report = makeSyntheticReportV3();
+  const singleViolations = evaluateFailOnRulesV3(report, null, ["dark-patterns"]).filter(
+    (v) => v.kind === "invalid-rule"
+  );
+  assert.equal(singleViolations.length, 1);
+  assert.match(formatInvalidFailOnRulesStderrV3(singleViolations), /Invalid --fail-on rule:\n/);
+
+  const multiViolations = evaluateFailOnRulesV3(report, null, [
+    "dark-patterns",
+    "dark-patterns-score"
+  ]).filter((v) => v.kind === "invalid-rule");
+  assert.equal(multiViolations.length, 2);
+  assert.match(formatInvalidFailOnRulesStderrV3(multiViolations), /Invalid --fail-on rules:\n/);
 });

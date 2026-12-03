@@ -27,11 +27,20 @@ import {
   formatDiffMarkdownV3,
   formatReportMarkdownV3,
   isRetiredFailOnRuleV3,
-  verifyReportV3Json
+  verifyReportV3Json,
+  type PolicyGateViolationV3
 } from "./formatters";
 import { diffToSarifV3, reportToSarifV3 } from "./sarif";
 
 export type CliOutputFormatV3 = "json" | "markdown" | "sarif";
+
+export function formatInvalidFailOnRulesStderrV3(invalidRules: readonly PolicyGateViolationV3[]): string {
+  const lines = [`\nInvalid --fail-on ${invalidRules.length === 1 ? "rule" : "rules"}:\n`];
+  for (const v of invalidRules) {
+    lines.push(`  - [${v.rule}] ${v.message}\n`);
+  }
+  return lines.join("");
+}
 
 export type SblCliDeps = {
   scanImpl?: (req: ScanRequestV3, deps?: ScanSiteV3Deps) => Promise<ScanReportV3>;
@@ -264,10 +273,7 @@ async function handleScanCommand(
     if (violations.length > 0) {
       const invalidRules = violations.filter((v) => v.kind === "invalid-rule");
       if (invalidRules.length > 0) {
-        err(`\nInvalid --fail-on rule:\n`);
-        for (const v of invalidRules) {
-          err(`  - [${v.rule}] ${v.message}\n`);
-        }
+        err(formatInvalidFailOnRulesStderrV3(invalidRules));
         return 1;
       }
       const hasConfirmedViolation = violations.some((v) => v.kind !== "insufficient-evidence");
