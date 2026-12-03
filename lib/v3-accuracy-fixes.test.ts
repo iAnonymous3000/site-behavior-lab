@@ -1,13 +1,9 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
-import { chromium, type BrowserContext, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { getDetailedAdblockEngine } from "./adblock-engine";
 import { partyKey } from "./domain-utils";
-import {
-  collectFingerprintObservationsWithCoverage,
-  fingerprintObserverInitScript
-} from "./fingerprint-observer";
 import {
   evaluateFailOnRulesV3,
   formatDiffMarkdownV3,
@@ -2061,47 +2057,59 @@ test("listener attribution loss alone leaves v3 fingerprinting complete, while c
   });
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const observerBrowser = await chromium.launch({ headless: true });
-  t.after(async () => {
-    await observerBrowser.close();
-    await closeSharedBrowserV3();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  });
   const addr = server.address();
   assert.ok(addr && typeof addr !== "string");
 
-  // Directly verify the listener fixture actually triggered listenerAttributionLostFrames === 1
-  // so the complete-status assertion below cannot pass vacuously.
-  const verifyObserverFlags = async (urlPath: string) => {
-    const ctx = await observerBrowser.newContext();
-    try {
-      await ctx.addInitScript(fingerprintObserverInitScript);
-      const page = await ctx.newPage();
-      await page.goto(`http://127.0.0.1:${addr.port}${urlPath}`, { waitUntil: "load" });
-      await page.waitForTimeout(250);
-      return await collectFingerprintObservationsWithCoverage(page.frames());
-    } finally {
-      await ctx.close();
-    }
+  // Capture the exact observer snapshots read by scanSiteV3 itself (no separate
+  // observer run) while preserving acquireSharedBrowser()'s DevTools channel.
+  type CapturedSnapshot = {
+    listenerAttributionLost?: boolean;
+    canvasEvidenceBounded?: boolean;
+    canvasFontEvidenceBounded?: boolean;
   };
+  let capturedSnapshots: CapturedSnapshot[] = [];
+  await closeSharedBrowserV3();
+  const originalLaunch = chromium.launch.bind(chromium);
+  chromium.launch = (async (options?: Parameters<typeof chromium.launch>[0]) => {
+    const launched = await originalLaunch(options);
+    const origNewContext = launched.newContext.bind(launched);
+    launched.newContext = async (...args: Parameters<Browser["newContext"]>) => {
+      const ctx = await origNewContext(...args);
+      const origNewPage = ctx.newPage.bind(ctx);
+      ctx.newPage = async () => {
+        const page = await origNewPage();
+        const wrappedFrames = new WeakSet<object>();
+        const wrapFrame = (frame: ReturnType<typeof page.mainFrame>) => {
+          if (wrappedFrames.has(frame)) return frame;
+          wrappedFrames.add(frame);
+          const origEval = frame.evaluate.bind(frame);
+          frame.evaluate = (async (pageFunction: unknown, arg?: unknown) => {
+            const value = await origEval(pageFunction as never, arg as never);
+            if (String(pageFunction).includes("__siteBehaviorLabFingerprintSnapshot") && value) {
+              const parsed = (typeof value === "string" ? JSON.parse(value) : value) as CapturedSnapshot;
+              capturedSnapshots.push(parsed);
+            }
+            return value;
+          }) as typeof frame.evaluate;
+          return frame;
+        };
+        const origFrames = page.frames.bind(page);
+        page.frames = () => origFrames().map(wrapFrame);
+        const origMainFrame = page.mainFrame.bind(page);
+        page.mainFrame = () => wrapFrame(origMainFrame());
+        return page;
+      };
+      return ctx;
+    };
+    return launched;
+  }) as typeof chromium.launch;
+  t.after(async () => {
+    chromium.launch = originalLaunch;
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
 
-  const directListenerObs = await verifyObserverFlags("/");
-  assert.equal(
-    directListenerObs.listenerAttributionLostFrames,
-    1,
-    `listener fixture must actually set listenerAttributionLostFrames=1, got ${JSON.stringify({
-      listenerAttributionLostFrames: directListenerObs.listenerAttributionLostFrames,
-      canvasEvidenceBoundedFrames: directListenerObs.canvasEvidenceBoundedFrames,
-      canvasFontEvidenceBoundedFrames: directListenerObs.canvasFontEvidenceBoundedFrames
-    })}`
-  );
-  assert.equal(directListenerObs.canvasEvidenceBoundedFrames, 0);
-  assert.equal(directListenerObs.canvasFontEvidenceBoundedFrames, 0);
-
-  const directBothCanvasObs = await verifyObserverFlags("/both-canvas-bounds");
-  assert.equal(directBothCanvasObs.canvasEvidenceBoundedFrames, 1, "fixture must trip canvasEvidenceBounded in main frame");
-  assert.equal(directBothCanvasObs.canvasFontEvidenceBoundedFrames, 1, "fixture must trip canvasFontEvidenceBounded in main frame");
-
+  capturedSnapshots = [];
   const listenerOnlyReport = await scanSiteV3(
     {
       url: `http://127.0.0.1:${addr.port}/`,
@@ -2109,7 +2117,20 @@ test("listener attribution loss alone leaves v3 fingerprinting complete, while c
       activeInputProbe: false,
       policyCheck: false
     },
-    { allowLoopbackFixture: true, passiveDwellMs: 350, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 350,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  assert.ok(
+    capturedSnapshots.some((s) => s.listenerAttributionLost === true),
+    `scanner run on listener fixture must observe listenerAttributionLost=true, got ${JSON.stringify(capturedSnapshots)}`
+  );
+  assert.equal(
+    capturedSnapshots.some((s) => s.canvasEvidenceBounded === true || s.canvasFontEvidenceBounded === true),
+    false,
+    "listener fixture must not trip canvas bounds"
   );
   assert.equal(
     listenerOnlyReport.leadArm.probes.fingerprinting.status,
@@ -2117,6 +2138,7 @@ test("listener attribution loss alone leaves v3 fingerprinting complete, while c
     `listener attribution loss alone must leave v3 fingerprinting complete, got ${JSON.stringify(listenerOnlyReport.leadArm.probes.fingerprinting)}`
   );
 
+  capturedSnapshots = [];
   const canvasBoundedReport = await scanSiteV3(
     {
       url: `http://127.0.0.1:${addr.port}/canvas-bounded`,
@@ -2124,7 +2146,11 @@ test("listener attribution loss alone leaves v3 fingerprinting complete, while c
       activeInputProbe: false,
       policyCheck: false
     },
-    { allowLoopbackFixture: true, passiveDwellMs: 350, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 350,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
   );
   assert.equal(
     canvasBoundedReport.leadArm.probes.fingerprinting.status,
@@ -2134,6 +2160,7 @@ test("listener attribution loss alone leaves v3 fingerprinting complete, while c
   assert.equal(canvasBoundedReport.leadArm.probes.fingerprinting.reason, "observer-summary-withheld");
   assert.equal(canvasBoundedReport.leadArm.probes.fingerprinting.omittedCount, 1);
 
+  capturedSnapshots = [];
   const bothCanvasBoundsReport = await scanSiteV3(
     {
       url: `http://127.0.0.1:${addr.port}/both-canvas-bounds`,
@@ -2141,7 +2168,15 @@ test("listener attribution loss alone leaves v3 fingerprinting complete, while c
       activeInputProbe: false,
       policyCheck: false
     },
-    { allowLoopbackFixture: true, passiveDwellMs: 350, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 350,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  assert.ok(
+    capturedSnapshots.some((s) => s.canvasEvidenceBounded === true && s.canvasFontEvidenceBounded === true),
+    `scanner run on /both-canvas-bounds must observe both canvas bounds, got ${JSON.stringify(capturedSnapshots)}`
   );
   assert.equal(
     bothCanvasBoundsReport.leadArm.probes.fingerprinting.status,
