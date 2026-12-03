@@ -54,14 +54,6 @@ const DEFAULT_PUBLIC_SEED_URLS = [
   "https://pbskids.org/"
 ];
 
-const FORBIDDEN_SECRET_PATTERNS = [
-  /eyJhbGci[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
-  /AKIA[0-9A-Z]{16}/,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-  /gh[pousr]_[A-Za-z0-9]{20,}/,
-  /sk_live_[A-Za-z0-9]{16,}/
-];
-
 function parseArgs(argv) {
   const urls = [];
   let featured = false;
@@ -98,14 +90,6 @@ function parseArgs(argv) {
   return { urls, featured, publicSeed, limit, region, device, comparisons, outDir, syncRuntime };
 }
 
-function assertNoSecretPatterns(rawJson, domain) {
-  for (const re of FORBIDDEN_SECRET_PATTERNS) {
-    if (re.test(rawJson)) {
-      throw new Error(`Refusing to persist seeded report for ${domain}: matched forbidden secret pattern ${re}`);
-    }
-  }
-}
-
 async function resolveTargets(opts) {
   const targets = [...opts.urls];
   if (targets.length > 0) return targets.slice(0, opts.limit);
@@ -126,9 +110,7 @@ async function runPublicSeed(opts, modules, targets) {
     scanSiteV3,
     closeSharedBrowserV3,
     dispatchScanV3,
-    redactScanReportV3,
-    assertNoUnredactedSecretsV3,
-    validateScanReportV3,
+    serializePublicSeedReportV3,
     extractAllArmEntitiesV3,
     openNodeSqliteReportIndex,
     reportBlobKeyV3,
@@ -174,15 +156,7 @@ async function runPublicSeed(opts, modules, targets) {
           continue;
         }
 
-        const clean = redactScanReportV3(rawReport);
-        assertNoUnredactedSecretsV3(clean);
-        const schemaIssues = validateScanReportV3(clean);
-        if (schemaIssues.length > 0) {
-          throw new Error(`Schema validation failed: ${schemaIssues.join("; ")}`);
-        }
-
-        const serialized = JSON.stringify(clean);
-        assertNoSecretPatterns(serialized, clean.canonicalDomain);
+        const { report: clean, serialized } = serializePublicSeedReportV3(rawReport);
         const sha256 = createHash("sha256").update(serialized, "utf8").digest("hex");
 
         await memIndex.indexReport(clean, {
@@ -351,11 +325,10 @@ async function main() {
   const { dispatchScanV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/runtime/worker-dispatch.js"));
   const { saveReportV3, reportBlobKeyV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/storage/blob-store.js"));
   const { openNodeSqliteReportIndex } = require(path.join(ROOT, ".unit-test-dist/lib/v3/storage/report-index.js"));
-  const { redactScanReportV3, assertNoUnredactedSecretsV3 } = require(path.join(
+  const { serializePublicSeedReportV3 } = require(path.join(
     ROOT,
     ".unit-test-dist/lib/v3/redaction.js"
   ));
-  const { validateScanReportV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/schema.js"));
   const { extractAllArmEntitiesV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/scanner/summary.js"));
 
   if (opts.publicSeed) {
@@ -365,9 +338,7 @@ async function main() {
         scanSiteV3,
         closeSharedBrowserV3,
         dispatchScanV3,
-        redactScanReportV3,
-        assertNoUnredactedSecretsV3,
-        validateScanReportV3,
+        serializePublicSeedReportV3,
         extractAllArmEntitiesV3,
         openNodeSqliteReportIndex,
         reportBlobKeyV3,

@@ -7,12 +7,14 @@
  */
 
 import { sha256Hex } from "../sha256";
-import type {
-  CallStackFrameV3,
-  NetworkRequestV3,
-  ScanArmV3,
-  ScanReportV3,
-  WebSocketRecordV3
+import { toPublicScanReportV3 } from "./public-report";
+import {
+  validateScanReportV3,
+  type CallStackFrameV3,
+  type NetworkRequestV3,
+  type ScanArmV3,
+  type ScanReportV3,
+  type WebSocketRecordV3
 } from "./schema";
 
 const EMAIL_IN_PATH = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
@@ -398,4 +400,37 @@ export function assertNoUnredactedSecretsV3(report: ScanReportV3, sentinels: rea
       }
     }
   }
+}
+
+export const FORBIDDEN_SEED_SECRET_PATTERNS_V3: readonly RegExp[] = [
+  /eyJhbGci[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/,
+  /AKIA[0-9A-Z]{16}/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /gh[pousr]_[A-Za-z0-9]{20,}/,
+  /sk_live_[A-Za-z0-9]{16,}/
+];
+
+/**
+ * Turn a raw `ScanReportV3` into the verified, redacted public-view JSON bytes
+ * suitable for static committed seeds under `public/v3/reports/<reportId>.json`.
+ */
+export function serializePublicSeedReportV3(rawReport: ScanReportV3): {
+  report: ScanReportV3;
+  serialized: string;
+} {
+  const clean = redactScanReportV3(toPublicScanReportV3(rawReport));
+  assertNoUnredactedSecretsV3(clean);
+  const schemaIssues = validateScanReportV3(clean);
+  if (schemaIssues.length > 0) {
+    throw new Error(`Schema validation failed: ${schemaIssues.join("; ")}`);
+  }
+  const serialized = JSON.stringify(clean);
+  for (const re of FORBIDDEN_SEED_SECRET_PATTERNS_V3) {
+    if (re.test(serialized)) {
+      throw new Error(
+        `Refusing to persist seeded report for ${clean.canonicalDomain}: matched forbidden secret pattern ${re}`
+      );
+    }
+  }
+  return { report: clean, serialized };
 }

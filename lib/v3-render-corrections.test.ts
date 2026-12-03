@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -11,6 +11,7 @@ import { diffToSarifV3, reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { buildFingerprintInitScriptV3 } from "./v3/probes/fingerprint-probe";
 import { toPublicScanReportV3 } from "./v3/public-report";
+import { redactScanReportV3, serializePublicSeedReportV3 } from "./v3/redaction";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
@@ -273,11 +274,17 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
 // hides a field there: the committed files themselves must carry none of the
 // removed score fields, and each must still match its manifest entry so cold
 // starts hydrate it.
-test("committed public/v3 seed files match their manifest, validate, and carry no removed score fields", async () => {
-  const seedDir = path.join(process.cwd(), "public", "v3");
+async function verifyCommittedSeedDirV3(seedDir: string): Promise<string[]> {
   const manifest = JSON.parse(await readFile(path.join(seedDir, "manifest.json"), "utf8")) as {
     schemaVersion: number;
-    reports: { reportId: string; file: string; sha256: string; bytes: number }[];
+    reports: {
+      reportId: string;
+      canonicalDomain?: string;
+      scannedAt?: string;
+      file: string;
+      sha256: string;
+      bytes: number;
+    }[];
   };
   assert.equal(manifest.schemaVersion, 1);
   assert.ok(Array.isArray(manifest.reports) && manifest.reports.length > 0, "the manifest must list at least one report");
@@ -298,7 +305,17 @@ test("committed public/v3 seed files match their manifest, validate, and carry n
   };
 
   const listed = new Set<string>();
+  const seenReportIds = new Set<string>();
+  const seenFiles = new Set<string>();
   for (const entry of manifest.reports) {
+    if (seenReportIds.has(entry.reportId)) {
+      problems.push(`${entry.reportId}: duplicate reportId in manifest`);
+    }
+    seenReportIds.add(entry.reportId);
+    if (seenFiles.has(entry.file)) {
+      problems.push(`${entry.file}: duplicate file in manifest`);
+    }
+    seenFiles.add(entry.file);
     if (entry.file !== `reports/${entry.reportId}.json`) problems.push(`${entry.reportId}: file ${entry.file}`);
     listed.add(`${entry.reportId}.json`);
     const text = await readFile(path.join(seedDir, "reports", `${entry.reportId}.json`), "utf8");
@@ -306,6 +323,12 @@ test("committed public/v3 seed files match their manifest, validate, and carry n
     if (Buffer.byteLength(text, "utf8") !== entry.bytes) problems.push(`${entry.file}: bytes`);
     const report = JSON.parse(text) as ScanReportV3;
     if (report.reportId !== entry.reportId) problems.push(`${entry.file}: reportId`);
+    if (entry.canonicalDomain !== report.canonicalDomain) {
+      problems.push(`${entry.file}: canonicalDomain (${String(entry.canonicalDomain)} !== ${report.canonicalDomain})`);
+    }
+    if (entry.scannedAt !== report.scannedAt) {
+      problems.push(`${entry.file}: scannedAt (${String(entry.scannedAt)} !== ${report.scannedAt})`);
+    }
     if (validateScanReportV3(report).length > 0) problems.push(`${entry.file}: schema`);
     walk(report, entry.file);
     for (const highlight of report.highlights ?? []) {
@@ -317,7 +340,11 @@ test("committed public/v3 seed files match their manifest, validate, and carry n
   for (const name of await readdir(path.join(seedDir, "reports"))) {
     if (name.endsWith(".json") && !listed.has(name)) problems.push(`reports/${name}: not in the manifest`);
   }
-  assert.deepEqual(problems, []);
+  return problems;
+}
+
+test("committed public/v3 seed files match their manifest, validate, and carry no removed score fields", async () => {
+  assert.deepEqual(await verifyCommittedSeedDirV3(path.join(process.cwd(), "public", "v3")), []);
 });
 
 test("PDF cache key includes renderer version so stale pre-fix cached PDFs are not served", async (t) => {
@@ -5086,4 +5113,95 @@ test("list-change diff with empty network list and list-only entity in topEntiti
   const diff = diffScanReportsV3(prev, curr);
   assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
   assert.deepEqual(diff.entitiesAdded, [], "list-only entity in topEntities fallback must not be reported as added on list change");
+});
+
+test("serializePublicSeedReportV3 produces a public-view fixed point and refuses secret patterns", () => {
+  const raw = makeLegacyStoredReportV3();
+  const { report, serialized } = serializePublicSeedReportV3(raw);
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.equal(serialized.includes("darkPatternScore"), false, "serialized seed must drop legacy score fields");
+
+  // Fixed point: projecting and redacting again produces identical bytes.
+  const reprojected = redactScanReportV3(toPublicScanReportV3(JSON.parse(serialized) as ScanReportV3));
+  assert.equal(JSON.stringify(reprojected), serialized, "seed report bytes must be a public-view fixed point");
+
+  // Refuses a report carrying a secret pattern.
+  const leaky = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000001" });
+  leaky.leadArm.beacons = [
+    {
+      platform: "Custom",
+      product: "Custom",
+      format: "generic",
+      endpointHost: "collect.example.test",
+      firstPartyEndpoint: false,
+      serverSideTagging: false,
+      phases: ["passive-load"],
+      events: [["AKIA", "IOSFODNN7EXAMPLE"].join("")],
+      scrollDepths: [],
+      consentModeSignals: [],
+      identifierCategories: [],
+      requests: 1,
+      complete: true
+    }
+  ];
+  assert.throws(() => serializePublicSeedReportV3(leaky), /forbidden secret pattern/i);
+});
+
+test("committed seed guard refuses duplicate manifest entries and manifest scannedAt or canonicalDomain mismatches", async (t) => {
+  const scratchDir = await mkdtemp(path.join(tmpdir(), "sbl-v3-seed-guard-"));
+  t.after(async () => {
+    await rm(scratchDir, { recursive: true, force: true });
+  });
+  await cp(path.join(process.cwd(), "public", "v3"), scratchDir, { recursive: true });
+  const manifestPath = path.join(scratchDir, "manifest.json");
+  const originalManifestText = await readFile(manifestPath, "utf8");
+  const originalManifest = JSON.parse(originalManifestText) as {
+    schemaVersion: number;
+    generatedAt: string;
+    reports: Array<Record<string, unknown>>;
+  };
+
+  // 1. Duplicating a manifest entry must be refused.
+  const dupManifest = {
+    ...originalManifest,
+    reports: [...originalManifest.reports, { ...originalManifest.reports[0] }]
+  };
+  await writeFile(manifestPath, JSON.stringify(dupManifest, null, 2), "utf8");
+  const dupProblems = await verifyCommittedSeedDirV3(scratchDir);
+  assert.ok(
+    dupProblems.some((p) => /duplicate/i.test(p)),
+    `guard must refuse duplicate manifest entries, got ${JSON.stringify(dupProblems)}`
+  );
+
+  // 2. Mismatched scannedAt must be refused.
+  const badScannedAtManifest = {
+    ...originalManifest,
+    reports: originalManifest.reports.map((entry, idx) =>
+      idx === 0 ? { ...entry, scannedAt: "1999-01-01T00:00:00.000Z" } : entry
+    )
+  };
+  await writeFile(manifestPath, JSON.stringify(badScannedAtManifest, null, 2), "utf8");
+  const scannedAtProblems = await verifyCommittedSeedDirV3(scratchDir);
+  assert.ok(
+    scannedAtProblems.some((p) => /scannedAt/i.test(p)),
+    `guard must refuse mismatched scannedAt, got ${JSON.stringify(scannedAtProblems)}`
+  );
+
+  // 3. Mismatched canonicalDomain must be refused.
+  const badDomainManifest = {
+    ...originalManifest,
+    reports: originalManifest.reports.map((entry, idx) =>
+      idx === 0 ? { ...entry, canonicalDomain: "other-domain.example" } : entry
+    )
+  };
+  await writeFile(manifestPath, JSON.stringify(badDomainManifest, null, 2), "utf8");
+  const domainProblems = await verifyCommittedSeedDirV3(scratchDir);
+  assert.ok(
+    domainProblems.some((p) => /canonicalDomain/i.test(p)),
+    `guard must refuse mismatched canonicalDomain, got ${JSON.stringify(domainProblems)}`
+  );
+
+  // Restore scratch manifest and confirm clean pass.
+  await writeFile(manifestPath, originalManifestText, "utf8");
+  assert.deepEqual(await verifyCommittedSeedDirV3(scratchDir), []);
 });
