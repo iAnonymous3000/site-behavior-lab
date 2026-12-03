@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -517,4 +517,45 @@ test("every CI Node job verifies the exact reviewed Node and npm runtime", () =>
   assert.equal((workflow.match(/node-version: 24\.14\.1/g) ?? []).length, setupCount);
   assert.equal((workflow.match(/test "\$\(node --version\)" = "v24\.14\.1"/g) ?? []).length, setupCount);
   assert.equal((workflow.match(/test "\$\(npm --version\)" = "11\.11\.0"/g) ?? []).length, setupCount);
+});
+
+// @typescript/typescript6 brings @typescript/old (TypeScript 6), and npm links
+// its tsc into node_modules/.bin ahead of TypeScript 7's, so a bare `tsc` or
+// `npx tsc` runs TypeScript 6 and passes silently. Every compile must name the
+// TypeScript 7 compiler by its path.
+test("every TypeScript compile runs the TypeScript 7 compiler by path, never the tsc shortcut", () => {
+  const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+  const bare = /(?:^|[\s&;|(])(?:npx\s+)?tsc(?=\s)/;
+  const binLink = /\.bin["'`]?\s*,\s*["'`](?:tsc|tsc\.cmd)["'`]|\.bin\/tsc\b/;
+  const isComment = (line: string) => /^\s*(?:#|\/\/|\*|\/\*)/.test(line);
+  const offenders: string[] = [];
+
+  const scripts = (JSON.parse(read("package.json")) as { scripts: Record<string, string> }).scripts;
+  assert.ok(Object.keys(scripts).length > 20, "the package scripts are read");
+  assert.ok(scripts.typecheck.includes("node node_modules/typescript/bin/tsc"), "typecheck names the TypeScript 7 compiler");
+  for (const [name, command] of Object.entries(scripts)) {
+    if (bare.test(command)) offenders.push(`package.json scripts.${name}`);
+  }
+
+  const workflowDir = ".github/workflows";
+  const workflows = readdirSync(path.join(process.cwd(), workflowDir)).filter((file) => /\.ya?ml$/.test(file));
+  assert.ok(workflows.includes("ci.yml"), "the workflows are read");
+  for (const file of [...workflows.map((name) => `${workflowDir}/${name}`), "action.yml"]) {
+    read(file).split("\n").forEach((line, index) => {
+      if (!isComment(line) && bare.test(line)) offenders.push(`${file}:${index + 1}`);
+    });
+  }
+
+  const codeFiles = [
+    ...readdirSync(path.join(process.cwd(), "bin")).map((name) => `bin/${name}`),
+    ...readdirSync(path.join(process.cwd(), "scripts")).map((name) => `scripts/${name}`)
+  ].filter((file) => /\.(?:mjs|cjs|js)$/.test(file) && !/\.test\.(?:mjs|cjs|js)$/.test(file));
+  assert.ok(codeFiles.includes("bin/sbl.mjs"), "the command-line launcher is read");
+  for (const file of codeFiles) {
+    read(file).split("\n").forEach((line, index) => {
+      if (!isComment(line) && binLink.test(line)) offenders.push(`${file}:${index + 1}`);
+    });
+  }
+
+  assert.deepEqual(offenders, [], "a compile reaches the tsc shortcut, which is TypeScript 6");
 });
