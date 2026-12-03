@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
+import { runCnameProbeV3 } from "./v3/probes/cname-probe";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import {
   applyArmDeadlineSweepV3,
@@ -11,7 +12,7 @@ import {
   runScanArmV3
 } from "./v3/scanner/run-arm";
 import { buildReportHighlightsV3 } from "./v3/scanner/summary";
-import { validateScanReportV3 } from "./v3/schema";
+import { validateScanReportV3, type NetworkRequestV3 } from "./v3/schema";
 
 const NO_CNAME = async () => ({ chain: [], terminated: true });
 
@@ -1233,4 +1234,60 @@ test("applyArmDeadlineSweepV3 turns complete probes into arm-deadline-exceeded w
     policy: { status: "unavailable", reason: "no-policy-link-found" },
     adblockLists: { status: "partial", reason: "arm-deadline-exceeded" }
   });
+});
+
+test("runCnameProbeV3 bounds lookups by deadlineAtMs and returns omitted count when resolver never settles", async () => {
+  const req: NetworkRequestV3 = {
+    id: 1,
+    phase: "passive-load",
+    url: "https://metrics.shop.example/collect",
+    domain: "metrics.shop.example",
+    registrableDomain: "shop.example",
+    method: "GET",
+    resourceType: "fetch",
+    status: 200,
+    thirdParty: false,
+    protocol: "h2",
+    encodedBytes: 100,
+    startedAtMs: 10,
+    durationMs: 5,
+    redirectChain: [],
+    requestHeaders: {},
+    responseHeaders: {},
+    entity: null,
+    shields: {
+      matched: false,
+      shouldBlockStandard: false,
+      shouldBlockAggressive: false,
+      blocked: false,
+      rule: null,
+      list: null,
+      exception: null,
+      redirect: null,
+      rewrittenUrl: null,
+      important: false
+    },
+    initiator: { type: "script", scriptDomain: "shop.example", callStack: [] }
+  };
+
+  const startedAt = Date.now();
+  const sentinel = Symbol("hung");
+  const probePromise = runCnameProbeV3([req], "shop.example", {
+    registrableDomain: () => "shop.example",
+    resolveCnameChain: () => new Promise(() => {}),
+    deadlineAtMs: startedAt + 80
+  });
+  let guardTimer: ReturnType<typeof setTimeout> | undefined;
+  const result = await Promise.race([
+    probePromise,
+    new Promise<typeof sentinel>((resolve) => {
+      guardTimer = setTimeout(() => resolve(sentinel), 500);
+      guardTimer.unref?.();
+    })
+  ]);
+  if (guardTimer) clearTimeout(guardTimer);
+  assert.notEqual(result, sentinel, "runCnameProbeV3 must return within deadlineAtMs even when resolver never settles");
+  const outcome = result as Exclude<typeof result, typeof sentinel>;
+  assert.ok(outcome.omittedCandidateCount > 0, `expected omittedCandidateCount > 0, got ${outcome.omittedCandidateCount}`);
+  assert.equal(outcome.timedOut, true);
 });
