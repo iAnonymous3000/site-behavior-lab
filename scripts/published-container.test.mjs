@@ -291,6 +291,9 @@ test("deployment verifies signatures before invoking Wrangler and generates only
     mkdirSync(path.join(root, "scripts"));
     mkdirSync(path.join(root, "node_modules/wrangler/bin"), { recursive: true });
     symlinkSync(path.resolve("node_modules/typescript"), path.join(root, "node_modules/typescript"));
+    // The compiler API deploy-container.mjs parses the config with (TypeScript 7 has none).
+    mkdirSync(path.join(root, "node_modules/@typescript"));
+    symlinkSync(path.resolve("node_modules/@typescript/typescript6"), path.join(root, "node_modules/@typescript/typescript6"));
     for (const script of ["deploy-container.mjs", "published-container-lib.mjs", "production-ci-lib.mjs", "verify-required-ci-jobs.mjs", "measurement-candidate-build-proof.mjs"]) {
       copyFileSync(path.join("scripts", script), path.join(root, "scripts", script));
     }

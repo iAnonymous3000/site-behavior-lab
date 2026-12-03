@@ -4,7 +4,7 @@ import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Log, LogLevel, Miniflare } from "miniflare";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { ATTEMPT_ONE, freshDirectory, handEntryText, runnerActorText, sha256OfText } from "./log-fixture";
 
 /**

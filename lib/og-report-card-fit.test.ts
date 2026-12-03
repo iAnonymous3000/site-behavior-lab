@@ -6,7 +6,7 @@ import { Script } from "node:vm";
 import { inflateSync } from "node:zlib";
 import { ImageResponse } from "next/og";
 import { createElement } from "react";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { readStoredScanReport } from "./scan-report-reader";
 import { toReportView } from "./scan-report-view";
 import type { ReportView } from "./scan-report-views";

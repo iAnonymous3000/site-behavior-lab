@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { before, test } from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { assertCaughtBy, holds, loadVariant, type SourceEdit } from "../../lib/finite-check";
 import type { Actor } from "../core/actor";
 import * as aggregates from "../core/aggregates";

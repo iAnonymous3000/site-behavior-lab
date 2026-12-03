@@ -99,7 +99,7 @@ jobs:
           --out "$RUNNER_TEMP/sbl_trust_kernel_wasm.wasm"
 
       - name: Compile the TypeScript reference
-        run: npx tsc -p tsconfig.test.json
+        run: node node_modules/typescript/bin/tsc -p tsconfig.test.json
 
       - name: Compare the address kernel with the TypeScript reference
         run: >-

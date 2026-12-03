@@ -5,7 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test, { after } from "node:test";
 import { initFixtureRepo, runFixtureGit } from "./git-fixture";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const ROOT = process.cwd();
 const FIXTURE_ROOT = mkdtempSync(path.join(tmpdir(), "site-behavior-lab-container-deploy-"));

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import {
   AUDIENCE,
   base64url,

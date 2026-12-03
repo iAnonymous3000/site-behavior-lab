@@ -2,7 +2,11 @@
 // each failing the build:
 // 1. The commit's package-lock.json holds, for each of the six packages installed before this step,
 //    the same entry as this folder's lockfile (version, resolved, integrity). So the image runs the
-//    scanner on the packages that commit pins, or does not build.
+//    scanner on the packages that commit pins, or does not build. The TypeScript here is the one
+//    with the compiler API: since TypeScript 7 (which has none) the commit's node_modules/typescript
+//    is the native compiler, and its API compiler is TypeScript 6, under the alias
+//    node_modules/@typescript/old that @typescript/typescript6 loads. This folder installs that same
+//    tarball as plain typescript, so the step compares the two entries.
 // 2. Walks the static import graph from ROOTS and transpiles each module on its own
 //    (ts.transpileModule: no type check and no resolution; the repository sets isolatedModules, so a
 //    per-file transpile is what it allows) to CommonJS under dist/, as the repository's test build
@@ -19,10 +23,12 @@ const fail = (message) => { console.error(`check-and-transpile: ${message}`); pr
 
 const own = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8")).packages;
 const commit = JSON.parse(fs.readFileSync(path.join(root, "commit-package-lock.json"), "utf8")).packages;
+const COMMIT_KEY = { typescript: "node_modules/@typescript/old" };
 for (const name of ["playwright", "playwright-core", "tldts", "tldts-core", "undici", "typescript"]) {
   const key = `node_modules/${name}`;
+  const commitKey = COMMIT_KEY[name] ?? key;
   for (const field of ["version", "resolved", "integrity"]) {
-    if (!commit[key] || commit[key][field] !== own[key][field]) fail(`${key} ${field}: the commit pins ${commit[key]?.[field]}, the image ${own[key][field]}`);
+    if (!commit[commitKey] || commit[commitKey][field] !== own[key][field]) fail(`${commitKey} ${field}: the commit pins ${commit[commitKey]?.[field]}, the image ${own[key][field]}`);
   }
 }
 

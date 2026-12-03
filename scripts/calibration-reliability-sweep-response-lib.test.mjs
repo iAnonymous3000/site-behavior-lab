@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import {
   EXPECTED_EVIDENCE_FAMILIES,
   SWEEP_ROW_ANSWERS,

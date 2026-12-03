@@ -337,8 +337,10 @@ async function main() {
   }
 
   // Compile TypeScript sources once into .unit-test-dist so Node executes the exact v3 scanner.
-  const tscBin = path.join(ROOT, "node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
-  execFileSync(tscBin, ["-p", "tsconfig.test.json"], {
+  // The TypeScript 7 compiler, by path: node_modules/.bin/tsc is TypeScript 6
+  // (@typescript/old, under @typescript/typescript6, links its tsc first).
+  const tscBin = path.join(ROOT, "node_modules", "typescript", "bin", "tsc");
+  execFileSync(process.execPath, [tscBin, "-p", "tsconfig.test.json"], {
     cwd: ROOT,
     stdio: "inherit"
   });

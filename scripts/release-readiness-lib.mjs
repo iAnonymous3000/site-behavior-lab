@@ -32,7 +32,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import {
   parseCanonicalRunnerDestructionReceiptBytes,
   runnerDestructionEnvironmentDigest,

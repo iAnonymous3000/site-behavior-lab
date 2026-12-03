@@ -118,7 +118,7 @@ jobs:
       - name: Validate manifest digests, schema, and redaction before copying into public/v3
         run: |
           set -euo pipefail
-          npx tsc -p tsconfig.test.json
+          node node_modules/typescript/bin/tsc -p tsconfig.test.json
           node - <<'NODE'
           const crypto = require("node:crypto");
           const fs = require("node:fs");

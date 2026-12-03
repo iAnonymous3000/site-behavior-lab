@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { assertPublicHttpUrlShape } from "../../lib/url-safety";
 import { HANDLER_HOST, HANDLER_ORIGIN } from "../core/case-container";
 import { isHandlerProps, readBounded, RUNNER_CALL_CAPS, RUNNER_CALL_HEADER, RUNNER_CASE_HEADER, RUNNER_TOKEN_HEADER, runnerHandler } from "../core/runner-handler";

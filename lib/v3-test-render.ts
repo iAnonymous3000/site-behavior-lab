@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 const rootDir = __dirname.endsWith(path.join(".unit-test-dist", "lib"))
   ? path.resolve(__dirname, "..", "..")

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { Script } from "node:vm";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 import { frozenReportView } from "./pinned-reports";
 import { shieldsRunMeasurement } from "./report-insights";
 import { buildReportHeadline, type ReportHeadline } from "./report-headline";

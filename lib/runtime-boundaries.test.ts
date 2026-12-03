@@ -3,7 +3,7 @@ import { builtinModules } from "node:module";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
-import ts from "typescript";
+import ts from "@typescript/typescript6";
 
 type RuntimeBoundary = {
   name: string;

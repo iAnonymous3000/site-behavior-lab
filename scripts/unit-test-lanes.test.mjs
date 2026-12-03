@@ -146,7 +146,7 @@ test("test:unit runs every compiled lib test exactly once, through the lanes, be
   const lanes = "node scripts/unit-test-lanes.mjs --alongside 'npm run test:corpus-overview' .unit-test-dist/lib/*.test.js";
   assert.equal(testUnit.split(".unit-test-dist/lib/*.test.js").length - 1, 1, "the lib glob must run exactly once");
   assert.equal(testUnit.split("npm run test:corpus-overview").length - 1, 1, "corpus-overview must run exactly once");
-  const compile = testUnit.indexOf("rm -rf .unit-test-dist && tsc -p tsconfig.test.json && ");
+  const compile = testUnit.indexOf("rm -rf .unit-test-dist && node node_modules/typescript/bin/tsc -p tsconfig.test.json && ");
   const run = testUnit.indexOf(lanes);
   assert.equal(compile, 0, "test:unit must start from a clean compile");
   assert.ok(run > compile, "the lanes must run the freshly compiled tests");

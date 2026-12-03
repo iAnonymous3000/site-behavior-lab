@@ -159,7 +159,7 @@ async function main() {
     let generatedSource = source.replace(PLACEHOLDER, commit)
       .replace(MEASUREMENT_PROOF_PLACEHOLDER, measurementCandidateProof);
     if (publishedImage) {
-      const { parseConfigFileTextToJson } = await import("typescript");
+      const { parseConfigFileTextToJson } = await import("@typescript/typescript6");
       const parsed = parseConfigFileTextToJson(sourcePath, generatedSource);
       if (parsed.error || parsed.config?.name !== "site-behavior-lab-scanner" ||
           parsed.config?.containers?.length !== 1 || parsed.config.containers[0].image !== "./Dockerfile") {
