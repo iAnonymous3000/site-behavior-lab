@@ -5559,3 +5559,16 @@ test("formatArmProbeCountV3 returns Withheld for withheld older-scanner probes a
   unavailable.leadArm.probes.fingerprinting = { status: "unavailable", reason: "probe-disabled" };
   assert.equal(formatArmProbeCountV3(unavailable.leadArm, "fingerprinting", 0), "Unavailable");
 });
+
+test("shields-unavailable highlight names Brave Shields filter lists in plain prose", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.probes.network = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  const highlights = buildReportHighlightsV3(report.leadArm, report.canonicalDomain);
+  const hl = highlights.find((h) => h.id === "shields-unavailable");
+  assert.ok(hl, "expected shields-unavailable highlight");
+  assert.equal(hl.title, "Brave Shields filter-list matching was unavailable for this visit");
+  assert.equal(
+    hl.detail,
+    "The Brave Shields filter lists did not load, so this Brave Shields visit did not run and nothing is reported as absent."
+  );
+});

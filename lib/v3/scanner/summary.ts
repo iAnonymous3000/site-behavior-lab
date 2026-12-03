@@ -399,8 +399,8 @@ export function buildReportHighlightsV3(
       id: "shields-unavailable",
       severity: "info",
       category: "third-parties",
-      title: "Brave Shields filter engine was unavailable for this visit",
-      detail: "The filter engine did not load, so this Shields visit did not run and no comparison or claim of absence is reported."
+      title: "Brave Shields filter-list matching was unavailable for this visit",
+      detail: "The Brave Shields filter lists did not load, so this Brave Shields visit did not run and nothing is reported as absent."
     });
     return highlights;
   }
