@@ -1,158 +1,158 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-02T22:59:12.502Z",
+  "generatedAt": "2026-12-03T00:07:13.020Z",
   "reports": [
     {
-      "reportId": "20261126-f9ad797c40c309e002068ff38d8e3da5",
+      "reportId": "20261130-def626f72509f85d0d91eea0b52d50a2",
       "canonicalDomain": "example.com",
-      "scannedAt": "2026-11-26T10:23:15.461Z",
-      "file": "reports/20261126-f9ad797c40c309e002068ff38d8e3da5.json",
-      "sha256": "e413f4dd6cee292faf7b42366901ee10ea1bf6ca145e936344513efbf1fe1bd1",
-      "bytes": 13853
+      "scannedAt": "2026-11-30T15:19:41.395Z",
+      "file": "reports/20261130-def626f72509f85d0d91eea0b52d50a2.json",
+      "sha256": "99626578e99326419cfd6703e4355415bc62010adb128b8eb007e93a095c3b8b",
+      "bytes": 13803
     },
     {
-      "reportId": "20261126-b953d94941722c5133bdc1332f1aa21e",
+      "reportId": "20261130-eb6af17129f6b6c91e02ff27d4cc9a75",
       "canonicalDomain": "mozilla.org",
-      "scannedAt": "2026-11-26T10:23:22.828Z",
-      "file": "reports/20261126-b953d94941722c5133bdc1332f1aa21e.json",
-      "sha256": "2b6d370a12d0af56f5f6c9cd8ab99aeecd351eb604b61f26cb33ba133ae50510",
-      "bytes": 190123
+      "scannedAt": "2026-11-30T15:19:48.792Z",
+      "file": "reports/20261130-eb6af17129f6b6c91e02ff27d4cc9a75.json",
+      "sha256": "6bdda66544c8058e7b37967b25e6005dbe877f47b314897bebc8be2ade7ccde6",
+      "bytes": 182407
     },
     {
-      "reportId": "20261126-cc052a875553683eb549a234f2d682ef",
+      "reportId": "20261130-bcc52a648b0584b7a7d5d9666ddf3724",
       "canonicalDomain": "wikipedia.org",
-      "scannedAt": "2026-11-26T10:23:27.205Z",
-      "file": "reports/20261126-cc052a875553683eb549a234f2d682ef.json",
-      "sha256": "c6844b1abec7028e196d358246ee5e5225f385cac1f4f71dfd04b8f51edf4fe4",
-      "bytes": 29574
+      "scannedAt": "2026-11-30T15:19:53.264Z",
+      "file": "reports/20261130-bcc52a648b0584b7a7d5d9666ddf3724.json",
+      "sha256": "7c0dc2b7c1f6ba2b980812da5a6268f99b5a1dbf60c78760640793dae125939a",
+      "bytes": 29520
     },
     {
-      "reportId": "20261126-f2ec4a7a4554f5c2b81cff1758292713",
+      "reportId": "20261130-763ce8c5a0785768080da06ec0d5be64",
       "canonicalDomain": "duckduckgo.com",
-      "scannedAt": "2026-11-26T10:23:33.642Z",
-      "file": "reports/20261126-f2ec4a7a4554f5c2b81cff1758292713.json",
-      "sha256": "94adf44e8d86f09bea341e67ec375bf0b1120100601c10e698c610f0fd9e00c2",
-      "bytes": 307336
+      "scannedAt": "2026-11-30T15:20:00.039Z",
+      "file": "reports/20261130-763ce8c5a0785768080da06ec0d5be64.json",
+      "sha256": "60773eec67b048b6a9a81e1d68425bff21118c7052fee0cec452e89e53ed10c5",
+      "bytes": 319893
     },
     {
-      "reportId": "20261126-f4f3bbb47023c1920be54d1be47bb29c",
+      "reportId": "20261130-423d33b7f244c4f4a9cff6f444f0db4c",
       "canonicalDomain": "theguardian.com",
-      "scannedAt": "2026-11-26T10:23:40.303Z",
-      "file": "reports/20261126-f4f3bbb47023c1920be54d1be47bb29c.json",
-      "sha256": "6357e1b4123d61d2661ab703f933f3466290d6b4b310c0e5145308f419613905",
-      "bytes": 611783
+      "scannedAt": "2026-11-30T15:20:10.039Z",
+      "file": "reports/20261130-423d33b7f244c4f4a9cff6f444f0db4c.json",
+      "sha256": "f1cee30df67b1cc2b99e2a1038087ecabf5d8727d035507e78084dca6b9abcba",
+      "bytes": 2204123
     },
     {
-      "reportId": "20261126-471198371b87764e00c40624dd2fd768",
+      "reportId": "20261130-3d0d4153f18f9804a965c928ff027a9b",
       "canonicalDomain": "bbc.com",
-      "scannedAt": "2026-11-26T10:23:47.435Z",
-      "file": "reports/20261126-471198371b87764e00c40624dd2fd768.json",
-      "sha256": "4485635674565ffd008f897d0c3449947c167732f418be7068afb54548e07fc7",
-      "bytes": 906377
+      "scannedAt": "2026-11-30T15:20:18.640Z",
+      "file": "reports/20261130-3d0d4153f18f9804a965c928ff027a9b.json",
+      "sha256": "8094208af9144e68f37ca79ced58d884a5d93c515d2983d7bb25f4b79862bf21",
+      "bytes": 1195310
     },
     {
-      "reportId": "20261126-08566d656dc6db72cc9dc05f0a8941a1",
+      "reportId": "20261130-161eae5d2c5de1f3cb4ac8dbb7cb4144",
       "canonicalDomain": "npr.org",
-      "scannedAt": "2026-11-26T10:23:57.824Z",
-      "file": "reports/20261126-08566d656dc6db72cc9dc05f0a8941a1.json",
-      "sha256": "4f95470edaa82072a8c7fb7efa4384be1497aaf8dc48802531bfeb47b6b2136e",
-      "bytes": 2035989
+      "scannedAt": "2026-11-30T15:20:31.157Z",
+      "file": "reports/20261130-161eae5d2c5de1f3cb4ac8dbb7cb4144.json",
+      "sha256": "38c378dcd387074e8cc4a688e6536fa39d8b6eccc13fef3a5e1d7bfbedc4c295",
+      "bytes": 1761990
     },
     {
-      "reportId": "20261126-9666e5228d009ff2cce798ee3abdbbdf",
+      "reportId": "20261130-532493e2c3865dbf275189e985d39774",
       "canonicalDomain": "usatoday.com",
-      "scannedAt": "2026-11-26T10:24:11.118Z",
-      "file": "reports/20261126-9666e5228d009ff2cce798ee3abdbbdf.json",
-      "sha256": "99d294ee83cc2511a3a93e6aadaf63a67c86b272bc70f76ef1c793c085fc268f",
-      "bytes": 2001899
+      "scannedAt": "2026-11-30T15:21:00.092Z",
+      "file": "reports/20261130-532493e2c3865dbf275189e985d39774.json",
+      "sha256": "3a0ca04d7484608f29ab49660c07a41902fd326802bdf6170c8508a974282bf7",
+      "bytes": 2007177
     },
     {
-      "reportId": "20261126-3d225e053b2d250434eabde46b050aa4",
+      "reportId": "20261130-c09d4a46cb2091ae1d3ed9b4f98e21d0",
       "canonicalDomain": "cnn.com",
-      "scannedAt": "2026-11-26T10:24:18.509Z",
-      "file": "reports/20261126-3d225e053b2d250434eabde46b050aa4.json",
-      "sha256": "64ca7e572113b78f6df1b8015b1b4f18f03236eb9892a93ae789c0d952118b16",
-      "bytes": 294674
+      "scannedAt": "2026-11-30T15:21:04.414Z",
+      "file": "reports/20261130-c09d4a46cb2091ae1d3ed9b4f98e21d0.json",
+      "sha256": "e477efbeb8f5fd259f2e23cb3f031c7cd5923568690288539218c42964935f09",
+      "bytes": 14702
     },
     {
-      "reportId": "20261126-cc6703f461cd775041ba8ff41f152363",
+      "reportId": "20261130-730777b89b14e01d27a437d2496b6b1d",
       "canonicalDomain": "webmd.com",
-      "scannedAt": "2026-11-26T10:24:27.786Z",
-      "file": "reports/20261126-cc6703f461cd775041ba8ff41f152363.json",
-      "sha256": "40cb596ce002f025027f5d419c8c0714c76361b900abf8bedd49c0112115d9b9",
-      "bytes": 2277939
+      "scannedAt": "2026-11-30T15:21:17.341Z",
+      "file": "reports/20261130-730777b89b14e01d27a437d2496b6b1d.json",
+      "sha256": "676dcce9b718cb5187f02333fd9851433d3eadca3726aa3163e7bad724e598eb",
+      "bytes": 2444824
     },
     {
-      "reportId": "20261126-852e7d8c0bd0fe14f01eecda32fef44e",
+      "reportId": "20261130-3bf599e97d81ccbcdc055a6f8cf421b7",
       "canonicalDomain": "healthline.com",
-      "scannedAt": "2026-11-26T10:24:36.238Z",
-      "file": "reports/20261126-852e7d8c0bd0fe14f01eecda32fef44e.json",
-      "sha256": "bbb58f1c78a3c89150abe862549da69b681c41fb54b6448da08769824663f825",
-      "bytes": 1206388
+      "scannedAt": "2026-11-30T15:21:26.939Z",
+      "file": "reports/20261130-3bf599e97d81ccbcdc055a6f8cf421b7.json",
+      "sha256": "28d4cac89eae29416d1269ad3b785f792d25eb81ac9bd4a4e742f74a670fdd81",
+      "bytes": 1167073
     },
     {
-      "reportId": "20261126-c5b4b0805bbeaa84aa1ba141afc45dab",
+      "reportId": "20261130-69069f9d1882896655719c80b24a219b",
       "canonicalDomain": "clevelandclinic.org",
-      "scannedAt": "2026-11-26T10:24:43.965Z",
-      "file": "reports/20261126-c5b4b0805bbeaa84aa1ba141afc45dab.json",
-      "sha256": "128047a733f8d2dafb0e0220126467a0fdef93d2928b1bbe9a10645c275c0f45",
-      "bytes": 281546
+      "scannedAt": "2026-11-30T15:21:35.093Z",
+      "file": "reports/20261130-69069f9d1882896655719c80b24a219b.json",
+      "sha256": "be00797b7056c3fd0c3cadbd63bab5d22fe02b5166fbbb8b26fbb04b4e6bf650",
+      "bytes": 268627
     },
     {
-      "reportId": "20261126-e5abf742fec4d16d4dc7cb865f506fb5",
+      "reportId": "20261130-816b7cf4d537c84dcd45fa7aa393acd0",
       "canonicalDomain": "cdc.gov",
-      "scannedAt": "2026-11-26T10:24:51.041Z",
-      "file": "reports/20261126-e5abf742fec4d16d4dc7cb865f506fb5.json",
-      "sha256": "7a77999ceb561a8a8474de27409d712c6b34d16aed84b04b0ee228e8572a91cc",
-      "bytes": 179119
+      "scannedAt": "2026-11-30T15:21:41.862Z",
+      "file": "reports/20261130-816b7cf4d537c84dcd45fa7aa393acd0.json",
+      "sha256": "6fbe1dee2b6da07621d023c1918de92e68d9f5f7f799c30565b38818c9d8c81d",
+      "bytes": 185031
     },
     {
-      "reportId": "20261126-09ca3f4a390e57b404b9b8c36442fd37",
+      "reportId": "20261130-1fd1fe680894ee0b8a5c61a6f5bb25ee",
       "canonicalDomain": "nasa.gov",
-      "scannedAt": "2026-11-26T10:24:57.311Z",
-      "file": "reports/20261126-09ca3f4a390e57b404b9b8c36442fd37.json",
-      "sha256": "5a143e3f80d655144101c3890e9134ea890564bdb7724a65a833f7c0f6f492e6",
-      "bytes": 494803
+      "scannedAt": "2026-11-30T15:21:47.208Z",
+      "file": "reports/20261130-1fd1fe680894ee0b8a5c61a6f5bb25ee.json",
+      "sha256": "5700f5cf82aa0da059152849cbbad7691c4e2a39076e24cd427ebb5280620baa",
+      "bytes": 305562
     },
     {
-      "reportId": "20261126-210f7132ce4d124090e153b240d6c10d",
+      "reportId": "20261130-cae56aaca59ed078795657011ef0229c",
       "canonicalDomain": "weather.gov",
-      "scannedAt": "2026-11-26T10:25:03.936Z",
-      "file": "reports/20261126-210f7132ce4d124090e153b240d6c10d.json",
-      "sha256": "d331eaabdfcd7c55b3e6b46441cb506784d3ee848dfc889e4c62d5f045362bc7",
-      "bytes": 170089
+      "scannedAt": "2026-11-30T15:21:53.699Z",
+      "file": "reports/20261130-cae56aaca59ed078795657011ef0229c.json",
+      "sha256": "25b8472380380c5bdb33dc8533996834b801883742c3e98c933f2342f707e51f",
+      "bytes": 169100
     },
     {
-      "reportId": "20261126-3b86233df9615591cb550016ae758ba5",
+      "reportId": "20261130-1565963ba0b093f393eccaa6d2eeb8c2",
       "canonicalDomain": "medicare.gov",
-      "scannedAt": "2026-11-26T10:25:13.238Z",
-      "file": "reports/20261126-3b86233df9615591cb550016ae758ba5.json",
-      "sha256": "f5fea87e2181b69a60aa63495ef21be721cd2a50b27e6d69a2fe33324b3619a8",
-      "bytes": 1391402
+      "scannedAt": "2026-11-30T15:22:03.466Z",
+      "file": "reports/20261130-1565963ba0b093f393eccaa6d2eeb8c2.json",
+      "sha256": "77e6f8727ef3eaac3b9e34b19c01e8aab9f0106f13964209ea747b2b971ece04",
+      "bytes": 1377302
     },
     {
-      "reportId": "20261126-b9947193b48452be6ffc58287873020a",
+      "reportId": "20261130-794a3b9429367f1bf232ca9897948749",
       "canonicalDomain": "target.com",
-      "scannedAt": "2026-11-26T10:25:24.316Z",
-      "file": "reports/20261126-b9947193b48452be6ffc58287873020a.json",
-      "sha256": "d0e61bd7581e8e3c402cfdd21dad9f1cfdc22c961962fd188763bcca37163e34",
-      "bytes": 1476230
+      "scannedAt": "2026-11-30T15:22:21.744Z",
+      "file": "reports/20261130-794a3b9429367f1bf232ca9897948749.json",
+      "sha256": "e7ac855dd6c110123917139548855d5737a257d895a23b4c170ceb7712b2b543",
+      "bytes": 1560335
     },
     {
-      "reportId": "20261126-3c691114c8728eb97354702a97663910",
+      "reportId": "20261130-cd0d3bd47ead38ee3f2bd3bb618cc179",
       "canonicalDomain": "khanacademy.org",
-      "scannedAt": "2026-11-26T10:25:32.257Z",
-      "file": "reports/20261126-3c691114c8728eb97354702a97663910.json",
-      "sha256": "abb9e6eabda624318e74eff93441884858529336eacdff434b8857cb5aa0d896",
-      "bytes": 1008132
+      "scannedAt": "2026-11-30T15:22:28.312Z",
+      "file": "reports/20261130-cd0d3bd47ead38ee3f2bd3bb618cc179.json",
+      "sha256": "1bd247211310bf0a0512f1590d986afd88222a2b8cead2cc5da5dc0c599aaa49",
+      "bytes": 355989
     },
     {
-      "reportId": "20261126-46c889bfe18df3310f87680a4241107b",
+      "reportId": "20261130-c7873f211716ca2e14d9b2379572c944",
       "canonicalDomain": "pbskids.org",
-      "scannedAt": "2026-11-26T10:25:38.652Z",
-      "file": "reports/20261126-46c889bfe18df3310f87680a4241107b.json",
-      "sha256": "359db54f948ba090e0c8368ef5b68da8a16a3f82ed92e793844906b4c10b6a5e",
-      "bytes": 791594
+      "scannedAt": "2026-11-30T15:22:35.167Z",
+      "file": "reports/20261130-c7873f211716ca2e14d9b2379572c944.json",
+      "sha256": "502e4cf98d8fa0ec2e9dc76c65c31b7777845ae403345d2cabc9fd574a68bc22",
+      "bytes": 787440
     }
   ]
 }
