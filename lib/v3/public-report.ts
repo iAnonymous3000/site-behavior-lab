@@ -163,7 +163,7 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, olderScanner: bool
     httpStatus: arm.httpStatus,
     loadOutcome: arm.loadOutcome,
     durationMs: arm.durationMs,
-    phases: arm.phases,
+    phases: olderScanner ? arm.phases.filter((p) => p.name !== "active-input") : arm.phases,
     probes,
     network: arm.network,
     websockets: arm.websockets,

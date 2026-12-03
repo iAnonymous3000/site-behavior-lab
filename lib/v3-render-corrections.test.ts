@@ -4815,3 +4815,49 @@ test("L17h: the all-known median card names how many known sites had a complete 
   assert.equal(kpiValueForLabelV3(html, "Median 3P Domains"), "5");
   assert.equal(kpiSubForLabelV3(html, /<div class="kpiLabel">Median 3P Domains<\/div>/), "Across 2/3 complete visits");
 });
+
+test("older public view omits typing-test phase status and reason while keeping recorded network phase labels", () => {
+  const older = makeSyntheticReportV3({ reportId: "20261203-c1000000000000000000000000000001" });
+  older.provenance.scannerVersion = "sbl-v3.0.0";
+  older.leadArm.phases = [
+    { name: "passive-load", startedAtMs: 0, endedAtMs: 1_000, status: "completed" },
+    { name: "consent-choice", startedAtMs: 1_000, endedAtMs: 1_500, status: "completed" },
+    { name: "scroll-interaction", startedAtMs: 1_500, endedAtMs: 2_000, status: "completed" },
+    {
+      name: "active-input",
+      startedAtMs: 2_000,
+      endedAtMs: 2_100,
+      status: "skipped",
+      reason: "no-eligible-input-fields"
+    },
+    { name: "policy-check", startedAtMs: 2_100, endedAtMs: 2_500, status: "completed" }
+  ];
+  older.leadArm.network = [
+    {
+      ...older.leadArm.network[0],
+      phase: "active-input"
+    }
+  ];
+
+  const pub = toPublicScanReportV3(older);
+  assert.equal(
+    pub.leadArm.phases.some((p) => p.name === "active-input"),
+    false,
+    "older public view must omit active-input phase status/reason"
+  );
+  assert.equal(
+    JSON.stringify(pub.leadArm.phases).includes("no-eligible-input-fields"),
+    false,
+    "older public view phases must not carry no-eligible-input-fields"
+  );
+  assert.equal(pub.leadArm.network[0].phase, "active-input", "network rows must keep their recorded phase label");
+
+  const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report: older });
+  assertPageMatchV3(pageHtml, /Phases: 4\/4 completed/);
+  assertPageNoMatchV3(pageHtml, /no-eligible-input-fields/);
+  assertPageNoMatchV3(pageHtml, /4\. (?:Active Input Probe|Typing Test)/);
+
+  const pdfHtml = renderReportV3PrintHtml(older);
+  assertPageNoMatchV3(pdfHtml, /no-eligible-input-fields/);
+  assertPageNoMatchV3(pdfHtml, /4\. (?:Active Input Probe|Typing Test)/);
+});
