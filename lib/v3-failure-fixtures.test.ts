@@ -996,6 +996,26 @@ test("resolveFingerprintingProbeCoverageV3 attributes deadline only to time-depe
     { status: "partial", reason: "arm-deadline-exceeded", omittedCount: 2 }
   );
 
+  // Combined: unread worker realm + canvas bound -> names deadline when fired, worker-fingerprinting-unobserved when not fired
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({
+      ...base,
+      unreadWorkerRealms: 2,
+      canvasWithheldFrames: 1,
+      deadlineExceeded: false
+    }),
+    { status: "partial", reason: "worker-fingerprinting-unobserved", omittedCount: 3 }
+  );
+  assert.deepEqual(
+    resolveFingerprintingProbeCoverageV3({
+      ...base,
+      unreadWorkerRealms: 2,
+      canvasWithheldFrames: 1,
+      deadlineExceeded: true
+    }),
+    { status: "partial", reason: "arm-deadline-exceeded", omittedCount: 3 }
+  );
+
   // Combined: service worker + canvas bound (both time-independent -> never names deadline)
   assert.deepEqual(
     resolveFingerprintingProbeCoverageV3({
