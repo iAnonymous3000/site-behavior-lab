@@ -4973,3 +4973,41 @@ test("corpus typing card prints at least when a typed visit has partial typing t
     close();
   }
 });
+
+test("list-change diff drops list-matched CNAME cloak whose catalog target is non-tracking cdn-infra", () => {
+  const prev = makeSyntheticReportV3({
+    reportId: "20261203-c7000000000000000000000000000001",
+    scannedAt: "2026-12-03T01:00:00.000Z"
+  });
+  const curr = makeSyntheticReportV3({
+    reportId: "20261203-c7000000000000000000000000000002",
+    scannedAt: "2026-12-03T02:00:00.000Z"
+  });
+  prev.provenance.engineVersions.filterListsDigest = "lists-digest-old";
+  curr.provenance.engineVersions.filterListsDigest = "lists-digest-new";
+  curr.leadArm.cnameCloaks = [
+    ...curr.leadArm.cnameCloaks,
+    {
+      host: "assets.shop.example",
+      cnameChain: ["d123.cloudfront.net"],
+      targetDomain: "cloudfront.net",
+      entity: {
+        entity: "Amazon CloudFront",
+        parentOrg: "Amazon",
+        category: "cdn-infra",
+        region: "US",
+        matchedDomain: "cloudfront.net",
+        confidence: "cname-uncloaked"
+      },
+      shieldsMatched: true,
+      requestCount: 2
+    }
+  ];
+
+  const diff = diffScanReportsV3(prev, curr);
+  assert.deepEqual(
+    diff.entitiesAdded,
+    [],
+    "cdn-infra catalog cloak kept only by shieldsMatched must not appear as added entity on list change"
+  );
+});

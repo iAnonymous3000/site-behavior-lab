@@ -63,7 +63,10 @@ export function extractAllArmEntitiesV3(input: {
   // Every stored cloak carries confidence "cname-uncloaked", so a cloak whose
   // target only a filter list attributed is told apart by the curated catalog.
   const trackingCnameCloaks = input.excludeListAttributed
-    ? allTrackingCnameCloaks.filter((c) => lookupEntityV3(c.targetDomain) !== null)
+    ? allTrackingCnameCloaks.filter((c) => {
+        const entry = lookupEntityV3(c.targetDomain);
+        return entry !== null && isTrackingCategoryV3(entry.category);
+      })
     : allTrackingCnameCloaks;
   const cloakedHosts = new Set(allTrackingCnameCloaks.map((c) => c.host.toLowerCase()));
   const entities = new Map<
