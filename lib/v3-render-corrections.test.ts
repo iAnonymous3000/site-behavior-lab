@@ -5514,3 +5514,33 @@ test("watch-diff new-cname-cloak alert names first-party subdomains and their tr
   assert.equal(reg.title, "New first-party subdomains delegated by CNAME to tracking hosts (+1)");
   assert.equal(reg.detail, "First-party subdomains and their tracking hosts: metrics.shop.example -> Vendor Analytics.");
 });
+
+test("watch-diff policy-disclosure regression uses plain privacy policy page phrasing", () => {
+  const prev = makeSyntheticReportV3({ reportId: "20261203-e6000000000000000000000000000001" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e6000000000000000000000000000002" });
+  prev.leadArm.policy = {
+    url: "https://shop.example/privacy",
+    language: "en",
+    textLength: 500,
+    fromIframe: false,
+    claims: [],
+    mentionedEntities: ["Google Analytics"],
+    unmentionedEntities: []
+  };
+  curr.leadArm.policy = {
+    url: "https://shop.example/privacy",
+    language: "en",
+    textLength: 500,
+    fromIframe: false,
+    claims: [],
+    mentionedEntities: [],
+    unmentionedEntities: ["Google Analytics", "Meta Pixel"]
+  };
+  const diff = diffScanReportsV3(prev, curr);
+  const reg = diff.regressions.find((r) => r.kind === "policy-disclosure-regression");
+  assert.ok(reg, "expected policy-disclosure-regression alert");
+  assert.equal(
+    reg.title,
+    "More observed tracking companies were not found in the privacy policy page that was read (0 -> 2)"
+  );
+});

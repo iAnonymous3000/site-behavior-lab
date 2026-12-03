@@ -608,7 +608,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       regressions.push({
         kind: "policy-disclosure-regression",
         severity: "medium",
-        title: `Observed tracking companies not found in the policy page that was read grew (${prevUnmentioned} -> ${currUnmentioned})`,
+        title: `More observed tracking companies were not found in the privacy policy page that was read (${prevUnmentioned} -> ${currUnmentioned})`,
         detail: `Not found in the page that was read: ${(current.leadArm.policy?.unmentionedEntities ?? []).slice(0, 6).join(", ")}.`
       });
     }
