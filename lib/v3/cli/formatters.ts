@@ -35,6 +35,7 @@ import {
   isConsentClickTimeUnavailableV3,
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
+  isWithheldOlderScannerProbeV3,
   validateScanReportV3,
   type ScanReportV3
 } from "../schema";
@@ -358,8 +359,9 @@ export function formatReportMarkdownV3(
           ? "Check did not finish"
           : "Check did not run") + consentClickTimeSuffix;
   lines.push(`| Consent controls | ${consentCell} |`);
-  const keystrokeCell =
-    arm.probes.keystrokes.status === "unavailable" || arm.probes.network.status === "unavailable"
+  const keystrokeCell = isWithheldOlderScannerProbeV3(arm.probes.keystrokes)
+    ? "Withheld (older or unrecognized scanner version)"
+    : arm.probes.keystrokes.status === "unavailable" || arm.probes.network.status === "unavailable"
       ? "Unavailable"
       : !measured && arm.loadOutcome !== "timeout"
         ? "Not measured"
@@ -371,7 +373,9 @@ export function formatReportMarkdownV3(
     inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
   );
   const cnameCell = formatArmProbeCountV3(arm, "cname", trackingCnameCloaks.length);
-  const fpCell = formatArmProbeCountV3(arm, "fingerprinting", countElevatedFingerprintKindsV3(arm.fingerprinting));
+  const fpCell = isWithheldOlderScannerProbeV3(arm.probes.fingerprinting)
+    ? "Withheld (older or unrecognized scanner version)"
+    : formatArmProbeCountV3(arm, "fingerprinting", countElevatedFingerprintKindsV3(arm.fingerprinting));
   lines.push(`| Typing test transmissions / CNAME cloaks / Elevated fingerprinting kinds | ${keystrokeCell} / ${cnameCell} / ${fpCell} |`);
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)

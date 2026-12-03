@@ -3954,7 +3954,10 @@ test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing t
   const md = formatReportMarkdownV3(oldRep);
   assert.ok(md.includes(OLDER_SCANNER_WITHHELD_NOTICE_V3), "Markdown must show older-scanner notice");
   assertPageNoMatchV3(md, /contradicted|Save preferences|#save-prefs|leak\.tracker\.example|fp\.tracker\.example|not tested \(0 fields\)/i);
-  assertPageMatchV3(md, /\| Typing test transmissions \/ CNAME cloaks \/ Elevated fingerprinting kinds \| Unavailable \/ 1 \/ Unavailable \|/);
+  assertPageMatchV3(
+    md,
+    /\| Typing test transmissions \/ CNAME cloaks \/ Elevated fingerprinting kinds \| Withheld \(older or unrecognized scanner version\) \/ 1 \/ Withheld \(older or unrecognized scanner version\) \|/
+  );
   assertPageMatchV3(md, /\| Tracking \/ total requests \| \*\*1\*\* \/ 2 \|/);
   assertPageMatchV3(md, /metrics\.shop\.example/);
   assertPageMatchV3(md, /sgtm\.shop\.example/);
@@ -5330,4 +5333,14 @@ test("Markdown and PDF print Consent control detected when a consent control has
   assertPageMatchV3(md, /\| Consent controls \| Consent control detected \(/);
   const pdfHtml = renderReportV3PrintHtml(report);
   assertPageMatchV3(pdfHtml, /<div class="val">Consent control detected<\/div>/);
+});
+
+test("Markdown summary row prints Withheld (older or unrecognized scanner version) for withheld typing and fingerprinting checks", () => {
+  const older = makeSyntheticReportV3();
+  older.provenance.scannerVersion = "sbl-v3.0.0";
+  const md = formatReportMarkdownV3(older);
+  assertPageMatchV3(
+    md,
+    /\| Typing test transmissions \/ CNAME cloaks \/ Elevated fingerprinting kinds \| Withheld \(older or unrecognized scanner version\) \/ 0 \/ Withheld \(older or unrecognized scanner version\) \|/
+  );
 });
