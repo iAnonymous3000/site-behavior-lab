@@ -3437,8 +3437,8 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
       assertPageNoMatchV3(html, /Not measured/, `${name} must not print Not measured over unknown rows`);
       assertPageNoMatchV3(html, /Not tested/, `${name} must not print Not tested over unknown rows`);
       assertPageNoMatchV3(html, /0\/3 complete visits/, `${name} must not blame unknown rows as 0/3 complete`);
-      assertPageMatchV3(html, /0\/1 complete among known-status sites \(2 status unknown\)/);
-      assertPageMatchV3(html, /Tested on 0\/1 known-status sites \(2 status unknown\)/);
+      assertPageMatchV3(html, /0\/1 complete among known-status sites \(2 sites with unknown capture status\)/);
+      assertPageMatchV3(html, /Tested on 0\/1 known-status sites \(2 sites without a current typing test result\)/);
     }
 
     // Add 1 partial-network visit that typed into 1 field with 0 leaks -> counts as tested AND prints "at least 0"!
@@ -3463,7 +3463,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
       assertPageNoMatchV3(html, /Not tested/, `${name} must not print Not tested when partial-network visit ran typing test`);
       assertPageMatchV3(
         html,
-        /at least 0<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 1\/2 known-status sites \(2 status unknown\)/
+        /at least 0<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 1\/2 known-status sites \(2 sites without a current typing test result\)/
       );
     }
 
@@ -3497,8 +3497,8 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
     assert.equal(mixedCompleteStats.sitesWithKeystrokePartialCapture, 1);
     const mixedCompleteRendered = renderBoth(mixedCompleteStats);
     for (const [name, html] of Object.entries(mixedCompleteRendered)) {
-      assertPageMatchV3(html, /Across 1\/3 known-status sites \(2 status unknown\)/, `${name} must show known-status denominator for median`);
-      assertPageMatchV3(html, /at least 1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 2\/3 known-status sites \(2 status unknown\)/);
+      assertPageMatchV3(html, /Across 1\/3 known-status sites \(2 sites with unknown capture status\)/, `${name} must show known-status denominator for median`);
+      assertPageMatchV3(html, /at least 1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 2\/3 known-status sites \(2 sites without a current typing test result\)/);
       assertPageMatchV3(html, /0 CNAME-cloaked · Across 1\/5 current-rule sites/);
     }
   } finally {
@@ -5708,4 +5708,45 @@ test("missing coverage status renders at least {n} on corpus, history, and site 
   );
   assertPageMatchV3(completeSiteHtml, /<dd>1,234<\/dd>/);
   assertPageMatchV3(completeSiteHtml, /<dd>5,678<\/dd>/);
+});
+
+test("corpus KPI cards explain unknown-status counts in plain phrases", () => {
+  const statsZero: import("./v3/schema").CorpusOverviewStatsV3 = {
+    totalReports: 3,
+    distinctSites: 3,
+    knownNetworkStatusSites: 1,
+    measuredNetworkSites: 0,
+    knownKeystrokeStatusSites: 1,
+    sitesWithKeystrokeProbeExercised: 0,
+    sitesWithKeystrokePartialCapture: 0,
+    derivedCountsCurrentSites: 0,
+    medianThirdPartyDomains: 0,
+    sitesWithKeystrokeLeaks: 0,
+    sitesWithCnameCloaks: 0,
+    sitesWithServerSideTagging: 0,
+    sitesWithFingerprinting: 0,
+    topEntities: [],
+    topParentOrgs: []
+  };
+  const zeroHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+    initialStats: statsZero
+  });
+  assertPageMatchV3(zeroHtml, /0\/1 complete among known-status sites \(2 sites with unknown capture status\)/);
+  assertPageMatchV3(zeroHtml, /Tested on 0\/1 known-status sites \(2 sites without a current typing test result\)/);
+
+  const statsSome: import("./v3/schema").CorpusOverviewStatsV3 = {
+    ...statsZero,
+    distinctSites: 5,
+    knownNetworkStatusSites: 3,
+    measuredNetworkSites: 1,
+    knownKeystrokeStatusSites: 3,
+    sitesWithKeystrokeProbeExercised: 2,
+    derivedCountsCurrentSites: 1,
+    medianThirdPartyDomains: 4
+  };
+  const someHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+    initialStats: statsSome
+  });
+  assertPageMatchV3(someHtml, /Across 1\/3 known-status sites \(2 sites with unknown capture status\)/);
+  assertPageMatchV3(someHtml, /Tested on 2\/3 known-status sites \(2 sites without a current typing test result\)/);
 });

@@ -81,7 +81,7 @@ export function buildCorpusSummaryCardsV3(
     if (measuredNet === 0) {
       if (unknownNet > 0) {
         medianValue = "Unknown";
-        medianSub = `0/${knownNet} complete among known-status sites (${unknownNet} status unknown)`;
+        medianSub = `0/${knownNet} complete among known-status sites (${unknownNet} sites with unknown capture status)`;
       } else {
         medianValue = "Not measured";
         medianSub = `0/${knownNet} complete visits`;
@@ -89,7 +89,7 @@ export function buildCorpusSummaryCardsV3(
     } else {
       medianValue = String(stats.medianThirdPartyDomains);
       if (unknownNet > 0) {
-        medianSub = `Across ${measuredNet}/${knownNet} known-status sites (${unknownNet} status unknown)`;
+        medianSub = `Across ${measuredNet}/${knownNet} known-status sites (${unknownNet} sites with unknown capture status)`;
       } else if (measuredNet < knownNet) {
         medianSub = `Across ${measuredNet}/${knownNet} complete visits`;
       } else {
@@ -116,7 +116,7 @@ export function buildCorpusSummaryCardsV3(
     if (testedKs === 0) {
       if (unknownKs > 0) {
         typingValue = "Unknown";
-        typingSub = `Tested on 0/${knownKs} known-status sites (${unknownKs} status unknown)`;
+        typingSub = `Tested on 0/${knownKs} known-status sites (${unknownKs} sites without a current typing test result)`;
       } else {
         typingValue = "Not tested";
         typingSub = `Tested on 0/${knownKs} sites`;
@@ -126,7 +126,7 @@ export function buildCorpusSummaryCardsV3(
         partialKs > 0 ? `at least ${stats.sitesWithKeystrokeLeaks}` : String(stats.sitesWithKeystrokeLeaks);
       typingSub =
         unknownKs > 0
-          ? `Tested on ${testedKs}/${knownKs} known-status sites (${unknownKs} status unknown)`
+          ? `Tested on ${testedKs}/${knownKs} known-status sites (${unknownKs} sites without a current typing test result)`
           : `Tested on ${testedKs}/${knownKs} sites`;
     }
   }
@@ -146,7 +146,7 @@ export function buildCorpusSummaryCardsV3(
     if (measuredNet === 0) {
       if (unknownNet > 0) {
         sgtmValue = "Unknown";
-        sgtmSub = `0/${knownNet} complete among known-status sites (${unknownNet} status unknown)`;
+        sgtmSub = `0/${knownNet} complete among known-status sites (${unknownNet} sites with unknown capture status)`;
       } else {
         sgtmValue = "Not measured";
         sgtmSub = `0/${knownNet} complete visits`;
