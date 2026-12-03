@@ -5904,3 +5904,18 @@ test("CLI pluralizes Invalid --fail-on rules when more than one invalid rule is 
   assert.equal(multiViolations.length, 2);
   assert.match(formatInvalidFailOnRulesStderrV3(multiViolations), /Invalid --fail-on rules:\n/);
 });
+
+test("phase waterfall labels the active-input phase as 4. Typing Test", async () => {
+  const { buildPhaseTimelineV3 } = await import("./v3/dev-mode");
+  const report = makeSyntheticReportV3();
+  const timeline = buildPhaseTimelineV3(report.leadArm);
+  const inputPhase = timeline.find((p) => p.phase === "active-input");
+  assert.ok(inputPhase, "expected active-input phase in timeline");
+  assert.equal(inputPhase.label, "4. Typing Test");
+
+  const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report
+  });
+  assertPageMatchV3(pageHtml, /4\. Typing Test/);
+  assertPageNoMatchV3(pageHtml, /4\. Active Input Probe/);
+});
