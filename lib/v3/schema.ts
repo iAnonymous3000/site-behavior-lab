@@ -322,10 +322,10 @@ export function formatLoadOutcomeV3(outcome: string): string {
 
 const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "cdp-attach-failed": "browser network observer could not attach",
-  "network-enable-failed": "browser network logging could not start",
+  "network-enable-failed": "the browser's network recorder could not start",
   "page-subject-unverified": "page text could not be read to verify the page",
   "adblock-engine-unavailable": "the Brave Shields filter lists did not load",
-  "observer-read-timeout": "the fingerprinting observer timed out before it could be read",
+  "observer-read-timeout": "the fingerprinting check ran out of time before its results could be read",
   "probe-disabled": "this check was disabled for this visit",
   "request-cap-reached": "the per-visit request recording limit was reached",
   "worker-requests-unobserved": "one or more background workers ran outside network capture",
@@ -334,7 +334,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "arm-deadline-exceeded": "the visit reached its time limit before finishing",
   "input-readback-failed": "typed test values did not remain in the form field",
   "no-eligible-input-fields": "no eligible input fields were found on this page",
-  "observer-summary-withheld": "a frame exceeded observer recording limits",
+  "observer-summary-withheld": "a frame produced more fingerprinting events than the check can record",
   "unreadable-frame": "one or more frames could not be read",
   "event-cap-reached": "the per-visit fingerprinting event limit was reached",
   "dns-lookup-failures": "one or more DNS CNAME lookups failed",

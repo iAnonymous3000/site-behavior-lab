@@ -5595,3 +5595,18 @@ test("adblock-lists-unavailable highlight and reason label name Brave Shields fi
   );
   assert.equal(formatProbeReasonV3("adblock-engine-unavailable"), "the Brave Shields filter lists did not load");
 });
+
+test("formatProbeReasonV3 uses plain check prose for network-enable-failed, observer-read-timeout, and observer-summary-withheld", () => {
+  assert.equal(
+    formatProbeReasonV3("network-enable-failed"),
+    "the browser's network recorder could not start"
+  );
+  assert.equal(
+    formatProbeReasonV3("observer-read-timeout"),
+    "the fingerprinting check ran out of time before its results could be read"
+  );
+  assert.equal(
+    formatProbeReasonV3("observer-summary-withheld"),
+    "a frame produced more fingerprinting events than the check can record"
+  );
+});
