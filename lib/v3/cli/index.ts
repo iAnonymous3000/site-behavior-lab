@@ -207,7 +207,7 @@ async function handleScanCommand(
   const closeFn = deps.closeBrowserImpl ?? closeSharedBrowserV3;
 
   try {
-    const report = await scanFn(req, { allowLoopbackFixture: allowLoopback });
+    const report = await scanFn(req, allowLoopback ? { allowTargetLoopback: true } : {});
 
     if (saveReportPath) {
       await writeTextFile(saveReportPath, `${JSON.stringify(report, null, 2)}\n`);

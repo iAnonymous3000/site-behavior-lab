@@ -14,7 +14,8 @@ import { runSblCli } from "./v3/cli/index";
 import { diffToSarifV3, reportToSarifV3 } from "./v3/cli/sarif";
 import { redactScanReportV3 } from "./v3/redaction";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
-import { SCANNER_V3_VERSION } from "./v3/scanner";
+import { SCANNER_V3_VERSION, type ScanSiteV3Deps } from "./v3/scanner";
+import { buildArmContextOptionsV3 } from "./v3/scanner/run-arm";
 import type { ScanReportV3 } from "./v3/schema";
 import { assertPageMatchV3, assertPageNoMatchV3 } from "./v3-test-render";
 
@@ -635,4 +636,54 @@ test("L12: action.yml names a --fail-on check, not the baseline, when exit 3 com
     assert.ok(printed.includes(`${BASELINE}'${comparability}'.`), printed);
     assert.equal(printed.includes(CHECK), false, printed);
   }
+});
+
+test("buildArmContextOptionsV3 sets explicit <-loopback> proxy bypass and throws without proxy outside fixture path", () => {
+  const withProxy = buildArmContextOptionsV3({
+    device: "desktop",
+    gpcEnabled: false,
+    proxyServer: "http://127.0.0.1:45678"
+  });
+  assert.deepEqual(withProxy?.proxy, {
+    server: "http://127.0.0.1:45678",
+    bypass: "<-loopback>"
+  });
+
+  assert.throws(
+    () =>
+      buildArmContextOptionsV3({
+        device: "desktop",
+        gpcEnabled: false
+      }),
+    /proxy/i
+  );
+
+  const fixtureOnly = buildArmContextOptionsV3({
+    device: "desktop",
+    gpcEnabled: false,
+    allowLoopbackFixture: true
+  });
+  assert.equal(fixtureOnly?.proxy, undefined);
+});
+
+test("runSblCli --allow-loopback keeps the proxy path and does not pass allowLoopbackFixture", async () => {
+  let capturedDeps: ScanSiteV3Deps | undefined;
+  const fixture = makeFixtureReport({
+    reportId: "20261203-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    domain: "127.0.0.1",
+    thirdPartyDomains: 0,
+    darkPatternScore: 0
+  });
+  const code = await runSblCli(["scan", "http://127.0.0.1:4321/", "--allow-loopback", "--format", "json"], {
+    scanImpl: async (_req, deps) => {
+      capturedDeps = deps;
+      return fixture;
+    },
+    closeBrowserImpl: async () => {},
+    stdout: () => {},
+    stderr: () => {}
+  });
+  assert.equal(code, 0);
+  assert.notEqual(capturedDeps?.allowLoopbackFixture, true, "--allow-loopback must not disable the proxy via allowLoopbackFixture");
+  assert.equal(capturedDeps?.allowTargetLoopback, true);
 });

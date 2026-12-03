@@ -1664,3 +1664,30 @@ test("admitsTarget answers what the traffic budget would grant, without claiming
   assert.equal(proxy.getDiagnostics().trafficBudget.transactionsSeen, 3);
 });
 
+test("allowedLoopbackTarget permits only the configured loopback host and port while blocking other loopback ports", async (t) => {
+  let otherHits = 0;
+  const targetServer = responseServer(() => "staging ok");
+  const otherServer = http.createServer((_req, res) => {
+    otherHits += 1;
+    res.end("other loopback");
+  });
+  await listen(targetServer);
+  await listen(otherServer);
+  const targetPort = portOf(targetServer);
+  const otherPort = portOf(otherServer);
+
+  const proxy = await startPublicScanProxy({
+    allowedLoopbackTarget: { hostname: "127.0.0.1", port: targetPort }
+  });
+
+  t.after(async () => {
+    await proxy.close();
+    await closeServer(targetServer);
+    await closeServer(otherServer);
+  });
+
+  assert.equal(await proxyGet(proxy.server, `http://127.0.0.1:${targetPort}/`), "staging ok");
+  await assert.rejects(() => proxyGet(proxy.server, `http://127.0.0.1:${otherPort}/`));
+  assert.equal(otherHits, 0);
+});
+

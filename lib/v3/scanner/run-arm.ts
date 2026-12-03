@@ -74,6 +74,7 @@ import {
   type PolicySummaryV3,
   type ProbeCoverageV3,
   type ScanArmV3,
+  type ScanDeviceV3,
   type ScanPhaseRecordV3
 } from "../schema";
 import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS } from "./cdp-session";
@@ -97,6 +98,8 @@ export type RunArmOptionsV3 = {
   devtoolsPort?: number;
   adblockEngine: AdblockEngineArg;
   proxyServer?: string;
+  /** Test-only fixture escape hatch allowing an arm to run without a proxyServer. */
+  allowLoopbackFixture?: boolean;
   locale?: string;
   timezone?: string;
   navigationTimeoutMs?: number;
@@ -117,6 +120,39 @@ export type RunArmResultV3 = {
 
 const DESKTOP_VIEWPORT = { width: 1366, height: 860 };
 const MOBILE_VIEWPORT = { width: 390, height: 844 };
+
+export const ARM_PROXY_BYPASS_V3 = "<-loopback>";
+
+/**
+ * Pure builder for Playwright BrowserContext options used by a scan arm.
+ *
+ * Explicitly pins `bypass: "<-loopback>"` so loopback traffic always traverses
+ * the proxy regardless of Playwright defaults, and refuses to construct an
+ * unproxied context outside the explicit test-fixture path.
+ */
+export function buildArmContextOptionsV3(options: {
+  device: ScanDeviceV3;
+  locale?: string;
+  timezone?: string;
+  gpcEnabled: boolean;
+  proxyServer?: string;
+  allowLoopbackFixture?: boolean;
+}): Parameters<Browser["newContext"]>[0] {
+  const proxyServer = options.proxyServer?.trim();
+  if (!proxyServer && !options.allowLoopbackFixture) {
+    throw new Error("Scan arm requires a proxyServer unless allowLoopbackFixture is explicitly enabled.");
+  }
+  return {
+    viewport: options.device === "mobile" ? MOBILE_VIEWPORT : DESKTOP_VIEWPORT,
+    isMobile: options.device === "mobile",
+    hasTouch: options.device === "mobile",
+    locale: options.locale ?? "en-US",
+    timezoneId: options.timezone ?? "America/New_York",
+    serviceWorkers: "allow",
+    ...(proxyServer ? { proxy: { server: proxyServer, bypass: ARM_PROXY_BYPASS_V3 } } : {}),
+    extraHTTPHeaders: options.gpcEnabled ? { "Sec-GPC": "1" } : undefined
+  };
+}
 
 export type FingerprintingCoverageInputV3 = {
   observerReadReturned: boolean;
@@ -305,16 +341,16 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     };
   }
 
-  const context: BrowserContext = await options.browser.newContext({
-    viewport: options.conditions.device === "mobile" ? MOBILE_VIEWPORT : DESKTOP_VIEWPORT,
-    isMobile: options.conditions.device === "mobile",
-    hasTouch: options.conditions.device === "mobile",
-    locale: options.locale ?? "en-US",
-    timezoneId: options.timezone ?? "America/New_York",
-    serviceWorkers: "allow",
-    ...(options.proxyServer ? { proxy: { server: options.proxyServer } } : {}),
-    extraHTTPHeaders: options.conditions.gpcEnabled ? { "Sec-GPC": "1" } : undefined
-  });
+  const context: BrowserContext = await options.browser.newContext(
+    buildArmContextOptionsV3({
+      device: options.conditions.device,
+      locale: options.locale,
+      timezone: options.timezone,
+      gpcEnabled: options.conditions.gpcEnabled,
+      proxyServer: options.proxyServer,
+      allowLoopbackFixture: options.allowLoopbackFixture
+    })
+  );
 
   let collector: CdpSessionCollectorV3 | null = null;
   let workerRealmSession: DedicatedWorkerAttachSession | null = null;

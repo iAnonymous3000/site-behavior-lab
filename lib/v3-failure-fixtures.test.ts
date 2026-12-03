@@ -176,6 +176,7 @@ test("v3 failure fixture: CDP Network.enable attach failure marks all network-de
     },
     browser: wrappedBrowser,
     adblockEngine: null,
+    allowLoopbackFixture: true,
     passiveDwellMs: 250,
     resolveCnameChain: NO_CNAME
   });
@@ -824,6 +825,7 @@ test("v3 failure fixture: late deadline preserves prior request-cap-reached, no-
     locale: "en-US",
     timezone: "America/New_York",
     adblockEngine: null,
+    allowLoopbackFixture: true,
     navigationTimeoutMs: 5_000,
     passiveDwellMs: 350,
     armDeadlineMs: 1_500,

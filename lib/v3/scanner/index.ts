@@ -17,7 +17,12 @@ import { browserProcessEnvironment } from "../../browser-process-env";
 import { chromiumSandboxEnabled } from "../../chromium-sandbox";
 import { partyKey } from "../../domain-utils";
 import { NODE_ADBLOCK_ENGINE_VERSION, NODE_PLAYWRIGHT_VERSION } from "../../legacy-methodology";
-import { startPublicScanProxy, type PublicScanProxy } from "../../public-scan-proxy";
+import {
+  startPublicScanProxy,
+  type AllowedLoopbackTarget,
+  type PublicScanProxy
+} from "../../public-scan-proxy";
+import { normalizeHostname } from "../../ip-safety";
 import { assertPublicHttpUrl, normalizeUrl } from "../../url-safety";
 import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "../entity-catalog";
 import { assertNoUnredactedSecretsV3, redactScanReportV3 } from "../redaction";
@@ -58,8 +63,13 @@ export type ScanSiteV3Deps = {
   browser?: Browser;
   /** Optional override for the adblock engine (null simulates engine load failure). */
   adblockEngine?: Parameters<typeof checkAdblockDetailed>[0] | null;
-  /** Explicit test-only escape hatch for scanning local 127.0.0.1 fixture servers. */
+  /** Explicit test-only escape hatch for scanning local 127.0.0.1 fixture servers without a proxy. */
   allowLoopbackFixture?: boolean;
+  /**
+   * CLI `--allow-loopback` option: keeps URL validation and the DNS-pinning proxy
+   * enabled while allowing ONLY the target URL's own loopback host and port.
+   */
+  allowTargetLoopback?: boolean;
   resolveCnameChain?: CnameResolverFnV3;
   navigationTimeoutMs?: number;
   passiveDwellMs?: number;
@@ -168,9 +178,22 @@ export async function closeSharedBrowserV3(): Promise<void> {
   } catch {}
 }
 
+function extractTargetLoopbackPin(parsed: URL): AllowedLoopbackTarget | null {
+  const host = normalizeHostname(parsed.hostname);
+  const isLoopback =
+    host === "localhost" ||
+    host === "::1" ||
+    (net.isIPv4(host) && host.startsWith("127."));
+  if (!isLoopback) return null;
+  const port = parsed.port ? Number(parsed.port) : parsed.protocol === "https:" ? 443 : 80;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return { hostname: host, port };
+}
+
 /** Execute a full v3 scan (lead arm + concurrent comparison arms) and return a redacted ScanReportV3. */
 export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = {}): Promise<ScanReportV3> {
   let targetUrl: string;
+  let allowedLoopbackTarget: AllowedLoopbackTarget | undefined;
   if (deps.allowLoopbackFixture) {
     const parsed = new URL(request.url);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -179,13 +202,21 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     targetUrl = parsed.toString();
   } else {
     const parsed = normalizeUrl(request.url);
-    await assertPublicHttpUrl(parsed);
+    const loopbackPin = deps.allowTargetLoopback ? extractTargetLoopbackPin(parsed) : null;
+    if (loopbackPin) {
+      if (parsed.username || parsed.password) {
+        throw new Error("Target URL must not contain credentials.");
+      }
+      allowedLoopbackTarget = loopbackPin;
+    } else {
+      await assertPublicHttpUrl(parsed);
+    }
     targetUrl = parsed.toString();
   }
 
   let proxy: PublicScanProxy | null = null;
   if (!deps.allowLoopbackFixture) {
-    proxy = await startPublicScanProxy();
+    proxy = await startPublicScanProxy(allowedLoopbackTarget ? { allowedLoopbackTarget } : {});
   }
 
   activeScansV3 += 1;
@@ -286,6 +317,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
             devtoolsPort: sharedBrowserDevtoolsPorts.get(browser),
             adblockEngine,
             proxyServer: proxy?.server,
+            allowLoopbackFixture: deps.allowLoopbackFixture === true,
             locale: request.locale,
             timezone: request.timezone,
             navigationTimeoutMs: deps.navigationTimeoutMs,

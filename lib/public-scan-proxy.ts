@@ -193,8 +193,19 @@ type PinnedTarget = {
   family: number;
 };
 
+export type AllowedLoopbackTarget = Readonly<{
+  hostname: string;
+  port: number;
+}>;
+
 type StartPublicScanProxyOptions = {
   allowNonStandardPortsForTests?: boolean;
+  /**
+   * Explicitly allow proxying to ONE exact loopback target (host + port) for
+   * local staging scans (`--allow-loopback`), while keeping the public-address
+   * policy enforced for every other host, port, and subresource.
+   */
+  allowedLoopbackTarget?: AllowedLoopbackTarget;
   /**
    * Production callers should use the fixed default. A bounded override keeps
    * socket tests small and permits a lower deployment cap without allowing a
@@ -232,7 +243,32 @@ type UpstreamDialer = (options: net.TcpNetConnectOpts) => net.Socket;
 const DEFAULT_HTTP_PORT = 80;
 const DEFAULT_HTTPS_PORT = 443;
 
+function isLoopbackIpLiteral(address: string): boolean {
+  const normalized = normalizeHostname(address);
+  if (normalized === "::1") return true;
+  if (/^::ffff:127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(normalized)) {
+    return net.isIPv4(normalized.slice("::ffff:".length));
+  }
+  return net.isIPv4(normalized) && normalized.startsWith("127.");
+}
+
+function normalizeAllowedLoopbackTarget(
+  target: AllowedLoopbackTarget | undefined
+): AllowedLoopbackTarget | undefined {
+  if (!target) return undefined;
+  const hostname = normalizeHostname(target.hostname);
+  const isAllowedLoopbackHost = hostname === "localhost" || isLoopbackIpLiteral(hostname);
+  if (!isAllowedLoopbackHost) {
+    throw new Error(`allowedLoopbackTarget must be a loopback host, got ${target.hostname}`);
+  }
+  if (!Number.isInteger(target.port) || target.port < 1 || target.port > 65535) {
+    throw new Error(`allowedLoopbackTarget port must be 1..65535, got ${target.port}`);
+  }
+  return { hostname, port: target.port };
+}
+
 export async function startPublicScanProxy(options: StartPublicScanProxyOptions = {}): Promise<PublicScanProxy> {
+  const allowedLoopbackTarget = normalizeAllowedLoopbackTarget(options.allowedLoopbackTarget);
   const pendingLookupDeadlines = new Set<ReturnType<typeof setTimeout>>();
   const resolveHost = resolveHostWithinDeadline(
     options.resolveHost ?? defaultResolveHost,
@@ -269,6 +305,7 @@ export async function startPublicScanProxy(options: StartPublicScanProxyOptions 
   const server = http.createServer((request, response) => {
     handleHttpProxyRequest(request, response, {
       allowNonStandardPorts: options.allowNonStandardPortsForTests === true,
+      allowedLoopbackTarget,
       resolveHost,
       blockedTargets,
       pinnedTargets,
@@ -285,6 +322,7 @@ export async function startPublicScanProxy(options: StartPublicScanProxyOptions 
   server.on("connect", (request, socket, head) => {
     handleHttpsConnect(request, socket, head, {
       allowNonStandardPorts: options.allowNonStandardPortsForTests === true,
+      allowedLoopbackTarget,
       resolveHost,
       blockedTargets,
       pinnedTargets,
@@ -301,6 +339,7 @@ export async function startPublicScanProxy(options: StartPublicScanProxyOptions 
   server.on("upgrade", (request, socket) => {
     handleUpgradeRequest(request, socket, {
       allowNonStandardPorts: options.allowNonStandardPortsForTests === true,
+      allowedLoopbackTarget,
       resolveHost,
       blockedTargets,
       pinnedTargets,
@@ -592,6 +631,7 @@ function handleUpgradeRequest(request: IncomingMessage, socket: Duplex, state: P
 
 type ProxyState = {
   allowNonStandardPorts: boolean;
+  allowedLoopbackTarget?: AllowedLoopbackTarget;
   resolveHost: ResolvePublicHost;
   blockedTargets: BlockedProxyTarget[];
   pinnedTargets: Map<string, Promise<PinnedTarget>>;
@@ -668,6 +708,45 @@ async function resolvePinnedTarget(
   port: number,
   state: ProxyState
 ): Promise<PinnedTarget> {
+  // Explicitly allow ONE target loopback host+port (for CLI --allow-loopback)
+  // before the public-address check, while keeping every other loopback port
+  // and private address blocked.
+  if (
+    state.allowedLoopbackTarget &&
+    hostname === state.allowedLoopbackTarget.hostname &&
+    port === state.allowedLoopbackTarget.port
+  ) {
+    let loopbackAddresses: ResolvedHostAddress[];
+    if (isIpAddress(hostname)) {
+      loopbackAddresses = [{ address: hostname, family: hostname.includes(":") ? 6 : 4 }];
+    } else {
+      try {
+        loopbackAddresses = await state.resolveHost(hostname);
+      } catch (error) {
+        if (error instanceof ProxyDnsLookupTimeoutError) {
+          throw new ProxyTargetBlockedError("resolution-failed", true);
+        }
+        throw new ProxyTargetBlockedError(isAuthoritativeDnsFailure(error) ? "name-not-found" : "resolution-failed");
+      }
+    }
+    if (loopbackAddresses.length === 0) {
+      throw new ProxyTargetBlockedError("name-not-found");
+    }
+    if (!loopbackAddresses.every(({ address }) => isLoopbackIpLiteral(address))) {
+      throw new ProxyTargetBlockedError("non-public-address");
+    }
+    const literal = normalizeHostname(loopbackAddresses[0].address);
+    const family = net.isIP(literal);
+    if (family === 0) throw new ProxyTargetBlockedError("resolution-failed");
+    return {
+      protocol: targetUrl.protocol as "http:" | "https:",
+      hostname,
+      port,
+      address: literal,
+      family
+    };
+  }
+
   // The hostname-shape policy (localhost, .local/.internal, private-address
   // literals) applies to every target; the standard-port rule is checked
   // separately so its refusal is never recorded as a private-address block.

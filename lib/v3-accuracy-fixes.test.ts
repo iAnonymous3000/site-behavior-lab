@@ -839,6 +839,7 @@ test("Shields marks blocked only when stopped, excludes blocked rows from contac
     },
     browser,
     adblockEngine: null,
+    allowLoopbackFixture: true,
     passiveDwellMs: 200
   });
   assert.equal(shieldsUnavailableArm.probes.network.status, "unavailable");
@@ -2496,6 +2497,7 @@ test("absent or failed DevTools worker channel marks network and fingerprinting 
     browser: plainBrowser,
     devtoolsPort: 1,
     adblockEngine: null,
+    allowLoopbackFixture: true,
     passiveDwellMs: 200,
     resolveCnameChain: async () => ({ chain: [], terminated: true })
   });
@@ -3162,6 +3164,7 @@ test("consent verification rejects post-click-phase signals before click+settle 
     locale: "en-US",
     timezone: "America/New_York",
     adblockEngine: null,
+    allowLoopbackFixture: true,
     passiveDwellMs: 250,
     resolveCnameChain: async () => ({ chain: [], terminated: true })
   });
