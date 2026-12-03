@@ -9,6 +9,7 @@ import {
   RequestBodyInvalidUtf8Error,
   RequestBodyReadAbortedError,
   RequestBodyReadTimeoutError,
+  assertJsonContentType,
   assertTurnstileToken,
   constantTimeEqual,
   formatPublicScanRetryAfter,
@@ -750,4 +751,75 @@ test("scanTokenCost prices v3 visits as 1 plus distinct comparisons with default
   for (const [label, payload, expected] of cases) {
     assert.equal(scanTokenCost(payload), expected, `${label}: expected ${expected}`);
   }
+});
+
+test("assertJsonContentType refuses text/plain with 415 and accepts application/json with parameters", () => {
+  assert.throws(
+    () => assertJsonContentType(new Headers({ "content-type": "text/plain" })),
+    (error: unknown) => error instanceof EdgeScanGateError && error.status === 415
+  );
+  assert.throws(
+    () => assertJsonContentType(new Headers()),
+    (error: unknown) => error instanceof EdgeScanGateError && error.status === 415
+  );
+  assert.doesNotThrow(() => assertJsonContentType(new Headers({ "content-type": "application/json; charset=utf-8" })));
+  assert.doesNotThrow(() => assertJsonContentType(new Headers({ "content-type": "APPLICATION/JSON" })));
+});
+
+test("assertTurnstileToken refuses mismatched Siteverify hostnames with 403 and accepts allowed origin or request host", async () => {
+  const fetchWithHost = (hostname?: string): typeof fetch =>
+    (async () =>
+      new Response(JSON.stringify(hostname === undefined ? { success: true } : { success: true, hostname }), {
+        headers: { "content-type": "application/json" }
+      })) as typeof fetch;
+
+  await assert.rejects(
+    () =>
+      assertTurnstileToken({
+        secret: "k",
+        token: "t",
+        fetchImpl: fetchWithHost("evil.example"),
+        allowedOrigin: "https://sitebehavior.org",
+        requestHost: "scanner.sitebehavior.org"
+      }),
+    (error: unknown) => error instanceof EdgeScanGateError && error.status === 403
+  );
+  await assert.rejects(
+    () =>
+      assertTurnstileToken({
+        secret: "k",
+        token: "t",
+        fetchImpl: fetchWithHost(undefined),
+        allowedOrigin: "https://sitebehavior.org",
+        requestHost: "scanner.sitebehavior.org"
+      }),
+    (error: unknown) => error instanceof EdgeScanGateError && error.status === 403
+  );
+  await assert.doesNotReject(() =>
+    assertTurnstileToken({
+      secret: "k",
+      token: "t",
+      fetchImpl: fetchWithHost("sitebehavior.org"),
+      allowedOrigin: "https://sitebehavior.org",
+      requestHost: "scanner.sitebehavior.org"
+    })
+  );
+  await assert.doesNotReject(() =>
+    assertTurnstileToken({
+      secret: "k",
+      token: "t",
+      fetchImpl: fetchWithHost("scanner.sitebehavior.org"),
+      allowedOrigin: "https://sitebehavior.org",
+      requestHost: "scanner.sitebehavior.org"
+    })
+  );
+  await assert.doesNotReject(() =>
+    assertTurnstileToken({
+      secret: "k",
+      token: "t",
+      fetchImpl: fetchWithHost("localhost"),
+      allowedOrigin: "*",
+      requestHost: "127.0.0.1"
+    })
+  );
 });

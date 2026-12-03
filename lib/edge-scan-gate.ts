@@ -82,6 +82,28 @@ export class RequestBodyInvalidUtf8Error extends EdgeScanGateError {
   }
 }
 
+export const REQUIRED_JSON_MEDIA_TYPE = "application/json";
+
+/**
+ * Whether a `Content-Type` header carries the `application/json` media type
+ * (optional parameters such as `; charset=utf-8` are permitted).
+ */
+export function isJsonMediaType(contentType: string | null | undefined): boolean {
+  if (!contentType) return false;
+  const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return mediaType === REQUIRED_JSON_MEDIA_TYPE;
+}
+
+/**
+ * Enforce `application/json` media type on JSON scan requests before reading
+ * the body or spending admission attempts. Refuses non-JSON requests with 415.
+ */
+export function assertJsonContentType(headers: Headers): void {
+  if (!isJsonMediaType(headers.get("content-type"))) {
+    throw new EdgeScanGateError("Content-Type must be application/json.", 415, "request-rejected");
+  }
+}
+
 export type ComparisonModeFlags = {
   compareGpc?: unknown;
   compareShields?: unknown;
@@ -238,6 +260,47 @@ export async function scanAccessTokenMatches(headers: Headers, expectedToken: st
   return constantTimeEqual(supplied, expectedToken);
 }
 
+function normalizeTurnstileHostname(value: string): string {
+  const trimmed = value.trim().toLowerCase().replace(/\.+$/, "");
+  if (!trimmed) return "";
+  if (trimmed.includes("://")) {
+    try {
+      return new URL(trimmed).hostname.toLowerCase().replace(/\.+$/, "");
+    } catch {
+      return "";
+    }
+  }
+  try {
+    return new URL(`https://${trimmed}`).hostname.toLowerCase().replace(/\.+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Resolve the allowed Siteverify hostnames for a Turnstile verification.
+ * Returns `null` when comparison should be skipped (local dev `allowedOrigin === "*"`
+ * or callers that did not supply either host context).
+ */
+export function resolveAllowedTurnstileHostnames(options: {
+  allowedOrigin?: string;
+  requestHost?: string;
+}): ReadonlySet<string> | null {
+  const rawOrigin = options.allowedOrigin?.trim();
+  if (rawOrigin === "*") return null;
+  if (options.allowedOrigin === undefined && options.requestHost === undefined) return null;
+  const allowed = new Set<string>();
+  if (rawOrigin) {
+    const originHost = normalizeTurnstileHostname(rawOrigin);
+    if (originHost) allowed.add(originHost);
+  }
+  if (options.requestHost) {
+    const reqHost = normalizeTurnstileHostname(options.requestHost);
+    if (reqHost) allowed.add(reqHost);
+  }
+  return allowed;
+}
+
 /**
  * Verify a Cloudflare Turnstile token against the siteverify API. Throws
  * {@link EdgeScanGateError} when the token is missing (400) or rejected (403).
@@ -247,6 +310,10 @@ export async function assertTurnstileToken(options: {
   secret: string;
   token: string;
   remoteIp?: string | null;
+  /** Configured SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN (`*` skips hostname comparison). */
+  allowedOrigin?: string;
+  /** Hostname the scan request was sent to (e.g. `new URL(request.url).hostname`). */
+  requestHost?: string;
   /** Stable UUID for safe Siteverify retries of one admission capability. */
   idempotencyKey?: string;
   /** Composed with finite Siteverify connection and whole-body deadlines. */
@@ -308,6 +375,18 @@ export async function assertTurnstileToken(options: {
 
   if (!result || typeof result !== "object" || Array.isArray(result) || (result as { success?: unknown }).success !== true) {
     throw new EdgeScanGateError("Turnstile verification failed.", 403, "challenge-required");
+  }
+
+  const allowedHostnames = resolveAllowedTurnstileHostnames({
+    allowedOrigin: options.allowedOrigin,
+    requestHost: options.requestHost
+  });
+  if (allowedHostnames !== null) {
+    const rawHostname = (result as { hostname?: unknown }).hostname;
+    const verifiedHostname = typeof rawHostname === "string" ? normalizeTurnstileHostname(rawHostname) : "";
+    if (!verifiedHostname || !allowedHostnames.has(verifiedHostname)) {
+      throw new EdgeScanGateError("Turnstile verification failed.", 403, "challenge-required");
+    }
   }
 }
 

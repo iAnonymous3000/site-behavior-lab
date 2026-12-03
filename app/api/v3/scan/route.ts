@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { assertScanAccess } from "@/lib/access-control";
-import { readRequestBodyWithinLimit, scanTokenCost } from "@/lib/edge-scan-gate";
+import { assertJsonContentType, readRequestBodyWithinLimit, scanTokenCost } from "@/lib/edge-scan-gate";
 import { PublicScanError, publicErrorBody, publicErrorHeaders, toPublicError } from "@/lib/public-errors";
 import {
   acquireScanSlot,
@@ -45,6 +45,7 @@ async function handleScanV3(request: Request): Promise<Response> {
   let releaseSlot: (() => void) | null = null;
   try {
     assertScanAccess(request);
+    assertJsonContentType(request.headers);
     // Stream-bounded body read prevents Transfer-Encoding: chunked memory exhaustion
     const rawBody = await readRequestBodyWithinLimit(request, MAX_BODY_BYTES, { signal: request.signal });
     if (rawBody === null) {

@@ -218,11 +218,19 @@ test("the production Worker refuses concurrent malformed requests before contain
         cause: "feature-unavailable"
       });
     }
+    // Non-JSON Content-Type is refused with 415 before spending any admission attempt.
+    const nonJson = await mf.dispatchFetch("https://scanner.invalid/api/v3/scan", {
+      method: "POST",
+      body: "plain text",
+      headers: { "content-type": "text/plain", "cf-connecting-ip": "203.0.113.10" }
+    });
+    assert.equal(nonJson.status, 415);
+    await nonJson.text();
     const responses = await Promise.all(Array.from({ length: 40 }, () =>
       mf!.dispatchFetch("https://scanner.invalid/api/v3/scan", {
         method: "POST",
         body: "invalid JSON",
-        headers: { "cf-connecting-ip": "203.0.113.10" }
+        headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.10" }
       })
     ));
     assert.equal(responses.filter((response) => response.status === 429).length, 30);
@@ -257,7 +265,9 @@ test("the production Worker admits a scan once per client, and Cloudflare's addr
       // Siteverify lands here, never on the network, and accepts every token.
       outboundService: async (request: MiniflareRequest) => {
         siteverifyAddresses.push(new URLSearchParams(await request.text()).get("remoteip"));
-        return new MiniflareResponse(JSON.stringify({ success: true }), { headers: { "content-type": "application/json" } });
+        return new MiniflareResponse(JSON.stringify({ success: true, hostname: "sitebehavior.org" }), {
+          headers: { "content-type": "application/json" }
+        });
       }
     });
     let token = 0;

@@ -139,6 +139,7 @@ import {
   DEFAULT_PUBLIC_SCAN_RATE_LIMIT_PER_MINUTE,
   EdgeScanGateError,
   REQUEST_BODY_OPERATION_TIMEOUT_MS,
+  assertJsonContentType,
   assertTurnstileToken,
   comparisonModeCount,
   constantTimeEqual,
@@ -3009,6 +3010,17 @@ export default {
       return retiredLegacyScanApiResponse(request, env);
     }
 
+    // Refuse non-JSON POST /api/v3/scan before spending admission attempts or
+    // reading the body.
+    const isV3ScanSubmission = request.method === "POST" && decodedPathname === "/api/v3/scan";
+    if (isV3ScanSubmission) {
+      try {
+        assertJsonContentType(request.headers);
+      } catch (error) {
+        return gateErrorResponse(error, request, env);
+      }
+    }
+
     // Charge attempts before parsing even invalid requests or consulting
     // Siteverify. WAF propagation delays cannot bypass this atomic ceiling.
     if (isAdmissionAttempt(request.method, url.pathname)) {
@@ -5474,6 +5486,8 @@ async function gateScanRequest(
       secret,
       token,
       remoteIp: request.headers.get("cf-connecting-ip"),
+      allowedOrigin: env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN,
+      requestHost: new URL(request.url).hostname,
       signal,
       ...(idempotencyKey ? { idempotencyKey } : {})
     });
