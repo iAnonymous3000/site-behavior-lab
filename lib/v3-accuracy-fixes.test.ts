@@ -1178,6 +1178,15 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
   assert.match(historyWithDiffHtml, /\+ Entity: Pixel Vendor/);
   assert.match(historyWithDiffHtml, /- Entity: Google Analytics/);
 
+  const selfDiff = diffScanReportsV3(report, report);
+  assert.notEqual(selfDiff.comparability.status, "comparable");
+  const historySelfDiffHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+    domain: report.canonicalDomain,
+    history: [nextRow, row],
+    initialDiff: selfDiff
+  });
+  assert.match(historySelfDiffHtml, /Not comparable|Insufficient evidence/i);
+
   const allReportTabs = ["requests", "beacons", "cookies", "privacy-signals", "policy"] as const;
   const renderedSurfaces: [string, string][] = [
     [
@@ -1205,6 +1214,7 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
       })
     ],
     ["SiteHistoryViewV3 (with comparable diff)", historyWithDiffHtml],
+    ["SiteHistoryViewV3 (with self-diff / not comparable)", historySelfDiffHtml],
     [
       "CorpusExplorerV3",
       renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
