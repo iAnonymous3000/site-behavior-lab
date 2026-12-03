@@ -1975,7 +1975,7 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     });
     assertPageNoMatchV3(oldCorpusHtml, /3 CNAME/, "old-rule row must not render CNAME chip");
     assertPageNoMatchV3(oldCorpusHtml, />sGTM</, "old-rule row must not render sGTM chip");
-    assertPageNoMatchV3(oldCorpusHtml, /2 FP/, "old-rule row must not render FP chip");
+    assertPageNoMatchV3(oldCorpusHtml, /2 elevated FP/, "old-rule row must not render FP chip");
     assertPageMatchV3(oldCorpusHtml, /Unknown<\/div><div class="kpiLabel">1st-Party sGTM \/ CAPI/);
 
     const oldDeepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
@@ -1984,7 +1984,7 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     });
     assertPageNoMatchV3(oldDeepHtml, /3 CNAME/);
     assertPageNoMatchV3(oldDeepHtml, />sGTM</);
-    assertPageNoMatchV3(oldDeepHtml, /2 FP/);
+    assertPageNoMatchV3(oldDeepHtml, /2 elevated FP/);
 
     // Now index a current-rule report with real CNAME, sGTM, and elevated FP
     const newReport = makeSyntheticReportV3({
@@ -2116,7 +2116,7 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     });
     assertPageMatchV3(newCorpusHtml, /1 CNAME/);
     assertPageMatchV3(newCorpusHtml, />sGTM</);
-    assertPageMatchV3(newCorpusHtml, /1 FP/);
+    assertPageMatchV3(newCorpusHtml, /1 elevated FP/);
 
     // Site page must also hide old-rule CNAME/sGTM/FP lines while rendering current-rule rows
     const renderSiteForRow = async (snapshot: typeof oldRow) => {
@@ -2165,7 +2165,7 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     const newSiteHtml = await renderSiteForRow(newRow);
     assertPageMatchV3(newSiteHtml, /1 CNAME cloak\(s\)/);
     assertPageMatchV3(newSiteHtml, /1 1st-party sGTM\/CAPI endpoint\(s\)/);
-    assertPageMatchV3(newSiteHtml, /1 fingerprinting signal\(s\)/);
+    assertPageMatchV3(newSiteHtml, /1 elevated fingerprinting signal\(s\)/);
   } finally {
     sqlite.close();
   }
@@ -2260,8 +2260,8 @@ test("tracking request counts exclude first-party list matches and old-rule Trac
   assertPageNoMatchV3(oldDeep, /<strong>19<\/strong>\s*<span[^>]*>tracking req<\/span>/, "old-rule row must not print old tracking req in DeepCorpusSection");
   assertPageMatchV3(oldDeep, /<strong>Unknown<\/strong>\s*<span[^>]*>tracking req<\/span>/);
   assertPageNoMatchV3(oldHistory, />19<\/td>/, "old-rule row must not print old Tracking Req count in SiteHistoryViewV3");
-  assertPageNoMatchV3(oldExplorer, /2 FP/);
-  assertPageNoMatchV3(oldDeep, /2 FP/);
+  assertPageNoMatchV3(oldExplorer, /2 elevated FP/);
+  assertPageNoMatchV3(oldDeep, /2 elevated FP/);
 
   // 3. Re-indexed row without probes.adblockLists writes NULL (renders Unknown), while a row with complete probes.adblockLists stores third-party-only tracking count (1) and renders it
   const { store, close } = await openNodeSqliteReportIndex(":memory:");
@@ -5773,4 +5773,60 @@ test("corpus sGTM/CNAME KPI card explains current-rule denominator in plain pros
     initialStats: stats
   });
   assertPageMatchV3(html, /1 CNAME-cloaked · counted on 2 of 5 sites \(complete visits under current rules\)/);
+});
+
+test("corpus chips and site profile line qualify fingerprinting counts as elevated", async () => {
+  const row = makeIndexedRowV3({
+    reportId: "20261203-e8000000000000000000000000000001",
+    canonicalDomain: "example.com",
+    fingerprintKindsCount: 2
+  });
+  const corpusHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+    initialItems: [row]
+  });
+  assertPageMatchV3(corpusHtml, /2 elevated FP/);
+
+  const deepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+    initialItems: [row]
+  });
+  assertPageMatchV3(deepHtml, /2 elevated FP/);
+
+  const sitePageMod = loadTsxModule<{
+    default: (props: { params: Promise<{ domain: string }> }) => Promise<import("react").ReactElement>;
+  }>("app/sites/[domain]/page.tsx", {
+    "@/lib/corpus-overview": {
+      entryEligibleForCorpusRollups: () => false,
+      loadCorpusOverview: async () => ({
+        entries: [
+          {
+            id: "2026-11-20-example-com",
+            siteKey: "example.com",
+            domain: "example.com",
+            requestedUrl: "https://example.com/",
+            scannedAt: "2026-11-20T00:00:00.000Z",
+            headline: "Contacted 3 third-party domains.",
+            device: "desktop",
+            thirdPartyRequests: 5,
+            trackerRequests: 2,
+            thirdPartyCookies: 1,
+            requestEvidenceComplete: true,
+            cookieEvidenceComplete: true,
+            capped: false,
+            runOutcome: "complete",
+            consentMode: "passive",
+            gpc: false,
+            shieldsMode: "none",
+            reportKind: "corpus",
+            corpusCohort: { id: "v2-r2" },
+            sinceLastScan: null
+          }
+        ]
+      })
+    },
+    "@/lib/report-source": { readStoredReportForId: async () => ({ outcome: "missing" }) },
+    "@/lib/current-scan-cohort": { loadCommittedCorpusStats: async () => ({ sites: 1 }) },
+    "@/lib/v3/public-seed-snapshot": { findSeededV3SiteSnapshot: () => row }
+  });
+  const siteHtml = renderTsxElement(await sitePageMod.default({ params: Promise.resolve({ domain: "example.com" }) }));
+  assertPageMatchV3(siteHtml, /2 elevated fingerprinting signal\(s\)/);
 });

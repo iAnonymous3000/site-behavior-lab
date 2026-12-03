@@ -517,7 +517,7 @@ export function CorpusExplorerV3({
                           <span className={`${styles.chip} ${styles.chipWarn}`}>sGTM</span>
                         )}
                         {hasCurrentDerivedCountsV3(row) && row.fingerprintKindsCount > 0 && (
-                          <span className={`${styles.chip} ${styles.chipInfo}`}>{row.fingerprintKindsCount} FP</span>
+                          <span className={`${styles.chip} ${styles.chipInfo}`}>{row.fingerprintKindsCount} elevated FP</span>
                         )}
                       </div>
                     </td>

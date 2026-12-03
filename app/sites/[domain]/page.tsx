@@ -230,7 +230,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
             {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.keystrokeLeaksCount > 0 ? ` · ${deepSnapshot.keystrokeLeaksCount} typing test transmission(s)` : ""}
             {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.cnameCloaksCount > 0 ? ` · ${deepSnapshot.cnameCloaksCount} CNAME cloak(s)` : ""}
             {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.serverSideTaggingEndpoints > 0 ? ` · ${deepSnapshot.serverSideTaggingEndpoints} 1st-party sGTM/CAPI endpoint(s)` : ""}
-            {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.fingerprintKindsCount > 0 ? ` · ${deepSnapshot.fingerprintKindsCount} fingerprinting signal(s)` : ""}
+            {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.fingerprintKindsCount > 0 ? ` · ${deepSnapshot.fingerprintKindsCount} elevated fingerprinting signal(s)` : ""}
           </p>
           <dl className="site-profile-metrics">
             <div>
