@@ -253,9 +253,12 @@ test("H1: Rotating single-shot IPv6 flood cannot evict an active high-rate clien
     for (let i = 0; i < 10; i++) assert.equal(chargeAdmissionAttempt(sql, attacker, 1_000).allowed, true);
     assert.equal(chargeAdmissionAttempt(sql, attacker, 1_001).allowed, false);
 
-    // Flood 5,200 distinct single-shot rotating identities at t=1_002
-    for (let ip = 10; ip < 10 + ADMISSION_ATTEMPT_MAX_STORED_ROWS + 200; ip++) {
-      assert.equal(chargeAdmissionAttempt(sql, hashOf(ip), 1_002).allowed, true);
+    // Flood 5,200 distinct single-shot rotating identities at t=1_002:
+    // the remaining 90 slots in the global 100 ceiling admit, then all further
+    // rotating attempts are refused without inserting or evicting attacker #1.
+    for (let i = 0; i < ADMISSION_ATTEMPT_MAX_STORED_ROWS + 200; i++) {
+      const expectedAllowed = i < 90;
+      assert.equal(chargeAdmissionAttempt(sql, hashOf(10 + i), 1_002).allowed, expectedAllowed);
     }
 
     // Attacker #1 MUST STILL BE BLOCKED (not evicted by rotating single-shot noise!)

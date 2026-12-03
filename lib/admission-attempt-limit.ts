@@ -5,13 +5,15 @@ import { publicErrorBody } from "./public-errors";
 import type { PublicScanRateLimitResult } from "./public-scan-rate-limit-store";
 import { sha256Hex } from "./sha256";
 
-// Per-client rolling ceiling applied BEFORE body parsing, capability lookup
-// and Siteverify. Unlike the old global 100-attempt bucket, one group of
-// abusive IPs can never deny service to unrelated legitimate visitors; SQLite
-// storage stays strictly bounded by per-call expiry pruning plus oldest-row
-// LRU eviction at ADMISSION_ATTEMPT_MAX_STORED_ROWS.
+// Per-client and global rolling ceilings applied BEFORE body parsing,
+// capability lookup, and Siteverify. Both admission routes share this window;
+// the singleton Durable Object is the authority rather than a WAF counter.
+// Tradeoff: the global 100-attempt ceiling bounds distributed flood work and
+// keeps SQLite storage bounded, at the cost that many addresses acting
+// together can exhaust the shared ceiling for up to one 10-second window.
 export const ADMISSION_ATTEMPT_WINDOW_MS = 10_000;
 export const ADMISSION_ATTEMPT_CLIENT_LIMIT = 10;
+export const ADMISSION_ATTEMPT_GLOBAL_LIMIT = 100;
 export const ADMISSION_ATTEMPT_MAX_STORED_ROWS = 5_000;
 const ADMISSION_ATTEMPT_PRUNE_BATCH = 200;
 
@@ -49,19 +51,26 @@ export function chargeAdmissionAttempt(
     )`,
     cutoff
   );
-  const clientRows = sql
-    .exec<{ charged_at: number }>(
-      `SELECT charged_at FROM admission_attempts
-       WHERE client_hash = ? AND charged_at > ?
-       ORDER BY charged_at ASC, id ASC LIMIT ${ADMISSION_ATTEMPT_CLIENT_LIMIT + 1}`,
-      clientHash,
+  const liveRows = sql
+    .exec<{ client_hash: string; charged_at: number }>(
+      `SELECT client_hash, charged_at FROM admission_attempts
+       WHERE charged_at > ?
+       ORDER BY charged_at ASC, id ASC LIMIT ${ADMISSION_ATTEMPT_GLOBAL_LIMIT + 1}`,
       cutoff
     )
     .toArray();
-  if (clientRows.length >= ADMISSION_ATTEMPT_CLIENT_LIMIT) {
-    const oldest = clientRows[clientRows.length - ADMISSION_ATTEMPT_CLIENT_LIMIT];
-    const waitMs = oldest.charged_at + ADMISSION_ATTEMPT_WINDOW_MS - now;
-    return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1_000)) };
+  const clientRows = liveRows.filter((row) => row.client_hash === clientHash);
+  const waits: number[] = [];
+  for (const [events, limit] of [
+    [liveRows, ADMISSION_ATTEMPT_GLOBAL_LIMIT],
+    [clientRows, ADMISSION_ATTEMPT_CLIENT_LIMIT]
+  ] as const) {
+    if (events.length >= limit) {
+      waits.push(events[events.length - limit].charged_at + ADMISSION_ATTEMPT_WINDOW_MS - now);
+    }
+  }
+  if (waits.length > 0) {
+    return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil(Math.max(...waits) / 1_000)) };
   }
   sql.exec("INSERT INTO admission_attempts (client_hash, charged_at) VALUES (?, ?)", clientHash, now);
   const totalRow = sql
