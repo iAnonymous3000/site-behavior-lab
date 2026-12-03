@@ -5260,3 +5260,27 @@ test("ReportViewV3 capitalizes Not tested in the typing KPI card and privacy-sig
   assertPageNoMatchV3(html, />not tested \//);
   assertPageNoMatchV3(html, /Typing Test \(not tested\)/);
 });
+
+test("ReportViewV3 separates observe-only verification withholding from TCF and GPP state on older reports", () => {
+  const observeOlder = makeSyntheticReportV3();
+  observeOlder.provenance.scannerVersion = "sbl-v3.0.0";
+  observeOlder.leadArm.consent.mode = "observe";
+  const observeHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: observeOlder,
+    initialTab: "privacy-signals"
+  });
+  assertPageMatchV3(
+    observeHtml,
+    /Verification: not checked \(observe-only visit\); TCF and GPP readings withheld \(older or unrecognized scanner version\)/
+  );
+  assertPageNoMatchV3(observeHtml, /\(TCF:|GPP:/);
+
+  const rejectOlder = makeSyntheticReportV3();
+  rejectOlder.provenance.scannerVersion = "sbl-v3.0.0";
+  rejectOlder.leadArm.consent.mode = "reject-all";
+  const rejectHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: rejectOlder,
+    initialTab: "privacy-signals"
+  });
+  assertPageMatchV3(rejectHtml, /Verification: withheld \(older or unrecognized scanner version\)/);
+});

@@ -40,6 +40,7 @@ import {
   isElevatedFingerprintDetectionV3,
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
+  isWithheldOlderScannerReasonV3,
   type ProbeCoverageV3,
   type ScanArmV3,
   type ScanPhaseName,
@@ -1133,8 +1134,10 @@ export function ReportViewV3({
                 </span>
                 <span className={styles.chip}>
                   Verification:{" "}
-                  {activeArm.consent.verification.reason === "recorded-by-older-scanner" ? (
-                    "withheld (older or unrecognized scanner version)"
+                  {isWithheldOlderScannerReasonV3(activeArm.consent.verification.reason) ? (
+                    activeArm.consent.mode === "observe"
+                      ? "not checked (observe-only visit); TCF and GPP readings withheld (older or unrecognized scanner version)"
+                      : "withheld (older or unrecognized scanner version)"
                   ) : (
                     <>
                       {isConsentClickTimeUnavailableV3(activeArm.consent)
