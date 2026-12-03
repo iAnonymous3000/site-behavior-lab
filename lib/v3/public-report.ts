@@ -97,7 +97,7 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, olderScanner: bool
     phases: b.phases,
     events: b.events,
     scrollDepths: b.scrollDepths,
-    consentModeSignals: b.consentModeSignals,
+    consentModeSignals: olderScanner ? [] : b.consentModeSignals,
     identifierCategories: b.identifierCategories,
     requests: b.requests,
     complete: b.complete

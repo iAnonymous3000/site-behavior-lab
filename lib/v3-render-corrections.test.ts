@@ -4861,3 +4861,49 @@ test("older public view omits typing-test phase status and reason while keeping 
   assertPageNoMatchV3(pdfHtml, /no-eligible-input-fields/);
   assertPageNoMatchV3(pdfHtml, /4\. (?:Active Input Probe|Typing Test)/);
 });
+
+test("older public view strips beacon consentModeSignals and page prints none", () => {
+  const older = makeSyntheticReportV3({ reportId: "20261203-c2000000000000000000000000000001" });
+  older.provenance.scannerVersion = "sbl-v3.0.0";
+  older.leadArm.beacons = [
+    {
+      platform: "Google Analytics 4",
+      product: "GA4",
+      format: "ga4-collect",
+      endpointHost: "www.google-analytics.com",
+      firstPartyEndpoint: false,
+      serverSideTagging: false,
+      phases: ["passive-load"],
+      events: ["page_view"],
+      scrollDepths: [],
+      consentModeSignals: [
+        {
+          gcs: "G111",
+          adStorage: "granted",
+          analyticsStorage: "granted",
+          adUserData: "granted",
+          adPersonalization: "granted",
+          phase: "passive-load"
+        }
+      ],
+      identifierCategories: [],
+      requests: 1,
+      complete: true
+    }
+  ];
+
+  const pub = toPublicScanReportV3(older);
+  assert.ok(
+    pub.leadArm.beacons.every((b) => b.consentModeSignals.length === 0),
+    "older public view must empty beacons[].consentModeSignals"
+  );
+
+  const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report: older });
+  assertPageNoMatchV3(pageHtml, /ad_storage=granted/);
+  assertPageNoMatchV3(pageHtml, /G111/);
+
+  // Control: current scanner preserves beacon consent-mode signals.
+  const current = structuredClone(older);
+  current.provenance.scannerVersion = SCANNER_V3_VERSION;
+  assert.equal(toPublicScanReportV3(current).leadArm.beacons[0].consentModeSignals.length, 1);
+});
