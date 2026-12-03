@@ -7,7 +7,7 @@
   "inputs": {
     "packageLock": {
       "path": "package-lock.json",
-      "sha256": "58f0b64a4ff7cd4d67fe0f6403b3e66fe468e95210b2b244cdbd7c5bce34d820"
+      "sha256": "a79ddde3ea93598dbb01edf8d0288b9d621b1285402afeae543efb2076462c42"
     },
     "cargoLock": {
       "path": "tools/adblock-wasm/Cargo.lock",
@@ -40,8 +40,8 @@
   },
   "summary": {
     "npm": {
-      "total": 210,
-      "declared": 210,
+      "total": 208,
+      "declared": 208,
       "unknown": 0
     },
     "cargo": {
@@ -1871,13 +1871,13 @@
     },
     {
       "name": "glob",
-      "version": "14.0.7",
+      "version": "15.0.0",
       "lockPath": "node_modules/glob",
       "license": "BlueOak-1.0.0",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/glob/-/glob-14.0.7.tgz",
-      "integrity": "sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==",
+      "resolved": "https://registry.npmjs.org/glob/-/glob-15.0.0.tgz",
+      "integrity": "sha512-tiRK5MxAsWTadBLU7T3r2hanLM785BdqH9cfQ9wSTQNU+yULR5gTNiHjB1jpp88qIbX1U+rdrCUXhNv9A2G91g==",
       "developmentOnly": true,
       "optional": false
     },
@@ -1978,18 +1978,6 @@
       "optional": false
     },
     {
-      "name": "lru-cache",
-      "version": "11.5.3",
-      "lockPath": "node_modules/lru-cache",
-      "license": "BlueOak-1.0.0",
-      "licenseStatus": "declared-in-package-lock",
-      "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/lru-cache/-/lru-cache-11.5.3.tgz",
-      "integrity": "sha512-U4N8FgzmWxc8k1VH8Kr6lQg18U7Fjvby6wXHVRX/ZZ7IwWbRMgrRbP0Wrb5q5NVinryp4SQampHKdvtecItxUg==",
-      "developmentOnly": true,
-      "optional": false
-    },
-    {
       "name": "lucide-react",
       "version": "1.84.0",
       "lockPath": "node_modules/lucide-react",
@@ -2074,18 +2062,6 @@
       "optional": false
     },
     {
-      "name": "minipass",
-      "version": "7.1.3",
-      "lockPath": "node_modules/minipass",
-      "license": "BlueOak-1.0.0",
-      "licenseStatus": "declared-in-package-lock",
-      "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/minipass/-/minipass-7.1.3.tgz",
-      "integrity": "sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==",
-      "developmentOnly": true,
-      "optional": false
-    },
-    {
       "name": "ms",
       "version": "2.1.3",
       "lockPath": "node_modules/ms",
@@ -2159,13 +2135,13 @@
     },
     {
       "name": "path-scurry",
-      "version": "3.0.0",
+      "version": "4.1.0",
       "lockPath": "node_modules/path-scurry",
       "license": "BlueOak-1.0.0",
       "licenseStatus": "declared-in-package-lock",
       "licenseEvidence": "package-lock.json",
-      "resolved": "https://registry.npmjs.org/path-scurry/-/path-scurry-3.0.0.tgz",
-      "integrity": "sha512-1pTbQqH1wIwMi/eleQ5leFTTCkzFsPcgXNjwOA8YGGW/W4/kHT3dssE7Z6NH+zuqNLOzOB0uaD61yl7cAcVhgg==",
+      "resolved": "https://registry.npmjs.org/path-scurry/-/path-scurry-4.1.0.tgz",
+      "integrity": "sha512-V/lmmLwmIUkQzwMR7vAvmTfFH6Pq3QLJryRRO7QSEH5ZpjxpWXA5hGVH1fVnUaT8q8qb1J08NGaaTu501JLRnA==",
       "developmentOnly": true,
       "optional": false
     },
