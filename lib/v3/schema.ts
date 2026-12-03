@@ -330,7 +330,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "request-cap-reached": "the per-visit request recording limit was reached",
   "worker-requests-unobserved": "one or more background workers ran outside network capture",
   "worker-fingerprinting-unobserved": "one or more background workers could not be inspected for fingerprinting",
-  "worker-channel-unavailable": "the browser worker observer channel was unavailable",
+  "worker-channel-unavailable": "the scanner could not watch background workers for the whole visit, so worker activity may be missing",
   "arm-deadline-exceeded": "the visit reached its time limit before finishing",
   "input-readback-failed": "typed test values did not remain in the form field",
   "no-eligible-input-fields": "no eligible input fields were found on this page",

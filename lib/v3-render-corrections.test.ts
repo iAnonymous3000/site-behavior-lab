@@ -5610,3 +5610,10 @@ test("formatProbeReasonV3 uses plain check prose for network-enable-failed, obse
     "a frame produced more fingerprinting events than the check can record"
   );
 });
+
+test("formatProbeReasonV3 explains worker-channel-unavailable in plain prose", () => {
+  assert.equal(
+    formatProbeReasonV3("worker-channel-unavailable"),
+    "the scanner could not watch background workers for the whole visit, so worker activity may be missing"
+  );
+});
