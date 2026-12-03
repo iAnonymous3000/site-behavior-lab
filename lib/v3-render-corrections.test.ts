@@ -5487,3 +5487,30 @@ test("watch-diff entities reason names network capture for entity attribution", 
     `unexpected entities reasons: ${JSON.stringify(diff.comparability.families.entities.reasons)}`
   );
 });
+
+test("watch-diff new-cname-cloak alert names first-party subdomains and their tracking hosts", () => {
+  const prev = makeSyntheticReportV3({ reportId: "20261203-e5000000000000000000000000000001" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e5000000000000000000000000000002" });
+  curr.leadArm.cnameCloaks = [
+    {
+      host: "metrics.shop.example",
+      cnameChain: ["track.vendor.example"],
+      targetDomain: "vendor.example",
+      entity: {
+        entity: "Vendor Analytics",
+        parentOrg: "Vendor Corp",
+        category: "analytics",
+        region: "US",
+        confidence: "cname-uncloaked",
+        matchedDomain: "vendor.example"
+      },
+      shieldsMatched: true,
+      requestCount: 1
+    }
+  ];
+  const diff = diffScanReportsV3(prev, curr);
+  const reg = diff.regressions.find((r) => r.kind === "new-cname-cloak");
+  assert.ok(reg, "expected new-cname-cloak regression");
+  assert.equal(reg.title, "New first-party subdomains delegated by CNAME to tracking hosts (+1)");
+  assert.equal(reg.detail, "First-party subdomains and their tracking hosts: metrics.shop.example -> Vendor Analytics.");
+});

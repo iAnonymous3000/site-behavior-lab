@@ -517,8 +517,8 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       regressions.push({
         kind: "new-cname-cloak",
         severity: "high",
-        title: `New first-party CNAME delegation to a tracking host (+${currCnameCloaks.length - prevCnameCloaks.length})`,
-        detail: `CNAME targets: ${currCnameCloaks.map((c) => `${c.host} -> ${c.entity.entity}`).join(", ")}.`
+        title: `New first-party subdomains delegated by CNAME to tracking hosts (+${currCnameCloaks.length - prevCnameCloaks.length})`,
+        detail: `First-party subdomains and their tracking hosts: ${currCnameCloaks.map((c) => `${c.host} -> ${c.entity.entity}`).join(", ")}.`
       });
     } else if (currCnameCloaks.length < prevCnameCloaks.length) {
       improvements.push(`First-party CNAME tracking delegations dropped from ${prevCnameCloaks.length} to ${currCnameCloaks.length}.`);
