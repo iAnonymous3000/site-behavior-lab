@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Copy, ExternalLink, FileJson } from "lucide-react";
+import { Check, Copy, FileJson } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   PageGraphR2UploadButton,
@@ -14,7 +14,6 @@ import { useScanRuntime } from "./_hooks/use-scan-runtime";
 import {
   LIVE_SCAN_API_BASE,
   LIVE_SCAN_ENABLED,
-  SCAN_WORKFLOW_URL,
   STATIC_BASE_PATH,
   STATIC_EXPORT,
   clientReportRuntime,
@@ -577,13 +576,6 @@ function StaticPublicPanel({
         <ReportUploadButton onUploadReport={onUploadReport} onError={onUploadError}>
           Open report file
         </ReportUploadButton>
-        {SCAN_WORKFLOW_URL && (
-          <a className="secondary-button" href={SCAN_WORKFLOW_URL} target="_blank" rel="noreferrer">
-            <ExternalLink size={17} aria-hidden="true" />
-            Maintainer scan (repository access)
-            <span className="visually-hidden"> (opens in a new tab)</span>
-          </a>
-        )}
       </div>
     </section>
   );
@@ -724,13 +716,6 @@ function EmptyState({
             <PageGraphR2UploadButton onUploadPair={onUploadPageGraph} onError={onUploadError}>
               Open GraphML + meta.json
             </PageGraphR2UploadButton>
-            {SCAN_WORKFLOW_URL && (
-              <a className="secondary-button" href={SCAN_WORKFLOW_URL} target="_blank" rel="noreferrer">
-                <ExternalLink size={17} aria-hidden="true" />
-                Maintainer scan (repository access)
-                <span className="visually-hidden"> (opens in a new tab)</span>
-              </a>
-            )}
             {staticExport && !archiveRequested && (
               <button className="secondary-button" type="button" onClick={onLoadArchive}>
                 Load saved-report tools

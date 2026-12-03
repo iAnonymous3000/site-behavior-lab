@@ -816,3 +816,26 @@ test("docs/configuration.md names every application variable the code names", ()
   const missing = [...named].filter(([name]) => !documented.has(name)).map(([name, file]) => `${name} (${file})`);
   assert.deepEqual(missing, [], "docs/configuration.md does not name a variable the application code names");
 });
+
+// The home page offered "Maintainer scan (repository access)", a link to
+// .github/workflows/scan.yml built from the repository name, after that
+// workflow had been deleted; GitHub answered the link with a 404.
+test("every GitHub Actions workflow link the application builds names a workflow file that exists", () => {
+  const workflowLink = /actions\/workflows\/([A-Za-z0-9._-]+\.ya?ml)/g;
+  assert.deepEqual(
+    [..."https://github.com/owner/repo/actions/workflows/ci.yml".matchAll(workflowLink)].map((match) => match[1]),
+    ["ci.yml"],
+    "the link pattern reads a workflow file name"
+  );
+  const existing = new Set(readdirSync(path.join(root, ".github/workflows")));
+  assert.ok(existing.has("ci.yml"), "the workflow folder is read");
+  const files = [...["lib", "app", "cloudflare"].flatMap(applicationSourceFiles), "next.config.mjs"];
+  assert.ok(files.length > 100, "the scan reads the application code");
+  const dead: string[] = [];
+  for (const file of files) {
+    for (const match of source(file).matchAll(workflowLink)) {
+      if (!existing.has(match[1])) dead.push(`${match[1]} (${file})`);
+    }
+  }
+  assert.deepEqual(dead, [], "the application links to a workflow file that does not exist");
+});

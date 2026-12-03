@@ -18,10 +18,6 @@ export const OPEN_ACCESS_SCANNER = process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_OPE
 // Public Turnstile site key for the static scan UI. Required to satisfy a Worker
 // that is deployed with TURNSTILE_SECRET_KEY set on a gated deployment.
 export const LIVE_SCAN_TURNSTILE_SITE_KEY = (process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_TURNSTILE_SITE_KEY || "").trim();
-const GITHUB_REPOSITORY = process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_GITHUB_REPOSITORY || "";
-export const SCAN_WORKFLOW_URL = GITHUB_REPOSITORY
-  ? `https://github.com/${GITHUB_REPOSITORY}/actions/workflows/scan.yml`
-  : null;
 
 // Runtime context for resolving report locations from the browser build flags.
 export function clientReportRuntime(): ReportRuntime {

@@ -112,7 +112,6 @@ build, not settings: set the variables in the right-hand column instead.
 |---|---|
 | `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_STATIC_EXPORT` | `1` for the static export, `0` otherwise. |
 | `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_PAGES_BASE_PATH` | `SITE_BEHAVIOR_LAB_PAGES_BASE_PATH`, or the GitHub project path inferred from `GITHUB_REPOSITORY`, for the static export; empty otherwise. |
-| `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_GITHUB_REPOSITORY` | `GITHUB_REPOSITORY`, or empty. |
 | `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_BUILD_COMMIT` | The first of `SITE_BEHAVIOR_LAB_BUILD_COMMIT`, `CF_PAGES_COMMIT_SHA` and `GITHUB_SHA` that is set. Each one set must be a full 40-character commit and they must agree, or the build fails. Empty when none is set. |
 
 ## Host variables the scanner reads

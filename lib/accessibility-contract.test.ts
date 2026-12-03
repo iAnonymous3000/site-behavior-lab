@@ -136,8 +136,9 @@ test("links that retarget the tab say so in their accessible name", () => {
 
   // 9 with the evidence package beside the permalink PDF preview (scheduled-rescans
   // retired). Both open a new tab: the response is now Content-Disposition: inline,
-  // so the tab shows the document in the browser's viewer.
-  assert.equal(retargeted, 9, "the set of tab-retargeting links changed; announce the new one too");
+  // so the tab shows the document in the browser's viewer. 7 since the home page's
+  // two links to the deleted scan workflow were removed.
+  assert.equal(retargeted, 7, "the set of tab-retargeting links changed; announce the new one too");
   assert.equal(announced, retargeted, "every target=\"_blank\" link needs a new-tab announcement");
 });
 
