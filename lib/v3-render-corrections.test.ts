@@ -4093,9 +4093,14 @@ test("L3: a consent-mode visit with no click prints no click-time sentence, a ba
     "Insufficient evidence for consent controls: the choice could not be verified in the baseline visit because the click time could not be read."
   ]);
 
-  // The stored reason accepts only the two values the product writes.
-  for (const reason of ["consent-click-time-unavailable", "recorded-by-older-scanner"]) {
+  // The stored reason accepts only the two values the product writes (with
+  // "recorded-by-older-scanner" permitted only on pre-v3.1 scanner versions).
+  for (const [reason, scannerVersion] of [
+    ["consent-click-time-unavailable", SCANNER_V3_VERSION],
+    ["recorded-by-older-scanner", "sbl-v3.0.0"]
+  ] as const) {
     const ok = makeNoClickConsentReportV3("20261202-a3000000000000000000000000000004");
+    ok.provenance.scannerVersion = scannerVersion;
     ok.leadArm.consent.verification.reason = reason;
     assert.deepEqual(validateScanReportV3(ok), [], reason);
   }
@@ -4906,4 +4911,27 @@ test("older public view strips beacon consentModeSignals and page prints none", 
   const current = structuredClone(older);
   current.provenance.scannerVersion = SCANNER_V3_VERSION;
   assert.equal(toPublicScanReportV3(current).leadArm.beacons[0].consentModeSignals.length, 1);
+});
+
+test("validateScanReportV3 refuses recorded-by-older-scanner on current scanner versions and accepts it on pre-v3.1 reports", () => {
+  const withProbeToken = makeSyntheticReportV3({ reportId: "20261203-c3000000000000000000000000000001" });
+  withProbeToken.provenance.scannerVersion = SCANNER_V3_VERSION;
+  withProbeToken.leadArm.probes.keystrokes = { status: "unavailable", reason: "recorded-by-older-scanner" };
+  assert.ok(
+    validateScanReportV3(withProbeToken).some((issue) => issue.includes("probes.keystrokes")),
+    "current-version report with withheld probe token must fail validation"
+  );
+
+  const withVerificationToken = makeSyntheticReportV3({ reportId: "20261203-c3000000000000000000000000000002" });
+  withVerificationToken.provenance.scannerVersion = SCANNER_V3_VERSION;
+  withVerificationToken.leadArm.consent.verification.reason = "recorded-by-older-scanner";
+  assert.ok(
+    validateScanReportV3(withVerificationToken).some((issue) => issue.includes("consent.verification.reason")),
+    "current-version report with withheld verification token must fail validation"
+  );
+
+  const olderWithBoth = structuredClone(withProbeToken);
+  olderWithBoth.provenance.scannerVersion = "sbl-v3.0.0";
+  olderWithBoth.leadArm.consent.verification.reason = "recorded-by-older-scanner";
+  assert.deepEqual(validateScanReportV3(olderWithBoth), []);
 });

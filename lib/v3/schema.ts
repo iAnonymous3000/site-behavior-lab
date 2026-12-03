@@ -264,6 +264,21 @@ export function getContactIdentifierCategoriesV3(
 export const OLDER_SCANNER_WITHHELD_NOTICE_V3 =
   "This visit was recorded by an older or unrecognized scanner version whose consent verification, typing test and fingerprinting rules have since changed, so results from those checks are not shown.";
 
+/** Reason token marking a check or verification result withheld from an older or unrecognized scanner version. */
+export const WITHHELD_OLDER_SCANNER_REASON_V3 = "recorded-by-older-scanner";
+
+/** True when a probe or verification reason marks a result withheld for an older or unrecognized scanner version. */
+export function isWithheldOlderScannerReasonV3(reason?: string | null): boolean {
+  return reason === WITHHELD_OLDER_SCANNER_REASON_V3;
+}
+
+/** True when a probe coverage record represents a result withheld for an older or unrecognized scanner version. */
+export function isWithheldOlderScannerProbeV3(
+  probe?: Pick<ProbeCoverageV3, "status" | "reason"> | null
+): boolean {
+  return probe?.status === "unavailable" && isWithheldOlderScannerReasonV3(probe.reason);
+}
+
 /**
  * True when a report was recorded by a scanner version older than `sbl-v3.1.0`
  * (or when the scanner version cannot be parsed).
@@ -875,16 +890,17 @@ export function validateScanReportV3(value: unknown): string[] {
   if (!report.provenance || report.provenance.schemaVersion !== SCAN_REPORT_V3_SCHEMA_VERSION) {
     issues.push("provenance.schemaVersion must be 3");
   }
+  const olderScanner = isPreV31ScannerVersionV3(report.provenance?.scannerVersion);
   if (!report.leadArm || typeof report.leadArm !== "object") {
     issues.push("leadArm is required");
   } else {
-    issues.push(...validateArm(report.leadArm, "leadArm"));
+    issues.push(...validateArm(report.leadArm, "leadArm", olderScanner));
   }
   if (!Array.isArray(report.comparisonArms)) {
     issues.push("comparisonArms must be an array");
   } else {
     for (const [idx, arm] of report.comparisonArms.entries()) {
-      issues.push(...validateArm(arm, `comparisonArms[${idx}]`));
+      issues.push(...validateArm(arm, `comparisonArms[${idx}]`, olderScanner));
     }
   }
   if (!Array.isArray(report.comparisons)) {
@@ -896,7 +912,7 @@ export function validateScanReportV3(value: unknown): string[] {
   return issues;
 }
 
-function validateArm(arm: Partial<ScanArmV3>, prefix: string): string[] {
+function validateArm(arm: Partial<ScanArmV3>, prefix: string, olderScanner: boolean): string[] {
   const issues: string[] = [];
   if (typeof arm.armId !== "string" || !arm.armId) issues.push(`${prefix}.armId is required`);
   if (typeof arm.loadOutcome !== "string" || !VALID_LOAD_OUTCOMES.has(arm.loadOutcome)) {
@@ -909,14 +925,23 @@ function validateArm(arm: Partial<ScanArmV3>, prefix: string): string[] {
       const entry = arm.probes[probe];
       if (!entry || !["complete", "partial", "unavailable", "skipped"].includes(entry.status)) {
         issues.push(`${prefix}.probes.${probe} must have a valid status`);
+      } else if (!olderScanner && isWithheldOlderScannerReasonV3(entry.reason)) {
+        issues.push(
+          `${prefix}.probes.${probe}.reason "${WITHHELD_OLDER_SCANNER_REASON_V3}" is only allowed on reports from an older or unrecognized scanner version`
+        );
       }
     }
-    if (
-      arm.probes.adblockLists !== undefined &&
-      (!arm.probes.adblockLists ||
-        !["complete", "partial", "unavailable", "skipped"].includes(arm.probes.adblockLists.status))
-    ) {
-      issues.push(`${prefix}.probes.adblockLists must have a valid status when present`);
+    if (arm.probes.adblockLists !== undefined) {
+      if (
+        !arm.probes.adblockLists ||
+        !["complete", "partial", "unavailable", "skipped"].includes(arm.probes.adblockLists.status)
+      ) {
+        issues.push(`${prefix}.probes.adblockLists must have a valid status when present`);
+      } else if (!olderScanner && isWithheldOlderScannerReasonV3(arm.probes.adblockLists.reason)) {
+        issues.push(
+          `${prefix}.probes.adblockLists.reason "${WITHHELD_OLDER_SCANNER_REASON_V3}" is only allowed on reports from an older or unrecognized scanner version`
+        );
+      }
     }
   }
   if (!Array.isArray(arm.network)) issues.push(`${prefix}.network must be an array`);
@@ -942,6 +967,10 @@ function validateArm(arm: Partial<ScanArmV3>, prefix: string): string[] {
   ) {
     issues.push(
       `${prefix}.consent.verification.reason must be "consent-click-time-unavailable" or "recorded-by-older-scanner" when present`
+    );
+  } else if (!olderScanner && isWithheldOlderScannerReasonV3(arm.consent?.verification?.reason)) {
+    issues.push(
+      `${prefix}.consent.verification.reason "${WITHHELD_OLDER_SCANNER_REASON_V3}" is only allowed on reports from an older or unrecognized scanner version`
     );
   }
   if (!Array.isArray(arm.phases)) issues.push(`${prefix}.phases must be an array`);
