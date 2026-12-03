@@ -147,12 +147,12 @@ const RULES: Record<string, SarifRule> = {
   "SBL-INCOMPLETE-SCAN": {
     id: "SBL-INCOMPLETE-SCAN",
     name: "IncompleteScanCoverage",
-    shortDescription: { text: "Visit did not complete cleanly or lost network capture data" },
+    shortDescription: { text: "Visit did not load cleanly or network capture was incomplete" },
     fullDescription: {
-      text: "The scanned visit ended with a non-ok load outcome or incomplete network capture, so results are partial or unmeasured and cannot be read as clean."
+      text: "The visit did not load normally or its network capture was incomplete, so results are partial or unmeasured and cannot be read as clean."
     },
     help: {
-      text: "Inspect the visit outcome and probe coverage before treating this scan result as complete."
+      text: "Check the visit outcome and check coverage before treating this result as complete."
     },
     defaultConfiguration: { level: "warning" },
     properties: { tags: ["privacy", "coverage", "insufficient-evidence"] }

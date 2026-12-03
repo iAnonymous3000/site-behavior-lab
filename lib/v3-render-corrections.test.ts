@@ -5354,3 +5354,20 @@ test("fail-on insufficient-evidence messages use formatProbeNameV3 labels instea
   assert.match(violations[0].message, /The typing test was partial \(/);
   assert.doesNotMatch(violations[0].message, /keystrokes check was/);
 });
+
+test("SARIF SBL-INCOMPLETE-SCAN rule uses plain visit-load and check-coverage wording", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.loadOutcome = "timeout";
+  const sarif = reportToSarifV3(report);
+  const rule = sarif.runs[0].tool.driver.rules.find((r) => r.id === "SBL-INCOMPLETE-SCAN");
+  assert.ok(rule, "expected SBL-INCOMPLETE-SCAN rule");
+  assert.equal(rule.shortDescription.text, "Visit did not load cleanly or network capture was incomplete");
+  assert.equal(
+    rule.fullDescription.text,
+    "The visit did not load normally or its network capture was incomplete, so results are partial or unmeasured and cannot be read as clean."
+  );
+  assert.equal(
+    rule.help.text,
+    "Check the visit outcome and check coverage before treating this result as complete."
+  );
+});
