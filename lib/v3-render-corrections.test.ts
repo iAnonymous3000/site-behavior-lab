@@ -4677,7 +4677,7 @@ test("L13: the older-scanner notice names what is not shown without claiming wit
   const rule = sarif.runs[0].tool.driver.rules?.find((r) => r.id === "SBL-OLDER-SCANNER");
   assert.equal(
     rule?.shortDescription?.text,
-    "Report recorded by an older or unrecognized scanner version; results from replaced rules are not shown"
+    "Report recorded by an older or unrecognized scanner version; results from rules changed since then are not shown"
   );
   assert.equal(rule?.fullDescription?.text, NOTICE);
   assert.equal(sarif.runs[0].results.find((r) => r.ruleId === "SBL-OLDER-SCANNER")?.message.text, NOTICE);
@@ -5369,5 +5369,17 @@ test("SARIF SBL-INCOMPLETE-SCAN rule uses plain visit-load and check-coverage wo
   assert.equal(
     rule.help.text,
     "Check the visit outcome and check coverage before treating this result as complete."
+  );
+});
+
+test("SARIF SBL-OLDER-SCANNER short description says rules changed since then", () => {
+  const older = makeSyntheticReportV3();
+  older.provenance.scannerVersion = "sbl-v3.0.0";
+  const sarif = reportToSarifV3(older);
+  const rule = sarif.runs[0].tool.driver.rules.find((r) => r.id === "SBL-OLDER-SCANNER");
+  assert.ok(rule, "expected SBL-OLDER-SCANNER rule");
+  assert.equal(
+    rule.shortDescription.text,
+    "Report recorded by an older or unrecognized scanner version; results from rules changed since then are not shown"
   );
 });
