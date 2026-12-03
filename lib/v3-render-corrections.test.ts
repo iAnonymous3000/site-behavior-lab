@@ -4704,7 +4704,9 @@ test("L17b: isPreV31ScannerVersionV3 over released, older, newer, empty, missing
   const table: [string | undefined, boolean][] = [
     ["sbl-v3.0.0", true],
     ["sbl-v3.0.10", true],
+    ["sbl-v3.1.0-rc.1", true],
     ["sbl-v3.1.0", false],
+    ["sbl-v3.1.0+build", false],
     ["sbl-v3.10.0", false],
     ["sbl-v2.9.0", true],
     ["sbl-v4.0.0", false],

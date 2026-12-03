@@ -285,12 +285,15 @@ export function isWithheldOlderScannerProbeV3(
  */
 export function isPreV31ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
   if (typeof scannerVersion !== "string") return true;
-  const match = /^sbl-v(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/i.exec(scannerVersion.trim());
+  const match = /^sbl-v(\d+)\.(\d+)\.(\d+)(?:-([^+]+))?(?:\+.*)?$/i.exec(scannerVersion.trim());
   if (!match) return true;
   const major = Number(match[1]);
   const minor = Number(match[2]);
+  const patch = Number(match[3]);
+  const prerelease = match[4];
   if (major !== 3) return major < 3;
-  return minor < 1;
+  if (minor !== 1) return minor < 1;
+  return patch === 0 && prerelease !== undefined;
 }
 
 /** True when the ad-block filter engine was unavailable for this visit arm. */
