@@ -292,7 +292,7 @@ export function evaluateDiffComparabilityV3(
   const filterListsChanged =
     previous.provenance.engineVersions.filterListsDigest !== current.provenance.engineVersions.filterListsDigest;
   const filterListsChangedReason = filterListsChanged
-    ? "Not comparable: the tracker filter lists changed between visits."
+    ? "Not comparable: the Brave Shields filter lists changed between visits."
     : null;
   const entityCatalogChangedReason =
     previous.provenance.engineVersions.entityCatalogDigest !== current.provenance.engineVersions.entityCatalogDigest

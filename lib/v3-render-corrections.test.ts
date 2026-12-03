@@ -5436,3 +5436,17 @@ test("watch-diff entity comparison notes name Brave Shields filter lists and ent
     `unexpected notes: ${JSON.stringify(changedDiff.comparability.notes)}`
   );
 });
+
+test("watch-diff names Brave Shields filter lists when filter lists changed between visits", () => {
+  const prev = makeSyntheticReportV3({ reportId: "20261203-e2000000000000000000000000000001" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e2000000000000000000000000000002" });
+  prev.provenance.engineVersions.filterListsDigest = "lists-a";
+  curr.provenance.engineVersions.filterListsDigest = "lists-b";
+  const diff = diffScanReportsV3(prev, curr);
+  assert.ok(
+    diff.comparability.families.cname.reasons.includes(
+      "Not comparable: the Brave Shields filter lists changed between visits."
+    ),
+    `unexpected cname reasons: ${JSON.stringify(diff.comparability.families.cname.reasons)}`
+  );
+});
