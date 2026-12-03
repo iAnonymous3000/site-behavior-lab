@@ -5474,3 +5474,16 @@ test("watch-diff names Brave Shields filter-list matching for unavailable baseli
     `unexpected current cname reasons: ${JSON.stringify(currDiff.comparability.families.cname.reasons)}`
   );
 });
+
+test("watch-diff entities reason names network capture for entity attribution", () => {
+  const prev = makeSyntheticReportV3({ reportId: "20261203-e4000000000000000000000000000001" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e4000000000000000000000000000002" });
+  curr.leadArm.probes.network = { status: "partial", reason: "request-cap-reached" };
+  const diff = diffScanReportsV3(prev, curr);
+  assert.ok(
+    diff.comparability.families.entities.reasons.some((r) =>
+      r.includes("network capture (required for entity attribution)")
+    ),
+    `unexpected entities reasons: ${JSON.stringify(diff.comparability.families.entities.reasons)}`
+  );
+});

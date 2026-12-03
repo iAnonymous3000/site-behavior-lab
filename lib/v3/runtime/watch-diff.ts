@@ -386,7 +386,7 @@ export function evaluateDiffComparabilityV3(
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
       ...shieldsListEntitiesReasons,
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
-      ...evaluateProbePair("network (required for entity attribution)", prevArm.probes.network, currArm.probes.network)
+      ...evaluateProbePair("network capture (required for entity attribution)", prevArm.probes.network, currArm.probes.network)
     ],
     policy: [
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
