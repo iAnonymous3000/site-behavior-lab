@@ -346,8 +346,6 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "proxy-upstream-failure": "the network proxy hit an upstream connection failure",
   "proxy-non-public-target-blocked": "a non-public address target was blocked",
   "consent-probe-error": "the consent check stopped with an error",
-  "consent-click-time-unavailable":
-    "the consent click timestamp could not be read from the browser clock, so post-click signals could not be verified",
   "input-probe-error": "the typing test stopped with an error",
   "policy-fetch-failed": "fetching the privacy policy page failed",
   "policy-text-unreadable": "readable text could not be extracted from the privacy policy page",
