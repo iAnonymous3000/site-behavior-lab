@@ -5055,3 +5055,35 @@ test("diffScanReportsV3 marks entities insufficient-evidence and reports no enti
   assert.deepEqual(diff.entitiesRemoved, [], "Shields-on list change must report no entitiesRemoved");
   assert.deepEqual(diff.entitiesAdded, []);
 });
+
+test("list-change diff with empty network list and list-only entity in topEntities reports no added entity", () => {
+  const prev = makeSyntheticReportV3({
+    reportId: "20261203-c9000000000000000000000000000001",
+    scannedAt: "2026-12-03T01:00:00.000Z"
+  });
+  const curr = makeSyntheticReportV3({
+    reportId: "20261203-c9000000000000000000000000000002",
+    scannedAt: "2026-12-03T02:00:00.000Z"
+  });
+  prev.provenance.engineVersions.filterListsDigest = "lists-digest-v1";
+  curr.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+  prev.leadArm.network = [];
+  prev.leadArm.summary = { ...prev.leadArm.summary, topEntities: [] };
+  curr.leadArm.network = [];
+  curr.leadArm.summary = {
+    ...curr.leadArm.summary,
+    topEntities: [
+      {
+        entity: "listonly.example",
+        parentOrg: "listonly.example",
+        category: "other",
+        requests: 2,
+        domains: 1
+      }
+    ]
+  };
+
+  const diff = diffScanReportsV3(prev, curr);
+  assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
+  assert.deepEqual(diff.entitiesAdded, [], "list-only entity in topEntities fallback must not be reported as added on list change");
+});

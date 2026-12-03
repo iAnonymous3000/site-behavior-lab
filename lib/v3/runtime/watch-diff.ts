@@ -276,6 +276,7 @@ export function evaluateDiffComparabilityV3(
   if (currListsUnavailable) {
     listUnavailableReasons.push("Insufficient evidence for CNAME uncloaking: the filter engine was unavailable in the current visit.");
   }
+  const listAttributionChanged = filterListsChanged || prevListsUnavailable || currListsUnavailable;
   const shieldsOnLeadArm =
     prevArm.conditions.shieldsMode !== "off" || currArm.conditions.shieldsMode !== "off";
   const shieldsListEntitiesReasons: string[] = [];
@@ -289,6 +290,15 @@ export function evaluateDiffComparabilityV3(
         "Not comparable: Brave Shields was enabled in a visit and the Brave Shields filter lists changed between visits, so blocked requests could differ."
       );
     }
+  }
+  const missingNetworkForListExclusion =
+    listAttributionChanged &&
+    ((prevArm.network.length === 0 && prevArm.summary.topEntities.length > 0) ||
+      (currArm.network.length === 0 && currArm.summary.topEntities.length > 0));
+  if (missingNetworkForListExclusion) {
+    shieldsListEntitiesReasons.push(
+      "Insufficient evidence for entities: one visit recorded summary entities without network rows, so filter-list matches could not be excluded after a filter-list change."
+    );
   }
   // The typing test, fingerprinting and consent rules changed in sbl-v3.1.0, so
   // a visit recorded before it cannot be judged under either rule set.
