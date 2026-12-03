@@ -165,7 +165,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
       ? "Unavailable"
       : !measured && arm.loadOutcome !== "timeout"
         ? "Not measured"
-        : `${formatCountWithCoverageV3(s.cookiesTotal, partialCookies)} (${s.longLivedCookies} >30d)`;
+        : `${formatCountWithCoverageV3(s.cookiesTotal, partialCookies)} (${formatCountWithCoverageV3(s.longLivedCookies, partialCookies)} >30d)`;
 
   return `<!doctype html>
 <html lang="en">

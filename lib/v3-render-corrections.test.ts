@@ -5306,3 +5306,13 @@ test("readback-failed typing test prints could-not-finish form-fields wording on
     /The typing test: could not finish because the test values it typed did not stay in the form fields\./
   );
 });
+
+test("PDF cookies card marks long-lived (>30d) count with at least when cookie capture is partial", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.summary.cookiesTotal = 5;
+  report.leadArm.summary.longLivedCookies = 2;
+  report.leadArm.probes.cookies = { status: "partial", reason: "cookie-cap-reached" };
+
+  const pdfHtml = renderReportV3PrintHtml(report);
+  assertPageMatchV3(pdfHtml, /at least 5 \(at least 2 &gt;30d\)/);
+});
