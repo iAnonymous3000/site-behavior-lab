@@ -107,6 +107,8 @@ export type RunArmOptionsV3 = {
   scrollDwellMs?: number;
   inputDwellMs?: number;
   armDeadlineMs?: number;
+  /** Optional test seam that triggers the arm-deadline flag deterministically. */
+  armDeadlineSignal?: AbortSignal;
   maxRequests?: number;
   signal?: AbortSignal;
   resolveCnameChain?: CnameResolverFnV3;
@@ -365,7 +367,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   const onAbort = () => {
     void context.close().catch(() => {});
   };
+  const onDeadlineSignal = () => {
+    deadlineExceeded = true;
+  };
   options.signal?.addEventListener("abort", onAbort, { once: true });
+  if (options.armDeadlineSignal) {
+    if (options.armDeadlineSignal.aborted) deadlineExceeded = true;
+    else options.armDeadlineSignal.addEventListener("abort", onDeadlineSignal, { once: true });
+  }
   deadlineTimer = setTimeout(() => {
     deadlineExceeded = true;
     void context.close().catch(() => {});
@@ -875,6 +884,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
             5_000,
             null
           );
+    const deadlineExceededAtObserverRead = deadlineExceeded;
     const realmsByRefKind: ReferenceDetectionRealmsV3 = {};
     if (refFp && refFp.observations.detections.length > 0 && resolvedWorkerReadout) {
       const recordRealmKinds = (
@@ -970,7 +980,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       canvasWithheldFrames,
       workerChannelUnavailable,
       droppedFingerprintEvents: collected.droppedFingerprintEvents,
-      deadlineExceeded
+      deadlineExceeded: deadlineExceededAtObserverRead
     });
     if (fpCoverage.status !== "complete") {
       probes.fingerprinting = fpCoverage;
@@ -1242,6 +1252,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   } finally {
     if (deadlineTimer) clearTimeout(deadlineTimer);
     options.signal?.removeEventListener("abort", onAbort);
+    options.armDeadlineSignal?.removeEventListener("abort", onDeadlineSignal);
     if (workerRealmSession) workerRealmSession.close();
     if (collector) await collector.detach();
     await context.close().catch(() => {});

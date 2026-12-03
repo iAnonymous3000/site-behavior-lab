@@ -1071,3 +1071,109 @@ test("v3 failure fixture: a frame the fingerprinting observer cannot read marks 
     omittedCount: 1
   });
 });
+
+test("v3 failure fixture: deadline firing after fingerprinting observer read does not rename an unreadable frame as deadline", async (t) => {
+  const fixture = await startFixtureServer((req, res) => {
+    if (req.url === "/fp.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(`(function runFp() {
+        const c = document.createElement("canvas");
+        c.width = 200;
+        c.height = 50;
+        const ctx = c.getContext("2d");
+        if (ctx) ctx.fillText("ABCDEFGHIJKLMN", 10, 25);
+        c.toDataURL();
+      })();`);
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    if (req.url === "/child-frame") {
+      res.end(`<!doctype html><html><body><p>Child frame</p></body></html>`);
+      return;
+    }
+    res.end(`<!doctype html><html lang="en"><head><title>Observer Deadline Timing Fixture</title></head>
+      <body>
+        <h1>Observer Deadline Timing Fixture</h1>
+        <iframe src="/child-frame" title="child"></iframe>
+        <script src="http://tracker.localhost:${fixture.port}/fp.js"></script>
+      </body></html>`);
+  });
+
+  const browser = await chromium.launch({ headless: true });
+  t.after(async () => {
+    await browser.close();
+    await fixture.close();
+  });
+
+  const deadlineController = new AbortController();
+  let mainObserverReads = 0;
+
+  const wrappedBrowser = {
+    version: () => browser.version(),
+    newContext: async (...args: Parameters<Browser["newContext"]>) => {
+      const ctx = await browser.newContext(...args);
+      const origNewPage = ctx.newPage.bind(ctx);
+      ctx.newPage = async () => {
+        const page = await origNewPage();
+        const wrappedFrames = new WeakSet<object>();
+        const wrapFrame = (frame: ReturnType<typeof page.mainFrame>) => {
+          if (wrappedFrames.has(frame)) return frame;
+          wrappedFrames.add(frame);
+          const origEval = frame.evaluate.bind(frame);
+          frame.evaluate = (async (pageFunction: unknown, arg?: unknown) => {
+            const isFpRead = String(pageFunction).includes("__siteBehaviorLabFingerprintSnapshot");
+            if (isFpRead) {
+              if (frame !== page.mainFrame()) {
+                throw new Error("Simulated unreadable frame");
+              }
+              mainObserverReads += 1;
+              if (mainObserverReads === 2) {
+                // Trigger arm deadline strictly AFTER the primary observer read returned,
+                // during the follow-up per-realm attribution read.
+                deadlineController.abort();
+              }
+            }
+            return origEval(pageFunction as never, arg as never);
+          }) as typeof frame.evaluate;
+          return frame;
+        };
+        const origFrames = page.frames.bind(page);
+        page.frames = () => origFrames().map(wrapFrame);
+        const origMainFrame = page.mainFrame.bind(page);
+        page.mainFrame = () => wrapFrame(origMainFrame());
+        return page;
+      };
+      return ctx;
+    }
+  } as unknown as Browser;
+
+  const { arm } = await runScanArmV3({
+    browser: wrappedBrowser,
+    armId: "baseline",
+    label: "Baseline visit",
+    targetUrl: `http://fixture.localhost:${fixture.port}/`,
+    conditions: {
+      device: "desktop",
+      gpcEnabled: false,
+      shieldsMode: "off",
+      consentMode: "observe",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    adblockEngine: null,
+    allowLoopbackFixture: true,
+    passiveDwellMs: 250,
+    armDeadlineMs: 30_000,
+    armDeadlineSignal: deadlineController.signal,
+    resolveCnameChain: NO_CNAME
+  });
+
+  assert.equal(mainObserverReads >= 2, true, `expected realm follow-up observer read to run, saw ${mainObserverReads}`);
+  assert.equal(deadlineController.signal.aborted, true, "deadline seam must have fired after primary observer read");
+  assert.equal(
+    arm.probes.fingerprinting.reason,
+    "unreadable-frame",
+    `unreadable frame seen before deadline fired must keep unreadable-frame reason, got ${JSON.stringify(arm.probes.fingerprinting)}`
+  );
+});
