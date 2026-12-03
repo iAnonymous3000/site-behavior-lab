@@ -2606,6 +2606,9 @@ test("scanned page cannot connect to the browser's live DevTools debugger WebSoc
     }
     return originalLaunch(options);
   }) as typeof chromium.launch;
+  t.after(() => {
+    chromium.launch = originalLaunch;
+  });
 
   let observedWsUrl: string | null = null;
   type WsEventRecord = { type: "open" | "error" | "close" | "timer" | "throw"; code?: number; wasClean?: boolean };
@@ -2710,7 +2713,6 @@ test("scanned page cannot connect to the browser's live DevTools debugger WebSoc
   const baseUrl = `http://127.0.0.1:${addr.port}/`;
 
   t.after(async () => {
-    chromium.launch = originalLaunch;
     await closeSharedBrowserV3();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
