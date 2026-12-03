@@ -156,7 +156,7 @@ export function buildCorpusSummaryCardsV3(
       sgtmSub = "Not counted under current rules";
     } else {
       sgtmValue = String(stats.sitesWithServerSideTagging);
-      sgtmSub = `${stats.sitesWithCnameCloaks} CNAME-cloaked · Across ${derivedCurrent}/${stats.distinctSites} current-rule sites`;
+      sgtmSub = `${stats.sitesWithCnameCloaks} CNAME-cloaked · counted on ${derivedCurrent} of ${stats.distinctSites} sites (complete visits under current rules)`;
     }
   }
 

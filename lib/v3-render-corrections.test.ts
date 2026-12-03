@@ -2663,8 +2663,8 @@ test("corpus KPI cards show Unknown when every row has unknown status and show c
     const mixedDeep = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
       initialStats: mixedStats
     });
-    assertPageMatchV3(mixedExplorer, /0 CNAME-cloaked · Across 1\/3 current-rule sites/);
-    assertPageMatchV3(mixedDeep, /0 CNAME-cloaked · Across 1\/3 current-rule sites/);
+    assertPageMatchV3(mixedExplorer, /0 CNAME-cloaked · counted on 1 of 3 sites \(complete visits under current rules\)/);
+    assertPageMatchV3(mixedDeep, /0 CNAME-cloaked · counted on 1 of 3 sites \(complete visits under current rules\)/);
   } finally {
     sqlite.close();
   }
@@ -3499,7 +3499,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
     for (const [name, html] of Object.entries(mixedCompleteRendered)) {
       assertPageMatchV3(html, /Across 1\/3 known-status sites \(2 sites with unknown capture status\)/, `${name} must show known-status denominator for median`);
       assertPageMatchV3(html, /at least 1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 2\/3 known-status sites \(2 sites without a current typing test result\)/);
-      assertPageMatchV3(html, /0 CNAME-cloaked · Across 1\/5 current-rule sites/);
+      assertPageMatchV3(html, /0 CNAME-cloaked · counted on 1 of 5 sites \(complete visits under current rules\)/);
     }
   } finally {
     sqlite.close();
@@ -5749,4 +5749,28 @@ test("corpus KPI cards explain unknown-status counts in plain phrases", () => {
   });
   assertPageMatchV3(someHtml, /Across 1\/3 known-status sites \(2 sites with unknown capture status\)/);
   assertPageMatchV3(someHtml, /Tested on 2\/3 known-status sites \(2 sites without a current typing test result\)/);
+});
+
+test("corpus sGTM/CNAME KPI card explains current-rule denominator in plain prose", () => {
+  const stats: import("./v3/schema").CorpusOverviewStatsV3 = {
+    totalReports: 5,
+    distinctSites: 5,
+    knownNetworkStatusSites: 3,
+    measuredNetworkSites: 2,
+    knownKeystrokeStatusSites: 3,
+    sitesWithKeystrokeProbeExercised: 2,
+    sitesWithKeystrokePartialCapture: 0,
+    derivedCountsCurrentSites: 2,
+    medianThirdPartyDomains: 4,
+    sitesWithKeystrokeLeaks: 0,
+    sitesWithCnameCloaks: 1,
+    sitesWithServerSideTagging: 1,
+    sitesWithFingerprinting: 0,
+    topEntities: [],
+    topParentOrgs: []
+  };
+  const html = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+    initialStats: stats
+  });
+  assertPageMatchV3(html, /1 CNAME-cloaked · counted on 2 of 5 sites \(complete visits under current rules\)/);
 });
