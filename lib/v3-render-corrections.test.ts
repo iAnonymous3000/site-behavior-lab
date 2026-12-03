@@ -3180,7 +3180,7 @@ test("filter-list digest change or unavailable filter engine excludes list-attri
   assert.equal(listOnlyDiff.comparability.families.cname.status, "insufficient-evidence");
   assert.equal(listOnlyDiff.comparability.families.entities.status, "comparable");
   assert.ok(
-    listOnlyDiff.comparability.notes.some((n) => /entities matched only by filter lists were excluded/i.test(n)),
+    listOnlyDiff.comparability.notes.some((n) => /third parties identified only by a filter list are left out/i.test(n)),
     `expected context note explaining list-attributed entity exclusion, got ${JSON.stringify(listOnlyDiff.comparability.notes)}`
   );
   assert.deepEqual(listOnlyDiff.entitiesAdded, [], "list-attributed entity must not be reported as added on list digest change");
@@ -3224,7 +3224,7 @@ test("filter-list digest change or unavailable filter engine excludes list-attri
   assert.equal(engineUpDiff.regressions.length, 0);
   assert.deepEqual(evaluateFailOnRulesV3(currEngineUp, engineUpDiff, ["new-entities"]), []);
   assert.ok(
-    engineUpDiff.comparability.notes.some((n) => /filter engine was unavailable/i.test(n)),
+    engineUpDiff.comparability.notes.some((n) => /Brave Shields filter-list matching was unavailable/i.test(n)),
     `expected context note when filter engine unavailable, got ${JSON.stringify(engineUpDiff.comparability.notes)}`
   );
 
@@ -5409,5 +5409,30 @@ test("SARIF SBL-CNAME-CLOAK full description explains known tracking company and
   assert.equal(
     rule.fullDescription.text,
     "A first-party DNS subdomain delegates via CNAME to a third-party tracking host: a known tracking company, or a host a Brave Shields filter list matches."
+  );
+});
+
+test("watch-diff entity comparison notes name Brave Shields filter lists and entity catalog in plain prose", () => {
+  const prev = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000001" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000002" });
+  prev.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  const unavailableDiff = diffScanReportsV3(prev, curr);
+  assert.ok(
+    unavailableDiff.comparability.notes.includes(
+      "Brave Shields filter-list matching was unavailable in at least one visit, so third parties identified only by a filter list are left out of the entity comparison; third parties from the entity catalog are still compared."
+    ),
+    `unexpected notes: ${JSON.stringify(unavailableDiff.comparability.notes)}`
+  );
+
+  const prev2 = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000003" });
+  const curr2 = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000004" });
+  prev2.provenance.engineVersions.filterListsDigest = "lists-a";
+  curr2.provenance.engineVersions.filterListsDigest = "lists-b";
+  const changedDiff = diffScanReportsV3(prev2, curr2);
+  assert.ok(
+    changedDiff.comparability.notes.includes(
+      "The Brave Shields filter lists changed between visits, so third parties identified only by a filter list are left out of the entity comparison; third parties from the entity catalog are still compared."
+    ),
+    `unexpected notes: ${JSON.stringify(changedDiff.comparability.notes)}`
   );
 });

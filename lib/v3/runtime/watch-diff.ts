@@ -408,11 +408,11 @@ export function evaluateDiffComparabilityV3(
   if (families.entities.status === "comparable") {
     if (prevListsUnavailable || currListsUnavailable) {
       notes.push(
-        "The filter engine was unavailable in at least one visit; entities matched only by filter lists were excluded from entity comparisons, while curated catalog entities are still compared."
+        "Brave Shields filter-list matching was unavailable in at least one visit, so third parties identified only by a filter list are left out of the entity comparison; third parties from the entity catalog are still compared."
       );
     } else if (filterListsChanged) {
       notes.push(
-        "Filter lists changed between visits; entities matched only by filter lists were excluded from entity comparisons, while curated catalog entities are still compared."
+        "The Brave Shields filter lists changed between visits, so third parties identified only by a filter list are left out of the entity comparison; third parties from the entity catalog are still compared."
       );
     }
   }
