@@ -5344,3 +5344,13 @@ test("Markdown summary row prints Withheld (older or unrecognized scanner versio
     /\| Typing test transmissions \/ CNAME cloaks \/ Elevated fingerprinting kinds \| Withheld \(older or unrecognized scanner version\) \/ 0 \/ Withheld \(older or unrecognized scanner version\) \|/
   );
 });
+
+test("fail-on insufficient-evidence messages use formatProbeNameV3 labels instead of raw check keys", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.probes.keystrokes = { status: "partial", reason: "arm-deadline-exceeded" };
+  const violations = evaluateFailOnRulesV3(report, null, ["keystrokes"]);
+  assert.equal(violations.length, 1);
+  assert.equal(violations[0].kind, "insufficient-evidence");
+  assert.match(violations[0].message, /The typing test was partial \(/);
+  assert.doesNotMatch(violations[0].message, /keystrokes check was/);
+});

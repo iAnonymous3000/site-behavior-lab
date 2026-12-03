@@ -123,7 +123,7 @@ export function evaluateFailOnRulesV3(
       violations.push({
         rule,
         kind: "insufficient-evidence",
-        message: `Insufficient evidence to evaluate ${rule}: ${probeName} check was ${probe.status}${probe.reason ? ` (${formatProbeReasonV3(probe.reason)})` : ""}.`
+        message: `Insufficient evidence to evaluate ${rule}: ${formatProbeNameV3(probeName)} was ${probe.status}${probe.reason ? ` (${formatProbeReasonV3(probe.reason)})` : ""}.`
       });
       return true;
     }
