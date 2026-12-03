@@ -276,6 +276,20 @@ export function evaluateDiffComparabilityV3(
   if (currListsUnavailable) {
     listUnavailableReasons.push("Insufficient evidence for CNAME uncloaking: the filter engine was unavailable in the current visit.");
   }
+  const shieldsOnLeadArm =
+    prevArm.conditions.shieldsMode !== "off" || currArm.conditions.shieldsMode !== "off";
+  const shieldsListEntitiesReasons: string[] = [];
+  if (shieldsOnLeadArm) {
+    if (prevListsUnavailable || currListsUnavailable) {
+      shieldsListEntitiesReasons.push(
+        "Insufficient evidence for entities: Brave Shields was enabled in a visit while Brave Shields filter-list matching was unavailable, so blocked requests could differ."
+      );
+    } else if (filterListsChanged) {
+      shieldsListEntitiesReasons.push(
+        "Not comparable: Brave Shields was enabled in a visit and the Brave Shields filter lists changed between visits, so blocked requests could differ."
+      );
+    }
+  }
   // The typing test, fingerprinting and consent rules changed in sbl-v3.1.0, so
   // a visit recorded before it cannot be judged under either rule set.
   const olderScannerReason =
@@ -325,6 +339,7 @@ export function evaluateDiffComparabilityV3(
     ],
     entities: [
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
+      ...shieldsListEntitiesReasons,
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...evaluateProbePair("network (required for entity attribution)", prevArm.probes.network, currArm.probes.network)
     ],
@@ -420,8 +435,9 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       : currS.topEntities
     ).map((e) => e.entity)
   );
-  const entitiesAdded = [...currEntities].filter((e) => !prevEntities.has(e)).sort();
-  const entitiesRemoved = [...prevEntities].filter((e) => !currEntities.has(e)).sort();
+  const entitiesComparable = comparability.families.entities.status === "comparable";
+  const entitiesAdded = entitiesComparable ? [...currEntities].filter((e) => !prevEntities.has(e)).sort() : [];
+  const entitiesRemoved = entitiesComparable ? [...prevEntities].filter((e) => !currEntities.has(e)).sort() : [];
 
   const prevBeacons = new Set(previous.leadArm.beacons.map((b) => `${b.platform}@${b.endpointHost}`));
   const currBeacons = new Set(current.leadArm.beacons.map((b) => `${b.platform}@${b.endpointHost}`));

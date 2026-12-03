@@ -5011,3 +5011,47 @@ test("list-change diff drops list-matched CNAME cloak whose catalog target is no
     "cdn-infra catalog cloak kept only by shieldsMatched must not appear as added entity on list change"
   );
 });
+
+test("diffScanReportsV3 marks entities insufficient-evidence and reports no entitiesRemoved when Shields-on lead arm sees a list change", () => {
+  const prev = makeSyntheticReportV3({
+    reportId: "20261203-c8000000000000000000000000000001",
+    scannedAt: "2026-12-03T01:00:00.000Z"
+  });
+  const curr = makeSyntheticReportV3({
+    reportId: "20261203-c8000000000000000000000000000002",
+    scannedAt: "2026-12-03T02:00:00.000Z"
+  });
+  prev.leadArm.conditions.shieldsMode = "standard";
+  curr.leadArm.conditions.shieldsMode = "standard";
+  prev.provenance.engineVersions.filterListsDigest = "lists-digest-v1";
+  curr.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+
+  const catalogReq = {
+    ...prev.leadArm.network[0],
+    url: "https://static.criteo.net/js/ld/ld.js",
+    domain: "static.criteo.net",
+    registrableDomain: "criteo.net",
+    thirdParty: true,
+    entity: {
+      entity: "Criteo",
+      parentOrg: "Criteo",
+      category: "advertising" as const,
+      region: "EU" as const,
+      matchedDomain: "criteo.net",
+      confidence: "curated" as const
+    },
+    shields: { ...prev.leadArm.network[0].shields, matched: false, shouldBlockStandard: false, shouldBlockAggressive: false, blocked: false }
+  };
+  prev.leadArm.network = [catalogReq];
+  curr.leadArm.network = [
+    {
+      ...catalogReq,
+      shields: { ...catalogReq.shields, matched: true, shouldBlockStandard: true, shouldBlockAggressive: true, blocked: true }
+    }
+  ];
+
+  const diff = diffScanReportsV3(prev, curr);
+  assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
+  assert.deepEqual(diff.entitiesRemoved, [], "Shields-on list change must report no entitiesRemoved");
+  assert.deepEqual(diff.entitiesAdded, []);
+});
