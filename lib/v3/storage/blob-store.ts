@@ -12,7 +12,7 @@
  *  3. Local filesystem directory (`createFsBlobStoreV3`) for standalone/CLI/tests
  */
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AwsClient } from "aws4fetch";
@@ -285,14 +285,95 @@ export function createFsBlobStoreV3(rootDir: string): BlobStoreV3 {
 }
 
 const SEED_REPORT_KEY_RE = /^v3\/reports\/(\d{8}-[a-f0-9]{16,64})\.json$/;
+const SEED_SHA256_RE = /^[a-f0-9]{64}$/i;
+
+export type V3SeedManifestEntryV3 = {
+  reportId: string;
+  canonicalDomain: string;
+  scannedAt: string;
+  file: string;
+  sha256: string;
+  bytes?: number;
+};
+
+export type V3SeedManifestV3 = {
+  schemaVersion: 1;
+  generatedAt: string;
+  reports: V3SeedManifestEntryV3[];
+};
+
+/** Read and structurally check `manifest.json` from a v3 seed directory. */
+export async function readSeedManifestV3(seedV3Dir: string): Promise<V3SeedManifestV3 | null> {
+  const manifestPath = path.resolve(seedV3Dir, "manifest.json");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(manifestPath, "utf8")) as unknown;
+  } catch {
+    return null;
+  }
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    (parsed as { schemaVersion?: unknown }).schemaVersion !== 1 ||
+    !Array.isArray((parsed as { reports?: unknown }).reports)
+  ) {
+    return null;
+  }
+  return parsed as V3SeedManifestV3;
+}
+
+/**
+ * Read one committed seed report file and return its raw JSON only when its
+ * path is canonical and its SHA-256 matches the manifest entry's digest.
+ * Shared by both cold-start seed hydration and the read-only seed blob store.
+ */
+export async function readVerifiedSeedReportJsonV3(
+  seedV3Dir: string,
+  entry: Pick<V3SeedManifestEntryV3, "reportId" | "file" | "sha256">
+): Promise<string | null> {
+  if (
+    !entry ||
+    typeof entry.reportId !== "string" ||
+    typeof entry.file !== "string" ||
+    typeof entry.sha256 !== "string" ||
+    !SEED_SHA256_RE.test(entry.sha256)
+  ) {
+    return null;
+  }
+  try {
+    assertSafeReportIdV3(entry.reportId);
+  } catch {
+    return null;
+  }
+  const expectedFile = `reports/${entry.reportId}.json`;
+  if (entry.file !== expectedFile) {
+    return null;
+  }
+  const reportsRoot = path.resolve(seedV3Dir, "reports");
+  const target = path.resolve(reportsRoot, `${entry.reportId}.json`);
+  if (!target.startsWith(`${reportsRoot}${path.sep}`)) {
+    return null;
+  }
+  let raw: string;
+  try {
+    raw = await readFile(target, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    throw err;
+  }
+  const digest = createHash("sha256").update(raw, "utf8").digest("hex");
+  if (digest !== entry.sha256.toLowerCase()) {
+    return null;
+  }
+  return raw;
+}
 
 /**
  * Read-only blob store backed by committed redacted v3 seed reports under
- * `public/v3/reports/`. Strictly scoped to canonical `v3/reports/<id>.json` keys.
+ * `public/v3/reports/`. Strictly scoped to canonical `v3/reports/<id>.json`
+ * keys whose bytes match `manifest.json`'s SHA-256 digest.
  */
 export function createReadOnlySeedBlobStoreV3(seedV3Dir: string): BlobStoreV3 {
-  const reportsRoot = path.resolve(seedV3Dir, "reports");
-
   return {
     async putJson() {
       throw new Error("Read-only v3 seed blob store does not accept writes.");
@@ -302,16 +383,13 @@ export function createReadOnlySeedBlobStoreV3(seedV3Dir: string): BlobStoreV3 {
       if (!match) return null;
       const reportId = match[1];
       assertSafeReportIdV3(reportId);
-      const target = path.resolve(reportsRoot, `${reportId}.json`);
-      if (!target.startsWith(`${reportsRoot}${path.sep}`)) {
-        throw new Error(`Refusing path traversal key: ${key}`);
-      }
-      try {
-        return await readFile(target, "utf8");
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
-        throw err;
-      }
+      const manifest = await readSeedManifestV3(seedV3Dir);
+      if (!manifest) return null;
+      const matches = manifest.reports.filter(
+        (entry) => entry && typeof entry.reportId === "string" && entry.reportId === reportId
+      );
+      if (matches.length !== 1) return null;
+      return readVerifiedSeedReportJsonV3(seedV3Dir, matches[0]);
     },
     async putBinary() {
       throw new Error("Read-only v3 seed blob store does not accept writes.");

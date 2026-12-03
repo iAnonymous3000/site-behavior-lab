@@ -1255,3 +1255,68 @@ test("diffScanReportsV3 gates keystroke, condition, and load-outcome judgments o
   assert.ok(stagingDiff.comparability.notes.some((n) => /different domains/i.test(n)));
   assert.ok(stagingDiff.regressions.some((r) => r.kind === "new-keystroke-leak"));
 });
+
+test("read-only seed blob store serves manifest-verified files and refuses digest mismatches or unlisted files", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-seed-digest-"));
+  try {
+    const reportsDir = path.join(dir, "reports");
+    await mkdir(reportsDir, { recursive: true });
+
+    const validReport = makeReport({
+      reportId: "20261203-11111111111111111111111111111111",
+      canonicalDomain: "verified-seed.example",
+      scannedAt: "2026-12-03T01:00:00.000Z"
+    });
+    const tamperedReport = makeReport({
+      reportId: "20261203-22222222222222222222222222222222",
+      canonicalDomain: "tampered-seed.example",
+      scannedAt: "2026-12-03T01:05:00.000Z"
+    });
+    const unlistedReport = makeReport({
+      reportId: "20261203-33333333333333333333333333333333",
+      canonicalDomain: "unlisted-seed.example",
+      scannedAt: "2026-12-03T01:10:00.000Z"
+    });
+
+    const validJson = JSON.stringify(validReport);
+    await writeFile(path.join(reportsDir, `${validReport.reportId}.json`), validJson, "utf8");
+    await writeFile(path.join(reportsDir, `${tamperedReport.reportId}.json`), JSON.stringify(tamperedReport), "utf8");
+    await writeFile(path.join(reportsDir, `${unlistedReport.reportId}.json`), JSON.stringify(unlistedReport), "utf8");
+
+    const validSha = createHash("sha256").update(validJson, "utf8").digest("hex");
+    await writeFile(
+      path.join(dir, "manifest.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        generatedAt: "2026-12-03T01:15:00.000Z",
+        reports: [
+          {
+            reportId: validReport.reportId,
+            canonicalDomain: validReport.canonicalDomain,
+            scannedAt: validReport.scannedAt,
+            file: `reports/${validReport.reportId}.json`,
+            sha256: validSha
+          },
+          {
+            reportId: tamperedReport.reportId,
+            canonicalDomain: tamperedReport.canonicalDomain,
+            scannedAt: tamperedReport.scannedAt,
+            file: `reports/${tamperedReport.reportId}.json`,
+            sha256: "0".repeat(64)
+          }
+        ]
+      }),
+      "utf8"
+    );
+
+    const seedStore = createReadOnlySeedBlobStoreV3(dir);
+    const validRaw = await seedStore.getJson(reportBlobKeyV3(validReport.reportId));
+    assert.equal(validRaw, validJson, "manifest-verified seed report must be served");
+    const tamperedRaw = await seedStore.getJson(reportBlobKeyV3(tamperedReport.reportId));
+    assert.equal(tamperedRaw, null, "seed report whose bytes fail manifest digest check must be refused");
+    const unlistedRaw = await seedStore.getJson(reportBlobKeyV3(unlistedReport.reportId));
+    assert.equal(unlistedRaw, null, "seed report absent from manifest must be refused");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

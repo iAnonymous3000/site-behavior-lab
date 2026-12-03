@@ -18,20 +18,21 @@
  *  - Optional signed HMAC regional worker upstreams (`SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON`).
  */
 
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { CloudflareBrowserRenderingConfig } from "../pdf/browser-rendering-pdf";
 import { validateScanReportV3, type ScanReportV3 } from "../schema";
 import {
-  assertSafeReportIdV3,
   createFsBlobStoreV3,
   createLayeredBlobStoreV3,
   createReadOnlySeedBlobStoreV3,
   createS3R2BlobStoreV3,
+  readSeedManifestV3,
+  readVerifiedSeedReportJsonV3,
   reportBlobKeyV3,
-  type BlobStoreV3
+  type BlobStoreV3,
+  type V3SeedManifestEntryV3,
+  type V3SeedManifestV3
 } from "../storage/blob-store";
 import {
   openCloudflareD1HttpReportIndex,
@@ -41,20 +42,7 @@ import {
 } from "../storage/report-index";
 import type { RegionalWorkerUpstreamConfigV3 } from "./worker-dispatch";
 
-export type V3SeedManifestEntryV3 = {
-  reportId: string;
-  canonicalDomain: string;
-  scannedAt: string;
-  file: string;
-  sha256: string;
-  bytes?: number;
-};
-
-export type V3SeedManifestV3 = {
-  schemaVersion: 1;
-  generatedAt: string;
-  reports: V3SeedManifestEntryV3[];
-};
+export type { V3SeedManifestEntryV3, V3SeedManifestV3 };
 
 export type V3RuntimeContext = {
   blobStore: BlobStoreV3;
@@ -206,19 +194,12 @@ export async function hydrateV3SeedCorpus(
   reportIndex: D1ReportIndexStoreV3,
   seedDir: string
 ): Promise<{ hydrated: number; skipped: number; rejected: number }> {
-  const manifestPath = path.join(seedDir, "manifest.json");
-  let manifest: V3SeedManifestV3;
-  try {
-    manifest = JSON.parse(await readFile(manifestPath, "utf8")) as V3SeedManifestV3;
-  } catch {
-    return { hydrated: 0, skipped: 0, rejected: 0 };
-  }
-  if (manifest?.schemaVersion !== 1 || !Array.isArray(manifest.reports) || manifest.reports.length === 0) {
+  const manifest = await readSeedManifestV3(seedDir);
+  if (!manifest || manifest.reports.length === 0) {
     return { hydrated: 0, skipped: 0, rejected: 0 };
   }
 
   const existingIds = await reportIndex.listIndexedReportIds();
-  const reportsRoot = path.resolve(seedDir, "reports");
   let hydrated = 0;
   let skipped = 0;
   let rejected = 0;
@@ -233,20 +214,8 @@ export async function hydrateV3SeedCorpus(
       continue;
     }
     try {
-      assertSafeReportIdV3(entry.reportId);
-      const expectedFile = `reports/${entry.reportId}.json`;
-      if (entry.file !== expectedFile) {
-        rejected += 1;
-        continue;
-      }
-      const fullPath = path.resolve(reportsRoot, `${entry.reportId}.json`);
-      if (!fullPath.startsWith(`${reportsRoot}${path.sep}`)) {
-        rejected += 1;
-        continue;
-      }
-      const raw = await readFile(fullPath, "utf8");
-      const digest = createHash("sha256").update(raw, "utf8").digest("hex");
-      if (digest !== entry.sha256.toLowerCase()) {
+      const raw = await readVerifiedSeedReportJsonV3(seedDir, entry);
+      if (raw === null) {
         rejected += 1;
         continue;
       }
