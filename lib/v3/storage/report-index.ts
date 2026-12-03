@@ -116,6 +116,7 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     network_probe_status TEXT,
     cookies_probe_status TEXT,
     adblock_lists_probe_status TEXT,
+    keystroke_probe_status TEXT,
     derived_counts_version TEXT,
     r2_key TEXT NOT NULL,
     report_digest TEXT NOT NULL,
@@ -187,6 +188,11 @@ export class D1ReportIndexStoreV3 {
       // Column already exists.
     }
     try {
+      await this.db.exec(`ALTER TABLE reports ADD COLUMN keystroke_probe_status TEXT`);
+    } catch {
+      // Column already exists.
+    }
+    try {
       await this.db.exec(`ALTER TABLE reports ADD COLUMN derived_counts_version TEXT`);
     } catch {
       // Column already exists.
@@ -210,6 +216,9 @@ export class D1ReportIndexStoreV3 {
       : countElevatedFingerprintKindsV3(report.leadArm.fingerprinting);
     const indexedKeystrokeLeaksCount = olderScanner ? 0 : s.keystrokeLeaksCount;
     const indexedKeystrokeFieldsTyped = olderScanner ? 0 : report.leadArm.keystrokes.fieldsTyped;
+    const indexedKeystrokeProbeStatus: ProbeCoverageStatus | null = olderScanner
+      ? null
+      : (report.leadArm.probes.keystrokes?.status ?? null);
     const indexedDerivedCountsVersion = olderScanner ? null : DERIVED_COUNTS_VERSION_V3;
     const trackingCnameCloaks = filterTrackingCnameCloaksV3(report.leadArm.cnameCloaks, siteDomain);
     const sgtmEndpointsCount = report.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
@@ -252,9 +261,9 @@ export class D1ReportIndexStoreV3 {
           beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
           fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
           network_probe_status, cookies_probe_status, adblock_lists_probe_status,
-          derived_counts_version,
+          keystroke_probe_status, derived_counts_version,
           r2_key, report_digest, expires_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           report.reportId,
           report.canonicalDomain.toLowerCase(),
@@ -289,6 +298,7 @@ export class D1ReportIndexStoreV3 {
           report.leadArm.probes.network.status,
           report.leadArm.probes.cookies.status,
           adblockListsStatus,
+          indexedKeystrokeProbeStatus,
           indexedDerivedCountsVersion,
           meta.r2Key,
           digest,
@@ -582,7 +592,7 @@ export class D1ReportIndexStoreV3 {
          SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? THEN 1 ELSE 0 END) AS known_keystroke_status_sites,
          SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND keystroke_fields_typed > 0 AND keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
          SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND keystroke_fields_typed > 0 THEN 1 ELSE 0 END) AS ks_tested,
-         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND keystroke_fields_typed > 0 AND (network_probe_status != 'complete' OR load_outcome != 'ok') THEN 1 ELSE 0 END) AS ks_partial,
+         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND keystroke_fields_typed > 0 AND (network_probe_status != 'complete' OR load_outcome != 'ok' OR keystroke_probe_status IS NULL OR keystroke_probe_status != 'complete') THEN 1 ELSE 0 END) AS ks_partial,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
@@ -920,6 +930,9 @@ function mapRow(r: Record<string, unknown>): IndexedReportRowV3 {
       : {}),
     ...(typeof r.adblock_lists_probe_status === "string"
       ? { adblockListsProbeStatus: r.adblock_lists_probe_status as ProbeCoverageStatus }
+      : {}),
+    ...(typeof r.keystroke_probe_status === "string"
+      ? { keystrokeProbeStatus: r.keystroke_probe_status as ProbeCoverageStatus }
       : {}),
     ...(typeof r.derived_counts_version === "string"
       ? { derivedCountsVersion: r.derived_counts_version }

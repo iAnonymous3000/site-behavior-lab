@@ -1033,6 +1033,7 @@ export type IndexedReportRowV3 = {
   networkProbeStatus?: ProbeCoverageStatus;
   cookiesProbeStatus?: ProbeCoverageStatus;
   adblockListsProbeStatus?: ProbeCoverageStatus;
+  keystrokeProbeStatus?: ProbeCoverageStatus;
   derivedCountsVersion?: string;
   r2Key: string;
   reportDigest: string;

@@ -4937,3 +4937,39 @@ test("validateScanReportV3 refuses recorded-by-older-scanner on current scanner 
   olderWithBoth.leadArm.consent.verification.reason = "recorded-by-older-scanner";
   assert.deepEqual(validateScanReportV3(olderWithBoth), []);
 });
+
+test("corpus typing card prints at least when a typed visit has partial typing test status despite complete network and ok load", async () => {
+  const report = makeSyntheticReportV3({
+    reportId: "20261203-c6000000000000000000000000000001",
+    canonicalDomain: "partial-readback.example",
+    finalUrl: "https://partial-readback.example/"
+  });
+  report.leadArm.loadOutcome = "ok";
+  report.leadArm.probes.network = { status: "complete" };
+  report.leadArm.probes.keystrokes = { status: "partial", reason: "input-readback-failed" };
+  report.leadArm.keystrokes.fieldsTyped = 1;
+  report.leadArm.keystrokes.leaks = [];
+  report.leadArm.summary = buildArmSummaryV3(report.leadArm);
+
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
+    const stats = await store.getCorpusOverviewStats();
+    assert.equal(stats.sitesWithKeystrokeLeaks, 0);
+    assert.equal(stats.sitesWithKeystrokePartialCapture, 1, "partial typing test must count in sitesWithKeystrokePartialCapture");
+    const html = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", { initialStats: stats });
+    assert.equal(kpiValueForLabelV3(html, "Sites with Typing Test Transmissions"), "at least 0");
+
+    // Static snapshot missing partial-capture stat must degrade to Unknown, never a number.
+    const snapshotWithoutStat: import("./v3/schema").CorpusOverviewStatsV3 = {
+      ...stats,
+      sitesWithKeystrokePartialCapture: undefined
+    };
+    const staticHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+      initialStats: snapshotWithoutStat
+    });
+    assert.equal(kpiValueForLabelV3(staticHtml, "Sites with Typing Test Transmissions"), "Unknown");
+  } finally {
+    close();
+  }
+});
