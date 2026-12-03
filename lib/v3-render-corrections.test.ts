@@ -2433,7 +2433,7 @@ test("reader text replaces leftover keystroke, probe, Root Cause, n/t, and basel
     initialScopeOpen: true
   });
   assertPageNoMatchV3(viewHtml, /\bn\/t\b/, "ReportViewV3 must say not tested instead of n/t");
-  assertPageMatchV3(viewHtml, /not tested/);
+  assertPageMatchV3(viewHtml, /Not tested/);
   assertPageNoMatchV3(viewHtml, /Probes:|Probe Coverage|Consent probe|CNAME uncloaking probe|Fingerprinting probe/);
   assertPageMatchV3(viewHtml, /Checks:/);
   assertPageMatchV3(viewHtml, /Check Coverage/);
@@ -5245,4 +5245,18 @@ test("committed seed guard refuses duplicate manifest entries and manifest scann
   // Restore scratch manifest and confirm clean pass.
   await writeFile(manifestPath, originalManifestText, "utf8");
   assert.deepEqual(await verifyCommittedSeedDirV3(scratchDir), []);
+});
+
+test("ReportViewV3 capitalizes Not tested in the typing KPI card and privacy-signals tab", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.keystrokes.fieldsTyped = 0;
+  report.leadArm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
+  const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report,
+    initialTab: "privacy-signals"
+  });
+  assertPageMatchV3(html, />Not tested \/ 0 \/ 0<\/div><div class="kpiLabel">Typing Test \/ CNAME \/ Elevated FP/);
+  assertPageMatchV3(html, /Typing Test \(Not tested\)/);
+  assertPageNoMatchV3(html, />not tested \//);
+  assertPageNoMatchV3(html, /Typing Test \(not tested\)/);
 });

@@ -407,7 +407,7 @@ export function ReportViewV3({
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
             {formatArmProbeCountV3(activeArm, "keystrokes", s.keystrokeLeaksCount, {
-              notRunLabel: "not tested",
+              notRunLabel: "Not tested",
               forceNotRun: activeArm.keystrokes.fieldsTyped === 0
             })}{" "}
             / {formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)} /{" "}
@@ -739,7 +739,7 @@ export function ReportViewV3({
               ],
               [
                 "privacy-signals",
-                `Consent, CNAME (${formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}), FP (${formatArmProbeCountV3(activeArm, "fingerprinting", activeArm.fingerprinting.length)}) & Typing Test (${formatArmProbeCountV3(activeArm, "keystrokes", activeArm.keystrokes.leaks.length, { notRunLabel: "not tested", forceNotRun: activeArm.keystrokes.fieldsTyped === 0 })})`
+                `Consent, CNAME (${formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}), FP (${formatArmProbeCountV3(activeArm, "fingerprinting", activeArm.fingerprinting.length)}) & Typing Test (${formatArmProbeCountV3(activeArm, "keystrokes", activeArm.keystrokes.leaks.length, { notRunLabel: "Not tested", forceNotRun: activeArm.keystrokes.fieldsTyped === 0 })})`
               ],
               ["policy", "Privacy Policy"]
             ] as [EvidenceTab, string][]
