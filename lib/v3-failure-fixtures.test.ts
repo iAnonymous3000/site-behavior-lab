@@ -5,7 +5,11 @@ import { chromium, type Browser } from "playwright";
 import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
-import { resolveFingerprintingProbeCoverageV3, runScanArmV3 } from "./v3/scanner/run-arm";
+import {
+  applyArmDeadlineSweepV3,
+  resolveFingerprintingProbeCoverageV3,
+  runScanArmV3
+} from "./v3/scanner/run-arm";
 import { buildReportHighlightsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3 } from "./v3/schema";
 
@@ -1176,4 +1180,37 @@ test("v3 failure fixture: deadline firing after fingerprinting observer read doe
     "unreadable-frame",
     `unreadable frame seen before deadline fired must keep unreadable-frame reason, got ${JSON.stringify(arm.probes.fingerprinting)}`
   );
+});
+
+test("applyArmDeadlineSweepV3 turns complete probes into arm-deadline-exceeded while preserving unavailable, skipped, and partial-with-reason", () => {
+  const input: import("./v3/schema").ScanArmV3["probes"] = {
+    network: { status: "complete" },
+    websockets: { status: "partial", reason: "websocket-cap-reached", omittedCount: 3 },
+    serviceWorkers: { status: "unavailable", reason: "network-enable-failed" },
+    cookies: { status: "complete" },
+    storage: { status: "skipped", reason: "probe-disabled" },
+    beacons: { status: "complete" },
+    cname: { status: "partial", reason: "dns-lookup-failures", omittedCount: 2 },
+    fingerprinting: { status: "partial", reason: "observer-summary-withheld", omittedCount: 1 },
+    keystrokes: { status: "skipped", reason: "no-eligible-input-fields" },
+    consent: { status: "complete" },
+    policy: { status: "unavailable", reason: "no-policy-link-found" },
+    adblockLists: { status: "complete" }
+  };
+
+  const out = applyArmDeadlineSweepV3(input);
+  assert.deepEqual(out, {
+    network: { status: "partial", reason: "arm-deadline-exceeded" },
+    websockets: { status: "partial", reason: "websocket-cap-reached", omittedCount: 3 },
+    serviceWorkers: { status: "unavailable", reason: "network-enable-failed" },
+    cookies: { status: "partial", reason: "arm-deadline-exceeded" },
+    storage: { status: "skipped", reason: "probe-disabled" },
+    beacons: { status: "partial", reason: "arm-deadline-exceeded" },
+    cname: { status: "partial", reason: "dns-lookup-failures", omittedCount: 2 },
+    fingerprinting: { status: "partial", reason: "observer-summary-withheld", omittedCount: 1 },
+    keystrokes: { status: "skipped", reason: "no-eligible-input-fields" },
+    consent: { status: "partial", reason: "arm-deadline-exceeded" },
+    policy: { status: "unavailable", reason: "no-policy-link-found" },
+    adblockLists: { status: "partial", reason: "arm-deadline-exceeded" }
+  });
 });

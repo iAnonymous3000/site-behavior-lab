@@ -228,6 +228,21 @@ export function resolveFingerprintingProbeCoverageV3(
   return { status: "complete" };
 }
 
+/**
+ * Pure end-of-arm deadline sweep: marks any probe still `complete` as
+ * `partial` with `arm-deadline-exceeded`, leaving `unavailable`, `skipped`,
+ * and existing `partial` reasons untouched.
+ */
+export function applyArmDeadlineSweepV3(probes: ScanArmV3["probes"]): ScanArmV3["probes"] {
+  const swept: ScanArmV3["probes"] = { ...probes };
+  for (const probeName of Object.keys(swept) as (keyof ScanArmV3["probes"])[]) {
+    if (swept[probeName]?.status === "complete") {
+      swept[probeName] = { status: "partial", reason: "arm-deadline-exceeded" };
+    }
+  }
+  return swept;
+}
+
 export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResultV3> {
   const startedAt = Date.now();
   const targetParsed = new URL(options.targetUrl);
@@ -1165,11 +1180,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     assertNotAborted();
     if (deadlineExceeded) {
       if (loadOutcome === "ok") loadOutcome = "timeout";
-      for (const probeName of Object.keys(probes) as (keyof ScanArmV3["probes"])[]) {
-        if (probes[probeName]?.status === "complete") {
-          probes[probeName] = { status: "partial", reason: "arm-deadline-exceeded" };
-        }
-      }
+      Object.assign(probes, applyArmDeadlineSweepV3(probes));
     } else if (loadOutcome !== "ok") {
       for (const probeName of Object.keys(probes) as (keyof ScanArmV3["probes"])[]) {
         if (probes[probeName]?.status === "complete") {
