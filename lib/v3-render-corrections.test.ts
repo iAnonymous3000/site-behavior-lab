@@ -1565,9 +1565,10 @@ test("digest mismatches scope comparability to list-based or entity-based famili
     ],
     initialDiff: listDiff
   });
-  assertPageMatchV3(listHtml, /3P Domains Δ/);
+  assertPageMatchV3(listHtml, /Partial comparability \(1 unevaluable\)/);
+  assert.equal(kpiValueForLabelV3(listHtml, "3P Domains Δ"), "no change");
   assertPageMatchV3(listHtml, /<strong>CNAME uncloaking:<\/strong>/);
-  assertPageNoMatchV3(listHtml, /CNAME cloaks.*[+-]?\d+/i);
+  assertPageNoMatchV3(listHtml, /Regression Alerts/);
 
   // 3. Entity-catalog digest mismatch affects ONLY entity-based families (entities, cname, policy);
   //    network/lists/fingerprinting stay comparable, and entity lists/chips are hidden in UI and Markdown.
