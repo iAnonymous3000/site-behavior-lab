@@ -2976,6 +2976,46 @@ test("derived counts drift guard pins CNAME, sGTM, FP, and tracking counts for D
       PINNED_DERIVED_COUNTS_BY_VERSION[DERIVED_COUNTS_VERSION_V3],
       `Derived counts changed while DERIVED_COUNTS_VERSION_V3 stayed ${DERIVED_COUNTS_VERSION_V3}; bump DERIVED_COUNTS_VERSION_V3 and update the pin`
     );
+
+    // Sibling fixture keeping the v3.1 hash pin intact while exercising a
+    // non-tracking (cdn-infra) CNAME cloak matched by Brave Shields lists.
+    const withListMatchedCdn = structuredClone(fixedFixture);
+    withListMatchedCdn.reportId = "20261127-dc000000000000000000000000000002";
+    withListMatchedCdn.leadArm.cnameCloaks.push({
+      host: "cdn-matched.shop.example",
+      cnameChain: ["cdn-matched.shop.example", "edge.cdn.example"],
+      targetDomain: "cdn.example",
+      entity: {
+        entity: "Example CDN",
+        parentOrg: "Example CDN Corp",
+        category: "cdn-infra",
+        region: "US",
+        confidence: "cname-uncloaked",
+        matchedDomain: "cdn.example"
+      },
+      shieldsMatched: true,
+      requestCount: 1
+    });
+    await store.indexReport(withListMatchedCdn, {
+      r2Key: reportBlobKeyV3(withListMatchedCdn.reportId),
+      visibility: "corpus"
+    });
+    const listMatchedRow = await store.getReportMeta(withListMatchedCdn.reportId);
+    assert.ok(listMatchedRow);
+    assert.deepEqual(
+      {
+        cnameCloaksCount: listMatchedRow.cnameCloaksCount,
+        serverSideTaggingEndpoints: listMatchedRow.serverSideTaggingEndpoints,
+        fingerprintKindsCount: listMatchedRow.fingerprintKindsCount,
+        trackingRequests: listMatchedRow.trackingRequests
+      },
+      {
+        cnameCloaksCount: 2,
+        serverSideTaggingEndpoints: 1,
+        fingerprintKindsCount: 1,
+        trackingRequests: 2
+      }
+    );
   } finally {
     close();
   }
