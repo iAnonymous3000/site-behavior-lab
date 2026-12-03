@@ -687,3 +687,95 @@ test("runSblCli --allow-loopback keeps the proxy path and does not pass allowLoo
   assert.notEqual(capturedDeps?.allowLoopbackFixture, true, "--allow-loopback must not disable the proxy via allowLoopbackFixture");
   assert.equal(capturedDeps?.allowTargetLoopback, true);
 });
+
+test("regression gate exits 0 on a cookies-only comparability gap while exiting 3 on a keystrokes gap", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-p10-cookies-gate-"));
+  try {
+    const baseline = makeFixtureReport({
+      reportId: "20261203-d0000000000000000000000000000001",
+      domain: "shop.example",
+      thirdPartyDomains: 3,
+      darkPatternScore: 0
+    });
+    const cookiesGapCurrent = makeFixtureReport({
+      reportId: "20261203-d0000000000000000000000000000002",
+      domain: "shop.example",
+      thirdPartyDomains: 3,
+      darkPatternScore: 0
+    });
+    cookiesGapCurrent.leadArm.probes.cookies = {
+      status: "partial",
+      reason: "cookie-cap-reached",
+      omittedCount: 4
+    };
+
+    const keystrokesGapCurrent = makeFixtureReport({
+      reportId: "20261203-d0000000000000000000000000000003",
+      domain: "shop.example",
+      thirdPartyDomains: 3,
+      darkPatternScore: 0
+    });
+    keystrokesGapCurrent.leadArm.probes.keystrokes = {
+      status: "partial",
+      reason: "input-readback-failed"
+    };
+
+    const baselinePath = path.join(dir, "baseline.json");
+    const cookiesGapPath = path.join(dir, "cookies-gap.json");
+    const keystrokesGapPath = path.join(dir, "keystrokes-gap.json");
+    await writeFile(baselinePath, JSON.stringify(baseline), "utf8");
+    await writeFile(cookiesGapPath, JSON.stringify(cookiesGapCurrent), "utf8");
+    await writeFile(keystrokesGapPath, JSON.stringify(keystrokesGapCurrent), "utf8");
+
+    // 1. Cookies-only gap: still "partial" / Not comparable in output, but exits 0 with gate on.
+    let cookiesMd = "";
+    const cookiesScanExit = await runSblCli(
+      ["scan", "https://shop.example/", "--diff", baselinePath, "--fail-on", "regressions", "--fail-on-insufficient-evidence"],
+      {
+        scanImpl: async () => cookiesGapCurrent,
+        closeBrowserImpl: async () => {},
+        stdout: (s) => {
+          cookiesMd += s;
+        },
+        stderr: () => {}
+      }
+    );
+    assert.equal(cookiesScanExit, 0, "cookies-only partial pair must exit 0 under --fail-on-insufficient-evidence");
+    assertPageMatchV3(cookiesMd, /\| Cookies \| Not comparable \|/);
+
+    let cookiesJsonOut = "";
+    const cookiesDiffExit = await runSblCli(
+      ["diff", baselinePath, cookiesGapPath, "--format", "json", "--fail-on-regression"],
+      {
+        stdout: (s) => {
+          cookiesJsonOut += s;
+        },
+        stderr: () => {}
+      }
+    );
+    assert.equal(cookiesDiffExit, 0, "sbl diff --fail-on-regression must exit 0 on cookies-only gap");
+    const parsedCookiesDiff = JSON.parse(cookiesJsonOut) as ReturnType<typeof diffScanReportsV3>;
+    assert.equal(parsedCookiesDiff.comparability.status, "partial");
+    assert.equal(parsedCookiesDiff.comparability.families.cookies.status, "insufficient-evidence");
+
+    // 2. Keystrokes-family gap: still exits 3 under --fail-on-insufficient-evidence and --fail-on-regression.
+    const keystrokesScanExit = await runSblCli(
+      ["scan", "https://shop.example/", "--diff", baselinePath, "--fail-on-insufficient-evidence"],
+      {
+        scanImpl: async () => keystrokesGapCurrent,
+        closeBrowserImpl: async () => {},
+        stdout: () => {},
+        stderr: () => {}
+      }
+    );
+    assert.equal(keystrokesScanExit, 3, "keystrokes-family gap must still exit 3 under --fail-on-insufficient-evidence");
+
+    const keystrokesDiffExit = await runSblCli(["diff", baselinePath, keystrokesGapPath, "--fail-on-regression"], {
+      stdout: () => {},
+      stderr: () => {}
+    });
+    assert.equal(keystrokesDiffExit, 3, "sbl diff --fail-on-regression must still exit 3 on keystrokes-family gap");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

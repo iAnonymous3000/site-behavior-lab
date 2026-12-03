@@ -12,7 +12,7 @@ import {
   redactScanReportV3,
   reportV3Digest
 } from "../redaction";
-import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
+import { getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import {
   buildReportHighlightsV3,
   canCompareArmsV3,
@@ -248,13 +248,12 @@ export function evaluateFailOnRulesV3(
             message: `${diff.regressions.length} privacy regression(s) detected relative to baseline.`
           });
         }
-        if (diff.comparability.status !== "comparable") {
+        const regGap = getRegressionGateInsufficientEvidenceV3(diff.comparability);
+        if (regGap.reasons.length > 0 || regGap.items.length > 0) {
           const detail =
-            diff.comparability.reasons.length > 0
-              ? diff.comparability.reasons.join(" ")
-              : diff.comparability.insufficientEvidence
-                  .map((item) => `${item.family}: ${item.reason}`)
-                  .join(" ");
+            regGap.reasons.length > 0
+              ? regGap.reasons.join(" ")
+              : regGap.items.map((item) => `${item.family}: ${item.reason}`).join(" ");
           violations.push({
             rule,
             kind: "insufficient-evidence",

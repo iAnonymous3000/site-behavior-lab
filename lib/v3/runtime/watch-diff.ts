@@ -55,6 +55,37 @@ const ALL_DIFF_FAMILIES: readonly DiffFamilyNameV3[] = [
   "policy"
 ];
 
+/**
+ * Diff families read by regression rules in `diffScanReportsV3`.
+ * Families that no regression rule reads (`cookies`, `consent`) still report
+ * "Not comparable" in tables and JSON, but do not trigger exit code 3 on
+ * regression gates.
+ */
+export const REGRESSION_DIFF_FAMILIES_V3: readonly DiffFamilyNameV3[] = [
+  "keystrokes",
+  "cname",
+  "beacons",
+  "fingerprinting",
+  "network",
+  "entities",
+  "policy"
+];
+
+const REGRESSION_DIFF_FAMILY_SET_V3: ReadonlySet<DiffFamilyNameV3> = new Set(REGRESSION_DIFF_FAMILIES_V3);
+
+/**
+ * Return global comparison reasons and regression-evaluated family gaps.
+ * Empty when every family read by regression rules is comparable.
+ */
+export function getRegressionGateInsufficientEvidenceV3(
+  comparability: DiffComparabilityV3
+): { reasons: string[]; items: DiffInsufficientEvidenceItemV3[] } {
+  return {
+    reasons: comparability.reasons,
+    items: comparability.insufficientEvidence.filter((item) => REGRESSION_DIFF_FAMILY_SET_V3.has(item.family))
+  };
+}
+
 function formatProbeNote(probe: ProbeCoverageV3 | undefined): string {
   if (!probe) return "unknown";
   const reason = formatProbeReasonV3(probe.reason);

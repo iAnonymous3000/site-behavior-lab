@@ -12,7 +12,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getCatalogDirectoryV3 } from "../dev-mode";
 import { getV3RuntimeContext } from "../runtime/store-context";
-import { diffScanReportsV3 } from "../runtime/watch-diff";
+import { diffScanReportsV3, getRegressionGateInsufficientEvidenceV3 } from "../runtime/watch-diff";
 import { applyRegionalProfileV3, type ScanRegionIdV3 } from "../runtime/worker-dispatch";
 import { closeSharedBrowserV3, SCANNER_V3_VERSION, scanSiteV3, type ScanRequestV3, type ScanSiteV3Deps } from "../scanner";
 import {
@@ -246,20 +246,20 @@ async function handleScanCommand(
     if (
       failOnInsufficientEvidence &&
       diff &&
-      diff.comparability.status !== "comparable" &&
       !violations.some((v) => v.kind === "insufficient-evidence")
     ) {
-      const detail =
-        diff.comparability.reasons.length > 0
-          ? diff.comparability.reasons.join(" ")
-          : diff.comparability.insufficientEvidence
-              .map((item) => `${item.family}: ${item.reason}`)
-              .join(" ");
-      violations.push({
-        rule: "comparability",
-        kind: "insufficient-evidence",
-        message: `Baseline comparison unevaluable (${diff.comparability.status}): ${detail}`
-      });
+      const regGap = getRegressionGateInsufficientEvidenceV3(diff.comparability);
+      if (regGap.reasons.length > 0 || regGap.items.length > 0) {
+        const detail =
+          regGap.reasons.length > 0
+            ? regGap.reasons.join(" ")
+            : regGap.items.map((item) => `${item.family}: ${item.reason}`).join(" ");
+        violations.push({
+          rule: "comparability",
+          kind: "insufficient-evidence",
+          message: `Baseline comparison unevaluable (${diff.comparability.status}): ${detail}`
+        });
+      }
     }
     if (violations.length > 0) {
       const invalidRules = violations.filter((v) => v.kind === "invalid-rule");
@@ -353,13 +353,12 @@ async function handleDiffCommand(
         err(`Detected ${diff.regressions.length} privacy regression(s).\n`);
         return 2;
       }
-      if (diff.comparability.status !== "comparable") {
+      const regGap = getRegressionGateInsufficientEvidenceV3(diff.comparability);
+      if (regGap.reasons.length > 0 || regGap.items.length > 0) {
         const detail =
-          diff.comparability.reasons.length > 0
-            ? diff.comparability.reasons.join(" ")
-            : diff.comparability.insufficientEvidence
-                .map((item) => `${item.family}: ${item.reason}`)
-                .join(" ");
+          regGap.reasons.length > 0
+            ? regGap.reasons.join(" ")
+            : regGap.items.map((item) => `${item.family}: ${item.reason}`).join(" ");
         err(`Baseline comparison unevaluable: insufficient evidence (${diff.comparability.status}): ${detail}\n`);
         return 3;
       }
