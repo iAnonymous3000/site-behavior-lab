@@ -5830,3 +5830,61 @@ test("corpus chips and site profile line qualify fingerprinting counts as elevat
   const siteHtml = renderTsxElement(await sitePageMod.default({ params: Promise.resolve({ domain: "example.com" }) }));
   assertPageMatchV3(siteHtml, /2 elevated fingerprinting signal\(s\)/);
 });
+
+test("beacon-identifiers highlight lists each platform once when multiple beacons share a platform", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.beacons = [
+    {
+      platform: "Google Ads",
+      product: "Google Ads Conversion",
+      format: "query",
+      endpointHost: "www.googleadservices.com",
+      firstPartyEndpoint: false,
+      serverSideTagging: false,
+      events: ["conversion"],
+      scrollDepths: [],
+      identifierCategories: ["email"],
+      consentModeSignals: [],
+      requests: 1,
+      phases: ["passive-load"],
+      complete: true
+    },
+    {
+      platform: "Google Ads",
+      product: "Google Ads Remarketing",
+      format: "query",
+      endpointHost: "googleads.g.doubleclick.net",
+      firstPartyEndpoint: false,
+      serverSideTagging: false,
+      events: ["page_view"],
+      scrollDepths: [],
+      identifierCategories: ["phone"],
+      consentModeSignals: [],
+      requests: 1,
+      phases: ["passive-load"],
+      complete: true
+    },
+    {
+      platform: "Meta Pixel",
+      product: "Meta Pixel",
+      format: "query",
+      endpointHost: "www.facebook.com",
+      firstPartyEndpoint: false,
+      serverSideTagging: false,
+      events: ["PageView"],
+      scrollDepths: [],
+      identifierCategories: ["email"],
+      consentModeSignals: [],
+      requests: 1,
+      phases: ["passive-load"],
+      complete: true
+    }
+  ];
+  const highlights = buildReportHighlightsV3(report.leadArm, report.canonicalDomain);
+  const hl = highlights.find((h) => h.id === "beacon-identifiers");
+  assert.ok(hl, "expected beacon-identifiers highlight");
+  assert.equal(
+    hl.detail,
+    "Observed populated contact-data parameters on Google Ads, Meta Pixel requests (values never stored)."
+  );
+});

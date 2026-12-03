@@ -519,7 +519,7 @@ export function buildReportHighlightsV3(
         severity: "high",
         category: "beacons",
         title: `Tracking beacons attached personal-identifier fields (${categories.join(", ")})`,
-        detail: `Observed populated contact-data parameters on ${piiBeacons.map((b) => b.platform).slice(0, 4).join(", ")} requests (values never stored).`
+        detail: `Observed populated contact-data parameters on ${[...new Set(piiBeacons.map((b) => b.platform))].slice(0, 4).join(", ")} requests (values never stored).`
       });
     }
 
