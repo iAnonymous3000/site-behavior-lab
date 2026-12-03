@@ -5316,3 +5316,18 @@ test("PDF cookies card marks long-lived (>30d) count with at least when cookie c
   const pdfHtml = renderReportV3PrintHtml(report);
   assertPageMatchV3(pdfHtml, /at least 5 \(at least 2 &gt;30d\)/);
 });
+
+test("Markdown and PDF print Consent control detected when a consent control has no identified CMP", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.consent.banner = {
+    detected: true,
+    cmp: null,
+    hasFirstLayerAccept: true,
+    hasFirstLayerReject: false,
+    hasSettingsEntry: true
+  };
+  const md = formatReportMarkdownV3(report);
+  assertPageMatchV3(md, /\| Consent controls \| Consent control detected \(/);
+  const pdfHtml = renderReportV3PrintHtml(report);
+  assertPageMatchV3(pdfHtml, /<div class="val">Consent control detected<\/div>/);
+});

@@ -103,7 +103,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   // A late arm deadline marks a consent check that ran as partial; say why.
   const consentDeadline = consentPartial && arm.probes.consent.reason === "arm-deadline-exceeded";
   const consentCardValue = banner.detected
-    ? (banner.cmp ?? "Detected")
+    ? (banner.cmp ?? "Consent control detected")
     : consentComplete
       ? "None detected"
       : consentPartial
