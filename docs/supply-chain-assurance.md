@@ -112,7 +112,7 @@ gate that required every runtime row to be reviewed. No row was ever
 reviewed. The gate and the ledger were removed together, because a gate whose
 only evidence is one maintainer's sign-off adds no independent assurance.
 The inventory records the runtime and development split:
-77 of the 168 npm entries are not marked
+77 of the 210 npm entries are not marked
 development-only in `package-lock.json`.
 
 ## Exact container OS-package inventory
