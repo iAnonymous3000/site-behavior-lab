@@ -5383,3 +5383,31 @@ test("SARIF SBL-OLDER-SCANNER short description says rules changed since then", 
     "Report recorded by an older or unrecognized scanner version; results from rules changed since then are not shown"
   );
 });
+
+test("SARIF SBL-CNAME-CLOAK full description explains known tracking company and Brave Shields filter list", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.cnameCloaks = [
+    {
+      host: "metrics.shop.example",
+      cnameChain: ["track.vendor.example"],
+      targetDomain: "vendor.example",
+      entity: {
+        entity: "Vendor Analytics",
+        parentOrg: "Vendor Corp",
+        category: "analytics",
+        region: "US",
+        confidence: "curated",
+        matchedDomain: "vendor.example"
+      },
+      requestCount: 1,
+      shieldsMatched: true
+    }
+  ];
+  const sarif = reportToSarifV3(report);
+  const rule = sarif.runs[0].tool.driver.rules.find((r) => r.id === "SBL-CNAME-CLOAK");
+  assert.ok(rule, "expected SBL-CNAME-CLOAK rule");
+  assert.equal(
+    rule.fullDescription.text,
+    "A first-party DNS subdomain delegates via CNAME to a third-party tracking host: a known tracking company, or a host a Brave Shields filter list matches."
+  );
+});

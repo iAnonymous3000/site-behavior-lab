@@ -81,7 +81,7 @@ const RULES: Record<string, SarifRule> = {
     id: "SBL-CNAME-CLOAK",
     name: "CnameCloakedTracker",
     shortDescription: { text: "First-party subdomain resolves via CNAME to a tracking service" },
-    fullDescription: { text: "A first-party DNS subdomain delegates via CNAME to a third-party tracking infrastructure host or filter-list matched target." },
+    fullDescription: { text: "A first-party DNS subdomain delegates via CNAME to a third-party tracking host: a known tracking company, or a host a Brave Shields filter list matches." },
     help: { text: "Review CNAME delegation to third-party tracking endpoints and verify user consent and disclosures." },
     defaultConfiguration: { level: "warning" },
     properties: { tags: ["privacy", "cname-cloaking"] }
