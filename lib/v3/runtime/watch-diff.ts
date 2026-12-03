@@ -302,10 +302,14 @@ export function evaluateDiffComparabilityV3(
   const currListsUnavailable = isAdblockListsUnavailableV3(currArm);
   const listUnavailableReasons: string[] = [];
   if (prevListsUnavailable) {
-    listUnavailableReasons.push("Insufficient evidence for CNAME uncloaking: the filter engine was unavailable in the baseline visit.");
+    listUnavailableReasons.push(
+      "Insufficient evidence for CNAME uncloaking: Brave Shields filter-list matching was unavailable in the baseline visit."
+    );
   }
   if (currListsUnavailable) {
-    listUnavailableReasons.push("Insufficient evidence for CNAME uncloaking: the filter engine was unavailable in the current visit.");
+    listUnavailableReasons.push(
+      "Insufficient evidence for CNAME uncloaking: Brave Shields filter-list matching was unavailable in the current visit."
+    );
   }
   const listAttributionChanged = filterListsChanged || prevListsUnavailable || currListsUnavailable;
   const shieldsOnLeadArm =

@@ -5450,3 +5450,27 @@ test("watch-diff names Brave Shields filter lists when filter lists changed betw
     `unexpected cname reasons: ${JSON.stringify(diff.comparability.families.cname.reasons)}`
   );
 });
+
+test("watch-diff names Brave Shields filter-list matching for unavailable baseline or current CNAME comparisons", () => {
+  const prev = makeSyntheticReportV3({ reportId: "20261203-e3000000000000000000000000000001" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e3000000000000000000000000000002" });
+  prev.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  const baseDiff = diffScanReportsV3(prev, curr);
+  assert.ok(
+    baseDiff.comparability.families.cname.reasons.includes(
+      "Insufficient evidence for CNAME uncloaking: Brave Shields filter-list matching was unavailable in the baseline visit."
+    ),
+    `unexpected baseline cname reasons: ${JSON.stringify(baseDiff.comparability.families.cname.reasons)}`
+  );
+
+  const prev2 = makeSyntheticReportV3({ reportId: "20261203-e3000000000000000000000000000003" });
+  const curr2 = makeSyntheticReportV3({ reportId: "20261203-e3000000000000000000000000000004" });
+  curr2.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  const currDiff = diffScanReportsV3(prev2, curr2);
+  assert.ok(
+    currDiff.comparability.families.cname.reasons.includes(
+      "Insufficient evidence for CNAME uncloaking: Brave Shields filter-list matching was unavailable in the current visit."
+    ),
+    `unexpected current cname reasons: ${JSON.stringify(currDiff.comparability.families.cname.reasons)}`
+  );
+});
