@@ -80,11 +80,10 @@ export default function PrivacyPage() {
           calls. The scanned site sees traffic from the scanner&rsquo;s infrastructure, not from your IP address.
         </p>
         <p>
-          A run can make additional bounded navigations. Consent verification may reload the page once after a click,
-          and policy analysis may open the site&rsquo;s disclosed privacy-policy page through the same SSRF guard after
-          the main request log is frozen. Reload- and policy-phase requests are excluded from the main counts. The input
-          probe never navigates away from the measured page, so a transmission the page would send only while being
-          torn down is not measured.
+          A run can make one additional bounded navigation: policy analysis may open the site&rsquo;s disclosed
+          privacy-policy page through the same SSRF guard after the main request log is frozen. Policy-phase requests
+          are excluded from the main counts. The typing test never navigates away from the measured page, so a
+          transmission the page would send only while being torn down is not measured.
         </p>
         <p>
           When optional restart-safe execution is enabled, a scanner or coordinator failure can abandon an attempt and

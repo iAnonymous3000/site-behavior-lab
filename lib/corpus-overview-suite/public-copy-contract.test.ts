@@ -35,7 +35,8 @@ test("public corpus copy describes current retention and correction-ledger pins"
 test("public copy does not claim the input probe measures unload-time transmissions", () => {
   const privacy = source("app/privacy/page.tsx");
   assert.doesNotMatch(privacy, /unload beacons fire|Unload beacons sent by the measured page/i);
-  assert.match(privacy, /input\s+probe never navigates away/);
+  // The reader term for the input check is "the typing test".
+  assert.ok(/typing\s+test never navigates away/.test(privacy), "the privacy page says the typing test never navigates away");
   assert.doesNotMatch(source("app/site-behavior-app.tsx"), /during typing, blur, or unload/);
 });
 
