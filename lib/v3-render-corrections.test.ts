@@ -5572,3 +5572,12 @@ test("shields-unavailable highlight names Brave Shields filter lists in plain pr
     "The Brave Shields filter lists did not load, so this Brave Shields visit did not run and nothing is reported as absent."
   );
 });
+
+test("partial-capture highlight names records omitted when omittedCount is positive", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 42 };
+  const highlights = buildReportHighlightsV3(report.leadArm, report.canonicalDomain);
+  const hl = highlights.find((h) => h.id === "partial-capture");
+  assert.ok(hl, "expected partial-capture highlight");
+  assert.match(hl.detail, /, 42 records omitted\)/);
+});

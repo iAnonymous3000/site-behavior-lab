@@ -457,7 +457,7 @@ export function buildReportHighlightsV3(
       severity: "info",
       category: "third-parties",
       title: "Partial network capture recorded during this visit",
-      detail: `Network capture was incomplete (${formatProbeReasonV3(leadArm.probes.network.reason) ?? "capture did not finish"}${typeof omitted === "number" && omitted > 0 ? `, ${omitted} omitted` : ""}), so counts are lower bounds and no absence is stated.`
+      detail: `Network capture was incomplete (${formatProbeReasonV3(leadArm.probes.network.reason) ?? "capture did not finish"}${typeof omitted === "number" && omitted > 0 ? `, ${omitted} records omitted` : ""}), so counts are lower bounds and no absence is stated.`
     });
   }
   if (adblockUnavailable) {
