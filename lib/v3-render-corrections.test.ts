@@ -2502,7 +2502,7 @@ test("typing test wording says typed values did not stay in the field when input
   );
   assertPageMatchV3(
     viewHtml,
-    /The typing test could not run because the typed values did not stay in the field\./
+    /The typing test could not finish because the test values it typed did not stay in the form fields\./
   );
 
   const pdfHtml = renderReportV3PrintHtml(readbackReport);
@@ -2513,7 +2513,7 @@ test("typing test wording says typed values did not stay in the field when input
   );
   assertPageMatchV3(
     pdfHtml,
-    /The typing test: could not run because the typed values did not stay in the field\./
+    /The typing test: could not finish because the test values it typed did not stay in the form fields\./
   );
 
   // Confirm ordinary no-eligible-input-fields still uses the eligible-fields wording.
@@ -5283,4 +5283,26 @@ test("ReportViewV3 separates observe-only verification withholding from TCF and 
     initialTab: "privacy-signals"
   });
   assertPageMatchV3(rejectHtml, /Verification: withheld \(older or unrecognized scanner version\)/);
+});
+
+test("readback-failed typing test prints could-not-finish form-fields wording on page and PDF", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.keystrokes.fieldsTyped = 0;
+  report.leadArm.keystrokes.leaks = [];
+  report.leadArm.summary.keystrokeLeaksCount = 0;
+  report.leadArm.probes.keystrokes = { status: "skipped", reason: "input-readback-failed" };
+
+  const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report,
+    initialTab: "privacy-signals"
+  });
+  assertPageMatchV3(
+    pageHtml,
+    /The typing test could not finish because the test values it typed did not stay in the form fields\./
+  );
+  const pdfHtml = renderReportV3PrintHtml(report);
+  assertPageMatchV3(
+    pdfHtml,
+    /The typing test: could not finish because the test values it typed did not stay in the form fields\./
+  );
 });

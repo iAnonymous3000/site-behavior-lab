@@ -1266,7 +1266,7 @@ export function ReportViewV3({
               ) : activeArm.keystrokes.fieldsTyped === 0 ? (
                 <p className={styles.subtitle}>
                   {activeArm.probes.keystrokes.reason === "input-readback-failed" ? (
-                    "The typing test could not run because the typed values did not stay in the field."
+                    "The typing test could not finish because the test values it typed did not stay in the form fields."
                   ) : (
                     <>
                       No eligible input fields were exercised during this visit, so the typing test could not check
