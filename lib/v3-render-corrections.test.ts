@@ -1792,9 +1792,9 @@ test("missing coverage status reads as Unknown rather than complete, pre-migrati
     const migratedDeepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
       initialItems: [migrated]
     });
-    assertPageMatchV3(migratedDeepHtml, /<strong>Unknown<\/strong>\s*<span[^>]*>3P domains<\/span>/);
+    assertPageMatchV3(migratedDeepHtml, /<strong>at least 8<\/strong>\s*<span[^>]*>3P domains<\/span>/);
     assertPageMatchV3(migratedDeepHtml, /<strong>Unknown<\/strong>\s*<span[^>]*>tracking req<\/span>/);
-    assertPageMatchV3(migratedDeepHtml, /<strong>Unknown<\/strong>\s*<span[^>]*>cookies<\/span>/);
+    assertPageMatchV3(migratedDeepHtml, /<strong>at least 7<\/strong>\s*<span[^>]*>cookies<\/span>/);
 
     // 3. lib/v3/storage/d1-schema.sql reports columns must match V3_INDEX_SCHEMA_STATEMENTS exactly.
     const d1Sql = await readFile(path.resolve(__dirname, "../../lib/v3/storage/d1-schema.sql"), "utf8");
@@ -5616,4 +5616,96 @@ test("formatProbeReasonV3 explains worker-channel-unavailable in plain prose", (
     formatProbeReasonV3("worker-channel-unavailable"),
     "the scanner could not watch background workers for the whole visit, so worker activity may be missing"
   );
+});
+
+test("missing coverage status renders at least {n} on corpus, history, and site pages and preserves thousands separators on site page", async () => {
+  const missingRow = makeIndexedRowV3({
+    reportId: "20261203-e7000000000000000000000000000001",
+    canonicalDomain: "example.com",
+    loadOutcome: "ok",
+    thirdPartyDomains: 1234,
+    trackingRequests: 14,
+    cookiesTotal: 5678,
+    networkProbeStatus: undefined,
+    cookiesProbeStatus: undefined,
+    adblockListsProbeStatus: undefined
+  });
+
+  const historyHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+    domain: "example.com",
+    history: [missingRow]
+  });
+  assertPageMatchV3(historyHtml, />at least 1234<\/td>/);
+  assertPageMatchV3(historyHtml, />at least 5678<\/td>/);
+
+  const corpusHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
+    initialItems: [missingRow]
+  });
+  assertPageMatchV3(corpusHtml, />at least 1234<\/td>/);
+  assertPageMatchV3(corpusHtml, />at least 5678<\/td>/);
+
+  const deepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+    initialItems: [missingRow]
+  });
+  assertPageMatchV3(deepHtml, /<strong>at least 1234<\/strong>\s*<span[^>]*>3P domains<\/span>/);
+  assertPageMatchV3(deepHtml, /<strong>at least 5678<\/strong>\s*<span[^>]*>cookies<\/span>/);
+
+  const renderSiteDeep = async (snapshot: ReturnType<typeof makeIndexedRowV3>) => {
+    const sitePageMod = loadTsxModule<{
+      default: (props: { params: Promise<{ domain: string }> }) => Promise<import("react").ReactElement>;
+    }>("app/sites/[domain]/page.tsx", {
+      "@/lib/corpus-overview": {
+        entryEligibleForCorpusRollups: () => false,
+        loadCorpusOverview: async () => ({
+          entries: [
+            {
+              id: "2026-11-20-example-com",
+              siteKey: "example.com",
+              domain: "example.com",
+              requestedUrl: "https://example.com/",
+              scannedAt: "2026-11-20T00:00:00.000Z",
+              headline: "Contacted 3 third-party domains.",
+              device: "desktop",
+              thirdPartyRequests: 5,
+              trackerRequests: 2,
+              thirdPartyCookies: 1,
+              requestEvidenceComplete: true,
+              cookieEvidenceComplete: true,
+              capped: false,
+              runOutcome: "complete",
+              consentMode: "passive",
+              gpc: false,
+              shieldsMode: "none",
+              reportKind: "corpus",
+              corpusCohort: { id: "v2-r2" },
+              sinceLastScan: null
+            }
+          ]
+        })
+      },
+      "@/lib/report-source": { readStoredReportForId: async () => ({ outcome: "missing" }) },
+      "@/lib/current-scan-cohort": { loadCommittedCorpusStats: async () => ({ sites: 1 }) },
+      "@/lib/v3/public-seed-snapshot": { findSeededV3SiteSnapshot: () => snapshot }
+    });
+    const html = renderTsxElement(await sitePageMod.default({ params: Promise.resolve({ domain: "example.com" }) }));
+    const m = /<section[^>]*aria-labelledby="deep-inspection-title"[\s\S]*?<\/section>/.exec(html);
+    assert.ok(m, "expected deep-inspection section");
+    return m[0];
+  };
+
+  const missingSiteHtml = await renderSiteDeep(missingRow);
+  assertPageMatchV3(missingSiteHtml, /<dd>at least 1,234<\/dd>/);
+  assertPageMatchV3(missingSiteHtml, /<dd>at least 5,678<\/dd>/);
+
+  const completeSiteHtml = await renderSiteDeep(
+    makeIndexedRowV3({
+      canonicalDomain: "example.com",
+      thirdPartyDomains: 1234,
+      cookiesTotal: 5678,
+      networkProbeStatus: "complete",
+      cookiesProbeStatus: "complete"
+    })
+  );
+  assertPageMatchV3(completeSiteHtml, /<dd>1,234<\/dd>/);
+  assertPageMatchV3(completeSiteHtml, /<dd>5,678<\/dd>/);
 });

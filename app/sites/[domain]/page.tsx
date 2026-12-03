@@ -235,11 +235,19 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
           <dl className="site-profile-metrics">
             <div>
               <dt>Third-party domains</dt>
-              <dd>{formatIndexedCountV3(deepSnapshot, "network", deepSnapshot.thirdPartyDomains)}</dd>
+              <dd>
+                {formatIndexedCountV3(deepSnapshot, "network", deepSnapshot.thirdPartyDomains, {
+                  formatNumber: (n) => n.toLocaleString("en-US")
+                })}
+              </dd>
             </div>
             <div>
               <dt>Total cookies</dt>
-              <dd>{formatIndexedCountV3(deepSnapshot, "cookies", deepSnapshot.cookiesTotal)}</dd>
+              <dd>
+                {formatIndexedCountV3(deepSnapshot, "cookies", deepSnapshot.cookiesTotal, {
+                  formatNumber: (n) => n.toLocaleString("en-US")
+                })}
+              </dd>
             </div>
           </dl>
           <div className="page-actions">

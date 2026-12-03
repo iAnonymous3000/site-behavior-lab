@@ -295,8 +295,10 @@ export function formatIndexedCountV3(
     "loadOutcome" | "networkProbeStatus" | "cookiesProbeStatus" | "adblockListsProbeStatus" | "derivedCountsVersion"
   >,
   family: "network" | "cookies" | "lists",
-  count: number
+  count: number,
+  options?: { formatNumber?: (n: number) => string }
 ): string {
+  const formatted = options?.formatNumber ? options.formatNumber(count) : String(count);
   if (family === "lists") {
     if (row.networkProbeStatus === "unavailable" || row.adblockListsProbeStatus === "unavailable") {
       return "Unavailable";
@@ -309,22 +311,21 @@ export function formatIndexedCountV3(
       row.adblockListsProbeStatus === "partial" ||
       row.loadOutcome === "timeout"
     ) {
-      return formatCountWithCoverageV3(count, true);
+      return `at least ${formatted}`;
     }
     if (row.networkProbeStatus === "complete" && row.adblockListsProbeStatus === "complete") {
-      return String(count);
+      return formatted;
     }
     return "Unknown";
   }
   const probeStatus = family === "network" ? row.networkProbeStatus : row.cookiesProbeStatus;
   if (probeStatus === "unavailable") return "Unavailable";
   if (row.loadOutcome !== "ok" && row.loadOutcome !== "timeout") return "Not measured";
-  if (!probeStatus) return "Unknown";
-  if (probeStatus === "partial" || row.loadOutcome === "timeout") {
-    return formatCountWithCoverageV3(count, true);
+  if (!probeStatus || probeStatus === "partial" || row.loadOutcome === "timeout") {
+    return `at least ${formatted}`;
   }
   if (probeStatus === "complete") {
-    return String(count);
+    return formatted;
   }
   return "Unknown";
 }
