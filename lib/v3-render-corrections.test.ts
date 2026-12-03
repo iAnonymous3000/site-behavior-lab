@@ -14,7 +14,7 @@ import { toPublicScanReportV3 } from "./v3/public-report";
 import { redactScanReportV3, serializePublicSeedReportV3 } from "./v3/redaction";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
-import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
+import { buildArmSummaryV3, buildReportHighlightsV3, formatArmProbeCountV3 } from "./v3/scanner/summary";
 import {
   DERIVED_COUNTS_VERSION_V3,
   isConsentClickTimeUnavailableV3,
@@ -3918,8 +3918,8 @@ test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing t
       /contradicted|Save preferences|#save-prefs|Reject All clicked|leak\.tracker\.example|fp\.tracker\.example|No eligible input fields were exercised/i,
       `${label} page must not expose replaced-rule findings`
     );
-    assertPageMatchV3(pageHtml, /Unavailable \/ 1 \/ Unavailable<\/div><div class="kpiLabel">Typing Test \/ CNAME \/ Elevated FP/);
-    assertPageMatchV3(pageHtml, /FP \(Unavailable\) &amp; Typing Test \(Unavailable\)/);
+    assertPageMatchV3(pageHtml, /Withheld \/ 1 \/ Withheld<\/div><div class="kpiLabel">Typing Test \/ CNAME \/ Elevated FP/);
+    assertPageMatchV3(pageHtml, /FP \(Withheld\) &amp; Typing Test \(Withheld\)/);
     assertPageMatchV3(pageHtml, /Verification: withheld \(older or unrecognized scanner version\)/);
     assertPageMatchV3(pageHtml, /The typing test \(withheld\)/);
     assert.ok(
@@ -5543,4 +5543,19 @@ test("watch-diff policy-disclosure regression uses plain privacy policy page phr
     reg.title,
     "More observed tracking companies were not found in the privacy policy page that was read (0 -> 2)"
   );
+});
+
+test("formatArmProbeCountV3 returns Withheld for withheld older-scanner probes and Unavailable for other unavailable probes", () => {
+  const older = toPublicScanReportV3(makeSyntheticReportV3({
+    provenance: {
+      ...makeSyntheticReportV3().provenance,
+      scannerVersion: "sbl-v3.0.0"
+    }
+  }));
+  assert.equal(formatArmProbeCountV3(older.leadArm, "keystrokes", 0), "Withheld");
+  assert.equal(formatArmProbeCountV3(older.leadArm, "fingerprinting", 0), "Withheld");
+
+  const unavailable = makeSyntheticReportV3();
+  unavailable.leadArm.probes.fingerprinting = { status: "unavailable", reason: "probe-disabled" };
+  assert.equal(formatArmProbeCountV3(unavailable.leadArm, "fingerprinting", 0), "Unavailable");
 });

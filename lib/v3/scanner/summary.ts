@@ -20,6 +20,7 @@ import {
   isAdblockListsUnavailableV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
+  isWithheldOlderScannerProbeV3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
   type ArmSummaryV3,
   BeaconEventSummaryV3,
@@ -338,6 +339,9 @@ export function formatArmProbeCountV3(
   options?: { notRunLabel?: string; forceNotRun?: boolean }
 ): string {
   const probe = arm.probes[probeName];
+  if (isWithheldOlderScannerProbeV3(probe)) {
+    return "Withheld";
+  }
   const networkDep = NETWORK_DEPENDENT_PROBES.has(probeName);
   if (probe.status === "unavailable" || (networkDep && arm.probes.network.status === "unavailable")) {
     return "Unavailable";
