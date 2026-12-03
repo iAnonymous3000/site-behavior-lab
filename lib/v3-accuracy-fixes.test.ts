@@ -3250,6 +3250,64 @@ test("Quantcast-shaped banner with More options and Partners secondary buttons n
   assert.equal(partnersClicked, false, "Partners button must never be clicked");
 });
 
+test("Quantcast Choice does not click first secondary button with unlisted label as reject", async (t) => {
+  let secondaryClicked = false;
+  const server = http.createServer((req, res) => {
+    if (req.url === "/secondary-clicked") {
+      secondaryClicked = true;
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("ok");
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><body>
+      <main><h1>Quantcast First Secondary Fixture</h1><p>Real page content for consent testing.</p></main>
+      <div class="qc-cmp2-summary-buttons">
+        <button id="qc-first-secondary" mode="secondary" style="width:140px;height:36px;">Partner list</button>
+        <button id="qc-accept" mode="primary" style="width:140px;height:36px;">Accept all</button>
+      </div>
+      <script>
+        document.getElementById("qc-first-secondary").addEventListener("click", () => {
+          fetch("/secondary-clicked");
+        });
+      </script>
+    </body></html>`);
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${addr.port}/`,
+      consentMode: "reject-all",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+
+  assert.equal(report.leadArm.consent.banner.detected, true);
+  assert.equal(report.leadArm.consent.banner.cmp, "Quantcast Choice");
+  assert.equal(
+    report.leadArm.consent.banner.hasFirstLayerReject,
+    false,
+    "first Quantcast secondary button with unlisted label must not count as reject"
+  );
+  assert.equal(
+    report.leadArm.consent.interaction.clicked,
+    false,
+    `reject arm must not click unlisted Quantcast secondary button, got ${JSON.stringify(report.leadArm.consent.interaction)}`
+  );
+  assert.equal(secondaryClicked, false, "unlisted secondary button must never be clicked");
+});
+
 
 
 

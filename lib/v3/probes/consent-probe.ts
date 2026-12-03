@@ -20,6 +20,12 @@ export type CmpRuleV3 = {
   reject: readonly string[];
   settings: readonly string[];
   secondLayerReject: readonly string[];
+  /**
+   * True when the reject selector matches generic secondary buttons (such as
+   * Quantcast Choice `button[mode='secondary']`), so a match must carry an
+   * explicit reject label before being treated or clicked as reject.
+   */
+  requiresExplicitRejectLabel?: boolean;
 };
 
 export const CMP_RULES_V3: readonly CmpRuleV3[] = [
@@ -84,7 +90,8 @@ export const CMP_RULES_V3: readonly CmpRuleV3[] = [
     accept: [".qc-cmp2-summary-buttons button[mode='primary']"],
     reject: [".qc-cmp2-summary-buttons button[mode='secondary']"],
     settings: [".qc-cmp2-summary-buttons button[mode='link']"],
-    secondLayerReject: [".qc-cmp2-buttons-desktop button[mode='secondary']"]
+    secondLayerReject: [".qc-cmp2-buttons-desktop button[mode='secondary']"],
+    requiresExplicitRejectLabel: true
   },
   {
     cmp: "Complianz",

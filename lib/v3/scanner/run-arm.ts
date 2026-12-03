@@ -1386,7 +1386,8 @@ async function runConsentPhaseInPage(
     accept: [...r.accept],
     reject: [...r.reject],
     settings: [...r.settings],
-    secondLayerReject: [...r.secondLayerReject]
+    secondLayerReject: [...r.secondLayerReject],
+    requiresExplicitRejectLabel: Boolean(r.requiresExplicitRejectLabel)
   }));
 
   // Inspect main frame first, then accessible CMP iframes (e.g. Sourcepoint, TrustArc)
@@ -1401,6 +1402,7 @@ async function runConsentPhaseInPage(
     matchedText?: string;
     needsSecondLayer: boolean;
     secondLayerSelectors: string[];
+    requiresExplicitRejectLabel: boolean;
   } | null = null;
   let layer1ClickedAtMs: number | undefined;
 
@@ -1410,7 +1412,14 @@ async function runConsentPhaseInPage(
     const candidate = await withEvalTimeout(
       frame.evaluate(
         (arg: {
-          rules: { cmp: string; accept: string[]; reject: string[]; settings: string[]; secondLayerReject: string[] }[];
+          rules: {
+            cmp: string;
+            accept: string[];
+            reject: string[];
+            settings: string[];
+            secondLayerReject: string[];
+            requiresExplicitRejectLabel: boolean;
+          }[];
           mode: string;
         }) => {
           const roots: Array<Document | ShadowRoot> = [document];
@@ -1481,7 +1490,7 @@ async function runConsentPhaseInPage(
                   }
                   continue;
                 }
-                if (visibleRejectMatches > 1 && (!text || !REJECT_LABEL_RE.test(text))) {
+                if ((rule.requiresExplicitRejectLabel || visibleRejectMatches > 1) && (!text || !REJECT_LABEL_RE.test(text))) {
                   continue;
                 }
                 realReject = { el, selector: sel, text };
@@ -1563,7 +1572,8 @@ async function runConsentPhaseInPage(
             selector,
             matchedText,
             needsSecondLayer,
-            secondLayerSelectors: matchedRule?.secondLayerReject ?? []
+            secondLayerSelectors: matchedRule?.secondLayerReject ?? [],
+            requiresExplicitRejectLabel: Boolean(matchedRule?.requiresExplicitRejectLabel)
           };
         },
         { rules, mode }
@@ -1597,7 +1607,7 @@ async function runConsentPhaseInPage(
   if (inspect.needsSecondLayer && mode === "reject-all") {
     await sleep(500);
     const second = await withEvalTimeout(
-      activeFrame.evaluate((selectors: string[]) => {
+      activeFrame.evaluate((arg: { selectors: string[]; requiresExplicitRejectLabel: boolean }) => {
         const roots: Array<Document | ShadowRoot> = [document];
         const ucRoot = document.querySelector("#usercentrics-root");
         if (ucRoot && ucRoot.shadowRoot) roots.push(ucRoot.shadowRoot);
@@ -1622,13 +1632,13 @@ async function runConsentPhaseInPage(
         const EXPLICIT_REJECT =
           /^(reject all|refuse all|decline all|deny all|disagree|disagree to all|reject non-essential|necessary only|essential only)$/i;
         let visibleSecondLayerMatches = 0;
-        for (const sel of selectors) {
+        for (const sel of arg.selectors) {
           for (const el of queryAllRoots(sel)) {
             if (!isVisible(el)) continue;
             visibleSecondLayerMatches += 1;
             const text = buttonLabel(el);
             if (text && NON_REJECT_LABEL_RE.test(text)) continue;
-            if (visibleSecondLayerMatches > 1 && (!text || !EXPLICIT_REJECT.test(text))) continue;
+            if ((arg.requiresExplicitRejectLabel || visibleSecondLayerMatches > 1) && (!text || !EXPLICIT_REJECT.test(text))) continue;
             el.click();
             return {
               clicked: true,
@@ -1654,7 +1664,7 @@ async function runConsentPhaseInPage(
           selector: undefined as string | undefined,
           matchedText: undefined as string | undefined
         };
-      }, inspect.secondLayerSelectors),
+      }, { selectors: inspect.secondLayerSelectors, requiresExplicitRejectLabel: inspect.requiresExplicitRejectLabel }),
       4_000,
       { clicked: false, selector: undefined, matchedText: undefined }
     ).catch(() => ({ clicked: false, selector: undefined, matchedText: undefined }));
