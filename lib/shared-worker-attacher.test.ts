@@ -363,6 +363,10 @@ test("every foreign shared worker is detached, and the record of them stays boun
     () => browser.sent.filter((frame) => frame.method === "Target.detachFromTarget").length === foreign,
     5_000
   );
+  // The thread reports each detach in its own message, which can arrive after
+  // the detach itself reached the browser; read the record only once every
+  // report is in, or a loaded runner reads it empty.
+  await until(() => attacher.foreignDetachesSeenForTests() === foreign, 5_000);
   assert.equal(
     attacher.foreignDetachesForTests().length,
     MAX_FOREIGN_DETACH_RECORDS,

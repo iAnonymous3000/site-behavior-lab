@@ -966,6 +966,7 @@ export class SharedWorkerAttacher {
   >();
   private readonly replies = new Map<number, { resolve: (result: Record<string, unknown>) => void; reject: (error: Error) => void }>();
   private readonly foreignDetaches: { browserContextId: string | null; detachSentAfterMs: number }[] = [];
+  private foreignDetachesSeen = 0;
   private nextRequestId = 1;
   private lostReason: string | null = null;
   private readonly registerTimeoutMs: number;
@@ -1028,6 +1029,11 @@ export class SharedWorkerAttacher {
   /** Every other context's shared worker the thread detached at once, for the scope tests. */
   foreignDetachesForTests(): readonly { browserContextId: string | null; detachSentAfterMs: number }[] {
     return this.foreignDetaches.map((record) => ({ ...record }));
+  }
+
+  /** How many foreign detaches the thread has reported, kept or not, so a test can wait for all of them. */
+  foreignDetachesSeenForTests(): number {
+    return this.foreignDetachesSeen;
   }
 
   /**
@@ -1142,6 +1148,7 @@ export class SharedWorkerAttacher {
       return;
     }
     if (message.type === "foreign") {
+      this.foreignDetachesSeen += 1;
       if (this.foreignDetaches.length < MAX_FOREIGN_DETACH_RECORDS) {
         this.foreignDetaches.push({
           browserContextId: typeof message.browserContextId === "string" ? message.browserContextId : null,
