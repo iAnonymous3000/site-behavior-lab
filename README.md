@@ -205,7 +205,7 @@ Git history and earlier release archives keep the original bytes.
 
 ## Run it locally
 
-1. Use Node.js 24.14.1 and npm 11.11.0. `.nvmrc`, `package.json`, and CI pin
+1. Use Node.js 26.14.0 and npm 11.21.3. `.nvmrc`, `package.json`, and CI pin
    these versions.
 2. Install the dependencies:
 

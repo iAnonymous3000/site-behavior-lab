@@ -123,7 +123,7 @@ for (const [name, change, expected] of [
     ["lib/fv-beta.test.ts: 2 describe blocks left todo"]
   ],
   [
-    // node counts no failure for it, and the pinned Node exits 0 on it: there, only this count holds it.
+    // node counts no failure for it, and 24.14.1 (pinned before 26.14.0) exits 0 on it: there, only this count holds it.
     "a suite with a describe block that failed as a block",
     (input) => { input.suites[0].counts.failedSuites = 1; },
     ["lib/fv-alpha.test.ts: 1 describe block failed as a block"]
@@ -393,7 +393,7 @@ test("to be written", { todo: true }, () => {});
 test("runs", () => {});
 describe.skip("a block left out", () => { test("never runs", () => {}); });
 `,
-  // node lists this block under failing tests and counts no failure. The pinned Node then exits 0.
+  // node lists this block under failing tests and counts no failure. The pinned Node then exits 1; 24.14.1 exits 0.
   "lib/fv-block-after-hook.test.ts": `${FIXTURE_HEAD}
 import { after } from "node:test";
 describe("a block whose after hook throws", () => { after(() => { throw new Error("after hook broke"); }); test("inside, passes", () => {}); });
@@ -405,7 +405,8 @@ describe("a block whose before hook throws", () => { before(() => { throw new Er
 test("runs", () => {});
 `,
   // The same, excused: a block marked as expected to fail whose hook throws arrives as a pass.
-  // The pinned Node leaves the test inside alone and exits 0.
+  // The pinned Node passes the mark down to the test inside, which passes and so arrives as a
+  // failure, and exits 1. 24.14.1 leaves the test inside alone and exits 0.
   "lib/fv-block-expected-failure.test.ts": `${FIXTURE_HEAD}
 import { after } from "node:test";
 describe("a block excused for failing", { expectFailure: true }, () => { after(() => { throw new Error("after hook broke"); }); test("inside, passes", () => {}); });
@@ -577,26 +578,36 @@ test("a passing run is written whole for the exact commit: node's counts, each t
 // Two rows below are held exactly on the pinned Node only, because what node does with their
 // fixtures differs by version, in two ways this file has run on both sides of:
 //
-// - A describe block that fails as a block. 24.14.1 (pinned) counts no failure and exits 0,
-//   so the lane passes and the block's own event is all that refuses the run. 24.22.1 (the
-//   image's until its v1.65.0-noble base) counts no failure either and exits 1, so the lane's
-//   verdict joins the reasons.
-// - A describe block marked expectFailure. 24.14.1 leaves the test inside it alone. 24.22.1
-//   passes the mark down, so the test inside, which passes, arrives as a failure, node exits
-//   1, and node adds a failure for the file itself.
+// - A describe block that fails as a block. 26.14.0 (pinned) counts no failure and exits 1,
+//   so the lane's verdict joins the block's own event among the reasons. 24.14.1 (pinned
+//   before 26.14.0) counts no failure either and exits 0, so the lane passes and the block's
+//   own event is all that refuses the run.
+// - A describe block marked expectFailure. 26.14.0 passes the mark down, so the test inside,
+//   which passes, arrives as a failure, node exits 1, and node adds a failure for the file
+//   itself. 24.14.1 leaves the test inside it alone.
 //
-// 26.13.0, the image's Node from the v1.65.0-noble base, does in both what 24.22.1 does (the
-// same exit status, counts and failing lines for these two fixtures, 2026-11-10), and this file
-// passes whole on it. From the v1.65.1-noble base the image's Node is 26.13.1, and this file
-// passes whole on it too (linux/arm64, 2026-11-17).
+// These rows were derived again on 26.14.0 when the pin moved to it (darwin/arm64,
+// 2026-12-03). Its events for every fixture here but the two that change the checkout (one
+// leaves a file behind, one commits) agree with 24.14.1's, field by field with durations and
+// stack traces set aside, but for these two cases and five fields 26.14.0 adds (classname,
+// entryFile, parentId, tags and testId), none of which the reporter reads.
+// 24.22.1 (the image's Node until its v1.65.0-noble base) and 26.13.0 (from that base) were
+// recorded doing in both what 26.14.0 does (2026-11-10); their counts and lines were not
+// compared with 26.14.0's. From the v1.65.1-noble base the image's Node is 26.13.1, and this
+// file passes whole on it (linux/arm64, 2026-11-17).
 //
 // On every Node the run is refused and no report is written. On the pinned Node the reasons
 // are these exactly. On any other, each row says what must still hold of them: for the first,
 // the same reasons once the lane's verdict is set aside; for the second, the block named and
-// the rule's own count of it, among whatever else that Node adds.
-const exactButForTheLane = (problems, reasons, id) => assert.deepEqual(problems.filter((line) => line !== `${id}: its run did not pass`), reasons);
+// the rule's own count of it, among whatever else that Node adds or leaves out.
+const exactButForTheLane = (problems, reasons, id) => {
+  const lane = `${id}: its run did not pass`;
+  assert.deepEqual(problems.filter((line) => line !== lane), reasons.filter((line) => line !== lane));
+};
 const eachAmongThem = (problems, reasons, id) => {
-  for (const reason of reasons) assert.ok(problems.includes(reason), `${reason}\nis not among:\n${problems.join("\n")}`);
+  const block = reasons.filter((line) => line.includes(" describe block "));
+  assert.equal(block.length, 2, "the block named and the rule's count of it");
+  for (const reason of block) assert.ok(problems.includes(reason), `${reason}\nis not among:\n${problems.join("\n")}`);
   for (const line of problems) assert.ok(line.startsWith(`${id}: `), `a reason that is not this suite's: ${line}`);
 };
 
@@ -613,7 +624,11 @@ for (const [name, id, minimums, reasons, onAnotherNode] of [
     "a describe block whose after hook throws",
     "lib/fv-block-after-hook.test.ts",
     [2, 0],
-    ['lib/fv-block-after-hook.test.ts: describe block "a block whose after hook throws" failed as a block', "lib/fv-block-after-hook.test.ts: 1 describe block failed as a block"],
+    [
+      "lib/fv-block-after-hook.test.ts: its run did not pass",
+      'lib/fv-block-after-hook.test.ts: describe block "a block whose after hook throws" failed as a block',
+      "lib/fv-block-after-hook.test.ts: 1 describe block failed as a block"
+    ],
     exactButForTheLane
   ],
   [
@@ -631,7 +646,14 @@ for (const [name, id, minimums, reasons, onAnotherNode] of [
     "a describe block excused for failing",
     "lib/fv-block-expected-failure.test.ts",
     [2, 0],
-    ['lib/fv-block-expected-failure.test.ts: describe block "a block excused for failing" failed as a block', "lib/fv-block-expected-failure.test.ts: 1 describe block failed as a block"],
+    [
+      "lib/fv-block-expected-failure.test.ts: its run did not pass",
+      "lib/fv-block-expected-failure.test.ts: node reported its file as failed, apart from its tests",
+      'lib/fv-block-expected-failure.test.ts: describe block "a block excused for failing" failed as a block',
+      'lib/fv-block-expected-failure.test.ts: 1 test failed or cancelled, the first by name "inside, passes"',
+      "lib/fv-block-expected-failure.test.ts: 1 describe block failed as a block",
+      "lib/fv-block-expected-failure.test.ts: 1 test passed, below its pinned minimum of 2"
+    ],
     eachAmongThem
   ],
   [

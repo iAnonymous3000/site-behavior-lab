@@ -23,8 +23,8 @@ type PackageLock = {
 
 const ROOT = process.cwd();
 const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
-const REQUIRED_NODE = "24.14.1";
-const REQUIRED_NPM = "11.11.0";
+const REQUIRED_NODE = "26.14.0";
+const REQUIRED_NPM = "11.21.3";
 const REQUIRED_CONTAINER_NODE = "26.13.1";
 const REQUIRED_CONTAINER_NPM = "11.20.0";
 
@@ -74,17 +74,17 @@ test("repository and non-CI workflows use one exact Node and npm toolchain", () 
     setupNodeJobs += setupCount;
 
     assert.equal(
-      (workflow.match(/^\s*node-version:\s*24\.14\.1\s*$/gm) ?? []).length,
+      (workflow.match(/^\s*node-version:\s*26\.14\.0\s*$/gm) ?? []).length,
       setupCount,
       `${name} must pin every setup-node input to Node ${REQUIRED_NODE}`
     );
     assert.equal(
-      (workflow.match(/^\s*test "\$\(node --version\)" = "v24\.14\.1"\s*$/gm) ?? []).length,
+      (workflow.match(/^\s*test "\$\(node --version\)" = "v26\.14\.0"\s*$/gm) ?? []).length,
       setupCount,
       `${name} must verify the exact Node runtime before install`
     );
     assert.equal(
-      (workflow.match(/^\s*test "\$\(npm --version\)" = "11\.11\.0"\s*$/gm) ?? []).length,
+      (workflow.match(/^\s*test "\$\(npm --version\)" = "11\.21\.3"\s*$/gm) ?? []).length,
       setupCount,
       `${name} must verify the exact npm runtime before install`
     );

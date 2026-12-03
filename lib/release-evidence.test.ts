@@ -106,11 +106,11 @@ async function assertReceiptFollowingCitation(root: string): Promise<void> {
 
 // scripts/release-evidence.mjs is a host-only release tool: it refuses to run
 // under any runtime other than the declared repository toolchain, by design.
-// The runtime container image pins its own newer Node from the Playwright
+// The runtime container image pins its own, different Node from the Playwright
 // base, so inside the image's `npm run check` that refusal fires before the
 // behaviors below can be reached. State that environmental precondition as an
 // explicit skip; every host lane (CI runners, release machines) runs these.
-const HOST_TOOLCHAIN_NODE = "24.14.1";
+const HOST_TOOLCHAIN_NODE = "26.14.0";
 const hostToolchainSkip =
   process.versions.node === HOST_TOOLCHAIN_NODE
     ? false
@@ -147,8 +147,8 @@ test("repository metadata truthfully describes the governed 0.x and exact 1.0 li
   assert.equal(manifest.version, policy.version);
   assert.equal(lock.version, policy.version);
   assert.equal(lock.packages[""].version, policy.version);
-  assert.equal(manifest.packageManager, "npm@11.11.0");
-  assert.deepEqual(manifest.engines, { node: "24.14.1", npm: "11.11.0" });
+  assert.equal(manifest.packageManager, "npm@11.21.3");
+  assert.deepEqual(manifest.engines, { node: "26.14.0", npm: "11.21.3" });
   assert.equal(lock.packages[""].packageManager, manifest.packageManager);
   assert.deepEqual(lock.packages[""].engines, manifest.engines);
   // CITATION.cff tracks the last version that actually EXISTS as a tagged,
@@ -325,8 +325,8 @@ test("static evidence is deterministic and changes on artifact tampering", { ski
 
   const receipt = JSON.parse(firstBytes);
   assert.equal(receipt.source.commit, fixture.commit);
-  assert.equal(receipt.source.requiredNode, "24.14.1");
-  assert.equal(receipt.source.requiredNpm, "11.11.0");
+  assert.equal(receipt.source.requiredNode, "26.14.0");
+  assert.equal(receipt.source.requiredNpm, "11.21.3");
   assert.equal(["development", "released"].includes(receipt.release.status), true);
   assert.equal(receipt.artifacts[0].name, "static-pages");
   assert.equal(receipt.artifacts[0].deployment.deployment, fixture.commit);
@@ -783,8 +783,8 @@ async function makeFixture(
       name: "site-behavior-lab",
       version: options.packageVersion ?? "0.1.0",
       private: true,
-      packageManager: "npm@11.11.0",
-      engines: { node: "24.14.1", npm: "11.11.0" },
+      packageManager: "npm@11.21.3",
+      engines: { node: "26.14.0", npm: "11.21.3" },
       repository: { type: "git", url: "git+https://github.com/iAnonymous3000/site-behavior-lab.git" }
     })}\n`
   );
@@ -797,8 +797,8 @@ async function makeFixture(
       packages: {
         "": {
           version: options.packageVersion ?? "0.1.0",
-          packageManager: "npm@11.11.0",
-          engines: { node: "24.14.1", npm: "11.11.0" }
+          packageManager: "npm@11.21.3",
+          engines: { node: "26.14.0", npm: "11.21.3" }
         }
       }
     })}\n`

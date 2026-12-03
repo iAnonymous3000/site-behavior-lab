@@ -27,8 +27,8 @@ export const RELEASE_VERSION_PATTERN =
   /^(?:0\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|1\.0\.0(?:-rc\.[1-9]\d*)?)$/;
 const RELEASE_TAG_PATTERN =
   /^v(?:0\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|1\.0\.0(?:-rc\.[1-9]\d*)?)$/;
-const REQUIRED_NODE = "24.14.1";
-const REQUIRED_NPM = "11.11.0";
+const REQUIRED_NODE = "26.14.0";
+const REQUIRED_NPM = "11.21.3";
 const REQUIRED_PACKAGE_MANAGER = `npm@${REQUIRED_NPM}`;
 const REQUIRED_CONTAINER_NODE = "26.13.1";
 const DOCKER_TIMEOUT_MS = 30_000;

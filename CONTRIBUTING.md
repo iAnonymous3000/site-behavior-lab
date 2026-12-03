@@ -15,12 +15,12 @@ than the controlled visit supports.
 
 ## Development
 
-Use Node.js 24.14.1 with npm 11.11.0 (`.nvmrc`, `package.json`, and CI pin the
+Use Node.js 26.14.0 with npm 11.21.3 (`.nvmrc`, `package.json`, and CI pin the
 same versions).
 
 1. Install dependencies with `npm ci`, then the pinned browser with
    `npx playwright install chromium`. Do not use `npm install` or
-   `npm audit fix` for setup: with npm 11.11.0 both rewrite
+   `npm audit fix` for setup: with npm 11.21.3 both rewrite
    `package-lock.json` and drop its root `packageManager` field, which the
    release-evidence and toolchain-provenance tests pin, and
    `npm run supply-chain:third-party:check` then reports the inventory stale,

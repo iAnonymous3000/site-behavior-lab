@@ -657,7 +657,7 @@ fails unless:
 - package, lockfile, and release-policy versions agree, and the citation
   names the most recent receipted release (the declared version itself once
   its receipt is archived) with that receipt's recorded date;
-- the evidence builder runs on exactly Node 24.14.1 with npm 11.11.0;
+- the evidence builder runs on exactly Node 26.14.0 with npm 11.21.3;
 - the development status still has no tag, stable-API, or npm-publication
   claim; and
 - each recorded artifact independently identifies that exact source commit.
@@ -894,7 +894,7 @@ manager, so the smoke image runs the app with node alone. Dockerfile build
 assertions and the hardened release-evidence probes enforce the exact
 container Node version plus that package-manager absence. The container
 runtime is intentionally distinct from the repository and Actions Node
-24.14.1/npm 11.11.0 pins; neither toolchain is presented as parity with the
+26.14.0/npm 11.21.3 pins; neither toolchain is presented as parity with the
 other.
 
 The source, deployment, WAF, and log observations are useful operational

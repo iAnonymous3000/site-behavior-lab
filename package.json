@@ -23,10 +23,10 @@
   "bin": {
     "sbl": "./bin/sbl.mjs"
   },
-  "packageManager": "npm@11.11.0",
+  "packageManager": "npm@11.21.3",
   "engines": {
-    "node": "24.14.1",
-    "npm": "11.11.0"
+    "node": "26.14.0",
+    "npm": "11.21.3"
   },
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 3000",

@@ -14,16 +14,17 @@
 // the list is not independent of the suite it describes. What the rule holds
 // of it is a count, and that no entry names two different properties.
 //
-// node's counts leave three things out, and on the Node this repository pins
-// (24.14.1) its exit status leaves them out too, so each would let a run that
-// did not hold stand as one that did. A describe block that fails as a block
-// (a hook of its own throws) is listed under failing tests while node counts
-// no failure; the pinned Node then exits 0, and 24.22.1 and 26.13.0 exit 1.
+// node's counts leave three things out, and its exit status leaves out two of
+// them on the Node this repository pins (26.14.0) and all three on some other
+// versions, so each would let a run that did not hold stand as one that did.
+// A describe block that fails as a block (a hook of its own throws) is listed
+// under failing tests while node counts no failure; the pinned Node then exits
+// 1, as 24.22.1 and 26.13.0 do, and 24.14.1 (pinned before 26.14.0) exits 0.
 // A test marked expectFailure whose body throws arrives as a pass and is
 // counted as one. A describe block left todo with no test in it changes no
-// count. The reporter below reads all three from the events, the report
-// counts them beside node's counts, and the rule refuses each, whatever
-// node's exit status was.
+// count. On every version read, node exits 0 on those two. The reporter below
+// reads all three from the events, the report counts them beside node's
+// counts, and the rule refuses each, whatever node's exit status was.
 //
 // What it does not hold. A count a suite pins inside a test (states,
 // transitions, cases) never leaves that test, so it is not here: a test that
@@ -342,10 +343,10 @@ export function formalVerificationReportTotals(report) {
 
 // The three functions below are this module's reading of node's test events,
 // and node does not promise their shape. It was derived by running fixtures
-// on Node 24.14.1, the version package.json pins and the one CI's tests job
-// writes the report on, and run again on 24.22.1, the version in the
-// container image until its v1.65.0-noble base. Both agree on every event
-// read here but for two things, and the reading holds on both:
+// on Node 24.14.1, the version package.json pinned until 26.14.0, and run
+// again on 24.22.1, the version in the container image until its
+// v1.65.0-noble base. Both agree on every event read here but for two
+// things, and the reading holds on both:
 //
 // - A describe block that fails as a block. Both versions send the same
 //   failing event of type "suite" and count no failure. 24.14.1 then exits 0
@@ -363,6 +364,19 @@ export function formalVerificationReportTotals(report) {
 // The events were not compared field by field beyond what its tests read.
 // The v1.65.1-noble base moves the image to Node 26.13.1, where that file
 // passed whole too (52 tests, linux/arm64 only, 2026-11-17).
+//
+// The pin then moved to Node 26.14.0, the version package.json pins and the
+// one CI's tests job writes the report on, and the reading was derived again
+// there (darwin/arm64, 2026-12-03). Every fixture in that file but the two
+// that change the checkout (one leaves a file behind, one commits) was run
+// alone on 26.14.0 and on 24.14.1, and every event, output events included,
+// was compared field by field with only durations and stack traces set
+// aside. They agree but for the two cases above,
+// where 26.14.0 does what this note records of 24.22.1 and 26.13.0 (it exits
+// 1 on both, and passes the mark down), and for five fields 26.14.0 adds to
+// its events (classname, entryFile, parentId, tags and testId), which this
+// reading does not read. That file passes whole on 26.14.0 (52 tests), and
+// its two rows held exactly on the pinned version now hold 26.14.0's lines.
 //
 // A later Node may differ again. When the pinned version moves, run
 // scripts/formal-verification-report.test.mjs on it before trusting a

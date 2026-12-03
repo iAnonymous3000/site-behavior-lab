@@ -6,11 +6,10 @@ ARG SITE_BEHAVIOR_LAB_VERIFIED_MEASUREMENT_CANDIDATE_PROOF=""
 # the digest, preventing the runtime image from drifting behind the scanner.
 FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 AS playwright-base
 
-# The digest-pinned Playwright base intentionally carries a newer runtime than
-# the host/Actions authoring toolchain, and from the v1.65.0-noble base a
-# newer major: Node 26 here, Node 24 there. Fail the image build if that
-# immutable base ever resolves to different Node or npm bytes without a
-# reviewed epoch.
+# The digest-pinned Playwright base intentionally carries its own runtime,
+# distinct from the host/Actions authoring toolchain that package.json pins.
+# Fail the image build if that immutable base ever resolves to different Node
+# or npm bytes without a reviewed epoch.
 #
 # Production launches the headless shell in this base's own /ms-playwright:
 # the runner stage below is FROM playwright-base and copies only /app from the

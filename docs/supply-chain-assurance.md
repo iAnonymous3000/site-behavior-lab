@@ -19,7 +19,7 @@ package set with every row `unreviewed`, not a release requirement.
 ## Enforced CI checks
 
 The `Supply-chain Security` CI job is a required production-promotion
-dependency. It uses exactly Node 24.14.1 and npm 11.11.0, then:
+dependency. It uses exactly Node 26.14.0 and npm 11.21.3, then:
 
 - pings the live npm registry and performs a fresh, all-severity JSON audit of
   the lockfile;
@@ -49,7 +49,7 @@ the node version command from the exact inspected image ID with `--pull=never`,
 no network, a read-only root filesystem, all capabilities dropped, and
 no-new-privileges, and separately asserts that no npm binary answers from that
 image. This is a verified-but-distinct container runtime, not
-parity with the Node 24.14.1/npm 11.11.0 host and Actions toolchain.
+parity with the Node 26.14.0/npm 11.21.3 host and Actions toolchain.
 
 ## Third-party inventory
 
