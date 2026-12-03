@@ -324,7 +324,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "cdp-attach-failed": "browser network observer could not attach",
   "network-enable-failed": "browser network logging could not start",
   "page-subject-unverified": "page text could not be read to verify the page",
-  "adblock-engine-unavailable": "the ad-block filter engine did not load",
+  "adblock-engine-unavailable": "the Brave Shields filter lists did not load",
   "observer-read-timeout": "the fingerprinting observer timed out before it could be read",
   "probe-disabled": "this check was disabled for this visit",
   "request-cap-reached": "the per-visit request recording limit was reached",

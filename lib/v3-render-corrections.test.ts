@@ -21,6 +21,7 @@ import {
   isPreV31ScannerVersionV3,
   isSingleWebgpuProbeOnlyV3,
   formatLoadOutcomeV3,
+  formatProbeReasonV3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
   validateScanReportV3,
   type CnameCloakV3,
@@ -5580,4 +5581,17 @@ test("partial-capture highlight names records omitted when omittedCount is posit
   const hl = highlights.find((h) => h.id === "partial-capture");
   assert.ok(hl, "expected partial-capture highlight");
   assert.match(hl.detail, /, 42 records omitted\)/);
+});
+
+test("adblock-lists-unavailable highlight and reason label name Brave Shields filter lists", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  const highlights = buildReportHighlightsV3(report.leadArm, report.canonicalDomain);
+  const hl = highlights.find((h) => h.id === "adblock-lists-unavailable");
+  assert.ok(hl, "expected adblock-lists-unavailable highlight");
+  assert.equal(
+    hl.detail,
+    "The Brave Shields filter lists did not load, so filter-list matching and tracking request counts are unavailable."
+  );
+  assert.equal(formatProbeReasonV3("adblock-engine-unavailable"), "the Brave Shields filter lists did not load");
 });

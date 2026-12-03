@@ -466,7 +466,7 @@ export function buildReportHighlightsV3(
       severity: "info",
       category: "third-parties",
       title: "Brave Shields filter lists were unavailable for this visit",
-      detail: "The ad-block filter engine did not load, so list-based Shields matching and tracking-request counts are unavailable."
+      detail: "The Brave Shields filter lists did not load, so filter-list matching and tracking request counts are unavailable."
     });
   }
 
