@@ -40,7 +40,8 @@ export default function PrivacyPage() {
           <li>
             <strong>Your scan options:</strong> the device profile (desktop or mobile), whether to send a Global
             Privacy Control signal, and which run mode: Single (one visit), or a GPC diff, Blocker, or Consent
-            comparison (each comparison visits the page twice so the pair can be compared).
+            comparison. Each comparison adds one visit for its compared condition, and the public scanner accepts at
+            most two comparisons in one scan, so a scan visits the page at most three times.
           </li>
           <li>
             <strong>A Cloudflare Turnstile token</strong>, used to confirm the request is not automated abuse (see
@@ -73,11 +74,10 @@ export default function PrivacyPage() {
       <section className="legal-section">
         <h2>What the scan itself does</h2>
         <p>
-          In Single mode the report contains <strong>one measured browser run</strong>; comparison modes contain{" "}
-          <strong>two runs</strong>, one per compared condition. Each run records what the page did: the network
-          requests it made, the cookies and storage it set, fingerprinting-style API calls, and an immediate
-          screenshot <em>of the page</em> (never of you or your device). That screenshot is not saved in the share
-          report. The scanned site sees traffic from the scanner&rsquo;s infrastructure, not from your IP address.
+          In Single mode the report contains <strong>one measured browser run</strong>; each comparison adds one run
+          for its compared condition, up to <strong>three runs</strong> on the public scanner. Each run records what
+          the page did: the network requests it made, the cookies and storage it set, and fingerprinting-style API
+          calls. The scanned site sees traffic from the scanner&rsquo;s infrastructure, not from your IP address.
         </p>
         <p>
           A run can make additional bounded navigations. Consent verification may reload the page once after a click,
@@ -105,12 +105,15 @@ export default function PrivacyPage() {
         <h2>What is stored, and for how long</h2>
         <ul>
           <li>
-            A live, user-requested scan can be saved as a shareable report so its permalink works. Before public
-            report bytes are written, URL credentials, fragments, and query values are removed; unreviewed path and
-            subdomain details are replaced with fixed privacy-safe shapes, and unrecognized cookie names and storage
-            keys are hidden. Reader-facing reports show those shapes as ordinary wildcards and ellipses. The scanner uses
-            the exact submitted address to perform the visit; it is not written into the public report. Screenshots
-            can appear in the immediate result, but are not persisted in the share report.
+            A live scan you request is saved as a report with its own link, so the link can be shared. A report saved
+            by the public scanner is not listed in the public directory; anyone who has its link can open it. Before
+            the report is saved, every address it records loses any user name and password, its query string and its
+            fragment, and each part of its path that looks like an email address, a token or a typing test value is
+            replaced with a placeholder. The rest of the address is kept: the full host name, including subdomains,
+            and the other parts of the path. The report lists the names of the cookies and storage entries the page
+            set, and replaces a name that looks like a token; it never records their values. The scanner visits
+            the exact address you submitted, and the saved report records that address in the reduced form described
+            above.
           </li>
           <li>
             Live share reports <strong>expire after about {DEFAULT_REPORT_MAX_AGE_DAYS} days</strong> on the reference deployment
