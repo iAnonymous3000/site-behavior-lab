@@ -139,14 +139,14 @@ test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched sca
   const notComparableHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
     domain: "shop.example",
     history: historyRows,
-    initialDiff: versionDiff
+    initialDiff: { ...versionDiff, entitiesAdded: ["Example Ad Network"] }
   });
   assertPageMatchV3(notComparableHtml, /not comparable/i);
   assertPageNoMatchV3(notComparableHtml, /3P Domains Δ/);
   assertPageNoMatchV3(notComparableHtml, /3P Requests Δ/);
   assertPageNoMatchV3(notComparableHtml, /Cookies Δ/);
   assertPageNoMatchV3(notComparableHtml, /\+ Entity:/);
-  assertPageNoMatchV3(notComparableHtml, /Entity: Criteo/);
+  assertPageNoMatchV3(notComparableHtml, /Entity: Example Ad Network/);
 });
 
 function findElementPropsByComponentName(node: unknown, targetName: string): Record<string, unknown> | null {
