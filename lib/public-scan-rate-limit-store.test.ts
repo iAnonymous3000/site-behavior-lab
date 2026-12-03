@@ -505,6 +505,39 @@ test("public admission's global minute ceiling is atomic across rotating identit
   });
 });
 
+test("authenticated rate-limit table migrates from CHECK(cost IN (1,2)) to allow cost 3 without losing rows", () => {
+  withDatabase((database, sql) => {
+    database.exec(
+      "CREATE TABLE authenticated_scan_rate_limits (id INTEGER PRIMARY KEY AUTOINCREMENT, client_hash TEXT NOT NULL, charged_at INTEGER NOT NULL, cost INTEGER NOT NULL CHECK(cost IN (1,2)))"
+    );
+    database
+      .prepare("INSERT INTO authenticated_scan_rate_limits (client_hash, charged_at, cost) VALUES (?, ?, ?)")
+      .run(CLIENT_HASH, 50_000, 1);
+    database
+      .prepare("INSERT INTO authenticated_scan_rate_limits (client_hash, charged_at, cost) VALUES (?, ?, ?)")
+      .run(CLIENT_HASH, 51_000, 2);
+
+    const charge3: PublicScanRateLimitCharge = {
+      scope: "authenticated",
+      clientHash: CLIENT_HASH,
+      cost: 3,
+      perMinute: 20,
+      perDay: null
+    };
+    assert.equal(publicScanRateLimitChargeMatchesCost(charge3, 3), true);
+    assert.deepEqual(chargePublicScanRateLimit(sql, charge3, 52_000), { allowed: true });
+    // Subsequent peek reads the stored cost=3 row through evaluateRollingEventWindow.
+    assert.deepEqual(peekPublicScanRateLimit(sql, charge3, 53_000), { allowed: true });
+
+    const rows = authenticatedRateLimitRows(database);
+    assert.deepEqual(rows, [
+      { clientHash: CLIENT_HASH, chargedAt: 50_000, cost: 1 },
+      { clientHash: CLIENT_HASH, chargedAt: 51_000, cost: 2 },
+      { clientHash: CLIENT_HASH, chargedAt: 52_000, cost: 3 }
+    ]);
+  });
+});
+
 function rateLimitRows(database: DatabaseSync): Array<{ bucket: string; used: number }> {
   return database
     .prepare("SELECT bucket, used FROM public_scan_rate_limits WHERE bucket NOT LIKE '%-global/%' ORDER BY bucket")

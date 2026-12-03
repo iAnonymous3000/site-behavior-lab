@@ -66,9 +66,21 @@ export type ScanSiteV3Deps = {
   scrollDwellMs?: number;
   inputDwellMs?: number;
   armDeadlineMs?: number;
+  scanDeadlineMs?: number;
   maxRequests?: number;
   signal?: AbortSignal;
 };
+
+/**
+ * Whole-scan server deadlines: 10 seconds less than the client's deadlines
+ * (`lib/v3/client-scan.ts`: 180s without comparisons, 300s with comparisons).
+ */
+export const V3_SINGLE_SCAN_DEADLINE_MS = 170_000;
+export const V3_COMPARISON_SCAN_DEADLINE_MS = 290_000;
+
+export function resolveWholeScanDeadlineMsV3(comparisonsCount: number): number {
+  return comparisonsCount > 0 ? V3_COMPARISON_SCAN_DEADLINE_MS : V3_SINGLE_SCAN_DEADLINE_MS;
+}
 
 const MAX_CONCURRENT_ARMS_PER_SCAN = 3;
 const SHARED_BROWSER_IDLE_SHUTDOWN_MS = 90_000;
@@ -177,6 +189,18 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
   }
 
   activeScansV3 += 1;
+  const wholeScanDeadlineMs =
+    deps.scanDeadlineMs ?? resolveWholeScanDeadlineMsV3(request.comparisons?.length ?? 0);
+  const wholeScanDeadlineAtMs = Date.now() + wholeScanDeadlineMs;
+  const scanDeadlineController = new AbortController();
+  const scanDeadlineTimer = setTimeout(() => {
+    scanDeadlineController.abort(new Error("Scan timed out before completing."));
+  }, wholeScanDeadlineMs);
+  scanDeadlineTimer.unref?.();
+  const effectiveSignal = deps.signal
+    ? AbortSignal.any([deps.signal, scanDeadlineController.signal])
+    : scanDeadlineController.signal;
+
   try {
     const adblockEngine = deps.adblockEngine !== undefined ? deps.adblockEngine : await getDetailedAdblockEngine();
     const browser = deps.browser ?? (await acquireSharedBrowser());
@@ -268,9 +292,12 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
             passiveDwellMs: deps.passiveDwellMs,
             scrollDwellMs: deps.scrollDwellMs,
             inputDwellMs: deps.inputDwellMs,
-            armDeadlineMs: deps.armDeadlineMs,
+            armDeadlineMs: Math.max(
+              1,
+              Math.min(deps.armDeadlineMs ?? 45_000, wholeScanDeadlineAtMs - Date.now())
+            ),
             maxRequests: deps.maxRequests,
-            signal: deps.signal,
+            signal: effectiveSignal,
             resolveCnameChain: deps.resolveCnameChain,
             sharedCaches
           })
@@ -408,6 +435,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
 
     return redacted;
   } finally {
+    clearTimeout(scanDeadlineTimer);
     activeScansV3 = Math.max(0, activeScansV3 - 1);
     if (activeScansV3 === 0 && !deps.browser) {
       scheduleSharedBrowserIdleShutdown();

@@ -1,4 +1,5 @@
 import type { DurableScanJobStoreSql } from "./durable-scan-job-store";
+import type { ScanTokenCost } from "./edge-scan-gate";
 import {
   PUBLIC_REPORT_READ_QUOTAS,
   PUBLIC_REPORT_WORLD_LIMITS,
@@ -26,7 +27,7 @@ export const PUBLIC_SCAN_RATE_LIMIT_CLEANUP_MAX_ROWS = 64;
 export type PublicScanRateLimitCharge = Readonly<{
   scope: "public" | "authenticated";
   clientHash: string;
-  cost: 1 | 2;
+  cost: ScanTokenCost;
   perMinute: number;
   perDay: number | null;
 }>;
@@ -48,7 +49,7 @@ type FixedWindow = Readonly<{
 
 export function publicScanRateLimitChargeMatchesCost(
   input: PublicScanRateLimitCharge,
-  expectedCost: 1 | 2
+  expectedCost: ScanTokenCost
 ): boolean {
   return input.cost === expectedCost;
 }
@@ -319,6 +320,41 @@ function evaluatePublicScanRateLimit(
   return { allowed: true };
 }
 
+const migratedAuthenticatedRateLimitStores = new WeakSet<object>();
+
+function ensureAuthenticatedRateLimitTable(sql: DurableScanJobStoreSql): void {
+  if (migratedAuthenticatedRateLimitStores.has(sql)) return;
+  const existing = sql
+    .exec<{ sql: string | null }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'authenticated_scan_rate_limits'"
+    )
+    .toArray()[0];
+  if (!existing) {
+    sql.exec(
+      "CREATE TABLE IF NOT EXISTS authenticated_scan_rate_limits (id INTEGER PRIMARY KEY AUTOINCREMENT, client_hash TEXT NOT NULL, charged_at INTEGER NOT NULL, cost INTEGER NOT NULL CHECK(cost IN (1,2,3)))"
+    );
+  } else if (!/CHECK\s*\(\s*cost\s+IN\s*\(\s*1\s*,\s*2\s*,\s*3\s*\)\s*\)/i.test(existing.sql ?? "")) {
+    // Existing tables created with CHECK(cost IN (1,2)) keep the old constraint
+    // across CREATE TABLE IF NOT EXISTS; rebuild in place without dropping rows.
+    sql.exec("DROP TABLE IF EXISTS authenticated_scan_rate_limits_v3");
+    sql.exec(
+      "CREATE TABLE authenticated_scan_rate_limits_v3 (id INTEGER PRIMARY KEY AUTOINCREMENT, client_hash TEXT NOT NULL, charged_at INTEGER NOT NULL, cost INTEGER NOT NULL CHECK(cost IN (1,2,3)))"
+    );
+    sql.exec(
+      "INSERT INTO authenticated_scan_rate_limits_v3 (id, client_hash, charged_at, cost) SELECT id, client_hash, charged_at, cost FROM authenticated_scan_rate_limits"
+    );
+    sql.exec("DROP TABLE authenticated_scan_rate_limits");
+    sql.exec("ALTER TABLE authenticated_scan_rate_limits_v3 RENAME TO authenticated_scan_rate_limits");
+  }
+  sql.exec(
+    "CREATE INDEX IF NOT EXISTS authenticated_scan_rate_limits_client_time ON authenticated_scan_rate_limits(client_hash, charged_at, id)"
+  );
+  sql.exec(
+    "CREATE INDEX IF NOT EXISTS authenticated_scan_rate_limits_time ON authenticated_scan_rate_limits(charged_at, id)"
+  );
+  migratedAuthenticatedRateLimitStores.add(sql);
+}
+
 function evaluateAuthenticatedRollingRateLimit(
   sql: DurableScanJobStoreSql,
   input: PublicScanRateLimitCharge,
@@ -326,15 +362,7 @@ function evaluateAuthenticatedRollingRateLimit(
   consume: boolean
 ): PublicScanRateLimitResult {
   const cutoff = now - AUTHENTICATED_SCAN_RATE_LIMIT_WINDOW_MS;
-  sql.exec(
-    "CREATE TABLE IF NOT EXISTS authenticated_scan_rate_limits (id INTEGER PRIMARY KEY AUTOINCREMENT, client_hash TEXT NOT NULL, charged_at INTEGER NOT NULL, cost INTEGER NOT NULL CHECK(cost IN (1,2)))"
-  );
-  sql.exec(
-    "CREATE INDEX IF NOT EXISTS authenticated_scan_rate_limits_client_time ON authenticated_scan_rate_limits(client_hash, charged_at, id)"
-  );
-  sql.exec(
-    "CREATE INDEX IF NOT EXISTS authenticated_scan_rate_limits_time ON authenticated_scan_rate_limits(charged_at, id)"
-  );
+  ensureAuthenticatedRateLimitTable(sql);
   sql.exec(
     `DELETE FROM authenticated_scan_rate_limits WHERE id IN (
       SELECT id FROM authenticated_scan_rate_limits
@@ -393,7 +421,11 @@ function evaluateRollingEventWindow(
 ): PublicScanRateLimitResult {
   let used = 0;
   for (const row of rows) {
-    if (!Number.isSafeInteger(row.charged_at) || row.charged_at < 0 || (row.cost !== 1 && row.cost !== 2)) {
+    if (
+      !Number.isSafeInteger(row.charged_at) ||
+      row.charged_at < 0 ||
+      (row.cost !== 1 && row.cost !== 2 && row.cost !== 3)
+    ) {
       throw new Error("Invalid authenticated scan rate-limit state.");
     }
     used += row.cost;
@@ -551,7 +583,7 @@ export function assertPublicScanRateLimitCharge(input: PublicScanRateLimitCharge
   if (!/^[a-f0-9]{64}$/.test(input.clientHash)) {
     throw new Error("Invalid public-scan client hash.");
   }
-  if (input.cost !== 1 && input.cost !== 2) {
+  if (input.cost !== 1 && input.cost !== 2 && input.cost !== 3) {
     throw new Error("Invalid public-scan rate-limit charge.");
   }
   if (

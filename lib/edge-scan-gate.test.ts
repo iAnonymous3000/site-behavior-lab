@@ -735,3 +735,19 @@ test("a Turnstile transport failure answers with a fixed sentence, never the tra
     console.error = originalError;
   }
 });
+
+test("scanTokenCost prices v3 visits as 1 plus distinct comparisons with default steps costing nothing", () => {
+  const cases: Array<[string, Record<string, unknown>, number]> = [
+    ["0 comparisons, defaults on", { comparisons: [], scrollCheck: true, activeInputProbe: true, policyCheck: true }, 1],
+    ["0 comparisons, defaults off", { comparisons: [], scrollCheck: false, activeInputProbe: false, policyCheck: false }, 1],
+    ["1 comparison, defaults on", { comparisons: ["gpc"], scrollCheck: true, activeInputProbe: true, policyCheck: true }, 2],
+    ["1 comparison, defaults off", { comparisons: ["shields-standard"], scrollCheck: false, activeInputProbe: false, policyCheck: false }, 2],
+    ["2 comparisons, defaults on", { comparisons: ["shields-standard", "gpc"], scrollCheck: true, activeInputProbe: true, policyCheck: true }, 3],
+    ["2 comparisons, defaults off", { comparisons: ["consent-accept", "consent-reject"], scrollCheck: false, activeInputProbe: false, policyCheck: false }, 3],
+    ["duplicate comparisons counted once", { comparisons: ["gpc", "gpc"] }, 2],
+    ["unknown comparison axes ignored", { comparisons: ["not-a-valid-axis", "gpc"] }, 2]
+  ];
+  for (const [label, payload, expected] of cases) {
+    assert.equal(scanTokenCost(payload), expected, `${label}: expected ${expected}`);
+  }
+});

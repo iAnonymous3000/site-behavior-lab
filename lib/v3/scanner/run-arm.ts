@@ -320,6 +320,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   let workerRealmSession: DedicatedWorkerAttachSession | null = null;
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   let deadlineExceeded = false;
+  const armDeadlineAtMs = Date.now() + armDeadlineMs;
   const assertNotAborted = () => {
     if (options.signal?.aborted) {
       throw new Error("Scan arm aborted by caller");
@@ -940,26 +941,53 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     // Parallel DNS CNAME uncloaking (reuses shared cache across concurrent arms!)
-    const resolveCname = wrapSharedCnameResolver(options.resolveCnameChain, options.sharedCaches);
-    const cnameOutcome: CnameProbeOutcomeV3 = await runCnameProbeV3(
-      network.filter((r) => !r.shields.blocked),
-      firstPartyHost,
-      {
-        registrableDomain: partyKey,
-        resolveCnameChain: resolveCname,
-        shieldsMatchHost: (targetHost) =>
-          checkAdblockDetailed(options.adblockEngine, `https://${targetHost}/`, finalUrl, "script", "GET")
-            .shouldBlockAggressive
-      }
-    );
-    if (probes.cname.status !== "unavailable" && (cnameOutcome.omittedCandidateCount > 0 || cnameOutcome.failedLookups > 0)) {
-      probes.cname = {
-        status: "partial",
-        reason: cnameOutcome.failedLookups > 0 ? "dns-lookup-failures" : "host-cap-reached",
-        omittedCount: cnameOutcome.omittedCandidateCount + cnameOutcome.failedLookups
+    // Once the arm deadline has fired, skip CNAME resolution and mark partial
+    // with the arm-deadline reason; otherwise bound resolution by remaining time.
+    let cnameOutcome: CnameProbeOutcomeV3;
+    if (deadlineExceeded || Date.now() >= armDeadlineAtMs) {
+      cnameOutcome = {
+        cloaks: [],
+        cloakTargetByHost: new Map(),
+        omittedCandidateCount: 0,
+        failedLookups: 0,
+        timedOut: true
       };
-    } else if (!options.adblockEngine && probes.cname.status === "complete") {
-      probes.cname = { status: "partial", reason: "adblock-engine-unavailable" };
+      if (probes.cname.status !== "unavailable") {
+        probes.cname = { status: "partial", reason: "arm-deadline-exceeded" };
+      }
+    } else {
+      const resolveCname = wrapSharedCnameResolver(options.resolveCnameChain, options.sharedCaches);
+      cnameOutcome = await runCnameProbeV3(
+        network.filter((r) => !r.shields.blocked),
+        firstPartyHost,
+        {
+          registrableDomain: partyKey,
+          deadlineAtMs: armDeadlineAtMs,
+          resolveCnameChain: resolveCname,
+          shieldsMatchHost: (targetHost) =>
+            checkAdblockDetailed(options.adblockEngine, `https://${targetHost}/`, finalUrl, "script", "GET")
+              .shouldBlockAggressive
+        }
+      );
+      if (probes.cname.status !== "unavailable" && cnameOutcome.timedOut) {
+        const omitted = cnameOutcome.omittedCandidateCount + cnameOutcome.failedLookups;
+        probes.cname = {
+          status: "partial",
+          reason: "arm-deadline-exceeded",
+          ...(omitted > 0 ? { omittedCount: omitted } : {})
+        };
+      } else if (
+        probes.cname.status !== "unavailable" &&
+        (cnameOutcome.omittedCandidateCount > 0 || cnameOutcome.failedLookups > 0)
+      ) {
+        probes.cname = {
+          status: "partial",
+          reason: cnameOutcome.failedLookups > 0 ? "dns-lookup-failures" : "host-cap-reached",
+          omittedCount: cnameOutcome.omittedCandidateCount + cnameOutcome.failedLookups
+        };
+      } else if (!options.adblockEngine && probes.cname.status === "complete") {
+        probes.cname = { status: "partial", reason: "adblock-engine-unavailable" };
+      }
     }
 
     // Typing test transmission detection across HTTP URL/body/gzip/beacon + WebSocket frames + CNAME cloaks

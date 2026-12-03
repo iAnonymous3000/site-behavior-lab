@@ -28,6 +28,8 @@ export type CnameProbeOptionsV3 = {
   concurrency?: number;
   maxHops?: number;
   timeoutMs?: number;
+  /** Optional wall-clock epoch ms deadline bounding the entire CNAME probe. */
+  deadlineAtMs?: number;
   registrableDomain: (hostname: string) => string;
   shieldsMatchHost?: (targetHost: string, requestedHost: string) => boolean;
   resolveCnameChain?: CnameResolverFnV3;
@@ -39,6 +41,7 @@ export type CnameProbeOutcomeV3 = {
   cloakTargetByHost: Map<string, string>;
   omittedCandidateCount: number;
   failedLookups: number;
+  timedOut?: boolean;
 };
 
 const DEFAULT_MAX_HOSTS = 24;
@@ -106,28 +109,62 @@ export async function runCnameProbeV3(
 
   const maxHosts = Math.max(0, options.maxHosts ?? DEFAULT_MAX_HOSTS);
   const candidates = allCandidates.slice(0, maxHosts);
-  const omittedCandidateCount = Math.max(0, allCandidates.length - candidates.length);
+  const capOmittedCount = Math.max(0, allCandidates.length - candidates.length);
+  const deadlineAtMs = options.deadlineAtMs;
+  if (deadlineAtMs !== undefined && Date.now() >= deadlineAtMs) {
+    return {
+      cloaks: [],
+      cloakTargetByHost: new Map(),
+      omittedCandidateCount: allCandidates.length,
+      failedLookups: 0,
+      timedOut: true
+    };
+  }
   const concurrency = Math.max(1, Math.min(options.concurrency ?? DEFAULT_CONCURRENCY, candidates.length || 1));
-  const resolver =
-    options.resolveCnameChain ??
-    ((host: string) =>
-      defaultResolveCnameChainV3(host, {
-        maxHops: options.maxHops ?? DEFAULT_MAX_HOPS,
-        timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS
-      }));
 
   const cloaks: CnameCloakV3[] = [];
   const cloakTargetByHost = new Map<string, string>();
   let failedLookups = 0;
+  let deadlineOmitted = 0;
+  let timedOut = false;
   let cursor = 0;
 
   const worker = async () => {
     while (cursor < candidates.length) {
+      if (deadlineAtMs !== undefined && Date.now() >= deadlineAtMs) {
+        timedOut = true;
+        break;
+      }
       const host = candidates[cursor++];
+      const remainingMs =
+        deadlineAtMs !== undefined ? Math.max(0, deadlineAtMs - Date.now()) : undefined;
+      if (remainingMs !== undefined && remainingMs <= 0) {
+        timedOut = true;
+        deadlineOmitted += 1;
+        break;
+      }
+      const perHostTimeoutMs =
+        remainingMs !== undefined
+          ? Math.min(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, remainingMs)
+          : (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+      const lookupPromise = options.resolveCnameChain
+        ? options.resolveCnameChain(host)
+        : defaultResolveCnameChainV3(host, {
+            maxHops: options.maxHops ?? DEFAULT_MAX_HOPS,
+            timeoutMs: perHostTimeoutMs
+          });
       let resolution: CnameChainResultV3;
       try {
-        resolution = await resolver(host);
-      } catch {
+        resolution =
+          remainingMs !== undefined
+            ? await withDeadline(lookupPromise, remainingMs)
+            : await lookupPromise;
+      } catch (err) {
+        if (err instanceof CnameDeadlineError) {
+          timedOut = true;
+          deadlineOmitted += 1;
+          break;
+        }
         failedLookups += 1;
         continue;
       }
@@ -170,23 +207,50 @@ export async function runCnameProbeV3(
   };
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  const unstartedCount = Math.max(0, candidates.length - cursor);
   cloaks.sort((a, b) => b.requestCount - a.requestCount || a.host.localeCompare(b.host));
 
   return {
     cloaks,
     cloakTargetByHost,
-    omittedCandidateCount,
-    failedLookups
+    omittedCandidateCount: capOmittedCount + deadlineOmitted + unstartedCount,
+    failedLookups,
+    timedOut
   };
+}
+
+class CnameDeadlineError extends Error {
+  constructor() {
+    super("CNAME probe deadline exceeded");
+    this.name = "CnameDeadlineError";
+  }
 }
 
 function normalizeHost(host: string): string {
   return host.trim().toLowerCase().replace(/^\.+|\.+$/g, "");
 }
 
+function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new CnameDeadlineError()), Math.max(0, ms));
+    timer.unref?.();
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("CNAME lookup timed out")), ms);
+    timer.unref?.();
     promise.then(
       (val) => {
         clearTimeout(timer);

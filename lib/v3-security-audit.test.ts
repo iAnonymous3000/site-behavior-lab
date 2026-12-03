@@ -156,7 +156,7 @@ test("C1/H2: Edge gates decode percent-encoded /api/v3/scan, price v3 comparison
   assert.equal(isAdmissionAttempt("POST", "/api/scan"), true);
   assert.equal(isAdmissionAttempt("OPTIONS", "/api/v3/scan"), false);
 
-  assert.equal(scanTokenCost({ comparisons: ["shields-standard", "gpc"] }), 2);
+  assert.equal(scanTokenCost({ comparisons: ["shields-standard", "gpc"] }), 3);
   assert.equal(scanTokenCost({ comparisons: [] }), 1);
 
   const reportId = "20261125-0123456789abcdef0123456789abcdef";

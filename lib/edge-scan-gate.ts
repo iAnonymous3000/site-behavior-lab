@@ -101,16 +101,38 @@ export function comparisonModeCount(payload: ComparisonModeFlags): number {
   return Number(payload.compareGpc === true) + Number(payload.compareShields === true) + Number(payload.compareConsent === true);
 }
 
+export type ScanTokenCost = 1 | 2 | 3;
+
+export const V3_SCAN_MAX_TOKEN_COST: ScanTokenCost = 3;
+
+const VALID_V3_COMPARISON_AXES: ReadonlySet<string> = new Set([
+  "shields-standard",
+  "shields-aggressive",
+  "gpc",
+  "consent-accept",
+  "consent-reject"
+]);
+
 /**
- * Comparison runs (GPC, Shields, or consent accept/reject) make two browser
- * visits and cost two tokens. An after-scrolling check holds its slot about as
- * long, so it costs two as well (owner call 3). The edge charges this and the
- * container's gate derives its own charge from it (scanRateLimitCost), so the
- * two never price a request differently.
+ * Price a scan request in tokens.
+ *
+ * For v3 scans (`comparisons` array present), price equals the number of
+ * browser visits: 1 plus the number of distinct valid comparison arms (1, 2, or
+ * 3). Default v3 steps (scrolling, the typing test, and the policy check) add
+ * nothing. For legacy v1/v2 flags, comparison runs and after-scrolling checks
+ * cost 2 tokens and single runs cost 1.
  */
-export function scanTokenCost(payload: ComparisonModeFlags): 1 | 2 {
-  const hasV3Comparisons = Array.isArray(payload.comparisons) && payload.comparisons.length > 0;
-  return comparisonModeCount(payload) > 0 || payload.check === SCROLL_CHECK_REQUEST_VALUE || hasV3Comparisons ? 2 : 1;
+export function scanTokenCost(payload: ComparisonModeFlags): ScanTokenCost {
+  if (Array.isArray(payload.comparisons)) {
+    const distinctValid = new Set<string>();
+    for (const item of payload.comparisons) {
+      if (typeof item === "string" && VALID_V3_COMPARISON_AXES.has(item)) {
+        distinctValid.add(item);
+      }
+    }
+    return Math.min(V3_SCAN_MAX_TOKEN_COST, 1 + distinctValid.size) as ScanTokenCost;
+  }
+  return comparisonModeCount(payload) > 0 || payload.check === SCROLL_CHECK_REQUEST_VALUE ? 2 : 1;
 }
 
 /** The one public sentence for a body naming more than one comparison axis. */

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { assertScanAccess } from "@/lib/access-control";
-import { readRequestBodyWithinLimit } from "@/lib/edge-scan-gate";
+import { readRequestBodyWithinLimit, scanTokenCost } from "@/lib/edge-scan-gate";
 import { PublicScanError, publicErrorBody, publicErrorHeaders, toPublicError } from "@/lib/public-errors";
 import {
   acquireScanSlot,
@@ -116,7 +116,7 @@ async function handleScanV3(request: Request): Promise<Response> {
     }
 
     const clientKey = clientKeyFromRequest(request);
-    const rateCost = comparisons.length > 0 ? 2 : 1;
+    const rateCost = scanTokenCost({ comparisons });
     assertRateLimit(clientKey, Date.now(), rateCost);
     releaseSlot = await acquireScanSlot(undefined, request.signal);
 
