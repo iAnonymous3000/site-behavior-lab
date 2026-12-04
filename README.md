@@ -40,7 +40,7 @@ That prints a Markdown summary of one visit. [The command line](#the-command-lin
 and [Use it in CI](#use-it-in-ci) list the options, and
 [Run it locally](#run-it-locally) starts the web app.
 
-## What a report proves, and what it does not
+## What a report shows, and what it does not
 
 - **One visit, not the site.** A report is what one automated Chromium visit
   from the configured scanner saw. Sites vary by region, browser, IP
@@ -48,22 +48,28 @@ and [Use it in CI](#use-it-in-ci) list the options, and
 - **Counts describe the instrumented visit.** Request counts can be lower
   bounds when capture is incomplete. Cookie and storage snapshots can change
   either way. None estimates an ordinary browser visit.
-- **Some traffic and storage is not recorded.** Service Workers are blocked by
-  design. A SharedWorker's traffic beyond its entry script and all WebSocket
-  traffic go unrecorded. Storage keys are read from local and session storage
-  in the top frame only; IndexedDB and Cache Storage are not read. The input
-  probe does not scroll to offscreen fields. The service catalog is a curated,
-  US-biased list, not an inventory.
+- **Some traffic and storage is not recorded.** A live v3 visit lets Service
+  Workers run, and when a Service Worker or a shared worker ran it marks its
+  request evidence partial, because some of their traffic may not have been
+  seen. It records WebSocket connections and how many frames and bytes went
+  each way, never frame contents, and storage keys and the names of IndexedDB
+  databases and Cache Storage caches, never stored values. Historical v1/v2
+  reports blocked Service Workers, recorded no WebSocket traffic, read storage
+  keys in the top frame only, and their typing test did not reach offscreen
+  fields. The service catalog is a curated, US-biased list, not an inventory.
 - **A live scan's default visit scrolls once, in three steps.** Live scans on
   `main` default to ScanReport v3 (`POST /api/v3/scan`). Unless the request
-  sets `scrollCheck` to `false`, each arm scrolls by script to 35, 70 and 100
-  percent of the page height after the passive load and records the traffic
-  that follows under its own `scroll-interaction` phase. Historical v1/v2
+  sets `scrollCheck` to `false`, each arm whose page loaded scrolls by script
+  to 35, 70 and 100 percent of the page height, after the passive load and any
+  consent click, and records the traffic that follows under its own
+  `scroll-interaction` phase. Historical v1/v2
   reports under `public/reports/` never scrolled, and the legacy
   `POST /api/scan` route, with its separate after-scrolling check and
   connection-inspection visit, has been retired (`410 Gone`).
-- **A failed or challenged load is not a clean result.** Sites that refuse
-  undisguised automated browsers are reported as refusals, never evaded.
+- **A failed or challenged load is not a clean result.** A challenge or
+  bot-wall page the scanner recognizes is reported as one; a refusal it does
+  not recognize can appear as an HTTP error or as an ordinary page. A refusal
+  is never evaded.
 - **No detector accuracy is published.** No claim-bearing detector has an
   eligible calibration study yet, so there are no precision or recall
   figures. Findings are observations to verify.
@@ -75,9 +81,11 @@ and [Use it in CI](#use-it-in-ci) list the options, and
   to fetch, may be a fetch or XHR wrapper credited with another script's
   request, and may be a name the script gave itself. Requests whose Chromium
   initiator is `"other"` without a source script or stack stay explicitly
-  labeled unknown rather than being attributed to the HTML parser. A request
-  made by a dedicated worker is recorded, but its initiator is not observed,
-  so a URL a worker requests carries no attribution on any row.
+  labeled unknown rather than being attributed to the HTML parser. In a
+  historical v1/v2 report a request made by a dedicated worker is recorded but
+  its initiator is not observed, so a URL a worker requests carries no
+  attribution on any row; a v3 report records the initiator Chromium reported
+  for a worker's request and marks that a worker made it.
 - **Consent evidence spans the click.** Even a verified reject-all visit
   records traffic from before and after the choice. So a tracker seen there
   may be pre-choice, strictly necessary, or claimed under legitimate interest.
@@ -101,8 +109,8 @@ whether a test enforces it against the scanner source or it rests on review.
 
 **Version.** `0.6.0` is the current release, tagged
 [`v0.6.0`](https://github.com/iAnonymous3000/site-behavior-lab/tree/v0.6.0).
-`package.json` and `release-policy.json` already carry `1.0.0-rc.1`, which is
-declared and not yet tagged, so it is not a release.
+`package.json` and `release-policy.json` already declare `1.0.0-rc.1`, a
+release candidate that is not yet tagged.
 This README describes `main`, which the public instance follows. `main` is
 ahead of that tag: ScanReport v3 (`POST /api/v3/scan`, `/v3/reports/:id`) is
 now the default live scan path while legacy `POST /api/scan` is retired
@@ -120,33 +128,39 @@ One scan is one automated visit from one place at one time. The scanner:
   cannot reach a private network;
 - records requests (up to a cap), third-party domains, curated service and
   tracker labels, cookies (names and flags, never values), storage keys (never
-  values), and the scan conditions (browser and Playwright versions, viewport,
-  locale, timezone, Global Privacy Control state, egress, and catalog and
-  methodology versions);
-- observes high-entropy browser API use, fingerprinting heuristics, and
-  third-party session-recording and input-monitoring listeners;
-- types a synthetic, non-personal sentinel into up to eight supported fields
-  in the viewport and watches whether it leaves the site, in plain, base64,
-  hex, or hashed form. Submission is blocked, though focus, input, and blur
-  callbacks can still send requests. Unsupported, offscreen, and failed fields
-  count as omitted coverage, and teardown-only sends are not measured. A visit
-  where at least one field accepted the value discloses how many fields were
-  typed into; a visit where no field accepted it carries no such statement;
+  values), and the scan conditions and provenance (device, Global Privacy
+  Control, Shields and consent settings, scanner version, Chromium and
+  Playwright versions, locale, timezone, egress region, and catalog and
+  filter-list digests);
+- records calls to fingerprinting-prone browser APIs, such as canvas readback,
+  WebGL, audio and high-entropy client hints, and page-wide DOM observation of
+  the kind session-recording scripts use;
+- runs the typing test: it types a random synthetic value into visible form
+  fields across the page, its frames and open shadow roots, stopping once six
+  fields have accepted it, and watches whether the value leaves to a third
+  party or to a first-party host that aliases to a tracker, in plain, encoded,
+  or hashed form. The scanner submits no form, though the input, key, and
+  change events it fires can make the page send requests, and teardown-only
+  sends are not measured. A visit where at least one field accepted the value
+  says how many did. Where no field accepted it, a historical v1/v2 report
+  carries no such statement and a v3 report says the typing test did not run;
 - resolves first-party subdomains' CNAME chains to catch trackers hidden
   behind the site's own hostname;
-- decodes the events Meta, TikTok, and X pixels fire and whether their
-  advanced-matching fields were populated (checked in memory for being
-  non-empty, never stored);
-- detects consent tooling and, in consent comparison mode only, clicks one
-  accept-all or reject-all control on the banner's first layer and reads back
-  the registered consent state where the site exposes it;
-- reads the site's privacy policy (HTML or a direct PDF, through the same
-  network guard), quotes sentences the evidence contradicts, and lists
-  observed tracking companies the policy does not appear to name;
-- can pair visits across conditions: GPC off and on, a plain visit and a Brave
-  Shields block simulation (Brave's ad-block engine over a pinned snapshot of
-  its default lists, not a live Brave browser), or accept-all and reject-all
-  consent.
+- decodes the events of seventeen recognized analytics and advertising
+  protocols and records whether an identifier field such as email or phone
+  carried a value (the value is never stored);
+- detects consent banners and, in an accept-all or reject-all visit only,
+  clicks one control (for reject-all, on the settings layer when the first
+  layer offers none) and reads back the consent state the page exposes;
+- reads the text of the privacy-policy page the site links to, through the
+  same network guard, quotes sentences that make one of four recognizable
+  claims, and lists observed tracking companies the policy does not appear to
+  name;
+- can add comparison visits, each differing from the lead visit in one
+  condition: Global Privacy Control on, Brave Shields Standard or Aggressive
+  blocking (Brave's ad-block engine over a pinned snapshot of its default
+  lists, not a live Brave browser), or an accept-all or reject-all consent
+  click.
 
 Each live v3 scan produces a shareable report page (`/v3/reports/:id`), JSON
 (`/api/v3/reports/:id`), and printable PDF (`/api/v3/reports/:id/pdf`), kept on
@@ -167,8 +181,8 @@ Hard bounds in the Node scanner (`lib/v3/scanner/index.ts`, `lib/scanner.ts`,
 
 | Bound | Value |
 |---|---|
-| Scan duration, per visit | 45 s (navigation 30 s) |
-| Recorded requests, per visit | 1,000 |
+| Scan duration, per visit | 45 s (navigation 20 s in a v3 visit, 30 s in the historical v1/v2 scanner) |
+| Recorded requests, per visit | 1,000 in the historical v1/v2 scanner; 1,500 in a v3 visit |
 | Proxy transactions / unique targets, per visit | 2,000 / 256 |
 | Response bytes / upload bytes through the proxy, per visit | 64 MiB / 16 MiB |
 | Concurrent scans per Node process, queued waiters, queue wait | 2, 8, 15 s |
@@ -392,7 +406,8 @@ Other routes:
 
 - `GET /api/v3/reports/:id` returns a stored v3 report JSON.
 - `GET /api/v3/reports/:id/pdf` renders a v3 report PDF.
-- `GET /api/v3/corpus`, `GET /api/v3/diff`, `GET /api/v3/sites/:domain`, and `GET /api/v3/catalog` query the v3 index, regression diffs, site history, and vendor catalog.
+- `GET /api/v3/corpus` queries the v3 index, and with `?domain=` returns a site's history.
+- `GET /api/v3/watches/diff?previous=<id>&current=<id>` returns the regression diff of two stored reports.
 - `GET /api/reports/:id` and `GET /api/reports/:id/pdf` serve and render preserved historical v1/v2 reports.
 - `GET /api/health` reports readiness, the build commit, and the effective
   state of every producer flag.
@@ -413,17 +428,22 @@ in one checkout.
 
 `--fail-on` turns a scan into a gate. It takes a comma-separated list from
 `keystrokes`, `cname`, `sgtm`, `fingerprinting`, `beacon-pii`,
-`third-parties>20`, `new-entities` and `regressions`. Exit code 0 is a pass, 1
-an invocation or runtime error, 2 a failed gate or a confirmed regression, and
-3 a check that lacked the evidence to decide. `node bin/sbl.mjs --help` lists
-every option. Like the hosted scanner, the CLI refuses local and private
-network targets; `--allow-loopback` permits a staging server on `127.0.0.1`.
+`third-parties>N` (for example `third-parties>20`), `new-entities` and
+`regressions`; the last two need `--diff <baseline.json>`. Exit code 0 is a
+pass, 1 an invocation or runtime error, 2 a failed gate or a confirmed
+regression (an unknown or malformed rule also exits 2), and 3 a check that
+lacked the evidence to decide. `node bin/sbl.mjs --help` lists every option.
+Like the hosted scanner, the CLI refuses local and private network targets;
+`--allow-loopback` permits only the loopback host and port the scanned address
+names (`localhost`, `::1` or an address in `127.0.0.0/8`), through the same
+proxy, so every other local or private address stays refused.
 
 ## Use it in CI
 
 `action.yml` wraps the CLI as a composite GitHub Action. It installs the
 pinned Node runtime and Chromium, scans one URL, writes SARIF and the redacted
-report, and fails the job when a `fail-on` gate fires.
+report, and fails the job when a `fail-on` gate fires, when a check lacks the
+evidence to decide, or on an error.
 
 ```yaml
 - uses: iAnonymous3000/site-behavior-lab@<full commit SHA>
