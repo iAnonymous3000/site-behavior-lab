@@ -2471,7 +2471,12 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     });
   // A report recorded by the current scanner, and one recorded by an older
   // scanner version, so both branches of the print HTML are pinned.
-  const currentHtml = renderReportV3PrintHtml(fixtureAt("20261126-f1000000000000000000000000000001", SCANNER_V3_VERSION));
+  // A fixed version, not SCANNER_V3_VERSION: the print HTML names the version, so
+  // following the constant would force a renderer step on every scanner version
+  // step even when no stored PDF changes. sbl-v3.2.0 is current under every
+  // withholding rule today; a later rule that makes it older changes this HTML,
+  // and that does need a renderer step.
+  const currentHtml = renderReportV3PrintHtml(fixtureAt("20261126-f1000000000000000000000000000001", "sbl-v3.2.0"));
   const olderHtml = renderReportV3PrintHtml(fixtureAt("20261126-f1000000000000000000000000000002", "sbl-v3.0.0"));
   const olderNotice = /recorded by an older or unrecognized scanner version/;
   assertPageMatchV3(olderHtml, olderNotice, "the older-report fixture must reach the older-report branch");
