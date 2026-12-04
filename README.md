@@ -164,9 +164,10 @@ One scan is one automated visit from one place at one time. The scanner:
 
 Each live v3 scan produces a shareable report page (`/v3/reports/:id`), JSON
 (`/api/v3/reports/:id`), and printable PDF (`/api/v3/reports/:id/pdf`), kept on
-the public instance for a bounded window. Weekly corpus refreshes publish
-redacted v3 seed snapshots under `public/v3/` via
-`.github/workflows/seed-v3-corpus.yml`. The committed historical corpus under
+the public instance for a bounded window. A weekly workflow,
+`.github/workflows/seed-v3-corpus.yml`, scans the seed sites and proposes
+redacted v3 snapshots under `public/v3/`, which reach `main` when a
+maintainer merges the proposal. The committed historical corpus under
 `public/reports/` stays read-only and continues to drive `/reports/:id/`, the
 directory, per-site history, category pages, and corpus percentiles. Each
 committed historical publication is appended to a transparency log. No
