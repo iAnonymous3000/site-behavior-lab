@@ -129,7 +129,8 @@ test("the methodology page describes a v3 visit from the same facts", () => {
   const scanner = readFileSync(path.join(root, "lib/v3/scanner/index.ts"), "utf8");
   const cdpSession = readFileSync(path.join(root, "lib/v3/scanner/cdp-session.ts"), "utf8");
   const dispatch = readFileSync(path.join(root, "lib/v3/runtime/worker-dispatch.ts"), "utf8");
-  const route = readFileSync(path.join(root, "app/api/v3/scan/route.ts"), "utf8");
+  const armDeadline = readFileSync(path.join(root, "lib/v3/scanner/arm-deadline.ts"), "utf8");
+  const comparisonLimits = readFileSync(path.join(root, "lib/v3/comparison-limits.ts"), "utf8");
   const stated: [RegExp, string, string, string][] = [
     [/1366 by 860/, runArm, "const DESKTOP_VIEWPORT = { width: 1366, height: 860 };", "desktop viewport"],
     [/390 by 844/, runArm, "const MOBILE_VIEWPORT = { width: 390, height: 844 };", "mobile viewport"],
@@ -138,7 +139,8 @@ test("the methodology page describes a v3 visit from the same facts", () => {
     [/Europe\/Berlin/, dispatch, 'timezone: "Europe/Berlin",', "European Union profile"],
     [/Asia\/Tokyo/, dispatch, 'timezone: "Asia/Tokyo",', "Asia-Pacific profile"],
     [/20 seconds/, runArm, "const navTimeoutMs = options.navigationTimeoutMs ?? 20_000;", "navigation limit"],
-    [/45 seconds/, runArm, "const armDeadlineMs = options.armDeadlineMs ?? 45_000;", "visit deadline"],
+    [/45 seconds/, armDeadline, "export const V3_ARM_DEADLINE_MS = 45_000;", "visit deadline"],
+    [/45 seconds/, runArm, "const armDeadlineMs = options.armDeadlineMs ?? V3_ARM_DEADLINE_MS;", "visit deadline in the arm runner"],
     [/35%, 70%, and 100%/, runArm, "const steps = [0.35, 0.7, 1.0];", "scroll steps"],
     [/up to six/, runArm, "maxFields: 6 - fieldsTyped", "typing-test field limit"],
     [/three at a time/, scanner, "const MAX_CONCURRENT_ARMS_PER_SCAN = 3;", "visit concurrency"],
@@ -146,7 +148,7 @@ test("the methodology page describes a v3 visit from the same facts", () => {
     [/64 WebSocket connections/, cdpSession, "export const MAX_V3_WEBSOCKETS = 64;", "WebSocket cap"],
     [/500 cookies/, cdpSession, "export const MAX_V3_COOKIES = 500;", "cookie cap"],
     [/1,000 storage records/, cdpSession, "export const MAX_V3_STORAGE = 1_000;", "storage cap"],
-    [/at most two comparison visits/, route, "const maxComparisons = isOperatorAuthenticated ? 4 : 2;", "public comparison limit"],
+    [/at most two comparison visits/, comparisonLimits, "export const V3_PUBLIC_MAX_COMPARISONS = 2;", "public comparison limit"],
     [/Service Workers are allowed to run/, runArm, 'serviceWorkers: "allow",', "Service Worker policy"]
   ];
   for (const [statement, source, sourceText, label] of stated) {
