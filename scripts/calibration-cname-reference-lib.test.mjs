@@ -251,6 +251,35 @@ test("parseTrackerSource records domain-shaped artifacts, refuses filter syntax,
   assert.throws(() => parseTrackerSource(noisy), /rejected 101 domain-shaped rows/);
 });
 
+/**
+ * The domain-shaped check was `^[a-z0-9._-]+(\.[a-z0-9._-]+)*$`. Its class
+ * contains the dot, so a dotted run could be split between the two halves in
+ * exponentially many ways, and a line that then failed to match tried them
+ * all: 28 labels and one stray character took four seconds, and each two
+ * further labels quadrupled it (CodeQL js/redos, alert 4). One such row in a
+ * provider snapshot stalled the whole reference run.
+ */
+test("parseTrackerSource refuses a long dotted row with a stray character at once", async () => {
+  const { parseTrackerSource } = await import("./calibration-cname-reference-lib.mjs");
+  // Thirty labels: long enough that the earlier pattern needs about sixteen
+  // seconds, short enough that a regression fails this test instead of
+  // hanging the run. The fixed pattern answers in well under a millisecond.
+  const row = `${"a.".repeat(30)}!`;
+  const started = process.hrtime.bigint();
+  assert.throws(() => parseTrackerSource(`${row}\n`), /is not a plain domain suffix/);
+  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.ok(elapsedMs < 2_000, `refusing one malformed row took ${elapsedMs.toFixed(0)} ms`);
+
+  // What the check accepts is unchanged: domain-shaped rows that are not LDH
+  // hostnames are still recorded, and filter syntax is still refused.
+  const parsed = parseTrackerSource("-lead.example\nunder_score.example\ntrail-.example\na..b.example\nreal.example\n");
+  assert.deepEqual([...parsed.suffixes], ["real.example"]);
+  assert.deepEqual(parsed.rejectedRows.map((entry) => entry.line), [1, 2, 3, 4]);
+  for (const refused of ["a.b/c", "a.b:443", "*.example", "a b.example", "exämple.test"]) {
+    assert.throws(() => parseTrackerSource(`${refused}\n`), /is not a plain domain suffix/, refused);
+  }
+});
+
 test("a worksheet case carries the subject it examined and the reviewer's capture digest", async () => {
   const { buildCaseWorksheet } = await import("./calibration-cname-reference-lib.mjs");
   // The subject is recorded so a downstream producer can refuse a worksheet

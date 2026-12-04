@@ -264,7 +264,14 @@ export function parseTrackerSource(bytes) {
       // so a definition entry the instrument cannot match is visible, not
       // a quiet false-absent. Anything filter-syntax-shaped still refuses
       // the whole file: those bytes are not the claimed kind of list.
-      if (/^[a-z0-9._-]+(\.[a-z0-9._-]+)*$/.test(suffix)) {
+      //
+      // The class already contains the dot, so this is every string the
+      // earlier form `^[a-z0-9._-]+(\.[a-z0-9._-]+)*$` accepted. That form
+      // could split a dotted run between its two halves in exponentially
+      // many ways, and tried them all whenever the line then failed to
+      // match: 28 dotted labels followed by one stray character took four
+      // seconds, and each two further labels quadrupled it.
+      if (/^[a-z0-9._-]+$/.test(suffix)) {
         rejectedRows.push({ line: index + 1, text: line.trim().slice(0, 80) });
         continue;
       }
