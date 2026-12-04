@@ -69,6 +69,10 @@ export type SarifLogV210 = {
 const SARIF_SCHEMA =
   "https://json.schemastore.org/sarif-2.1.0.json";
 
+/** What SBL-OLDER-SCANNER means, true of every scanner version it fires on. */
+export const OLDER_SCANNER_RULE_DESCRIPTION_V3 =
+  "A report recorded by an older or unrecognized scanner version does not show results from checks whose rules have since changed: consent verification and the typing test on a report from before sbl-v3.2.0, and fingerprinting as well on a report from before sbl-v3.1.0. An unrecognized version counts as older than both. Each result names the checks withheld from its own report.";
+
 const RULES: Record<string, SarifRule> = {
   "SBL-KEYSTROKE-EXFIL": {
     id: "SBL-KEYSTROKE-EXFIL",
@@ -165,11 +169,14 @@ const RULES: Record<string, SarifRule> = {
     shortDescription: {
       text: "Report recorded by an older or unrecognized scanner version; results from rules changed since then are not shown"
     },
+    // The rule text is the same on every report the rule fires on, so it names
+    // each withheld check with the version before which it is withheld; each
+    // result's message names the checks withheld from its own report.
     fullDescription: {
-      text: OLDER_SCANNER_WITHHELD_NOTICE_V3
+      text: OLDER_SCANNER_RULE_DESCRIPTION_V3
     },
     help: {
-      text: "Re-scan the target with the current scanner version to record consent verification, typing test, and fingerprinting results under current rules."
+      text: "Re-scan the target with the current scanner version to record the withheld results under current rules."
     },
     defaultConfiguration: { level: "note" },
     properties: { tags: ["privacy", "provenance", "withheld"] }

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import React from "react";
 import { evaluateFailOnRulesV3, formatDiffMarkdownV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { formatInvalidFailOnRulesStderrV3, runSblCli } from "./v3/cli/index";
-import { diffToSarifV3, reportToSarifV3 } from "./v3/cli/sarif";
+import { diffToSarifV3, OLDER_SCANNER_RULE_DESCRIPTION_V3, reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { buildFingerprintInitScriptV3 } from "./v3/probes/fingerprint-probe";
 import { toPublicScanReportV3 } from "./v3/public-report";
@@ -4786,7 +4786,8 @@ test("L13: the older-scanner notice names what is not shown without claiming wit
     rule?.shortDescription?.text,
     "Report recorded by an older or unrecognized scanner version; results from rules changed since then are not shown"
   );
-  assert.equal(rule?.fullDescription?.text, NOTICE);
+  // The rule text covers every version the rule fires on; the result names this report's withheld checks.
+  assert.equal(rule?.fullDescription?.text, OLDER_SCANNER_RULE_DESCRIPTION_V3);
   assert.equal(sarif.runs[0].results.find((r) => r.ruleId === "SBL-OLDER-SCANNER")?.message.text, NOTICE);
 });
 
@@ -5505,6 +5506,23 @@ test("SARIF SBL-OLDER-SCANNER short description says rules changed since then", 
     rule.shortDescription.text,
     "Report recorded by an older or unrecognized scanner version; results from rules changed since then are not shown"
   );
+});
+
+test("SARIF SBL-OLDER-SCANNER rule text is true for every scanner version it fires on", () => {
+  // The rule's descriptions are the same on every report the rule fires on,
+  // from sbl-v3.0.0 to the last sbl-v3.1.x. On a sbl-v3.1.x report the
+  // fingerprinting results are shown, so the rule may name fingerprinting only
+  // beside the version before which it is withheld.
+  for (const version of ["sbl-v3.0.0", "sbl-v3.1.4"]) {
+    const report = makeSyntheticReportV3();
+    report.provenance.scannerVersion = version;
+    const sarif = reportToSarifV3(report);
+    const rule = sarif.runs[0].tool.driver.rules.find((r) => r.id === "SBL-OLDER-SCANNER");
+    assert.ok(rule, `expected SBL-OLDER-SCANNER rule on a ${version} report`);
+    assert.match(rule.fullDescription.text, /consent verification and the typing test[^.]*before sbl-v3\.2\.0/);
+    assert.match(rule.fullDescription.text, /fingerprinting[^.]*before sbl-v3\.1\.0/);
+    assert.doesNotMatch(rule.help.text, /fingerprinting/i);
+  }
 });
 
 test("SARIF SBL-CNAME-CLOAK full description explains known tracking company and Brave Shields filter list", () => {
