@@ -1699,7 +1699,7 @@ test("validateScanReportV3 accepts all eight loadOutcome values and rejects unkn
   );
 });
 
-test("missing coverage status reads as Unknown rather than complete, pre-migration DB rows stay NULL, and d1-schema.sql matches code", async () => {
+test("missing coverage status never reads as complete: the corpus table prints Unknown, the site list prints floor counts, pre-migration DB rows stay NULL, and d1-schema.sql matches code", async () => {
   // 1. Row object with absent probe status fields must print Unknown (never bare count)
   const missingStatusRow = makeIndexedRowV3({
     reportId: "20261126-99990000000000000000000000000001",
