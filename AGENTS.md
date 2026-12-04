@@ -1,19 +1,16 @@
 # Maintainer workflow
 
-Routine maintainer changes go directly to `main` after appropriate local
-validation. Do not create a feature branch or pull request unless the user
-explicitly requests that workflow.
+Commit routine changes directly to `main` after local validation. Do not create
+a branch or pull request unless the user asks for one.
 
-Production remains gated by the existing main CI checks, exact-source
-attestation, promotion App, and live verification. Preserve those gates and
-their evidence; direct-to-main does not mean direct-to-production.
+Production remains gated by the main CI checks, exact-source attestation, the
+promotion App and live verification. Preserve those gates and their evidence:
+direct to main does not mean direct to production.
 
-When moving work from an existing PR into this workflow, use a fresh commit on
-main. Reusing a PR head SHA can attach cancelled PR checks to the production
-candidate and block GitHub's required checks despite successful main CI.
+To move work from an existing pull request onto `main`, make a fresh commit. A
+reused pull request head SHA brings the PR's cancelled checks with it and
+blocks GitHub's required checks on the production candidate.
 
-The maintainer is accountable for every change in this repository, whatever
-tools helped write it, and every change passes the gates above before it
-reaches production. Commits carry the maintainer's authorship. Do not add
-assistant or model attribution lines, a Co-authored-by trailer for a tool
-included, to commits, pull requests, or release text.
+Commits carry the maintainer's authorship. Credit no AI assistant or model in
+commits, pull requests or release text. CI checks commits
+(`scripts/check-commit-attribution.mjs`), not pull request or release text.
