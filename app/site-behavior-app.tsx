@@ -66,7 +66,7 @@ const EXAMPLES: { url: string; hint: string }[] = [
   { url: "weather.gov", hint: "typed text reached a third party" },
   { url: "webmd.com", hint: "at least 980 third-party requests on record" },
   { url: "coolmathgames.com", hint: "kids' games, 164 third-party requests" },
-  { url: "capitalone.com", hint: "bank with a cloaked tracker" },
+  { url: "capitalone.com", hint: "bank subdomain aliased to a tracker" },
   { url: "homedepot.com", hint: "Meta Pixel with an identity field" },
   { url: "wikipedia.org", hint: "zero third parties on record" }
 ];
