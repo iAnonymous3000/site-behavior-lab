@@ -299,6 +299,17 @@ jobs:
         if: ${{ github.event_name != 'pull_request' }}
         run: npm run transparency:verify-history -- "${{ steps.corrections_baseline.outputs.production_baseline }}"
 
+      - name: Verify no commit after the last promoted state credits an AI assistant
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASELINE: ${{ steps.corrections_baseline.outputs.baseline }}
+          PRODUCTION_BASELINE: ${{ steps.corrections_baseline.outputs.production_baseline }}
+        run: |
+          set -euo pipefail
+          base="$PRODUCTION_BASELINE"
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then base="$BASELINE"; fi
+          node scripts/check-commit-attribution.mjs "$base"
+
       - name: Verify transparency log covers every committed report
         run: npm run transparency:log:check
 
