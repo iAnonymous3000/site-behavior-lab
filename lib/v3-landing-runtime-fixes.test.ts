@@ -26,6 +26,7 @@ import {
   V3_PUBLIC_MAX_COMPARISONS,
   v3MaxComparisons
 } from "./v3/comparison-limits";
+import { prepareV3FormScanUrl } from "./v3/client-urls";
 import { scanSiteV3 } from "./v3/scanner";
 import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
 
@@ -393,6 +394,62 @@ test("a committed migration is remembered, so later charges skip the schema read
     assert.equal(schemaReads(), before, "the committed store is not read again");
   } finally {
     database.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// The /v3 forms strip the address before it leaves the browser
+// ---------------------------------------------------------------------------
+
+test("the /v3 forms send the address by the home form's rule", () => {
+  assert.deepEqual(prepareV3FormScanUrl("https://example.com/account?session=abc#token=xyz"), {
+    ok: true,
+    url: "https://example.com/account"
+  });
+  assert.deepEqual(prepareV3FormScanUrl("  example.com/path?utm_source=x  "), { ok: true, url: "https://example.com/path" });
+  // Credentials are not stripped and sent: the address is not sent at all.
+  for (const refused of ["https://user:secret@example.com/", "https://user@example.com/?q=1", "ftp://example.com/", "not a url"]) {
+    assert.deepEqual(
+      prepareV3FormScanUrl(refused),
+      { ok: false, error: "Enter a valid public URL, for example https://example.com." },
+      refused
+    );
+  }
+});
+
+test("the /v3 and /v3/explorer form posts only the prepared address", async () => {
+  // Both pages render CorpusExplorerV3, and its submit handler is the one
+  // place the address enters the request body.
+  for (const page of ["app/v3/page.tsx", "app/v3/explorer/page.tsx"]) {
+    assert.match(await readFile(page, "utf8"), /<CorpusExplorerV3 \/>/, page);
+  }
+  const form = await readFile("app/_components/v3/CorpusExplorerV3.tsx", "utf8");
+  const handler = form.slice(form.indexOf("async function handleRunScan"), form.indexOf("return (", form.indexOf("async function handleRunScan")));
+  assert.ok(handler.length > 0, "the submit handler was not found");
+  assert.match(handler, /const prepared = prepareV3FormScanUrl\(scanUrl\);\s*if \(!prepared\.ok\) \{\s*setScanError\(prepared\.error\);\s*return;\s*\}/);
+  assert.ok(handler.indexOf("prepareV3FormScanUrl(") < handler.indexOf("fetch("), "the address is prepared before the request");
+  assert.match(handler, /buildV3ScanBody\(\{\s*url: prepared\.url,/);
+  assert.equal(handler.match(/\burl:/g)?.length, 1, "no other address reaches the body");
+});
+
+test("the v3 scan route keeps refusing an address with credentials before any browser work", async () => {
+  const untouchable = new Proxy({}, {
+    get() {
+      throw new Error("the browser was reached");
+    }
+  }) as unknown as Browser;
+  for (const url of ["https://user:secret@example.com/", "http://user:secret@localhost:8080/"]) {
+    let failure: unknown = null;
+    try {
+      await scanSiteV3({ url }, { browser: untouchable, adblockEngine: null, allowTargetLoopback: true });
+    } catch (error) {
+      failure = error;
+    }
+    assert.deepEqual(toPublicError(failure), {
+      message: "Credentials in URLs are not supported.",
+      status: 400,
+      cause: "invalid-url"
+    }, url);
   }
 });
 

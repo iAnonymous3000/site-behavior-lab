@@ -12,7 +12,12 @@ import {
   scannerApiUrl
 } from "../client-runtime";
 import type { ComparisonRunMode } from "@/lib/run-mode-copy";
-import { heldRunModeOutcome, normalizeScanUrl, resolveScanPrefillNavigation } from "@/lib/scan-prefill";
+import {
+  heldRunModeOutcome,
+  INVALID_SCAN_URL_MESSAGE,
+  normalizeScanUrl,
+  resolveScanPrefillNavigation
+} from "@/lib/scan-prefill";
 import {
   assertClientOperationOwner,
   ClientOperationOwner
@@ -353,7 +358,7 @@ export function useScanRuntime({
     const normalized = normalizeScanUrl(trimmed);
     if (!normalized) {
       setUrlNotice("");
-      setUrlError("Enter a valid public URL, for example https://example.com.");
+      setUrlError(INVALID_SCAN_URL_MESSAGE);
       window.requestAnimationFrame(() => document.getElementById("url")?.focus());
       return;
     }

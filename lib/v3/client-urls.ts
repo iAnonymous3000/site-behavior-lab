@@ -6,6 +6,7 @@
  * same-origin deployments (`scan.sitebehavior.org` and local dev) relative.
  */
 
+import { INVALID_SCAN_URL_MESSAGE, normalizeScanUrl } from "../scan-prefill";
 import type { ComparisonAxisV3, ConsentModeV3, ScanDeviceV3, ScanRegionIdV3, ShieldsModeV3 } from "./schema";
 
 export type V3ClientLocationConfig = {
@@ -77,6 +78,20 @@ export function buildV3ScanHeaders(options: {
     headers["x-site-behavior-lab-access-token"] = access;
   }
   return headers;
+}
+
+/**
+ * The address a /v3 scan form may send, by the home form's own rule
+ * (normalizeScanUrl): the query string and fragment are removed before the
+ * request leaves the browser, and an address carrying credentials, or one that
+ * does not parse as a public http(s) page, is not sent at all. The privacy page
+ * promises this for every scan form; the /v3 forms used to post the address as
+ * typed. lib/url-normalization.ts is deliberately not used here: the command
+ * line tool and the Action rely on its different rule.
+ */
+export function prepareV3FormScanUrl(raw: string): { ok: true; url: string } | { ok: false; error: string } {
+  const url = normalizeScanUrl(raw);
+  return url ? { ok: true, url } : { ok: false, error: INVALID_SCAN_URL_MESSAGE };
 }
 
 /** Build JSON payload for `POST /api/v3/scan`. */

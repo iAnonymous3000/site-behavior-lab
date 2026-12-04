@@ -12,6 +12,7 @@ import {
   buildV3ScanBody,
   buildV3ScanHeaders,
   parseV3ScannerHealth,
+  prepareV3FormScanUrl,
   resolveV3ApiUrl,
   resolveV3DynamicPageUrl,
   type V3ScannerHealthSummary
@@ -201,6 +202,14 @@ export function CorpusExplorerV3({
   async function handleRunScan(e: React.FormEvent) {
     e.preventDefault();
     if (!scanUrl.trim() || awaitingTurnstile || turnstileUnavailable) return;
+    // The query string, fragment and credentials never leave the browser: the
+    // home form's own rule, which the privacy page promises for every form.
+    const prepared = prepareV3FormScanUrl(scanUrl);
+    if (!prepared.ok) {
+      setScanError(prepared.error);
+      return;
+    }
+    setScanUrl(prepared.url);
     setScanning(true);
     setScanError(null);
     const activeTurnstileToken = turnstileRequired ? turnstileToken : "";
@@ -213,7 +222,7 @@ export function CorpusExplorerV3({
         }),
         body: JSON.stringify(
           buildV3ScanBody({
-            url: scanUrl.trim(),
+            url: prepared.url,
             device,
             region,
             comparisons: comparisons.slice(0, maxComparisons),

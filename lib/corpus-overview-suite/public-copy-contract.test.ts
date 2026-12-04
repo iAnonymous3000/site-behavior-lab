@@ -5,6 +5,7 @@ import test from "node:test";
 import { entryEligibleForCorpusRollups, loadCorpusOverview } from "../corpus-overview";
 import { SITE_TRUST_LINKS } from "../site-navigation";
 import { buildCategoryEvidencePages } from "../directory-view";
+import { INVALID_SCAN_URL_MESSAGE } from "../scan-prefill";
 
 const root = process.cwd();
 
@@ -279,7 +280,9 @@ test("a rejected URL stays a field problem instead of erasing the homepage", () 
   assert.match(home, /\{highlights && <CorpusHero highlights=\{highlights\} \/>\}/);
   assert.doesNotMatch(home, /urlError[^\n]*<EmptyState|urlError[^\n]*<CorpusHero/);
   assert.match(submit, /setUrlError\("Enter a public URL to scan/);
-  assert.match(submit, /setUrlError\("Enter a valid public URL/);
+  // The sentence lives beside normalizeScanUrl so the /v3 forms say the same.
+  assert.match(submit, /setUrlError\(INVALID_SCAN_URL_MESSAGE\)/);
+  assert.equal(INVALID_SCAN_URL_MESSAGE, "Enter a valid public URL, for example https://example.com.");
   assert.doesNotMatch(submit, /setError\(/, "URL validation must not raise the scan-recovery banner");
 });
 
