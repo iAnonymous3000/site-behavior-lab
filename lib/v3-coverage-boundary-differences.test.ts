@@ -142,7 +142,7 @@ test("the methodology page describes a v3 visit from the same facts", () => {
     [/45 seconds/, armDeadline, "export const V3_ARM_DEADLINE_MS = 45_000;", "visit deadline"],
     [/45 seconds/, runArm, "const armDeadlineMs = options.armDeadlineMs ?? V3_ARM_DEADLINE_MS;", "visit deadline in the arm runner"],
     [/35%, 70%, and 100%/, runArm, "const steps = [0.35, 0.7, 1.0];", "scroll steps"],
-    [/up to six/, runArm, "maxFields: 6 - fieldsTyped", "typing-test field limit"],
+    [/stopping once six fields have accepted it/, runArm, "maxFields: 6 - fieldsTyped", "typing-test field limit"],
     [/three at a time/, scanner, "const MAX_CONCURRENT_ARMS_PER_SCAN = 3;", "visit concurrency"],
     [/1,500 requests/, cdpSession, "export const MAX_V3_REQUESTS = 1_500;", "request cap"],
     [/64 WebSocket connections/, cdpSession, "export const MAX_V3_WEBSOCKETS = 64;", "WebSocket cap"],

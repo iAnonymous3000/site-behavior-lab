@@ -66,15 +66,16 @@ export default function MethodologyPage() {
           picks its mobile page from the user agent can still serve its desktop page. The default locale is en-US and
           the default timezone is America/New_York. A scan that asks for a regional profile uses that profile&apos;s
           locale and timezone instead: de-DE and Europe/Berlin for the European Union profile, ja-JP and Asia/Tokyo
-          for the Asia-Pacific profile. A profile changes what the browser reports about itself. It does not by
-          itself change where the visit comes from: a report names a regional egress only when the visit was
-          dispatched to an authenticated worker in that region.
+          for the Asia-Pacific profile. A profile changes what the browser reports about itself, not where the visit
+          comes from. Only a visit dispatched to a regional worker records that worker&apos;s region as its egress;
+          any other visit records the label its deployment set, or <code>local</code>.
         </p>
         <p>
           The scanner does not disguise itself. It does not change its user agent, solve challenges, or hide that
           the browser is automated, because a report gathered under a disguised identity would misdescribe its own
-          conditions. A site that refuses an automated browser is reported as a challenge or bot wall, and the rest
-          of that visit is skipped. All of the visit&apos;s traffic goes through a proxy that resolves each
+          conditions. When the scanner recognizes a challenge or bot-wall page, it reports the visit as one and
+          skips the rest of it. A refusal it does not recognize can appear as an HTTP error or as an ordinary page.
+          All of the visit&apos;s traffic goes through a proxy that resolves each
           host when it connects and refuses private and loopback addresses. Non-proxied WebRTC UDP is turned off in
           the scanner&apos;s browser for the same reason, so a page&apos;s use of WebRTC is recorded as an API call
           but WebRTC cannot send UDP around the proxy.
@@ -109,11 +110,12 @@ export default function MethodologyPage() {
           </li>
           <li>
             <strong>Typing test.</strong> Unless the scan turned this step off, the scanner puts a random synthetic
-            value into up to six visible text, email, telephone, URL, or multi-line fields across the page, its
-            frames, and open shadow roots, and fires the input, key, and change events a script would see. An email
-            field receives the value as an address at <code>example.invalid</code>. Password fields, search boxes,
-            and autocomplete widgets are skipped, and no form is submitted. When at least one field accepted the
-            value, the scanner then waits 1.2 seconds.
+            value into visible text, email, telephone, URL, or multi-line fields across the page, its frames, and
+            open shadow roots, stopping once six fields have accepted it. It focuses each field, fires the input, key,
+            and change events a script would see, and then leaves the field. An email field receives the value as an address at{" "}
+            <code>example.invalid</code>. Password fields, search boxes, and autocomplete widgets are skipped, and
+            the scanner submits no form. When at least one field accepted the value, the scanner then waits 1.2
+            seconds.
           </li>
           <li>
             <strong>Policy check.</strong> On the lead visit only, and unless the scan turned this step off, the
@@ -155,12 +157,14 @@ export default function MethodologyPage() {
           </li>
           <li>
             <strong>WebSockets.</strong> Up to 64 WebSocket connections per visit: the address, and how many frames
-            and bytes went each way. Frame contents are checked for the typing-test value and are not stored.
+            and bytes went each way. Frames the page sent are checked for the typing-test value, and no frame content
+            is stored.
           </li>
           <li>
-            <strong>Cookies.</strong> Up to 500 cookies per visit, read from the browser at the end of each phase:
-            name, domain, path, flags, lifetime in days, partition key, whether an HTTP response or a script set
-            it, and the phase in which it first appeared. Cookie values are never stored.
+            <strong>Cookies.</strong> Up to 500 cookies per visit, read from the browser after several phases and
+            once more before the policy check: name, domain, path, flags, lifetime in days, partition key, whether
+            it was set by an HTTP response (known only for HttpOnly cookies) or by a script write the scanner saw,
+            and the phase of the first read in which it appeared. Cookie values are never stored.
           </li>
           <li>
             <strong>Storage.</strong> Up to 1,000 storage records per visit: local and session storage keys in the
@@ -177,8 +181,10 @@ export default function MethodologyPage() {
           <li>
             <strong>Analytics and advertising beacons.</strong> Requests in recognized protocols, including GA4,
             Google Ads, Meta, TikTok, X, Adobe, LinkedIn, Snap, Pinterest, Microsoft UET, Reddit, Segment,
-            Amplitude, Mixpanel, PostHog, Microsoft Clarity, and Cloudflare Zaraz, are decoded whether they go to a
-            third party or to a first-party host. The report keeps standard event names, generalizes custom ones,
+            Amplitude, Mixpanel, PostHog, Microsoft Clarity, and Cloudflare Zaraz, are decoded. Eight of them (GA4,
+            Meta, TikTok, Adobe, Segment, Amplitude, PostHog, and Cloudflare Zaraz) are recognized by the shape of
+            the request, so they are also decoded when sent to a first-party host; the other nine are decoded only
+            at their own service&apos;s hosts. The report keeps standard event names, generalizes custom ones,
             and records whether an identifier field such as email or phone carried a value. It never stores the
             value. A label such as Purchase does not verify a purchase or a successful delivery.
           </li>
@@ -189,15 +195,16 @@ export default function MethodologyPage() {
           <li>
             <strong>Fingerprinting API use.</strong> Calls to canvas readback and canvas font measurement, WebGL,
             audio, WebGPU, high-entropy client hints, DOM font enumeration, page-wide DOM observation of the kind
-            session-replay scripts use, WebRTC, screen and hardware properties, and script writes to{" "}
+            session-replay scripts use, WebRTC, and script writes to{" "}
             <code>document.cookie</code>, with the realm that made the call and the domain of the calling script
             where the call stack named one. A match is an observation that a documented rule was met, not a
             verdict.
           </li>
           <li>
             <strong>Typing test.</strong> How many fields accepted the value, how many were in frames or shadow
-            roots, and each destination the value reached. The scanner looks for the value in request addresses and
-            bodies, including compressed bodies up to 1 MiB, and in WebSocket frames, in plain, URL-encoded,
+            roots, and each third-party or aliased destination whose outgoing request carried the value. The
+            scanner looks for the value in request addresses, in the first 64,000 characters of each request body
+            (decompressed when compressed), and in up to 200 WebSocket frames the page sent, in plain, URL-encoded,
             hexadecimal, Base64, MD5, SHA-1, and SHA-256 form. It reports third-party destinations and first-party
             hosts that alias to a tracker, and ignores a transfer to the site of the frame the value was typed in.
             A visit where no field accepted the value says the test did not run.
@@ -205,8 +212,8 @@ export default function MethodologyPage() {
           <li>
             <strong>Consent.</strong> What the banner offered, what was clicked and on which layer, and what the
             page then exposed about the choice: the IAB TCF, GPP, and US Privacy APIs, Google Consent Mode signals
-            carried by requests, and known consent-platform cookies, with whether those signals are consistent with
-            the choice. A consent visit&apos;s requests include the ones made before its click, so its totals are
+            carried by requests, and the known consent-platform cookies that belong to the scanned site and apply to
+            the page, with whether those signals are consistent with the choice. A consent visit&apos;s requests include the ones made before its click, so its totals are
             not the effect of the choice alone.
           </li>
           <li>
@@ -215,20 +222,23 @@ export default function MethodologyPage() {
             which of the tracking services observed on the visit it names.
           </li>
           <li>
-            <strong>Brave Shields evaluation.</strong> For every request, on every visit, what Brave&apos;s
+            <strong>Brave Shields evaluation.</strong> For every HTTP request, on every visit, what Brave&apos;s
             ad-block engine and filter lists would do under the Standard and Aggressive settings, with the matching
-            rule and list. Only a Shields visit acts on that answer.
+            rule and list. Only a Shields visit acts on that answer. WebSocket connections are not evaluated or
+            blocked.
           </li>
           <li>
             <strong>Conditions and provenance.</strong> The visit&apos;s device, Global Privacy Control, Shields,
-            and consent settings and which optional steps ran; and the report&apos;s scanner version, build commit,
+            and consent settings and which optional steps were requested, with the phase list saying which ran; and
+            the report&apos;s scanner version, build commit,
             Chromium, Playwright, and ad-block engine versions, filter-list and catalog digests, egress region,
             locale, and timezone.
           </li>
         </ul>
         <p>
-          A report recorded by a v3 scanner version earlier than <code>sbl-v3.1.0</code> does not show its consent
-          verification, typing test, or fingerprinting results. Those rules have since changed and cannot be
+          A report recorded by an older or unrecognized scanner version does not show some of its results: consent
+          verification and the typing test on a report from before <code>sbl-v3.2.0</code>, and fingerprinting as
+          well on a report from before <code>sbl-v3.1.0</code>. Those rules have since changed and cannot be
           recomputed from stored evidence, so the report says the results are withheld instead of showing numbers
           produced under the old rules. What a v3 report still does not measure is listed, entry by entry, in the{" "}
           <Link href="/catalog/#coverage-boundary">published coverage boundary</Link>.
@@ -247,8 +257,8 @@ export default function MethodologyPage() {
         <p>
           The visits of one scan run at the same time, up to three at a time, and not one after another; a scan
           with more than three visits runs the rest as a second group. No visit sees cookies or storage left by
-          another. They do share two lookups made during the scan: the DNS answers
-          used for the CNAME check and the fetched policy text.
+          another. They do share the scan&apos;s DNS answers: those used for the CNAME check, and the address the
+          scan&apos;s proxy resolved for each host.
         </p>
         <p>
           A Global Privacy Control visit sends <code>Sec-GPC: 1</code> with the requests of its browser context and
@@ -270,7 +280,7 @@ export default function MethodologyPage() {
         <p>
           A Shields visit uses Brave&apos;s own ad-block engine (the open-source adblock-rust crate compiled to
           WebAssembly) with the default-enabled Brave Shields filter lists, vendored as a pinned snapshot whose
-          digest each report records. The scanner asks the engine about every request and aborts the ones the
+          digest each report records. The scanner asks the engine about every HTTP request and aborts the ones the
           visit&apos;s setting blocks, so the requests a blocked script would have gone on to make never happen. A
           blocked request stays in the log, marked as blocked. Rules that remove tracking parameters rewrite the request address.
           The page&apos;s own main-frame navigation is never blocked.
@@ -292,16 +302,18 @@ export default function MethodologyPage() {
           A v3 report is redacted before it is stored or returned. Every address loses its credentials, query
           string, and fragment. Path segments, cookie names, and storage keys that look like an email address, a
           UUID, a token, or the typing-test value are replaced with a placeholder. Cookie values, storage values,
-          request bodies, and identifier values are not in a report at all. A report does keep three short pieces of
-          text taken from the page: the label and selector of a consent control the scanner matched, and a quote
-          of at most 220 characters for each policy claim it recognized, with addresses and email addresses inside
-          them redacted the same way. A report that still contains a query string, a fragment, or a typing-test
+          request bodies, and identifier values are not in a report at all. Besides addresses, cookie names, and
+          storage keys, a report keeps some short text that the page supplied, among it the label of a consent
+          control the scanner matched, a quote of at most 220 characters for each policy claim it recognized, and
+          the function names on a request&apos;s call stack. Addresses and email addresses inside the label and the
+          quotes are redacted the same way. A report that still contains a query string, a fragment, or a typing-test
           value after redaction is refused instead of stored.
         </p>
         <p>
           A report from the scan form or the public API is unlisted: it is reachable only by its ID, which contains
-          128 random bits, and it expires seven days after the scan. Reports in the public v3 corpus are committed to
-          the repository under <code>public/v3/</code> by a weekly refresh and do not expire on that clock.
+          128 random bits, and it expires seven days after the scan. Reports in the public v3 corpus come from a
+          weekly scan run, are committed under <code>public/v3/</code> once a maintainer accepts that run, and do
+          not expire on that clock.
         </p>
       </section>
 
