@@ -4,8 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 /**
- * The design layer's mechanical rules, read from its own files. The judgment
- * rules (what a limit line says, what Tracer marks) stay in app/_design/README.md.
+ * The design layer's mechanical rules, read from its own files.
  */
 
 const designDir = path.join(process.cwd(), "app", "_design");
