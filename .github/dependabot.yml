@@ -54,7 +54,9 @@ updates:
     # with a WASM rebuild in a coordinated epoch, and the weekly drift issue
     # (#9) reports its upstream releases. Closing a grouped pull request does
     # not make Dependabot stop proposing the version, so the dependency is
-    # ignored here.
+    # ignored here. Any other patch bump in this group also rewrites
+    # Cargo.lock, which the contract binds by digest, so it arrives red too
+    # until the contract is recorded again on purpose.
     ignore:
       - dependency-name: "adblock"
 
