@@ -7,7 +7,8 @@
  * and each one summarizes that enumeration, so it stays exactly as published.
  *
  * New scans run the v3 scanner under `lib/v3/`, which records five of those
- * surfaces. The catalog page went on telling readers "the visit does not
+ * surfaces and lets Service Workers run, which a sixth entry says never
+ * happens. The catalog page went on telling readers "the visit does not
  * scroll" after v3 became the default live scanner, because nothing tied the
  * page to the v3 sources. This module is that tie. Each entry names a boundary
  * entry, says what a v3 report records instead, and cites source text whose
@@ -45,6 +46,7 @@ export type CoverageBoundaryV3Difference = {
 const RUN_ARM = "lib/v3/scanner/run-arm.ts";
 const CDP_SESSION = "lib/v3/scanner/cdp-session.ts";
 const FINGERPRINT_PROBE = "lib/v3/probes/fingerprint-probe.ts";
+const KEYSTROKE_PROBE = "lib/v3/probes/keystroke-probe.ts";
 
 /**
  * In the order the boundary lists the entries, so the catalog page reads top
@@ -54,14 +56,17 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
   {
     entryId: "below-fold-and-lazy-loaded",
     note:
-      "A v3 visit scrolls. After the page loads, the scanner moves by script to 35%, 70%, and 100% of the document height, pausing 200 milliseconds at each step, and then waits 1.2 seconds. Requests first made during that step are recorded under the scroll phase. The height is read once, so a page that grows as it scrolls is not followed further. The visit does not hover, and it clicks nothing except consent controls in an accept-all or reject-all visit, so tags wired to other engagement still never run. A scan can turn the scroll step off, and each report's conditions say whether it ran.",
+      "A v3 visit scrolls. After the page loads and any consent click, the scanner moves by script to 35%, 70%, and 100% of the document height, pausing 200 milliseconds at each step, and then waits 1.2 seconds. Requests first made during that step are recorded under the scroll phase. The height is read once, so a page that grows as it scrolls is not followed further. The visit does not hover, and it clicks nothing except consent controls in an accept-all or reject-all visit. Apart from the typing test, which focuses form fields and fires input, key, and change events in them, it triggers no other engagement, so a tag that waits for other engagement is not triggered by the visit. A scan can turn the scroll step off; each report's conditions say whether it was requested, and its phase list says whether it ran.",
     evidence: [
       { file: RUN_ARM, text: "const steps = [0.35, 0.7, 1.0];" },
       { file: RUN_ARM, text: "window.scrollTo(0, Math.round(docHeight * frac));" },
       { file: RUN_ARM, text: "await new Promise((r) => setTimeout(r, 200));" },
       { file: RUN_ARM, text: "const scrollDwellMs = options.scrollDwellMs ?? 1_200;" },
       { file: RUN_ARM, text: 'collector.setPhase("scroll-interaction");' },
-      { file: RUN_ARM, text: 'if (options.conditions.scrollCheck && loadOutcome === "ok" && !deadlineExceeded) {' }
+      { file: RUN_ARM, text: 'if (options.conditions.scrollCheck && loadOutcome === "ok" && !deadlineExceeded) {' },
+      { file: RUN_ARM, text: 'name: "scroll-interaction",' },
+      { file: KEYSTROKE_PROBE, text: "item.el.focus();" },
+      { file: KEYSTROKE_PROBE, text: 'item.el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));' }
     ]
   },
   {
@@ -104,15 +109,28 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
   {
     entryId: "client-hints",
     note:
-      "A v3 visit observes calls to navigator.userAgentData.getHighEntropyValues in the page and its frames, and records which of the standard hint names were asked for. Client-hint request headers are still not kept. The only request headers a v3 report retains are Sec-GPC, DNT, Origin, the origin of the Referer, Sec-Fetch-Site, and Sec-Fetch-Mode.",
+      "A v3 visit observes calls to navigator.userAgentData.getHighEntropyValues in the page and its frames, and, when at least one high-entropy hint was asked for, records which of the standard hint names were requested. Client-hint request headers are still not kept. The only request headers a v3 report retains are Sec-GPC, DNT, Origin, the origin of the Referer, Sec-Fetch-Site, and Sec-Fetch-Mode.",
     evidence: [
       {
         file: FINGERPRINT_PROBE,
         text: 'wrapMethod(Object.getPrototypeOf(navigator.userAgentData), "getHighEntropyValues", "clientHints.getHighEntropyValues", (_u, args) => ({'
       },
       { file: FINGERPRINT_PROBE, text: "const ALLOWED_CLIENT_HINTS = new Set([" },
+      { file: FINGERPRINT_PROBE, text: "if (requestedHints.some((h) => HIGH_ENTROPY_HINTS.has(h))) {" },
       { file: CDP_SESSION, text: 'if (headers["sec-gpc"]) out.secGpc = headers["sec-gpc"].slice(0, 16);' },
       { file: CDP_SESSION, text: 'if (headers["sec-fetch-mode"]) out.secFetchMode = headers["sec-fetch-mode"].slice(0, 32);' }
+    ]
+  },
+  {
+    entryId: "cross-realm-canvas",
+    note:
+      "A v3 visit lets Service Workers run, and the report lists each registration's scope, script address, and state. It does not hold a shared worker or read inside one. When a Service Worker or a shared worker ran, the visit marks its request evidence and its fingerprinting evidence partial, because work inside them may not have been seen.",
+    evidence: [
+      { file: RUN_ARM, text: 'serviceWorkers: "allow",' },
+      { file: CDP_SESSION, text: "buildServiceWorkers(): ServiceWorkerRecordV3[] {" },
+      { file: RUN_ARM, text: "await session.watchSharedWorkers(browserContextId);" },
+      { file: RUN_ARM, text: "if (counts.sharedWorkerCount > 0 || counts.serviceWorkerCount > 0) return true;" },
+      { file: RUN_ARM, text: "const unobservedServiceWorkers = serviceWorkers.length;" }
     ]
   }
 ];

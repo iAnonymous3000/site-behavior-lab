@@ -225,21 +225,21 @@ export default function CatalogPage() {
           This list was written for the v1 and v2 scanner, which produced the historical reports under{" "}
           <code>/reports/</code>, and each of those reports summarizes it. New scans run the v3 scanner, which
           differs on {COVERAGE_BOUNDARY_V3_DIFFERENCES.length} of these entries. Those are listed first, each with
-          what a v3 report records instead and what still holds, and the entry each one corrects is marked below.
+          what a v3 report records instead, and the entry each one corrects is marked below.
         </p>
         <p className={styles.note}>
           {coverageBoundaryMetadata.checkedClaims} of these {coverageBoundaryMetadata.entries} entries are
           enforced against the v1 and v2 scanner source by a test: if that surface is ever instrumented, the
-          build fails until this page is corrected. A second test holds the same entries against the v3 scanner
-          source, so v3 cannot start to record one of them without a note here. The rest rely on review of the
+          build fails until this page is corrected. A second test holds each of those entries that has no v3 note
+          against the v3 scanner source, so v3 cannot start to record one of them without a note here. The rest rely on review of the
           v1 and v2 scanner, and are marked accordingly.
         </p>
 
         <div className={styles.boundaryGroup}>
           <h3>Where a v3 report differs</h3>
           <p className={styles.limitations}>
-            Each note cites the lines of the v3 scanner that make it true, and a test reads them: if the
-            scanner stops doing what a note says, the build fails until the note is corrected.
+            Each note cites lines of the v3 scanner that make it true, and a test fails the build if a cited
+            line disappears.
           </p>
           <div className={styles.validationGrid}>
             {COVERAGE_BOUNDARY_V3_DIFFERENCES.map((difference) => {
@@ -249,7 +249,7 @@ export default function CatalogPage() {
                 <article className={styles.validationCard} id={`v3-${entry.id}`} key={entry.id}>
                   <h4>{entry.label}</h4>
                   <p className={styles.caseCounts}>
-                    <span>v3 reports · enforced by test</span>
+                    <span>v3 reports · cited lines checked by test</span>
                   </p>
                   <p className={styles.limitations}>{difference.note}</p>
                 </article>
