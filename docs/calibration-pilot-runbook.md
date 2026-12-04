@@ -1,5 +1,7 @@
 # CNAME prevalence-pilot runbook
 
+> **Removed workflow.** `.github/workflows/calibration-v4-pilot-commitment.yml` was deleted in commit `2bffb6d1` and has not been restored. The commitment step below that dispatches it cannot run until it is. Issue #229 tracks this.
+
 ## Restarted study (2026-10): this identity supersedes the 2026-08 one
 
 On 2026-10-02 the owner restarted the step-5 reliability sweep. The 2026-08

@@ -1,5 +1,7 @@
 # Canonical operator evidence
 
+> **Removed workflows.** `.github/workflows/waf-ceiling-evidence.yml`, `.github/workflows/staging-teardown-evidence.yml` and `archive-hosted-evidence.yml` were deleted in commit `2bffb6d1`. The capture and archive steps below that dispatch them cannot run until they are restored.
+
 Release attestations state what a named operator reviewed. They do not get to
 invent their own subject digests. The producer tools in this document create
 the underlying canonical receipts from which release readiness derives those

@@ -1,5 +1,7 @@
 # The v4 side-separated reference architecture
 
+> **Removed workflow.** `.github/workflows/calibration-v4-pilot-commitment.yml`, the pilot's commitment producer named below, was deleted in commit `2bffb6d1` and has not been restored.
+
 ## Adopted
 
 - decidedBy: iAnonymous3000

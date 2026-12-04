@@ -15,11 +15,14 @@ import { listStaticReportCandidateIds, readStaticReportBundle } from "./static-r
  * How many published entries may sit above the newest anchored head.
  *
  * Derived, not guessed: the busiest week in the committed log published 152
- * entries (2026 W30), and .github/workflows/anchor-transparency-log.yml
- * proposes an anchor weekly, which reaches the log only when a human merges
- * the proposal. The ceiling is two peak weeks plus headroom, so one missed or
- * unmerged proposal never fails an unrelated pull request, while a month
- * without a merged anchor does.
+ * entries (2026 W30), and when this was set
+ * .github/workflows/anchor-transparency-log.yml proposed an anchor weekly,
+ * which reached the log only when a human merged the proposal. The ceiling is
+ * two peak weeks plus headroom, so one missed or unmerged proposal never
+ * failed an unrelated pull request, while a month without a merged anchor
+ * did. That workflow was removed in commit 2bffb6d1. A maintainer now anchors
+ * by hand (npm run transparency:log:anchor), and while the committed corpus
+ * does not grow, this ceiling cannot fire on its own.
  * Raising it is a decision about how long publications may go unwitnessed;
  * make it deliberately.
  */

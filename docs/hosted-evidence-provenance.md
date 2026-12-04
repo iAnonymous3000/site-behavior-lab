@@ -1,5 +1,7 @@
 # Authenticated hosted evidence
 
+> **Removed workflows.** `scan-featured.yml` and `durable-soak-exercises.yml`, named below as trusted producers, were deleted in commits `90e4556b` and `2bffb6d1`. No new run of either can produce evidence until it is restored.
+
 Release readiness does not trust a coherent JSON receipt merely because its
 fields agree. For controlled publication, runner destruction, durable
 transition/soak, lifecycle, staging teardown, and WAF ceilings, the receipt must

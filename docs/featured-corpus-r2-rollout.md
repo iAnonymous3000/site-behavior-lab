@@ -1,5 +1,7 @@
 # Featured corpus r2 rollout
 
+> **Removed workflows.** `scan.yml`, `scan-featured.yml` and `.github/workflows/runner-destruction-evidence.yml` were deleted in commits `2bffb6d1` and `90e4556b`. This document is the record of the rollout they carried. No workflow appends to the committed corpus now.
+
 The committed corpus is dual-read. Existing v1 reports remain historical v1
 evidence: their schema, report identity, timestamps, and experiment identity
 are never upgraded to r2. Reviewed security remediation may re-redact their

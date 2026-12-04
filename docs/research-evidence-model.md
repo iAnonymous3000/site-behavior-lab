@@ -1,5 +1,7 @@
 # Repeated effects and detector calibration
 
+> **Removed workflows.** `.github/workflows/aa-study.yml` and `.github/workflows/archive-aa-study.yml` were deleted in commit `2bffb6d1`. The A/A collection lane described below cannot be dispatched until they are restored.
+
 Status: the analysis contracts are implemented. Population-effect and detector-
 accuracy claims remain unavailable until the external evidence gates below are
 completed.

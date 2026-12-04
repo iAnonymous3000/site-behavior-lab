@@ -1,5 +1,7 @@
 # Measurement-freeze activation receipt
 
+> **Removed workflows.** `.github/workflows/activate-measurement-freeze.yml` and `.github/workflows/scan-featured.yml` were deleted in commits `2bffb6d1` and `90e4556b`. The activation ceremony below cannot be dispatched until they are restored. The capture and validation scripts it names are still in the tree.
+
 The measurement freeze is an evidence boundary, not merely a repository
 variable. Setting `SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE=1` quiesces the
 claim-affecting publishers that already honor it, but the variable cannot prove

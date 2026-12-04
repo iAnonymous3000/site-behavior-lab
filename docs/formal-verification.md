@@ -245,10 +245,12 @@ cited files ran and passed at a commit. It adds nothing to what a row claims.
 
 The gate's execution report runs the unit suite's files. It runs neither TLC
 nor Verus. What a `model checked` or `machine-checked argument` row rests on
-is a hosted workflow run at a commit: `tla-checks.yml` writes and signs a
-receipt, and `trust-kernel.yml` passes or fails. No release gate reads
-either today. A reader who wants the tool's verdict for a release looks for
-those runs at the release's commit.
+is a hosted workflow run at a commit. For Verus, `trust-kernel.yml` passes or
+fails. For TLC there is no hosted run now: `tla-checks.yml`, which wrote and
+signed a receipt, was removed in commit `2bffb6d1`, so a `model checked` row
+rests on the committed export and on any run of that workflow made before the
+removal. No release gate reads either. A reader who wants the tool's verdict for a
+release looks for those runs at the release's commit.
 
 ## What this register does not claim
 

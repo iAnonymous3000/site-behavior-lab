@@ -99,7 +99,9 @@ The reference deployment does not build on Cloudflare. Main CI runs `npm run bui
 
 A static export cannot send the server security headers configured for the Node deployment, so the build ships [`public/_headers`](../public/_headers) into `out/`: Cloudflare Pages serves its CSP, HSTS, frame, and Permissions-Policy set automatically. The CSP names this deployment's scan origin (`scan.sitebehavior.org`) in `connect-src`; self-hosts pointing the static UI at a different scan API must add their origin there. Hosts that ignore `_headers` (plain static servers, GitHub Pages) need the equivalent headers configured at the CDN/host layer.
 
-## CI as Scanner
+## CI as Scanner (removed)
+
+> **Removed.** `.github/workflows/scan.yml` was deleted in commit `2bffb6d1`, and the `/api/scan` endpoint it called now answers `410 Gone`. Nothing in this section runs today. It is kept as the record of how single-site reports in the committed historical corpus were produced.
 
 The `.github/workflows/scan.yml` workflow is the zero-server scan path. Its acquisition job runs the built app, calls the same `/api/scan` endpoint as the live product, and has only read access to the repository. It can upload only a bounded data artifact containing screenshot-stripped report JSON, its provenance sidecar, and canonical aggregate files. A separate GitHub-hosted publisher checks out the exact source SHA, prechecks exact GitHub artifact metadata, downloads the raw immutable-ID ZIP without auto-extraction, and uses repo-owned central/local ZIP validation plus bounded inflation into a fresh directory. It then rejects malformed/duplicate-key JSON, schema or digest mismatch, symlinks, traversal, excess files/bytes, changed historical evidence, or an unexpected new-report set before copying only new report/sidecar pairs. That trusted job independently prunes retention, rebuilds the manifest and corpus statistics, then proposes the result on a per-attempt `automation/*` branch, opens a pull request against the dispatching branch, and dispatches CI on the proposal branch (where promotion is gated off). After the pull request merges, the required CI and exact-SHA attestation gates run on `main` and CI advances `production`, whose push runs `Deploy Tested Pages` to verify and upload the static export, gallery included, that main CI built and attested.
 
@@ -136,6 +138,8 @@ Only trusted operators should be able to dispatch scans. A public static page sh
 
 ## Featured Gallery
 
+> **Population removed.** `.github/workflows/scan-featured.yml` and `npm run scan:featured` were removed in commit `90e4556b`. The gallery still renders the committed historical reports, and nothing refreshes them. The population steps below are kept as the record of how those reports were produced.
+
 The static site shows a curated "Start here" gallery, grouped by category, sourced from `public/featured-sites.json`. Each featured card shows the plain-language headline for the matching committed report, so first-time visitors see real evidence immediately.
 
 Populate it from `.github/workflows/scan-featured.yml` (**Actions > Scan Featured Sites**) or a `repository_dispatch` of type `site-behavior-featured-scan`. The read-only acquisition job scans every public homepage in the catalog through the same `/api/scan` path as `scan:ci`; the separate trusted publisher validates the bounded data artifact, applies retention, rebuilds the manifest/statistics, and commits only new canonical report pairs. Run it locally against a built scanner with:
@@ -167,6 +171,8 @@ Filter and tune with `FEATURED_CATEGORIES` (comma-separated category ids), `FEAT
 > A proposal whose retention pruning deletes a report that a test reads by id fails CI on the missing file. `lib/pinned-reports.test.ts` requires every read it detects to be pinned by the corrections ledger, which retention never prunes, so such a failure means the guard missed that read's shape: freeze the report with `git show origin/main:public/reports/<id>.json > test-fixtures/reports/<id>.json` (plus `git show origin/main:public/reports/<id>.provenance.json > test-fixtures/reports/<id>.provenance.json` for a test that reads the sidecar), read it through `lib/pinned-reports.ts`, and extend the guard to that shape; never un-prune it. Freezing answers retention pruning only: a report the corrections ledger removed for privacy is never frozen, and a test that read it reads the replacement the ledger pairs with it.
 
 ## Corpus Percentiles and Directory
+
+> **Scheduled refresh removed.** The featured-scan workflow with its two weekly legs and `.github/workflows/scanner-fidelity.yml` were removed in commits `90e4556b` and `2bffb6d1`. The paragraphs below about scheduled rescans, out-of-band refreshes through **Actions > Scan Featured Sites** or `npm run scan:featured`, the featured refresh health gates, and the daily scanner-fidelity run describe that removed automation. `npm run corpus:stats` and the `/directory/` build still read the committed corpus as it stands.
 
 `npm run corpus:stats` (`scripts/build-corpus-stats.mjs`) reads the committed reports under `public/reports/` and builds the v4 corpus artifact. It keeps one distribution cohort for every exact schema/revision, methodology, tracker-catalog, read-time ServiceRole-taxonomy, metric-contract, producer, and requested-GPC identity, with the newest eligible lead run per distinct non-reserved site inside each cohort. The main document must have loaded successfully, request evidence must be complete, and the run must remain in passive `observe` consent state. Failed/no-response, request-incomplete, and accept/reject consent runs are excluded from statistical measurement; v1 and v2 runs can contribute only to their own exact cohorts. Request distributions separately publish all catalog-matched rows (`cataloguedServiceRequests`) and the third-party tracking-role subset (`trackingServiceRequests`) under `metric-contract-v1`. Coverage considers a single run or either primary comparison arm: a successful primary arm contributes its site once to `coverageSiteCount`, and an exact request-capped successful primary arm contributes it to `cappedSiteCount`; sites represented only by failed or block-page attempts do not. Attempted sites, successful-load coverage, and statistical measurement are therefore separate concepts. The Pages build and both scan workflows rebuild the artifact after the report manifest.
 
@@ -311,14 +317,25 @@ versions are disclosed separately from upstream upgrade availability.
 
 ## Scheduled workflows
 
-No scheduled workflow pushes to `main`. Featured-site rescans are scheduled
-weekly in two legs (the gallery and the de-bias seed catalogs), each opening
-a pull request a human must merge. That workflow is disabled as of
-2026-11-14, so the committed corpus is not being refreshed, and the
-[status page](https://sitebehavior.org/status/) dates its newest evidence.
-The weekly transparency-log anchor extends one standing anchor proposal a
-human must merge. Dependabot proposals get their derived manifests
-regenerated and still need a human.
+No scheduled workflow pushes to `main`. Three workflows run on a schedule:
+
+- `production-health.yml` requests four posture checks an hour. It pushes
+  nothing; its only write permission is `issues: write`.
+- `seed-v3-corpus.yml` rescans the v3 seed catalog on Mondays and opens a
+  pull request a human must merge.
+- `update-brave-lists.yml` runs on Mondays (see below). It opens a list
+  refresh pull request a human must merge and maintains the toolchain drift
+  issue.
+
+Three scheduled jobs this section used to describe were removed with their
+workflows in commits `2bffb6d1` and `90e4556b`: the weekly featured-site
+rescans of the historical corpus, the weekly transparency-log anchor
+proposal, and the regeneration of derived manifests on Dependabot branches.
+The committed historical corpus is therefore not being refreshed, and the
+[status page](https://sitebehavior.org/status/) dates its newest evidence. A
+maintainer anchors the transparency log by hand with
+`npm run transparency:log:anchor`. Dependabot proposals arrive without
+regenerated manifests and need a maintainer to regenerate them.
 
 ## Brave list refresh
 

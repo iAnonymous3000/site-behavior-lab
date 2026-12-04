@@ -1,5 +1,7 @@
 # TLA+ specifications
 
+> **Status of the hold.** The hold's conformance suite (`scripts/tla-worker-hold-conformance.test.mjs`) and its TLA-HOLD rows in `docs/formal-verification.md` were removed in commit `9fb380e7`, when the legacy scanner that used the hold was retired. `worker-hold/` and its committed export are kept as a record; no test reads them now. Where this file describes the hold's suite or rows in the present tense, read it as the state before that commit.
+
 Two designs are stated here in TLA+ and model-checked with TLC, a checker this
 project did not write:
 
@@ -68,6 +70,8 @@ The unit tests have no Java. So each specification has two halves:
 
 ### Where TLC runs
 
+> **Removed.** `.github/workflows/tla-checks.yml` was deleted in commit `2bffb6d1`. No hosted runner executes TLC now, and no receipt is written or signed. The description below is of that workflow as it ran. Today an export is compared with TLC only when a maintainer runs its export script with `--check` by hand.
+
 In the unit tests, and so in the required CI run, TLC's side of every
 comparison is the committed export. A workflow of its own,
 `.github/workflows/tla-checks.yml`, runs TLC on a hosted runner:
@@ -125,9 +129,9 @@ committed export is what TLC produces now, run the same command with
 `--check`: it writes nothing, and fails on any byte that differs.
 
 ```sh
-# The conformance suites, as CI runs them (no Java):
+# The case machine's conformance suite, as CI runs it (no Java). The hold's
+# suite and its npm script were removed in commit 9fb380e7.
 npm run test:tla-case-machine
-npm run test:tla-worker-hold
 
 # Regenerate what TLC computes, or check it (Java and the pinned jar).
 # The case machine takes about an hour, nearly all of it the six-slot plan;

@@ -70,8 +70,10 @@ platform boundary as well.
   rule is a provider setting that can change the day after a release, so a
   readback at release time said nothing about the days that follow. A 1.0
   release therefore does not establish that the rule is in place.
-  `.github/workflows/r2-lifecycle-evidence.yml` remains as an operations
-  check, dispatched by hand. The dated receipt at
+  `.github/workflows/r2-lifecycle-evidence.yml` was kept as an operations
+  check, dispatched by hand, and was then removed with the other evidence
+  workflows in commit `2bffb6d1`, so no hosted readback runs now. The dated
+  receipt at
   `research/ops-receipts/r2-lifecycle-readback.json` remains as a record, and
   `lib/report-store.test.ts` holds the application's retention ceiling below
   the rule that receipt recorded.
@@ -82,8 +84,9 @@ platform boundary as well.
   admission routes is the outer abuse filter, and it too is a setting that
   can change the day after a release. A 1.0 release therefore does not
   establish that the rule is in place.
-  `.github/workflows/waf-ceiling-evidence.yml` remains as an operations
-  check, dispatched by hand.
+  `.github/workflows/waf-ceiling-evidence.yml` was kept as an operations
+  check, dispatched by hand, and was then removed with the other evidence
+  workflows in commit `2bffb6d1`, so no hosted readback runs now.
 
 ## Formal verification suites
 

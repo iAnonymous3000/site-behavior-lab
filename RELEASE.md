@@ -1001,6 +1001,11 @@ quiesces every corpus writer except the controlled collection lane, so a
 measurement epoch's claim-affecting inputs cannot move while its evidence is
 being collected:
 
+Three of the four writers listed here no longer exist:
+`dependabot-bookkeeping` and `scan.yml` were removed in commit `2bffb6d1` and
+`scan-featured` in commit `90e4556b`. `update-brave-lists` is the only one
+still in the tree. The list is kept as the freeze's designed behavior.
+
 - `update-brave-lists` skips its refresh (a mid-epoch filter change would move
   the Shields methodology identity under collected evidence).
 - `dependabot-bookkeeping` skips its manifest regeneration.
@@ -1080,6 +1085,10 @@ release readiness accepts it only when the verified measurement binding names
 that commit on the clean `C..S` carrier chain and the producer strictly
 precedes the commit that introduces its evidence. Calibration alone remains
 bound to exact `C`.
+
+`aa-study.yml`, `archive-aa-study.yml` and the scheduled scanner-fidelity
+smoke were removed in commit `2bffb6d1`, so the lane described next cannot be
+dispatched until they are restored.
 
 A/A evidence has its own governed lane; the scheduled scanner-fidelity smoke
 is not a release evidence producer. Dispatch `aa-study.yml` from protected

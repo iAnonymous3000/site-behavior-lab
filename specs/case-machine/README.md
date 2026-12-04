@@ -1,5 +1,7 @@
 # The case machine in TLA+
 
+> **Removed workflow.** `tla-checks.yml`, named below as the hosted TLC run, was deleted in commit `2bffb6d1`. No hosted run compares this export with TLC now. See `../README.md`.
+
 `CaseMachine.tla` states the case and attempt machine of
 `investigation/core/case-machine.ts` from its rules: the header of that file,
 the docblock of `investigation/core/purge.ts`, and the rule text the

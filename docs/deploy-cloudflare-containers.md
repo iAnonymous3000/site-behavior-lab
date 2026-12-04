@@ -759,6 +759,10 @@ what it detects. Production health only sees the app-level TTL through
 rules are touched. This is an operations check. Release 1.0 has no lifecycle
 gate and reads no lifecycle receipt (removed 2026-11-11).
 
+The hosted readback described next cannot run today:
+`.github/workflows/r2-lifecycle-evidence.yml` was removed in commit `2bffb6d1`
+and has not been restored. The local command above still works.
+
 For a hosted readback, do not run the local command and then submit its hash
 to Actions. Create the protected `release-evidence` environment, configure its
 `CLOUDFLARE_ACCOUNT_ID` variable and scoped read-only

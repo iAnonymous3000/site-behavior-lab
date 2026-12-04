@@ -1,5 +1,7 @@
 # Go live: opening the public Shields scanner
 
+> **Removed workflows.** `archive-hosted-evidence.yml`, `durable-soak-exercises.yml` and `durable-soak-monitor.yml` were deleted in commit `2bffb6d1`. The durable soak and archive steps below that dispatch them cannot run until they are restored.
+
 > **Status: LIVE on r2 (2026-07-13).** The original public go-live completed on
 > 2026-06-22. The full Containers scanner at `scan.sitebehavior.org` now returns
 > public r2 reports behind Turnstile and the in-app atomic quota. The combined

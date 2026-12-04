@@ -1,5 +1,7 @@
 # The shared-worker hold in TLA+
 
+> **Status.** The conformance suite this file describes (`scripts/tla-worker-hold-conformance.test.mjs`) was removed in commit `9fb380e7`, and `tla-checks.yml`, named below as the hosted TLC run, was deleted in commit `2bffb6d1`. The specification and its committed export are kept as a record. See `../README.md`.
+
 `WorkerHold.tla` states the protocol of register rows F4-READ to F4-BEYOND in
 `docs/formal-verification.md`: the browser and the worker, the attacher's
 thread, the mirror over its port, and the drain and the readout. Each
