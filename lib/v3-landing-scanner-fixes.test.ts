@@ -27,7 +27,7 @@ import {
 } from "./v3/probes/consent-probe";
 import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule, renderTsxComponent, renderTsxElement } from "./v3-test-render";
-import { D1ReportIndexStoreV3 } from "./v3/storage/report-index";
+import { D1ReportIndexStoreV3, V3_INDEX_SCHEMA_STATEMENTS } from "./v3/storage/report-index";
 import { reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 
@@ -1234,4 +1234,41 @@ test("the corpus index counts no typing test result from a report before sbl-v3.
     { q: "", entity: "", parentOrg: "", sort: "newest", hasKeystrokes: true, hasCname: false, hasSgtm: false, hasFp: false }
   );
   assert.deepEqual(snapshotFiltered.map((r) => r.canonicalDomain), ["current.example"]);
+});
+
+test("an index created before the typing counts column gains it on init and keeps its older typing values out of every count", async () => {
+  const { sqlite, store } = await openSqliteIndexForTestV3();
+  try {
+    const typingColumn = /^\s*typing_counts_version TEXT,\n/m;
+    assert.match(V3_INDEX_SCHEMA_STATEMENTS[0], typingColumn);
+    sqlite.exec(V3_INDEX_SCHEMA_STATEMENTS[0].replace(typingColumn, ""));
+    sqlite.exec(`INSERT INTO reports (
+      report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+      load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+      tracking_requests, cookies_total, fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
+      network_probe_status, cookies_probe_status, adblock_lists_probe_status, keystroke_probe_status,
+      derived_counts_version, r2_key, report_digest
+    ) VALUES (
+      '20261202-db000000000000000000000000000001', 'legacy.example', 'https://legacy.example/',
+      '2026-12-02T12:00:00.000Z', 'corpus', 'us-east', 'desktop', 'ok', 200, 20, 10, 4, 6, 3, 1, 2, 3,
+      'complete', 'complete', 'complete', 'complete', 'v3.1',
+      'v3/reports/20261202-db000000000000000000000000000001.json', '${"d".repeat(64)}'
+    )`);
+    await store.init();
+    const current = makeTypingRulesReportV3(SCANNER_V3_VERSION, "20261204-db000000000000000000000000000002");
+    current.canonicalDomain = "current.example";
+    await store.indexReport(current, { r2Key: reportBlobKeyV3(current.reportId), visibility: "corpus" });
+
+    const stats = await store.getCorpusOverviewStats();
+    assert.equal(stats.knownKeystrokeStatusSites, 1);
+    assert.equal(stats.sitesWithKeystrokeLeaks, 1);
+    assert.equal(stats.sitesWithFingerprinting, 2);
+    const filtered = await store.queryCorpus({ hasKeystrokeLeaks: true });
+    assert.deepEqual(filtered.items.map((r) => r.canonicalDomain), ["current.example"]);
+    const legacy = await store.getReportMeta("20261202-db000000000000000000000000000001");
+    assert.equal(legacy?.keystrokeLeaksCount, 2, "the stored value stays as written");
+    assert.equal((legacy as Record<string, unknown> | null)?.typingCountsVersion, undefined);
+  } finally {
+    sqlite.close();
+  }
 });
