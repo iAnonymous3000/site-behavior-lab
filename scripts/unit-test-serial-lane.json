@@ -57,6 +57,7 @@
   "lib/v1-release-contract.test.ts": "commits in fixture repos without disabling Git auto maintenance, which can race the fixture teardown",
   "lib/v3-accuracy-fixes.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 HTTP fixtures",
   "lib/v3-failure-fixtures.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 failure-path and clean-page fixtures under short arm deadlines",
+  "lib/v3-landing-runtime-fixes.test.ts": "boots a wrangler bundle in Miniflare and races loopback connect attempts",
   "lib/v3-landing-scanner-fixes.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 consent and typing fixtures",
   "lib/v3-scanner-integration.test.ts": "launches Chromium through the v3 scanner against a live local HTTP fixture",
   "lib/verify-published-report-fetch.test.ts": "asserts a 1 s settle watchdog",

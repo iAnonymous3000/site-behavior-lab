@@ -158,6 +158,11 @@ import {
   withPublicScanAccessCheck
 } from "../lib/edge-scan-gate";
 import {
+  distinctV3ComparisonAxes,
+  tooManyV3ComparisonsMessage,
+  v3MaxComparisons
+} from "../lib/v3/comparison-limits";
+import {
   findDurableScanJob,
   recordAcceptedScanJob,
   registerDurableScanJob,
@@ -349,6 +354,8 @@ type ScanGatePayload = {
   compareConsent?: unknown;
   /** "scroll" asks for an after-scrolling check, which costs two tokens (scanTokenCost). */
   check?: unknown;
+  /** The v3 comparison arms (`POST /api/v3/scan`), limited by lib/v3/comparison-limits.ts. */
+  comparisons?: unknown;
   turnstileToken?: unknown;
 };
 
@@ -5420,6 +5427,17 @@ async function gateScanRequest(
   if (comparisonModeCount(payload) > 1) {
     throw new EdgeScanGateError(MULTIPLE_COMPARISON_MODES_MESSAGE, 400);
   }
+  // The same for a v3 body asking for more comparison arms than the caller may
+  // run: Node refused it only after this gate redeemed the Turnstile token and
+  // charged the quota for every arm. It is refused below with Node's limit and
+  // sentence, in Node's order: after the access check, before any charge.
+  const v3ComparisonCount = distinctV3ComparisonAxes(payload.comparisons).length;
+  const assertV3ComparisonsWithinLimit = (operatorAuthenticated: boolean) => {
+    const limit = v3MaxComparisons(operatorAuthenticated);
+    if (v3ComparisonCount > limit) {
+      throw new EdgeScanGateError(tooManyV3ComparisonsMessage(limit), 400, "request-rejected");
+    }
+  };
   const clientHash = await publicClientHash(request.headers);
   const cost = scanTokenCost(payload);
   const expectedMonitorToken = env.SITE_BEHAVIOR_LAB_SYNTHETIC_MONITOR_TOKEN?.trim();
@@ -5451,6 +5469,7 @@ async function gateScanRequest(
     if (!(await scanAccessTokenMatches(request.headers, expectedToken))) {
       throw new EdgeScanGateError("Unauthorized scan request.", 401, "access-key-required");
     }
+    assertV3ComparisonsWithinLimit(true);
     if (chargeMode === "authorize") return null;
     if (chargeMode === "charge") return null;
     // The non-durable token path continues to use Node's process-local limiter.
@@ -5473,6 +5492,7 @@ async function gateScanRequest(
       503
     );
   }
+  assertV3ComparisonsWithinLimit(false);
 
   const secret = env.TURNSTILE_SECRET_KEY?.trim();
   if (secret) {

@@ -9,10 +9,11 @@ import {
   clientKeyFromRequest,
   MAX_BODY_BYTES
 } from "@/lib/scan-limits";
+import { distinctV3ComparisonAxes, tooManyV3ComparisonsMessage, v3MaxComparisons } from "@/lib/v3/comparison-limits";
 import { getV3RuntimeContext, maybePruneExpiredV3Reports } from "@/lib/v3/runtime/store-context";
 import { dispatchScanV3, type ScanRegionIdV3 } from "@/lib/v3/runtime/worker-dispatch";
 import { scanSiteV3, type ScanRequestV3 } from "@/lib/v3/scanner";
-import type { ComparisonAxisV3, ConsentModeV3, ScanDeviceV3, ShieldsModeV3 } from "@/lib/v3/schema";
+import type { ConsentModeV3, ScanDeviceV3, ShieldsModeV3 } from "@/lib/v3/schema";
 import { saveReportV3 } from "@/lib/v3/storage/blob-store";
 import type { IndexedReportVisibilityV3 } from "@/lib/v3/storage/report-index";
 import { corsPreflight, withScanCors } from "../../cors";
@@ -24,13 +25,6 @@ const VALID_DEVICES = new Set<ScanDeviceV3>(["desktop", "mobile"]);
 const VALID_SHIELDS = new Set<ShieldsModeV3>(["off", "standard", "aggressive"]);
 const VALID_CONSENT = new Set<ConsentModeV3>(["observe", "accept-all", "reject-all"]);
 const VALID_REGIONS = new Set<ScanRegionIdV3>(["auto", "us-east", "eu-central", "ap-northeast"]);
-const VALID_COMPARISONS = new Set<ComparisonAxisV3>([
-  "shields-standard",
-  "shields-aggressive",
-  "gpc",
-  "consent-accept",
-  "consent-reject"
-]);
 const VALID_VISIBILITY = new Set<IndexedReportVisibilityV3>(["public", "unlisted", "corpus"]);
 
 export function OPTIONS(request: Request): Response {
@@ -98,22 +92,12 @@ async function handleScanV3(request: Request): Promise<Response> {
       );
     }
 
-    const comparisons: ComparisonAxisV3[] = [];
-    if (Array.isArray(raw.comparisons)) {
-      for (const item of raw.comparisons) {
-        if (typeof item === "string" && VALID_COMPARISONS.has(item as ComparisonAxisV3)) {
-          const axis = item as ComparisonAxisV3;
-          if (!comparisons.includes(axis)) comparisons.push(axis);
-        }
-      }
-    }
-    const maxComparisons = isOperatorAuthenticated ? 4 : 2;
+    // The edge gate applies the same limit before any charge
+    // (lib/v3/comparison-limits.ts); this is the Node-side refusal.
+    const comparisons = distinctV3ComparisonAxes(raw.comparisons);
+    const maxComparisons = v3MaxComparisons(isOperatorAuthenticated);
     if (comparisons.length > maxComparisons) {
-      throw new PublicScanError(
-        `At most ${maxComparisons} comparison arms may be requested per scan.`,
-        400,
-        "request-rejected"
-      );
+      throw new PublicScanError(tooManyV3ComparisonsMessage(maxComparisons), 400, "request-rejected");
     }
 
     const clientKey = clientKeyFromRequest(request);

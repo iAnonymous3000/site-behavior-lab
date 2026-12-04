@@ -1,8 +1,22 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
 import net, { type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
+import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import { scanTokenCost, V3_SCAN_MAX_TOKEN_COST } from "./edge-scan-gate";
 import { startPublicScanProxy } from "./public-scan-proxy";
+import { assertPublicScanRateLimitCharge } from "./public-scan-rate-limit-store";
+import {
+  distinctV3ComparisonAxes,
+  tooManyV3ComparisonsMessage,
+  V3_OPERATOR_MAX_COMPARISONS,
+  V3_PUBLIC_MAX_COMPARISONS,
+  v3MaxComparisons
+} from "./v3/comparison-limits";
 
 // Runtime and edge fixes made when Part 2 of the v3 work landed. Each test
 // here failed on the tree before its fix.
@@ -110,6 +124,102 @@ test("trying each loopback address widens nothing for public targets", async (t)
   await assert.rejects(() => proxyGet(proxy.server, `http://localhost:${port}/`));
   assert.equal(dialed.length, 1, "a mixed loopback and public answer opens no socket");
   assert.deepEqual(proxy.blockedTargets, [{ target: `http://localhost:${port}/`, reason: "non-public-address" }]);
+});
+
+// ---------------------------------------------------------------------------
+// Refuse an over-limit comparison request before charging
+// ---------------------------------------------------------------------------
+
+test("the comparison limits, count and price are one contract", () => {
+  assert.equal(V3_PUBLIC_MAX_COMPARISONS, 2);
+  assert.equal(V3_OPERATOR_MAX_COMPARISONS, 4);
+  assert.equal(v3MaxComparisons(false), V3_PUBLIC_MAX_COMPARISONS);
+  assert.equal(v3MaxComparisons(true), V3_OPERATOR_MAX_COMPARISONS);
+  assert.equal(tooManyV3ComparisonsMessage(2), "At most 2 comparison arms may be requested per scan.");
+  // Unknown entries and repeats are not arms, so they count for nothing.
+  assert.deepEqual(distinctV3ComparisonAxes(["gpc", "gpc", "bogus", 7, "custom", "temporal", "consent-reject"]), [
+    "gpc",
+    "consent-reject"
+  ]);
+  assert.deepEqual(distinctV3ComparisonAxes("gpc"), []);
+  // The price is the visit count up to the largest public request, and the
+  // stored ledger accepts that price.
+  assert.equal(V3_SCAN_MAX_TOKEN_COST, 1 + V3_PUBLIC_MAX_COMPARISONS);
+  assert.equal(scanTokenCost({ comparisons: [] }), 1);
+  assert.equal(scanTokenCost({ comparisons: ["gpc"] }), 2);
+  assert.equal(scanTokenCost({ comparisons: ["gpc", "gpc", "bogus", "shields-standard"] }), 3);
+  // An operator scan of four arms is priced at that same cap (see the report).
+  assert.equal(scanTokenCost({ comparisons: ["gpc", "shields-standard", "consent-accept", "consent-reject"] }), 3);
+  assert.doesNotThrow(() =>
+    assertPublicScanRateLimitCharge({
+      scope: "public",
+      clientHash: "a".repeat(64),
+      cost: V3_SCAN_MAX_TOKEN_COST,
+      perMinute: 6,
+      perDay: 120
+    })
+  );
+});
+
+test("the production Worker refuses a public scan with too many comparison arms before Siteverify, the quota and the container", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-comparison-limit-"));
+  const siteverifyCalls: string[] = [];
+  let mf: Miniflare | undefined;
+  try {
+    execFileSync(process.execPath, [
+      "node_modules/wrangler/bin/wrangler.js", "deploy", "test-fixtures/scan-admission-path-runtime.test.ts",
+      "--dry-run", "--outdir", dir, "--name", "v3-comparison-limit", "--compatibility-date", "2026-06-19",
+      "--compatibility-flags", "nodejs_compat"
+    ], { cwd: process.cwd(), env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" }, stdio: "pipe" });
+    mf = new Miniflare({
+      modules: true, scriptPath: path.join(dir, "scan-admission-path-runtime.test.js"), modulesRoot: dir,
+      compatibilityDate: "2026-06-19", compatibilityFlags: ["nodejs_compat"],
+      durableObjects: { SCANNER: { className: "ScanAdmissionPathHarness", useSQLite: true } },
+      durableObjectsPersist: false, log: new Log(LogLevel.ERROR),
+      // Siteverify lands here, never on the network, and accepts every token.
+      outboundService: async (request: MiniflareRequest) => {
+        siteverifyCalls.push(await request.text());
+        return new MiniflareResponse(JSON.stringify({ success: true, hostname: "sitebehavior.org" }), {
+          headers: { "content-type": "application/json" }
+        });
+      }
+    });
+    const state = async () => {
+      const raw = (await (await mf!.dispatchFetch("https://scanner.invalid/__harness/state")).json()) as {
+        forwarded: Array<{ path: string }>;
+        clientMinuteCharges: number[];
+      };
+      return { forwarded: raw.forwarded.map((entry) => entry.path), clientMinuteCharges: raw.clientMinuteCharges };
+    };
+    const scan = (comparisons: unknown[], token: string) =>
+      mf!.dispatchFetch("https://scanner.invalid/api/v3/scan", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.20" },
+        body: JSON.stringify({ url: "https://example.org/", comparisons, turnstileToken: token })
+      });
+
+    // The harness configures no operator key, so the route allows two arms.
+    const refused = await scan(["gpc", "shields-standard", "consent-reject"], "token-refused");
+    assert.equal(refused.status, 400);
+    assert.deepEqual(await refused.json(), {
+      ok: false,
+      error: "At most 2 comparison arms may be requested per scan.",
+      cause: "request-rejected"
+    });
+    assert.deepEqual(await state(), { forwarded: [], clientMinuteCharges: [] });
+    assert.deepEqual(siteverifyCalls, [], "the Turnstile token was not redeemed");
+
+    // Repeats and unknown entries are not arms: two distinct valid axes pass,
+    // at the price of three visits, exactly as the route runs them.
+    const admitted = await scan(["gpc", "gpc", "bogus", "shields-standard"], "token-admitted");
+    assert.equal(admitted.status, 200);
+    await admitted.text();
+    assert.deepEqual(await state(), { forwarded: ["/api/v3/scan"], clientMinuteCharges: [3] });
+    assert.equal(siteverifyCalls.length, 1);
+  } finally {
+    await mf?.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 // ---------------------------------------------------------------------------

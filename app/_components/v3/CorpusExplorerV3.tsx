@@ -16,6 +16,7 @@ import {
   resolveV3DynamicPageUrl,
   type V3ScannerHealthSummary
 } from "@/lib/v3/client-urls";
+import { v3MaxComparisons } from "@/lib/v3/comparison-limits";
 import {
   filterStaticCorpusSnapshotV3,
   loadStaticCorpusSnapshotV3
@@ -82,7 +83,7 @@ export function CorpusExplorerV3({
   const turnstileSiteKeyConfigured = Boolean(LIVE_SCAN_TURNSTILE_SITE_KEY);
   const awaitingTurnstile = turnstileRequired && turnstileSiteKeyConfigured && !turnstileToken;
   const turnstileUnavailable = turnstileRequired && !turnstileSiteKeyConfigured;
-  const maxComparisons = health?.authenticated ? 4 : 2;
+  const maxComparisons = v3MaxComparisons(health?.authenticated === true);
 
   const loadHealth = useCallback(async (signal?: AbortSignal) => {
     try {

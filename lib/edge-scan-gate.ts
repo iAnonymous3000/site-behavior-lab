@@ -21,6 +21,7 @@ import { PublicFacingError } from "./public-errors";
 import type { ScanFailureCause } from "./scan-failure-causes";
 import { SCROLL_CHECK_REQUEST_VALUE } from "./scroll-check-request";
 import { scanTokenFromHeaders } from "./scan-token";
+import { distinctV3ComparisonAxes, V3_PUBLIC_MAX_COMPARISONS } from "./v3/comparison-limits";
 import {
   ClientFetchTimeoutError,
   ClientInvalidJsonError,
@@ -125,34 +126,31 @@ export function comparisonModeCount(payload: ComparisonModeFlags): number {
 
 export type ScanTokenCost = 1 | 2 | 3;
 
-export const V3_SCAN_MAX_TOKEN_COST: ScanTokenCost = 3;
-
-const VALID_V3_COMPARISON_AXES: ReadonlySet<string> = new Set([
-  "shields-standard",
-  "shields-aggressive",
-  "gpc",
-  "consent-accept",
-  "consent-reject"
-]);
+/**
+ * The largest public v3 request: the lead visit plus the most comparison arms
+ * a caller without the operator key may ask for. A public body asking for
+ * more is refused before it is priced, at the edge and in Node alike.
+ *
+ * An operator scan may ask for four arms and is priced at this same cap. The
+ * stored ledgers accept only these three prices (the type above, the charge
+ * check and the SQL check on authenticated_scan_rate_limits), and operator v3
+ * scans are never charged at the edge, only by Node's in-process limiter, so
+ * pricing them by visit would need a stored schema change for that one case.
+ */
+export const V3_SCAN_MAX_TOKEN_COST = (1 + V3_PUBLIC_MAX_COMPARISONS) as ScanTokenCost;
 
 /**
  * Price a scan request in tokens.
  *
  * For v3 scans (`comparisons` array present), price equals the number of
- * browser visits: 1 plus the number of distinct valid comparison arms (1, 2, or
- * 3). Default v3 steps (scrolling, the typing test, and the policy check) add
- * nothing. For legacy v1/v2 flags, comparison runs and after-scrolling checks
- * cost 2 tokens and single runs cost 1.
+ * browser visits: 1 plus the number of distinct valid comparison arms, capped
+ * at V3_SCAN_MAX_TOKEN_COST. Default v3 steps (scrolling, the typing test, and
+ * the policy check) add nothing. For legacy v1/v2 flags, comparison runs and
+ * after-scrolling checks cost 2 tokens and single runs cost 1.
  */
 export function scanTokenCost(payload: ComparisonModeFlags): ScanTokenCost {
   if (Array.isArray(payload.comparisons)) {
-    const distinctValid = new Set<string>();
-    for (const item of payload.comparisons) {
-      if (typeof item === "string" && VALID_V3_COMPARISON_AXES.has(item)) {
-        distinctValid.add(item);
-      }
-    }
-    return Math.min(V3_SCAN_MAX_TOKEN_COST, 1 + distinctValid.size) as ScanTokenCost;
+    return Math.min(V3_SCAN_MAX_TOKEN_COST, 1 + distinctV3ComparisonAxes(payload.comparisons).length) as ScanTokenCost;
   }
   return comparisonModeCount(payload) > 0 || payload.check === SCROLL_CHECK_REQUEST_VALUE ? 2 : 1;
 }
