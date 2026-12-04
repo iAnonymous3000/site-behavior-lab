@@ -18,6 +18,8 @@ import {
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
+  isTypingTestWithheldV3,
+  OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
   type ScanReportV3
 } from "../schema";
@@ -190,19 +192,22 @@ export function reportToSarifV3(
   artifactUri = "sbl-report.v3.json"
 ): SarifLogV210 {
   const olderScanner = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion);
-  const report = olderScanner ? toPublicScanReportV3(rawReport) : rawReport;
+  // From sbl-v3.1.0 to before sbl-v3.2.0 the typing test alone of the checks
+  // SARIF reports is withheld.
+  const typingWithheld = isTypingTestWithheldV3(rawReport.provenance.scannerVersion);
+  const report = olderScanner || typingWithheld ? toPublicScanReportV3(rawReport) : rawReport;
   const results: SarifResult[] = [];
   const usedRuleIds = new Set<string>();
   const arm = report.leadArm;
   const targetUri = report.finalUrl || report.targetUrl;
 
-  if (olderScanner) {
+  if (olderScanner || typingWithheld) {
     usedRuleIds.add("SBL-OLDER-SCANNER");
     results.push({
       ruleId: "SBL-OLDER-SCANNER",
       level: "note",
       message: {
-        text: OLDER_SCANNER_WITHHELD_NOTICE_V3
+        text: olderScanner ? OLDER_SCANNER_WITHHELD_NOTICE_V3 : OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3
       },
       partialFingerprints: makeFingerprint(
         "SBL-OLDER-SCANNER",

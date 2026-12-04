@@ -17,6 +17,7 @@ import {
   isPreV31ScannerVersionV3,
   isPreV32ScannerVersionV3,
   isServerSideTaggingBeaconV3,
+  isTypingTestWithheldV3,
   type ArmSummaryV3,
   type ComparisonDeltaV3,
   type ConsentBannerAuditV3,
@@ -86,7 +87,8 @@ function sanitizeArm(
   arm: ScanArmV3,
   canonicalDomain: string,
   olderScanner: boolean,
-  olderConsentVerification: boolean
+  olderConsentVerification: boolean,
+  typingWithheld: boolean
 ): ScanArmV3 {
   const siteDomain = inferFirstPartySiteDomainV3({
     canonicalDomain,
@@ -118,15 +120,20 @@ function sanitizeArm(
       : olderScanner && consentLabelArm && arm.conditions.consentMode === "reject-all"
         ? "Consent: Reject All requested"
         : arm.label;
-  const probes = olderScanner
-    ? {
-        ...arm.probes,
-        fingerprinting: { status: "unavailable" as const, reason: "recorded-by-older-scanner" },
-        keystrokes: { status: "unavailable" as const, reason: "recorded-by-older-scanner" }
-      }
-    : arm.probes;
+  const probes =
+    olderScanner || typingWithheld
+      ? {
+          ...arm.probes,
+          ...(olderScanner
+            ? { fingerprinting: { status: "unavailable" as const, reason: "recorded-by-older-scanner" } }
+            : {}),
+          ...(typingWithheld
+            ? { keystrokes: { status: "unavailable" as const, reason: "recorded-by-older-scanner" } }
+            : {})
+        }
+      : arm.probes;
   const fingerprinting = olderScanner ? [] : arm.fingerprinting;
-  const keystrokes = olderScanner
+  const keystrokes = typingWithheld
     ? {
         fieldsTyped: 0,
         iframeFieldsTyped: 0,
@@ -169,7 +176,7 @@ function sanitizeArm(
     httpStatus: arm.httpStatus,
     loadOutcome: arm.loadOutcome,
     durationMs: arm.durationMs,
-    phases: olderScanner ? arm.phases.filter((p) => p.name !== "active-input") : arm.phases,
+    phases: typingWithheld ? arm.phases.filter((p) => p.name !== "active-input") : arm.phases,
     probes,
     network: arm.network,
     websockets: arm.websockets,
@@ -195,12 +202,16 @@ function sanitizeArm(
       serverSideTaggingEndpoints: projectedBeacons.filter((b) => b.serverSideTagging).length,
       cnameCloaksCount: filteredCnameCloaks.length,
       fingerprintKindsCount: olderScanner ? 0 : countElevatedFingerprintKindsV3(arm.fingerprinting),
-      keystrokeLeaksCount: olderScanner ? 0 : arm.summary.keystrokeLeaksCount
+      keystrokeLeaksCount: typingWithheld ? 0 : arm.summary.keystrokeLeaksCount
     })
   };
 }
 
-function sanitizeComparison(delta: ComparisonDeltaV3, olderScanner: boolean): ComparisonDeltaV3 {
+function sanitizeComparison(
+  delta: ComparisonDeltaV3,
+  olderScanner: boolean,
+  typingWithheld: boolean
+): ComparisonDeltaV3 {
   return {
     baselineArmId: delta.baselineArmId,
     variantArmId: delta.variantArmId,
@@ -211,7 +222,7 @@ function sanitizeComparison(delta: ComparisonDeltaV3, olderScanner: boolean): Co
     cookiesDelta: delta.cookiesDelta,
     beaconsDelta: delta.beaconsDelta,
     fingerprintKindsDelta: olderScanner ? 0 : delta.fingerprintKindsDelta,
-    keystrokeLeaksDelta: olderScanner ? 0 : delta.keystrokeLeaksDelta,
+    keystrokeLeaksDelta: typingWithheld ? 0 : delta.keystrokeLeaksDelta,
     entitiesRemoved: [...delta.entitiesRemoved],
     entitiesAdded: [...delta.entitiesAdded],
     shieldsBlockedCount: delta.shieldsBlockedCount
@@ -221,18 +232,25 @@ function sanitizeComparison(delta: ComparisonDeltaV3, olderScanner: boolean): Co
 /**
  * Project a stored `ScanReportV3` into its public view: drops legacy consent
  * score/flag fields from all arms and comparisons, withholds findings from
- * replaced rules on reports older than `sbl-v3.1.0` (consent verification on
- * reports older than `sbl-v3.2.0`), and replaces all stored
+ * replaced rules on reports older than `sbl-v3.1.0` (consent verification and
+ * the typing test on reports older than `sbl-v3.2.0`), and replaces all stored
  * `highlights` with freshly computed highlights derived from recorded facts.
  */
 export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
   const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
   const olderConsentVerification = isPreV32ScannerVersionV3(report.provenance.scannerVersion);
-  const leadArm = sanitizeArm(report.leadArm, report.canonicalDomain, olderScanner, olderConsentVerification);
-  const comparisonArms = report.comparisonArms.map((arm) =>
-    sanitizeArm(arm, report.canonicalDomain, olderScanner, olderConsentVerification)
+  const typingWithheld = isTypingTestWithheldV3(report.provenance.scannerVersion);
+  const leadArm = sanitizeArm(
+    report.leadArm,
+    report.canonicalDomain,
+    olderScanner,
+    olderConsentVerification,
+    typingWithheld
   );
-  const comparisons = report.comparisons.map((delta) => sanitizeComparison(delta, olderScanner));
+  const comparisonArms = report.comparisonArms.map((arm) =>
+    sanitizeArm(arm, report.canonicalDomain, olderScanner, olderConsentVerification, typingWithheld)
+  );
+  const comparisons = report.comparisons.map((delta) => sanitizeComparison(delta, olderScanner, typingWithheld));
   return {
     schemaVersion: report.schemaVersion,
     reportId: report.reportId,

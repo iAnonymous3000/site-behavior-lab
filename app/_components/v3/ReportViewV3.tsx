@@ -41,6 +41,7 @@ import {
   isPreV31ScannerVersionV3,
   isPreV32ScannerVersionV3,
   isServerSideTaggingBeaconV3,
+  isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
   type ProbeCoverageV3,
   type ScanArmV3,
@@ -64,9 +65,10 @@ export function ReportViewV3({
   initialDevMode?: boolean;
 }) {
   const olderScanner = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion);
-  // Consent verification is withheld on reports before sbl-v3.2.0, so those
-  // project through the public view as well.
-  const projectPublicView = isPreV32ScannerVersionV3(rawReport.provenance.scannerVersion);
+  const typingWithheld = isTypingTestWithheldV3(rawReport.provenance.scannerVersion);
+  // Consent verification and the typing test are withheld on reports before
+  // sbl-v3.2.0, so those project through the public view as well.
+  const projectPublicView = isPreV32ScannerVersionV3(rawReport.provenance.scannerVersion) || typingWithheld;
   const report = useMemo(
     () => (projectPublicView ? toPublicScanReportV3(rawReport) : rawReport),
     [projectPublicView, rawReport]
@@ -566,7 +568,7 @@ export function ReportViewV3({
                   <span style={{ color: "var(--a-slate)" }}>
                     {row.durationMs !== undefined
                       ? `(${row.durationMs}ms)`
-                      : olderScanner
+                      : typingWithheld
                         ? "(status withheld: older or unrecognized scanner version)"
                         : "(phase not recorded)"}
                   </span>

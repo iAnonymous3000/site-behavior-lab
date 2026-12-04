@@ -35,6 +35,7 @@ import {
   isConsentClickTimeUnavailableV3,
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
+  isTypingTestWithheldV3,
   isWithheldOlderScannerProbeV3,
   validateScanReportV3,
   type ScanReportV3
@@ -93,9 +94,11 @@ export function evaluateFailOnRulesV3(
   diff: TemporalReportDiffV3 | null,
   rules: readonly string[]
 ): PolicyGateViolationV3[] {
-  const report = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion)
-    ? toPublicScanReportV3(rawReport)
-    : rawReport;
+  const report =
+    isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion) ||
+    isTypingTestWithheldV3(rawReport.provenance.scannerVersion)
+      ? toPublicScanReportV3(rawReport)
+      : rawReport;
   const violations: PolicyGateViolationV3[] = [];
   const arm = report.leadArm;
   const s = arm.summary;
@@ -280,9 +283,11 @@ export function formatReportMarkdownV3(
   rawReport: ScanReportV3,
   diff?: TemporalReportDiffV3 | null
 ): string {
-  const report = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion)
-    ? toPublicScanReportV3(rawReport)
-    : rawReport;
+  const report =
+    isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion) ||
+    isTypingTestWithheldV3(rawReport.provenance.scannerVersion)
+      ? toPublicScanReportV3(rawReport)
+      : rawReport;
   const arm = report.leadArm;
   const s = arm.summary;
   const measured = isVisitMeasuredV3(arm);

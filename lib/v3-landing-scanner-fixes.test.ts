@@ -16,6 +16,8 @@ import { serializePublicSeedReportV3 } from "./v3/redaction";
 import { decideTypingTestCoverageV3, tallyTypingFrameOutcomeV3 } from "./v3/scanner/run-arm";
 import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
+import { reportToSarifV3 } from "./v3/cli/sarif";
+import { buildReportHighlightsV3 } from "./v3/scanner/summary";
 import { buildPhaseTimelineV3 } from "./v3/dev-mode";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import {
@@ -747,10 +749,12 @@ function makeConsentRulesReportV3(scannerVersion: string, reportId: string): Sca
   return report;
 }
 
-const CONSENT_ONLY_NOTICE =
-  "This visit was recorded by an older or unrecognized scanner version whose consent verification rule has since changed, so consent verification results are not shown.";
+const CONSENT_AND_TYPING_NOTICE =
+  "This visit was recorded by an older or unrecognized scanner version whose consent verification and typing test rules have since changed, so consent verification and typing test results are not shown.";
+const CONSENT_AND_TYPING_DIFF_REASON =
+  "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose consent verification and typing test rules have since changed.";
 
-test("the scanner steps to sbl-v3.2.0 and a sbl-v3.1.0 report withholds only its consent verification", () => {
+test("the scanner steps to sbl-v3.2.0 and a sbl-v3.1.0 report withholds its consent verification and typing test", () => {
   assert.equal(SCANNER_V3_VERSION, "sbl-v3.2.0");
 
   const stored = makeConsentRulesReportV3("sbl-v3.1.0", "20261204-d8000000000000000000000000000001");
@@ -764,22 +768,23 @@ test("the scanner steps to sbl-v3.2.0 and a sbl-v3.1.0 report withholds only its
     consistency: "unavailable",
     reason: "recorded-by-older-scanner"
   });
-  // The typing test, fingerprinting, the click and the arm label stay as recorded after sbl-v3.1.0.
-  assert.deepEqual(pub.leadArm.probes.keystrokes, { status: "complete" });
-  assert.equal(pub.leadArm.keystrokes.fieldsTyped, 2);
+  // The typing test completeness rule also changed in sbl-v3.2.0, so the typing test is withheld too.
+  assert.deepEqual(pub.leadArm.probes.keystrokes, { status: "unavailable", reason: "recorded-by-older-scanner" });
+  assert.equal(pub.leadArm.keystrokes.fieldsTyped, 0);
+  // Fingerprinting, the click and the arm label stay as recorded after sbl-v3.1.0.
   assert.equal(pub.leadArm.consent.interaction.clicked, true);
   assert.equal(pub.leadArm.label, stored.leadArm.label);
   const notices = pub.highlights.filter((h) => h.id === "older-scanner-withheld");
   assert.equal(notices.length, 1);
-  assert.equal(notices[0].detail, CONSENT_ONLY_NOTICE);
+  assert.equal(notices[0].detail, CONSENT_AND_TYPING_NOTICE);
 
   assert.deepEqual(validateScanReportV3(pub), [], "the public view of a sbl-v3.1.0 report validates");
   assert.doesNotThrow(() => serializePublicSeedReportV3(stored));
   const badProbe = structuredClone(pub);
-  badProbe.leadArm.probes.keystrokes = { status: "unavailable", reason: "recorded-by-older-scanner" };
+  badProbe.leadArm.probes.fingerprinting = { status: "unavailable", reason: "recorded-by-older-scanner" };
   assert.ok(
-    validateScanReportV3(badProbe).some((issue) => /probes\.keystrokes\.reason/.test(issue)),
-    "a check withheld for an older scanner is allowed only before sbl-v3.1.0"
+    validateScanReportV3(badProbe).some((issue) => /probes\.fingerprinting\.reason/.test(issue)),
+    "fingerprinting withheld for an older scanner is allowed only before sbl-v3.1.0"
   );
   const current = makeConsentRulesReportV3(SCANNER_V3_VERSION, "20261204-d8000000000000000000000000000002");
   current.leadArm.consent.verification.reason = "recorded-by-older-scanner";
@@ -795,7 +800,7 @@ test("the scanner steps to sbl-v3.2.0 and a sbl-v3.1.0 report withholds only its
   });
   assertPageMatchV3(pageHtml, /Verification: withheld \(older or unrecognized scanner version\)/);
   assertPageNoMatchV3(pageHtml, /contradicted/);
-  assertPageNoMatchV3(pageHtml, /The typing test \(withheld\)/);
+  assertPageMatchV3(pageHtml, /The typing test \(withheld\)/);
 
   // Control: the current scanner's report keeps its verdict.
   const currentPub = toPublicScanReportV3(makeConsentRulesReportV3(SCANNER_V3_VERSION, "20261204-d8000000000000000000000000000003"));
@@ -803,7 +808,7 @@ test("the scanner steps to sbl-v3.2.0 and a sbl-v3.1.0 report withholds only its
   assert.equal(currentPub.highlights.some((h) => h.id === "older-scanner-withheld"), false);
 });
 
-test("a diff of two sbl-v3.1.0 visits withholds only the consent family with a reason naming the consent rule", () => {
+test("a diff of two sbl-v3.1.0 visits withholds the consent and typing test families with a reason naming both rules", () => {
   // Visits from different scanner versions are already not comparable as a whole.
   const previous = makeConsentRulesReportV3("sbl-v3.1.0", "20261204-d8000000000000000000000000000004");
   previous.scannedAt = "2026-12-01T01:00:00.000Z";
@@ -811,16 +816,13 @@ test("a diff of two sbl-v3.1.0 visits withholds only the consent family with a r
   current.scannedAt = "2026-12-01T02:00:00.000Z";
   const diff = diffScanReportsV3(previous, current);
   assert.equal(diff.comparability.families.consent.status, "insufficient-evidence");
-  assert.deepEqual(diff.comparability.families.consent.reasons, [
-    "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose consent verification rule has since changed."
-  ]);
-  for (const family of ["keystrokes", "fingerprinting"] as const) {
-    assert.equal(
-      diff.comparability.families[family].reasons.some((r) => /older or unrecognized scanner version/.test(r)),
-      false,
-      `${family} is not withheld after sbl-v3.1.0`
-    );
-  }
+  assert.deepEqual(diff.comparability.families.consent.reasons, [CONSENT_AND_TYPING_DIFF_REASON]);
+  assert.deepEqual(diff.comparability.families.keystrokes.reasons, [CONSENT_AND_TYPING_DIFF_REASON]);
+  assert.equal(
+    diff.comparability.families.fingerprinting.reasons.some((r) => /older or unrecognized scanner version/.test(r)),
+    false,
+    "fingerprinting is not withheld after sbl-v3.1.0"
+  );
 });
 
 test("the older-version predicates share one parse, hold the pre-release rule at each step and never call the current scanner older", () => {
@@ -848,4 +850,231 @@ test("the older-version predicates share one parse, hold the pre-release rule at
   }
   assert.equal(isPreV31ScannerVersionV3(SCANNER_V3_VERSION), false);
   assert.equal(isPreV32ScannerVersionV3(SCANNER_V3_VERSION), false);
+});
+
+
+/** A report carrying a typing test transmission, a fingerprinting row and a typing test phase with its requests. */
+function makeTypingRulesReportV3(scannerVersion: string, reportId: string): ScanReportV3 {
+  const report = makeConsentRulesReportV3(scannerVersion, reportId);
+  report.leadArm.keystrokes = {
+    fieldsTyped: 2,
+    iframeFieldsTyped: 0,
+    shadowDomFieldsTyped: 0,
+    fieldTypes: ["email"],
+    leaks: [
+      {
+        domain: "leak.tracker.example",
+        registrableDomain: "tracker.example",
+        thirdParty: true,
+        transport: "http-body",
+        encoding: "raw",
+        phase: "active-input"
+      }
+    ]
+  };
+  report.leadArm.summary.keystrokeLeaksCount = 1;
+  report.leadArm.fingerprinting = [
+    {
+      kind: "canvas",
+      count: 3,
+      realms: ["main"],
+      apis: ["canvas2d.toDataURL"],
+      scriptDomains: ["fp.tracker.example"],
+      evidence: {}
+    }
+  ];
+  report.leadArm.summary.fingerprintKindsCount = 1;
+  report.leadArm.phases = [
+    { name: "passive-load", startedAtMs: 0, endedAtMs: 1_000, status: "completed" },
+    { name: "consent-choice", startedAtMs: 1_000, endedAtMs: 1_500, status: "completed" },
+    { name: "scroll-interaction", startedAtMs: 1_500, endedAtMs: 2_000, status: "completed" },
+    { name: "active-input", startedAtMs: 2_000, endedAtMs: 2_300, status: "completed" },
+    { name: "policy-check", startedAtMs: 2_300, endedAtMs: 2_500, status: "completed" }
+  ];
+  const template = report.leadArm.network[0];
+  report.leadArm.network = [
+    { ...template, id: 1, phase: "passive-load", shields: { ...template.shields, blocked: false } },
+    { ...template, id: 2, phase: "active-input", shields: { ...template.shields, blocked: false } }
+  ];
+  report.highlights = buildReportHighlightsV3(report.leadArm, report.canonicalDomain);
+  return report;
+}
+
+test("a report from sbl-v3.1.0 to before sbl-v3.2.0 withholds its typing test on every surface and keeps fingerprinting", () => {
+  for (const version of ["sbl-v3.1.0", "sbl-v3.1.4", "sbl-v3.2.0-rc.1"]) {
+    const stored = makeTypingRulesReportV3(version, "20261204-d9000000000000000000000000000001");
+    const withComparison = structuredClone(stored);
+    withComparison.comparisons = [
+      {
+        baselineArmId: "baseline",
+        variantArmId: "gpc-enabled",
+        axis: "gpc",
+        requestsDelta: 0,
+        thirdPartyRequestsDelta: 0,
+        thirdPartyDomainsDelta: 0,
+        cookiesDelta: 0,
+        beaconsDelta: 0,
+        fingerprintKindsDelta: 1,
+        keystrokeLeaksDelta: 1,
+        entitiesRemoved: [],
+        entitiesAdded: [],
+        shieldsBlockedCount: 0
+      }
+    ];
+
+    // 1. Public view: the typing test is withheld with the same token as before sbl-v3.1.0.
+    const pub = toPublicScanReportV3(withComparison);
+    assert.deepEqual(pub.leadArm.probes.keystrokes, { status: "unavailable", reason: "recorded-by-older-scanner" }, version);
+    assert.deepEqual(pub.leadArm.keystrokes, {
+      fieldsTyped: 0,
+      iframeFieldsTyped: 0,
+      shadowDomFieldsTyped: 0,
+      fieldTypes: [],
+      leaks: []
+    });
+    assert.equal(pub.leadArm.summary.keystrokeLeaksCount, 0);
+    assert.equal(pub.comparisons[0].keystrokeLeaksDelta, 0);
+    assert.equal(pub.leadArm.phases.some((p) => p.name === "active-input"), false, "the typing test phase status stays withheld");
+    // Fingerprinting, the click and the label keep the sbl-v3.1.0 threshold.
+    assert.equal(pub.leadArm.fingerprinting.length, 1, version);
+    assert.deepEqual(pub.leadArm.probes.fingerprinting, stored.leadArm.probes.fingerprinting);
+    assert.equal(pub.leadArm.summary.fingerprintKindsCount, 1);
+    assert.equal(pub.comparisons[0].fingerprintKindsDelta, 1);
+    assert.equal(pub.leadArm.consent.interaction.clicked, true);
+    assert.equal(pub.leadArm.label, stored.leadArm.label);
+    const notices = pub.highlights.filter((h) => h.id === "older-scanner-withheld");
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].title, "Recorded by an older or unrecognized scanner version");
+    assert.equal(notices[0].detail, CONSENT_AND_TYPING_NOTICE, version);
+    assert.equal(pub.highlights.some((h) => h.id === "typing-test-transmission"), false);
+    assert.deepEqual(validateScanReportV3(pub), [], `the public view of a ${version} report validates`);
+    assert.doesNotThrow(() => serializePublicSeedReportV3(stored));
+
+    // 2. Report page.
+    const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+      report: stored,
+      initialTab: "privacy-signals"
+    });
+    assert.ok(pageHtml.includes("The typing test: withheld (older or unrecognized scanner version)"), version);
+    assert.ok(
+      pageHtml.includes("Typing test results are withheld because this visit was recorded by an older or unrecognized scanner version.")
+    );
+    assertPageNoMatchV3(pageHtml, /leak\.tracker\.example/);
+    assertPageMatchV3(pageHtml, /fp\.tracker\.example/);
+    const waterfallHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report: stored });
+    assertPageMatchV3(
+      waterfallHtml,
+      /<strong>4\. Typing Test<\/strong> <span[^>]*>\(status withheld: older or unrecognized scanner version\)<\/span>/
+    );
+
+    // 3. PDF print HTML.
+    const pdfHtml = renderReportV3PrintHtml(stored);
+    assertPageMatchV3(pdfHtml, /The typing test: withheld \(recorded by an older or unrecognized scanner version\)\./);
+    assertPageNoMatchV3(pdfHtml, /leak\.tracker\.example/);
+    assert.ok(pdfHtml.includes(CONSENT_AND_TYPING_NOTICE), "the PDF names what is withheld");
+
+    // 4. Markdown and fail-on.
+    const md = formatReportMarkdownV3(stored);
+    assertPageMatchV3(
+      md,
+      /\| Typing test transmissions \/ CNAME cloaks \/ Elevated fingerprinting kinds \| Withheld \(older or unrecognized scanner version\) \/ [^|]+ \/ 1 \|/
+    );
+    assertPageNoMatchV3(md, /leak\.tracker\.example/);
+    assert.ok(md.includes(CONSENT_AND_TYPING_NOTICE), "Markdown names what is withheld");
+    const failOn = evaluateFailOnRulesV3(stored, null, ["keystrokes", "fingerprinting"]);
+    assert.deepEqual(
+      failOn.map((v) => [v.rule, v.kind]),
+      [
+        ["keystrokes", "insufficient-evidence"],
+        ["fingerprinting", "policy-violation"]
+      ]
+    );
+
+    // 5. SARIF.
+    const sarif = reportToSarifV3(stored);
+    const ruleIds = new Set(sarif.runs[0].results.map((r) => r.ruleId));
+    assert.equal(ruleIds.has("SBL-KEYSTROKE-EXFIL"), false, "SARIF omits a withheld typing test transmission");
+    assert.equal(ruleIds.has("SBL-FINGERPRINTING"), true, "SARIF keeps fingerprinting after sbl-v3.1.0");
+    const note = sarif.runs[0].results.find((r) => r.ruleId === "SBL-OLDER-SCANNER");
+    assert.ok(note, "SARIF says a result is withheld");
+    assert.equal(note.message.text, CONSENT_AND_TYPING_NOTICE);
+  }
+
+  // 6. Control: the current scanner's report keeps its typing test everywhere.
+  const current = makeTypingRulesReportV3(SCANNER_V3_VERSION, "20261204-d9000000000000000000000000000002");
+  const currentPub = toPublicScanReportV3(current);
+  assert.equal(currentPub.leadArm.keystrokes.leaks.length, 1);
+  assert.deepEqual(currentPub.leadArm.probes.keystrokes, { status: "complete" });
+  assert.equal(currentPub.leadArm.phases.some((p) => p.name === "active-input"), true);
+  assert.equal(currentPub.highlights.some((h) => h.id === "older-scanner-withheld"), false);
+  const currentSarif = new Set(reportToSarifV3(current).runs[0].results.map((r) => r.ruleId));
+  assert.equal(currentSarif.has("SBL-KEYSTROKE-EXFIL"), true);
+  assert.equal(currentSarif.has("SBL-OLDER-SCANNER"), false);
+  assertPageMatchV3(formatReportMarkdownV3(current), /Elevated fingerprinting kinds \| 1 \(2 fields\) \/ /);
+  assert.equal(evaluateFailOnRulesV3(current, null, ["keystrokes"])[0]?.kind, "policy-violation");
+});
+
+test("the validator allows the withheld typing test reason before sbl-v3.2.0 and refuses it from sbl-v3.2.0", () => {
+  const withheld = { status: "unavailable" as const, reason: "recorded-by-older-scanner" };
+  const keystrokeIssue = (issues: string[]) => issues.some((issue) => /probes\.keystrokes\.reason/.test(issue));
+  const fingerprintIssue = (issues: string[]) => issues.some((issue) => /probes\.fingerprinting\.reason/.test(issue));
+  for (const [version, keystrokesAllowed, fingerprintingAllowed] of [
+    ["sbl-v3.0.0", true, true],
+    ["sbl-v3.1.0", true, false],
+    ["sbl-v3.1.4", true, false],
+    ["sbl-v3.2.0-rc.1", true, false],
+    ["sbl-v3.2.0", false, false],
+    ["sbl-v3.2.1", false, false]
+  ] as const) {
+    const report = makeTypingRulesReportV3(version, "20261204-d9000000000000000000000000000003");
+    report.leadArm.probes.keystrokes = { ...withheld };
+    report.leadArm.probes.fingerprinting = { ...withheld };
+    const issues = validateScanReportV3(report);
+    assert.equal(keystrokeIssue(issues), !keystrokesAllowed, `keystrokes withheld on ${version}`);
+    assert.equal(fingerprintIssue(issues), !fingerprintingAllowed, `fingerprinting withheld on ${version}`);
+  }
+});
+
+test("a diff with a visit from before sbl-v3.2.0 withholds the typing test and consent families with one reason naming both rules", () => {
+  // Visits from different scanner versions are already not comparable as a whole.
+  const pairs: [string, string][] = [
+    ["sbl-v3.1.0", "sbl-v3.1.0"],
+    ["sbl-v3.1.4", "sbl-v3.1.4"],
+    ["sbl-v3.2.0-rc.1", "sbl-v3.2.0-rc.1"]
+  ];
+  for (const [prevVersion, currVersion] of pairs) {
+    const previous = makeTypingRulesReportV3(prevVersion, "20261204-d9000000000000000000000000000004");
+    previous.scannedAt = "2026-12-01T01:00:00.000Z";
+    const current = makeTypingRulesReportV3(currVersion, "20261204-d9000000000000000000000000000005");
+    current.scannedAt = "2026-12-01T02:00:00.000Z";
+    current.leadArm.keystrokes.leaks.push({ ...current.leadArm.keystrokes.leaks[0], domain: "leak2.tracker.example" });
+    current.leadArm.summary.keystrokeLeaksCount = 2;
+    const diff = diffScanReportsV3(previous, current);
+    const label = `${prevVersion} to ${currVersion}`;
+    for (const family of ["keystrokes", "consent"] as const) {
+      assert.equal(diff.comparability.families[family].status, "insufficient-evidence", `${family}, ${label}`);
+      assert.deepEqual(diff.comparability.families[family].reasons, [CONSENT_AND_TYPING_DIFF_REASON], `${family}, ${label}`);
+    }
+    assert.equal(
+      diff.comparability.families.fingerprinting.reasons.some((r) => /older or unrecognized scanner version/.test(r)),
+      false,
+      `fingerprinting is not withheld after sbl-v3.1.0, ${label}`
+    );
+    assert.equal(diff.regressions.some((r) => r.kind === "new-keystroke-leak"), false, label);
+  }
+
+  // Control: a pair before sbl-v3.1.0 keeps the reason that names all three rules.
+  const old = makeTypingRulesReportV3("sbl-v3.0.0", "20261204-d9000000000000000000000000000006");
+  const oldDiff = diffScanReportsV3(old, makeTypingRulesReportV3("sbl-v3.0.0", "20261204-d9000000000000000000000000000007"));
+  assert.deepEqual(oldDiff.comparability.families.keystrokes.reasons, [
+    "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose typing test, fingerprinting and consent rules have since changed."
+  ]);
+  // Control: two current visits compare their typing tests.
+  const a = makeTypingRulesReportV3(SCANNER_V3_VERSION, "20261204-d9000000000000000000000000000008");
+  const b = makeTypingRulesReportV3(SCANNER_V3_VERSION, "20261204-d9000000000000000000000000000009");
+  b.leadArm.keystrokes.leaks.push({ ...b.leadArm.keystrokes.leaks[0], domain: "leak2.tracker.example" });
+  b.leadArm.summary.keystrokeLeaksCount = 2;
+  const currentDiff = diffScanReportsV3(a, b);
+  assert.equal(currentDiff.comparability.families.keystrokes.status, "comparable");
+  assert.equal(currentDiff.regressions.some((r) => r.kind === "new-keystroke-leak"), true);
 });

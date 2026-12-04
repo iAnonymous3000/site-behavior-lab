@@ -21,7 +21,7 @@ import {
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
   isWithheldOlderScannerProbeV3,
-  OLDER_SCANNER_CONSENT_WITHHELD_NOTICE_V3,
+  OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
   type ArmSummaryV3,
   BeaconEventSummaryV3,
@@ -382,18 +382,21 @@ export function buildReportHighlightsV3(
   const s = leadArm.summary;
   const netStatus = leadArm.probes.network.status;
 
-  const checksWithheld =
+  const fingerprintingWithheld = leadArm.probes.fingerprinting.reason === "recorded-by-older-scanner";
+  if (
+    fingerprintingWithheld ||
     leadArm.probes.keystrokes.reason === "recorded-by-older-scanner" ||
-    leadArm.probes.fingerprinting.reason === "recorded-by-older-scanner";
-  if (checksWithheld || leadArm.consent.verification.reason === "recorded-by-older-scanner") {
+    leadArm.consent.verification.reason === "recorded-by-older-scanner"
+  ) {
     highlights.push({
       id: "older-scanner-withheld",
       severity: "info",
       category: "third-parties",
       title: "Recorded by an older or unrecognized scanner version",
       // Name only what is withheld: before sbl-v3.1.0 all three checks, from
-      // sbl-v3.1.0 to sbl-v3.2.0 consent verification alone.
-      detail: checksWithheld ? OLDER_SCANNER_WITHHELD_NOTICE_V3 : OLDER_SCANNER_CONSENT_WITHHELD_NOTICE_V3
+      // sbl-v3.1.0 to sbl-v3.2.0 consent verification and the typing test
+      // (the public view withholds both below the same version).
+      detail: fingerprintingWithheld ? OLDER_SCANNER_WITHHELD_NOTICE_V3 : OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3
     });
   }
 

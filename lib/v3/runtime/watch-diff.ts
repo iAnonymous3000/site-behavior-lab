@@ -22,6 +22,7 @@ import {
   isPreV32ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
+  isTypingTestWithheldV3,
   type DiffComparabilityV3,
   DiffFamilyComparabilityV3,
   DiffFamilyNameV3,
@@ -361,16 +362,20 @@ export function evaluateDiffComparabilityV3(
     isPreV31ScannerVersionV3(current.provenance.scannerVersion)
       ? "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose typing test, fingerprinting and consent rules have since changed."
       : null;
-  // The consent verification rule changed again in sbl-v3.2.0.
-  const olderConsentVerificationReason =
+  // The consent verification rule and the typing test completeness rule
+  // changed again in sbl-v3.2.0.
+  const olderConsentAndTypingReason =
     olderScannerReason ??
-    (isPreV32ScannerVersionV3(previous.provenance.scannerVersion) ||
-    isPreV32ScannerVersionV3(current.provenance.scannerVersion)
-      ? "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose consent verification rule has since changed."
-      : null);
+    "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose consent verification and typing test rules have since changed.";
+  const olderConsentVerification =
+    isPreV32ScannerVersionV3(previous.provenance.scannerVersion) ||
+    isPreV32ScannerVersionV3(current.provenance.scannerVersion);
+  const typingWithheld =
+    isTypingTestWithheldV3(previous.provenance.scannerVersion) ||
+    isTypingTestWithheldV3(current.provenance.scannerVersion);
 
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {
-    keystrokes: olderScannerReason ? [olderScannerReason] : evaluateKeystrokeComparability(prevArm, currArm),
+    keystrokes: typingWithheld ? [olderConsentAndTypingReason] : evaluateKeystrokeComparability(prevArm, currArm),
     cname: [
       ...(filterListsChangedReason ? [filterListsChangedReason] : []),
       ...listUnavailableReasons,
@@ -385,8 +390,8 @@ export function evaluateDiffComparabilityV3(
     fingerprinting: olderScannerReason
       ? [olderScannerReason]
       : evaluateProbePair("fingerprinting", prevArm.probes.fingerprinting, currArm.probes.fingerprinting),
-    consent: olderConsentVerificationReason
-      ? [olderConsentVerificationReason]
+    consent: olderConsentVerification
+      ? [olderConsentAndTypingReason]
       : [
         ...evaluateProbePair("consent", prevArm.probes.consent, currArm.probes.consent),
         ...(isConsentClickTimeUnavailableV3(prevArm.consent)

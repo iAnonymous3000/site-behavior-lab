@@ -267,11 +267,11 @@ export const OLDER_SCANNER_WITHHELD_NOTICE_V3 =
 /**
  * Reader notice for a report recorded from `sbl-v3.1.0` up to (not including)
  * `sbl-v3.2.0`, whose consent verification rule (the scanned site's applicable
- * consent cookie and the settled TCF status) was replaced; its typing test and
- * fingerprinting results are still shown.
+ * consent cookie and the settled TCF status) and typing test completeness rule
+ * were replaced; its fingerprinting results are still shown.
  */
-export const OLDER_SCANNER_CONSENT_WITHHELD_NOTICE_V3 =
-  "This visit was recorded by an older or unrecognized scanner version whose consent verification rule has since changed, so consent verification results are not shown.";
+export const OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3 =
+  "This visit was recorded by an older or unrecognized scanner version whose consent verification and typing test rules have since changed, so consent verification and typing test results are not shown.";
 
 /** Reason token marking a check or verification result withheld from an older or unrecognized scanner version. */
 export const WITHHELD_OLDER_SCANNER_REASON_V3 = "recorded-by-older-scanner";
@@ -322,6 +322,17 @@ export function isPreV31ScannerVersionV3(scannerVersion: string | undefined | nu
  */
 export function isPreV32ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
   return isScannerVersionBeforeV3(scannerVersion, 2);
+}
+
+/**
+ * True when the typing test (its coverage, results and phase record) is
+ * withheld for a report from this scanner version. The rule for when the
+ * typing test counts as complete changed in `sbl-v3.2.0`: a frame that typed
+ * and also refused a value, or a frame whose check timed out or threw, now
+ * makes it partial. Reports recorded before that may overstate its coverage.
+ */
+export function isTypingTestWithheldV3(scannerVersion: string | undefined | null): boolean {
+  return isPreV32ScannerVersionV3(scannerVersion);
 }
 
 /** True when the ad-block filter engine was unavailable for this visit arm. */
@@ -922,16 +933,19 @@ export function validateScanReportV3(value: unknown): string[] {
   }
   const olderScanner = isPreV31ScannerVersionV3(report.provenance?.scannerVersion);
   const olderConsentVerification = isPreV32ScannerVersionV3(report.provenance?.scannerVersion);
+  const typingWithheld = isTypingTestWithheldV3(report.provenance?.scannerVersion);
   if (!report.leadArm || typeof report.leadArm !== "object") {
     issues.push("leadArm is required");
   } else {
-    issues.push(...validateArm(report.leadArm, "leadArm", olderScanner, olderConsentVerification));
+    issues.push(...validateArm(report.leadArm, "leadArm", olderScanner, olderConsentVerification, typingWithheld));
   }
   if (!Array.isArray(report.comparisonArms)) {
     issues.push("comparisonArms must be an array");
   } else {
     for (const [idx, arm] of report.comparisonArms.entries()) {
-      issues.push(...validateArm(arm, `comparisonArms[${idx}]`, olderScanner, olderConsentVerification));
+      issues.push(
+        ...validateArm(arm, `comparisonArms[${idx}]`, olderScanner, olderConsentVerification, typingWithheld)
+      );
     }
   }
   if (!Array.isArray(report.comparisons)) {
@@ -947,7 +961,8 @@ function validateArm(
   arm: Partial<ScanArmV3>,
   prefix: string,
   olderScanner: boolean,
-  olderConsentVerification: boolean
+  olderConsentVerification: boolean,
+  typingWithheld: boolean
 ): string[] {
   const issues: string[] = [];
   if (typeof arm.armId !== "string" || !arm.armId) issues.push(`${prefix}.armId is required`);
@@ -961,7 +976,10 @@ function validateArm(
       const entry = arm.probes[probe];
       if (!entry || !["complete", "partial", "unavailable", "skipped"].includes(entry.status)) {
         issues.push(`${prefix}.probes.${probe} must have a valid status`);
-      } else if (!olderScanner && isWithheldOlderScannerReasonV3(entry.reason)) {
+      } else if (
+        !(probe === "keystrokes" ? typingWithheld : olderScanner) &&
+        isWithheldOlderScannerReasonV3(entry.reason)
+      ) {
         issues.push(
           `${prefix}.probes.${probe}.reason "${WITHHELD_OLDER_SCANNER_REASON_V3}" is only allowed on reports from an older or unrecognized scanner version`
         );
