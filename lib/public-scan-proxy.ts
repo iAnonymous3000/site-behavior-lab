@@ -735,16 +735,20 @@ async function resolvePinnedTarget(
     if (!loopbackAddresses.every(({ address }) => isLoopbackIpLiteral(address))) {
       throw new ProxyTargetBlockedError("non-public-address");
     }
-    const literal = normalizeHostname(loopbackAddresses[0].address);
-    const family = net.isIP(literal);
-    if (family === 0) throw new ProxyTargetBlockedError("resolution-failed");
-    return {
-      protocol: targetUrl.protocol as "http:" | "https:",
-      hostname,
-      port,
-      address: literal,
-      family
-    };
+    const candidates: PinnedTarget[] = [];
+    for (const { address } of loopbackAddresses) {
+      const literal = normalizeHostname(address);
+      const family = net.isIP(literal);
+      if (family === 0) throw new ProxyTargetBlockedError("resolution-failed");
+      candidates.push({
+        protocol: targetUrl.protocol as "http:" | "https:",
+        hostname,
+        port,
+        address: literal,
+        family
+      });
+    }
+    return candidates.length === 1 ? candidates[0] : firstConnectingLoopbackTarget(candidates, state);
   }
 
   // The hostname-shape policy (localhost, .local/.internal, private-address
@@ -798,6 +802,53 @@ async function resolvePinnedTarget(
     address: literal,
     family
   };
+}
+
+/**
+ * Bounds one connect attempt while choosing among an allowed loopback
+ * target's addresses. Loopback answers a closed port at once, so this only
+ * matters for an address that neither accepts nor refuses.
+ */
+const LOOPBACK_CONNECT_ATTEMPT_BOUND_MS = 2_000;
+
+/**
+ * The allowed loopback target only (CLI --allow-loopback): a name such as
+ * localhost resolves to several loopback addresses, commonly ::1 before
+ * 127.0.0.1, and a local server listens on only one of them. Pinning the
+ * first answer refused every scan of a server bound only to 127.0.0.1. Try
+ * each address in resolver order and pin the first that accepts a
+ * connection. Every candidate already passed the loopback check, and public
+ * targets never come here, so this reaches nothing the allowance did not
+ * already permit. When none connects, the first is pinned, so the failure
+ * is recorded exactly as before.
+ */
+async function firstConnectingLoopbackTarget(
+  candidates: readonly PinnedTarget[],
+  state: ProxyState
+): Promise<PinnedTarget> {
+  for (const candidate of candidates) {
+    if (await loopbackTargetAcceptsConnection(candidate, state)) return candidate;
+  }
+  return candidates[0];
+}
+
+async function loopbackTargetAcceptsConnection(target: PinnedTarget, state: ProxyState): Promise<boolean> {
+  const socket = state.connectUpstream(target);
+  try {
+    return await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), LOOPBACK_CONNECT_ATTEMPT_BOUND_MS);
+      timer.unref();
+      const settle = (accepted: boolean) => {
+        clearTimeout(timer);
+        resolve(accepted);
+      };
+      socket.once("connect", () => settle(true));
+      socket.on("error", () => settle(false));
+      socket.once("close", () => settle(false));
+    });
+  } finally {
+    socket.destroy();
+  }
 }
 
 function urlWithoutPort(protocol: string, hostname: string): URL {
