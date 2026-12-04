@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
 import {
-  ADMISSION_ATTEMPT_GLOBAL_LIMIT,
+  ADMISSION_ATTEMPT_MAX_STORED_ROWS,
   chargeAdmissionAttempt,
   enforceAdmissionAttemptLimit,
   isAdmissionAttempt
@@ -41,43 +41,31 @@ test("attempts obey a rolling ten-second ceiling across wall-clock boundaries", 
   } finally { db.close(); }
 });
 
-test("distinct clients in one window are refused once the global ceiling is reached while one client is held to its own limit", () => {
+test("rotating attacker identities never lock out legitimate clients and storage stays bounded", () => {
   const { db, sql } = database();
   try {
-    // One client is still held to its per-client ceiling of 10 before the global ceiling is hit.
-    for (let i = 0; i < 10; i++) {
-      assert.deepEqual(chargeAdmissionAttempt(sql, client(0), 1_000), { allowed: true });
-    }
-    assert.deepEqual(chargeAdmissionAttempt(sql, client(0), 1_001), { allowed: false, retryAfterSeconds: 10 });
-
-    // 90 more distinct clients fill the remaining global ceiling of 100 in the same 10s window.
-    for (let ip = 1; ip <= 90; ip++) {
-      assert.deepEqual(chargeAdmissionAttempt(sql, client(ip), 1_001), { allowed: true });
-    }
-    // The 101st attempt from a fresh client in the same window is refused with retryAfterSeconds.
-    assert.deepEqual(chargeAdmissionAttempt(sql, client(999), 1_002), { allowed: false, retryAfterSeconds: 10 });
-    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admission_attempts").get()?.n, 100);
-    // Once the 10s window rolls over, fresh attempts are admitted again.
-    assert.deepEqual(chargeAdmissionAttempt(sql, client(999), 11_001), { allowed: true });
-  } finally { db.close(); }
-});
-
-test("rotating attacker identities cannot exceed the global budget and storage stays bounded", () => {
-  const { db, sql } = database();
-  try {
-    for (let ip = 0; ip < ADMISSION_ATTEMPT_GLOBAL_LIMIT; ip++) {
-      assert.deepEqual(chargeAdmissionAttempt(sql, client(ip), 1_000), { allowed: true });
-    }
-    for (let ip = ADMISSION_ATTEMPT_GLOBAL_LIMIT; ip < 1_000; ip++) {
+    // 200 distinct rotating IPs sending 10 attempts each (2,000 attempts in 1ms)
+    // must NEVER deny service to an unrelated legitimate client.
+    for (let ip = 0; ip < 200; ip++) {
+      for (let attempt = 0; attempt < 10; attempt++) {
+        assert.deepEqual(chargeAdmissionAttempt(sql, client(ip), 1_000), { allowed: true });
+      }
+      // Each individual abusive IP is still capped at 10 per 10s.
       assert.deepEqual(chargeAdmissionAttempt(sql, client(ip), 1_001), { allowed: false, retryAfterSeconds: 10 });
     }
-    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admission_attempts").get()?.n, ADMISSION_ATTEMPT_GLOBAL_LIMIT);
-    assert.deepEqual(chargeAdmissionAttempt(sql, client(1_001), 11_000), { allowed: true });
-    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admission_attempts").get()?.n, 1);
+    assert.deepEqual(chargeAdmissionAttempt(sql, client(999_999), 1_001), { allowed: true });
+
+    // A massive rotating flood cannot grow SQLite storage past ADMISSION_ATTEMPT_MAX_STORED_ROWS.
+    for (let ip = 1_000; ip < 1_000 + ADMISSION_ATTEMPT_MAX_STORED_ROWS + 500; ip++) {
+      assert.deepEqual(chargeAdmissionAttempt(sql, client(ip), 1_500), { allowed: true });
+    }
+    assert.ok(
+      Number(db.prepare("SELECT COUNT(*) AS n FROM admission_attempts").get()?.n) <= ADMISSION_ATTEMPT_MAX_STORED_ROWS
+    );
   } finally { db.close(); }
 });
 
-test("SQL decisions agree with an independent event-history oracle over interleaved clients and expiries", () => {
+test("SQL decisions agree with an independent per-client event-history oracle over interleaved clients and expiries", () => {
   const { db, sql } = database();
   const accepted: Array<{ at: number; who: number }> = [];
   let seed = 29;
@@ -87,15 +75,15 @@ test("SQL decisions agree with an independent event-history oracle over interlea
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       now += seed % 71;
       const who = seed % 19;
-      const live = accepted.filter((event) => event.at > now - 10_000);
-      const expected = live.length < ADMISSION_ATTEMPT_GLOBAL_LIMIT && live.filter((event) => event.who === who).length < 10;
+      const liveForClient = accepted.filter((event) => event.who === who && event.at > now - 10_000);
+      const expected = liveForClient.length < 10;
       const decision = chargeAdmissionAttempt(sql, client(who), now);
       assert.equal(decision.allowed, expected, `event ${n} at ${now}`);
       if (expected) accepted.push({ at: now, who });
       else if (!decision.allowed) assert.ok(decision.retryAfterSeconds >= 1 && decision.retryAfterSeconds <= 10);
     }
     assert.ok(
-      Number(db.prepare("SELECT COUNT(*) AS n FROM admission_attempts").get()?.n) <= ADMISSION_ATTEMPT_GLOBAL_LIMIT
+      Number(db.prepare("SELECT COUNT(*) AS n FROM admission_attempts").get()?.n) <= ADMISSION_ATTEMPT_MAX_STORED_ROWS
     );
   } finally { db.close(); }
 });
