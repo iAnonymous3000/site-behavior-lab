@@ -53,3 +53,14 @@ test("investigation workspace tests are wired under test:investigation:all outsi
   assert.ok(invReachable.includes("tsc -p tsconfig.investigation-test.json"));
   assert.ok(invReachable.includes("scripts/tla-case-machine-conformance.test.mjs"));
 });
+
+test("the scripts suites that guard a fixed fault run in a stage test:unit reaches", () => {
+  // A scripts suite runs in CI only through test:unit, whose tail leg runs
+  // every stage chained after the lanes step. The tracker-source pattern test
+  // in calibration-cname-reference-lib.test.mjs was added with its fix but ran
+  // only under test:calibration-tools, which nothing in CI calls.
+  const reachable = commandsReachableFrom("test:unit").join("\n");
+  for (const suite of ["scripts/calibration-cname-reference-lib.test.mjs", "scripts/pdf-text-lib.test.mjs"]) {
+    assert.ok(reachable.includes(suite), `${suite} runs in no npm script reachable from test:unit, so CI never runs it`);
+  }
+});
