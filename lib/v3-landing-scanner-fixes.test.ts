@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { evaluateFailOnRulesV3, formatDiffMarkdownV3 } from "./v3/cli/formatters";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
+import type { CorpusOverviewStatsV3 } from "./v3/schema";
 import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { assertPageNoMatchV3, renderTsxComponent } from "./v3-test-render";
+import { assertPageNoMatchV3, loadTsxModule, renderTsxComponent } from "./v3-test-render";
 
 function makeShieldsOnListChangePairV3() {
   const prev = makeSyntheticReportV3({
@@ -212,3 +213,49 @@ test("the entity reason for a visit without requests names a list change only wh
     false
   );
 });
+
+test("corpus summary cards use the singular for one site in every count they print", () => {
+  const { buildCorpusSummaryCardsV3 } = loadTsxModule<{
+    buildCorpusSummaryCardsV3: (stats: CorpusOverviewStatsV3) => { value: string; label: string; sub: string }[];
+  }>("app/_components/v3/CorpusSummaryCardsV3.tsx");
+  const base: CorpusOverviewStatsV3 = {
+    totalReports: 2,
+    distinctSites: 2,
+    knownNetworkStatusSites: 1,
+    measuredNetworkSites: 1,
+    knownKeystrokeStatusSites: 1,
+    sitesWithKeystrokePartialCapture: 0,
+    sitesWithKeystrokeProbeExercised: 1,
+    derivedCountsCurrentSites: 1,
+    medianThirdPartyDomains: 4,
+    sitesWithKeystrokeLeaks: 0,
+    sitesWithCnameCloaks: 0,
+    sitesWithServerSideTagging: 0,
+    sitesWithFingerprinting: 0,
+    topEntities: [],
+    topParentOrgs: []
+  };
+  const subs = (stats: CorpusOverviewStatsV3) => buildCorpusSummaryCardsV3(stats).map((c) => c.sub);
+
+  // One site of two has an unknown status: measured branches.
+  const measured = subs(base);
+  assert.equal(measured[1], "Across 1/1 known-status sites (1 site with unknown capture status)");
+  assert.equal(measured[2], "Tested on 1/1 known-status sites (1 site without a current typing test result)");
+
+  // One site of two has an unknown status: nothing measured or tested yet.
+  const unmeasured = subs({ ...base, measuredNetworkSites: 0, sitesWithKeystrokeProbeExercised: 0 });
+  assert.equal(unmeasured[1], "0/1 complete among known-status sites (1 site with unknown capture status)");
+  assert.equal(unmeasured[2], "Tested on 0/1 known-status sites (1 site without a current typing test result)");
+  assert.equal(unmeasured[3], "0/1 complete among known-status sites (1 site with unknown capture status)");
+
+  // One indexed site, counted under current rules.
+  const single = subs({ ...base, distinctSites: 1, totalReports: 1 });
+  assert.equal(single[3], "0 CNAME-cloaked · counted on 1 of 1 site (complete visits under current rules)");
+
+  // Plurals stay plural.
+  const plural = subs({ ...base, distinctSites: 3, totalReports: 3 });
+  assert.equal(plural[1], "Across 1/1 known-status sites (2 sites with unknown capture status)");
+  assert.equal(plural[2], "Tested on 1/1 known-status sites (2 sites without a current typing test result)");
+  assert.equal(plural[3], "0 CNAME-cloaked · counted on 1 of 3 sites (complete visits under current rules)");
+});
+

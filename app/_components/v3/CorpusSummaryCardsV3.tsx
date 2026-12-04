@@ -33,6 +33,11 @@ export const DEEP_CORPUS_CARD_LABELS_V3: CorpusSummaryCardLabelsV3 = {
   sgtmLabel: "1st-party sGTM / CAPI"
 };
 
+/** "1 site" or "N sites". */
+function siteCountV3(count: number): string {
+  return `${count} ${count === 1 ? "site" : "sites"}`;
+}
+
 /**
  * Build the four corpus summary cards from `CorpusOverviewStatsV3`.
  *
@@ -81,7 +86,7 @@ export function buildCorpusSummaryCardsV3(
     if (measuredNet === 0) {
       if (unknownNet > 0) {
         medianValue = "Unknown";
-        medianSub = `0/${knownNet} complete among known-status sites (${unknownNet} sites with unknown capture status)`;
+        medianSub = `0/${knownNet} complete among known-status sites (${siteCountV3(unknownNet)} with unknown capture status)`;
       } else {
         medianValue = "Not measured";
         medianSub = `0/${knownNet} complete visits`;
@@ -89,7 +94,7 @@ export function buildCorpusSummaryCardsV3(
     } else {
       medianValue = String(stats.medianThirdPartyDomains);
       if (unknownNet > 0) {
-        medianSub = `Across ${measuredNet}/${knownNet} known-status sites (${unknownNet} sites with unknown capture status)`;
+        medianSub = `Across ${measuredNet}/${knownNet} known-status sites (${siteCountV3(unknownNet)} with unknown capture status)`;
       } else if (measuredNet < knownNet) {
         medianSub = `Across ${measuredNet}/${knownNet} complete visits`;
       } else {
@@ -116,7 +121,7 @@ export function buildCorpusSummaryCardsV3(
     if (testedKs === 0) {
       if (unknownKs > 0) {
         typingValue = "Unknown";
-        typingSub = `Tested on 0/${knownKs} known-status sites (${unknownKs} sites without a current typing test result)`;
+        typingSub = `Tested on 0/${knownKs} known-status sites (${siteCountV3(unknownKs)} without a current typing test result)`;
       } else {
         typingValue = "Not tested";
         typingSub = `Tested on 0/${knownKs} sites`;
@@ -126,7 +131,7 @@ export function buildCorpusSummaryCardsV3(
         partialKs > 0 ? `at least ${stats.sitesWithKeystrokeLeaks}` : String(stats.sitesWithKeystrokeLeaks);
       typingSub =
         unknownKs > 0
-          ? `Tested on ${testedKs}/${knownKs} known-status sites (${unknownKs} sites without a current typing test result)`
+          ? `Tested on ${testedKs}/${knownKs} known-status sites (${siteCountV3(unknownKs)} without a current typing test result)`
           : `Tested on ${testedKs}/${knownKs} sites`;
     }
   }
@@ -146,7 +151,7 @@ export function buildCorpusSummaryCardsV3(
     if (measuredNet === 0) {
       if (unknownNet > 0) {
         sgtmValue = "Unknown";
-        sgtmSub = `0/${knownNet} complete among known-status sites (${unknownNet} sites with unknown capture status)`;
+        sgtmSub = `0/${knownNet} complete among known-status sites (${siteCountV3(unknownNet)} with unknown capture status)`;
       } else {
         sgtmValue = "Not measured";
         sgtmSub = `0/${knownNet} complete visits`;
@@ -156,7 +161,7 @@ export function buildCorpusSummaryCardsV3(
       sgtmSub = "Not counted under current rules";
     } else {
       sgtmValue = String(stats.sitesWithServerSideTagging);
-      sgtmSub = `${stats.sitesWithCnameCloaks} CNAME-cloaked · counted on ${derivedCurrent} of ${stats.distinctSites} sites (complete visits under current rules)`;
+      sgtmSub = `${stats.sitesWithCnameCloaks} CNAME-cloaked · counted on ${derivedCurrent} of ${siteCountV3(stats.distinctSites)} (complete visits under current rules)`;
     }
   }
 
