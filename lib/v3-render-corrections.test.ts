@@ -5084,7 +5084,7 @@ test("list-change diff drops list-matched CNAME cloak whose catalog target is no
   );
 });
 
-test("diffScanReportsV3 marks entities insufficient-evidence and reports no entitiesRemoved when Shields-on lead arm sees a list change", () => {
+test("diffScanReportsV3 marks entities insufficient-evidence and keeps the recorded entity lists when Shields-on lead arm sees a list change", () => {
   const prev = makeSyntheticReportV3({
     reportId: "20261203-c8000000000000000000000000000001",
     scannedAt: "2026-12-03T01:00:00.000Z"
@@ -5124,11 +5124,11 @@ test("diffScanReportsV3 marks entities insufficient-evidence and reports no enti
 
   const diff = diffScanReportsV3(prev, curr);
   assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
-  assert.deepEqual(diff.entitiesRemoved, [], "Shields-on list change must report no entitiesRemoved");
+  assert.deepEqual(diff.entitiesRemoved, ["Criteo"], "Shields-on list change keeps the recorded entitiesRemoved; the comparability flag governs");
   assert.deepEqual(diff.entitiesAdded, []);
 });
 
-test("list-change diff with empty network list and list-only entity in topEntities reports no added entity", () => {
+test("list-change diff with empty network list and list-only entity in topEntities is not comparable and no reader surface prints the added entity", () => {
   const prev = makeSyntheticReportV3({
     reportId: "20261203-c9000000000000000000000000000001",
     scannedAt: "2026-12-03T01:00:00.000Z"
@@ -5157,7 +5157,11 @@ test("list-change diff with empty network list and list-only entity in topEntiti
 
   const diff = diffScanReportsV3(prev, curr);
   assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
-  assert.deepEqual(diff.entitiesAdded, [], "list-only entity in topEntities fallback must not be reported as added on list change");
+  assert.deepEqual(diff.entitiesAdded, ["listonly.example"], "the recorded list stays; the comparability flag governs");
+  assert.doesNotMatch(formatDiffMarkdownV3(diff), /listonly\.example/, "Markdown must not print the list-only entity on list change");
+  const violations = evaluateFailOnRulesV3(curr, diff, ["new-entities"]);
+  assert.deepEqual(violations.map((v) => v.kind), ["insufficient-evidence"]);
+  assert.doesNotMatch(violations[0].message, /listonly\.example/);
 });
 
 test("serializePublicSeedReportV3 produces a public-view fixed point and refuses secret patterns", () => {

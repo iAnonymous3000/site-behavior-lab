@@ -480,9 +480,11 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       : currS.topEntities
     ).map((e) => e.entity)
   );
-  const entitiesComparable = comparability.families.entities.status === "comparable";
-  const entitiesAdded = entitiesComparable ? [...currEntities].filter((e) => !prevEntities.has(e)).sort() : [];
-  const entitiesRemoved = entitiesComparable ? [...prevEntities].filter((e) => !currEntities.has(e)).sort() : [];
+  // The lists stay as recorded; every reader surface reads them only when the
+  // entities family is comparable, so an empty list never stands in for a
+  // withheld comparison.
+  const entitiesAdded = [...currEntities].filter((e) => !prevEntities.has(e)).sort();
+  const entitiesRemoved = [...prevEntities].filter((e) => !currEntities.has(e)).sort();
 
   const prevBeacons = new Set(previous.leadArm.beacons.map((b) => `${b.platform}@${b.endpointHost}`));
   const currBeacons = new Set(current.leadArm.beacons.map((b) => `${b.platform}@${b.endpointHost}`));
