@@ -5521,6 +5521,8 @@ test("SARIF SBL-OLDER-SCANNER rule text is true for every scanner version it fir
     assert.ok(rule, `expected SBL-OLDER-SCANNER rule on a ${version} report`);
     assert.match(rule.fullDescription.text, /consent verification and the typing test[^.]*before sbl-v3\.2\.0/);
     assert.match(rule.fullDescription.text, /fingerprinting[^.]*before sbl-v3\.1\.0/);
+    // Before sbl-v3.1.0 the consent click result and beacon consent mode signals are withheld too.
+    assert.match(rule.fullDescription.text, /result of the consent click[^.]*consent mode signals[^.]*before sbl-v3\.1\.0/);
     assert.doesNotMatch(rule.help.text, /fingerprinting/i);
   }
 });

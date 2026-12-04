@@ -71,7 +71,7 @@ const SARIF_SCHEMA =
 
 /** What SBL-OLDER-SCANNER means, true of every scanner version it fires on. */
 export const OLDER_SCANNER_RULE_DESCRIPTION_V3 =
-  "A report recorded by an older or unrecognized scanner version does not show results from checks whose rules have since changed: consent verification and the typing test on a report from before sbl-v3.2.0, and fingerprinting as well on a report from before sbl-v3.1.0. An unrecognized version counts as older than both. Each result names the checks withheld from its own report.";
+  "A report recorded by an older or unrecognized scanner version does not show results from checks whose rules have since changed: consent verification and the typing test on a report from before sbl-v3.2.0, and fingerprinting, the result of the consent click, and the consent mode signals read from beacons as well on a report from before sbl-v3.1.0. An unrecognized version counts as older than both. Each result names the checks withheld from its own report.";
 
 const RULES: Record<string, SarifRule> = {
   "SBL-KEYSTROKE-EXFIL": {
