@@ -31,6 +31,7 @@ import {
 import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 import { lookupEntityV3 } from "./v3/entity-catalog";
 import { createFsBlobStoreV3, PDF_RENDERER_VERSION_V3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
+import { PDF_RENDERER_VERSIONS_EVER_USED_V3 } from "./v3/pdf-renderer-version";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import {
   makeCompleteProbesV3,
@@ -2444,39 +2445,64 @@ test("reader text replaces leftover keystroke, probe, Root Cause, n/t, and basel
 });
 
 test("PDF renderer HTML drift guard fails if print HTML changes without bumping PDF_RENDERER_VERSION_V3", () => {
-  const fixedFixture = makeSyntheticReportV3({
-    reportId: "20261126-f1000000000000000000000000000001",
-    scannedAt: "2026-11-26T12:00:00.000Z",
-    canonicalDomain: "shop.example",
-    targetUrl: "https://shop.example/",
-    finalUrl: "https://shop.example/",
-    provenance: {
-      schemaVersion: 3,
-      scannerVersion: "sbl-v3.1.0",
-      buildCommit: "deadbeef1234",
-      engineVersions: {
-        chromium: "136.0.0.0",
-        playwright: "1.65.1",
-        adblockRust: "0.9.6",
-        filterListsDigest: "lists-digest-v1",
-        entityCatalogDigest: "catalog-digest-v1"
-      },
-      egressRegion: "us-east",
-      locale: "en-US",
-      timezone: "America/New_York",
-      acquisition: "live-api"
-    }
-  });
-  const html = renderReportV3PrintHtml(fixedFixture);
-  const actualSha256 = createHash("sha256").update(html, "utf8").digest("hex");
+  const fixtureAt = (reportId: string, scannerVersion: string) =>
+    makeSyntheticReportV3({
+      reportId,
+      scannedAt: "2026-11-26T12:00:00.000Z",
+      canonicalDomain: "shop.example",
+      targetUrl: "https://shop.example/",
+      finalUrl: "https://shop.example/",
+      provenance: {
+        schemaVersion: 3,
+        scannerVersion,
+        buildCommit: "deadbeef1234",
+        engineVersions: {
+          chromium: "136.0.0.0",
+          playwright: "1.65.1",
+          adblockRust: "0.9.6",
+          filterListsDigest: "lists-digest-v1",
+          entityCatalogDigest: "catalog-digest-v1"
+        },
+        egressRegion: "us-east",
+        locale: "en-US",
+        timezone: "America/New_York",
+        acquisition: "live-api"
+      }
+    });
+  // A report recorded by the current scanner, and one recorded by an older
+  // scanner version, so both branches of the print HTML are pinned.
+  const currentHtml = renderReportV3PrintHtml(fixtureAt("20261126-f1000000000000000000000000000001", SCANNER_V3_VERSION));
+  const olderHtml = renderReportV3PrintHtml(fixtureAt("20261126-f1000000000000000000000000000002", "sbl-v3.0.0"));
+  const olderNotice = /recorded by an older or unrecognized scanner version/;
+  assertPageMatchV3(olderHtml, olderNotice, "the older-report fixture must reach the older-report branch");
+  assertPageNoMatchV3(currentHtml, olderNotice, "the current fixture must not reach the older-report branch");
+
+  // History: each row is the current fixture's hash under that renderer
+  // version. The v2 and v3 rows were taken when the fixture still named
+  // sbl-v3.1.0; they stay as they were.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
-    v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845"
+    v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
+    v4: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef"
   };
+  const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
+    v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba"
+  };
+  // Every version ever used has a row, and the list the expiry prune reads ends
+  // with the current version, so a renderer step cannot skip either.
+  assert.deepEqual(Object.keys(PINNED_PDF_HTML_BY_VERSION), [...PDF_RENDERER_VERSIONS_EVER_USED_V3]);
+  assert.equal(PDF_RENDERER_VERSIONS_EVER_USED_V3.at(-1), PDF_RENDERER_VERSION_V3);
+
+  const sha256 = (html: string) => createHash("sha256").update(html, "utf8").digest("hex");
   assert.equal(
-    actualSha256,
+    sha256(currentHtml),
     PINNED_PDF_HTML_BY_VERSION[PDF_RENDERER_VERSION_V3],
     `PDF HTML changed while PDF_RENDERER_VERSION_V3 stayed ${PDF_RENDERER_VERSION_V3}; bump PDF_RENDERER_VERSION_V3 and update the pin`
+  );
+  assert.equal(
+    sha256(olderHtml),
+    PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION[PDF_RENDERER_VERSION_V3],
+    `Older-report PDF HTML changed while PDF_RENDERER_VERSION_V3 stayed ${PDF_RENDERER_VERSION_V3}; bump PDF_RENDERER_VERSION_V3 and update the pin`
   );
 });
 

@@ -31,6 +31,7 @@ import {
   type ServiceCategoryV3
 } from "../schema";
 import { legacyPdfBlobKeyV3, pdfBlobKeyV3, type BlobStoreV3 } from "./blob-store";
+import { PDF_RENDERER_VERSIONS_EVER_USED_V3 } from "../pdf-renderer-version";
 
 export type {
   CorpusOverviewStatsV3,
@@ -709,7 +710,11 @@ export class D1ReportIndexStoreV3 {
       const r2Key = String(row.r2_key);
       try {
         await blobStore.delete(r2Key);
-        await blobStore.delete(pdfBlobKeyV3(reportId)).catch(() => {});
+        // A PDF cached under any renderer version ever used, not only the
+        // current one, so a step of the renderer leaves no PDF behind.
+        for (const rendererVersion of PDF_RENDERER_VERSIONS_EVER_USED_V3) {
+          await blobStore.delete(pdfBlobKeyV3(reportId, undefined, rendererVersion)).catch(() => {});
+        }
         await blobStore.delete(legacyPdfBlobKeyV3(reportId)).catch(() => {});
         await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
         await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [reportId]);

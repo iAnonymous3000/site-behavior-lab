@@ -3,4 +3,13 @@
  * so both `lib/v3/storage/blob-store.ts` and `scripts/smoke-docker.mjs` share
  * one source of truth without pulling runtime dependencies into smoke scripts.
  */
-export const PDF_RENDERER_VERSION_V3 = "v3";
+export const PDF_RENDERER_VERSION_V3 = "v4";
+
+/**
+ * Every renderer version a cached v3 PDF has ever been stored under, oldest
+ * first, ending with `PDF_RENDERER_VERSION_V3`. The expiry prune deletes a
+ * report's PDF under each of them (and under the unversioned legacy key), so a
+ * PDF cached before a renderer step is not left behind. When the renderer
+ * version moves, the new version is appended here; none is ever removed.
+ */
+export const PDF_RENDERER_VERSIONS_EVER_USED_V3: readonly string[] = ["v2", "v3", "v4"];

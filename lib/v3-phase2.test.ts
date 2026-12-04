@@ -944,6 +944,42 @@ test("hardening: S3 R2 blob store drains 404 XML fast without awaiting body.canc
   }
 });
 
+test("pruneExpiredReports deletes the PDF under every renderer version ever used and the legacy key", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-prune-pdfs-"));
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    const blobStore = createFsBlobStoreV3(dir);
+    const expiring = makeReport({
+      reportId: "20261110-dddddddddddddddddddddddddddddddd",
+      canonicalDomain: "transient.example",
+      scannedAt: "2026-11-10T10:00:00.000Z"
+    });
+    const r2Key = await saveReportV3(blobStore, expiring);
+    // Spelled out rather than read from the version list, so this test does not
+    // share a mistake with the code it checks.
+    const pdfKeys = [
+      `v3/pdfs/v2/${expiring.reportId}.pdf`,
+      `v3/pdfs/v3/${expiring.reportId}.pdf`,
+      `v3/pdfs/v4/${expiring.reportId}.pdf`,
+      `v3/pdfs/${expiring.reportId}.pdf`
+    ];
+    for (const key of pdfKeys) {
+      await blobStore.putBinary(key, new Uint8Array(Buffer.from("%PDF-1.7\n")), "application/pdf");
+    }
+    await store.indexReport(expiring, { r2Key, visibility: "unlisted", expiresAt: "2026-11-17T10:00:00.000Z" });
+
+    assert.equal(await store.pruneExpiredReports(blobStore, "2026-11-25T12:00:00.000Z"), 1);
+    const survivors: string[] = [];
+    for (const key of pdfKeys) {
+      if ((await blobStore.getBinary(key)) !== null) survivors.push(key);
+    }
+    assert.deepEqual(survivors, [], "an expired report's cached PDF must be deleted under every renderer version");
+  } finally {
+    close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("v3 PDF HTML, Markdown formatter, and corpus index distinguish unexercised keystroke probes from tested zeros", async () => {
   const untested = makeReport({
     reportId: "20261126-77777777777777777777777777777777",
