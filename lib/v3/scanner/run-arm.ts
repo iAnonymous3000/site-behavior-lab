@@ -78,6 +78,7 @@ import {
   type ScanDeviceV3,
   type ScanPhaseRecordV3
 } from "../schema";
+import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
 import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS } from "./cdp-session";
 import { buildArmSummaryV3 } from "./summary";
 
@@ -344,7 +345,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   const passiveDwellMs = options.passiveDwellMs ?? 2_200;
   const scrollDwellMs = options.scrollDwellMs ?? 1_200;
   const inputDwellMs = options.inputDwellMs ?? 1_200;
-  const armDeadlineMs = options.armDeadlineMs ?? 45_000;
+  const armDeadlineMs = options.armDeadlineMs ?? V3_ARM_DEADLINE_MS;
 
   const phases: ScanPhaseRecordV3[] = [];
   const sentinelsUsed: string[] = [];

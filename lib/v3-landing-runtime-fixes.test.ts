@@ -334,6 +334,10 @@ test("the scanner reads the arm deadline default from its own module", async () 
   assert.match(scanner, /import \{ V3_ARM_DEADLINE_MS \} from "\.\/arm-deadline";/);
   assert.match(scanner, /deps\.armDeadlineMs \?\? V3_ARM_DEADLINE_MS/);
   assert.doesNotMatch(scanner, /45_?000/);
+  const armRunner = await readFile("lib/v3/scanner/run-arm.ts", "utf8");
+  assert.match(armRunner, /import \{ V3_ARM_DEADLINE_MS \} from "\.\/arm-deadline";/);
+  assert.match(armRunner, /options\.armDeadlineMs \?\? V3_ARM_DEADLINE_MS/);
+  assert.doesNotMatch(armRunner, /45_?000/);
 });
 
 // ---------------------------------------------------------------------------
