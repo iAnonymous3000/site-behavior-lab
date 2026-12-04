@@ -123,7 +123,9 @@ export function evaluateFailOnRulesV3(
       violations.push({
         rule,
         kind: "insufficient-evidence",
-        message: `Insufficient evidence to evaluate ${rule}: ${formatProbeNameV3(probeName)} was ${probe.status}${probe.reason ? ` (${formatProbeReasonV3(probe.reason)})` : ""}.`
+        // "<check name>: <status>" reads the same for singular and plural check
+        // names and keeps the capitalized name at the start of its own sentence.
+        message: `Insufficient evidence to evaluate ${rule}. ${formatProbeNameV3(probeName)}: ${probe.status}${probe.reason ? ` (${formatProbeReasonV3(probe.reason)})` : ""}.`
       });
       return true;
     }

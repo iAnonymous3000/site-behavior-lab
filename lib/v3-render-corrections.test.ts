@@ -5366,7 +5366,7 @@ test("fail-on insufficient-evidence messages use formatProbeNameV3 labels instea
   const violations = evaluateFailOnRulesV3(report, null, ["keystrokes"]);
   assert.equal(violations.length, 1);
   assert.equal(violations[0].kind, "insufficient-evidence");
-  assert.match(violations[0].message, /The typing test was partial \(/);
+  assert.match(violations[0].message, /The typing test: partial \(/);
   assert.doesNotMatch(violations[0].message, /keystrokes check was/);
 });
 

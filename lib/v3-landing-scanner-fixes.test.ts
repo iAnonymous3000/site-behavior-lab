@@ -84,3 +84,63 @@ test("a non-comparable entity diff keeps its entity lists while the comparabilit
   );
   assert.doesNotMatch(violations[0].message, /Criteo/);
 });
+
+test("every fail-on insufficient-evidence message for a check reads grammatically with no capital after a colon", () => {
+  // Each rule that reports an incomplete check, and the checks it reads.
+  const ruleProbes: [string, "keystrokes" | "cname" | "network" | "beacons" | "fingerprinting"][] = [
+    ["keystrokes", "keystrokes"],
+    ["cname", "cname"],
+    ["cname", "network"],
+    ["sgtm", "beacons"],
+    ["sgtm", "network"],
+    ["fingerprinting", "fingerprinting"],
+    ["beacon-pii", "beacons"],
+    ["beacon-pii", "network"],
+    ["third-parties>99", "network"]
+  ];
+  const statuses: { status: "partial" | "unavailable" | "skipped"; reason?: string }[] = [
+    { status: "partial", reason: "arm-deadline-exceeded" },
+    { status: "partial" },
+    { status: "unavailable", reason: "cdp-attach-failed" },
+    { status: "skipped", reason: "probe-disabled" }
+  ];
+  let checked = 0;
+  for (const [rule, probe] of ruleProbes) {
+    for (const coverage of statuses) {
+      const report = makeSyntheticReportV3();
+      report.leadArm.loadOutcome = "ok";
+      report.leadArm.summary.keystrokeLeaksCount = 0;
+      report.leadArm.fingerprinting = [];
+      report.leadArm.cnameCloaks = [];
+      report.leadArm.beacons = [];
+      report.leadArm.probes[probe] = { ...coverage };
+      const violations = evaluateFailOnRulesV3(report, null, [rule]);
+      assert.equal(violations.length, 1, `${rule} on ${probe} ${coverage.status}: ${JSON.stringify(violations)}`);
+      const message = violations[0].message;
+      assert.equal(violations[0].kind, "insufficient-evidence");
+      assert.doesNotMatch(message, / was (?:partial|unavailable|skipped)/, `no "<label> was <status>" phrasing: ${message}`);
+      assert.doesNotMatch(message, /[^.]: [A-Z]/, `no capital letter after a colon mid-sentence: ${message}`);
+      assert.match(
+        message,
+        new RegExp(`^Insufficient evidence to evaluate ${rule.replace(/[>]/g, "\\$&")}\\. [A-Z][^:]*: ${coverage.status}(?: \\([^()]+\\))?\\.$`),
+        `message shape: ${message}`
+      );
+      checked += 1;
+    }
+  }
+  assert.equal(checked, ruleProbes.length * statuses.length);
+
+  const typing = makeSyntheticReportV3();
+  typing.leadArm.probes.keystrokes = { status: "partial", reason: "arm-deadline-exceeded" };
+  assert.equal(
+    evaluateFailOnRulesV3(typing, null, ["keystrokes"])[0].message,
+    "Insufficient evidence to evaluate keystrokes. The typing test: partial (the visit reached its time limit before finishing)."
+  );
+  const beacons = makeSyntheticReportV3();
+  beacons.leadArm.beacons = [];
+  beacons.leadArm.probes.beacons = { status: "partial", reason: "arm-deadline-exceeded" };
+  assert.equal(
+    evaluateFailOnRulesV3(beacons, null, ["beacon-pii"])[0].message,
+    "Insufficient evidence to evaluate beacon-pii. Beacons: partial (the visit reached its time limit before finishing)."
+  );
+});
