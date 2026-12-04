@@ -23,6 +23,23 @@ November 16, 2026. This historical GPC comparison records August 14 visits
 and carries a reviewed clarification; it does not describe Wikipedia's
 current behavior.*
 
+## Quick start
+
+**In the browser.** Open [sitebehavior.org](https://sitebehavior.org), paste a
+public URL, and read the report.
+
+**From a clone.** With Node.js 26.14.0 and npm 11.21.3:
+
+```sh
+npm ci
+npx playwright install chromium
+node bin/sbl.mjs scan https://example.org
+```
+
+That prints a Markdown summary of one visit. [The command line](#the-command-line)
+and [Use it in CI](#use-it-in-ci) list the options, and
+[Run it locally](#run-it-locally) starts the web app.
+
 ## What a report proves, and what it does not
 
 - **One visit, not the site.** A report is what one automated Chromium visit
@@ -37,12 +54,14 @@ current behavior.*
   in the top frame only; IndexedDB and Cache Storage are not read. The input
   probe does not scroll to offscreen fields. The service catalog is a curated,
   US-biased list, not an inventory.
-- **A live scan's default visit does not scroll.** Live scans on `main`
-  default to ScanReport v3 (`POST /api/v3/scan`), which supports optional
-  bounded scroll-phase observation within the v3 arm; the legacy v1/v2
-  `POST /api/scan` route, along with its ephemeral after-scrolling check and
-  connection-inspection visit, has been retired (`410 Gone`). Historical
-  v1/v2 reports under `public/reports/` never scrolled.
+- **A live scan's default visit scrolls once, in three steps.** Live scans on
+  `main` default to ScanReport v3 (`POST /api/v3/scan`). Unless the request
+  sets `scrollCheck` to `false`, each arm scrolls by script to 35, 70 and 100
+  percent of the page height after the passive load and records the traffic
+  that follows under its own `scroll-interaction` phase. Historical v1/v2
+  reports under `public/reports/` never scrolled, and the legacy
+  `POST /api/scan` route, with its separate after-scrolling check and
+  connection-inspection visit, has been retired (`410 Gone`).
 - **A failed or challenged load is not a clean result.** Sites that refuse
   undisguised automated browsers are reported as refusals, never evaded.
 - **No detector accuracy is published.** No claim-bearing detector has an
@@ -76,11 +95,14 @@ whether a test enforces it against the scanner source or it rests on review.
 |---|---|
 | **Understand a visit** | Follow findings into the request log, browser signals, and coverage details. Export JSON, an evidence bundle with CSV, or a printable PDF. |
 | **Compare conditions** | Paired GPC, consent-choice, or Brave Shields simulation visits, with the intervention and visit order disclosed. |
+| **Automate it** | [Command line](#the-command-line) · [GitHub Action](#use-it-in-ci) |
 | **Run your own instance** | [Local setup](#run-it-locally) · [Self-hosting](#self-host) |
 | **Check or contribute** | [Verify a report](#verify-a-report) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) |
 
 **Version.** `0.6.0` is the current release, tagged
 [`v0.6.0`](https://github.com/iAnonymous3000/site-behavior-lab/tree/v0.6.0).
+`package.json` and `release-policy.json` already carry `1.0.0-rc.1`, which is
+declared and not yet tagged, so it is not a release.
 This README describes `main`, which the public instance follows. `main` is
 ahead of that tag: ScanReport v3 (`POST /api/v3/scan`, `/v3/reports/:id`) is
 now the default live scan path while legacy `POST /api/scan` is retired
@@ -133,9 +155,10 @@ redacted v3 seed snapshots under `public/v3/` via
 `.github/workflows/seed-v3-corpus.yml`. The committed historical corpus under
 `public/reports/` stays read-only and continues to drive `/reports/:id/`, the
 directory, per-site history, category pages, and corpus percentiles. Each
-committed historical publication is appended to a transparency log whose head
-is anchored with OpenTimestamps through a weekly proposal that a maintainer
-merges.
+committed historical publication is appended to a transparency log. A
+maintainer anchors its head with OpenTimestamps by hand
+(`npm run transparency:log:anchor`). The workflow that proposed an anchor
+every week was removed in commit `2bffb6d1`, so no anchor is scheduled.
 
 ## Limits you should know before depending on it
 
@@ -334,9 +357,10 @@ Send a live v3 scan:
 
 - `POST /api/v3/scan` with a JSON body of `url`, `device` (`desktop` or
   `mobile`), optional `gpcEnabled`, `shieldsMode` (`off`, `standard`,
-  `aggressive`), `consentMode` (`observe`, `accept-all`, `reject-all`), and
-  optional `comparisons` (`shields-standard`, `shields-aggressive`, `gpc`,
-  `consent-accept`, `consent-reject`).
+  `aggressive`), `consentMode` (`observe`, `accept-all`, `reject-all`),
+  optional `scrollCheck`, `activeInputProbe` and `policyCheck` (each runs
+  unless set to `false`), and optional `comparisons` (`shields-standard`,
+  `shields-aggressive`, `gpc`, `consent-accept`, `consent-reject`).
 - Returns synchronous JSON with `reportId`, `sharePath` (`/v3/reports/:id`),
   `apiPath` (`/api/v3/reports/:id`), `pdfPath` (`/api/v3/reports/:id/pdf`), and
   the redacted `report`.
@@ -373,6 +397,50 @@ Other routes:
 - `GET /api/health` reports readiness, the build commit, and the effective
   state of every producer flag.
 
+## The command line
+
+`bin/sbl.mjs` runs the v3 scanner from a clone. It compiles itself into
+`.unit-test-dist/` on first use, so do not run it beside `npm run test:unit`
+in one checkout.
+
+| Command | What it does |
+|---|---|
+| `node bin/sbl.mjs scan <url>` | One visit, printed as Markdown. `--format json` or `--format sarif` changes the output, `--save-report <path>` keeps the ScanReport v3 JSON, and `--compare shields-standard,gpc` adds comparison arms. |
+| `node bin/sbl.mjs diff <before.json> <after.json>` | Compares two saved reports. |
+| `node bin/sbl.mjs summary <report.json>` | Prints the Markdown summary of a saved report. |
+| `node bin/sbl.mjs verify <report.json>` | Validates a saved report and prints its SHA-256, optionally against `--expected-sha256` or `--manifest`. |
+| `node bin/sbl.mjs catalog [query]` | Searches the v3 entity catalog. |
+
+`--fail-on` turns a scan into a gate. It takes a comma-separated list from
+`keystrokes`, `cname`, `sgtm`, `fingerprinting`, `beacon-pii`,
+`third-parties>20`, `new-entities` and `regressions`. Exit code 0 is a pass, 1
+an invocation or runtime error, 2 a failed gate or a confirmed regression, and
+3 a check that lacked the evidence to decide. `node bin/sbl.mjs --help` lists
+every option. Like the hosted scanner, the CLI refuses local and private
+network targets; `--allow-loopback` permits a staging server on `127.0.0.1`.
+
+## Use it in CI
+
+`action.yml` wraps the CLI as a composite GitHub Action. It installs the
+pinned Node runtime and Chromium, scans one URL, writes SARIF and the redacted
+report, and fails the job when a `fail-on` gate fires.
+
+```yaml
+- uses: iAnonymous3000/site-behavior-lab@<full commit SHA>
+  with:
+    url: https://staging.example.org
+    compare: shields-standard,gpc
+    fail-on: keystrokes,cname
+```
+
+Inputs: `url` (required), `device`, `region`, `compare`, `baseline`,
+`fail-on`, `fail-on-insufficient-evidence`, `sarif-output`, `report-output`
+and `allow-loopback`. Outputs: `report-path`, `sarif-path`,
+`baseline-comparability` and `outcome` (`pass`, `policy-violation`,
+`insufficient-evidence` or `error`). No release tag contains the Action yet,
+so pin a commit SHA from `main`; its inputs may change before a tagged
+release.
+
 ## Verify a report
 
 1. Run the verifier with the report ID:
@@ -396,8 +464,16 @@ carries the wire digest, not the evidence.
 
 ## Measurement identity
 
-Every r2 report records the exact instrument it was measured with. The base
-Node methodology is
+A v3 report, which is what a live scan produces, records its instrument in
+`provenance`: the scanner version (`scannerVersion`), the build commit, the
+Chromium and Playwright versions, the `adblock` engine version, the digest of
+the filter-list snapshot (`filterListsDigest`) and the digest of the v3 entity
+catalog in `lib/v3/entity-catalog.ts` (`entityCatalogDigest`), with the egress
+region, locale and timezone of the visit.
+
+The rest of this section describes the historical v1/v2 corpus. Every r2
+report records the exact instrument it was measured with. The base Node
+methodology is
 `shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`,
 and production r2 reports extend it with the phase-kernel, boundary-state,
 consent, resource-budget, proxy-traffic, service-worker-block,
@@ -407,12 +483,12 @@ recorded verbatim in `provenance.methodologyVersion`. Each detector's version
 and the detector registry are recorded too. The Shields simulation uses the
 `adblock` Rust crate compiled to WASM from `tools/adblock-wasm/`, over a
 pinned snapshot of Brave's default lists whose manifest digest is part of the
-identity. The curated service catalog is `lib/tracker-catalog.ts`, versioned
-by digest. Corpus statistics keep a separate cohort for every exact
-combination of schema, methodology, catalog, taxonomy, metric contract,
-producer, and requested GPC state, so a value is never compared across
-instruments. Changing any of these is a measurement identity change and
-follows `RELEASE.md`, not a routine edit.
+identity. The curated service catalog for those reports is
+`lib/tracker-catalog.ts`, versioned by digest. Corpus statistics keep a
+separate cohort for every exact combination of schema, methodology, catalog,
+taxonomy, metric contract, producer, and requested GPC state, so a value is
+never compared across instruments. Changing any of these is a measurement
+identity change and follows `RELEASE.md`, not a routine edit.
 
 ## Where the details live
 

@@ -639,6 +639,30 @@ function readdirRecursive(dir: string): string[] {
   );
 }
 
+/**
+ * The README names the toolchain twice, in Quick start and in Run it locally.
+ * Only CONTRIBUTING.md was held to package.json, so a pin could move and
+ * leave either README line telling a reader to install the previous Node.
+ * The Quick start line was written at 24.14.1 on the day the pin moved to
+ * 26.14.0, and nothing would have said so.
+ */
+test("every Node.js and npm version the README states is the pinned one", () => {
+  const engines = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).engines as {
+    node: string;
+    npm: string;
+  };
+  assert.match(engines.node, /^\d+\.\d+\.\d+$/, "package.json no longer pins an exact Node version");
+  assert.match(engines.npm, /^\d+\.\d+\.\d+$/, "package.json no longer pins an exact npm version");
+
+  const nodeVersions = [...readme.matchAll(/\bNode\.js (\d+\.\d+\.\d+)/g)].map((match) => match[1]);
+  const npmVersions = [...readme.matchAll(/\bnpm (\d+\.\d+\.\d+)/g)].map((match) => match[1]);
+  // If the README stops stating them, the comparison below passes on nothing.
+  assert.ok(nodeVersions.length >= 2, "the README no longer states the Node version in both places");
+  assert.ok(npmVersions.length >= 2, "the README no longer states the npm version in both places");
+  assert.deepEqual([...new Set(nodeVersions)], [engines.node], "the README states a Node version package.json does not pin");
+  assert.deepEqual([...new Set(npmVersions)], [engines.npm], "the README states an npm version package.json does not pin");
+});
+
 test("the corrections ledger's invariants say a clarification never lifts a correction", () => {
   // The ledger model keeps a disposition that is not active standing once
   // published; a later active event is a clarification beside it.

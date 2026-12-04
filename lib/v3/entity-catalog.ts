@@ -2,7 +2,7 @@
  * Expanded global multi-region entity catalog & corporate ownership graph for
  * Site Behavior Lab v3.
  *
- * Covers 160+ entities across US, EU/UK, APAC (CN/JP/KR/IN/SEA), RU, LATAM,
+ * Covers entities across US, EU/UK, APAC (CN/JP/KR/IN/SEA), RU, LATAM,
  * and global infrastructure with explicit parent-organization rollups,
  * functional categories, and server-side tagging signatures.
  */
