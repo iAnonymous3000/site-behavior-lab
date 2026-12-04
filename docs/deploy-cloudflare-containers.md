@@ -767,7 +767,8 @@ For a hosted readback, do not run the local command and then submit its hash
 to Actions. Create the protected `release-evidence` environment, configure its
 `CLOUDFLARE_ACCOUNT_ID` variable and scoped read-only
 `CLOUDFLARE_R2_LIFECYCLE_READ_TOKEN` secret, then dispatch
-`.github/workflows/r2-lifecycle-evidence.yml` from `main`. Its fixed
+`.github/workflows/r2-lifecycle-evidence.yml` from `main` (that workflow was
+removed in commit `2bffb6d1`, so this step cannot run until it is restored). Its fixed
 GitHub-hosted job calls the API producer directly and uploads exactly
 `receipt.json` as
 `site-behavior-r2-lifecycle-evidence-<run-id>-<run-attempt>`. The research

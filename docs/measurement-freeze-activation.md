@@ -8,8 +8,8 @@ claim-affecting publishers that already honor it, but the variable cannot prove
 which `main` commit was current, whether the controlled r2 lane was configured,
 or whether an already-validated automation proposal was still open.
 
-`.github/workflows/activate-measurement-freeze.yml` is the read-only activation
-ceremony for those facts. It is manual and has only `contents: read`,
+`.github/workflows/activate-measurement-freeze.yml`, removed in commit
+`2bffb6d1`, was the read-only activation ceremony for those facts. It is manual and has only `contents: read`,
 `pull-requests: read`, and `actions: read`. It cannot set the variable, push a
 branch, merge a proposal, or publish corpus bytes.
 
@@ -221,9 +221,11 @@ node scripts/validate-measurement-freeze-activation-receipt.mjs \
 
 That structural invocation is what the activation workflow can run before its
 artifact exists. A trusted host validating an already-completed activation
-must also prove artifact authenticity:
+must also prove artifact authenticity. Both workflows the command names were
+removed, in commits `2bffb6d1` and `90e4556b`:
 
 ```sh
+# Both workflows named below were removed, in commits 2bffb6d1 and 90e4556b.
 GITHUB_TOKEN=<read-only-token> \
 node scripts/validate-measurement-freeze-activation-receipt.mjs \
   --receipt /path/to/measurement-freeze-activation-receipt.json \
@@ -269,9 +271,11 @@ context-digest-mismatched inputs all fail. Both modes apply the same identity
 and byte checks.
 
 When validating in the exact candidate checkout, additionally bind both
-workflow digests:
+workflow digests (both workflows were removed, in commits `2bffb6d1` and
+`90e4556b`):
 
 ```sh
+# Both workflows named below were removed, in commits 2bffb6d1 and 90e4556b.
 node scripts/validate-measurement-freeze-activation-receipt.mjs \
   --receipt /path/to/measurement-freeze-activation-receipt.json \
   --candidate <40-character-candidate-sha> \

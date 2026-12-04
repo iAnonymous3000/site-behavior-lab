@@ -212,8 +212,9 @@ fail there. For the two exclusion rows "keeps the row" is true under every
 set, because they have nothing to judge, so their faults are all the evidence
 there is that they can fail.
 No committed artifact records the result. The unit tests do not run the
-script: it needs TLC. The workflow `tla-checks.yml` runs it on every push to
-`main`, and its receipt keeps the script's exit status and last line.
+script: it needs TLC. The workflow `tla-checks.yml` ran it on every push to
+`main` until it was removed in commit `2bffb6d1`, and its receipt kept the
+script's exit status and last line.
 
 Three terms are named in the term sets and never produced: `pausedAtReadout`,
 `diedPaused` and `ownerUnscoped`. No operator of the specification returns

@@ -25,8 +25,8 @@ against infrastructure that does not exist yet. That fallback is never silent:
 the preflight emits a workflow `::warning::` annotation, writes a
 "scheduled fallback" line into the run summary, and the publish job commits it
 as "Add scheduled v1 fallback scan reports". `scan.yml` (single-site
-repository_dispatch) has no scheduled cadence to protect and stays
-unconditionally r2 for automated events.
+repository_dispatch, removed in commit `2bffb6d1`) had no scheduled cadence to
+protect and stayed unconditionally r2 for automated events.
 
 GitHub-hosted runners expose their platform but do not provide a stable,
 verifiable outbound region. ScanReport r2 treats an unrecorded egress region as
@@ -229,12 +229,14 @@ be literally true; registration must be ephemeral, job-scoped, for exactly
 `iAnonymous3000/site-behavior-lab`, and include the declared runner label; and
 the provisioning, successful job, destruction, absence verification, and
 recording timestamps must be ordered. Receipt version 3 binds the exact
-`scan-featured.yml` run to its lowercase source SHA, r2/`ci-workflow`
+`scan-featured.yml` run (that workflow was removed in commit `90e4556b`) to its lowercase source SHA, r2/`ci-workflow`
 provenance, one of the two committed collection catalogs, the acquisition job,
 the immutable publication artifact, and a separate hosted destruction
 readback. Version 2 receipts remain readable for historical diagnosis but are
 release-ineligible. Version 3 exposes only domain-separated SHA-256 references
-for the runner label, host image, registration labels, and NAT identity:
+for the runner label, host image, registration labels, and NAT identity. Both
+workflows the example below names were removed, in commits `90e4556b` and
+`2bffb6d1`:
 
 ```json
 {

@@ -74,7 +74,8 @@ The unit tests have no Java. So each specification has two halves:
 
 In the unit tests, and so in the required CI run, TLC's side of every
 comparison is the committed export. A workflow of its own,
-`.github/workflows/tla-checks.yml`, runs TLC on a hosted runner:
+`.github/workflows/tla-checks.yml`, ran TLC on a hosted runner until it was
+removed in commit `2bffb6d1`:
 
 - On every push to `main`: the hold export with `--check`, and the hold
   specification's seeded faults.

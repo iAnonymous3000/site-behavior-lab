@@ -1009,13 +1009,15 @@ still in the tree. The list is kept as the freeze's designed behavior.
 - `update-brave-lists` skips its refresh (a mid-epoch filter change would move
   the Shields methodology identity under collected evidence).
 - `dependabot-bookkeeping` skips its manifest regeneration.
-- `scan.yml` still runs the requested scan and uploads its bounded artifact,
-  but the publish job is gated off, so no ad-hoc report can join the corpus.
+- `scan.yml`, removed in commit `2bffb6d1`, ran the requested scan and
+  uploaded its bounded artifact, but the publish job was gated off, so no
+  ad-hoc report could join the corpus.
 - `scan-featured` keeps running ONLY as the controlled r2 collection lane; the
   shared preflight refuses both frozen-v1 lanes (the scheduled fallback and
   the manual compatibility dispatch) while the freeze is set, and the r2 run's
   step summary discloses that it executed inside a freeze.
-- `production-health` and `scanner-fidelity` are observers and keep running.
+- `production-health` is an observer and keeps running. `scanner-fidelity`,
+  also an observer, was removed in commit `2bffb6d1`.
 
 Each quiesced workflow runs a loud `Measurement freeze notice` job instead of
 skipping silently. The variable is read at run start; flipping it does not
@@ -1095,7 +1097,8 @@ is not a release evidence producer. Dispatch `aa-study.yml` from protected
 `main` only after the freeze is active. It runs the complete preregistered
 frame in one unsharded controlled-runner job and uses an even repetition count
 with deterministic AB/BA alternation for comparison studies. After that run
-has concluded successfully, `archive-aa-study.yml` independently reads back
+has concluded successfully, `archive-aa-study.yml` (removed in commit
+`2bffb6d1`) independently reads back
 the exact run attempt and artifact digest, verifies the frozen candidate and
 frame, and signs a canonical producer receipt on a hosted runner. Its separate
 write-capable job verifies the Sigstore bundle before opening the
@@ -1113,8 +1116,9 @@ including a preregistration or target frame. An A/A preregistration can
 therefore bind that identity digest without forming a circular
 preregistration-to-manifest hash.
 
-The variable also quiesces only this repository's Dependabot bookkeeping, not
-GitHub's core Dependabot service. Until a later code-enforced Dependabot pause
+The variable also quiesced only this repository's Dependabot bookkeeping,
+which was removed in commit `2bffb6d1`, never GitHub's core Dependabot
+service. Until a later code-enforced Dependabot pause
 exists, no `dependabot/*` PR may be merged while the freeze is active. Leave
 new dependency proposals unmerged (or close them) until the epoch ends; a
 dependency-manifest change would move a claim-affecting candidate input.

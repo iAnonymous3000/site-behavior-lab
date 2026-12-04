@@ -241,7 +241,8 @@ After proposing the artifact's exact `receipt.json` bytes at
 `research/ops-evidence/waf-ceilings.json`, archive the source run with the
 `waf-ceilings` profile in `Archive Hosted Evidence`. Its only source role is
 `provider-capture`, its trusted workflow is
-`.github/workflows/waf-ceiling-evidence.yml`, and its selected artifact must be
+`.github/workflows/waf-ceiling-evidence.yml` (removed in commit `2bffb6d1`),
+and its selected artifact must be
 the exact `site-behavior-waf-ceiling-evidence-<run_id>-<run_attempt>` artifact.
 Release readiness accepts the WAF receipt only when this authenticated archive
 is digest-enumerated by the measurement carrier.
@@ -456,6 +457,8 @@ the two privacy-safe files, and compares the receipt digest before and after
 the create-only copy:
 
 ```bash
+# staging-teardown-evidence.yml, the workflow this block checks the run of,
+# was removed in commit 2bffb6d1; the block is kept as the record.
 set -euo pipefail
 umask 077
 TEARDOWN_RUN_ID='<successful-run-id>'
@@ -648,6 +651,9 @@ After selecting `C`, dispatch the `staging-teardown` profile from protected
 original teardown run, not the later subject commit or an all-absent rerun:
 
 ```bash
+# staging-teardown-evidence.yml and archive-hosted-evidence.yml were both
+# removed in commit 2bffb6d1, so this dispatch no longer runs; it is kept as
+# the record of the procedure.
 (
 set -euo pipefail
 : "${TEARDOWN_SUBJECT_COMMIT:?record the protected-main subject introduction first}"
@@ -802,8 +808,10 @@ aggregate request-duration ceiling, and non-provider reserve are
 `STAGING_TEARDOWN_PROVIDER_WORST_CASE_MILLISECONDS`, and
 `STAGING_TEARDOWN_WORKFLOW_NON_PROVIDER_RESERVE_MILLISECONDS` in
 `scripts/staging-teardown-provider-adapters.mjs`. The committed
-`timeout-minutes` in `.github/workflows/staging-teardown-evidence.yml` must
-cover their checked sum; the durable-producer tests enforce that relationship.
+`timeout-minutes` in `.github/workflows/staging-teardown-evidence.yml`
+(removed in commit `2bffb6d1`) had to
+cover their checked sum. A durable-producer test reads that workflow file to
+check it, so the test cannot pass while the workflow is absent.
 No copied timeout or request total in this runbook overrides those source
 constants. An object key with a
 `.` or `..` path segment is refused before inventory; other reserved and

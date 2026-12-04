@@ -106,7 +106,8 @@ about a single site. Committed studies live under
 `evaluation.json`.
 
 Release-grade collection is deliberately separate from the scheduled
-scanner-fidelity smoke. Dispatch `.github/workflows/aa-study.yml` on `main`
+scanner-fidelity smoke. Dispatch `.github/workflows/aa-study.yml` (removed in
+commit `2bffb6d1`) on `main`
 with the candidate-resident study id and frozen candidate SHA. Its hosted
 preflight verifies the candidate inputs, activated freeze, controlled egress,
 and exactly one freeze-attested online runner. One self-hosted job then runs
@@ -115,7 +116,7 @@ private deterministic AB/BA schedule directly into the scan executor; the
 public scan API retains its ordinary randomized behavior.
 
 Only after that producer run concludes successfully does
-`.github/workflows/archive-aa-study.yml` run. A fresh hosted job reads back the
+`.github/workflows/archive-aa-study.yml` (removed in commit `2bffb6d1`) run. A fresh hosted job reads back the
 exact run attempt and artifact metadata, verifies the archive digest,
 candidate/frame bytes, complete attempt set, evaluation, runner and egress
 bindings, and creates `producer-receipt.json`. The hosted attestation authority

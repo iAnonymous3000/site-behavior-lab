@@ -122,7 +122,8 @@ adopted, with the custody machinery REUSED rather than restated:
   `fetchAuthenticatedCalibrationLabelCommitments`, which takes the producer
   workflow it accepts as an explicit `expectedWorkflowPath` that defaults to
   v3. The pilot's `npm run calibration:v4-fetch-commitments` passes the
-  pilot workflow, `.github/workflows/calibration-v4-pilot-commitment.yml`, so
+  pilot workflow, `.github/workflows/calibration-v4-pilot-commitment.yml`
+  (removed in commit `2bffb6d1`), so
   a v3 record cannot pass as a pilot record or the reverse;
   `revealAuthenticatedV4LabelBatches` composes the custody rules
   EXTRACTED from the v3 assembly (roster custody record, commitment-set

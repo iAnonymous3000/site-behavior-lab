@@ -592,7 +592,7 @@ follow **Preserve the hosted receipt and archive it after `C`** in
 safe artifact, copy its `receipt.json` bytes unchanged to
 `research/ops-evidence/staging-teardown.json`, verify the copied digest, and
 commit that subject through normal review. Only after `C` is selected, dispatch
-`archive-hosted-evidence.yml` with profile `staging-teardown` and exactly one
+`archive-hosted-evidence.yml` (removed in commit `2bffb6d1`) with profile `staging-teardown` and exactly one
 `provider-capture` source naming the original run and artifact. Merge only the
 generated append-only archive proposal, and digest-enumerate every archive byte
 in the measurement-candidate binding. The sanitized manifest stays inside the
@@ -661,6 +661,9 @@ Below 24 hours always fails and cannot be waived.
 Run the four non-restart exercises once while protected `main` is still the
 exact durable-enabled deployment commit:
 
+`durable-soak-exercises.yml` was removed in commit `2bffb6d1`, so this
+dispatch no longer runs; the command is kept as the record of the procedure.
+
 ```bash
 gh workflow run durable-soak-exercises.yml \
   --ref main \
@@ -680,12 +683,14 @@ the cancellation readback proves that production did not converge to another
 build during the exercise. The dedicated restart workflow remains the only
 accepted proof of the fifth behavior.
 
-At soak end, dispatch `durable-soak-monitor.yml` for the exact window and
+At soak end, dispatch `durable-soak-monitor.yml` (removed in commit
+`2bffb6d1`) for the exact window and
 restart artifact. The durable-soak attestation must bind its recomputed
 `ledgerSha256` and exactly three
 `github-actions-run:<id>:artifact-sha256:<digest>` references in this order:
 monitor, restart, exercises. Archive that subject with the same three ordered
-source roles through `archive-hosted-evidence.yml`. Candidate and release
+source roles through `archive-hosted-evidence.yml` (removed in commit
+`2bffb6d1`). Candidate and release
 verification reject an absent/extra role, an expired or unauthenticated
 artifact, a source commit other than the durable deployment, an exercise
 session outside the ledger window or Actions job, any changed deployment/config

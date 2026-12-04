@@ -47,9 +47,9 @@ const REMOVED_WORKFLOWS: Readonly<Record<string, string>> = {
   "waf-ceiling-evidence.yml": "2bffb6d1"
 };
 
-/** A document may keep describing a removed workflow only if it says so. */
+/** A document may keep describing a removed workflow only where it says so. */
 const SAYS_REMOVED = /\b(?:removed|deleted|retired|no longer)\b/i;
-/** How far from a mention of the name that statement may sit. */
+/** How far from each mention of the name that statement may sit. */
 const REMOVAL_WINDOW_CHARACTERS = 320;
 
 function markdownFilesUnder(directory: string): string[] {
@@ -93,12 +93,42 @@ function mentionsOf(document: string, workflow: string): number[] {
   return [...document.matchAll(pattern)].map((match) => match.index);
 }
 
+/**
+ * Where the fenced code block holding `index` opens, or undefined outside one.
+ * A block cannot carry prose, so a statement just before its opening fence
+ * speaks for every line in it, as one before a long JSON example does.
+ */
+function openingFenceBefore(document: string, index: number): number | undefined {
+  let open: number | undefined;
+  for (const fence of document.matchAll(/^ {0,3}```/gm)) {
+    if (fence.index >= index) break;
+    open = open === undefined ? fence.index : undefined;
+  }
+  return open;
+}
+
+/**
+ * Every mention needs the statement near it. One banner at the top of a file
+ * once excused a present-tense "runs daily" further down the same file,
+ * because a single marked mention was enough. A mention inside a fenced code
+ * block may instead have the statement just before the block's opening fence.
+ */
+function mentionsNotSaidRemoved(document: string, workflow: string): number[] {
+  const near = (from: number, to: number) =>
+    SAYS_REMOVED.test(document.slice(Math.max(0, from - REMOVAL_WINDOW_CHARACTERS), to + REMOVAL_WINDOW_CHARACTERS));
+  return mentionsOf(document, workflow).filter((index) => {
+    if (near(index, index + workflow.length)) return false;
+    const fence = openingFenceBefore(document, index);
+    return fence === undefined || !near(fence, fence);
+  });
+}
+
 function saysItWasRemoved(document: string, workflow: string): boolean {
-  return mentionsOf(document, workflow).some((index) =>
-    SAYS_REMOVED.test(
-      document.slice(Math.max(0, index - REMOVAL_WINDOW_CHARACTERS), index + workflow.length + REMOVAL_WINDOW_CHARACTERS)
-    )
-  );
+  return mentionsOf(document, workflow).length > 0 && mentionsNotSaidRemoved(document, workflow).length === 0;
+}
+
+function lineOf(document: string, index: number): number {
+  return document.slice(0, index).split("\n").length;
 }
 
 /** The problems one document has, as sentences a maintainer can act on. */
@@ -111,10 +141,11 @@ function problemsIn(file: string, document: string, workflowExists: (name: strin
     );
   }
   for (const [workflow, commit] of Object.entries(REMOVED_WORKFLOWS)) {
-    if (mentionsOf(document, workflow).length === 0 || saysItWasRemoved(document, workflow)) continue;
-    problems.push(
-      `${file} describes ${workflow} without saying it was removed (commit ${commit}). Say so within ${REMOVAL_WINDOW_CHARACTERS} characters of one mention.`
-    );
+    for (const index of mentionsNotSaidRemoved(document, workflow)) {
+      problems.push(
+        `${file}:${lineOf(document, index)} describes ${workflow} without saying it was removed (commit ${commit}). Say so within ${REMOVAL_WINDOW_CHARACTERS} characters of this mention.`
+      );
+    }
   }
   return problems;
 }
@@ -185,4 +216,20 @@ test("the guard fires on the sentences that were wrong, and accepts a stated rem
   // The statement has to sit near a mention, not somewhere else in the file.
   const farAway = `\`tla-checks.yml\` runs TLC.${" filler".repeat(120)} Another thing was removed.`;
   assert.equal(problemsIn("fixture.md", farAway, exists).length, 1);
+  // A banner near one mention does not excuse a present-tense mention further
+  // down: docs/operations.md said "runs daily" under such a banner.
+  const bannerThenSchedule = `\`scanner-fidelity.yml\` was removed in commit \`2bffb6d1\`.${" filler".repeat(120)} \`scanner-fidelity.yml\` runs daily at 04:35 UTC.`;
+  assert.equal(problemsIn("fixture.md", bannerThenSchedule, exists).length, 1);
+  // Inside a fenced block, a statement just before the opening fence counts;
+  // without one, a mention deep in the block does not pass.
+  const block = (before: string) =>
+    `${before}\n\n\`\`\`json\n${'  "filler": 1,\n'.repeat(40)}  "workflow": ".github/workflows/runner-destruction-evidence.yml"\n\`\`\`\n`;
+  assert.deepEqual(problemsIn("fixture.md", block("The workflow below was removed in commit `2bffb6d1`."), exists), []);
+  assert.equal(problemsIn("fixture.md", block("An example receipt:"), exists).length, 1);
+  // A statement before an earlier, closed block does not reach a later block.
+  const twoBlocks = `Removed workflows below.\n\n\`\`\`sh\necho one\n\`\`\`\n${"filler line\n".repeat(40)}\n\`\`\`sh\n${"x\n".repeat(5)}gh workflow run aa-study.yml\n\`\`\`\n`;
+  assert.equal(problemsIn("fixture.md", twoBlocks, exists).length, 1);
+  // Two marked mentions pass.
+  const bothMarked = `\`scanner-fidelity.yml\` was removed.${" filler".repeat(120)} \`scanner-fidelity.yml\` ran daily until it was removed.`;
+  assert.deepEqual(problemsIn("fixture.md", bothMarked, exists), []);
 });

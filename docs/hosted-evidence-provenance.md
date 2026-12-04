@@ -40,7 +40,7 @@ individual limits. Artifact redirects never receive the GitHub API token.
 
 | Profile | Authenticated sources |
 |---|---|
-| `controlled-publication` | Trusted `scan-featured.yml` publisher plus exact publication manifest and receipt |
+| `controlled-publication` | Trusted `scan-featured.yml` publisher (removed in commit `90e4556b`) plus exact publication manifest and receipt |
 | `runner-destruction` | Controlled collection artifact and a separate hosted provider absence readback |
 | `durable-transition` | Exact-SHA CI attestation artifact, promotion job, and clean durable-enabled Production Health artifact |
 | `durable-soak` | Authenticated hourly deep-health ledger spanning at least 24 hours with no gap over 90 minutes, a provider runtime transition with second-attempt recovery, and a distinct fixed-target exercise artifact proving normal completion, cancellation, completed-report recovery, and duplicate prevention |
@@ -77,7 +77,8 @@ IDs are never public: the capture adapter emits only domain-separated
 digests.
 
 The remaining four behaviors also have a distinct source. The
-`durable-soak-exercises.yml` workflow runs on a GitHub-hosted runner from the
+`durable-soak-exercises.yml` workflow, removed in commit `2bffb6d1`, ran on a
+GitHub-hosted runner from the
 exact durable deployment commit and accepts only that commit as its dispatch
 input. It has no evidence or receipt input. Using the production synthetic
 credential and fixed IANA/W3C targets, it derives a canonical artifact from

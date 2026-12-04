@@ -292,7 +292,8 @@ envelopes travel.
 A sealed envelope on a reviewer's machine is not evidence yet. Each reviewer
 turns theirs into one authenticated commitment by dispatching the hosted
 `Calibration v4 Pilot Commitment` workflow
-(.github/workflows/calibration-v4-pilot-commitment.yml) themselves, signed in
+(.github/workflows/calibration-v4-pilot-commitment.yml, removed in commit
+`2bffb6d1`) themselves, signed in
 as the login they sealed under. The workflow reads the frame, its tasks,
 `pilot-carrier.txt`, the sealing public key, and the approval from main as it
 stands at dispatch, never from the reviewer's commit. The reviewer's commit
@@ -307,6 +308,9 @@ repository. The workflow resolves `source_ref` inside its own clone of this
 repository, so a commit that exists only in a fork cannot be found.
 Dispatching needs write access to the repository, and so does the push. Then
 dispatch from main:
+
+The workflow below was removed in commit `2bffb6d1`, so this dispatch no
+longer runs; the commands are kept as the record of the procedure.
 
 ```bash
 git switch -c pilot-envelope-<their-github-login>
