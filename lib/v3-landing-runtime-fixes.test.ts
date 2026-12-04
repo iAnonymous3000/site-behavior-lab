@@ -173,7 +173,7 @@ test("the comparison limits, count and price are one contract", () => {
   );
 });
 
-test("the production Worker refuses a public scan with too many comparison arms before Siteverify, the quota and the container", { timeout: 60_000 }, async () => {
+test("the production Worker refuses a scan with too many comparison arms before Siteverify, the quota and the container", { timeout: 60_000 }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-comparison-limit-"));
   const siteverifyCalls: string[] = [];
   let mf: Miniflare | undefined;
@@ -227,6 +227,39 @@ test("the production Worker refuses a public scan with too many comparison arms 
     assert.equal(admitted.status, 200);
     await admitted.text();
     assert.deepEqual(await state(), { forwarded: ["/api/v3/scan"], clientMinuteCharges: [3] });
+    assert.equal(siteverifyCalls.length, 1);
+
+    // With an operator key configured the route allows four arms, and the
+    // edge holds the same line after the access check.
+    const operatorScan = (comparisons: unknown[], key: string) =>
+      mf!.dispatchFetch("https://scanner.invalid/api/v3/scan", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "cf-connecting-ip": "203.0.113.21",
+          "x-harness-operator-key": "1",
+          authorization: `Bearer ${key}`
+        },
+        body: JSON.stringify({ url: "https://example.org/", comparisons })
+      });
+    const allFive = ["gpc", "shields-standard", "shields-aggressive", "consent-accept", "consent-reject"];
+    const operatorKey = "harness-operator-key-0123456789abcdef";
+    const wrongKey = await operatorScan(allFive, "not-the-operator-key-0123456789");
+    assert.equal(wrongKey.status, 401, "the access check still comes first");
+    await wrongKey.text();
+    const overOperatorLimit = await operatorScan(allFive, operatorKey);
+    assert.equal(overOperatorLimit.status, 400);
+    assert.deepEqual(await overOperatorLimit.json(), {
+      ok: false,
+      error: "At most 4 comparison arms may be requested per scan.",
+      cause: "request-rejected"
+    });
+    assert.deepEqual(await state(), { forwarded: ["/api/v3/scan"], clientMinuteCharges: [3] });
+    const operatorFour = await operatorScan(allFive.slice(0, 4), operatorKey);
+    assert.equal(operatorFour.status, 200);
+    await operatorFour.text();
+    // Forwarded, with no edge charge: Node's own limiter prices operator scans.
+    assert.deepEqual(await state(), { forwarded: ["/api/v3/scan", "/api/v3/scan"], clientMinuteCharges: [3] });
     assert.equal(siteverifyCalls.length, 1);
   } finally {
     await mf?.dispose();
@@ -295,7 +328,7 @@ test("a failure before the deadline, or after the caller's own abort, keeps its 
   assert.equal(toPublicError(aborted).status, 500);
 });
 
-test("the arm deadline default is written once and the scanner reads it", async () => {
+test("the scanner reads the arm deadline default from its own module", async () => {
   assert.equal(V3_ARM_DEADLINE_MS, 45_000);
   const scanner = await readFile("lib/v3/scanner/index.ts", "utf8");
   assert.match(scanner, /import \{ V3_ARM_DEADLINE_MS \} from "\.\/arm-deadline";/);

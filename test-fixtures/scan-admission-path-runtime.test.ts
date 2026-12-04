@@ -76,6 +76,10 @@ export class ScanAdmissionPathHarness extends DurableObject {
 // carrying this header reaches the Worker without one, which is the only way
 // to show what the Worker does when its edge named no client.
 const NO_CLIENT_ADDRESS_HEADER = "x-harness-no-client-address";
+// A request carrying this header reaches a Worker configured with an operator
+// access key, so the token-gated branch of the scan gate can be driven too.
+const OPERATOR_KEY_HEADER = "x-harness-operator-key";
+const HARNESS_OPERATOR_KEY = "harness-operator-key-0123456789abcdef";
 
 export default {
   async fetch(incoming: Request, env: Record<string, unknown>, ctx: ExecutionContext) {
@@ -87,6 +91,8 @@ export default {
     const headers = new Headers(incoming.headers);
     if (headers.has(NO_CLIENT_ADDRESS_HEADER)) headers.delete("cf-connecting-ip");
     headers.delete(NO_CLIENT_ADDRESS_HEADER);
+    const operatorKey = headers.has(OPERATOR_KEY_HEADER);
+    headers.delete(OPERATOR_KEY_HEADER);
     const request = new Request(incoming, { headers });
     return worker.fetch(request, {
       SCANNER: env.SCANNER,
@@ -94,7 +100,8 @@ export default {
       SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS: "1",
       SITE_BEHAVIOR_LAB_PUBLIC_SCAN_RATE_LIMIT_PER_MINUTE: "6",
       SITE_BEHAVIOR_LAB_PUBLIC_SCAN_RATE_LIMIT_PER_DAY: "120",
-      TURNSTILE_SECRET_KEY: "fixture-secret-answered-by-the-test"
+      TURNSTILE_SECRET_KEY: "fixture-secret-answered-by-the-test",
+      ...(operatorKey ? { SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN: HARNESS_OPERATOR_KEY } : {})
     } as Parameters<typeof worker.fetch>[1], ctx);
   }
 };
