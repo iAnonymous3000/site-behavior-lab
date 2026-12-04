@@ -132,42 +132,45 @@ One scan is one automated visit from one place at one time. The scanner:
   Control, Shields and consent settings, scanner version, Chromium and
   Playwright versions, locale, timezone, egress region, and catalog and
   filter-list digests);
-- records calls to fingerprinting-prone browser APIs, such as canvas readback,
-  WebGL, audio and high-entropy client hints, and page-wide DOM observation of
-  the kind session-recording scripts use;
-- runs the typing test: it types a random synthetic value into visible form
-  fields across the page, its frames and open shadow roots, stopping once six
-  fields have accepted it, and watches whether the value leaves to a third
-  party or to a first-party host that aliases to a tracker, in plain, encoded,
-  or hashed form. The scanner submits no form, though the input, key, and
+- records when calls to fingerprinting-prone browser APIs, such as canvas
+  readback, WebGL, audio and high-entropy client hints, or page-wide DOM
+  observation of the kind session-recording scripts use, meet a documented
+  detection rule;
+- runs the typing test: it types a random synthetic value into visible text,
+  email, telephone, URL and multi-line fields across the page, its frames and
+  open shadow roots. In each frame it tries only as many fields as are still
+  needed to reach six that accepted it, so at most six fields accept it. It
+  watches whether the value leaves to a third party or to a first-party host
+  that aliases to a tracker, in plain, encoded, or hashed form. The scanner submits no form, though the input, key, and
   change events it fires can make the page send requests, and teardown-only
   sends are not measured. A visit where at least one field accepted the value
   says how many did. Where no field accepted it, a historical v1/v2 report
   carries no such statement and a v3 report says the typing test did not run;
 - resolves first-party subdomains' CNAME chains to catch trackers hidden
   behind the site's own hostname;
-- decodes the events of seventeen recognized analytics and advertising
-  protocols and records whether an identifier field such as email or phone
+- decodes the events of eighteen recognized analytics and advertising
+  protocols, from seventeen services, and records whether an identifier field such as email or phone
   carried a value (the value is never stored);
 - detects consent banners and, in an accept-all or reject-all visit only,
-  clicks one control (for reject-all, on the settings layer when the first
-  layer offers none) and reads back the consent state the page exposes;
+  clicks one accept or reject control; for reject-all, when the first layer
+  offers no reject control, it opens the settings layer and clicks a reject
+  control there. It then reads back the consent state the page exposes;
 - reads the text of the privacy-policy page the site links to, through the
   same network guard, quotes sentences that make one of four recognizable
   claims, and lists observed tracking companies the policy does not appear to
   name;
-- can add comparison visits, each differing from the lead visit in one
-  condition: Global Privacy Control on, Brave Shields Standard or Aggressive
+- can add comparison visits, each changing one setting of the lead visit and
+  skipping the policy check: Global Privacy Control on, Brave Shields Standard or Aggressive
   blocking (Brave's ad-block engine over a pinned snapshot of its default
   lists, not a live Brave browser), or an accept-all or reject-all consent
   click.
 
 Each live v3 scan produces a shareable report page (`/v3/reports/:id`), JSON
 (`/api/v3/reports/:id`), and printable PDF (`/api/v3/reports/:id/pdf`), kept on
-the public instance for a bounded window. A weekly workflow,
-`.github/workflows/seed-v3-corpus.yml`, scans the seed sites and proposes
-redacted v3 snapshots under `public/v3/`, which reach `main` when a
-maintainer merges the proposal. The committed historical corpus under
+the public instance for a bounded window. A workflow,
+`.github/workflows/seed-v3-corpus.yml`, scans the seed sites weekly or when a
+maintainer starts it and proposes redacted v3 snapshots under `public/v3/`,
+which reach `main` when a maintainer accepts the proposal. The committed historical corpus under
 `public/reports/` stays read-only and continues to drive `/reports/:id/`, the
 directory, per-site history, category pages, and corpus percentiles. Each
 committed historical publication is appended to a transparency log. No
@@ -185,14 +188,14 @@ Hard bounds in the Node scanner (`lib/v3/scanner/index.ts`, `lib/scanner.ts`,
 |---|---|
 | Scan duration, per visit | 45 s (navigation 20 s in a v3 visit, 30 s in the historical v1/v2 scanner) |
 | Recorded requests, per visit | 1,000 in the historical v1/v2 scanner; 1,500 in a v3 visit |
-| Proxy transactions / unique targets, per visit | 2,000 / 256 |
-| Response bytes / upload bytes through the proxy, per visit | 64 MiB / 16 MiB |
+| Proxy transactions / unique targets, per v3 scan (per visit in the historical v1/v2 scanner) | 2,000 / 256 |
+| Response bytes / upload bytes through the proxy, per v3 scan (per visit in the historical v1/v2 scanner) | 64 MiB / 16 MiB |
 | Concurrent scans per Node process, queued waiters, queue wait | 2, 8, 15 s |
 | Async job queue (when enabled), all clients | 32 |
 | Scan request body | 4 KiB |
 | Scan tokens, per client per minute | 20; a comparison costs two |
 | Report JSON reads, PDF renders, per client per minute | 120, 10 (one render slot) |
-| Privacy-policy PDF | 8 MiB, 64 pages |
+| Privacy-policy PDF, historical v1/v2 scanner only (a v3 visit reads the policy page's text) | 8 MiB, 64 pages |
 | Public instance, per client (edge quota) | 6 scan tokens per minute, 120 per day; a comparison costs two |
 
 "Per client" in the Node scanner means one bucket shared by every caller

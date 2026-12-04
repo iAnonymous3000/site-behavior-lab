@@ -395,11 +395,11 @@ test("the README limits table carries the bounds the Node scanner enforces", () 
 
   assert.ok(value(/^Recorded requests, per visit$/).startsWith(count(MAX_RECORDED_REQUESTS)));
   assert.equal(
-    value(/^Proxy transactions \/ unique targets, per visit$/),
+    value(/^Proxy transactions \/ unique targets, per v3 scan \(per visit in the historical v1\/v2 scanner\)$/),
     `${count(DEFAULT_PUBLIC_SCAN_PROXY_TRANSACTION_LIMIT)} / ${count(DEFAULT_PUBLIC_SCAN_PROXY_UNIQUE_TARGET_LIMIT)}`
   );
   assert.equal(
-    value(/^Response bytes \/ upload bytes through the proxy, per visit$/),
+    value(/^Response bytes \/ upload bytes through the proxy, per v3 scan \(per visit in the historical v1\/v2 scanner\)$/),
     `${mebibytes(DEFAULT_PUBLIC_SCAN_PROXY_RESPONSE_BYTE_LIMIT)} / ${mebibytes(DEFAULT_PUBLIC_SCAN_PROXY_UPLOAD_BYTE_LIMIT)}`
   );
   assert.equal(
@@ -414,7 +414,7 @@ test("the README limits table carries the bounds the Node scanner enforces", () 
     )
   );
   assert.equal(
-    value(/^Privacy-policy PDF$/),
+    value(/^Privacy-policy PDF, historical v1\/v2 scanner only \(a v3 visit reads the policy page's text\)$/),
     `${mebibytes(MAX_POLICY_PDF_BYTES)}, ${MAX_POLICY_PDF_PAGES} pages`
   );
   assert.match(
