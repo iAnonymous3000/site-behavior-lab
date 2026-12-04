@@ -326,13 +326,31 @@ export function evaluateDiffComparabilityV3(
       );
     }
   }
-  const missingNetworkForListExclusion =
-    listAttributionChanged &&
-    ((prevArm.network.length === 0 && prevArm.summary.topEntities.length > 0) ||
-      (currArm.network.length === 0 && currArm.summary.topEntities.length > 0));
-  if (missingNetworkForListExclusion) {
+  const prevEntitiesWithoutRequests = prevArm.network.length === 0 && prevArm.summary.topEntities.length > 0;
+  const currEntitiesWithoutRequests = currArm.network.length === 0 && currArm.summary.topEntities.length > 0;
+  if (listAttributionChanged && (prevEntitiesWithoutRequests || currEntitiesWithoutRequests)) {
+    const visitsWithoutRequests =
+      prevEntitiesWithoutRequests && currEntitiesWithoutRequests
+        ? "both visits recorded their entities"
+        : prevEntitiesWithoutRequests
+          ? "the baseline visit recorded its entities"
+          : "the current visit recorded its entities";
+    // Name only what happened: a list change, unavailable matching, or both.
+    const listConditions: string[] = [];
+    if (filterListsChanged) listConditions.push("the Brave Shields filter lists changed between visits");
+    if (prevListsUnavailable || currListsUnavailable) {
+      listConditions.push(
+        `Brave Shields filter-list matching was unavailable in ${
+          prevListsUnavailable && currListsUnavailable
+            ? "both visits"
+            : prevListsUnavailable
+              ? "the baseline visit"
+              : "the current visit"
+        }`
+      );
+    }
     shieldsListEntitiesReasons.push(
-      "Insufficient evidence for entities: one visit recorded summary entities without network rows, so filter-list matches could not be excluded after a filter-list change."
+      `Insufficient evidence for entities: ${visitsWithoutRequests} without the requests behind them, and ${listConditions.join(" and ")}, so entities known only from Brave Shields filter-list matches could not be left out of the comparison.`
     );
   }
   // The typing test, fingerprinting and consent rules changed in sbl-v3.1.0, so

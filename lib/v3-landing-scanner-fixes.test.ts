@@ -144,3 +144,71 @@ test("every fail-on insufficient-evidence message for a check reads grammaticall
     "Insufficient evidence to evaluate beacon-pii. Beacons: partial (the visit reached its time limit before finishing)."
   );
 });
+
+function makeSummaryOnlyPairV3() {
+  const prev = makeSyntheticReportV3({
+    reportId: "20261204-d6000000000000000000000000000001",
+    scannedAt: "2026-12-04T01:00:00.000Z"
+  });
+  const curr = makeSyntheticReportV3({
+    reportId: "20261204-d6000000000000000000000000000002",
+    scannedAt: "2026-12-04T02:00:00.000Z"
+  });
+  prev.leadArm.network = [];
+  prev.leadArm.summary = { ...prev.leadArm.summary, topEntities: [] };
+  curr.leadArm.network = [];
+  curr.leadArm.summary = {
+    ...curr.leadArm.summary,
+    topEntities: [{ entity: "listonly.example", parentOrg: "listonly.example", category: "other", requests: 2, domains: 1 }]
+  };
+  return { prev, curr };
+}
+
+test("the entity reason for a visit without requests names a list change only when the lists changed and names unavailable lists when they were", () => {
+  const entityReason = (prev: ReturnType<typeof makeSyntheticReportV3>, curr: ReturnType<typeof makeSyntheticReportV3>) => {
+    const diff = diffScanReportsV3(prev, curr);
+    assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
+    const matches = diff.comparability.families.entities.reasons.filter((r) => /without the requests behind them/.test(r));
+    assert.equal(matches.length, 1, `exactly one such reason, got ${JSON.stringify(diff.comparability.families.entities.reasons)}`);
+    for (const reason of diff.comparability.families.entities.reasons) {
+      assert.doesNotMatch(reason, /summary entities|network rows/, `no internal terms: ${reason}`);
+    }
+    return matches[0];
+  };
+
+  const changed = makeSummaryOnlyPairV3();
+  changed.prev.provenance.engineVersions.filterListsDigest = "lists-digest-v1";
+  changed.curr.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+  assert.equal(
+    entityReason(changed.prev, changed.curr),
+    "Insufficient evidence for entities: the current visit recorded its entities without the requests behind them, and the Brave Shields filter lists changed between visits, so entities known only from Brave Shields filter-list matches could not be left out of the comparison."
+  );
+
+  const unavailable = makeSummaryOnlyPairV3();
+  unavailable.prev.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  const unavailableReason = entityReason(unavailable.prev, unavailable.curr);
+  assert.doesNotMatch(unavailableReason, /changed/, "unavailable lists are not a list change");
+  assert.equal(
+    unavailableReason,
+    "Insufficient evidence for entities: the current visit recorded its entities without the requests behind them, and Brave Shields filter-list matching was unavailable in the baseline visit, so entities known only from Brave Shields filter-list matches could not be left out of the comparison."
+  );
+
+  const both = makeSummaryOnlyPairV3();
+  both.prev.provenance.engineVersions.filterListsDigest = "lists-digest-v1";
+  both.curr.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
+  both.prev.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  both.curr.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
+  both.prev.leadArm.summary = { ...both.curr.leadArm.summary };
+  assert.equal(
+    entityReason(both.prev, both.curr),
+    "Insufficient evidence for entities: both visits recorded their entities without the requests behind them, and the Brave Shields filter lists changed between visits and Brave Shields filter-list matching was unavailable in both visits, so entities known only from Brave Shields filter-list matches could not be left out of the comparison."
+  );
+
+  // Control: with the same lists and matching available, no such reason is given.
+  const same = makeSummaryOnlyPairV3();
+  const sameDiff = diffScanReportsV3(same.prev, same.curr);
+  assert.equal(
+    sameDiff.comparability.families.entities.reasons.some((r) => /without the requests behind them/.test(r)),
+    false
+  );
+});
