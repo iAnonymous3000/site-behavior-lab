@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import http from "node:http";
 import { test } from "node:test";
 import { evaluateFailOnRulesV3, formatDiffMarkdownV3 } from "./v3/cli/formatters";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
-import { scanSiteV3 } from "./v3/scanner";
+import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import type { CorpusOverviewStatsV3 } from "./v3/schema";
 import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { assertPageNoMatchV3, loadTsxModule, renderTsxComponent } from "./v3-test-render";
+import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule, renderTsxComponent } from "./v3-test-render";
 
 function makeShieldsOnListChangePairV3() {
   const prev = makeSyntheticReportV3({
@@ -268,4 +269,67 @@ test("a loopback scan target carrying credentials is still refused before any vi
     ),
     (err: unknown) => err instanceof Error && err.message === "Credentials in URLs are not supported."
   );
+});
+
+async function serveBannerFixtureV3(t: { after: (fn: () => Promise<void>) => void }, body: string) {
+  const hits: string[] = [];
+  const server = http.createServer((req, res) => {
+    if (req.url && req.url.startsWith("/clicked/")) {
+      hits.push(req.url);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  return { url: `http://127.0.0.1:${addr.port}/`, hits };
+}
+
+test("a reject control labelled in another language reads Found and is not clicked", async (t) => {
+  const { url, hits } = await serveBannerFixtureV3(
+    t,
+    `<!doctype html><html lang="fr"><body>
+      <main><h1>Boutique</h1><p>Contenu de la page pour le test du bandeau.</p></main>
+      <div class="qc-cmp2-summary-buttons" style="position:fixed;bottom:0;left:0;right:0;background:#fff;padding:16px;">
+        <p>Nous utilisons des cookies.</p>
+        <button id="qc-reject" mode="secondary" style="width:160px;height:40px;">Tout refuser</button>
+        <button id="qc-accept" mode="primary" style="width:160px;height:40px;">Tout accepter</button>
+      </div>
+      <script>
+        document.getElementById("qc-reject").addEventListener("click", () => { fetch("/clicked/reject"); });
+        document.getElementById("qc-accept").addEventListener("click", () => { fetch("/clicked/accept"); });
+      </script>
+    </body></html>`
+  );
+
+  const report = await scanSiteV3(
+    { url, consentMode: "reject-all", scrollCheck: false, activeInputProbe: false, policyCheck: false },
+    { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+
+  const banner = report.leadArm.consent.banner;
+  assert.equal(banner.detected, true);
+  assert.equal(banner.cmp, "Quantcast Choice");
+  assert.equal(banner.hasFirstLayerReject, true, "detection uses the original match");
+  assert.equal(
+    report.leadArm.consent.interaction.clicked,
+    false,
+    `only an explicit reject label may be clicked, got ${JSON.stringify(report.leadArm.consent.interaction)}`
+  );
+  assert.deepEqual(hits, [], "neither button may be clicked on a reject arm");
+
+  const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report,
+    initialTab: "privacy-signals"
+  });
+  assertPageMatchV3(pageHtml, /Reject control: Found/);
+  assertPageNoMatchV3(pageHtml, /Reject control: Not detected by this scanner/);
 });

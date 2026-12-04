@@ -3344,8 +3344,8 @@ test("Quantcast Choice does not click first secondary button with unlisted label
   assert.equal(report.leadArm.consent.banner.cmp, "Quantcast Choice");
   assert.equal(
     report.leadArm.consent.banner.hasFirstLayerReject,
-    false,
-    "first Quantcast secondary button with unlisted label must not count as reject"
+    true,
+    "detection uses the original match; only the click needs an explicit reject label"
   );
   assert.equal(
     report.leadArm.consent.interaction.clicked,

@@ -1489,7 +1489,10 @@ async function runConsentPhaseInPage(
 
           let cmp: string | null = null;
           let acceptMatch: { el: HTMLElement; selector?: string; text?: string } | null = null;
+          // rejectMatch is what the banner offers (detection); rejectClickMatch is
+          // what the scanner may click, which some rules gate on an explicit label.
           let rejectMatch: { el: HTMLElement; selector?: string; text?: string } | null = null;
+          let rejectClickMatch: { el: HTMLElement; selector?: string; text?: string } | null = null;
           let settingsMatch: { el: HTMLElement; selector?: string; text?: string } | null = null;
           let matchedRule: (typeof arg.rules)[number] | null = null;
 
@@ -1498,7 +1501,8 @@ async function runConsentPhaseInPage(
             const s = findFirst(rule.settings);
             let anyRejectSelectorVisible = false;
             let visibleRejectMatches = 0;
-            let realReject: { el: HTMLElement; selector: string; text: string } | null = null;
+            let detectedReject: { el: HTMLElement; selector: string; text: string } | null = null;
+            let clickableReject: { el: HTMLElement; selector: string; text: string } | null = null;
             let settingsFromReject: { el: HTMLElement; selector: string; text: string } | null = null;
             for (const sel of rule.reject) {
               for (const el of queryAllRoots(sel)) {
@@ -1512,19 +1516,21 @@ async function runConsentPhaseInPage(
                   }
                   continue;
                 }
-                if ((rule.requiresExplicitRejectLabel || visibleRejectMatches > 1) && (!text || !REJECT_LABEL_RE.test(text))) {
-                  continue;
-                }
-                realReject = { el, selector: sel, text };
+                const hasRejectLabel = Boolean(text && REJECT_LABEL_RE.test(text));
+                if (visibleRejectMatches > 1 && !hasRejectLabel) continue;
+                if (!detectedReject) detectedReject = { el, selector: sel, text };
+                if (rule.requiresExplicitRejectLabel && !hasRejectLabel) continue;
+                clickableReject = { el, selector: sel, text };
                 break;
               }
-              if (realReject) break;
+              if (clickableReject) break;
             }
             if (a || anyRejectSelectorVisible || s) {
               cmp = rule.cmp;
               matchedRule = rule;
               if (a) acceptMatch = a;
-              if (realReject) rejectMatch = realReject;
+              if (detectedReject) rejectMatch = detectedReject;
+              if (clickableReject) rejectClickMatch = clickableReject;
               if (s) settingsMatch = s;
               else if (settingsFromReject) settingsMatch = settingsFromReject;
               break;
@@ -1547,7 +1553,10 @@ async function runConsentPhaseInPage(
               const contextText = (container?.textContent || "").slice(0, 600);
               if (!contextText || !/cookie|consent|privacy/i.test(contextText)) continue;
               if (!acceptMatch && ACCEPT_RE.test(text)) acceptMatch = { el: btn, text };
-              else if (!rejectMatch && REJECT_RE.test(text)) rejectMatch = { el: btn, text };
+              else if (!rejectMatch && REJECT_RE.test(text)) {
+                rejectMatch = { el: btn, text };
+                rejectClickMatch = rejectMatch;
+              }
               else if (!settingsMatch && SETTINGS_RE.test(text)) settingsMatch = { el: btn, text };
             }
           }
@@ -1567,12 +1576,12 @@ async function runConsentPhaseInPage(
             selector = acceptMatch.selector;
             matchedText = acceptMatch.text;
           } else if (arg.mode === "reject-all") {
-            if (rejectMatch) {
-              rejectMatch.el.click();
+            if (rejectClickMatch) {
+              rejectClickMatch.el.click();
               clicked = true;
               layer = 1;
-              selector = rejectMatch.selector;
-              matchedText = rejectMatch.text;
+              selector = rejectClickMatch.selector;
+              matchedText = rejectClickMatch.text;
             } else if (settingsMatch) {
               settingsMatch.el.click();
               needsSecondLayer = true;
