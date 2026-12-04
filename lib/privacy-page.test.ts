@@ -36,5 +36,5 @@ test("methodology page discloses retry behavior without merging attempts", () =>
   assert.match(methodologyPage, /fenced lease with at most two attempts/);
   assert.match(methodologyPage, /extra automated visit that was partial or that completed before its result was lost/);
   assert.match(methodologyPage, /never combines requests or other evidence across attempts/);
-  assert.match(methodologyPage, /reconciles that exact report instead of visiting the site again/);
+  assert.match(methodologyPage, /reconciled that exact report instead of visiting the site again/);
 });

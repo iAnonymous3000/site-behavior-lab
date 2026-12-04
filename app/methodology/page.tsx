@@ -321,7 +321,7 @@ export default function MethodologyPage() {
         <h2>The historical v1 and v2 scanner</h2>
         <p>
           Everything from here to the corpus section describes the scanner that produced the reports under{" "}
-          <code>/reports/</code>. It no longer runs new scans. Its description is kept, in the present tense where
+          <code>/reports/</code>. It no longer runs public scans. Its description is kept, in the present tense where
           it explains how to read those reports, because the reports are still published, still cited by the
           corrections ledger, and still the evidence behind the historical corpus statistics. Where it differs from
           a v3 visit, the v3 description above is the one that applies to a new scan.
@@ -335,7 +335,7 @@ export default function MethodologyPage() {
           comparison. The v1 and v2 scanner loaded the page in a headless Chromium browser with a fixed profile:
           en-US locale, UTC timezone, a desktop or mobile viewport, and a disclosed egress network. It did not
           scroll, click, or log in, with exactly two bounded exceptions described below. The visit ended after a
-          capped duration, and each Node report records the scan conditions (Playwright and browser versions,
+          capped duration, and later Node reports record the scan conditions (Playwright and browser versions,
           viewport, timezone, locale, GPC state, catalog version, egress) so the result is reproducible for that
           configuration. Historical reports that predate exact Playwright provenance show it as not recorded.
         </p>
@@ -343,8 +343,8 @@ export default function MethodologyPage() {
           A measured run is not a promise of exactly one network navigation. Consent verification may perform one
           disclosed post-choice reload, and policy analysis may open one separate, SSRF-guarded policy page after
           the primary request log is frozen. Reload- and policy-phase traffic is excluded from the main request
-          counts. Requests observed while the document is alive during the active input probe remain included.
-          Teardown-only transmissions are not measured; a quiet probe cannot establish their absence.
+          counts. Requests observed while the document is alive during the typing test remain included.
+          Teardown-only transmissions are not measured; a quiet typing test cannot establish their absence.
         </p>
         <p>
           A historical on-demand check after scrolling (retired alongside legacy <code>POST /api/scan</code>) ran as a
@@ -358,12 +358,12 @@ export default function MethodologyPage() {
           disguised identity would misdescribe its own conditions.
         </p>
         <p>
-          Optional restart-safe execution uses a fenced lease with at most two attempts. If scanner execution,
-          publication, or status coordination is lost, the first attempt can be abandoned and the same admitted job
-          retried once. The site may therefore receive an extra automated visit that was partial or that completed
-          before its result was lost. A report is built from one completed attempt per condition and never combines
+          Optional restart-safe execution used a fenced lease with at most two attempts. If scanner execution,
+          publication, or status coordination was lost, the first attempt could be abandoned and the same admitted
+          job retried once. The site could therefore receive an extra automated visit that was partial or that
+          completed before its result was lost. A report is built from one completed attempt per condition and never combines
           requests or other evidence across attempts. If a complete report had already reached storage before status
-          was lost, the scanner reconciles that exact report instead of visiting the site again.
+          was lost, the scanner reconciled that exact report instead of visiting the site again.
         </p>
       </section>
 
@@ -443,24 +443,24 @@ export default function MethodologyPage() {
       <section className="legal-section">
         <h2>The two bounded interactions of the v1 and v2 scanner</h2>
         <p>
-          First, the input probe: the scanner types a synthetic, non-personal test value into up to a handful of
+          First, the typing test: the scanner types a synthetic, non-personal test value into up to a handful of
           supported form fields already in the viewport, with native form submission blocked, and watches whether
           that value leaves to a third party in plain, encoded, or hashed form. Focus, input and blur handlers may
           run and send requests. Unsupported, offscreen and failed field attempts are reported as omitted coverage;
-          the probe does not scroll to reach them. Auxiliary pages (a popup, or a link or form that opens a new
+          the typing test does not scroll to reach them. Auxiliary pages (a popup, or a link or form that opens a new
           window or tab) are blocked: their requests are left out of the request log and count as lost coverage, so
-          the visit&apos;s request evidence reads as incomplete. Navigations started while the probe runs, whether
-          or not the probe caused them, are blocked too: they are left out of the request log and r2 reports count
+          the visit&apos;s request evidence reads as incomplete. Navigations started while the typing test runs,
+          whether or not the typing test caused them, are blocked too: they are left out of the request log and r2 reports count
           them as lost coverage, so the visit&apos;s request evidence reads as incomplete. One that would have
-          carried the test value to a third party leaves the input check incomplete, and so does a request the probe
-          could not read in full, a field it could not test or that refused the value, a probe that had no time to
-          start or whose own work failed, and a page that left the recorded site before or during the probe. A page
+          carried the test value to a third party leaves the typing test incomplete, and so does a request the typing
+          test could not read in full, a field it could not test or that refused the value, a typing test that had no time to
+          start or whose own work failed, and a page that left the recorded site before or during the typing test. A page
           that leaves the recorded site keeps only its evidence from before it left, and the families it lost read
           as incomplete: requests, cookies, storage and fingerprinting when it leaves before the scanner has read
-          its state, requests and fingerprinting when it leaves while the probe runs. Newer v1 reports, which have
+          its state, requests and fingerprinting when it leaves while the typing test runs. Newer v1 reports, which have
           no quality block or detector status, record each of these with fixed warnings; v1 reports measured
-          before those warnings existed, including every committed one, carry none, so their evidence and input
-          check can read as complete. Second, in consent comparison mode only, the scanner clicks
+          before those warnings existed, including every committed one, carry none, so their evidence and typing
+          test can read as complete. Second, in consent comparison mode only, the scanner clicks
           one accept-all or
           reject-all control on the cookie banner&apos;s first layer (known consent-platform controls first, then a
           conservative whole-label match). Whenever at least one field accepts the synthetic value, the report says
