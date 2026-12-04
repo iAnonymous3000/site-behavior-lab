@@ -23,6 +23,7 @@ import {
   type PublicScanProxy
 } from "../../public-scan-proxy";
 import { normalizeHostname } from "../../ip-safety";
+import { PublicScanError } from "../../public-errors";
 import { assertPublicHttpUrl, normalizeUrl } from "../../url-safety";
 import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "../entity-catalog";
 import { assertNoUnredactedSecretsV3, redactScanReportV3 } from "../redaction";
@@ -37,6 +38,7 @@ import {
   type ShieldsModeV3
 } from "../schema";
 import type { CnameResolverFnV3 } from "../probes/cname-probe";
+import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
 import { runScanArmV3, type SharedArmCachesV3 } from "./run-arm";
 import { buildComparisonDeltaV3, buildReportHighlightsV3, canCompareArmsV3 } from "./summary";
 
@@ -87,6 +89,13 @@ export type ScanSiteV3Deps = {
  */
 export const V3_SINGLE_SCAN_DEADLINE_MS = 170_000;
 export const V3_COMPARISON_SCAN_DEADLINE_MS = 290_000;
+
+/**
+ * What a client is told when the whole-scan deadline ends a scan. It names
+ * neither the page nor the scanner, because the deadline can expire in either
+ * one's time, so it declares no failure cause either.
+ */
+export const V3_SCAN_TIMEOUT_MESSAGE = "Scan timed out before completing.";
 
 export function resolveWholeScanDeadlineMsV3(comparisonsCount: number): number {
   return comparisonsCount > 0 ? V3_COMPARISON_SCAN_DEADLINE_MS : V3_SINGLE_SCAN_DEADLINE_MS;
@@ -223,7 +232,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
   const wholeScanDeadlineAtMs = Date.now() + wholeScanDeadlineMs;
   const scanDeadlineController = new AbortController();
   const scanDeadlineTimer = setTimeout(() => {
-    scanDeadlineController.abort(new Error("Scan timed out before completing."));
+    scanDeadlineController.abort(new Error(V3_SCAN_TIMEOUT_MESSAGE));
   }, wholeScanDeadlineMs);
   scanDeadlineTimer.unref?.();
   const effectiveSignal = deps.signal
@@ -324,7 +333,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
             inputDwellMs: deps.inputDwellMs,
             armDeadlineMs: Math.max(
               1,
-              Math.min(deps.armDeadlineMs ?? 45_000, wholeScanDeadlineAtMs - Date.now())
+              Math.min(deps.armDeadlineMs ?? V3_ARM_DEADLINE_MS, wholeScanDeadlineAtMs - Date.now())
             ),
             maxRequests: deps.maxRequests,
             signal: effectiveSignal,
@@ -464,6 +473,16 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     }
 
     return redacted;
+  } catch (error) {
+    // The deadline aborts every arm, and each then fails with its own error (a
+    // closed context, "Scan arm aborted by caller"). Unnamed, that reached the
+    // client as a generic 500. Once the deadline has fired, the timeout is what
+    // ended the scan. A caller's own abort, or a failure before the deadline,
+    // keeps its error.
+    if (scanDeadlineController.signal.aborted && !deps.signal?.aborted) {
+      throw new PublicScanError(V3_SCAN_TIMEOUT_MESSAGE, 504);
+    }
+    throw error;
   } finally {
     clearTimeout(scanDeadlineTimer);
     activeScansV3 = Math.max(0, activeScansV3 - 1);

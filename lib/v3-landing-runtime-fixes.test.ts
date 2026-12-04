@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
+import type { Browser } from "playwright";
 import { scanTokenCost, V3_SCAN_MAX_TOKEN_COST } from "./edge-scan-gate";
+import { toPublicError } from "./public-errors";
 import { startPublicScanProxy } from "./public-scan-proxy";
 import { assertPublicScanRateLimitCharge } from "./public-scan-rate-limit-store";
 import {
@@ -17,6 +19,8 @@ import {
   V3_PUBLIC_MAX_COMPARISONS,
   v3MaxComparisons
 } from "./v3/comparison-limits";
+import { scanSiteV3 } from "./v3/scanner";
+import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
 
 // Runtime and edge fixes made when Part 2 of the v3 work landed. Each test
 // here failed on the tree before its fix.
@@ -220,6 +224,75 @@ test("the production Worker refuses a public scan with too many comparison arms 
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------
+// The whole-scan deadline reaches the client as a timeout
+// ---------------------------------------------------------------------------
+
+/**
+ * A browser whose context creation fails some time later with the error
+ * Playwright gives once the scan has closed things down. No Chromium starts:
+ * the scan reaches the browser through the fixture escape hatch and runs no
+ * proxy, Shields engine or URL check.
+ */
+function lateFailingBrowser(failAfterMs: number): Browser {
+  return {
+    newContext: () =>
+      new Promise((_resolve, reject) => {
+        setTimeout(
+          () => reject(new Error("browser.newContext: Target page, context or browser has been closed")),
+          failAfterMs
+        );
+      })
+  } as unknown as Browser;
+}
+
+async function scanFailure(options: { scanDeadlineMs: number; failAfterMs: number; signal?: AbortSignal }) {
+  try {
+    await scanSiteV3(
+      { url: "http://127.0.0.1:9/" },
+      {
+        browser: lateFailingBrowser(options.failAfterMs),
+        adblockEngine: null,
+        allowLoopbackFixture: true,
+        scanDeadlineMs: options.scanDeadlineMs,
+        signal: options.signal
+      }
+    );
+  } catch (error) {
+    return error;
+  }
+  assert.fail("the scan was expected to fail");
+}
+
+test("a scan cut by the whole-scan deadline fails with the timeout, not a generic error", async () => {
+  // The deadline aborts every arm, and each then fails with its own error. That
+  // error used to reach the route, which answered a generic 500.
+  const error = await scanFailure({ scanDeadlineMs: 5, failAfterMs: 50 });
+  assert.deepEqual(toPublicError(error), { message: "Scan timed out before completing.", status: 504 });
+});
+
+test("a failure before the deadline, or after the caller's own abort, keeps its own error", async () => {
+  const ordinary = await scanFailure({ scanDeadlineMs: 60_000, failAfterMs: 5 });
+  assert.match(String((ordinary as Error).message), /Target page, context or browser has been closed/);
+  assert.equal(toPublicError(ordinary).status, 500);
+
+  // A client that went away is not told its scan timed out, even when the
+  // deadline also fires before the arms give up.
+  const caller = new AbortController();
+  setTimeout(() => caller.abort(new Error("client disconnected")), 2);
+  const aborted = await scanFailure({ scanDeadlineMs: 10, failAfterMs: 50, signal: caller.signal });
+  assert.match(String((aborted as Error).message), /Target page, context or browser has been closed/);
+  assert.equal(toPublicError(aborted).status, 500);
+});
+
+test("the arm deadline default is written once and the scanner reads it", async () => {
+  assert.equal(V3_ARM_DEADLINE_MS, 45_000);
+  const scanner = await readFile("lib/v3/scanner/index.ts", "utf8");
+  assert.match(scanner, /import \{ V3_ARM_DEADLINE_MS \} from "\.\/arm-deadline";/);
+  assert.match(scanner, /deps\.armDeadlineMs \?\? V3_ARM_DEADLINE_MS/);
+  assert.doesNotMatch(scanner, /45_?000/);
 });
 
 // ---------------------------------------------------------------------------
