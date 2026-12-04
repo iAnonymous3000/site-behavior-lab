@@ -22,6 +22,8 @@ import {
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
+  isTypingTestWithheldV3,
+  TYPING_COUNTS_VERSION_V3,
   type CorpusOverviewStatsV3,
   type EntityFootprintResultV3,
   type IndexedReportRowV3,
@@ -119,6 +121,7 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     adblock_lists_probe_status TEXT,
     keystroke_probe_status TEXT,
     derived_counts_version TEXT,
+    typing_counts_version TEXT,
     r2_key TEXT NOT NULL,
     report_digest TEXT NOT NULL,
     expires_at TEXT
@@ -198,6 +201,13 @@ export class D1ReportIndexStoreV3 {
     } catch {
       // Column already exists.
     }
+    // Rows written before this column carry NULL, so their typing test values
+    // stay out of every typing test count until the report is indexed again.
+    try {
+      await this.db.exec(`ALTER TABLE reports ADD COLUMN typing_counts_version TEXT`);
+    } catch {
+      // Column already exists.
+    }
   }
 
   async indexReport(
@@ -215,12 +225,15 @@ export class D1ReportIndexStoreV3 {
     const indexedFingerprintKindsCount = olderScanner
       ? 0
       : countElevatedFingerprintKindsV3(report.leadArm.fingerprinting);
-    const indexedKeystrokeLeaksCount = olderScanner ? 0 : s.keystrokeLeaksCount;
-    const indexedKeystrokeFieldsTyped = olderScanner ? 0 : report.leadArm.keystrokes.fieldsTyped;
-    const indexedKeystrokeProbeStatus: ProbeCoverageStatus | null = olderScanner
+    // The typing test is withheld before sbl-v3.2.0, when its completeness rule changed.
+    const typingWithheld = isTypingTestWithheldV3(report.provenance.scannerVersion);
+    const indexedKeystrokeLeaksCount = typingWithheld ? 0 : s.keystrokeLeaksCount;
+    const indexedKeystrokeFieldsTyped = typingWithheld ? 0 : report.leadArm.keystrokes.fieldsTyped;
+    const indexedKeystrokeProbeStatus: ProbeCoverageStatus | null = typingWithheld
       ? null
       : (report.leadArm.probes.keystrokes?.status ?? null);
     const indexedDerivedCountsVersion = olderScanner ? null : DERIVED_COUNTS_VERSION_V3;
+    const indexedTypingCountsVersion = typingWithheld ? null : TYPING_COUNTS_VERSION_V3;
     const trackingCnameCloaks = filterTrackingCnameCloaksV3(report.leadArm.cnameCloaks, siteDomain);
     const sgtmEndpointsCount = report.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
     const adblockListsStatus: ProbeCoverageStatus | null = isAdblockListsUnavailableV3(report.leadArm)
@@ -262,9 +275,9 @@ export class D1ReportIndexStoreV3 {
           beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
           fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
           network_probe_status, cookies_probe_status, adblock_lists_probe_status,
-          keystroke_probe_status, derived_counts_version,
+          keystroke_probe_status, derived_counts_version, typing_counts_version,
           r2_key, report_digest, expires_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           report.reportId,
           report.canonicalDomain.toLowerCase(),
@@ -301,6 +314,7 @@ export class D1ReportIndexStoreV3 {
           adblockListsStatus,
           indexedKeystrokeProbeStatus,
           indexedDerivedCountsVersion,
+          indexedTypingCountsVersion,
           meta.r2Key,
           digest,
           meta.expiresAt ?? null
@@ -446,8 +460,8 @@ export class D1ReportIndexStoreV3 {
       params.push(filters.minThirdPartyDomains);
     }
     if (filters.hasKeystrokeLeaks) {
-      clauses.push(`r.keystroke_leaks_count > 0 AND r.derived_counts_version = ?`);
-      params.push(DERIVED_COUNTS_VERSION_V3);
+      clauses.push(`r.keystroke_leaks_count > 0 AND r.derived_counts_version = ? AND r.typing_counts_version = ?`);
+      params.push(DERIVED_COUNTS_VERSION_V3, TYPING_COUNTS_VERSION_V3);
     }
     if (filters.hasCnameCloaks) {
       clauses.push(`r.cname_cloaks_count > 0 AND r.derived_counts_version = ?`);
@@ -590,10 +604,10 @@ export class D1ReportIndexStoreV3 {
          SUM(CASE WHEN network_probe_status IS NOT NULL THEN 1 ELSE 0 END) AS known_network_status_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' THEN 1 ELSE 0 END) AS measured_network_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS derived_current_sites,
-         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? THEN 1 ELSE 0 END) AS known_keystroke_status_sites,
-         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND keystroke_fields_typed > 0 AND keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
-         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND keystroke_fields_typed > 0 THEN 1 ELSE 0 END) AS ks_tested,
-         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND keystroke_fields_typed > 0 AND (network_probe_status != 'complete' OR load_outcome != 'ok' OR keystroke_probe_status IS NULL OR keystroke_probe_status != 'complete') THEN 1 ELSE 0 END) AS ks_partial,
+         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? THEN 1 ELSE 0 END) AS known_keystroke_status_sites,
+         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? AND keystroke_fields_typed > 0 AND keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
+         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? AND keystroke_fields_typed > 0 THEN 1 ELSE 0 END) AS ks_tested,
+         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? AND keystroke_fields_typed > 0 AND (network_probe_status != 'complete' OR load_outcome != 'ok' OR keystroke_probe_status IS NULL OR keystroke_probe_status != 'complete') THEN 1 ELSE 0 END) AS ks_partial,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
@@ -601,9 +615,13 @@ export class D1ReportIndexStoreV3 {
       [
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
+        TYPING_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
+        TYPING_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
+        TYPING_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
+        TYPING_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3
@@ -941,6 +959,9 @@ function mapRow(r: Record<string, unknown>): IndexedReportRowV3 {
       : {}),
     ...(typeof r.derived_counts_version === "string"
       ? { derivedCountsVersion: r.derived_counts_version }
+      : {}),
+    ...(typeof r.typing_counts_version === "string"
+      ? { typingCountsVersion: r.typing_counts_version }
       : {}),
     r2Key: String(r.r2_key),
     reportDigest: String(r.report_digest),

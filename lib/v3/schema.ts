@@ -1050,6 +1050,21 @@ export function hasCurrentDerivedCountsV3(
   return row.derivedCountsVersion === DERIVED_COUNTS_VERSION_V3;
 }
 
+/**
+ * Version tag recorded on index rows whose typing test values (transmissions,
+ * fields typed and coverage status) come from a report whose typing test is
+ * not withheld (`isTypingTestWithheldV3`). Rows written before the tag, or from
+ * a report recorded before `sbl-v3.2.0`, carry none.
+ */
+export const TYPING_COUNTS_VERSION_V3 = "v3.2";
+
+/** True when an indexed row's typing test values were written under the current typing test rule. */
+export function hasCurrentTypingCountsV3(
+  row: Pick<IndexedReportRowV3, "derivedCountsVersion" | "typingCountsVersion">
+): boolean {
+  return hasCurrentDerivedCountsV3(row) && row.typingCountsVersion === TYPING_COUNTS_VERSION_V3;
+}
+
 export type IndexedReportRowV3 = {
   reportId: string;
   canonicalDomain: string;
@@ -1086,6 +1101,8 @@ export type IndexedReportRowV3 = {
   adblockListsProbeStatus?: ProbeCoverageStatus;
   keystrokeProbeStatus?: ProbeCoverageStatus;
   derivedCountsVersion?: string;
+  /** Typing test rule version of this row's typing values; see `TYPING_COUNTS_VERSION_V3`. */
+  typingCountsVersion?: string;
   r2Key: string;
   reportDigest: string;
   expiresAt: string | null;

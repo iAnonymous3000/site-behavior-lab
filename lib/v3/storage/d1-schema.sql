@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS reports (
   adblock_lists_probe_status TEXT,
   keystroke_probe_status TEXT,
   derived_counts_version TEXT,
+  typing_counts_version TEXT,
   r2_key TEXT NOT NULL,
   report_digest TEXT NOT NULL,
   expires_at TEXT

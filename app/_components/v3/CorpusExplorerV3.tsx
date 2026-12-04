@@ -25,6 +25,7 @@ import {
 import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
 import {
   hasCurrentDerivedCountsV3,
+  hasCurrentTypingCountsV3,
   type ComparisonAxisV3,
   type CorpusOverviewStatsV3,
   type IndexedReportRowV3,
@@ -514,7 +515,7 @@ export function CorpusExplorerV3({
                     <td className={styles.num}>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
                     <td>
                       <div className={styles.chipsRow} style={{ marginTop: 0 }}>
-                        {hasCurrentDerivedCountsV3(row) && row.keystrokeLeaksCount > 0 && (
+                        {hasCurrentTypingCountsV3(row) && row.keystrokeLeaksCount > 0 && (
                           <span className={`${styles.chip} ${styles.chipLoud}`}>
                             {row.keystrokeLeaksCount} typing test{" "}
                             {row.keystrokeLeaksCount === 1 ? "transmission" : "transmissions"}

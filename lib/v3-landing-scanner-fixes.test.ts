@@ -26,7 +26,10 @@ import {
   type RawConsentApisSnapshotV3
 } from "./v3/probes/consent-probe";
 import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule, renderTsxComponent } from "./v3-test-render";
+import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule, renderTsxComponent, renderTsxElement } from "./v3-test-render";
+import { D1ReportIndexStoreV3 } from "./v3/storage/report-index";
+import { reportBlobKeyV3 } from "./v3/storage/blob-store";
+import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 
 function makeShieldsOnListChangePairV3() {
   const prev = makeSyntheticReportV3({
@@ -1077,4 +1080,158 @@ test("a diff with a visit from before sbl-v3.2.0 withholds the typing test and c
   const currentDiff = diffScanReportsV3(a, b);
   assert.equal(currentDiff.comparability.families.keystrokes.status, "comparable");
   assert.equal(currentDiff.regressions.some((r) => r.kind === "new-keystroke-leak"), true);
+});
+
+async function openSqliteIndexForTestV3() {
+  const { DatabaseSync } = await import("node:sqlite");
+  const sqlite = new DatabaseSync(":memory:");
+  const store = new D1ReportIndexStoreV3({
+    exec: (sql: string) => {
+      sqlite.exec(sql);
+    },
+    run: (sql: string, params: readonly unknown[] = []) => {
+      const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+      return { changes: Number(res.changes ?? 0) };
+    },
+    all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+      sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+    first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+      (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+  });
+  return { sqlite, store };
+}
+
+test("the corpus index counts no typing test result from a report before sbl-v3.2.0, including rows indexed before this rule", async () => {
+  const { sqlite, store } = await openSqliteIndexForTestV3();
+  try {
+    await store.init();
+    const older = makeTypingRulesReportV3("sbl-v3.1.0", "20261204-da000000000000000000000000000001");
+    older.canonicalDomain = "older.example";
+    const current = makeTypingRulesReportV3(SCANNER_V3_VERSION, "20261204-da000000000000000000000000000002");
+    current.canonicalDomain = "current.example";
+    for (const report of [older, current]) {
+      await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
+    }
+    // A row a sbl-v3.1.0 report wrote before this rule: typing values and the derived-counts version, nothing more.
+    sqlite.exec(`INSERT INTO reports (
+      report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+      load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+      tracking_requests, cookies_total, fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
+      network_probe_status, cookies_probe_status, adblock_lists_probe_status, keystroke_probe_status,
+      derived_counts_version, r2_key, report_digest
+    ) VALUES (
+      '20261202-da000000000000000000000000000003', 'legacy.example', 'https://legacy.example/',
+      '2026-12-02T12:00:00.000Z', 'corpus', 'us-east', 'desktop', 'ok', 200, 20, 10, 4, 6, 3, 1, 2, 3,
+      'complete', 'complete', 'complete', 'partial', 'v3.1',
+      'v3/reports/20261202-da000000000000000000000000000003.json', '${"d".repeat(64)}'
+    )`);
+
+    const olderRow = await store.getReportMeta(older.reportId);
+    assert.ok(olderRow);
+    assert.equal(olderRow.keystrokeLeaksCount, 0, "a withheld typing test indexes no transmission");
+    assert.equal(olderRow.keystrokeFieldsTyped, 0);
+    assert.equal(olderRow.keystrokeProbeStatus, undefined);
+    assert.equal((olderRow as Record<string, unknown>).typingCountsVersion, undefined);
+    assert.equal(olderRow.fingerprintKindsCount, 1, "fingerprinting keeps the sbl-v3.1.0 threshold");
+    assert.equal(olderRow.derivedCountsVersion, "v3.1");
+    const currentRow = await store.getReportMeta(current.reportId);
+    assert.ok(currentRow);
+    assert.equal(currentRow.keystrokeLeaksCount, 1);
+    assert.equal(typeof (currentRow as Record<string, unknown>).typingCountsVersion, "string");
+
+    const stats = await store.getCorpusOverviewStats();
+    assert.equal(stats.knownKeystrokeStatusSites, 1, "only the current row has a known typing test status");
+    assert.equal(stats.sitesWithKeystrokeLeaks, 1);
+    assert.equal(stats.sitesWithKeystrokeProbeExercised, 1);
+    assert.equal(stats.sitesWithKeystrokePartialCapture, 0);
+    assert.equal(stats.sitesWithFingerprinting, 3, "fingerprinting from every sbl-v3.1.0 row still counts");
+
+    const filtered = await store.queryCorpus({ hasKeystrokeLeaks: true });
+    assert.deepEqual(filtered.items.map((r) => r.canonicalDomain), ["current.example"]);
+  } finally {
+    sqlite.close();
+  }
+
+  // Rows read back from the index or the static snapshot: a row without the typing version renders no typing chip.
+  const legacyRow = makeIndexedRowV3({
+    reportId: "20261202-da000000000000000000000000000003",
+    canonicalDomain: "legacy.example",
+    finalUrl: "https://legacy.example/",
+    keystrokeLeaksCount: 2
+  });
+  delete (legacyRow as Record<string, unknown>).typingCountsVersion;
+  const currentRow = makeIndexedRowV3({
+    reportId: "20261204-da000000000000000000000000000002",
+    canonicalDomain: "current.example",
+    finalUrl: "https://current.example/",
+    keystrokeLeaksCount: 2
+  });
+  const CHIP = "2 typing test";
+  for (const [file, name] of [
+    ["app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3"],
+    ["app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection"]
+  ] as const) {
+    assert.equal(renderTsxComponent(file, name, { initialItems: [legacyRow] }).includes(CHIP), false, name);
+    assert.equal(renderTsxComponent(file, name, { initialItems: [currentRow] }).includes(CHIP), true, `${name} control`);
+  }
+  // The deep section draws a chip row only for a chip it shows, and a CNAME chip does not bring the typing chip back.
+  const deepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+    initialItems: [legacyRow]
+  });
+  assert.equal(deepHtml.includes('class="chipsRow" style="margin-top:8px"'), false, "no empty chip row");
+  const legacyWithCname = { ...legacyRow, cnameCloaksCount: 1 };
+  const deepCnameHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
+    initialItems: [legacyWithCname]
+  });
+  assert.equal(deepCnameHtml.includes("1 CNAME"), true);
+  assert.equal(deepCnameHtml.includes(CHIP), false);
+  const renderSiteLine = async (snapshot: typeof legacyRow) => {
+    const sitePageMod = loadTsxModule<{
+      default: (props: { params: Promise<{ domain: string }> }) => Promise<import("react").ReactElement>;
+    }>("app/sites/[domain]/page.tsx", {
+      "@/lib/corpus-overview": {
+        entryEligibleForCorpusRollups: () => false,
+        loadCorpusOverview: async () => ({
+          entries: [
+            {
+              id: "2026-11-20-example-com",
+              siteKey: "example.com",
+              domain: "example.com",
+              requestedUrl: "https://example.com/",
+              scannedAt: snapshot.scannedAt,
+              headline: "Contacted 4 third-party domains.",
+              device: "desktop",
+              thirdPartyRequests: 5,
+              trackerRequests: 2,
+              thirdPartyCookies: 1,
+              requestEvidenceComplete: true,
+              cookieEvidenceComplete: true,
+              capped: false,
+              runOutcome: "complete",
+              consentMode: "passive",
+              gpc: false,
+              shieldsMode: "none",
+              reportKind: "corpus",
+              corpusCohort: { id: "v2-r2" },
+              sinceLastScan: null
+            }
+          ]
+        })
+      },
+      "@/lib/report-source": { readStoredReportForId: async () => ({ outcome: "missing" }) },
+      "@/lib/current-scan-cohort": { loadCommittedCorpusStats: async () => ({ sites: 1 }) },
+      "@/lib/v3/public-seed-snapshot": { findSeededV3SiteSnapshot: () => snapshot }
+    });
+    const html = renderTsxElement(await sitePageMod.default({ params: Promise.resolve({ domain: "example.com" }) }));
+    const start = html.indexOf("Measured ");
+    assert.ok(start >= 0, "site page must render the deep snapshot line");
+    return html.slice(start, html.indexOf("</p>", start));
+  };
+  assert.equal((await renderSiteLine(legacyRow)).includes("typing test transmission"), false);
+  assert.equal((await renderSiteLine(currentRow)).includes("2 typing test transmission(s)"), true);
+  const snapshotFiltered = filterStaticCorpusSnapshotV3(
+    { schemaVersion: 1 as const, generatedAt: "2026-12-04T00:00:00.000Z", stats: undefined as never, items: [legacyRow, currentRow] },
+    { q: "", entity: "", parentOrg: "", sort: "newest", hasKeystrokes: true, hasCname: false, hasSgtm: false, hasFp: false }
+  );
+  assert.deepEqual(snapshotFiltered.map((r) => r.canonicalDomain), ["current.example"]);
 });

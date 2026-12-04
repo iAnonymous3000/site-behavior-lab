@@ -10,7 +10,12 @@ import {
   loadStaticCorpusSnapshotV3
 } from "@/lib/v3/corpus-snapshot-client";
 import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
-import { hasCurrentDerivedCountsV3, type CorpusOverviewStatsV3, type IndexedReportRowV3 } from "@/lib/v3/schema";
+import {
+  hasCurrentDerivedCountsV3,
+  hasCurrentTypingCountsV3,
+  type CorpusOverviewStatsV3,
+  type IndexedReportRowV3
+} from "@/lib/v3/schema";
 
 const V3_LOCATION = {
   staticExport: STATIC_EXPORT,
@@ -241,12 +246,12 @@ export function DeepCorpusSection({
                   </span>
                 </div>
                 {hasCurrentDerivedCountsV3(row) &&
-                  (row.keystrokeLeaksCount > 0 ||
+                  ((hasCurrentTypingCountsV3(row) && row.keystrokeLeaksCount > 0) ||
                     row.cnameCloaksCount > 0 ||
                     row.serverSideTaggingEndpoints > 0 ||
                     row.fingerprintKindsCount > 0) && (
                   <div className={styles.chipsRow} style={{ marginTop: 8 }}>
-                    {row.keystrokeLeaksCount > 0 && (
+                    {hasCurrentTypingCountsV3(row) && row.keystrokeLeaksCount > 0 && (
                       <span className={`${styles.chip} ${styles.chipLoud}`}>
                         {row.keystrokeLeaksCount} typing test{" "}
                         {row.keystrokeLeaksCount === 1 ? "transmission" : "transmissions"}

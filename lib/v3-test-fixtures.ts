@@ -3,6 +3,7 @@ import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary
 import {
   DERIVED_COUNTS_VERSION_V3,
   SCAN_REPORT_V3_SCHEMA_VERSION,
+  TYPING_COUNTS_VERSION_V3,
   type IndexedReportRowV3,
   type ProbeCoverageV3,
   type ProbeName,
@@ -414,6 +415,7 @@ export function makeIndexedRowV3(overrides: Partial<IndexedReportRowV3> = {}): I
     cookiesProbeStatus: "complete",
     adblockListsProbeStatus: "complete",
     derivedCountsVersion: DERIVED_COUNTS_VERSION_V3,
+    typingCountsVersion: TYPING_COUNTS_VERSION_V3,
     r2Key: "v3/reports/20261126-11112222333344445555666677778888.json",
     reportDigest: "a".repeat(64),
     expiresAt: null,
