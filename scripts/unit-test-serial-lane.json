@@ -56,6 +56,7 @@
   "lib/url-safety.test.ts": "asserts elapsed time under 1000 ms",
   "lib/v1-release-contract.test.ts": "commits in fixture repos without disabling Git auto maintenance, which can race the fixture teardown",
   "lib/v3-accuracy-fixes.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 HTTP fixtures",
+  "lib/v3-coverage-boundary-differences.test.ts": "names the scanner's 45 s arm deadline as a methodology fact anchor (reads source text; no timer runs)",
   "lib/v3-failure-fixtures.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 failure-path and clean-page fixtures under short arm deadlines",
   "lib/v3-landing-runtime-fixes.test.ts": "boots a wrangler bundle in Miniflare and races loopback connect attempts and a millisecond whole-scan deadline",
   "lib/v3-landing-scanner-fixes.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 consent and typing fixtures",
