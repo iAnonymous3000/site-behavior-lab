@@ -222,9 +222,14 @@ const METHODOLOGY_FACTS: {
       text: "const scrollDwellMs = options.scrollDwellMs ?? 1_200;",
       label: "wait after the scroll"
     },
-    { statement: /\bstopping once six fields have accepted it\b/, file: RUN_ARM_FILE, text: "maxFields: 6 - fieldsTyped", label: "typing-test field limit" },
     {
-      statement: /\bstopping once six fields have accepted it\b/,
+      statement: /\bIn each frame it tries only as many fields as are still needed to reach six that accepted it, so at most six fields accept it\b/,
+      file: RUN_ARM_FILE,
+      text: "maxFields: 6 - fieldsTyped",
+      label: "typing-test field limit per frame"
+    },
+    {
+      statement: /\bso at most six fields accept it\b/,
       file: RUN_ARM_FILE,
       text: "if (fieldsTyped >= 6 || deadlineExceeded) break;",
       label: "typing-test field limit across frames"
@@ -258,10 +263,28 @@ const METHODOLOGY_FACTS: {
     },
     { statement: /\bUp to 1,000 storage records\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_STORAGE = 1_000;", label: "storage cap" },
     {
-      statement: /\bfirst 64,000 characters of each request body\b/,
+      statement: /\bin request bodies of up to 64,000 bytes\b/,
       file: CDP_SESSION_FILE,
       text: "export const MAX_TRANSIENT_BODY_CHARS = 64_000;",
       label: "request body limit"
+    },
+    {
+      statement: /\bin request bodies of up to 64,000 bytes\b/,
+      file: CDP_SESSION_FILE,
+      text: 'cdp.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }),',
+      label: "request body limit as the browser applies it"
+    },
+    {
+      statement: /\bbodies stop being kept once a visit holds 12 MiB of them\b/,
+      file: CDP_SESSION_FILE,
+      text: "const MAX_TOTAL_POST_DATA_BYTES = 12 * 1024 * 1024;",
+      label: "request body total per visit"
+    },
+    {
+      statement: /\bUp to 200 frames the page sent are checked for the typing-test value\b/,
+      file: CDP_SESSION_FILE,
+      text: "if (payload && this.wsKeystrokeCandidates.length < 200) {",
+      label: "WebSocket frame limit in the WebSockets entry"
     },
     {
       statement: /\bup to 200 WebSocket frames the page sent\b/,
@@ -311,10 +334,28 @@ const METHODOLOGY_FACTS: {
       label: "version before which consent verification and the typing test are withheld"
     },
     {
-      statement: /\bfingerprinting as\s+well on a report from before <code>sbl-v3\.1\.0<\/code>/,
+      statement: /\bfingerprinting, the result of the consent click, and the consent mode signals read from beacons as well on a report from before <code>sbl-v3\.1\.0<\/code>/,
       file: "lib/v3/schema.ts",
       text: "return isScannerVersionBeforeV3(scannerVersion, 1);",
-      label: "version before which fingerprinting is withheld"
+      label: "version before which fingerprinting and the consent click result are withheld"
+    },
+    {
+      statement: /\bthe result of the consent click, and the consent mode signals read from beacons\b/,
+      file: "lib/v3/public-report.ts",
+      text: "consentModeSignals: olderScanner ? [] : b.consentModeSignals,",
+      label: "consent mode signals withheld before sbl-v3.1.0"
+    },
+    {
+      statement: /\bthe result of the consent click\b/,
+      file: "lib/v3/public-report.ts",
+      text: "const interaction = olderScanner",
+      label: "consent click result withheld before sbl-v3.1.0"
+    },
+    {
+      statement: /\bseed workflow&apos;s scan runs \(weekly, or started by a maintainer\)/,
+      file: ".github/workflows/seed-v3-corpus.yml",
+      text: "workflow_dispatch:",
+      label: "seed workflow's manual start"
     },
     // The fingerprinting list, surface by surface.
     { statement: /\bcanvas readback\b/, file: FINGERPRINT_FILE, text: 'wrapMethod(HTMLCanvasElement.prototype, "toDataURL", "canvas.toDataURL"', label: "canvas readback hook" },
@@ -381,7 +422,10 @@ const METHODOLOGY_FACTS: {
     { statement: /\beach destination the value reached\b/, label: "claim that the typing test sees delivery" },
     { statement: /\bwhich optional steps ran\b/, label: "claim that the conditions record which steps ran" },
     { statement: /\bno form is submitted\b/, label: "outcome the scanner does not control" },
-    { statement: /\bby a weekly refresh\b/, label: "claim that the weekly run commits the corpus" }
+    { statement: /\bby a weekly refresh\b/, label: "claim that the weekly run commits the corpus" },
+    { statement: /\bstopping once six fields have accepted it\b/, label: "claim that the typing test keeps trying fields in a frame until six accept" },
+    { statement: /\bfirst 64,000 characters of each request body\b/, label: "claim that a longer request body is checked in part" },
+    { statement: /\bcome from a weekly scan run\b/, label: "claim that only the weekly run feeds the corpus" }
   ]
 };
 
@@ -415,7 +459,8 @@ test("the methodology guard fires on a wrong number, an unbacked surface, and a 
     ["up to 20 seconds", "up to 120 seconds"],
     ["deadline of 45 seconds", "deadline of 145 seconds"],
     ["Up to 500 cookies", "Up to 1,500 cookies"],
-    ["stopping once six fields", "stopping once sixteen fields"]
+    ["so at most six fields accept it", "so at most sixteen fields accept it"],
+    ["bodies of up to 64,000 bytes", "bodies of up to 164,000 bytes"]
   ]) {
     assert.ok(v3Part.includes(from), `the fixture expects the page to say ${from}`);
     assert.notDeepEqual(methodologyProblems(v3Part.replace(from, to), METHODOLOGY_FACTS, readSource), [], `${to} passed`);

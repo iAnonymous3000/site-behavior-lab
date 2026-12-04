@@ -111,8 +111,9 @@ export default function MethodologyPage() {
           <li>
             <strong>Typing test.</strong> Unless the scan turned this step off, the scanner puts a random synthetic
             value into visible text, email, telephone, URL, or multi-line fields across the page, its frames, and
-            open shadow roots, stopping once six fields have accepted it. It focuses each field, fires the input, key,
-            and change events a script would see, and then leaves the field. An email field receives the value as an address at{" "}
+            open shadow roots. In each frame it tries only as many fields as are still needed to reach six that
+            accepted it, so at most six fields accept it. It focuses each field, fires the input, key, and change
+            events a script would see, and then leaves the field. An email field receives the value as an address at{" "}
             <code>example.invalid</code>. Password fields, search boxes, and autocomplete widgets are skipped, and
             the scanner submits no form. When at least one field accepted the value, the scanner then waits 1.2
             seconds.
@@ -157,8 +158,8 @@ export default function MethodologyPage() {
           </li>
           <li>
             <strong>WebSockets.</strong> Up to 64 WebSocket connections per visit: the address, and how many frames
-            and bytes went each way. Frames the page sent are checked for the typing-test value, and no frame content
-            is stored.
+            and bytes went each way. Up to 200 frames the page sent are checked for the typing-test value, and no frame
+            content is stored.
           </li>
           <li>
             <strong>Cookies.</strong> Up to 500 cookies per visit, read from the browser after several phases and
@@ -203,8 +204,9 @@ export default function MethodologyPage() {
           <li>
             <strong>Typing test.</strong> How many fields accepted the value, how many were in frames or shadow
             roots, and each third-party or aliased destination whose outgoing request carried the value. The
-            scanner looks for the value in request addresses, in the first 64,000 characters of each request body
-            (decompressed when compressed), and in up to 200 WebSocket frames the page sent, in plain, URL-encoded,
+            scanner looks for the value in request addresses, in request bodies of up to 64,000 bytes (decompressed
+            when compressed; a longer body is not checked, and bodies stop being kept once a visit holds 12 MiB of
+            them), and in up to 200 WebSocket frames the page sent, in plain, URL-encoded,
             hexadecimal, Base64, MD5, SHA-1, and SHA-256 form. It reports third-party destinations and first-party
             hosts that alias to a tracker, and ignores a transfer to the site of the frame the value was typed in.
             A visit where no field accepted the value says the test did not run.
@@ -237,8 +239,9 @@ export default function MethodologyPage() {
         </ul>
         <p>
           A report recorded by an older or unrecognized scanner version does not show some of its results: consent
-          verification and the typing test on a report from before <code>sbl-v3.2.0</code>, and fingerprinting as
-          well on a report from before <code>sbl-v3.1.0</code>. Those rules have since changed and cannot be
+          verification and the typing test on a report from before <code>sbl-v3.2.0</code>, and fingerprinting, the
+          result of the consent click, and the consent mode signals read from beacons as well on a report from
+          before <code>sbl-v3.1.0</code>. Those rules have since changed and cannot be
           recomputed from stored evidence, so the report says the results are withheld instead of showing numbers
           produced under the old rules. What a v3 report still does not measure is listed, entry by entry, in the{" "}
           <Link href="/catalog/#coverage-boundary">published coverage boundary</Link>.
@@ -311,9 +314,9 @@ export default function MethodologyPage() {
         </p>
         <p>
           A report from the scan form or the public API is unlisted: it is reachable only by its ID, which contains
-          128 random bits, and it expires seven days after the scan. Reports in the public v3 corpus come from a
-          weekly scan run, are committed under <code>public/v3/</code> once a maintainer accepts that run, and do
-          not expire on that clock.
+          128 random bits, and it expires seven days after the scan. Reports in the public v3 corpus come from the
+          seed workflow&apos;s scan runs (weekly, or started by a maintainer), are committed under{" "}
+          <code>public/v3/</code> once a maintainer accepts a run, and do not expire on that clock.
         </p>
       </section>
 
@@ -543,7 +546,9 @@ export default function MethodologyPage() {
           guarantee that no later correction exists. These downloads are not signed provenance packages.
         </p>
         <p>
-          Restart-safe queue data, when explicitly enabled, is infrastructure state rather than report evidence. The
+          The restart-safe scan path this paragraph describes belonged to the retired <code>POST /api/scan</code>{" "}
+          route, so it no longer runs. Restart-safe queue data, when explicitly enabled, is infrastructure state
+          rather than report evidence. The
           application encrypts only the normalized scheme, host, and path plus scan options before committing the job;
           the active ciphertext is bounded to 75 minutes and deleted on every terminal outcome. It excludes client
           identifiers, verification and access tokens, headers, cookies, screenshots, observations, and results.
