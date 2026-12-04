@@ -53,7 +53,7 @@ export const PAGEGRAPH_R2_REQUEST_COUNT_REFUSAL =
   "PageGraph r2 import extracted a different number of requests than the capture's request-start edges.";
 // Raised by both readers, strict and legacy, so it carries no r2 in its name.
 export const PAGEGRAPH_MALFORMED_COMMENT_REFUSAL =
-  "PageGraph GraphML contains an XML comment that is never closed or is nested inside another, so the file is not well-formed XML and is not read.";
+  "PageGraph GraphML contains an XML comment opener that is never closed or is left over after its comments are removed, so the file is not read.";
 const PAGEGRAPH_R2_ABOUT_URL = "https://github.com/brave/brave-browser/wiki/PageGraph";
 
 export type PageGraphDescription = {
@@ -426,10 +426,12 @@ function parseStrictGraphmlRecords(graphml: string): GraphRecord[] {
  * changes would only trade that for the opposite fault: an opener assembled
  * around real records would then hide them.
  *
- * A comment opener cannot appear in the character data or attribute values of
- * well-formed XML, so one that is never closed, or that survives the removal
- * of the comments around it, means the input is not well-formed. Such a file
- * is refused, not repaired, which is also what an XML parser does with it.
+ * Outside a CDATA section, a comment opener cannot appear in the character
+ * data or attribute values of well-formed XML, so one that is never closed, or
+ * that survives the removal of the comments around it, is refused, not
+ * repaired. A CDATA section may hold one in well-formed XML, so the refusal
+ * does not say the file is malformed. The strict reader refuses CDATA
+ * sections anyway, and the legacy reader refuses such a file here.
  */
 function withoutXmlComments(graphml: string): string {
   const OPEN = "<!--";

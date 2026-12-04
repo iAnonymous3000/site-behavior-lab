@@ -482,7 +482,7 @@ test("a comment opener left behind by comment removal refuses the file instead o
 test("the malformed-comment refusal is exported as the sentence the visitor reads", () => {
   assert.equal(
     PAGEGRAPH_MALFORMED_COMMENT_REFUSAL,
-    "PageGraph GraphML contains an XML comment that is never closed or is nested inside another, so the file is not well-formed XML and is not read."
+    "PageGraph GraphML contains an XML comment opener that is never closed or is left over after its comments are removed, so the file is not read."
   );
 });
 
