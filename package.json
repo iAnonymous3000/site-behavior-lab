@@ -146,7 +146,7 @@
   "dependencies": {
     "@cloudflare/containers": "^0.3.7",
     "aws4fetch": "^1.0.20",
-    "lucide-react": "^1.84.0",
+    "lucide-react": "^1.85.0",
     "next": "^16.4.6",
     "pdfjs-dist": "^6.5.438",
     "playwright": "1.65.1",
@@ -176,6 +176,6 @@
     "miniflare": "4.20260730.0",
     "ts-json-schema-generator": "2.10.0",
     "typescript": "^7.0.2",
-    "wrangler": "^4.169.1"
+    "wrangler": "^4.170.0"
   }
 }
