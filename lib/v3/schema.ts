@@ -264,6 +264,15 @@ export function getContactIdentifierCategoriesV3(
 export const OLDER_SCANNER_WITHHELD_NOTICE_V3 =
   "This visit was recorded by an older or unrecognized scanner version whose consent verification, typing test and fingerprinting rules have since changed, so results from those checks are not shown.";
 
+/**
+ * Reader notice for a report recorded from `sbl-v3.1.0` up to (not including)
+ * `sbl-v3.2.0`, whose consent verification rule (the scanned site's applicable
+ * consent cookie and the settled TCF status) was replaced; its typing test and
+ * fingerprinting results are still shown.
+ */
+export const OLDER_SCANNER_CONSENT_WITHHELD_NOTICE_V3 =
+  "This visit was recorded by an older or unrecognized scanner version whose consent verification rule has since changed, so consent verification results are not shown.";
+
 /** Reason token marking a check or verification result withheld from an older or unrecognized scanner version. */
 export const WITHHELD_OLDER_SCANNER_REASON_V3 = "recorded-by-older-scanner";
 
@@ -280,10 +289,11 @@ export function isWithheldOlderScannerProbeV3(
 }
 
 /**
- * True when a report was recorded by a scanner version older than `sbl-v3.1.0`
- * (or when the scanner version cannot be parsed).
+ * True when a report was recorded by a scanner version older than
+ * `sbl-v3.<minor>.0` (or when the scanner version cannot be parsed). A
+ * pre-release of `sbl-v3.<minor>.0` is older than its release.
  */
-export function isPreV31ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+function isScannerVersionBeforeV3(scannerVersion: string | undefined | null, releaseMinor: number): boolean {
   if (typeof scannerVersion !== "string") return true;
   const match = /^sbl-v(\d+)\.(\d+)\.(\d+)(?:-([^+]+))?(?:\+.*)?$/i.exec(scannerVersion.trim());
   if (!match) return true;
@@ -292,8 +302,26 @@ export function isPreV31ScannerVersionV3(scannerVersion: string | undefined | nu
   const patch = Number(match[3]);
   const prerelease = match[4];
   if (major !== 3) return major < 3;
-  if (minor !== 1) return minor < 1;
+  if (minor !== releaseMinor) return minor < releaseMinor;
   return patch === 0 && prerelease !== undefined;
+}
+
+/**
+ * True when a report was recorded by a scanner version older than `sbl-v3.1.0`
+ * (or when the scanner version cannot be parsed). The typing test,
+ * fingerprinting and consent click rules changed in `sbl-v3.1.0`.
+ */
+export function isPreV31ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 1);
+}
+
+/**
+ * True when a report was recorded by a scanner version older than `sbl-v3.2.0`
+ * (or when the scanner version cannot be parsed). The consent verification rule
+ * changed in `sbl-v3.2.0`, so such a report's consent verification is withheld.
+ */
+export function isPreV32ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 2);
 }
 
 /** True when the ad-block filter engine was unavailable for this visit arm. */
@@ -893,16 +921,17 @@ export function validateScanReportV3(value: unknown): string[] {
     issues.push("provenance.schemaVersion must be 3");
   }
   const olderScanner = isPreV31ScannerVersionV3(report.provenance?.scannerVersion);
+  const olderConsentVerification = isPreV32ScannerVersionV3(report.provenance?.scannerVersion);
   if (!report.leadArm || typeof report.leadArm !== "object") {
     issues.push("leadArm is required");
   } else {
-    issues.push(...validateArm(report.leadArm, "leadArm", olderScanner));
+    issues.push(...validateArm(report.leadArm, "leadArm", olderScanner, olderConsentVerification));
   }
   if (!Array.isArray(report.comparisonArms)) {
     issues.push("comparisonArms must be an array");
   } else {
     for (const [idx, arm] of report.comparisonArms.entries()) {
-      issues.push(...validateArm(arm, `comparisonArms[${idx}]`, olderScanner));
+      issues.push(...validateArm(arm, `comparisonArms[${idx}]`, olderScanner, olderConsentVerification));
     }
   }
   if (!Array.isArray(report.comparisons)) {
@@ -914,7 +943,12 @@ export function validateScanReportV3(value: unknown): string[] {
   return issues;
 }
 
-function validateArm(arm: Partial<ScanArmV3>, prefix: string, olderScanner: boolean): string[] {
+function validateArm(
+  arm: Partial<ScanArmV3>,
+  prefix: string,
+  olderScanner: boolean,
+  olderConsentVerification: boolean
+): string[] {
   const issues: string[] = [];
   if (typeof arm.armId !== "string" || !arm.armId) issues.push(`${prefix}.armId is required`);
   if (typeof arm.loadOutcome !== "string" || !VALID_LOAD_OUTCOMES.has(arm.loadOutcome)) {
@@ -970,7 +1004,7 @@ function validateArm(arm: Partial<ScanArmV3>, prefix: string, olderScanner: bool
     issues.push(
       `${prefix}.consent.verification.reason must be "consent-click-time-unavailable" or "recorded-by-older-scanner" when present`
     );
-  } else if (!olderScanner && isWithheldOlderScannerReasonV3(arm.consent?.verification?.reason)) {
+  } else if (!olderConsentVerification && isWithheldOlderScannerReasonV3(arm.consent?.verification?.reason)) {
     issues.push(
       `${prefix}.consent.verification.reason "${WITHHELD_OLDER_SCANNER_REASON_V3}" is only allowed on reports from an older or unrecognized scanner version`
     );

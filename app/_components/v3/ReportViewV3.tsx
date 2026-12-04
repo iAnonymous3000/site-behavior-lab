@@ -39,6 +39,7 @@ import {
   isConsentClickTimeUnavailableV3,
   isElevatedFingerprintDetectionV3,
   isPreV31ScannerVersionV3,
+  isPreV32ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isWithheldOlderScannerReasonV3,
   type ProbeCoverageV3,
@@ -63,9 +64,12 @@ export function ReportViewV3({
   initialDevMode?: boolean;
 }) {
   const olderScanner = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion);
+  // Consent verification is withheld on reports before sbl-v3.2.0, so those
+  // project through the public view as well.
+  const projectPublicView = isPreV32ScannerVersionV3(rawReport.provenance.scannerVersion);
   const report = useMemo(
-    () => (olderScanner ? toPublicScanReportV3(rawReport) : rawReport),
-    [olderScanner, rawReport]
+    () => (projectPublicView ? toPublicScanReportV3(rawReport) : rawReport),
+    [projectPublicView, rawReport]
   );
   const allArms = useMemo(
     () => [report.leadArm, ...report.comparisonArms],

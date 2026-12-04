@@ -4,7 +4,15 @@ import { test } from "node:test";
 import { evaluateFailOnRulesV3, formatDiffMarkdownV3 } from "./v3/cli/formatters";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { closeSharedBrowserV3, SCANNER_V3_VERSION, scanSiteV3 } from "./v3/scanner";
-import { formatProbeReasonV3, type CorpusOverviewStatsV3 } from "./v3/schema";
+import {
+  formatProbeReasonV3,
+  isPreV31ScannerVersionV3,
+  isPreV32ScannerVersionV3,
+  validateScanReportV3,
+  type CorpusOverviewStatsV3,
+  type ScanReportV3
+} from "./v3/schema";
+import { serializePublicSeedReportV3 } from "./v3/redaction";
 import { decideTypingTestCoverageV3, tallyTypingFrameOutcomeV3 } from "./v3/scanner/run-arm";
 import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
@@ -715,4 +723,129 @@ test("consent verification applies the older party, applicability and single-cop
   assert.equal(verify([], "www.shop.example", tcf(true, null)).tcf.state, "unknown");
   assert.equal(verify([], "www.shop.example", tcf(true, "cmpuishown")).consistency, "inconclusive");
   assert.equal(verify([], "www.shop.example", tcf(true, "useractioncomplete")).consistency, "contradicted");
+});
+
+function makeConsentRulesReportV3(scannerVersion: string, reportId: string): ScanReportV3 {
+  const report = makeSyntheticReportV3({ reportId, canonicalDomain: "shop.example", finalUrl: "https://shop.example/" });
+  report.provenance.scannerVersion = scannerVersion;
+  report.leadArm.conditions.consentMode = "reject-all";
+  report.leadArm.consent = {
+    mode: "reject-all",
+    banner: { detected: true, cmp: "OneTrust", hasFirstLayerAccept: true, hasFirstLayerReject: true, hasSettingsEntry: true },
+    interaction: { attempted: true, clicked: true, layer: 1, clickedAtMs: 400, matchedText: "Reject all" },
+    verification: {
+      tcf: { present: true, gdprApplies: true, eventStatus: "useractioncomplete", state: "granted" },
+      gpp: { present: false, applicableSections: [], state: "unavailable" },
+      usp: { present: false, optOutSale: null },
+      googleConsentMode: [],
+      cmpCookies: [{ cmp: "OneTrust", cookieName: "OptanonConsent", state: "granted" }],
+      consistency: "contradicted"
+    }
+  };
+  report.leadArm.keystrokes = { ...report.leadArm.keystrokes, fieldsTyped: 2, fieldTypes: ["text"] };
+  report.leadArm.probes.keystrokes = { status: "complete" };
+  return report;
+}
+
+const CONSENT_ONLY_NOTICE =
+  "This visit was recorded by an older or unrecognized scanner version whose consent verification rule has since changed, so consent verification results are not shown.";
+
+test("the scanner steps to sbl-v3.2.0 and a sbl-v3.1.0 report withholds only its consent verification", () => {
+  assert.equal(SCANNER_V3_VERSION, "sbl-v3.2.0");
+
+  const stored = makeConsentRulesReportV3("sbl-v3.1.0", "20261204-d8000000000000000000000000000001");
+  const pub = toPublicScanReportV3(stored);
+  assert.deepEqual(pub.leadArm.consent.verification, {
+    tcf: { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" },
+    gpp: { present: false, applicableSections: [], state: "unavailable" },
+    usp: { present: false, optOutSale: null },
+    googleConsentMode: [],
+    cmpCookies: [],
+    consistency: "unavailable",
+    reason: "recorded-by-older-scanner"
+  });
+  // The typing test, fingerprinting, the click and the arm label stay as recorded after sbl-v3.1.0.
+  assert.deepEqual(pub.leadArm.probes.keystrokes, { status: "complete" });
+  assert.equal(pub.leadArm.keystrokes.fieldsTyped, 2);
+  assert.equal(pub.leadArm.consent.interaction.clicked, true);
+  assert.equal(pub.leadArm.label, stored.leadArm.label);
+  const notices = pub.highlights.filter((h) => h.id === "older-scanner-withheld");
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].detail, CONSENT_ONLY_NOTICE);
+
+  assert.deepEqual(validateScanReportV3(pub), [], "the public view of a sbl-v3.1.0 report validates");
+  assert.doesNotThrow(() => serializePublicSeedReportV3(stored));
+  const badProbe = structuredClone(pub);
+  badProbe.leadArm.probes.keystrokes = { status: "unavailable", reason: "recorded-by-older-scanner" };
+  assert.ok(
+    validateScanReportV3(badProbe).some((issue) => /probes\.keystrokes\.reason/.test(issue)),
+    "a check withheld for an older scanner is allowed only before sbl-v3.1.0"
+  );
+  const current = makeConsentRulesReportV3(SCANNER_V3_VERSION, "20261204-d8000000000000000000000000000002");
+  current.leadArm.consent.verification.reason = "recorded-by-older-scanner";
+  current.leadArm.consent.verification.consistency = "unavailable";
+  assert.ok(
+    validateScanReportV3(current).some((issue) => /consent\.verification\.reason/.test(issue)),
+    "a current report may not carry the withheld consent verification reason"
+  );
+
+  const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: stored,
+    initialTab: "privacy-signals"
+  });
+  assertPageMatchV3(pageHtml, /Verification: withheld \(older or unrecognized scanner version\)/);
+  assertPageNoMatchV3(pageHtml, /contradicted/);
+  assertPageNoMatchV3(pageHtml, /The typing test \(withheld\)/);
+
+  // Control: the current scanner's report keeps its verdict.
+  const currentPub = toPublicScanReportV3(makeConsentRulesReportV3(SCANNER_V3_VERSION, "20261204-d8000000000000000000000000000003"));
+  assert.equal(currentPub.leadArm.consent.verification.consistency, "contradicted");
+  assert.equal(currentPub.highlights.some((h) => h.id === "older-scanner-withheld"), false);
+});
+
+test("a diff of two sbl-v3.1.0 visits withholds only the consent family with a reason naming the consent rule", () => {
+  // Visits from different scanner versions are already not comparable as a whole.
+  const previous = makeConsentRulesReportV3("sbl-v3.1.0", "20261204-d8000000000000000000000000000004");
+  previous.scannedAt = "2026-12-01T01:00:00.000Z";
+  const current = makeConsentRulesReportV3("sbl-v3.1.0", "20261204-d8000000000000000000000000000005");
+  current.scannedAt = "2026-12-01T02:00:00.000Z";
+  const diff = diffScanReportsV3(previous, current);
+  assert.equal(diff.comparability.families.consent.status, "insufficient-evidence");
+  assert.deepEqual(diff.comparability.families.consent.reasons, [
+    "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose consent verification rule has since changed."
+  ]);
+  for (const family of ["keystrokes", "fingerprinting"] as const) {
+    assert.equal(
+      diff.comparability.families[family].reasons.some((r) => /older or unrecognized scanner version/.test(r)),
+      false,
+      `${family} is not withheld after sbl-v3.1.0`
+    );
+  }
+});
+
+test("the older-version predicates share one parse, hold the pre-release rule at each step and never call the current scanner older", () => {
+  const table: [string | undefined, boolean, boolean][] = [
+    // version, before sbl-v3.1.0, before sbl-v3.2.0
+    ["sbl-v3.0.0", true, true],
+    ["sbl-v3.1.0-rc.1", true, true],
+    ["sbl-v3.1.0", false, true],
+    ["sbl-v3.1.4", false, true],
+    ["sbl-v3.1.0+build", false, true],
+    ["sbl-v3.2.0-rc.1", false, true],
+    ["sbl-v3.2.0", false, false],
+    ["sbl-v3.2.0+build", false, false],
+    ["sbl-v3.2.1", false, false],
+    ["sbl-v3.10.0", false, false],
+    ["sbl-v4.0.0", false, false],
+    ["sbl-v2.9.0", true, true],
+    ["", true, true],
+    [undefined, true, true],
+    ["scanner-build-1234", true, true]
+  ];
+  for (const [version, pre31, pre32] of table) {
+    assert.equal(isPreV31ScannerVersionV3(version), pre31, `isPreV31ScannerVersionV3(${JSON.stringify(version)})`);
+    assert.equal(isPreV32ScannerVersionV3(version), pre32, `isPreV32ScannerVersionV3(${JSON.stringify(version)})`);
+  }
+  assert.equal(isPreV31ScannerVersionV3(SCANNER_V3_VERSION), false);
+  assert.equal(isPreV32ScannerVersionV3(SCANNER_V3_VERSION), false);
 });

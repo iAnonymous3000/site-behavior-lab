@@ -15,6 +15,7 @@ import {
   filterTrackingCnameCloaksV3,
   inferFirstPartySiteDomainV3,
   isPreV31ScannerVersionV3,
+  isPreV32ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   type ArmSummaryV3,
   type ComparisonDeltaV3,
@@ -81,7 +82,12 @@ function sanitizeSummary(
 /** Arm ids whose label the scanner builds from the consent action (lib/v3/scanner/run-arm.ts). */
 const CONSENT_LABEL_ARM_IDS_V3: ReadonlySet<string> = new Set(["baseline", "consent-accept", "consent-reject"]);
 
-function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, olderScanner: boolean): ScanArmV3 {
+function sanitizeArm(
+  arm: ScanArmV3,
+  canonicalDomain: string,
+  olderScanner: boolean,
+  olderConsentVerification: boolean
+): ScanArmV3 {
   const siteDomain = inferFirstPartySiteDomainV3({
     canonicalDomain,
     finalUrl: arm.finalUrl
@@ -136,7 +142,7 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, olderScanner: bool
         layer: null
       }
     : arm.consent.interaction;
-  const verification = olderScanner
+  const verification = olderConsentVerification
     ? {
         tcf: { present: false, gdprApplies: null, eventStatus: null, state: "unavailable" as const },
         gpp: { present: false, applicableSections: [], state: "unavailable" as const },
@@ -215,14 +221,16 @@ function sanitizeComparison(delta: ComparisonDeltaV3, olderScanner: boolean): Co
 /**
  * Project a stored `ScanReportV3` into its public view: drops legacy consent
  * score/flag fields from all arms and comparisons, withholds findings from
- * replaced rules on reports older than `sbl-v3.1.0`, and replaces all stored
+ * replaced rules on reports older than `sbl-v3.1.0` (consent verification on
+ * reports older than `sbl-v3.2.0`), and replaces all stored
  * `highlights` with freshly computed highlights derived from recorded facts.
  */
 export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
   const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
-  const leadArm = sanitizeArm(report.leadArm, report.canonicalDomain, olderScanner);
+  const olderConsentVerification = isPreV32ScannerVersionV3(report.provenance.scannerVersion);
+  const leadArm = sanitizeArm(report.leadArm, report.canonicalDomain, olderScanner, olderConsentVerification);
   const comparisonArms = report.comparisonArms.map((arm) =>
-    sanitizeArm(arm, report.canonicalDomain, olderScanner)
+    sanitizeArm(arm, report.canonicalDomain, olderScanner, olderConsentVerification)
   );
   const comparisons = report.comparisons.map((delta) => sanitizeComparison(delta, olderScanner));
   return {
