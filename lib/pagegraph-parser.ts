@@ -51,6 +51,9 @@ export const PAGEGRAPH_R2_DATA_NOT_PLAIN_TEXT_REFUSAL =
   "PageGraph r2 data values must be plain text; CDATA sections, processing instructions and nested elements are not read.";
 export const PAGEGRAPH_R2_REQUEST_COUNT_REFUSAL =
   "PageGraph r2 import extracted a different number of requests than the capture's request-start edges.";
+// Raised by both readers, strict and legacy, so it carries no r2 in its name.
+export const PAGEGRAPH_MALFORMED_COMMENT_REFUSAL =
+  "PageGraph GraphML contains an XML comment that is never closed or is nested inside another, so the file is not well-formed XML and is not read.";
 const PAGEGRAPH_R2_ABOUT_URL = "https://github.com/brave/brave-browser/wiki/PageGraph";
 
 export type PageGraphDescription = {
@@ -413,9 +416,38 @@ function parseStrictGraphmlRecords(graphml: string): GraphRecord[] {
 /**
  * XML comments are not content. Removed before any element is matched, so a
  * comment can neither hide a record nor invent one from markup-like text.
+ *
+ * Removing each well-formed comment once is the whole job only if nothing
+ * comment-shaped is left behind, and one pass with a pattern did leave it:
+ * `<!-<!-- x -->- <edge .../> -->` lost its inner comment and became
+ * `<!-- <edge .../> -->`, an opener no pass had removed, and the element
+ * patterns then read the edge inside it as a record. The legacy reader
+ * returned six requests for a capture of five. Removing again until nothing
+ * changes would only trade that for the opposite fault: an opener assembled
+ * around real records would then hide them.
+ *
+ * A comment opener cannot appear in the character data or attribute values of
+ * well-formed XML, so one that is never closed, or that survives the removal
+ * of the comments around it, means the input is not well-formed. Such a file
+ * is refused, not repaired, which is also what an XML parser does with it.
  */
 function withoutXmlComments(graphml: string): string {
-  return graphml.replace(/<!--[\s\S]*?-->/g, "");
+  const OPEN = "<!--";
+  const CLOSE = "-->";
+  const kept: string[] = [];
+  let cursor = 0;
+  for (;;) {
+    const open = graphml.indexOf(OPEN, cursor);
+    if (open < 0) break;
+    const close = graphml.indexOf(CLOSE, open + OPEN.length);
+    if (close < 0) throw new Error(PAGEGRAPH_MALFORMED_COMMENT_REFUSAL);
+    kept.push(graphml.slice(cursor, open));
+    cursor = close + CLOSE.length;
+  }
+  kept.push(graphml.slice(cursor));
+  const markup = kept.join("");
+  if (markup.includes(OPEN)) throw new Error(PAGEGRAPH_MALFORMED_COMMENT_REFUSAL);
+  return markup;
 }
 
 function parseGraphKeys(graphml: string, strict = false): Map<string, GraphKey> {

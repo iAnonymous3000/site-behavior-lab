@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  PAGEGRAPH_MALFORMED_COMMENT_REFUSAL,
   PAGEGRAPH_R2_CHARACTER_REFERENCE_REFUSAL,
   PAGEGRAPH_R2_DATA_NOT_PLAIN_TEXT_REFUSAL,
   PAGEGRAPH_R2_ENTITY_REFUSAL,
@@ -428,6 +429,61 @@ test("a comment can neither hide a record nor invent one", () => {
   );
   assert.equal(strictRequests(invented).length, 5);
   assert.equal((pageGraphGraphmlToAdapterInput(invented, WIKIPEDIA_OPTIONS).requests ?? []).length, 5);
+});
+
+/**
+ * One pass with a pattern removed the inner comment of `<!-<!-- x -->- ... -->`
+ * and left the outer one standing as `<!-- ... -->`, which no pass had
+ * removed. The element patterns then read whatever it wrapped. The legacy
+ * reader returned six requests for this capture of five (CodeQL
+ * js/incomplete-multi-character-sanitization, alert 45).
+ */
+test("a comment opener left behind by comment removal refuses the file instead of inventing or hiding a record", () => {
+  const graphml = WIKIPEDIA_GRAPHML();
+  const legacyRequests = (source: string) =>
+    (pageGraphGraphmlToAdapterInput(source, WIKIPEDIA_OPTIONS).requests ?? []).length;
+  const refusal = { message: PAGEGRAPH_MALFORMED_COMMENT_REFUSAL };
+  const edge = '<edge id="e900003" source="n48" target="n4096"><data key="d9">request start</data></edge>';
+
+  // An opener assembled around an invented edge: read as a sixth request before.
+  const invented = graphml.replace("</graph>", `<!-<!-- x -->- ${edge} -->\n</graph>`);
+  assert.notEqual(invented, graphml);
+  assert.throws(() => strictRequests(invented), refusal);
+  assert.throws(() => legacyRequests(invented), refusal);
+  assert.throws(() => parseGraphmlRecords(invented), refusal);
+  assert.throws(() => extractPageGraphRootUrl(invented), refusal);
+
+  // The same opener assembled around the capture's own records. Removing
+  // comments until none remained would have hidden every request after it.
+  const firstRequest = graphml.indexOf('<edge id="e4097"');
+  assert.ok(firstRequest > 0);
+  const hidden =
+    graphml.slice(0, firstRequest) +
+    "<!-<!-- x -->- " +
+    graphml.slice(firstRequest).replace("</graph>", "-->\n</graph>");
+  assert.throws(() => strictRequests(hidden), refusal);
+  assert.throws(() => legacyRequests(hidden), refusal);
+
+  // A comment that is never closed is not a comment an XML parser accepts.
+  const unterminated = graphml.replace("</graph>", `<!-- ${edge}\n</graph>`);
+  assert.throws(() => strictRequests(unterminated), refusal);
+  assert.throws(() => legacyRequests(unterminated), refusal);
+
+  // Well-formed comments, several of them and one of them empty, are still
+  // removed and change nothing.
+  const commented = graphml
+    .replace("<graph ", "<!----><!-- first -->\n<graph ")
+    .replace("</graph>", `<!-- ${edge} -->\n<!-- last -->\n</graph>`);
+  assert.notEqual(commented, graphml);
+  assert.equal(strictRequests(commented).length, 5);
+  assert.equal(legacyRequests(commented), 5);
+});
+
+test("the malformed-comment refusal is exported as the sentence the visitor reads", () => {
+  assert.equal(
+    PAGEGRAPH_MALFORMED_COMMENT_REFUSAL,
+    "PageGraph GraphML contains an XML comment that is never closed or is nested inside another, so the file is not well-formed XML and is not read."
+  );
 });
 
 test("the request-count refusal is exported as the approved sentence", () => {
