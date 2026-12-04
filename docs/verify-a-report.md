@@ -203,11 +203,11 @@ done
   report was published, never that it still is.
 - **Anchors cover a prefix of the log, not all of it.** An OpenTimestamps anchor
   bounds only the entries beneath the head it names. Entries published after the
-  newest anchor carry no anchor in the published log until a human merges an
-  anchor proposal for a later head. The workflow that opened those proposals
-  every week, `.github/workflows/anchor-transparency-log.yml`, was removed in
-  commit `2bffb6d1`; a maintainer now runs `npm run transparency:log:anchor`
-  by hand. CI holds the gap under a declared ceiling rather than assuming it
+  newest anchor carry no anchor in the published log until a maintainer
+  anchors a later head and commits the result. The workflow that proposed an
+  anchor every week, `.github/workflows/anchor-transparency-log.yml`, was
+  removed in commit `2bffb6d1`, so anchoring happens only when a maintainer
+  runs `npm run transparency:log:anchor` by hand. CI holds the gap under a declared ceiling rather than assuming it
   is zero.
 - **The chain proves the bytes, not the visit.** The attestation shows CI built these bytes at this SHA. It does not show that the same run performed the visit: for CI-lane scans an earlier run visited the site and proposed the report, and a later run on main built what is attested.
   It does not independently prove

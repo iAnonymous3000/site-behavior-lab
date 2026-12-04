@@ -53,9 +53,9 @@ Every publication is also chained into the append-only
 [transparency log](https://sitebehavior.org/transparency-log.json), whose most
 recently anchored head carries OpenTimestamps anchors covering the entries
 beneath it; anchors cover a prefix, so entries published since that anchor
-carry no anchor in the published log until a human merges an anchor
-proposal for a later head. No workflow opens those proposals now: the weekly
-one was removed in commit `2bffb6d1`, and a maintainer runs
+carry no anchor in the published log until a maintainer anchors a later
+head and commits the result. The weekly workflow that proposed anchors was
+removed in commit `2bffb6d1`, so anchoring happens only when a maintainer runs
 `npm run transparency:log:anchor` by hand. The detectors'
 enumerated blind spots are published on the
 [catalog page](https://sitebehavior.org/catalog/), where each entry states

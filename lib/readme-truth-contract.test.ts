@@ -102,14 +102,19 @@ test("the README describes transparency-log anchoring as a prefix while a gap ex
 });
 
 /**
- * The anchoring workflow never writes the published log. It submits the head
- * to the calendars and pushes the proof to an automation/* proposal branch, so
- * the gap above the newest anchor closes only when a human merges a proposal.
+ * The anchoring workflow never wrote the published log. It submitted the head
+ * to the calendars and pushed the proof to an automation/* proposal branch, so
+ * the gap above the newest anchor closed only when a human merged a proposal.
  * The README and three docs said the gap closed at "the next anchoring run"
  * while two weekly runs passed, both proposals stayed open, and entries 932 to
  * 1026 carried no anchor in the published log.
+ *
+ * That workflow was removed in commit 2bffb6d1, and nothing opens a proposal
+ * now: `npm run transparency:log:anchor` appends anchors to the local log and
+ * asks the operator to commit it (lib/transparency-log-anchor-cli.ts). The gap
+ * closes only when a maintainer anchors a later head and commits the result.
  */
-test("published docs say an anchor reaches the log by a merged proposal, not by a run", () => {
+test("published docs say an anchor reaches the log when a maintainer commits it, not by a run", () => {
   for (const file of ["README.md", "docs/limitations.md", "docs/verify-a-report.md", "docs/evidence-custody.md"]) {
     const document = readFileSync(path.join(root, file), "utf8");
     assert.doesNotMatch(
@@ -119,8 +124,13 @@ test("published docs say an anchor reaches the log by a merged proposal, not by 
     );
     assert.match(
       document,
+      /anchors\s+a\s+later\s+head\s+and\s+commits\s+the\s+result/i,
+      `${file} must say the unanchored gap closes when a maintainer anchors a later head and commits the result`
+    );
+    assert.doesNotMatch(
+      document,
       /merges?[\s\S]{0,80}anchor\s+proposals?|anchor\s+proposals?[\s\S]{0,80}merged/i,
-      `${file} must say the unanchored gap closes when an anchor proposal is merged`
+      `${file} says an anchor proposal closes the gap, but no workflow opens one since commit 2bffb6d1`
     );
   }
 });

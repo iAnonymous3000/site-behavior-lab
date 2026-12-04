@@ -169,10 +169,11 @@ redacted v3 seed snapshots under `public/v3/` via
 `.github/workflows/seed-v3-corpus.yml`. The committed historical corpus under
 `public/reports/` stays read-only and continues to drive `/reports/:id/`, the
 directory, per-site history, category pages, and corpus percentiles. Each
-committed historical publication is appended to a transparency log. A
-maintainer anchors its head with OpenTimestamps by hand
-(`npm run transparency:log:anchor`). The workflow that proposed an anchor
-every week was removed in commit `2bffb6d1`, so no anchor is scheduled.
+committed historical publication is appended to a transparency log. No
+workflow anchors it now: the workflow that proposed an OpenTimestamps anchor
+every week was removed in commit `2bffb6d1`. A maintainer can anchor the
+current head by hand (`npm run transparency:log:anchor`) and commit the
+result, and until then the newest entries carry no anchor.
 
 ## Limits you should know before depending on it
 
@@ -478,8 +479,8 @@ release.
    rely on a report.
 
 Anchors cover a prefix of the log. Entries published since the most recently
-anchored head carry no anchor in the published log until an anchor proposal
-for a later head is merged. A printed copy is a rendering whose footer
+anchored head carry no anchor in the published log until a maintainer
+anchors a later head and commits the result. A printed copy is a rendering whose footer
 carries the wire digest, not the evidence.
 
 ## Measurement identity
