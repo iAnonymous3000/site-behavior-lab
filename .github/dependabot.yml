@@ -45,6 +45,18 @@ updates:
       cargo-patches:
         patterns: ["*"]
         update-types: ["patch"]
+    # adblock is a measurement pin, like playwright and tldts in the npm group
+    # above: its version is part of the recorded methodology identity
+    # (adblock-rust-<version>), and
+    # tools/adblock-wasm/reproducibility-contract.json binds Cargo.lock and
+    # the four vendored files in lib/adblock-wasm by sha256. A lockfile-only
+    # bump therefore arrives red and cannot be merged (#298). It moves only
+    # with a WASM rebuild in a coordinated epoch, and the weekly drift issue
+    # (#9) reports its upstream releases. Closing a grouped pull request does
+    # not make Dependabot stop proposing the version, so the dependency is
+    # ignored here.
+    ignore:
+      - dependency-name: "adblock"
 
   # The trust kernel's lock file (phase 0; nothing shipped is built from it).
   # vstd and the verus_* crates are one pin with the Verus release named in

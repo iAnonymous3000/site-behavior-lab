@@ -28,6 +28,7 @@ for 1.0.0; no 1.0.0 release has been declared.
 ### Security & Infrastructure
 
 - Replaced the unverified TypeScript CIDR blocklist with the live Verus-verified `trust-kernel` WASM IP safety check (79% smaller binary), fixed pre-Turnstile global DoS rate accounting and container shard capacity caps, separated `investigation/` tests into `.github/workflows/investigation.yml`, removed retired legacy ceremony workflows, and updated `actions/create-github-app-token` to `v3.4.0`.
+- Dependabot ignores `adblock` in `tools/adblock-wasm`. It is a measurement pin that moves only with a WASM rebuild, so a lockfile-only bump arrived red (#298) and closing a grouped pull request did not stop the proposal.
 
 ## [1.0.0-rc.1] - 2026-11-24
 
