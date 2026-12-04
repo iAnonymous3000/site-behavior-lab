@@ -23,9 +23,11 @@ export function consentVerificationEnabled(env: NodeJS.ProcessEnv = process.env)
 export const TCF_API_METHOD = "tcf-api@4";
 export const ONETRUST_COOKIE_METHOD = "onetrust-cookie@1";
 export const ONETRUST_CONSENT_COOKIE = "OptanonConsent";
+export const COOKIEBOT_CONSENT_COOKIE = "CookieConsent";
 
 /**
- * Choose the one OneTrust cookie that speaks for the measured page, or null.
+ * Choose the one consent cookie of a given name that speaks for the measured
+ * page, or null.
  *
  * Callers must pass only cookies the browser says APPLY to the current URL
  * (Playwright's `context.cookies(url)`), so host, path, secure and host-only
@@ -40,16 +42,25 @@ export const ONETRUST_CONSENT_COOKIE = "OptanonConsent";
  * contract, so choosing between them would state a registration the site may
  * not hold. Ambiguity reads as no answer, never as a guess.
  */
+export function applicableSiteConsentCookie(
+  cookies: readonly { name: string; value: string; domain: string }[],
+  cookieName: string,
+  pageHostname: string,
+  isThirdParty: (hostname: string, candidate: string) => boolean
+): string | null {
+  const applicable = cookies.filter(
+    (cookie) => cookie.name === cookieName && !isThirdParty(pageHostname, cookie.domain.replace(/^\./, ""))
+  );
+  return applicable.length === 1 ? applicable[0].value : null;
+}
+
+/** {@link applicableSiteConsentCookie} for OneTrust's `OptanonConsent`. */
 export function applicableOneTrustConsentCookie(
   cookies: readonly { name: string; value: string; domain: string }[],
   pageHostname: string,
   isThirdParty: (hostname: string, candidate: string) => boolean
 ): string | null {
-  const applicable = cookies.filter(
-    (cookie) =>
-      cookie.name === ONETRUST_CONSENT_COOKIE && !isThirdParty(pageHostname, cookie.domain.replace(/^\./, ""))
-  );
-  return applicable.length === 1 ? applicable[0].value : null;
+  return applicableSiteConsentCookie(cookies, ONETRUST_CONSENT_COOKIE, pageHostname, isThirdParty);
 }
 
 /**
@@ -254,6 +265,19 @@ export async function readTcfApiState(timeoutMs: number): Promise<TcfApiReadOutc
 const TCF_SETTLED_EVENT_STATUSES = new Set(["useractioncomplete", "tcloaded"]);
 
 /**
+ * True only when a TCF read can speak for a registration at all: GDPR applies
+ * to the visit, and the CMP reports a settled event status. Default purpose
+ * values read where GDPR does not apply, or while the banner is still up,
+ * prove nothing about a choice.
+ */
+export function tcfReadIsSettledAndApplies(read: {
+  gdprApplies: boolean | null;
+  eventStatus: string | null;
+}): boolean {
+  return read.gdprApplies === true && read.eventStatus !== null && TCF_SETTLED_EVENT_STATUSES.has(read.eventStatus);
+}
+
+/**
  * Map a TCF read to the closed observed-state vocabulary. Classification runs
  * over the purposes the site actually exposes (the keys present), never a
  * fixed purpose list. Both TCF legal-basis vectors must be complete over the
@@ -270,8 +294,7 @@ const TCF_SETTLED_EVENT_STATUSES = new Set(["useractioncomplete", "tcloaded"]);
  * `unknown` because acceptance and necessity are indistinguishable there.
  */
 export function tcfObservedState(read: Extract<TcfApiReadOutcome, { status: "read" }>): ConsentObservedState {
-  if (read.gdprApplies !== true) return "unknown";
-  if (read.eventStatus === null || !TCF_SETTLED_EVENT_STATUSES.has(read.eventStatus)) return "unknown";
+  if (!tcfReadIsSettledAndApplies(read)) return "unknown";
   const consentIds = Object.keys(read.purposeConsents).sort();
   const legitimateInterestIds = Object.keys(read.purposeLegitimateInterests).sort();
   if (consentIds.length < 2 || consentIds.length !== legitimateInterestIds.length) return "unknown";

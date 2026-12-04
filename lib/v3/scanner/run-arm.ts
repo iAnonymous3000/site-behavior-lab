@@ -1151,7 +1151,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       clickedAtMs: consent.interaction.clickedAtMs,
       apis: consentApis,
       googleConsentMode: allGcm,
-      rawCmpCookies: collected.rawCmpCookies
+      rawCmpCookies: collected.rawCmpCookies,
+      pageHostname: collected.cmpCookiePageHostname
     });
 
     // --- Phase 5: Multilingual / iframe-aware privacy policy check ---

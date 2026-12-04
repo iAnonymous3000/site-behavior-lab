@@ -10,6 +10,11 @@ import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { buildPhaseTimelineV3 } from "./v3/dev-mode";
 import { toPublicScanReportV3 } from "./v3/public-report";
+import {
+  evaluateConsentVerificationV3,
+  type RawCmpCookieV3,
+  type RawConsentApisSnapshotV3
+} from "./v3/probes/consent-probe";
 import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule, renderTsxComponent } from "./v3-test-render";
 
@@ -569,4 +574,145 @@ test("an older report keeps typing test phase requests counted in the waterfall 
   const currentRows = buildPhaseTimelineV3(current.leadArm);
   assert.equal(currentRows.find((row) => row.phase === "active-input")?.durationMs, 100);
   assert.equal(currentRows.find((row) => row.phase === "active-input")?.status, "skipped");
+});
+
+async function serveCookieFixtureV3(t: { after: (fn: () => Promise<void>) => void }, routes: Record<string, string>) {
+  const server = http.createServer((req, res) => {
+    const pathOnly = (req.url ?? "/").split("?")[0];
+    res.writeHead(routes[pathOnly] ? 200 : 404, { "content-type": "text/html; charset=utf-8" });
+    const port = (server.address() as { port: number }).port;
+    res.end((routes[pathOnly] ?? "not found").replaceAll("PORT_PLACEHOLDER", String(port)));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  return addr.port;
+}
+
+const ONETRUST_GRANTED = "groups%3DC0001%3A1%2CC0002%3A1%2CC0004%3A1";
+const ONETRUST_DENIED = "groups%3DC0001%3A1%2CC0002%3A0%2CC0004%3A0";
+
+test("consent cookies count only when they apply to the page, belong to the scanned site and are the one applicable copy", async (t) => {
+  const port = await serveCookieFixtureV3(t, {
+    "/shop/": `<!doctype html><html><body><main><h1>Shop</h1><p>Shop page for the consent cookie rule.</p></main>
+      <script>
+        // A first-party Cookiebot cookie scoped to another path of the site.
+        document.cookie = "CookieConsent=" + encodeURIComponent("{marketing:true,statistics:true}") + "; path=/other";
+        // Exactly one applicable first-party Didomi cookie (the control).
+        document.cookie = "didomi_token=abc; path=/";
+      </script>
+      <!-- Another site's consent cookie, set from its own frame. -->
+      <iframe src="http://localhost:PORT_PLACEHOLDER/vendor" style="width:300px;height:100px"></iframe>
+    </body></html>`,
+    "/vendor": `<!doctype html><html><body><p>Vendor frame</p>
+      <script>document.cookie = "OptanonConsent=${ONETRUST_GRANTED}; path=/; SameSite=None; Secure";</script>
+    </body></html>`,
+    "/twin/": `<!doctype html><html><body><main><h1>Twin</h1><p>Page with two applicable consent cookies.</p></main>
+      <script>
+        document.cookie = "OptanonConsent=${ONETRUST_GRANTED}; path=/";
+        document.cookie = "OptanonConsent=${ONETRUST_DENIED}; path=/twin";
+        document.cookie = "CookieConsent=" + encodeURIComponent("{marketing:false,statistics:false}") + "; path=/";
+      </script>
+    </body></html>`
+  });
+
+  const scan = (path: string) =>
+    scanSiteV3(
+      { url: `http://127.0.0.1:${port}${path}`, consentMode: "observe", scrollCheck: false, activeInputProbe: false, policyCheck: false },
+      { allowLoopbackFixture: true, passiveDwellMs: 400, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+    );
+
+  const shop = await scan("/shop/");
+  const jar = shop.leadArm.cookies.map((c) => `${c.name}@${c.domain}${c.path}:${c.thirdParty ? "3p" : "1p"}`).sort();
+  assert.ok(jar.includes("OptanonConsent@localhost/:3p"), `the vendor cookie must be in the jar, got ${JSON.stringify(jar)}`);
+  assert.ok(jar.includes("CookieConsent@127.0.0.1/other:1p"), `the other-path cookie must be in the jar, got ${JSON.stringify(jar)}`);
+  assert.deepEqual(
+    shop.leadArm.consent.verification.cmpCookies.map((c) => c.cookieName),
+    ["didomi_token"],
+    "only the one applicable first-party consent cookie is published"
+  );
+
+  const twin = await scan("/twin/");
+  assert.deepEqual(
+    twin.leadArm.consent.verification.cmpCookies,
+    [{ cmp: "Cookiebot", cookieName: "CookieConsent", state: "denied" }],
+    "two applicable OptanonConsent copies give no answer; the single CookieConsent still counts"
+  );
+});
+
+test("consent verification applies the older party, applicability and single-copy rule to every CMP cookie and the settled-status gate to TCF", () => {
+  const noApis: RawConsentApisSnapshotV3 = {
+    tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
+    gpp: { present: false, applicableSections: [], gppStringPresent: false },
+    usp: { present: false, uspString: null }
+  };
+  const granted = "groups=C0001:1,C0002:1,C0004:1";
+  const cookie = (overrides: Partial<RawCmpCookieV3>): RawCmpCookieV3 => ({
+    name: "OptanonConsent",
+    value: granted,
+    domain: ".shop.example",
+    path: "/",
+    appliesToPage: true,
+    ...overrides
+  });
+  const verify = (rawCmpCookies: RawCmpCookieV3[], pageHostname: string | null = "www.shop.example", apis = noApis) =>
+    evaluateConsentVerificationV3({
+      mode: "reject-all",
+      clicked: true,
+      clickedAtMs: 500,
+      apis,
+      googleConsentMode: [],
+      rawCmpCookies,
+      pageHostname
+    });
+
+  // One applicable first-party copy speaks for the page.
+  const single = verify([cookie({})]);
+  assert.deepEqual(single.cmpCookies, [{ cmp: "OneTrust", cookieName: "OptanonConsent", state: "granted" }]);
+  assert.equal(single.consistency, "contradicted");
+
+  // Another site's cookie, a cookie that does not apply to the page, two applicable copies, or no page: no answer.
+  const cases: [string, RawCmpCookieV3[], string | null][] = [
+    ["another site's cookie", [cookie({ domain: "vendor.example" })], "www.shop.example"],
+    ["a cookie that does not apply to the page", [cookie({ path: "/other", appliesToPage: false })], "www.shop.example"],
+    ["two applicable copies", [cookie({}), cookie({ domain: "www.shop.example", value: "groups=C0001:1,C0002:0,C0004:0" })], "www.shop.example"],
+    ["no page hostname", [cookie({})], null]
+  ];
+  for (const [label, cookies, host] of cases) {
+    const result = verify(cookies, host);
+    assert.deepEqual(result.cmpCookies, [], `${label}: no cmpCookies entry`);
+    assert.equal(result.consistency, "inconclusive", `${label}: no signal, so no verdict`);
+  }
+
+  // Cookiebot's CookieConsent follows the same rule.
+  const cookiebotValue = encodeURIComponent("{marketing:true,statistics:true}");
+  assert.deepEqual(verify([cookie({ name: "CookieConsent", value: cookiebotValue })]).cmpCookies, [
+    { cmp: "Cookiebot", cookieName: "CookieConsent", state: "granted" }
+  ]);
+  assert.deepEqual(verify([cookie({ name: "CookieConsent", value: cookiebotValue, domain: "vendor.example" })]).cmpCookies, []);
+  assert.deepEqual(
+    verify([
+      cookie({ name: "CookieConsent", value: cookiebotValue }),
+      cookie({ name: "CookieConsent", value: cookiebotValue, domain: "www.shop.example" })
+    ]).cmpCookies,
+    []
+  );
+
+  // TCF purpose values count only when GDPR applies and the status is settled.
+  const tcf = (gdprApplies: boolean | null, eventStatus: string | null): RawConsentApisSnapshotV3 => ({
+    ...noApis,
+    tcf: { present: true, gdprApplies, eventStatus, purposeConsents: { "1": true, "3": true } }
+  });
+  assert.equal(verify([], "www.shop.example", tcf(true, "useractioncomplete")).tcf.state, "granted");
+  assert.equal(verify([], "www.shop.example", tcf(true, "tcloaded")).tcf.state, "granted");
+  assert.equal(verify([], "www.shop.example", tcf(false, "useractioncomplete")).tcf.state, "unknown");
+  assert.equal(verify([], "www.shop.example", tcf(null, "useractioncomplete")).tcf.state, "unknown");
+  assert.equal(verify([], "www.shop.example", tcf(true, "cmpuishown")).tcf.state, "unknown");
+  assert.equal(verify([], "www.shop.example", tcf(true, null)).tcf.state, "unknown");
+  assert.equal(verify([], "www.shop.example", tcf(true, "cmpuishown")).consistency, "inconclusive");
+  assert.equal(verify([], "www.shop.example", tcf(true, "useractioncomplete")).consistency, "contradicted");
 });

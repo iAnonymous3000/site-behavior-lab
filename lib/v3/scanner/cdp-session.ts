@@ -30,6 +30,7 @@ import {
   type RawFingerprintSnapshotV3
 } from "../probes/fingerprint-probe";
 import type { BeaconInputV3 } from "../probes/beacons";
+import { CMP_COOKIE_NAMES_V3, type RawCmpCookieV3 } from "../probes/consent-probe";
 import type { KeystrokePayloadCandidateV3 } from "../probes/keystroke-probe";
 import type {
   AllowlistedRequestHeadersV3,
@@ -116,7 +117,9 @@ export type CdpCollectorOptionsV3 = {
 
 export type CollectedStorageAndCookiesV3 = {
   cookies: CookieRecordV3[];
-  rawCmpCookies: { name: string; value: string }[];
+  rawCmpCookies: RawCmpCookieV3[];
+  /** Hostname of the page URL the CMP cookies' applicability was asked for. */
+  cmpCookiePageHostname: string | null;
   storage: StorageRecordV3[];
   fingerprintEvents: RawFingerprintEventV3[];
   droppedFingerprintEvents: number;
@@ -1088,9 +1091,27 @@ export class CdpSessionCollectorV3 {
 
     // 3. Collect cookies with TTL & CHIPS partitionKey via CDP `Storage.getCookies` (fallback to context.cookies)
     const nowSec = Date.now() / 1000;
-    const rawCmpCookies: { name: string; value: string }[] = [];
+    const rawCmpCookies: RawCmpCookieV3[] = [];
     const cookies: CookieRecordV3[] = [];
-    const CMP_COOKIE_NAMES = new Set(["OptanonConsent", "CookieConsent", "didomi_token", "euconsent-v2"]);
+
+    // Ask the browser which CMP cookies apply to the page URL itself, as the
+    // older scanner does: host, path, secure and host-only scoping stay the
+    // engine's decision. A failed read leaves every CMP cookie inapplicable.
+    let cmpCookiePageHostname: string | null = null;
+    const applicableCmpCookieKeys = new Set<string>();
+    try {
+      const pageUrl = new URL(this.page.url());
+      if (pageUrl.protocol === "http:" || pageUrl.protocol === "https:") {
+        const applicable = await this.context.cookies(pageUrl.toString());
+        for (const c of applicable) {
+          if (CMP_COOKIE_NAMES_V3.has(c.name)) applicableCmpCookieKeys.add(`${c.name}|${c.domain}|${c.path}`);
+        }
+        cmpCookiePageHostname = pageUrl.hostname;
+      }
+    } catch {
+      cmpCookiePageHostname = null;
+      applicableCmpCookieKeys.clear();
+    }
 
     let cdpCookies: Array<Record<string, unknown>> = [];
     if (this.cdp) {
@@ -1127,8 +1148,16 @@ export class CdpSessionCollectorV3 {
       const name = String(raw.name ?? "");
       const domain = String(raw.domain ?? "").replace(/^\./, "").toLowerCase();
       if (!name || !domain) continue;
-      if (CMP_COOKIE_NAMES.has(name) && typeof raw.value === "string") {
-        rawCmpCookies.push({ name, value: raw.value });
+      if (CMP_COOKIE_NAMES_V3.has(name) && typeof raw.value === "string") {
+        const rawDomain = String(raw.domain ?? "");
+        const rawPath = typeof raw.path === "string" ? raw.path : "/";
+        rawCmpCookies.push({
+          name,
+          value: raw.value,
+          domain: rawDomain,
+          path: rawPath,
+          appliesToPage: applicableCmpCookieKeys.has(`${name}|${rawDomain}|${rawPath}`)
+        });
       }
       const reg = partyKey(domain).toLowerCase();
       const thirdParty = reg !== this.firstPartyReg;
@@ -1171,6 +1200,7 @@ export class CdpSessionCollectorV3 {
     return {
       cookies,
       rawCmpCookies,
+      cmpCookiePageHostname,
       storage,
       fingerprintEvents,
       droppedFingerprintEvents,

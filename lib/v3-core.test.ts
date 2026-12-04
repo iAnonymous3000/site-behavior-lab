@@ -330,7 +330,10 @@ test("consent control observation and multi-standard verification record facts w
       usp: { present: true, uspString: "1YYN" }
     },
     googleConsentMode: [{ gcs: "G111", adStorage: "granted", analyticsStorage: "granted", startedAtMs: 900 }],
-    rawCmpCookies: [{ name: "OptanonConsent", value: "groups=C0001:1,C0002:1,C0004:1" }]
+    rawCmpCookies: [
+      { name: "OptanonConsent", value: "groups=C0001:1,C0002:1,C0004:1", domain: ".shop.example", path: "/", appliesToPage: true }
+    ],
+    pageHostname: "www.shop.example"
   });
 
   assert.equal(verification.tcf.state, "granted");

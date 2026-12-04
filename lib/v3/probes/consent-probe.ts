@@ -4,6 +4,13 @@
  * Google Consent Mode `gcs`/`gcd`, and major CMP cookies) for Site Behavior Lab v3.
  */
 
+import {
+  applicableSiteConsentCookie,
+  COOKIEBOT_CONSENT_COOKIE,
+  ONETRUST_CONSENT_COOKIE,
+  tcfReadIsSettledAndApplies
+} from "../../consent-verification";
+import { isThirdParty } from "../../domain-utils";
 import type {
   ConsentBannerAuditV3,
   ConsentModeV3,
@@ -281,6 +288,28 @@ export async function readAllConsentApisInPage(timeoutMs = 1200): Promise<RawCon
 
 export const CONSENT_POST_CLICK_SETTLE_MS = 300;
 
+/** CMP cookie names read transiently for consent verification. */
+export const CMP_COOKIE_NAMES_V3: ReadonlySet<string> = new Set([
+  ONETRUST_CONSENT_COOKIE,
+  COOKIEBOT_CONSENT_COOKIE,
+  "didomi_token",
+  "euconsent-v2"
+]);
+
+/**
+ * A CMP cookie as collected, value held in memory only. `domain` keeps its
+ * leading dot (domain cookie) or lack of one (host-only cookie), and
+ * `appliesToPage` is the browser's own answer to whether the page URL can see
+ * the cookie, so host, path, secure and host-only scoping are never re-derived.
+ */
+export type RawCmpCookieV3 = {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  appliesToPage: boolean;
+};
+
 /**
  * Pure interpreter mapping observed CMP APIs, Google Consent Mode beacons,
  * and CMP cookie values (read transiently in memory, never persisted) into
@@ -293,13 +322,16 @@ export function evaluateConsentVerificationV3(input: {
   settleMs?: number;
   apis: RawConsentApisSnapshotV3;
   googleConsentMode: readonly GoogleConsentModeSignalV3[];
-  rawCmpCookies: readonly { name: string; value: string }[];
+  rawCmpCookies: readonly RawCmpCookieV3[];
+  /** Hostname of the page the cookies were read for; null means no cookie can speak for it. */
+  pageHostname: string | null;
 }): ConsentVerificationV3 {
-  // 1. TCF state
+  // 1. TCF state. Purpose values speak for a registration only when GDPR
+  // applies and the CMP reports a settled status (the older rule's gate).
   let tcfState: ConsentSignalStateV3 = "unavailable";
   if (input.apis.tcf.present) {
     const entries = Object.values(input.apis.tcf.purposeConsents);
-    if (entries.length === 0) tcfState = "unknown";
+    if (entries.length === 0 || !tcfReadIsSettledAndApplies(input.apis.tcf)) tcfState = "unknown";
     else if (entries.every((v) => v === true)) tcfState = "granted";
     else if (entries.every((v) => v === false)) tcfState = "denied";
     else tcfState = "mixed";
@@ -316,9 +348,21 @@ export function evaluateConsentVerificationV3(input: {
   const uspString = input.apis.usp.uspString;
   const optOutSale = uspString ? (uspString[2] === "Y" ? true : uspString[2] === "N" ? false : null) : null;
 
-  // 4. CMP cookies (interpreted transiently; values never persisted!)
+  // 4. CMP cookies (interpreted transiently; values never persisted!). Each
+  // name counts only through the older rule: the one cookie of that name that
+  // applies to the page and belongs to the scanned site; two applicable copies,
+  // or none, give no answer.
+  const pageHostname = input.pageHostname;
+  const applicable = pageHostname ? input.rawCmpCookies.filter((cookie) => cookie.appliesToPage) : [];
+  const siteCookies: { name: string; value: string }[] = [];
+  if (pageHostname) {
+    for (const name of CMP_COOKIE_NAMES_V3) {
+      const value = applicableSiteConsentCookie(applicable, name, pageHostname, isThirdParty);
+      if (value !== null) siteCookies.push({ name, value });
+    }
+  }
   const cmpCookies: ConsentVerificationV3["cmpCookies"] = [];
-  for (const cookie of input.rawCmpCookies) {
+  for (const cookie of siteCookies) {
     if (cookie.name === "OptanonConsent") {
       const groupsMatch = /groups=([^&]+)/.exec(decodeSafe(cookie.value));
       if (groupsMatch) {

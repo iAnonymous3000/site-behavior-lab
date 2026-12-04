@@ -274,7 +274,8 @@ test("consent verification judges only post-click signals, refuses save-only but
       usp: { present: false, uspString: null }
     },
     googleConsentMode: beacons[0].consentModeSignals,
-    rawCmpCookies: []
+    rawCmpCookies: [],
+    pageHostname: "shop.example"
   });
   assert.equal(verification.consistency, "verified");
 
@@ -3080,7 +3081,8 @@ test("consent verification rejects post-click-phase signals before click+settle 
         startedAtMs: 1_100
       }
     ],
-    rawCmpCookies: []
+    rawCmpCookies: [],
+    pageHostname: "shop.example"
   });
   assert.equal(
     preSettleOnly.consistency,
@@ -3112,7 +3114,8 @@ test("consent verification rejects post-click-phase signals before click+settle 
         startedAtMs: 1_300
       }
     ],
-    rawCmpCookies: []
+    rawCmpCookies: [],
+    pageHostname: "shop.example"
   });
   assert.equal(settledDenied.consistency, "verified");
   assert.equal(settledDenied.googleConsentMode.length, 1);
@@ -3133,7 +3136,8 @@ test("consent verification rejects post-click-phase signals before click+settle 
         startedAtMs: 1_300
       }
     ],
-    rawCmpCookies: []
+    rawCmpCookies: [],
+    pageHostname: "shop.example"
   });
   assert.equal(
     missingClickTimeDirect.consistency,
