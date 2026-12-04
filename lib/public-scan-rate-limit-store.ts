@@ -321,6 +321,12 @@ function evaluatePublicScanRateLimit(
 }
 
 const migratedAuthenticatedRateLimitStores = new WeakSet<object>();
+const pendingAuthenticatedRateLimitMarks = new WeakSet<object>();
+const MIGRATED_AUTHENTICATED_COST_CHECK = /CHECK\s*\(\s*cost\s+IN\s*\(\s*1\s*,\s*2\s*,\s*3\s*\)\s*\)/i;
+const AUTHENTICATED_RATE_LIMIT_INDEXES = [
+  "authenticated_scan_rate_limits_client_time",
+  "authenticated_scan_rate_limits_time"
+] as const;
 
 function ensureAuthenticatedRateLimitTable(sql: DurableScanJobStoreSql): void {
   if (migratedAuthenticatedRateLimitStores.has(sql)) return;
@@ -333,7 +339,7 @@ function ensureAuthenticatedRateLimitTable(sql: DurableScanJobStoreSql): void {
     sql.exec(
       "CREATE TABLE IF NOT EXISTS authenticated_scan_rate_limits (id INTEGER PRIMARY KEY AUTOINCREMENT, client_hash TEXT NOT NULL, charged_at INTEGER NOT NULL, cost INTEGER NOT NULL CHECK(cost IN (1,2,3)))"
     );
-  } else if (!/CHECK\s*\(\s*cost\s+IN\s*\(\s*1\s*,\s*2\s*,\s*3\s*\)\s*\)/i.test(existing.sql ?? "")) {
+  } else if (!MIGRATED_AUTHENTICATED_COST_CHECK.test(existing.sql ?? "")) {
     // Existing tables created with CHECK(cost IN (1,2)) keep the old constraint
     // across CREATE TABLE IF NOT EXISTS; rebuild in place without dropping rows.
     sql.exec("DROP TABLE IF EXISTS authenticated_scan_rate_limits_v3");
@@ -352,7 +358,43 @@ function ensureAuthenticatedRateLimitTable(sql: DurableScanJobStoreSql): void {
   sql.exec(
     "CREATE INDEX IF NOT EXISTS authenticated_scan_rate_limits_time ON authenticated_scan_rate_limits(charged_at, id)"
   );
-  migratedAuthenticatedRateLimitStores.add(sql);
+  markAuthenticatedRateLimitStoreOnceCommitted(sql);
+}
+
+/**
+ * Remember the migration only once it is durable. The work above runs inside
+ * the caller's transaction (transactionSync in the Durable Object), and a
+ * transaction that fails after it rolls the table back with everything else.
+ * A mark set here, inside that transaction, outlived the rollback: the next
+ * charge skipped the migration and wrote a cost the legacy check refuses.
+ *
+ * transactionSync is synchronous, so by the next microtask it has committed
+ * or rolled back. The mark is set then, and only when the store now holds the
+ * migrated table and both its indexes. Unmarked is always safe: the next
+ * charge simply reads the schema again.
+ */
+function markAuthenticatedRateLimitStoreOnceCommitted(sql: DurableScanJobStoreSql): void {
+  if (pendingAuthenticatedRateLimitMarks.has(sql)) return;
+  pendingAuthenticatedRateLimitMarks.add(sql);
+  queueMicrotask(() => {
+    pendingAuthenticatedRateLimitMarks.delete(sql);
+    try {
+      const schema = sql
+        .exec<{ name: string; sql: string | null }>(
+          "SELECT name, sql FROM sqlite_master WHERE name IN (?, ?, ?)",
+          "authenticated_scan_rate_limits",
+          ...AUTHENTICATED_RATE_LIMIT_INDEXES
+        )
+        .toArray();
+      const table = schema.find((row) => row.name === "authenticated_scan_rate_limits");
+      const indexed = AUTHENTICATED_RATE_LIMIT_INDEXES.every((name) => schema.some((row) => row.name === name));
+      if (table && MIGRATED_AUTHENTICATED_COST_CHECK.test(table.sql ?? "") && indexed) {
+        migratedAuthenticatedRateLimitStores.add(sql);
+      }
+    } catch {
+      // Leave it unmarked; the next charge checks the schema itself.
+    }
+  });
 }
 
 function evaluateAuthenticatedRollingRateLimit(

@@ -5,13 +5,20 @@ import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
 import type { Browser } from "playwright";
 import { scanTokenCost, V3_SCAN_MAX_TOKEN_COST } from "./edge-scan-gate";
 import { toPublicError } from "./public-errors";
 import { startPublicScanProxy } from "./public-scan-proxy";
-import { assertPublicScanRateLimitCharge } from "./public-scan-rate-limit-store";
+import type { DurableScanJobStoreSql } from "./durable-scan-job-store";
+import {
+  assertPublicScanRateLimitCharge,
+  chargePublicScanRateLimit,
+  peekPublicScanRateLimit,
+  type PublicScanRateLimitCharge
+} from "./public-scan-rate-limit-store";
 import {
   distinctV3ComparisonAxes,
   tooManyV3ComparisonsMessage,
@@ -293,6 +300,100 @@ test("the arm deadline default is written once and the scanner reads it", async 
   assert.match(scanner, /import \{ V3_ARM_DEADLINE_MS \} from "\.\/arm-deadline";/);
   assert.match(scanner, /deps\.armDeadlineMs \?\? V3_ARM_DEADLINE_MS/);
   assert.doesNotMatch(scanner, /45_?000/);
+});
+
+// ---------------------------------------------------------------------------
+// The rate-limit store is marked migrated only after its transaction commits
+// ---------------------------------------------------------------------------
+
+const AUTHENTICATED_COST_3: PublicScanRateLimitCharge = {
+  scope: "authenticated",
+  clientHash: "b".repeat(64),
+  cost: 3,
+  perMinute: 20,
+  perDay: null
+};
+
+function rateLimitDatabase() {
+  const database = new DatabaseSync(":memory:");
+  let schemaReads = 0;
+  const sql: DurableScanJobStoreSql = {
+    exec<T extends Record<string, ArrayBuffer | string | number | null>>(
+      query: string,
+      ...bindings: Array<ArrayBuffer | string | number | null>
+    ) {
+      if (query.includes("sqlite_master")) schemaReads += 1;
+      const statement = database.prepare(query);
+      const values = bindings.map((value) => (value instanceof ArrayBuffer ? new Uint8Array(value) : value));
+      const rows = /^\s*SELECT\b/i.test(query) ? (statement.all(...values) as T[]) : [];
+      if (!/^\s*SELECT\b/i.test(query)) statement.run(...values);
+      return { toArray: () => rows };
+    }
+  };
+  // The Durable Object's transactionSync: synchronous, and a throw rolls back.
+  const transactionSync = <T>(operation: () => T): T => {
+    database.exec("BEGIN");
+    try {
+      const result = operation();
+      database.exec("COMMIT");
+      return result;
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+  };
+  database.exec(
+    "CREATE TABLE authenticated_scan_rate_limits (id INTEGER PRIMARY KEY AUTOINCREMENT, client_hash TEXT NOT NULL, charged_at INTEGER NOT NULL, cost INTEGER NOT NULL CHECK(cost IN (1,2)))"
+  );
+  return { database, sql, transactionSync, schemaReads: () => schemaReads };
+}
+
+const afterCurrentJob = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test("a migration rolled back with its transaction is run again by the next charge", async () => {
+  const { database, sql, transactionSync } = rateLimitDatabase();
+  try {
+    // The charge migrates the legacy table inside a transaction that then
+    // fails, so SQLite restores the old table, check and all. Two charges in
+    // that one transaction must not leave the store marked migrated either.
+    assert.throws(
+      () =>
+        transactionSync(() => {
+          assert.deepEqual(chargePublicScanRateLimit(sql, AUTHENTICATED_COST_3, 60_000), { allowed: true });
+          assert.deepEqual(peekPublicScanRateLimit(sql, AUTHENTICATED_COST_3, 60_001), { allowed: true });
+          throw new Error("a later step of the admission refused");
+        }),
+      /a later step of the admission refused/
+    );
+    await afterCurrentJob();
+    const restored = database
+      .prepare("SELECT sql FROM sqlite_master WHERE name = 'authenticated_scan_rate_limits'")
+      .get() as { sql: string };
+    assert.match(restored.sql, /CHECK\(cost IN \(1,2\)\)/, "the rollback restored the legacy table");
+
+    // Marked early, the store skipped the migration here and the cost-3 row
+    // failed the legacy check.
+    assert.deepEqual(chargePublicScanRateLimit(sql, AUTHENTICATED_COST_3, 61_000), { allowed: true });
+    const migrated = database
+      .prepare("SELECT sql FROM sqlite_master WHERE name = 'authenticated_scan_rate_limits'")
+      .get() as { sql: string };
+    assert.match(migrated.sql, /CHECK\(cost IN \(1,2,3\)\)/);
+  } finally {
+    database.close();
+  }
+});
+
+test("a committed migration is remembered, so later charges skip the schema read", async () => {
+  const { database, sql, transactionSync, schemaReads } = rateLimitDatabase();
+  try {
+    transactionSync(() => chargePublicScanRateLimit(sql, AUTHENTICATED_COST_3, 60_000));
+    await afterCurrentJob();
+    const before = schemaReads();
+    transactionSync(() => chargePublicScanRateLimit(sql, { ...AUTHENTICATED_COST_3, cost: 1 }, 60_100));
+    assert.equal(schemaReads(), before, "the committed store is not read again");
+  } finally {
+    database.close();
+  }
 });
 
 // ---------------------------------------------------------------------------
