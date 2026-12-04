@@ -4977,14 +4977,24 @@ test("older public view strips beacon consentModeSignals and page prints none", 
     "older public view must empty beacons[].consentModeSignals"
   );
 
-  const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report: older });
-  assertPageNoMatchV3(pageHtml, /ad_storage=granted/);
+  // The beacons tab prints each signal as "<gcs> (ad:<state>, an:<state>)".
+  const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: older,
+    initialTab: "beacons"
+  });
+  assertPageMatchV3(pageHtml, /<strong>Google Analytics 4<\/strong>/, "the beacons tab must render the beacon row");
   assertPageNoMatchV3(pageHtml, /G111/);
+  assertPageNoMatchV3(pageHtml, /\(ad:granted, an:granted\)/);
 
-  // Control: current scanner preserves beacon consent-mode signals.
+  // Control: current scanner preserves beacon consent-mode signals and the same tab prints them.
   const current = structuredClone(older);
   current.provenance.scannerVersion = SCANNER_V3_VERSION;
   assert.equal(toPublicScanReportV3(current).leadArm.beacons[0].consentModeSignals.length, 1);
+  const currentHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: current,
+    initialTab: "beacons"
+  });
+  assertPageMatchV3(currentHtml, /G111 \(ad:granted, an:granted\)/, "control: the beacons tab prints the signal format checked above");
 });
 
 test("validateScanReportV3 refuses recorded-by-older-scanner on current scanner versions and accepts it on pre-v3.1 reports", () => {
