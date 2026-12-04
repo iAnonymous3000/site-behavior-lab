@@ -633,14 +633,21 @@ export class D1ReportIndexStoreV3 {
     const knownKeystrokeStatusSites = Number(totals?.known_keystroke_status_sites ?? 0);
     const sitesWithKeystrokePartialCapture = Number(totals?.ks_partial ?? 0);
     const derivedCountsCurrentSites = Number(totals?.derived_current_sites ?? 0);
-    const medianRow =
+    // The median of an even count is the mean of its two middle values, as in
+    // lib/category-rollups.ts; the card labels this number "Median".
+    const medianRows =
       measuredNetworkSites > 0
-        ? await this.db.first<{ third_party_domains: number }>(
-            `${latestCte} SELECT third_party_domains FROM latest WHERE load_outcome = 'ok' AND network_probe_status = 'complete' ORDER BY third_party_domains ASC LIMIT 1 OFFSET ?`,
-            [Math.floor(measuredNetworkSites / 2)]
+        ? await this.db.all<{ third_party_domains: number }>(
+            `${latestCte} SELECT third_party_domains FROM latest WHERE load_outcome = 'ok' AND network_probe_status = 'complete' ORDER BY third_party_domains ASC LIMIT ? OFFSET ?`,
+            measuredNetworkSites % 2 === 0
+              ? [2, measuredNetworkSites / 2 - 1]
+              : [1, Math.floor(measuredNetworkSites / 2)]
           )
-        : null;
-    const medianThirdPartyDomains = Number(medianRow?.third_party_domains ?? 0);
+        : [];
+    const medianThirdPartyDomains =
+      medianRows.length === 0
+        ? 0
+        : medianRows.reduce((sum, row) => sum + Number(row.third_party_domains ?? 0), 0) / medianRows.length;
 
     const topEntitiesRows = await this.db.all<Record<string, unknown>>(
       `${latestCte}

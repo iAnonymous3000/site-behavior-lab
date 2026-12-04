@@ -349,6 +349,81 @@ test("committed public/v3 seed files match their manifest, validate, and carry n
   assert.deepEqual(await verifyCommittedSeedDirV3(path.join(process.cwd(), "public", "v3")), []);
 });
 
+test("the committed corpus snapshot's stats and rows equal what the index computes from the committed reports", async () => {
+  const seedDir = path.join(process.cwd(), "public", "v3");
+  const manifest = JSON.parse(await readFile(path.join(seedDir, "manifest.json"), "utf8")) as {
+    reports: Array<{ reportId: string }>;
+  };
+  const snapshot = JSON.parse(await readFile(path.join(seedDir, "corpus-snapshot.json"), "utf8")) as {
+    stats: Record<string, unknown>;
+    items: Array<Record<string, unknown>>;
+  };
+  assert.ok(manifest.reports.length > 0, "the committed corpus lists no report");
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    // Index the committed public reports the way scripts/seed-v3-corpus.mjs indexes them.
+    for (const entry of manifest.reports) {
+      const text = await readFile(path.join(seedDir, "reports", `${entry.reportId}.json`), "utf8");
+      const report = JSON.parse(text) as ScanReportV3;
+      await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
+    }
+    const computedStats = JSON.parse(JSON.stringify(await store.getCorpusOverviewStats())) as Record<string, unknown>;
+    const statKeys = [...new Set([...Object.keys(snapshot.stats), ...Object.keys(computedStats)])].sort();
+    assert.ok(statKeys.includes("medianThirdPartyDomains"), "the snapshot stats name no median");
+    const differingStats = statKeys.filter(
+      (key) => JSON.stringify(snapshot.stats[key]) !== JSON.stringify(computedStats[key])
+    );
+    assert.deepEqual(differingStats, [], "corpus-snapshot.json stats differ from the index; regenerate the snapshot");
+
+    const { items } = await store.queryCorpus({ visibility: "all-public", latestPerSite: true, limit: 200 });
+    const computedItems = JSON.parse(JSON.stringify(items)) as Array<Record<string, unknown>>;
+    assert.equal(snapshot.items.length, computedItems.length);
+    assert.ok(computedItems.length > 0, "the index returned no corpus row");
+    const differingItems = computedItems
+      .map((item, index) => (JSON.stringify(item) === JSON.stringify(snapshot.items[index]) ? null : String(item.reportId)))
+      .filter((reportId): reportId is string => reportId !== null);
+    assert.deepEqual(differingItems, [], "corpus-snapshot.json rows differ from the index; regenerate the snapshot");
+  } finally {
+    close();
+  }
+});
+
+test("the corpus median of third-party domains averages the two middle values when the count of complete visits is even", async () => {
+  const indexCounts = async (counts: number[]) => {
+    const { store, close } = await openNodeSqliteReportIndex(":memory:");
+    try {
+      for (const [index, thirdPartyDomains] of counts.entries()) {
+        const report = makeSyntheticReportV3({
+          reportId: `20261204-${String(index).padStart(32, "0")}`,
+          canonicalDomain: `site${index}.example`
+        });
+        report.leadArm.summary.thirdPartyDomains = thirdPartyDomains;
+        await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
+      }
+      return await store.getCorpusOverviewStats();
+    } finally {
+      close();
+    }
+  };
+
+  // The ten complete visits of the 2026-12-04 corpus, in a scrambled order.
+  const ten = await indexCounts([84, 0, 41, 3, 75, 0, 14, 72, 5, 0]);
+  assert.equal(ten.measuredNetworkSites, 10);
+  assert.equal(ten.medianThirdPartyDomains, 9.5);
+
+  const eleven = await indexCounts([84, 0, 41, 3, 75, 0, 14, 72, 5, 0, 100]);
+  assert.equal(eleven.measuredNetworkSites, 11);
+  assert.equal(eleven.medianThirdPartyDomains, 14);
+
+  const two = await indexCounts([7, 2]);
+  assert.equal(two.measuredNetworkSites, 2);
+  assert.equal(two.medianThirdPartyDomains, 4.5);
+
+  const one = await indexCounts([6]);
+  assert.equal(one.measuredNetworkSites, 1);
+  assert.equal(one.medianThirdPartyDomains, 6);
+});
+
 test("PDF cache key includes renderer version so stale pre-fix cached PDFs are not served", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-pdf-key-"));
   t.after(async () => {
