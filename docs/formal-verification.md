@@ -77,7 +77,7 @@ pins what the code does, not what it should do.
 - `trace conformance`: traces of a model replayed through the real code, with each step's output compared with the model's. It holds the code to the model, and neither to a browser.
 - `sampled`: written-out cases from a wider domain passed, and nothing is said of the rest of that domain.
 - `restatement`: the oracle restates the production rule, from a docblock, a commit or the code, so it catches the code drifting from that rule and never a wrong rule. It qualifies another method and never stands alone.
-- `model checked`: TLC held the row's invariants on every state it reached from the first state of each configuration the row names, over that configuration's alphabet and bounds, under the switches it sets. It holds a specification and not the code; a further method in the same row says how far the code is held to the specification. TLC's side of each comparison in the unit suite is a committed export, which a hosted workflow compares with TLC's own output.
+- `model checked`: TLC held the row's invariants on every state it reached from the first state of each configuration the row names, over that configuration's alphabet and bounds, under the switches it sets. It holds a specification and not the code; a further method in the same row says how far the code is held to the specification. TLC's side of each comparison in the unit suite is a committed export. No hosted workflow compares it with TLC's own output now: the one that did was removed in commit `2bffb6d1`, and a maintainer can run the export script with `--check` by hand.
 - `machine-checked argument`: Verus accepted that an executable Rust function returns what a written specification says, for every value of the type the Domain states, with no bound. It holds the function to the specification as written. It holds the specification to nothing, and it says nothing of compiled bytes or of the code that calls the function. It trusts Verus, Z3, vstd, the Rust compiler and the specification. In the field's usual terms, a function Verus accepts for every value is formally verified against its written specification, under the trust this entry states. This register says that of the functions the kernel rows name and of nothing else, and never of the scanner.
 
 Where a row walks every variation of cases the suite writes out (every cut of
@@ -244,10 +244,9 @@ the guard is not among the files the report runs. A report shows that the
 cited files ran and passed at a commit. It adds nothing to what a row claims.
 
 The gate's execution report runs the unit suite's files. It runs neither TLC
-nor Verus. What a `model checked` or `machine-checked argument` row rests on
-is a hosted workflow run at a commit. For Verus, `trust-kernel.yml` passes or
-fails. For TLC there is no hosted run now: `tla-checks.yml`, which wrote and
-signed a receipt, was removed in commit `2bffb6d1`, so a `model checked` row
+nor Verus. What a `machine-checked argument` row rests on is a hosted workflow
+run at a commit: `trust-kernel.yml` passes or fails. For TLC there is no
+hosted run now: `tla-checks.yml`, which wrote and signed a receipt, was removed in commit `2bffb6d1`, so a `model checked` row
 rests on the committed export and on any run of that workflow made before the
 removal. No release gate reads either. A reader who wants the tool's verdict for a
 release looks for those runs at the release's commit.
@@ -846,7 +845,7 @@ report facts, and RC-A holds the activity slice with them in it.
 - **Bounds:** Those plans and caps.
 - **Axioms:** none
 - **Method:** model checked, reachable states, trace conformance
-- **Not claimed:** Refusal reasons, evidence ids and the record events of `investigation/core/evidence-model.ts`, which the specification does not model. Three guards that the specification words as the rule text does and the code words otherwise; on these plans both give the same transitions, and nothing is said of another plan. The fold of F5-F, which is not specified. That the relations of the specification and the machine are the same edge by edge: they are compared by counts and a digest. That TLC ran at the commit that holds this file: the hosted workflow compares the committed export with TLC by schedule (weekly) and by hand, not on each push, and is to be run at each release candidate.
+- **Not claimed:** Refusal reasons, evidence ids and the record events of `investigation/core/evidence-model.ts`, which the specification does not model. Three guards that the specification words as the rule text does and the code words otherwise; on these plans both give the same transitions, and nothing is said of another plan. The fold of F5-F, which is not specified. That the relations of the specification and the machine are the same edge by edge: they are compared by counts and a digest. That TLC ran at the commit that holds this file: the hosted workflow that compared the committed export with TLC was removed in commit `2bffb6d1`, and the export is now compared with TLC only when a maintainer runs its export script with `--check` by hand.
 - **Tests:**
   - `scripts/tla-case-machine-conformance.test.mjs`: "the export was made under each plan's committed configuration, in a run where TLC held every invariant of the table on every state"
   - `scripts/tla-case-machine-conformance.test.mjs`: "the caps the specification's configurations set are production's"
