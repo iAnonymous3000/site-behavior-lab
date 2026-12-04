@@ -4,7 +4,10 @@ import { test } from "node:test";
 import { evaluateFailOnRulesV3, formatDiffMarkdownV3 } from "./v3/cli/formatters";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
-import type { CorpusOverviewStatsV3 } from "./v3/schema";
+import { formatProbeReasonV3, type CorpusOverviewStatsV3 } from "./v3/schema";
+import { decideTypingTestCoverageV3, tallyTypingFrameOutcomeV3 } from "./v3/scanner/run-arm";
+import { formatReportMarkdownV3 } from "./v3/cli/formatters";
+import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule, renderTsxComponent } from "./v3-test-render";
 
@@ -332,4 +335,184 @@ test("a reject control labelled in another language reads Found and is not click
   });
   assertPageMatchV3(pageHtml, /Reject control: Found/);
   assertPageNoMatchV3(pageHtml, /Reject control: Not detected by this scanner/);
+});
+
+async function serveTypingFixtureV3(
+  t: { after: (fn: () => Promise<void>) => void },
+  pages: { main: string; frame?: string }
+) {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(req.url === "/frame" && pages.frame ? pages.frame : pages.main);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  return `http://127.0.0.1:${addr.port}/`;
+}
+
+async function scanTypingFixtureV3(url: string) {
+  const report = await scanSiteV3(
+    { url, consentMode: "observe", scrollCheck: false, activeInputProbe: true, policyCheck: false },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 250,
+      inputDwellMs: 100,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  return {
+    probe: report.leadArm.probes.keystrokes,
+    phase: report.leadArm.phases.find((p) => p.name === "active-input"),
+    keystrokes: report.leadArm.keystrokes,
+    report
+  };
+}
+
+const FIELD_STYLE = "width:220px;height:28px;display:block;margin:8px";
+// A frame whose own page breaks the document query the typing test runs, so its check throws.
+const THROWING_FRAME = `<!doctype html><html><body>
+  <input type="text" name="name" style="${FIELD_STYLE}">
+  <script>Document.prototype.querySelectorAll = function () { throw new Error("refused"); };</script>
+</body></html>`;
+
+test("a frame that typed a field and refused another makes the typing test partial", async (t) => {
+  const url = await serveTypingFixtureV3(t, {
+    main: `<!doctype html><html><body><main><h1>Contact</h1><p>Contact form page for the typing test.</p>
+      <input type="text" name="name" style="${FIELD_STYLE}">
+      <input type="email" id="refuses" name="email" style="${FIELD_STYLE}">
+      <script>
+        document.getElementById("refuses").addEventListener("input", (e) => { e.target.value = ""; });
+      </script>
+    </main></body></html>`
+  });
+  const { probe, phase, keystrokes } = await scanTypingFixtureV3(url);
+  assert.equal(keystrokes.fieldsTyped, 1, "the field that kept its value was typed");
+  assert.deepEqual(probe, { status: "partial", reason: "input-readback-failed", omittedCount: 1 });
+  assert.equal(phase?.status, "partial");
+  assert.equal(phase?.reason, "input-readback-failed");
+});
+
+test("a frame whose typing check threw makes the typing test partial with a recorded reason", async (t) => {
+  const url = await serveTypingFixtureV3(t, {
+    main: `<!doctype html><html><body><main><h1>Contact</h1><p>Contact form page for the typing test.</p>
+      <input type="text" name="name" style="${FIELD_STYLE}">
+      <iframe src="/frame" style="width:400px;height:200px"></iframe>
+    </main></body></html>`,
+    frame: THROWING_FRAME
+  });
+  const { probe, phase, keystrokes, report } = await scanTypingFixtureV3(url);
+  assert.equal(report.leadArm.loadOutcome, "ok");
+  assert.equal(keystrokes.fieldsTyped, 1, "the main frame field was typed");
+  assert.deepEqual(probe, { status: "partial", reason: "input-frame-unchecked" });
+  assert.equal(phase?.status, "partial");
+  assert.equal(phase?.reason, "input-frame-unchecked");
+});
+
+test("with no field typed, a frame whose typing check threw is partial rather than a finding of no fields", async (t) => {
+  const url = await serveTypingFixtureV3(t, {
+    main: `<!doctype html><html><body><main><h1>Article</h1><p>An article page with an embedded form frame.</p>
+      <iframe src="/frame" style="width:400px;height:200px"></iframe>
+    </main></body></html>`,
+    frame: THROWING_FRAME
+  });
+  const { probe, phase, keystrokes, report } = await scanTypingFixtureV3(url);
+  assert.equal(report.leadArm.loadOutcome, "ok");
+  assert.equal(keystrokes.fieldsTyped, 0);
+  assert.deepEqual(probe, { status: "partial", reason: "input-frame-unchecked" });
+  assert.equal(phase?.status, "partial");
+  assert.notEqual(phase?.reason, "no-eligible-input-fields");
+  const violations = evaluateFailOnRulesV3(report, null, ["keystrokes"]);
+  assert.deepEqual(violations.map((v) => v.kind), ["insufficient-evidence"], "fail-on must not pass an unchecked frame");
+});
+
+test("typing frame tallies mark a refused value in a frame that also typed, and mark a timed-out or thrown check as unchecked", () => {
+  const result = (fieldsTyped: number, readbackFailedFields: number) => ({
+    fieldsTyped,
+    fieldsAttempted: fieldsTyped + readbackFailedFields,
+    readbackFailedFields,
+    shadowDomFieldsTyped: 0,
+    fieldTypes: fieldsTyped > 0 ? ["text"] : []
+  });
+  const table: [Parameters<typeof tallyTypingFrameOutcomeV3>[0], ReturnType<typeof tallyTypingFrameOutcomeV3>][] = [
+    [result(2, 0), { fieldsTyped: 2, readbackFailedFields: 0, readbackFailedFrame: false, uncheckedFrame: false }],
+    [result(1, 1), { fieldsTyped: 1, readbackFailedFields: 1, readbackFailedFrame: true, uncheckedFrame: false }],
+    [result(0, 2), { fieldsTyped: 0, readbackFailedFields: 2, readbackFailedFrame: true, uncheckedFrame: false }],
+    [result(0, 0), { fieldsTyped: 0, readbackFailedFields: 0, readbackFailedFrame: false, uncheckedFrame: false }],
+    ["timeout", { fieldsTyped: 0, readbackFailedFields: 0, readbackFailedFrame: false, uncheckedFrame: true }],
+    ["error", { fieldsTyped: 0, readbackFailedFields: 0, readbackFailedFrame: false, uncheckedFrame: true }]
+  ];
+  for (const [outcome, expected] of table) {
+    assert.deepEqual(tallyTypingFrameOutcomeV3(outcome), expected, JSON.stringify(outcome));
+  }
+});
+
+test("typing test coverage is partial for a refused value or an unchecked frame and never reads as no eligible fields when a frame went unchecked", () => {
+  const base = { fieldsTyped: 0, deadlineExceeded: false, readbackFailedFields: 0, readbackFailedFrames: 0, uncheckedFrames: 0 };
+  const table: [Partial<typeof base>, ReturnType<typeof decideTypingTestCoverageV3>][] = [
+    [{ fieldsTyped: 2 }, { probe: null, phaseStatus: "completed" }],
+    [
+      { fieldsTyped: 1, readbackFailedFields: 1, readbackFailedFrames: 1 },
+      { probe: { status: "partial", reason: "input-readback-failed", omittedCount: 1 }, phaseStatus: "partial", phaseReason: "input-readback-failed" }
+    ],
+    [
+      { fieldsTyped: 1, uncheckedFrames: 1 },
+      { probe: { status: "partial", reason: "input-frame-unchecked" }, phaseStatus: "partial", phaseReason: "input-frame-unchecked" }
+    ],
+    [
+      { fieldsTyped: 1, readbackFailedFields: 2, readbackFailedFrames: 1, uncheckedFrames: 1 },
+      { probe: { status: "partial", reason: "input-readback-failed", omittedCount: 2 }, phaseStatus: "partial", phaseReason: "input-readback-failed" }
+    ],
+    [
+      { fieldsTyped: 1, uncheckedFrames: 1, deadlineExceeded: true },
+      { probe: { status: "partial", reason: "arm-deadline-exceeded" }, phaseStatus: "partial", phaseReason: "arm-deadline-exceeded" }
+    ],
+    [
+      { deadlineExceeded: true },
+      { probe: { status: "partial", reason: "arm-deadline-exceeded" }, phaseStatus: "partial", phaseReason: "arm-deadline-exceeded" }
+    ],
+    [
+      { uncheckedFrames: 1 },
+      { probe: { status: "partial", reason: "input-frame-unchecked" }, phaseStatus: "partial", phaseReason: "input-frame-unchecked" }
+    ],
+    [
+      { readbackFailedFields: 1, readbackFailedFrames: 1, uncheckedFrames: 1 },
+      { probe: { status: "skipped", reason: "input-readback-failed", omittedCount: 1 }, phaseStatus: "skipped", phaseReason: "input-readback-failed" }
+    ],
+    [
+      {},
+      { probe: { status: "skipped", reason: "no-eligible-input-fields" }, phaseStatus: "skipped", phaseReason: "no-eligible-input-fields" }
+    ]
+  ];
+  for (const [overrides, expected] of table) {
+    assert.deepEqual(decideTypingTestCoverageV3({ ...base, ...overrides }), expected, JSON.stringify(overrides));
+  }
+});
+
+test("the unchecked-frame typing test reason has a reader label and no surface prints the raw token", () => {
+  const label = formatProbeReasonV3("input-frame-unchecked");
+  assert.equal(label, "one or more frames of the page could not be checked for input fields");
+  assert.notEqual(label, formatProbeReasonV3("an-unknown-token"), "must not fall back to the generic label");
+
+  for (const fieldsTyped of [0, 2]) {
+    const report = makeSyntheticReportV3({ reportId: `20261204-d9000000000000000000000000000${fieldsTyped}0${fieldsTyped}` });
+    report.leadArm.keystrokes = { ...report.leadArm.keystrokes, fieldsTyped, leaks: [] };
+    report.leadArm.summary.keystrokeLeaksCount = 0;
+    report.leadArm.probes.keystrokes = { status: "partial", reason: "input-frame-unchecked" };
+    const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+      report,
+      initialTab: "privacy-signals"
+    });
+    const pdfHtml = renderReportV3PrintHtml(report);
+    const markdown = formatReportMarkdownV3(report);
+    for (const [surface, text] of [["page", pageHtml], ["PDF", pdfHtml], ["Markdown", markdown]] as const) {
+      assert.doesNotMatch(text, /input-frame-unchecked/, `${surface} must not print the raw token (fields typed ${fieldsTyped})`);
+    }
+    assertPageMatchV3(pageHtml, /could not be checked for input fields/);
+    assertPageMatchV3(pdfHtml, /could not be checked for input fields/);
+  }
 });

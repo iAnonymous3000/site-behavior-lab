@@ -333,6 +333,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "worker-channel-unavailable": "the scanner could not watch background workers for the whole visit, so worker activity may be missing",
   "arm-deadline-exceeded": "the visit reached its time limit before finishing",
   "input-readback-failed": "typed test values did not remain in the form field",
+  "input-frame-unchecked": "one or more frames of the page could not be checked for input fields",
   "no-eligible-input-fields": "no eligible input fields were found on this page",
   "observer-summary-withheld": "a frame produced more fingerprinting events than the check can record",
   "unreadable-frame": "one or more frames could not be read",

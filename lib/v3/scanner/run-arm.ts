@@ -63,7 +63,8 @@ import {
   buildSentinelEncodingsV3,
   createKeystrokeCanaryV3,
   detectKeystrokeLeaksV3,
-  typeCanaryInDocument
+  typeCanaryInDocument,
+  type InPageTypingResultV3
 } from "../probes/keystroke-probe";
 import { analyzePolicyTextV3, selectPrivacyPolicyUrlV3, type PolicyLinkCandidateV3 } from "../probes/policy-probe";
 import {
@@ -241,6 +242,97 @@ export function applyArmDeadlineSweepV3(probes: ScanArmV3["probes"]): ScanArmV3[
     }
   }
   return swept;
+}
+
+/** One frame's typing test check: its result, or a check that timed out or threw. */
+export type TypingFrameOutcomeV3 = InPageTypingResultV3 | "timeout" | "error";
+
+/** How one frame's typing test check counts toward the arm's coverage. */
+export type TypingFrameTallyV3 = {
+  fieldsTyped: number;
+  readbackFailedFields: number;
+  /** The frame refused at least one test value, whether or not it kept another. */
+  readbackFailedFrame: boolean;
+  /** The frame's check timed out or threw, so its fields are unknown. */
+  uncheckedFrame: boolean;
+};
+
+export function tallyTypingFrameOutcomeV3(outcome: TypingFrameOutcomeV3): TypingFrameTallyV3 {
+  if (outcome === "timeout" || outcome === "error") {
+    return { fieldsTyped: 0, readbackFailedFields: 0, readbackFailedFrame: false, uncheckedFrame: true };
+  }
+  return {
+    fieldsTyped: outcome.fieldsTyped,
+    readbackFailedFields: outcome.readbackFailedFields,
+    readbackFailedFrame: outcome.readbackFailedFields > 0,
+    uncheckedFrame: false
+  };
+}
+
+export type TypingTestCoverageInputV3 = {
+  fieldsTyped: number;
+  deadlineExceeded: boolean;
+  readbackFailedFields: number;
+  readbackFailedFrames: number;
+  uncheckedFrames: number;
+};
+
+export type TypingTestCoverageV3 = {
+  /** The probe record to store, or null to keep the arm's starting `complete`. */
+  probe: ProbeCoverageV3 | null;
+  phaseStatus: ScanPhaseRecordV3["status"];
+  phaseReason?: string;
+};
+
+/**
+ * Pure typing test coverage decision over the per-frame tallies. A refused
+ * value or an unchecked frame anywhere keeps the test from reading complete,
+ * and an unchecked frame never reads as a page with no eligible fields.
+ */
+export function decideTypingTestCoverageV3(input: TypingTestCoverageInputV3): TypingTestCoverageV3 {
+  if (input.deadlineExceeded) {
+    return {
+      probe: { status: "partial", reason: "arm-deadline-exceeded" },
+      phaseStatus: "partial",
+      phaseReason: "arm-deadline-exceeded"
+    };
+  }
+  if (input.fieldsTyped > 0) {
+    if (input.readbackFailedFrames > 0) {
+      return {
+        probe: { status: "partial", reason: "input-readback-failed", omittedCount: input.readbackFailedFields },
+        phaseStatus: "partial",
+        phaseReason: "input-readback-failed"
+      };
+    }
+    if (input.uncheckedFrames > 0) {
+      return {
+        probe: { status: "partial", reason: "input-frame-unchecked" },
+        phaseStatus: "partial",
+        phaseReason: "input-frame-unchecked"
+      };
+    }
+    return { probe: null, phaseStatus: "completed" };
+  }
+  if (input.readbackFailedFields > 0) {
+    return {
+      probe: { status: "skipped", reason: "input-readback-failed", omittedCount: input.readbackFailedFields },
+      phaseStatus: "skipped",
+      phaseReason: "input-readback-failed"
+    };
+  }
+  if (input.uncheckedFrames > 0) {
+    return {
+      probe: { status: "partial", reason: "input-frame-unchecked" },
+      phaseStatus: "partial",
+      phaseReason: "input-frame-unchecked"
+    };
+  }
+  return {
+    probe: { status: "skipped", reason: "no-eligible-input-fields" },
+    phaseStatus: "skipped",
+    phaseReason: "no-eligible-input-fields"
+  };
 }
 
 export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResultV3> {
@@ -689,6 +781,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     let shadowDomFieldsTyped = 0;
     let readbackFailedFields = 0;
     let readbackFailedFrames = 0;
+    let uncheckedFrames = 0;
     const fieldTypeSet = new Set<string>();
     const typedFrames: Array<{ canary: string; origin: string }> = [];
 
@@ -707,31 +800,31 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           }
           const frameCanary = createKeystrokeCanaryV3();
           sentinelsUsed.push(frameCanary);
+          let outcome: TypingFrameOutcomeV3;
           try {
-            const res = await withEvalTimeout(
-              frame.evaluate(typeCanaryInDocument, {
-                canary: frameCanary,
-                maxFields: 6 - fieldsTyped
-              }),
-              5_000,
-              null
-            );
-            if (!res) continue;
-            if (res.readbackFailedFields > 0) {
-              readbackFailedFields += res.readbackFailedFields;
-            }
-            if (res.fieldsTyped === 0) {
-              if (res.readbackFailedFields > 0) readbackFailedFrames += 1;
-              continue;
-            }
-            typedFrames.push({ canary: frameCanary, origin: frameOrigin });
-            fieldsTyped += res.fieldsTyped;
-            shadowDomFieldsTyped += res.shadowDomFieldsTyped;
-            if (frame !== page.mainFrame()) iframeFieldsTyped += res.fieldsTyped;
-            for (const ft of res.fieldTypes) fieldTypeSet.add(ft);
+            outcome =
+              (await withEvalTimeout(
+                frame.evaluate(typeCanaryInDocument, {
+                  canary: frameCanary,
+                  maxFields: 6 - fieldsTyped
+                }),
+                5_000,
+                null
+              )) ?? "timeout";
           } catch {
-            // Frame cross-origin or detached
+            // The frame detached, or its own page broke the check.
+            outcome = "error";
           }
+          const tally = tallyTypingFrameOutcomeV3(outcome);
+          readbackFailedFields += tally.readbackFailedFields;
+          if (tally.readbackFailedFrame) readbackFailedFrames += 1;
+          if (tally.uncheckedFrame) uncheckedFrames += 1;
+          if (typeof outcome !== "object" || outcome.fieldsTyped === 0) continue;
+          typedFrames.push({ canary: frameCanary, origin: frameOrigin });
+          fieldsTyped += outcome.fieldsTyped;
+          shadowDomFieldsTyped += outcome.shadowDomFieldsTyped;
+          if (frame !== page.mainFrame()) iframeFieldsTyped += outcome.fieldsTyped;
+          for (const ft of outcome.fieldTypes) fieldTypeSet.add(ft);
         }
         if (fieldsTyped > 0) {
           // Trigger visibilitychange/pagehide beacons gently only after short dwell
@@ -739,50 +832,22 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           if (!deadlineExceeded) {
             await collector.snapshotPhaseState();
           }
-          if (deadlineExceeded) {
-            probes.keystrokes = { status: "partial", reason: "arm-deadline-exceeded" };
-          } else if (readbackFailedFrames > 0) {
-            probes.keystrokes = {
-              status: "partial",
-              reason: "input-readback-failed",
-              omittedCount: readbackFailedFields
-            };
-          }
-          phases.push({
-            name: "active-input",
-            startedAtMs: inputStart,
-            endedAtMs: Date.now() - startedAt,
-            status: deadlineExceeded || readbackFailedFrames > 0 ? "partial" : "completed",
-            ...(deadlineExceeded
-              ? { reason: "arm-deadline-exceeded" }
-              : readbackFailedFrames > 0
-                ? { reason: "input-readback-failed" }
-                : {})
-          });
-        } else if (deadlineExceeded) {
-          probes.keystrokes = { status: "partial", reason: "arm-deadline-exceeded" };
-          phases.push({
-            name: "active-input",
-            startedAtMs: inputStart,
-            endedAtMs: Date.now() - startedAt,
-            status: "partial",
-            reason: "arm-deadline-exceeded"
-          });
-        } else {
-          const skipReason = readbackFailedFields > 0 ? "input-readback-failed" : "no-eligible-input-fields";
-          probes.keystrokes = {
-            status: "skipped",
-            reason: skipReason,
-            ...(readbackFailedFields > 0 ? { omittedCount: readbackFailedFields } : {})
-          };
-          phases.push({
-            name: "active-input",
-            startedAtMs: inputStart,
-            endedAtMs: Date.now() - startedAt,
-            status: "skipped",
-            reason: skipReason
-          });
         }
+        const coverage = decideTypingTestCoverageV3({
+          fieldsTyped,
+          deadlineExceeded,
+          readbackFailedFields,
+          readbackFailedFrames,
+          uncheckedFrames
+        });
+        if (coverage.probe) probes.keystrokes = coverage.probe;
+        phases.push({
+          name: "active-input",
+          startedAtMs: inputStart,
+          endedAtMs: Date.now() - startedAt,
+          status: coverage.phaseStatus,
+          ...(coverage.phaseReason ? { reason: coverage.phaseReason } : {})
+        });
       } catch {
         assertNotAborted();
         const reason = deadlineExceeded ? "arm-deadline-exceeded" : "input-probe-error";
