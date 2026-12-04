@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { evaluateFailOnRulesV3, formatDiffMarkdownV3 } from "./v3/cli/formatters";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
+import { scanSiteV3 } from "./v3/scanner";
 import type { CorpusOverviewStatsV3 } from "./v3/schema";
 import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { assertPageNoMatchV3, loadTsxModule, renderTsxComponent } from "./v3-test-render";
@@ -259,3 +260,12 @@ test("corpus summary cards use the singular for one site in every count they pri
   assert.equal(plural[3], "0 CNAME-cloaked · counted on 1 of 3 sites (complete visits under current rules)");
 });
 
+test("a loopback scan target carrying credentials is still refused before any visit", async () => {
+  await assert.rejects(
+    scanSiteV3(
+      { url: "http://user:secret@127.0.0.1:9/", consentMode: "observe" },
+      { allowTargetLoopback: true }
+    ),
+    (err: unknown) => err instanceof Error && err.message === "Credentials in URLs are not supported."
+  );
+});

@@ -204,9 +204,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     const parsed = normalizeUrl(request.url);
     const loopbackPin = deps.allowTargetLoopback ? extractTargetLoopbackPin(parsed) : null;
     if (loopbackPin) {
-      if (parsed.username || parsed.password) {
-        throw new Error("Target URL must not contain credentials.");
-      }
+      // normalizeUrl has already refused credentials in the address.
       allowedLoopbackTarget = loopbackPin;
     } else {
       await assertPublicHttpUrl(parsed);
