@@ -110,6 +110,281 @@ test("the catalog page renders the differences and says which scanner the bounda
   assert.match(catalog, /id=\{`v3-\$\{entry\.id\}`\}/);
 });
 
+/** One statement on the page and the scanner text that makes it true. */
+type MethodologyFact = { statement: RegExp; file: string; text: string; label: string };
+
+/**
+ * The problems with the v3 part of the methodology page, given the sources.
+ *
+ * `stated` facts must be on the page, and their source text must exist.
+ * `claimedOnlyIf` facts may be absent from the page, but where the page states
+ * one its source text must exist: the fingerprinting list once named screen
+ * and hardware properties, which no v3 code observes. `retracted` sentences
+ * were false for every v3 visit and must not come back.
+ *
+ * Every number pattern is bounded by \b and tied to its noun, so "120 seconds"
+ * or "up to sixteen" cannot pass for the scanner's own number.
+ */
+function methodologyProblems(
+  v3Part: string,
+  facts: {
+    stated: readonly MethodologyFact[];
+    claimedOnlyIf: readonly MethodologyFact[];
+    retracted: readonly { statement: RegExp; label: string }[];
+  },
+  readSource: (file: string) => string | undefined
+): string[] {
+  const problems: string[] = [];
+  const sourceHolds = (fact: MethodologyFact) => readSource(fact.file)?.includes(fact.text) === true;
+  for (const fact of facts.stated) {
+    if (!fact.statement.test(v3Part)) problems.push(`the v3 part of the methodology page no longer states the ${fact.label}`);
+    if (!sourceHolds(fact)) {
+      problems.push(`the methodology page states the ${fact.label}, but ${fact.file} no longer contains ${JSON.stringify(fact.text)}`);
+    }
+  }
+  for (const fact of facts.claimedOnlyIf) {
+    if (fact.statement.test(v3Part) && !sourceHolds(fact)) {
+      problems.push(`the methodology page claims the ${fact.label}, but ${fact.file} does not contain ${JSON.stringify(fact.text)}`);
+    }
+  }
+  for (const sentence of facts.retracted) {
+    if (sentence.statement.test(v3Part)) problems.push(`the methodology page states the retracted ${sentence.label} again`);
+  }
+  return problems;
+}
+
+const RUN_ARM_FILE = "lib/v3/scanner/run-arm.ts";
+const SCANNER_FILE = "lib/v3/scanner/index.ts";
+const CDP_SESSION_FILE = "lib/v3/scanner/cdp-session.ts";
+const DISPATCH_FILE = "lib/v3/runtime/worker-dispatch.ts";
+const FINGERPRINT_FILE = "lib/v3/probes/fingerprint-probe.ts";
+const KEYSTROKE_FILE = "lib/v3/probes/keystroke-probe.ts";
+const BEACONS_FILE = "lib/v3/probes/beacons.ts";
+
+const METHODOLOGY_FACTS: {
+  stated: readonly MethodologyFact[];
+  claimedOnlyIf: readonly MethodologyFact[];
+  retracted: readonly { statement: RegExp; label: string }[];
+} = {
+  stated: [
+    { statement: /\b1366 by 860\b/, file: RUN_ARM_FILE, text: "const DESKTOP_VIEWPORT = { width: 1366, height: 860 };", label: "desktop viewport" },
+    { statement: /\b390 by 844\b/, file: RUN_ARM_FILE, text: "const MOBILE_VIEWPORT = { width: 390, height: 844 };", label: "mobile viewport" },
+    { statement: /\bAmerica\/New_York\b/, file: RUN_ARM_FILE, text: 'timezoneId: options.timezone ?? "America/New_York",', label: "default timezone" },
+    { statement: /\bdefault locale is en-US\b/, file: RUN_ARM_FILE, text: 'locale: options.locale ?? "en-US",', label: "default locale" },
+    { statement: /\bde-DE and Europe\/Berlin\b/, file: DISPATCH_FILE, text: 'locale: "de-DE",', label: "European Union profile locale" },
+    { statement: /\bde-DE and Europe\/Berlin\b/, file: DISPATCH_FILE, text: 'timezone: "Europe/Berlin",', label: "European Union profile timezone" },
+    { statement: /\bja-JP and Asia\/Tokyo\b/, file: DISPATCH_FILE, text: 'locale: "ja-JP",', label: "Asia-Pacific profile locale" },
+    { statement: /\bja-JP and Asia\/Tokyo\b/, file: DISPATCH_FILE, text: 'timezone: "Asia/Tokyo",', label: "Asia-Pacific profile timezone" },
+    {
+      statement: /\bany other visit records the label its deployment set, or <code>local<\/code>/,
+      file: SCANNER_FILE,
+      text: "process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION?.trim() ||",
+      label: "egress label of a visit not dispatched to a regional worker"
+    },
+    { statement: /\bup to five phases\b/, file: "lib/v3/schema.ts", text: '| "policy-check";', label: "phase count" },
+    { statement: /\bup to 20 seconds for the document to be parsed\b/, file: RUN_ARM_FILE, text: "const navTimeoutMs = options.navigationTimeoutMs ?? 20_000;", label: "navigation limit" },
+    { statement: /\bdeadline of 45 seconds\b/, file: "lib/v3/scanner/arm-deadline.ts", text: "export const V3_ARM_DEADLINE_MS = 45_000;", label: "visit deadline" },
+    { statement: /\bdeadline of 45 seconds\b/, file: RUN_ARM_FILE, text: "const armDeadlineMs = options.armDeadlineMs ?? V3_ARM_DEADLINE_MS;", label: "visit deadline in the arm runner" },
+    {
+      statement: /\bup to 2\.2 seconds for the network to go quiet and a further 1\.5 seconds\b/,
+      file: RUN_ARM_FILE,
+      text: "const passiveDwellMs = options.passiveDwellMs ?? 2_200;",
+      label: "network-quiet wait"
+    },
+    {
+      statement: /\bup to 2\.2 seconds for the network to go quiet and a further 1\.5 seconds\b/,
+      file: RUN_ARM_FILE,
+      text: "await sleep(Math.min(passiveDwellMs, 1_500));",
+      label: "wait after the network-quiet wait"
+    },
+    {
+      statement: /\bin up to eight of\s+its frames\b/,
+      file: RUN_ARM_FILE,
+      text: "const candidateFrames = [page.mainFrame(), ...page.frames().filter((f) => f !== page.mainFrame()).slice(0, 8)];",
+      label: "consent frame limit"
+    },
+    {
+      statement: /\bAfter a click the scanner waits 1\.2 seconds\b/,
+      file: RUN_ARM_FILE,
+      text: "if (consent.interaction.clicked) {\n          await sleep(1_200);",
+      label: "wait after a consent click"
+    },
+    { statement: /\b35%, 70%, and 100%/, file: RUN_ARM_FILE, text: "const steps = [0.35, 0.7, 1.0];", label: "scroll steps" },
+    {
+      statement: /\bpausing 200 milliseconds at each step, and then waits 1\.2 seconds\b/,
+      file: RUN_ARM_FILE,
+      text: "await new Promise((r) => setTimeout(r, 200));",
+      label: "scroll pause"
+    },
+    {
+      statement: /\bpausing 200 milliseconds at each step, and then waits 1\.2 seconds\b/,
+      file: RUN_ARM_FILE,
+      text: "const scrollDwellMs = options.scrollDwellMs ?? 1_200;",
+      label: "wait after the scroll"
+    },
+    { statement: /\bstopping once six fields have accepted it\b/, file: RUN_ARM_FILE, text: "maxFields: 6 - fieldsTyped", label: "typing-test field limit" },
+    {
+      statement: /\bstopping once six fields have accepted it\b/,
+      file: RUN_ARM_FILE,
+      text: "if (fieldsTyped >= 6 || deadlineExceeded) break;",
+      label: "typing-test field limit across frames"
+    },
+    {
+      statement: /\bWhen at least one field accepted the\s+value, the scanner then waits 1\.2\s+seconds\b/,
+      file: RUN_ARM_FILE,
+      text: "const inputDwellMs = options.inputDwellMs ?? 1_200;",
+      label: "wait after the typing test"
+    },
+    {
+      statement: /\bfor up to 10 seconds, and reads up to 250,000 characters\b/,
+      file: RUN_ARM_FILE,
+      text: 'const resp = await policyPage.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });',
+      label: "policy page load limit"
+    },
+    {
+      statement: /\bfor up to 10 seconds, and reads up to 250,000 characters\b/,
+      file: RUN_ARM_FILE,
+      text: 'text: (document.body?.innerText || "").slice(0, 250_000),',
+      label: "policy text limit"
+    },
+    { statement: /\bUp to 1,500 requests\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_REQUESTS = 1_500;", label: "request cap" },
+    { statement: /\bUp to 64 WebSocket connections\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_WEBSOCKETS = 64;", label: "WebSocket cap" },
+    { statement: /\bUp to 500 cookies\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_COOKIES = 500;", label: "cookie cap" },
+    {
+      statement: /\bknown only for HttpOnly cookies\b/,
+      file: CDP_SESSION_FILE,
+      text: 'const setVia: CookieRecordV3["setVia"] = httpOnly\n        ? "http"',
+      label: "rule for a cookie set by an HTTP response"
+    },
+    { statement: /\bUp to 1,000 storage records\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_STORAGE = 1_000;", label: "storage cap" },
+    {
+      statement: /\bfirst 64,000 characters of each request body\b/,
+      file: CDP_SESSION_FILE,
+      text: "export const MAX_TRANSIENT_BODY_CHARS = 64_000;",
+      label: "request body limit"
+    },
+    {
+      statement: /\bup to 200 WebSocket frames the page sent\b/,
+      file: CDP_SESSION_FILE,
+      text: "if (payload && this.wsKeystrokeCandidates.length < 200) {",
+      label: "WebSocket frame limit"
+    },
+    { statement: /\bat most 220\s+characters\b/, file: "lib/v3/redaction.ts", text: "quote: redactProseString(c.quote, 220, sentinels)", label: "policy quote limit" },
+    { statement: /\b128 random bits\b/, file: SCANNER_FILE, text: "const reportId = `${ymd}-${randomBytes(16).toString(\"hex\")}`;", label: "report id entropy" },
+    { statement: /\bexpires seven days after the scan\b/, file: "app/api/v3/scan/route.ts", text: "new Date(Date.now() + 7 * 86_400_000).toISOString()", label: "report expiry" },
+    { statement: /\bthree at a time\b/, file: SCANNER_FILE, text: "const MAX_CONCURRENT_ARMS_PER_SCAN = 3;", label: "visit concurrency" },
+    {
+      statement: /\bat most two comparison visits\b/,
+      file: "lib/v3/comparison-limits.ts",
+      text: "export const V3_PUBLIC_MAX_COMPARISONS = 2;",
+      label: "public comparison limit"
+    },
+    {
+      statement: /\bComparison visits\s+skip the policy check\b/,
+      file: SCANNER_FILE,
+      text: "conditions: { ...leadConditions, gpcEnabled: true, policyCheck: false }",
+      label: "policy check on comparison visits"
+    },
+    {
+      statement: /\bThey do share the scan&apos;s DNS answers: those used for the CNAME check, and the address the\s+scan&apos;s proxy resolved for each host\b/,
+      file: RUN_ARM_FILE,
+      text: "const existing = sharedCaches.cnameByHost.get(key);",
+      label: "CNAME answers shared between visits"
+    },
+    {
+      statement: /\bthe address the\s+scan&apos;s proxy resolved for each host\b/,
+      file: "lib/public-scan-proxy.ts",
+      text: "const pinnedTargets = new Map<string, Promise<PinnedTarget>>();",
+      label: "proxy addresses shared between visits"
+    },
+    { statement: /\bService Workers are allowed\s+to run\b/, file: RUN_ARM_FILE, text: 'serviceWorkers: "allow",', label: "Service Worker policy" },
+    {
+      statement: /\bWebSocket connections are not evaluated or\s+blocked\b/,
+      file: RUN_ARM_FILE,
+      text: 'if (!url.startsWith("http://") && !url.startsWith("https://")) {\n            await route.continue();',
+      label: "Shields route passing non-HTTP requests through"
+    },
+    {
+      statement: /\bconsent\s+verification and the typing test on a report from before <code>sbl-v3\.2\.0<\/code>/,
+      file: "lib/v3/schema.ts",
+      text: "return isScannerVersionBeforeV3(scannerVersion, 2);",
+      label: "version before which consent verification and the typing test are withheld"
+    },
+    {
+      statement: /\bfingerprinting as\s+well on a report from before <code>sbl-v3\.1\.0<\/code>/,
+      file: "lib/v3/schema.ts",
+      text: "return isScannerVersionBeforeV3(scannerVersion, 1);",
+      label: "version before which fingerprinting is withheld"
+    },
+    // The fingerprinting list, surface by surface.
+    { statement: /\bcanvas readback\b/, file: FINGERPRINT_FILE, text: 'wrapMethod(HTMLCanvasElement.prototype, "toDataURL", "canvas.toDataURL"', label: "canvas readback hook" },
+    { statement: /\bcanvas font measurement\b/, file: FINGERPRINT_FILE, text: '"canvas2d.measureText"', label: "canvas font measurement hook" },
+    { statement: /\bWebGL\b/, file: FINGERPRINT_FILE, text: '"webgl.getParameter"', label: "WebGL hook" },
+    { statement: /\baudio, WebGPU\b/, file: FINGERPRINT_FILE, text: '"audio.createOscillator"', label: "audio hook" },
+    { statement: /\baudio, WebGPU\b/, file: FINGERPRINT_FILE, text: '"webgpu.requestAdapter"', label: "WebGPU hook" },
+    { statement: /\bhigh-entropy client hints\b/, file: FINGERPRINT_FILE, text: '"clientHints.getHighEntropyValues"', label: "client hints hook" },
+    { statement: /\bDOM font enumeration\b/, file: FINGERPRINT_FILE, text: '"fonts.check"', label: "font enumeration hook" },
+    { statement: /\bpage-wide DOM observation\b/, file: FINGERPRINT_FILE, text: '"mutationObserver.observe"', label: "DOM observation hook" },
+    { statement: /\bsession-replay scripts use, WebRTC\b/, file: FINGERPRINT_FILE, text: '"webrtc.RTCPeerConnection.createOffer"', label: "WebRTC hook" },
+    { statement: /\bscript writes to\s*(?:\{" "\}\s*)?<code>document\.cookie<\/code>/, file: FINGERPRINT_FILE, text: 'Object.defineProperty(Document.prototype, "cookie", {', label: "document.cookie hook" },
+    // The beacon protocols decoded only at their own service's hosts.
+    ...[
+      'if (hostMatches(host, "clarity.ms") && pathLower.includes("/collect")) {',
+      'if (hostMatches(host, "mixpanel.com") && (pathLower.startsWith("/track") || pathLower.startsWith("/engage"))) {',
+      'if (hostMatches(host, "bat.bing.com") && pathLower.startsWith("/action/")) {',
+      'if (hostMatches(host, "ct.pinterest.com") && pathLower.startsWith("/v3")) {',
+      'if (hostMatches(host, "tr.snapchat.com") && (pathLower === "/p" || pathLower.startsWith("/p/") || pathLower.startsWith("/cm/"))) {',
+      'if ((hostMatches(host, "ads.linkedin.com") || hostMatches(host, "linkedin.com")) && pathLower.startsWith("/collect")) {',
+      'if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && pathLower.startsWith("/i/adsct")) {',
+      'if ((hostMatches(host, "alb.reddit.com") && pathLower.startsWith("/rp.gif")) || (hostMatches(host, "events.redditmedia.com") && pathLower.includes("/events"))) {',
+      '(hostMatches(host, "googleadservices.com") || hostMatches(host, "doubleclick.net") || hostMatches(host, "google.com")) &&'
+    ].map((text) => ({
+      statement: /\bthe other nine are decoded only\s+at their own service&apos;s hosts\b/,
+      file: BEACONS_FILE,
+      text,
+      label: "list of beacon protocols decoded only at their own service's hosts"
+    })),
+    // And the eight recognized by the shape of the request.
+    ...[
+      'if (pathLower.startsWith("/cdn-cgi/zaraz/t")) {',
+      'if (pathLower.endsWith("/g/collect") && params.get("v") === "2") {',
+      'if ((pathLower === "/tr" || pathLower.startsWith("/tr/")) && (isMetaHost || (params.has("ev") && params.has("id")))) {',
+      'if (pathLower.startsWith("/api/v2/pixel") && (isTikTokHost || looksLikeJson(input.postData))) {',
+      'if (pathLower.includes("/b/ss/")) {',
+      '(hostMatches(host, "segment.io") || hostMatches(host, "segment.com") || looksLikeJson(input.postData)) &&',
+      'pathLower === "/2/httpapi"',
+      "looksPostHogProxy"
+    ].map((text) => ({
+      statement: /\bEight of them \(GA4,\s+Meta, TikTok, Adobe, Segment, Amplitude, PostHog, and Cloudflare Zaraz\) are recognized by the shape of\s+the request\b/,
+      file: BEACONS_FILE,
+      text,
+      label: "list of beacon protocols decoded at any host"
+    })),
+    {
+      statement: /\beach third-party or aliased destination whose outgoing request carried the value\b/,
+      file: KEYSTROKE_FILE,
+      text: "const effectivelyThirdParty = candidate.thirdParty || Boolean(cnameTarget);",
+      label: "typing-test destination rule"
+    }
+  ],
+  claimedOnlyIf: [
+    { statement: /\bscreen and hardware properties\b/i, file: FINGERPRINT_FILE, text: 'kind: "screen-hardware"', label: "screen and hardware detection" },
+    { statement: /\bcompressed bodies up to 1 MiB\b/, file: CDP_SESSION_FILE, text: "export const MAX_TRANSIENT_BODY_CHARS = 1_048_576;", label: "1 MiB request body limit" }
+  ],
+  retracted: [
+    { statement: /\bdecoded whether they go to a\s+third party or to a first-party host\b/, label: "claim that every listed beacon protocol is decoded at a first-party host" },
+    { statement: /\bThey do share two lookups\b/, label: "count of lookups the visits share" },
+    { statement: /\bthe fetched policy text\b/, label: "claim that comparison visits share the policy text" },
+    { statement: /\bthree short pieces of\s+text\b/, label: "count of page text a report keeps" },
+    { statement: /\bread from the browser at the end of each phase\b/, label: "claim that cookies are read after every phase" },
+    { statement: /\bA site that refuses an automated browser is reported as a challenge or bot wall\b/, label: "claim that every refusal is reported as a bot wall" },
+    { statement: /\beach destination the value reached\b/, label: "claim that the typing test sees delivery" },
+    { statement: /\bwhich optional steps ran\b/, label: "claim that the conditions record which steps ran" },
+    { statement: /\bno form is submitted\b/, label: "outcome the scanner does not control" },
+    { statement: /\bby a weekly refresh\b/, label: "claim that the weekly run commits the corpus" }
+  ]
+};
+
 test("the methodology page describes a v3 visit from the same facts", () => {
   const methodology = readFileSync(path.join(root, "app/methodology/page.tsx"), "utf8");
   const v3Start = methodology.indexOf('id="v3-visit"');
@@ -124,40 +399,45 @@ test("the methodology page describes a v3 visit from the same facts", () => {
   assert.doesNotMatch(v3Part, /does not scroll/i);
   assert.match(methodology.slice(historicalStart).replace(/\s+/g, " "), /did not scroll, click, or log in/);
 
-  // Each number the v3 part states is the scanner's own.
-  const runArm = readFileSync(path.join(root, "lib/v3/scanner/run-arm.ts"), "utf8");
-  const scanner = readFileSync(path.join(root, "lib/v3/scanner/index.ts"), "utf8");
-  const cdpSession = readFileSync(path.join(root, "lib/v3/scanner/cdp-session.ts"), "utf8");
-  const dispatch = readFileSync(path.join(root, "lib/v3/runtime/worker-dispatch.ts"), "utf8");
-  const armDeadline = readFileSync(path.join(root, "lib/v3/scanner/arm-deadline.ts"), "utf8");
-  const comparisonLimits = readFileSync(path.join(root, "lib/v3/comparison-limits.ts"), "utf8");
-  const stated: [RegExp, string, string, string][] = [
-    [/1366 by 860/, runArm, "const DESKTOP_VIEWPORT = { width: 1366, height: 860 };", "desktop viewport"],
-    [/390 by 844/, runArm, "const MOBILE_VIEWPORT = { width: 390, height: 844 };", "mobile viewport"],
-    [/America\/New_York/, runArm, 'timezoneId: options.timezone ?? "America/New_York",', "default timezone"],
-    [/en-US/, runArm, 'locale: options.locale ?? "en-US",', "default locale"],
-    [/Europe\/Berlin/, dispatch, 'timezone: "Europe/Berlin",', "European Union profile"],
-    [/Asia\/Tokyo/, dispatch, 'timezone: "Asia/Tokyo",', "Asia-Pacific profile"],
-    [/20 seconds/, runArm, "const navTimeoutMs = options.navigationTimeoutMs ?? 20_000;", "navigation limit"],
-    [/45 seconds/, armDeadline, "export const V3_ARM_DEADLINE_MS = 45_000;", "visit deadline"],
-    [/45 seconds/, runArm, "const armDeadlineMs = options.armDeadlineMs ?? V3_ARM_DEADLINE_MS;", "visit deadline in the arm runner"],
-    [/35%, 70%, and 100%/, runArm, "const steps = [0.35, 0.7, 1.0];", "scroll steps"],
-    [/stopping once six fields have accepted it/, runArm, "maxFields: 6 - fieldsTyped", "typing-test field limit"],
-    [/three at a time/, scanner, "const MAX_CONCURRENT_ARMS_PER_SCAN = 3;", "visit concurrency"],
-    [/1,500 requests/, cdpSession, "export const MAX_V3_REQUESTS = 1_500;", "request cap"],
-    [/64 WebSocket connections/, cdpSession, "export const MAX_V3_WEBSOCKETS = 64;", "WebSocket cap"],
-    [/500 cookies/, cdpSession, "export const MAX_V3_COOKIES = 500;", "cookie cap"],
-    [/1,000 storage records/, cdpSession, "export const MAX_V3_STORAGE = 1_000;", "storage cap"],
-    [/at most two comparison visits/, comparisonLimits, "export const V3_PUBLIC_MAX_COMPARISONS = 2;", "public comparison limit"],
-    [/Service Workers are allowed to run/, runArm, 'serviceWorkers: "allow",', "Service Worker policy"]
-  ];
-  for (const [statement, source, sourceText, label] of stated) {
-    assert.match(v3Part, statement, `the v3 part of the methodology page no longer states the ${label}`);
-    assert.ok(
-      source.includes(sourceText),
-      `the methodology page states the ${label}, but the scanner no longer contains ${JSON.stringify(sourceText)}`
-    );
+  // Each number the v3 part states is the scanner's own, beside its noun.
+  assert.deepEqual(methodologyProblems(v3Part, METHODOLOGY_FACTS, readSource), []);
+});
+
+test("the methodology guard fires on a wrong number, an unbacked surface, and a retracted sentence", () => {
+  const methodology = readFileSync(path.join(root, "app/methodology/page.tsx"), "utf8");
+  const v3Part = methodology
+    .slice(methodology.indexOf('id="v3-visit"'), methodology.indexOf('id="historical-scanner"'))
+    .replace(/\s+/g, " ");
+  assert.deepEqual(methodologyProblems(v3Part, METHODOLOGY_FACTS, readSource), []);
+
+  // A number one digit longer is not the scanner's number.
+  for (const [from, to] of [
+    ["up to 20 seconds", "up to 120 seconds"],
+    ["deadline of 45 seconds", "deadline of 145 seconds"],
+    ["Up to 500 cookies", "Up to 1,500 cookies"],
+    ["stopping once six fields", "stopping once sixteen fields"]
+  ]) {
+    assert.ok(v3Part.includes(from), `the fixture expects the page to say ${from}`);
+    assert.notDeepEqual(methodologyProblems(v3Part.replace(from, to), METHODOLOGY_FACTS, readSource), [], `${to} passed`);
   }
+  // A surface named with no hook behind it.
+  assert.equal(
+    methodologyProblems(
+      v3Part.replace("WebRTC, and script writes", "WebRTC, screen and hardware properties, and script writes"),
+      METHODOLOGY_FACTS,
+      readSource
+    ).length,
+    1
+  );
+  // A retracted sentence put back.
+  assert.equal(
+    methodologyProblems(`${v3Part} They do share two lookups made during the scan.`, METHODOLOGY_FACTS, readSource).length,
+    1
+  );
+  // The scanner changes under a stated fact.
+  const read = (file: string) =>
+    file === RUN_ARM_FILE ? readSource(file)?.replace("maxFields: 6 - fieldsTyped", "maxFields: 8 - fieldsTyped") : readSource(file);
+  assert.equal(methodologyProblems(v3Part, METHODOLOGY_FACTS, read).length, 1);
 });
 
 test("no v3 note renders an em or en dash", () => {
