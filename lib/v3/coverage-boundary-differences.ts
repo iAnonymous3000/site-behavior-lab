@@ -8,7 +8,8 @@
  *
  * New scans run the v3 scanner under `lib/v3/`, which records five of those
  * surfaces and lets Service Workers run, which a sixth entry says never
- * happens. The catalog page went on telling readers "the visit does not
+ * happens. A seventh entry says every refusal is reported as one; v3 reports
+ * only the refusals it recognizes. The catalog page went on telling readers "the visit does not
  * scroll" after v3 became the default live scanner, because nothing tied the
  * page to the v3 sources. This module is that tie. Each entry names a boundary
  * entry, says what a v3 report records instead, and cites source text whose
@@ -131,6 +132,16 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
       { file: RUN_ARM, text: "await session.watchSharedWorkers(browserContextId);" },
       { file: RUN_ARM, text: "if (counts.sharedWorkerCount > 0 || counts.serviceWorkerCount > 0) return true;" },
       { file: RUN_ARM, text: "const unobservedServiceWorkers = serviceWorkers.length;" }
+    ]
+  },
+  {
+    entryId: "bot-wall-evasion",
+    note:
+      "A v3 visit reports a refusal as the finding only when it recognizes a challenge or bot-wall page: it then reports the visit as one and skips the rest of it. A refusal it does not recognize can appear as an HTTP error or as an ordinary page. Either way the refusal is not worked around.",
+    evidence: [
+      { file: RUN_ARM, text: 'loadOutcome = "http-error";' },
+      { file: RUN_ARM, text: 'loadOutcome = isConsentWall ? "consent-wall" : "bot-wall";' },
+      { file: RUN_ARM, text: "if (subjectState === SUSPECTED_CHALLENGE_OR_SOFT_BLOCK_STATE) {" }
     ]
   }
 ];

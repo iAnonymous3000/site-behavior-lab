@@ -230,8 +230,8 @@ export default function CatalogPage() {
         <p className={styles.note}>
           {coverageBoundaryMetadata.checkedClaims} of these {coverageBoundaryMetadata.entries} entries are
           enforced against the v1 and v2 scanner source by a test: if that surface is ever instrumented, the
-          build fails until this page is corrected. A second test holds each of those entries that has no v3 note
-          against the v3 scanner source, so v3 cannot start to record one of them without a note here. The rest rely on review of the
+          build fails until this page is corrected. A second test fails the build if an API that one of those entries
+          names, and that has no v3 note, appears in the v3 scanner source under <code>lib/v3/</code>. The rest rely on review of the
           v1 and v2 scanner, and are marked accordingly.
         </p>
 
