@@ -105,8 +105,8 @@ about a single site. Committed studies live under
 `preregistration.json`, `attempt-ledger.json`, and the generated
 `evaluation.json`.
 
-Release-grade collection is deliberately separate from the scheduled
-scanner-fidelity smoke. Dispatch `.github/workflows/aa-study.yml` (removed in
+Release-grade collection was deliberately separate from the scheduled
+scanner-fidelity smoke, which was removed in commit `2bffb6d1`. Dispatch `.github/workflows/aa-study.yml` (removed in
 commit `2bffb6d1`) on `main`
 with the candidate-resident study id and frozen candidate SHA. Its hosted
 preflight verifies the candidate inputs, activated freeze, controlled egress,
