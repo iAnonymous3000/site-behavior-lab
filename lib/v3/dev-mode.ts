@@ -50,10 +50,15 @@ export type CausalityRootNodeV3 = {
 export type PhaseWaterfallRowV3 = {
   phase: ScanPhaseName;
   label: string;
-  status: string;
-  startedAtMs: number;
-  endedAtMs: number;
-  durationMs: number;
+  /**
+   * Status and timing come from the arm's phase record. They are absent on a
+   * row kept only to count requests recorded in a phase whose record the
+   * public view withholds, so nothing is made up for that phase.
+   */
+  status?: string;
+  startedAtMs?: number;
+  endedAtMs?: number;
+  durationMs?: number;
   totalRequests: number;
   thirdPartyRequests: number;
   trackingRequests: number;
@@ -76,6 +81,14 @@ export type DeveloperShieldsRuleRowV3 = {
   sampleDomains: string[];
   initiatorScripts: string[];
 };
+
+const PHASE_ORDER_V3: readonly ScanPhaseName[] = [
+  "passive-load",
+  "consent-choice",
+  "scroll-interaction",
+  "active-input",
+  "policy-check"
+];
 
 const PHASE_LABELS: Record<ScanPhaseName, string> = {
   "passive-load": "1. Passive Load",
@@ -288,8 +301,8 @@ export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
     }
   }
 
-  return arm.phases.map((p) => {
-    const reqs = reqByPhase.get(p.name) ?? [];
+  const countPhase = (name: ScanPhaseName) => {
+    const reqs = reqByPhase.get(name) ?? [];
     let totalRequests = 0;
     let thirdPartyRequests = 0;
     let trackingRequests = 0;
@@ -307,21 +320,35 @@ export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
     }
 
     return {
-      phase: p.name,
-      label: PHASE_LABELS[p.name] ?? p.name,
-      status: p.status,
-      startedAtMs: p.startedAtMs,
-      endedAtMs: p.endedAtMs,
-      durationMs: Math.max(0, p.endedAtMs - p.startedAtMs),
+      phase: name,
+      label: PHASE_LABELS[name] ?? name,
       totalRequests,
       thirdPartyRequests,
       trackingRequests,
       ...(adblockUnavailable ? { trackingUnavailable: true } : {}),
       shieldsBlocked,
-      beacons: beaconsByPhase.get(p.name) ?? 0,
-      websockets: wsByPhase.get(p.name) ?? 0
+      beacons: beaconsByPhase.get(name) ?? 0,
+      websockets: wsByPhase.get(name) ?? 0
     };
-  });
+  };
+
+  const rows: PhaseWaterfallRowV3[] = arm.phases.map((p) => ({
+    ...countPhase(p.name),
+    status: p.status,
+    startedAtMs: p.startedAtMs,
+    endedAtMs: p.endedAtMs,
+    durationMs: Math.max(0, p.endedAtMs - p.startedAtMs)
+  }));
+  // Requests recorded in a phase with no phase record (the public view of an
+  // older report withholds the typing test phase) stay counted in a row of
+  // their own, without a status or duration.
+  const recordedPhases = new Set(arm.phases.map((p) => p.name));
+  const unrecorded = PHASE_ORDER_V3.filter(
+    (name) => !recordedPhases.has(name) && (reqByPhase.has(name) || wsByPhase.has(name) || beaconsByPhase.has(name))
+  );
+  if (unrecorded.length === 0) return rows;
+  const order = (name: ScanPhaseName) => PHASE_ORDER_V3.indexOf(name);
+  return [...rows, ...unrecorded.map(countPhase)].sort((a, b) => order(a.phase) - order(b.phase));
 }
 
 /** Aggregate exact Brave Shields filter rules, filter lists, `$redirect`, and `$removeparam` hits. */

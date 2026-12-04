@@ -3,11 +3,13 @@ import http from "node:http";
 import { test } from "node:test";
 import { evaluateFailOnRulesV3, formatDiffMarkdownV3 } from "./v3/cli/formatters";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
-import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
+import { closeSharedBrowserV3, SCANNER_V3_VERSION, scanSiteV3 } from "./v3/scanner";
 import { formatProbeReasonV3, type CorpusOverviewStatsV3 } from "./v3/schema";
 import { decideTypingTestCoverageV3, tallyTypingFrameOutcomeV3 } from "./v3/scanner/run-arm";
 import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
+import { buildPhaseTimelineV3 } from "./v3/dev-mode";
+import { toPublicScanReportV3 } from "./v3/public-report";
 import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule, renderTsxComponent } from "./v3-test-render";
 
@@ -515,4 +517,56 @@ test("the unchecked-frame typing test reason has a reader label and no surface p
     assertPageMatchV3(pageHtml, /could not be checked for input fields/);
     assertPageMatchV3(pdfHtml, /could not be checked for input fields/);
   }
+});
+
+test("an older report keeps typing test phase requests counted in the waterfall while the phase status and reason stay withheld", () => {
+  const older = makeSyntheticReportV3({ reportId: "20261204-d2000000000000000000000000000001" });
+  older.provenance.scannerVersion = "sbl-v3.0.0";
+  older.leadArm.phases = [
+    { name: "passive-load", startedAtMs: 0, endedAtMs: 1_000, status: "completed" },
+    { name: "consent-choice", startedAtMs: 1_000, endedAtMs: 1_500, status: "completed" },
+    { name: "scroll-interaction", startedAtMs: 1_500, endedAtMs: 2_000, status: "completed" },
+    { name: "active-input", startedAtMs: 2_000, endedAtMs: 2_100, status: "skipped", reason: "no-eligible-input-fields" },
+    { name: "policy-check", startedAtMs: 2_100, endedAtMs: 2_500, status: "completed" }
+  ];
+  const template = older.leadArm.network[0];
+  older.leadArm.network = [
+    { ...template, id: 1, phase: "passive-load", shields: { ...template.shields, blocked: false } },
+    { ...template, id: 2, phase: "active-input", shields: { ...template.shields, blocked: false } },
+    { ...template, id: 3, phase: "active-input", shields: { ...template.shields, blocked: false } }
+  ];
+
+  const pub = toPublicScanReportV3(older);
+  assert.equal(pub.leadArm.phases.some((p) => p.name === "active-input"), false, "the phase record stays withheld");
+
+  const rows = buildPhaseTimelineV3(pub.leadArm);
+  const total = rows.reduce((sum, row) => sum + row.totalRequests, 0);
+  assert.equal(total, 3, `every recorded request stays counted, got ${JSON.stringify(rows)}`);
+  const typingRow = rows.find((row) => row.phase === "active-input");
+  assert.ok(typingRow, "the typing test phase keeps a waterfall row for its requests");
+  assert.equal(typingRow.totalRequests, 2);
+  assert.equal(typingRow.status, undefined, "no status is made up for a withheld phase");
+  assert.equal(typingRow.durationMs, undefined, "no duration is made up for a withheld phase");
+  assert.deepEqual(
+    rows.map((row) => row.phase),
+    ["passive-load", "consent-choice", "scroll-interaction", "active-input", "policy-check"],
+    "rows stay in visit order"
+  );
+
+  const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report: older });
+  assertPageMatchV3(pageHtml, /Phases: 4\/4 completed/);
+  assertPageMatchV3(
+    pageHtml,
+    /<strong>4\. Typing Test<\/strong> <span[^>]*>\(status withheld: older or unrecognized scanner version\)<\/span>/
+  );
+  assertPageMatchV3(pageHtml, /2 req · 0 trk/);
+  assertPageNoMatchV3(pageHtml, /no-eligible-input-fields/);
+  assertPageNoMatchV3(pageHtml, /4\. Typing Test<\/strong> <span[^>]*>\(\d+ms\)/);
+
+  // Control: a current report keeps its recorded phase row with its duration and no withheld note.
+  const current = structuredClone(older);
+  current.provenance.scannerVersion = SCANNER_V3_VERSION;
+  const currentRows = buildPhaseTimelineV3(current.leadArm);
+  assert.equal(currentRows.find((row) => row.phase === "active-input")?.durationMs, 100);
+  assert.equal(currentRows.find((row) => row.phase === "active-input")?.status, "skipped");
 });

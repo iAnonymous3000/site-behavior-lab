@@ -4934,7 +4934,9 @@ test("older public view omits typing-test phase status and reason while keeping 
   const pageHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report: older });
   assertPageMatchV3(pageHtml, /Phases: 4\/4 completed/);
   assertPageNoMatchV3(pageHtml, /no-eligible-input-fields/);
-  assertPageNoMatchV3(pageHtml, /4\. (?:Active Input Probe|Typing Test)/);
+  // The waterfall keeps the phase's requests counted, with its status and timing withheld.
+  assertPageMatchV3(pageHtml, /4\. Typing Test<\/strong> <span[^>]*>\(status withheld: older or unrecognized scanner version\)/);
+  assertPageNoMatchV3(pageHtml, /4\. (?:Active Input Probe|Typing Test)<\/strong> <span[^>]*>\(\d+ms\)/);
 
   const pdfHtml = renderReportV3PrintHtml(older);
   assertPageNoMatchV3(pdfHtml, /no-eligible-input-fields/);

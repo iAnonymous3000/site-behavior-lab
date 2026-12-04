@@ -559,7 +559,13 @@ export function ReportViewV3({
               <div key={row.phase} className={styles.waterfallRow}>
                 <div>
                   <strong>{row.label}</strong>{" "}
-                  <span style={{ color: "var(--a-slate)" }}>({row.durationMs}ms)</span>
+                  <span style={{ color: "var(--a-slate)" }}>
+                    {row.durationMs !== undefined
+                      ? `(${row.durationMs}ms)`
+                      : olderScanner
+                        ? "(status withheld: older or unrecognized scanner version)"
+                        : "(phase not recorded)"}
+                  </span>
                 </div>
                 <div
                   className={styles.waterfallBarTrack}
