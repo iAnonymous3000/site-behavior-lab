@@ -9,6 +9,7 @@ import {
 } from "@/lib/detector-coverage-boundary";
 import { publicPageMetadata } from "@/lib/seo-metadata";
 import { trackerCatalogMetadata, trackerCatalogRecords } from "@/lib/tracker-catalog";
+import { COVERAGE_BOUNDARY_V3_DIFFERENCES } from "@/lib/v3/coverage-boundary-differences";
 import { getCatalogDirectoryV3 } from "@/lib/v3/dev-mode";
 import { CatalogExplorerV3 } from "@/app/_components/v3/CatalogExplorerV3";
 import { CatalogSearch } from "./catalog-search";
@@ -213,7 +214,7 @@ export default function CatalogPage() {
       </section>
 
       <section className={styles.section} id="coverage-boundary">
-        <h2>What this scanner does not measure</h2>
+        <h2>What the scanner does not measure</h2>
         <p className={styles.sectionIntro}>
           Coverage is only a meaningful claim if its edges are stated. These are the privacy-relevant
           things a report never rules out, so a quiet report is not read as an all-clear. The list is
@@ -221,10 +222,41 @@ export default function CatalogPage() {
           from one we decline to build and from one no page visit can see.
         </p>
         <p className={styles.note}>
-          {coverageBoundaryMetadata.checkedClaims} of these {coverageBoundaryMetadata.entries} entries are
-          enforced against the scanner source by a test: if that surface is ever instrumented, the build
-          fails until this page is corrected. The rest rely on review, and are marked accordingly.
+          This list was written for the v1 and v2 scanner, which produced the historical reports under{" "}
+          <code>/reports/</code>, and each of those reports summarizes it. New scans run the v3 scanner, which
+          differs on {COVERAGE_BOUNDARY_V3_DIFFERENCES.length} of these entries. Those are listed first, each with
+          what a v3 report records instead and what still holds, and the entry each one corrects is marked below.
         </p>
+        <p className={styles.note}>
+          {coverageBoundaryMetadata.checkedClaims} of these {coverageBoundaryMetadata.entries} entries are
+          enforced against the v1 and v2 scanner source by a test: if that surface is ever instrumented, the
+          build fails until this page is corrected. A second test holds the same entries against the v3 scanner
+          source, so v3 cannot start to record one of them without a note here. The rest rely on review of the
+          v1 and v2 scanner, and are marked accordingly.
+        </p>
+
+        <div className={styles.boundaryGroup}>
+          <h3>Where a v3 report differs</h3>
+          <p className={styles.limitations}>
+            Each note cites the lines of the v3 scanner that make it true, and a test reads them: if the
+            scanner stops doing what a note says, the build fails until the note is corrected.
+          </p>
+          <div className={styles.validationGrid}>
+            {COVERAGE_BOUNDARY_V3_DIFFERENCES.map((difference) => {
+              const entry = COVERAGE_BOUNDARY_ENTRIES.find((candidate) => candidate.id === difference.entryId);
+              if (!entry) return null;
+              return (
+                <article className={styles.validationCard} id={`v3-${entry.id}`} key={entry.id}>
+                  <h4>{entry.label}</h4>
+                  <p className={styles.caseCounts}>
+                    <span>v3 reports · enforced by test</span>
+                  </p>
+                  <p className={styles.limitations}>{difference.note}</p>
+                </article>
+              );
+            })}
+          </div>
+        </div>
 
         {(["not-instrumented", "declined", "unobservable"] as const).map((reason) => {
           const group = COVERAGE_BOUNDARY_ENTRIES.filter((entry) => entry.reason === reason);
@@ -235,19 +267,30 @@ export default function CatalogPage() {
               <h3>{copy.label}</h3>
               <p className={styles.limitations}>{copy.meaning}</p>
               <div className={styles.validationGrid}>
-                {group.map((entry) => (
-                  <article className={styles.validationCard} id={entry.id} key={entry.id}>
-                    <h4>{entry.label}</h4>
-                    <p className={styles.caseCounts}>
-                      <span>
-                        {entry.absentIdentifiers && entry.absentIdentifiers.length > 0
-                          ? "enforced by test"
-                          : "reviewed, not test-enforced"}
-                      </span>
-                    </p>
-                    <p className={styles.limitations}>{entry.explanation}</p>
-                  </article>
-                ))}
+                {group.map((entry) => {
+                  const differsInV3 = COVERAGE_BOUNDARY_V3_DIFFERENCES.some(
+                    (difference) => difference.entryId === entry.id
+                  );
+                  return (
+                    <article className={styles.validationCard} id={entry.id} key={entry.id}>
+                      <h4>{entry.label}</h4>
+                      <p className={styles.caseCounts}>
+                        <span>
+                          {differsInV3 && "v1 and v2 reports only · "}
+                          {entry.absentIdentifiers && entry.absentIdentifiers.length > 0
+                            ? "enforced by test"
+                            : "reviewed, not test-enforced"}
+                        </span>
+                      </p>
+                      <p className={styles.limitations}>{entry.explanation}</p>
+                      {differsInV3 && (
+                        <p className={styles.limitations}>
+                          This describes v1 and v2 reports. <a href={`#v3-${entry.id}`}>What a v3 report records</a>.
+                        </p>
+                      )}
+                    </article>
+                  );
+                })}
               </div>
             </div>
           );

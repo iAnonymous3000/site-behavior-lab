@@ -14,7 +14,7 @@ export const dynamic = "force-static";
 export const metadata = publicPageMetadata({
   title: "Methodology",
   description:
-    "How a Site Behavior Lab scan works: what the automated visit does, what is recorded, how comparisons are paired, what the Brave-list blocking simulation means, and what the reports can and cannot claim.",
+    "How a Site Behavior Lab scan works: what a v3 visit does and records, how comparison visits run, what Brave Shields blocking means here, how the historical v1 and v2 scanner differed, and what the reports can and cannot claim.",
   path: "/methodology/"
 });
 
@@ -31,18 +31,21 @@ export default function MethodologyPage() {
         <p className="eyebrow">Methodology</p>
         <h1>How a scan works</h1>
         <p>
-          Scanner-generated reports contain one measured run per condition: one run for a single report and two for a
-          comparison. Every number is an observation from those runs, not a general claim about the site. This page
-          describes what a run does, what is recorded, and where the honest limits are. Terms are defined in the{" "}
-          <Link href="/glossary/">glossary</Link>; how scan data is handled is on the{" "}
-          <Link href="/privacy/">privacy page</Link>.
+          A report holds one measured visit per condition. Every number in it is an observation from those visits,
+          not a general claim about the site. This page describes what a visit does, what is recorded, and where the
+          honest limits are. Terms are defined in the <Link href="/glossary/">glossary</Link>; how scan data is
+          handled is on the <Link href="/privacy/">privacy page</Link>.
         </p>
         <p>
-          A measured run is not a promise of exactly one network navigation. Consent verification may perform one
-          disclosed post-choice reload, and policy analysis may open one separate, SSRF-guarded policy page after
-          the primary request log is frozen. Reload- and policy-phase traffic is excluded from the main request
-          counts. Requests observed while the document is alive during the active input probe remain included.
-          Teardown-only transmissions are not measured; a quiet probe cannot establish their absence.
+          Two scanners have produced the reports on this site, and they do different things. New scans, from the
+          homepage form and <code>POST /api/v3/scan</code>, run the v3 scanner and produce a{" "}
+          <code>ScanReportV3</code> saved at <code>/v3/reports/&lt;id&gt;</code>. The reports under{" "}
+          <code>/reports/</code> were produced by the earlier v1 and v2 scanner. That scanner no longer accepts
+          scans: <code>POST /api/scan</code> answers <code>410 Gone</code>, and its reports stay readable under their
+          frozen v1 and byte-immutable v2/r2 schemas. Every report page states its own schema generation. The{" "}
+          <a href="#v3-visit">first part of this page</a> describes a v3 visit. The{" "}
+          <a href="#historical-scanner">second part</a> describes the historical scanner, because its reports are
+          still published and still cited.
         </p>
         <p>
           A local PageGraph import is the disclosed exception: it adapts a paired GraphML capture and metadata
@@ -54,23 +57,282 @@ export default function MethodologyPage() {
         </p>
       </header>
 
-      <section className="legal-section">
-        <h2>The visit</h2>
+      <section className="legal-section" id="v3-visit">
+        <h2>The live scanner: what a v3 visit does</h2>
         <p>
-          The controlled scanner loads the page in a headless Chromium browser with a fixed profile: en-US locale, UTC
-          timezone, a desktop or mobile viewport, and a disclosed egress network. It does not scroll, click, or log
-          in, with exactly two bounded exceptions described below. The visit ends after a capped duration, and the
-          current Node report records the scan conditions (Playwright and browser versions, viewport, timezone, locale,
-          GPC state, catalog version, egress) so the result is reproducible for that configuration. Historical reports
-          that predate exact Playwright provenance show it as not recorded. Sites can behave differently for
-          real users, regions, accounts, or network locations, so results are evidence to check, not a verdict.
+          The v3 scanner loads the page in headless Chromium, in a browser context created for that visit alone, so
+          no cookie or stored value carries over from another visit. A desktop visit uses a viewport of 1366 by 860.
+          A mobile visit uses 390 by 844 with touch input; it does not set a mobile user agent string, so a site that
+          picks its mobile page from the user agent can still serve its desktop page. The default locale is en-US and
+          the default timezone is America/New_York. A scan that asks for a regional profile uses that profile&apos;s
+          locale and timezone instead: de-DE and Europe/Berlin for the European Union profile, ja-JP and Asia/Tokyo
+          for the Asia-Pacific profile. A profile changes what the browser reports about itself. It does not by
+          itself change where the visit comes from: a report names a regional egress only when the visit was
+          dispatched to an authenticated worker in that region.
         </p>
         <p>
-          New live scans from the homepage and <code>POST /api/v3/scan</code> run the v3 scanner (<code>ScanReportV3</code>),
-          which supports paired baseline, Brave Shields, GPC, and consent arms and saves shareable reports at{" "}
-          <code>/v3/reports/&lt;id&gt;</code>. The legacy <code>POST /api/scan</code> route is retired (<code>410 Gone</code>),
-          while the committed historical corpus under <code>public/reports/</code> remains readable under its frozen v1
-          and byte-immutable v2/r2 schemas.
+          The scanner does not disguise itself. It does not change its user agent, solve challenges, or hide that
+          the browser is automated, because a report gathered under a disguised identity would misdescribe its own
+          conditions. A site that refuses an automated browser is reported as a challenge or bot wall, and the rest
+          of that visit is skipped. All of the visit&apos;s traffic goes through a proxy that resolves each
+          host when it connects and refuses private and loopback addresses. Non-proxied WebRTC UDP is turned off in
+          the scanner&apos;s browser for the same reason, so a page&apos;s use of WebRTC is recorded as an API call
+          but WebRTC cannot send UDP around the proxy.
+        </p>
+        <p>
+          A visit runs up to five phases in a fixed order and has a deadline of 45 seconds. The report records when
+          each phase started and ended and whether it completed, was partial, was skipped, or failed.
+        </p>
+        <ol>
+          <li>
+            <strong>Load.</strong> The scanner navigates to the address and waits up to 20 seconds for the document
+            to be parsed. It then waits up to 2.2 seconds for the network to go quiet and a further 1.5 seconds. It
+            reads the page title and text to classify what loaded: a page, an HTTP error, a consent wall, a
+            challenge or bot wall, or a page whose text could not be read. A load that does not finish is reported
+            as a timeout or a navigation error. Only a visit classified as a page runs the later phases. The
+            others are reported as what they were.
+          </li>
+          <li>
+            <strong>Consent banner.</strong> The scanner looks for a cookie banner in the page, in up to eight of
+            its frames, and in the open shadow roots consent platforms use. It tries the controls of known consent
+            platforms first, then a conservative match on whole button labels inside a container that mentions
+            cookies, consent, or privacy. A default visit only observes: it records the platform and whether the
+            first layer offers accept, reject, and a settings entry, and clicks nothing. An accept-all visit clicks
+            one first-layer accept control. A reject-all visit clicks a first-layer reject control if there is one;
+            otherwise it opens the settings layer and clicks a reject control there. After a click the scanner waits
+            1.2 seconds.
+          </li>
+          <li>
+            <strong>Scroll.</strong> Unless the scan turned this step off, the scanner scrolls by script to 35%,
+            70%, and 100% of the document height, pausing 200 milliseconds at each step, and then waits 1.2
+            seconds. The height is read once, so a page that grows as it scrolls is not followed further.
+          </li>
+          <li>
+            <strong>Typing test.</strong> Unless the scan turned this step off, the scanner puts a random synthetic
+            value into up to six visible text, email, telephone, URL, or multi-line fields across the page, its
+            frames, and open shadow roots, and fires the input, key, and change events a script would see. An email
+            field receives the value as an address at <code>example.invalid</code>. Password fields, search boxes,
+            and autocomplete widgets are skipped, and no form is submitted. When at least one field accepted the
+            value, the scanner then waits 1.2 seconds.
+          </li>
+          <li>
+            <strong>Policy check.</strong> On the lead visit only, and unless the scan turned this step off, the
+            scanner looks for a privacy-policy link among the links of the page and its frames, opens that address
+            in a separate page of the same browser context for up to 10 seconds, and reads up to 250,000 characters
+            of its text. The request log, cookies, and storage are read before the policy page opens, so the policy
+            page&apos;s own traffic is in none of them.
+          </li>
+        </ol>
+        <p>
+          A visit ends when its phases finish or at the deadline, whichever comes first. A visit that reaches the
+          deadline is reported as timed out, and every evidence family it had reported as complete is marked
+          partial. The visit does not hover, log in, submit a form, or click anything other than the consent
+          controls above, and it does not navigate away to provoke unload beacons, so a transmission a page sends
+          only at teardown is not measured. Sites can behave differently for real users, regions, accounts, or
+          network locations, so results are evidence to check, not a verdict.
+        </p>
+      </section>
+
+      <section className="legal-section" id="v3-recorded">
+        <h2>What a v3 report records</h2>
+        <p>
+          Each evidence family carries its own coverage status: complete, partial, unavailable, or skipped, with a
+          reason. An empty table in a family that is not complete is not an observed zero.
+        </p>
+        <ul>
+          <li>
+            <strong>Requests.</strong> Up to 1,500 requests per visit: the address with its query string and
+            fragment removed, domain, method, resource type, status, protocol, size, timing, first or third party,
+            and the phase in which the request was made. A redirected request is one row with its chain of earlier
+            addresses. Each row keeps a fixed allowlist of request and response header facts and the initiator
+            Chromium reported, with the script and call stack for a request made by script.
+          </li>
+          <li>
+            <strong>Workers.</strong> Requests made by dedicated workers are recorded. Service Workers are allowed
+            to run, and the report lists each registration&apos;s scope, script address, and state. When a Service
+            Worker or shared worker ran, or a dedicated worker could not be attached, the visit marks its request
+            evidence partial, because some of that worker&apos;s traffic may not have been seen.
+          </li>
+          <li>
+            <strong>WebSockets.</strong> Up to 64 WebSocket connections per visit: the address, and how many frames
+            and bytes went each way. Frame contents are checked for the typing-test value and are not stored.
+          </li>
+          <li>
+            <strong>Cookies.</strong> Up to 500 cookies per visit, read from the browser at the end of each phase:
+            name, domain, path, flags, lifetime in days, partition key, whether an HTTP response or a script set
+            it, and the phase in which it first appeared. Cookie values are never stored.
+          </li>
+          <li>
+            <strong>Storage.</strong> Up to 1,000 storage records per visit: local and session storage keys in the
+            page and its frames with the size of each value, and the names of IndexedDB databases and Cache Storage
+            caches for each frame origin. Stored values and database contents are never read into a report.
+          </li>
+          <li>
+            <strong>Service labels.</strong> A request, cookie, or storage record whose host matches the
+            hand-maintained service catalog is labeled with the service, its parent organization, a category, and
+            a home region. A host that is not in the catalog, but whose request matched a Brave filter rule, is
+            labeled with its own domain instead. Each label says which of the two it is. A match is a lower-bound
+            label, not proof of why a request occurred.
+          </li>
+          <li>
+            <strong>Analytics and advertising beacons.</strong> Requests in recognized protocols, including GA4,
+            Google Ads, Meta, TikTok, X, Adobe, LinkedIn, Snap, Pinterest, Microsoft UET, Reddit, Segment,
+            Amplitude, Mixpanel, PostHog, Microsoft Clarity, and Cloudflare Zaraz, are decoded whether they go to a
+            third party or to a first-party host. The report keeps standard event names, generalizes custom ones,
+            and records whether an identifier field such as email or phone carried a value. It never stores the
+            value. A label such as Purchase does not verify a purchase or a successful delivery.
+          </li>
+          <li>
+            <strong>CNAME cloaking.</strong> DNS lookups for first-party subdomains the page contacted, to find
+            ones that alias to a known tracker.
+          </li>
+          <li>
+            <strong>Fingerprinting API use.</strong> Calls to canvas readback and canvas font measurement, WebGL,
+            audio, WebGPU, high-entropy client hints, DOM font enumeration, page-wide DOM observation of the kind
+            session-replay scripts use, WebRTC, screen and hardware properties, and script writes to{" "}
+            <code>document.cookie</code>, with the realm that made the call and the domain of the calling script
+            where the call stack named one. A match is an observation that a documented rule was met, not a
+            verdict.
+          </li>
+          <li>
+            <strong>Typing test.</strong> How many fields accepted the value, how many were in frames or shadow
+            roots, and each destination the value reached. The scanner looks for the value in request addresses and
+            bodies, including compressed bodies up to 1 MiB, and in WebSocket frames, in plain, URL-encoded,
+            hexadecimal, Base64, MD5, SHA-1, and SHA-256 form. It reports third-party destinations and first-party
+            hosts that alias to a tracker, and ignores a transfer to the site of the frame the value was typed in.
+            A visit where no field accepted the value says the test did not run.
+          </li>
+          <li>
+            <strong>Consent.</strong> What the banner offered, what was clicked and on which layer, and what the
+            page then exposed about the choice: the IAB TCF, GPP, and US Privacy APIs, Google Consent Mode signals
+            carried by requests, and known consent-platform cookies, with whether those signals are consistent with
+            the choice. A consent visit&apos;s requests include the ones made before its click, so its totals are
+            not the effect of the choice alone.
+          </li>
+          <li>
+            <strong>Privacy-policy cross-check.</strong> Whether the policy text makes one of four recognizable
+            claims (no cookies, no third-party cookies, no selling or sharing, honoring Global Privacy Control), and
+            which of the tracking services observed on the visit it names.
+          </li>
+          <li>
+            <strong>Brave Shields evaluation.</strong> For every request, on every visit, what Brave&apos;s
+            ad-block engine and filter lists would do under the Standard and Aggressive settings, with the matching
+            rule and list. Only a Shields visit acts on that answer.
+          </li>
+          <li>
+            <strong>Conditions and provenance.</strong> The visit&apos;s device, Global Privacy Control, Shields,
+            and consent settings and which optional steps ran; and the report&apos;s scanner version, build commit,
+            Chromium, Playwright, and ad-block engine versions, filter-list and catalog digests, egress region,
+            locale, and timezone.
+          </li>
+        </ul>
+        <p>
+          A report recorded by a v3 scanner version earlier than <code>sbl-v3.1.0</code> does not show its consent
+          verification, typing test, or fingerprinting results. Those rules have since changed and cannot be
+          recomputed from stored evidence, so the report says the results are withheld instead of showing numbers
+          produced under the old rules. What a v3 report still does not measure is listed, entry by entry, in the{" "}
+          <Link href="/catalog/#coverage-boundary">published coverage boundary</Link>.
+        </p>
+      </section>
+
+      <section className="legal-section" id="v3-comparisons">
+        <h2>Comparison visits in a v3 report</h2>
+        <p>
+          A v3 report has one lead visit and, when the scan asks for them, one more visit for each compared
+          condition: Brave Shields Standard, Brave Shields Aggressive, Global Privacy Control, consent accept-all,
+          or consent reject-all. A public scan can ask for at most two comparison visits. Each comparison visit
+          runs in its own browser context and differs from the lead visit in that one condition. Comparison visits
+          skip the policy check.
+        </p>
+        <p>
+          The visits of one scan run at the same time, up to three at a time, and not one after another; a scan
+          with more than three visits runs the rest as a second group. No visit sees cookies or storage left by
+          another. They do share two lookups made during the scan: the DNS answers
+          used for the CNAME check and the fetched policy text.
+        </p>
+        <p>
+          A Global Privacy Control visit sends <code>Sec-GPC: 1</code> with the requests of its browser context and
+          defines <code>navigator.globalPrivacyControl</code> as true in the page and its frames. It does not
+          install the property inside worker contexts. The report keeps the <code>Sec-GPC</code> value it observed
+          on each request, so a reader can see which requests carried the signal instead of assuming all did.
+        </p>
+        <p>
+          A difference between two visits is computed only when both loaded a page, both have complete request
+          evidence, and a consent visit clicked its control. Otherwise the report shows the visits without a
+          difference. A stated difference describes what differed between two visits. Visits to a live site can
+          differ because of timing, experiments, caching, rate limiting, or bot detection, so no difference is
+          attributed to the compared condition as its cause.
+        </p>
+      </section>
+
+      <section className="legal-section" id="v3-shields">
+        <h2>Brave Shields visits in a v3 report</h2>
+        <p>
+          A Shields visit uses Brave&apos;s own ad-block engine (the open-source adblock-rust crate compiled to
+          WebAssembly) with the default-enabled Brave Shields filter lists, vendored as a pinned snapshot whose
+          digest each report records. The scanner asks the engine about every request and aborts the ones the
+          visit&apos;s setting blocks, so the requests a blocked script would have gone on to make never happen. A
+          blocked request stays in the log, marked as blocked. Rules that remove tracking parameters rewrite the request address.
+          The page&apos;s own main-frame navigation is never blocked.
+        </p>
+        <p>
+          An Aggressive visit blocks every request the engine says to block. A Standard visit blocks a request the
+          engine says to block only when the request is third-party, the matching rule comes from Brave&apos;s
+          first-party list, or the rule itself targets first-party requests. Only network rules are applied; there
+          is no cosmetic filtering. This is Site Behavior Lab&apos;s list-based reproduction of Brave&apos;s list
+          blocking in Chromium, not a visit in the Brave browser. Brave applies protections that no filter list
+          expresses, so a blocked count describes this engine and list snapshot in this scanner. It does not
+          establish what Brave would have done, or a lower bound on it.
+        </p>
+      </section>
+
+      <section className="legal-section" id="v3-retention">
+        <h2>What a v3 report keeps, and for how long</h2>
+        <p>
+          A v3 report is redacted before it is stored or returned. Every address loses its credentials, query
+          string, and fragment. Path segments, cookie names, and storage keys that look like an email address, a
+          UUID, a token, or the typing-test value are replaced with a placeholder. Cookie values, storage values,
+          request bodies, and identifier values are not in a report at all. A report does keep three short pieces of
+          text taken from the page: the label and selector of a consent control the scanner matched, and a quote
+          of at most 220 characters for each policy claim it recognized, with addresses and email addresses inside
+          them redacted the same way. A report that still contains a query string, a fragment, or a typing-test
+          value after redaction is refused instead of stored.
+        </p>
+        <p>
+          A report from the scan form or the public API is unlisted: it is reachable only by its ID, which contains
+          128 random bits, and it expires seven days after the scan. Reports in the public v3 corpus are committed to
+          the repository under <code>public/v3/</code> by a weekly refresh and do not expire on that clock.
+        </p>
+      </section>
+
+      <section className="legal-section" id="historical-scanner">
+        <h2>The historical v1 and v2 scanner</h2>
+        <p>
+          Everything from here to the corpus section describes the scanner that produced the reports under{" "}
+          <code>/reports/</code>. It no longer runs new scans. Its description is kept, in the present tense where
+          it explains how to read those reports, because the reports are still published, still cited by the
+          corrections ledger, and still the evidence behind the historical corpus statistics. Where it differs from
+          a v3 visit, the v3 description above is the one that applies to a new scan.
+        </p>
+      </section>
+
+      <section className="legal-section">
+        <h2>The visit, in v1 and v2 reports</h2>
+        <p>
+          A v1 or v2 report contains one measured run per condition: one run for a single report and two for a
+          comparison. The v1 and v2 scanner loaded the page in a headless Chromium browser with a fixed profile:
+          en-US locale, UTC timezone, a desktop or mobile viewport, and a disclosed egress network. It did not
+          scroll, click, or log in, with exactly two bounded exceptions described below. The visit ended after a
+          capped duration, and each Node report records the scan conditions (Playwright and browser versions,
+          viewport, timezone, locale, GPC state, catalog version, egress) so the result is reproducible for that
+          configuration. Historical reports that predate exact Playwright provenance show it as not recorded.
+        </p>
+        <p>
+          A measured run is not a promise of exactly one network navigation. Consent verification may perform one
+          disclosed post-choice reload, and policy analysis may open one separate, SSRF-guarded policy page after
+          the primary request log is frozen. Reload- and policy-phase traffic is excluded from the main request
+          counts. Requests observed while the document is alive during the active input probe remain included.
+          Teardown-only transmissions are not measured; a quiet probe cannot establish their absence.
         </p>
         <p>
           A historical on-demand check after scrolling (retired alongside legacy <code>POST /api/scan</code>) ran as a
@@ -94,8 +356,8 @@ export default function MethodologyPage() {
       </section>
 
       <section className="legal-section">
-        <h2>What is recorded</h2>
-        <p>The controlled scanner can record the following families; each report discloses any family it did not capture.</p>
+        <h2>What a v1 or v2 report records</h2>
+        <p>The v1 and v2 scanner could record the following families; each report discloses any family it did not capture.</p>
         <ul>
           <li>Network requests (URL, domain, method, resource type, status), classified first/third party.</li>
           <li>Curated service labels from a hand-maintained, US-biased catalog of recognizable services.</li>
@@ -167,7 +429,7 @@ export default function MethodologyPage() {
       </section>
 
       <section className="legal-section">
-        <h2>The two bounded interactions</h2>
+        <h2>The two bounded interactions of the v1 and v2 scanner</h2>
         <p>
           First, the input probe: the scanner types a synthetic, non-personal test value into up to a handful of
           supported form fields already in the viewport, with native form submission blocked, and watches whether
@@ -204,7 +466,7 @@ export default function MethodologyPage() {
       </section>
 
       <section className="legal-section" id="comparisons">
-        <h2>Comparisons</h2>
+        <h2>Comparisons in v1 and v2 reports</h2>
         <p>
           A comparison is two sequential visits that differ in one declared condition: Global Privacy Control off
           versus on, no blocking versus Brave-list block simulation, or an accept-all versus reject-all consent
@@ -231,7 +493,7 @@ export default function MethodologyPage() {
       </section>
 
       <section className="legal-section">
-        <h2>The Brave-list blocking simulation</h2>
+        <h2>The Brave-list blocking simulation in v1 and v2 reports</h2>
         <p>
           Blocking evidence uses Brave&apos;s own ad-block engine (the open-source adblock-rust crate compiled to
           WebAssembly) with the default-enabled Brave Shields filter lists, vendored as a pinned snapshot. Matching
@@ -250,7 +512,7 @@ export default function MethodologyPage() {
       </section>
 
       <section className="legal-section">
-        <h2>Publication and redaction</h2>
+        <h2>Publication and redaction of v1 and v2 reports</h2>
         <p>
           Reports cross a default-deny sanitizer before anything is stored or shared: query strings and fragments
           are stripped in the browser before a scan is even submitted, and stored reports keep only reviewed,
