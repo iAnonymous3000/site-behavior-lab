@@ -595,7 +595,7 @@ export function buildReportHighlightsV3(
       title: `Contacted ${domainCount} third-party ${plural(s.thirdPartyDomains, "domain")} across ${orgCount} corporate ${plural(s.distinctParentOrgs, "group")}`,
       detail: adblockUnavailable
         ? `Recorded ${totalCount} total requests; Brave Shields filter-list matching was unavailable during this visit.`
-        : `${trackingCount} of ${totalCount} requests were contacted third-party tracking requests (Brave Shields matched ${thirdPartyStandard} standard / ${thirdPartyAggressive} aggressive among contacted third-party requests).`
+        : `${trackingCount} of ${totalCount} contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${thirdPartyStandard} standard / ${thirdPartyAggressive} aggressive of the third-party requests).`
     });
   } else if (netStatus === "complete") {
     highlights.push({

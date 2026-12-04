@@ -2800,7 +2800,7 @@ test("third-parties highlight counts the same contacted third-party rows and dev
   assert.ok(hl);
   assert.match(
     hl.detail,
-    /2 of 4 requests were contacted third-party tracking requests \(Brave Shields matched 2 standard \/ 1 aggressive among contacted third-party requests\)\./,
+    /2 of 4 contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule \(Brave Shields matched 2 standard \/ 1 aggressive of the third-party requests\)\./,
     `highlight numbers must count the same contacted third-party rows, got: ${hl.detail}`
   );
 });
@@ -3619,7 +3619,7 @@ test("unprojected older-rule report recounts Tracking / Total Req from network r
     "ReportViewV3 Tracking / Total Req card must recount from network rows rather than showing stale summary.trackingRequests"
   );
   assertPageNoMatchV3(uploadHtml, />2 \/ 2<\/div><div class="kpiLabel">Tracking \/ Total Req<\/div>/);
-  assertPageMatchV3(uploadHtml, /1 of 2 requests were contacted third-party tracking requests/);
+  assertPageMatchV3(uploadHtml, /1 of 2 contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule/);
   assertPageMatchV3(uploadHtml, /2 req · 1 trk/);
 
   // 2. CLI `sbl summary <file>` path (formats raw JSON without toPublicScanReportV3)
@@ -3640,7 +3640,7 @@ test("unprojected older-rule report recounts Tracking / Total Req from network r
       "sbl summary must recount tracking requests from network rows to match the highlight"
     );
     assertPageNoMatchV3(summaryOut, /\| Tracking \/ total requests \| \*\*2\*\* \/ 2 \|/);
-    assertPageMatchV3(summaryOut, /1 of 2 requests were contacted third-party tracking requests/);
+    assertPageMatchV3(summaryOut, /1 of 2 contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule/);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
