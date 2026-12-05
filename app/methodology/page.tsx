@@ -558,13 +558,15 @@ export default function MethodologyPage() {
           and live lease-expiry test are all in place.
         </p>
         <p>
-          An optional encrypted watch schedules one immediate single-mode visit and then independent visits every
-          seven days, with a five-attempt/30-day ceiling. Failed pre-admission attempts still consume that bound. Every
-          due attempt freshly resolves and validates the target in Node before the connect-time public-address guard
-          performs the visit; an old public DNS decision is never reused.
-          Each result is an ordinary r2 report with the conditions observed on that run. Because live report links
-          follow the ordinary seven-day and count retention policy, a watch is a scheduled rescan convenience, not a
-          permanent time series or a claim that an observed difference was caused by the passage of time.
+          Encrypted watches depended on private scanner routes that were removed with the retired{" "}
+          <code>POST /api/scan</code> route, so they no longer run. An optional encrypted watch scheduled one immediate
+          single-mode visit and then independent visits every seven days, with a five-attempt/30-day ceiling. Failed
+          pre-admission attempts still consumed that bound. Every due attempt freshly resolved and validated the target
+          in Node before the connect-time public-address guard performed the visit; an old public DNS decision was
+          never reused. Each result was an ordinary r2 report with the conditions observed on that run. Because live
+          report links follow the ordinary seven-day and count retention policy, a watch was a scheduled rescan
+          convenience, not a permanent time series or a claim that an observed difference was caused by the passage
+          of time.
         </p>
       </section>
 

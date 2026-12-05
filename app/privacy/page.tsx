@@ -49,7 +49,7 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>A scanner access key, only on a gated deployment.</strong> If an operator requires this key, it is
-            sent only to that scanner for admission, status, or cancellation. The page keeps it in memory while open;
+            sent only to that scanner, and only with the scan request. The page keeps it in memory while open;
             it is not placed in local or session storage, and a reload requires it again.
           </li>
         </ul>
@@ -86,10 +86,11 @@ export default function PrivacyPage() {
           transmission the page would send only while being torn down is not measured.
         </p>
         <p>
-          When optional restart-safe execution is enabled, a scanner or coordinator failure can abandon an attempt and
-          retry it once. The scanned site may therefore see an extra automated visit: it may have loaded only partly,
-          or it may have completed before publication or status was lost. A finished report still uses exactly one
-          completed attempt per condition; evidence from an abandoned attempt is never merged into the report.
+          Restart-safe execution belonged to the retired <code>POST /api/scan</code> route, so it no longer runs.
+          When it was enabled, a scanner or coordinator failure could abandon an attempt and retry it once. The
+          scanned site could therefore see an extra automated visit: it might have loaded only partly, or it might
+          have completed before publication or status was lost. A finished report still uses exactly one completed
+          attempt per condition; evidence from an abandoned attempt is never merged into the report.
         </p>
         <p>
           Two parts of a visit are active rather than passive, and neither involves your data: the scanner types a
@@ -129,46 +130,43 @@ export default function PrivacyPage() {
             reports cited by the corrections ledger are pinned against that automated pruning.
           </li>
           <li>
-            <strong>This tab keeps a short-lived recovery pointer after a scan is accepted.</strong> Its browser
-            <code> sessionStorage</code> record contains only the opaque job ID, the strict scanner-relative status
-            path derived from that ID, a separate report ID, and acceptance/expiry timestamps. It never contains the
-            scanned address, options, access key, Turnstile token, report, screenshot, or page evidence. The record is
-            valid for at most 75 minutes and is deleted earlier after a readable result, failure, expiry,
-            cancellation, or when you choose &ldquo;Dismiss recovery.&rdquo; It belongs to the current tab&rsquo;s page
-            session; treat the tab as private while recovery is active because the status identifier controls polling
-            and cancellation on an open-access scanner.
+            <strong>A live scan writes no recovery record in this tab.</strong> A live scan now finishes in a single
+            request, so the page saves no job ID, status path, or report ID in browser <code>sessionStorage</code>.
+            The short-lived recovery record that earlier scans kept there belonged to the retired <code>POST /api/scan</code>{" "}
+            route. It never contained the scanned address, options, access key, Turnstile token, report, screenshot,
+            or page evidence, and it was valid for at most 75 minutes.
           </li>
           <li>
-            <strong>Optional restart-safe queue state is separate from a report.</strong> This mode remains disabled
-            unless the deployment explicitly enables its durable-jobs flag, supplies the application encryption key
-            and private scanner-coordinator credential, and passes the live lease-expiry recovery gate. When enabled,
-            the application encrypts a job record before committing it to Cloudflare Durable Object storage and
-            before returning the scan&rsquo;s acceptance response. The encrypted record contains only the address&rsquo;s
-            scheme, host, and path (no query string or fragment) plus the selected device and run-mode options. It is
-            kept for at most 75 minutes and removed from the active database as soon as the job succeeds, fails,
-            expires, or is cancelled.
+            <strong>Restart-safe queue state was separate from a report.</strong> This mode belonged to the retired{" "}
+            <code>POST /api/scan</code> route, so it no longer runs and no new queue record can be created. It stayed
+            disabled unless the deployment explicitly enabled its durable-jobs flag, supplied the application
+            encryption key and private scanner-coordinator credential, and passed the live lease-expiry recovery gate.
+            When enabled, the application encrypted a job record before committing it to Cloudflare Durable Object
+            storage and before returning the scan&rsquo;s acceptance response. The encrypted record contained only the
+            address&rsquo;s scheme, host, and path (no query string or fragment) plus the selected device and run-mode
+            options. It was kept for at most 75 minutes and removed from the active database as soon as the job
+            succeeded, failed, expired, or was cancelled.
           </li>
           <li>
-            The encrypted queue record never contains your IP address or client hash, Turnstile or access tokens,
+            The encrypted queue record never contained your IP address or client hash, Turnstile or access tokens,
             authorization or other request headers, cookies, screenshots, page evidence, or scan results. Bounded
             operational metadata (opaque job and report IDs, timestamps, status and progress, attempt count, and
-            lease/fencing fields) is stored separately without application encryption and contains neither the
-            target address nor a client identifier. After the active encrypted record is deleted, copies of its
-            ciphertext may remain temporarily in Cloudflare&rsquo;s platform recovery snapshots until Cloudflare&rsquo;s
-            own backup-retention window expires; those copies remain application-encrypted.
+            lease/fencing fields) was stored separately without application encryption and contained neither the
+            target address nor a client identifier. After an active encrypted record was deleted, copies of its
+            ciphertext could remain temporarily in Cloudflare&rsquo;s platform recovery snapshots until Cloudflare&rsquo;s
+            own backup-retention window expired; those copies remain application-encrypted.
           </li>
           <li>
-            <strong>Optional encrypted scheduled rescans are separate from live share reports.</strong> When the
-            post-durability feature is explicitly enabled, one single-mode scan runs immediately and then at a fixed
-            seven-day cadence, for at most five total runs (the immediate scan is the first, so at most four scheduled
-            rescans follow) or 30 days. Failed pre-admission attempts still
-            consume that bound. The exact query-free address and its device/GPC options are application-encrypted with
-            a separate Worker-only key. The service stores an opaque watch
-            ID, only a cryptographic digest of the 256-bit control capability, and bounded scheduling/run metadata;
-            it does not link the watch to an IP address, client hash, account, or Turnstile token. Capability-authenticated
-            metadata and deletion remain available during rollback even if the feature or decryption key is unavailable,
-            while target reads and scheduled execution fail closed. Deletion prevents future runs, but a durable scan
-            already admitted may still finish under the ordinary job and report-retention rules.
+            <strong>Encrypted scheduled rescans no longer run.</strong> They depended on private scanner routes that
+            were removed with the retired <code>POST /api/scan</code> route, so no scheduled rescan can be created or
+            run. When the feature was enabled, one single-mode scan ran immediately and then at a fixed seven-day
+            cadence, for at most five total runs (the immediate scan was the first, so at most four scheduled rescans
+            followed) or 30 days. Failed pre-admission attempts still consumed that bound. The exact query-free address
+            and its device/GPC options were application-encrypted with a separate Worker-only key. The service stored
+            an opaque watch ID, only a cryptographic digest of the 256-bit control capability, and bounded
+            scheduling/run metadata; it did not link the watch to an IP address, client hash, account, or Turnstile
+            token. A stored watch&rsquo;s metadata can still be read, and the watch deleted, with its control
+            capability while the feature is off.
           </li>
           <li>No report is linked to your identity, and reports do not record your IP address.</li>
         </ul>
@@ -183,10 +181,10 @@ export default function PrivacyPage() {
           day, and removes each entry on a later request after its window has ended. That hash stands for the address and does not
           make it anonymous. The scanner&apos;s container also holds the address in memory for its own one-minute
           limits. Neither the address nor the hash is attached to stored reports or used to profile or track you
-          across visits. The optional restart-safe job record does not copy or
-          link either the IP address or its rate-limit client hash; a replay is the same admitted job, so it does not
-          repeat the Turnstile check or charge the scan quota again. Scheduled rescan execution uses a small global
-          daily budget rather than a stored per-IP identity.
+          across visits. The restart-safe job record of the retired <code>POST /api/scan</code> route did not copy
+          or link either the IP address or its rate-limit client hash; a replay was the same admitted job, so it did
+          not repeat the Turnstile check or charge the scan quota again. Scheduled rescan execution used a small
+          global daily budget rather than a stored per-IP identity.
         </p>
       </section>
 
@@ -195,11 +193,11 @@ export default function PrivacyPage() {
         <ul>
           <li>
             <strong>Cloudflare</strong> provides hosting, network protection, and the Turnstile check. The Turnstile
-            token (and, for that check, your IP) is processed by Cloudflare under its own terms. If restart-safe jobs
-            are enabled, Cloudflare also hosts the application-encrypted active queue record and may retain encrypted
-            copies in platform recovery snapshots for its backup-retention window. If scheduled rescans are enabled,
-            Cloudflare likewise hosts their application-encrypted target/options and non-content scheduling metadata;
-            recovery snapshots can temporarily retain encrypted copies after active deletion.
+            token (and, for that check, your IP) is processed by Cloudflare under its own terms. When restart-safe jobs
+            or scheduled rescans were enabled, Cloudflare also hosted their application-encrypted records and
+            non-content scheduling metadata, and its platform recovery snapshots could keep encrypted copies for its
+            backup-retention window. Neither feature can create a new record now, and Cloudflare still hosts any
+            watch record that remains.
           </li>
           <li>
             <strong>The site you scan</strong> receives the automated visit and may log it like any other request,
