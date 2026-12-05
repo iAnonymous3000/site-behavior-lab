@@ -327,7 +327,7 @@ SITE_BEHAVIOR_LAB_SCANNER_EGRESS=cloudflare-containers
 # CLOUDFLARE_REGION/CLOUDFLARE_LOCATION/CLOUDFLARE_COUNTRY_A2 placement tuple;
 # a partial tuple makes health fail. Set SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION
 # only to override it with a value that truthfully names the egress location.
-SITE_BEHAVIOR_LAB_ASYNC_SCANS=1                          # long scans don't hold the connection
+SITE_BEHAVIOR_LAB_ASYNC_SCANS=1                          # no longer read; retired with POST /api/scan
 SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES=0                    # separate post-durability gate
 # Worker secrets only; never forward into the container:
 # SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_KEY=<32-byte unpadded base64url>
@@ -523,8 +523,8 @@ Run the automated production smoke test against the deployed scanner. It checks 
 (live Shields advertised, ad-block engine active, Chromium sandbox enabled, durable
 storage), runs a real scan and confirms it is stored screenshot-stripped, runs a live
 Shields comparison, and confirms a
-link-local SSRF target (`169.254.169.254`) is refused. It tolerates async scan mode (the
-container returns `202` + a job id to poll):
+link-local SSRF target (`169.254.169.254`) is refused. Each scan is one synchronous
+`POST /api/v3/scan` request:
 
 ```bash
 SCAN_BASE_URL=https://scan.sitebehavior.org \

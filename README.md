@@ -191,7 +191,6 @@ Hard bounds in the Node scanner (`lib/v3/scanner/index.ts`, `lib/scanner.ts`,
 | Proxy transactions / unique targets, per v3 scan (per visit in the historical v1/v2 scanner) | 2,000 / 256 |
 | Response bytes / upload bytes through the proxy, per v3 scan (per visit in the historical v1/v2 scanner) | 64 MiB / 16 MiB |
 | Concurrent scans per Node process, queued waiters, queue wait | 2, 8, 15 s |
-| Async job queue (when enabled), all clients | 32 |
 | Scan request body | 4 KiB |
 | Scan tokens, per client per minute | 20; a comparison costs two |
 | Report JSON reads, PDF renders, per client per minute | 120, 10 (one render slot) |
@@ -339,7 +338,7 @@ checkout, run `npm ci` and then `node scripts/chromium-hsts-preload-cutoff.mjs`.
 
 `docs/configuration.md` is the reference for every variable the application
 code reads. It covers the public r2 format and its consent verification, the
-report store and retention, proxy trust, the allowed origin, and async scans.
+report store and retention, proxy trust, and the allowed origin.
 It also covers the Chromium sandbox, the egress label and region, and the
 Cloudflare-only quota, Turnstile, durable-job, sharding, and watch settings. `.env.example` is a starting point. The
 reference does not list the variables only the scripts and workflows read.

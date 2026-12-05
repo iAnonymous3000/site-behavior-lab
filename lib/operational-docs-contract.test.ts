@@ -852,7 +852,8 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
       [
         "Restart-safe queued/running execution belonged to the retired `POST /api/scan` route and its private Node routes, so it no longer runs",
         "Accountless encrypted watches no longer run",
-        "The job paths the rest of this paragraph describes belonged to the retired `POST /api/scan` route, so none of them runs."
+        "The job paths the rest of this paragraph describes belonged to the retired `POST /api/scan` route, so none of them runs.",
+        "| Node / Playwright | yes | yes | yes | yes | no (retired with `POST /api/scan`) |"
       ],
       ["Restart-safe queued/running execution is implemented behind", "Production therefore uses the in-process queue plus the IDs-only restart-recovery registry"]
     ],
@@ -861,15 +862,22 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
       [
         "| `SITE_BEHAVIOR_LAB_DURABLE_JOBS` | `0` | **No longer runs:**",
         "| `SITE_BEHAVIOR_LAB_CONTAINER_SHARDING` | `0` | **Nothing to route:**",
-        "| `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES` | `0` | **No longer runs:**"
+        "| `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES` | `0` | **No longer runs:**",
+        "| `SITE_BEHAVIOR_LAB_ASYNC_SCANS` | unset | **No longer read:**"
       ],
       []
+    ],
+    [
+      ".env.example",
+      ["# No longer read. It switched on 202 job submissions from /api/scan and polling"],
+      ["# Return 202 job submissions from /api/scan"]
     ],
     [
       "docs/deploy-node-container.md",
       [
         "| `SITE_BEHAVIOR_LAB_DURABLE_JOBS` | `0` | **No longer runs:**",
         "| `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES` | `0` | **No longer runs:**",
+        "| `SITE_BEHAVIOR_LAB_ASYNC_SCANS` | `0` (or `1`) | **No longer read:**",
         "## 7. Roll out durable execution (Cloudflare Containers only) **No longer runs.**",
         "The Phase-2 path and the scheduled rescans described next belonged to the retired `POST /api/scan` route and no longer run.",
         "neither state means durable jobs or watches can run: both are computed from configuration, not from the routes."
@@ -878,8 +886,12 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
     ],
     [
       "docs/deploy-cloudflare-containers.md",
-      ["so none of them runs; the rest of this paragraph and the next describe them as designed."],
-      []
+      [
+        "so none of them runs; the rest of this paragraph and the next describe them as designed.",
+        "SITE_BEHAVIOR_LAB_ASYNC_SCANS=1 # no longer read; retired with POST /api/scan",
+        "Each scan is one synchronous `POST /api/v3/scan` request:"
+      ],
+      ["It tolerates async scan mode", "# long scans don't hold the connection"]
     ],
     [
       "docs/go-live-public-scanner.md",

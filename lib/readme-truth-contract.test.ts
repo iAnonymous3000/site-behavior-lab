@@ -406,7 +406,18 @@ test("the README limits table carries the bounds the Node scanner enforces", () 
     value(/^Concurrent scans per Node process, queued waiters, queue wait$/),
     `${MAX_CONCURRENT_SCANS}, ${MAX_QUEUED_SCANS}, ${seconds(QUEUE_TIMEOUT_MS)}`
   );
-  assert.equal(value(/^Async job queue/), String(MAX_QUEUED_JOBS));
+  // The async job queue ran only behind the retired POST /api/scan route.
+  // MAX_QUEUED_JOBS is still exported but nothing reads it, so the table no
+  // longer lists a bound that no scan meets. A reader coming back must bring
+  // the row back too.
+  assert.equal([...rows.keys()].filter((bound) => /^Async job queue/.test(bound)).length, 0, "the README lists the retired async job queue again");
+  const queueReaders = ["app", "lib", "cloudflare"]
+    .flatMap((dir) => readdirRecursive(path.join(root, dir)))
+    .filter((file) => /\.(?:ts|tsx|mjs|js)$/.test(file) && !/\.test\.(?:ts|tsx|mjs|js)$/.test(file))
+    .filter((file) => !file.endsWith(path.join("lib", "scan-limits.ts")))
+    .filter((file) => /\bMAX_QUEUED_JOBS\b/.test(readFileSync(file, "utf8")))
+    .map((file) => path.relative(root, file));
+  assert.deepEqual(queueReaders, [], `MAX_QUEUED_JOBS (${MAX_QUEUED_JOBS}) has a reader again: restore its row in the README limits table`);
   assert.equal(value(/^Scan request body$/), `${MAX_BODY_BYTES / 1024} KiB`);
   assert.ok(
     value(/^Report JSON reads, PDF renders, per client per minute$/).startsWith(
@@ -762,7 +773,7 @@ test("the README and the job design notes say the retired job features no longer
         "**No longer run.** Durable (restart-safe) jobs and encrypted scheduled rescans depended on the retired `POST /api/scan` route and its private routes, so they no longer run.",
         "Container sharding routed only those jobs, so it has nothing to route."
       ],
-      ["are implemented behind flags", "**Off in the reference deployment.**"]
+      ["are implemented behind flags", "**Off in the reference deployment.**", "the allowed origin, and async scans."]
     ],
     [
       "docs/encrypted-watches.md",

@@ -243,7 +243,7 @@ Runtime capability parity is intentionally explicit:
 
 | Producer | Single scan | GPC comparison | Shields comparison | Consent comparison | Async jobs | DNS guard | Tracker catalog | Store |
 |---|---:|---:|---:|---:|---:|---|---|---|
-| Node / Playwright | yes | yes | yes | yes | yes | connect-time public-address proxy | hand-curated service catalog | filesystem or R2 |
+| Node / Playwright | yes | yes | yes | yes | no (retired with `POST /api/scan`) | connect-time public-address proxy | hand-curated service catalog | filesystem or R2 |
 | Paired GraphML + sidecar r2 import | yes (requests only) | no | no | no | no | no navigation; source artifact only | bundled curated catalog | local / caller-managed |
 
 ## Checks
