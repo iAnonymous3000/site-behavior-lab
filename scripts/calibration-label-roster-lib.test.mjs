@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import test from "node:test";
 import {
   CALIBRATION_LABEL_SEALING_ALGORITHM,
@@ -514,52 +512,4 @@ test("terminal poll accepts only the same attempt-1 candidate-bound successful p
   );
 });
 
-test("workflow pins deterministic identity, least privilege, and a one-shot dependent dispatch", () => {
-  const workflow = readFileSync(
-    path.join(
-      process.cwd(),
-      ".github",
-      "workflows",
-      "calibration-label-roster.yml"
-    ),
-    "utf8"
-  );
-  assert.match(
-    workflow,
-    /run-name: "calibration-label-roster:\$\{\{ inputs\.study_id \}\}:\$\{\{ inputs\.candidate_commit \}\}"/
-  );
-  assert.doesNotMatch(
-    workflow,
-    /group: calibration-label-roster-[^\n]*case_input_root_sha256/
-  );
-  assert.match(workflow, /permissions: \{\}/);
-  assert.match(
-    workflow,
-    /produce:[\s\S]*?permissions:\n\s+actions: read\n\s+attestations: read\n\s+contents: read/
-  );
-  assert.match(
-    workflow,
-    /dispatch_acquisition:[\s\S]*?needs: produce[\s\S]*?permissions:\n\s+actions: write/
-  );
-  assert.match(
-    workflow,
-    /test "\$SOURCES_REF" = "\$GITHUB_SHA"/
-  );
-  assert.match(
-    workflow,
-    /git merge-base --is-ancestor "\$CALIBRATION_CANDIDATE_COMMIT" "\$GITHUB_SHA"/
-  );
-  assert.match(workflow, /test "\$GITHUB_RUN_ATTEMPT" = "1"/);
-  assert.match(workflow, /persist-credentials: false/);
-  assert.match(workflow, /fetch-depth: 0/);
-  assert.match(workflow, /npm ci --ignore-scripts/);
-  assert.match(workflow, /git merge-base --is-ancestor/);
-  assert.match(
-    workflow,
-    /site-behavior-calibration-label-roster-\$\{\{ inputs\.study_id \}\}-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/
-  );
-  assert.match(workflow, /gh workflow run calibration-study\.yml/);
-  assert.match(workflow, /-f roster_authorized_run_attempt=1/);
-  assert.doesNotMatch(workflow, /pull_request:|push:|schedule:/);
-  assert.doesNotMatch(workflow, /PRIVATE_KEY|private[-_ ]key/i);
-});
+// The calibration-label-roster.yml workflow was removed in 2bffb6d1; its contract assertions went with it.
