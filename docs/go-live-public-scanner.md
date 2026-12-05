@@ -95,6 +95,11 @@ The front Worker chooses one of three postures from its config:
 
 ## Durable-job ship gate (committed off)
 
+> **No longer runs.** Restart-safe (durable) jobs belonged to the retired
+> `POST /api/scan` route and its private Node routes, so none can be admitted
+> or executed, even with `SITE_BEHAVIOR_LAB_DURABLE_JOBS=1`. This section
+> describes the rollout as it was designed.
+
 The production config deliberately keeps `SITE_BEHAVIOR_LAB_DURABLE_JOBS=0`.
 Do not flip it merely because the unit suite is green. Durable execution adds an
 encrypted Durable Object queue and scheduled, fenced lease recovery; it requires
@@ -749,6 +754,11 @@ readiness.
 
 ### Post-durability container sharding
 
+> **Nothing to route.** Container sharding routed only restart-safe jobs,
+> which no longer run since the retired `POST /api/scan` route and its private
+> Node routes were removed. This section describes the rollout as it was
+> designed.
+
 Do not combine this with durable activation. After production health reports
 `checks.durableJobs.readiness: "ready"` and replay/normal traffic has completed a
 separate soak, set `SITE_BEHAVIOR_LAB_CONTAINER_SHARDING=1` in a reviewed change.
@@ -767,6 +777,11 @@ Phase-1 execution to the singleton while retained durable rows remain
 status/cancellation-recoverable.
 
 ### Post-durability encrypted scheduled rescans
+
+> **No longer runs.** Creating or running a scheduled rescan needs private
+> Node routes that were removed with the retired `POST /api/scan` route, so no
+> watch can be created or run, even with `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES=1`.
+> This section describes the rollout as it was designed.
 
 Do not combine watch activation with durable activation or sharding. First require
 production `checks.durableJobs.readiness: "ready"`, both replay canaries, ordinary

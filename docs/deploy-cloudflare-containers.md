@@ -271,9 +271,13 @@ worker's `wrangler.browser-run.jsonc` was deleted with its source on 2026-07-24)
 
 `max_instances` is a platform ceiling. With the committed flags off, the Worker
 routes through one default `getContainer(env.SCANNER)` singleton so the
-process-local queue remains coherent. After durable jobs are live and proven,
-`SITE_BEHAVIOR_LAB_CONTAINER_SHARDING=1` plus an exact count from 2 to 3 fans out
-only durable private activation, abort, and reconciliation requests. Shard zero
+process-local queue remains coherent. Restart-safe (durable) jobs, container
+sharding, and encrypted scheduled rescans belonged to the retired
+`POST /api/scan` route and its private Node routes, so none of them runs; the
+rest of this paragraph and the next describe them as designed. After durable
+jobs are live and proven, `SITE_BEHAVIOR_LAB_CONTAINER_SHARDING=1` plus an
+exact count from 2 to 3 fans out only durable private activation, abort, and
+reconciliation requests. Shard zero
 is the default singleton and only shards one/two are named instances, so a count
 of 3 consumes exactly this configured ceiling. The authoritative job/status
 state and the per-job persisted route remain in the default Durable Object.

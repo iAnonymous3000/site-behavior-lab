@@ -90,11 +90,11 @@ Start from [.env.example](../.env.example). For a public-but-safe deployment:
 | `SITE_BEHAVIOR_LAB_SCANNER_EGRESS` | a reviewed public label, or the committed-r2 alias `controlled-self-hosted` | Shown in report methodology and JSON export. The alias emits the generic public label. Put the stable region in `SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION`; other unreviewed labels are canonicalized and degrade health. |
 | `SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS` | `1` | **Only** once Cloudflare fronts the origin and you block direct origin access (step 3). The per-client limits then key on the rightmost `X-Forwarded-For` entry and ignore `X-Real-IP`; without a trusted proxy this lets clients spoof their rate-limit identity. Left unset, every caller shares one bucket (20 scan tokens a minute in total). |
 | `SITE_BEHAVIOR_LAB_ASYNC_SCANS` | `0` (or `1`) | `1` returns `202 + jobId` so long scans do not hold the HTTP connection. With durable jobs off, execution remains single-process/in-memory and is suitable for one node. |
-| `SITE_BEHAVIOR_LAB_DURABLE_JOBS` | `0` | Cloudflare Containers only. `1` makes the Durable Object the restart-safe queue authority. Its encrypted payload, execution state, and persistent drain schedule commit before `202`; work uses oldest-first fenced leases with at most two attempts. Requires async scans, R2/public-r2 readiness, every setting below, the live privacy disclosure, and the no-polling lease-expiry gate. The committed deployment config stays `0` until those checks pass. |
+| `SITE_BEHAVIOR_LAB_DURABLE_JOBS` | `0` | **No longer runs:** restart-safe jobs belonged to the retired `POST /api/scan` route and its private Node routes, so setting this flag to `1` starts no job. The rest of this row describes the design. Cloudflare Containers only. `1` makes the Durable Object the restart-safe queue authority. Its encrypted payload, execution state, and persistent drain schedule commit before `202`; work uses oldest-first fenced leases with at most two attempts. Requires async scans, R2/public-r2 readiness, every setting below, the live privacy disclosure, and the no-polling lease-expiry gate. The committed deployment config stays `0` until those checks pass. |
 | `SITE_BEHAVIOR_LAB_DURABLE_JOBS_KEY` | unset | **Worker-only secret:** canonical base64url encoding of exactly 32 random bytes for application AES-256-GCM encryption. Never expose it publicly or forward it into Node. Drain the 75-minute active-job window before rotating unless the deployed code explicitly supports both key versions. |
 | `SITE_BEHAVIOR_LAB_DURABLE_JOBS_INTERNAL_TOKEN` | unset | **Separate Worker-to-Node secret**, forwarded only to authenticate the private prepare/execute/heartbeat/publication/reconciliation channel. Never reuse the public scan token, Turnstile secret, R2 credentials, or encryption key. |
 | `SITE_BEHAVIOR_LAB_DURABLE_JOBS_COORDINATOR_URL` | unset | Non-secret fixed HTTPS scanner origin used for Node callbacks to the Durable Object coordinator. Supply an origin only: no path, query, credentials, or fragment. |
-| `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES` | `0` | Cloudflare Containers only. Post-durability scheduled-rescan gate. The generic single-host topology has no shared watch scheduler and must keep this at `0`. |
+| `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES` | `0` | **No longer runs:** scheduled rescans need private Node routes that were removed with the retired `POST /api/scan` route, so setting this flag to `1` lets no watch be created or run. The rest of this row describes the design. Cloudflare Containers only. Post-durability scheduled-rescan gate. The generic single-host topology has no shared watch scheduler and must keep this at `0`. |
 | `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_KEY` | unset | **Worker-only secret:** current canonical base64url encoding of exactly 32 random bytes for watch target/options encryption. Keep it isolated and never forward it into Node. |
 | `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_PREVIOUS_KEY` | unset | Optional Worker-only previous watch key for rotation across the bounded 30-day TTL. New writes always use the current key. |
 | `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_ACCESS_TOKEN` | unset | Optional Cloudflare Worker-only staging/operator second factor. Leave it unset for public self-service creation; when configured it is checked before Durable Object/quota work, hides the public creation capability, and never reaches Node. |
@@ -207,6 +207,11 @@ target is refused at connection time.
 
 ## 7. Roll out durable execution (Cloudflare Containers only)
 
+> **No longer runs.** Restart-safe (durable) jobs belonged to the retired
+> `POST /api/scan` route and its private Node routes, so none can be admitted
+> or executed, even with `SITE_BEHAVIOR_LAB_DURABLE_JOBS=1`. This section
+> describes the rollout as it was designed.
+
 The generic single-host topology does not have the Durable Object coordinator; keep
 `SITE_BEHAVIOR_LAB_DURABLE_JOBS=0` there. For Cloudflare Containers, the detailed
 and authoritative procedure is the isolated-staging gate in
@@ -254,7 +259,9 @@ reconciliation contract.
 Single-node filesystem + in-memory queue is fine to launch. Before horizontal
 scaling, use shared durable report storage (R2) and an execution authority that all
 workers share. With the durable flag off, queued/running work remains process-local.
-The gated Cloudflare Containers Phase-2 path uses the singleton Durable Object for
+The Phase-2 path and the scheduled rescans described next belonged to the retired
+`POST /api/scan` route and no longer run. As designed, the gated Cloudflare
+Containers Phase-2 path uses the singleton Durable Object for
 admission, scheduled fenced leases, terminal status, and R2 reconciliation; it is
 not live merely because its code is present. Follow the rollout gate above and
 [scan-job-model.md](scan-job-model.md) before enabling it.

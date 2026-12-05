@@ -839,3 +839,60 @@ test("every GitHub Actions workflow link the application builds names a workflow
   }
   assert.deepEqual(dead, [], "the application links to a workflow file that does not exist");
 });
+
+// Restart-safe jobs, scheduled rescans and container sharding ran only on the
+// retired POST /api/scan route and its private Node routes. Each operator
+// section that describes them starts by saying so; lib/retired-scan-api.test.ts
+// ties that to the code that keeps them unreachable.
+test("operator docs say restart-safe jobs, scheduled rescans and sharding no longer run", () => {
+  const flat = (file: string) => source(file).replace(/\s+/g, " ").replace(/ ?> /g, " ");
+  const expected: Array<[string, readonly string[], readonly string[]]> = [
+    [
+      "docs/operations.md",
+      [
+        "Restart-safe queued/running execution belonged to the retired `POST /api/scan` route and its private Node routes, so it no longer runs",
+        "Accountless encrypted watches no longer run",
+        "The job paths the rest of this paragraph describes belonged to the retired `POST /api/scan` route, so none of them runs."
+      ],
+      ["Restart-safe queued/running execution is implemented behind", "Production therefore uses the in-process queue plus the IDs-only restart-recovery registry"]
+    ],
+    [
+      "docs/configuration.md",
+      [
+        "| `SITE_BEHAVIOR_LAB_DURABLE_JOBS` | `0` | **No longer runs:**",
+        "| `SITE_BEHAVIOR_LAB_CONTAINER_SHARDING` | `0` | **Nothing to route:**",
+        "| `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES` | `0` | **No longer runs:**"
+      ],
+      []
+    ],
+    [
+      "docs/deploy-node-container.md",
+      [
+        "| `SITE_BEHAVIOR_LAB_DURABLE_JOBS` | `0` | **No longer runs:**",
+        "| `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES` | `0` | **No longer runs:**",
+        "## 7. Roll out durable execution (Cloudflare Containers only) **No longer runs.**",
+        "The Phase-2 path and the scheduled rescans described next belonged to the retired `POST /api/scan` route and no longer run."
+      ],
+      []
+    ],
+    [
+      "docs/deploy-cloudflare-containers.md",
+      ["so none of them runs; the rest of this paragraph and the next describe them as designed."],
+      []
+    ],
+    [
+      "docs/go-live-public-scanner.md",
+      [
+        "## Durable-job ship gate (committed off) **No longer runs.**",
+        "### Post-durability container sharding **Nothing to route.**",
+        "### Post-durability encrypted scheduled rescans **No longer runs.**"
+      ],
+      []
+    ]
+  ];
+  for (const [file, says, retracted] of expected) {
+    const text = flat(file);
+    for (const sentence of says) assert.ok(text.includes(sentence), `${file} no longer says: ${sentence}`);
+    for (const sentence of retracted) assert.ok(!text.includes(sentence), `${file} says again: ${sentence}`);
+  }
+});
