@@ -454,28 +454,8 @@ test("binding update enumerates ledger, evaluation, receipt, and bundle exactly 
     );
   }));
 
-test("workflow contract keeps collection unsharded and isolates hosted attestation from repository writes", () => {
-  const producer = readFileSync(
-    path.join(process.cwd(), ".github", "workflows", "aa-study.yml"),
-    "utf8"
-  );
-  const archive = readFileSync(
-    path.join(
-      process.cwd(),
-      ".github",
-      "workflows",
-      "archive-aa-study.yml"
-    ),
-    "utf8"
-  );
-  assert.doesNotMatch(producer, /matrix:|SCANNER_FIDELITY_SHARD/);
-  assert.match(producer, /tsconfig\.aa-study\.json/);
-  assert.match(producer, /aa-study-acquire\.mjs/);
-  assert.match(producer, /runs-on: \$\{\{ needs\.preflight\.outputs\.runner_label \}\}/);
-  assert.doesNotMatch(
-    producer,
-    /scanner-fidelity-study\.mjs|localhost|127\.0\.0\.1|api\/scan/
-  );
+// The aa-study.yml and archive-aa-study.yml workflows were removed in 2bffb6d1; their contract assertions went with them.
+test("the acquisition script scans in process in a deterministic arm order inside its collection window, and the archive script verifies SLSA provenance and denies self-hosted runners", () => {
   const acquisition = readFileSync(
     path.join(process.cwd(), "scripts", "aa-study-acquire.mjs"),
     "utf8"
@@ -492,26 +472,7 @@ test("workflow contract keeps collection unsharded and isolates hosted attestati
       acquisition.indexOf("for (const site of sites)"),
     "the real collection window must start before the first target visit"
   );
-  const attestationJob = archive.slice(
-    archive.indexOf("  attest:"),
-    archive.indexOf("  propose:")
-  );
-  assert.match(attestationJob, /runs-on: ubuntu-24\.04/);
-  assert.match(attestationJob, /id-token: write/);
-  assert.match(attestationJob, /attestations: write/);
-  assert.doesNotMatch(attestationJob, /contents: write|pull-requests: write/);
-  assert.match(archive, /github\.event\.workflow_run\.conclusion == 'success'/);
-  assert.match(archive, /github\.event\.workflow_run\.event == 'workflow_dispatch'/);
-  assert.match(
-    archive,
-    /github\.event\.workflow_run\.head_repository\.full_name == github\.repository/
-  );
-  const proposalJob = archive.slice(archive.indexOf("  propose:"));
-  assert.doesNotMatch(proposalJob, /id-token: write|attestations: write/);
-  assert.match(archive, /actions\/attest@1e69f48acb82d1966a394da916b4c1698aa569d6/);
   assert.match(archiveScript, /ensure-gh-attestation-verifier\.mjs/);
   assert.match(archiveScript, /--deny-self-hosted-runners/);
   assert.match(archiveScript, /https:\/\/slsa\.dev\/provenance\/v1/);
-  assert.match(archive, /producer-receipt\.sigstore\.json/);
-  assert.match(archive, /aa-study-archive\.mjs/);
 });
