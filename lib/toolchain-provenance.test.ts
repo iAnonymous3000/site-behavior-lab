@@ -90,6 +90,18 @@ test("repository and non-CI workflows use one exact Node and npm toolchain", () 
     );
   }
   assert.ok(setupNodeJobs > 0, "at least one non-CI setup-node job must be covered");
+
+  // The published Action sets up its own Node in a caller's workflow, where
+  // no CI run of ours reaches it, and the loop above reads only workflows.
+  const action = source("action.yml");
+  const actionSetups = (action.match(/^\s*uses:\s*actions\/setup-node@/gm) ?? []).length;
+  const actionPins = [...action.matchAll(/^\s*node-version:\s*"?([^"\s]+)"?\s*$/gm)].map((match) => match[1]);
+  assert.ok(actionSetups > 0, "action.yml no longer sets up Node, so this check reads nothing");
+  assert.deepEqual(
+    actionPins,
+    Array.from({ length: actionSetups }, () => REQUIRED_NODE),
+    `action.yml must pin every setup-node input to Node ${REQUIRED_NODE}`
+  );
 });
 
 test("Playwright package, lockfile, installation, and container base use one exact version", () => {
