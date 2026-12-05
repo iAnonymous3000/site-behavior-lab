@@ -191,7 +191,9 @@ test("durable rollout docs require isolated staging teardown before production a
   assert.doesNotMatch(nodeRunbook, /Deploy with `SITE_BEHAVIOR_LAB_DURABLE_JOBS=1` while public ingress remains locked/i);
   assert.match(goLive, /Do \*\*not\*\* install production\s+durable credentials as the first rollout step/i);
   assert.match(goLive, /new production-only values[\s\S]*normal CI-gated promotion/i);
-  assert.match(envExample, /Do not enable it[\s\S]*isolated,[\s\S]*token-gated staging topology/i);
+  // The template keeps the rollout rule as a design record: durable jobs no longer run.
+  assert.match(envExample, /was never\s+#\s+to be enabled directly in production[\s\S]*isolated, token-gated staging topology/i);
+  assert.doesNotMatch(envExample, /Do not enable it\s+#?\s*directly in production/i);
 });
 
 test("staging teardown docs preserve the exact hosted subject and post-candidate archive chronology", () => {
@@ -935,8 +937,18 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
     ],
     [
       "docs/configuration.md",
-      ["a requested durable-jobs mode is still reported misconfigured in `/api/health`"],
-      ["from the live API and async jobs", "Durable jobs fail closed unless", "Durable jobs require this effective age policy"]
+      ["a requested durable-jobs mode is still reported misconfigured in `/api/health`", "The live v3 scan route does not read it."],
+      [
+        "from the live API and async jobs",
+        "Durable jobs fail closed unless",
+        "Durable jobs require this effective age policy",
+        "Exact fail-closed gate for returning and persisting ScanReport v2/r2 from the live API"
+      ]
+    ],
+    [
+      "docs/runtime-boundaries.md",
+      ["`saveScanReport` and a durable job's publication also called it; neither has a live caller now."],
+      ["`saveScanReport`, a durable job's publication, the qualification acquirer"]
     ],
     ["docs/deploy-node-container.md", ["There is no async job queue to fall back to"], ["/api/scans/:id", "fall back to the in-memory queue"]],
     [
