@@ -302,7 +302,7 @@ test("watch read and delete by capability answer without the feature flag or wat
   const gates = /ENCRYPTED_WATCHES_ENV|encryptedWatchesFlagState|requireEncryptedWatchConfig|ENCRYPTED_WATCH_ENCRYPTION_KEY_ENV|SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES/;
   for (const [name, text] of [
     ["the watch routing block", router],
-    ["the Durable Object watch wrappers", wrappers],
+    ["the Durable Object watch wrapper code", wrappers],
     ["handleEncryptedWatchItem", handler],
     ["findEncryptedWatchByCapability", body(store, "export function findEncryptedWatchByCapability(")],
     ["deleteEncryptedWatch", body(store, "export function deleteEncryptedWatch(")]
