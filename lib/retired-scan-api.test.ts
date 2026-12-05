@@ -104,6 +104,26 @@ test("the text that calls the old job features retired holds only while the code
     );
   }
 
+  // Any request that carries the access key builds its header with one of
+  // these two helpers. Only the scan request uses the v3 one, once per file;
+  // the older one serves only the dead senders above.
+  const keyHeaderFiles = (helper: string) => namedOutside(sources, helper, []).sort();
+  assert.deepEqual(
+    keyHeaderFiles("buildV3ScanHeaders"),
+    ["app/_components/v3/CorpusExplorerV3.tsx", "lib/v3/client-scan.ts", "lib/v3/client-urls.ts"],
+    "a new file builds access key headers: app/privacy/page.tsx says the key is sent only with the scan request"
+  );
+  for (const [file, text] of sources) {
+    if (file === "lib/v3/client-urls.ts") continue;
+    const calls = text.split("buildV3ScanHeaders(").length - 1;
+    assert.ok(calls <= 1, `${file} builds access key headers ${calls} times: app/privacy/page.tsx says the key is sent only with the scan request`);
+  }
+  assert.deepEqual(
+    keyHeaderFiles("bearerAuthorization"),
+    [orchestration, polling],
+    "a new file sends the access key as a bearer header: app/privacy/page.tsx says the key is sent only with the scan request"
+  );
+
   // The private Node routes the Worker calls to prepare a restart-safe job or
   // a scheduled rescan. With none served, neither can be created.
   const pages = "app/privacy/page.tsx, app/methodology/page.tsx, README.md, docs/encrypted-watches.md, docs/operations.md and docs/scan-job-model.md";
@@ -119,14 +139,43 @@ test("the text that calls the old job features retired holds only while the code
 
   // Restart-safe admission sits behind POST /api/scan, which the Worker
   // answers with 410 first.
+  const retiredStart = worker.indexOf("// Legacy v1/v2 live scan routes are retired");
   const retired = worker.indexOf("return retiredLegacyScanApiResponse(request, env);");
+  const retiredBlock = retiredStart > 0 && retired > retiredStart ? worker.slice(retiredStart, retired) : "";
+  assert.ok(
+    retiredBlock.includes('decodedPathname === "/api/scan" ||') && retiredBlock.includes('decodedPathname.startsWith("/api/scans/")'),
+    `the Worker's 410 block no longer covers POST /api/scan and /api/scans: ${pages} say restart-safe jobs no longer run`
+  );
   const isScan = worker.indexOf('const isScan = request.method === "POST" && decodedPathname === "/api/scan";');
   const forwardOthers = worker.indexOf("if (!isScan) {", isScan);
   const durableAdmission = worker.indexOf("const durableAdmission = durableScanJobsEnabled(env);");
   const admissions = worker.split("await submitDurableScanJob(").length - 1;
   const admission = worker.indexOf("await submitDurableScanJob(");
-  const routeOrder = retired > 0 && isScan > retired && forwardOthers > isScan && durableAdmission > forwardOthers;
+  const routeOrder = retiredStart > 0 && retired > retiredStart && isScan > retired && forwardOthers > isScan && durableAdmission > forwardOthers;
   assert.ok(routeOrder, `the Worker no longer answers POST /api/scan with 410 before restart-safe admission: ${pages} say restart-safe jobs no longer run`);
   assert.equal(admissions, 1, `restart-safe admission is reached from ${admissions} places: ${pages} say restart-safe jobs no longer run`);
   assert.ok(admission > durableAdmission, `restart-safe admission runs outside the retired POST /api/scan path: ${pages} say restart-safe jobs no longer run`);
+});
+
+// app/privacy/page.tsx and docs/encrypted-watches.md say a stored watch can
+// still be read and deleted with its capability while the feature is off.
+test("watch read and delete by capability answer without the feature flag or watch key", () => {
+  const worker = readFileSync(path.join(root, "cloudflare", "container-worker.ts"), "utf8");
+  const store = readFileSync(path.join(root, "lib", "encrypted-watch-store.ts"), "utf8");
+  const body = (text: string, start: string): string => {
+    const from = text.indexOf(start);
+    assert.ok(from >= 0, `${start} is gone; re-check this guard`);
+    const next = text.slice(from + start.length).search(/\n(?:export )?(?:async )?function /);
+    return next < 0 ? text.slice(from) : text.slice(from, from + start.length + next);
+  };
+  const handler = body(worker, "async function handleEncryptedWatchItem(");
+  assert.ok(handler.includes(".findEncryptedWatch(") && handler.includes(".deleteEncryptedWatch("), "the watch item handler no longer reads and deletes");
+  const gates = /ENCRYPTED_WATCHES_ENV|encryptedWatchesFlagState|requireEncryptedWatchConfig|ENCRYPTED_WATCH_ENCRYPTION_KEY_ENV/;
+  for (const [name, text] of [
+    ["handleEncryptedWatchItem", handler],
+    ["findEncryptedWatchByCapability", body(store, "export function findEncryptedWatchByCapability(")],
+    ["deleteEncryptedWatch", body(store, "export function deleteEncryptedWatch(")]
+  ] as const) {
+    assert.ok(!gates.test(text), `${name} now checks the watch flag or key: app/privacy/page.tsx and docs/encrypted-watches.md say read and delete still answer while the feature is off`);
+  }
 });
