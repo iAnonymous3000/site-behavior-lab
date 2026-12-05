@@ -92,3 +92,16 @@ test("methodology page says encrypted watches no longer run", () => {
   doesNotSay(methodologyPage, "app/methodology/page.tsx", /An optional encrypted watch schedules/);
   doesNotSay(methodologyPage, "app/methodology/page.tsx", /a watch is a scheduled rescan convenience/);
 });
+
+// The lead sentence of this paragraph was approved on 2026-12-04 and is held
+// verbatim; the description after it is in the past tense like the privacy page.
+test("methodology page describes the retired restart-safe queue data in the past tense", () => {
+  const methodologyPage = readNormalized("app/methodology/page.tsx");
+
+  says(methodologyPage, "app/methodology/page.tsx", /The restart-safe scan path this paragraph describes belonged to the retired <code>POST \/api\/scan<\/code> route, so it no longer runs\./);
+  says(methodologyPage, "app/methodology/page.tsx", /Restart-safe queue data, when explicitly enabled, was infrastructure state rather than report evidence\./);
+  says(methodologyPage, "app/methodology/page.tsx", /the active ciphertext was bounded to 75 minutes and deleted on every terminal outcome/);
+  says(methodologyPage, "app/methodology/page.tsx", /This path stayed disabled unless its flag, encryption key, private coordinator authentication, privacy disclosure, and live lease-expiry test were all in place\./);
+  doesNotSay(methodologyPage, "app/methodology/page.tsx", /is infrastructure state rather than report evidence/);
+  doesNotSay(methodologyPage, "app/methodology/page.tsx", /This path stays disabled until/);
+});

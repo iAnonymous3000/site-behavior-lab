@@ -547,15 +547,15 @@ export default function MethodologyPage() {
         </p>
         <p>
           The restart-safe scan path this paragraph describes belonged to the retired <code>POST /api/scan</code>{" "}
-          route, so it no longer runs. Restart-safe queue data, when explicitly enabled, is infrastructure state
+          route, so it no longer runs. Restart-safe queue data, when explicitly enabled, was infrastructure state
           rather than report evidence. The
-          application encrypts only the normalized scheme, host, and path plus scan options before committing the job;
-          the active ciphertext is bounded to 75 minutes and deleted on every terminal outcome. It excludes client
-          identifiers, verification and access tokens, headers, cookies, screenshots, observations, and results.
-          Unencrypted scheduling metadata contains no target or client identity. Cloudflare recovery snapshots may
-          retain application-encrypted copies after active deletion until their own retention window expires. This
-          path stays disabled until its flag, encryption key, private coordinator authentication, privacy disclosure,
-          and live lease-expiry test are all in place.
+          application encrypted only the normalized scheme, host, and path plus scan options before committing the
+          job; the active ciphertext was bounded to 75 minutes and deleted on every terminal outcome. It excluded
+          client identifiers, verification and access tokens, headers, cookies, screenshots, observations, and
+          results. Unencrypted scheduling metadata contained no target or client identity. Cloudflare recovery
+          snapshots could retain application-encrypted copies after active deletion until their own retention window
+          expired. This path stayed disabled unless its flag, encryption key, private coordinator authentication,
+          privacy disclosure, and live lease-expiry test were all in place.
         </p>
         <p>
           Encrypted watches depended on private scanner routes that were removed with the retired{" "}
