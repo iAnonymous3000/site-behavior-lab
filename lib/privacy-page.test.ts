@@ -68,7 +68,10 @@ test("privacy page says scheduled rescans no longer run and keeps the live watch
   says(privacyPage, "app/privacy/page.tsx", /for at most five total runs \(the immediate scan was the first, so at most four scheduled rescans followed\) or 30 days/);
   // Read and delete by capability still answer at the edge with the flag off.
   says(privacyPage, "app/privacy/page.tsx", /metadata can still be read, and the watch deleted, with its control capability while the feature is off/);
-  says(privacyPage, "app/privacy/page.tsx", /Neither feature can create a new record now, and Cloudflare still hosts any watch record that remains\./);
+  says(privacyPage, "app/privacy/page.tsx", /Neither feature can create a new record now\. Cloudflare still hosts any watch record that remains, and after one is deleted its platform recovery snapshots can keep encrypted copies/);
+  says(privacyPage, "app/privacy/page.tsx", /the rollout procedure also required a live lease-expiry recovery test\./);
+  doesNotSay(privacyPage, "app/privacy/page.tsx", /passed the live lease-expiry recovery gate/);
+  doesNotSay(privacyPage, "app/privacy/page.tsx", /When the feature was enabled|When it was enabled/);
   doesNotSay(privacyPage, "app/privacy/page.tsx", /When the post-durability feature is explicitly enabled/);
   doesNotSay(privacyPage, "app/privacy/page.tsx", /If scheduled rescans are enabled/);
   doesNotSay(privacyPage, "app/privacy/page.tsx", /Scheduled rescan execution uses a small global/);
@@ -101,7 +104,8 @@ test("methodology page describes the retired restart-safe queue data in the past
   says(methodologyPage, "app/methodology/page.tsx", /The restart-safe scan path this paragraph describes belonged to the retired <code>POST \/api\/scan<\/code> route, so it no longer runs\./);
   says(methodologyPage, "app/methodology/page.tsx", /Restart-safe queue data, when explicitly enabled, was infrastructure state rather than report evidence\./);
   says(methodologyPage, "app/methodology/page.tsx", /the active ciphertext was bounded to 75 minutes and deleted on every terminal outcome/);
-  says(methodologyPage, "app/methodology/page.tsx", /This path stayed disabled unless its flag, encryption key, private coordinator authentication, privacy disclosure, and live lease-expiry test were all in place\./);
+  says(methodologyPage, "app/methodology/page.tsx", /This path ran only where its flag, encryption key, private coordinator authentication, and coordinator address were set; the rollout procedure also required the privacy disclosure and a live lease-expiry test\./);
+  doesNotSay(methodologyPage, "app/methodology/page.tsx", /This path stayed disabled unless/);
   doesNotSay(methodologyPage, "app/methodology/page.tsx", /is infrastructure state rather than report evidence/);
   doesNotSay(methodologyPage, "app/methodology/page.tsx", /This path stays disabled until/);
 });

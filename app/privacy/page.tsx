@@ -87,7 +87,7 @@ export default function PrivacyPage() {
         </p>
         <p>
           Restart-safe execution belonged to the retired <code>POST /api/scan</code> route, so it no longer runs.
-          When it was enabled, a scanner or coordinator failure could abandon an attempt and retry it once. The
+          Where it was enabled, a scanner or coordinator failure could abandon an attempt and retry it once. The
           scanned site could therefore see an extra automated visit: it might have loaded only partly, or it might
           have completed before publication or status was lost. A finished report still uses exactly one completed
           attempt per condition; evidence from an abandoned attempt is never merged into the report.
@@ -138,9 +138,10 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Restart-safe queue state was separate from a report.</strong> This mode belonged to the retired{" "}
-            <code>POST /api/scan</code> route, so it no longer runs and no new queue record can be created. It stayed
-            disabled unless the deployment explicitly enabled its durable-jobs flag, supplied the application
-            encryption key and private scanner-coordinator credential, and passed the live lease-expiry recovery gate.
+            <code>POST /api/scan</code> route, so it no longer runs and no new queue record can be created. It ran only
+            where the deployment enabled its durable-jobs flag and supplied the application encryption key, the
+            private scanner-coordinator credential, and the coordinator address; the rollout procedure also required
+            a live lease-expiry recovery test.
             When enabled, the application encrypted a job record before committing it to Cloudflare Durable Object
             storage and before returning the scan&rsquo;s acceptance response. The encrypted record contained only the
             address&rsquo;s scheme, host, and path (no query string or fragment) plus the selected device and run-mode
@@ -159,7 +160,7 @@ export default function PrivacyPage() {
           <li>
             <strong>Encrypted scheduled rescans no longer run.</strong> They depended on private scanner routes that
             were removed with the retired <code>POST /api/scan</code> route, so no scheduled rescan can be created or
-            run. When the feature was enabled, one single-mode scan ran immediately and then at a fixed seven-day
+            run. Where the feature was enabled, one single-mode scan ran immediately and then at a fixed seven-day
             cadence, for at most five total runs (the immediate scan was the first, so at most four scheduled rescans
             followed) or 30 days. Failed pre-admission attempts still consumed that bound. The exact query-free address
             and its device/GPC options were application-encrypted with a separate Worker-only key. The service stored
@@ -193,11 +194,11 @@ export default function PrivacyPage() {
         <ul>
           <li>
             <strong>Cloudflare</strong> provides hosting, network protection, and the Turnstile check. The Turnstile
-            token (and, for that check, your IP) is processed by Cloudflare under its own terms. When restart-safe jobs
+            token (and, for that check, your IP) is processed by Cloudflare under its own terms. Where restart-safe jobs
             or scheduled rescans were enabled, Cloudflare also hosted their application-encrypted records and
-            non-content scheduling metadata, and its platform recovery snapshots could keep encrypted copies for its
-            backup-retention window. Neither feature can create a new record now, and Cloudflare still hosts any
-            watch record that remains.
+            non-content scheduling metadata. Neither feature can create a new record now. Cloudflare still hosts any
+            watch record that remains, and after one is deleted its platform recovery snapshots can keep encrypted
+            copies for Cloudflare&rsquo;s backup-retention window.
           </li>
           <li>
             <strong>The site you scan</strong> receives the automated visit and may log it like any other request,

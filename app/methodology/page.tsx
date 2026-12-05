@@ -554,8 +554,9 @@ export default function MethodologyPage() {
           client identifiers, verification and access tokens, headers, cookies, screenshots, observations, and
           results. Unencrypted scheduling metadata contained no target or client identity. Cloudflare recovery
           snapshots could retain application-encrypted copies after active deletion until their own retention window
-          expired. This path stayed disabled unless its flag, encryption key, private coordinator authentication,
-          privacy disclosure, and live lease-expiry test were all in place.
+          expired. This path ran only where its flag, encryption key, private coordinator authentication, and
+          coordinator address were set; the rollout procedure also required the privacy disclosure and a live
+          lease-expiry test.
         </p>
         <p>
           Encrypted watches depended on private scanner routes that were removed with the retired{" "}
