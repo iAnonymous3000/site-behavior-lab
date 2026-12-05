@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, verify } from "node:crypto";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { serializeCanonicalEvidence } from "./operator-evidence-common.mjs";
 import {
@@ -434,22 +433,4 @@ test("invalid keys and noncanonical repositories are rejected before HTTP", () =
   );
 });
 
-test("the hosted workflow supplies refreshable App credentials instead of one pre-minted token", () => {
-  const workflow = readFileSync(
-    ".github/workflows/staging-teardown-evidence.yml",
-    "utf8"
-  );
-  assert.match(
-    workflow,
-    /STAGING_TEARDOWN_RUNNER_APP_CLIENT_ID: \$\{\{ vars\.STAGING_TEARDOWN_RUNNER_APP_CLIENT_ID \}\}/
-  );
-  assert.match(
-    workflow,
-    /STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY: \$\{\{ secrets\.STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY \}\}/
-  );
-  assert.doesNotMatch(
-    workflow,
-    /STAGING_TEARDOWN_GITHUB_RUNNER_ADMIN_TOKEN|staging_runner_admin_token/
-  );
-  assert.doesNotMatch(workflow, /actions\/create-github-app-token/);
-});
+// The staging-teardown-evidence.yml workflow was removed in 2bffb6d1; its contract assertions went with it.

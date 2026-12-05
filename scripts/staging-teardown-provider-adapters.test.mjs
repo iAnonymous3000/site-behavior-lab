@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   createCloudflareStagingTeardownAdapter,
@@ -11,7 +10,6 @@ import {
   STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF,
   STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF,
   STAGING_TEARDOWN_PROVIDER_WORST_CASE_MILLISECONDS,
-  STAGING_TEARDOWN_WORKFLOW_NON_PROVIDER_RESERVE_MILLISECONDS,
   STAGING_TEARDOWN_REMOVAL_ORDER,
   STAGING_TEARDOWN_TARGET_MANIFEST_KIND,
   validateStagingTeardownTargetManifest
@@ -1814,14 +1812,7 @@ test("every provider authority reserves enough requests for its worst-case post-
     apiBaseUrl: "https://api.github.test"
   });
   assert.equal(github.requestBudgetSnapshot().requestLimit, 31);
-  const workflow = readFileSync(".github/workflows/staging-teardown-evidence.yml", "utf8");
-  const timeoutMinutes = Number(workflow.match(/timeout-minutes:\s*(\d+)/)?.[1]);
-  assert.ok(
-    timeoutMinutes * 60_000 >=
-      STAGING_TEARDOWN_PROVIDER_WORST_CASE_MILLISECONDS +
-        STAGING_TEARDOWN_WORKFLOW_NON_PROVIDER_RESERVE_MILLISECONDS,
-    "hosted timeout must cover every provider timeout plus bootstrap and finalization reserve"
-  );
+  // The staging-teardown-evidence.yml workflow was removed in 2bffb6d1; its contract assertions went with it.
   assert.ok(
     STAGING_TEARDOWN_GITHUB_APP_TOKEN_REFRESH_MAX_COUNT *
       (STAGING_TEARDOWN_GITHUB_APP_TOKEN_MINIMUM_LIFETIME_MS -
