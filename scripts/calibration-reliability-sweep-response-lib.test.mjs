@@ -496,6 +496,12 @@ function publicErrorConstructions(sources) {
   return { classes, calls };
 }
 
+// The sweep driver posts to the retired POST /api/scan
+// (scripts/calibration-reliability-sweep-run.mjs), which ac24536e turned into
+// a 410 migration answer (app/api/scan/route.ts), so the tool is bound to a
+// route that no longer scans. This guard is narrowed to the producers that
+// still exist; it is not repointed at the v3 scanner, which the tool never
+// talks to.
 test("the navigation failure's site cause has one producer, and every 502 is the scanner's navigation failure", () => {
   const { classes, calls } = publicErrorConstructions(productionSourceFiles());
   // The walk must actually see the hierarchy and the throws, or every
@@ -504,10 +510,9 @@ test("the navigation failure's site cause has one producer, and every 502 is the
     assert.ok(classes.has(name), `${name} not found in the public-error hierarchy`);
   }
   assert.ok(calls.length > 50, `found only ${calls.length} public-error constructions`);
-  assert.ok(
-    calls.some((call) => call.file === path.join("lib", "scan-gate.ts") && call.args.includes("503")),
-    "the scan gate's own 503 constructions were not found"
-  );
+  // lib/scan-gate.ts was removed with the legacy route in ac24536e; its 503
+  // anchor went with it. The count above, the subclass check below and the
+  // exact 502 pin still prove the walk sees the constructions.
   assert.ok(
     calls.some((call) => call.callee === "PublicUrlDnsUnavailableError -> super" && call.args.includes("503")),
     "subclass super() calls were not found"
@@ -539,21 +544,29 @@ test("the navigation failure's site cause has one producer, and every 502 is the
 
   // The declared target causes are what the scan path actually throws for a
   // site that cannot be measured, so the map is not reasoning about causes
-  // nobody produces.
-  for (const cause of SWEEP_TARGET_FAILURE_CAUSES) {
-    assert.ok(
-      calls.some((call) => call.args.includes(`"${cause}"`)),
-      `no public error declares ${cause}`
-    );
-  }
-  // The lost cause has one producer: the scan API's persistence mapping, as
-  // a 500, so nothing but that refusal can be recorded as instrument loss.
+  // nobody produces. Two are the exception, named here so the gap stays
+  // visible: their only producer, lib/scan-gate.ts, was removed with the
+  // legacy route in ac24536e, and lib/scan-failure-causes.ts still declares
+  // them. A third cause losing its producer, or either of these gaining one,
+  // fails here.
+  const unproduced = SWEEP_TARGET_FAILURE_CAUSES.filter(
+    (cause) => !calls.some((call) => call.args.includes(`"${cause}"`))
+  );
+  assert.deepEqual(
+    [...unproduced].sort(),
+    ["generalized-tenant-target", "public-suffix-target"],
+    "the target causes no public error declares are not exactly the two the retired scan gate produced"
+  );
+  // The lost cause's one producer was the scan API's persistence mapping, as
+  // a 500, in lib/scan-api.ts, which was removed with the legacy route in
+  // ac24536e. Nothing in the tree produces it now; a new producer must be
+  // reviewed here before the sweep can record it as instrument loss.
   for (const cause of SWEEP_LOST_CAUSES) {
     const producers = calls.filter((call) => call.args.includes(`"${cause}"`));
     assert.deepEqual(
       producers.map(({ file, callee, args }) => ({ file, callee, status: args[1] })),
-      [{ file: path.join("lib", "scan-api.ts"), callee: "PublicScanError", status: "500" }],
-      `${cause} must have exactly the persistence mapping as its producer`
+      [],
+      `${cause} has a producer again; review it before the sweep records it as instrument loss`
     );
   }
 });
