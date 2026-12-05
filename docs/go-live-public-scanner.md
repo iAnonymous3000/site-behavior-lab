@@ -988,9 +988,11 @@ watch), then remove it. See [encrypted-watches.md](encrypted-watches.md).
   mixed-version corpus. The access-token lock was then removed last; final
   health proved open access, Turnstile enabled, r2 and consent enabled, shadow
   disabled, and no warnings. At that receipt, routing deliberately used one
-  warm singleton. Bounded durable-execution sharding is now implemented behind
-  its separate post-durability activation gate; the committed production flags
-  still preserve the singleton. The Brave-list refresh rerun also succeeded.
+  warm singleton. Bounded durable-execution sharding was later implemented
+  behind its separate post-durability activation gate, and it no longer runs
+  because restart-safe jobs were retired with `POST /api/scan`; the committed
+  production flags still preserve the singleton. The Brave-list refresh rerun
+  also succeeded.
 - The hourly production synthetic is active. It performs a neutral scan, verifies
   its public r2 result, reads the exact persisted report back, and renders the
   report page. It does **not** delete the report and is not a delete canary.
@@ -1174,11 +1176,9 @@ and rerun CI on `main` to resume. Never move `production` by hand.
 ## Operate
 
 - Watch container compute/egress cost. `max_instances` is only a ceiling while
-  routing uses the singleton container. After durable jobs are proven, enable
-  `SITE_BEHAVIOR_LAB_CONTAINER_SHARDING=1` separately; the configured shard count
-  includes shard zero (the existing singleton), so it must never exceed the
-  deployment's `max_instances`. Lower `sleepAfter` to save cost or raise it to
-  cut cold starts.
+  routing uses the singleton container, and routing always does now: container
+  sharding routed only restart-safe jobs, which no longer run. Lower
+  `sleepAfter` to save cost or raise it to cut cold starts.
 - Alert on `/api/health` `status: degraded` (includes the ad-block engine load
   state used for Shields).
 - Tune `SITE_BEHAVIOR_LAB_PUBLIC_SCAN_RATE_LIMIT_PER_MINUTE` / `_PER_DAY` and the

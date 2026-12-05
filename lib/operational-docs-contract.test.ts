@@ -871,9 +871,10 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
         "| `SITE_BEHAVIOR_LAB_DURABLE_JOBS` | `0` | **No longer runs:**",
         "| `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES` | `0` | **No longer runs:**",
         "## 7. Roll out durable execution (Cloudflare Containers only) **No longer runs.**",
-        "The Phase-2 path and the scheduled rescans described next belonged to the retired `POST /api/scan` route and no longer run."
+        "The Phase-2 path and the scheduled rescans described next belonged to the retired `POST /api/scan` route and no longer run.",
+        "neither state means durable jobs or watches can run: both are computed from configuration, not from the routes."
       ],
-      []
+      ["it proves the private fresh-DNS preparation boundary"]
     ],
     [
       "docs/deploy-cloudflare-containers.md",
@@ -885,9 +886,11 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
       [
         "## Durable-job ship gate (committed off) **No longer runs.**",
         "### Post-durability container sharding **Nothing to route.**",
-        "### Post-durability encrypted scheduled rescans **No longer runs.**"
+        "### Post-durability encrypted scheduled rescans **No longer runs.**",
+        "and it no longer runs because restart-safe jobs were retired with `POST /api/scan`",
+        "container sharding routed only restart-safe jobs, which no longer run."
       ],
-      []
+      ["Bounded durable-execution sharding is now implemented behind", "After durable jobs are proven, enable `SITE_BEHAVIOR_LAB_CONTAINER_SHARDING=1` separately"]
     ]
   ];
   for (const [file, says, retracted] of expected) {

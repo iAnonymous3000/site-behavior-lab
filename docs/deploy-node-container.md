@@ -106,9 +106,11 @@ alert on `degraded`. A requested
 durable-jobs mode is also unavailable unless encryption, private coordinator auth,
 R2/public-r2 persistence, and scheduled execution are all ready; do not treat a
 flag-on degraded response as permission to fall back to the in-memory queue.
-Node can report encrypted watches only as `node-ready`: it proves the private
-fresh-DNS preparation boundary, but cannot see the Worker-only key or Durable
-Object watch scheduler. Only the edge may promote the effective state to `ready`.
+Node can report encrypted watches only as `node-ready`, and only the edge may
+promote the effective state to `ready`. Since the private Node routes were
+removed with the retired `POST /api/scan` route, neither state means durable
+jobs or watches can run: both are computed from configuration, not from the
+routes.
 
 ## 3. Put Cloudflare in front
 
