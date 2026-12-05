@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { SITE_PRIMARY_NAV, SITE_TRUST_LINKS, SOURCE_REPOSITORY_URL } from "./site-navigation";
+import { SITE_PRIMARY_NAV, SITE_SCOPE_CAVEAT, SITE_TRUST_LINKS, SOURCE_REPOSITORY_URL } from "./site-navigation";
 
 const root = process.cwd();
 
@@ -148,4 +148,18 @@ test("the drift guard fails on the copy that actually shipped", () => {
 test("the source link is a real repository URL", () => {
   assert.match(SOURCE_REPOSITORY_URL, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/);
   assert.match(source("app/_components/site-chrome.tsx"), /SOURCE_REPOSITORY_URL/);
+});
+
+// The footer on every page and the printed report said an interrupted visit
+// may be retried on restart-safe deployments. Restart-safe jobs ran only on
+// the retired POST /api/scan route (lib/retired-scan-api.test.ts holds the
+// code to that), so the clause was removed and must not come back.
+test("the scope caveat says what a report records and makes no retry claim", () => {
+  assert.equal(
+    SITE_SCOPE_CAVEAT,
+    "Reports record one automated visit per condition; visits may be incomplete. Results describe these visits, not everything a site can do."
+  );
+  for (const retracted of [/restart-safe/i, /may be retried/i, /attempts are never merged/i]) {
+    assert.ok(!retracted.test(SITE_SCOPE_CAVEAT), `the scope caveat states the retracted retry clause again: ${retracted}`);
+  }
 });
