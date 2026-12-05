@@ -77,15 +77,18 @@ const STAGES_RUN_BY_HAND: Readonly<Record<string, string>> = {
   "test:smoke:encrypted-watches": "needs a deployed encrypted-watch topology"
 };
 
-function workflowNpmScripts(): string[] {
+function workflowTexts(): string[] {
   const workflowDirectory = path.join(root, ".github", "workflows");
-  const texts = [
+  return [
     ...readdirSync(workflowDirectory)
       .filter((name) => /\.ya?ml$/.test(name))
       .map((name) => readFileSync(path.join(workflowDirectory, name), "utf8")),
     readFileSync(path.join(root, "action.yml"), "utf8")
   ];
-  return [...new Set(texts.flatMap((text) => [...text.matchAll(/npm run ([\w:.-]+)/g)].map((match) => match[1])))];
+}
+
+function workflowNpmScripts(): string[] {
+  return [...new Set(workflowTexts().flatMap((text) => [...text.matchAll(/npm run ([\w:.-]+)/g)].map((match) => match[1])))];
 }
 
 /**
@@ -112,4 +115,47 @@ test("every test stage runs in CI, through test:unit or a workflow, unless it na
     (name) => packageJson.scripts[name] === undefined || reached.has(name)
   );
   assert.deepEqual(staleExceptions, [], "these listed stages are gone or now run in CI: remove them from the list");
+});
+
+/**
+ * A stage that CI reaches still runs only the files it names. The same CI
+ * change dropped scripts/v1-qualification.test.mjs from test:unit, and no
+ * other stage named it, while docs/v1-release-qualification.md went on saying
+ * the unit suite runs it.
+ */
+test("every scripts and research test file is named by a command CI runs", () => {
+  const reached = new Set<string>();
+  const visit = (name: string) => {
+    if (reached.has(name) || packageJson.scripts[name] === undefined) return;
+    reached.add(name);
+    for (const hop of packageJson.scripts[name].matchAll(/npm run ([\w:.-]+)/g)) visit(hop[1]);
+  };
+  for (const name of workflowNpmScripts()) visit(name);
+  const runText = [...reached].map((name) => packageJson.scripts[name]).join("\n");
+  // The dist/schema launcher runs a suite by a name in its own table, as
+  // directory and file parts; test:calibration-producer reaches it by name.
+  const launcher = readFileSync(path.join(root, "scripts", "run-schema-cli.mjs"), "utf8");
+  const launched = [...runText.matchAll(/node scripts\/run-schema-cli\.mjs ([\w-]+)/g)].map((match) => {
+    const parts = /\[([^\]]*)\]/.exec(launcher.slice(launcher.indexOf(`"${match[1]}": [`)))?.[1] ?? "";
+    return [...parts.matchAll(/"([^"]+)"/g)].map((part) => part[1]).join("/");
+  });
+  // A workflow may also run a suite itself, outside any npm script.
+  const named = `${runText}\n${launched.join("\n")}\n${workflowTexts().join("\n")}`;
+
+  const files: string[] = [];
+  const walk = (relative: string) => {
+    for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules") walk(`${relative}/${entry.name}`);
+      } else if (/\.test\.m?js$/.test(entry.name)) {
+        files.push(`${relative}/${entry.name}`);
+      }
+    }
+  };
+  walk("scripts");
+  walk("research");
+  assert.ok(files.length > 30, `only ${files.length} scripts and research test files were found`);
+  assert.ok(launched.includes("scripts/calibration-study-lib.test.mjs"), "the dist/schema launcher's suite was not resolved");
+  const unnamed = files.filter((file) => !named.includes(file));
+  assert.deepEqual(unnamed, [], "these test files run in no command CI reaches: name each in a stage that test:unit or a workflow runs");
 });
