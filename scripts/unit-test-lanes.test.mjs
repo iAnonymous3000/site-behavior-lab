@@ -151,6 +151,14 @@ test("test:unit runs every compiled lib test exactly once, through the lanes, be
   assert.equal(compile, 0, "test:unit must start from a clean compile");
   assert.ok(run > compile, "the lanes must run the freshly compiled tests");
   assert.ok(run < testUnit.indexOf("npm run test:pdf-reader"), "the lanes must finish before tail script suites");
+  // test:calibration-producer builds dist/schema, which the calibration
+  // suites after it read; the lanes check dist/ and must run before that.
+  const schema = testUnit.indexOf("npm run test:calibration-producer");
+  assert.ok(schema > 0, "test:unit no longer runs test:calibration-producer");
+  assert.ok(run < schema, "the lanes must finish before dist/schema is built");
+  for (const reader of ["npm run test:calibration-v4-ceremony", "npm run test:calibration-tools"]) {
+    assert.ok(testUnit.indexOf(reader) > schema, `${reader} reads dist/schema and must run after test:calibration-producer builds it`);
+  }
 });
 
 test("every stage of test:unit that runs tests bounds each test at TEST_TIMEOUT_MS", () => {

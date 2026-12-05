@@ -58,9 +58,58 @@ test("the scripts suites that guard a fixed fault run in a stage test:unit reach
   // A scripts suite runs in CI only through test:unit, whose tail leg runs
   // every stage chained after the lanes step. The tracker-source pattern test
   // in calibration-cname-reference-lib.test.mjs was added with its fix but ran
-  // only under test:calibration-tools, which nothing in CI calls.
+  // only under test:calibration-tools, which nothing in CI called then.
   const reachable = commandsReachableFrom("test:unit").join("\n");
   for (const suite of ["scripts/calibration-cname-reference-lib.test.mjs", "scripts/pdf-text-lib.test.mjs"]) {
     assert.ok(reachable.includes(suite), `${suite} runs in no npm script reachable from test:unit, so CI never runs it`);
   }
+});
+
+/**
+ * Stages that need something CI does not have, each with the reason. A stage
+ * listed here runs only by hand. Keep the list short: a reason must name what
+ * is missing, not that the stage is slow.
+ */
+const STAGES_RUN_BY_HAND: Readonly<Record<string, string>> = {
+  "test:smoke:scanner": "visits a running scanner at BASE_URL",
+  "test:smoke:scanner-fidelity": "posts to a running scanner at BASE_URL",
+  "test:smoke:durable-job-replay": "needs a deployed durable-jobs topology",
+  "test:smoke:encrypted-watches": "needs a deployed encrypted-watch topology"
+};
+
+function workflowNpmScripts(): string[] {
+  const workflowDirectory = path.join(root, ".github", "workflows");
+  const texts = [
+    ...readdirSync(workflowDirectory)
+      .filter((name) => /\.ya?ml$/.test(name))
+      .map((name) => readFileSync(path.join(workflowDirectory, name), "utf8")),
+    readFileSync(path.join(root, "action.yml"), "utf8")
+  ];
+  return [...new Set(texts.flatMap((text) => [...text.matchAll(/npm run ([\w:.-]+)/g)].map((match) => match[1])))];
+}
+
+/**
+ * Eight test stages ran in no workflow and no gate from the 2026-11-25 CI
+ * change until 2026-12-05. Their suites went on passing nowhere, and fourteen
+ * of their tests had gone stale (eleven read workflows that change removed)
+ * before anyone ran them again.
+ */
+test("every test stage runs in CI, through test:unit or a workflow, unless it names what CI lacks", () => {
+  const reached = new Set<string>();
+  const visit = (name: string) => {
+    if (reached.has(name) || packageJson.scripts[name] === undefined) return;
+    reached.add(name);
+    for (const hop of packageJson.scripts[name].matchAll(/npm run ([\w:.-]+)/g)) visit(hop[1]);
+  };
+  for (const name of workflowNpmScripts()) visit(name);
+  assert.ok(reached.has("test:unit"), "no workflow runs test:unit, so this check reads nothing");
+
+  const stages = Object.keys(packageJson.scripts).filter((name) => name === "test" || name.startsWith("test:"));
+  const unreached = stages.filter((name) => !reached.has(name) && !(name in STAGES_RUN_BY_HAND));
+  assert.deepEqual(unreached, [], "these test stages run in no workflow: chain each into test:unit or a workflow");
+
+  const staleExceptions = Object.keys(STAGES_RUN_BY_HAND).filter(
+    (name) => packageJson.scripts[name] === undefined || reached.has(name)
+  );
+  assert.deepEqual(staleExceptions, [], "these listed stages are gone or now run in CI: remove them from the list");
 });
