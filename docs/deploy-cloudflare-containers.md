@@ -205,7 +205,7 @@ visitor ─▶ Cloudflare Pages (sitebehavior.org)         ← UI, gallery, comm
         Worker (Container class)  scan.sitebehavior.org/*
                  ▼  forwards to port 3000
         ScannerContainer = the Dockerfile (Next.js + Playwright Chromium)
-          /api/scan  /api/scans/:id  /api/reports/:id  /api/health
+          /api/v3/scan  /api/v3/reports/:id  /api/reports/:id  /api/health
           per-scan connect-time SSRF proxy ─▶ public internet only
                  ▼
         Cloudflare R2  (durable report store, see "Report storage" below)
@@ -272,10 +272,10 @@ worker's `wrangler.browser-run.jsonc` was deleted with its source on 2026-07-24)
 `max_instances` is a platform ceiling. With the committed flags off, the Worker
 routes through one default `getContainer(env.SCANNER)` singleton so the
 process-local queue remains coherent. Restart-safe (durable) jobs, container
-sharding, and encrypted scheduled rescans belonged to the retired
-`POST /api/scan` route and its private Node routes, so none of them runs; the
-rest of this paragraph and the next describe them as designed. After durable
-jobs are live and proven, `SITE_BEHAVIOR_LAB_CONTAINER_SHARDING=1` plus an
+sharding, and encrypted scheduled rescans depended on the retired
+`POST /api/scan` route or on the private Node routes removed with it, so none
+of them runs; the rest of this paragraph and the next describe them as
+designed. After durable jobs are live and proven, `SITE_BEHAVIOR_LAB_CONTAINER_SHARDING=1` plus an
 exact count from 2 to 3 fans out only durable private activation, abort, and
 reconciliation requests. Shard zero
 is the default singleton and only shards one/two are named instances, so a count
@@ -351,10 +351,10 @@ outside the preflight worklist.
    `production` until the final dry run below is clean.
 2. Gate new scans by setting a temporary, strong
    `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` secret on the scanner (or equivalently
-   block `POST /api/scan` at the edge), then confirm `/api/health` reports
+   block `POST /api/v3/scan` at the edge), then confirm `/api/health` reports
    `authenticated: true` and `openAccess: false`. Keep the gate in place for
-   this entire procedure. Drain or cancel every scan accepted before the gate;
-   a queued/running async scan can still write R2 after ingress is closed.
+   this entire procedure. Wait for every scan accepted before the gate to
+   finish; a scan still running can write R2 after ingress is closed.
 3. Determine the exact `SITE_BEHAVIOR_LAB_REPORT_MAX_AGE_DAYS` used by the
    legacy writer. Its default was `7`. If that value changed while the retained
    legacy population was being written, stop and establish object-specific

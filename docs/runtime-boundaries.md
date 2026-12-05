@@ -10,7 +10,7 @@ Site Behavior Lab now has three runtime lanes:
 
 The pure/shared modules are intentionally small and dependency-light: report comparison and validation, URL redaction/normalization, domain summarization, scan result assembly, runtime request recording, fingerprint observation summarization, PageGraph adaptation, and report types. They can be used from Node, Worker, or the browser when their own imports stay pure.
 
-Node-only modules include the access-token check, filesystem/R2 report stores, ad-block list loader, Node Playwright scanner, async job queue, in-process rate limits, runtime health aggregation, static-report filesystem reader, public-scan proxy, and Node DNS URL safety guard. The production Containers front Worker separately owns Turnstile and atomic quota enforcement, the IDs-only recovery registry, and the gated durable-job, sharding, and encrypted-watch coordination paths; those edge responsibilities do not move into Node.
+Node-only modules include the access-token check, filesystem/R2 report stores, ad-block list loader, Node Playwright scanner, in-process rate limits, runtime health aggregation, static-report filesystem reader, public-scan proxy, and Node DNS URL safety guard. The production Containers front Worker separately owns Turnstile and atomic quota enforcement, plus the code of the IDs-only recovery registry and the gated durable-job, sharding, and encrypted-watch coordination paths, which no longer run since the retired `POST /api/scan` route and its private Node routes were removed; those edge responsibilities do not move into Node.
 
 `lib/runtime-boundaries.test.ts` walks runtime imports from all four Worker entrypoints and all four browser entrypoints listed above. It fails if either graph reaches Node-only modules, Node builtins, or server-only packages. Type-only imports are ignored because they are erased before runtime, but new runtime helpers should still live in the narrowest lane that can own them.
 
@@ -108,7 +108,7 @@ The mark does not survive a caller who removes it on purpose. There are two ways
 
 ### What the seam setting tests hold
 
-`lib/investigation-seam-setting.test.ts` sets the seam through the real scanner, in Chromium, on a local fixture server only. It runs in the serial lane of the unit tests. It is not a required suite of the formal-verification gate, and `docs/formal-verification.md` has no row for it. On that fixture it checks five things, by the test names that begin:
+`lib/investigation-seam-setting.test.ts` sets the seam through the real scanner, in Chromium, on a local fixture server only. It is compiled with the investigation tests (`tsconfig.investigation-test.json`), but no test stage runs it: the unit tests exclude `lib/investigation-*.test.ts`, and `npm run test:investigation` lists only files under `investigation/test/`. It is not a required suite of the formal-verification gate, and `docs/formal-verification.md` has no row for it. On that fixture it checks five things, by the test names that begin:
 
 - "S3 order": the seam's init script runs after the bounded page collector and before the fingerprint observer in the fixture's page and its two frames, at the pinned Playwright version, and the hooks run in the order the table above gives.
 - "S3 bounds": each hook is called at most once for each of its points, a hook that never settles ends its wait at its own bound or at the caller's signal, and no wait leaves a listener on that signal.

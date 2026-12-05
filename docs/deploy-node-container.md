@@ -20,7 +20,7 @@ visitor ─▶ Cloudflare (WAF + rate rules + Turnstile + cache)
                  ▼
         Node container  (Next.js + Playwright Chromium)
           /  (scan UI)   /reports/:id  (report pages)   ← B1 serves these too
-          /api/scan  /api/scans/:id  /api/reports/:id  /api/health
+          /api/v3/scan  /api/v3/reports/:id  /api/reports/:id  /api/health
           per-scan connect-time SSRF proxy  ──▶  public internet only
                  │
                  ▼
@@ -104,8 +104,8 @@ and either the token is set or `SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS=1`
 declares the scanner open on purpose; drive it from your load balancer and
 alert on `degraded`. A requested
 durable-jobs mode is also unavailable unless encryption, private coordinator auth,
-R2/public-r2 persistence, and scheduled execution are all ready; do not treat a
-flag-on degraded response as permission to fall back to the in-memory queue.
+R2/public-r2 persistence, and scheduled execution are all ready. There is no
+async job queue to fall back to: it was retired with `POST /api/scan`.
 Node can report encrypted watches only as `node-ready`, and only the edge may
 promote the effective state to `ready`. Since the private Node routes were
 removed with the retired `POST /api/scan` route, neither state means durable
@@ -261,12 +261,12 @@ reconciliation contract.
 Single-node filesystem + in-memory queue is fine to launch. Before horizontal
 scaling, use shared durable report storage (R2) and an execution authority that all
 workers share. With the durable flag off, queued/running work remains process-local.
-The Phase-2 path and the scheduled rescans described next belonged to the retired
-`POST /api/scan` route and no longer run. As designed, the gated Cloudflare
-Containers Phase-2 path uses the singleton Durable Object for
-admission, scheduled fenced leases, terminal status, and R2 reconciliation; it is
-not live merely because its code is present. Follow the rollout gate above and
-[scan-job-model.md](scan-job-model.md) before enabling it.
+The Phase-2 path and the scheduled rescans described next depended on the
+retired `POST /api/scan` route or on the private Node routes removed with it,
+and no longer run. As designed, the gated Cloudflare Containers Phase-2 path
+used the singleton Durable Object for admission, scheduled fenced leases,
+terminal status, and R2 reconciliation; [scan-job-model.md](scan-job-model.md)
+keeps the design.
 
 Encrypted scheduled rescans are also Cloudflare-Containers-only and are activated
 only after durable execution is live and proven. Keep

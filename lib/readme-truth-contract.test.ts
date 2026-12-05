@@ -418,6 +418,8 @@ test("the README limits table carries the bounds the Node scanner enforces", () 
     .filter((file) => /\bMAX_QUEUED_JOBS\b/.test(readFileSync(file, "utf8")))
     .map((file) => path.relative(root, file));
   assert.deepEqual(queueReaders, [], `MAX_QUEUED_JOBS (${MAX_QUEUED_JOBS}) has a reader again: restore its row in the README limits table`);
+  const ownUses = readFileSync(path.join(root, "lib", "scan-limits.ts"), "utf8").match(/\bMAX_QUEUED_JOBS\b/g) ?? [];
+  assert.equal(ownUses.length, 1, "lib/scan-limits.ts uses MAX_QUEUED_JOBS beyond its export: restore its row in the README limits table");
   assert.equal(value(/^Scan request body$/), `${MAX_BODY_BYTES / 1024} KiB`);
   assert.ok(
     value(/^Report JSON reads, PDF renders, per client per minute$/).startsWith(
@@ -770,10 +772,11 @@ test("the README and the job design notes say the retired job features no longer
       "README.md",
       flat(readme),
       [
-        "**No longer run.** Durable (restart-safe) jobs and encrypted scheduled rescans depended on the retired `POST /api/scan` route and its private routes, so they no longer run.",
-        "Container sharding routed only those jobs, so it has nothing to route."
+        "**No longer run.** Durable (restart-safe) scan jobs were admitted through the retired `POST /api/scan` route, and encrypted scheduled rescans were created at `/api/watches`. Both ran through private Node routes removed with that route, so neither runs.",
+        "Container sharding routed only those jobs, so it has nothing to route.",
+        "The reference deployment keeps their flags committed at `0`."
       ],
-      ["are implemented behind flags", "**Off in the reference deployment.**", "the allowed origin, and async scans."]
+      ["are implemented behind flags", "**Off in the reference deployment.**", "the allowed origin, and async scans.", "depended on the retired `POST /api/scan` route and its private routes"]
     ],
     [
       "docs/encrypted-watches.md",
@@ -788,7 +791,12 @@ test("the README and the job design notes say the retired job features no longer
     [
       "docs/scan-job-model.md",
       flat(readFileSync(path.join(root, "docs/scan-job-model.md"), "utf8")),
-      ["**Status: retired.**", "so none of it runs.", "This section described the implementation before the routes were removed; none of it runs now"],
+      [
+        "**Status: retired.**",
+        "so none of it runs.",
+        "This section described the implementation before the routes were removed; none of it runs now",
+        "Since the retirement, every admission, status, and cancel request on these routes is answered with `410` before it reaches the registry, so rows written before 2026-11-26 have no deletion trigger left."
+      ],
       []
     ]
   ];

@@ -321,6 +321,7 @@ scans, and report persistence stay behind the same tested execution path.
 `GET /api/scans/:id` returns queued/running/succeeded/failed status, progress
 metadata, and the completed report when available. In the current flag-off path,
 the front Worker keeps the job ID, separate report ID, run count, and admission timestamp in Durable Object SQLite and answers from them for 75 minutes. It deletes expired rows at the next admission, or at the next status or cancel request for a job the container no longer holds; a period with neither keeps them, up to the registry's 500-row bound, until one comes.
+Since the retirement, every admission, status, and cancel request on these routes is answered with `410` before it reaches the registry, so rows written before 2026-11-26 have no deletion trigger left.
 After a Node restart it can
 embed a persisted R2 report in a recovered `succeeded` response or return an
 explicit restart `expired` response when the report is genuinely absent. The

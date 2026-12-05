@@ -852,7 +852,7 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
       [
         "Restart-safe queued/running execution belonged to the retired `POST /api/scan` route and its private Node routes, so it no longer runs",
         "Accountless encrypted watches no longer run",
-        "The job paths the rest of this paragraph describes belonged to the retired `POST /api/scan` route, so none of them runs.",
+        "The job paths the rest of this paragraph describes depended on the retired `POST /api/scan` route or on the private Node routes removed with it, so none of them runs.",
         "| Node / Playwright | yes | yes | yes | yes | no (retired with `POST /api/scan`) |"
       ],
       ["Restart-safe queued/running execution is implemented behind", "Production therefore uses the in-process queue plus the IDs-only restart-recovery registry"]
@@ -879,10 +879,10 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
         "| `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES` | `0` | **No longer runs:**",
         "| `SITE_BEHAVIOR_LAB_ASYNC_SCANS` | `0` (or `1`) | **No longer read:**",
         "## 7. Roll out durable execution (Cloudflare Containers only) **No longer runs.**",
-        "The Phase-2 path and the scheduled rescans described next belonged to the retired `POST /api/scan` route and no longer run.",
+        "The Phase-2 path and the scheduled rescans described next depended on the retired `POST /api/scan` route or on the private Node routes removed with it, and no longer run.",
         "neither state means durable jobs or watches can run: both are computed from configuration, not from the routes."
       ],
-      ["it proves the private fresh-DNS preparation boundary"]
+      ["it proves the private fresh-DNS preparation boundary", "before enabling it."]
     ],
     [
       "docs/deploy-cloudflare-containers.md",
@@ -905,9 +905,66 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
       ["Bounded durable-execution sharding is now implemented behind", "After durable jobs are proven, enable `SITE_BEHAVIOR_LAB_CONTAINER_SHARDING=1` separately"]
     ]
   ];
+  expected.push(
+    [
+      "docs/limitations.md",
+      [
+        "so no visit is retried that way now.",
+        "Optional durable execution, which belonged to the retired `POST /api/scan` route and no longer runs, could abandon an attempt",
+        "Durable jobs, once tracked as a release gate, belonged to the retired `POST /api/scan` route"
+      ],
+      [
+        "With optional durable execution, an attempt",
+        "Optional durable execution may abandon an attempt",
+        "treat durable jobs and an independent egress backstop as prerequisites"
+      ]
+    ],
+    [
+      "docs/deployment-topology.md",
+      [
+        "Bounded durable-execution sharding was implemented behind its own flag",
+        "| Async job queue | retired with `POST /api/scan` | no |",
+        "**Durable async jobs (P5).** Retired:"
+      ],
+      ["is implemented but separately flag-gated", "are implemented behind independent activation gates", "| Async job queue | yes (in-process) |"]
+    ],
+    [
+      "docs/runtime-boundaries.md",
+      ["but no test stage runs it"],
+      ["It runs in the serial lane of the unit tests", "Node Playwright scanner, async job queue,"]
+    ],
+    [
+      "docs/configuration.md",
+      ["a requested durable-jobs mode is still reported misconfigured in `/api/health`"],
+      ["from the live API and async jobs", "Durable jobs fail closed unless", "Durable jobs require this effective age policy"]
+    ],
+    ["docs/deploy-node-container.md", ["There is no async job queue to fall back to"], ["/api/scans/:id", "fall back to the in-memory queue"]],
+    [
+      "docs/deploy-cloudflare-containers.md",
+      ["Wait for every scan accepted before the gate to finish"],
+      ["/api/scans/:id", "Drain or cancel every scan accepted before the gate"]
+    ],
+    [
+      ".env.example",
+      ["# No longer runs: restart-safe jobs depended on the retired /api/scan route", "# No longer runs: creating or running a scheduled rescan"],
+      []
+    ]
+  );
   for (const [file, says, retracted] of expected) {
     const text = flat(file);
     for (const sentence of says) assert.ok(text.includes(sentence), `${file} no longer says: ${sentence}`);
     for (const sentence of retracted) assert.ok(!text.includes(sentence), `${file} says again: ${sentence}`);
   }
+});
+
+// docs/runtime-boundaries.md says the seam setting test is compiled with the
+// investigation tests but run by no stage. That holds while the unit test
+// build excludes it and no npm script names it.
+test("the seam setting test is run by no test stage, as the boundaries doc says", () => {
+  const unitConfig = JSON.parse(source("tsconfig.test.json")) as { exclude?: string[] };
+  assert.ok((unitConfig.exclude ?? []).includes("lib/investigation-*.test.ts"), "the unit tests now compile the investigation tests: docs/runtime-boundaries.md says no stage runs the seam setting test");
+  const investigationConfig = JSON.parse(source("tsconfig.investigation-test.json")) as { include?: string[] };
+  assert.ok((investigationConfig.include ?? []).includes("lib/investigation-*.test.ts"), "the investigation build no longer compiles the seam setting test: re-check docs/runtime-boundaries.md");
+  const scripts = Object.values((JSON.parse(source("package.json")) as { scripts: Record<string, string> }).scripts).join("\n");
+  assert.ok(!/investigation-seam-setting/.test(scripts), "an npm script now runs the seam setting test: docs/runtime-boundaries.md says no stage runs it");
 });

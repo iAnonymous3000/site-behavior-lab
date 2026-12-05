@@ -17,9 +17,10 @@
 > for gated legacy self-hosting and ships with no `workers.dev` alias; it is not a
 > production fallback or a second live lane. The analysis below is the
 > decision record that led to Option B, keep it. Production currently routes to
-> one warm singleton container. Bounded durable-execution sharding is implemented
-> but separately flag-gated until durable jobs are live and proven; shard zero
-> reuses that singleton, so `max_instances = 3` covers the complete topology.
+> one warm singleton container. Bounded durable-execution sharding was
+> implemented behind its own flag, but it routed only restart-safe jobs, which
+> no longer run since the retired `POST /api/scan` route and its private Node
+> routes were removed.
 
 ## Context
 
@@ -46,7 +47,7 @@ on opposite sides of these blockers.
 | SSRF defense | **connect-time** resolve + validate + **pin** to a public IP via a per-scan local proxy ([lib/public-scan-proxy.ts](../lib/public-scan-proxy.ts)) | DNS-over-HTTPS **preflight only**; Browser Run re-resolved at connect time with no proxy/IP-pin primitive, which is why the worker was deleted rather than kept gated |
 | Open unauthenticated scans | supported behind external egress firewall | were disabled unless an operator waived the rebinding risk explicitly; the waiver flag was deleted with the worker |
 | Shields "tried vs blocked" diff | yes (vendored Brave adblock-wasm) | no |
-| Async job queue | yes (in-process) | no |
+| Async job queue | retired with `POST /api/scan` | no |
 | Tracker/service catalog | full curated catalog | none |
 | Report store | filesystem **or Cloudflare R2** (durable, redeploy-safe) | KV today; R2 code path exists, unprovisioned |
 
@@ -90,10 +91,11 @@ fallback or part of the production topology.
   Cloudflare Containers raw-TCP proxy path relies on its in-app connect-time guard;
   a compatible independent egress backstop remains explicit operator follow-up.
 - **Unlocks:** P2 collapsed to R2 plus layered limits. Since launch, the front
-  Worker has added an atomic Durable Object SQLite quota and a bounded durable
-  IDs-only recovery registry. Full execution replay is staged behind its live
-  gate; bounded horizontal execution sharding is implemented behind a second,
-  post-durability gate documented in [scan-job-model.md](scan-job-model.md).
+  Worker has added an atomic Durable Object SQLite quota. The bounded IDs-only
+  recovery registry, execution replay, and bounded horizontal execution
+  sharding it added later depended on the retired `POST /api/scan` route or on
+  the private Node routes removed with it, so none of them runs;
+  [scan-job-model.md](scan-job-model.md) keeps their design.
 
 ### Option C, Wait for Browser Run connect-time pinning
 
@@ -120,9 +122,10 @@ Once Option B is chosen, the roadmap re-collapses (**executed 2026-06-21:** P1 c
 deploy + P2 R2 store; P3 corpus active; P4 Shields runs live on the container.
 **Executed 2026-06-22:** live Shields on the public front door at scan.sitebehavior.org,
 open access behind edge WAF/Turnstile. **Executed by 2026-07-13:** atomic Durable
-Object quotas and the Phase-1 IDs-only job recovery registry. **Implemented but
-operator-gated:** Phase-2 execution leases/replay, followed by bounded execution
-sharding beyond the singleton container):
+Object quotas and the Phase-1 IDs-only job recovery registry. **Implemented
+behind operator gates:** Phase-2 execution leases/replay, followed by bounded
+execution sharding beyond the singleton container. The registry, replay, and
+sharding were retired with `POST /api/scan` on 2026-11-26):
 
 1. **Container + edge wiring (P1 execution).** Build/ship the Node scanner container
    ([Dockerfile](../Dockerfile) exists; validate with `npm run test:smoke:docker`),
@@ -148,11 +151,12 @@ sharding beyond the singleton container):
    `CORPUS_MIN_SAMPLE = 50`, so corpus-relative percentiles are active.
 4. **Shields diff (P4).** Already in the Node path under Option B, surface it as a
    first-class public comparison mode; no Worker port needed.
-5. **Durable async jobs (P5).** Phase 1 recovers completed R2 reports after a
-   process restart. Phase 2 durable payloads, fenced leases, replay, and bounded
-   execution sharding are implemented behind independent activation gates; the
-   replay canaries and production flag changes remain operator work. Follow
-   [scan-job-model.md](scan-job-model.md).
+5. **Durable async jobs (P5).** Retired: both phases depended on the retired
+   `POST /api/scan` route or on the private Node routes removed with it, so
+   neither runs. Phase 1 recovered completed R2 reports after a process
+   restart. Phase 2 durable payloads, fenced leases, replay, and bounded
+   execution sharding were implemented behind independent activation gates.
+   [scan-job-model.md](scan-job-model.md) keeps the design.
 
 If Option A is chosen instead, steps 2 and 4 become net-new Worker engineering and a
 Durable Object replaces the best-effort KV quota counters.

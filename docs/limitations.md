@@ -16,7 +16,7 @@ Use Site Behavior Lab for transparency research, journalism, compliance review, 
 
 The visit is passive except for two bounded interactions. First, an **active input probe**: the Node/Playwright scanner types a synthetic, non-PII test value into up to a handful of supported form fields already in the viewport to test for keystroke/input capture. Native form submission is blocked, but focus, input and blur handlers can run and send requests. Unsupported, offscreen and failed attempts count as omitted coverage; hidden and zero-size fields are neither tested nor counted. It never presses Enter or enters real data; the typed value is synthetic and is not stored, and every report of a visit where at least one field accepted the value discloses how many fields were typed into. A visit where no field accepted it carries no such statement, even when keystrokes were dispatched into fields that refused them. Second, in **consent comparison mode only**, the scanner clicks a single accept-all or reject-all control on the page's cookie/consent banner (first layer only, recognized CMP controls or an exact accept/reject label), and every such run discloses exactly what was clicked or that nothing was. Both interactions' requests still pass through the scanner's SSRF/public-address guard. Operators running an open deployment should be aware their scanner performs these bounded interactions on scanned sites at a visitor's request.
 
-With optional durable execution, an attempt whose execution, publication, or status coordination was lost may be abandoned and retried once under a fenced two-attempt lease. The target can therefore receive an extra automated visit that was partial or that completed before its result was lost. The report still contains one completed attempt per condition and never merges evidence from separate attempts; if a complete R2 report already exists, recovery reconciles that exact stored report instead of visiting again.
+Optional durable execution belonged to the retired `POST /api/scan` route and its private Node routes, so no visit is retried that way now. Where it was enabled, an attempt whose execution, publication, or status coordination was lost could be abandoned and retried once under a fenced two-attempt lease, so the target could receive an extra automated visit that was partial or that completed before its result was lost. A report still contains one completed attempt per condition and never merges evidence from separate attempts; where a complete R2 report already existed, recovery reconciled that exact stored report instead of visiting again.
 
 Operators of public deployments are still responsible for abuse prevention and local legal compliance. For security-sensitive reports, follow [SECURITY.md](../SECURITY.md).
 
@@ -101,9 +101,10 @@ Three practical consequences when interpreting a report:
 
 If you self-host for serious use, read the Docker build-argument note in the
 README's Self-host section (the image bakes in public URLs at build time), and
-treat durable jobs and an independent egress backstop as prerequisites rather
-than options: both are off in the committed production configuration. Durable
-jobs are tracked as a release gate. Release 1.0 does not verify an independent
+treat an independent egress backstop as a prerequisite rather than an option:
+it is not part of the committed production configuration. Durable jobs, once
+tracked as a release gate, belonged to the retired `POST /api/scan` route and
+its private Node routes and no longer run. Release 1.0 does not verify an independent
 egress backstop and does not re-verify log retention: both release gates were
 removed on 2026-11-11 because neither could pass as written, so the
 application's own egress guard and the configured
@@ -213,7 +214,7 @@ and a half times the wait with no attacher both times.
 
 ### What one report covers
 
-Site Behavior Lab reports what happened during automated Chromium visits from the configured scanner instance: one completed visit for a single report, or one completed visit per condition for a comparison. Optional durable execution may abandon an attempt whose execution, publication, or status coordination was lost and retry it once, so the target can see an extra visit that was partial or that completed before its result was lost; report evidence is never merged across attempts.
+Site Behavior Lab reports what happened during automated Chromium visits from the configured scanner instance: one completed visit for a single report, or one completed visit per condition for a comparison. Optional durable execution, which belonged to the retired `POST /api/scan` route and no longer runs, could abandon an attempt whose execution, publication, or status coordination was lost and retry it once, so the target could see an extra visit that was partial or that completed before its result was lost; report evidence is never merged across attempts.
 
 ### What the counts describe
 
