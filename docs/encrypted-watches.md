@@ -2,14 +2,22 @@
 
 ## Status and scope
 
-Encrypted watches are the post-durability retention feature. The repository
-ships the storage, scheduling, private preparation, health, and API foundation
-behind `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES=1`; the committed production
-configuration keeps it at `0`. The separate
-`wrangler.container.watch-staging.jsonc` canary topology intentionally requests
-`1` but is not deployed by this repository change. Do not activate production
-until durable jobs report `readiness: "ready"` there and have completed their
-separate replay canaries and soak.
+Encrypted watches no longer run. Creating a watch and running a due watch
+both ask the scanner's private Node route
+`/api/internal/durable-scans/prepare-watch` to prepare the target, and that
+route was removed with the retired `POST /api/scan` route. Each run also ran
+as a durable job, and the private Node route that executed durable jobs was
+removed at the same time. So no watch can be created or run, even with
+`SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES=1`.
+
+Encrypted watches were the post-durability retention feature. The repository
+still ships the Worker-side storage, scheduling, health, and API code behind
+`SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES=1`; the committed production
+configuration keeps it at `0`. Reading or deleting a watch with its capability
+still answers while the flag is off. The separate
+`wrangler.container.watch-staging.jsonc` canary topology requests `1` but is
+not deployed by this repository change. The rest of this document describes
+the design as it stood before the private route was removed.
 
 The first product is deliberately called a **scheduled rescan**, not a change
 alert. Each run is an independent controlled visit. Live share reports still

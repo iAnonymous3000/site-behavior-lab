@@ -367,7 +367,7 @@ test("every repository path and npm script the README names exists", () => {
  */
 function readmeLimitsSection(): string {
   const from = readme.indexOf("## Limits you should know before depending on it");
-  const to = readme.indexOf("**Off in the reference deployment.**", from);
+  const to = readme.indexOf("**No longer run.**", from);
   assert.ok(from >= 0 && to > from, "the README no longer has its limits section");
   return readme.slice(from, to);
 }
@@ -746,4 +746,43 @@ test("the corrections ledger's invariants say a clarification never lifts a corr
     ),
     "the item follows the append-only item"
   );
+});
+
+// Restart-safe jobs, scheduled rescans and container sharding ran only on the
+// retired POST /api/scan route and its private Node routes.
+// lib/retired-scan-api.test.ts ties these sentences to the code that keeps
+// them unreachable.
+test("the README and the job design notes say the retired job features no longer run", () => {
+  const flat = (text: string) => text.replace(/\s+/g, " ");
+  const documents: Array<[string, string, readonly string[], readonly string[]]> = [
+    [
+      "README.md",
+      flat(readme),
+      [
+        "**No longer run.** Durable (restart-safe) jobs and encrypted scheduled rescans depended on the retired `POST /api/scan` route and its private routes, so they no longer run.",
+        "Container sharding routed only those jobs, so it has nothing to route."
+      ],
+      ["are implemented behind flags", "**Off in the reference deployment.**"]
+    ],
+    [
+      "docs/encrypted-watches.md",
+      flat(readFileSync(path.join(root, "docs/encrypted-watches.md"), "utf8")),
+      [
+        "Encrypted watches no longer run.",
+        "So no watch can be created or run, even with `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES=1`.",
+        "Reading or deleting a watch with its capability still answers while the flag is off."
+      ],
+      ["ships the storage, scheduling, private preparation, health, and API foundation", "Do not activate production until durable jobs"]
+    ],
+    [
+      "docs/scan-job-model.md",
+      flat(readFileSync(path.join(root, "docs/scan-job-model.md"), "utf8")),
+      ["**Status: retired.**", "so none of it runs.", "This section described the implementation before the routes were removed; none of it runs now"],
+      []
+    ]
+  ];
+  for (const [file, text, says, retracted] of documents) {
+    for (const sentence of says) assert.ok(text.includes(sentence), `${file} no longer says: ${sentence}`);
+    for (const sentence of retracted) assert.ok(!text.includes(sentence), `${file} says again: ${sentence}`);
+  }
 });

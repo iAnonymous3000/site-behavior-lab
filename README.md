@@ -203,10 +203,11 @@ unless `SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS=1`. Without that setting, the
 20 scan tokens, 120 reads, and 10 renders a minute are totals for all callers
 together.
 
-**Off in the reference deployment.** Durable (restart-safe) jobs, container
-sharding, and encrypted scheduled rescans are implemented behind flags
-committed at `0`. A scan interrupted by a container restart is lost and must
-be re-run.
+**No longer run.** Durable (restart-safe) jobs and encrypted scheduled
+rescans depended on the retired `POST /api/scan` route and its private
+routes, so they no longer run. Container sharding routed only those jobs, so
+it has nothing to route. Their flags stay committed at `0`. A scan
+interrupted by a container restart is lost and must be re-run.
 
 **Road to 1.0.** The [investigative-v1 qualification contract](docs/v1-release-qualification.md)
 requires a release candidate bound to its source, with signed build and

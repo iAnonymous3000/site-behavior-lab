@@ -1,5 +1,14 @@
 # Scan Job Model Design Note
 
+**Status: retired.** The job model this note describes belonged to the
+retired `POST /api/scan` and `/api/scans` routes and the private Node routes
+under `/api/internal/durable-scans`, so none of it runs. The asynchronous
+queue, the IDs-only recovery registry, Phase 2 durable execution, and
+encrypted scheduled rescans no longer run, and container sharding has no jobs
+to route. A live scan now runs in one synchronous `POST /api/v3/scan`
+request. This note is kept as the design record, and its present tense
+describes the design as it stood before those routes were removed.
+
 ## Context
 
 The scanner supports both the original synchronous response and an asynchronous
@@ -292,6 +301,9 @@ Deployed progression:
 - Comparison progress remains aggregate and preserves the existing response shape.
 
 ## Current Implementation
+
+This section described the implementation before the routes were removed;
+none of it runs now (see the status note at the top).
 
 The synchronous path remains the default. With `SITE_BEHAVIOR_LAB_ASYNC_SCANS=1`
 and `SITE_BEHAVIOR_LAB_DURABLE_JOBS=0`, `POST /api/scan` prepares and validates
