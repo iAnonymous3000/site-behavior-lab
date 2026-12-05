@@ -57,6 +57,15 @@ function catalogDomains(relativePath) {
   });
 }
 
+function v3SeedDomains() {
+  const reports = JSON.parse(readFileSync(path.join(repoRoot, "public/v3/manifest.json"), "utf8")).reports;
+  assert.ok(Array.isArray(reports) && reports.length > 0, "public/v3/manifest.json lists no reports");
+  return reports.map((row, index) => {
+    assert.equal(typeof row?.canonicalDomain, "string", `public/v3/manifest.json reports[${index}] names no domain`);
+    return row.canonicalDomain;
+  });
+}
+
 function derivedProbes() {
   return {
     // Every catalog entry, eligible or deferred by scanAvailability: the
@@ -65,6 +74,9 @@ function derivedProbes() {
     // tree below (featured-deferred.example).
     featured: catalogDomains("public/featured-sites.json"),
     corpusSeed: catalogDomains("public/corpus-seed-sites.json"),
+    // Every site of the v3 seed corpus, read from its manifest's own field.
+    // A seed refresh replaces the set, so the probe follows it.
+    v3Seed: v3SeedDomains(),
     // The hosts the hourly production synthetic scans, read from the real
     // constant rather than by the library's own literal parser.
     // The GPC worker watch page's host joins them, read from the module where
@@ -159,6 +171,10 @@ test("every featured catalog site is excluded, eligible or deferred", () => {
 
 test("every corpus seed catalog site is excluded", () => {
   assertExcluded(PROBES.corpusSeed);
+});
+
+test("every v3 seed corpus site is excluded", () => {
+  assertExcluded(PROBES.v3Seed);
 });
 
 test("the pixel-events screening rows are excluded, both the main and the TCF set", () => {
@@ -291,6 +307,7 @@ test("only the release binding may be classified while absent, and every other c
 const SURFACE_PROBES = {
   "public/reports": "v1-comparison-subject.example",
   "public/reports/index.json": "index-row.example",
+  "public/v3/reports": "v3-seed-subject.example",
   "test-fixtures/reports": "fixture-report.example",
   "public/featured-sites.json": "featured-deferred.example",
   "public/corpus-seed-sites.json": "seed-entry.example",
@@ -360,6 +377,20 @@ function syntheticTree() {
     baseline: { summary: { firstPartyDomain: "landing.example" } }
   });
   w("public/reports/.gitkeep", "");
+  // A v3 seed report: requested, landed and arm landing URLs are subjects;
+  // a network row and the policy page are not.
+  w("public/v3/reports/20261204-1111111111111111111111111111111111111111111111111111111111111111.json", {
+    schemaVersion: 3,
+    targetUrl: `https://www.${p["public/v3/reports"]}/`,
+    finalUrl: "https://v3-landing.example/home",
+    canonicalDomain: p["public/v3/reports"],
+    leadArm: {
+      finalUrl: "https://v3-landing.example/home",
+      network: [{ url: "https://v3-third-party.example/pixel" }],
+      policy: { url: "https://v3-policy-host.example/privacy" }
+    },
+    comparisonArms: [{ finalUrl: "https://v3-arm-landing.example/" }]
+  });
   w("public/reports/index.json", { reports: [{ domain: p["public/reports/index.json"], requestedUrl: `https://${p["public/reports/index.json"]}/` }] });
   w("test-fixtures/reports/20260625-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json", {
     schemaVersion: 1,
@@ -436,9 +467,15 @@ test("every declared surface contributes its own domain, by the shape that surfa
       "news.v2-single.example",
       "v1-single.example",
       "redirect-source.example",
-      "landing.example"
+      "landing.example",
+      "v3-landing.example",
+      "v3-arm-landing.example"
     ]) {
       assert.ok(domains.includes(subject), `report subject ${subject} was not read`);
+    }
+    // The 2026-10-03 ruling: only the page under test is development-visited.
+    for (const loaded of ["v3-third-party.example", "v3-policy-host.example"]) {
+      assert.ok(!domains.includes(loaded), `${loaded} was only loaded by a v3 subject, never opened as the page under test`);
     }
     assert.deepEqual(
       surfaces.find((surface) => surface.path === "public/reports"),

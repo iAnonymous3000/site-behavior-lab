@@ -113,7 +113,12 @@ function arrayAt(value, key, where) {
   return array;
 }
 
-/** The fields a committed report names its subject by, across v1 and v2. */
+/**
+ * The fields a committed report names its subject by, across v1, v2 and v3.
+ * A v3 report names the requested URL, the URL it landed on, its canonical
+ * domain, and the URL each arm landed on; its network rows and its policy
+ * page are what the subject loaded, not the page under test.
+ */
 function reportSubjectValues(report) {
   const values = [];
   for (const side of [report, report?.run, report?.baseline, report?.variant]) {
@@ -128,6 +133,12 @@ function reportSubjectValues(report) {
       side.subject?.observed?.origin,
       side.subject?.observed?.registrableDomain
     );
+  }
+  if (isRecord(report)) {
+    values.push(report.targetUrl, report.finalUrl, report.canonicalDomain);
+    for (const arm of [report.leadArm, ...(Array.isArray(report.comparisonArms) ? report.comparisonArms : [])]) {
+      if (isRecord(arm)) values.push(arm.finalUrl);
+    }
   }
   return values;
 }
@@ -180,6 +191,10 @@ export const DEVELOPMENT_EXCLUSION_SURFACES = Object.freeze([
   reportDirectory("public/reports", { indexFile: "index.json" }),
   // The corpus index: one row per published report, by domain and URL.
   jsonEntries("public/reports/index.json", "reports", ["domain", "requestedUrl"]),
+  // The v3 seed corpus (scripts/seed-v3-corpus.mjs): every report is a real
+  // visit by the v3 scanner. Each refresh replaces the files, whose names
+  // carry the scan date, so the directory is the surface.
+  reportDirectory("public/v3/reports"),
   // Real scanner reports kept as test fixtures (two are no longer published).
   reportDirectory("test-fixtures/reports"),
   // The featured gallery catalog, including entries deferred by
@@ -310,6 +325,8 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "public/service-role-taxonomy.v1.json": "third-party service roles, not visited sites",
   "public/transparency-log.json": "names report ids and digests, never a domain",
   "public/transparency-log.schema.json": "schema",
+  "public/v3/corpus-snapshot.json": "aggregates and rows over public/v3/reports, which is read",
+  "public/v3/manifest.json": "names each report in public/v3/reports, which is read",
   "research/calibration-censoring/": "analysis code and findings over public/reports, which is read",
   "research/measurement-candidate/": "policy and definition artifacts; no site list",
   "research/ops-evidence/": "operations notes; no site list",
