@@ -655,7 +655,59 @@ function readdirRecursive(dir: string): string[] {
  * leave either README line telling a reader to install the previous Node.
  * The Quick start line was written at 24.14.1 on the day the pin moved to
  * 26.14.0, and nothing would have said so.
+ *
+ * The first version of this guard read only "Node.js X.Y.Z" and "npm X.Y.Z",
+ * so "Node 24.14.1", "Node.js v24.14.1" or "npm@10.9.0" passed it. Every
+ * spelling is read now. A version may name less than the pin ("Node 26",
+ * "Node.js 26.14") where it agrees with the pin as far as it goes; a range
+ * ("Node >= 22") is not the pin and is refused.
  */
+const TOOLCHAIN_VERSION_SPELLINGS = {
+  node: /\bnode(?:\.?js)?(?:\s+version)?[\s:@]*(>=|<=|>|<|=|\^|~|≥)?\s*v?(\d+(?:\.\d+){0,2})\b/gi,
+  npm: /\bnpm(?:\s+version)?[\s:@]*(>=|<=|>|<|=|\^|~|≥)?\s*v?(\d+(?:\.\d+){0,2})\b/gi
+} as const;
+
+function statedToolchainVersions(text: string, tool: keyof typeof TOOLCHAIN_VERSION_SPELLINGS) {
+  return [...text.matchAll(TOOLCHAIN_VERSION_SPELLINGS[tool])].map((match) => ({
+    text: match[0],
+    range: match[1] !== undefined,
+    version: match[2]
+  }));
+}
+
+function versionsDisagreeingWithPin(text: string, tool: keyof typeof TOOLCHAIN_VERSION_SPELLINGS, pin: string) {
+  return statedToolchainVersions(text, tool)
+    .filter(({ range, version }) => range || !(version === pin || pin.startsWith(`${version}.`)))
+    .map(({ text: stated }) => stated);
+}
+
+test("the README version reader sees every spelling of a Node or npm version", () => {
+  const stale = [
+    "Use Node 24.14.1.",
+    "Use Node.js v24.14.1.",
+    "Use node v24.",
+    "Use Nodejs 24.14.",
+    "Use Node version 24.14.1.",
+    "FROM node:24.14.1-slim",
+    "Use Node >= 22.",
+    "Use Node 26.15.0."
+  ];
+  for (const line of stale) {
+    assert.equal(versionsDisagreeingWithPin(line, "node", "26.14.0").length, 1, `the reader misses "${line}"`);
+  }
+  for (const line of ["Use npm 10.9.0.", "Use npm v10.9.0.", "packageManager npm@10.9.0", "Use npm 11.22.", "Use npm ^11."]) {
+    assert.equal(versionsDisagreeingWithPin(line, "npm", "11.21.3").length, 1, `the reader misses "${line}"`);
+  }
+  const agreeing = "Use Node.js 26.14.0, Node 26, node v26.14 and npm 11.21.3, npm@11.21.3 or npm 11.";
+  assert.deepEqual(versionsDisagreeingWithPin(agreeing, "node", "26.14.0"), []);
+  assert.deepEqual(versionsDisagreeingWithPin(agreeing, "npm", "11.21.3"), []);
+  assert.equal(statedToolchainVersions(agreeing, "node").length, 3);
+  assert.equal(statedToolchainVersions(agreeing, "npm").length, 3);
+  // Commands and paths are not versions.
+  assert.deepEqual(statedToolchainVersions("node scripts/seed-v3-corpus.mjs, node_modules, npm run test:unit", "node"), []);
+  assert.deepEqual(statedToolchainVersions("npm ci, npm run build:pages", "npm"), []);
+});
+
 test("every Node.js and npm version the README states is the pinned one", () => {
   const engines = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).engines as {
     node: string;
@@ -664,13 +716,21 @@ test("every Node.js and npm version the README states is the pinned one", () => 
   assert.match(engines.node, /^\d+\.\d+\.\d+$/, "package.json no longer pins an exact Node version");
   assert.match(engines.npm, /^\d+\.\d+\.\d+$/, "package.json no longer pins an exact npm version");
 
-  const nodeVersions = [...readme.matchAll(/\bNode\.js (\d+\.\d+\.\d+)/g)].map((match) => match[1]);
-  const npmVersions = [...readme.matchAll(/\bnpm (\d+\.\d+\.\d+)/g)].map((match) => match[1]);
-  // If the README stops stating them, the comparison below passes on nothing.
-  assert.ok(nodeVersions.length >= 2, "the README no longer states the Node version in both places");
-  assert.ok(npmVersions.length >= 2, "the README no longer states the npm version in both places");
-  assert.deepEqual([...new Set(nodeVersions)], [engines.node], "the README states a Node version package.json does not pin");
-  assert.deepEqual([...new Set(npmVersions)], [engines.npm], "the README states an npm version package.json does not pin");
+  // If the README stops stating the exact pins, the comparison below passes on nothing.
+  const exactNode = statedToolchainVersions(readme, "node").filter(({ range, version }) => !range && version === engines.node);
+  const exactNpm = statedToolchainVersions(readme, "npm").filter(({ range, version }) => !range && version === engines.npm);
+  assert.ok(exactNode.length >= 2, "the README no longer states the Node version in both places");
+  assert.ok(exactNpm.length >= 2, "the README no longer states the npm version in both places");
+  assert.deepEqual(
+    versionsDisagreeingWithPin(readme, "node", engines.node),
+    [],
+    "the README states a Node version package.json does not pin"
+  );
+  assert.deepEqual(
+    versionsDisagreeingWithPin(readme, "npm", engines.npm),
+    [],
+    "the README states an npm version package.json does not pin"
+  );
 });
 
 test("the corrections ledger's invariants say a clarification never lifts a correction", () => {
