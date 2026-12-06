@@ -50,7 +50,10 @@ function withCompileLock(fn) {
       mkdirSync(COMPILE_LOCK);
       acquired = true;
       break;
-    } catch {
+    } catch (error) {
+      // Only an existing lock means another sbl is compiling. Any other error,
+      // such as a read-only install, will not clear by waiting.
+      if (error?.code !== "EEXIST") throw error;
       try {
         // Reclaim stale lock left by a crashed process (> 2 minutes old)
         if (Date.now() - statSync(COMPILE_LOCK).mtimeMs > 120_000) {
@@ -61,10 +64,14 @@ function withCompileLock(fn) {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
     }
   }
+  // Compiling without the lock would write the output beside the holder's compile.
+  if (!acquired) {
+    throw new Error(`Timed out waiting for the sbl compile lock: ${COMPILE_LOCK} (remove it if no other sbl is compiling)`);
+  }
   try {
     fn();
   } finally {
-    if (acquired) rmSync(COMPILE_LOCK, { recursive: true, force: true });
+    rmSync(COMPILE_LOCK, { recursive: true, force: true });
   }
 }
 
