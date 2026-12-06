@@ -11,7 +11,6 @@ import { buildCorpusStats } from "./corpus-stats-builder";
 import * as corpusSchema from "./corpus-stats";
 
 // Test seams replace only external authentication; Git and bytes remain real.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 const nativeImport = new Function("specifier", "return import(specifier)") as (specifier: string) => Promise<Any>;
 const contract = () => nativeImport(pathToFileURL(path.join(process.cwd(), "scripts/v1-release-contract.mjs")).href);

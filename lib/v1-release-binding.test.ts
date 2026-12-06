@@ -17,7 +17,6 @@ import * as canonical from "./measurement-candidate-binding";
 // (verifySourceEvidenceManifest and verifyContainerPackageInventory) and the
 // attestation verifier that would call `gh attestation verify`. The producer
 // runs none of the three, so nothing of the producer is stubbed.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
 const nativeImport = new Function("specifier", "return import(specifier)") as (specifier: string) => Promise<Any>;
 const PRODUCER = path.join(process.cwd(), "scripts/v1-release-binding.mjs");
