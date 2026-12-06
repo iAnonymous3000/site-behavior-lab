@@ -31,10 +31,15 @@ export function SiteHistoryViewV3({
   useEffect(() => {
     if (!previousId || !currentId || previousId === currentId) {
       setDiff(null);
+      setDiffLoading(false);
+      setDiffError(null);
       return;
     }
     let cancelled = false;
     async function loadDiff() {
+      // The diff on screen belongs to the previous pair; never show it under
+      // this pair's loading line or error.
+      setDiff(null);
       setDiffLoading(true);
       setDiffError(null);
       try {
