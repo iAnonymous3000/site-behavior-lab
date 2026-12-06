@@ -43,7 +43,7 @@ const healthResponseMaxBytes = 256 * 1024;
 // file is still in its temporal dead zone at that point: the function
 // declaration hoists, the binding does not, and the smoke died on exactly that.
 const printableRouteMaxBytes = 8 * 1024 * 1024;
-const escapedPdfRendererVersionV3 = PDF_RENDERER_VERSION_V3.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const escapedPdfRendererVersionV3 = RegExp.escape(PDF_RENDERER_VERSION_V3);
 const versionedV3PdfKeyRe = new RegExp(`^v3/pdfs/${escapedPdfRendererVersionV3}/[0-9]{8}-[0-9a-f]{16,64}\\.pdf$`);
 // The renderer's own ceiling, imported rather than restated: the route refuses
 // anything larger, so a response above it is a contract violation and not a big

@@ -885,7 +885,7 @@ test("finalization refuses a custody file that is not the one the study binds", 
     const target = path.join(fixture.root, "calibration", fixture.studyId, file);
     const value = JSON.parse(readFileSync(target, "utf8"));
     writeFileSync(target, canonicalPrettyJson({ ...value, studyId: "another-study" }));
-    assert.throws(finalize, new RegExp(`${file.replace(".", "\\.")} is not the one the study binds`), file);
+    assert.throws(finalize, new RegExp(`${RegExp.escape(file)} is not the one the study binds`), file);
   }
 });
 

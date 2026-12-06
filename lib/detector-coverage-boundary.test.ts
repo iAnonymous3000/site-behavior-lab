@@ -115,7 +115,7 @@ test("every checked entry's guard fires when its own surface becomes instrumente
         1,
         `${entry.id} claims ${identifier} is absent, but instrumenting it raised no violation`
       );
-      assert.match(matching[0], new RegExp(`${identifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+      assert.match(matching[0], new RegExp(`${RegExp.escape(identifier)}`));
     }
   }
 });

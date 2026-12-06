@@ -477,7 +477,7 @@ test("release runbook matches the current Wrangler and three-gate CI contract", 
   const wranglerVersion = packageLock.packages?.["node_modules/wrangler"]?.version;
 
   assert.ok(wranglerVersion, "package-lock must resolve Wrangler");
-  assert.match(goLive, new RegExp(`currently locks Wrangler ${wranglerVersion.replaceAll(".", "\\.")}`));
+  assert.match(goLive, new RegExp(`currently locks Wrangler ${RegExp.escape(wranglerVersion)}`));
   assert.match(
     goLive,
     /all\s+five promotion gates \(`supply-chain`, `app`, `smoke`, `docker`, and `attest`\)/i
@@ -649,7 +649,7 @@ test("the README names the methodology version the scanner actually records", ()
   const readme = source("README.md");
   assert.match(
     readme,
-    new RegExp(NODE_SCANNER_METHODOLOGY_VERSION.replace(/[.+*?^${}()|[\]\\]/g, "\\$&")),
+    new RegExp(RegExp.escape(NODE_SCANNER_METHODOLOGY_VERSION)),
     "README must quote the current NODE_SCANNER_METHODOLOGY_VERSION verbatim"
   );
   // No superseded Playwright component may survive anywhere in the prose.

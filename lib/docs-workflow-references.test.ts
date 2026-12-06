@@ -74,10 +74,6 @@ function publishedDocuments(): string[] {
   return [...rootDocuments, ...markdownFilesUnder("docs"), ...markdownFilesUnder("specs")].sort();
 }
 
-function escapeForPattern(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 /** Every `.github/workflows/<file>` a document names, by file name. */
 function workflowPathsNamed(document: string): string[] {
   return [...document.matchAll(/\.github\/workflows\/([A-Za-z0-9_.-]+\.ya?ml)/g)].map((match) => match[1]);
@@ -89,7 +85,7 @@ function workflowPathsNamed(document: string): string[] {
  * of `scan.yml`.
  */
 function mentionsOf(document: string, workflow: string): number[] {
-  const pattern = new RegExp(`(?<![A-Za-z0-9_-])${escapeForPattern(workflow)}(?![A-Za-z0-9_-])`, "g");
+  const pattern = new RegExp(`(?<![A-Za-z0-9_-])${RegExp.escape(workflow)}(?![A-Za-z0-9_-])`, "g");
   return [...document.matchAll(pattern)].map((match) => match.index);
 }
 

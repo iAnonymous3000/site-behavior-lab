@@ -111,12 +111,6 @@ test("a non-comparable entity diff keeps its entity lists while the comparabilit
   assert.doesNotMatch(violations[0].message, /Criteo/);
 });
 
-// Escapes every character a regular expression gives a meaning to, so a rule
-// name is matched as the literal text it is.
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 test("every fail-on insufficient-evidence message for a check reads grammatically with no capital after a colon", () => {
   // Each rule that reports an incomplete check, and the checks it reads.
   const ruleProbes: [string, "keystrokes" | "cname" | "network" | "beacons" | "fingerprinting"][] = [
@@ -154,7 +148,7 @@ test("every fail-on insufficient-evidence message for a check reads grammaticall
       assert.doesNotMatch(message, /[^.]: [A-Z]/, `no capital letter after a colon mid-sentence: ${message}`);
       assert.match(
         message,
-        new RegExp(`^Insufficient evidence to evaluate ${escapeRegExp(rule)}\\. [A-Z][^:]*: ${coverage.status}(?: \\([^()]+\\))?\\.$`),
+        new RegExp(`^Insufficient evidence to evaluate ${RegExp.escape(rule)}\\. [A-Z][^:]*: ${coverage.status}(?: \\([^()]+\\))?\\.$`),
         `message shape: ${message}`
       );
       checked += 1;

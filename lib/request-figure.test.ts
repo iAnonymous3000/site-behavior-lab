@@ -302,7 +302,7 @@ test("the figure emits no element per mark, and its pitch cannot depend on the f
   const field = PRINT_MARK_COLUMNS + PRINT_OPEN_BOX_COLUMNS;
   const column = `${100 / field}%`;
   assert.match(print, new RegExp(`\\.da \\.a-pf \\{[^}]*width: ${(100 * PRINT_MARK_COLUMNS) / field}%;[^}]*aspect-ratio: ${PRINT_MARK_COLUMNS} / var\\(--r\\);`));
-  assert.match(print, new RegExp(`\\.da \\.a-pm \\{[^}]*width: calc\\(${column.replace(".", "\\.")} \\* var\\(--m\\)\\);[^}]*aspect-ratio: var\\(--m\\) / 1;`));
+  assert.match(print, new RegExp(`\\.da \\.a-pm \\{[^}]*width: calc\\(${RegExp.escape(column)} \\* var\\(--m\\)\\);[^}]*aspect-ratio: var\\(--m\\) / 1;`));
   assert.doesNotMatch(print, /round\(|mod\(|rem\(/);
 
   // The component: a row's marks come from figureMarks as text. Nothing in

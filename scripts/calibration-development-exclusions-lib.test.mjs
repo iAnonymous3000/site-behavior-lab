@@ -206,7 +206,7 @@ test("the seven frame domains the restart analysis found admitted are excluded",
 
 test("the build prints every surface it read", () => {
   for (const surface of DEVELOPMENT_EXCLUSION_SURFACES) {
-    assert.match(cliRun.stdout, new RegExp(`exclusion surface ${surface.path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: \\d+ records`));
+    assert.match(cliRun.stdout, new RegExp(`exclusion surface ${RegExp.escape(surface.path)}: \\d+ records`));
   }
 });
 
