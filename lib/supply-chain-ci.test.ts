@@ -525,8 +525,20 @@ test("every CI Node job verifies the exact reviewed Node and npm runtime", () =>
 // TypeScript 7 compiler by its path.
 test("every TypeScript compile runs the TypeScript 7 compiler by path, never the tsc shortcut", () => {
   const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
-  const bare = /(?:^|[\s&;|(])(?:npx\s+)?tsc(?=\s)/;
+  // A shell command: tsc as a word of its own, with or without arguments, after
+  // npx, npm exec or any runner, and inside quotes.
+  const bare = /(?:^|[\s&;|("'`])tsc(?:\.cmd)?(?=$|[\s&;|)"'`])/;
   const binLink = /\.bin["'`]?\s*,\s*["'`](?:tsc|tsc\.cmd)["'`]|\.bin\/tsc\b/;
+  // In code, the shortcut is a child process that starts it: a command string
+  // that begins with it, or a package runner given it as an argument, even
+  // when the argument list spans lines. A message that tells a reader to run
+  // `npx tsc` starts nothing, so these never read the text of a message, and
+  // `bare` is not applied to code: it would flag the right compiler, whose
+  // path ends in "bin", "tsc".
+  const spawnsShortcut = [
+    /\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync)\(\s*["'`](?:(?:npx|npm\s+exec|pnpm\s+exec|yarn)\s+(?:-\S+\s+)*)?tsc(?:\.cmd)?(?=["'`\s])/g,
+    /\b(?:execFile|execFileSync|spawn|spawnSync)\(\s*["'`](?:npx|npm|pnpm|yarn)(?:\.cmd)?["'`]\s*,\s*\[[^\]]*?["'`]tsc(?:\.cmd)?["'`]/g
+  ];
   const isComment = (line: string) => /^\s*(?:#|\/\/|\*|\/\*)/.test(line);
   const offenders: string[] = [];
 
@@ -534,7 +546,7 @@ test("every TypeScript compile runs the TypeScript 7 compiler by path, never the
   assert.ok(Object.keys(scripts).length > 20, "the package scripts are read");
   assert.ok(scripts.typecheck.includes("node node_modules/typescript/bin/tsc"), "typecheck names the TypeScript 7 compiler");
   for (const [name, command] of Object.entries(scripts)) {
-    if (bare.test(command)) offenders.push(`package.json scripts.${name}`);
+    if (bare.test(command) || binLink.test(command)) offenders.push(`package.json scripts.${name}`);
   }
 
   const workflowDir = ".github/workflows";
@@ -542,7 +554,7 @@ test("every TypeScript compile runs the TypeScript 7 compiler by path, never the
   assert.ok(workflows.includes("ci.yml"), "the workflows are read");
   for (const file of [...workflows.map((name) => `${workflowDir}/${name}`), "action.yml"]) {
     read(file).split("\n").forEach((line, index) => {
-      if (!isComment(line) && bare.test(line)) offenders.push(`${file}:${index + 1}`);
+      if (!isComment(line) && (bare.test(line) || binLink.test(line))) offenders.push(`${file}:${index + 1}`);
     });
   }
 
@@ -552,9 +564,17 @@ test("every TypeScript compile runs the TypeScript 7 compiler by path, never the
   ].filter((file) => /\.(?:mjs|cjs|js)$/.test(file) && !/\.test\.(?:mjs|cjs|js)$/.test(file));
   assert.ok(codeFiles.includes("bin/sbl.mjs"), "the command-line launcher is read");
   for (const file of codeFiles) {
-    read(file).split("\n").forEach((line, index) => {
+    const text = read(file);
+    const lines = text.split("\n");
+    lines.forEach((line, index) => {
       if (!isComment(line) && binLink.test(line)) offenders.push(`${file}:${index + 1}`);
     });
+    for (const pattern of spawnsShortcut) {
+      for (const match of text.matchAll(pattern)) {
+        const index = text.slice(0, match.index).split("\n").length - 1;
+        if (!isComment(lines[index])) offenders.push(`${file}:${index + 1}`);
+      }
+    }
   }
 
   assert.deepEqual(offenders, [], "a compile reaches the tsc shortcut, which is TypeScript 6");
