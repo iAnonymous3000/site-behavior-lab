@@ -18,10 +18,10 @@ import {
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
+  isElevatedFingerprintDetectionV3,
   isPreV31ScannerVersionV3,
   isPreV32ScannerVersionV3,
   isServerSideTaggingBeaconV3,
-  isSingleWebgpuProbeOnlyV3,
   isTypingTestWithheldV3,
   type DiffComparabilityV3,
   DiffFamilyComparabilityV3,
@@ -522,8 +522,10 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
   const beaconsAdded = [...currBeacons].filter((b) => !prevBeacons.has(b)).sort();
   const beaconsRemoved = [...prevBeacons].filter((b) => !currBeacons.has(b)).sort();
 
-  const prevFps = new Set(previous.leadArm.fingerprinting.filter((f) => !isSingleWebgpuProbeOnlyV3(f)).map((f) => f.kind));
-  const currFps = new Set(current.leadArm.fingerprinting.filter((f) => !isSingleWebgpuProbeOnlyV3(f)).map((f) => f.kind));
+  // The same elevated-kind rule as the summary, the CLI gate and the report
+  // page: telemetry-only kinds are never a new or removed fingerprinting signal.
+  const prevFps = new Set(previous.leadArm.fingerprinting.filter(isElevatedFingerprintDetectionV3).map((f) => f.kind));
+  const currFps = new Set(current.leadArm.fingerprinting.filter(isElevatedFingerprintDetectionV3).map((f) => f.kind));
   const fingerprintsAdded = [...currFps].filter((f) => !prevFps.has(f)).sort();
   const fingerprintsRemoved = [...prevFps].filter((f) => !currFps.has(f)).sort();
 
@@ -597,7 +599,8 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
         title: `New fingerprinting or DOM-replay signals appeared (${fingerprintsAdded.join(", ")})`,
         detail: `Observed in ${current.reportId} but absent in ${previous.reportId}.`
       });
-    } else if (fingerprintsRemoved.length > 0) {
+    }
+    if (fingerprintsRemoved.length > 0) {
       improvements.push(`Removed fingerprinting signals: ${fingerprintsRemoved.join(", ")}.`);
     }
   }

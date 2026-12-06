@@ -28,7 +28,7 @@ import {
   verifyWorkerDispatchSignatureV3
 } from "./v3/runtime/worker-dispatch";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
-import { DERIVED_COUNTS_VERSION_V3, type ScanReportV3 } from "./v3/schema";
+import { DERIVED_COUNTS_VERSION_V3, type FingerprintSignalKindV3, type ScanReportV3 } from "./v3/schema";
 import {
   assertSafeReportIdV3,
   createFsBlobStoreV3,
@@ -59,7 +59,7 @@ function makeReport(overrides: {
   cnameCloaks?: number;
   serverSideTagging?: boolean;
   beaconIdentifiers?: ("email" | "phone" | "name" | "address" | "date_of_birth" | "gender" | "external_id")[];
-  fingerprintKinds?: ("canvas" | "webgl" | "mutation-observer-replay")[];
+  fingerprintKinds?: FingerprintSignalKindV3[];
   unmentionedEntities?: string[];
   topEntities?: ScanReportV3["leadArm"]["summary"]["topEntities"];
   topHighlightTitle?: string;
@@ -654,6 +654,57 @@ test("diffScanReportsV3 identifies regressions and improvements accurately", () 
   assert.ok(improved.improvements.some((s) => /Pre-submission typing test transmissions dropped/i.test(s)));
   assert.ok(improved.improvements.some((s) => /Removed fingerprinting signals/i.test(s)));
   assert.ok(improved.improvements.some((s) => /Third-party domains reduced/i.test(s)));
+});
+
+test("diffScanReportsV3 judges only elevated fingerprinting kinds and reports removals beside additions", () => {
+  const pair = (prevKinds: FingerprintSignalKindV3[], currKinds: FingerprintSignalKindV3[]) =>
+    diffScanReportsV3(
+      makeReport({
+        reportId: "20261120-00000000000000000000000000000011",
+        canonicalDomain: "telemetry.example",
+        scannedAt: "2026-11-20T00:00:00.000Z",
+        fingerprintKinds: prevKinds
+      }),
+      makeReport({
+        reportId: "20261125-00000000000000000000000000000012",
+        canonicalDomain: "telemetry.example",
+        scannedAt: "2026-11-25T00:00:00.000Z",
+        fingerprintKinds: currKinds
+      })
+    );
+  const fingerprintAlerts = (d: ReturnType<typeof diffScanReportsV3>) =>
+    d.regressions.filter((r) => r.kind === "new-fingerprint-signal");
+  const removedLines = (d: ReturnType<typeof diffScanReportsV3>) =>
+    d.improvements.filter((s) => /^Removed fingerprinting signals/.test(s));
+
+  // Telemetry-only kinds appear and an elevated kind goes away: no alert, one removal.
+  const telemetryOnly = pair(["canvas"], ["document-cookie-writes", "client-hints-high-entropy"]);
+  assert.equal(telemetryOnly.comparability.families.fingerprinting.status, "comparable");
+  assert.deepEqual(fingerprintAlerts(telemetryOnly), []);
+  assert.deepEqual(telemetryOnly.fingerprintsAdded, []);
+  assert.deepEqual(telemetryOnly.fingerprintsRemoved, ["canvas"]);
+  assert.deepEqual(removedLines(telemetryOnly), ["Removed fingerprinting signals: canvas."]);
+
+  // A telemetry kind going away is not an improvement either.
+  const telemetryGone = pair(["document-cookie-writes", "client-hints-high-entropy"], []);
+  assert.deepEqual(fingerprintAlerts(telemetryGone), []);
+  assert.deepEqual(removedLines(telemetryGone), []);
+  assert.deepEqual(telemetryGone.fingerprintsRemoved, []);
+
+  // One elevated kind added and another removed: both lines, the alert names only the elevated kind.
+  const swapped = pair(["canvas", "document-cookie-writes"], ["mutation-observer-replay", "client-hints-high-entropy"]);
+  const alerts = fingerprintAlerts(swapped);
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].severity, "high");
+  assert.equal(alerts[0].title, "New fingerprinting or DOM-replay signals appeared (mutation-observer-replay)");
+  assert.deepEqual(swapped.fingerprintsAdded, ["mutation-observer-replay"]);
+  assert.deepEqual(swapped.fingerprintsRemoved, ["canvas"]);
+  assert.deepEqual(removedLines(swapped), ["Removed fingerprinting signals: canvas."]);
+  // The lists agree with the diff's own elevated-kind delta.
+  assert.equal(
+    swapped.metrics.fingerprintKindsDelta,
+    swapped.fingerprintsAdded.length - swapped.fingerprintsRemoved.length
+  );
 });
 
 test("createCloudflareD1HttpExecutorV3 sends parameterized queries without BEGIN and sanitizes errors", async () => {
