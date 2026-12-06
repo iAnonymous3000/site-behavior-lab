@@ -2,11 +2,14 @@
 
 > **Status of the hold.** The hold's conformance suite (`scripts/tla-worker-hold-conformance.test.mjs`) and its TLA-HOLD rows in `docs/formal-verification.md` were removed in commit `9fb380e7`, when the legacy scanner that used the hold was retired. `worker-hold/` and its committed export are kept as a record; no test reads them now. Where this file describes the hold's suite or rows in the present tense, read it as the state before that commit.
 
-Two designs are stated here in TLA+ and model-checked with TLC, a checker this
+Three designs are stated here in TLA+ and model-checked with TLC, a checker this
 project did not write:
 
 - `case-machine/`: the investigation workspace's case and attempt machine.
 - `worker-hold/`: the shared-worker hold, from the browser to the readout.
+- `turnstile-probe-cache/`: the public-ingress preflight's Turnstile probe
+  cache, in each form it has had. Its own README says what it covers; the rest
+  of this file describes the other two.
 
 Each already has a hand-written exploration in TypeScript, with rows in
 `docs/formal-verification.md` (F4 for the hold, F5 for the case machine).
