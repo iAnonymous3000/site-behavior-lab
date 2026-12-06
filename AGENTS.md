@@ -14,3 +14,14 @@ blocks GitHub's required checks on the production candidate.
 Commits carry the maintainer's authorship. Credit no AI assistant or model in
 commits, pull requests or release text. CI checks commits
 (`scripts/check-commit-attribution.mjs`), not pull request or release text.
+
+## Rules a check enforces
+
+Each failing check names the fix. Add a row when a mistake repeats, and drop it when the mistake can no longer happen.
+
+| Rule | Enforced by |
+| --- | --- |
+| No commit credits an AI assistant or model | `scripts/check-commit-attribution.mjs`, run in `ci.yml` |
+| `isRecord` is defined once, in `lib/guards.ts` | `lib/shared-guards.test.ts` |
+| Every export is named somewhere besides its declaration | `lib/unreferenced-exports.test.ts` |
+| No eslint directives, because the repo runs no eslint | `lib/no-lint-suppressions.test.ts` |
