@@ -54,6 +54,7 @@ import {
 } from "../temporal-report-identity";
 import { sha256Hex } from "../sha256";
 import type { StaticReportManifestEntry } from "../types";
+import { isRecord } from "../guards";
 
 // A STRUCTURAL floor, deliberately far below the corpus's real size. The
 // corpus legitimately moves in both directions inside reviewed automation/*
@@ -761,6 +762,3 @@ function expectedManifestEntry(bundle: AcceptedBundle): StaticReportManifestEntr
   };
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value && typeof value === "object" && !Array.isArray(value));
-}

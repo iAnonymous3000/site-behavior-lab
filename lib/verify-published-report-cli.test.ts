@@ -21,6 +21,7 @@ import { sha256Hex } from "./sha256";
 import { listStaticReportCandidateIds } from "./static-report-files";
 import { OTS_HEADER_MAGIC, anchorFromCalendarTimestamp, inspectOtsProof } from "./transparency-log-anchoring";
 import type { ScanResult } from "./types";
+import { isRecord } from "./guards";
 
 /**
  * Behavior tests for the reader-facing verifier, run as a subprocess because
@@ -83,10 +84,6 @@ function tamperRecordedValue(report: Record<string, unknown>): void {
     "no summary.durationMs to tamper; pick another recorded value that exists on this schema rather than adding a key"
   );
   target!.durationMs = (target!.durationMs as number) + 1;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 test("an untampered committed bundle verifies and exits zero", async () => {

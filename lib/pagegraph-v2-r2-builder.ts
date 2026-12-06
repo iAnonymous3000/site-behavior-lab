@@ -56,6 +56,7 @@ import {
   PAGEGRAPH_R2_METHODOLOGY_VERSION
 } from "./scan-report-v2-r2-producer-contract";
 import type { NetworkRequestProvenance, NetworkRequestRecord } from "./types";
+import { isRecord } from "./guards";
 
 /** Exact sidecar contract accepted by the browser-safe PageGraph r2 importer. */
 export const PAGEGRAPH_CAPTURE_METADATA_SCHEMA = "site-behavior-lab/pagegraph-capture@1" as const;
@@ -811,10 +812,6 @@ function exactRecord(
     throw new Error(`PageGraph ${label} contains an unknown field.`);
   }
   return value;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isCount(value: unknown): value is number {

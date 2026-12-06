@@ -8,6 +8,7 @@ import {
   type RedactionCounters
 } from "./redaction-v2";
 import { sha256Hex } from "./sha256";
+import { isRecord } from "./guards";
 
 /**
  * Research-only native Brave Shields differential receipt.
@@ -1163,6 +1164,3 @@ function optionalBoundedString(value: unknown, max: number): boolean {
   return value === undefined || boundedStringAllowEmpty(value, max);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
