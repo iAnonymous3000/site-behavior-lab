@@ -57,14 +57,18 @@ export type GitFixtureEnvOverrides = Readonly<
 
 /**
  * The environment a fixture git invocation runs under: the caller's
- * environment, with host git configuration neutralized and the fixture
- * configuration above forced on. Later `overrides` win, so a caller may still
- * pin GIT_AUTHOR_DATE or an identity.
+ * environment without any GIT_ variable, with host git configuration
+ * neutralized and the fixture configuration above forced on. A GIT_ variable
+ * outranks every config file, so one from the caller's shell (an identity, or
+ * the GIT_DIR a git hook sets) would otherwise decide which repository the
+ * fixture touches and who commits to it. Later `overrides` win, so a caller may
+ * still pin GIT_AUTHOR_DATE or an identity.
  */
 export function gitFixtureEnv(
   overrides: GitFixtureEnvOverrides = {}
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) if (key.startsWith("GIT_")) delete env[key];
 
   // Neither the host's ~/.gitconfig nor /etc/gitconfig is readable from here.
   env.GIT_CONFIG_GLOBAL = "/dev/null";
