@@ -266,6 +266,27 @@ test("buildInitiatorCausalityTreeV3 attributes downstream trackers to their orig
   );
 });
 
+test("buildInitiatorCausalityTreeV3 shows delivered requests only and carries no per-entity blocked count", () => {
+  const arm = makeSampleArm();
+  const without = buildInitiatorCausalityTreeV3(arm);
+  const thirdParty = arm.network.find((r) => r.thirdParty && !r.shields.blocked);
+  assert.ok(thirdParty);
+  arm.network.push({
+    ...structuredClone(thirdParty),
+    id: 900,
+    url: `${thirdParty.url}?blocked=1`,
+    shields: { ...thirdParty.shields, matched: true, blocked: true }
+  });
+  const withBlocked = buildInitiatorCausalityTreeV3(arm);
+  // A blocked request was never sent, so the tree is the same without it.
+  assert.deepEqual(withBlocked, without);
+  for (const root of withBlocked) {
+    for (const entity of root.entities) {
+      assert.deepEqual(Object.keys(entity).sort(), ["category", "domains", "entity", "parentOrg", "requests", "trackingRequests"]);
+    }
+  }
+});
+
 test("buildPhaseTimelineV3 breaks down first-party, third-party, tracking, and beacon counts per phase", () => {
   const timeline = buildPhaseTimelineV3(makeSampleArm());
   assert.equal(timeline.length, 3);

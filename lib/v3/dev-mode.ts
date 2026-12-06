@@ -21,7 +21,6 @@ export type CausalityEntityNodeV3 = {
   category: ServiceCategoryV3;
   requests: number;
   trackingRequests: number;
-  shieldsBlocked: number;
   domains: string[];
 };
 
@@ -146,7 +145,6 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
           category: ServiceCategoryV3;
           requests: number;
           trackingRequests: number;
-          shieldsBlocked: number;
           domains: Set<string>;
         }
       >;
@@ -234,14 +232,12 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
         category,
         requests: 0,
         trackingRequests: 0,
-        shieldsBlocked: 0,
         domains: new Set()
       };
       root.entityMap.set(entityName, ent);
     }
     ent.requests += 1;
     if (isTracking) ent.trackingRequests += 1;
-    if (req.shields.blocked) ent.shieldsBlocked += 1;
     ent.domains.add(req.domain);
   }
 
@@ -254,7 +250,6 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
           category: e.category,
           requests: e.requests,
           trackingRequests: e.trackingRequests,
-          shieldsBlocked: e.shieldsBlocked,
           domains: [...e.domains].sort()
         }))
         .sort((a, b) => b.requests - a.requests || a.entity.localeCompare(b.entity));
