@@ -779,3 +779,79 @@ test("regression gate exits 0 on a cookies-only comparability gap while exiting 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("sbl diff refuses a --format value it cannot write, in the scan command's words", async () => {
+  // diff used to keep Markdown for any value it did not know and exit 0, so a
+  // typo in a CI step handed a JSON or SARIF reader Markdown with no error.
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-cli-diff-format-"));
+  try {
+    const beforePath = path.join(dir, "before.json");
+    const afterPath = path.join(dir, "after.json");
+    for (const [file, reportId] of [
+      [beforePath, "20261206-f0000000000000000000000000000001"],
+      [afterPath, "20261206-f0000000000000000000000000000002"]
+    ]) {
+      const report = makeFixtureReport({ reportId, domain: "shop.example", thirdPartyDomains: 3, darkPatternScore: 0 });
+      await writeFile(file, JSON.stringify(report), "utf8");
+    }
+    const run = async (argv: string[]) => {
+      let stdout = "";
+      let stderr = "";
+      let scanned = false;
+      const code = await runSblCli(argv, {
+        scanImpl: async () => {
+          scanned = true;
+          throw new Error("an invocation error must stop before the scan");
+        },
+        closeBrowserImpl: async () => {},
+        stdout: (s) => {
+          stdout += s;
+        },
+        stderr: (s) => {
+          stderr += s;
+        }
+      });
+      return { code, stdout, stderr, scanned };
+    };
+
+    const scanTypo = await run(["scan", "https://shop.example/", "--format", "sarf"]);
+    const expected = "Invalid --format value: sarf (expected json, markdown, or sarif)\n";
+    assert.deepEqual(scanTypo, { code: 1, stdout: "", stderr: expected, scanned: false });
+    for (const argv of [
+      ["diff", beforePath, afterPath, "--format", "sarf"],
+      ["diff", beforePath, afterPath, "--format", "sarf", "--fail-on-regression"]
+    ]) {
+      assert.deepEqual(await run(argv), { code: 1, stdout: "", stderr: expected, scanned: false }, argv.join(" "));
+    }
+    // A flag in the value's place is a value it cannot write, not a format
+    // to skip: diff used to swallow --fail-on-regression here and pass.
+    assert.deepEqual(await run(["diff", beforePath, afterPath, "--format", "--fail-on-regression"]), {
+      code: 1,
+      stdout: "",
+      stderr: "Invalid --format value: --fail-on-regression (expected json, markdown, or sarif)\n",
+      scanned: false
+    });
+
+    // --format with nothing after it is an option the command cannot read, in
+    // both commands alike.
+    for (const argv of [
+      ["scan", "https://shop.example/", "--format"],
+      ["diff", beforePath, afterPath, "--format"]
+    ]) {
+      assert.deepEqual(await run(argv), { code: 1, stdout: "", stderr: "Unknown option: --format\n", scanned: false }, argv.join(" "));
+    }
+
+    // Each value it can write still writes that format.
+    const json = await run(["diff", beforePath, afterPath, "--format", "json"]);
+    assert.equal(json.code, 0, json.stderr);
+    assert.equal(JSON.parse(json.stdout).currentReportId, "20261206-f0000000000000000000000000000002");
+    const sarif = await run(["diff", beforePath, afterPath, "--format", "sarif"]);
+    assert.equal(sarif.code, 0, sarif.stderr);
+    assert.equal(JSON.parse(sarif.stdout).version, "2.1.0");
+    const markdown = await run(["diff", beforePath, afterPath, "--format", "markdown"]);
+    assert.equal(markdown.code, 0, markdown.stderr);
+    assertPageMatchV3(markdown.stdout, /Baseline Diff/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

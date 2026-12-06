@@ -34,6 +34,15 @@ import { diffToSarifV3, reportToSarifV3 } from "./sarif";
 
 export type CliOutputFormatV3 = "json" | "markdown" | "sarif";
 
+function isCliOutputFormatV3(value: string): value is CliOutputFormatV3 {
+  return value === "json" || value === "markdown" || value === "sarif";
+}
+
+// scan and diff refuse a --format value they cannot write in the same words.
+function invalidFormatMessageV3(value: string): string {
+  return `Invalid --format value: ${value} (expected json, markdown, or sarif)\n`;
+}
+
 export function formatInvalidFailOnRulesStderrV3(invalidRules: readonly PolicyGateViolationV3[]): string {
   const lines = [`\nInvalid --fail-on ${invalidRules.length === 1 ? "rule" : "rules"}:\n`];
   for (const v of invalidRules) {
@@ -169,8 +178,8 @@ async function handleScanCommand(
       }
     } else if (flag === "--format" && args[i + 1]) {
       const val = args[++i];
-      if (val !== "json" && val !== "markdown" && val !== "sarif") {
-        err(`Invalid --format value: ${val} (expected json, markdown, or sarif)\n`);
+      if (!isCliOutputFormatV3(val)) {
+        err(invalidFormatMessageV3(val));
         return 1;
       }
       format = val;
@@ -324,7 +333,11 @@ async function handleDiffCommand(
     const flag = args[i];
     if (flag === "--format" && args[i + 1]) {
       const val = args[++i];
-      if (val === "json" || val === "markdown" || val === "sarif") format = val;
+      if (!isCliOutputFormatV3(val)) {
+        err(invalidFormatMessageV3(val));
+        return 1;
+      }
+      format = val;
     } else if (flag === "--output" && args[i + 1]) {
       outputPath = args[++i];
     } else if (flag === "--fail-on-regression") {
