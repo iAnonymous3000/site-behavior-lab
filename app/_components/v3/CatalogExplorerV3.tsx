@@ -249,7 +249,7 @@ export function CatalogExplorerV3({
               </table>
             </div>
           ) : (
-            !isResolvingVendor && (
+            !isResolvingVendor && !lookupError && (
               <div className={styles.emptyState}>
                 No indexed sites currently contact {selectedVendors.join(", ")}.
               </div>
