@@ -30,7 +30,7 @@ const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const exactKeys = (value, keys) => record(value) && JSON.stringify(Object.keys(value)) === JSON.stringify(keys);
 const runId = (value) => Number.isSafeInteger(value) && value > 0;
-const imagePattern = new RegExp(`^${IMAGE_REPOSITORY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}@sha256:[0-9a-f]{64}$`);
+const imagePattern = new RegExp(`^${RegExp.escape(IMAGE_REPOSITORY)}@sha256:[0-9a-f]{64}$`);
 
 /** A run id or attempt read from the environment: a positive integer, or a refusal naming the variable. */
 export function positiveInteger(value, name) {

@@ -89,13 +89,13 @@ async function assertReceiptFollowingCitation(root: string): Promise<void> {
   // Ongoing work always has a home, in either state.
   assert.equal((changelog.match(/^## Unreleased$/gm) ?? []).length, 1);
   const datedForVersion = new RegExp(
-    `^## \\[?${policy.version.replace(/\./g, "\\.")}\\]?\\s+-\\s*(\\d{4}-\\d{2}-\\d{2})$`,
+    `^## \\[?${RegExp.escape(policy.version)}\\]?\\s+-\\s*(\\d{4}-\\d{2}-\\d{2})$`,
     "m"
   );
   if (policy.status === "released") {
     // The bracketed form is the only one the tag ceremony in release.yml reads.
     const dated = changelog.match(
-      new RegExp(`^## \\[${policy.version.replace(/\./g, "\\.")}\\] - (\\d{4}-\\d{2}-\\d{2})$`, "m")
+      new RegExp(`^## \\[${RegExp.escape(policy.version)}\\] - (\\d{4}-\\d{2}-\\d{2})$`, "m")
     );
     assert.notEqual(dated, null, "a released changelog must carry its dated section as `## [version] - date`");
     assert.equal(dated![1], policy.releaseDate);
@@ -186,7 +186,7 @@ test("repository metadata truthfully describes the governed 0.x and exact 1.0 li
   // the most recent archived receipt, so no release has to edit this test.
   const citedVersion = /^version:\s*["']?([^"'\s]+)["']?\s*$/m.exec(await source("CITATION.cff"))?.[1];
   assert.ok(citedVersion, "CITATION.cff must name one version");
-  const escapedCited = citedVersion.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapedCited = RegExp.escape(citedVersion);
   assert.match(
     releaseGuide,
     new RegExp(
@@ -574,7 +574,7 @@ process.stdout.write(JSON.stringify([{
     assert.notEqual(npmPresent.status, 0, presentNpm);
     assert.match(
       npmPresent.stderr,
-      new RegExp(`must not ship a package manager; npm answered with ${presentNpm.replaceAll(".", "\\.")}`)
+      new RegExp(`must not ship a package manager; npm answered with ${RegExp.escape(presentNpm)}`)
     );
   }
 
@@ -954,7 +954,7 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
     "artifact.json:1048576",
     "artifact.zip:1048576"
   ]) {
-    assert.match(prepare, new RegExp(bound.replace(".", "\\.")));
+    assert.match(prepare, new RegExp(RegExp.escape(bound)));
   }
   const freezeArtifactMetadataGuard = prepare.indexOf(
     "value.size_in_bytes <= 1024 * 1024"

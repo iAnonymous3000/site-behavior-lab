@@ -216,7 +216,7 @@ function exportedNames(fileName: string, source: string): string[] {
   return names;
 }
 
-const asWord = (name: string): RegExp => new RegExp(`(?<![A-Za-z0-9_$])${name.replace(/[$]/g, "\\$&")}(?![A-Za-z0-9_$])`);
+const asWord = (name: string): RegExp => new RegExp(`(?<![A-Za-z0-9_$])${RegExp.escape(name)}(?![A-Za-z0-9_$])`);
 
 /** What a file names of the seam that it may not: the seam by any spelling, or an export of either seam module. */
 function seamNamesIn(file: string, source: string, exports: readonly string[]): string[] {

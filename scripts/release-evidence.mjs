@@ -292,7 +292,7 @@ async function releaseMetadata(root) {
   if (unreleasedSections.length !== 1) {
     throw new Error("Release policy requires one explicit Unreleased changelog section");
   }
-  const escapedVersion = policy.version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapedVersion = RegExp.escape(policy.version);
   // Any dated heading for this version, bracketed or not, is a release claim.
   const datedSections = [
     ...changelog.matchAll(new RegExp(`^## \\[?${escapedVersion}\\]?\\s+-\\s*([0-9]{4}-[0-9]{2}-[0-9]{2})\\s*$`, "gm"))

@@ -1396,7 +1396,7 @@ async function assertStaticRouteBudgets(htmlPath, { label, maxHtmlBytes, maxInit
     } catch {
       fail(`${label} emitted an invalid initial script URL: ${source}`);
     }
-    const relative = pathname.replace(/^\/+/, "").replace(new RegExp(`^${escapeRegex(basePath.replace(/^\/+/, ""))}/`), "");
+    const relative = pathname.replace(/^\/+/, "").replace(new RegExp(`^${RegExp.escape(basePath.replace(/^\/+/, ""))}/`), "");
     const assetPath = path.join(outDir, relative);
     const asset = await readFile(assetPath);
     compressedBytes += gzipSync(asset, { level: 9 }).byteLength;
@@ -1454,10 +1454,6 @@ async function assertStaticExportSize() {
     `static export is ${(total.bytes / 1024 / 1024).toFixed(1)} MiB of ${(STATIC_EXPORT_MAX_BYTES / 1024 / 1024).toFixed(0)} MiB ` +
       `in ${total.fileCount} files, largest file ${total.largestFileBytes} bytes`
   );
-}
-
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 async function assertStaticSeoContract(manifest, firstReport, corrections) {
@@ -1620,7 +1616,7 @@ function assertCanonicalAndSocialUrl(html, expectedUrl, label) {
 }
 
 function metaContent(html, attribute, value) {
-  const escapedValue = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapedValue = RegExp.escape(value);
   const match = html.match(new RegExp(`<meta ${attribute}="${escapedValue}" content="([^"]*)"`));
   return match ? decodeHtmlAttribute(match[1]) : null;
 }

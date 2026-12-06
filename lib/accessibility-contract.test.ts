@@ -383,7 +383,7 @@ function forcedColorsOutlineSelectors(css: string): Array<[string, number]> {
 /** Offsets of rules whose selector list contains exactly `selector` and which declare `outline: none`. */
 function outlineNoneDeclarationIndexes(css: string, selector: string): number[] {
   const indexes: number[] = [];
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = RegExp.escape(selector);
   const rule = new RegExp(`(?:^|[,{}])\\s*${escaped}\\s*(?:,[^{}]*)?\\{([^{}]*)\\}`, "g");
   let match: RegExpExecArray | null;
   while ((match = rule.exec(css)) !== null) {
@@ -707,7 +707,7 @@ test("every className token rendered by app code has a matching CSS rule", () =>
     // A trailing hyphen is the static half of an interpolated modifier (`tone-${x}`).
     .filter((token) => !token.endsWith("-"))
     .filter((token) => !INTENTIONALLY_UNSTYLED_CLASS_NAMES.has(token))
-    .filter((token) => !new RegExp(`\\.${token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s,{:.>~+)]`).test(cssFiles))
+    .filter((token) => !new RegExp(`\\.${RegExp.escape(token)}[\\s,{:.>~+)]`).test(cssFiles))
     .sort();
 
   assert.deepEqual(

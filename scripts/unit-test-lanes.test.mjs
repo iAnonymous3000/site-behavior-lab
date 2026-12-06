@@ -572,7 +572,7 @@ for (const [cut, lane] of [
     const { status, output, finished } = await runFixture(t, { cut: [cut] });
     assert.notEqual(status, 0, output);
     assert.ok(finished.includes(cut), `${cut} must have run`);
-    assert.match(output, new RegExp(`${lane.replace(/[()]/g, "\\$&")} exited 0 but did not pass`));
+    assert.match(output, new RegExp(`${RegExp.escape(lane)} exited 0 but did not pass`));
     assert.match(output, new RegExp(`One of its files ended without the summary .*: \\.unit-test-dist/lib/${cut}\\.test\\.js\\.`));
     if (cut === "p2") {
       assert.ok(!finished.includes("s1") && !finished.includes("s2"), "no serial test may start after a cut");
@@ -652,7 +652,7 @@ test("the investigation stage passes when every named suite reports, under the l
   const plain = output.replace(/\x1b\[[0-9;]*m/g, "");
   for (const name of ["one", "two", "three"]) assert.match(plain, new RegExp(`^✔ ${name} \\(`, "m"), name);
   assert.match(plain, /Investigation lane \(3 files\) passed/);
-  assert.match(plain, new RegExp(TEST_BOUND_FLAGS.map((flag) => flag.replace(/[-=]/g, "\\$&")).join('","')), "the suites ran without the lanes' bounds");
+  assert.match(plain, new RegExp(TEST_BOUND_FLAGS.map((flag) => RegExp.escape(flag)).join('","')), "the suites ran without the lanes' bounds");
 });
 
 test("the investigation stage fails when one named suite is missing, though node --test exits 0", async (t) => {

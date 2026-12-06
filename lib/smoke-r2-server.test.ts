@@ -43,7 +43,7 @@ test("Docker smoke R2 endpoint supports conditional writes, list, metadata readb
     assert.equal((await fetch(objectUrl, { method: "PUT", headers: { "if-none-match": "*" }, body: "x" })).status, 412);
 
     const listed = await fetch(`${endpoint}?list-type=2&prefix=reports%2F`).then((response) => response.text());
-    assert.match(listed, new RegExp(`<Key>${key.replaceAll(".", "\\.")}</Key>`));
+    assert.match(listed, new RegExp(`<Key>${RegExp.escape(key)}</Key>`));
 
     const head = await fetch(objectUrl, { method: "HEAD" });
     assert.equal(head.status, 200);

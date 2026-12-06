@@ -117,7 +117,7 @@ test("report social-card attribution names the observed site and UTC scan date",
   const og = loadOgReportCardModule();
   const view = stableOverLimitShieldsView();
   const attribution = og.buildReportCardAttribution(view);
-  assert.match(attribution, new RegExp(`^${view.domain.replace(".", "\\.")} · latest visit `));
+  assert.match(attribution, new RegExp(`^${RegExp.escape(view.domain)} · latest visit `));
   assert.doesNotMatch(attribution, /date not recorded/);
 
   const withoutDate = structuredClone(view);
