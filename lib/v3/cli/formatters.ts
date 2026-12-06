@@ -652,10 +652,14 @@ export function verifyReportV3Json(
         manifestMatched = false;
         issues.push("Manifest JSON does not contain a reports array.");
       } else {
-        const entry = manifestRows.find((e) => e.reportId === parsed.reportId);
+        // Only an id the report carries can be looked up, and only an entry with
+        // that same id matches: a missing id on either side never matches. The
+        // report may not be an object at all, which the schema issues name.
+        const lookupId = typeof parsed?.reportId === "string" && parsed.reportId !== "" ? parsed.reportId : null;
+        const entry = lookupId === null ? undefined : manifestRows.find((e) => e.reportId === lookupId);
         if (!entry) {
           manifestMatched = false;
-          issues.push(`Report ${parsed.reportId ?? "(missing id)"} was not found in the supplied manifest.`);
+          issues.push(`Report ${lookupId ?? "(missing id)"} was not found in the supplied manifest.`);
         } else {
           const entryHash = typeof entry.sha256 === "string" ? entry.sha256.trim().toLowerCase() : "";
           const byteLen = Buffer.byteLength(rawJson, "utf8");

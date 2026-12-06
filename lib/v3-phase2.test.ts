@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
+import { runSblCli } from "./v3/cli/index";
 import {
   buildVendorFootprintFromSnapshotV3,
   filterStaticCorpusSnapshotV3,
@@ -1138,6 +1139,67 @@ test("sbl verify supports external --expected-sha256 and --manifest integrity ch
   const failManifest = verifyReportV3Json(raw, { manifestJson: badManifest });
   assert.equal(failManifest.ok, false);
   assert.equal(failManifest.manifestMatched, false);
+});
+
+const MANIFEST_MISSING_ID_ISSUE = "Report (missing id) was not found in the supplied manifest.";
+
+async function verifyWithManifestThroughCli(raw: string, manifestJson: string) {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-verify-manifest-id-"));
+  try {
+    const reportPath = path.join(dir, "report.json");
+    const manifestPath = path.join(dir, "manifest.json");
+    await writeFile(reportPath, raw, "utf8");
+    await writeFile(manifestPath, manifestJson, "utf8");
+    let stdout = "";
+    let stderr = "";
+    const code = await runSblCli(["verify", reportPath, "--manifest", manifestPath, "--json"], {
+      stdout: (s) => {
+        stdout += s;
+      },
+      stderr: (s) => {
+        stderr += s;
+      }
+    });
+    assert.equal(stderr, "");
+    return { code, result: JSON.parse(stdout) as ReturnType<typeof verifyReportV3Json> };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("sbl verify blames a report that is not an object, not the valid manifest beside it", async () => {
+  // Reading an id off null used to throw inside the manifest check, whose
+  // catch reported the valid manifest as invalid JSON.
+  const validManifest = JSON.stringify({
+    reports: [{ reportId: "20261206-11112222333344445555666677778888", sha256: "0".repeat(64) }]
+  });
+  const { code, result } = await verifyWithManifestThroughCli("null", validManifest);
+  assert.equal(code, 2);
+  assert.equal(result.ok, false);
+  assert.equal(result.reportId, null);
+  assert.equal(result.manifestMatched, false);
+  assert.deepEqual(result.issues, ["report must be an object", MANIFEST_MISSING_ID_ISSUE]);
+});
+
+test("sbl verify never matches a report with no id to a manifest entry with none", async () => {
+  // A missing id on both sides used to compare equal, so an empty report
+  // matched an entry with no id that carried the file's own digest.
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  for (const [raw, entryId] of [
+    ["{}", undefined],
+    ["{}", ""],
+    [JSON.stringify({ reportId: "" }), ""],
+    [JSON.stringify({ reportId: "" }), undefined]
+  ] as const) {
+    const entry = entryId === undefined ? { sha256: sha(raw) } : { reportId: entryId, sha256: sha(raw) };
+    const label = `${raw} against ${JSON.stringify(entry)}`;
+    const { code, result } = await verifyWithManifestThroughCli(raw, JSON.stringify({ reports: [entry] }));
+    assert.equal(code, 2, label);
+    assert.equal(result.ok, false, label);
+    assert.equal(result.manifestMatched, false, label);
+    assert.ok(result.issues.includes(MANIFEST_MISSING_ID_ISSUE), `${label}: ${result.issues.join("; ")}`);
+    assert.ok(!result.issues.some((issue) => issue.startsWith("Invalid manifest JSON")), label);
+  }
 });
 
 test("shared static corpus snapshot filter and vendor footprint builder stay deterministic", () => {
