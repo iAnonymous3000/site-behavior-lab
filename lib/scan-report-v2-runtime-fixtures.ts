@@ -10,7 +10,6 @@ import {
 import type { ScanRunV2R2 } from "./scan-report-v2-r2";
 import { DETECTOR_IDS } from "./scan-report-v2";
 import type { ScanResult } from "./types";
-import { makeScanRunV2R2 } from "./scan-report-v2-r2-fixtures";
 
 export function scanMeasurementEnvelopeWithR2Run(
   source: ScanRunV2R2,
@@ -82,41 +81,6 @@ export function scanMeasurementEnvelopeWithR2Run(
       shieldsMode: nodeShieldsMode(run.conditions.shields)
     },
     screenshot
-  };
-  return createNodeScanMeasurementEnvelope(result, measurement);
-}
-
-/** Explicit envelope adapter for v1-only orchestration tests. */
-export function testMeasurementEnvelopeForResult(result: ScanResult): NodeScanMeasurementEnvelope {
-  const template = scanMeasurementEnvelopeWithR2Run(makeScanRunV2R2());
-  const measurement = structuredClone(template.measurement) as NodeScanMeasurement;
-  measurement.measurement.qualityFacts.status = result.summary.status;
-  measurement.emissionInputs = {
-    ...measurement.emissionInputs,
-    startedAt: result.conditions.scannedAt,
-    requestedUrl: result.conditions.requestedUrl,
-    observedUrl: result.conditions.finalUrl,
-    conditions: {
-      ...measurement.emissionInputs.conditions,
-      gpc: result.conditions.gpcEnabled,
-      shields: result.conditions.shieldsMode ?? "classification",
-      consent: result.conditions.consentMode,
-      device: {
-        kind: result.conditions.viewport.isMobile ? "mobile" : "desktop",
-        viewport: { ...result.conditions.viewport }
-      },
-      locale: result.conditions.locale,
-      language: result.conditions.language,
-      timezone: result.conditions.timezone,
-      egress: { label: result.conditions.scannerEgress },
-      browser: { name: "chromium", version: result.conditions.chromiumVersion },
-      headless: result.conditions.headless,
-      automation: result.conditions.automation
-    },
-    pageTitle: result.summary.pageTitle,
-    durationMs: result.summary.durationMs,
-    warnings: [...result.warnings],
-    screenshot: result.screenshot
   };
   return createNodeScanMeasurementEnvelope(result, measurement);
 }
