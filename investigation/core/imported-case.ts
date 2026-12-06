@@ -108,8 +108,6 @@ export type ImportedRow = RowBase &
     | Readonly<{ topic: "calls-in-executed-ranges"; api: string; script: ScriptRef | null; calls: number; inside: number; ranges: readonly (readonly [number, number, number])[]; joined: readonly string[] }>
   );
 
-export type RowTopic = ImportedRow["topic"];
-
 /** What the adapter that read the run says it accepts. It is recorded on the case it made. */
 export type AdapterIdentity = Readonly<{
   name: string;

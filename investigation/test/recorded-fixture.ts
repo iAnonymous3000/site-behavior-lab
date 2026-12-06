@@ -208,8 +208,6 @@ const controlObserve = () =>
     )
   );
 
-export const ATTEMPT_RUNS = ["plain-1", "probed-1", "saved-1", "cover-1", "logged-1", "probed-2"] as const;
-
 export const plan = (over: Partial<CapturePlan> = {}): CapturePlan => ({
   recorderRelease: RECORDER.release,
   provenancePath: null,

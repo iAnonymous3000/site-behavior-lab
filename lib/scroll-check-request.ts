@@ -8,15 +8,6 @@
 /** The value of a scan body's `check` field that asks for the after-scrolling check. */
 export const SCROLL_CHECK_REQUEST_VALUE = "scroll";
 
-/** A check named beside a comparison or an inspection. */
-export const SCROLL_CHECK_SINGLE_ONLY_REFUSAL = "A check after scrolling runs on a single scan only.";
-
-/**
- * A `check` field with any other value. Drafted for the owner's review: the
- * brief names no sentence for it.
- */
-export const SCROLL_CHECK_UNKNOWN_REFUSAL = "The only check a scan can ask for is the after-scrolling check.";
-
 /**
  * While the scanner admits scans as durable jobs, whose exact-keyed admission
  * commitment has no place for a check. The browser says it before minting an
@@ -25,12 +16,6 @@ export const SCROLL_CHECK_UNKNOWN_REFUSAL = "The only check a scan can ask for i
  */
 export const SCROLL_CHECK_DURABLE_REFUSAL =
   "This deployment queues scans, and an after-scrolling check cannot run from the queue.";
-
-/** From a scanner that writes version 1 reports, which have no immediate-only block to carry a check. */
-export const SCROLL_CHECK_V1_PRODUCER_REFUSAL = "This deployment's scanner cannot carry an after-scrolling check.";
-
-/** One check already holds the container's check slot (owner call 3). */
-export const SCROLL_CHECK_BUSY_REFUSAL = "Another after-scrolling check is running; try again in a minute.";
 
 /**
  * Whether a scan request body names a check at all, whatever its value: the

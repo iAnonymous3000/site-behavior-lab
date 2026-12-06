@@ -753,36 +753,6 @@ export class D1ReportIndexStoreV3 {
   }
 }
 
-/** Adapter wrapping Cloudflare Workers D1Database into SqlExecutorV3. */
-export function wrapCloudflareD1(d1: {
-  exec(sql: string): Promise<unknown>;
-  prepare(sql: string): {
-    bind(...values: unknown[]): {
-      run(): Promise<{ meta?: { changes?: number } }>;
-      all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
-      first<T = Record<string, unknown>>(): Promise<T | null>;
-    };
-  };
-}): SqlExecutorV3 {
-  return {
-    supportsTransactions: false,
-    async exec(sql: string) {
-      await d1.exec(sql);
-    },
-    async run(sql: string, params: readonly unknown[] = []) {
-      const res = await d1.prepare(sql).bind(...params).run();
-      return { changes: Number(res.meta?.changes ?? 0) };
-    },
-    async all<T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) {
-      const res = await d1.prepare(sql).bind(...params).all<T>();
-      return res.results ?? [];
-    },
-    async first<T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) {
-      return await d1.prepare(sql).bind(...params).first<T>();
-    }
-  };
-}
-
 /**
  * Cloudflare D1 HTTP REST executor for Node containers and CI workers that do
  * not hold an in-isolate Workers D1 binding. Uses the official `/d1/database/:id/query`

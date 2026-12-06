@@ -425,4 +425,3 @@ export function useScanRuntime({
   };
 }
 
-export type ScanRuntimeController = ReturnType<typeof useScanRuntime>;

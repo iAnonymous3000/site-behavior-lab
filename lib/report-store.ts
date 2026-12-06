@@ -814,11 +814,6 @@ export function reportStoreStatus(): ReportStoreStatus {
   };
 }
 
-/** Construct the configured backend without performing IO; throws on bad config. */
-export function assertReportStoreAvailable(): void {
-  resolveReportStoreBackend();
-}
-
 const PUBLICATION_MANIFEST_KEYS = new Set<keyof ScanReportPublicationManifest>([
   "manifestVersion",
   "reportId",

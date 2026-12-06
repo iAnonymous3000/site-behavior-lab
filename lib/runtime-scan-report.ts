@@ -1,6 +1,5 @@
 import { BUILD_COMMIT_ENV, recordedBuildCommit } from "./build-provenance";
 import { CONSENT_VERIFICATION_ENV } from "./consent-verification";
-import { PublicScanError } from "./public-errors";
 import { resolveScannerEgressRegion } from "./scanner-egress";
 import type { EphemeralComparisonReportR2, EphemeralSingleReportR2 } from "./scan-report-v2-r2";
 import type {
@@ -15,7 +14,6 @@ import type {
  */
 export type EphemeralScanReportR2 = EphemeralSingleReportR2 | EphemeralComparisonReportR2;
 export type RuntimeScanReport = ScanReport | EphemeralScanReportR2;
-export type RuntimeReportSaver = <T extends RuntimeScanReport>(report: T) => Promise<T>;
 export type RuntimeScanJobStatusResponse = Omit<ScanJobStatusResponse, "report"> & {
   report?: RuntimeScanReport;
 };
@@ -71,18 +69,3 @@ export function publicR2ReportsReadiness(env: NodeJS.ProcessEnv = process.env): 
     : { status: "misconfigured", issues };
 }
 
-/**
- * Resolve the runtime producer once, before a scan is admitted. A requested
- * but unready r2 producer is an outage, never permission to emit v1 instead.
- */
-export function requireRuntimeScanReportMode(
-  env: NodeJS.ProcessEnv = process.env
-): "v1" | "r2" {
-  const readiness = publicR2ReportsReadiness(env);
-  if (readiness.status === "disabled") return "v1";
-  if (readiness.status === "enabled") return "r2";
-  throw new PublicScanError(
-    `Public r2 report production is misconfigured: ${readiness.issues.join(" ")}`,
-    503
-  );
-}
