@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
@@ -126,6 +126,35 @@ test("host git configuration cannot reach a fixture repository", () => {
     runFixtureGit(root, ["log", "-1", "--format=%an <%ae>"]).trim(),
     "Fixture <fixture@sitebehavior.invalid>"
   );
+});
+
+test("a GIT_ variable in the caller's shell cannot reach a fixture repository", () => {
+  const root = fixtureDir("shell-identity");
+  const shell = {
+    GIT_AUTHOR_NAME: "Shell Author",
+    GIT_AUTHOR_EMAIL: "author@example.invalid",
+    GIT_COMMITTER_NAME: "Shell Committer",
+    GIT_COMMITTER_EMAIL: "committer@example.invalid",
+    GIT_DIR: path.join(ROOT, "not-the-fixture")
+  };
+  const saved = Object.fromEntries(Object.keys(shell).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, shell);
+  try {
+    initFixtureRepo(root, { name: "Fixture", email: "fixture@sitebehavior.invalid" });
+    writeFileSync(path.join(root, "tracked.txt"), "fixture source\n");
+    runFixtureGit(root, ["add", "--all"]);
+    runFixtureGit(root, ["commit", "-q", "-m", "fixture"]);
+    assert.equal(
+      runFixtureGit(root, ["log", "-1", "--format=%an <%ae> / %cn <%ce>"]).trim(),
+      "Fixture <fixture@sitebehavior.invalid> / Fixture <fixture@sitebehavior.invalid>"
+    );
+    assert.equal(existsSync(path.join(root, ".git")), true);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test("callers may still pin a deterministic commit timestamp", () => {
