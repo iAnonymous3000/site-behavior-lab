@@ -21,7 +21,6 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { deflateRawSync, gzipSync } from "node:zlib";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type VerifierLib = Record<string, (...args: any[]) => any>;
 const nativeImport = new Function("specifier", "return import(specifier)") as (
   specifier: string

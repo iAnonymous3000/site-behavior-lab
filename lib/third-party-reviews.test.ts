@@ -3,7 +3,6 @@ import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ScriptExports = Record<string, (...args: any[]) => any>;
 const nativeImport = new Function("specifier", "return import(specifier)") as (
   specifier: string

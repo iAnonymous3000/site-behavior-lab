@@ -6,7 +6,6 @@ import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type ScriptExports = Record<string, (...args: any[]) => any>;
 const nativeImport = new Function("specifier", "return import(specifier)") as (
   specifier: string
@@ -26,7 +25,6 @@ const LAYERS = [`sha256:${"c".repeat(64)}`, `sha256:${"d".repeat(64)}`];
 
 // Deliberately loose: tests mutate the raw scanner JSON across mutually
 // exclusive result shapes to exercise the runtime validator.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function fixture(): any {
   const trivyReport = {
     SchemaVersion: 2,
@@ -122,14 +120,12 @@ test("container inventory is deterministic and excludes raw Trivy scan noise", a
   secondInputs.trivyReport.Metadata.RepoTags = ["ignored:tag"];
   secondInputs.trivyReport.Results.reverse();
   const osResult = secondInputs.trivyReport.Results.find(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (result: any) => result.Class === "os-pkgs"
   );
   assert.ok(osResult && "Packages" in osResult);
   osResult.Packages.reverse();
   osResult.Packages[1].Licenses.reverse();
   const licenseResult = secondInputs.trivyReport.Results.find(
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (result: any) => result.Class === "license"
   );
   assert.ok(licenseResult && "Licenses" in licenseResult);
@@ -207,7 +203,6 @@ test("container inventory fails closed on missing, duplicate, malformed, or non-
     [
       (input) => {
         const result = input.trivyReport.Results.find(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           (candidate: any) => candidate.Class === "os-pkgs"
         );
         assert.ok(result && "Packages" in result);
@@ -218,7 +213,6 @@ test("container inventory fails closed on missing, duplicate, malformed, or non-
     [
       (input) => {
         const result = input.trivyReport.Results.find(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           (candidate: any) => candidate.Class === "os-pkgs"
         );
         assert.ok(result && "Packages" in result);
@@ -229,7 +223,6 @@ test("container inventory fails closed on missing, duplicate, malformed, or non-
     [
       (input) => {
         const result = input.trivyReport.Results.find(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           (candidate: any) => candidate.Class === "os-pkgs"
         );
         assert.ok(result && "Packages" in result);
@@ -260,7 +253,6 @@ test("container inventory fails closed on missing, duplicate, malformed, or non-
     [
       (input) => {
         input.trivyReport.Results = input.trivyReport.Results.filter(
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           (candidate: any) => candidate.Class !== "license"
         );
       },
@@ -287,7 +279,6 @@ test("package evidence and package-set digests change on material package drift"
   for (const field of ["Version", "Arch", "SrcName", "SrcVersion", "Licenses"] as const) {
     const changedInputs = fixture();
     const result = changedInputs.trivyReport.Results.find(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (candidate: any) => candidate.Class === "os-pkgs"
     );
     assert.ok(result && "Packages" in result);
