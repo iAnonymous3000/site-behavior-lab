@@ -12,30 +12,65 @@ function source(file: string): string {
 }
 
 /**
- * Every route component that renders the page shell itself, rather than being
- * composed into one by a parent. `/directory/` and `/directory/page/[page]/`
- * both delegate to `directory-index.tsx`, so that file stands for both.
+ * Every page file under app/ renders the page shell itself, except those
+ * listed here. A walk finds the pages, so a new route is checked the day it
+ * is added; only an exception has to be written down.
  *
- * `app/reports/[id]/print/page.tsx` is deliberately absent: it is the
- * container-only printable rendering, has no navigation by design, and
- * `lib/print-route-contract.test.ts` owns its arrangement.
+ * These pages hand their whole body to one component, which renders the shell
+ * instead. `/directory/` and `/directory/page/[page]/` both delegate to
+ * `directory-index.tsx`.
  */
-const ROUTE_FILES_WITH_OWN_CHROME = [
-  "app/site-behavior-app.tsx",
-  "app/reports/[id]/saved-report-client.tsx",
-  "app/about/page.tsx",
-  "app/catalog/page.tsx",
-  "app/categories/[category]/page.tsx",
-  "app/corrections/page.tsx",
-  "app/directory/directory-index.tsx",
-  "app/glossary/page.tsx",
-  "app/methodology/page.tsx",
-  "app/not-found.tsx",
-  "app/privacy/page.tsx",
-  "app/security/page.tsx",
-  "app/sites/[domain]/page.tsx",
-  "app/status/page.tsx"
-];
+const PAGES_DELEGATING_THE_SHELL: Readonly<Record<string, { component: string; element: string }>> = {
+  "app/page.tsx": { component: "app/site-behavior-app.tsx", element: "<SiteBehaviorApp" },
+  "app/reports/[id]/page.tsx": { component: "app/reports/[id]/saved-report-client.tsx", element: "<SavedReportClient" },
+  "app/directory/page.tsx": { component: "app/directory/directory-index.tsx", element: "<DirectoryIndex" },
+  "app/directory/page/[page]/page.tsx": { component: "app/directory/directory-index.tsx", element: "<DirectoryIndex" }
+};
+
+/**
+ * `app/reports/[id]/print/page.tsx` is the container-only printable rendering,
+ * has no navigation by design, and `lib/print-route-contract.test.ts` owns its
+ * arrangement.
+ */
+const PAGES_WITHOUT_THE_SHELL = ["app/reports/[id]/print/page.tsx"];
+
+/** Route files that are not page files but render the shell themselves. */
+const OTHER_ROUTE_FILES_WITH_OWN_CHROME = ["app/not-found.tsx"];
+
+function pageFiles(directory: string): string[] {
+  const found: string[] = [];
+  for (const entry of readdirSync(path.join(root, directory), { withFileTypes: true })) {
+    const relative = `${directory}/${entry.name}`;
+    if (entry.isDirectory()) found.push(...pageFiles(relative));
+    else if (/^page\.(?:tsx|ts|jsx|js|mdx)$/.test(entry.name)) found.push(relative);
+  }
+  return found.sort();
+}
+
+/**
+ * Every route component that renders the page shell itself: each page file,
+ * or the component a delegating page renders, plus the not-found route.
+ */
+function routeFilesWithOwnChrome(): string[] {
+  const pages = pageFiles("app");
+  assert.ok(pages.includes("app/about/page.tsx"), "the walk reads the app's page files");
+  for (const listed of [...Object.keys(PAGES_DELEGATING_THE_SHELL), ...PAGES_WITHOUT_THE_SHELL]) {
+    assert.ok(pages.includes(listed), `${listed} is listed as an exception but is no longer a page file`);
+  }
+  const files = new Set<string>(OTHER_ROUTE_FILES_WITH_OWN_CHROME);
+  for (const page of pages) {
+    if (PAGES_WITHOUT_THE_SHELL.includes(page)) continue;
+    const delegate = PAGES_DELEGATING_THE_SHELL[page];
+    if (delegate) {
+      // A delegating page is exempt only while it still renders its component.
+      assert.ok(source(page).includes(delegate.element), `${page} no longer renders ${delegate.element}`);
+      files.add(delegate.component);
+    } else {
+      files.add(page);
+    }
+  }
+  return [...files];
+}
 
 test("interactive report transitions move focus to the replacement result region", () => {
   const home = source("app/site-behavior-app.tsx");
@@ -64,7 +99,7 @@ test("the one shell exposes banner, main, and contentinfo as sibling landmarks",
 
   // And every route reaches it. A route that renders its own <main> is a route
   // that has silently opted out of the header, the footer and the skip link.
-  for (const file of ROUTE_FILES_WITH_OWN_CHROME) {
+  for (const file of routeFilesWithOwnChrome()) {
     const contents = source(file);
     assert.match(contents, /<SiteChrome/, `${file} does not render the shared shell`);
     assert.doesNotMatch(contents, /<main[ >]/, `${file} renders its own <main>, bypassing the shell`);
@@ -224,7 +259,7 @@ test("theme controls track OS preference changes only before an explicit overrid
   // which is three places for one control.
   assert.match(toggle, /useThemePreference\(\)/);
   assert.match(chrome, /<ThemeToggle \/>/);
-  for (const file of ROUTE_FILES_WITH_OWN_CHROME) {
+  for (const file of routeFilesWithOwnChrome()) {
     assert.doesNotMatch(
       source(file),
       /function ThemeToggle\(/,
@@ -794,7 +829,7 @@ test("every route reaches the trust surfaces, the primary nav, and the theme con
   // Every route gets all three by rendering the shell. Before it existed, the
   // theme toggle and the trust links reached secondary pages through a separate
   // component and the primary nav reached them not at all.
-  for (const file of ROUTE_FILES_WITH_OWN_CHROME) {
+  for (const file of routeFilesWithOwnChrome()) {
     assert.match(source(file), /<SiteChrome/, `${file} renders no trust surface`);
   }
 });
