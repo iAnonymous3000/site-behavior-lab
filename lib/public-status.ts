@@ -6,6 +6,7 @@
  * proves endpoint alignment only. It does not prove a successful synthetic
  * scan or persistence round trip.
  */
+import { isRecord } from "./guards";
 
 export const PUBLIC_STATUS_MAX_CLOCK_SKEW_MS = 60_000;
 export const PUBLIC_STATUS_MAX_HEALTH_AGE_MS = 5 * 60_000;
@@ -213,8 +214,4 @@ function readScannerHealth(value: unknown): PublicScannerHealth | null {
     scansAvailable: value.scansAvailable,
     warnings: value.warnings
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

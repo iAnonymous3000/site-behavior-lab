@@ -46,6 +46,7 @@ import type {
   ScanRunV2R2
 } from "./scan-report-v2-r2";
 import { trackerCatalogMetadata } from "./tracker-catalog";
+import { isRecord } from "./guards";
 
 export const MEASUREMENT_CANDIDATE_BINDING_PATH = "research/measurement-candidate-binding.json";
 export const MEASUREMENT_CANDIDATE_SOURCE_EVIDENCE_PATH =
@@ -9401,10 +9402,6 @@ function requireExactOrderedKeys(value: JsonRecord, expected: string[], label: s
       actual.every((entry, index) => entry === expected[index]),
     `${label} must contain exactly the canonical ordered fields`
   );
-}
-
-function isRecord(value: unknown): value is JsonRecord {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function requireGitCommit(rootDir: string, commit: string): void {

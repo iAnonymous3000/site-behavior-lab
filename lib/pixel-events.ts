@@ -31,6 +31,7 @@
 
 import { safeParseUrl } from "./report-url";
 import type { PixelEventSummary, PixelMatchField } from "./types";
+import { isRecord } from "./guards";
 
 export type { PixelEventSummary, PixelMatchField } from "./types";
 
@@ -494,10 +495,6 @@ function hasJsonValue(value: unknown): boolean {
   if (typeof value === "string") return value.trim().length > 0;
   if (Array.isArray(value)) return value.length > 0;
   return false;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function mergeInto<T>(target: T[], items: T[]): void {

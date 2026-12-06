@@ -33,6 +33,7 @@ import {
 } from "./native-shields-differential";
 import { startPublicScanProxy, type PublicScanProxy } from "./public-scan-proxy";
 import { assertPublicHttpUrl, normalizeUrl } from "./url-safety";
+import { isRecord } from "./guards";
 
 const DEFAULT_DWELL_MS = 5_000;
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -527,10 +528,6 @@ function isHttpUrl(value: string): boolean {
 
 function stringOrNull(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 && value.length <= 512 ? value : null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 if (require.main === module) {

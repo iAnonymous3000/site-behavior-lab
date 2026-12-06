@@ -2,6 +2,7 @@ import { isCurrentlyCheckablePolicyClaim } from "./privacy-policy";
 import { policyQuoteHasIdentifier } from "./redact-scan-report-v1";
 import { isGeneralizedPrivateSuffixTenantHost } from "./redaction-v2";
 import type { PrivacyPolicyClaim } from "./types";
+import { isRecord } from "./guards";
 
 export const REDACTION_TRANSITION_AUDIT_VERSION = "redaction-v4-transition-audit@3" as const;
 
@@ -192,8 +193,4 @@ function fieldHostname(value: string, key: string, hostKeys: ReadonlySet<string>
   } catch {
     return null;
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }

@@ -15,6 +15,7 @@ import {
 } from "./report-publication-artifact";
 import { SERVER_STORED_REPORT_JSON_MAX_BYTES } from "./report-resource-limits";
 import { parseStrictJson } from "./strict-json";
+import { isRecord } from "./guards";
 
 const EOCD_SIGNATURE = 0x06054b50;
 const CENTRAL_SIGNATURE = 0x02014b50;
@@ -526,10 +527,6 @@ function safePositiveId(value: string, label: string): number {
 
 function sha256(value: Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 const CRC_TABLE = (() => {

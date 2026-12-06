@@ -29,6 +29,7 @@ import {
   type CensoringAnalysis,
   type CensoringAnalysisCase
 } from "./calibration-censoring-analysis";
+import { isRecord } from "./guards";
 
 export const DETECTOR_CALIBRATION_STUDY_V4_SCHEMA_VERSION = 4;
 export const DETECTOR_CALIBRATION_STUDY_V4_SCHEMA_ID =
@@ -142,10 +143,6 @@ export type { DetectorCalibrationMeasurementCondition };
 
 function push(issues: string[], issue: string): void {
   issues.push(issue);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function exactKeys(

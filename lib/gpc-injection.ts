@@ -1,5 +1,6 @@
 import type { DedicatedWorkerWitness } from "./devtools-worker-channel";
 import type { GpcWorkerVerificationDiagnostics } from "./gpc-worker-verification";
+import { isRecord } from "./guards";
 
 export const GPC_WORKER_CAPTURE_LOSS_WARNING =
   "The scan blocked or could not verify one or more Web Workers while applying the simulated GPC signal; request evidence may be incomplete.";
@@ -307,10 +308,6 @@ function isWorkerRegistration(value: unknown): value is GpcWorkerRegistration {
     (value.kind === "dedicated" || value.kind === "shared") &&
     typeof value.protocol === "string"
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function bytesToHex(bytes: Uint8Array): string {
