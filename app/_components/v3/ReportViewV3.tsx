@@ -544,10 +544,12 @@ export function ReportViewV3({
               netUnavailable || visitUnmeasured || trackUnavailable
                 ? 0
                 : Math.min(row.totalRequests, row.trackingRequests);
+            // Tracking requests are a subset of the phase's third-party
+            // requests, so the third-party segment draws only the rest.
             const nonTrack3p =
               netUnavailable || visitUnmeasured
                 ? 0
-                : Math.max(0, Math.min(row.thirdPartyRequests, row.totalRequests - trackCount));
+                : Math.max(0, Math.min(row.thirdPartyRequests, row.totalRequests) - trackCount);
             const firstParty =
               netUnavailable || visitUnmeasured
                 ? 0
