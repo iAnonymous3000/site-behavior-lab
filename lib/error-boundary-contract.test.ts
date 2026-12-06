@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -49,4 +49,36 @@ test("global-error.tsx owns the document, error.tsx never does", () => {
   const routeError = boundarySource("error.tsx");
   assert.doesNotMatch(routeError, /<html/);
   assert.doesNotMatch(routeError, /<body>/);
+});
+
+// The boundaries' rule above, held for every page and component: a plain
+// anchor gets no base-path prefix, so a root-relative href on one resolves at
+// the host root on a base-path deployment. Page links use next/link, which
+// adds the base path; file links use staticAssetPath or sitePagesBasePath.
+function appSources(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return appSources(full);
+    return /\.tsx?$/.test(entry.name) ? [full] : [];
+  });
+}
+
+test("no plain anchor under app/ hardcodes a root-relative href", () => {
+  const files = appSources(path.join(process.cwd(), "app"));
+  for (const expected of ["app/status/status-evidence.tsx", "app/methodology/page.tsx", "app/_components/v3/ReportViewV3.tsx"]) {
+    assert.ok(files.includes(path.join(process.cwd(), expected)), `the scan must reach ${expected}`);
+  }
+  const offenders: string[] = [];
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    for (const match of source.matchAll(/href=(?:["']|\{\s*["'`])\/(?!\/)/g)) {
+      // The element this attribute belongs to is the nearest tag opener before it.
+      const opener = /^<([A-Za-z][\w.]*)/.exec(source.slice(source.lastIndexOf("<", match.index)));
+      if (opener?.[1] === "a") {
+        const line = source.slice(0, match.index).split("\n").length;
+        offenders.push(`${path.relative(process.cwd(), file)}:${line}`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], "use next/link, staticAssetPath or sitePagesBasePath instead of a root-relative plain anchor");
 });

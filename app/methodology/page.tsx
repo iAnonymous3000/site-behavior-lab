@@ -6,6 +6,7 @@ import {
   MEASUREMENT_CALIBRATION_MINIMUM_CLASS_DENOMINATOR
 } from "@/lib/measurement-candidate-binding";
 import { publicPageMetadata } from "@/lib/seo-metadata";
+import { sitePagesBasePath } from "@/lib/site-url";
 import { SiteChrome } from "../_components/site-chrome";
 import "@/app/_design/reading-imports";
 
@@ -640,7 +641,7 @@ export default function MethodologyPage() {
           ). Also checkable: a report&apos;s structural validity against the frozen published schemas, its internal
           consistency (the validators are open source), that the corpus statistics regenerate from the same
           committed files this site renders, and every publication&apos;s place in the{" "}
-          <a href="/transparency-log.json">append-only transparency log</a>, whose chain heads carry OpenTimestamps
+          <a href={`${sitePagesBasePath()}/transparency-log.json`}>append-only transparency log</a>, whose chain heads carry OpenTimestamps
           anchors: once an anchor&apos;s Bitcoin attestation completes, every entry beneath that head provably existed
           before the confirming block, on a clock nobody involved controls. A single command,{" "}
           <code>npm run verify:report</code>, replays the byte and digest checks for any committed report.
