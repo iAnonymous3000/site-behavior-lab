@@ -343,6 +343,24 @@ test("verifyReportV3Json passes redacted reports and rejects unredacted secrets"
   assert.ok(badRes.issues.length > 0);
 });
 
+test("a comparison arm that is not an object is a schema issue, not a thrown TypeError", () => {
+  const clean = makeFixtureReport({
+    reportId: "20261125-34343434343434343434343434343434",
+    domain: "verify.example",
+    thirdPartyDomains: 4,
+    darkPatternScore: 0
+  });
+  for (const arm of [null, "arm", 7, []]) {
+    const broken = { ...structuredClone(clean), comparisonArms: [arm] };
+    const res = verifyReportV3Json(JSON.stringify(broken));
+    assert.equal(res.ok, false);
+    assert.ok(
+      res.issues.includes("comparisonArms[0] must be an object"),
+      `expected an issue naming the arm, got ${JSON.stringify(res.issues)}`
+    );
+  }
+});
+
 test("runSblCli executes scan, diff, verify, catalog, and CI exit codes end-to-end", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-cli-test-"));
   try {
