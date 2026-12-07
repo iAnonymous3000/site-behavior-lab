@@ -151,6 +151,11 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
     }
   >();
 
+  // The collector marks a row first party when its registrable domain is the
+  // page's, so any such row names it. With none (no network), fall back to
+  // the page's full host.
+  const firstPartyReg =
+    arm.network.find((r) => !r.thirdParty && r.registrableDomain)?.registrableDomain.toLowerCase() ?? "";
   let firstPartyDomain = "";
   try {
     firstPartyDomain = new URL(arm.finalUrl).hostname.toLowerCase();
@@ -176,10 +181,12 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
     const isFirstPartyScript =
       attribution === "parser" ||
       (attribution === "source" &&
-        firstPartyDomain.length > 0 &&
-        (scriptDomain === firstPartyDomain ||
-          firstPartyDomain.endsWith(`.${scriptDomain}`) ||
-          scriptDomain.endsWith(`.${firstPartyDomain}`)));
+        (firstPartyReg.length > 0
+          ? scriptDomain === firstPartyReg || scriptDomain.endsWith(`.${firstPartyReg}`)
+          : firstPartyDomain.length > 0 &&
+            (scriptDomain === firstPartyDomain ||
+              firstPartyDomain.endsWith(`.${scriptDomain}`) ||
+              scriptDomain.endsWith(`.${firstPartyDomain}`))));
 
     const rootKey =
       attribution === "unknown"

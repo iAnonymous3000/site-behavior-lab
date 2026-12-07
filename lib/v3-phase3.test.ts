@@ -287,6 +287,54 @@ test("buildInitiatorCausalityTreeV3 shows delivered requests only and carries no
   }
 });
 
+// A page on www.publisher.example whose first-party row has the registrable
+// domain publisher.example. Request 2 is started by a script on the sibling
+// host static.publisher.example; request 3 by a script on a lookalike host.
+function makeWwwArm(lookalike: string): ScanArmV3 {
+  const arm = makeSampleArm();
+  arm.finalUrl = "https://www.publisher.example/";
+  const doc = arm.network[0];
+  doc.url = "https://www.publisher.example/";
+  doc.domain = "www.publisher.example";
+  doc.registrableDomain = "publisher.example";
+  const sibling = arm.network.find((r) => r.id === 2)!;
+  const stack = sibling.initiator!.callStack!;
+  stack[stack.length - 1] = {
+    ...stack[stack.length - 1],
+    url: "https://static.publisher.example/assets/boot.js",
+    domain: "static.publisher.example"
+  };
+  const other = arm.network.find((r) => r.id === 3)!;
+  other.initiator = { type: "script", scriptUrl: `https://${lookalike}/assets/boot.js`, scriptDomain: lookalike };
+  return arm;
+}
+
+test("buildInitiatorCausalityTreeV3 calls a script on a sibling subdomain of the page's registrable domain first party", () => {
+  const tree = buildInitiatorCausalityTreeV3(makeWwwArm("evilpublisher.example"));
+  const sibling = tree.find((n) => n.scriptDomain === "static.publisher.example");
+  assert.ok(sibling, "the sibling-subdomain root is in the tree");
+  assert.equal(sibling.isFirstPartyScript, true);
+});
+
+test("buildInitiatorCausalityTreeV3 does not call a lookalike of the registrable domain first party", () => {
+  for (const lookalike of ["evilpublisher.example", "publisher.example.evil"]) {
+    const tree = buildInitiatorCausalityTreeV3(makeWwwArm(lookalike));
+    const node = tree.find((n) => n.scriptDomain === lookalike);
+    assert.ok(node, `${lookalike} root is in the tree`);
+    assert.equal(node.isFirstPartyScript, false, lookalike);
+  }
+});
+
+test("buildInitiatorCausalityTreeV3 keeps the page-host rule when the arm has no first-party row", () => {
+  const arm = makeWwwArm("evilpublisher.example");
+  arm.network = arm.network.filter((r) => r.thirdParty);
+  const exact = arm.network.find((r) => r.id === 3)!;
+  exact.initiator = { type: "script", scriptUrl: "https://www.publisher.example/a.js", scriptDomain: "www.publisher.example" };
+  const tree = buildInitiatorCausalityTreeV3(arm);
+  assert.equal(tree.find((n) => n.scriptDomain === "www.publisher.example")?.isFirstPartyScript, true);
+  assert.equal(tree.find((n) => n.scriptDomain === "static.publisher.example")?.isFirstPartyScript, false);
+});
+
 test("buildPhaseTimelineV3 breaks down first-party, third-party, tracking, and beacon counts per phase", () => {
   const timeline = buildPhaseTimelineV3(makeSampleArm());
   assert.equal(timeline.length, 3);
