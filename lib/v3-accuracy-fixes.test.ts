@@ -877,6 +877,96 @@ test("Shields marks blocked only when stopped, excludes blocked rows from contac
   assert.equal(shieldsHtml.includes("Block (Agg)"), false);
 });
 
+test("a redirected request takes its method and body from the hop it names, and a body stays with the hop that received it", async () => {
+  const canary = "sblcanarydeadbeef1234";
+  const encodings = buildSentinelEncodingsV3(canary);
+  async function redirected(first: { url: string }, next: { url: string; method: string; postData?: string }, status: number) {
+    const handlers = new Map<string, (params: Record<string, unknown>) => void>();
+    const fakeCdp = {
+      on: (ev: string, fn: (params: Record<string, unknown>) => void) => handlers.set(ev, fn),
+      send: async () => ({}),
+      detach: async () => {}
+    };
+    const fakePage = { workers: () => [], on: () => {}, frames: () => [] } as unknown as Page;
+    const fakeContext = {
+      serviceWorkers: () => [],
+      on: () => {},
+      newCDPSession: async () => fakeCdp
+    } as unknown as BrowserContext;
+    const collector = new CdpSessionCollectorV3({
+      page: fakePage,
+      context: fakeContext,
+      firstPartyHost: "shop.example",
+      shieldsMode: "off",
+      adblockEngine: null,
+      startedAtEpochMs: Date.now()
+    });
+    assert.equal(await collector.attach(), true);
+    collector.setPhase("active-input");
+    const requestWillBeSent = handlers.get("Network.requestWillBeSent");
+    assert.ok(requestWillBeSent);
+    requestWillBeSent({
+      requestId: "r-1",
+      request: {
+        url: first.url,
+        method: "POST",
+        postData: `q=${canary}`,
+        headers: { "Content-Type": "application/x-www-form-urlencoded" }
+      },
+      type: "Fetch",
+      timestamp: 10
+    });
+    requestWillBeSent({
+      requestId: "r-1",
+      redirectResponse: { status, url: first.url },
+      request: { url: next.url, method: next.method, headers: {}, ...(next.postData ? { postData: next.postData } : {}) },
+      type: "Fetch",
+      timestamp: 10.1
+    });
+    const rows = collector.buildNetworkRequests("https://shop.example/");
+    assert.equal(rows.length, 1);
+    return { row: rows[0], leaks: detectKeystrokeLeaksV3(encodings, collector.buildKeystrokeCandidates()) };
+  }
+
+  // 302: the browser sends the next hop as a GET with no body. The other
+  // site received nothing typed, so nothing is reported for it.
+  const found = await redirected(
+    { url: "https://shop.example/search" },
+    { url: "https://cdn.other.example/results", method: "GET" },
+    302
+  );
+  assert.equal(found.row.method, "GET");
+  assert.equal(found.row.domain, "cdn.other.example");
+  assert.deepEqual(found.row.redirectChain, ["https://shop.example/search"]);
+  assert.deepEqual(found.leaks, [], "a body sent only to the site itself is not a transmission to the redirect target");
+
+  // 307: the browser sends the method and the body again, so the other site
+  // did receive the typed value.
+  const resent = await redirected(
+    { url: "https://shop.example/search" },
+    { url: "https://cdn.other.example/results", method: "POST", postData: `q=${canary}` },
+    307
+  );
+  assert.equal(resent.row.method, "POST");
+  assert.deepEqual(
+    resent.leaks.map((leak) => [leak.domain, leak.transport]),
+    [["cdn.other.example", "http-body"]]
+  );
+
+  // A body sent to another site stays reported for that site when the
+  // response redirects back to the site itself.
+  const back = await redirected(
+    { url: "https://collect.other.example/in" },
+    { url: "https://shop.example/thanks", method: "GET" },
+    303
+  );
+  assert.equal(back.row.domain, "shop.example");
+  assert.deepEqual(
+    back.leaks.map((leak) => [leak.domain, leak.transport]),
+    [["collect.other.example", "http-body"]]
+  );
+});
+
 test("worker requests are either captured or mark network coverage partial when a worker attaches", async (t) => {
   let workerPingHit = false;
   const server = http.createServer((req, res) => {
