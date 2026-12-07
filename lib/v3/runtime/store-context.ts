@@ -57,8 +57,12 @@ export type V3RuntimeContext = {
 
 let cachedContextPromise: Promise<V3RuntimeContext> | null = null;
 let cachedDataDirKey: string | null = null;
-let lastExpiredPruneAtMs = 0;
+let nextExpiredPruneAtMs = 0;
+// The pass now running, if any. A newer pass or a test reset replaces it, and
+// a replaced pass writes nothing when it ends.
+let expiredPruneInFlight: { startedAtMs: number } | null = null;
 const EXPIRED_PRUNE_INTERVAL_MS = 10 * 60_000;
+const EXPIRED_PRUNE_RETRY_AFTER_FAILURE_MS = 60_000;
 
 /**
  * Throttled, best-effort cleanup of expired non-corpus v3 reports (both blobs
@@ -66,12 +70,22 @@ const EXPIRED_PRUNE_INTERVAL_MS = 10 * 60_000;
  * dedicated R2 lifecycle rule on `v3/`.
  */
 export async function maybePruneExpiredV3Reports(ctx: V3RuntimeContext, nowMs = Date.now()): Promise<number> {
-  if (nowMs - lastExpiredPruneAtMs < EXPIRED_PRUNE_INTERVAL_MS) return 0;
-  lastExpiredPruneAtMs = nowMs;
+  // One pass at a time; a call while a pass runs starts nothing, unless that
+  // pass started a whole interval ago, when it is treated as abandoned.
+  if (expiredPruneInFlight && nowMs - expiredPruneInFlight.startedAtMs < EXPIRED_PRUNE_INTERVAL_MS) return 0;
+  if (nowMs < nextExpiredPruneAtMs) return 0;
+  const pass = { startedAtMs: nowMs };
+  expiredPruneInFlight = pass;
   try {
-    return await ctx.reportIndex.pruneExpiredReports(ctx.blobStore, new Date(nowMs).toISOString(), 100);
+    const removed = await ctx.reportIndex.pruneExpiredReports(ctx.blobStore, new Date(nowMs).toISOString(), 100);
+    if (expiredPruneInFlight === pass) nextExpiredPruneAtMs = nowMs + EXPIRED_PRUNE_INTERVAL_MS;
+    return removed;
   } catch {
+    // A pass that threw is tried again after a short backoff.
+    if (expiredPruneInFlight === pass) nextExpiredPruneAtMs = nowMs + EXPIRED_PRUNE_RETRY_AFTER_FAILURE_MS;
     return 0;
+  } finally {
+    if (expiredPruneInFlight === pass) expiredPruneInFlight = null;
   }
 }
 
@@ -305,6 +319,12 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
   });
 
   return cachedContextPromise;
+}
+
+/** Forget every earlier prune pass, so a test does not depend on the tests before it. */
+export function resetV3ExpiredPruneForTests(): void {
+  nextExpiredPruneAtMs = 0;
+  expiredPruneInFlight = null;
 }
 
 export async function resetV3RuntimeContextForTests(): Promise<void> {

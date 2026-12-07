@@ -16,11 +16,14 @@ import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-ren
 import {
   getV3RuntimeContext,
   hydrateV3SeedCorpus,
+  maybePruneExpiredV3Reports,
+  resetV3ExpiredPruneForTests,
   resetV3RuntimeContextForTests,
   resolveBrowserRenderingFromEnv,
   resolveD1HttpConfigFromEnv,
   resolveRegionalUpstreamsFromEnv,
-  resolveV3SeedDir
+  resolveV3SeedDir,
+  type V3RuntimeContext
 } from "./v3/runtime/store-context";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import {
@@ -1114,6 +1117,83 @@ test("pruneExpiredReports deletes the PDF under every renderer version ever used
     close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// A context holding only the store method the throttled prune calls.
+function pruneOnlyContext(pruneExpiredReports: () => Promise<number>): V3RuntimeContext {
+  return { blobStore: {}, reportIndex: { pruneExpiredReports } } as unknown as V3RuntimeContext;
+}
+
+test("a prune pass that throws is tried again after a short backoff, not after the full interval", async () => {
+  resetV3ExpiredPruneForTests();
+  let calls = 0;
+  const ctx = pruneOnlyContext(async () => {
+    calls += 1;
+    if (calls === 1) throw new Error("index unavailable");
+    return 2;
+  });
+  const t = 1_000_000_000;
+  assert.equal(await maybePruneExpiredV3Reports(ctx, t), 0);
+  assert.equal(calls, 1);
+  assert.equal(await maybePruneExpiredV3Reports(ctx, t + 59_000), 0);
+  assert.equal(calls, 1, "a call inside the backoff must not start a pass");
+  assert.equal(await maybePruneExpiredV3Reports(ctx, t + 60_001), 2);
+  assert.equal(calls, 2, "a call past the backoff must start a pass");
+  assert.equal(await maybePruneExpiredV3Reports(ctx, t + 60_002), 0);
+  assert.equal(calls, 2, "a pass that did not throw starts the full interval");
+});
+
+// A store whose prune passes stay open until the test settles each one.
+function heldPruneContext() {
+  const finishers: Array<(removed: number) => void> = [];
+  const ctx = pruneOnlyContext(
+    () =>
+      new Promise<number>((resolve) => {
+        finishers.push(resolve);
+      })
+  );
+  return { ctx, finishers };
+}
+
+test("prune calls made while a recent pass runs start no second pass", async () => {
+  resetV3ExpiredPruneForTests();
+  const { ctx, finishers } = heldPruneContext();
+  const t = 1_000_000_000;
+  const first = maybePruneExpiredV3Reports(ctx, t);
+  const second = maybePruneExpiredV3Reports(ctx, t);
+  const third = maybePruneExpiredV3Reports(ctx, t + 9 * 60_000);
+  const passes = finishers.length;
+  for (const finish of finishers) finish(3);
+  assert.equal(passes, 1, "only one prune pass may run at a time");
+  assert.deepEqual(await Promise.all([first, second, third]), [3, 0, 0]);
+});
+
+test("a prune pass still running after the interval is abandoned, and its late end changes nothing", async () => {
+  resetV3ExpiredPruneForTests();
+  const { ctx, finishers } = heldPruneContext();
+  const interval = 10 * 60_000;
+  const t = 1_000_000_000;
+  const abandoned = maybePruneExpiredV3Reports(ctx, t);
+  const replacement = maybePruneExpiredV3Reports(ctx, t + interval);
+  assert.equal(finishers.length, 2, "a pass in flight for the whole interval must not block a new one");
+
+  // Each pass count is read before awaiting, so a pass started by mistake
+  // fails the test instead of holding it open.
+  finishers[0](5);
+  assert.equal(await abandoned, 5);
+  const duringReplacement = maybePruneExpiredV3Reports(ctx, t + interval + 1);
+  assert.equal(finishers.length, 2, "the abandoned pass's end must not clear the running pass's marker");
+  assert.equal(await duringReplacement, 0);
+
+  finishers[1](7);
+  assert.equal(await replacement, 7);
+  const beforeStamp = maybePruneExpiredV3Reports(ctx, t + 2 * interval - 1);
+  assert.equal(finishers.length, 2, "the stamp comes from the replacement pass");
+  assert.equal(await beforeStamp, 0);
+  const next = maybePruneExpiredV3Reports(ctx, t + 2 * interval);
+  assert.equal(finishers.length, 3, "a call one interval after the replacement pass starts a pass");
+  finishers[2](0);
+  assert.equal(await next, 0);
 });
 
 test("v3 PDF HTML, Markdown formatter, and corpus index distinguish unexercised keystroke probes from tested zeros", async () => {
