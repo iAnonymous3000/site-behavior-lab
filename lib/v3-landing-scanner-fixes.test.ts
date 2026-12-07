@@ -537,6 +537,30 @@ test("the unchecked-frame typing test reason has a reader label and no surface p
   }
 });
 
+test("the PDF does not say a page had no eligible input fields when the typing test could not check for them", () => {
+  for (const probe of [
+    { status: "partial", reason: "input-frame-unchecked" },
+    { status: "partial", reason: "arm-deadline-exceeded" },
+    { status: "partial", reason: "input-probe-error" }
+  ] as const) {
+    const report = makeSyntheticReportV3({ reportId: "20261206-d9000000000000000000000000000001" });
+    report.leadArm.keystrokes = { ...report.leadArm.keystrokes, fieldsTyped: 0, leaks: [] };
+    report.leadArm.summary.keystrokeLeaksCount = 0;
+    report.leadArm.probes.keystrokes = probe;
+    const pdfHtml = renderReportV3PrintHtml(report);
+    assertPageNoMatchV3(pdfHtml, /0 eligible input fields/, `${probe.reason} is not a count of eligible fields`);
+    assertPageMatchV3(pdfHtml, /The typing test: partial \(/);
+    assertPageMatchV3(pdfHtml, /no field was exercised, so pre-submission transmission could not be tested/);
+  }
+
+  // A page checked in full with no eligible field keeps the count.
+  const none = makeSyntheticReportV3({ reportId: "20261206-d9000000000000000000000000000002" });
+  none.leadArm.keystrokes = { ...none.leadArm.keystrokes, fieldsTyped: 0, leaks: [] };
+  none.leadArm.summary.keystrokeLeaksCount = 0;
+  none.leadArm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
+  assertPageMatchV3(renderReportV3PrintHtml(none), /The typing test: not exercised \(0 eligible input fields/);
+});
+
 test("an older report keeps typing test phase requests counted in the waterfall while the phase status and reason stay withheld", () => {
   const older = makeSyntheticReportV3({ reportId: "20261204-d2000000000000000000000000000001" });
   older.provenance.scannerVersion = "sbl-v3.0.0";
