@@ -743,7 +743,9 @@ following refer to one reviewed commit:
    exact claims and remaining external gates.
 3. The changelog describes the candidate without moving implemented work out
    of `Unreleased`; the version remains synchronized across package, lockfile,
-   citation, and release policy.
+   and release policy. The citation is not part of that set: it names the most
+   recent receipted release until this release's receipt is archived (see
+   "What a release tag claims").
 4. Security review has no unresolved release-blocking finding. Any accepted
    risk has an owner, bounded scope, and expiry rather than a vague readiness
    claim.
