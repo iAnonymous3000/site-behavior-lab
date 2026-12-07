@@ -1186,8 +1186,12 @@ export class CdpSessionCollectorV3 {
       }
     }
 
-    const omittedCookies = Math.max(0, cdpCookies.length - MAX_V3_COOKIES);
-    for (const raw of cdpCookies.slice(0, MAX_V3_COOKIES)) {
+    // Consent-platform cookies are read from the whole jar, not from the
+    // stored slice below: the cap bounds what a report keeps, and a consent
+    // cookie past it would leave the consent check without its evidence.
+    // The same cap still bounds how many of them are held.
+    for (const raw of cdpCookies) {
+      if (rawCmpCookies.length >= MAX_V3_COOKIES) break;
       const name = String(raw.name ?? "");
       const domain = String(raw.domain ?? "").replace(/^\./, "").toLowerCase();
       if (!name || !domain) continue;
@@ -1202,6 +1206,13 @@ export class CdpSessionCollectorV3 {
           appliesToPage: applicableCmpCookieKeys.has(`${name}|${rawDomain}|${rawPath}`)
         });
       }
+    }
+
+    const omittedCookies = Math.max(0, cdpCookies.length - MAX_V3_COOKIES);
+    for (const raw of cdpCookies.slice(0, MAX_V3_COOKIES)) {
+      const name = String(raw.name ?? "");
+      const domain = String(raw.domain ?? "").replace(/^\./, "").toLowerCase();
+      if (!name || !domain) continue;
       const reg = partyKey(domain).toLowerCase();
       const thirdParty = reg !== this.firstPartyReg;
       const expires = typeof raw.expires === "number" ? raw.expires : -1;
