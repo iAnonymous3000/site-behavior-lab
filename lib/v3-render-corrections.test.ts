@@ -6061,3 +6061,31 @@ test("phase waterfall labels the active-input phase as 4. Typing Test", async ()
   assertPageMatchV3(pageHtml, /4\. Typing Test/);
   assertPageNoMatchV3(pageHtml, /4\. Active Input Probe/);
 });
+
+// Only the selected tab's panel is rendered, so a tab may name a panel in
+// aria-controls only when that panel is in the markup.
+for (const tab of ["requests", "beacons", "cookies", "privacy-signals", "policy"] as const) {
+  test(`report evidence tabs with ${tab} selected name only panels that are rendered`, () => {
+    const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+      report: makeSyntheticReportV3(),
+      initialTab: tab
+    });
+    const attribute = (tag: string, name: string) => new RegExp(`\\s${name}="([^"]*)"`).exec(tag)?.[1];
+    const ids = new Set([...html.matchAll(/\sid="([^"]*)"/g)].map((match) => match[1]));
+    const controls = [...html.matchAll(/\saria-controls="([^"]*)"/g)].map((match) => match[1]);
+    assert.deepEqual(
+      controls.filter((id) => !ids.has(id)),
+      [],
+      "every aria-controls must name an id present in the markup"
+    );
+
+    const panels = [...html.matchAll(/<[a-z]+\s[^>]*\brole="tabpanel"[^>]*>/g)].map((match) => match[0]);
+    assert.equal(panels.length, 1, "exactly one tab panel is rendered");
+    const tabs = [...html.matchAll(/<button\s[^>]*\brole="tab"[^>]*>/g)].map((match) => match[0]);
+    const selected = tabs.filter((tag) => attribute(tag, "aria-selected") === "true");
+    assert.equal(selected.length, 1, "exactly one tab is selected");
+    assert.equal(attribute(selected[0], "id"), `v3-tab-${tab}`);
+    assert.equal(attribute(panels[0], "aria-labelledby"), attribute(selected[0], "id"), "the panel is labelled by the selected tab");
+    assert.equal(attribute(selected[0], "aria-controls"), attribute(panels[0], "id"), "the selected tab names the rendered panel");
+  });
+}

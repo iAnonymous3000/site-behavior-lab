@@ -765,7 +765,7 @@ export function ReportViewV3({
               type="button"
               role="tab"
               aria-selected={activeTab === id}
-              aria-controls={`v3-panel-${id}`}
+              aria-controls={activeTab === id ? `v3-panel-${id}` : undefined}
               className={`${styles.tabBtn} ${activeTab === id ? styles.tabBtnActive : ""}`}
               onClick={() => setActiveTab(id)}
             >
