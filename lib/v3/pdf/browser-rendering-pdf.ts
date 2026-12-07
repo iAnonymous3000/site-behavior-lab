@@ -139,7 +139,10 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
       : ks.fieldsTyped === 0
         ? ksProbe.reason === "input-readback-failed"
           ? "The typing test: could not finish because the test values it typed did not stay in the form fields."
-          : `The typing test: not exercised (0 eligible input fields, so pre-submission transmission could not be tested${ksProbe.reason && ksProbe.reason !== "no-eligible-input-fields" ? `, ${formatProbeReasonV3(ksProbe.reason)}` : ""}).`
+          : ksProbe.status === "partial" || ksProbe.status === "unavailable"
+            ? // The test could not look for fields in full, so it has no count of eligible fields to state.
+              `The typing test: ${ksProbe.status} (${formatProbeReasonV3(ksProbe.reason) ?? "incomplete"}); no field was exercised, so pre-submission transmission could not be tested.`
+            : `The typing test: not exercised (0 eligible input fields, so pre-submission transmission could not be tested${ksProbe.reason && ksProbe.reason !== "no-eligible-input-fields" ? `, ${formatProbeReasonV3(ksProbe.reason)}` : ""}).`
         : ksProbe.status === "partial" || ksProbe.status === "unavailable"
           ? `The typing test: ${ksProbe.status} (${formatProbeReasonV3(ksProbe.reason) ?? "incomplete"}) across ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"}; no pre-submission transmission observed, but capture may be incomplete.`
           : `The typing test: complete (${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; no pre-submission transmission observed).`;
