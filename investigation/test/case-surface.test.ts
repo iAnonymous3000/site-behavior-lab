@@ -417,7 +417,7 @@ const undotted = (text: string) => text.replace(/\\+\./g, ".").replace(/\[\.\]/g
 const FOLDERS = ["investigation/core", "investigation/local", "investigation/test"];
 
 /** The workspace's own files outside the three folders, read the same way. */
-const WORKSPACE_FILES = ["cloudflare/investigation-worker.ts", "lib/investigation-worker-runtime-integration.test.ts", "scripts/investigation-test-stage.mjs", "tsconfig.investigation-test.json", "wrangler.investigation.jsonc"];
+const WORKSPACE_FILES = ["cloudflare/investigation-worker.ts", "lib/investigation-workspace-workerd.test.ts", "scripts/investigation-test-stage.mjs", "tsconfig.investigation-test.json", "wrangler.investigation.jsonc"];
 
 type Read = (file: string) => string;
 type List = () => readonly string[];

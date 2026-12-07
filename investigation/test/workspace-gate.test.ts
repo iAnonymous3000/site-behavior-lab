@@ -269,7 +269,7 @@ test("a genuine service token out of its scope answers exactly as a forged token
 
 test("a GET or HEAD that declares a body passes none on, and does not fail for it", async () => {
   // Node's Request cannot build this, so the stream is laid over one here. The real
-  // input, on real workerd, is in lib/investigation-worker-runtime-integration.test.ts.
+  // input, on real workerd, is in lib/investigation-workspace-workerd.test.ts.
   const declaring = (method: string, token: string) => {
     const built = request("/health", token, { method });
     Object.defineProperty(built, "body", { value: new Response("declared").body });

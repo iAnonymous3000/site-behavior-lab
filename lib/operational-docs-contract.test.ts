@@ -932,8 +932,8 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
     ],
     [
       "docs/runtime-boundaries.md",
-      ["but no test stage runs it"],
-      ["It runs in the serial lane of the unit tests", "Node Playwright scanner, async job queue,"]
+      ["run by `npm run test:investigation-seam`"],
+      ["It runs in the serial lane of the unit tests", "Node Playwright scanner, async job queue,", "but no test stage runs it"]
     ],
     [
       "docs/configuration.md",
@@ -970,13 +970,39 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
 });
 
 // docs/runtime-boundaries.md says the seam setting test is compiled with the
-// investigation tests but run by no stage. That holds while the unit test
-// build excludes it and no npm script names it.
-test("the seam setting test is run by no test stage, as the boundaries doc says", () => {
+// investigation tests and run by test:investigation-seam, which the
+// Investigation Workspace workflow runs through test:investigation:all; that
+// the workflow is not a required check; and that its push path filter names
+// none of the scanner's own files. Each of those is read here.
+test("the seam setting test runs only in the investigation workflow, as the boundaries doc says", () => {
   const unitConfig = JSON.parse(source("tsconfig.test.json")) as { exclude?: string[] };
-  assert.ok((unitConfig.exclude ?? []).includes("lib/investigation-*.test.ts"), "the unit tests now compile the investigation tests: docs/runtime-boundaries.md says no stage runs the seam setting test");
+  assert.ok((unitConfig.exclude ?? []).includes("lib/investigation-*.test.ts"), "the unit tests now compile the investigation tests: re-check docs/runtime-boundaries.md");
   const investigationConfig = JSON.parse(source("tsconfig.investigation-test.json")) as { include?: string[] };
   assert.ok((investigationConfig.include ?? []).includes("lib/investigation-*.test.ts"), "the investigation build no longer compiles the seam setting test: re-check docs/runtime-boundaries.md");
-  const scripts = Object.values((JSON.parse(source("package.json")) as { scripts: Record<string, string> }).scripts).join("\n");
-  assert.ok(!/investigation-seam-setting/.test(scripts), "an npm script now runs the seam setting test: docs/runtime-boundaries.md says no stage runs it");
+  const scripts = (JSON.parse(source("package.json")) as { scripts: Record<string, string> }).scripts;
+  assert.match(scripts["test:investigation-seam"] ?? "", /\.investigation-test-dist\/lib\/investigation-seam-setting\.test\.js/, "test:investigation-seam no longer runs the seam setting test");
+  assert.match(scripts["test:investigation:all"] ?? "", /npm run test:investigation-seam(?![\w:-])/, "test:investigation:all no longer runs test:investigation-seam");
+
+  const workflow = source(".github/workflows/investigation.yml");
+  assert.match(workflow, /^name: Investigation Workspace$/m);
+  assert.match(workflow, /npm run test:investigation:all(?![\w:-])/, "the Investigation Workspace workflow no longer runs test:investigation:all");
+  const jobNames = [...workflow.matchAll(/^ {4}name: (.+)$/gm)].map((match) => match[1].trim());
+  assert.ok(jobNames.length > 0, "the investigation workflow's job names could not be read");
+  const required = (JSON.parse(source(".github/required-ci-jobs.json")) as { jobs: string[] }).jobs;
+  for (const name of jobNames) assert.ok(!required.includes(name), `${name} is now a required check: re-check docs/runtime-boundaries.md`);
+
+  const push = workflow.slice(workflow.indexOf("\n  push:"), workflow.indexOf("\n  pull_request:"));
+  const globs = [...push.slice(push.indexOf("paths:")).matchAll(/^\s+- "([^"]+)"\s*$/gm)].map((match) => match[1]);
+  assert.ok(globs.includes("lib/investigation-*"), "the investigation workflow's push path filter could not be read");
+  // A path filter glob: "**" crosses folders, "*" does not.
+  const pattern = (glob: string) =>
+    new RegExp(`^${glob.split("**").map((part) => part.split("*").map((piece) => RegExp.escape(piece)).join("[^/]*")).join(".*")}$`);
+  assert.ok(globs.some((glob) => pattern(glob).test("lib/investigation-seam.ts")), "the path filter matcher matches nothing the filter names");
+  const modules = [...source("lib/investigation-seam-setting.test.ts").matchAll(/from "\.\/([\w-]+)"/g)]
+    .map((match) => `lib/${match[1]}.ts`)
+    .filter((file) => !path.basename(file).startsWith("investigation-"));
+  assert.ok(modules.includes("lib/scanner.ts") && modules.includes("lib/scroll-check.ts"), "the seam setting test's scanner imports could not be read");
+  for (const file of modules) {
+    assert.ok(!globs.some((glob) => pattern(glob).test(file)), `a push that changes ${file} now starts the investigation workflow: re-check docs/runtime-boundaries.md`);
+  }
 });

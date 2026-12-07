@@ -9,6 +9,6 @@
     "rootDir": ".",
     "types": ["node"]
   },
-  "include": ["investigation/**/*.ts", "lib/investigation-*.test.ts"],
+  "include": ["investigation/**/*.ts", "lib/investigation-*.test.ts", "lib/publish-scan-report-cli.ts"],
   "exclude": ["node_modules", ".next", ".investigation-test-dist"]
 }

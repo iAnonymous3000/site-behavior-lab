@@ -46,12 +46,54 @@ test("every lib test directory runs in an npm script that test:unit reaches", ()
   }
 });
 
-test("investigation workspace tests are wired under test:investigation:all outside test:unit", () => {
+/**
+ * The unit lanes skip every investigation-*.test.ts under lib (above), and the
+ * investigation build compiles them. Five such suites compiled there and ran
+ * in no stage, since every stage named only files under investigation/test/.
+ */
+test("every investigation suite is named by a stage test:investigation:all reaches, which a workflow runs, outside test:unit", () => {
   const unitReachable = commandsReachableFrom("test:unit").join("\n");
   assert.equal(unitReachable.includes("test:investigation"), false, "investigation tests must stay outside scanner test:unit");
   const invReachable = commandsReachableFrom("test:investigation:all").join("\n");
   assert.ok(invReachable.includes("tsc -p tsconfig.investigation-test.json"));
   assert.ok(invReachable.includes("scripts/tla-case-machine-conformance.test.mjs"));
+  assert.ok(workflowNpmScripts().includes("test:investigation:all"), "no workflow runs test:investigation:all");
+
+  const suites: string[] = [];
+  const walk = (relative: string, keep: (name: string) => boolean) => {
+    for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules") walk(`${relative}/${entry.name}`, keep);
+      } else if (keep(entry.name)) {
+        suites.push(`${relative}/${entry.name}`);
+      }
+    }
+  };
+  walk("lib", (name) => name.startsWith("investigation-") && name.endsWith(".test.ts"));
+  walk("investigation", (name) => name.endsWith(".test.ts"));
+  for (const known of ["lib/investigation-seam-setting.test.ts", "investigation/test/case-exploration.test.ts"]) {
+    assert.ok(suites.includes(known), `${known} could not be located`);
+  }
+  const expected = suites.map((file) => `.investigation-test-dist/${file.replace(/\.ts$/, ".js")}`).sort();
+
+  // Only a file the investigation stage runner is given counts as run.
+  const named = new Set<string>();
+  for (const command of commandsReachableFrom("test:investigation:all")) {
+    for (const step of command.split("&&")) {
+      if (!step.includes("scripts/investigation-test-stage.mjs")) continue;
+      for (const match of step.matchAll(/\.investigation-test-dist\/\S+\.test\.js/g)) named.add(match[0]);
+    }
+  }
+  assert.deepEqual(
+    expected.filter((file) => !named.has(file)),
+    [],
+    "these investigation suites compile and run in no stage test:investigation:all reaches: name each in one"
+  );
+  assert.deepEqual(
+    [...named].filter((file) => !expected.includes(file)).sort(),
+    [],
+    "these named investigation suites have no source file"
+  );
 });
 
 test("the scripts suites that guard a fixed fault run in a stage test:unit reaches", () => {
