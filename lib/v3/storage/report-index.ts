@@ -158,6 +158,11 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_report_beacons_platform ON report_beacons(platform)`
 ];
 
+// Rows that have not expired, as the routes and the prune judge it (live while
+// expires_at is later than now). It filters expiry only: every read keeps its
+// own visibility clauses. Each statement binds its one "now" first.
+const LIVE_REPORTS_CTE = `live AS (SELECT * FROM reports WHERE expires_at IS NULL OR expires_at > ?)`;
+
 export class D1ReportIndexStoreV3 {
   private readonly db: SqlExecutorV3;
   // Settles when the last queued index write has finished; it never rejects.
@@ -424,7 +429,10 @@ export class D1ReportIndexStoreV3 {
     return new Set(rows.map((r) => String(r.report_id)));
   }
 
-  async queryCorpus(filters: CorpusQueryFiltersV3 = {}): Promise<CorpusQueryResultV3> {
+  async queryCorpus(
+    filters: CorpusQueryFiltersV3 = {},
+    nowIso = new Date().toISOString()
+  ): Promise<CorpusQueryResultV3> {
     const clauses: string[] = [];
     const params: unknown[] = [];
 
@@ -442,11 +450,11 @@ export class D1ReportIndexStoreV3 {
         // scans for the same domain so public submissions cannot overwrite
         // curated corpus baselines.
         clauses.push(
-          `r.report_id = (SELECT r2.report_id FROM reports r2 WHERE r2.canonical_domain = r.canonical_domain AND r2.visibility IN ('public', 'corpus') ORDER BY CASE WHEN r2.visibility = 'corpus' THEN 0 ELSE 1 END, r2.scanned_at DESC, r2.report_id DESC LIMIT 1)`
+          `r.report_id = (SELECT r2.report_id FROM live r2 WHERE r2.canonical_domain = r.canonical_domain AND r2.visibility IN ('public', 'corpus') ORDER BY CASE WHEN r2.visibility = 'corpus' THEN 0 ELSE 1 END, r2.scanned_at DESC, r2.report_id DESC LIMIT 1)`
         );
       } else {
         clauses.push(
-          `r.report_id = (SELECT r2.report_id FROM reports r2 WHERE r2.canonical_domain = r.canonical_domain AND r2.visibility = ? ORDER BY r2.scanned_at DESC, r2.report_id DESC LIMIT 1)`
+          `r.report_id = (SELECT r2.report_id FROM live r2 WHERE r2.canonical_domain = r.canonical_domain AND r2.visibility = ? ORDER BY r2.scanned_at DESC, r2.report_id DESC LIMIT 1)`
         );
         params.push(vis);
       }
@@ -514,10 +522,13 @@ export class D1ReportIndexStoreV3 {
     const limit = Math.max(1, Math.min(200, Math.floor(filters.limit ?? 50)));
     const offset = Math.max(0, Math.floor(filters.offset ?? 0));
 
-    const countRow = await this.db.first<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM reports r ${where}`, params);
+    const countRow = await this.db.first<{ cnt: number }>(
+      `WITH ${LIVE_REPORTS_CTE} SELECT COUNT(*) AS cnt FROM live r ${where}`,
+      [nowIso, ...params]
+    );
     const rows = await this.db.all<Record<string, unknown>>(
-      `SELECT r.* FROM reports r ${where} ${orderBy} LIMIT ? OFFSET ?`,
-      [...params, ...orderParams, limit, offset]
+      `WITH ${LIVE_REPORTS_CTE} SELECT r.* FROM live r ${where} ${orderBy} LIMIT ? OFFSET ?`,
+      [nowIso, ...params, ...orderParams, limit, offset]
     );
 
     return {
@@ -526,44 +537,57 @@ export class D1ReportIndexStoreV3 {
     };
   }
 
-  async getSiteHistory(canonicalDomain: string, limit = 25): Promise<IndexedReportRowV3[]> {
+  async getSiteHistory(
+    canonicalDomain: string,
+    limit = 25,
+    nowIso = new Date().toISOString()
+  ): Promise<IndexedReportRowV3[]> {
     const rows = await this.db.all<Record<string, unknown>>(
-      `SELECT * FROM reports
+      `WITH ${LIVE_REPORTS_CTE}
+       SELECT * FROM live
        WHERE canonical_domain = ? AND visibility IN ('public', 'corpus')
        ORDER BY scanned_at DESC, report_id DESC
        LIMIT ?`,
-      [canonicalDomain.toLowerCase(), Math.max(1, Math.min(100, limit))]
+      [nowIso, canonicalDomain.toLowerCase(), Math.max(1, Math.min(100, limit))]
     );
     return rows.map(mapRow);
   }
 
   /** Reverse vendor lookup: find every site contacting an entity or parent organization. */
-  async getEntityFootprint(name: string, limit = 100): Promise<EntityFootprintResultV3> {
+  async getEntityFootprint(
+    name: string,
+    limit = 100,
+    nowIso = new Date().toISOString()
+  ): Promise<EntityFootprintResultV3> {
     const trimmed = name.trim().slice(0, 128);
     const totalSitesRow = await this.db.first<{ cnt: number }>(
-      `SELECT COUNT(DISTINCT canonical_domain) AS cnt FROM reports WHERE visibility IN ('public', 'corpus')`
+      `WITH ${LIVE_REPORTS_CTE}
+       SELECT COUNT(DISTINCT canonical_domain) AS cnt FROM live WHERE visibility IN ('public', 'corpus')`,
+      [nowIso]
     );
     const corpusSites = Number(totalSitesRow?.cnt ?? 0);
 
     const matchedCountRow = await this.db.first<{ cnt: number }>(
-      `SELECT COUNT(DISTINCT e.canonical_domain) AS cnt
+      `WITH ${LIVE_REPORTS_CTE}
+       SELECT COUNT(DISTINCT e.canonical_domain) AS cnt
        FROM report_entities e
-       JOIN reports r ON r.report_id = e.report_id
+       JOIN live r ON r.report_id = e.report_id
        WHERE r.visibility IN ('public', 'corpus')
          AND r.report_id = (
-           SELECT r2.report_id FROM reports r2
+           SELECT r2.report_id FROM live r2
            WHERE r2.canonical_domain = r.canonical_domain AND r2.visibility IN ('public', 'corpus')
            ORDER BY CASE WHEN r2.visibility = 'corpus' THEN 0 ELSE 1 END, r2.scanned_at DESC, r2.report_id DESC LIMIT 1
          )
          AND (lower(e.entity) = lower(?) OR lower(e.parent_org) = lower(?))`,
-      [trimmed, trimmed]
+      [nowIso, trimmed, trimmed]
     );
     const totalSites = Number(matchedCountRow?.cnt ?? 0);
 
     // Deduplicate per canonical_domain so corporate parent queries (e.g. "Alphabet")
     // aggregate all child entities on a site into one row and never exceed 100% prevalence.
     const rows = await this.db.all<Record<string, unknown>>(
-      `SELECT
+      `WITH ${LIVE_REPORTS_CTE}
+       SELECT
          e.canonical_domain,
          e.report_id,
          e.scanned_at,
@@ -571,10 +595,10 @@ export class D1ReportIndexStoreV3 {
          SUM(e.request_count) AS request_count,
          SUM(e.domain_count) AS domain_count
        FROM report_entities e
-       JOIN reports r ON r.report_id = e.report_id
+       JOIN live r ON r.report_id = e.report_id
        WHERE r.visibility IN ('public', 'corpus')
          AND r.report_id = (
-           SELECT r2.report_id FROM reports r2
+           SELECT r2.report_id FROM live r2
            WHERE r2.canonical_domain = r.canonical_domain AND r2.visibility IN ('public', 'corpus')
            ORDER BY CASE WHEN r2.visibility = 'corpus' THEN 0 ELSE 1 END, r2.scanned_at DESC, r2.report_id DESC LIMIT 1
          )
@@ -582,7 +606,7 @@ export class D1ReportIndexStoreV3 {
        GROUP BY e.canonical_domain, e.report_id, e.scanned_at
        ORDER BY request_count DESC, e.canonical_domain ASC
        LIMIT ?`,
-      [trimmed, trimmed, Math.max(1, Math.min(500, limit))]
+      [nowIso, trimmed, trimmed, Math.max(1, Math.min(500, limit))]
     );
 
     const sites = rows.map((r) => ({
@@ -604,14 +628,16 @@ export class D1ReportIndexStoreV3 {
   }
 
   /** O(1) SQL aggregate statistics over latest-per-site public/corpus reports. */
-  async getCorpusOverviewStats(): Promise<CorpusOverviewStatsV3> {
+  async getCorpusOverviewStats(nowIso = new Date().toISOString()): Promise<CorpusOverviewStatsV3> {
+    // Every statement below starts with this, so each binds nowIso first.
     const latestCte = `
-      WITH latest AS (
+      WITH ${LIVE_REPORTS_CTE},
+      latest AS (
         SELECT r.*
-        FROM reports r
+        FROM live r
         WHERE r.visibility IN ('public', 'corpus')
           AND r.report_id = (
-            SELECT r2.report_id FROM reports r2
+            SELECT r2.report_id FROM live r2
             WHERE r2.canonical_domain = r.canonical_domain AND r2.visibility IN ('public', 'corpus')
             ORDER BY CASE WHEN r2.visibility = 'corpus' THEN 0 ELSE 1 END, r2.scanned_at DESC, r2.report_id DESC LIMIT 1
           )
@@ -620,7 +646,7 @@ export class D1ReportIndexStoreV3 {
     const totals = await this.db.first<Record<string, unknown>>(
       `${latestCte}
        SELECT
-         (SELECT COUNT(*) FROM reports WHERE visibility IN ('public', 'corpus')) AS total_reports,
+         (SELECT COUNT(*) FROM live WHERE visibility IN ('public', 'corpus')) AS total_reports,
          COUNT(*) AS distinct_sites,
          SUM(CASE WHEN network_probe_status IS NOT NULL THEN 1 ELSE 0 END) AS known_network_status_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' THEN 1 ELSE 0 END) AS measured_network_sites,
@@ -634,6 +660,7 @@ export class D1ReportIndexStoreV3 {
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
        FROM latest`,
       [
+        nowIso,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         TYPING_COUNTS_VERSION_V3,
@@ -661,8 +688,8 @@ export class D1ReportIndexStoreV3 {
         ? await this.db.all<{ third_party_domains: number }>(
             `${latestCte} SELECT third_party_domains FROM latest WHERE load_outcome = 'ok' AND network_probe_status = 'complete' ORDER BY third_party_domains ASC LIMIT ? OFFSET ?`,
             measuredNetworkSites % 2 === 0
-              ? [2, measuredNetworkSites / 2 - 1]
-              : [1, Math.floor(measuredNetworkSites / 2)]
+              ? [nowIso, 2, measuredNetworkSites / 2 - 1]
+              : [nowIso, 1, Math.floor(measuredNetworkSites / 2)]
           )
         : [];
     const medianThirdPartyDomains =
@@ -677,7 +704,8 @@ export class D1ReportIndexStoreV3 {
        JOIN latest l ON l.report_id = e.report_id
        GROUP BY e.entity, e.parent_org, e.category
        ORDER BY site_count DESC, e.entity ASC
-       LIMIT 15`
+       LIMIT 15`,
+      [nowIso]
     );
 
     const topParentRows = await this.db.all<Record<string, unknown>>(
@@ -687,7 +715,8 @@ export class D1ReportIndexStoreV3 {
        JOIN latest l ON l.report_id = e.report_id
        GROUP BY e.parent_org
        ORDER BY site_count DESC, e.parent_org ASC
-       LIMIT 12`
+       LIMIT 12`,
+      [nowIso]
     );
 
     return {

@@ -336,13 +336,19 @@ test("D1ReportIndexStoreV3 supports indexing, faceted search, site history, reve
       expiresAt: "2026-11-10T00:00:00.000Z"
     });
 
+    // Reads below are pinned to a time before expired.example expires, so it still counts.
+    const beforeExpiry = "2026-11-05T12:00:00.000Z";
+
     // Latest-per-site deduplicates alpha.example (2 reports -> 1 latest)
-    const allLatest = await store.queryCorpus({ latestPerSite: true });
+    const allLatest = await store.queryCorpus({ latestPerSite: true }, beforeExpiry);
     assert.equal(allLatest.total, 3);
     assert.equal(allLatest.items.find((i) => i.canonicalDomain === "alpha.example")?.reportId, rAlphaNew.reportId);
 
     // All-history returns both alpha reports
-    const allHistory = await store.queryCorpus({ latestPerSite: false, query: "https://www.alpha.example" });
+    const allHistory = await store.queryCorpus(
+      { latestPerSite: false, query: "https://www.alpha.example" },
+      beforeExpiry
+    );
     assert.equal(allHistory.total, 2);
 
     // Faceted behavioral filters
@@ -353,27 +359,27 @@ test("D1ReportIndexStoreV3 supports indexing, faceted search, site history, reve
       hasServerSideTagging: true,
       hasFingerprinting: true,
       parentOrg: "Meta"
-    });
+    }, beforeExpiry);
     assert.equal(filtered.total, 1);
     assert.equal(filtered.items[0].canonicalDomain, "alpha.example");
 
     // Site history ordering (newest first)
-    const history = await store.getSiteHistory("alpha.example");
+    const history = await store.getSiteHistory("alpha.example", 25, beforeExpiry);
     assert.equal(history.length, 2);
     assert.equal(history[0].reportId, rAlphaNew.reportId);
     assert.equal(history[1].reportId, rAlphaOld.reportId);
 
     // Reverse vendor lookup by entity & parent org
-    const gaFootprint = await store.getEntityFootprint("Google Analytics");
+    const gaFootprint = await store.getEntityFootprint("Google Analytics", 100, beforeExpiry);
     assert.equal(gaFootprint.corpusSites, 3);
     assert.equal(gaFootprint.totalSites, 3);
     assert.equal(gaFootprint.prevalencePct, 100);
 
-    const metaFootprint = await store.getEntityFootprint("Meta");
+    const metaFootprint = await store.getEntityFootprint("Meta", 100, beforeExpiry);
     assert.equal(metaFootprint.totalSites, 2); // alpha.example + expired.example
 
     // Aggregate corpus stats
-    const stats = await store.getCorpusOverviewStats();
+    const stats = await store.getCorpusOverviewStats(beforeExpiry);
     assert.equal(stats.totalReports, 4);
     assert.equal(stats.distinctSites, 3);
     assert.equal(stats.medianThirdPartyDomains, 3); // [1, 3, 18]
@@ -383,11 +389,85 @@ test("D1ReportIndexStoreV3 supports indexing, faceted search, site history, reve
     assert.equal(stats.sitesWithFingerprinting, 1);
     assert.equal(stats.topParentOrgs[0].parentOrg, "Alphabet");
 
+    // Once expired.example has expired, every index read leaves it out, row or no row.
+    const afterExpiry = "2026-11-25T12:00:00.000Z";
+    assert.equal((await store.queryCorpus({ latestPerSite: true }, afterExpiry)).total, 2);
+    assert.equal((await store.queryCorpus({ latestPerSite: false }, beforeExpiry)).total, 4);
+    const everyLiveRow = await store.queryCorpus({ latestPerSite: false }, afterExpiry);
+    assert.equal(everyLiveRow.total, 3);
+    assert.equal(everyLiveRow.items.length, 3);
+    assert.equal((await store.getSiteHistory("expired.example", 25, beforeExpiry)).length, 1);
+    assert.equal((await store.getSiteHistory("expired.example", 25, afterExpiry)).length, 0);
+    const gaAfter = await store.getEntityFootprint("Google Analytics", 100, afterExpiry);
+    assert.equal(gaAfter.corpusSites, 2);
+    assert.equal(gaAfter.totalSites, 2);
+    assert.equal((await store.getEntityFootprint("Meta", 100, afterExpiry)).totalSites, 1); // alpha.example
+    const statsAfter = await store.getCorpusOverviewStats(afterExpiry);
+    assert.equal(statsAfter.totalReports, 3);
+    assert.equal(statsAfter.distinctSites, 2);
+    assert.equal(statsAfter.medianThirdPartyDomains, 10.5); // [3, 18]
+    // Live means expires_at is later than now, so the expiry instant itself is expired.
+    assert.equal((await store.queryCorpus({ latestPerSite: true }, "2026-11-10T00:00:00.000Z")).total, 2);
+    assert.equal((await store.queryCorpus({ latestPerSite: true }, "2026-11-09T23:59:59.999Z")).total, 3);
+    // With no "now" given, a read uses the real clock, which is past this expiry.
+    assert.equal((await store.queryCorpus({ latestPerSite: true })).total, 2);
+
     // Expiry cleanup
     const removed = await store.deleteExpiredRows("2026-11-25T12:00:00.000Z");
     assert.equal(removed, 1);
     assert.equal(await store.getReportMeta(rExpired.reportId), null);
-    assert.equal((await store.getCorpusOverviewStats()).distinctSites, 2);
+    assert.equal((await store.getCorpusOverviewStats(beforeExpiry)).distinctSites, 2);
+  } finally {
+    close();
+  }
+});
+
+test("a newer expired report does not hide an older live report of the same site", async () => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    const olderLive = makeReport({
+      reportId: "20261120-e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+      canonicalDomain: "same.example",
+      scannedAt: "2026-11-20T10:00:00.000Z"
+    });
+    const newerExpired = makeReport({
+      reportId: "20261126-f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+      canonicalDomain: "same.example",
+      scannedAt: "2026-11-26T10:00:00.000Z"
+    });
+    await store.indexReport(olderLive, { r2Key: reportBlobKeyV3(olderLive.reportId), visibility: "public" });
+    await store.indexReport(newerExpired, {
+      r2Key: reportBlobKeyV3(newerExpired.reportId),
+      visibility: "public",
+      expiresAt: "2026-11-27T00:00:00.000Z"
+    });
+
+    // While both are live, the newer report is the latest.
+    const bothLive = "2026-11-26T12:00:00.000Z";
+    assert.equal((await store.queryCorpus({ latestPerSite: true }, bothLive)).items[0]?.reportId, newerExpired.reportId);
+
+    const now = "2026-11-30T00:00:00.000Z";
+    for (const visibility of ["all-public", "public"] as const) {
+      const latest = await store.queryCorpus({ latestPerSite: true, visibility }, now);
+      assert.equal(latest.total, 1, `queryCorpus ${visibility}`);
+      assert.equal(latest.items[0]?.reportId, olderLive.reportId, `queryCorpus ${visibility}`);
+    }
+    const history = await store.getSiteHistory("same.example", 25, now);
+    assert.deepEqual(
+      history.map((row) => row.reportId),
+      [olderLive.reportId]
+    );
+    const footprint = await store.getEntityFootprint("Google Analytics", 100, now);
+    assert.equal(footprint.corpusSites, 1);
+    assert.equal(footprint.totalSites, 1);
+    assert.deepEqual(
+      footprint.sites.map((site) => site.reportId),
+      [olderLive.reportId]
+    );
+    const stats = await store.getCorpusOverviewStats(now);
+    assert.equal(stats.totalReports, 1);
+    assert.equal(stats.distinctSites, 1);
+    assert.equal(stats.topParentOrgs.find((org) => org.parentOrg === "Alphabet")?.siteCount, 1);
   } finally {
     close();
   }
