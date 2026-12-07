@@ -345,6 +345,9 @@ test("buildPhaseTimelineV3 breaks down first-party, third-party, tracking, and b
   assert.equal(timeline[0].beacons, 1);
   assert.equal(timeline[1].phase, "scroll-interaction");
   assert.equal(timeline[1].trackingRequests, 1);
+  // The scroll steps to 35%, 70% and 100% of the page (runBoundedScroll), so
+  // the label names no single depth.
+  assert.equal(timeline[1].label, "3. Scroll");
 });
 
 test("buildDeveloperRuleBreakdownV3 surfaces exact matched Brave Shields rules, lists, redirects & initiators", () => {

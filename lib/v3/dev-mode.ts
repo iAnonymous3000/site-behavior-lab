@@ -92,7 +92,7 @@ const PHASE_ORDER_V3: readonly ScanPhaseName[] = [
 const PHASE_LABELS: Record<ScanPhaseName, string> = {
   "passive-load": "1. Passive Load",
   "consent-choice": "2. Consent Choice",
-  "scroll-interaction": "3. Scroll (75%)",
+  "scroll-interaction": "3. Scroll",
   "active-input": "4. Typing Test",
   "policy-check": "5. Privacy Policy"
 };
