@@ -481,10 +481,13 @@ export function CorpusExplorerV3({
           {loadingCorpus ? (
             <div className={styles.emptyState}>Querying D1/SQLite corpus index...</div>
           ) : items.length === 0 ? (
-            <div className={styles.emptyState}>
-              No v3 reports match these filters yet. Run a live scan above or populate the corpus with{" "}
-              <code>node scripts/seed-v3-corpus.mjs</code>.
-            </div>
+            // A list that could not load is not a list with no match.
+            !corpusError && (
+              <div className={styles.emptyState}>
+                No v3 reports match these filters yet. Run a live scan above or populate the corpus with{" "}
+                <code>node scripts/seed-v3-corpus.mjs</code>.
+              </div>
+            )
           ) : (
             <table className={styles.table}>
               <thead>

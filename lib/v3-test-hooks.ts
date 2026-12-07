@@ -6,8 +6,8 @@ import { loadTsxModule } from "./v3-test-render";
  * A small hook runner for client components whose behaviour lives in effects.
  * `renderToStaticMarkup` runs no effects, so a state change that happens after
  * a fetch can never be seen through it. This harness loads the real component
- * with a stand-in for the four hooks it needs (useState, useEffect, useRef,
- * useMemo), runs each effect whose dependencies changed after every render,
+ * with a stand-in for the hooks it needs (useState, useEffect, useRef,
+ * useMemo, useCallback), runs each effect whose dependencies changed after every render,
  * and renders the returned host tree to markup. Child elements must be host
  * elements: a nested component would run the real hooks.
  */
@@ -87,6 +87,9 @@ export function mountWithHooksV3<P extends Record<string, unknown>>(
         memos[index] = { deps, value: compute() };
       }
       return memos[index].value as T;
+    },
+    useCallback<T>(callback: T, deps: readonly unknown[]): T {
+      return hooks.useMemo(() => callback, deps);
     }
   };
 
