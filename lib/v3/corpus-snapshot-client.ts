@@ -50,14 +50,22 @@ export function loadStaticCorpusSnapshotV3(basePath = ""): Promise<StaticCorpusS
   const url = `${basePath}/v3/corpus-snapshot.json`;
   let cached = snapshotCacheByUrl.get(url);
   if (!cached) {
-    cached = fetch(url)
+    // A failed fetch or a non-ok answer is transient: drop it from the cache
+    // so a later call retries. A served answer that fails the shape check
+    // stays cached, since refetching it gives the same answer.
+    const forget = (): null => {
+      if (snapshotCacheByUrl.get(url) === pending) snapshotCacheByUrl.delete(url);
+      return null;
+    };
+    const pending: Promise<StaticCorpusSnapshotV3 | null> = fetch(url)
       .then(async (resp) => {
-        if (!resp.ok) return null;
+        if (!resp.ok) return forget();
         const parsed = (await resp.json()) as Partial<StaticCorpusSnapshotV3>;
         if (parsed?.schemaVersion !== 1 || !parsed.stats || !Array.isArray(parsed.items)) return null;
         return parsed as StaticCorpusSnapshotV3;
       })
-      .catch(() => null);
+      .catch(forget);
+    cached = pending;
     snapshotCacheByUrl.set(url, cached);
   }
   return cached;
