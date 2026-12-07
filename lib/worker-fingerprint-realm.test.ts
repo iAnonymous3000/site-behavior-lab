@@ -1235,6 +1235,8 @@ type PausedWorkerHarness = {
   devtoolsPort: number;
   /** The visit's shared-worker channel, when the harness registered one with an attacher. */
   sharedVisit: SharedWorkerVisitChannel | null;
+  /** The channel's Target and Inspector events and the session's commands, in order (see traceChannel). */
+  trace: readonly string[];
 };
 
 type SharedWorkerHarnessOptions = {
@@ -1309,6 +1311,7 @@ async function openVisitHarness(
   };
   await targetSession.detach();
   const channel = await openDevtoolsBrowserChannel(await devtoolsBrowserWebSocketUrl(devtoolsPort));
+  const traced = traceChannel(channel);
   const installer = new FingerprintWorkerRealmInstaller(FIXTURE_SITE_KEY);
   const workers: AttachedWorker[] = [];
   // Records which workers were attached; the production installer runs after
@@ -1320,7 +1323,7 @@ async function openVisitHarness(
     concluded() {}
   };
   const installers = [attachRecorder, ...(options.before ? [options.before] : []), installer];
-  const session = new DedicatedWorkerAttachSession(channel, installers);
+  const session = new DedicatedWorkerAttachSession(traced.channel, installers);
   t.after(() => session.close());
   await session.watchSharedWorkers(info.targetInfo.browserContextId);
   await session.attachToPage(info.targetInfo.targetId);
@@ -1347,8 +1350,83 @@ async function openVisitHarness(
     crashed: () => crashed,
     browser,
     devtoolsPort,
-    sharedVisit
+    sharedVisit,
+    trace: traced.lines
   };
+}
+
+const CHANNEL_TRACE_LINES = 300;
+
+/**
+ * The channel as the session sees it, writing down in order every command the
+ * session sends and every Target and Inspector event the channel delivers, so
+ * a test can say why a worker is missing. Only the first lines are kept.
+ */
+function traceChannel(channel: DevtoolsChannel): { channel: DevtoolsChannel; lines: string[] } {
+  const startedAt = Date.now();
+  const lines: string[] = [];
+  const write = (line: string): void => {
+    if (lines.length < CHANNEL_TRACE_LINES) lines.push(`${Date.now() - startedAt} ms ${line}`);
+  };
+  const short = (id: unknown): string => (typeof id === "string" ? id.slice(-8) : "-");
+  channel.onEvent((event) => {
+    if (!event.method.startsWith("Target.") && !event.method.startsWith("Inspector.")) return;
+    const info = event.params.targetInfo as { type?: unknown; url?: unknown } | undefined;
+    write(
+      `event ${event.method} on ${short(event.sessionId)} session ${short(event.params.sessionId)} ` +
+        `${String(info?.type ?? "")} ${String(info?.url ?? "")} waiting ${String(event.params.waitingForDebugger ?? "")}`
+    );
+  });
+  return {
+    lines,
+    channel: {
+      ...channel,
+      async send(method, params, sessionId) {
+        const sentAt = Date.now();
+        try {
+          const answer = await channel.send(method, params, sessionId);
+          write(`command ${method} on ${short(sessionId)} answered after ${Date.now() - sentAt} ms`);
+          return answer;
+        } catch (error) {
+          write(`command ${method} on ${short(sessionId)} failed after ${Date.now() - sentAt} ms: ${String(error)}`);
+          throw error;
+        }
+      }
+    }
+  };
+}
+
+/**
+ * What the harness saw when no recorded worker belongs to a script: the
+ * beacons that arrived, the session's own attach records, the workers and
+ * frames Playwright saw, whether the page crashed, and the channel trace. The frame test has failed
+ * this way on hosted Linux runners, with its wait for both beacons running
+ * out.
+ */
+function describeMissingWorker(
+  harness: PausedWorkerHarness,
+  done: readonly string[],
+  scriptOf: ReadonlyMap<string, string>
+): string {
+  return JSON.stringify({
+    beacons: done,
+    scriptBySession: [...scriptOf].map(([sessionId, script]) => [sessionId.slice(-8), script]),
+    recorded: harness.workers.map((worker) => worker.sessionId.slice(-8)),
+    sessionRecords: harness.session.attachedDedicatedWorkers().map((worker) => ({
+      session: worker.sessionId.slice(-8),
+      waiting: worker.waitingForDebugger,
+      released: worker.released,
+      detached: worker.detached,
+      detachedWhilePaused: worker.detachedWhilePaused
+    })),
+    sessionUrls: [...harness.session.attachedDedicatedUrlCounts()],
+    channelLost: harness.session.isChannelLost(),
+    playwrightWorkers: harness.page.workers().map((worker) => worker.url()),
+    witnessUrls: [...harness.witness.urlCounts()],
+    frames: harness.page.frames().map((frame) => frame.url()),
+    pageCrashed: harness.crashed(),
+    trace: harness.trace
+  });
 }
 
 async function waitFor(condition: () => boolean, timeoutMs: number): Promise<void> {
@@ -2401,7 +2479,7 @@ test("real Chromium: a frame that navigates while a readout drains keeps the wor
   const frame = harness.page.frames().find((candidate) => candidate.url().endsWith("/?frame"));
   assert.ok(frame, "the iframe must be loaded");
   const frameWorker = harness.workers.find((worker) => scriptOf.get(worker.sessionId) === "/frame-worker.js");
-  assert.ok(frameWorker);
+  if (!frameWorker) assert.fail(`no recorded worker of /frame-worker.js: ${describeMissingWorker(harness, done, scriptOf)}`);
 
   // The main document's worker is inside its task when the readout is
   // called, so the drain stays open for up to a second.
