@@ -17,8 +17,10 @@ import { publicClientHash } from "./edge-scan-gate";
 
 function database() {
   const db = new DatabaseSync(":memory:");
+  let creates = 0;
   const sql: DurableScanJobStoreSql = {
     exec<T extends Record<string, ArrayBuffer | string | number | null>>(query: string, ...bindings: Array<ArrayBuffer | string | number | null>) {
+      if (/^\s*CREATE\b/.test(query)) creates += 1;
       const statement = db.prepare(query);
       const values = bindings.map((v) => v instanceof ArrayBuffer ? new Uint8Array(v) : v);
       const rows = /^\s*SELECT/.test(query) ? statement.all(...values) as T[] : [];
@@ -26,9 +28,60 @@ function database() {
       return { toArray: () => rows };
     }
   };
-  return { db, sql };
+  // The Durable Object's transactionSync: synchronous, and a throw rolls back.
+  const transactionSync = <T>(operation: () => T): T => {
+    db.exec("BEGIN");
+    try {
+      const result = operation();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  };
+  return { db, sql, transactionSync, creates: () => creates };
 }
 const client = (index: number) => index.toString(16).padStart(64, "0");
+const afterCurrentJob = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test("a schema created in a transaction that rolls back is created again by the next charge", async () => {
+  const { db, sql, transactionSync } = database();
+  try {
+    assert.throws(
+      () =>
+        transactionSync(() => {
+          assert.deepEqual(chargeAdmissionAttempt(sql, client(1), 1_000), { allowed: true });
+          throw new Error("a later step of the admission failed");
+        }),
+      /a later step of the admission failed/
+    );
+    await afterCurrentJob();
+    assert.equal(
+      db.prepare("SELECT name FROM sqlite_master WHERE name = 'admission_attempts'").get(),
+      undefined,
+      "the rollback removed the table"
+    );
+    assert.deepEqual(transactionSync(() => chargeAdmissionAttempt(sql, client(1), 2_000)), { allowed: true });
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM admission_attempts").get()?.n, 1);
+  } finally { db.close(); }
+});
+
+test("the schema is remembered only once its transaction has committed", async () => {
+  const { db, sql, transactionSync, creates } = database();
+  try {
+    transactionSync(() => {
+      chargeAdmissionAttempt(sql, client(1), 1_000);
+      const before = creates();
+      chargeAdmissionAttempt(sql, client(1), 1_001);
+      assert.ok(creates() > before, "a second charge before the commit must still run the creates");
+    });
+    await afterCurrentJob();
+    const before = creates();
+    transactionSync(() => chargeAdmissionAttempt(sql, client(1), 1_002));
+    assert.equal(creates() - before, 0, "a charge after the commit must skip the creates");
+  } finally { db.close(); }
+});
 
 test("attempts obey a rolling ten-second ceiling across wall-clock boundaries", () => {
   const { db, sql } = database();

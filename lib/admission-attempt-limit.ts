@@ -16,6 +16,8 @@ export const ADMISSION_ATTEMPT_MAX_STORED_ROWS = 5_000;
 const ADMISSION_ATTEMPT_PRUNE_BATCH = 200;
 
 const initializedSqlStores = new WeakSet<object>();
+const pendingAdmissionSchemaMarks = new WeakSet<object>();
+const ADMISSION_SCHEMA_OBJECTS = ["admission_attempts", "admission_attempts_time", "admission_attempts_client_time"] as const;
 
 function ensureAdmissionSchema(sql: DurableScanJobStoreSql): void {
   if (initializedSqlStores.has(sql)) return;
@@ -28,7 +30,35 @@ function ensureAdmissionSchema(sql: DurableScanJobStoreSql): void {
   sql.exec(
     "CREATE INDEX IF NOT EXISTS admission_attempts_client_time ON admission_attempts(client_hash, charged_at, id)"
   );
-  initializedSqlStores.add(sql);
+  markAdmissionSchemaOnceCommitted(sql);
+}
+
+/**
+ * Remember the schema only once it is durable. The creates above run inside
+ * the caller's transactionSync, and a transaction that fails after them rolls
+ * the table back. A mark set inside that transaction outlived the rollback,
+ * and every later charge then failed on the missing table.
+ *
+ * transactionSync is synchronous, so by the next microtask it has committed or
+ * rolled back. The mark is set then, and only when the table and both its
+ * indexes exist. Unmarked is always safe: the next charge runs the creates again.
+ */
+function markAdmissionSchemaOnceCommitted(sql: DurableScanJobStoreSql): void {
+  if (pendingAdmissionSchemaMarks.has(sql)) return;
+  pendingAdmissionSchemaMarks.add(sql);
+  queueMicrotask(() => {
+    pendingAdmissionSchemaMarks.delete(sql);
+    try {
+      const present = sql
+        .exec<{ name: string }>("SELECT name FROM sqlite_master WHERE name IN (?, ?, ?)", ...ADMISSION_SCHEMA_OBJECTS)
+        .toArray();
+      if (ADMISSION_SCHEMA_OBJECTS.every((name) => present.some((row) => row.name === name))) {
+        initializedSqlStores.add(sql);
+      }
+    } catch {
+      // Leave it unmarked; the next charge runs the creates again.
+    }
+  });
 }
 
 /** Called only inside the owning Durable Object's transactionSync. */
