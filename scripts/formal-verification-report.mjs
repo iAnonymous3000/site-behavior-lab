@@ -33,8 +33,8 @@
 // Why a run of its own, and not a stage of test:unit. These suites already run
 // in test:unit, which is what gates a change. Running them a second time there
 // would also run them a second time inside the container image build, whose
-// CI job has no minutes to spare, so CI runs this as one step of the tests job
-// instead. The cost is that the suites run twice in that job.
+// CI job has no minutes to spare, so CI runs this in a job of its own,
+// formal-verification, instead. The cost is that CI runs the suites twice.
 //
 // One file at a time: the case exploration needs about 2 GB while it runs,
 // and nothing here is worth racing it for.
