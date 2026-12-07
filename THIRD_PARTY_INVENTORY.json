@@ -11,7 +11,7 @@
     },
     "cargoLock": {
       "path": "tools/adblock-wasm/Cargo.lock",
-      "sha256": "e05232c649d85e60f69ebc8a791b7611101fc5adf267132da671a7f300efe94a"
+      "sha256": "d19efcdbe57eda8eee51b66344f78a3423892d5ee91a4bbe9ba5d9ce817dcec3"
     },
     "cargoManifest": {
       "path": "tools/adblock-wasm/Cargo.toml",
@@ -3277,10 +3277,10 @@
     },
     {
       "name": "serde_json",
-      "version": "1.0.150",
+      "version": "1.0.157",
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
-      "checksum": "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9",
+      "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null

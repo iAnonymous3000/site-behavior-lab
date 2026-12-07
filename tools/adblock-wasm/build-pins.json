@@ -79,7 +79,7 @@
       "sha256": "a22fa15ae5503a40f7824a5c03758390e81aac1df8b177f8ce812403106147c8"
     },
     "targetCrateMetadata": {
-      "adblock": "99aa7cab789ced0f",
+      "adblock": "6294c1ba8dd31d25",
       "addr": "851db2f5e1e4cf95",
       "aho_corasick": "9bdea1b074d73448",
       "arrayvec": "17b656379f55b755",
@@ -109,11 +109,11 @@
       "regex_automata": "d88dd652f6e7ea57",
       "regex_syntax": "1da8cab7cedc2f04",
       "rustc_hash": "55078fa1547558ef",
-      "sbl_adblock_wasm": "532ca705f5f8fdd0",
+      "sbl_adblock_wasm": "c789c22b8ecadbc6",
       "seahash": "d27a16c6580f7764",
       "serde": "822d0ce06622b5bc",
       "serde_core": "35e73b2fabfabf77",
-      "serde_json": "20fcd016ae49a7ee",
+      "serde_json": "2a8ef05161942a00",
       "smallvec": "5310be9be70679a6",
       "stable_deref_trait": "2f1c9d3df3219f92",
       "thiserror": "edf39aef8c8cb11a",
