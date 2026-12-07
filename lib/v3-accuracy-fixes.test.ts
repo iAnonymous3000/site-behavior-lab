@@ -24,7 +24,7 @@ import {
 } from "./v3/probes/keystroke-probe";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
-import { CdpSessionCollectorV3 } from "./v3/scanner/cdp-session";
+import { CdpSessionCollectorV3, MAX_V3_COOKIES } from "./v3/scanner/cdp-session";
 import { runScanArmV3 } from "./v3/scanner/run-arm";
 import {
   buildArmSummaryV3,
@@ -3449,9 +3449,53 @@ test("Quantcast Choice does not click first secondary button with unlisted label
   assert.equal(secondaryClicked, false, "unlisted secondary button must never be clicked");
 });
 
-
-
-
-
-
-
+test("a consent-platform cookie past the stored-cookie cap still reaches the consent check", async () => {
+  const jar: Array<Record<string, unknown>> = [];
+  for (let i = 0; i < MAX_V3_COOKIES; i++) {
+    jar.push({ name: `c${i}`, value: "v", domain: ".shop.example", path: "/", expires: -1, session: true });
+  }
+  jar.push({
+    name: "OptanonConsent",
+    value: "groups=C0001:1,C0002:0",
+    domain: ".shop.example",
+    path: "/",
+    expires: -1,
+    session: true
+  });
+  const fakeCdp = {
+    on() {},
+    async send(method: string) {
+      return method === "Storage.getCookies" ? { cookies: jar } : {};
+    },
+    async detach() {}
+  };
+  const fakePage = {
+    url: () => "https://shop.example/",
+    workers: () => [],
+    frames: () => [],
+    on() {}
+  } as unknown as Page;
+  const fakeContext = {
+    serviceWorkers: () => [],
+    on() {},
+    cookies: async () => [],
+    newCDPSession: async () => fakeCdp
+  } as unknown as BrowserContext;
+  const collector = new CdpSessionCollectorV3({
+    page: fakePage,
+    context: fakeContext,
+    firstPartyHost: "shop.example",
+    shieldsMode: "off",
+    adblockEngine: null,
+    startedAtEpochMs: Date.now()
+  });
+  assert.equal(await collector.attach(), true);
+  const collected = await collector.collectStorageCookiesAndTelemetry();
+  assert.equal(collected.cookies.length, MAX_V3_COOKIES, "the stored list keeps its cap");
+  assert.equal(collected.omittedCookies, 1);
+  assert.deepEqual(
+    collected.rawCmpCookies.map((cookie) => cookie.name),
+    ["OptanonConsent"],
+    "the consent cookie at position 501 must still be read"
+  );
+});
