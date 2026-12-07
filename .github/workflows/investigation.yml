@@ -11,6 +11,8 @@ on:
       - "lib/investigation-*"
       - "scripts/investigation-*"
       - "scripts/tla-case-machine*"
+      - "cloudflare/investigation-worker.ts"
+      - "wrangler.investigation.jsonc"
       - ".github/workflows/investigation.yml"
   pull_request:
     paths:
@@ -20,6 +22,8 @@ on:
       - "lib/investigation-*"
       - "scripts/investigation-*"
       - "scripts/tla-case-machine*"
+      - "cloudflare/investigation-worker.ts"
+      - "wrangler.investigation.jsonc"
       - ".github/workflows/investigation.yml"
   workflow_dispatch:
 
