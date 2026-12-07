@@ -719,7 +719,7 @@ live `main` CI attestation receipt and independent readback of all three
 subjects remain an external proof gate; a static workflow test cannot satisfy
 that requirement.
 
-The `tests` job also records `exact-sha-formal-verification-report-<sha>`, the
+The `formal-verification` job records `exact-sha-formal-verification-report-<sha>`, the
 execution report of the suite files the `formal-verification` gate requires.
 The attestation job signs it as a subject of its own and preserves its bundle
 as `exact-sha-formal-verification-attestation-<sha>`. Its first live signing
