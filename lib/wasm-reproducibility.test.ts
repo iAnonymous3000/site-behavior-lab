@@ -67,7 +67,6 @@ test("vendored WASM source and output bytes stay bound to an explicitly blocked 
     "replace-this-blocked-contract-with-reviewed-build-provenance-and-enforce-the-rebuild-in-ci"
   ]);
   assert.deepEqual(contract.blockers, [
-    "no-github-hosted-runner-has-rebuilt-and-compared-the-vendored-files",
     "the-rebuild-workflow-is-not-a-required-check",
     "the-vendored-wasm-names-the-cargo-home-of-the-host-that-built-it-first",
     "the-approved-disclosure-in-release-readiness-is-integrity-only"

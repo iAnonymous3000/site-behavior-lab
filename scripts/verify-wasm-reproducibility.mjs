@@ -129,7 +129,6 @@ export function buildObservedWasmContract(root = ROOT) {
     // in a linux/amd64 container gave the bound outputs, and the wasm-opt
     // the outputs were first built with was checked against its release.
     blockers: [
-      "no-github-hosted-runner-has-rebuilt-and-compared-the-vendored-files",
       "the-rebuild-workflow-is-not-a-required-check",
       "the-vendored-wasm-names-the-cargo-home-of-the-host-that-built-it-first",
       "the-approved-disclosure-in-release-readiness-is-integrity-only"
