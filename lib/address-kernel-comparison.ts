@@ -63,7 +63,7 @@ export interface AddressComparisonOptions {
 }
 
 export interface AddressComparison {
-  /** `isPublicIpAddress(address)`, exactly, with the comparison made beside it. */
+  /** Public only when `isPublicIpAddress(address)` and the kernel both say public and agree; any kernel failure refuses. */
   isPublicIpAddressCompared(address: string, site: AddressDecisionSite): boolean;
   counts(): AddressComparisonCounts;
   /** The random id of this comparison, which every totals line carries. */
@@ -217,7 +217,7 @@ function sum2(counts: AddressComparisonCounts, record: AddressComparisonRecord, 
 /** The comparison of this process. Its counts restart with the process. */
 export const addressComparison = createAddressComparison();
 
-/** `isPublicIpAddress(address)`, exactly, with the kernel asked beside it. */
+/** Public only when `isPublicIpAddress(address)` and the kernel both say public and agree; any kernel failure refuses. */
 export function isPublicIpAddressCompared(address: string, site: AddressDecisionSite): boolean {
   return addressComparison.isPublicIpAddressCompared(address, site);
 }
