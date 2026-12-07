@@ -41,6 +41,7 @@ import {
   createReadOnlySeedBlobStoreV3,
   createS3R2BlobStoreV3,
   createWorkerR2BlobStoreV3,
+  legacyPdfBlobKeyV3,
   loadReportV3,
   pdfBlobKeyV3,
   reportBlobKeyV3,
@@ -972,6 +973,139 @@ test("a failed BEGIN rejects the index write before any statement runs", async (
       /database is locked/
     );
     assert.equal(await store.getReportMeta(report.reportId), null);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("pruneExpiredReports and deleteExpiredRows serialize with indexReport so a rollback cannot resurrect pruned rows", async () => {
+  const expiredForPrune = makeReport({
+    reportId: "20261125-d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+    canonicalDomain: "expired-prune.example",
+    scannedAt: "2026-11-25T08:00:00.000Z"
+  });
+  const expiredForDelete = makeReport({
+    reportId: "20261125-e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+    canonicalDomain: "expired-delete.example",
+    scannedAt: "2026-11-25T08:05:00.000Z"
+  });
+  const failingIncoming = makeReport({
+    reportId: "20261125-f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+    canonicalDomain: "failing-incoming.example",
+    scannedAt: "2026-11-25T10:00:00.000Z"
+  });
+
+  const sqlite = new DatabaseSync(":memory:");
+  let pauseIncoming: Promise<void> | null = null;
+  let releaseBlobs!: () => void;
+  const blobsDeleted = new Promise<void>((resolve) => {
+    releaseBlobs = resolve;
+  });
+  const store = new D1ReportIndexStoreV3({
+    supportsTransactions: true,
+    exec: async (sql) => {
+      sqlite.exec(sql);
+    },
+    run: async (sql, params = []) => {
+      if (sql.includes("INTO report_beacons") && params[0] === failingIncoming.reportId) {
+        if (pauseIncoming) await pauseIncoming;
+        throw new Error("beacon insert failed for incoming");
+      }
+      const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+      return { changes: Number(res.changes ?? 0) };
+    },
+    all: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+      sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+    first: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+      (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+  });
+  try {
+    await store.init();
+    await store.indexReport(expiredForPrune, {
+      r2Key: reportBlobKeyV3(expiredForPrune.reportId),
+      visibility: "public",
+      expiresAt: "2026-11-26T00:00:00.000Z"
+    });
+    const deletedBlobs: string[] = [];
+    const blobStore = {
+      async delete(key: string) {
+        deletedBlobs.push(key);
+        if (key === legacyPdfBlobKeyV3(expiredForPrune.reportId)) releaseBlobs();
+      }
+    };
+    pauseIncoming = blobsDeleted.then(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+
+    const [writeOne, pruned] = await Promise.allSettled([
+      store.indexReport(failingIncoming, { r2Key: reportBlobKeyV3(failingIncoming.reportId), visibility: "public" }),
+      store.pruneExpiredReports(blobStore, "2026-12-01T00:00:00.000Z")
+    ]);
+    assert.equal(writeOne.status, "rejected");
+    assert.equal(pruned.status, "fulfilled");
+    assert.equal(pruned.value, 1);
+    assert.ok(deletedBlobs.includes(reportBlobKeyV3(expiredForPrune.reportId)));
+    assert.equal(
+      await store.getReportMeta(expiredForPrune.reportId),
+      null,
+      "a rolled-back indexReport must not resurrect a row whose blobs pruneExpiredReports deleted"
+    );
+
+    pauseIncoming = null;
+    await store.indexReport(expiredForDelete, {
+      r2Key: reportBlobKeyV3(expiredForDelete.reportId),
+      visibility: "public",
+      expiresAt: "2026-11-26T00:00:00.000Z"
+    });
+    const [writeTwo, deleted] = await Promise.allSettled([
+      store.indexReport(failingIncoming, { r2Key: reportBlobKeyV3(failingIncoming.reportId), visibility: "public" }),
+      store.deleteExpiredRows("2026-12-01T00:00:00.000Z")
+    ]);
+    assert.equal(writeTwo.status, "rejected");
+    assert.equal(deleted.status, "fulfilled");
+    assert.equal(deleted.value, 1);
+    assert.equal(
+      await store.getReportMeta(expiredForDelete.reportId),
+      null,
+      "a rolled-back indexReport must not resurrect a row removed by deleteExpiredRows"
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("deleteExpiredRows rolls back child-table deletes when deleting from reports fails", async () => {
+  const expired = makeReport({
+    reportId: "20261125-d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+    canonicalDomain: "atomic-delete.example",
+    scannedAt: "2026-11-25T08:00:00.000Z"
+  });
+  let failReportsDelete = false;
+  const { sqlite, store } = hookedSqliteIndex({
+    run: (sql) => {
+      if (failReportsDelete && sql.startsWith("DELETE FROM reports WHERE expires_at")) {
+        throw new Error("simulated reports delete failure");
+      }
+    }
+  });
+  try {
+    await store.init();
+    await store.indexReport(expired, {
+      r2Key: reportBlobKeyV3(expired.reportId),
+      visibility: "public",
+      expiresAt: "2026-11-26T00:00:00.000Z"
+    });
+    const beforeEntities = sqlite
+      .prepare("SELECT COUNT(*) AS c FROM report_entities WHERE report_id = ?")
+      .get(expired.reportId) as { c: number };
+    assert.ok(beforeEntities.c > 0);
+
+    failReportsDelete = true;
+    await assert.rejects(store.deleteExpiredRows("2026-12-01T00:00:00.000Z"), /simulated reports delete failure/);
+    const afterEntities = sqlite
+      .prepare("SELECT COUNT(*) AS c FROM report_entities WHERE report_id = ?")
+      .get(expired.reportId) as { c: number };
+    assert.equal(afterEntities.c, beforeEntities.c, "child rows must not be lost when the reports delete fails");
   } finally {
     sqlite.close();
   }

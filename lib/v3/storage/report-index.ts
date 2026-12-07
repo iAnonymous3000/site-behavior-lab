@@ -217,13 +217,11 @@ export class D1ReportIndexStoreV3 {
     }
   }
 
-  async indexReport(
-    report: ScanReportV3,
-    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
-  ): Promise<void> {
-    if (this.db.supportsTransactions === false) return this.writeReportRows(report, meta);
-    // One connection holds one transaction, so writes run one at a time: a
-    // second write must not run inside the first one's transaction.
+  private async runSerializedWrite<T>(work: () => Promise<T>): Promise<T> {
+    if (this.db.supportsTransactions === false) return work();
+    // One connection holds one transaction, so every write runs one at a time
+    // inside its own transaction: a second write or delete must not execute
+    // inside an open write's transaction where a rollback would undo it.
     const previous = this.indexWriteTail;
     let release!: () => void;
     this.indexWriteTail = new Promise<void>((resolve) => {
@@ -231,10 +229,30 @@ export class D1ReportIndexStoreV3 {
     });
     try {
       await previous;
-      await this.writeReportRows(report, meta);
+      // Only the local executor reaches this; the hosted executor declares no
+      // transactions. A failed BEGIN (such as a lock held by another process)
+      // rejects here, before any statement runs.
+      await this.db.exec("BEGIN IMMEDIATE");
+      try {
+        const result = await work();
+        await this.db.exec("COMMIT");
+        return result;
+      } catch (err) {
+        try {
+          await this.db.exec("ROLLBACK");
+        } catch {}
+        throw err;
+      }
     } finally {
       release();
     }
+  }
+
+  async indexReport(
+    report: ScanReportV3,
+    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
+  ): Promise<void> {
+    await this.runSerializedWrite(() => this.writeReportRows(report, meta));
   }
 
   private async writeReportRows(
@@ -281,17 +299,7 @@ export class D1ReportIndexStoreV3 {
           })
         : s.topEntities;
 
-    let inTxn = false;
-    if (this.db.supportsTransactions !== false) {
-      // Only the local executor reaches this; the hosted executor declares no
-      // transactions. A failed BEGIN (such as a lock held by another process)
-      // rejects here, before any statement runs.
-      await this.db.exec("BEGIN IMMEDIATE");
-      inTxn = true;
-    }
-
-    try {
-      await this.db.run(
+    await this.db.run(
         `INSERT OR REPLACE INTO reports (
           report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
           load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
@@ -402,15 +410,6 @@ export class D1ReportIndexStoreV3 {
           values
         );
       }
-      if (inTxn) await this.db.exec("COMMIT");
-    } catch (err) {
-      if (inTxn) {
-        try {
-          await this.db.exec("ROLLBACK");
-        } catch {}
-      }
-      throw err;
-    }
   }
 
   async getReportMeta(reportId: string): Promise<IndexedReportRowV3 | null> {
@@ -748,19 +747,21 @@ export class D1ReportIndexStoreV3 {
 
   /** Clean up expired report metadata rows (blobs expire natively via R2 object lifecycle or `pruneExpiredReports`). */
   async deleteExpiredRows(nowIso = new Date().toISOString()): Promise<number> {
-    await this.db.run(
-      `DELETE FROM report_entities WHERE report_id IN (SELECT report_id FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?)`,
-      [nowIso]
-    );
-    await this.db.run(
-      `DELETE FROM report_beacons WHERE report_id IN (SELECT report_id FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?)`,
-      [nowIso]
-    );
-    const res = await this.db.run(
-      `DELETE FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?`,
-      [nowIso]
-    );
-    return res.changes;
+    return this.runSerializedWrite(async () => {
+      await this.db.run(
+        `DELETE FROM report_entities WHERE report_id IN (SELECT report_id FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?)`,
+        [nowIso]
+      );
+      await this.db.run(
+        `DELETE FROM report_beacons WHERE report_id IN (SELECT report_id FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?)`,
+        [nowIso]
+      );
+      const res = await this.db.run(
+        `DELETE FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?`,
+        [nowIso]
+      );
+      return res.changes;
+    });
   }
 
   /**
@@ -791,10 +792,12 @@ export class D1ReportIndexStoreV3 {
           await blobStore.delete(pdfBlobKeyV3(reportId, undefined, rendererVersion)).catch(() => {});
         }
         await blobStore.delete(legacyPdfBlobKeyV3(reportId)).catch(() => {});
-        await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
-        await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [reportId]);
-        const res = await this.db.run(`DELETE FROM reports WHERE report_id = ?`, [reportId]);
-        removed += res.changes;
+        removed += await this.runSerializedWrite(async () => {
+          await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
+          await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [reportId]);
+          const res = await this.db.run(`DELETE FROM reports WHERE report_id = ?`, [reportId]);
+          return res.changes;
+        });
       } catch {
         // Leave the row in place so the next retention pass retries blob deletion.
       }
