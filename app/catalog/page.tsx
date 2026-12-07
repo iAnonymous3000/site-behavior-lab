@@ -8,6 +8,7 @@ import {
   coverageBoundaryMetadata
 } from "@/lib/detector-coverage-boundary";
 import { publicPageMetadata } from "@/lib/seo-metadata";
+import { sitePagesBasePath } from "@/lib/site-url";
 import { trackerCatalogMetadata, trackerCatalogRecords } from "@/lib/tracker-catalog";
 import { COVERAGE_BOUNDARY_V3_DIFFERENCES } from "@/lib/v3/coverage-boundary-differences";
 import { getCatalogDirectoryV3 } from "@/lib/v3/dev-mode";
@@ -128,7 +129,7 @@ export default function CatalogPage() {
           an earlier build, catalog, or filter-list revision demotes itself automatically. {calibration.evidenceGate}
         </p>
         <p className={styles.note}>
-          The published <a href={calibration.studySchemaPath}>{calibration.studySchema} JSON Schema</a> keeps acceptance
+          The published <a href={`${sitePagesBasePath()}${calibration.studySchemaPath}`}>{calibration.studySchema} JSON Schema</a> keeps acceptance
           fixtures outside the calibration denominator. {calibration.releaseIdentityGate}{" "}
           {calibration.labelProvenanceGate}
         </p>

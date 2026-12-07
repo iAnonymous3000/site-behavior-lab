@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { renderTsxComponent } from "./v3-test-render";
 
 // First-ever coverage of the two error boundaries. The unit harness compiles
 // only lib/*.ts (no JSX), and Next's dev overlay swallows global-error, so
@@ -81,4 +82,22 @@ test("no plain anchor under app/ hardcodes a root-relative href", () => {
     }
   }
   assert.deepEqual(offenders, [], "use next/link, staticAssetPath or sitePagesBasePath instead of a root-relative plain anchor");
+});
+
+// The source scan above sees literal hrefs only. The catalog's calibration
+// schema link takes its href from a variable, so render the page with a Pages
+// base path and read the href it emits.
+test("the catalog links the calibration study schema under the Pages base path", () => {
+  const basePath = "/site-behavior-lab";
+  const previous = process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_PAGES_BASE_PATH;
+  process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_PAGES_BASE_PATH = basePath;
+  try {
+    const html = renderTsxComponent("app/catalog/page.tsx", "default", {});
+    const hrefs = [...html.matchAll(/href="([^"]*detector-calibration-study\.v3\.schema\.json)"/g)].map((match) => match[1]);
+    assert.equal(hrefs.length, 1, "the catalog renders one calibration schema link");
+    assert.equal(hrefs[0].startsWith(`${basePath}/`), true, `the schema link ${hrefs[0]} must start with the Pages base path`);
+  } finally {
+    if (previous === undefined) delete process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_PAGES_BASE_PATH;
+    else process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_PAGES_BASE_PATH = previous;
+  }
 });
