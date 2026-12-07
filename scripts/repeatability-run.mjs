@@ -14,7 +14,7 @@
  * repeats bound real change to minutes, which is what lets the remainder be
  * attributed to the instrument.
  *
- *   npx tsc -p tsconfig.test.json --outDir .unit-test-dist
+ *   node node_modules/typescript/bin/tsc -p tsconfig.test.json --outDir .unit-test-dist
  *   SITE_BEHAVIOR_LAB_BUILD_COMMIT=$(git rev-parse HEAD) \
  *     node scripts/repeatability-run.mjs urls.json out.json
  *

@@ -55,7 +55,7 @@ const ANSWERS = ["not-an-address", "not-public", "public"];
 export function loadAddressReference(root) {
   const require = createRequire(import.meta.url);
   const compiled = path.join(root, ".unit-test-dist/lib/ip-safety.js");
-  if (!existsSync(compiled)) throw new Error("compile the reference first: npx tsc -p tsconfig.test.json");
+  if (!existsSync(compiled)) throw new Error("compile the reference first: node node_modules/typescript/bin/tsc -p tsconfig.test.json");
   const { isIpAddress, isPublicIpAddress, normalizeHostname } = require(compiled);
   return { isIpAddress, isPublicIpAddress, normalizeHostname };
 }

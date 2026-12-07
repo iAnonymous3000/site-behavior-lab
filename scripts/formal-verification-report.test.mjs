@@ -472,7 +472,7 @@ test("writes a line that is not JSON", () => { appendFileSync(process.env.${FORM
 
 /** A throwaway repository holding the fixture suites, already "compiled" as plain modules. */
 function fixture(t) {
-  assert.ok(existsSync(HARNESS), `${HARNESS} is missing: compile the lib tests first (npx tsc -p tsconfig.test.json)`);
+  assert.ok(existsSync(HARNESS), `${HARNESS} is missing: compile the lib tests first (node node_modules/typescript/bin/tsc -p tsconfig.test.json)`);
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "fv-report-fixture-")));
   const outside = realpathSync(mkdtempSync(path.join(os.tmpdir(), "fv-report-output-")));
   t.after(() => {
