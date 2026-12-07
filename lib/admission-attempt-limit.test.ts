@@ -279,18 +279,23 @@ test("the production Worker refuses concurrent malformed requests before contain
     });
     assert.equal(nonJson.status, 415);
     await nonJson.text();
+    // Read each body as its answer arrives: Miniflare wraps undici's response,
+    // and a collection of the dropped original cancels a body read later.
     const responses = await Promise.all(Array.from({ length: 40 }, () =>
       mf!.dispatchFetch("https://scanner.invalid/api/v3/scan", {
         method: "POST",
         body: "invalid JSON",
         headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.10" }
-      })
+      }).then(async (response) => ({
+        status: response.status,
+        retryAfter: response.headers.get("retry-after"),
+        text: await response.text()
+      }))
     ));
     assert.equal(responses.filter((response) => response.status === 429).length, 30);
     assert.equal(responses.filter((response) => response.status === 400).length, 10);
     for (const response of responses) {
-      if (response.status === 429) assert.match(response.headers.get("retry-after") ?? "", /^(?:[1-9]|10)$/);
-      await response.text();
+      if (response.status === 429) assert.match(response.retryAfter ?? "", /^(?:[1-9]|10)$/);
     }
     const workerSource = await readFile("cloudflare/container-worker.ts", "utf8");
     assert.match(workerSource, /chargeAdmissionAttempt\(input: \{ clientHash: string \}\)[\s\S]*?transactionSync\(\(\) =>\s*chargeAdmissionAttemptInStore/);
