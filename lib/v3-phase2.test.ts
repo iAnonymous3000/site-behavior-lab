@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
@@ -44,6 +45,7 @@ import {
 } from "./v3/storage/blob-store";
 import {
   createCloudflareD1HttpExecutorV3,
+  D1ReportIndexStoreV3,
   openCloudflareD1HttpReportIndex,
   openNodeSqliteReportIndex
 } from "./v3/storage/report-index";
@@ -808,6 +810,88 @@ test("createCloudflareD1HttpExecutorV3 sends parameterized queries without BEGIN
     { accountId: "a1", databaseId: "d1", apiToken: "tok1", endpointBase: undefined }
   );
   assert.equal(resolveD1HttpConfigFromEnv({ CLOUDFLARE_ACCOUNT_ID: "a1" }), undefined);
+});
+
+// A local executor over one in-memory database, with hooks to fail chosen statements.
+function hookedSqliteIndex(hooks: {
+  exec?: (sql: string) => void;
+  run?: (sql: string, params: readonly unknown[]) => void;
+}) {
+  const sqlite = new DatabaseSync(":memory:");
+  const store = new D1ReportIndexStoreV3({
+    exec: (sql) => {
+      hooks.exec?.(sql);
+      sqlite.exec(sql);
+    },
+    run: (sql, params = []) => {
+      hooks.run?.(sql, params);
+      const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+      return { changes: Number(res.changes ?? 0) };
+    },
+    all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+      sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+    first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+      (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+  });
+  return { sqlite, store };
+}
+
+test("two index writes started in one tick each own their transaction", async () => {
+  const reportA = makeReport({
+    reportId: "20261125-a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+    canonicalDomain: "write-a.example",
+    scannedAt: "2026-11-25T10:00:00.000Z"
+  });
+  const reportB = makeReport({
+    reportId: "20261125-b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0",
+    canonicalDomain: "write-b.example",
+    scannedAt: "2026-11-25T11:00:00.000Z"
+  });
+  const { sqlite, store } = hookedSqliteIndex({
+    run: (sql, params) => {
+      if (sql.includes("INTO report_beacons") && params[0] === reportA.reportId) {
+        throw new Error("beacon insert failed for A");
+      }
+    }
+  });
+  try {
+    await store.init();
+    const [a, b] = await Promise.allSettled([
+      store.indexReport(reportA, { r2Key: reportBlobKeyV3(reportA.reportId), visibility: "public" }),
+      store.indexReport(reportB, { r2Key: reportBlobKeyV3(reportB.reportId), visibility: "public" })
+    ]);
+    assert.equal(a.status, "rejected");
+    assert.equal(b.status, "fulfilled");
+    assert.equal(await store.getReportMeta(reportA.reportId), null, "A's failed write must leave no row");
+    assert.ok(await store.getReportMeta(reportB.reportId), "A's rollback must not take B's row with it");
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("a failed BEGIN rejects the index write before any statement runs", async () => {
+  const report = makeReport({
+    reportId: "20261125-c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+    canonicalDomain: "begin-fails.example",
+    scannedAt: "2026-11-25T10:00:00.000Z"
+  });
+  let failBegin = false;
+  const { sqlite, store } = hookedSqliteIndex({
+    exec: (sql) => {
+      if (failBegin && /^\s*BEGIN\b/i.test(sql)) throw new Error("database is locked");
+    }
+  });
+  try {
+    await store.init();
+    failBegin = true;
+    await assert.rejects(
+      store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "public" }),
+      /database is locked/
+    );
+    assert.equal(await store.getReportMeta(report.reportId), null);
+  } finally {
+    sqlite.close();
+  }
 });
 
 test("layered blob store & cold-start seed hydration verify digests and protect read-only seed dir", async () => {

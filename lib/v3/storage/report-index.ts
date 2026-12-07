@@ -160,6 +160,8 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
 
 export class D1ReportIndexStoreV3 {
   private readonly db: SqlExecutorV3;
+  // Settles when the last queued index write has finished; it never rejects.
+  private indexWriteTail: Promise<void> = Promise.resolve();
 
   constructor(db: SqlExecutorV3) {
     this.db = db;
@@ -214,6 +216,26 @@ export class D1ReportIndexStoreV3 {
     report: ScanReportV3,
     meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
   ): Promise<void> {
+    if (this.db.supportsTransactions === false) return this.writeReportRows(report, meta);
+    // One connection holds one transaction, so writes run one at a time: a
+    // second write must not run inside the first one's transaction.
+    const previous = this.indexWriteTail;
+    let release!: () => void;
+    this.indexWriteTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await previous;
+      await this.writeReportRows(report, meta);
+    } finally {
+      release();
+    }
+  }
+
+  private async writeReportRows(
+    report: ScanReportV3,
+    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
+  ): Promise<void> {
     const s = report.leadArm.summary;
     const visibility = meta.visibility ?? "public";
     const digest = reportV3Digest(report);
@@ -256,12 +278,11 @@ export class D1ReportIndexStoreV3 {
 
     let inTxn = false;
     if (this.db.supportsTransactions !== false) {
-      try {
-        await this.db.exec("BEGIN IMMEDIATE");
-        inTxn = true;
-      } catch {
-        // Cloudflare D1 disallows explicit SQL BEGIN; proceed statement-by-statement.
-      }
+      // Only the local executor reaches this; the hosted executor declares no
+      // transactions. A failed BEGIN (such as a lock held by another process)
+      // rejects here, before any statement runs.
+      await this.db.exec("BEGIN IMMEDIATE");
+      inTxn = true;
     }
 
     try {
