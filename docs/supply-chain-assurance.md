@@ -245,20 +245,28 @@ current binary identifies rustc 1.96.1 commit
 `31fca3adb283cc9dfd56b49cdee9a96eb9c96ffd` and, in its `producers` section,
 the wasm-bindgen 0.2.130 CLI that processed it (since 0.2.129 the binary no
 longer embeds the wasm-bindgen crate's own source path, which the 0.2.126
-binary carried), but it also embeds the building host's Cargo registry paths.
-The wasm-bindgen 0.2.130 rebuild of adblock-rust 0.13.5 recorded its wasm-pack
-command and generator versions in the commit that vendored it, and clean
-rebuilds with that command on that host produced the vendored bytes. wasm-pack
-installs that CLI with an unlocked `cargo install`, so the walrus it links
-is resolved on the day of the install and pinned by nothing checked in. The
+binary carried), but it also embeds Cargo registry paths under the cargo home
+of the host that built the module first.
+The vendored files have come from more than one kind of build. The
+wasm-bindgen 0.2.130 rebuild of adblock-rust 0.13.5 (2026-11-10) was made
+with wasm-pack on macOS arm64. It recorded its wasm-pack command and generator
+versions in the commit that vendored it, and clean rebuilds with that command
+on that host produced its bytes. On 2026-11-25 the four files were replaced
+when `checkDetailed`, `newWithDebug` and `sourceCount` were added; that commit
+does not say how they were built. On 2026-12-07, when `serde_json` moved to
+1.0.157, the module was replaced and the other three files did not change. Its
+commit records that the module came from the pinned rebuild described below,
+and the hosted rebuild gives the same bytes. When wasm-pack builds, it installs the wasm-bindgen CLI with an
+unlocked `cargo install`, so the walrus it links is resolved on the day of the
+install and pinned by nothing checked in. The
 contract declares the walrus the current binary records in its `producers`
 section (0.27.3), and verification fails for a binary that records another.
 Those bytes also depend on wasm-opt. wasm-pack 0.14.0
 downloads binaryen `version_117` from the upstream GitHub release into its
 local tool cache and verifies no checksum; with no cached copy and
 `--mode no-install` it skips wasm-opt and writes different bytes. The cached
-copy on the host that built the vendored set (arm64-macos), with which a rebuild
-reproduces all four vendored files, has `bin/wasm-opt` SHA-256
+copy on the host that built the 2026-11-10 set (arm64-macos), with which a
+rebuild reproduced all four files of that set, has `bin/wasm-opt` SHA-256
 `e541f303219f9b6caa1661daea44510249da278736b7f2e320910051e7bbd4cd` and
 `lib/libbinaryen.dylib` SHA-256
 `9dc88d02f1aa84de40a8e8dbe5f3a023a8b5bcafaf1308ae20926ab425c533fb`. Both were
@@ -309,28 +317,34 @@ another path with another target directory and an empty cargo home, and
 requires both to equal each other and the vendored files, and neither to name
 a path of the building host.
 
-What was observed on 2026-11-12, and no more:
+What was observed, and no more:
 
-| Host | Environment | Result |
-| --- | --- | --- |
-| `aarch64-apple-darwin` | macOS 27.2 on Apple silicon, native; rustup 1.29.3 | two clean builds equal the four vendored files |
-| `x86_64-unknown-linux-gnu` | Ubuntu 24.04.5 container, linux/amd64, run by Docker Desktop on an arm64 Mac, so emulated; gcc 13.3.0; rustup 1.29.3; not a GitHub-hosted runner | two clean builds equal the four vendored files |
+| Date | Host | Environment | Result |
+| --- | --- | --- | --- |
+| 2026-11-12 | `aarch64-apple-darwin` | macOS 27.2 on Apple silicon, native; rustup 1.29.3 | two clean builds equal the four vendored files of that day |
+| 2026-11-12 | `x86_64-unknown-linux-gnu` | Ubuntu 24.04.5 container, linux/amd64, run by Docker Desktop on an arm64 Mac, so emulated; gcc 13.3.0; rustup 1.29.3; not a GitHub-hosted runner | two clean builds equal the four vendored files of that day |
+| 2026-11-13 to 2026-12-07 (UTC) | `x86_64-unknown-linux-gnu` | GitHub-hosted `ubuntu-24.04` runner, in the `Ad-block Module Rebuild` workflow | each of its four runs on `main` passed: two clean builds equal the four vendored files of that commit |
 
-The four files are `sbl_adblock_wasm_bg.wasm`
+The four files of 2026-11-12 were `sbl_adblock_wasm_bg.wasm`
 `e24f44849c65b429f63a88de371505d8a188fbc27230ace3b093caa0be3d3911`,
 `sbl_adblock_wasm.js`
 `99e31f976a0a70c68e050d6eda87648238bdb8e61ea14697a79a1d0e56acb6ed`,
 `sbl_adblock_wasm.d.ts`
 `919759b3a73fc490df296a07b1685273e5c2d298c315ab6996480007de246885` and
 `sbl_adblock_wasm_bg.wasm.d.ts`
-`23b08c5df2ecd378a3dae7890f31de2ae90e3db271c3e7653b280a3123bd26b1`, as the
-contract binds them. No other host platform has been tried.
+`23b08c5df2ecd378a3dae7890f31de2ae90e3db271c3e7653b280a3123bd26b1`. The
+files have been replaced twice since (2026-11-25 and 2026-12-07, above), and
+the contract binds the current four; this page does not repeat their digests.
+The hosted runs on `main` covered each set (run dates in UTC): the 2026-11-12
+set on 2026-11-13, the 2026-11-25 set on 2026-11-26 and 2026-12-04, and the
+2026-12-07 set on 2026-12-07. On 2026-12-07, `metadata` on macOS arm64 printed the pinned
+table. No other host platform has been tried.
 
 The `Ad-block Module Rebuild` workflow runs the same three commands on a
-GitHub-hosted runner when a file the build reads changes. No hosted runner
-had run it when this was written. Nothing reads that workflow's conclusion
-(it is not a required check, for the reason its file gives), so it shows
-whether the vendored files can be rebuilt and does not enforce it.
+GitHub-hosted runner when a file the build reads changes. Nothing reads that
+workflow's conclusion (it is not a required check, for the reason its file
+gives), so it shows whether the vendored files can be rebuilt and does not
+enforce it.
 
 What the rebuild does not change:
 
@@ -338,9 +352,9 @@ What the rebuild does not change:
   `integrity-only-not-reproducible-build`. That disclosure is an approved
   decision in `RELEASE_READINESS.json` (`wasmReproducibility`), and moving it
   is the owner's decision, not a consequence of a build passing. Its
-  `blockers` now name what is still open: no hosted runner has run the
-  rebuild, the workflow is not a required check, the module names the first
-  build host's cargo home, and the approved disclosure is integrity-only.
+  `blockers` name three items: the workflow is not a required check, the
+  module names the first build host's cargo home, and the approved disclosure
+  is integrity-only.
 - The module still names the cargo home of the host that built it first, and
   now every rebuild writes that name on purpose. Removing it changes the
   vendored bytes, which is a toolchain epoch.
@@ -359,11 +373,12 @@ applies. Where each item stands:
    cannot enter the output. The rebuild does, to the one recorded name. No
    source-date policy was needed: builds on different days gave the same
    bytes.
-3. Produces identical bytes in two clean isolated builds. Observed on the two
-   hosts above, and the bytes are the vendored ones, so nothing was replaced.
+3. Produces identical bytes in two clean isolated builds. Observed on the
+   hosts above. On 2026-11-12 the bytes were the vendored ones, so nothing
+   was replaced, and the hosted runs have matched each vendored set since.
 4. Makes CI perform the clean rebuild and byte comparison before the static
-   integrity contract can change from `blocked`. The workflow exists; a
-   hosted runner has not run it, and it is not a required check.
+   integrity contract can change from `blocked`. The workflow exists and
+   hosted runners have run it since 2026-11-13; it is not a required check.
 
 Legal review is separate, and none has been performed: byte reproducibility does not establish that the
 bundled engine or filter-list corpus satisfies every notice or redistribution
