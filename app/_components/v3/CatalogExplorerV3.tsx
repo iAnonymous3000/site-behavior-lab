@@ -69,7 +69,12 @@ export function CatalogExplorerV3({
 
   useEffect(() => {
     const missing = selectedVendors.filter((v) => !attemptedVendorsRef.current.has(v));
-    if (missing.length === 0) return;
+    if (missing.length === 0) {
+      // A failed vendor leaves the attempted set, so nothing missing means no
+      // failed vendor is still selected: its error must not outlive it.
+      setLookupError(null);
+      return;
+    }
     for (const v of missing) attemptedVendorsRef.current.add(v);
 
     const controller = new AbortController();
