@@ -342,7 +342,7 @@ function observedContract(built, environment) {
     observed: {
       [built.tools.host]: { bytes: built.wasm.length, sha256: sha256(built.wasm), environment }
     },
-    notObserved: "Any host platform that is not a key of `observed`. A GitHub-hosted runner has not built this."
+    notObserved: "Any host platform that is not a key of `observed`."
   };
 }
 

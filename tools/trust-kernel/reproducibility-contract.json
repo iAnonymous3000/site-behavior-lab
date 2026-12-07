@@ -86,5 +86,5 @@
       "environment": "GitHub Actions ubuntu-24.04 x86_64 runner (run 45729358890)"
     }
   },
-  "notObserved": "Any host platform that is not a key of `observed`. A GitHub-hosted runner has not built this."
+  "notObserved": "Any host platform that is not a key of `observed`."
 }

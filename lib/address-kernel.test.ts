@@ -42,6 +42,26 @@ test("the vendored module is the bytes the contract records for every host that 
   }
 });
 
+type KernelContractNotes = { observed: Record<string, { environment: string }>; notObserved: string };
+const readKernelContract = (): KernelContractNotes =>
+  JSON.parse(readFileSync(path.join(root, "tools/trust-kernel/reproducibility-contract.json"), "utf8")) as KernelContractNotes;
+
+test("the contract's notObserved text is the one the kernel build script writes", () => {
+  const script = readFileSync(path.join(root, "scripts/trust-kernel-build.mjs"), "utf8");
+  const literals = [...script.matchAll(/\bnotObserved:\s*("(?:[^"\\\n]|\\.)*")/g)];
+  assert.equal(literals.length, 1, "the build script writes notObserved from exactly one string literal");
+  assert.equal(readKernelContract().notObserved, JSON.parse(literals[0][1]) as string);
+});
+
+test("the contract does not say a hosted runner has not built the kernel beside a hosted-runner observation", () => {
+  const contract = readKernelContract();
+  const hosted = Object.values(contract.observed).filter((entry) =>
+    /\bGitHub Actions\b|\bGitHub-hosted\b|\bhosted runner\b/i.test(entry.environment)
+  );
+  if (hosted.length === 0) return;
+  assert.doesNotMatch(contract.notObserved, /hosted runner\b[^.]*\b(?:has not|has never|never|not yet)\b/i);
+});
+
 test("a module that is not the pinned bytes is refused, and so is a missing one", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "address-kernel-test-"));
   try {
