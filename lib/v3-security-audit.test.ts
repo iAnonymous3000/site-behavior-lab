@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { resolveDefaultAddressKernelFile } from "./address-kernel";
@@ -22,7 +24,7 @@ import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { rootInitiatorDomainV3 } from "./v3/dev-mode";
-import { renderReportV3Pdf } from "./v3/pdf/browser-rendering-pdf";
+import { renderHtmlToPdfLocallyV3, renderReportV3Pdf } from "./v3/pdf/browser-rendering-pdf";
 import { decodeBeaconRequestV3, parseGoogleConsentMode, summarizeBeaconEventsV3 } from "./v3/probes/beacons";
 import { CMP_RULES_V3 } from "./v3/probes/consent-probe";
 import { analyzeFingerprintTelemetryV3 } from "./v3/probes/fingerprint-probe";
@@ -34,6 +36,7 @@ import { dispatchScanV3, verifyWorkerDispatchSignatureV3 } from "./v3/runtime/wo
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
+import { pdfBlobKeyV3, type BlobStoreV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
 function minimalReport(id: string, domain: string): ScanReportV3 {
@@ -295,6 +298,236 @@ test("H2: renderReportV3Pdf deduplicates concurrent renders via single-flight an
   await assert.rejects(
     () => renderReportV3Pdf(rep, { cloudflareBrowserRendering: { accountId: "a", apiToken: "t" }, fetchImpl: badFetch }),
     /invalid non-PDF/
+  );
+});
+
+// A joined local PDF render must not end because one caller left. The fake
+// renderer records the signal it was given, rejects when that signal aborts,
+// and otherwise settles only when the test says so. No real browser runs.
+type FakeLocalPdfCall = {
+  signal: AbortSignal | undefined;
+  release: (pdf: Uint8Array) => void;
+  fail: (error: Error) => void;
+};
+
+function fakeLocalPdfRenderer(): {
+  calls: FakeLocalPdfCall[];
+  render: (html: string, renderOptions?: { signal?: AbortSignal }) => Promise<Uint8Array>;
+} {
+  const calls: FakeLocalPdfCall[] = [];
+  const render = (_html: string, renderOptions?: { signal?: AbortSignal }): Promise<Uint8Array> =>
+    new Promise<Uint8Array>((resolve, reject) => {
+      const signal = renderOptions?.signal;
+      calls.push({ signal, release: resolve, fail: reject });
+      signal?.addEventListener("abort", () => reject(new Error("fake renderer: its signal aborted")), { once: true });
+    });
+  return { calls, render };
+}
+
+function memoryPdfStore(): BlobStoreV3 & { binaries: Map<string, Uint8Array> } {
+  const binaries = new Map<string, Uint8Array>();
+  return {
+    binaries,
+    putJson: async () => {},
+    getJson: async () => null,
+    putBinary: async (key, bytes) => {
+      binaries.set(key, bytes);
+    },
+    getBinary: async (key) => binaries.get(key) ?? null,
+    delete: async (key) => {
+      binaries.delete(key);
+    }
+  };
+}
+
+type PdfCallOutcome =
+  | { state: "pending" }
+  | { state: "resolved"; value: Awaited<ReturnType<typeof renderReportV3Pdf>> }
+  | { state: "rejected"; error: unknown };
+
+/** Track a call's outcome without awaiting it, so a test never hangs on a call that does not settle. */
+function observePdfCall(promise: ReturnType<typeof renderReportV3Pdf>): () => PdfCallOutcome {
+  let outcome: PdfCallOutcome = { state: "pending" };
+  promise.then(
+    (value) => {
+      outcome = { state: "resolved", value };
+    },
+    (error: unknown) => {
+      outcome = { state: "rejected", error };
+    }
+  );
+  return () => outcome;
+}
+
+async function settleTicks(rounds = 20): Promise<void> {
+  for (let round = 0; round < rounds; round += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+async function untilRendererCalls(calls: unknown[], count: number): Promise<void> {
+  for (let round = 0; round < 200 && calls.length < count; round += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/** Options built outside an object literal, so each test states exactly what it passes. */
+function localPdfOptions(
+  store: BlobStoreV3,
+  render: (html: string, renderOptions?: { signal?: AbortSignal }) => Promise<Uint8Array>,
+  signal?: AbortSignal,
+  renderDeadline?: () => AbortSignal
+) {
+  const options = { cacheStore: store, localHtmlToPdf: render, signal, renderDeadline };
+  return options;
+}
+
+const JOINED_PDF_BYTES = new Uint8Array(Buffer.from("%PDF-1.7\n%joined\n"));
+
+test("H2 single-flight: a joiner gets the PDF when the first caller disconnects, and the render runs once", async () => {
+  const rep = minimalReport(`20261207-${"1".repeat(32)}`, "pdf-join-a.example");
+  const store = memoryPdfStore();
+  const renderer = fakeLocalPdfRenderer();
+  const callerA = new AbortController();
+  const callerB = new AbortController();
+  const a = observePdfCall(renderReportV3Pdf(rep, localPdfOptions(store, renderer.render, callerA.signal)));
+  const b = observePdfCall(renderReportV3Pdf(rep, localPdfOptions(store, renderer.render, callerB.signal)));
+  await untilRendererCalls(renderer.calls, 1);
+  assert.equal(renderer.calls.length, 1, "the two callers share one render");
+
+  callerA.abort();
+  await settleTicks();
+  assert.equal(a().state, "rejected", "caller A's own disconnect ends caller A's wait");
+  assert.equal(b().state, "pending", "caller B still waits on the shared render");
+  const renderSignal = renderer.calls[0].signal;
+  assert.ok(renderSignal, "the shared render gets a signal of its own");
+  assert.equal(renderSignal.aborted, false, "caller A's disconnect does not abort the shared render");
+
+  renderer.calls[0].release(JOINED_PDF_BYTES);
+  await settleTicks();
+  const outcomeB = b();
+  assert.equal(outcomeB.state, "resolved", "caller B gets the PDF");
+  if (outcomeB.state === "resolved") {
+    assert.equal(outcomeB.value.source, "local-fallback");
+    assert.deepEqual(outcomeB.value.pdf, JOINED_PDF_BYTES);
+  }
+  assert.equal(renderer.calls.length, 1, "the renderer ran once");
+  assert.deepEqual(store.binaries.get(pdfBlobKeyV3(rep.reportId)), JOINED_PDF_BYTES, "the render filled the cache");
+
+  const later = await renderReportV3Pdf(rep, localPdfOptions(store, renderer.render));
+  assert.equal(later.source, "r2-cache");
+  assert.equal(renderer.calls.length, 1);
+});
+
+test("H2 single-flight: a caller arriving after the first one left joins the running render", async () => {
+  const rep = minimalReport(`20261207-${"2".repeat(32)}`, "pdf-join-b.example");
+  const store = memoryPdfStore();
+  const renderer = fakeLocalPdfRenderer();
+  const callerA = new AbortController();
+  const callerB = new AbortController();
+  const callerC = new AbortController();
+  const a = observePdfCall(renderReportV3Pdf(rep, localPdfOptions(store, renderer.render, callerA.signal)));
+  const b = observePdfCall(renderReportV3Pdf(rep, localPdfOptions(store, renderer.render, callerB.signal)));
+  await untilRendererCalls(renderer.calls, 1);
+  callerA.abort();
+  await settleTicks();
+  assert.equal(a().state, "rejected", "caller A's own disconnect ends caller A's wait");
+
+  const c = observePdfCall(renderReportV3Pdf(rep, localPdfOptions(store, renderer.render, callerC.signal)));
+  await settleTicks();
+  assert.equal(renderer.calls.length, 1, "caller C joins the running render instead of starting a second one");
+
+  renderer.calls[0].release(JOINED_PDF_BYTES);
+  await settleTicks();
+  assert.equal(b().state, "resolved");
+  assert.equal(c().state, "resolved");
+  assert.equal(renderer.calls.length, 1);
+});
+
+test("H2 single-flight: a render that passes its own deadline ends every wait and leaves the in-flight map", async () => {
+  const rep = minimalReport(`20261207-${"3".repeat(32)}`, "pdf-join-c.example");
+  const store = memoryPdfStore();
+  const stuck = fakeLocalPdfRenderer();
+  // The test stands in for the clock: it ends the render's deadline itself.
+  const deadline = new AbortController();
+  const renderDeadline = () => deadline.signal;
+  const a = observePdfCall(renderReportV3Pdf(rep, localPdfOptions(store, stuck.render, new AbortController().signal, renderDeadline)));
+  const b = observePdfCall(renderReportV3Pdf(rep, localPdfOptions(store, stuck.render, new AbortController().signal, renderDeadline)));
+  await untilRendererCalls(stuck.calls, 1);
+  await settleTicks();
+  assert.equal(a().state, "pending", "nothing ends a wait before the deadline");
+  deadline.abort();
+  await settleTicks();
+  assert.equal(a().state, "rejected", "caller A's wait ends at the render's deadline");
+  assert.equal(b().state, "rejected", "caller B's wait ends at the render's deadline");
+  assert.equal(stuck.calls[0].signal?.aborted, true, "the renderer's signal aborted at the deadline");
+
+  const next = fakeLocalPdfRenderer();
+  const d = observePdfCall(renderReportV3Pdf(rep, localPdfOptions(store, next.render)));
+  await untilRendererCalls(next.calls, 1);
+  assert.equal(next.calls.length, 1, "the settled render left the in-flight map, so a new caller starts a new render");
+  next.calls[0].release(JOINED_PDF_BYTES);
+  await settleTicks();
+  assert.equal(d().state, "resolved");
+  assert.equal(stuck.calls.length, 1);
+});
+
+test("H2 single-flight: a render that fails after every caller left is not an unhandled rejection", async () => {
+  const rep = minimalReport(`20261207-${"4".repeat(32)}`, "pdf-join-d.example");
+  const store = memoryPdfStore();
+  const renderer = fakeLocalPdfRenderer();
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    const callerA = new AbortController();
+    const callerB = new AbortController();
+    const a = observePdfCall(renderReportV3Pdf(rep, localPdfOptions(store, renderer.render, callerA.signal)));
+    const b = observePdfCall(renderReportV3Pdf(rep, localPdfOptions(store, renderer.render, callerB.signal)));
+    await untilRendererCalls(renderer.calls, 1);
+    callerA.abort();
+    callerB.abort();
+    await settleTicks();
+    assert.equal(a().state, "rejected", "caller A's own disconnect ends caller A's wait");
+    assert.equal(b().state, "rejected", "caller B's own disconnect ends caller B's wait");
+
+    renderer.calls[0].fail(new Error("fake renderer failed after every caller left"));
+    await settleTicks();
+    assert.deepEqual(unhandled, [], "a render with no waiters left must not reject unhandled");
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
+
+test("H2 single-flight: the local renderer names a deadline abort as a timeout and any other abort as the caller's", async () => {
+  // Both signals are aborted on entry, so the renderer refuses before any browser work.
+  const deadline = AbortSignal.abort(new DOMException("deadline", "TimeoutError"));
+  await assert.rejects(
+    () => renderHtmlToPdfLocallyV3("<p>x</p>", { signal: deadline }),
+    (error: unknown) => error instanceof Error && error.message === "Local PDF render timed out."
+  );
+  const caller = new AbortController();
+  caller.abort();
+  await assert.rejects(
+    () => renderHtmlToPdfLocallyV3("<p>x</p>", { signal: caller.signal }),
+    (error: unknown) => error instanceof Error && error.message === "PDF render aborted by caller."
+  );
+});
+
+test("H2 single-flight: the v3 PDF route passes its request signal as the caller's signal, not inside the renderer", () => {
+  const route = readFileSync(path.join(process.cwd(), "app", "api", "v3", "reports", "[id]", "pdf", "route.ts"), "utf8");
+  const start = route.indexOf("renderReportV3Pdf(report, {");
+  assert.ok(start >= 0, "the route still calls renderReportV3Pdf with an options object; re-check this guard");
+  const end = route.indexOf("});", start);
+  assert.ok(end > start);
+  const options = route.slice(start, end);
+  assert.match(options, /localHtmlToPdf:/, "the route still offers the local renderer; re-check this guard");
+  const callerSignal = /^\s*signal: request\.signal,?\s*$/m;
+  assert.match(options, callerSignal, "the route hands its request signal to the library as this caller's signal");
+  assert.doesNotMatch(
+    options.replace(callerSignal, ""),
+    /request\.signal/,
+    "the local renderer must not carry this request's signal into the render other callers share"
   );
 });
 

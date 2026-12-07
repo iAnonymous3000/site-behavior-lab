@@ -40,8 +40,15 @@ export type RenderPdfOptionsV3 = {
   cacheStore?: BlobStoreV3;
   cloudflareBrowserRendering?: CloudflareBrowserRenderingConfig;
   fetchImpl?: typeof fetch;
-  /** Optional local renderer fallback for self-hosted/non-Cloudflare deployments. */
-  localHtmlToPdf?: (html: string) => Promise<Uint8Array>;
+  /**
+   * Optional local renderer fallback for self-hosted/non-Cloudflare deployments.
+   * Its signal is the shared render's own deadline, never a caller's.
+   */
+  localHtmlToPdf?: (html: string, renderOptions?: { signal?: AbortSignal }) => Promise<Uint8Array>;
+  /** This caller's signal: aborting it ends only this caller's wait, not a render others share. */
+  signal?: AbortSignal;
+  /** Tests only: makes the shared render's deadline signal (default: a PDF_RENDER_TIMEOUT_MS timeout). */
+  renderDeadline?: () => AbortSignal;
 };
 
 export type RenderPdfResultV3 = {
@@ -290,7 +297,8 @@ export async function renderReportV3Pdf(
   }
 
   const inflight = inFlightPdfRenders.get(cacheKey);
-  if (inflight) return inflight;
+  if (inflight) return waitForSharedPdfRender(inflight, options.signal);
+  if (options.signal?.aborted) throw new Error("PDF render aborted by caller.");
 
   const task = (async (): Promise<RenderPdfResultV3> => {
     const html = renderReportV3PrintHtml(report);
@@ -334,7 +342,10 @@ export async function renderReportV3Pdf(
     }
 
     if (options.localHtmlToPdf) {
-      const pdf = await options.localHtmlToPdf(html);
+      // The render runs to completion under its own deadline, so a caller
+      // that leaves neither fails the others nor loses the cache fill.
+      const deadline = options.renderDeadline?.() ?? AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS);
+      const pdf = await options.localHtmlToPdf(html, { signal: deadline });
       if (!isValidPdfBytes(pdf)) {
         throw new Error("Local PDF renderer returned an invalid non-PDF payload");
       }
@@ -348,11 +359,37 @@ export async function renderReportV3Pdf(
   })();
 
   inFlightPdfRenders.set(cacheKey, task);
-  try {
-    return await task;
-  } finally {
-    inFlightPdfRenders.delete(cacheKey);
-  }
+  // The entry lives as long as the task, whoever is still waiting. The catch
+  // keeps a task that fails after every caller left from rejecting unhandled.
+  void task
+    .finally(() => {
+      if (inFlightPdfRenders.get(cacheKey) === task) inFlightPdfRenders.delete(cacheKey);
+    })
+    .catch(() => {});
+  return waitForSharedPdfRender(task, options.signal);
+}
+
+/** One caller's wait on a shared render: its own abort ends the wait, not the render. */
+function waitForSharedPdfRender(
+  task: Promise<RenderPdfResultV3>,
+  signal: AbortSignal | undefined
+): Promise<RenderPdfResultV3> {
+  if (!signal) return task;
+  if (signal.aborted) return Promise.reject(new Error("PDF render aborted by caller."));
+  return new Promise<RenderPdfResultV3>((resolve, reject) => {
+    const onAbort = () => reject(new Error("PDF render aborted by caller."));
+    signal.addEventListener("abort", onAbort, { once: true });
+    task.then(
+      (result) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(result);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    );
+  });
 }
 
 function esc(value: string): string {
@@ -392,13 +429,24 @@ function scheduleLocalPdfBrowserShutdown(): void {
   localPdfIdleTimer.unref?.();
 }
 
+/** A deadline (AbortSignal.timeout) aborts with a TimeoutError; say so rather than blame a caller. */
+function localPdfRenderAbortError(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  return reason instanceof DOMException && reason.name === "TimeoutError"
+    ? new Error("Local PDF render timed out.")
+    : new Error("PDF render aborted by caller.");
+}
+
+/** Launch, context, page and route run before the render race, so check the signal after each. */
+function throwIfLocalPdfRenderAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw localPdfRenderAbortError(signal);
+}
+
 export async function renderHtmlToPdfLocallyV3(
   html: string,
   options: { signal?: AbortSignal } = {}
 ): Promise<Uint8Array> {
-  if (options.signal?.aborted) {
-    throw new Error("PDF render aborted by caller.");
-  }
+  throwIfLocalPdfRenderAborted(options.signal);
   if (localPdfActive >= 1) {
     throw new Error("Local PDF renderer busy; retry shortly or append ?format=html.");
   }
@@ -415,6 +463,7 @@ export async function renderHtmlToPdfLocallyV3(
       import("../../chromium-sandbox"),
       import("../../browser-process-env")
     ]);
+    throwIfLocalPdfRenderAborted(options.signal);
 
     if (!localPdfBrowserPromise) {
       localPdfBrowserPromise = chromium.launch({
@@ -428,14 +477,20 @@ export async function renderHtmlToPdfLocallyV3(
       });
     }
     const browser = await localPdfBrowserPromise;
+    throwIfLocalPdfRenderAborted(options.signal);
     if (!browser.isConnected()) {
       localPdfBrowserPromise = null;
       throw new Error("Local PDF browser disconnected.");
     }
 
+    // Assigned before the check, so the finally below closes a context that
+    // arrives after the deadline.
     context = await browser.newContext({ javaScriptEnabled: false, offline: true });
+    throwIfLocalPdfRenderAborted(options.signal);
     const page = await context.newPage();
+    throwIfLocalPdfRenderAborted(options.signal);
     await page.route("**/*", (route) => route.abort("blockedbyclient"));
+    throwIfLocalPdfRenderAborted(options.signal);
 
     const renderPromise = (async () => {
       await page.setContent(html, { waitUntil: "load", timeout: 15_000 });
@@ -463,7 +518,7 @@ export async function renderHtmlToPdfLocallyV3(
         ...(options.signal
           ? [
               new Promise<never>((_, reject) => {
-                onAbort = () => reject(new Error("PDF render aborted by caller."));
+                onAbort = () => reject(localPdfRenderAbortError(options.signal!));
                 if (options.signal!.aborted) onAbort();
                 else options.signal!.addEventListener("abort", onAbort, { once: true });
               })

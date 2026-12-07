@@ -98,7 +98,10 @@ async function handleReportPdfV3(
       const rendered = await renderReportV3Pdf(report, {
         cacheStore: ctx.blobStore,
         cloudflareBrowserRendering: ctx.browserRendering,
-        localHtmlToPdf: (html) => renderHtmlToPdfLocallyV3(html, { signal: request.signal })
+        // The renderer gets the shared render's own deadline; this request's
+        // signal ends only this request's wait.
+        localHtmlToPdf: renderHtmlToPdfLocallyV3,
+        signal: request.signal
       });
       pdf = rendered.pdf;
       source = rendered.source;
