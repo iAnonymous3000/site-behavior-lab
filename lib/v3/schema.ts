@@ -958,12 +958,16 @@ export function validateScanReportV3(value: unknown): string[] {
 }
 
 function validateArm(
-  arm: Partial<ScanArmV3>,
+  value: unknown,
   prefix: string,
   olderScanner: boolean,
   olderConsentVerification: boolean,
   typingWithheld: boolean
 ): string[] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return [`${prefix} must be an object`];
+  }
+  const arm = value as Partial<ScanArmV3>;
   const issues: string[] = [];
   if (typeof arm.armId !== "string" || !arm.armId) issues.push(`${prefix}.armId is required`);
   if (typeof arm.loadOutcome !== "string" || !VALID_LOAD_OUTCOMES.has(arm.loadOutcome)) {
