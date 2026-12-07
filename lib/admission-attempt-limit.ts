@@ -165,8 +165,8 @@ export async function enforceAdmissionAttemptLimit(
     return refusal(request, allowedOrigin, 503, "Scan admission is temporarily unavailable.", 5);
   }
   if (decision.allowed) return null;
-  // Both the per-client and the global bucket refuse here, so the declared
-  // cause makes no claim about whose attempts filled the window. Only the scan
+  // The per-client bucket refuses here. The declared cause names the quota
+  // and its wait, not the attempts that filled the window. Only the scan
   // submission declares it: the GET recovery lookup is not a scan being held
   // back, matching the uncaused recovery refusal in the Worker.
   return refusal(

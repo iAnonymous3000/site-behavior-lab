@@ -35,24 +35,17 @@ shared with the Browser Run worker via
 
 Before parsing a scan body, looking up recovery credentials, or contacting
 Siteverify, the Worker charges a separate admission-attempt budget in the
-existing singleton Durable Object. `POST /api/scan` and
+existing singleton Durable Object. `POST /api/scan`, `POST /api/v3/scan` and
 `GET /api/scan/admission` share a rolling ten-second allowance of ten attempts
-per client and 100 globally. Invalid requests count; changing route or
+per client. There is no global allowance, so one client's attempts do not
+count against another's. Invalid requests count; changing route or
 credential does not reset the budget. Refusals return `429` and a remaining
 `Retry-After`; unavailable storage returns `503` before that work begins.
 OPTIONS and job polling retain their existing treatment. This budget does not
 consume scan tokens or change the number of browser runs a scan costs.
 
-The global allowance is shared by every visitor, and it is charged before
-Siteverify, so filling it needs no solved challenge. Ten clients that each
-spend their ten attempts fill it, and until those attempts age out of the
-ten-second window every other visitor's scan submission and admission lookup
-is refused with `429`. Clients that keep sending can keep it full. The WAF
-ceiling recorded below is also counted per client address, at the same ten
-requests per ten seconds, so it does not bound how many clients can do this.
-
 Only Cloudflare's client-IP header selects an attempt identity, which is hashed
-before storage. At most 100 admitted-attempt rows remain; expired rows are
+before storage. At most 5,000 admitted-attempt rows remain; expired rows are
 removed on the next charge, and rejected identities create no rows. This adds
 SQLite operations to the existing Durable Object, with no new service or
 container. It is not a zero-cost claim or a bound on requests arriving at the
