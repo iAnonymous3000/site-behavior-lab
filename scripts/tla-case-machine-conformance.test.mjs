@@ -41,7 +41,7 @@ import { provenanceNow } from "./tla-tools-lib.mjs";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SPEC_DIR = join(ROOT, "specs", "case-machine");
 const DIST = join(ROOT, ".investigation-test-dist");
-if (!existsSync(join(DIST, "investigation", "core", "case-machine.js"))) throw new Error("Compile the workspace first: npx tsc -p tsconfig.investigation-test.json");
+if (!existsSync(join(DIST, "investigation", "core", "case-machine.js"))) throw new Error("Compile the workspace first: node node_modules/typescript/bin/tsc -p tsconfig.investigation-test.json");
 
 const require = createRequire(join(ROOT, "package.json"));
 const machine = require(join(DIST, "investigation", "core", "case-machine.js"));

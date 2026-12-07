@@ -140,9 +140,9 @@ npm run test:tla-case-machine
 # Regenerate what TLC computes, or check it (Java and the pinned jar).
 # The case machine takes about an hour, nearly all of it the six-slot plan;
 # the hold takes about ten minutes.
-npx tsc -p tsconfig.investigation-test.json
+node node_modules/typescript/bin/tsc -p tsconfig.investigation-test.json
 node scripts/tla-case-machine-export.mjs --jar tla2tools.jar [--java /path/to/java] [--workers 2] [--check]
-npx tsc -p tsconfig.test.json
+node node_modules/typescript/bin/tsc -p tsconfig.test.json
 node scripts/tla-worker-hold-export.mjs --jar tla2tools.jar [--java /path/to/java] [--workers 2] [--check]
 
 # One TLC run by hand, on a configuration beside a specification:

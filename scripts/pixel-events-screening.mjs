@@ -8,7 +8,7 @@
  * detector output precisely because nothing it produces may become the frame.
  * The pre-qualification sweep that selects a SEALED frame is a different pass.
  *
- *   npx tsc -p tsconfig.test.json --outDir .unit-test-dist
+ *   node node_modules/typescript/bin/tsc -p tsconfig.test.json --outDir .unit-test-dist
  *   SITE_BEHAVIOR_LAB_BUILD_COMMIT=$(git rev-parse HEAD) \
  *   SITE_BEHAVIOR_LAB_CONSENT_VERIFICATION=1 \
  *     node scripts/pixel-events-screening.mjs candidates.json out.json
