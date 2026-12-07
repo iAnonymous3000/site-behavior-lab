@@ -53,6 +53,8 @@ export const MAX_V3_COOKIES = 500;
 export const MAX_V3_STORAGE = 1_000;
 export const MAX_TRANSIENT_BODY_CHARS = 64_000;
 const MAX_TOTAL_POST_DATA_BYTES = 12 * 1024 * 1024;
+/** Bodies kept with the redirect hop that received them, for the typing test. */
+const MAX_REDIRECT_HOP_BODY_CANDIDATES = 200;
 const FRAME_EVAL_TIMEOUT_MS = 5_000;
 
 type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
@@ -154,6 +156,7 @@ export class CdpSessionCollectorV3 {
   private readonly blockedUrlSet = new Set<string>();
   private readonly websocketsById = new Map<string, MutableWebSocket>();
   private readonly wsKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
+  private readonly redirectHopKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
   private readonly swScopeByRegistrationId = new Map<string, string>();
   private readonly serviceWorkers = new Map<string, ServiceWorkerRecordV3>();
   private readonly attachedWorkers = new Map<string, AttachedWorkerSession>();
@@ -193,6 +196,9 @@ export class CdpSessionCollectorV3 {
       ws.thirdParty = ws.registrableDomain !== this.firstPartyReg;
     }
     for (const cand of this.wsKeystrokeCandidates) {
+      cand.thirdParty = cand.registrableDomain !== this.firstPartyReg;
+    }
+    for (const cand of this.redirectHopKeystrokeCandidates) {
       cand.thirdParty = cand.registrableDomain !== this.firstPartyReg;
     }
   }
@@ -588,6 +594,16 @@ export class CdpSessionCollectorV3 {
     }
   }
 
+  /** A request body clipped for transient inspection, or null once the visit's budget for bodies is spent. */
+  private retainPostData(postData: string): string | null {
+    if (this.retainedPostDataBytes >= MAX_TOTAL_POST_DATA_BYTES) return null;
+    const clipped = postData.slice(0, MAX_TRANSIENT_BODY_CHARS);
+    const byteLen = Buffer.byteLength(clipped, "utf8");
+    if (this.retainedPostDataBytes + byteLen > MAX_TOTAL_POST_DATA_BYTES) return null;
+    this.retainedPostDataBytes += byteLen;
+    return clipped;
+  }
+
   private onRequestWillBeSent(
     params: Record<string, unknown>,
     workerType?: "dedicated" | "shared" | "service"
@@ -601,6 +617,26 @@ export class CdpSessionCollectorV3 {
     const redirectResponse = params.redirectResponse as Record<string, unknown> | undefined;
     if (existing && redirectResponse) {
       if (existing.redirectChain.length < 16) existing.redirectChain.push(existing.rawUrl);
+      // A body was sent to the hop that answered with the redirect, not to
+      // the hop this record is about to name. Keep it with that hop for the
+      // typing test.
+      if (
+        existing.rawPostData !== null &&
+        !(this.shieldsMode !== "off" && existing.blockedByRoute) &&
+        this.redirectHopKeystrokeCandidates.length < MAX_REDIRECT_HOP_BODY_CANDIDATES
+      ) {
+        this.redirectHopKeystrokeCandidates.push({
+          domain: existing.domain,
+          registrableDomain: existing.registrableDomain,
+          thirdParty: existing.thirdParty,
+          url: existing.rawUrl,
+          body: existing.rawPostData,
+          contentEncoding: existing.rawContentEncoding,
+          resourceType: existing.resourceType,
+          isWebSocketFrame: false,
+          phase: existing.phase
+        });
+      }
       existing.rawUrl = rawUrl;
       this.indexRequestByUrl(rawUrl, existing);
       const host = safeHostname(rawUrl);
@@ -608,6 +644,21 @@ export class CdpSessionCollectorV3 {
         existing.domain = host;
         existing.registrableDomain = partyKey(host).toLowerCase();
         existing.thirdParty = existing.registrableDomain !== this.firstPartyReg;
+      }
+      // The next hop is a request of its own. After a 301, 302 or 303 the
+      // browser sends a POST on as a GET with no body; after a 307 or 308 it
+      // sends the method and the body again. Chromium reports which in the
+      // redirected request, so the record takes its method and body from there.
+      if (typeof req?.method === "string") existing.method = req.method.toUpperCase();
+      const hopHeaders = normalizeHeaderMap(req?.headers);
+      if (typeof req?.postData === "string") {
+        existing.rawPostData = this.retainPostData(req.postData);
+        existing.rawContentType = hopHeaders["content-type"] ?? existing.rawContentType;
+        existing.rawContentEncoding = hopHeaders["content-encoding"] ?? existing.rawContentEncoding;
+      } else if (req?.hasPostData !== true) {
+        existing.rawPostData = null;
+        existing.rawContentType = hopHeaders["content-type"] ?? null;
+        existing.rawContentEncoding = hopHeaders["content-encoding"] ?? null;
       }
       return;
     }
@@ -627,15 +678,7 @@ export class CdpSessionCollectorV3 {
       this.mainFrameId = frameId;
     }
 
-    let rawPostData: string | null = null;
-    if (typeof req?.postData === "string" && this.retainedPostDataBytes < MAX_TOTAL_POST_DATA_BYTES) {
-      const clipped = req.postData.slice(0, MAX_TRANSIENT_BODY_CHARS);
-      const byteLen = Buffer.byteLength(clipped, "utf8");
-      if (this.retainedPostDataBytes + byteLen <= MAX_TOTAL_POST_DATA_BYTES) {
-        rawPostData = clipped;
-        this.retainedPostDataBytes += byteLen;
-      }
-    }
+    const rawPostData = typeof req?.postData === "string" ? this.retainPostData(req.postData) : null;
 
     const cdpTimestamp =
       typeof params.timestamp === "number" && Number.isFinite(params.timestamp) && params.timestamp > 0
@@ -876,7 +919,7 @@ export class CdpSessionCollectorV3 {
         isWebSocketFrame: false,
         phase: entry.phase
       }));
-    return [...httpCandidates, ...this.wsKeystrokeCandidates];
+    return [...httpCandidates, ...this.redirectHopKeystrokeCandidates, ...this.wsKeystrokeCandidates];
   }
 
   buildWebSockets(): WebSocketRecordV3[] {
