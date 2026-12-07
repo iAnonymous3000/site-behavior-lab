@@ -4,6 +4,7 @@ import { staticAssetPath } from "@/app/client-runtime";
 import { SiteChrome } from "@/app/_components/site-chrome";
 import { SiteHistoryViewV3 } from "@/app/_components/v3/SiteHistoryViewV3";
 import styles from "@/app/v3/v3.module.css";
+import { siteBaseUrl, siteUrl } from "@/lib/site-url";
 import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
 import "@/app/_design/fonts.css";
 import "@/app/_design/tokens.css";
@@ -32,10 +33,21 @@ export async function generateMetadata(context: {
 }): Promise<Metadata> {
   const { domain } = await context.params;
   const normalized = safeDecodeDomain(domain);
-  if (!normalized) return { title: "Site not found" };
+  if (!normalized) return { title: "Site not found", alternates: { canonical: null }, robots: { index: false, follow: false } };
+  const title = `${normalized}: Scan History and Temporal Diff`;
+  const description = `Historical multi-arm privacy scans and side-by-side regression diffs for ${normalized}.`;
+  // Served only by the scan host and noindex, as the report page is; the
+  // social unfurl names this page's own address, not the home page's.
+  const pageUrl = `${siteBaseUrl()}/v3/sites/${normalized}`;
+  // A child openGraph replaces the root's, so name the card image the root file gave.
+  const cardImage = siteUrl("/opengraph-image");
   return {
-    title: `${normalized}: Scan History and Temporal Diff`,
-    description: `Historical multi-arm privacy scans and side-by-side regression diffs for ${normalized}.`
+    title,
+    description,
+    alternates: { canonical: null },
+    robots: { index: false, follow: false, noarchive: true },
+    openGraph: { title, description, type: "website", url: pageUrl, images: [{ url: cardImage, width: 1200, height: 630, alt: "Site Behavior Lab" }] },
+    twitter: { card: "summary_large_image", title, description, images: [cardImage] }
   };
 }
 

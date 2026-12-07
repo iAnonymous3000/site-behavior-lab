@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { createFsBlobStoreV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
+import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { loadTsxModule } from "./v3-test-render";
 
 const root = process.cwd();
 
@@ -68,4 +74,113 @@ test("the container build keeps Next's image optimizer off, as the static export
   const nodeBranch = nextConfig.slice(nextConfig.indexOf("    : {"));
   assert.match(nodeBranch, /images: \{\s*unoptimized: true\s*\}/);
   assert.equal((nextConfig.match(/unoptimized: true/g) ?? []).length, 2);
+});
+
+test("the dynamic v3 pages drop the home canonical and give their social card their own address", () => {
+  const reportPage = readFileSync(path.join(root, "app", "v3", "reports", "[id]", "page.tsx"), "utf8");
+  const sitesPage = readFileSync(path.join(root, "app", "v3", "sites", "[domain]", "page.tsx"), "utf8");
+  // Each page's found and not-found branches both drop the inherited home canonical.
+  assert.equal((reportPage.match(/canonical: null/g) ?? []).length, 2, "app/v3/reports/[id]/page.tsx: canonical: null in both branches");
+  assert.equal((sitesPage.match(/canonical: null/g) ?? []).length, 2, "app/v3/sites/[domain]/page.tsx: canonical: null in both branches");
+  for (const [file, source] of [
+    ["app/v3/reports/[id]/page.tsx", reportPage],
+    ["app/v3/sites/[domain]/page.tsx", sitesPage]
+  ]) {
+    assert.match(source, /openGraph: \{[^}]*\burl: pageUrl\b[^}]*\}/, `${file}: the social card carries the page's own address`);
+    assert.match(source, /twitter: \{[^}]*\btitle\b[^}]*\bdescription\b[^}]*\}/, `${file}: the X card carries the page's own title and description`);
+  }
+  assert.match(reportPage, /`\$\{siteBaseUrl\(\)\}\/v3\/reports\/\$\{id\}`/);
+  assert.match(sitesPage, /`\$\{siteBaseUrl\(\)\}\/v3\/sites\/\$\{normalized\}`/);
+  assert.match(sitesPage, /robots: \{ index: false, follow: false, noarchive: true \}/);
+  // The found branches keep the card image the root layout's file gave them before.
+  for (const [file, source] of [
+    ["app/v3/reports/[id]/page.tsx", reportPage],
+    ["app/v3/sites/[domain]/page.tsx", sitesPage]
+  ]) {
+    assert.match(source, /const cardImage = siteUrl\("\/opengraph-image"\);/, `${file}: the card image is the shared one`);
+    assert.match(source, /images: \[\{ url: cardImage, width: 1200, height: 630, alt: "Site Behavior Lab" \}\]/, `${file}: the social card carries the card image`);
+    assert.match(source, /images: \[cardImage\]/, `${file}: the X card carries the card image`);
+  }
+});
+
+// The container build inlines these at `next build`: the Dockerfile's
+// NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL default (CI and Workers Builds pass no
+// override), and next.config.mjs sets no base path and STATIC_EXPORT "0" outside
+// the static export. This calls each page's generateMetadata under those values.
+const CONTAINER_BUILD_ENV = {
+  NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL: "https://scan.sitebehavior.org",
+  NEXT_PUBLIC_SITE_BEHAVIOR_LAB_PAGES_BASE_PATH: "",
+  NEXT_PUBLIC_SITE_BEHAVIOR_LAB_STATIC_EXPORT: "0"
+};
+
+/** The fields read below. A type import from next would pull its ProcessEnv augmentation into the lib compile. */
+type PageMetadataV3 = {
+  title?: unknown;
+  description?: unknown;
+  robots?: unknown;
+  alternates?: { canonical?: unknown };
+  openGraph?: { title?: unknown; description?: unknown; url?: unknown; images?: unknown };
+  twitter?: { title?: unknown; description?: unknown; images?: unknown };
+};
+const CONTAINER_CARD_IMAGE = "https://scan.sitebehavior.org/opengraph-image";
+const CONTAINER_OPEN_GRAPH_IMAGES = [{ url: CONTAINER_CARD_IMAGE, width: 1200, height: 630, alt: "Site Behavior Lab" }];
+
+type PageMetadataModule<P> = { generateMetadata: (context: { params: Promise<P> }) => Promise<PageMetadataV3> };
+
+test("under the container build's settings the dynamic v3 pages' social cards name their own scan host address", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-page-metadata-"));
+  const restore: Record<string, string | undefined> = {};
+  const settings: Record<string, string> = {
+    ...CONTAINER_BUILD_ENV,
+    SITE_BEHAVIOR_LAB_V3_DATA_DIR: dir,
+    SITE_BEHAVIOR_LAB_V3_SEED_DIR: "none"
+  };
+  for (const [name, value] of Object.entries(settings)) {
+    restore[name] = process.env[name];
+    process.env[name] = value;
+  }
+  t.after(async () => {
+    for (const [name, value] of Object.entries(restore)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const report = makeSyntheticReportV3();
+  const key = reportBlobKeyV3(report.reportId);
+  await createFsBlobStoreV3(path.join(dir, "blobs")).putJson(key, JSON.stringify(report));
+  const { store, close } = await openNodeSqliteReportIndex(path.join(dir, "v3-index.sqlite"));
+  try {
+    await store.indexReport(report, { r2Key: key, visibility: "public" });
+  } finally {
+    close();
+  }
+
+  const reportPage = loadTsxModule<PageMetadataModule<{ id: string }>>("app/v3/reports/[id]/page.tsx");
+  const found = await reportPage.generateMetadata({ params: Promise.resolve({ id: report.reportId }) });
+  assert.equal(found.alternates?.canonical, null);
+  assert.equal(found.openGraph?.url, `https://scan.sitebehavior.org/v3/reports/${report.reportId}`);
+  assert.equal(found.openGraph?.title, found.title);
+  assert.equal(found.openGraph?.description, found.description);
+  assert.equal(found.twitter?.title, found.title);
+  assert.equal(found.twitter?.description, found.description);
+  assert.deepEqual(found.openGraph?.images, CONTAINER_OPEN_GRAPH_IMAGES);
+  assert.deepEqual(found.twitter?.images, [CONTAINER_CARD_IMAGE]);
+  const missing = await reportPage.generateMetadata({ params: Promise.resolve({ id: "not-a-report-id" }) });
+  assert.equal(missing.alternates?.canonical, null);
+
+  const sitesPage = loadTsxModule<PageMetadataModule<{ domain: string }>>("app/v3/sites/[domain]/page.tsx");
+  const site = await sitesPage.generateMetadata({ params: Promise.resolve({ domain: "Shop.Example" }) });
+  assert.equal(site.alternates?.canonical, null);
+  assert.equal(site.openGraph?.url, "https://scan.sitebehavior.org/v3/sites/shop.example");
+  assert.equal(site.openGraph?.title, site.title);
+  assert.equal(site.openGraph?.description, site.description);
+  assert.equal(site.twitter?.title, site.title);
+  assert.equal(site.twitter?.description, site.description);
+  assert.deepEqual(site.openGraph?.images, CONTAINER_OPEN_GRAPH_IMAGES);
+  assert.deepEqual(site.twitter?.images, [CONTAINER_CARD_IMAGE]);
+  assert.deepEqual(site.robots, { index: false, follow: false, noarchive: true });
+  const badSite = await sitesPage.generateMetadata({ params: Promise.resolve({ domain: "not a domain" }) });
+  assert.equal(badSite.alternates?.canonical, null);
 });
