@@ -23,6 +23,7 @@ import { Container, getContainer } from "@cloudflare/containers";
 import { scanCorsHeaders } from "../lib/cors";
 import {
   chargeAdmissionAttempt as chargeAdmissionAttemptInStore,
+  decodeCanonicalPath,
   enforceAdmissionAttemptLimit,
   isAdmissionAttempt
 } from "../lib/admission-attempt-limit";
@@ -2989,9 +2990,10 @@ export default {
       return handleContainerHealthRequest(request, env);
     }
 
-    // Decode path segments once so percent-encoded variants (e.g. /%61pi/v3/scan
-    // or /api/sc%61n) cannot bypass Worker edge gates or retirement responses.
-    const decodedPathname = decodeCanonicalPathname(url.pathname);
+    // Decode path segments once and trim trailing slashes so percent-encoded or
+    // trailing-slash variants (e.g. /%61pi/v3/scan or /api/v3/scan/) cannot
+    // bypass Worker edge gates or retirement responses.
+    const decodedPathname = decodeCanonicalPath(url.pathname);
     if (decodedPathname === null) {
       return gateErrorResponse(
         new EdgeScanGateError("Malformed request path.", 400, "request-rejected"),
@@ -3157,7 +3159,9 @@ export default {
         return gateErrorResponse(error, request, env);
       }
       const forwardedHeaders = scanForwardHeaders(request.headers);
-      const forwarded = new Request(request.url, {
+      const forwardedUrl = new URL(request.url);
+      forwardedUrl.pathname = "/api/v3/scan";
+      const forwarded = new Request(forwardedUrl.toString(), {
         method: "POST",
         headers: forwardedHeaders,
         body,
@@ -5586,19 +5590,6 @@ async function assertDeferredScanRateLimitAvailable(
   if (!decision.allowed) {
     throw new DurableScanJobRateLimitError(rateLimit.scope, decision.retryAfterSeconds);
   }
-}
-
-function decodeCanonicalPathname(pathname: string): string | null {
-  const segments = pathname.split("/");
-  const decoded: string[] = [];
-  for (const seg of segments) {
-    try {
-      decoded.push(decodeURIComponent(seg));
-    } catch {
-      return null;
-    }
-  }
-  return decoded.join("/");
 }
 
 function parseScanGatePayload(body: string): ScanGatePayload {

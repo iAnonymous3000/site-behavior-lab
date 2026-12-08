@@ -155,9 +155,14 @@ function minimalReport(id: string, domain: string): ScanReportV3 {
 
 test("C1/H2: Edge gates decode percent-encoded /api/v3/scan, price v3 comparisons, and meter v3 read/PDF/corpus routes", () => {
   assert.equal(isAdmissionAttempt("POST", "/api/v3/scan"), true);
+  assert.equal(isAdmissionAttempt("POST", "/api/v3/scan/"), true);
   assert.equal(isAdmissionAttempt("POST", "/%61pi/v%33/sc%61n"), true);
+  assert.equal(isAdmissionAttempt("POST", "/%61pi/v%33/sc%61n/"), true);
   assert.equal(isAdmissionAttempt("POST", "/api/scan"), true);
+  assert.equal(isAdmissionAttempt("POST", "/api/scan/"), true);
+  assert.equal(isAdmissionAttempt("GET", "/api/scan/admission/"), true);
   assert.equal(isAdmissionAttempt("OPTIONS", "/api/v3/scan"), false);
+  assert.equal(isAdmissionAttempt("OPTIONS", "/api/v3/scan/"), false);
 
   assert.equal(scanTokenCost({ comparisons: ["shields-standard", "gpc"] }), 3);
   assert.equal(scanTokenCost({ comparisons: [] }), 1);

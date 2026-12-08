@@ -125,7 +125,7 @@ export function chargeAdmissionAttempt(
   return { allowed: true };
 }
 
-function decodeCanonicalPath(pathname: string): string | null {
+export function decodeCanonicalPath(pathname: string): string | null {
   const parts = pathname.split("/");
   const decoded: string[] = [];
   for (const part of parts) {
@@ -135,7 +135,8 @@ function decodeCanonicalPath(pathname: string): string | null {
       return null;
     }
   }
-  return decoded.join("/");
+  const joined = decoded.join("/");
+  return joined.length > 1 ? joined.replace(/\/+$/, "") || "/" : joined;
 }
 
 export function isAdmissionAttempt(method: string, pathname: string): boolean {

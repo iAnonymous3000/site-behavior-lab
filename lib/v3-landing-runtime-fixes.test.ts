@@ -261,6 +261,55 @@ test("the production Worker refuses a scan with too many comparison arms before 
     // Forwarded, with no edge charge: Node's own limiter prices operator scans.
     assert.deepEqual(await state(), { forwarded: ["/api/v3/scan", "/api/v3/scan"], clientMinuteCharges: [3] });
     assert.equal(siteverifyCalls.length, 1);
+
+    // Trailing-slash variants cannot bypass edge gates, CORS preflights, or
+    // legacy retirement responses to wake the container unmetered.
+    const nonJsonSlash = await mf!.dispatchFetch("https://scanner.invalid/api/v3/scan/", {
+      method: "POST",
+      headers: { "content-type": "text/plain", "cf-connecting-ip": "203.0.113.22" },
+      body: "not-json"
+    });
+    assert.equal(nonJsonSlash.status, 415);
+    await nonJsonSlash.text();
+
+    const preflightSlash = await mf!.dispatchFetch("https://scanner.invalid/api/v3/scan/", {
+      method: "OPTIONS",
+      headers: { origin: "https://sitebehavior.org", "cf-connecting-ip": "203.0.113.22" }
+    });
+    assert.equal(preflightSlash.status, 204);
+    await preflightSlash.text();
+
+    const retiredPostSlash = await mf!.dispatchFetch("https://scanner.invalid/api/scan/", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.22" },
+      body: "{}"
+    });
+    assert.equal(retiredPostSlash.status, 410);
+    await retiredPostSlash.text();
+
+    const retiredAdmissionSlash = await mf!.dispatchFetch("https://scanner.invalid/api/scan/admission/", {
+      method: "GET",
+      headers: { "cf-connecting-ip": "203.0.113.22" }
+    });
+    assert.equal(retiredAdmissionSlash.status, 410);
+    await retiredAdmissionSlash.text();
+
+    // None of those four trailing-slash requests reached the container.
+    assert.deepEqual(await state(), { forwarded: ["/api/v3/scan", "/api/v3/scan"], clientMinuteCharges: [3] });
+
+    // A valid POST /api/v3/scan/ is gated, charged, and forwarded to canonical /api/v3/scan
+    // so Next.js executes the route rather than issuing a 308 after Turnstile redemption.
+    const admittedSlash = await mf!.dispatchFetch("https://scanner.invalid/api/v3/scan/?source=slash", {
+      method: "POST",
+      headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.23" },
+      body: JSON.stringify({ url: "https://example.org/", comparisons: [], turnstileToken: "token-slash" })
+    });
+    assert.equal(admittedSlash.status, 200);
+    await admittedSlash.text();
+    const finalState = await state();
+    assert.deepEqual(finalState.forwarded, ["/api/v3/scan", "/api/v3/scan", "/api/v3/scan"]);
+    assert.deepEqual([...finalState.clientMinuteCharges].sort((a, b) => a - b), [1, 3]);
+    assert.equal(siteverifyCalls.length, 2);
   } finally {
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });
