@@ -321,7 +321,7 @@ async function main() {
 
   const require = createRequire(import.meta.url);
   const { scanSiteV3, closeSharedBrowserV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/scanner/index.js"));
-  const { getV3RuntimeContext } = require(path.join(ROOT, ".unit-test-dist/lib/v3/runtime/store-context.js"));
+  const { getV3RuntimeContext, persistFreshReportV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/runtime/store-context.js"));
   const { dispatchScanV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/runtime/worker-dispatch.js"));
   const { saveReportV3, reportBlobKeyV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/storage/blob-store.js"));
   const { openNodeSqliteReportIndex } = require(path.join(ROOT, ".unit-test-dist/lib/v3/storage/report-index.js"));
@@ -371,8 +371,7 @@ async function main() {
             defaultExecutor: (req) => scanSiteV3(req)
           }
         );
-        const r2Key = await saveReportV3(ctx.blobStore, report);
-        await ctx.reportIndex.indexReport(report, { r2Key, visibility: "corpus" });
+        await persistFreshReportV3(ctx, report, { visibility: "corpus" });
         succeeded += 1;
         console.log(
           `[ok] ${report.canonicalDomain} (${report.reportId}) — ${report.leadArm.summary.thirdPartyDomains} 3P domains, ${Date.now() - started}ms`

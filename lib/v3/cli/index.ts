@@ -11,7 +11,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getCatalogDirectoryV3 } from "../dev-mode";
-import { getV3RuntimeContext } from "../runtime/store-context";
+import { getV3RuntimeContext, persistFreshReportV3 } from "../runtime/store-context";
 import { diffScanReportsV3, getRegressionGateInsufficientEvidenceV3 } from "../runtime/watch-diff";
 import { applyRegionalProfileV3, type ScanRegionIdV3 } from "../runtime/worker-dispatch";
 import { closeSharedBrowserV3, SCANNER_V3_VERSION, scanSiteV3, type ScanRequestV3, type ScanSiteV3Deps } from "../scanner";
@@ -21,7 +21,6 @@ import {
   type ScanDeviceV3,
   type ScanReportV3
 } from "../schema";
-import { saveReportV3 } from "../storage/blob-store";
 import {
   evaluateFailOnRulesV3,
   formatDiffMarkdownV3,
@@ -234,8 +233,7 @@ async function handleScanCommand(
     if (indexLocally) {
       const ctx = await getV3RuntimeContext();
       try {
-        const r2Key = await saveReportV3(ctx.blobStore, report);
-        await ctx.reportIndex.indexReport(report, { r2Key, visibility: "public" });
+        await persistFreshReportV3(ctx, report, { visibility: "public" });
       } finally {
         ctx.close();
       }

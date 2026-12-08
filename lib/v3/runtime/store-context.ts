@@ -30,6 +30,7 @@ import {
   readSeedManifestV3,
   readVerifiedSeedReportJsonV3,
   reportBlobKeyV3,
+  saveReportV3,
   type BlobStoreV3,
   type V3SeedManifestEntryV3,
   type V3SeedManifestV3
@@ -38,7 +39,8 @@ import {
   openCloudflareD1HttpReportIndex,
   openNodeSqliteReportIndex,
   type CloudflareD1HttpConfigV3,
-  type D1ReportIndexStoreV3
+  type D1ReportIndexStoreV3,
+  type IndexedReportVisibilityV3
 } from "../storage/report-index";
 import type { RegionalWorkerUpstreamConfigV3 } from "./worker-dispatch";
 
@@ -87,6 +89,31 @@ export async function maybePruneExpiredV3Reports(ctx: V3RuntimeContext, nowMs = 
   } finally {
     if (expiredPruneInFlight === pass) expiredPruneInFlight = null;
   }
+}
+
+/**
+ * Saves a newly scanned report, then indexes it, and returns the saved
+ * report's key. The expiry prune finds reports only through their index rows,
+ * so when the index write fails this removes what the write left before the
+ * error goes on unchanged: first any rows (an index with no transactions may
+ * hold some), then the saved report. Each removal is best effort. Use it only
+ * for a report id made for this scan: if the id already names a stored
+ * report, the removal deletes that report.
+ */
+export async function persistFreshReportV3(
+  stores: Pick<V3RuntimeContext, "blobStore" | "reportIndex">,
+  report: ScanReportV3,
+  meta: { visibility: IndexedReportVisibilityV3; expiresAt?: string | null }
+): Promise<string> {
+  const r2Key = await saveReportV3(stores.blobStore, report);
+  try {
+    await stores.reportIndex.indexReport(report, { r2Key, ...meta });
+  } catch (error) {
+    await stores.reportIndex.deleteReportRows(report.reportId).catch(() => {});
+    await stores.blobStore.delete(r2Key).catch(() => {});
+    throw error;
+  }
+  return r2Key;
 }
 
 export function resolveV3DataDir(env: NodeJS.ProcessEnv = process.env): string {

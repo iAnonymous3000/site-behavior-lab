@@ -10,11 +10,10 @@ import {
   MAX_BODY_BYTES
 } from "@/lib/scan-limits";
 import { distinctV3ComparisonAxes, tooManyV3ComparisonsMessage, v3MaxComparisons } from "@/lib/v3/comparison-limits";
-import { getV3RuntimeContext, maybePruneExpiredV3Reports } from "@/lib/v3/runtime/store-context";
+import { getV3RuntimeContext, maybePruneExpiredV3Reports, persistFreshReportV3 } from "@/lib/v3/runtime/store-context";
 import { dispatchScanV3, type ScanRegionIdV3 } from "@/lib/v3/runtime/worker-dispatch";
 import { scanSiteV3, type ScanRequestV3 } from "@/lib/v3/scanner";
 import type { ConsentModeV3, ScanDeviceV3, ShieldsModeV3 } from "@/lib/v3/schema";
-import { saveReportV3 } from "@/lib/v3/storage/blob-store";
 import type { IndexedReportVisibilityV3 } from "@/lib/v3/storage/report-index";
 import { corsPreflight, withScanCors } from "../../cors";
 
@@ -134,14 +133,9 @@ async function handleScanV3(request: Request): Promise<Response> {
         ? { ...dispatchedReport, reportId: `${ymd}-${randomBytes(16).toString("hex")}` }
         : dispatchedReport;
 
-    const r2Key = await saveReportV3(ctx.blobStore, report);
     const expiresAt =
       visibility === "corpus" ? null : new Date(Date.now() + 7 * 86_400_000).toISOString();
-    await ctx.reportIndex.indexReport(report, {
-      r2Key,
-      visibility,
-      expiresAt
-    });
+    await persistFreshReportV3(ctx, report, { visibility, expiresAt });
     void maybePruneExpiredV3Reports(ctx);
 
     return NextResponse.json(

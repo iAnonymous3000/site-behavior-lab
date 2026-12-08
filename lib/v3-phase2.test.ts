@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -17,6 +17,7 @@ import {
   getV3RuntimeContext,
   hydrateV3SeedCorpus,
   maybePruneExpiredV3Reports,
+  persistFreshReportV3,
   resetV3ExpiredPruneForTests,
   resetV3RuntimeContextForTests,
   resolveBrowserRenderingFromEnv,
@@ -899,9 +900,11 @@ test("createCloudflareD1HttpExecutorV3 sends parameterized queries without BEGIN
 function hookedSqliteIndex(hooks: {
   exec?: (sql: string) => void;
   run?: (sql: string, params: readonly unknown[]) => void;
+  supportsTransactions?: false;
 }) {
   const sqlite = new DatabaseSync(":memory:");
   const store = new D1ReportIndexStoreV3({
+    ...(hooks.supportsTransactions === false ? { supportsTransactions: false } : {}),
     exec: (sql) => {
       hooks.exec?.(sql);
       sqlite.exec(sql);
@@ -975,6 +978,180 @@ test("a failed BEGIN rejects the index write before any statement runs", async (
   } finally {
     sqlite.close();
   }
+});
+
+// Rows of one report in each index table.
+function indexRowCounts(sqlite: DatabaseSync, reportId: string): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const table of ["reports", "report_entities", "report_beacons"]) {
+    const row = sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE report_id = ?`).get(reportId) as { n: number };
+    counts[table] = Number(row.n);
+  }
+  return counts;
+}
+
+test("a fresh report whose index write fails part way keeps neither its rows nor its stored copy", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-fresh-write-"));
+  const report = makeReport({
+    reportId: "20261208-d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+    canonicalDomain: "index-fails.example",
+    scannedAt: "2026-12-08T06:00:00.000Z"
+  });
+  // No transactions, as on the hosted index: the report and entity rows are
+  // in before the beacon insert fails.
+  const seen: { rowsBeforeFailure?: Record<string, number> } = {};
+  const { sqlite, store } = hookedSqliteIndex({
+    supportsTransactions: false,
+    run: (sql, params) => {
+      if (sql.includes("INTO report_beacons") && params[0] === report.reportId) {
+        seen.rowsBeforeFailure = indexRowCounts(sqlite, report.reportId);
+        throw new Error("beacon insert failed");
+      }
+    }
+  });
+  const blobStore = createFsBlobStoreV3(dir);
+  try {
+    await store.init();
+    await assert.rejects(
+      persistFreshReportV3({ blobStore, reportIndex: store }, report, {
+        visibility: "unlisted",
+        expiresAt: "2026-12-15T06:00:00.000Z"
+      }),
+      /beacon insert failed/
+    );
+    assert.ok(seen.rowsBeforeFailure, "the beacon insert never ran");
+    assert.equal(seen.rowsBeforeFailure.reports, 1, "the failed write had not yet written the report row");
+    assert.ok(seen.rowsBeforeFailure.report_entities > 0, "the failed write had not yet written entity rows");
+    assert.deepEqual(indexRowCounts(sqlite, report.reportId), { reports: 0, report_entities: 0, report_beacons: 0 });
+    assert.equal(await blobStore.getJson(reportBlobKeyV3(report.reportId)), null, "the saved report must be removed");
+  } finally {
+    sqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a fresh report whose index refuses BEGIN keeps no stored copy", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-fresh-begin-"));
+  const report = makeReport({
+    reportId: "20261208-e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+    canonicalDomain: "begin-refused.example",
+    scannedAt: "2026-12-08T06:00:00.000Z"
+  });
+  let failBegin = false;
+  const { sqlite, store } = hookedSqliteIndex({
+    exec: (sql) => {
+      if (failBegin && /^\s*BEGIN\b/i.test(sql)) throw new Error("database is locked");
+    }
+  });
+  const blobStore = createFsBlobStoreV3(dir);
+  try {
+    await store.init();
+    failBegin = true;
+    await assert.rejects(
+      persistFreshReportV3({ blobStore, reportIndex: store }, report, {
+        visibility: "unlisted",
+        expiresAt: "2026-12-15T06:00:00.000Z"
+      }),
+      /database is locked/
+    );
+    assert.deepEqual(indexRowCounts(sqlite, report.reportId), { reports: 0, report_entities: 0, report_beacons: 0 });
+    assert.equal(await blobStore.getJson(reportBlobKeyV3(report.reportId)), null, "the saved report must be removed");
+  } finally {
+    sqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a fresh report whose index write succeeds is stored and indexed with its expiry", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-fresh-ok-"));
+  const report = makeReport({
+    reportId: "20261208-f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+    canonicalDomain: "index-ok.example",
+    scannedAt: "2026-12-08T06:00:00.000Z"
+  });
+  const { sqlite, store } = hookedSqliteIndex({});
+  const blobStore = createFsBlobStoreV3(dir);
+  try {
+    await store.init();
+    const key = await persistFreshReportV3({ blobStore, reportIndex: store }, report, {
+      visibility: "unlisted",
+      expiresAt: "2026-12-15T06:00:00.000Z"
+    });
+    assert.equal(key, reportBlobKeyV3(report.reportId));
+    assert.ok(await blobStore.getJson(key), "the report must be stored");
+    const meta = await store.getReportMeta(report.reportId);
+    assert.equal(meta?.r2Key, key);
+    assert.equal(meta?.visibility, "unlisted");
+    assert.equal(meta?.expiresAt, "2026-12-15T06:00:00.000Z");
+  } finally {
+    sqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed clean-up does not replace the index error, and a failed row removal still removes the stored copy", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-fresh-cleanup-"));
+  const report = makeReport({
+    reportId: "20261208-a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    canonicalDomain: "cleanup-fails.example",
+    scannedAt: "2026-12-08T06:00:00.000Z"
+  });
+  let writeFailed = false;
+  const { sqlite, store } = hookedSqliteIndex({
+    supportsTransactions: false,
+    run: (sql, params) => {
+      if (sql.includes("INTO report_beacons") && params[0] === report.reportId) {
+        writeFailed = true;
+        throw new Error("beacon insert failed");
+      }
+      if (writeFailed && /^\s*DELETE\b/i.test(sql)) throw new Error("row removal failed");
+    }
+  });
+  const fsStore = createFsBlobStoreV3(dir);
+  try {
+    await store.init();
+    await assert.rejects(
+      persistFreshReportV3({ blobStore: fsStore, reportIndex: store }, report, { visibility: "unlisted" }),
+      /beacon insert failed/
+    );
+    assert.equal(await fsStore.getJson(reportBlobKeyV3(report.reportId)), null, "a failed row removal must not keep the stored copy");
+
+    // A stored copy that cannot be removed does not replace the index error either.
+    writeFailed = false;
+    const stuckStore = {
+      ...fsStore,
+      delete: async () => {
+        throw new Error("blob removal failed");
+      }
+    };
+    await assert.rejects(
+      persistFreshReportV3({ blobStore: stuckStore, reportIndex: store }, report, { visibility: "unlisted" }),
+      /beacon insert failed/
+    );
+  } finally {
+    sqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("every save of a freshly minted report goes through persistFreshReportV3", async () => {
+  // The scan route, `sbl scan --index` and the seed script's scan loop save a
+  // report id made for that scan (in the seed loop, a regional worker's report
+  // keeps the worker's id). The seed sync re-saves staged reports whose ids may
+  // already be stored, so it keeps the plain save.
+  const source = (file: string) => readFile(path.join(process.cwd(), file), "utf8");
+  for (const file of ["app/api/v3/scan/route.ts", "lib/v3/cli/index.ts"]) {
+    const text = await source(file);
+    assert.match(text, /\bpersistFreshReportV3\(ctx, report, \{ visibility/, `${file} no longer saves through persistFreshReportV3`);
+    assert.doesNotMatch(text, /\bsaveReportV3\(|\.indexReport\(/, `${file} saves or indexes a report directly`);
+  }
+  const seed = await source("scripts/seed-v3-corpus.mjs");
+  assert.equal(seed.match(/\bpersistFreshReportV3\(ctx, report, \{ visibility: "corpus" \}\)/g)?.length, 1, "the seed scan loop no longer saves through persistFreshReportV3");
+  assert.deepEqual(
+    seed.match(/\bsaveReportV3\([^)]*\)/g),
+    ["saveReportV3(ctx.blobStore, item.report)"],
+    "the seed script saves a report directly outside the seed sync"
+  );
 });
 
 test("layered blob store & cold-start seed hydration verify digests and protect read-only seed dir", async () => {

@@ -763,6 +763,14 @@ export class D1ReportIndexStoreV3 {
     return res.changes;
   }
 
+  /** Removes every index row of one report. Returns how many `reports` rows went. */
+  async deleteReportRows(reportId: string): Promise<number> {
+    await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
+    await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [reportId]);
+    const res = await this.db.run(`DELETE FROM reports WHERE report_id = ?`, [reportId]);
+    return res.changes;
+  }
+
   /**
    * Delete expired report JSON + cached PDF blobs from `blobStore` and remove
    * their index metadata rows so the 7-day retention window is enforced even
@@ -791,10 +799,7 @@ export class D1ReportIndexStoreV3 {
           await blobStore.delete(pdfBlobKeyV3(reportId, undefined, rendererVersion)).catch(() => {});
         }
         await blobStore.delete(legacyPdfBlobKeyV3(reportId)).catch(() => {});
-        await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
-        await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [reportId]);
-        const res = await this.db.run(`DELETE FROM reports WHERE report_id = ?`, [reportId]);
-        removed += res.changes;
+        removed += await this.deleteReportRows(reportId);
       } catch {
         // Leave the row in place so the next retention pass retries blob deletion.
       }
