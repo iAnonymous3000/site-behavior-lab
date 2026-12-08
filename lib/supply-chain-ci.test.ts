@@ -512,7 +512,7 @@ test("exact-image OS licenses are normalized, review-bound, preserved, and indep
 });
 
 test("every CI Node job verifies the exact reviewed Node and npm runtime", () => {
-  const setupCount = (workflow.match(/uses: actions\/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1/g) ?? []).length;
+  const setupCount = (workflow.match(/uses: actions\/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce/g) ?? []).length;
   assert.equal(setupCount, 8);
   assert.equal((workflow.match(/node-version: 26\.14\.0/g) ?? []).length, setupCount);
   assert.equal((workflow.match(/test "\$\(node --version\)" = "v26\.14\.0"/g) ?? []).length, setupCount);

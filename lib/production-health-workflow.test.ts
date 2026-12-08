@@ -52,7 +52,7 @@ test("production health derives the durable-jobs expectation from the checked-ou
   assert.match(workflow, /with:\n\s+ref: production/);
   assert.match(
     workflow,
-    /uses: actions\/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1[\s\S]*?node-version: 26\.14\.0/
+    /uses: actions\/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce[\s\S]*?node-version: 26\.14\.0/
   );
   assert.match(workflow, /test "\$\(node --version\)" = "v26\.14\.0"/);
   assert.match(workflow, /test "\$\(npm --version\)" = "11\.21\.3"/);
