@@ -54,11 +54,16 @@ jobs:
   trust-kernel:
     name: Trust Kernel Checks
     runs-on: ubuntu-24.04
-    # A hosted runner has not run these steps yet. In a linux/amd64
-    # container emulated on an arm64 machine the steps after npm ci and the
-    # TypeScript compile took about eleven minutes: the two builds under one
-    # minute, the comparison with the references seven and a half (the
-    # addresses three and a half of that), the Verus step two and a half.
+    # Hosted runners have run this job on main since 2026-11-12. Each passing
+    # run from 2026-11-26 to 2026-12-07 took five to five and a half minutes;
+    # on 2026-12-07 the two builds took under half a minute, the comparison
+    # with the references a little over three, the Verus step a little over
+    # one.
+    # In a linux/amd64 container emulated on an arm64 machine the steps after
+    # npm ci and the TypeScript compile took about eleven minutes: the two
+    # builds under one minute, the comparison with the references seven and a
+    # half (the addresses three and a half of that), the Verus step two and a
+    # half.
     # A step that hangs must fail this job, not hold the run.
     timeout-minutes: 30
     permissions:
