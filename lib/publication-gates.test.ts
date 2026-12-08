@@ -29,15 +29,27 @@ test("official actions are pinned to reviewed Node-24-compatible releases", () =
     ["actions/upload-artifact", "cf430e030ddbb5b0abf93d22962f4752f3646cd9"]
   ]);
   const workflowsDir = path.join(root, ".github", "workflows");
-  for (const name of readdirSync(workflowsDir).filter((entry) => entry.endsWith(".yml"))) {
-    const contents = readFileSync(path.join(workflowsDir, name), "utf8");
+  const files = [
+    ...readdirSync(workflowsDir)
+      .filter((entry) => entry.endsWith(".yml"))
+      .map((entry) => path.join(".github", "workflows", entry)),
+    "action.yml"
+  ];
+  const pinsChecked = new Map<string, number>();
+  for (const name of files) {
+    const contents = source(name);
     for (const match of contents.matchAll(
       /uses:\s*(actions\/(?:checkout|create-github-app-token|setup-node|upload-artifact))@([^\s#]+)/g
     )) {
       const [, action, ref] = match;
       assert.equal(ref, approvedPins.get(action), `${name}: ${action}`);
+      pinsChecked.set(name, (pinsChecked.get(name) ?? 0) + 1);
     }
   }
+  assert.ok(
+    (pinsChecked.get("action.yml") ?? 0) > 0,
+    "action.yml pins no official action, so this check reads nothing there"
+  );
 });
 
 test("Dependabot covers every tracked dependency ecosystem at its manifest path", () => {
