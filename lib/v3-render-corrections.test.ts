@@ -272,6 +272,100 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
   );
 });
 
+test("the report routes, page and watch diff serve a report with no index row until seven days after its scan, and a row's expiry still wins", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-servable-routes-"));
+  const prevDataDir = process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR;
+  const prevSeedDir = process.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR;
+  process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR = dir;
+  process.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR = "none";
+
+  t.after(async () => {
+    if (prevDataDir === undefined) delete process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR;
+    else process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR = prevDataDir;
+    if (prevSeedDir === undefined) delete process.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR;
+    else process.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR = prevSeedDir;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const day = 86_400_000;
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  // No row, scanned a day ago: served. No row, scanned eight days ago: not found.
+  const fresh = makeSyntheticReportV3({ reportId: "20261207-aaaa0000aaaa0000aaaa0000aaaa0001", canonicalDomain: "fresh-norow.example", scannedAt: ago(day) });
+  const stale = makeSyntheticReportV3({ reportId: "20261130-aaaa0000aaaa0000aaaa0000aaaa0002", canonicalDomain: "stale-norow.example", scannedAt: ago(8 * day) });
+  // A live row, the watch diff's other side.
+  const indexed = makeSyntheticReportV3({ reportId: "20261207-aaaa0000aaaa0000aaaa0000aaaa0003", canonicalDomain: "indexed.example", scannedAt: ago(day) });
+  // A row that has expired, on a report scanned two days ago: the row wins.
+  const expiredRow = makeSyntheticReportV3({ reportId: "20261206-aaaa0000aaaa0000aaaa0000aaaa0004", canonicalDomain: "expired-row.example", scannedAt: ago(2 * day) });
+
+  const blobStore = createFsBlobStoreV3(path.join(dir, "blobs"));
+  for (const report of [fresh, stale, indexed, expiredRow]) {
+    await blobStore.putJson(reportBlobKeyV3(report.reportId), JSON.stringify(report));
+  }
+  const { store, close } = await openNodeSqliteReportIndex(path.join(dir, "v3-index.sqlite"));
+  try {
+    await store.indexReport(indexed, {
+      r2Key: reportBlobKeyV3(indexed.reportId),
+      visibility: "unlisted",
+      expiresAt: new Date(Date.now() + 6 * day).toISOString()
+    });
+    await store.indexReport(expiredRow, {
+      r2Key: reportBlobKeyV3(expiredRow.reportId),
+      visibility: "unlisted",
+      expiresAt: ago(60_000)
+    });
+    assert.equal(await store.getReportMeta(fresh.reportId), null);
+    assert.equal(await store.getReportMeta(stale.reportId), null);
+  } finally {
+    close();
+  }
+
+  type RouteModule = { GET: (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response> };
+  const jsonRoute = loadTsxModule<RouteModule>("app/api/v3/reports/[id]/route.ts");
+  const pdfRoute = loadTsxModule<RouteModule>("app/api/v3/reports/[id]/pdf/route.ts");
+  const pageMod = loadTsxModule<{ default: (ctx: { params: Promise<{ id: string }> }) => Promise<unknown> }>(
+    "app/v3/reports/[id]/page.tsx"
+  );
+  const diffRoute = loadTsxModule<{ GET: (req: Request) => Promise<Response> }>("app/api/v3/watches/diff/route.ts");
+  const params = (id: string) => ({ params: Promise.resolve({ id }) });
+  const jsonStatus = async (id: string) =>
+    (await jsonRoute.GET(new Request(`https://sitebehavior.org/api/v3/reports/${id}`), params(id))).status;
+  const pdfHtmlStatus = async (id: string) =>
+    (await pdfRoute.GET(new Request(`https://sitebehavior.org/api/v3/reports/${id}/pdf?format=html`), params(id))).status;
+  const diffStatus = async (previous: string, current: string) =>
+    (await diffRoute.GET(new Request(`https://sitebehavior.org/api/v3/watches/diff?previous=${previous}&current=${current}`)))
+      .status;
+  // The test loader stands in for next/navigation: its notFound() throws this message.
+  const isNotFound = (error: unknown) => (error as Error).message === "NEXT_NOT_FOUND";
+
+  // 1. JSON route.
+  const freshJson = await jsonRoute.GET(new Request(`https://sitebehavior.org/api/v3/reports/${fresh.reportId}`), params(fresh.reportId));
+  assert.equal(freshJson.status, 200, "a report with no row, scanned a day ago");
+  assert.equal(freshJson.headers.get("cache-control"), "private, no-store");
+  assert.equal((JSON.parse(await freshJson.text()) as ScanReportV3).reportId, fresh.reportId);
+  assert.equal(await jsonStatus(stale.reportId), 404, "a report with no row, scanned eight days ago");
+  assert.equal(await jsonStatus(expiredRow.reportId), 404, "a report whose row has expired");
+
+  // 2. PDF route (print HTML, which reads the same way as the PDF).
+  assert.equal(await pdfHtmlStatus(fresh.reportId), 200);
+  assert.equal(await pdfHtmlStatus(stale.reportId), 404);
+  assert.equal(await pdfHtmlStatus(expiredRow.reportId), 404);
+
+  // 3. Report page.
+  const freshTree = await pageMod.default(params(fresh.reportId));
+  assert.equal(
+    (findElementPropsByComponentName(freshTree, "ReportViewV3")?.report as ScanReportV3 | undefined)?.reportId,
+    fresh.reportId
+  );
+  await assert.rejects(pageMod.default(params(stale.reportId)), isNotFound);
+  await assert.rejects(pageMod.default(params(expiredRow.reportId)), isNotFound);
+
+  // 4. Watch diff, with the unservable report on either side.
+  assert.equal(await diffStatus(indexed.reportId, fresh.reportId), 200);
+  assert.equal(await diffStatus(indexed.reportId, stale.reportId), 404);
+  assert.equal(await diffStatus(stale.reportId, indexed.reportId), 404);
+  assert.equal(await diffStatus(expiredRow.reportId, indexed.reportId), 404);
+});
+
 // Production serves public/v3 as plain static files, so no read-time projection
 // hides a field there: the committed files themselves must carry none of the
 // removed score fields, and each must still match its manifest entry so cold
@@ -1194,14 +1288,11 @@ test("reader text maps internal load outcomes and probe reason tokens to plain s
     generateMetadata: (ctx: { params: Promise<{ id: string }> }) => Promise<{ description?: string }>;
   }>("app/v3/reports/[id]/page.tsx", {
     "@/lib/v3/runtime/store-context": {
-      getV3RuntimeContext: async () => ({
-        blobStore: {},
-        reportIndex: { getReportMeta: async () => null }
-      })
+      getV3RuntimeContext: async () => ({}),
+      loadServableReportV3: async () => ({ report: botReport, visibility: null })
     },
     "@/lib/v3/storage/blob-store": {
-      V3_REPORT_ID_RE: /^20\d{6}-[a-f0-9]{32}$/,
-      loadReportV3: async () => botReport
+      V3_REPORT_ID_RE: /^20\d{6}-[a-f0-9]{32}$/
     }
   });
   const meta = await pageMod.generateMetadata({ params: Promise.resolve({ id: botReport.reportId }) });

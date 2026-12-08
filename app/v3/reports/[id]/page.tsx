@@ -7,10 +7,10 @@ import { ReportViewV3 } from "@/app/_components/v3/ReportViewV3";
 import styles from "@/app/v3/v3.module.css";
 import { siteBaseUrl, siteUrl } from "@/lib/site-url";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
-import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
+import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
 import { formatCountWithCoverageV3, isPartialNetworkCoverageV3 } from "@/lib/v3/scanner/summary";
 import { formatLoadOutcomeV3 } from "@/lib/v3/schema";
-import { loadReportV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
+import { V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import "@/app/_design/fonts.css";
 import "@/app/_design/tokens.css";
 import "@/app/_design/base.css";
@@ -22,14 +22,8 @@ export const dynamic = "force-dynamic";
 const loadCachedReportV3 = cache(async (id: string) => {
   if (!V3_REPORT_ID_RE.test(id)) return null;
   const ctx = await getV3RuntimeContext();
-  const [report, meta] = await Promise.all([
-    loadReportV3(ctx.blobStore, id),
-    ctx.reportIndex.getReportMeta(id)
-  ]);
-  if (!report || (meta?.expiresAt && Date.parse(meta.expiresAt) <= Date.now())) {
-    return null;
-  }
-  return toPublicScanReportV3(report);
+  const servable = await loadServableReportV3(ctx, id);
+  return servable ? toPublicScanReportV3(servable.report) : null;
 });
 
 export async function generateMetadata(context: {

@@ -1,9 +1,9 @@
 import { NextResponse } from "next/server";
 import { toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
-import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
+import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
 import { diffScanReportsV3 } from "@/lib/v3/runtime/watch-diff";
-import { loadReportV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
+import { V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import { corsPreflight, withScanCors } from "../../../cors";
 
 export const runtime = "nodejs";
@@ -32,24 +32,19 @@ async function handleDiffGet(request: Request): Promise<Response> {
     }
 
     const ctx = await getV3RuntimeContext();
-    const [previous, current, prevMeta, currMeta] = await Promise.all([
-      loadReportV3(ctx.blobStore, previousId),
-      loadReportV3(ctx.blobStore, currentId),
-      ctx.reportIndex.getReportMeta(previousId),
-      ctx.reportIndex.getReportMeta(currentId)
-    ]);
-
     const now = Date.now();
-    const prevExpired = Boolean(prevMeta?.expiresAt && Date.parse(prevMeta.expiresAt) <= now);
-    const currExpired = Boolean(currMeta?.expiresAt && Date.parse(currMeta.expiresAt) <= now);
-    if (!previous || !current || prevExpired || currExpired) {
+    const [previous, current] = await Promise.all([
+      loadServableReportV3(ctx, previousId, now),
+      loadServableReportV3(ctx, currentId, now)
+    ]);
+    if (!previous || !current) {
       return NextResponse.json(
         { ok: false, error: "One or both reports were not found." },
         { status: 404, headers: { "x-content-type-options": "nosniff" } }
       );
     }
 
-    const diff = diffScanReportsV3(previous, current);
+    const diff = diffScanReportsV3(previous.report, current.report);
     return NextResponse.json(
       {
         ok: true,

@@ -10,8 +10,8 @@ import {
   renderReportV3Pdf,
   renderReportV3PrintHtml
 } from "@/lib/v3/pdf/browser-rendering-pdf";
-import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
-import { loadReportV3, pdfBlobKeyV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
+import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
+import { pdfBlobKeyV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import { corsPreflight, withScanCors } from "../../../../cors";
 
 export const runtime = "nodejs";
@@ -49,18 +49,16 @@ async function handleReportPdfV3(
     }
 
     const ctx = await getV3RuntimeContext();
-    const [report, meta] = await Promise.all([
-      loadReportV3(ctx.blobStore, id),
-      ctx.reportIndex.getReportMeta(id)
-    ]);
-    if (!report || (meta?.expiresAt && Date.parse(meta.expiresAt) <= Date.now())) {
+    const servable = await loadServableReportV3(ctx, id);
+    if (!servable) {
       return NextResponse.json(
         { ok: false, error: "Report not found." },
         { status: 404, headers: { "x-content-type-options": "nosniff" } }
       );
     }
 
-    const isPublic = meta?.visibility === "corpus" || meta?.visibility === "public";
+    const { report, visibility } = servable;
+    const isPublic = visibility === "corpus" || visibility === "public";
 
     if (isHtmlPreview) {
       // Pass the stored report so `renderReportV3PrintHtml` projects the body through

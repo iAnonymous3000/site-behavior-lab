@@ -10,7 +10,12 @@ import {
   MAX_BODY_BYTES
 } from "@/lib/scan-limits";
 import { distinctV3ComparisonAxes, tooManyV3ComparisonsMessage, v3MaxComparisons } from "@/lib/v3/comparison-limits";
-import { getV3RuntimeContext, maybePruneExpiredV3Reports, persistFreshReportV3 } from "@/lib/v3/runtime/store-context";
+import {
+  getV3RuntimeContext,
+  maybePruneExpiredV3Reports,
+  persistFreshReportV3,
+  V3_REPORT_RETENTION_MS
+} from "@/lib/v3/runtime/store-context";
 import { dispatchScanV3, type ScanRegionIdV3 } from "@/lib/v3/runtime/worker-dispatch";
 import { scanSiteV3, type ScanRequestV3 } from "@/lib/v3/scanner";
 import type { ConsentModeV3, ScanDeviceV3, ShieldsModeV3 } from "@/lib/v3/schema";
@@ -134,7 +139,7 @@ async function handleScanV3(request: Request): Promise<Response> {
         : dispatchedReport;
 
     const expiresAt =
-      visibility === "corpus" ? null : new Date(Date.now() + 7 * 86_400_000).toISOString();
+      visibility === "corpus" ? null : new Date(Date.now() + V3_REPORT_RETENTION_MS).toISOString();
     await persistFreshReportV3(ctx, report, { visibility, expiresAt });
     void maybePruneExpiredV3Reports(ctx);
 

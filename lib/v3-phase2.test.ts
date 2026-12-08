@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,6 +16,7 @@ import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-ren
 import {
   getV3RuntimeContext,
   hydrateV3SeedCorpus,
+  loadServableReportV3,
   maybePruneExpiredV3Reports,
   persistFreshReportV3,
   resetV3ExpiredPruneForTests,
@@ -24,6 +25,7 @@ import {
   resolveD1HttpConfigFromEnv,
   resolveRegionalUpstreamsFromEnv,
   resolveV3SeedDir,
+  V3_REPORT_RETENTION_MS,
   type V3RuntimeContext
 } from "./v3/runtime/store-context";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
@@ -50,6 +52,7 @@ import {
 import {
   createCloudflareD1HttpExecutorV3,
   D1ReportIndexStoreV3,
+  isLiveReportRowV3,
   openCloudflareD1HttpReportIndex,
   openNodeSqliteReportIndex
 } from "./v3/storage/report-index";
@@ -1152,6 +1155,184 @@ test("every save of a freshly minted report goes through persistFreshReportV3", 
     ["saveReportV3(ctx.blobStore, item.report)"],
     "the seed script saves a report directly outside the seed sync"
   );
+});
+
+test("a read by id with no index row serves a stored report until seven days after its own scan time", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-servable-norow-"));
+  const { store, close } = await openNodeSqliteReportIndex(path.join(dir, "v3-index.sqlite"));
+  const blobStore = createFsBlobStoreV3(path.join(dir, "blobs"));
+  try {
+    const report = makeReport({
+      reportId: "20261201-a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      canonicalDomain: "no-row.example",
+      scannedAt: "2026-12-01T00:00:00.000Z"
+    });
+    await saveReportV3(blobStore, report);
+    assert.equal(await store.getReportMeta(report.reportId), null, "the report must have no index row");
+    const ctx = { blobStore, reportIndex: store, seedDir: null };
+    const scannedMs = Date.parse(report.scannedAt);
+    assert.equal(V3_REPORT_RETENTION_MS, 7 * 86_400_000);
+
+    const lastServed = await loadServableReportV3(ctx, report.reportId, scannedMs + V3_REPORT_RETENTION_MS - 1);
+    assert.equal(lastServed?.report.reportId, report.reportId, "a report with no row is served until seven days after its scan");
+    assert.equal(lastServed?.visibility, null);
+    assert.equal(
+      await loadServableReportV3(ctx, report.reportId, scannedMs + V3_REPORT_RETENTION_MS),
+      null,
+      "a report with no row is not served seven days after its scan"
+    );
+    assert.equal(
+      await loadServableReportV3(ctx, "20261201-b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", scannedMs),
+      null,
+      "an id with neither a row nor a stored report"
+    );
+  } finally {
+    close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a read by id with an index row follows the row's expiry, at the same boundary as the index's live rows", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-servable-row-"));
+  const { store, close } = await openNodeSqliteReportIndex(path.join(dir, "v3-index.sqlite"));
+  const blobStore = createFsBlobStoreV3(path.join(dir, "blobs"));
+  try {
+    // Scanned long ago, so only the row can make it servable.
+    const report = makeReport({
+      reportId: "20261101-c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      canonicalDomain: "row.example",
+      scannedAt: "2026-11-01T00:00:00.000Z"
+    });
+    const expiresAt = "2026-12-10T00:00:00.000Z";
+    const expiresMs = Date.parse(expiresAt);
+    const r2Key = await saveReportV3(blobStore, report);
+    await store.indexReport(report, { r2Key, visibility: "public", expiresAt });
+    const ctx = { blobStore, reportIndex: store, seedDir: null };
+
+    const live = await loadServableReportV3(ctx, report.reportId, expiresMs - 1);
+    assert.equal(live?.report.reportId, report.reportId, "a live row serves its report whatever its scan time");
+    assert.equal(live?.visibility, "public");
+    assert.equal(await loadServableReportV3(ctx, report.reportId, expiresMs), null, "a row is expired at its expiry time");
+    // The index's live-row filter draws the same line.
+    const historyIds = async (nowMs: number) =>
+      (await store.getSiteHistory(report.canonicalDomain, 25, new Date(nowMs).toISOString())).map((row) => row.reportId);
+    assert.deepEqual(await historyIds(expiresMs - 1), [report.reportId]);
+    assert.deepEqual(await historyIds(expiresMs), []);
+    assert.equal(isLiveReportRowV3(expiresAt, new Date(expiresMs - 1).toISOString()), true);
+    assert.equal(isLiveReportRowV3(expiresAt, expiresAt), false);
+    assert.equal(isLiveReportRowV3(null, "2099-01-01T00:00:00.000Z"), true);
+
+    // A row whose stored report is gone serves nothing.
+    await blobStore.delete(r2Key);
+    assert.equal(await loadServableReportV3(ctx, report.reportId, expiresMs - 1), null);
+  } finally {
+    close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a committed seed report with no index row is served from the seed files, even when storage holds other bytes under its id", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-servable-seed-"));
+  const seedDir = path.join(dir, "seed");
+  await mkdir(path.join(seedDir, "reports"), { recursive: true });
+  const { store, close } = await openNodeSqliteReportIndex(path.join(dir, "v3-index.sqlite"));
+  const primary = createFsBlobStoreV3(path.join(dir, "primary"));
+  try {
+    const seed = makeReport({
+      reportId: "20261101-d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+      canonicalDomain: "seeded.example",
+      scannedAt: "2026-11-01T00:00:00.000Z"
+    });
+    const tampered = makeReport({
+      reportId: "20261101-e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+      canonicalDomain: "tampered.example",
+      scannedAt: "2026-11-01T00:00:00.000Z"
+    });
+    const seedJson = JSON.stringify(seed);
+    await writeFile(path.join(seedDir, "reports", `${seed.reportId}.json`), seedJson, "utf8");
+    await writeFile(path.join(seedDir, "reports", `${tampered.reportId}.json`), JSON.stringify(tampered), "utf8");
+    const entry = (report: ScanReportV3, sha256: string) => ({
+      reportId: report.reportId,
+      canonicalDomain: report.canonicalDomain,
+      scannedAt: report.scannedAt,
+      file: `reports/${report.reportId}.json`,
+      sha256
+    });
+    await writeFile(
+      path.join(seedDir, "manifest.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        generatedAt: "2026-11-01T00:00:00.000Z",
+        reports: [
+          entry(seed, createHash("sha256").update(seedJson, "utf8").digest("hex")),
+          entry(tampered, "0".repeat(64))
+        ]
+      }),
+      "utf8"
+    );
+    // Storage holds a different report under the seed's id.
+    await saveReportV3(primary, { ...seed, canonicalDomain: "impostor.example" });
+    const ctx = {
+      blobStore: createLayeredBlobStoreV3(primary, createReadOnlySeedBlobStoreV3(seedDir)),
+      reportIndex: store,
+      seedDir
+    };
+    const longAfter = Date.parse("2027-06-01T00:00:00.000Z");
+
+    const served = await loadServableReportV3(ctx, seed.reportId, longAfter);
+    assert.equal(served?.report.canonicalDomain, "seeded.example", "the seed's own bytes are served, not storage's");
+    assert.equal(served?.visibility, "corpus");
+    assert.equal(
+      await loadServableReportV3(ctx, tampered.reportId, longAfter),
+      null,
+      "a seed file that fails its digest is not served as a seed"
+    );
+  } finally {
+    close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a read by id rejects when the index cannot be read", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-servable-err-"));
+  try {
+    const reportIndex = {
+      getReportMeta: async () => {
+        throw new Error("index unavailable");
+      }
+    } as unknown as V3RuntimeContext["reportIndex"];
+    await assert.rejects(
+      loadServableReportV3(
+        { blobStore: createFsBlobStoreV3(dir), reportIndex, seedDir: null },
+        "20261201-f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6"
+      ),
+      /index unavailable/
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("every page and route that reads a stored report by id goes through loadServableReportV3", async () => {
+  const appDir = path.join(process.cwd(), "app");
+  const files = (await readdir(appDir, { recursive: true }))
+    .map(String)
+    .filter((file) => /\.(ts|tsx)$/.test(file));
+  assert.ok(files.length > 50, `expected the app tree, found ${files.length} files`);
+  for (const file of files) {
+    const text = await readFile(path.join(appDir, file), "utf8");
+    assert.doesNotMatch(text, /\.getReportMeta\(|\bloadReportV3\(/, `app/${file} reads a stored report or its row directly`);
+  }
+  const readers = [
+    "app/api/v3/reports/[id]/route.ts",
+    "app/api/v3/reports/[id]/pdf/route.ts",
+    "app/v3/reports/[id]/page.tsx",
+    "app/api/v3/watches/diff/route.ts"
+  ];
+  for (const file of readers) {
+    const text = await readFile(path.join(process.cwd(), file), "utf8");
+    assert.match(text, /\bloadServableReportV3\(ctx, /, `${file} no longer reads through loadServableReportV3`);
+  }
 });
 
 test("layered blob store & cold-start seed hydration verify digests and protect read-only seed dir", async () => {

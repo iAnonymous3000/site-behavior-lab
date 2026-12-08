@@ -61,6 +61,7 @@
   "lib/v3-failure-fixtures.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 failure-path and clean-page fixtures under short arm deadlines",
   "lib/v3-landing-runtime-fixes.test.ts": "boots a wrangler bundle in Miniflare and races loopback connect attempts and a millisecond whole-scan deadline",
   "lib/v3-landing-scanner-fixes.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 consent and typing fixtures",
+  "lib/v3-render-corrections.test.ts": "dates fixture reports days before Date.now(), which the wall-clock pattern matches; it asserts no duration",
   "lib/v3-scanner-integration.test.ts": "launches Chromium through the v3 scanner against a live local HTTP fixture",
   "lib/verify-published-report-fetch.test.ts": "asserts a 1 s settle watchdog",
   "lib/visit-setup-calls.test.ts": "launches Chromium through the scanner's shared browser and runs one check on its test timing under a 180 s timeout",

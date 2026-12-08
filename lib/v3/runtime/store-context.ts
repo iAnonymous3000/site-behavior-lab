@@ -27,6 +27,7 @@ import {
   createLayeredBlobStoreV3,
   createReadOnlySeedBlobStoreV3,
   createS3R2BlobStoreV3,
+  loadReportV3,
   readSeedManifestV3,
   readVerifiedSeedReportJsonV3,
   reportBlobKeyV3,
@@ -36,6 +37,7 @@ import {
   type V3SeedManifestV3
 } from "../storage/blob-store";
 import {
+  isLiveReportRowV3,
   openCloudflareD1HttpReportIndex,
   openNodeSqliteReportIndex,
   type CloudflareD1HttpConfigV3,
@@ -114,6 +116,52 @@ export async function persistFreshReportV3(
     throw error;
   }
   return r2Key;
+}
+
+/**
+ * How long a report outside the corpus is served: the scan route sets its
+ * index row to expire this long after the save, and a report with no row is
+ * served for this long after its own scan time.
+ */
+export const V3_REPORT_RETENTION_MS = 7 * 86_400_000;
+
+export type ServableReportV3 = {
+  report: ScanReportV3;
+  /** The index row's visibility; corpus for a committed seed read with no row; null for any other read with no row. */
+  visibility: IndexedReportVisibilityV3 | null;
+};
+
+/**
+ * The one rule for what a read by report id may serve. With an index row: the
+ * stored report while the row is live. With no row, because the index write
+ * never finished or the index itself was lost (an index on a container's own
+ * disk keeps no row across containers; each new one indexes only the committed
+ * seed reports, best effort): a committed seed report, read
+ * from the seed files and checked against the manifest's digest, or else a
+ * stored report whose own scan time is less than V3_REPORT_RETENTION_MS ago.
+ * Anything else is not found. An index or storage read error rejects.
+ */
+export async function loadServableReportV3(
+  ctx: Pick<V3RuntimeContext, "blobStore" | "reportIndex" | "seedDir">,
+  reportId: string,
+  nowMs = Date.now()
+): Promise<ServableReportV3 | null> {
+  const [stored, meta] = await Promise.all([
+    loadReportV3(ctx.blobStore, reportId),
+    ctx.reportIndex.getReportMeta(reportId)
+  ]);
+  if (meta) {
+    if (!stored || !isLiveReportRowV3(meta.expiresAt, new Date(nowMs).toISOString())) return null;
+    return { report: stored, visibility: meta.visibility };
+  }
+  if (ctx.seedDir) {
+    const seed = await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir), reportId);
+    if (seed) return { report: seed, visibility: "corpus" };
+  }
+  if (!stored) return null;
+  const servedUntilMs = Date.parse(stored.scannedAt) + V3_REPORT_RETENTION_MS;
+  if (!(servedUntilMs > nowMs)) return null;
+  return { report: stored, visibility: null };
 }
 
 export function resolveV3DataDir(env: NodeJS.ProcessEnv = process.env): string {

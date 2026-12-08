@@ -163,6 +163,15 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
 // own visibility clauses. Each statement binds its one "now" first.
 const LIVE_REPORTS_CTE = `live AS (SELECT * FROM reports WHERE expires_at IS NULL OR expires_at > ?)`;
 
+/**
+ * The same rule as LIVE_REPORTS_CTE for one row already read: live while it
+ * has no expiry or its expiry is later than now. Like the SQL, it compares ISO
+ * strings, which every writer stores with toISOString().
+ */
+export function isLiveReportRowV3(expiresAt: string | null, nowIso: string): boolean {
+  return expiresAt === null || expiresAt > nowIso;
+}
+
 export class D1ReportIndexStoreV3 {
   private readonly db: SqlExecutorV3;
   // Settles when the last queued index write has finished; it never rejects.

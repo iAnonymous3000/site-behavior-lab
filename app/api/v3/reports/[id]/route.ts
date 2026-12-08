@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
-import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
-import { loadReportV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
+import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
+import { V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import { corsPreflight, withScanCors } from "../../../cors";
 
 export const runtime = "nodejs";
@@ -32,11 +32,8 @@ async function handleGetReportV3(
     }
 
     const ctx = await getV3RuntimeContext();
-    const [report, meta] = await Promise.all([
-      loadReportV3(ctx.blobStore, id),
-      ctx.reportIndex.getReportMeta(id)
-    ]);
-    if (!report || (meta?.expiresAt && Date.parse(meta.expiresAt) <= Date.now())) {
+    const servable = await loadServableReportV3(ctx, id);
+    if (!servable) {
       return NextResponse.json(
         { ok: false, error: "Report not found." },
         { status: 404, headers: { "x-content-type-options": "nosniff" } }
@@ -44,11 +41,11 @@ async function handleGetReportV3(
     }
 
     const cacheControl =
-      meta?.visibility === "corpus" || meta?.visibility === "public"
+      servable.visibility === "corpus" || servable.visibility === "public"
         ? "public, max-age=300"
         : "private, no-store";
 
-    const publicReport = toPublicScanReportV3(report);
+    const publicReport = toPublicScanReportV3(servable.report);
 
     return new NextResponse(JSON.stringify(publicReport), {
       status: 200,
