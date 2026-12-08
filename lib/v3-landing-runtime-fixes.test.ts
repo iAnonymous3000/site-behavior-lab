@@ -223,6 +223,7 @@ test("the production Worker refuses a scan with too many comparison arms before 
 
     // Repeats and unknown entries are not arms: two distinct valid axes pass,
     // at the price of three visits, exactly as the route runs them.
+    const beforeFirstCharge = Date.now();
     const admitted = await scan(["gpc", "gpc", "bogus", "shields-standard"], "token-admitted");
     assert.equal(admitted.status, 200);
     await admitted.text();
@@ -306,9 +307,20 @@ test("the production Worker refuses a scan with too many comparison arms before 
     });
     assert.equal(admittedSlash.status, 200);
     await admittedSlash.text();
+    const afterSlashCharge = Date.now();
     const finalState = await state();
     assert.deepEqual(finalState.forwarded, ["/api/v3/scan", "/api/v3/scan", "/api/v3/scan"]);
-    assert.deepEqual([...finalState.clientMinuteCharges].sort((a, b) => a - b), [1, 3]);
+    // The ledger keeps one row per client and wall-clock minute, and every
+    // charge first deletes the rows of minutes that have ended. Both charges
+    // fall between the two readings of the clock, so when those readings share
+    // a minute the first client's row of 3 must still be there. When they do
+    // not, it may already be gone, and only this scan's own row of 1 is owed.
+    const charges = [...finalState.clientMinuteCharges].sort((a, b) => a - b);
+    if (Math.floor(beforeFirstCharge / 60_000) === Math.floor(afterSlashCharge / 60_000)) {
+      assert.deepEqual(charges, [1, 3]);
+    } else {
+      assert.ok(["1", "1,3"].includes(charges.join(",")), `charges across a minute boundary: ${charges.join(",")}`);
+    }
     assert.equal(siteverifyCalls.length, 2);
   } finally {
     await mf?.dispose();
