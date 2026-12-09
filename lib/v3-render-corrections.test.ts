@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import React from "react";
 import { evaluateFailOnRulesV3, formatDiffMarkdownV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
@@ -11,7 +12,8 @@ import { diffToSarifV3, OLDER_SCANNER_RULE_DESCRIPTION_V3, reportToSarifV3 } fro
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { buildFingerprintInitScriptV3 } from "./v3/probes/fingerprint-probe";
 import { toPublicScanReportV3 } from "./v3/public-report";
-import { redactScanReportV3, serializePublicSeedReportV3 } from "./v3/redaction";
+import { canonicalJsonV3, redactScanReportV3, reportV3Digest, serializePublicSeedReportV3 } from "./v3/redaction";
+import { getV3RuntimeContext, hydrateV3SeedCorpus, resetV3RuntimeContextForTests } from "./v3/runtime/store-context";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3, buildReportHighlightsV3, formatArmProbeCountV3 } from "./v3/scanner/summary";
@@ -426,6 +428,9 @@ async function verifyCommittedSeedDirV3(seedDir: string): Promise<string[]> {
       problems.push(`${entry.file}: scannedAt (${String(entry.scannedAt)} !== ${report.scannedAt})`);
     }
     if (validateScanReportV3(report).length > 0) problems.push(`${entry.file}: schema`);
+    if (canonicalJsonV3(report) !== canonicalJsonV3(redactScanReportV3(report))) {
+      problems.push(`${entry.file}: not a redaction fixed point`);
+    }
     walk(report, entry.file);
     for (const highlight of report.highlights ?? []) {
       if (/dark-pattern/i.test(`${highlight.title} ${highlight.detail}`)) problems.push(`${entry.file}: highlight ${highlight.id}`);
@@ -477,9 +482,312 @@ test("the committed corpus snapshot's stats and rows equal what the index comput
       .map((item, index) => (JSON.stringify(item) === JSON.stringify(snapshot.items[index]) ? null : String(item.reportId)))
       .filter((reportId): reportId is string => reportId !== null);
     assert.deepEqual(differingItems, [], "corpus-snapshot.json rows differ from the index; regenerate the snapshot");
+
+    // Verify every snapshot reportDigest matches the canonical redacted report digest directly.
+    for (const entry of manifest.reports) {
+      const text = await readFile(path.join(seedDir, "reports", `${entry.reportId}.json`), "utf8");
+      const report = JSON.parse(text) as ScanReportV3;
+      const snapRow = snapshot.items.find((item) => item.reportId === entry.reportId);
+      assert.ok(snapRow, `missing snapshot item for ${entry.reportId}`);
+      assert.equal(snapRow.reportDigest, reportV3Digest(report), `snapshot digest mismatch for ${entry.reportId}`);
+    }
   } finally {
     close();
   }
+});
+
+test("upgrading an affected corpus report updates public JSON, canonical index digest, and versioned PDF cache while preserving same-ID non-corpus rows", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-redaction-upgrade-"));
+  const dataDir = path.join(dir, "data");
+  const seedDir = path.join(dir, "seed");
+  await mkdir(path.join(seedDir, "reports"), { recursive: true });
+
+  // Freeze Date so the non-corpus expiry cannot go stale over time.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-09T00:00:00.000Z") });
+
+  // Explicitly clear every remote storage/index/worker env var so this test
+  // stays 100% local even on a credentialed machine.
+  const envKeys = [
+    "SITE_BEHAVIOR_LAB_V3_DATA_DIR",
+    "SITE_BEHAVIOR_LAB_V3_SEED_DIR",
+    "SITE_BEHAVIOR_LAB_REPORT_STORE_DIR",
+    "SITE_BEHAVIOR_LAB_R2_ENDPOINT",
+    "SITE_BEHAVIOR_LAB_R2_BUCKET",
+    "SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID",
+    "SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY",
+    "CLOUDFLARE_D1_DATABASE_ID",
+    "CLOUDFLARE_D1_API_TOKEN",
+    "SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON",
+    "CLOUDFLARE_ACCOUNT_ID",
+    "CLOUDFLARE_API_TOKEN",
+    "CLOUDFLARE_BROWSER_RENDERING_API_TOKEN",
+    "CLOUDFLARE_API_BASE_URL"
+  ] as const;
+  const savedEnv = new Map<string, string | undefined>(envKeys.map((k) => [k, process.env[k]]));
+  const origFetch = globalThis.fetch;
+
+  t.after(async () => {
+    globalThis.fetch = origFetch;
+    await resetV3RuntimeContextForTests();
+    for (const [k, v] of savedEnv.entries()) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  // Synthetic IDs keep the test completely decoupled from real committed seed IDs.
+  const affectedId = "20261204-deadbeef000000000000000000000001";
+  const nonCorpusId = "20261204-deadbeef000000000000000000000002";
+  const oldAssetToken = "Zx9Yq8Wp7Vo6Un5Tm4Sl3Rk2Qj1Pi0Oh";
+  const oldTrackingToken = "CLPgyOCDupgDFUFuRwEd6Y4mgA1234";
+
+  const oldReport = makeSyntheticReportV3({
+    reportId: affectedId,
+    canonicalDomain: "upgrade-corpus.example",
+    scannedAt: "2026-12-04T15:08:54.925Z"
+  });
+  oldReport.leadArm.network.push(
+    {
+      id: 101,
+      phase: "passive-load",
+      url: `https://upgrade-corpus.example/sites/default/files/css/css_${oldAssetToken}.css`,
+      domain: "upgrade-corpus.example",
+      registrableDomain: "upgrade-corpus.example",
+      method: "GET",
+      resourceType: "stylesheet",
+      status: 200,
+      thirdParty: false,
+      protocol: "h2",
+      encodedBytes: 4_000,
+      startedAtMs: 50,
+      durationMs: 20,
+      redirectChain: [],
+      requestHeaders: {},
+      responseHeaders: {},
+      entity: null,
+      shields: {
+        matched: false,
+        shouldBlockStandard: false,
+        shouldBlockAggressive: false,
+        blocked: false,
+        rule: null,
+        list: null,
+        exception: null,
+        redirect: null,
+        rewrittenUrl: null,
+        important: false
+      },
+      initiator: { type: "parser" }
+    },
+    {
+      id: 102,
+      phase: "passive-load",
+      url: `https://4468676.fls.doubleclick.net/activityi;dc_pre=${oldTrackingToken}`,
+      domain: "4468676.fls.doubleclick.net",
+      registrableDomain: "doubleclick.net",
+      method: "GET",
+      resourceType: "image",
+      status: 200,
+      thirdParty: true,
+      protocol: "h2",
+      encodedBytes: 250,
+      startedAtMs: 90,
+      durationMs: 15,
+      redirectChain: [],
+      requestHeaders: {},
+      responseHeaders: {},
+      entity: {
+        entity: "Google Ads / DoubleClick",
+        parentOrg: "Alphabet",
+        category: "advertising",
+        region: "US",
+        confidence: "curated",
+        matchedDomain: "doubleclick.net"
+      },
+      shields: {
+        matched: true,
+        shouldBlockStandard: true,
+        shouldBlockAggressive: true,
+        blocked: false,
+        rule: null,
+        list: null,
+        exception: null,
+        redirect: null,
+        rewrittenUrl: null,
+        important: false
+      },
+      initiator: { type: "other" }
+    }
+  );
+  const { report: correctedReport, serialized: correctedRaw } = serializePublicSeedReportV3(oldReport);
+  const canonicalDigest = reportV3Digest(correctedReport);
+
+  const nonCorpusBase = makeSyntheticReportV3({
+    reportId: nonCorpusId,
+    canonicalDomain: "unlisted-same-id.example",
+    scannedAt: "2026-12-04T15:06:42.748Z"
+  });
+  const { report: nonCorpusSeedReport, serialized: nonCorpusSeedRaw } = serializePublicSeedReportV3(nonCorpusBase);
+
+  const affectedEntry = {
+    reportId: affectedId,
+    canonicalDomain: correctedReport.canonicalDomain,
+    scannedAt: correctedReport.scannedAt,
+    file: `reports/${affectedId}.json`,
+    sha256: createHash("sha256").update(correctedRaw, "utf8").digest("hex"),
+    bytes: Buffer.byteLength(correctedRaw, "utf8")
+  };
+  const nonCorpusEntry = {
+    reportId: nonCorpusId,
+    canonicalDomain: nonCorpusSeedReport.canonicalDomain,
+    scannedAt: nonCorpusSeedReport.scannedAt,
+    file: `reports/${nonCorpusId}.json`,
+    sha256: createHash("sha256").update(nonCorpusSeedRaw, "utf8").digest("hex"),
+    bytes: Buffer.byteLength(nonCorpusSeedRaw, "utf8")
+  };
+
+  await writeFile(path.join(seedDir, affectedEntry.file), correctedRaw, "utf8");
+  await writeFile(path.join(seedDir, nonCorpusEntry.file), nonCorpusSeedRaw, "utf8");
+  await writeFile(
+    path.join(seedDir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      generatedAt: "2026-12-04T15:09:23.464Z",
+      reports: [affectedEntry, nonCorpusEntry]
+    }),
+    "utf8"
+  );
+
+  // Preload old primary JSON, old indexed corpus digest, and old v4 cached PDF, plus a same-ID unlisted row.
+  const oldPrimaryJson = JSON.stringify(oldReport);
+  const oldStaleDigest = "1".repeat(64);
+  const oldV4PdfKey = pdfBlobKeyV3(affectedId, undefined, "v4");
+  const currentPdfKey = pdfBlobKeyV3(affectedId);
+  assert.notEqual(currentPdfKey, oldV4PdfKey, "corrected PDFs must use a renderer cache version newer than v4");
+  const oldPdfBytes = new Uint8Array(Buffer.from("%PDF-1.7\nOLD_UNCLEAN_V4_CACHED_PDF\n"));
+
+  const primaryBlobStore = createFsBlobStoreV3(path.join(dataDir, "blobs"));
+  await primaryBlobStore.putJson(reportBlobKeyV3(affectedId), oldPrimaryJson);
+  await primaryBlobStore.putBinary(oldV4PdfKey, oldPdfBytes, "application/pdf");
+
+  const unlistedPrimaryJson = JSON.stringify({
+    ...nonCorpusSeedReport,
+    finalUrl: "https://unlisted-same-id.example/private-unlisted-copy"
+  });
+  const unlistedPdfBytes = new Uint8Array(Buffer.from("%PDF-1.7\nUNLISTED_KEEP_PDF\n"));
+  const unlistedExpiry = "2026-12-28T00:00:00.000Z";
+  await primaryBlobStore.putJson(reportBlobKeyV3(nonCorpusId), unlistedPrimaryJson);
+  await primaryBlobStore.putBinary(pdfBlobKeyV3(nonCorpusId), unlistedPdfBytes, "application/pdf");
+
+  const sqlitePath = path.join(dataDir, "v3-index.sqlite");
+  const { store: seedDb, close: closeSeedDb } = await openNodeSqliteReportIndex(sqlitePath);
+  try {
+    await seedDb.indexReport(correctedReport, {
+      r2Key: reportBlobKeyV3(affectedId),
+      visibility: "corpus"
+    });
+    await seedDb.indexReport(nonCorpusSeedReport, {
+      r2Key: reportBlobKeyV3(nonCorpusId),
+      visibility: "unlisted",
+      expiresAt: unlistedExpiry
+    });
+  } finally {
+    closeSeedDb();
+  }
+  const rawSqlite = new DatabaseSync(sqlitePath);
+  rawSqlite.prepare(`UPDATE reports SET report_digest = ? WHERE report_id = ?`).run(oldStaleDigest, affectedId);
+  rawSqlite.close();
+
+  // Mock only the Cloudflare Browser Rendering endpoint; reject any unexpected outbound request.
+  const capturedPdfHtml: string[] = [];
+  const freshPdfBytes = new Uint8Array(Buffer.from("%PDF-1.7\nFRESH_CORRECTED_V5_PDF\n"));
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url === "https://cf-mock.invalid/accounts/acct-test/browser-rendering/pdf") {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { html?: string };
+      capturedPdfHtml.push(parsed.html ?? "");
+      return new Response(Buffer.from(freshPdfBytes), {
+        status: 200,
+        headers: { "content-type": "application/pdf" }
+      });
+    }
+    throw new Error(`Unexpected network call in isolated upgrade test: ${url}`);
+  }) as typeof fetch;
+
+  for (const k of envKeys) delete process.env[k];
+  process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR = dataDir;
+  process.env.SITE_BEHAVIOR_LAB_V3_SEED_DIR = seedDir;
+  process.env.CLOUDFLARE_ACCOUNT_ID = "acct-test";
+  process.env.CLOUDFLARE_API_TOKEN = "token-test";
+  process.env.CLOUDFLARE_API_BASE_URL = "https://cf-mock.invalid";
+  await resetV3RuntimeContextForTests();
+
+  const jsonRoute = loadTsxModule<{
+    GET: (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
+  }>("app/api/v3/reports/[id]/route.ts");
+  const pdfRoute = loadTsxModule<{
+    GET: (req: Request, ctx: { params: Promise<{ id: string }> }) => Promise<Response>;
+  }>("app/api/v3/reports/[id]/pdf/route.ts");
+
+  // 1. Public JSON route must serve the corrected report (not the old preloaded primary JSON).
+  const jsonResp = await jsonRoute.GET(
+    new Request(`https://sitebehavior.org/api/v3/reports/${affectedId}`),
+    { params: Promise.resolve({ id: affectedId }) }
+  );
+  assert.equal(jsonResp.status, 200);
+  const servedJson = await jsonResp.text();
+  assert.ok(!servedJson.includes(oldAssetToken), "public JSON must not serve unredacted asset token");
+  assert.ok(!servedJson.includes(oldTrackingToken), "public JSON must not serve unredacted tracking token");
+  assert.ok(servedJson.includes("[redacted-token].css"), "public JSON must preserve .css asset extension");
+
+  // 2. Runtime context must be strictly local SQLite, and index must carry the canonical digest.
+  const ctx = await getV3RuntimeContext();
+  assert.equal(ctx.indexBackend, "sqlite");
+  const upgradedMeta = await ctx.reportIndex.getReportMeta(affectedId);
+  assert.equal(upgradedMeta?.visibility, "corpus");
+  assert.equal(upgradedMeta?.reportDigest, canonicalDigest);
+
+  // 3. Even if the old v4 PDF survived a failed delete or was refilled by an older replica,
+  //    the public PDF route must not return it; it renders and caches under the v5 key.
+  await primaryBlobStore.putBinary(oldV4PdfKey, oldPdfBytes, "application/pdf");
+  const pdfResp1 = await pdfRoute.GET(
+    new Request(`https://sitebehavior.org/api/v3/reports/${affectedId}/pdf`),
+    { params: Promise.resolve({ id: affectedId }) }
+  );
+  assert.equal(pdfResp1.status, 200);
+  assert.equal(pdfResp1.headers.get("x-sbl-pdf-source"), "cloudflare-browser-rendering");
+  const pdfBody1 = Buffer.from(await pdfResp1.arrayBuffer()).toString("utf8");
+  assert.equal(pdfBody1, Buffer.from(freshPdfBytes).toString("utf8"));
+  assert.equal(capturedPdfHtml.length, 1);
+  assert.ok(
+    capturedPdfHtml[0].includes(`Canonical SHA-256: ${canonicalDigest}.`),
+    `fresh PDF print HTML must carry canonical digest ${canonicalDigest}`
+  );
+  assert.deepEqual(await primaryBlobStore.getBinary(currentPdfKey), freshPdfBytes);
+  assert.deepEqual(
+    await primaryBlobStore.getBinary(oldV4PdfKey),
+    oldPdfBytes,
+    "old v4 PDF still present on disk proves the v5 cache key never serves a stale v4 PDF even when deletion fails"
+  );
+
+  // Second hydration pass must change nothing and must leave the fresh cached v5 PDF intact.
+  const secondHydrate = await hydrateV3SeedCorpus(ctx.reportIndex, seedDir, primaryBlobStore);
+  assert.deepEqual(secondHydrate, { hydrated: 0, skipped: 2, rejected: 0 });
+  const pdfResp2 = await pdfRoute.GET(
+    new Request(`https://sitebehavior.org/api/v3/reports/${affectedId}/pdf`),
+    { params: Promise.resolve({ id: affectedId }) }
+  );
+  assert.equal(pdfResp2.status, 200);
+  assert.equal(pdfResp2.headers.get("x-sbl-pdf-source"), "r2-cache");
+  assert.equal(capturedPdfHtml.length, 1, "second PDF request should serve the newly cached corrected v5 PDF");
+
+  // 4. Same-ID non-corpus row retains its visibility, expiry, primary JSON, and cached PDF.
+  const unlistedMeta = await ctx.reportIndex.getReportMeta(nonCorpusId);
+  assert.equal(unlistedMeta?.visibility, "unlisted");
+  assert.equal(unlistedMeta?.expiresAt, unlistedExpiry);
+  assert.equal(await primaryBlobStore.getJson(reportBlobKeyV3(nonCorpusId)), unlistedPrimaryJson);
+  assert.deepEqual(await primaryBlobStore.getBinary(pdfBlobKeyV3(nonCorpusId)), unlistedPdfBytes);
 });
 
 test("the corpus median of third-party domains averages the two middle values when the count of complete visits is even", async () => {
@@ -2650,14 +2958,18 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
 
   // History: each row is the current fixture's hash under that renderer
   // version. The v2 and v3 rows were taken when the fixture still named
-  // sbl-v3.1.0; they stay as they were.
+  // sbl-v3.1.0; they stay as they were. v5 stepped the PDF cache key after
+  // tightening embedded/base64 URL redaction so pre-fix v4 cached PDFs (whose
+  // footer Canonical SHA-256 changed on affected reports) cannot be served.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
-    v4: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef"
+    v4: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
+    v5: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
-    v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba"
+    v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
+    v5: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.

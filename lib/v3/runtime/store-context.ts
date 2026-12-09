@@ -21,12 +21,14 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { CloudflareBrowserRenderingConfig } from "../pdf/browser-rendering-pdf";
+import { reportV3Digest } from "../redaction";
 import { validateScanReportV3, type ScanReportV3 } from "../schema";
 import {
   createFsBlobStoreV3,
   createLayeredBlobStoreV3,
   createReadOnlySeedBlobStoreV3,
   createS3R2BlobStoreV3,
+  deleteCachedReportPdfsV3,
   loadReportV3,
   readSeedManifestV3,
   readVerifiedSeedReportJsonV3,
@@ -38,6 +40,7 @@ import {
 } from "../storage/blob-store";
 import {
   isLiveReportRowV3,
+  isPendingReportDigestV3,
   openCloudflareD1HttpReportIndex,
   openNodeSqliteReportIndex,
   type CloudflareD1HttpConfigV3,
@@ -151,7 +154,16 @@ export async function loadServableReportV3(
     ctx.reportIndex.getReportMeta(reportId)
   ]);
   if (meta) {
-    if (!stored || !isLiveReportRowV3(meta.expiresAt, new Date(nowMs).toISOString())) return null;
+    if (!isLiveReportRowV3(meta.expiresAt, new Date(nowMs).toISOString())) return null;
+    if (meta.visibility === "corpus" && ctx.seedDir) {
+      // A manifest-verified committed seed file is the canonical copy for a live
+      // corpus row, so a failed primary-store rewrite during boot hydration
+      // cannot serve stale pre-correction primary bytes.
+      const seed = await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir), reportId);
+      if (seed) return { report: seed, visibility: "corpus" };
+    }
+    if (isPendingReportDigestV3(meta.reportDigest)) return null;
+    if (!stored) return null;
     return { report: stored, visibility: meta.visibility };
   }
   if (ctx.seedDir) {
@@ -278,17 +290,24 @@ export function resolveRegionalUpstreamsFromEnv(
 /**
  * Idempotently hydrate committed redacted v3 reports from `public/v3/manifest.json`
  * into `reportIndex`. Verifies each file's SHA-256 and v3 schema before indexing.
+ *
+ * When an already-indexed `corpus` report's canonical digest changed or
+ * `primaryBlobStore` holds stale JSON bytes for it, this refreshes primary
+ * storage, evicts any cached PDFs for that report, and updates the index row.
+ * Existing non-corpus rows (`public` / `unlisted`) sharing a report ID are
+ * skipped so their visibility, expiry, and stored blobs stay untouched.
  */
 export async function hydrateV3SeedCorpus(
   reportIndex: D1ReportIndexStoreV3,
-  seedDir: string
+  seedDir: string,
+  primaryBlobStore?: Pick<BlobStoreV3, "getJson" | "putJson" | "delete">
 ): Promise<{ hydrated: number; skipped: number; rejected: number }> {
   const manifest = await readSeedManifestV3(seedDir);
   if (!manifest || manifest.reports.length === 0) {
     return { hydrated: 0, skipped: 0, rejected: 0 };
   }
 
-  const existingIds = await reportIndex.listIndexedReportIds();
+  const existingStates = await reportIndex.listIndexedReportStates();
   let hydrated = 0;
   let skipped = 0;
   let rejected = 0;
@@ -298,7 +317,8 @@ export async function hydrateV3SeedCorpus(
       rejected += 1;
       continue;
     }
-    if (existingIds.has(entry.reportId)) {
+    const existing = existingStates.get(entry.reportId);
+    if (existing && existing.visibility !== "corpus") {
       skipped += 1;
       continue;
     }
@@ -313,11 +333,55 @@ export async function hydrateV3SeedCorpus(
         rejected += 1;
         continue;
       }
-      await reportIndex.indexReport(report, {
-        r2Key: reportBlobKeyV3(report.reportId),
-        visibility: "corpus"
+      const r2Key = reportBlobKeyV3(report.reportId);
+      const expectedDigest = reportV3Digest(report);
+      const expectedCounts = reportIndex.expectedChildRowCounts(report);
+      const existingPending = existing !== undefined && isPendingReportDigestV3(existing.reportDigest);
+      const countsMatch =
+        existing !== undefined &&
+        existing.entityCount === expectedCounts.entityCount &&
+        existing.beaconCount === expectedCounts.beaconCount;
+      const digestMatches = existing !== undefined && existing.reportDigest === expectedDigest;
+      const needsIndex = !existing || existingPending || !countsMatch || !digestMatches;
+      let needsPrimarySync = false;
+      if (primaryBlobStore) {
+        const primaryRaw = await primaryBlobStore.getJson(r2Key);
+        needsPrimarySync = primaryRaw !== null && primaryRaw !== raw;
+      }
+      if (!needsIndex && !needsPrimarySync) {
+        skipped += 1;
+        continue;
+      }
+      if (primaryBlobStore && needsPrimarySync) {
+        await primaryBlobStore.putJson(r2Key, raw);
+      }
+      if (primaryBlobStore && (existing !== undefined || needsPrimarySync)) {
+        await deleteCachedReportPdfsV3(primaryBlobStore, report.reportId);
+      }
+      if (needsIndex) {
+        // When an existing corpus row already has matching parent and child rows
+        // and only its digest changed, update report_digest in place to preserve
+        // expires_at and avoid rewriting child tables; otherwise run full repair
+        // while still preserving any existing finite corpus expiry.
+        const updatedInPlace =
+          existing !== undefined && !existingPending && countsMatch
+            ? await reportIndex.updateCorpusDigestIfConsistent(report, r2Key, existing.reportDigest)
+            : false;
+        if (!updatedInPlace) {
+          await reportIndex.indexReport(report, {
+            r2Key,
+            visibility: "corpus",
+            expiresAt: existing?.expiresAt ?? null
+          });
+        }
+      }
+      existingStates.set(report.reportId, {
+        visibility: "corpus",
+        reportDigest: expectedDigest,
+        expiresAt: existing?.expiresAt ?? null,
+        entityCount: expectedCounts.entityCount,
+        beaconCount: expectedCounts.beaconCount
       });
-      existingIds.add(report.reportId);
       hydrated += 1;
     } catch {
       rejected += 1;
@@ -368,7 +432,7 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
 
     if (seedDir) {
       try {
-        await hydrateV3SeedCorpus(reportIndex, seedDir);
+        await hydrateV3SeedCorpus(reportIndex, seedDir, primaryBlobStore);
       } catch {
         // Seed hydration is best-effort so a transient remote D1 error never bricks server boot.
       }

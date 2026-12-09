@@ -13,6 +13,7 @@ import {
   type StaticCorpusSnapshotV3
 } from "./v3/corpus-snapshot-client";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
+import { reportV3Digest, serializePublicSeedReportV3 } from "./v3/redaction";
 import {
   getV3RuntimeContext,
   hydrateV3SeedCorpus,
@@ -44,6 +45,7 @@ import {
   createReadOnlySeedBlobStoreV3,
   createS3R2BlobStoreV3,
   createWorkerR2BlobStoreV3,
+  legacyPdfBlobKeyV3,
   loadReportV3,
   pdfBlobKeyV3,
   reportBlobKeyV3,
@@ -1538,6 +1540,7 @@ test("pruneExpiredReports deletes the PDF under every renderer version ever used
       `v3/pdfs/v2/${expiring.reportId}.pdf`,
       `v3/pdfs/v3/${expiring.reportId}.pdf`,
       `v3/pdfs/v4/${expiring.reportId}.pdf`,
+      `v3/pdfs/v5/${expiring.reportId}.pdf`,
       `v3/pdfs/${expiring.reportId}.pdf`
     ];
     for (const key of pdfKeys) {
@@ -2068,6 +2071,812 @@ test("read-only seed blob store serves manifest-verified files and refuses diges
     const unlistedRaw = await seedStore.getJson(reportBlobKeyV3(unlistedReport.reportId));
     assert.equal(unlistedRaw, null, "seed report absent from manifest must be refused");
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("hydrateV3SeedCorpus refreshes stale corpus primary JSON, digest, and PDF cache idempotently while keeping same-ID non-corpus rows", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-seed-upgrade-"));
+  const seedDir = path.join(dir, "seed");
+  const primaryDir = path.join(dir, "primary");
+  const sqlitePath = path.join(dir, "v3-index.sqlite");
+  await mkdir(path.join(seedDir, "reports"), { recursive: true });
+
+  const token = "Zx9Yq8Wp7Vo6Un5Tm4Sl3Rk2Qj1Pi0Oh";
+  const corpusReportOld = makeReport({
+    reportId: "20261204-a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+    canonicalDomain: "upgrade-corpus.example",
+    scannedAt: "2026-12-04T15:00:00.000Z"
+  });
+  corpusReportOld.leadArm.network.push({
+    id: 1,
+    phase: "passive-load",
+    url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
+    domain: "fonts.gstatic.com",
+    registrableDomain: "gstatic.com",
+    method: "GET",
+    resourceType: "font",
+    status: 200,
+    thirdParty: true,
+    protocol: "h2",
+    encodedBytes: 12_000,
+    startedAtMs: 120,
+    durationMs: 40,
+    redirectChain: [],
+    requestHeaders: {},
+    responseHeaders: {},
+    entity: null,
+    shields: {
+      matched: false,
+      shouldBlockStandard: false,
+      shouldBlockAggressive: false,
+      blocked: false,
+      rule: null,
+      list: null,
+      exception: null,
+      redirect: null,
+      rewrittenUrl: null,
+      important: false
+    },
+    initiator: { type: "other" }
+  });
+  const { report: corpusReportCorrected, serialized: corpusSeedJson } = serializePublicSeedReportV3(corpusReportOld);
+  assert.equal(
+    corpusReportCorrected.leadArm.network[0].url,
+    "https://fonts.gstatic.com/s/roboto/v48/[redacted-token].woff2"
+  );
+
+  const nonCorpusSeedRaw = makeReport({
+    reportId: "20261204-b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+    canonicalDomain: "same-id-unlisted.example",
+    scannedAt: "2026-12-04T15:05:00.000Z"
+  });
+  const { report: nonCorpusSeed, serialized: nonCorpusSeedJson } = serializePublicSeedReportV3(nonCorpusSeedRaw);
+
+  await writeFile(path.join(seedDir, "reports", `${corpusReportCorrected.reportId}.json`), corpusSeedJson, "utf8");
+  await writeFile(path.join(seedDir, "reports", `${nonCorpusSeed.reportId}.json`), nonCorpusSeedJson, "utf8");
+  await writeFile(
+    path.join(seedDir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      generatedAt: "2026-12-04T15:10:00.000Z",
+      reports: [
+        {
+          reportId: corpusReportCorrected.reportId,
+          canonicalDomain: corpusReportCorrected.canonicalDomain,
+          scannedAt: corpusReportCorrected.scannedAt,
+          file: `reports/${corpusReportCorrected.reportId}.json`,
+          sha256: createHash("sha256").update(corpusSeedJson, "utf8").digest("hex"),
+          bytes: Buffer.byteLength(corpusSeedJson, "utf8")
+        },
+        {
+          reportId: nonCorpusSeed.reportId,
+          canonicalDomain: nonCorpusSeed.canonicalDomain,
+          scannedAt: nonCorpusSeed.scannedAt,
+          file: `reports/${nonCorpusSeed.reportId}.json`,
+          sha256: createHash("sha256").update(nonCorpusSeedJson, "utf8").digest("hex"),
+          bytes: Buffer.byteLength(nonCorpusSeedJson, "utf8")
+        }
+      ]
+    }),
+    "utf8"
+  );
+
+  const rawPrimary = createFsBlobStoreV3(primaryDir);
+  const oldPrimaryJson = JSON.stringify(corpusReportOld);
+  const nonCorpusPrimaryJson = JSON.stringify({ ...nonCorpusSeed, finalUrl: "https://same-id-unlisted.example/private-copy" });
+  const stalePdfBytes = new Uint8Array(Buffer.from("%PDF-1.7\nSTALE_CORPUS_PDF\n"));
+  const unlistedPdfBytes = new Uint8Array(Buffer.from("%PDF-1.7\nUNLISTED_PDF\n"));
+
+  await rawPrimary.putJson(reportBlobKeyV3(corpusReportCorrected.reportId), oldPrimaryJson);
+  await rawPrimary.putBinary(pdfBlobKeyV3(corpusReportCorrected.reportId), stalePdfBytes, "application/pdf");
+  await rawPrimary.putBinary(legacyPdfBlobKeyV3(corpusReportCorrected.reportId), stalePdfBytes, "application/pdf");
+
+  await rawPrimary.putJson(reportBlobKeyV3(nonCorpusSeed.reportId), nonCorpusPrimaryJson);
+  await rawPrimary.putBinary(pdfBlobKeyV3(nonCorpusSeed.reportId), unlistedPdfBytes, "application/pdf");
+
+  const staleDigest = "0".repeat(64);
+  const nonCorpusExpiry = "2026-12-28T00:00:00.000Z";
+  const { store, close } = await openNodeSqliteReportIndex(sqlitePath);
+  try {
+    await store.indexReport(corpusReportCorrected, {
+      r2Key: reportBlobKeyV3(corpusReportCorrected.reportId),
+      visibility: "corpus"
+    });
+    await store.indexReport(nonCorpusSeed, {
+      r2Key: reportBlobKeyV3(nonCorpusSeed.reportId),
+      visibility: "unlisted",
+      expiresAt: nonCorpusExpiry
+    });
+  } finally {
+    close();
+  }
+  const db = new DatabaseSync(sqlitePath);
+  db.prepare(`UPDATE reports SET report_digest = ? WHERE report_id = ?`).run(staleDigest, corpusReportCorrected.reportId);
+  db.close();
+
+  let putCalls = 0;
+  let deleteCalls = 0;
+  const trackedPrimary = {
+    getJson: (key: string) => rawPrimary.getJson(key),
+    putJson: async (key: string, body: string) => {
+      putCalls += 1;
+      await rawPrimary.putJson(key, body);
+    },
+    delete: async (key: string) => {
+      deleteCalls += 1;
+      await rawPrimary.delete(key);
+    }
+  };
+
+  const reopened = await openNodeSqliteReportIndex(sqlitePath);
+  try {
+    const pass1 = await hydrateV3SeedCorpus(reopened.store, seedDir, trackedPrimary);
+    assert.deepEqual(pass1, { hydrated: 1, skipped: 1, rejected: 0 });
+
+    // Affected corpus report: primary JSON refreshed, canonical digest indexed, cached PDFs evicted.
+    assert.equal(await rawPrimary.getJson(reportBlobKeyV3(corpusReportCorrected.reportId)), corpusSeedJson);
+    assert.equal(await rawPrimary.getBinary(pdfBlobKeyV3(corpusReportCorrected.reportId)), null);
+    assert.equal(await rawPrimary.getBinary(legacyPdfBlobKeyV3(corpusReportCorrected.reportId)), null);
+    const corpusMeta = await reopened.store.getReportMeta(corpusReportCorrected.reportId);
+    assert.equal(corpusMeta?.visibility, "corpus");
+    assert.equal(corpusMeta?.reportDigest, reportV3Digest(corpusReportCorrected));
+
+    // Same-ID non-corpus row: visibility, expiry, primary JSON, and cached PDF stayed intact.
+    const nonCorpusMeta = await reopened.store.getReportMeta(nonCorpusSeed.reportId);
+    assert.equal(nonCorpusMeta?.visibility, "unlisted");
+    assert.equal(nonCorpusMeta?.expiresAt, nonCorpusExpiry);
+    assert.equal(await rawPrimary.getJson(reportBlobKeyV3(nonCorpusSeed.reportId)), nonCorpusPrimaryJson);
+    assert.deepEqual(await rawPrimary.getBinary(pdfBlobKeyV3(nonCorpusSeed.reportId)), unlistedPdfBytes);
+
+    // Second pass changes nothing: zero primary writes, zero PDF deletes.
+    const freshPdf = new Uint8Array(Buffer.from("%PDF-1.7\nFRESH_CORPUS_PDF\n"));
+    await rawPrimary.putBinary(pdfBlobKeyV3(corpusReportCorrected.reportId), freshPdf, "application/pdf");
+    putCalls = 0;
+    deleteCalls = 0;
+    const pass2 = await hydrateV3SeedCorpus(reopened.store, seedDir, trackedPrimary);
+    assert.deepEqual(pass2, { hydrated: 0, skipped: 2, rejected: 0 });
+    assert.equal(putCalls, 0, "second hydration pass must not rewrite primary storage");
+    assert.equal(deleteCalls, 0, "second hydration pass must not delete cached PDFs");
+    assert.deepEqual(await rawPrimary.getBinary(pdfBlobKeyV3(corpusReportCorrected.reportId)), freshPdf);
+  } finally {
+    reopened.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("interrupted transactionless (D1) seed refresh recovers complete entity and beacon rows on retry", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-d1-retry-"));
+  const seedDir = path.join(dir, "seed");
+  await mkdir(path.join(seedDir, "reports"), { recursive: true });
+
+  const token = "Zx9Yq8Wp7Vo6Un5Tm4Sl3Rk2Qj1Pi0Oh";
+  const rawReport = makeReport({
+    reportId: "20261204-c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+    canonicalDomain: "d1-retry.example",
+    scannedAt: "2026-12-04T15:00:00.000Z"
+  });
+  rawReport.leadArm.network.push({
+    id: 1,
+    phase: "passive-load",
+    url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
+    domain: "fonts.gstatic.com",
+    registrableDomain: "gstatic.com",
+    method: "GET",
+    resourceType: "font",
+    status: 200,
+    thirdParty: true,
+    protocol: "h2",
+    encodedBytes: 12_000,
+    startedAtMs: 120,
+    durationMs: 40,
+    redirectChain: [],
+    requestHeaders: {},
+    responseHeaders: {},
+    entity: {
+      entity: "Google Fonts / Static",
+      parentOrg: "Alphabet",
+      category: "cdn-infra",
+      region: "US",
+      confidence: "curated",
+      matchedDomain: "gstatic.com"
+    },
+    shields: {
+      matched: false,
+      shouldBlockStandard: false,
+      shouldBlockAggressive: false,
+      blocked: false,
+      rule: null,
+      list: null,
+      exception: null,
+      redirect: null,
+      rewrittenUrl: null,
+      important: false
+    },
+    initiator: { type: "other" }
+  });
+  const { report: corrected, serialized } = serializePublicSeedReportV3(rawReport);
+  await writeFile(path.join(seedDir, "reports", `${corrected.reportId}.json`), serialized, "utf8");
+  await writeFile(
+    path.join(seedDir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      generatedAt: "2026-12-04T15:10:00.000Z",
+      reports: [
+        {
+          reportId: corrected.reportId,
+          canonicalDomain: corrected.canonicalDomain,
+          scannedAt: corrected.scannedAt,
+          file: `reports/${corrected.reportId}.json`,
+          sha256: createHash("sha256").update(serialized, "utf8").digest("hex"),
+          bytes: Buffer.byteLength(serialized, "utf8")
+        }
+      ]
+    }),
+    "utf8"
+  );
+
+  let failInsert: "entities" | "beacons" | null = null;
+  const { sqlite, store } = hookedSqliteIndex({
+    supportsTransactions: false,
+    run: (sql) => {
+      if (failInsert === "entities" && sql.includes("INTO report_entities")) {
+        throw new Error("simulated D1 entity batch failure");
+      }
+      if (failInsert === "beacons" && sql.includes("INTO report_beacons")) {
+        throw new Error("simulated D1 beacon batch failure");
+      }
+    }
+  });
+  try {
+    await store.init();
+    await store.indexReport(corrected, {
+      r2Key: reportBlobKeyV3(corrected.reportId),
+      visibility: "corpus"
+    });
+    const fullCounts = indexRowCounts(sqlite, corrected.reportId);
+    assert.ok(fullCounts.reports === 1 && fullCounts.report_entities > 0 && fullCounts.report_beacons > 0);
+
+    // 1. Interrupt during report_entities insert on a repair pass (row missing an entity).
+    sqlite.prepare(`DELETE FROM report_entities WHERE report_id = ?`).run(corrected.reportId);
+    sqlite.prepare(`UPDATE reports SET report_digest = ? WHERE report_id = ?`).run("0".repeat(64), corrected.reportId);
+    failInsert = "entities";
+    const interruptedEntities = await hydrateV3SeedCorpus(store, seedDir);
+    assert.deepEqual(interruptedEntities, { hydrated: 0, skipped: 0, rejected: 1 });
+    assert.equal(indexRowCounts(sqlite, corrected.reportId).report_entities, 0);
+    assert.notEqual(
+      (await store.getReportMeta(corrected.reportId))?.reportDigest,
+      reportV3Digest(corrected),
+      "interrupted D1 refresh must not stamp the new canonical digest before child rows commit"
+    );
+
+    // Public corpus, history, entity footprint, and overview stats must hide the interrupted pending row.
+    const checkNow = "2026-12-10T00:00:00.000Z";
+    assert.deepEqual((await store.queryCorpus({ visibility: "all-public" }, checkNow)).items, []);
+    assert.deepEqual(await store.getSiteHistory(corrected.canonicalDomain, 25, checkNow), []);
+    assert.equal((await store.getEntityFootprint("Google Fonts / Static", 100, checkNow)).totalSites, 0);
+    assert.equal((await store.getCorpusOverviewStats(checkNow)).totalReports, 0);
+
+    // Next healthy pass must NOT skip the report and must restore every entity and beacon row.
+    failInsert = null;
+    const recoveredOne = await hydrateV3SeedCorpus(store, seedDir);
+    assert.deepEqual(recoveredOne, { hydrated: 1, skipped: 0, rejected: 0 });
+    assert.deepEqual(indexRowCounts(sqlite, corrected.reportId), fullCounts);
+    assert.equal((await store.getReportMeta(corrected.reportId))?.reportDigest, reportV3Digest(corrected));
+    assert.equal((await store.queryCorpus({ visibility: "all-public" }, checkNow)).items.length, 1);
+
+    // 2. Interrupt during report_beacons insert on a repair pass and confirm retry restores beacons too.
+    sqlite.prepare(`DELETE FROM report_beacons WHERE report_id = ?`).run(corrected.reportId);
+    sqlite.prepare(`UPDATE reports SET report_digest = ? WHERE report_id = ?`).run("1".repeat(64), corrected.reportId);
+    failInsert = "beacons";
+    const interruptedBeacons = await hydrateV3SeedCorpus(store, seedDir);
+    assert.deepEqual(interruptedBeacons, { hydrated: 0, skipped: 0, rejected: 1 });
+    assert.equal(indexRowCounts(sqlite, corrected.reportId).report_beacons, 0);
+    assert.deepEqual((await store.queryCorpus({ visibility: "all-public" }, checkNow)).items, []);
+    assert.deepEqual(await store.getSiteHistory(corrected.canonicalDomain, 25, checkNow), []);
+
+    failInsert = null;
+    const recoveredTwo = await hydrateV3SeedCorpus(store, seedDir);
+    assert.deepEqual(recoveredTwo, { hydrated: 1, skipped: 0, rejected: 0 });
+    assert.deepEqual(indexRowCounts(sqlite, corrected.reportId), fullCounts);
+    assert.equal((await store.getReportMeta(corrected.reportId))?.reportDigest, reportV3Digest(corrected));
+
+    // Also confirm legacy empty report_digest ('') is hidden from all four public index readers.
+    sqlite.prepare(`UPDATE reports SET report_digest = '' WHERE report_id = ?`).run(corrected.reportId);
+    assert.deepEqual((await store.queryCorpus({ visibility: "all-public" }, checkNow)).items, []);
+    assert.deepEqual(await store.getSiteHistory(corrected.canonicalDomain, 25, checkNow), []);
+    assert.equal((await store.getEntityFootprint("Google Fonts / Static", 100, checkNow)).totalSites, 0);
+    assert.equal((await store.getCorpusOverviewStats(checkNow)).totalReports, 0);
+
+    // Healthy retry repairs the empty-digest row back to complete state, then a second pass skips it.
+    assert.deepEqual(await hydrateV3SeedCorpus(store, seedDir), { hydrated: 1, skipped: 0, rejected: 0 });
+    assert.deepEqual(await hydrateV3SeedCorpus(store, seedDir), { hydrated: 0, skipped: 1, rejected: 0 });
+  } finally {
+    sqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("two overlapping transactionless (D1) writers cannot publish partial results and recover cleanly on retry", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-d1-overlap-"));
+  const seedDir = path.join(dir, "seed");
+  await mkdir(path.join(seedDir, "reports"), { recursive: true });
+
+  const token = "Zx9Yq8Wp7Vo6Un5Tm4Sl3Rk2Qj1Pi0Oh";
+  const rawReport = makeReport({
+    reportId: "20261204-f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6",
+    canonicalDomain: "d1-overlap.example",
+    scannedAt: "2026-12-04T15:00:00.000Z"
+  });
+  rawReport.leadArm.network.push({
+    id: 1,
+    phase: "passive-load",
+    url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
+    domain: "fonts.gstatic.com",
+    registrableDomain: "gstatic.com",
+    method: "GET",
+    resourceType: "font",
+    status: 200,
+    thirdParty: true,
+    protocol: "h2",
+    encodedBytes: 12_000,
+    startedAtMs: 120,
+    durationMs: 40,
+    redirectChain: [],
+    requestHeaders: {},
+    responseHeaders: {},
+    entity: {
+      entity: "Google Fonts / Static",
+      parentOrg: "Alphabet",
+      category: "cdn-infra",
+      region: "US",
+      confidence: "curated",
+      matchedDomain: "gstatic.com"
+    },
+    shields: {
+      matched: false,
+      shouldBlockStandard: false,
+      shouldBlockAggressive: false,
+      blocked: false,
+      rule: null,
+      list: null,
+      exception: null,
+      redirect: null,
+      rewrittenUrl: null,
+      important: false
+    },
+    initiator: { type: "other" }
+  });
+  const { report: corrected, serialized } = serializePublicSeedReportV3(rawReport);
+  await writeFile(path.join(seedDir, "reports", `${corrected.reportId}.json`), serialized, "utf8");
+  await writeFile(
+    path.join(seedDir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      generatedAt: "2026-12-04T15:10:00.000Z",
+      reports: [
+        {
+          reportId: corrected.reportId,
+          canonicalDomain: corrected.canonicalDomain,
+          scannedAt: corrected.scannedAt,
+          file: `reports/${corrected.reportId}.json`,
+          sha256: createHash("sha256").update(serialized, "utf8").digest("hex"),
+          bytes: Buffer.byteLength(serialized, "utf8")
+        }
+      ]
+    }),
+    "utf8"
+  );
+
+  const sqlite = new DatabaseSync(":memory:");
+  const makeD1Store = (hooks: { beforeRun?: (sql: string) => Promise<void> | void }) =>
+    new D1ReportIndexStoreV3({
+      supportsTransactions: false,
+      exec: async (sql) => {
+        sqlite.exec(sql);
+      },
+      run: async (sql, params = []) => {
+        await hooks.beforeRun?.(sql);
+        const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+        return { changes: Number(res.changes ?? 0) };
+      },
+      all: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+      first: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+        (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+    });
+
+  try {
+    const cleanStore = makeD1Store({});
+    await cleanStore.init();
+    await cleanStore.indexReport(corrected, { r2Key: reportBlobKeyV3(corrected.reportId), visibility: "corpus" });
+    const fullCounts = indexRowCounts(sqlite, corrected.reportId);
+    assert.ok(fullCounts.reports === 1 && fullCounts.report_entities > 0 && fullCounts.report_beacons > 0);
+
+    // Scenario A: Writer 1 finishes child rows and pauses right before committing
+    // report_digest; Writer 2 overwrites the parent with its own pending token,
+    // wipes report_entities, and fails. Writer 1 must NOT stamp the canonical digest.
+    sqlite.prepare(`DELETE FROM report_entities WHERE report_id = ?`).run(corrected.reportId);
+    sqlite.prepare(`UPDATE reports SET report_digest = ? WHERE report_id = ?`).run("0".repeat(64), corrected.reportId);
+
+    let signalWriter1AtCommit!: () => void;
+    const writer1AtCommit = new Promise<void>((resolve) => {
+      signalWriter1AtCommit = resolve;
+    });
+    let releaseWriter1Commit!: () => void;
+    const allowWriter1Commit = new Promise<void>((resolve) => {
+      releaseWriter1Commit = resolve;
+    });
+
+    const writer1 = makeD1Store({
+      beforeRun: async (sql) => {
+        if (sql.startsWith("UPDATE reports SET report_digest = ?")) {
+          signalWriter1AtCommit();
+          await allowWriter1Commit;
+        }
+      }
+    });
+    const writer2 = makeD1Store({
+      beforeRun: (sql) => {
+        if (sql.includes("INTO report_entities")) {
+          throw new Error("writer2 failed after deleting entities");
+        }
+      }
+    });
+
+    const writer1Promise = hydrateV3SeedCorpus(writer1, seedDir);
+    await writer1AtCommit;
+    const writer2Result = await hydrateV3SeedCorpus(writer2, seedDir);
+    assert.deepEqual(writer2Result, { hydrated: 0, skipped: 0, rejected: 1 });
+    assert.equal(indexRowCounts(sqlite, corrected.reportId).report_entities, 0);
+
+    releaseWriter1Commit();
+    const writer1Result = await writer1Promise;
+    assert.deepEqual(writer1Result, { hydrated: 0, skipped: 0, rejected: 1 });
+    assert.notEqual(
+      (await cleanStore.getReportMeta(corrected.reportId))?.reportDigest,
+      reportV3Digest(corrected),
+      "writer1 must not stamp canonical digest onto writer2's wiped row"
+    );
+
+    // Public reads stay clean (no empty/pending row exposed) before retry.
+    const checkNow = "2026-12-10T00:00:00.000Z";
+    assert.deepEqual((await cleanStore.queryCorpus({ visibility: "all-public" }, checkNow)).items, []);
+    assert.deepEqual(await cleanStore.getSiteHistory(corrected.canonicalDomain, 25, checkNow), []);
+
+    // Healthy retry restores the full index and commits the canonical digest.
+    const retry = await hydrateV3SeedCorpus(cleanStore, seedDir);
+    assert.deepEqual(retry, { hydrated: 1, skipped: 0, rejected: 0 });
+    assert.deepEqual(indexRowCounts(sqlite, corrected.reportId), fullCounts);
+    assert.equal((await cleanStore.getReportMeta(corrected.reportId))?.reportDigest, reportV3Digest(corrected));
+    assert.equal((await cleanStore.queryCorpus({ visibility: "all-public" }, checkNow)).items.length, 1);
+
+    // Scenario B (reverse interleaving): Writer A pauses before DELETE FROM report_entities,
+    // Writer B finishes completely and commits canonical digest, then Writer A resumes.
+    // Writer A's fenced DELETE must wipe zero of Writer B's committed entity rows.
+    sqlite.prepare(`DELETE FROM report_entities WHERE report_id = ?`).run(corrected.reportId);
+    sqlite.prepare(`UPDATE reports SET report_digest = ? WHERE report_id = ?`).run("2".repeat(64), corrected.reportId);
+
+    let signalWriterABeforeDelete!: () => void;
+    const writerABeforeDelete = new Promise<void>((resolve) => {
+      signalWriterABeforeDelete = resolve;
+    });
+    let releaseWriterADelete!: () => void;
+    const allowWriterADelete = new Promise<void>((resolve) => {
+      releaseWriterADelete = resolve;
+    });
+
+    const writerA = makeD1Store({
+      beforeRun: async (sql) => {
+        if (sql.startsWith("DELETE FROM report_entities")) {
+          signalWriterABeforeDelete();
+          await allowWriterADelete;
+        }
+      }
+    });
+    const writerAPromise = hydrateV3SeedCorpus(writerA, seedDir);
+    await writerABeforeDelete;
+    const writerBResult = await hydrateV3SeedCorpus(cleanStore, seedDir);
+    assert.deepEqual(writerBResult, { hydrated: 1, skipped: 0, rejected: 0 });
+    releaseWriterADelete();
+    const writerAResult = await writerAPromise;
+    assert.deepEqual(writerAResult, { hydrated: 0, skipped: 0, rejected: 1 });
+    assert.deepEqual(indexRowCounts(sqlite, corrected.reportId), fullCounts);
+    assert.equal((await cleanStore.getReportMeta(corrected.reportId))?.reportDigest, reportV3Digest(corrected));
+  } finally {
+    sqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("hydrateV3SeedCorpus updates an already-expired corpus row in place without clearing its expiry or making it readable", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-expired-corpus-"));
+  const seedDir = path.join(dir, "seed");
+  const primaryDir = path.join(dir, "primary");
+  await mkdir(path.join(seedDir, "reports"), { recursive: true });
+
+  const token = "Zx9Yq8Wp7Vo6Un5Tm4Sl3Rk2Qj1Pi0Oh";
+  const oldReport = makeReport({
+    reportId: "20261204-77777777777777777777777777777777",
+    canonicalDomain: "expired-corpus.example",
+    scannedAt: "2026-12-04T15:00:00.000Z"
+  });
+  oldReport.leadArm.network.push({
+    id: 1,
+    phase: "passive-load",
+    url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
+    domain: "fonts.gstatic.com",
+    registrableDomain: "gstatic.com",
+    method: "GET",
+    resourceType: "font",
+    status: 200,
+    thirdParty: true,
+    protocol: "h2",
+    encodedBytes: 12_000,
+    startedAtMs: 120,
+    durationMs: 40,
+    redirectChain: [],
+    requestHeaders: {},
+    responseHeaders: {},
+    entity: {
+      entity: "Google Fonts / Static",
+      parentOrg: "Alphabet",
+      category: "cdn-infra",
+      region: "US",
+      confidence: "curated",
+      matchedDomain: "gstatic.com"
+    },
+    shields: {
+      matched: false,
+      shouldBlockStandard: false,
+      shouldBlockAggressive: false,
+      blocked: false,
+      rule: null,
+      list: null,
+      exception: null,
+      redirect: null,
+      rewrittenUrl: null,
+      important: false
+    },
+    initiator: { type: "other" }
+  });
+  const { report: corrected, serialized } = serializePublicSeedReportV3(oldReport);
+  await writeFile(path.join(seedDir, "reports", `${corrected.reportId}.json`), serialized, "utf8");
+  await writeFile(
+    path.join(seedDir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      generatedAt: "2026-12-04T15:10:00.000Z",
+      reports: [
+        {
+          reportId: corrected.reportId,
+          canonicalDomain: corrected.canonicalDomain,
+          scannedAt: corrected.scannedAt,
+          file: `reports/${corrected.reportId}.json`,
+          sha256: createHash("sha256").update(serialized, "utf8").digest("hex"),
+          bytes: Buffer.byteLength(serialized, "utf8")
+        }
+      ]
+    }),
+    "utf8"
+  );
+
+  const primary = createFsBlobStoreV3(primaryDir);
+  await primary.putJson(reportBlobKeyV3(corrected.reportId), JSON.stringify(oldReport));
+  const oldV4PdfKey = pdfBlobKeyV3(corrected.reportId, undefined, "v4");
+  await primary.putBinary(oldV4PdfKey, new Uint8Array(Buffer.from("%PDF-1.7\nOLD_EXPIRED_V4\n")), "application/pdf");
+
+  const runSql: string[] = [];
+  const { sqlite, store } = hookedSqliteIndex({
+    supportsTransactions: false,
+    run: (sql) => {
+      runSql.push(sql);
+    }
+  });
+  try {
+    await store.init();
+    const pastExpiry = "2026-12-05T00:00:00.000Z";
+    await store.indexReport(corrected, {
+      r2Key: reportBlobKeyV3(corrected.reportId),
+      visibility: "corpus",
+      expiresAt: pastExpiry
+    });
+    const fullCounts = indexRowCounts(sqlite, corrected.reportId);
+    sqlite.prepare(`UPDATE reports SET report_digest = ? WHERE report_id = ?`).run("a".repeat(64), corrected.reportId);
+
+    // 1. Consistent expired corpus row: updates only report_digest (no child-table deletes) and preserves expiresAt.
+    runSql.length = 0;
+    const pass1 = await hydrateV3SeedCorpus(store, seedDir, primary);
+    assert.deepEqual(pass1, { hydrated: 1, skipped: 0, rejected: 0 });
+    assert.equal(
+      runSql.some((sql) => sql.startsWith("DELETE FROM report_entities") || sql.startsWith("DELETE FROM report_beacons")),
+      false,
+      "consistent corpus digest upgrade must not delete child rows"
+    );
+    const meta1 = await store.getReportMeta(corrected.reportId);
+    assert.equal(meta1?.visibility, "corpus");
+    assert.equal(meta1?.reportDigest, reportV3Digest(corrected));
+    assert.equal(meta1?.expiresAt, pastExpiry, "digest-only upgrade must preserve explicit corpus expiry");
+    assert.equal(await primary.getJson(reportBlobKeyV3(corrected.reportId)), serialized);
+    assert.equal(await primary.getBinary(oldV4PdfKey), null);
+
+    // Must remain unreadable after expiry across loadServableReportV3 and public index queries.
+    const nowAfterExpiryIso = "2026-12-10T00:00:00.000Z";
+    const nowAfterExpiryMs = Date.parse(nowAfterExpiryIso);
+    const layered = createLayeredBlobStoreV3(primary, createReadOnlySeedBlobStoreV3(seedDir));
+    assert.equal(
+      await loadServableReportV3({ blobStore: layered, reportIndex: store, seedDir }, corrected.reportId, nowAfterExpiryMs),
+      null
+    );
+    assert.deepEqual((await store.queryCorpus({ visibility: "all-public" }, nowAfterExpiryIso)).items, []);
+    assert.deepEqual(await store.getSiteHistory(corrected.canonicalDomain, 25, nowAfterExpiryIso), []);
+
+    // 2. Inconsistent expired corpus row (missing entities): full repair restores child rows AND preserves expiresAt.
+    sqlite.prepare(`DELETE FROM report_entities WHERE report_id = ?`).run(corrected.reportId);
+    const pass2 = await hydrateV3SeedCorpus(store, seedDir, primary);
+    assert.deepEqual(pass2, { hydrated: 1, skipped: 0, rejected: 0 });
+    assert.deepEqual(indexRowCounts(sqlite, corrected.reportId), fullCounts);
+    const meta2 = await store.getReportMeta(corrected.reportId);
+    assert.equal(meta2?.reportDigest, reportV3Digest(corrected));
+    assert.equal(meta2?.expiresAt, pastExpiry, "full repair must preserve explicit corpus expiry");
+    assert.equal(
+      await loadServableReportV3({ blobStore: layered, reportIndex: store, seedDir }, corrected.reportId, nowAfterExpiryMs),
+      null
+    );
+
+    // 3. Subsequent healthy pass is a no-op.
+    assert.deepEqual(await hydrateV3SeedCorpus(store, seedDir, primary), { hydrated: 0, skipped: 1, rejected: 0 });
+  } finally {
+    sqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("loadServableReportV3 serves the verified corrected seed when primary-store rewrite fails, while keeping expiry and non-corpus rules", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-primary-write-fail-"));
+  const seedDir = path.join(dir, "seed");
+  const primaryDir = path.join(dir, "primary");
+  await mkdir(path.join(seedDir, "reports"), { recursive: true });
+
+  const token = "Zx9Yq8Wp7Vo6Un5Tm4Sl3Rk2Qj1Pi0Oh";
+  const corpusOld = makeReport({
+    reportId: "20261204-d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+    canonicalDomain: "primary-fail.example",
+    scannedAt: "2026-12-04T15:00:00.000Z"
+  });
+  corpusOld.leadArm.network.push({
+    id: 1,
+    phase: "passive-load",
+    url: `https://tracker.example/activityi;dc_pre=${token}`,
+    domain: "tracker.example",
+    registrableDomain: "tracker.example",
+    method: "GET",
+    resourceType: "image",
+    status: 200,
+    thirdParty: true,
+    protocol: "h2",
+    encodedBytes: 120,
+    startedAtMs: 50,
+    durationMs: 10,
+    redirectChain: [],
+    requestHeaders: {},
+    responseHeaders: {},
+    entity: null,
+    shields: {
+      matched: false,
+      shouldBlockStandard: false,
+      shouldBlockAggressive: false,
+      blocked: false,
+      rule: null,
+      list: null,
+      exception: null,
+      redirect: null,
+      rewrittenUrl: null,
+      important: false
+    },
+    initiator: { type: "other" }
+  });
+  const { report: corpusCorrected, serialized: corpusSeedJson } = serializePublicSeedReportV3(corpusOld);
+
+  const unlistedSeedRaw = makeReport({
+    reportId: "20261204-e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+    canonicalDomain: "unlisted-same-id.example",
+    scannedAt: "2026-12-04T15:05:00.000Z"
+  });
+  const { report: unlistedSeed, serialized: unlistedSeedJson } = serializePublicSeedReportV3(unlistedSeedRaw);
+
+  await writeFile(path.join(seedDir, "reports", `${corpusCorrected.reportId}.json`), corpusSeedJson, "utf8");
+  await writeFile(path.join(seedDir, "reports", `${unlistedSeed.reportId}.json`), unlistedSeedJson, "utf8");
+  await writeFile(
+    path.join(seedDir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      generatedAt: "2026-12-04T15:10:00.000Z",
+      reports: [
+        {
+          reportId: corpusCorrected.reportId,
+          canonicalDomain: corpusCorrected.canonicalDomain,
+          scannedAt: corpusCorrected.scannedAt,
+          file: `reports/${corpusCorrected.reportId}.json`,
+          sha256: createHash("sha256").update(corpusSeedJson, "utf8").digest("hex"),
+          bytes: Buffer.byteLength(corpusSeedJson, "utf8")
+        },
+        {
+          reportId: unlistedSeed.reportId,
+          canonicalDomain: unlistedSeed.canonicalDomain,
+          scannedAt: unlistedSeed.scannedAt,
+          file: `reports/${unlistedSeed.reportId}.json`,
+          sha256: createHash("sha256").update(unlistedSeedJson, "utf8").digest("hex"),
+          bytes: Buffer.byteLength(unlistedSeedJson, "utf8")
+        }
+      ]
+    }),
+    "utf8"
+  );
+
+  const primary = createFsBlobStoreV3(primaryDir);
+  await primary.putJson(reportBlobKeyV3(corpusCorrected.reportId), JSON.stringify(corpusOld));
+  const unlistedPrimary = { ...unlistedSeed, finalUrl: "https://unlisted-same-id.example/private-copy" };
+  await primary.putJson(reportBlobKeyV3(unlistedSeed.reportId), JSON.stringify(unlistedPrimary));
+
+  const { sqlite, store } = hookedSqliteIndex({});
+  try {
+    await store.init();
+    await store.indexReport(corpusCorrected, {
+      r2Key: reportBlobKeyV3(corpusCorrected.reportId),
+      visibility: "corpus"
+    });
+    sqlite.prepare(`UPDATE reports SET report_digest = ? WHERE report_id = ?`).run("0".repeat(64), corpusCorrected.reportId);
+
+    const unlistedExpiry = "2026-12-15T00:00:00.000Z";
+    await store.indexReport(unlistedPrimary, {
+      r2Key: reportBlobKeyV3(unlistedSeed.reportId),
+      visibility: "unlisted",
+      expiresAt: unlistedExpiry
+    });
+
+    // Simulate primary-store rewrite failure during hydration: startup proceeds with stale primary JSON on disk.
+    const failingPrimary = {
+      getJson: (key: string) => primary.getJson(key),
+      putJson: async () => {
+        throw new Error("simulated primary R2 write failure");
+      },
+      delete: (key: string) => primary.delete(key)
+    };
+    const hydration = await hydrateV3SeedCorpus(store, seedDir, failingPrimary);
+    assert.deepEqual(hydration, { hydrated: 0, skipped: 1, rejected: 1 });
+    assert.ok(
+      (await primary.getJson(reportBlobKeyV3(corpusCorrected.reportId)))?.includes(token),
+      "stale primary JSON must still sit in primary storage after the failed rewrite"
+    );
+
+    const layered = createLayeredBlobStoreV3(primary, createReadOnlySeedBlobStoreV3(seedDir));
+    const ctx = { blobStore: layered, reportIndex: store, seedDir };
+    const nowLive = Date.parse("2026-12-10T00:00:00.000Z");
+
+    // 1. Live corpus read serves the manifest-verified corrected seed rather than stale primary JSON.
+    const servedCorpus = await loadServableReportV3(ctx, corpusCorrected.reportId, nowLive);
+    assert.ok(servedCorpus);
+    assert.equal(servedCorpus.visibility, "corpus");
+    assert.equal(servedCorpus.report.leadArm.network[0].url, "https://tracker.example/[redacted-token]");
+
+    // 2. Expired corpus row is still withheld even when a verified seed file exists.
+    sqlite
+      .prepare(`UPDATE reports SET expires_at = ? WHERE report_id = ?`)
+      .run("2026-12-09T00:00:00.000Z", corpusCorrected.reportId);
+    assert.equal(await loadServableReportV3(ctx, corpusCorrected.reportId, nowLive), null);
+
+    // 3. Same-ID non-corpus row keeps its primary copy while live and stops serving once expired.
+    const servedUnlisted = await loadServableReportV3(ctx, unlistedSeed.reportId, nowLive);
+    assert.ok(servedUnlisted);
+    assert.equal(servedUnlisted.visibility, "unlisted");
+    assert.equal(servedUnlisted.report.finalUrl, "https://unlisted-same-id.example/private-copy");
+    assert.equal(
+      await loadServableReportV3(ctx, unlistedSeed.reportId, Date.parse("2026-12-16T00:00:00.000Z")),
+      null
+    );
+  } finally {
+    sqlite.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

@@ -928,3 +928,50 @@ test("Hardening audit regressions: non-32-hex v3 edge metering, false-positive f
   const scannerSrc = readFileSync(require("node:path").join(process.cwd(), "lib/v3/scanner/index.ts"), "utf8");
   assert.match(scannerSrc, /--force-webrtc-ip-handling-policy=disable_non_proxied_udp/);
 });
+
+test("Redaction removes an opaque token after any separator, preserves simple terminal asset extensions, and stays idempotent", () => {
+  // A token alone in a path segment was redacted, but the same token after
+  // "=", ";" or "." survived, as did a base64 token carrying "+" or "=".
+  const token = "Zx9Yq8Wp7Vo6Un5Tm4Sl3Rk2Qj1Pi0Oh";
+  const cases: Array<[string, string]> = [
+    // Tracking/matrix paths and non-asset dotted tokens are fully redacted.
+    [`https://shop.example/cart;jsessionid=${token}`, "https://shop.example/[redacted-token]"],
+    [`https://app.example/reset/token=${token}`, "https://app.example/reset/[redacted-token]"],
+    [`https://app.example/invite.${token}`, "https://app.example/[redacted-token]"],
+    ["https://app.example/s/Zx9Yq8Wp7Vo6Un5Tm4+Sl3Rk2Qj1Pi0Oh==", "https://app.example/s/[redacted-token]"],
+    ["https://app.example/s/Zx9Yq8Wp7Vo6Un5Tm4%2BSl3Rk2Qj1Pi0Oh%3D%3D", "https://app.example/s/[redacted-token]"],
+    [`https://app.example/reset/${token}`, "https://app.example/reset/[redacted-token]"],
+    [
+      "https://ad.doubleclick.net/ddm/trackimpj/N1243620.1838929EXAMPLE/B35761761.445699169;dc_pre=CLPgyOCDupgDFUFuRwEd6Y4mgA",
+      "https://ad.doubleclick.net/ddm/trackimpj/N1243620.1838929EXAMPLE/[redacted-token]"
+    ],
+    [`https://tracker.example/activityi;dc_pre=${token}.png`, "https://tracker.example/[redacted-token]"],
+    [`https://tracker.example/reset/token=${token}.js`, "https://tracker.example/reset/[redacted-token]"],
+    [`https://tracker.example/foo%3D${token}.js`, "https://tracker.example/[redacted-token]"],
+    // Non-terminal asset-like segments and non-asset extensions are fully redacted.
+    [`https://cdn.example/assets/${token}.png/hit`, "https://cdn.example/assets/[redacted-token]/hit"],
+    [`https://app.example/doc/${token}.php`, "https://app.example/doc/[redacted-token]"],
+    // Existing long-hex behavior stays fully redacted (no extension preserved).
+    ["https://cdn.example/assets/0123456789abcdef0123456789abcdef.js", "https://cdn.example/assets/[redacted-token]"],
+    ["https://fonts.gstatic.com/s/font/0123456789abcdef0123456789abcdef.woff2", "https://fonts.gstatic.com/s/font/[redacted-token]"],
+    // Simple terminal asset filenames preserve the agreed extension (normalized lowercase).
+    [`https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`, "https://fonts.gstatic.com/s/roboto/v48/[redacted-token].woff2"],
+    [`https://www.medicare.gov/sites/default/files/css/css_${token}.css`, "https://www.medicare.gov/sites/default/files/css/[redacted-token].css"],
+    [`https://www.medicare.gov/sites/default/files/js/js_${token}.js`, "https://www.medicare.gov/sites/default/files/js/[redacted-token].js"],
+    [`https://media.post.rvohealth.io/2026/01/20/${token}.png`, "https://media.post.rvohealth.io/2026/01/20/[redacted-token].png"],
+    [`https://assets.science.nasa.gov/2026/11/STScI-${token}.JPG`, "https://assets.science.nasa.gov/2026/11/[redacted-token].jpg"]
+  ];
+  for (const [url, expected] of cases) {
+    const once = redactUrlV3(url);
+    assert.equal(once, expected, url);
+    assert.equal(redactUrlV3(once), once, `second redaction pass must be idempotent for ${url}`);
+  }
+  // A long name with no digit in its run, a short hash, and an article slug stay intact.
+  for (const url of [
+    "https://cdn.example/ScheduledDeliveryRateAndTipDrawerDynamic.875b2e3c043ddc97.js",
+    "https://cdn.example/assets/app-2024.css",
+    "https://news.example/2026/12/06/a-long-article-title-about-redaction-rules"
+  ]) {
+    assert.equal(redactUrlV3(url), url, url);
+  }
+});
