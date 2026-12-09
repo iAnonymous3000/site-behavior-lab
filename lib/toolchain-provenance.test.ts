@@ -378,7 +378,7 @@ test("every step that runs apt-get update reads Ubuntu's archive at one fixed pa
     assert.match(
       instruction,
       new RegExp(
-        `^RUN ${rewrite.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\\\\\n {2}&& ! grep -rqsE '\\^\\[\\^#\\]\\*http:\\/\\/' \\/etc\\/apt\\/sources\\.list \\/etc\\/apt\\/sources\\.list\\.d \\\\\\n {2}&& apt-get -o Acquire::Retries=(?:0|3) -o APT::Update::Error-Mode=any update \\\\\\n`
+        `^RUN ${RegExp.escape(rewrite)} \\\\\\n {2}&& ! grep -rqsE '\\^\\[\\^#\\]\\*http:\\/\\/' \\/etc\\/apt\\/sources\\.list \\/etc\\/apt\\/sources\\.list\\.d \\\\\\n {2}&& apt-get -o Acquire::Retries=(?:0|3) -o APT::Update::Error-Mode=any update \\\\\\n`
       ),
       `a step that runs apt must first rewrite the Ubuntu sources to the snapshot, then refuse plain http, then update: ${where}`
     );
