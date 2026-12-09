@@ -76,15 +76,17 @@ test("Cloudflare Worker imports stay out of Node-only modules", async () => {
 });
 
 test("browser client imports stay out of Node and server modules", async () => {
+  const clientModules = await discoverClientModules();
   await assertBoundary({
     name: "browser-client",
     entrypoints: [
-      "app/site-behavior-app.tsx",
-      "app/reports/[id]/saved-report-client.tsx",
-      // The app reaches this code-split importer with import(), so keep an
-      // explicit entrypoint even if the shell import is later refactored.
-      "lib/pagegraph-client-import.ts",
-      "lib/pagegraph-v2-r2-builder.ts"
+      ...new Set([
+        ...clientModules,
+        // The app reaches this code-split importer with import(), so keep an
+        // explicit entrypoint even if the shell import is later refactored.
+        "lib/pagegraph-client-import.ts",
+        "lib/pagegraph-v2-r2-builder.ts"
+      ])
     ],
     blockedLocalModules: NODE_ONLY_MODULES,
     blockedPackages: BROWSER_CLIENT_BLOCKED_PACKAGES
@@ -520,13 +522,7 @@ test("no client file statically imports its way to the mark's module", async () 
     }
     return visited;
   };
-  const clients: string[] = [];
-  for (const file of await readdir(path.join(PROJECT_ROOT, "app"), { recursive: true })) {
-    const projectPath = `app/${normalizeProjectPath(file)}`;
-    if (!/\.tsx?$/.test(projectPath) || /\.test\.tsx?$/.test(projectPath)) continue;
-    if (/^\s*["']use client["']/.test(await readFile(path.join(PROJECT_ROOT, projectPath), "utf8"))) clients.push(projectPath);
-  }
-  assert.ok(clients.length >= 20 && clients.includes("app/site-behavior-app.tsx"), `only ${clients.length} client files were found`);
+  const clients = await discoverClientModules();
   const reaching: string[] = [];
   for (const client of clients) {
     const graph = await staticGraph(client);
@@ -599,18 +595,200 @@ test("the walk sees every runtime edge and no type-only one", () => {
   ]);
 });
 
+test("client directive discovery reads only the directive prologue", () => {
+  assert.equal(hasUseClientDirective("a.tsx", '"use client";\nexport const A = 1;\n'), true);
+  assert.equal(hasUseClientDirective("b.tsx", "'use client';\nexport const B = 1;\n"), true);
+  assert.equal(hasUseClientDirective("c.tsx", '// header comment\n/* block */\n"use client";\nexport const C = 1;\n'), true);
+  assert.equal(hasUseClientDirective("d.tsx", '"use strict";\n"use client";\nexport const D = 1;\n'), true);
+  assert.equal(hasUseClientDirective("e.tsx", '/** No "use client" module may import this. */\nexport const E = 1;\n'), false);
+  assert.equal(hasUseClientDirective("f.tsx", 'import React from "react";\n"use client";\nexport const F = 1;\n'), false);
+  assert.equal(hasUseClientDirective("g.tsx", 'const directive = "use client";\nexport { directive };\n'), false);
+});
+
+test("client module discovery propagates directory-read errors and matches walker source extensions", async () => {
+  const enoent = Object.assign(new Error("missing"), { code: "ENOENT" });
+  const eacces = Object.assign(new Error("permission denied"), { code: "EACCES" });
+
+  // Optional roots tolerate ENOENT, while extensions outside SOURCE_EXTENSIONS
+  // (.mts, .cts, .cjs) and test/declaration files are excluded.
+  const discovered = await discoverClientModulesIn(
+    [
+      { directory: "app", optional: false },
+      { directory: "pages", optional: true }
+    ],
+    async (directory) => {
+      if (directory === "pages") throw enoent;
+      return ["ok.tsx", "ok.mjs", "skip.mts", "skip.cts", "skip.cjs", "skip.test.tsx", "skip.d.ts"];
+    },
+    async () => '"use client";\nexport const x = 1;\n'
+  );
+  assert.deepEqual(discovered, ["app/ok.mjs", "app/ok.tsx"]);
+
+  // Non-ENOENT errors on optional roots and ENOENT on required roots must throw.
+  await assert.rejects(
+    discoverClientModulesIn(
+      [{ directory: "pages", optional: true }],
+      async () => {
+        throw eacces;
+      },
+      async () => ""
+    ),
+    /permission denied/
+  );
+  await assert.rejects(
+    discoverClientModulesIn(
+      [{ directory: "app", optional: false }],
+      async () => {
+        throw enoent;
+      },
+      async () => ""
+    ),
+    /missing/
+  );
+});
+
+test("browser boundary guard catches Node-only modules, Node builtins, and server packages from any discovered client", async () => {
+  const realClient = "app/catalog/catalog-search.tsx";
+  const clientModules = await discoverClientModules();
+  assert.ok(clientModules.includes(realClient), `${realClient} must be discovered as a client module`);
+
+  const plantedViolation = async (extraImport: string): Promise<string[]> =>
+    boundaryViolations(
+      {
+        name: "browser-client",
+        entrypoints: clientModules,
+        blockedLocalModules: NODE_ONLY_MODULES,
+        blockedPackages: BROWSER_CLIENT_BLOCKED_PACKAGES
+      },
+      async (file) => {
+        const source = await readFile(path.join(PROJECT_ROOT, file), "utf8");
+        return file === realClient ? `${extraImport}\n${source}` : source;
+      }
+    );
+
+  assert.ok(
+    (await plantedViolation('import { readFileSync } from "node:fs";')).includes(
+      `${realClient} imports Node builtin node:fs`
+    )
+  );
+  assert.ok(
+    (await plantedViolation('import { NextResponse } from "next/server";')).includes(
+      `${realClient} imports next/server`
+    )
+  );
+  assert.ok(
+    (await plantedViolation('import { prepareScanReportBundle } from "@/lib/report-store";')).includes(
+      `${realClient} reaches Node-only module lib/report-store.ts`
+    )
+  );
+  assert.deepEqual(
+    await plantedViolation('import type { ScanReportV1 } from "@/lib/report-store";'),
+    []
+  );
+});
+
+function hasUseClientDirective(fileName: string, source: string): boolean {
+  const statements = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest).statements;
+  for (const statement of statements) {
+    if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break;
+    if (statement.expression.text === "use client") return true;
+  }
+  return false;
+}
+
+const CLIENT_DISCOVERY_ROOTS = [
+  { directory: "app", optional: false },
+  { directory: "pages", optional: true },
+  { directory: "src", optional: true },
+  { directory: "lib", optional: false }
+] as const;
+
+function isWalkableNonTestSource(projectPath: string): boolean {
+  if (projectPath.endsWith(".d.ts")) return false;
+  const extension = path.extname(projectPath);
+  if (!SOURCE_EXTENSIONS.includes(extension as (typeof SOURCE_EXTENSIONS)[number])) return false;
+  return !projectPath.endsWith(`.test${extension}`);
+}
+
+async function discoverClientModulesIn(
+  roots: readonly { directory: string; optional: boolean }[] = CLIENT_DISCOVERY_ROOTS,
+  listDirectory: (directory: string) => Promise<string[]> = (directory) =>
+    readdir(path.join(PROJECT_ROOT, directory), { recursive: true }),
+  readSource: (projectPath: string) => Promise<string> = (projectPath) =>
+    readFile(path.join(PROJECT_ROOT, projectPath), "utf8")
+): Promise<string[]> {
+  const clients: string[] = [];
+  for (const { directory, optional } of roots) {
+    let entries: string[];
+    try {
+      entries = await listDirectory(directory);
+    } catch (error) {
+      if (optional && (error as NodeJS.ErrnoException)?.code === "ENOENT") continue;
+      throw error;
+    }
+    for (const file of entries) {
+      const projectPath = `${directory}/${normalizeProjectPath(file)}`;
+      if (!isWalkableNonTestSource(projectPath)) continue;
+      if (hasUseClientDirective(projectPath, await readSource(projectPath))) {
+        clients.push(projectPath);
+      }
+    }
+  }
+  clients.sort();
+  return clients;
+}
+
+/**
+ * Every non-test module under app/, pages/, src/, or lib/ whose directive
+ * prologue declares "use client". Shared by both browser-client guards so
+ * neither drifts onto a hand-maintained subset of client components.
+ */
+async function discoverClientModules(): Promise<string[]> {
+  const clients = await discoverClientModulesIn();
+  assert.ok(
+    clients.length >= 20 &&
+      clients.includes("app/site-behavior-app.tsx") &&
+      clients.includes("app/reports/[id]/saved-report-client.tsx") &&
+      clients.includes("app/catalog/catalog-search.tsx") &&
+      clients.includes("app/_components/v3/ReportViewV3.tsx"),
+    `expected discovered client modules were not found (found ${clients.length})`
+  );
+  return clients;
+}
+
 async function assertBoundary(boundary: RuntimeBoundary): Promise<void> {
+  assert.deepEqual(await boundaryViolations(boundary), [], `${boundary.name} runtime boundary violations`);
+}
+
+async function boundaryViolations(
+  boundary: RuntimeBoundary,
+  readSource: (projectRelativePath: string) => Promise<string> = (projectRelativePath) =>
+    readFile(path.join(PROJECT_ROOT, projectRelativePath), "utf8")
+): Promise<string[]> {
   const violations: string[] = [];
+  const checkedImports = new Set<string>();
+  const runtimeImportsCache = new Map<string, Promise<string[]>>();
+  const cachedRuntimeImports = (projectRelativePath: string): Promise<string[]> => {
+    let cached = runtimeImportsCache.get(projectRelativePath);
+    if (!cached) {
+      cached = readSource(projectRelativePath).then((source) => runtimeImportsOf(projectRelativePath, source));
+      runtimeImportsCache.set(projectRelativePath, cached);
+    }
+    return cached;
+  };
 
   for (const entrypoint of boundary.entrypoints) {
-    const graph = await collectRuntimeImportGraph(entrypoint);
+    const graph = await collectRuntimeImportGraph(entrypoint, new Set<string>(), cachedRuntimeImports);
 
     for (const modulePath of graph) {
-      if (modulePath !== entrypoint && boundary.blockedLocalModules.has(modulePath)) {
+      if (boundary.blockedLocalModules.has(modulePath)) {
         violations.push(`${entrypoint} reaches Node-only module ${modulePath}`);
       }
 
-      const imports = await readRuntimeImports(modulePath);
+      if (checkedImports.has(modulePath)) continue;
+      checkedImports.add(modulePath);
+
+      const imports = await cachedRuntimeImports(modulePath);
       for (const specifier of imports) {
         if (isNodeBuiltin(specifier)) {
           violations.push(`${modulePath} imports Node builtin ${specifier}`);
@@ -621,10 +799,14 @@ async function assertBoundary(boundary: RuntimeBoundary): Promise<void> {
     }
   }
 
-  assert.deepEqual(violations, [], `${boundary.name} runtime boundary violations`);
+  return violations;
 }
 
-async function collectRuntimeImportGraph(entrypoint: string, visited = new Set<string>()): Promise<Set<string>> {
+async function collectRuntimeImportGraph(
+  entrypoint: string,
+  visited = new Set<string>(),
+  readImports: (projectRelativePath: string) => Promise<string[]> = readRuntimeImports
+): Promise<Set<string>> {
   const pending = [entrypoint];
 
   while (pending.length > 0) {
@@ -632,7 +814,7 @@ async function collectRuntimeImportGraph(entrypoint: string, visited = new Set<s
     if (!current || visited.has(current)) continue;
     visited.add(current);
 
-    for (const specifier of await readRuntimeImports(current)) {
+    for (const specifier of await readImports(current)) {
       const resolved = await resolveLocalImport(current, specifier);
       if (resolved && !visited.has(resolved)) {
         pending.push(resolved);

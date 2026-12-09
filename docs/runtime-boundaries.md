@@ -4,7 +4,7 @@ Site Behavior Lab now has three runtime lanes:
 
 | Lane | Entrypoints | Allowed imports | Disallowed imports |
 |---|---|---|---|
-| Browser client | `app/site-behavior-app.tsx`, `app/reports/[id]/saved-report-client.tsx`, `lib/pagegraph-client-import.ts`, `lib/pagegraph-v2-r2-builder.ts` | React UI, browser-only PageGraph import/build code, type-only report contracts, pure report helpers | Node builtins, Playwright, `next/server`, Node scanner/store/gate modules |
+| Browser client | Every `"use client"` module under `app/`, `pages/`, `src/`, or `lib/`, plus `lib/pagegraph-client-import.ts` and `lib/pagegraph-v2-r2-builder.ts` | React UI, browser-only PageGraph import/build code, type-only report contracts, pure report helpers | Node builtins, Playwright, `next/server`, Node scanner/store/gate modules |
 | Cloudflare Worker | `cloudflare/container-worker.ts`, `cloudflare/r2-remediation-worker.ts`, `cloudflare/r2-delete-canary-worker.ts`, `cloudflare/investigation-worker.ts` | Worker APIs, `@cloudflare/containers` for production ingress, edge-safe pure helpers | Node builtins, Node Playwright, Next server modules, Node scanner/store/gate modules |
 | Node scanner/server | Next API routes, `lib/v3/scanner/`, `lib/scanner.ts` (private investigation & calibration only) | Node builtins, Playwright, filesystem or R2 report storage, connect-time proxy guard | Browser-only UI imports |
 
@@ -12,7 +12,7 @@ The pure/shared modules are intentionally small and dependency-light: report com
 
 Node-only modules include the access-token check, filesystem/R2 report stores, ad-block list loader, Node Playwright scanner, in-process rate limits, runtime health aggregation, static-report filesystem reader, public-scan proxy, and Node DNS URL safety guard. The production Containers front Worker separately owns Turnstile and atomic quota enforcement, plus the code of the IDs-only recovery registry and the gated durable-job, sharding, and encrypted-watch coordination paths, which no longer run since the retired `POST /api/scan` route and its private Node routes were removed; those edge responsibilities do not move into Node.
 
-`lib/runtime-boundaries.test.ts` walks runtime imports from all four Worker entrypoints and all four browser entrypoints listed above. It fails if either graph reaches Node-only modules, Node builtins, or server-only packages. Type-only imports are ignored because they are erased before runtime, but new runtime helpers should still live in the narrowest lane that can own them.
+`lib/runtime-boundaries.test.ts` walks runtime imports from all four Worker entrypoints, every discovered `"use client"` module, and the two explicit PageGraph browser entrypoints listed above. It fails if either graph reaches Node-only modules, Node builtins, or server-only packages. Type-only imports are ignored because they are erased before runtime, but new runtime helpers should still live in the narrowest lane that can own them.
 
 `cloudflare/investigation-worker.ts` and `investigation/` are a separate, private deployment: an owner-only workspace behind Cloudflare Access, which today denies everything and which nothing deploys. No public artifact includes them. The same test walks every file under `app/`, the other Workers and the build config and fails if any reaches them, and walks the workspace's own entrypoint to show the edge it is looking for exists.
 
