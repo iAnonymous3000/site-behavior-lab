@@ -163,62 +163,75 @@ test("Playwright package, lockfile, installation, and container base use one exa
 });
 
 test("the runner stage fails the build unless every advisory-named package is at or past its fix", () => {
-  // libssl3t64 and openssl are not pinned, because the pinned base already
-  // ships the CVE-2026-84782 fix, so only this assertion stops a later base
-  // from shipping an older OpenSSL. libbrotli1 is the same since the
-  // v1.65.0-noble base, which ships the CVE-2026-111497 fix: its pin is
-  // dropped and its assertion stays. Every package the upgrade step pins must
-  // be asserted at its pinned version too, after that step and before USER,
-  // in one && chain that dash stops at the first failed check, read or
+  // libssl3t64, openssl (CVE-2026-84782), libbrotli1 (CVE-2026-111497), apt
+  // and libapt-pkg6.0t64 (CVE-2026-109518) are already shipped fixed by the
+  // v1.65.1-noble base on amd64 and arm64, so their pins are dropped and their
+  // assertions stay to stop a later base from regressing. If a future advisory
+  // adds an --only-upgrade pin back to this step, each pinned package must be
+  // asserted at its pinned version too, after the upgrade and before USER, in
+  // one && chain that dash stops at the first failed check, read or
   // comparison. Each package is first required to be installed exactly once,
   // as one copy whose dpkg status is installed: a copy left as configuration
   // files still has a version to read, and a second architecture's copy would
   // join its version to the first one's, which can still compare as new enough.
-  // The chain ends the upgrade step and has no step of its own: a step that
+  // The chain ends the package step and has no step of its own: a step that
   // changes no file still adds a layer, the same empty one each time, the base
   // stage's browser check already adds one, and the container package
   // inventory refuses an image whose rootfs lists one layer twice.
   const OPENSSL_FIX = "3.0.13-0ubuntu3.16";
   const BROTLI_FIX = "1.1.0-2ubuntu0.1";
+  const APT_FIX = "2.8.4ubuntu0.1";
   // A package the base already ships fixed is held by its minimum alone. If
   // one is pinned again, its entry here goes, so the pin's version is the one
   // asserted and the two cannot disagree.
   const fixedInBase = new Map([
     ["libssl3t64", OPENSSL_FIX],
     ["openssl", OPENSSL_FIX],
-    ["libbrotli1", BROTLI_FIX]
+    ["libbrotli1", BROTLI_FIX],
+    ["apt", APT_FIX],
+    ["libapt-pkg6.0t64", APT_FIX]
   ]);
   const dockerfile = source("Dockerfile");
   const runnerStage = dockerfile.slice(dockerfile.indexOf("FROM playwright-base AS runner"));
-  // The step first moves the base's Ubuntu sources to HTTPS and refuses a
-  // plain http one, and its apt-get commands turn retries off (the test
-  // after this one holds those lines).
-  const upgrade =
-    /^RUN sed -i '[^'\n]+' \/etc\/apt\/sources\.list\.d\/ubuntu\.sources \\\n {2}&& ! grep -rqsE '[^'\n]+' \/etc\/apt\/sources\.list \/etc\/apt\/sources\.list\.d \\\n {2}&& apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update \\\n {2}&& apt-get -o Acquire::Retries=0 install -y --no-install-recommends --only-upgrade \\\n((?: {4}\S.* \\\n)+)/m.exec(
+  const packageRun =
+    /^RUN sed -i '[^'\n]+' \/etc\/apt\/sources\.list\.d\/ubuntu\.sources \\\n {2}&& ! grep -rqsE '[^'\n]+' \/etc\/apt\/sources\.list \/etc\/apt\/sources\.list\.d \\\n/m.exec(
       runnerStage
     );
-  assert.ok(upgrade, "the runner stage must keep its exact-version upgrade step");
-  const pinned = new Map([...upgrade[1].matchAll(/([a-z0-9][a-z0-9.+-]*)=(\S+)/g)].map((pin) => [pin[1], pin[2]]));
-  assert.ok(pinned.size > 0, "the upgrade step must pin at least one package");
+  assert.ok(packageRun, "the runner stage must keep its package step starting with the HTTPS source rewrite");
+
+  const stepEnd = runnerStage.indexOf("\n\n", packageRun.index);
+  assert.ok(stepEnd > packageRun.index, "the package step must end at a blank line");
+  assert.ok(stepEnd < runnerStage.indexOf("\nUSER pwuser\n"), "the package step and its version assertion must run as root, before USER");
+  const packageStep = runnerStage.slice(packageRun.index, stepEnd);
+  const upgrade =
+    / {2}&& apt-get -o Acquire::Retries=0 install -y --no-install-recommends --only-upgrade \\\n((?: {4}\S.* \\\n)+)/m.exec(
+      packageStep
+    );
+  const pinned = new Map(
+    upgrade
+      ? [...upgrade[1].matchAll(/([a-z0-9][a-z0-9.+-]*)=(\S+)/g)].map((pin) => [pin[1], pin[2]])
+      : []
+  );
+  if (upgrade) {
+    assert.ok(pinned.size > 0, "an upgrade step must pin at least one package");
+  }
   for (const name of fixedInBase.keys()) {
     assert.ok(!pinned.has(name), `${name} is pinned and also listed as fixed in the base`);
   }
 
-  const upgradeEnd = runnerStage.indexOf("\n\n", upgrade.index);
-  assert.ok(upgradeEnd > upgrade.index, "the upgrade step must end at a blank line");
-  assert.ok(upgradeEnd < runnerStage.indexOf("\nUSER pwuser\n"), "the upgrade step and its version assertion must run as root, before USER");
-  const upgradeStep = runnerStage.slice(upgrade.index, upgradeEnd);
-  const start = upgradeStep.indexOf(' \\\n  && test "$(dpkg-query ');
-  assert.ok(start >= 0, "the upgrade step must end with the version assertion, not leave it to a step of its own");
-  assert.ok(start >= upgrade[0].length, "the version assertion must follow the upgrade");
-  const elsewhere = (runnerStage.slice(0, upgrade.index) + runnerStage.slice(upgradeEnd))
+  const start = packageStep.indexOf(' \\\n  && test "$(dpkg-query ');
+  assert.ok(start >= 0, "the package step must end with the version assertion, not leave it to a step of its own");
+  if (upgrade) {
+    assert.ok(start >= upgrade.index + upgrade[0].length, "the version assertion must follow the upgrade");
+  }
+  const elsewhere = (runnerStage.slice(0, packageRun.index) + runnerStage.slice(stepEnd))
     .split("\n")
     .filter((line) => !line.startsWith("#"));
   assert.ok(
     !elsewhere.some((line) => line.includes("dpkg-query")),
     "no other runner step may read dpkg, since a step that only checks adds a second empty layer"
   );
-  const steps = upgradeStep.slice(start + " \\\n  && ".length).split(" \\\n  && ");
+  const steps = packageStep.slice(start + " \\\n  && ".length).split(" \\\n  && ");
   assert.equal(steps.length % 3, 0, "each package needs one single-copy check, one read and one comparison");
   const asserted = new Map<string, string>();
   for (let index = 0; index < steps.length; index += 3) {
@@ -238,22 +251,13 @@ test("the runner stage fails the build unless every advisory-named package is at
   );
 });
 
-test("the base's vulnerable apt downloads with its retries off and from HTTPS sources only", () => {
-  // CVE-2026-109518 is remote code execution via hard link reuse during
-  // package download retries, in the apt the base ships and fixed in the
-  // version the upgrade step pins. The fixed apt arrives only when that
-  // step's install ends, so every download of the image build, the deps
-  // stage's and the upgrade step's own, is made by the vulnerable one. apt
-  // retries a failed download three times unless told otherwise, and the
-  // base's sources are plain http. So while the pin stands, each apt-get that
-  // downloads must turn retries off, and at any time no step may raise them.
-  // Each step that runs apt must also move the base's Ubuntu sources to HTTPS
-  // before its first apt command and fail if any apt source still names
-  // http://, so a base whose sources the rewrite misses cannot leave the
-  // vulnerable apt on plain http unseen. And apt-get update exits 0 when an
-  // index fails to download, so each one must be told to fail on any failed
-  // index: with retries off that is one failed request, and the install
-  // after it would otherwise read whatever indexes did arrive.
+test("deps apt downloads run with retries off and from HTTPS sources only", () => {
+  // Even after the runner stage drops its redundant apt pin, the deps stage's
+  // unzip install still downloads from Ubuntu's archive. Keep every download
+  // fail-closed: retries stay at 0 (no step may raise them or configure apt
+  // outside command options), apt-get update fails on any failed index, and
+  // Ubuntu sources are rewritten to HTTPS and checked for plain http:// before
+  // apt runs.
   const dockerfile = source("Dockerfile");
   const commands = dockerfile
     .split("\n")
@@ -262,47 +266,98 @@ test("the base's vulnerable apt downloads with its retries off and from HTTPS so
   // One instruction per element: a line that ends in a backslash continues.
   const instructions = commands.replace(/\\\n/g, "\u0000").split("\n").map((instruction) => instruction.replaceAll("\u0000", "\\\n"));
   const apt = instructions.filter((instruction) => /\bapt(?:-get|-cache|itude)?\b/.test(instruction));
-  assert.equal(apt.length, 2, "apt runs in the deps stage's step and the runner stage's upgrade step, and nowhere else");
-  const pinsApt = apt.some((instruction) => /\sapt=\S+/.test(instruction));
+  assert.equal(apt.length, 2, "apt runs in the deps stage's install step and the runner stage's purge step, and nowhere else");
 
   // Retries: never above 0, set by nothing but the option on a command.
   for (const setting of commands.matchAll(/Acquire::Retries\S*/g)) {
     assert.equal(setting[0], "Acquire::Retries=0", "no step may give apt a retry count other than 0");
   }
   assert.doesNotMatch(commands, /apt\.conf|APT_CONFIG/, "no step may configure apt except by an option on its command");
-  const downloads = [...commands.matchAll(/apt-get\b[^\n&|;]*?\b(update|install|upgrade|dist-upgrade|full-upgrade|download|source|build-dep)\b/g)].map((match) => match[0]);
+  const downloadPattern = /\bapt-get\b[^\n&|;]*?\b(update|install|upgrade|dist-upgrade|full-upgrade|download|source|build-dep)\b/g;
+  const downloads = [...commands.matchAll(downloadPattern)].map((match) => match[0]);
   assert.deepEqual(
     downloads.map((download) => download.split(" ").at(-1)),
-    ["update", "install", "update", "install"],
-    "the deps stage's step and the upgrade step each update and install once"
+    ["update", "install"],
+    "only the deps stage downloads from apt, updating and installing once"
   );
   for (const update of downloads.filter((download) => download.endsWith(" update"))) {
     assert.match(update, / -o APT::Update::Error-Mode=any update$/, `${update} must fail when any index fails to download`);
     assert.equal(update.split("Error-Mode").length - 1, 1, `${update} must name one error mode`);
   }
-  if (pinsApt) {
-    for (const download of downloads) {
-      assert.match(
-        download,
-        /^apt-get -o Acquire::Retries=0 (?:-o APT::Update::Error-Mode=any update|install)$/,
-        `while the base's apt is older than its fix, ${download} must run with retries off`
-      );
-    }
+  for (const download of downloads) {
+    assert.match(
+      download,
+      /^apt-get -o Acquire::Retries=0 (?:-o APT::Update::Error-Mode=any update|install)$/,
+      `deps download ${download} must keep retries off and fail closed on index errors`
+    );
   }
 
   // HTTPS: the rewrite, then the refusal of any http source, then apt.
-  // The https origin is Ubuntu's snapshot service (the test after this one holds its one time).
+  // The https origin is Ubuntu's snapshot service (the snapshot test holds its one time).
   const rewrite = /^sed -i 's\|\^URIs: \.\*\|URIs: https:\/\/snapshot\.ubuntu\.com\/ubuntu\/\d{8}T\d{6}Z\/\|' \/etc\/apt\/sources\.list\.d\/ubuntu\.sources$/;
   const noPlainHttp = "! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d";
-  for (const instruction of apt) {
+  const downloadingApt = apt.filter((instruction) => new RegExp(downloadPattern.source).test(instruction));
+  assert.equal(downloadingApt.length, 1, "only the deps stage runs downloading apt commands");
+  for (const instruction of downloadingApt) {
     const where = instruction.slice(0, 60);
     const parts = instruction.replace(/^RUN /, "").split(" \\\n  && ");
-    assert.match(parts[0], rewrite, `a step that runs apt must first move the Ubuntu sources to HTTPS: ${where}`);
+    assert.match(parts[0], rewrite, `a step that downloads via apt must first move the Ubuntu sources to HTTPS: ${where}`);
     assert.equal(parts[1], noPlainHttp, `then fail if any apt source still names http://: ${where}`);
     assert.match(parts[2], /^apt-get /, `and only then run apt: ${where}`);
     const rest = parts.slice(2).join("\n");
     assert.doesNotMatch(rest, /http:\/\/|sources\.list|\bsed\b|\btee\b|>/, `nothing after the check may name or write an apt source: ${where}`);
   }
+});
+
+test("the runner stage rewrites Ubuntu sources to HTTPS offline without downloading indexes", () => {
+  // The runtime image keeps HTTPS-only Ubuntu sources by rewriting ubuntu.sources
+  // offline and rejecting any remaining plain http:// source, while running no
+  // apt-get update or package downloads and checking no downloaded index lists.
+  const dockerfile = source("Dockerfile");
+  const runnerStage = dockerfile.slice(dockerfile.indexOf("FROM playwright-base AS runner"));
+  const runnerCommands = runnerStage
+    .split("\n")
+    .filter((line) => !line.startsWith("#"))
+    .join("\n");
+  const runnerInstructions = runnerCommands
+    .replace(/\\\n/g, "\u0000")
+    .split("\n")
+    .map((instruction) => instruction.replaceAll("\u0000", "\\\n"));
+  const runnerApt = runnerInstructions.filter((instruction) => /\bapt(?:-get|-cache|itude)?\b/.test(instruction));
+  assert.equal(runnerApt.length, 1, "apt runs in the runner stage's single package step only");
+
+  const rewrite = /^sed -i 's\|\^URIs: \.\*\|URIs: https:\/\/snapshot\.ubuntu\.com\/ubuntu\/\d{8}T\d{6}Z\/\|' \/etc\/apt\/sources\.list\.d\/ubuntu\.sources$/;
+  const noPlainHttp = "! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d";
+  const parts = runnerApt[0].replace(/^RUN /, "").split(" \\\n  && ");
+  assert.match(parts[0], rewrite, "the runner package step must rewrite Ubuntu sources to the HTTPS snapshot URL");
+  assert.equal(parts[1], noPlainHttp, "the runner package step must reject any remaining plain http:// apt source");
+  assert.equal(
+    parts[2],
+    "apt-get purge -y gstreamer1.0-plugins-bad libgstreamer-plugins-bad1.0-0",
+    "after rewriting sources offline, the runner step must proceed straight to purging the unused GStreamer plugins"
+  );
+  assert.ok(parts.includes("apt-get clean"), "the runner package step must keep apt-get clean");
+  assert.ok(parts.includes("rm -rf /var/lib/apt/lists/*"), "the runner package step must keep clearing /var/lib/apt/lists/*");
+
+  const rest = parts.slice(2).join("\n");
+  assert.doesNotMatch(rest, /http:\/\/|sources\.list|\bsed\b|\btee\b|>/, "nothing after the HTTPS check may name or write an apt source");
+  assert.doesNotMatch(
+    rest,
+    /\bapt-get\b[^\n&|;]*?\b(?:update|install|upgrade|dist-upgrade|full-upgrade|download|source|build-dep)\b/,
+    "the runner stage must not run apt-get update or download packages"
+  );
+  assert.doesNotMatch(
+    rest,
+    /\bls\s+\/var\/lib\/apt\/lists\b/,
+    "the runner stage must not check downloaded apt index lists it no longer fetches"
+  );
+  assert.equal(
+    runnerApt[0].split("/etc/apt/sources.list.d/ubuntu.sources").length - 1,
+    1,
+    "nothing in the runner step may touch ubuntu.sources after the rewrite"
+  );
+  const runnerOthers = runnerInstructions.filter((instruction) => instruction !== runnerApt[0]).join("\n");
+  assert.doesNotMatch(runnerOthers, /sources\.list|ubuntu\.com|dpkg -i|\.deb\b/);
 });
 
 test("every step that runs apt-get update reads Ubuntu's archive at one fixed past snapshot time", () => {
@@ -320,7 +375,8 @@ test("every step that runs apt-get update reads Ubuntu's archive at one fixed pa
     .filter((line) => !line.startsWith("#"))
     .join("\n");
 
-  // One time, in the service's form, wherever the Dockerfile names the service.
+  // One time, in the service's form, wherever the Dockerfile names the service
+  // (both the deps download step and the runner stage's offline HTTPS rewrite).
   const named = [...commands.matchAll(/snapshot\.ubuntu\.com\/([^\s|'"]*)/g)].map((match) => match[1]);
   assert.ok(named.length > 0, "the Dockerfile must name Ubuntu's snapshot service");
   const times = new Set(named);
@@ -344,10 +400,11 @@ test("every step that runs apt-get update reads Ubuntu's archive at one fixed pa
   // One instruction per element: a line that ends in a backslash continues.
   const instructions = commands.replace(/\\\n/g, "\u0000").split("\n").map((instruction) => instruction.replaceAll("\u0000", "\\\n"));
   const apt = instructions.filter((instruction) => /\bapt(?:-get|-cache|itude)?\b/.test(instruction));
-  assert.equal(apt.length, 2, "apt runs in the deps stage's step and the runner stage's upgrade step, and nowhere else");
-  for (const instruction of apt) {
+  const aptUpdating = apt.filter((instruction) => /\bapt-get\b[^\n&|;]*\bupdate\b/.test(instruction));
+  assert.equal(aptUpdating.length, 1, "only the deps stage runs apt-get update");
+  for (const instruction of aptUpdating) {
     const where = instruction.slice(0, 60);
-    assert.ok(instruction.startsWith(`RUN ${rewrite} \\\n  && ! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d \\\n  && apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update \\\n`), `a step that runs apt must first rewrite the Ubuntu sources to the snapshot, then refuse plain http, then update: ${where}`);
+    assert.ok(instruction.startsWith(`RUN ${rewrite} \\\n  && ! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d \\\n  && apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update \\\n`), `a step that runs apt-get update must first rewrite the Ubuntu sources to the snapshot, then refuse plain http, then update: ${where}`);
     assert.equal((instruction.match(/\bapt-get [^\n&|;]*\bupdate\b/g) ?? []).length, 1, `one apt-get update per step: ${where}`);
     assert.equal(instruction.split("/etc/apt/sources.list.d/ubuntu.sources").length - 1, 1, `nothing may touch the sources after the rewrite: ${where}`);
     const parts = instruction.split(" \\\n  && ");
@@ -359,20 +416,21 @@ test("every step that runs apt-get update reads Ubuntu's archive at one fixed pa
     assert.equal(second, first + 1, `and unless no index came from another ubuntu.com host: ${where}`);
     assert.ok(cleared > second, `both checks must read the indexes before the step removes them: ${where}`);
   }
-  // Nothing else in the image build may reach for a package source.
+  // Nothing outside the deps and runner package steps may reach for a package source.
   const others = instructions.filter((instruction) => !apt.includes(instruction)).join("\n");
   assert.doesNotMatch(others, /sources\.list|ubuntu\.com|dpkg -i|\.deb\b/);
+  assert.doesNotMatch(apt.join("\n"), /dpkg -i|\.deb\b/);
 });
 
 test("the runner stage's package step comes before anything of a commit", () => {
-  // The step removes and upgrades what the base ships and reads nothing the
-  // build produced. While it followed the build commit's ARG and ENV and the
-  // files copied from the build, its layer was rebuilt, and its packages
-  // downloaded again, for every commit. As the stage's first step its layer
-  // depends on the base and on its own text alone, so a builder that keeps
-  // its layers reuses it. An ARG in scope or an ENV set before it would put a
-  // commit's value into its environment and end that. Hosted CI caches the
-  // deps stage's layers only, so every image build there still runs the step.
+  // The step rewrites Ubuntu sources offline, purges unused packages, strips
+  // global package managers, and checks what the base ships without reading
+  // anything the build produced. As the stage's first step its layer depends
+  // on the base and on its own text alone, so a builder that keeps its layers
+  // reuses it. An ARG in scope or an ENV set before it would put a commit's
+  // value into its environment and end that. Hosted CI caches the deps
+  // stage's layers only, so every image build there still runs the step,
+  // offline.
   const dockerfile = source("Dockerfile");
   const runnerStage = dockerfile.slice(dockerfile.indexOf("FROM playwright-base AS runner"));
   const instructions = runnerStage.split("\n").filter((line) => /^[A-Z]+ /.test(line));
@@ -382,7 +440,7 @@ test("the runner stage's package step comes before anything of a commit", () => 
     "the runner stage must run its package step first, before the build commit's ARG"
   );
   const firstStep = runnerStage.slice(runnerStage.indexOf("\nRUN ") + 1, runnerStage.indexOf("\nARG "));
-  assert.match(firstStep, /apt-get [^\n]*install -y --no-install-recommends --only-upgrade \\\n/, "the stage's first step must be the package step");
+  assert.match(firstStep, /apt-get purge -y gstreamer1\.0-plugins-bad libgstreamer-plugins-bad1\.0-0 \\\n/, "the stage's first step must be the package step");
   assert.match(firstStep, /\n {2}&& dpkg --compare-versions "\$v" ge \S+\n$/, "and it must end with the version assertion");
   assert.doesNotMatch(firstStep, /SITE_BEHAVIOR_LAB|\/app\b/, "the package step must read nothing of the build");
 });

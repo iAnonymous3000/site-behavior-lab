@@ -50,10 +50,9 @@ FROM playwright-base AS deps
 # was 2.8.3, the one CVE-2026-109518 names (remote code execution via hard
 # link reuse during package download retries, fixed in 2.8.4ubuntu0.1); this
 # base ships 2.8.4ubuntu0.1. It still downloads with its retries off and from
-# HTTPS sources only, and a failed download fails the step. The runner
-# stage's upgrade step, which does the same, says why at length. The https
-# source both read is Ubuntu's snapshot of its archive at one fixed time,
-# which also makes the unzip this stage installs the same in every build.
+# HTTPS sources only, and a failed download fails the step. The https source
+# it reads is Ubuntu's snapshot of its archive at one fixed time, which also
+# makes the unzip this stage installs the same in every build.
 RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261116T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
   && ! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d \
   && apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update \
@@ -137,109 +136,49 @@ FROM playwright-base AS runner
 # above still uses the base's npm; this stage must end with no package manager
 # at all, and container release evidence independently asserts that absence.
 #
-# The image scan refuses a base package with a HIGH or CRITICAL advisory, so
-# this step upgrades exactly the packages one names to the patched Ubuntu
-# version. CVE-2026-109518 (HIGH, remote code execution via hard link reuse
-# during package download retries): bases up to v1.65.0-noble shipped apt and
-# libapt-pkg6.0t64 2.8.3, fixed in 2.8.4ubuntu0.1. The v1.65.1-noble base
-# ships 2.8.4ubuntu0.1 (read 2026-11-16 on linux/amd64 and linux/arm64), so
-# the pinned upgrade finds both packages at their pin and changes nothing; the
-# pin stays, with its check, until its removal is reviewed. The upgrade
-# installs no package and removes none. The container package ledger keys
-# packages by upstream version, and the apt fix changes the version its apt
-# and libapt-pkg6.0t64 rows key on, so they move with it. Drop each pin when a
-# base digest ships its fix. The base already ships libssl3t64 and openssl
-# 3.0.13-0ubuntu3.16, past CVE-2026-84782 (HIGH, OpenSSL), and libbrotli1
-# 1.1.0-2ubuntu0.1, past CVE-2026-111497 (HIGH, an out-of-bounds write in the
-# Brotli decoder), so they are not pinned; the end of this step fails the
-# build if a base ever ships an older one.
+# The image scan refuses a base package with a HIGH or CRITICAL advisory. The
+# v1.65.1-noble base already ships every advisory-named fix on both linux/amd64
+# and linux/arm64: libssl3t64 and openssl 3.0.13-0ubuntu3.16 (past
+# CVE-2026-84782, HIGH, OpenSSL), libbrotli1 1.1.0-2ubuntu0.1 (past
+# CVE-2026-111497, HIGH, out-of-bounds write in the Brotli decoder), and apt
+# and libapt-pkg6.0t64 2.8.4ubuntu0.1 (past CVE-2026-109518, HIGH, remote code
+# execution via hard link reuse during package download retries). So this stage
+# runs no apt-get update or --only-upgrade; the end of this step fails the
+# build if a base ever ships an older copy of any of those five packages.
 #
 # That check fails the image build unless every package an advisory above
-# names is installed exactly once and at or past its fix: libssl3t64, openssl
-# and libbrotli1, which only this check holds, and each package this step
-# pins, in case a pin is dropped. dpkg-query prints the status of each copy
-# it knows, so the check passes only for one copy whose status is installed:
-# a missing package, one left as configuration files or half installed, and a
-# second architecture's copy, whose version the read would join to the first
-# one's, all stop the chain. It ends this step rather than taking a step of
-# its own: a step that changes no file still adds a layer, the same empty one
-# each time, the base stage's browser check already adds one, and the
-# container package inventory refuses an image that lists one layer twice.
-# lib/toolchain-provenance.test.ts ties this list to the pins and to those
-# three packages, and keeps the check in this step.
+# names is installed exactly once and at or past its fix: libssl3t64, openssl,
+# libbrotli1, apt and libapt-pkg6.0t64. dpkg-query prints the status of each
+# copy it knows, so the check passes only for one copy whose status is
+# installed: a missing package, one left as configuration files or half
+# installed, and a second architecture's copy, whose version the read would
+# join to the first one's, all stop the chain. It ends this step rather than
+# taking a step of its own: a step that changes no file still adds a layer,
+# the same empty one each time, the base stage's browser check already adds
+# one, and the container package inventory refuses an image that lists one
+# layer twice. lib/toolchain-provenance.test.ts holds this list and keeps the
+# check in this step.
 #
 # It is the stage's first step, ahead of the build commit's ARG and ENV and of
-# the files copied from the build, and it reads nothing of them: it removes
-# and upgrades what the base ships. With nothing of a commit in scope, its
-# layer depends on the base and on this step's own text alone, so a builder
-# that keeps its layers reuses it from one commit to the next, where after
-# the copies it was rebuilt, and its packages downloaded again, for every
-# commit. Hosted CI is not such a builder: its build cache holds the deps
-# stage's layers only (.github/workflows/ci.yml), so every image build there
-# still runs this step.
+# the files copied from the build, and it reads nothing of them: it rewrites
+# the base's sources file offline, purges the unused GStreamer plugins, strips
+# global package managers, and checks what the base ships. With nothing of a
+# commit in scope, its layer depends on the base and on this step's own text
+# alone, so a builder that keeps its layers reuses it from one commit to the
+# next. Hosted CI caches the deps stage's layers only (.github/workflows/ci.yml),
+# so every image build there still runs this step, now without touching the
+# network.
 #
-# Until the v1.65.1-noble base, the apt that downloaded in this step, and in
-# the deps stage's step, was the base's 2.8.3: the fixed apt was in place only
-# once this step's install had ended. CVE-2026-109518 is in that apt's
-# download retries, so every apt-get that downloads in the two steps carries
-# -o Acquire::Retries=0, and the retry path stays off until the fixed apt is
-# the one downloading. apt's built-in default is 3 retries and no file in the
-# base sets another, so until this was added the build let the vulnerable apt
-# retry. With retries off, a download that fails fails the step. That is the
-# intended trade: build again. apt-get update would not keep it by itself: it
-# exits 0 when an index fails to download, and the install after it then reads
-# whatever indexes did arrive. So each apt-get update also carries
-# -o APT::Update::Error-Mode=any, and one failed index fails the command: with
-# retries off, a failed index must fail the step, not thin the package lists
-# silently. The step is not retried from the shell either: a second attempt in
-# the same layer would meet whatever files the first left behind, and reuse of
-# what an earlier attempt left is what the advisory names.
-#
-# The base's Ubuntu sources are plain http. Each of the two steps first
-# moves them to https, then fails if any apt source still names http://, so
-# the vulnerable apt fetches only from hosts whose certificate it checked
-# and a base whose sources the rewrite misses cannot leave it on plain http
-# unseen. The base ships ca-certificates; without it the fetch fails, and
-# nothing falls back to http. The runtime image keeps the https sources.
-# Drop the option with the apt pin, now that a base ships the fixed apt:
-# lib/toolchain-provenance.test.ts requires it while the pin stands, and at
-# any time refuses a retry count above 0 and a plain http apt source.
-#
-# The https source the two steps read is Ubuntu's snapshot service: the
-# archive as it stood at one fixed time, not the live mirrors. A pocket of
-# the live archive lists only the newest version of each package, so an
-# exact pin there holds only until a newer version is published: from that
-# day every build fails with "Version not found", a rebuild of a released
-# tag among them, until the pin is edited. The snapshot keeps what the
-# archive listed at that time, so a superseded version stays installable,
-# and a tag stays buildable until its browser's HSTS cutoff, provided the
-# snapshot service still serves that time. The pins and the version check
-# stay. They are now a check on what the snapshot holds, and no longer the
-# only thing holding the versions.
-#
-# The first command therefore rewrites every URIs line of the base's Ubuntu
-# sources to the snapshot, the security pocket's among them. After the
-# install, two commands fail the build unless the security pocket's index came
-# from the snapshot service and no index came from any other ubuntu.com host,
-# so a base whose sources the rewrite misses cannot fall back to a live mirror
-# unseen. apt's own --snapshot option is not used. Measured in the
-# v1.65.0-noble base on 2026-11-10: given to apt-get update on linux/amd64 it
-# fetches the live mirrors' indexes beside the snapshot's, and the install
-# then resolves against the live ones; on linux/arm64, whose mirror host apt
-# does not know, it is ignored without a word. The NodeSource index is still
-# fetched live, and nothing is installed from it. Hosted CI runs this step in
-# every image build, and with retries off one bad answer from the snapshot
-# service fails that build.
-# docs/toolchain-epoch.md says how to choose the time, and
-# lib/toolchain-provenance.test.ts holds every step that runs apt-get
-# update to the one time, fixed and past.
+# The base's Ubuntu sources are plain http. This step still rewrites every
+# URIs line of /etc/apt/sources.list.d/ubuntu.sources offline to the same
+# fixed HTTPS snapshot URL the deps stage reads, then fails if any apt source
+# still names http://, so the runtime image keeps HTTPS-only sources without
+# downloading any package indexes. The deps stage above still fetches from
+# that snapshot with Acquire::Retries=0 and APT::Update::Error-Mode=any for
+# its unzip install; docs/toolchain-epoch.md says how to choose the snapshot
+# time, and lib/toolchain-provenance.test.ts enforces both stages' rules.
 RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261116T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
   && ! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d \
-  && apt-get -o Acquire::Retries=0 -o APT::Update::Error-Mode=any update \
-  && apt-get -o Acquire::Retries=0 install -y --no-install-recommends --only-upgrade \
-    apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1 \
-  && ls /var/lib/apt/lists | grep -q '^snapshot\.ubuntu\.com_ubuntu_[0-9TZ]*_dists_noble-security_InRelease$' \
-  && ! ls /var/lib/apt/lists | grep -v '^snapshot\.ubuntu\.com_' | grep -q 'ubuntu\.com' \
   && apt-get purge -y gstreamer1.0-plugins-bad libgstreamer-plugins-bad1.0-0 \
   && apt-get clean \
   && rm -rf /var/lib/apt/lists/* \
