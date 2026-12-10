@@ -212,7 +212,9 @@ export async function readAllConsentApisInPage(timeoutMs = 1200): Promise<RawCon
           if (ok && data && typeof data === "object") {
             const rec = data as Record<string, unknown>;
             if (typeof rec.gdprApplies === "boolean") tcf.gdprApplies = rec.gdprApplies;
-            if (typeof rec.eventStatus === "string") tcf.eventStatus = rec.eventStatus;
+            if (typeof rec.eventStatus === "string") {
+              tcf.eventStatus = rec.eventStatus.trim().slice(0, 64) || null;
+            }
             const purpose = rec.purpose as Record<string, unknown> | undefined;
             const consents = purpose?.consents as Record<string, unknown> | undefined;
             if (consents && typeof consents === "object") {
@@ -245,7 +247,9 @@ export async function readAllConsentApisInPage(timeoutMs = 1200): Promise<RawCon
           if (data && typeof data === "object") {
             const rec = data as Record<string, unknown>;
             if (Array.isArray(rec.applicableSections)) {
-              gpp.applicableSections = rec.applicableSections.filter((n): n is number => typeof n === "number" && n > 0);
+              gpp.applicableSections = rec.applicableSections
+                .filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0)
+                .slice(0, 64);
             }
             gpp.gppStringPresent = typeof rec.gppString === "string" && rec.gppString.length > 0;
           }

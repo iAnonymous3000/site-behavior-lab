@@ -469,6 +469,36 @@ test("a comment opener left behind by comment removal refuses the file instead o
   assert.throws(() => strictRequests(unterminated), refusal);
   assert.throws(() => legacyRequests(unterminated), refusal);
 
+  // Nested comments, malformed <!--> / <!--->, double hyphens inside comment
+  // bodies, trailing hyphens before -->, and stray --> outside comments violate
+  // XML 1.0 §2.5 and must all be refused.
+  const nested = graphml.replace("</graph>", `<!-- outer <!-- inner --> ${edge} -->\n</graph>`);
+  assert.throws(() => strictRequests(nested), refusal);
+  assert.throws(() => legacyRequests(nested), refusal);
+
+  const shortMalformed =
+    graphml.slice(0, firstRequest) +
+    "<!-->" +
+    graphml.slice(firstRequest).replace("</graph>", " -->\n</graph>");
+  assert.throws(() => strictRequests(shortMalformed), refusal);
+  assert.throws(() => legacyRequests(shortMalformed), refusal);
+
+  const threeDashMalformed = graphml.replace("</graph>", `<!--->\n</graph>`);
+  assert.throws(() => strictRequests(threeDashMalformed), refusal);
+  assert.throws(() => legacyRequests(threeDashMalformed), refusal);
+
+  const innerDoubleDash = graphml.replace("</graph>", `<!-- a -- b -->\n</graph>`);
+  assert.throws(() => strictRequests(innerDoubleDash), refusal);
+  assert.throws(() => legacyRequests(innerDoubleDash), refusal);
+
+  const trailingDash = graphml.replace("</graph>", `<!-- trailing- -->\n</graph>`);
+  assert.throws(() => strictRequests(trailingDash), refusal);
+  assert.throws(() => legacyRequests(trailingDash), refusal);
+
+  const strayClose = graphml.replace("</graph>", `-->\n</graph>`);
+  assert.throws(() => strictRequests(strayClose), refusal);
+  assert.throws(() => legacyRequests(strayClose), refusal);
+
   // Well-formed comments, several of them and one of them empty, are still
   // removed and change nothing.
   const commented = graphml

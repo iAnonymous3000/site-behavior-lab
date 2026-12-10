@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { test } from "node:test";
 import { partyKey } from "./domain-utils";
@@ -38,6 +40,7 @@ import {
 import { analyzePolicyTextV3, selectPrivacyPolicyUrlV3 } from "./v3/probes/policy-probe";
 import {
   assertNoUnredactedSecretsV3,
+  canonicalJsonV3,
   redactScanReportV3,
   redactUrlV3,
   reportV3Digest
@@ -756,4 +759,164 @@ test("no-op comparison axes matching lead-arm conditions are stripped before quo
     }),
     "WNAM/San-Jose/US"
   );
+});
+
+test("redaction handles long adversarial URL paths in linear time, preserves all committed seeds, and bounds page-supplied consent and language metadata", () => {
+  // 1. Long non-matching email-like runs must finish promptly without quadratic backtracking.
+  const longRun = "a".repeat(128_000);
+  const redactedLong = redactUrlV3(`https://shop.example/${longRun}`);
+  assert.ok(redactedLong.startsWith("https://shop.example/"));
+  assert.ok(redactedLong.includes("[truncated]"));
+
+  const redactedLongWithAt = redactUrlV3(`https://shop.example/${longRun}@nodot`);
+  assert.ok(redactedLongWithAt.startsWith("https://shop.example/"));
+
+  assert.equal(redactUrlV3("https://shop.example/users/alice.smith@example.com/profile"), "https://shop.example/users/[redacted-email]/profile");
+
+  // 2. All committed v3 seed reports must remain exact fixed points under redactScanReportV3.
+  const reportsDir = path.join(process.cwd(), "public", "v3", "reports");
+  const seedFiles = readdirSync(reportsDir).filter((f) => f.endsWith(".json")).sort();
+  assert.ok(seedFiles.length >= 17, `expected at least 17 seed reports, found ${seedFiles.length}`);
+  for (const file of seedFiles) {
+    const parsed = JSON.parse(readFileSync(path.join(reportsDir, file), "utf8")) as ScanReportV3;
+    const reRedacted = redactScanReportV3(parsed);
+    assert.equal(
+      canonicalJsonV3(reRedacted),
+      canonicalJsonV3(parsed),
+      `committed seed ${file} must remain an exact fixed point under redactScanReportV3`
+    );
+  }
+
+  // 3. Page-supplied tcf.eventStatus, policy.language, and gpp.applicableSections are bounded and scrubbed.
+  const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc1234567890";
+  const dirtyReport: ScanReportV3 = {
+    schemaVersion: 3,
+    reportId: "20261210-1122334455667788",
+    scannedAt: "2026-12-10T00:00:00.000Z",
+    targetUrl: "https://shop.example/",
+    finalUrl: "https://shop.example/",
+    canonicalDomain: "shop.example",
+    provenance: {
+      schemaVersion: 3,
+      scannerVersion: "sbl-v3.2.0",
+      buildCommit: "test",
+      engineVersions: {
+        chromium: "136",
+        playwright: "1.55",
+        adblockRust: "0.9",
+        filterListsDigest: "abc",
+        entityCatalogDigest: "def"
+      },
+      egressRegion: "local",
+      locale: "en-US",
+      timezone: "America/New_York",
+      acquisition: "live-api"
+    },
+    leadArm: {
+      armId: "baseline",
+      label: "Baseline",
+      conditions: {
+        device: "desktop",
+        gpcEnabled: false,
+        shieldsMode: "off",
+        consentMode: "observe",
+        scrollCheck: false,
+        activeInputProbe: false,
+        policyCheck: true
+      },
+      finalUrl: "https://shop.example/",
+      httpStatus: 200,
+      loadOutcome: "ok",
+      durationMs: 100,
+      phases: [],
+      probes: {
+        network: { status: "complete" },
+        websockets: { status: "complete" },
+        serviceWorkers: { status: "complete" },
+        cookies: { status: "complete" },
+        storage: { status: "complete" },
+        beacons: { status: "complete" },
+        cname: { status: "complete" },
+        fingerprinting: { status: "complete" },
+        keystrokes: { status: "complete" },
+        consent: { status: "complete" },
+        policy: { status: "complete" }
+      },
+      network: [],
+      websockets: [],
+      serviceWorkers: [],
+      cookies: [],
+      storage: [],
+      beacons: [],
+      cnameCloaks: [],
+      fingerprinting: [],
+      keystrokes: { fieldsTyped: 0, iframeFieldsTyped: 0, shadowDomFieldsTyped: 0, fieldTypes: [], leaks: [] },
+      consent: {
+        ...emptyConsentSummaryV3("observe"),
+        verification: {
+          tcf: {
+            present: true,
+            gdprApplies: true,
+            eventStatus: `useractioncomplete ${jwt} visitor@example.com`,
+            state: "granted"
+          },
+          gpp: {
+            present: true,
+            applicableSections: [Infinity, Number.NaN, -5, 3.5, 7, 12],
+            state: "unknown"
+          },
+          usp: { present: false, optOutSale: null },
+          googleConsentMode: [],
+          cmpCookies: [],
+          consistency: "unavailable"
+        }
+      },
+      policy: {
+        url: "https://shop.example/privacy",
+        language: `${"x".repeat(50_000)} ${jwt}`,
+        textLength: 500,
+        fromIframe: false,
+        claims: [],
+        mentionedEntities: [],
+        unmentionedEntities: []
+      },
+      summary: {
+        totalRequests: 0,
+        thirdPartyRequests: 0,
+        thirdPartyDomains: 0,
+        trackingRequests: 0,
+        shieldsMatchedRequests: 0,
+        shieldsBlockedStandard: 0,
+        shieldsBlockedAggressive: 0,
+        distinctEntities: 0,
+        distinctParentOrgs: 0,
+        cookiesTotal: 0,
+        thirdPartyCookies: 0,
+        longLivedCookies: 0,
+        partitionedCookies: 0,
+        storageKeysTotal: 0,
+        websocketsTotal: 0,
+        serviceWorkersTotal: 0,
+        beaconPlatforms: 0,
+        serverSideTaggingEndpoints: 0,
+        cnameCloaksCount: 0,
+        fingerprintKindsCount: 0,
+        keystrokeLeaksCount: 0,
+        topEntities: []
+      }
+    },
+    comparisonArms: [],
+    comparisons: [],
+    highlights: []
+  };
+
+  const cleaned = toPublicScanReportV3(redactScanReportV3(dirtyReport));
+  const eventStatus = cleaned.leadArm.consent.verification.tcf.eventStatus ?? "";
+  assert.ok(eventStatus.length <= 64);
+  assert.equal(eventStatus.includes("eyJhbGci"), false);
+  assert.equal(eventStatus.includes("visitor@example.com"), false);
+  assert.deepEqual(cleaned.leadArm.consent.verification.gpp.applicableSections, [7, 12]);
+  const lang = cleaned.leadArm.policy?.language ?? "";
+  assert.ok(lang.length <= 32);
+  assert.equal(lang.includes("eyJhbGci"), false);
 });

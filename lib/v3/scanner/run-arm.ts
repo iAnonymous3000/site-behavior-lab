@@ -1847,7 +1847,10 @@ async function fetchPolicyTextShared(
           return {
             text: fullText.slice(0, 250_000),
             truncated: fullText.length > 250_000,
-            language: document.documentElement?.lang || null
+            language:
+              typeof document.documentElement?.lang === "string"
+                ? document.documentElement.lang.trim().slice(0, 32) || null
+                : null
           };
         }),
         4_000,

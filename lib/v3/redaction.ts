@@ -17,9 +17,11 @@ import {
   type WebSocketRecordV3
 } from "./schema";
 
-const EMAIL_IN_PATH = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const EMAIL_IN_PATH = /[A-Z0-9._%+-]{1,64}@(?:[A-Z0-9-]{1,63}\.){1,10}[A-Z]{2,24}/gi;
 const UUID_EMBEDDED = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const JWT_EMBEDDED = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
+const JWT_EMBEDDED_GLOBAL = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+const TRUNCATED_JWT_GLOBAL = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
 const LONG_HEX_SEGMENT = /(?:^|[^0-9a-f])[0-9a-f]{24,}(?:$|[^0-9a-f])/i;
 const HIGH_ENTROPY_TOKEN = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_-]{28,}$/;
 const PREFIXED_HIGH_ENTROPY_TOKEN = /(?:^|[_:-])(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9]{24,}(?:$|[_:-])/;
@@ -143,7 +145,7 @@ function redactPathSegment(segment: string, sentinels: readonly string[] = [], i
       return "[redacted-sentinel]";
     }
   }
-  if (EMAIL_IN_PATH.test(decoded)) {
+  if (decoded.includes("@") && EMAIL_IN_PATH.test(decoded)) {
     EMAIL_IN_PATH.lastIndex = 0;
     return "[redacted-email]";
   }
@@ -180,9 +182,22 @@ function redactProseString(text: string, maxLen = 400, sentinels: readonly strin
     const core = trailing ? raw.slice(0, -trailing.length) : raw;
     return `${redactUrlV3(core, sentinels)}${trailing}`;
   });
-  const emailsCleaned = urlsCleaned.replace(EMAIL_IN_PATH, "[redacted-email]");
+  const tokensCleaned = urlsCleaned.includes("eyJ")
+    ? urlsCleaned.replace(JWT_EMBEDDED_GLOBAL, "[redacted-token]")
+    : urlsCleaned;
+  const emailsCleaned = tokensCleaned.includes("@")
+    ? tokensCleaned.replace(EMAIL_IN_PATH, "[redacted-email]")
+    : tokensCleaned;
   EMAIL_IN_PATH.lastIndex = 0;
   return scrubSentinels(emailsCleaned, sentinels).slice(0, maxLen);
+}
+
+function redactBoundedMetadataString(text: string, maxLen: number, sentinels: readonly string[] = []): string {
+  const scrubbed = redactProseString(text, Math.max(maxLen, text.length), sentinels);
+  const withoutPartialJwt = scrubbed.includes("eyJ")
+    ? scrubbed.replace(TRUNCATED_JWT_GLOBAL, "[redacted-token]")
+    : scrubbed;
+  return withoutPartialJwt.trim().slice(0, maxLen);
 }
 
 function redactGcmSignals<T extends { gcs?: string }>(signals: readonly T[]): T[] {
@@ -346,6 +361,21 @@ function redactArm(arm: ScanArmV3, sentinels: readonly string[] = []): ScanArmV3
       },
       verification: {
         ...arm.consent.verification,
+        tcf: {
+          ...arm.consent.verification.tcf,
+          eventStatus:
+            typeof arm.consent.verification.tcf.eventStatus === "string"
+              ? redactBoundedMetadataString(arm.consent.verification.tcf.eventStatus, 64, sentinels) || null
+              : null
+        },
+        gpp: {
+          ...arm.consent.verification.gpp,
+          applicableSections: Array.isArray(arm.consent.verification.gpp.applicableSections)
+            ? arm.consent.verification.gpp.applicableSections
+                .filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0)
+                .slice(0, 64)
+            : []
+        },
         googleConsentMode: redactGcmSignals(arm.consent.verification.googleConsentMode)
       }
     },
@@ -353,6 +383,10 @@ function redactArm(arm: ScanArmV3, sentinels: readonly string[] = []): ScanArmV3
       ? {
           ...arm.policy,
           url: redactUrlV3(arm.policy.url, sentinels),
+          language:
+            typeof arm.policy.language === "string"
+              ? redactBoundedMetadataString(arm.policy.language, 32, sentinels) || null
+              : null,
           claims: arm.policy.claims.map((c) => ({
             ...c,
             quote: redactProseString(c.quote, 220, sentinels)

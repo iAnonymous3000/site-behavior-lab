@@ -441,14 +441,23 @@ function withoutXmlComments(graphml: string): string {
   for (;;) {
     const open = graphml.indexOf(OPEN, cursor);
     if (open < 0) break;
+    if (graphml.startsWith("<!-->", open) || graphml.startsWith("<!--->", open)) {
+      throw new Error(PAGEGRAPH_MALFORMED_COMMENT_REFUSAL);
+    }
     const close = graphml.indexOf(CLOSE, open + OPEN.length);
     if (close < 0) throw new Error(PAGEGRAPH_MALFORMED_COMMENT_REFUSAL);
+    const body = graphml.slice(open + OPEN.length, close);
+    if (body.includes("--") || body.endsWith("-")) {
+      throw new Error(PAGEGRAPH_MALFORMED_COMMENT_REFUSAL);
+    }
     kept.push(graphml.slice(cursor, open));
     cursor = close + CLOSE.length;
   }
   kept.push(graphml.slice(cursor));
   const markup = kept.join("");
-  if (markup.includes(OPEN)) throw new Error(PAGEGRAPH_MALFORMED_COMMENT_REFUSAL);
+  if (markup.includes(OPEN) || markup.includes(CLOSE)) {
+    throw new Error(PAGEGRAPH_MALFORMED_COMMENT_REFUSAL);
+  }
   return markup;
 }
 
