@@ -1010,24 +1010,26 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
     .map((line) => line.replace(/^ {10}/, ""))
     .join("\n");
 
-  const runProbe = (statsPayload: unknown, bodyDelayMs = 0) => {
+  const runProbe = (statsPayload: unknown, streamAdvanceMs = 0) => {
     const reportId = "20261204-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const harness = `
       const statsPayload = ${JSON.stringify(statsPayload)};
-      const bodyDelayMs = ${bodyDelayMs};
+      const streamAdvanceMs = ${streamAdvanceMs};
       const reportId = ${JSON.stringify(reportId)};
-      function delayedResponse(bodyBytes, contentType) {
+      let virtualClockMs = 1_000;
+      Date.now = () => virtualClockMs;
+      function streamedResponse(bodyBytes, contentType) {
+        let sent = false;
         const stream = new ReadableStream({
-          start(controller) {
-            if (bodyDelayMs > 0) {
-              setTimeout(() => {
-                controller.enqueue(bodyBytes);
-                controller.close();
-              }, bodyDelayMs);
-            } else {
-              controller.enqueue(bodyBytes);
+          pull(controller) {
+            if (sent) {
               controller.close();
+              return;
             }
+            sent = true;
+            virtualClockMs += streamAdvanceMs;
+            controller.enqueue(bodyBytes);
+            controller.close();
           }
         });
         return new Response(stream, { status: 200, headers: { "content-type": contentType } });
@@ -1035,22 +1037,22 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
       globalThis.fetch = async (url) => {
         const u = String(url);
         if (u.endsWith("/api/v3/corpus?view=stats")) {
-          return delayedResponse(new TextEncoder().encode(JSON.stringify(statsPayload)), "application/json");
+          return streamedResponse(new TextEncoder().encode(JSON.stringify(statsPayload)), "application/json");
         }
         if (u.endsWith("/api/v3/corpus?limit=1")) {
-          return delayedResponse(
+          return streamedResponse(
             new TextEncoder().encode(JSON.stringify({ ok: true, items: [{ reportId }] })),
             "application/json"
           );
         }
         if (u.endsWith("/api/v3/reports/" + reportId)) {
-          return delayedResponse(
+          return streamedResponse(
             new TextEncoder().encode(JSON.stringify({ schemaVersion: 3, reportId })),
             "application/json"
           );
         }
         if (u.endsWith("/api/v3/reports/" + reportId + "/pdf")) {
-          return delayedResponse(new TextEncoder().encode("%PDF-1.7\\nTEST\\n"), "application/pdf");
+          return streamedResponse(new TextEncoder().encode("%PDF-1.7\\nTEST\\n"), "application/pdf");
         }
         return new Response("not found", { status: 404 });
       };
@@ -1078,11 +1080,11 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
     );
   }
 
-  const delayed = runProbe({ ok: true, stats: { distinctSites: 17 } }, 120);
-  assert.equal(delayed.status, 0, delayed.stderr);
-  const match = delayed.stdout.match(/stats (\d+)ms, report (\d+)ms, pdf (\d+)ms/);
-  assert.ok(match, `unexpected probe stdout: ${delayed.stdout}`);
-  assert.ok(Number(match[1]) >= 100, `stats read latency must include body delay, got ${match[1]}ms`);
-  assert.ok(Number(match[2]) >= 100, `report read latency must include body delay, got ${match[2]}ms`);
-  assert.ok(Number(match[3]) >= 100, `pdf read latency must include body delay, got ${match[3]}ms`);
+  const streamed = runProbe({ ok: true, stats: { distinctSites: 17 } }, 120);
+  assert.equal(streamed.status, 0, streamed.stderr);
+  const match = streamed.stdout.match(/stats (\d+)ms, report (\d+)ms, pdf (\d+)ms/);
+  assert.ok(match, `unexpected probe stdout: ${streamed.stdout}`);
+  assert.equal(Number(match[1]), 120, `stats read latency must include body stream time, got ${match[1]}ms`);
+  assert.equal(Number(match[2]), 120, `report read latency must include body stream time, got ${match[2]}ms`);
+  assert.equal(Number(match[3]), 120, `pdf read latency must include body stream time, got ${match[3]}ms`);
 });
