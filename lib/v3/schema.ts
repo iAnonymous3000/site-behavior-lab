@@ -957,6 +957,33 @@ export function validateScanReportV3(value: unknown): string[] {
   return issues;
 }
 
+const VALID_DEVICES_V3 = new Set<string>(["desktop", "mobile"]);
+const VALID_SHIELDS_MODES_V3 = new Set<string>(["off", "standard", "aggressive"]);
+const VALID_CONSENT_MODES_V3 = new Set<string>(["observe", "accept-all", "reject-all"]);
+const REQUIRED_SUMMARY_NUMBER_FIELDS_V3 = [
+  "totalRequests",
+  "thirdPartyRequests",
+  "thirdPartyDomains",
+  "trackingRequests",
+  "shieldsMatchedRequests",
+  "shieldsBlockedStandard",
+  "shieldsBlockedAggressive",
+  "distinctEntities",
+  "distinctParentOrgs",
+  "cookiesTotal",
+  "thirdPartyCookies",
+  "longLivedCookies",
+  "partitionedCookies",
+  "storageKeysTotal",
+  "websocketsTotal",
+  "serviceWorkersTotal",
+  "beaconPlatforms",
+  "serverSideTaggingEndpoints",
+  "cnameCloaksCount",
+  "fingerprintKindsCount",
+  "keystrokeLeaksCount"
+] as const;
+
 function validateArm(
   value: unknown,
   prefix: string,
@@ -970,6 +997,28 @@ function validateArm(
   const arm = value as Partial<ScanArmV3>;
   const issues: string[] = [];
   if (typeof arm.armId !== "string" || !arm.armId) issues.push(`${prefix}.armId is required`);
+  if (!arm.conditions || typeof arm.conditions !== "object" || Array.isArray(arm.conditions)) {
+    issues.push(`${prefix}.conditions is required`);
+  } else {
+    const cond = arm.conditions as Partial<ArmConditionsV3>;
+    if (typeof cond.device !== "string" || !VALID_DEVICES_V3.has(cond.device)) {
+      issues.push(`${prefix}.conditions.device must be "desktop" or "mobile"`);
+    }
+    if (typeof cond.gpcEnabled !== "boolean") {
+      issues.push(`${prefix}.conditions.gpcEnabled must be a boolean`);
+    }
+    if (typeof cond.shieldsMode !== "string" || !VALID_SHIELDS_MODES_V3.has(cond.shieldsMode)) {
+      issues.push(`${prefix}.conditions.shieldsMode must be "off", "standard", or "aggressive"`);
+    }
+    if (typeof cond.consentMode !== "string" || !VALID_CONSENT_MODES_V3.has(cond.consentMode)) {
+      issues.push(`${prefix}.conditions.consentMode must be "observe", "accept-all", or "reject-all"`);
+    }
+    for (const flag of ["scrollCheck", "activeInputProbe", "policyCheck"] as const) {
+      if (typeof cond[flag] !== "boolean") {
+        issues.push(`${prefix}.conditions.${flag} must be a boolean`);
+      }
+    }
+  }
   if (typeof arm.loadOutcome !== "string" || !VALID_LOAD_OUTCOMES.has(arm.loadOutcome)) {
     issues.push(`${prefix}.loadOutcome must be one of: ${LOAD_OUTCOMES_V3.join(", ")}`);
   }
@@ -1032,7 +1081,20 @@ function validateArm(
     );
   }
   if (!Array.isArray(arm.phases)) issues.push(`${prefix}.phases must be an array`);
-  if (!arm.summary || typeof arm.summary !== "object") issues.push(`${prefix}.summary is required`);
+  if (!arm.summary || typeof arm.summary !== "object" || Array.isArray(arm.summary)) {
+    issues.push(`${prefix}.summary is required`);
+  } else {
+    const summary = arm.summary as Partial<ArmSummaryV3>;
+    for (const field of REQUIRED_SUMMARY_NUMBER_FIELDS_V3) {
+      const value = summary[field];
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+        issues.push(`${prefix}.summary.${field} must be a non-negative finite number`);
+      }
+    }
+    if (!Array.isArray(summary.topEntities)) {
+      issues.push(`${prefix}.summary.topEntities must be an array`);
+    }
+  }
   return issues;
 }
 

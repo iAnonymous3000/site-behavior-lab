@@ -873,3 +873,61 @@ test("sbl diff refuses a --format value it cannot write, in the scan command's w
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("sbl verify rejects reports missing leadArm.conditions or required summary counters with field-specific issues", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-verify-required-fields-"));
+  try {
+    const base = makeFixtureReport({
+      reportId: "20261209-f1000000000000000000000000000001",
+      domain: "shop.example",
+      thirdPartyDomains: 4,
+      darkPatternScore: 0
+    });
+
+    const missingConditions = structuredClone(base) as unknown as Record<string, Record<string, unknown>>;
+    delete missingConditions.leadArm.conditions;
+    const missingConditionsPath = path.join(dir, "missing-conditions.json");
+    await writeFile(missingConditionsPath, JSON.stringify(missingConditions), "utf8");
+
+    const missingSummaryField = structuredClone(base) as unknown as {
+      leadArm: { summary: Record<string, unknown> };
+    };
+    delete missingSummaryField.leadArm.summary.thirdPartyDomains;
+    const missingSummaryPath = path.join(dir, "missing-summary-field.json");
+    await writeFile(missingSummaryPath, JSON.stringify(missingSummaryField), "utf8");
+
+    const runVerify = async (filePath: string) => {
+      let stdout = "";
+      let stderr = "";
+      const code = await runSblCli(["verify", filePath, "--json"], {
+        stdout: (s) => {
+          stdout += s;
+        },
+        stderr: (s) => {
+          stderr += s;
+        }
+      });
+      return { code, stdout, stderr };
+    };
+
+    const resConditions = await runVerify(missingConditionsPath);
+    assert.equal(resConditions.code, 2);
+    const parsedConditions = JSON.parse(resConditions.stdout) as { ok: boolean; issues: string[] };
+    assert.equal(parsedConditions.ok, false);
+    assert.ok(
+      parsedConditions.issues.some((issue) => issue.includes("leadArm.conditions")),
+      `expected leadArm.conditions issue, got: ${parsedConditions.issues.join("; ")}`
+    );
+
+    const resSummary = await runVerify(missingSummaryPath);
+    assert.equal(resSummary.code, 2);
+    const parsedSummary = JSON.parse(resSummary.stdout) as { ok: boolean; issues: string[] };
+    assert.equal(parsedSummary.ok, false);
+    assert.ok(
+      parsedSummary.issues.some((issue) => issue.includes("leadArm.summary.thirdPartyDomains")),
+      `expected leadArm.summary.thirdPartyDomains issue, got: ${parsedSummary.issues.join("; ")}`
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
