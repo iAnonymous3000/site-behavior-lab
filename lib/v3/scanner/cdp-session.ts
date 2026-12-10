@@ -189,6 +189,7 @@ export class CdpSessionCollectorV3 {
   private nextWsSeq = 1;
   private omittedRequests = 0;
   private omittedWebSockets = 0;
+  private omittedActiveInputWsFrames = 0;
   private retainedPostDataBytes = 0;
 
   private readonly requestsByCdpId = new Map<string, MutableRequest>();
@@ -197,6 +198,7 @@ export class CdpSessionCollectorV3 {
   private readonly pendingRouteBlocks: Array<{ url: string; method?: string }> = [];
   private readonly websocketsById = new Map<string, MutableWebSocket>();
   private readonly wsKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
+  private readonly wsActiveInputKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
   private readonly redirectHopKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
   private readonly swScopeByRegistrationId = new Map<string, string>();
   private readonly serviceWorkers = new Map<string, ServiceWorkerRecordV3>();
@@ -237,6 +239,9 @@ export class CdpSessionCollectorV3 {
       ws.thirdParty = ws.registrableDomain !== this.firstPartyReg;
     }
     for (const cand of this.wsKeystrokeCandidates) {
+      cand.thirdParty = cand.registrableDomain !== this.firstPartyReg;
+    }
+    for (const cand of this.wsActiveInputKeystrokeCandidates) {
       cand.thirdParty = cand.registrableDomain !== this.firstPartyReg;
     }
     for (const cand of this.redirectHopKeystrokeCandidates) {
@@ -378,6 +383,10 @@ export class CdpSessionCollectorV3 {
 
   getOmittedWebSocketCount(): number {
     return this.omittedWebSockets;
+  }
+
+  getOmittedActiveInputWsFrameCount(): number {
+    return this.omittedActiveInputWsFrames;
   }
 
   getObservedWorkerCount(): number {
@@ -910,11 +919,27 @@ export class CdpSessionCollectorV3 {
     if (!ws) return;
     const resp = params.response as Record<string, unknown> | undefined;
     const payload = typeof resp?.payloadData === "string" ? resp.payloadData : "";
-    const bytes = Buffer.byteLength(payload, "utf8");
+    const bytes = measureWebSocketPayloadBytes(payload, resp?.opcode);
     if (dir === "sent") {
       ws.framesSent += 1;
       ws.bytesSent += bytes;
-      if (payload && this.wsKeystrokeCandidates.length < 200) {
+      if (this.currentPhase === "active-input") {
+        if (payload) {
+          if (this.wsActiveInputKeystrokeCandidates.length < 200) {
+            this.wsActiveInputKeystrokeCandidates.push({
+              domain: ws.domain,
+              registrableDomain: ws.registrableDomain,
+              thirdParty: ws.thirdParty,
+              url: ws.rawUrl,
+              body: payload.slice(0, MAX_TRANSIENT_BODY_CHARS),
+              isWebSocketFrame: true,
+              phase: this.currentPhase
+            });
+          } else {
+            this.omittedActiveInputWsFrames += 1;
+          }
+        }
+      } else if (payload && this.wsKeystrokeCandidates.length < 200) {
         this.wsKeystrokeCandidates.push({
           domain: ws.domain,
           registrableDomain: ws.registrableDomain,
@@ -1031,7 +1056,12 @@ export class CdpSessionCollectorV3 {
         isWebSocketFrame: false,
         phase: entry.phase
       }));
-    return [...httpCandidates, ...this.redirectHopKeystrokeCandidates, ...this.wsKeystrokeCandidates];
+    return [
+      ...httpCandidates,
+      ...this.redirectHopKeystrokeCandidates,
+      ...this.wsKeystrokeCandidates,
+      ...this.wsActiveInputKeystrokeCandidates
+    ];
   }
 
   buildWebSockets(): WebSocketRecordV3[] {
@@ -1068,8 +1098,13 @@ export class CdpSessionCollectorV3 {
     const storage: StorageRecordV3[] = [];
     let omittedStorage = 0;
     const frameOrigins = new Set<string>();
+    const seenStorageKeys = new Set<string>();
+    const seenOmissionPartitions = new Set<string>();
 
-    const pushStorage = (rec: StorageRecordV3) => {
+    const pushStorage = (rec: StorageRecordV3, partitionKey: string) => {
+      const dedupKey = `${partitionKey}|${rec.area}|${rec.keyOrStore}`;
+      if (seenStorageKeys.has(dedupKey)) return;
+      seenStorageKeys.add(dedupKey);
       if (storage.length >= MAX_V3_STORAGE) {
         omittedStorage += 1;
         return;
@@ -1077,8 +1112,28 @@ export class CdpSessionCollectorV3 {
       storage.push(rec);
     };
 
+    const resolveFramePartitionKey = (frame: ReturnType<Page["frames"]>[number], origin: string): string => {
+      let hasCrossSiteAncestor = false;
+      try {
+        let parent = typeof frame.parentFrame === "function" ? frame.parentFrame() : null;
+        while (parent) {
+          const pHost = safeHostname(parent.url());
+          if (pHost && partyKey(pHost).toLowerCase() !== this.firstPartyReg) {
+            hasCrossSiteAncestor = true;
+            break;
+          }
+          parent = typeof parent.parentFrame === "function" ? parent.parentFrame() : null;
+        }
+      } catch {
+        // Detached parent frame
+      }
+      return `${origin}|${hasCrossSiteAncestor ? "cross-site-ancestor" : "same-site"}`;
+    };
+
     // 1. Read frame telemetry + localStorage/sessionStorage across main frame + accessible iframes
-    for (const frame of this.page.frames()) {
+    const frames = this.page.frames();
+    for (let frameIdx = 0; frameIdx < frames.length; frameIdx += 1) {
+      const frame = frames[frameIdx];
       const frameUrl = frame.url();
       if (!frameUrl.startsWith("http://") && !frameUrl.startsWith("https://")) continue;
       let origin: string;
@@ -1094,6 +1149,7 @@ export class CdpSessionCollectorV3 {
       const reg = partyKey(host).toLowerCase();
       const thirdParty = reg !== this.firstPartyReg;
       const entity = attributeDomainV3(host, { registrableDomain: reg });
+      const partitionKey = resolveFramePartitionKey(frame, origin);
 
       try {
         const snapshot = await raceTimeout(
@@ -1102,28 +1158,38 @@ export class CdpSessionCollectorV3 {
               const fp = (globalThis as Record<string, unknown>)[key] as RawFingerprintSnapshotV3 | undefined;
               const local: { key: string; bytes: number }[] = [];
               const session: { key: string; bytes: number }[] = [];
+              let localOmitted = 0;
+              let sessionOmitted = 0;
               try {
-                for (let i = 0; i < Math.min(window.localStorage.length, 200); i++) {
+                const totalLocal = window.localStorage.length;
+                const localLimit = Math.min(totalLocal, 200);
+                for (let i = 0; i < localLimit; i++) {
                   const k = window.localStorage.key(i);
                   if (k !== null) {
                     const v = window.localStorage.getItem(k) ?? "";
                     local.push({ key: k, bytes: v.length });
                   }
                 }
+                if (totalLocal > 200) localOmitted = totalLocal - 200;
               } catch {}
               try {
-                for (let i = 0; i < Math.min(window.sessionStorage.length, 200); i++) {
+                const totalSession = window.sessionStorage.length;
+                const sessionLimit = Math.min(totalSession, 200);
+                for (let i = 0; i < sessionLimit; i++) {
                   const k = window.sessionStorage.key(i);
                   if (k !== null) {
                     const v = window.sessionStorage.getItem(k) ?? "";
                     session.push({ key: k, bytes: v.length });
                   }
                 }
+                if (totalSession > 200) sessionOmitted = totalSession - 200;
               } catch {}
               return {
                 fp: fp ?? { events: [], jsCookieNames: [], droppedEvents: 0 },
                 local,
-                session
+                session,
+                localOmitted,
+                sessionOmitted
               };
             },
             FINGERPRINT_V3_GLOBAL_KEY
@@ -1133,32 +1199,58 @@ export class CdpSessionCollectorV3 {
         );
         if (!snapshot) continue;
 
-        fingerprintEvents.push(...snapshot.fp.events);
+        for (const ev of snapshot.fp.events) {
+          if (ev.detail && ev.detail.cid !== undefined && ev.detail.ctx === undefined) {
+            fingerprintEvents.push({ ...ev, detail: { ...ev.detail, ctx: `frame:${frameIdx}` } });
+          } else {
+            fingerprintEvents.push(ev);
+          }
+        }
         droppedFingerprintEvents += snapshot.fp.droppedEvents;
         for (const name of snapshot.fp.jsCookieNames) jsCookieNames.add(name);
         for (const item of snapshot.local) {
-          pushStorage({
-            origin,
-            domain: host,
-            thirdParty,
-            area: "localStorage",
-            keyOrStore: item.key,
-            valueBytes: item.bytes,
-            phase: this.firstSeenStoragePhase.get(`${origin}|localStorage|${item.key}`) ?? this.currentPhase,
-            entity
-          });
+          pushStorage(
+            {
+              origin,
+              domain: host,
+              thirdParty,
+              area: "localStorage",
+              keyOrStore: item.key,
+              valueBytes: item.bytes,
+              phase: this.firstSeenStoragePhase.get(`${origin}|localStorage|${item.key}`) ?? this.currentPhase,
+              entity
+            },
+            partitionKey
+          );
+        }
+        if (typeof snapshot.localOmitted === "number" && snapshot.localOmitted > 0) {
+          const omitKey = `${partitionKey}|localStorage`;
+          if (!seenOmissionPartitions.has(omitKey)) {
+            seenOmissionPartitions.add(omitKey);
+            omittedStorage += snapshot.localOmitted;
+          }
         }
         for (const item of snapshot.session) {
-          pushStorage({
-            origin,
-            domain: host,
-            thirdParty,
-            area: "sessionStorage",
-            keyOrStore: item.key,
-            valueBytes: item.bytes,
-            phase: this.firstSeenStoragePhase.get(`${origin}|sessionStorage|${item.key}`) ?? this.currentPhase,
-            entity
-          });
+          pushStorage(
+            {
+              origin,
+              domain: host,
+              thirdParty,
+              area: "sessionStorage",
+              keyOrStore: item.key,
+              valueBytes: item.bytes,
+              phase: this.firstSeenStoragePhase.get(`${origin}|sessionStorage|${item.key}`) ?? this.currentPhase,
+              entity
+            },
+            partitionKey
+          );
+        }
+        if (typeof snapshot.sessionOmitted === "number" && snapshot.sessionOmitted > 0) {
+          const omitKey = `${partitionKey}|sessionStorage`;
+          if (!seenOmissionPartitions.has(omitKey)) {
+            seenOmissionPartitions.add(omitKey);
+            omittedStorage += snapshot.sessionOmitted;
+          }
         }
       } catch {
         // Cross-origin frame detached or navigation in progress
@@ -1167,7 +1259,8 @@ export class CdpSessionCollectorV3 {
 
     // 1b. Read dedicated worker & service worker fingerprint telemetry via Playwright's worker API
     const allWorkers = [...this.page.workers(), ...this.context.serviceWorkers()];
-    for (const worker of allWorkers) {
+    for (let workerIdx = 0; workerIdx < allWorkers.length; workerIdx += 1) {
+      const worker = allWorkers[workerIdx];
       try {
         const wSnap = await raceTimeout(
           worker.evaluate(
@@ -1178,7 +1271,13 @@ export class CdpSessionCollectorV3 {
           undefined
         );
         if (wSnap?.events?.length) {
-          fingerprintEvents.push(...wSnap.events);
+          for (const ev of wSnap.events) {
+            if (ev.detail && ev.detail.cid !== undefined && ev.detail.ctx === undefined) {
+              fingerprintEvents.push({ ...ev, detail: { ...ev.detail, ctx: `worker:${workerIdx}` } });
+            } else {
+              fingerprintEvents.push(ev);
+            }
+          }
           droppedFingerprintEvents += wSnap.droppedEvents ?? 0;
         }
       } catch {}
@@ -1201,17 +1300,24 @@ export class CdpSessionCollectorV3 {
             2_500,
             null
           );
-          for (const dbName of (idb?.databaseNames ?? []).slice(0, 50)) {
-            pushStorage({
-              origin,
-              domain: host,
-              thirdParty,
-              area: "indexedDB",
-              keyOrStore: dbName,
-              valueBytes: 0,
-              phase: this.currentPhase,
-              entity
-            });
+          const dbNames = idb?.databaseNames ?? [];
+          if (dbNames.length > 50) {
+            omittedStorage += dbNames.length - 50;
+          }
+          for (const dbName of dbNames.slice(0, 50)) {
+            pushStorage(
+              {
+                origin,
+                domain: host,
+                thirdParty,
+                area: "indexedDB",
+                keyOrStore: dbName,
+                valueBytes: 0,
+                phase: this.currentPhase,
+                entity
+              },
+              origin
+            );
           }
         } catch {
           // IndexedDB query unsupported or origin closed
@@ -1225,18 +1331,26 @@ export class CdpSessionCollectorV3 {
             2_500,
             null
           );
-          for (const cache of (caches?.caches ?? []).slice(0, 50)) {
-            if (!cache.cacheName) continue;
-            pushStorage({
-              origin,
-              domain: host,
-              thirdParty,
-              area: "cacheStorage",
-              keyOrStore: cache.cacheName,
-              valueBytes: 0,
-              phase: this.currentPhase,
-              entity
-            });
+          const cacheNames = (caches?.caches ?? [])
+            .map((c) => c.cacheName)
+            .filter((name): name is string => typeof name === "string" && name.length > 0);
+          if (cacheNames.length > 50) {
+            omittedStorage += cacheNames.length - 50;
+          }
+          for (const cacheName of cacheNames.slice(0, 50)) {
+            pushStorage(
+              {
+                origin,
+                domain: host,
+                thirdParty,
+                area: "cacheStorage",
+                keyOrStore: cacheName,
+                valueBytes: 0,
+                phase: this.currentPhase,
+                entity
+              },
+              origin
+            );
           }
         } catch {
           // CacheStorage query unsupported
@@ -1400,6 +1514,17 @@ function raceTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
 }
 
 // --- Pure helper utilities --------------------------------------------------
+
+function measureWebSocketPayloadBytes(payload: string, opcode: unknown): number {
+  if (!payload) return 0;
+  if (opcode === 2) {
+    // CDP delivers binary WebSocket frames (opcode 2) base64-encoded.
+    const stripped = payload.replace(/\s+/g, "");
+    const padding = stripped.endsWith("==") ? 2 : stripped.endsWith("=") ? 1 : 0;
+    return Math.max(0, Math.floor((stripped.length * 3) / 4) - padding);
+  }
+  return Buffer.byteLength(payload, "utf8");
+}
 
 function safeHostname(url: string): string {
   try {

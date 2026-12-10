@@ -1120,6 +1120,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     // Typing test transmission detection across HTTP URL/body/gzip/beacon + WebSocket frames + CNAME cloaks
+    const omittedActiveInputWs = collector.getOmittedActiveInputWsFrameCount();
+    if (fieldsTyped > 0 && omittedActiveInputWs > 0 && probes.keystrokes.status !== "unavailable") {
+      probes.keystrokes = {
+        status: "partial",
+        reason: probes.keystrokes.reason ?? "websocket-frame-cap-reached",
+        omittedCount: (probes.keystrokes.omittedCount ?? 0) + omittedActiveInputWs
+      };
+    }
     const keystrokeLeaks = (() => {
       if (typedFrames.length === 0 || fieldsTyped === 0) return [];
       const candidates = collector.buildKeystrokeCandidates();

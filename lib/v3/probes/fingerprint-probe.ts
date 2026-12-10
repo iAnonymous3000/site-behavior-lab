@@ -101,7 +101,11 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       } catch {}
     }
 
-    // 1. Canvas & OffscreenCanvas (per-canvas identity + distinct char count for exact script attribution)
+    // 1. Canvas & OffscreenCanvas (per-canvas identity + per-context namespace for exact script attribution)
+    const canvasContextId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : Math.random().toString(36).slice(2) + "_" + Date.now().toString(36);
     const canvasMetaMap = new WeakMap();
     let nextCanvasId = 1;
     function getCanvasMeta(canvasObj) {
@@ -122,6 +126,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
         meta.chars.add(str[i]);
       }
       return {
+        ctx: canvasContextId,
         cid: meta.id,
         w: (canvasObj && canvasObj.width) || 0,
         h: (canvasObj && canvasObj.height) || 0,
@@ -132,6 +137,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     function recordCanvasRead(canvasObj, w, h) {
       const meta = getCanvasMeta(canvasObj);
       return {
+        ctx: canvasContextId,
         cid: meta.id,
         w: w || 0,
         h: h || 0,
@@ -356,23 +362,29 @@ export function mergeReferenceFingerprintDetectionsV3(
         "offscreenCanvas.convertToBlob",
         "offscreen2d.getImageData"
       ]);
-      const qualifiedCids = new Set<number>();
+      const canvasScopeKey = (e: RawFingerprintEventV3): string | null => {
+        const cid = e.detail?.cid;
+        if (cid === undefined || cid === null || cid === 0 || cid === "") return null;
+        const ctx = typeof e.detail?.ctx === "string" && e.detail.ctx.length > 0 ? e.detail.ctx : "";
+        return `${e.realm}|${ctx}|${String(cid)}`;
+      };
+      const qualifiedCanvasKeys = new Set<string>();
       for (const e of rawEvents) {
         if (!CANVAS_READ_APIS.has(e.api)) continue;
-        const cid = Number(e.detail?.cid ?? 0);
+        const scopeKey = canvasScopeKey(e);
         const w = Number(e.detail?.w ?? 0);
         const h = Number(e.detail?.h ?? 0);
         const distinct = Number(e.detail?.distinct ?? 0);
         const textWrites = Number(e.detail?.textWrites ?? 0);
-        if (cid > 0 && w >= 16 && h >= 16 && distinct >= 10 && textWrites >= 1) {
-          qualifiedCids.add(cid);
+        if (scopeKey && w >= 16 && h >= 16 && distinct >= 10 && textWrites >= 1) {
+          qualifiedCanvasKeys.add(scopeKey);
         }
       }
       const matched =
-        qualifiedCids.size > 0
+        qualifiedCanvasKeys.size > 0
           ? rawEvents.filter((e) => {
-              const cid = Number(e.detail?.cid ?? 0);
-              return cid > 0 && qualifiedCids.has(cid);
+              const scopeKey = canvasScopeKey(e);
+              return scopeKey !== null && qualifiedCanvasKeys.has(scopeKey);
             })
           : [];
       const meta = collectRawEventMeta(matched);

@@ -3738,3 +3738,195 @@ test("cookie read failures report cookieReadSucceeded=false and missing CDP Same
   assert.equal(okCollected.cookies.find((c) => c.name === "no_samesite")?.sameSite, "Unspecified");
   assert.equal(okCollected.cookies.find((c) => c.name === "explicit_none")?.sameSite, "None");
 });
+
+test("canvas attribution never crosses unrelated execution contexts with colliding numeric IDs (#310)", () => {
+  const detections = mergeReferenceFingerprintDetectionsV3(
+    [
+      {
+        kind: "canvas-fingerprinting",
+        heuristic: "openwpm-canvas-v1",
+        count: 1,
+        evidence: {
+          readApis: ["canvas.toDataURL"],
+          maxCanvasWidth: 200,
+          maxCanvasHeight: 50,
+          maxDistinctTextCharacters: 18,
+          maxTextWriteCalls: 2
+        }
+      }
+    ],
+    [
+      {
+        api: "canvas2d.fillText",
+        realm: "main",
+        scriptDomain: "tracker.example",
+        detail: { cid: 1, w: 200, h: 50, distinct: 18 }
+      },
+      {
+        api: "canvas.toDataURL",
+        realm: "main",
+        scriptDomain: "tracker.example",
+        detail: { cid: 1, w: 200, h: 50, distinct: 18, textWrites: 2 }
+      },
+      {
+        api: "canvas2d.fillText",
+        realm: "iframe",
+        scriptDomain: "benign-publisher.example",
+        detail: { cid: 1, w: 120, h: 30, distinct: 4 }
+      },
+      {
+        api: "canvas2d.fillText",
+        realm: "main",
+        scriptDomain: "benign-other-ctx.example",
+        detail: { ctx: "ctx-b", cid: 1, w: 120, h: 30, distinct: 4 }
+      }
+    ]
+  );
+  assert.equal(detections.length, 1);
+  assert.deepEqual(detections[0].scriptDomains, ["tracker.example"]);
+  assert.deepEqual(detections[0].realms, ["main"]);
+});
+
+test("storage collection tracks per-origin caps as omissions and deduplicates same-origin frames while retaining distinct partitions", async () => {
+  const makeFakeFrame = (
+    url: string,
+    local: Array<{ key: string; bytes: number }>,
+    localOmitted: number,
+    parent: unknown = null
+  ) => ({
+    url: () => url,
+    parentFrame: () => parent,
+    evaluate: async () => ({
+      fp: { events: [], jsCookieNames: [], droppedEvents: 0 },
+      local,
+      session: [],
+      localOmitted,
+      sessionOmitted: 0
+    })
+  });
+
+  const mainFrame = makeFakeFrame(
+    "https://shop.example/",
+    Array.from({ length: 200 }, (_, i) => ({ key: `k${i}`, bytes: 4 })),
+    31,
+    null
+  );
+  const sameOriginChild1 = makeFakeFrame("https://shop.example/frame-1", [{ key: "k0", bytes: 4 }], 31, mainFrame);
+  const sameOriginChild2 = makeFakeFrame("https://shop.example/frame-2", [{ key: "k0", bytes: 4 }], 31, mainFrame);
+  const crossOriginHost = makeFakeFrame("https://embed.other.example/", [], 0, mainFrame);
+  // Same-origin frame nested inside a cross-site ancestor lives in a distinct storage partition.
+  const partitionedChild = makeFakeFrame("https://shop.example/nested", [{ key: "k0", bytes: 4 }], 0, crossOriginHost);
+
+  const fakeCdp = {
+    on() {},
+    async send(method: string, params?: Record<string, unknown>) {
+      if (method === "IndexedDB.requestDatabaseNames" && params?.securityOrigin === "https://shop.example") {
+        return { databaseNames: Array.from({ length: 53 }, (_, i) => `db-${i}`) };
+      }
+      if (method === "CacheStorage.requestCacheNames" && params?.securityOrigin === "https://shop.example") {
+        return { caches: Array.from({ length: 52 }, (_, i) => ({ cacheName: `cache-${i}` })) };
+      }
+      if (method === "Storage.getCookies") return { cookies: [] };
+      return {};
+    },
+    async detach() {}
+  };
+  const fakePage = {
+    url: () => "https://shop.example/",
+    workers: () => [],
+    frames: () => [mainFrame, sameOriginChild1, sameOriginChild2, crossOriginHost, partitionedChild],
+    on() {}
+  } as unknown as Page;
+  const fakeContext = {
+    serviceWorkers: () => [],
+    on() {},
+    cookies: async () => [],
+    newCDPSession: async () => fakeCdp
+  } as unknown as BrowserContext;
+  const collector = new CdpSessionCollectorV3({
+    page: fakePage,
+    context: fakeContext,
+    firstPartyHost: "shop.example",
+    shieldsMode: "off",
+    adblockEngine: null,
+    startedAtEpochMs: Date.now()
+  });
+  assert.equal(await collector.attach(), true);
+  const collected = await collector.collectStorageCookiesAndTelemetry();
+  const localRows = collected.storage.filter((s) => s.area === "localStorage" && s.keyOrStore === "k0");
+  assert.equal(localRows.length, 2, "same-origin frames deduplicate while distinct cross-site partition is retained");
+  assert.equal(
+    collected.omittedStorage,
+    31 + 3 + 2,
+    "per-origin localStorage (31), IndexedDB (3), and CacheStorage (2) overflows must all count toward omittedStorage without tripling across same-origin frames"
+  );
+});
+
+test("busy WebSockets before typing do not exhaust active-input typing coverage and binary frames count decoded bytes", async () => {
+  const handlers = new Map<string, (params: Record<string, unknown>) => void>();
+  const fakeCdp = {
+    on(event: string, fn: (params: Record<string, unknown>) => void) {
+      handlers.set(event, fn);
+    },
+    async send() {
+      return {};
+    },
+    async detach() {}
+  };
+  const fakePage = { url: () => "https://shop.example/", workers: () => [], frames: () => [], on() {} } as unknown as Page;
+  const fakeContext = {
+    serviceWorkers: () => [],
+    on() {},
+    cookies: async () => [],
+    newCDPSession: async () => fakeCdp
+  } as unknown as BrowserContext;
+  const collector = new CdpSessionCollectorV3({
+    page: fakePage,
+    context: fakeContext,
+    firstPartyHost: "shop.example",
+    shieldsMode: "off",
+    adblockEngine: null,
+    startedAtEpochMs: Date.now()
+  });
+  assert.equal(await collector.attach(), true);
+
+  handlers.get("Network.webSocketCreated")!({
+    requestId: "ws-1",
+    url: "wss://ws.tracker.example/stream"
+  });
+  // 200 ordinary text frames before typing must not starve active-input capture.
+  for (let i = 0; i < 200; i += 1) {
+    handlers.get("Network.webSocketFrameSent")!({
+      requestId: "ws-1",
+      response: { opcode: 1, payloadData: `hb-${i}` }
+    });
+  }
+  // 4-byte binary frame (base64 "AQIDBA==" = 8 chars -> 4 decoded bytes).
+  handlers.get("Network.webSocketFrameReceived")!({
+    requestId: "ws-1",
+    response: { opcode: 2, payloadData: "AQIDBA==" }
+  });
+
+  collector.setPhase("active-input");
+  const canary = createKeystrokeCanaryV3();
+  handlers.get("Network.webSocketFrameSent")!({
+    requestId: "ws-1",
+    response: { opcode: 1, payloadData: `typed=${canary}` }
+  });
+  // Overflow active-input buffer past 200 to verify measured omission reporting.
+  for (let i = 0; i < 205; i += 1) {
+    handlers.get("Network.webSocketFrameSent")!({
+      requestId: "ws-1",
+      response: { opcode: 1, payloadData: `extra-${i}` }
+    });
+  }
+
+  const sockets = collector.buildWebSockets();
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0].bytesReceived, 4, "4-byte binary WS frame must count 4 decoded bytes, not 8 base64 chars");
+  assert.equal(collector.getOmittedActiveInputWsFrameCount(), 6);
+
+  const leaks = detectKeystrokeLeaksV3(buildSentinelEncodingsV3(canary), collector.buildKeystrokeCandidates());
+  assert.equal(leaks.length, 1, "active-input WS typing transmission must be caught even after 200 prior frames");
+  assert.equal(leaks[0].transport, "websocket");
+});
