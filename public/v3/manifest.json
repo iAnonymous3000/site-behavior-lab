@@ -54,7 +54,7 @@
       "sha256": "93c9b84721bd763dd8058945fd80a9c6839c811d8861c75d77bf9c424cae3ecb",
       "bytes": 2094442,
       "reportDigest": "acc1f7348a28758c4af184db82b1117af4b597307be562801447740f6f4317dd",
-      "entityCount": 53,
+      "entityCount": 62,
       "beaconCount": 2
     },
     {
@@ -65,7 +65,7 @@
       "sha256": "7f0be0918567619f42b31abf882d24b8b1ec921190d3afd2e1eed52e6528afdc",
       "bytes": 1552261,
       "reportDigest": "b810c414b887ad375d707ee73fb25641bd2d72bc8a7ebbacc46b39de65305f54",
-      "entityCount": 31,
+      "entityCount": 33,
       "beaconCount": 3
     },
     {
@@ -76,7 +76,7 @@
       "sha256": "bf04d77a1f7e3226206dc0935cd5bed7ac43dfa13b880febb84ed75a660c6817",
       "bytes": 2452383,
       "reportDigest": "071a933aa80945f67c771f9b4299290a77de1c2482d99a164fdf60b740cbcfc4",
-      "entityCount": 61,
+      "entityCount": 70,
       "beaconCount": 1
     },
     {
@@ -98,7 +98,7 @@
       "sha256": "59a138d0c878ad6091a4b78990d07b999422b4e7e38e5eae6279975d7504e19e",
       "bytes": 1824512,
       "reportDigest": "4fcfc972ebc9317b2ed2fa3ee31af0efa4712d02adeb83847f1584e3c08b2248",
-      "entityCount": 63,
+      "entityCount": 69,
       "beaconCount": 3
     },
     {
@@ -109,7 +109,7 @@
       "sha256": "a66a2c1bbef7049f31a008a901959ffbc90deebf69406b742a2008592e889092",
       "bytes": 1104725,
       "reportDigest": "143265089724ab2149fdde51290ea7994f8f075b5a7a6927d2b5114da6ac1ff8",
-      "entityCount": 33,
+      "entityCount": 36,
       "beaconCount": 2
     },
     {
@@ -164,7 +164,7 @@
       "sha256": "cef6f0e2730d907d30ec3eba44b7b7a99cfaaf9430305ec45fd05acd8dab459b",
       "bytes": 1464933,
       "reportDigest": "52761cb851ba8267442f9c1000c1b85f802acd132349e1494fef826ed01d0cae",
-      "entityCount": 25,
+      "entityCount": 27,
       "beaconCount": 5
     },
     {

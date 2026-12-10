@@ -37,7 +37,7 @@ import {
   FingerprintWorkerRealmInstaller,
   WORKER_REALM_READOUT_SETTLE_MS
 } from "../../worker-fingerprint-realm";
-import { isTrackingCategoryV3 } from "../entity-catalog";
+import { attributeDomainV3, isTrackingCategoryV3 } from "../entity-catalog";
 import { summarizeBeaconEventsV3 } from "../probes/beacons";
 import {
   defaultResolveCnameChainV3,
@@ -80,7 +80,7 @@ import {
 } from "../schema";
 import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
 import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS } from "./cdp-session";
-import { buildArmSummaryV3 } from "./summary";
+import { buildArmSummaryV3, extractThirdPartyRedirectHopsV3 } from "./summary";
 
 type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
 
@@ -1144,11 +1144,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     // Typing test transmission detection across HTTP URL/body/gzip/beacon + WebSocket frames + CNAME cloaks
     const omittedActiveInputWs = collector.getOmittedActiveInputWsFrameCount();
-    if (fieldsTyped > 0 && omittedActiveInputWs > 0 && probes.keystrokes.status !== "unavailable") {
+    const omittedRedirectHops = collector.getOmittedRedirectKeystrokeHopCount();
+    if (fieldsTyped > 0 && (omittedActiveInputWs > 0 || omittedRedirectHops > 0) && probes.keystrokes.status !== "unavailable") {
       probes.keystrokes = {
         status: "partial",
-        reason: probes.keystrokes.reason ?? "websocket-frame-cap-reached",
-        omittedCount: (probes.keystrokes.omittedCount ?? 0) + omittedActiveInputWs
+        reason:
+          probes.keystrokes.reason ??
+          (omittedActiveInputWs > 0 ? "websocket-frame-cap-reached" : "request-cap-reached"),
+        omittedCount: (probes.keystrokes.omittedCount ?? 0) + omittedActiveInputWs + omittedRedirectHops
       };
     }
     const keystrokeLeaks = (() => {
@@ -1209,12 +1212,22 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
                 ...network
                   .filter(
                     (r) =>
+                      !r.shields.blocked &&
                       r.thirdParty &&
                       r.entity &&
                       r.entity.confidence === "curated" &&
                       isTrackingCategoryV3(r.entity.category)
                   )
                   .map((r) => r.entity!.entity),
+                ...network.flatMap((r) => {
+                  if (r.shields.blocked) return [];
+                  return extractThirdPartyRedirectHopsV3(r, firstPartyReg)
+                    .map((hop) => attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain }))
+                    .filter((ent): ent is NonNullable<typeof ent> =>
+                      Boolean(ent && ent.confidence === "curated" && isTrackingCategoryV3(ent.category))
+                    )
+                    .map((ent) => ent.entity);
+                }),
                 ...cnameOutcome.cloaks
                   .filter((c) => isTrackingCategoryV3(c.entity.category))
                   .map((c) => c.entity.entity)

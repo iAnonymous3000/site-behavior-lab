@@ -8,7 +8,8 @@
  * long-lived third-party tracking, policy checks).
  */
 
-import { isTrackingCategoryV3, lookupEntityV3 } from "../entity-catalog";
+import { partyKey } from "../../domain-utils";
+import { attributeDomainV3, isTrackingCategoryV3, lookupEntityV3 } from "../entity-catalog";
 import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
@@ -50,10 +51,68 @@ export type ArmEntityRollupV3 = {
   domains: number;
 };
 
+function normalizeFirstPartyRegV3(
+  firstPartyDomain: string | null | undefined,
+  network: readonly NetworkRequestV3[]
+): string | null {
+  if (typeof firstPartyDomain === "string" && firstPartyDomain.trim()) {
+    return partyKey(firstPartyDomain.trim().toLowerCase()).toLowerCase();
+  }
+  for (const req of network) {
+    if (!req.thirdParty && req.registrableDomain) {
+      return req.registrableDomain.toLowerCase();
+    }
+  }
+  return null;
+}
+
+type ContactedRedirectHopV3 = {
+  host: string;
+  registrableDomain: string;
+};
+
+/**
+ * Extract unique third-party hosts that were already contacted in a request's
+ * redirect chain before the final hop (e.g., a third-party tracker GET/POST
+ * that answered with a 302 redirect back to the first-party site).
+ */
+export function extractThirdPartyRedirectHopsV3(
+  req: Pick<NetworkRequestV3, "domain" | "registrableDomain" | "thirdParty" | "redirectChain">,
+  firstPartyReg: string | null
+): ContactedRedirectHopV3[] {
+  if (!Array.isArray(req.redirectChain) || req.redirectChain.length === 0) return [];
+  const hops: ContactedRedirectHopV3[] = [];
+  const seenHosts = new Set<string>();
+  const finalHost = req.domain.toLowerCase();
+  for (const hopUrl of req.redirectChain) {
+    if (typeof hopUrl !== "string" || !hopUrl) continue;
+    let host = "";
+    try {
+      const parsed = new URL(hopUrl);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+      host = parsed.hostname.toLowerCase();
+    } catch {
+      continue;
+    }
+    if (!host || seenHosts.has(host)) continue;
+    const reg = partyKey(host).toLowerCase();
+    if (!reg) continue;
+    const isThirdPartyHop = firstPartyReg
+      ? reg !== firstPartyReg
+      : !req.thirdParty
+        ? host !== finalHost && reg !== req.registrableDomain.toLowerCase()
+        : false;
+    if (!isThirdPartyHop) continue;
+    seenHosts.add(host);
+    hops.push({ host, registrableDomain: reg });
+  }
+  return hops;
+}
+
 /**
  * Extract the COMPLETE deduplicated entity list for a scan arm (including
- * CNAME-uncloaked trackers, deduplicated so an uncloaked host isn't counted
- * twice under a shields-list fallback).
+ * CNAME-uncloaked trackers and third-party redirect hops, deduplicated so an
+ * uncloaked host isn't counted twice under a shields-list fallback).
  */
 export function extractAllArmEntitiesV3(input: {
   network: readonly NetworkRequestV3[];
@@ -61,6 +120,7 @@ export function extractAllArmEntitiesV3(input: {
   firstPartyDomain?: string | null;
   excludeListAttributed?: boolean;
 }): ArmEntityRollupV3[] {
+  const firstPartyReg = normalizeFirstPartyRegV3(input.firstPartyDomain, input.network);
   const allTrackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
   // Every stored cloak carries confidence "cname-uncloaked", so a cloak whose
   // target only a filter list attributed is told apart by the curated catalog.
@@ -82,25 +142,45 @@ export function extractAllArmEntitiesV3(input: {
     }
   >();
 
-  for (const req of input.network) {
-    if (req.shields.blocked) continue;
-    if (cloakedHosts.has(req.domain.toLowerCase())) continue;
-    if (!req.entity) continue;
-    if (input.excludeListAttributed && req.entity.confidence === "shields-list") continue;
-    if (req.thirdParty || isTrackingCategoryV3(req.entity.category)) {
-      const existing = entities.get(req.entity.entity);
-      if (existing) {
+  const recordEntity = (
+    entity: NonNullable<NetworkRequestV3["entity"]>,
+    domain: string,
+    seenForRequest: Set<string>
+  ) => {
+    const existing = entities.get(entity.entity);
+    if (existing) {
+      if (!seenForRequest.has(entity.entity)) {
         existing.requests += 1;
-        existing.domains.add(req.domain);
-      } else {
-        entities.set(req.entity.entity, {
-          entity: req.entity.entity,
-          parentOrg: req.entity.parentOrg,
-          category: req.entity.category,
-          requests: 1,
-          domains: new Set([req.domain])
-        });
+        seenForRequest.add(entity.entity);
       }
+      existing.domains.add(domain);
+    } else {
+      seenForRequest.add(entity.entity);
+      entities.set(entity.entity, {
+        entity: entity.entity,
+        parentOrg: entity.parentOrg,
+        category: entity.category,
+        requests: 1,
+        domains: new Set([domain])
+      });
+    }
+  };
+
+  for (const req of input.network) {
+    const seenForRequest = new Set<string>();
+    if (!req.shields.blocked && !cloakedHosts.has(req.domain.toLowerCase()) && req.entity) {
+      if (!(input.excludeListAttributed && req.entity.confidence === "shields-list")) {
+        if (req.thirdParty || isTrackingCategoryV3(req.entity.category)) {
+          recordEntity(req.entity, req.domain, seenForRequest);
+        }
+      }
+    }
+    const redirectHops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
+    for (const hop of redirectHops) {
+      if (cloakedHosts.has(hop.host)) continue;
+      const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain });
+      if (!hopEntity) continue;
+      recordEntity(hopEntity, hop.host, seenForRequest);
     }
   }
 
@@ -131,20 +211,42 @@ export function extractAllArmEntitiesV3(input: {
     .sort((a, b) => b.requests - a.requests || a.entity.localeCompare(b.entity));
 }
 
-/** Single canonical predicate for a contacted third-party tracking request. */
-export function isThirdPartyTrackingRequestV3(req: NetworkRequestV3): boolean {
-  if (req.shields.blocked || !req.thirdParty) return false;
-  if (req.entity) {
-    return isTrackingCategoryV3(req.entity.category) || req.shields.shouldBlockAggressive;
+function hasTrackingRedirectHopV3(
+  req: NetworkRequestV3,
+  firstPartyReg: string | null
+): boolean {
+  const hops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
+  for (const hop of hops) {
+    const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain });
+    if (hopEntity && isTrackingCategoryV3(hopEntity.category)) return true;
   }
-  return req.shields.shouldBlockAggressive;
+  return false;
+}
+
+/** Single canonical predicate for a contacted third-party tracking request. */
+export function isThirdPartyTrackingRequestV3(
+  req: NetworkRequestV3,
+  firstPartyReg?: string | null
+): boolean {
+  if (!req.shields.blocked && req.thirdParty) {
+    if (req.entity) {
+      if (isTrackingCategoryV3(req.entity.category) || req.shields.shouldBlockAggressive) return true;
+    } else if (req.shields.shouldBlockAggressive) {
+      return true;
+    }
+  }
+  return hasTrackingRedirectHopV3(req, firstPartyReg ?? null);
 }
 
 /** Count contacted third-party tracking requests, excluding first-party list matches. */
-export function countThirdPartyTrackingRequestsV3(network: readonly NetworkRequestV3[]): number {
+export function countThirdPartyTrackingRequestsV3(
+  network: readonly NetworkRequestV3[],
+  firstPartyDomain?: string | null
+): number {
+  const firstPartyReg = normalizeFirstPartyRegV3(firstPartyDomain, network);
   let trackingRequests = 0;
   for (const req of network) {
-    if (isThirdPartyTrackingRequestV3(req)) trackingRequests += 1;
+    if (isThirdPartyTrackingRequestV3(req, firstPartyReg)) trackingRequests += 1;
   }
   return trackingRequests;
 }
@@ -162,6 +264,7 @@ export function buildArmSummaryV3(input: {
   consent: ConsentSummaryV3;
   firstPartyDomain?: string | null;
 }): ArmSummaryV3 {
+  const firstPartyReg = normalizeFirstPartyRegV3(input.firstPartyDomain, input.network);
   const thirdPartyDomains = new Set<string>();
 
   let contactedRequests = 0;
@@ -175,12 +278,19 @@ export function buildArmSummaryV3(input: {
     if (req.shields.matched) shieldsMatchedRequests += 1;
     if (req.shields.shouldBlockStandard) shieldsBlockedStandard += 1;
     if (req.shields.shouldBlockAggressive) shieldsBlockedAggressive += 1;
-    if (req.shields.blocked) continue;
+    const redirectHops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
+    if (req.shields.blocked && redirectHops.length === 0) continue;
     contactedRequests += 1;
-    if (req.thirdParty) {
-      thirdPartyRequests += 1;
+    for (const hop of redirectHops) {
+      thirdPartyDomains.add(hop.registrableDomain);
+    }
+    const finalThirdPartyContact = !req.shields.blocked && req.thirdParty;
+    if (finalThirdPartyContact) {
       thirdPartyDomains.add(req.registrableDomain);
-      if (isThirdPartyTrackingRequestV3(req)) trackingRequests += 1;
+    }
+    if (finalThirdPartyContact || redirectHops.length > 0) {
+      thirdPartyRequests += 1;
+      if (isThirdPartyTrackingRequestV3(req, firstPartyReg)) trackingRequests += 1;
     }
   }
 

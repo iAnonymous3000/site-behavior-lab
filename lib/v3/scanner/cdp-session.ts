@@ -53,8 +53,8 @@ export const MAX_V3_COOKIES = 500;
 export const MAX_V3_STORAGE = 1_000;
 export const MAX_TRANSIENT_BODY_CHARS = 64_000;
 const MAX_TOTAL_POST_DATA_BYTES = 12 * 1024 * 1024;
-/** Bodies kept with the redirect hop that received them, for the typing test. */
-const MAX_REDIRECT_HOP_BODY_CANDIDATES = 200;
+/** Redirect hops kept with the hop that received them, for the typing test and beacons. */
+const MAX_REDIRECT_HOP_CANDIDATES = 500;
 const FRAME_EVAL_TIMEOUT_MS = 5_000;
 
 type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
@@ -76,12 +76,41 @@ const PRECONNECTION_FAILURE_ERRORS_V3 = new Set<string>([
   "net::ERR_CERT_COMMON_NAME_INVALID",
   "net::ERR_CERT_DATE_INVALID",
   "net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH",
-  "net::ERR_SSL_PROTOCOL_ERROR"
+  "net::ERR_SSL_PROTOCOL_ERROR",
+  "net::ERR_BLOCKED_BY_CSP",
+  "net::ERR_BLOCKED_BY_CLIENT",
+  "net::ERR_BLOCKED_BY_ADMINISTRATOR",
+  "net::ERR_UNSAFE_PORT",
+  "net::ERR_UNSAFE_REDIRECT",
+  "net::ERR_INVALID_URL",
+  "net::ERR_DISALLOWED_URL_SCHEME",
+  "net::ERR_UNKNOWN_URL_SCHEME"
 ]);
 
-export function isConfirmedPreconnectionFailureV3(errorText?: string | null): boolean {
-  if (typeof errorText !== "string" || !errorText) return false;
-  return PRECONNECTION_FAILURE_ERRORS_V3.has(errorText.trim());
+/**
+ * CDP `Network.BlockedReason` values that Blink/Chromium enforces locally
+ * before sending any HTTP request over the network (never CORS/CORP/COEP/ORB
+ * response blocks, where the server already received the request).
+ */
+const PRECONNECTION_BLOCKED_REASONS_V3 = new Set<string>([
+  "csp",
+  "mixed-content",
+  "subresource-filter",
+  "inspector",
+  "collapsed-by-client"
+]);
+
+export function isConfirmedPreconnectionFailureV3(
+  errorText?: string | null,
+  blockedReason?: string | null
+): boolean {
+  if (typeof errorText === "string" && errorText.trim() && PRECONNECTION_FAILURE_ERRORS_V3.has(errorText.trim())) {
+    return true;
+  }
+  if (typeof blockedReason === "string" && blockedReason.trim()) {
+    return PRECONNECTION_BLOCKED_REASONS_V3.has(blockedReason.trim().toLowerCase());
+  }
+  return false;
 }
 
 export type AttemptedFailedRequestV3 = {
@@ -94,6 +123,19 @@ export type AttemptedFailedRequestV3 = {
   resourceType: string;
   thirdParty: boolean;
   errorText: string;
+};
+
+type RedirectedHopSnapshot = {
+  rawUrl: string;
+  domain: string;
+  registrableDomain: string;
+  thirdParty: boolean;
+  method: string;
+  status: number | null;
+  protocol: string | null;
+  responseHeaders: AllowlistedResponseHeadersV3;
+  recordedKeystrokeHop: boolean;
+  recordedBeaconHop: boolean;
 };
 
 type MutableRequest = {
@@ -109,6 +151,9 @@ type MutableRequest = {
   completed: boolean;
   failedReason: string | null;
   preconnectionFailed: boolean;
+  lastRedirectedHop: RedirectedHopSnapshot | null;
+  rolledBackKeystrokeHop: boolean;
+  rolledBackBeaconHop: boolean;
   thirdParty: boolean;
   protocol: string | null;
   encodedBytes: number;
@@ -190,6 +235,7 @@ export class CdpSessionCollectorV3 {
   private omittedRequests = 0;
   private omittedWebSockets = 0;
   private omittedActiveInputWsFrames = 0;
+  private omittedRedirectKeystrokeHops = 0;
   private retainedPostDataBytes = 0;
 
   private readonly requestsByCdpId = new Map<string, MutableRequest>();
@@ -200,6 +246,7 @@ export class CdpSessionCollectorV3 {
   private readonly wsKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
   private readonly wsActiveInputKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
   private readonly redirectHopKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
+  private readonly redirectHopBeaconInputs: BeaconInputV3[] = [];
   private readonly swScopeByRegistrationId = new Map<string, string>();
   private readonly serviceWorkers = new Map<string, ServiceWorkerRecordV3>();
   private readonly attachedWorkers = new Map<string, AttachedWorkerSession>();
@@ -246,6 +293,10 @@ export class CdpSessionCollectorV3 {
     }
     for (const cand of this.redirectHopKeystrokeCandidates) {
       cand.thirdParty = cand.registrableDomain !== this.firstPartyReg;
+    }
+    for (const hop of this.redirectHopBeaconInputs) {
+      const host = safeHostname(hop.url);
+      if (host) hop.thirdParty = partyKey(host).toLowerCase() !== this.firstPartyReg;
     }
   }
 
@@ -387,6 +438,10 @@ export class CdpSessionCollectorV3 {
 
   getOmittedActiveInputWsFrameCount(): number {
     return this.omittedActiveInputWsFrames;
+  }
+
+  getOmittedRedirectKeystrokeHopCount(): number {
+    return this.omittedRedirectKeystrokeHops;
   }
 
   getObservedWorkerCount(): number {
@@ -679,26 +734,60 @@ export class CdpSessionCollectorV3 {
     const redirectResponse = params.redirectResponse as Record<string, unknown> | undefined;
     if (existing && redirectResponse) {
       if (existing.redirectChain.length < 16) existing.redirectChain.push(existing.rawUrl);
-      // A body was sent to the hop that answered with the redirect, not to
-      // the hop this record is about to name. Keep it with that hop for the
-      // typing test.
-      if (
-        existing.rawPostData !== null &&
-        !(this.shieldsMode !== "off" && existing.blockedByRoute) &&
-        this.redirectHopKeystrokeCandidates.length < MAX_REDIRECT_HOP_BODY_CANDIDATES
-      ) {
-        this.redirectHopKeystrokeCandidates.push({
-          domain: existing.domain,
-          registrableDomain: existing.registrableDomain,
-          thirdParty: existing.thirdParty,
-          url: existing.rawUrl,
-          body: existing.rawPostData,
-          contentEncoding: existing.rawContentEncoding,
-          resourceType: existing.resourceType,
-          isWebSocketFrame: false,
-          phase: existing.phase
-        });
+      const redirectHeaders = normalizeHeaderMap(redirectResponse.headers);
+      // Every unblocked redirect hop (both GET query URLs and POST bodies)
+      // reached the hop that answered with the redirect, not only the final
+      // destination this record is about to name. Keep it with that hop for
+      // the typing test and beacon decoding.
+      let recordedKeystrokeHop = false;
+      let recordedBeaconHop = false;
+      if (!(this.shieldsMode !== "off" && existing.blockedByRoute)) {
+        if (this.redirectHopKeystrokeCandidates.length < MAX_REDIRECT_HOP_CANDIDATES) {
+          this.redirectHopKeystrokeCandidates.push({
+            domain: existing.domain,
+            registrableDomain: existing.registrableDomain,
+            thirdParty: existing.thirdParty,
+            url: existing.rawUrl,
+            body: existing.rawPostData,
+            contentEncoding: existing.rawContentEncoding,
+            resourceType: existing.resourceType,
+            isWebSocketFrame: false,
+            phase: existing.phase
+          });
+          recordedKeystrokeHop = true;
+        } else if (existing.phase === "active-input") {
+          this.omittedRedirectKeystrokeHops += 1;
+        }
+        if (this.redirectHopBeaconInputs.length < MAX_REDIRECT_HOP_CANDIDATES) {
+          this.redirectHopBeaconInputs.push({
+            url: existing.rawUrl,
+            method: existing.method,
+            postData: existing.rawPostData,
+            contentType: existing.rawContentType,
+            thirdParty: existing.thirdParty,
+            phase: existing.phase,
+            startedAtMs: existing.startedAtMs
+          });
+          recordedBeaconHop = true;
+        }
       }
+      existing.lastRedirectedHop = {
+        rawUrl: existing.rawUrl,
+        domain: existing.domain,
+        registrableDomain: existing.registrableDomain,
+        thirdParty: existing.thirdParty,
+        method: existing.method,
+        status: typeof redirectResponse.status === "number" ? redirectResponse.status : existing.status,
+        protocol: typeof redirectResponse.protocol === "string" ? redirectResponse.protocol : existing.protocol,
+        responseHeaders: {
+          ...existing.responseHeaders,
+          ...extractAllowlistedResponseHeaders(redirectHeaders)
+        },
+        recordedKeystrokeHop,
+        recordedBeaconHop
+      };
+      existing.rolledBackKeystrokeHop = false;
+      existing.rolledBackBeaconHop = false;
       existing.rawUrl = rawUrl;
       this.indexRequestByUrl(rawUrl, existing);
       const host = safeHostname(rawUrl);
@@ -767,6 +856,9 @@ export class CdpSessionCollectorV3 {
       completed: false,
       failedReason: null,
       preconnectionFailed: false,
+      lastRedirectedHop: null,
+      rolledBackKeystrokeHop: false,
+      rolledBackBeaconHop: false,
       thirdParty: reg !== this.firstPartyReg,
       protocol: null,
       encodedBytes: 0,
@@ -864,7 +956,9 @@ export class CdpSessionCollectorV3 {
     const entry = this.requestsByCdpId.get(id);
     if (!entry) return;
     const errorText = typeof params.errorText === "string" ? params.errorText.trim() : "";
+    const blockedReason = typeof params.blockedReason === "string" ? params.blockedReason.trim().toLowerCase() : "";
     if (errorText) entry.failedReason = errorText;
+    else if (blockedReason) entry.failedReason = `blocked:${blockedReason}`;
     if (entry.completed || entry.status !== null) return;
 
     if (this.shieldsMode !== "off" && !entry.blockedByRoute) {
@@ -882,8 +976,33 @@ export class CdpSessionCollectorV3 {
       }
     }
 
-    if (!entry.blockedByRoute && isConfirmedPreconnectionFailureV3(errorText)) {
-      entry.preconnectionFailed = true;
+    if (!entry.blockedByRoute && isConfirmedPreconnectionFailureV3(errorText, blockedReason)) {
+      if (entry.redirectChain.length === 0) {
+        entry.preconnectionFailed = true;
+      } else if (entry.lastRedirectedHop) {
+        // The earlier redirect hop(s) already reached their server(s), while
+        // the next hop was blocked before connecting. Roll back to the last
+        // contacted hop so the never-reached final URL is not attributed as
+        // contacted or leaked to, while preserving the earlier hop(s).
+        const prev = entry.lastRedirectedHop;
+        if (entry.redirectChain[entry.redirectChain.length - 1] === prev.rawUrl) {
+          entry.redirectChain.pop();
+        }
+        entry.rawUrl = prev.rawUrl;
+        entry.domain = prev.domain;
+        entry.registrableDomain = prev.registrableDomain;
+        entry.thirdParty = prev.thirdParty;
+        entry.method = prev.method;
+        entry.status = prev.status;
+        entry.protocol = prev.protocol;
+        entry.responseHeaders = prev.responseHeaders;
+        entry.completed = true;
+        entry.rawPostData = null;
+        entry.rawContentType = null;
+        entry.rawContentEncoding = null;
+        entry.rolledBackKeystrokeHop = prev.recordedKeystrokeHop;
+        entry.rolledBackBeaconHop = prev.recordedBeaconHop;
+      }
     }
   }
 
@@ -1029,8 +1148,13 @@ export class CdpSessionCollectorV3 {
   }
 
   buildBeaconInputs(): BeaconInputV3[] {
-    return this.orderedRequests
-      .filter((entry) => !entry.preconnectionFailed && !(this.shieldsMode !== "off" && entry.blockedByRoute))
+    const finalInputs: BeaconInputV3[] = this.orderedRequests
+      .filter(
+        (entry) =>
+          !entry.preconnectionFailed &&
+          !entry.rolledBackBeaconHop &&
+          !(this.shieldsMode !== "off" && entry.blockedByRoute)
+      )
       .map((entry) => ({
         url: entry.rawUrl,
         method: entry.method,
@@ -1040,11 +1164,17 @@ export class CdpSessionCollectorV3 {
         phase: entry.phase,
         startedAtMs: entry.startedAtMs
       }));
+    return [...finalInputs, ...this.redirectHopBeaconInputs];
   }
 
   buildKeystrokeCandidates(): KeystrokePayloadCandidateV3[] {
     const httpCandidates: KeystrokePayloadCandidateV3[] = this.orderedRequests
-      .filter((entry) => !entry.preconnectionFailed && !(this.shieldsMode !== "off" && entry.blockedByRoute))
+      .filter(
+        (entry) =>
+          !entry.preconnectionFailed &&
+          !entry.rolledBackKeystrokeHop &&
+          !(this.shieldsMode !== "off" && entry.blockedByRoute)
+      )
       .map((entry) => ({
         domain: entry.domain,
         registrableDomain: entry.registrableDomain,

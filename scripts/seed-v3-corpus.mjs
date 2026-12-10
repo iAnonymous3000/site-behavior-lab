@@ -167,7 +167,9 @@ async function runPublicSeed(opts, modules, targets) {
         });
 
         const allEntities =
-          clean.leadArm.network.length > 0 ? extractAllArmEntitiesV3(clean.leadArm) : clean.leadArm.summary.topEntities;
+          clean.leadArm.network.length > 0
+            ? extractAllArmEntitiesV3({ ...clean.leadArm, firstPartyDomain: clean.canonicalDomain })
+            : clean.leadArm.summary.topEntities;
         const parentAgg = new Map();
         for (const ent of allEntities) {
           const eSet = entityDomains.get(ent.entity) ?? new Set();
