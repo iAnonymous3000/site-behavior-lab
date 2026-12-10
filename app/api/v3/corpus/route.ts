@@ -63,8 +63,12 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
     const domain = params.get("domain")?.trim().slice(0, 128);
     if (domain) {
       const limit = parsePositiveInt(params.get("limit"), 25, 100);
-      const history = await ctx.reportIndex.getSiteHistory(domain, limit);
-      return NextResponse.json({ ok: true, domain: domain.toLowerCase(), history });
+      const offset = Math.max(0, parseOptionalInt(params.get("offset")) ?? 0);
+      const [history, total] = await Promise.all([
+        ctx.reportIndex.getSiteHistory(domain, limit, undefined, offset),
+        ctx.reportIndex.countSiteHistory(domain)
+      ]);
+      return NextResponse.json({ ok: true, domain: domain.toLowerCase(), history, total });
     }
 
     const rawCategory = params.get("category")?.trim();

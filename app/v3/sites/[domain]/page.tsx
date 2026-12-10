@@ -59,7 +59,10 @@ export default async function V3SiteHistoryPage(context: {
   if (!normalized) notFound();
 
   const ctx = await getV3RuntimeContext();
-  const history = await ctx.reportIndex.getSiteHistory(normalized, 30);
+  const [history, totalHistoryCount] = await Promise.all([
+    ctx.reportIndex.getSiteHistory(normalized, 30),
+    ctx.reportIndex.countSiteHistory(normalized)
+  ]);
 
   return (
     <SiteChrome activePath="/directory/" shellClassName="da">
@@ -73,7 +76,7 @@ export default async function V3SiteHistoryPage(context: {
             <li aria-current="page">{normalized}</li>
           </ol>
         </nav>
-        <SiteHistoryViewV3 domain={normalized} history={history} />
+        <SiteHistoryViewV3 domain={normalized} history={history} totalHistoryCount={totalHistoryCount} />
       </div>
     </SiteChrome>
   );

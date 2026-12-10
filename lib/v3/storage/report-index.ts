@@ -944,17 +944,33 @@ export class D1ReportIndexStoreV3 {
   async getSiteHistory(
     canonicalDomain: string,
     limit = 25,
-    nowIso = new Date().toISOString()
+    nowIso = new Date().toISOString(),
+    offset = 0
   ): Promise<IndexedReportRowV3[]> {
+    const safeLimit = Math.max(1, Math.min(100, limit));
+    const safeOffset = Math.max(0, Math.floor(offset));
     const rows = await this.db.all<Record<string, unknown>>(
       `WITH ${LIVE_REPORTS_CTE}
        SELECT * FROM live
        WHERE canonical_domain = ? AND visibility IN ('public', 'corpus')
        ORDER BY scanned_at DESC, report_id DESC
-       LIMIT ?`,
-      [nowIso, canonicalDomain.toLowerCase(), Math.max(1, Math.min(100, limit))]
+       LIMIT ? OFFSET ?`,
+      [nowIso, canonicalDomain.toLowerCase(), safeLimit, safeOffset]
     );
     return rows.map(mapRow);
+  }
+
+  async countSiteHistory(
+    canonicalDomain: string,
+    nowIso = new Date().toISOString()
+  ): Promise<number> {
+    const row = await this.db.first<{ cnt: number }>(
+      `WITH ${LIVE_REPORTS_CTE}
+       SELECT COUNT(*) AS cnt FROM live
+       WHERE canonical_domain = ? AND visibility IN ('public', 'corpus')`,
+      [nowIso, canonicalDomain.toLowerCase()]
+    );
+    return Number(row?.cnt ?? 0);
   }
 
   /** Reverse vendor lookup: find every site contacting an entity or parent organization. */

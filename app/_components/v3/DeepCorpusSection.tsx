@@ -39,6 +39,9 @@ export function DeepCorpusSection({
   const [items, setItems] = useState<IndexedReportRowV3[]>(initialItems ?? []);
   const [total, setTotal] = useState(initialItems?.length ?? 0);
   const [loading, setLoading] = useState(initialItems === undefined);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+  const [fallbackRows, setFallbackRows] = useState<IndexedReportRowV3[] | null>(null);
   const [q, setQ] = useState("");
   const [entity, setEntity] = useState("");
   const [parentOrg, setParentOrg] = useState("");
@@ -47,6 +50,24 @@ export function DeepCorpusSection({
   const [hasCname, setHasCname] = useState(false);
   const [hasSgtm, setHasSgtm] = useState(false);
   const [hasFp, setHasFp] = useState(false);
+
+  const buildFilterQuery = useCallback(
+    (offset = 0) => {
+      const qs = new URLSearchParams();
+      if (q.trim()) qs.set("q", q.trim());
+      if (entity.trim()) qs.set("entity", entity.trim());
+      if (parentOrg.trim()) qs.set("parentOrg", parentOrg.trim());
+      if (sort) qs.set("sort", sort);
+      if (hasKeystrokes) qs.set("keystrokes", "1");
+      if (hasCname) qs.set("cname", "1");
+      if (hasSgtm) qs.set("sgtm", "1");
+      if (hasFp) qs.set("fingerprinting", "1");
+      qs.set("limit", "50");
+      if (offset > 0) qs.set("offset", String(offset));
+      return qs;
+    },
+    [q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
+  );
 
   const loadStats = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -67,52 +88,83 @@ export function DeepCorpusSection({
   const loadList = useCallback(
     async (signal?: AbortSignal) => {
       setLoading(true);
+      setListError(null);
+      setItems([]);
+      setTotal(0);
+      setFallbackRows(null);
       try {
-        const qs = new URLSearchParams();
-        if (q.trim()) qs.set("q", q.trim());
-        if (entity.trim()) qs.set("entity", entity.trim());
-        if (parentOrg.trim()) qs.set("parentOrg", parentOrg.trim());
-        if (sort) qs.set("sort", sort);
-        if (hasKeystrokes) qs.set("keystrokes", "1");
-        if (hasCname) qs.set("cname", "1");
-        if (hasSgtm) qs.set("sgtm", "1");
-        if (hasFp) qs.set("fingerprinting", "1");
-
-        const resp = await fetch(resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE), { signal });
-        if (resp.ok) {
-          const d = (await resp.json()) as { items?: IndexedReportRowV3[]; total?: number };
-          if (!signal?.aborted) {
-            setItems(d.items ?? []);
-            setTotal(d.total ?? 0);
+        try {
+          const qs = buildFilterQuery(0);
+          const resp = await fetch(resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE), {
+            signal
+          });
+          if (resp.ok) {
+            const d = (await resp.json()) as { items?: IndexedReportRowV3[]; total?: number };
+            if (!signal?.aborted) {
+              setItems(d.items ?? []);
+              setTotal(d.total ?? 0);
+            }
+            return;
           }
-          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") return;
         }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
+
+        if (signal?.aborted) return;
+        const fallback = await loadStaticCorpusSnapshotV3(STATIC_BASE_PATH);
+        if (signal?.aborted) return;
+        if (fallback) {
+          const filtered = filterStaticCorpusSnapshotV3(fallback, {
+            q,
+            entity,
+            parentOrg,
+            sort,
+            hasKeystrokes,
+            hasCname,
+            hasSgtm,
+            hasFp
+          });
+          setFallbackRows(filtered);
+          setItems(filtered.slice(0, 50));
+          setTotal(filtered.length);
+          setStats((prev) => prev ?? fallback.stats);
+        } else {
+          setListError("Signal index is currently unavailable.");
+        }
       } finally {
         if (!signal?.aborted) setLoading(false);
       }
-
-      if (signal?.aborted) return;
-      const fallback = await loadStaticCorpusSnapshotV3(STATIC_BASE_PATH);
-      if (fallback && !signal?.aborted) {
-        const filtered = filterStaticCorpusSnapshotV3(fallback, {
-          q,
-          entity,
-          parentOrg,
-          sort,
-          hasKeystrokes,
-          hasCname,
-          hasSgtm,
-          hasFp
-        });
-        setItems(filtered);
-        setTotal(filtered.length);
-        setStats((prev) => prev ?? fallback.stats);
-      }
     },
-    [q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
+    [buildFilterQuery, q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
   );
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || items.length >= total) return;
+    if (fallbackRows) {
+      setItems(fallbackRows.slice(0, items.length + 50));
+      return;
+    }
+    setLoadingMore(true);
+    try {
+      const qs = buildFilterQuery(items.length);
+      const resp = await fetch(resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE));
+      if (!resp.ok) {
+        setListError("Could not load additional indexed visits.");
+        return;
+      }
+      const d = (await resp.json()) as { items?: IndexedReportRowV3[]; total?: number };
+      const incoming = d.items ?? [];
+      setItems((prev) => {
+        const seen = new Set(prev.map((row) => row.reportId));
+        return [...prev, ...incoming.filter((row) => !seen.has(row.reportId))];
+      });
+      if (typeof d.total === "number") setTotal(d.total);
+    } catch {
+      setListError("Could not load additional indexed visits.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [buildFilterQuery, fallbackRows, items.length, loadingMore, total]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -213,10 +265,18 @@ export function DeepCorpusSection({
         </label>
       </div>
 
-      {loading && items.length === 0 ? (
+      {listError && (
+        <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginBottom: 12 }}>
+          {listError}
+        </div>
+      )}
+
+      {loading ? (
         <div className={styles.emptyState}>Loading indexed multi-arm visits…</div>
       ) : items.length === 0 ? (
-        <div className={styles.emptyState}>No indexed multi-arm visits match the current signal filters.</div>
+        !listError && (
+          <div className={styles.emptyState}>No indexed multi-arm visits match the current signal filters.</div>
+        )
       ) : (
         <ol className={styles.corpusList}>
           {items.map((row) => (
@@ -290,6 +350,20 @@ export function DeepCorpusSection({
             </li>
           ))}
         </ol>
+      )}
+      {!loading && items.length > 0 && items.length < total && (
+        <div className={styles.actionsRow} style={{ marginTop: 12 }}>
+          <button
+            type="button"
+            className={styles.btn}
+            disabled={loadingMore}
+            onClick={() => void loadMore()}
+          >
+            {loadingMore
+              ? "Loading more sites…"
+              : `Load more sites (${items.length} of ${total} shown)`}
+          </button>
+        </div>
       )}
     </section>
   );

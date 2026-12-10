@@ -16,17 +16,58 @@ const V3_LOCATION = {
 export function SiteHistoryViewV3({
   domain,
   history,
+  totalHistoryCount,
   initialDiff = null
 }: {
   domain: string;
   history: IndexedReportRowV3[];
+  totalHistoryCount?: number;
   initialDiff?: TemporalReportDiffV3 | null;
 }) {
+  const [loadedHistory, setLoadedHistory] = useState<IndexedReportRowV3[]>(history);
+  const [totalCount, setTotalCount] = useState<number>(Math.max(history.length, totalHistoryCount ?? history.length));
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [currentId, setCurrentId] = useState(history[0]?.reportId ?? "");
   const [previousId, setPreviousId] = useState(history[1]?.reportId ?? "");
   const [diff, setDiff] = useState<TemporalReportDiffV3 | null>(initialDiff);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
+
+  async function loadMoreSnapshots() {
+    if (loadingMore || loadedHistory.length >= totalCount) return;
+    setLoadingMore(true);
+    setLoadMoreError(null);
+    try {
+      const resp = await fetch(
+        resolveV3ApiUrl(
+          `/api/v3/corpus?domain=${encodeURIComponent(domain)}&limit=30&offset=${loadedHistory.length}`,
+          LIVE_SCAN_API_BASE
+        )
+      );
+      if (!resp.ok) {
+        setLoadMoreError(`Could not load older snapshots (HTTP ${resp.status}).`);
+        return;
+      }
+      const data = (await resp.json()) as {
+        ok?: boolean;
+        history?: IndexedReportRowV3[];
+        total?: number;
+      };
+      const incoming = data.history ?? [];
+      setLoadedHistory((prev) => {
+        const seen = new Set(prev.map((row) => row.reportId));
+        return [...prev, ...incoming.filter((row) => !seen.has(row.reportId))];
+      });
+      if (typeof data.total === "number" && Number.isFinite(data.total)) {
+        setTotalCount(data.total);
+      }
+    } catch (err) {
+      setLoadMoreError(err instanceof Error ? err.message : "Could not load older snapshots.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   useEffect(() => {
     if (!previousId || !currentId || previousId === currentId) {
@@ -73,16 +114,17 @@ export function SiteHistoryViewV3({
       <section className={styles.panel}>
         <h1 className={styles.title}>{domain}: Scan History and Temporal Diff</h1>
         <p className={styles.subtitle}>
-          {history.length} archived v3 snapshot{history.length === 1 ? "" : "s"}. Select any two scans below to
+          {totalCount} archived v3 snapshot{totalCount === 1 ? "" : "s"}
+          {loadedHistory.length < totalCount ? ` (showing ${loadedHistory.length})` : ""}. Select any two scans below to
           inspect metric deltas, added/removed trackers, and automated privacy regression alerts.
         </p>
 
-        {history.length >= 2 && (
+        {loadedHistory.length >= 2 && (
           <div className={styles.formGrid} style={{ marginTop: 14 }}>
             <label className={styles.fieldLabel}>
               Baseline (Previous Scan)
               <select className={styles.select} value={previousId} onChange={(e) => setPreviousId(e.target.value)}>
-                {history.map((h) => (
+                {loadedHistory.map((h) => (
                   <option key={h.reportId} value={h.reportId}>
                     {formatUtcTimestamp(h.scannedAt)} ({h.egressRegion}): {h.reportId.slice(0, 17)}
                   </option>
@@ -92,7 +134,7 @@ export function SiteHistoryViewV3({
             <label className={styles.fieldLabel}>
               Target (Current Scan)
               <select className={styles.select} value={currentId} onChange={(e) => setCurrentId(e.target.value)}>
-                {history.map((h) => (
+                {loadedHistory.map((h) => (
                   <option key={h.reportId} value={h.reportId}>
                     {formatUtcTimestamp(h.scannedAt)} ({h.egressRegion}): {h.reportId.slice(0, 17)}
                   </option>
@@ -279,7 +321,7 @@ export function SiteHistoryViewV3({
               </tr>
             </thead>
             <tbody>
-              {history.map((row) => (
+              {loadedHistory.map((row) => (
                 <tr key={row.reportId}>
                   <td>{formatUtcTimestamp(row.scannedAt)}</td>
                   <td className={styles.mono}>
@@ -298,6 +340,25 @@ export function SiteHistoryViewV3({
             </tbody>
           </table>
         </div>
+        {loadMoreError && (
+          <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginTop: 12 }}>
+            {loadMoreError}
+          </div>
+        )}
+        {loadedHistory.length < totalCount && (
+          <div className={styles.actionsRow} style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className={styles.btn}
+              disabled={loadingMore}
+              onClick={() => void loadMoreSnapshots()}
+            >
+              {loadingMore
+                ? "Loading older snapshots…"
+                : `Load more snapshots (${loadedHistory.length} of ${totalCount} shown)`}
+            </button>
+          </div>
+        )}
       </section>
     </>
   );

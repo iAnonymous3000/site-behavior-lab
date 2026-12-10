@@ -61,6 +61,7 @@ export function CorpusExplorerV3({
 
   // Edge health, Cloudflare Turnstile & optional operator token state
   const [health, setHealth] = useState<V3ScannerHealthSummary | null>(null);
+  const [healthStatus, setHealthStatus] = useState<"loading" | "ready" | "error">("loading");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileError, setTurnstileError] = useState<string | null>(null);
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
@@ -71,7 +72,9 @@ export function CorpusExplorerV3({
   const [items, setItems] = useState<IndexedReportRowV3[]>(initialItems ?? []);
   const [total, setTotal] = useState(initialItems?.length ?? 0);
   const [loadingCorpus, setLoadingCorpus] = useState(initialItems === undefined);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [corpusError, setCorpusError] = useState<string | null>(null);
+  const [fallbackRows, setFallbackRows] = useState<IndexedReportRowV3[] | null>(null);
   const [q, setQ] = useState("");
   const [entity, setEntity] = useState("");
   const [parentOrg, setParentOrg] = useState("");
@@ -88,13 +91,28 @@ export function CorpusExplorerV3({
   const maxComparisons = v3MaxComparisons(health?.authenticated === true);
 
   const loadHealth = useCallback(async (signal?: AbortSignal) => {
+    setHealthStatus("loading");
     try {
       const resp = await fetch(resolveV3ApiUrl("/api/health", LIVE_SCAN_API_BASE), { signal });
       if (resp.ok) {
         const data = (await resp.json()) as unknown;
-        setHealth(parseV3ScannerHealth(data));
+        if (!signal?.aborted) {
+          setHealth(parseV3ScannerHealth(data));
+          setHealthStatus("ready");
+        }
+        return;
       }
-    } catch {}
+      if (!signal?.aborted) {
+        setHealth(null);
+        setHealthStatus("error");
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (!signal?.aborted) {
+        setHealth(null);
+        setHealthStatus("error");
+      }
+    }
   }, []);
 
   const loadStats = useCallback(async (signal?: AbortSignal) => {
@@ -113,44 +131,52 @@ export function CorpusExplorerV3({
     if (fallback && !signal?.aborted) setStats(fallback.stats);
   }, []);
 
+  const buildCorpusQuery = useCallback(
+    (offset = 0) => {
+      const qs = new URLSearchParams();
+      if (q.trim()) qs.set("q", q.trim());
+      if (entity.trim()) qs.set("entity", entity.trim());
+      if (parentOrg.trim()) qs.set("parentOrg", parentOrg.trim());
+      if (sort) qs.set("sort", sort);
+      if (hasKeystrokes) qs.set("keystrokes", "1");
+      if (hasCname) qs.set("cname", "1");
+      if (hasSgtm) qs.set("sgtm", "1");
+      if (hasFp) qs.set("fingerprinting", "1");
+      qs.set("limit", "50");
+      if (offset > 0) qs.set("offset", String(offset));
+      return qs;
+    },
+    [q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
+  );
+
   const loadCorpusList = useCallback(
     async (signal?: AbortSignal) => {
       setLoadingCorpus(true);
       setCorpusError(null);
+      setFallbackRows(null);
       try {
-        const qs = new URLSearchParams();
-        if (q.trim()) qs.set("q", q.trim());
-        if (entity.trim()) qs.set("entity", entity.trim());
-        if (parentOrg.trim()) qs.set("parentOrg", parentOrg.trim());
-        if (sort) qs.set("sort", sort);
-        if (hasKeystrokes) qs.set("keystrokes", "1");
-        if (hasCname) qs.set("cname", "1");
-        if (hasSgtm) qs.set("sgtm", "1");
-        if (hasFp) qs.set("fingerprinting", "1");
-
-        const listResp = await fetch(
-          resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE),
-          { signal }
-        );
-        if (listResp.ok) {
-          const d = (await listResp.json()) as { items?: IndexedReportRowV3[]; total?: number };
-          if (!signal?.aborted) {
-            setItems(d.items ?? []);
-            setTotal(d.total ?? 0);
+        try {
+          const qs = buildCorpusQuery(0);
+          const listResp = await fetch(
+            resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE),
+            { signal }
+          );
+          if (listResp.ok) {
+            const d = (await listResp.json()) as { items?: IndexedReportRowV3[]; total?: number };
+            if (!signal?.aborted) {
+              setItems(d.items ?? []);
+              setTotal(d.total ?? 0);
+            }
+            return;
           }
-          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") return;
         }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-      } finally {
-        if (!signal?.aborted) setLoadingCorpus(false);
-      }
 
-      if (signal?.aborted) return;
-      setLoadingCorpus(true);
-      try {
+        if (signal?.aborted) return;
         const fallback = await loadStaticCorpusSnapshotV3(STATIC_BASE_PATH);
-        if (fallback && !signal?.aborted) {
+        if (signal?.aborted) return;
+        if (fallback) {
           const filtered = filterStaticCorpusSnapshotV3(fallback, {
             q,
             entity,
@@ -161,18 +187,51 @@ export function CorpusExplorerV3({
             hasSgtm,
             hasFp
           });
-          setItems(filtered);
+          setFallbackRows(filtered);
+          setItems(filtered.slice(0, 50));
           setTotal(filtered.length);
           setStats((prev) => prev ?? fallback.stats);
-        } else if (!signal?.aborted) {
+        } else {
+          setItems([]);
+          setTotal(0);
           setCorpusError("Corpus index API is unavailable on this surface.");
         }
       } finally {
         if (!signal?.aborted) setLoadingCorpus(false);
       }
     },
-    [q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
+    [buildCorpusQuery, q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
   );
+
+  const loadMoreCorpus = useCallback(async () => {
+    if (loadingMore || items.length >= total) return;
+    if (fallbackRows) {
+      setItems(fallbackRows.slice(0, items.length + 50));
+      return;
+    }
+    setLoadingMore(true);
+    try {
+      const qs = buildCorpusQuery(items.length);
+      const listResp = await fetch(
+        resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE)
+      );
+      if (!listResp.ok) {
+        setCorpusError("Could not load additional corpus rows.");
+        return;
+      }
+      const d = (await listResp.json()) as { items?: IndexedReportRowV3[]; total?: number };
+      const incoming = d.items ?? [];
+      setItems((prev) => {
+        const seen = new Set(prev.map((row) => row.reportId));
+        return [...prev, ...incoming.filter((row) => !seen.has(row.reportId))];
+      });
+      if (typeof d.total === "number") setTotal(d.total);
+    } catch {
+      setCorpusError("Could not load additional corpus rows.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [buildCorpusQuery, fallbackRows, items.length, loadingMore, total]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -202,7 +261,7 @@ export function CorpusExplorerV3({
 
   async function handleRunScan(e: React.FormEvent) {
     e.preventDefault();
-    if (!scanUrl.trim() || awaitingTurnstile || turnstileUnavailable) return;
+    if (!scanUrl.trim() || healthStatus !== "ready" || awaitingTurnstile || turnstileUnavailable) return;
     // The query string, fragment and credentials never leave the browser: the
     // home form's own rule, which the privacy page promises for every form.
     const prepared = prepareV3FormScanUrl(scanUrl);
@@ -305,9 +364,23 @@ export function CorpusExplorerV3({
             <button
               type="submit"
               className={`${styles.btn} ${styles.btnPrimary}`}
-              disabled={scanning || awaitingTurnstile || turnstileUnavailable || health?.scansAvailable === false}
+              disabled={
+                scanning ||
+                healthStatus !== "ready" ||
+                awaitingTurnstile ||
+                turnstileUnavailable ||
+                health?.scansAvailable === false
+              }
             >
-              {scanning ? "Scanning concurrently..." : awaitingTurnstile ? "Complete check below..." : "Run v3 Scan"}
+              {scanning
+                ? "Scanning concurrently..."
+                : healthStatus === "loading"
+                  ? "Checking scanner status..."
+                  : healthStatus === "error"
+                    ? "Scanner status unavailable"
+                    : awaitingTurnstile
+                      ? "Complete check below..."
+                      : "Run v3 Scan"}
             </button>
           </div>
 
@@ -375,6 +448,26 @@ export function CorpusExplorerV3({
             </div>
           )}
 
+          {healthStatus === "error" && (
+            <div
+              className={`${styles.highlightItem} ${styles.hlHigh}`}
+              role="alert"
+              style={{
+                marginTop: 10,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 12,
+                flexWrap: "wrap"
+              }}
+            >
+              <span>Could not verify scanner access and Turnstile status.</span>
+              <button type="button" className={styles.btn} onClick={() => void loadHealth()}>
+                Retry status check
+              </button>
+            </div>
+          )}
+
           {turnstileUnavailable && (
             <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginTop: 10 }}>
               Live public scanning requires a Turnstile site key in this build.
@@ -397,7 +490,7 @@ export function CorpusExplorerV3({
               Open Permalink
             </a>
           </div>
-          <ReportViewV3 key={liveResult.report.reportId} report={liveResult.report} />
+          <ReportViewV3 key={liveResult.report.reportId} embedded report={liveResult.report} />
         </div>
       )}
 
@@ -552,6 +645,20 @@ export function CorpusExplorerV3({
                 ))}
               </tbody>
             </table>
+          )}
+          {!loadingCorpus && items.length > 0 && items.length < total && (
+            <div className={styles.actionsRow} style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                className={styles.btn}
+                disabled={loadingMore}
+                onClick={() => void loadMoreCorpus()}
+              >
+                {loadingMore
+                  ? "Loading more sites…"
+                  : `Load more sites (${items.length} of ${total} shown)`}
+              </button>
+            </div>
           )}
         </div>
       </section>
