@@ -14,6 +14,8 @@ const SHA_C = "c".repeat(64);
 function fixtureRoot(): string {
   const root = mkdtempSync(path.join(tmpdir(), "sbl-third-party-inventory-"));
   mkdirSync(path.join(root, "tools", "adblock-wasm"), { recursive: true });
+  mkdirSync(path.join(root, "tools", "trust-kernel", "kernel"), { recursive: true });
+  mkdirSync(path.join(root, "tools", "trust-kernel", "wasm"), { recursive: true });
   mkdirSync(path.join(root, "lib", "adblock-wasm"), { recursive: true });
   mkdirSync(path.join(root, "scripts"), { recursive: true });
   mkdirSync(path.join(root, "investigation", "runner", "s4"), { recursive: true });
@@ -69,6 +71,26 @@ function fixtureRoot(): string {
   writeFileSync(
     path.join(root, "tools", "adblock-wasm", "Cargo.lock"),
     `# generated\nversion = 4\n\n[[package]]\nname = "zeta-crate"\nversion = "2.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "${SHA_B}"\n\n[[package]]\nname = "fixture-wasm"\nversion = "0.1.0"\n\n[[package]]\nname = "alpha-crate"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "${SHA_A}"\n`,
+    "utf8"
+  );
+  writeFileSync(
+    path.join(root, "tools", "trust-kernel", "Cargo.toml"),
+    `[workspace]\nresolver = "2"\nmembers = ["kernel", "wasm"]\n`,
+    "utf8"
+  );
+  writeFileSync(
+    path.join(root, "tools", "trust-kernel", "kernel", "Cargo.toml"),
+    `[package]\nname = "fixture-trust-kernel"\nversion = "0.0.0"\nlicense = "AGPL-3.0-or-later"\n`,
+    "utf8"
+  );
+  writeFileSync(
+    path.join(root, "tools", "trust-kernel", "wasm", "Cargo.toml"),
+    `[package]\nname = "fixture-trust-kernel-wasm"\nversion = "0.0.0"\nlicense = "AGPL-3.0-or-later"\n`,
+    "utf8"
+  );
+  writeFileSync(
+    path.join(root, "tools", "trust-kernel", "Cargo.lock"),
+    `# generated\nversion = 4\n\n[[package]]\nname = "alpha-crate"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "${SHA_A}"\n\n[[package]]\nname = "fixture-trust-kernel"\nversion = "0.0.0"\n\n[[package]]\nname = "fixture-trust-kernel-wasm"\nversion = "0.0.0"\n\n[[package]]\nname = "kernel-only-crate"\nversion = "3.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "${SHA_C}"\n`,
     "utf8"
   );
   writeFileSync(
@@ -152,13 +174,36 @@ test("third-party inventory generation is deterministic and evidence-conservativ
 
   assert.deepEqual(
     first.cargo.map((entry: { name: string }) => entry.name),
-    ["alpha-crate", "fixture-wasm", "zeta-crate"]
+    [
+      "alpha-crate",
+      "fixture-trust-kernel",
+      "fixture-trust-kernel-wasm",
+      "fixture-wasm",
+      "kernel-only-crate",
+      "zeta-crate"
+    ]
   );
   assert.equal(first.cargo[0].license, "UNKNOWN");
   assert.equal(first.cargo[0].checksum, SHA_A);
+  assert.deepEqual(first.cargo[0].lockfiles, [
+    "tools/adblock-wasm/Cargo.lock",
+    "tools/trust-kernel/Cargo.lock"
+  ]);
   assert.equal(first.cargo[1].kind, "workspace");
-  assert.equal(first.cargo[1].license, "MPL-2.0");
-  assert.equal(first.cargo[1].licenseEvidence, "tools/adblock-wasm/Cargo.toml");
+  assert.equal(first.cargo[1].license, "AGPL-3.0-or-later");
+  assert.equal(first.cargo[1].licenseEvidence, "tools/trust-kernel/kernel/Cargo.toml");
+  assert.equal(first.cargo[2].kind, "workspace");
+  assert.equal(first.cargo[2].licenseEvidence, "tools/trust-kernel/wasm/Cargo.toml");
+  assert.equal(first.cargo[3].kind, "workspace");
+  assert.equal(first.cargo[3].license, "MPL-2.0");
+  assert.equal(first.cargo[3].licenseEvidence, "tools/adblock-wasm/Cargo.toml");
+  assert.deepEqual(first.cargo[4].lockfiles, ["tools/trust-kernel/Cargo.lock"]);
+  assert.deepEqual(first.summary.cargo, {
+    total: 3,
+    declared: 0,
+    unknown: 3,
+    workspacePackages: 3
+  });
 
   assert.deepEqual(
     first.filterLists.sources.map((entry: { sourceIndex: number; url: string }) => [entry.sourceIndex, entry.url]),
@@ -464,4 +509,36 @@ test("a font file the manifest does not name, a named file that is missing, or a
     for (const file of stix) assert.deepEqual([file.license, file.licenseStatus], ["UNKNOWN", "unknown-license-file-does-not-state-the-declared-license"], name);
     assert.equal(inventory.summary.designFonts.unknown, 2, name);
   }
+});
+
+test("shipped trust-kernel crates are inventoried and checksum or workspace-member drift fails closed", (context) => {
+  const committed = JSON.parse(readFileSync(path.join(process.cwd(), "THIRD_PARTY_INVENTORY.json"), "utf8"));
+  const vstd = committed.cargo.find((entry: { name: string }) => entry.name === "vstd");
+  assert.ok(vstd, "vstd from tools/trust-kernel/Cargo.lock must be inventoried");
+  assert.deepEqual(vstd.lockfiles, ["tools/trust-kernel/Cargo.lock"]);
+  const synstructure = committed.cargo.filter((entry: { name: string }) => entry.name === "synstructure");
+  assert.equal(synstructure.length, 1, "shared Cargo crates must be deduplicated across lockfiles");
+  assert.deepEqual(synstructure[0].lockfiles, [
+    "tools/adblock-wasm/Cargo.lock",
+    "tools/trust-kernel/Cargo.lock"
+  ]);
+
+  const conflictRoot = fixtureRoot();
+  context.after(() => rmSync(conflictRoot, { recursive: true, force: true }));
+  const lockPath = path.join(conflictRoot, "tools", "trust-kernel", "Cargo.lock");
+  writeFileSync(lockPath, readFileSync(lockPath, "utf8").replace(SHA_A, SHA_B), "utf8");
+  const conflict = run(conflictRoot);
+  assert.notEqual(conflict.status, 0);
+  assert.match(conflict.stderr, /conflicting checksums/);
+
+  const memberRoot = fixtureRoot();
+  context.after(() => rmSync(memberRoot, { recursive: true, force: true }));
+  writeFileSync(
+    path.join(memberRoot, "tools", "trust-kernel", "Cargo.toml"),
+    `[workspace]\nresolver = "2"\nmembers = ["kernel", "wasm", "extra"]\n`,
+    "utf8"
+  );
+  const badMembers = run(memberRoot);
+  assert.notEqual(badMembers.status, 0);
+  assert.match(badMembers.stderr, /must match inventoried members/);
 });

@@ -60,7 +60,8 @@ updates:
     ignore:
       - dependency-name: "adblock"
 
-  # The trust kernel's lock file (phase 0; nothing shipped is built from it).
+  # The trust kernel's lock file (its WebAssembly address classifier ships in
+  # lib/trust-kernel-wasm and is called on the live scan path).
   # vstd and the verus_* crates are one pin with the Verus release named in
   # tools/trust-kernel/pins.json and move only with it, so their version
   # updates are ignored. Any other update rewrites Cargo.lock, which

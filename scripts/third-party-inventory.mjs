@@ -15,6 +15,10 @@ const INPUT_PATHS = Object.freeze({
   packageLock: "package-lock.json",
   cargoLock: "tools/adblock-wasm/Cargo.lock",
   cargoManifest: "tools/adblock-wasm/Cargo.toml",
+  trustKernelCargoLock: "tools/trust-kernel/Cargo.lock",
+  trustKernelCargoManifest: "tools/trust-kernel/Cargo.toml",
+  trustKernelKernelManifest: "tools/trust-kernel/kernel/Cargo.toml",
+  trustKernelWasmManifest: "tools/trust-kernel/wasm/Cargo.toml",
   filterMetadata: "lib/adblock-wasm/brave-default-filters.meta.json",
   githubCliBuildTool: GITHUB_CLI_BUILD_TOOL_MANIFEST_PATH,
   // The investigation runner's own lockfile (the recorder release the owner confirmed) and the second
@@ -168,28 +172,55 @@ function tomlField(section, key, label, { required = false } = {}) {
   return tomlBasicString(match[1], `${label}.${key}`);
 }
 
-function cargoManifestPackage(cargoManifestSource) {
+function cargoManifestPackage(cargoManifestSource, manifestPath) {
   const packageHeader = /^\[package\]\s*$/m.exec(cargoManifestSource);
   if (!packageHeader) {
-    throw new Error(`${INPUT_PATHS.cargoManifest} does not contain a [package] section`);
+    throw new Error(`${manifestPath} does not contain a [package] section`);
   }
   const afterHeader = cargoManifestSource.slice(packageHeader.index + packageHeader[0].length);
   const nextSection = afterHeader.search(/^\[/m);
   const packageSection = nextSection < 0 ? afterHeader : afterHeader.slice(0, nextSection);
   return {
-    name: tomlField(packageSection, "name", `${INPUT_PATHS.cargoManifest} [package]`, { required: true }),
-    version: tomlField(packageSection, "version", `${INPUT_PATHS.cargoManifest} [package]`, { required: true }),
-    license: tomlField(packageSection, "license", `${INPUT_PATHS.cargoManifest} [package]`)
+    name: tomlField(packageSection, "name", `${manifestPath} [package]`, { required: true }),
+    version: tomlField(packageSection, "version", `${manifestPath} [package]`, { required: true }),
+    license: tomlField(packageSection, "license", `${manifestPath} [package]`),
+    manifestPath
   };
 }
 
-function parseCargoPackages(cargoLockSource) {
+function assertCargoWorkspaceMembers(workspaceSource, workspacePath, expectedMembers) {
+  const workspaceHeader = /^\[workspace\]\s*$/m.exec(workspaceSource);
+  if (!workspaceHeader) {
+    throw new Error(`${workspacePath} does not contain a [workspace] section`);
+  }
+  const afterHeader = workspaceSource.slice(workspaceHeader.index + workspaceHeader[0].length);
+  const nextSection = afterHeader.search(/^\[/m);
+  const workspaceSection = nextSection < 0 ? afterHeader : afterHeader.slice(0, nextSection);
+  const match = workspaceSection.match(/^members\s*=\s*\[([^\]]*)\]\s*$/m);
+  if (!match) {
+    throw new Error(`${workspacePath} [workspace].members is required`);
+  }
+  const actualMembers = match[1]
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean)
+    .map((entry, index) => tomlBasicString(entry, `${workspacePath} [workspace].members[${index}]`));
+  const actualSorted = [...actualMembers].sort(compareStrings);
+  const expectedSorted = [...expectedMembers].sort(compareStrings);
+  if (actualSorted.join("\0") !== expectedSorted.join("\0")) {
+    throw new Error(
+      `${workspacePath} [workspace].members (${actualSorted.join(", ")}) must match inventoried members (${expectedSorted.join(", ")})`
+    );
+  }
+}
+
+function parseCargoPackages(cargoLockSource, lockPath) {
   const blocks = cargoLockSource.split(/^\[\[package\]\]\s*$/m).slice(1);
   if (blocks.length === 0) {
-    throw new Error(`${INPUT_PATHS.cargoLock} does not contain any [[package]] entries`);
+    throw new Error(`${lockPath} does not contain any [[package]] entries`);
   }
   return blocks.map((block, index) => {
-    const label = `${INPUT_PATHS.cargoLock} [[package]] #${index + 1}`;
+    const label = `${lockPath} [[package]] #${index + 1}`;
     return {
       name: tomlField(block, "name", label, { required: true }),
       version: tomlField(block, "version", label, { required: true }),
@@ -199,37 +230,69 @@ function parseCargoPackages(cargoLockSource) {
   });
 }
 
-function buildCargoInventory(cargoLockSource, cargoManifestSource) {
-  const workspacePackage = cargoManifestPackage(cargoManifestSource);
-  const packages = parseCargoPackages(cargoLockSource).map((packageRecord) => {
-    const isWorkspace =
-      packageRecord.source === null &&
-      packageRecord.name === workspacePackage.name &&
-      packageRecord.version === workspacePackage.version;
-    const declaredLicense = isWorkspace ? workspacePackage.license : null;
+function buildCargoInventory(cargoGraphs) {
+  const merged = new Map();
 
-    if (packageRecord.source?.startsWith("registry+") && !packageRecord.checksum) {
-      throw new Error(`Registry Cargo package ${packageRecord.name}@${packageRecord.version} has no checksum`);
+  for (const graph of cargoGraphs) {
+    const workspacePackages = new Map(
+      graph.manifests.map(({ source, manifestPath }) => {
+        const pkg = cargoManifestPackage(source, manifestPath);
+        return [`${pkg.name}@${pkg.version}`, pkg];
+      })
+    );
+    for (const packageRecord of parseCargoPackages(graph.lockSource, graph.lockPath)) {
+      const workspacePkg =
+        packageRecord.source === null
+          ? workspacePackages.get(`${packageRecord.name}@${packageRecord.version}`) ?? null
+          : null;
+      const isWorkspace = workspacePkg !== null;
+      const declaredLicense = isWorkspace ? workspacePkg.license : null;
+
+      if (packageRecord.source?.startsWith("registry+") && !packageRecord.checksum) {
+        throw new Error(`Registry Cargo package ${packageRecord.name}@${packageRecord.version} has no checksum`);
+      }
+      if (packageRecord.checksum !== null && !SHA256_PATTERN.test(packageRecord.checksum)) {
+        throw new Error(`Cargo package ${packageRecord.name}@${packageRecord.version} has an invalid checksum`);
+      }
+
+      const key = `${packageRecord.name}\0${packageRecord.version}\0${packageRecord.source ?? ""}`;
+      const existing = merged.get(key);
+      if (existing) {
+        if (existing.checksum !== packageRecord.checksum) {
+          throw new Error(
+            `Cargo package ${packageRecord.name}@${packageRecord.version} has conflicting checksums across lockfiles`
+          );
+        }
+        if (existing.kind !== (isWorkspace ? "workspace" : "third-party")) {
+          throw new Error(
+            `Cargo package ${packageRecord.name}@${packageRecord.version} has conflicting workspace/third-party kind across lockfiles`
+          );
+        }
+        if (!existing.lockfiles.includes(graph.lockPath)) {
+          existing.lockfiles.push(graph.lockPath);
+          existing.lockfiles.sort(compareStrings);
+        }
+        continue;
+      }
+
+      merged.set(key, {
+        name: packageRecord.name,
+        version: packageRecord.version,
+        kind: isWorkspace ? "workspace" : "third-party",
+        source: packageRecord.source,
+        checksum: packageRecord.checksum,
+        lockfiles: [graph.lockPath],
+        license: declaredLicense ?? UNKNOWN_LICENSE,
+        licenseStatus:
+          declaredLicense === null
+            ? "unknown-not-recorded-in-cargo-lock"
+            : "declared-in-workspace-cargo-manifest",
+        licenseEvidence: declaredLicense === null ? null : workspacePkg.manifestPath
+      });
     }
-    if (packageRecord.checksum !== null && !SHA256_PATTERN.test(packageRecord.checksum)) {
-      throw new Error(`Cargo package ${packageRecord.name}@${packageRecord.version} has an invalid checksum`);
-    }
+  }
 
-    return {
-      name: packageRecord.name,
-      version: packageRecord.version,
-      kind: isWorkspace ? "workspace" : "third-party",
-      source: packageRecord.source,
-      checksum: packageRecord.checksum,
-      license: declaredLicense ?? UNKNOWN_LICENSE,
-      licenseStatus:
-        declaredLicense === null
-          ? "unknown-not-recorded-in-cargo-lock"
-          : "declared-in-workspace-cargo-manifest",
-      licenseEvidence: declaredLicense === null ? null : INPUT_PATHS.cargoManifest
-    };
-  });
-
+  const packages = [...merged.values()];
   packages.sort((left, right) =>
     compareStrings(left.name, right.name) ||
     compareStrings(left.version, right.version) ||
@@ -455,7 +518,26 @@ function buildDownloadedToolInventory(source) {
 
 export function buildThirdPartyInventory(inputSources) {
   const npm = buildNpmInventory(inputSources.packageLock);
-  const cargo = buildCargoInventory(inputSources.cargoLock, inputSources.cargoManifest);
+  assertCargoWorkspaceMembers(
+    inputSources.trustKernelCargoManifest,
+    INPUT_PATHS.trustKernelCargoManifest,
+    ["kernel", "wasm"]
+  );
+  const cargo = buildCargoInventory([
+    {
+      lockPath: INPUT_PATHS.cargoLock,
+      lockSource: inputSources.cargoLock,
+      manifests: [{ manifestPath: INPUT_PATHS.cargoManifest, source: inputSources.cargoManifest }]
+    },
+    {
+      lockPath: INPUT_PATHS.trustKernelCargoLock,
+      lockSource: inputSources.trustKernelCargoLock,
+      manifests: [
+        { manifestPath: INPUT_PATHS.trustKernelKernelManifest, source: inputSources.trustKernelKernelManifest },
+        { manifestPath: INPUT_PATHS.trustKernelWasmManifest, source: inputSources.trustKernelWasmManifest }
+      ]
+    }
+  ]);
   const filterLists = buildFilterInventory(inputSources.filterMetadata);
   const downloadedTools = buildDownloadedToolInventory(inputSources.githubCliBuildTool);
   const runnerNpm = buildRunnerNpmInventory(inputSources.runnerPackageLock);

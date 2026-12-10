@@ -93,7 +93,7 @@ hard link. An existing file, symlink, directory, or racing destination is
 refused rather than replaced.
 
 The inventory is deliberately not named a notices file. Cargo.lock proves no
-licenses for its 65 third-party packages, and the filter metadata proves no
+licenses for its 79 third-party packages, and the filter metadata proves no
 licenses for its 31 sources; those entries remain `UNKNOWN`.
 
 No human license review has been performed. The third-party items are

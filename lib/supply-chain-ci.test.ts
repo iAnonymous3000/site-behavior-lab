@@ -308,9 +308,11 @@ test("RustSec audit uses an exact tool and a per-run fresh advisory database", (
   assert.match(step, /cargo-audit-audit 0\.22\.1/);
   assert.match(step, /--url https:\/\/github\.com\/RustSec\/advisory-db\.git/);
   assert.match(step, /--file tools\/adblock-wasm\/Cargo\.lock/);
+  assert.match(step, /--file tools\/trust-kernel\/Cargo\.lock/);
   assert.match(step, /--deny warnings/);
   assert.match(step, /--format json/);
   assert.match(step, /cargo-audit\.json/);
+  assert.match(step, /cargo-audit-trust-kernel\.json/);
   assert.match(step, /JSON\.parse/);
   assert.match(step, /exit "\$audit_status"/);
   assert.doesNotMatch(step, /--no-fetch|--stale/);

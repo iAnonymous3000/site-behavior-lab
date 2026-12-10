@@ -1,8 +1,9 @@
 name: Trust Kernel
 
 # The Rust trust kernel in tools/trust-kernel: canonical JSON (phase 0 of
-# the language plan) and the address classifier. Nothing in the scanner, the
-# Worker or the site calls it.
+# the language plan) and the Verus-checked address classifier. The live scan
+# path calls the compiled WebAssembly module in lib/trust-kernel-wasm via
+# isPublicIpAddressCompared() in lib/url-safety.ts and lib/public-scan-proxy.ts.
 #
 # This is a workflow of its own, not a job of CI, on purpose. The release
 # workflow, the hosted evidence archive and the durable transition receipt
@@ -189,10 +190,10 @@ jobs:
           subject-path: ${{ runner.temp }}/trust-kernel-verus-receipt/site-behavior-lab-trust-kernel-verus-receipt.json
 
   # The kernel's lock file against the RustSec advisory database, with the
-  # same tool, version and flags as the audit of tools/adblock-wasm/Cargo.lock
-  # in ci.yml. It stands here and not in that required job for the reason
-  # this whole file exists: an advisory against a build-time macro crate of
-  # code nothing ships must not stop a promotion or a release.
+  # same tool, version and flags as the required Supply-chain Security job in
+  # ci.yml (which also audits tools/trust-kernel/Cargo.lock on every push and
+  # pull request). Keeping this job here gives trust-kernel-focused runs the
+  # RustSec verdict alongside the reproducible build and Verus checks.
   trust-kernel-audit:
     name: Trust Kernel Dependency Audit
     runs-on: ubuntu-24.04

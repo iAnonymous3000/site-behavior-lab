@@ -122,10 +122,24 @@ jobs:
             --deny warnings \
             --format json \
             > "$SUPPLY_CHAIN_REPORT_DIR/cargo-audit.json"
-          audit_status=$?
+          adblock_status=$?
+          cargo audit \
+            --db "$RUSTSEC_DB" \
+            --url https://github.com/RustSec/advisory-db.git \
+            --file tools/trust-kernel/Cargo.lock \
+            --deny warnings \
+            --format json \
+            > "$SUPPLY_CHAIN_REPORT_DIR/cargo-audit-trust-kernel.json"
+          kernel_status=$?
           set -e
           node -e 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))' \
             "$SUPPLY_CHAIN_REPORT_DIR/cargo-audit.json"
+          node -e 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))' \
+            "$SUPPLY_CHAIN_REPORT_DIR/cargo-audit-trust-kernel.json"
+          audit_status=0
+          if [ "$adblock_status" -ne 0 ] || [ "$kernel_status" -ne 0 ]; then
+            audit_status=1
+          fi
           exit "$audit_status"
 
       # Filesystem mode covers lockfiles plus the deployable Dockerfile and

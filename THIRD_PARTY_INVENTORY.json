@@ -17,6 +17,22 @@
       "path": "tools/adblock-wasm/Cargo.toml",
       "sha256": "ee8bdaa5445654ee0c3103e0753b556c4b315b863761cad97dcc8101a0f8bba9"
     },
+    "trustKernelCargoLock": {
+      "path": "tools/trust-kernel/Cargo.lock",
+      "sha256": "bf46e45e797c6bdd2484454f4857eeb7fdb0fcc3b482b7bde99fcbacc1acf548"
+    },
+    "trustKernelCargoManifest": {
+      "path": "tools/trust-kernel/Cargo.toml",
+      "sha256": "6b87c71393c3de195cc676cb527157d9a5633af3ac1d217eaad246af6dcfd7b1"
+    },
+    "trustKernelKernelManifest": {
+      "path": "tools/trust-kernel/kernel/Cargo.toml",
+      "sha256": "fbc60788fa485ff9877d63e89fc593be1509a24acc17ad52b5066fe37e4a1756"
+    },
+    "trustKernelWasmManifest": {
+      "path": "tools/trust-kernel/wasm/Cargo.toml",
+      "sha256": "4846ea4d62221647e8a858477310c40a85f50473feb4cdcf25907d3d41491ad3"
+    },
     "filterMetadata": {
       "path": "lib/adblock-wasm/brave-default-filters.meta.json",
       "sha256": "36165f237c6e437e338cb5f18cf127a9231da2b3f5bf0a36153e6b99dc395188"
@@ -45,10 +61,10 @@
       "unknown": 0
     },
     "cargo": {
-      "total": 65,
+      "total": 79,
       "declared": 0,
-      "unknown": 65,
-      "workspacePackages": 1
+      "unknown": 79,
+      "workspacePackages": 3
     },
     "filterLists": {
       "total": 31,
@@ -2861,6 +2877,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "7a4c8558f27608dec74695c866f9a8ef897ec7a77cb826f8a5baf0b8ba461d2a",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2871,6 +2890,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "a93b8a41dbe230ad5087cc721f8d41611de654542180586b315d9f4cf6b72bef",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2881,6 +2903,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2891,6 +2916,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "7c02d123df017efcdfbd739ef81735b36c5ba83ec3c59c80a9d7ecc718f92e50",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2901,6 +2929,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2911,6 +2942,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "b4388bee8683e3d04af747c73422af53102d2bd24d9eadb6cbc100baef4b43f8",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2921,6 +2955,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2931,6 +2968,22 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "convert_case",
+      "version": "0.4.0",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2941,6 +2994,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "1ac70aa55017e108007fbaf5aa0f54b021c98f92ff8af59d42eda9da96e3dd4f",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2951,6 +3007,22 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "91622ff5e7162018101f2fea40d6ebf4a78bbe5a49736a2020649edf9693679e",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "equivalent",
+      "version": "1.0.3",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2961,6 +3033,22 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "35f6839d7b3b98adde531effaf34f0c2badc6f4735d26fe74709d8e513a96ef3",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "hashbrown",
+      "version": "0.17.1",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2971,6 +3059,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "2984d1cd16c883d7935b9e07e44071dca8d917fd52ecc02c04d5fa0b5a3f191c",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2981,6 +3072,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "92219b62b3e2b4d88ac5119f8904c10f8f61bf7e95b640d25ba3075e6cac2c29",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -2991,6 +3085,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "c56e5ee99d6e3d33bd91c5d85458b6005a22140021cc324cea84dd0e72cff3b4",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3001,6 +3098,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "da3be0ae77ea334f4da67c12f149704f19f81d1adf7c51cf482943e84a2bad38",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3011,6 +3111,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "bee3b67d0ea5c2cca5003417989af8996f8604e34fb9ddf96208a033901e70de",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3021,6 +3124,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "8e2bbb201e0c04f7b4b3e14382af113e17ba4f63e2c9d2ee626b720cbce54a14",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3031,6 +3137,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "139c4cf31c8b5f33d7e199446eff9c1e02decfc2f0eec2c8d71f65befa45b421",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3041,6 +3150,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "3b0875f23caa03898994f6ddc501886a45c7d3d62d04d2d90788d47be1b1e4de",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3051,6 +3163,22 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "cb68373c0d6620ef8105e855e7745e18b0d00d3bdb07fb532e434244cdb9a714",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "indexmap",
+      "version": "2.14.2",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "cc4e190f5d26ca7051642629da2c52fc03bde85a03197c99408dcd291734c855",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3061,6 +3189,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "2b192c782037fadd9cfa75548310488aabdbf3d2da73885b31bd0abd03351285",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3071,6 +3202,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3081,6 +3215,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "92daf443525c4cce67b150400bc2316076100ce0b3686209eb8cf3c31612e6f0",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3091,6 +3228,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "88904434abc2901f197fe8cc55f0445e7ded921dba5911dad2e2b39b48e663c4",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3101,6 +3241,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3111,6 +3254,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "0103b1cef7ec0cf76490e969665504990193874ea05c85ff9bab8b911d0a0564",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3121,6 +3267,22 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "proc-macro2",
+      "version": "1.0.107",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3131,6 +3293,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "04e78830163eebdf905adb55ba26ba9b3ba554b08bd84c2fbe3b643c8addf22c",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3141,6 +3306,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3151,6 +3319,22 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "quote",
+      "version": "1.0.47",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3161,6 +3345,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "f1292b7759ae1cb9ec195452d1390a074f0cd8541ab7a5a8c31cd6db45d4a6ba",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3171,6 +3358,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "6e1dd4122fc1595e8162618945476892eefca7b88c52820e74af6262213cae8f",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3181,6 +3371,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3191,6 +3384,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3201,6 +3397,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3211,6 +3410,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3221,9 +3423,38 @@
       "kind": "workspace",
       "source": null,
       "checksum": null,
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "MPL-2.0",
       "licenseStatus": "declared-in-workspace-cargo-manifest",
       "licenseEvidence": "tools/adblock-wasm/Cargo.toml"
+    },
+    {
+      "name": "sbl-trust-kernel",
+      "version": "0.0.0",
+      "kind": "workspace",
+      "source": null,
+      "checksum": null,
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
+      "license": "AGPL-3.0-or-later",
+      "licenseStatus": "declared-in-workspace-cargo-manifest",
+      "licenseEvidence": "tools/trust-kernel/kernel/Cargo.toml"
+    },
+    {
+      "name": "sbl-trust-kernel-wasm",
+      "version": "0.0.0",
+      "kind": "workspace",
+      "source": null,
+      "checksum": null,
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
+      "license": "AGPL-3.0-or-later",
+      "licenseStatus": "declared-in-workspace-cargo-manifest",
+      "licenseEvidence": "tools/trust-kernel/wasm/Cargo.toml"
     },
     {
       "name": "seahash",
@@ -3231,6 +3462,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3241,6 +3475,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3251,6 +3488,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "9a8e94ea7f378bd32cbbd37198a4a91436180c5bb472411e48b5ec2e2124ae9e",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3261,6 +3501,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "41d385c7d4ca58e59fc732af25c3983b67ac852c1a25000afe1175de458b67ad",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3271,6 +3514,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3281,6 +3527,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3291,6 +3540,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "8ed6a63f02c8539c91a8685a86f4099661ba3da017932f6ebbea6de3f0fa7c90",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3301,6 +3553,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3311,6 +3566,22 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "1b9ae57f904213ebb649ce6895b8a66c66f0203b9319718f69a5612a065b1422",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "syn",
+      "version": "2.0.119",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3321,6 +3592,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "8593e8e72159ed2257d083c7a454a85cbf854f37a0966d8d483aff8c8a3ebcee",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3331,6 +3605,10 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "728a70f3dbaf5bab7f0c4b1ac8d7ae5ea60a4b5549c8a5914361c99147a709d2",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock",
+        "tools/trust-kernel/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3341,6 +3619,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3351,6 +3632,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3361,6 +3645,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "c8323304221c2a851516f22236c5722a72eaa19749016521d6dff0824447d96d",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3371,6 +3658,22 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "unicode-ident",
+      "version": "1.0.27",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3381,6 +3684,87 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "verus_builtin",
+      "version": "0.0.0-2026-11-01-0251",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "b5cecde3e49b95f670dee0000707b0fe24d3894ffec56d9e6c49f404878b30e9",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "verus_builtin_macros",
+      "version": "0.0.0-2026-11-01-0251",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "94dbd5043818524d73436d4dd20a8f67f8f8c13dc00d2662d643ce994ff2dbb5",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "verus_prettyplease",
+      "version": "0.0.0-2026-11-01-0251",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "2b2cf0618d8d5ed0cde78122effaf56f5be0a0d0e0f9066735fa9f17d6ba6a4a",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "verus_state_machines_macros",
+      "version": "0.0.0-2026-11-01-0251",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "36b7a87f62a49719385cad07ad58ad9d17af29642dd331a5cdc25eba2423b716",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "verus_syn",
+      "version": "0.0.0-2026-11-01-0251",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "461620a5ec0fb547ba398e42fb25a017bd8764798a32099eed73c77dd979ac39",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
+      "license": "UNKNOWN",
+      "licenseStatus": "unknown-not-recorded-in-cargo-lock",
+      "licenseEvidence": null
+    },
+    {
+      "name": "vstd",
+      "version": "0.0.0-2026-11-01-0251",
+      "kind": "third-party",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "checksum": "7cfcc2fc379ffbcda31111f1a7da2a34d00bd984407cfa85d1edcf64da38dbd2",
+      "lockfiles": [
+        "tools/trust-kernel/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3391,6 +3775,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "a0181c14ddd6c7b8b0b0132a5f1ea2f32be0d893cd3ea97b6e3b28886b8a3d1c",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3401,6 +3788,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "6e931a02a39abdbf66966fc35902b5ed58344750a70885bed4ebb3d8eaf28ed9",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3411,6 +3801,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "2ca4b54280e455bd831e33a6b8e734baf432fe63fbc35c42ac14ce67a043a53a",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3421,6 +3814,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3431,6 +3827,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3441,6 +3840,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "709fe23a0424b6a435d82152b1bd3fdfb0833487d5fa90d05d42762a9891fef5",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3451,6 +3853,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "de844c262c8848816172cef550288e7dc6c7b7814b4ee56b3e1553f275f1858e",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3461,6 +3866,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "0ec05a11813ea801ff6d75110ad09cd0824ddba17dfe17128ea0d5f68e6c5272",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3471,6 +3879,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "11532158c46691caf0f2593ea8358fed6bbf68a0315e80aae9bd41fbade684a1",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3481,6 +3892,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "0f9152d31db0792fa83f70fb2f83148effb5c1f5b8c7686c3459e361d9bc20bf",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3491,6 +3905,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "90f911cbc359ab6af17377d242225f4d75119aec87ea711a880987b18cd7b239",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3501,6 +3918,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "625dc425cab0dca6dc3c3319506e6593dcb08a9f387ea3b284dbd52a92c40555",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
@@ -3511,6 +3931,9 @@
       "kind": "third-party",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "checksum": "b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa",
+      "lockfiles": [
+        "tools/adblock-wasm/Cargo.lock"
+      ],
       "license": "UNKNOWN",
       "licenseStatus": "unknown-not-recorded-in-cargo-lock",
       "licenseEvidence": null
