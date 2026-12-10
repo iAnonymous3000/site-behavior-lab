@@ -75,19 +75,19 @@ export const RUN_MODE_TITLES: Record<RunMode, string> = {
 };
 
 /**
- * The line under the Run control. A comparison's two visits run in an order
- * drawn at random for each pair (lib/scan-api.ts), which the report names, so
- * a hint never says which visit comes first.
+ * The line under the Run control. A v3 comparison runs its visits concurrently
+ * in isolated browser contexts (lib/v3/scanner/index.ts), so a hint never
+ * promises sequential ordering.
  */
 export function runModeHint(mode: RunMode): string {
   if (mode === "shields") {
-    return "Visits the page twice, in a random order the report names: once normally and once with Brave's ad-block engine and Shields' default filter lists actively blocking, a simulation of Brave Shields inside this scanner's browser (not a live Brave visit). It also applies the lists to the site's own requests, which Brave's default setting mostly exempts. The report shows the difference between this one pair of visits; it does not treat that difference as a causal blocking rate.";
+    return "Runs two concurrent visits in isolated browser contexts: one normal and one with Brave's ad-block engine and Shields' default filter lists actively blocking, a simulation of Brave Shields inside this scanner's browser (not a live Brave visit). Standard mode (default) blocks matched third-party requests plus rules that target first-party requests, while Aggressive mode blocks every matched request. The report shows the difference between this one pair of visits; it does not treat that difference as a causal blocking rate.";
   }
   if (mode === "gpc") {
-    return 'Visits the page twice, in a random order the report names: once normally and once sending Global Privacy Control (GPC), a legal "do not sell or share my data" signal. The report shows the difference between this one pair of visits; request counts cannot prove that the site received or honored the signal.';
+    return 'Runs two concurrent visits in isolated browser contexts: one normal and one sending Global Privacy Control (GPC), a legal "do not sell or share my data" signal. The report shows the difference between this one pair of visits; request counts cannot prove that the site received or honored the signal.';
   }
   if (mode === "consent") {
-    return 'Experimental: coverage varies across consent banners. Visits the page twice, attempting "Accept all" and "Reject all". A comparison requires recorded choices and adequate measurement; if no banner control is found, that visit stays pre-consent. Results describe this pair of visits.';
+    return 'Experimental: coverage varies across consent banners. Runs two concurrent visits in isolated browser contexts, attempting "Accept all" and "Reject all". A comparison requires recorded choices and adequate measurement; if no banner control is found, that visit stays pre-consent. Results describe this pair of visits.';
   }
   return "One controlled visit that records the requests, cookies, and scripts the page loads, up to a recording cap that is flagged when hit.";
 }

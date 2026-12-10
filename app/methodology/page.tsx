@@ -205,9 +205,10 @@ export default function MethodologyPage() {
           <li>
             <strong>Typing test.</strong> How many fields accepted the value, how many were in frames or shadow
             roots, and each third-party or aliased destination whose outgoing request carried the value. The
-            scanner looks for the value in request addresses, in request bodies of up to 64,000 bytes (decompressed
-            when compressed; a longer body is not checked, and bodies stop being kept once a visit holds 12 MiB of
-            them), and in up to 200 WebSocket frames the page sent, in plain, URL-encoded,
+            scanner looks for the value in request addresses, in request bodies of up to 64,000 bytes (when
+            compressed, decompressed up to 1 MiB and searched up to 128,000 characters; a longer body is not checked,
+            and bodies stop being kept once a visit holds 12 MiB of them), and in up to 200 WebSocket frames the page
+            sent, in plain, URL-encoded,
             hexadecimal, Base64, MD5, SHA-1, and SHA-256 form. It reports third-party destinations and first-party
             hosts that alias to a tracker, and ignores a transfer to the site of the frame the value was typed in.
             A visit where no field accepted the value says the test did not run.

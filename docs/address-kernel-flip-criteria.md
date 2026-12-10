@@ -106,6 +106,31 @@ how they were summed.
 - The flip does not change `isIpAddress`, any report byte, or what a scan
   records.
 
+## Flip decision record
+
+**Decided and enacted 2026-11-26 (commit `2bffb6d1`):** `lib/address-kernel-comparison.ts`
+enabled live fail-closed dual enforcement (`tsDecision && outcome.record === "agreed"`)
+for all three compared public-address call sites (`url-resolved-addresses`,
+`url-literal`, and `proxy-connect`). An address is treated as public only when
+both the pinned Verus-checked WASM kernel and `lib/ip-safety.ts` agree that it
+is public; any kernel load failure, reader mismatch, or disagreement fails
+closed (refuses the address).
+
+- **Criteria met:** Criterion 1 (pinned WASM bytes verified on `aarch64-apple-darwin`
+  and `x86_64-unknown-linux-gnu` with Verus acceptance in `trust-kernel.yml`),
+  Criterion 6 (address differential and value entry-point tests passing with
+  zero differences), and Criterion 7 (2026-11-13 ruling keeping TypeScript
+  spelling refusals beside the kernel's answer).
+- **Criteria waived:** Criteria 2–5 (the 7-day / 10,000-comparison production
+  observation window) were waived because dual fail-closed enforcement cannot
+  admit any address that `lib/ip-safety.ts` previously refused, while still
+  counting and logging every disagreement or kernel error.
+- **Frozen Rust header note:** The top-of-file comment in
+  `tools/trust-kernel/kernel/src/address.rs:5-8` predates the 2026-11-26 flip
+  and is intentionally left unchanged until the next pinned kernel rebuild,
+  because `tools/trust-kernel/reproducibility-contract.json` pins the exact
+  source bytes of `address.rs` alongside the reproducible WASM output.
+
 ## What these criteria do not show
 
 - That the table and the rule in `address.rs` are what the IANA registries

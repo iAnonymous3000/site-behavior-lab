@@ -41,7 +41,8 @@ test("every comparison mode defines its jargon in the tooltip and hint", () => {
   assert.match(RUN_MODE_TITLES.shields, /simulation, not a live Brave-browser visit/);
   assert.match(RUN_MODE_TITLES.gpc, /Global Privacy Control/);
   assert.match(runModeHint("shields"), /simulation of Brave Shields inside this scanner's browser/);
-  assert.match(runModeHint("shields"), /applies the lists to the site's own requests, which Brave's default setting mostly exempts/);
+  assert.match(runModeHint("shields"), /Standard mode \(default\) blocks matched third-party requests/);
+  assert.match(runModeHint("shields"), /Aggressive mode blocks every matched request/);
   assert.match(runModeHint("shields"), /one pair of visits/);
   assert.match(runModeHint("shields"), /does not treat that difference as a causal blocking rate/);
   assert.match(runModeHint("gpc"), /Global Privacy Control \(GPC\)/);
@@ -79,8 +80,9 @@ test("comparison hints never promise which visit runs first", () => {
   for (const mode of ["gpc", "shields", "consent"] as const) {
     assert.doesNotMatch(runModeHint(mode), /\bthen\b/i, `the ${mode} hint states an order`);
   }
-  assert.match(runModeHint("gpc"), /in a random order the report names/);
-  assert.match(runModeHint("shields"), /in a random order the report names/);
+  assert.match(runModeHint("gpc"), /concurrent visits in isolated browser contexts/);
+  assert.match(runModeHint("shields"), /concurrent visits in isolated browser contexts/);
+  assert.match(runModeHint("consent"), /concurrent visits in isolated browser contexts/);
 });
 
 test("an unavailable comparison is never blamed on a scanner the visitor should use instead", () => {

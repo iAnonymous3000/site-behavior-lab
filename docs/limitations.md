@@ -89,11 +89,15 @@ Three practical consequences when interpreting a report:
   document on the measured page's origin, not the first response.
 - **Counts describe the instrumented visit, not an ordinary browser visit.**
   Capture loss can make retained request counts lower bounds for that same
-  visit. Cookie and storage snapshots can change in either direction. Service
-  Workers are blocked by design; SharedWorker traffic and WebSocket activity
-  are not recorded beyond the disclosed boundaries; storage keys are read from
-  local and session storage in the top frame only, and IndexedDB and Cache
-  Storage are not read.
+  visit. Cookie and storage snapshots can change in either direction. A live v3
+  visit lets Service Workers run, and when a Service Worker or a shared worker
+  ran it marks its request evidence partial because some of their traffic may
+  not have been seen; it records WebSocket connections and frame/byte counts
+  (never frame contents), and records local/session storage keys plus IndexedDB
+  database names and Cache Storage names across frames (never stored values).
+  Historical v1/v2 reports blocked Service Workers by design, where
+  SharedWorker traffic and WebSocket activity are not recorded, and read
+  local/session storage keys in the top frame only.
 - **Severity may not be corpus-ranked.** Percentile severity needs a
   current-method cohort of at least 50 sites. Where none exists the report falls
   back to fixed thresholds, and `public/corpus-stats.json` shows each cohort's
@@ -123,11 +127,14 @@ Coverage is intentionally a lower bound: the curated list names recognizable ser
 
 ### Which workers run, and how the GPC signal reaches them
 
-The Node scanner blocks Service Worker registration so Service Worker fetches
-cannot evade Playwright routing or the report recorder. That is a deliberate
-containment choice and can make the visit differ from a normal returning-user
-session. Dedicated Web Worker requests are recorded; SharedWorker traffic
-beyond the entry script is not, and no WebSocket activity is.
+A live v3 visit allows Service Workers to register (`serviceWorkers: "allow"`)
+and marks network evidence partial when a Service Worker or shared worker ran,
+because some of their fetches may not be observed. Dedicated Web Worker
+requests and WebSocket connection metadata (hosts, frame counts, byte totals)
+are recorded; frame contents are never stored. Historical v1/v2 Node visits
+blocked Service Worker registration, recorded no WebSocket activity, and
+observed only dedicated Web Worker requests (not SharedWorker traffic beyond
+the entry script).
 
 A **GPC-enabled visit runs every worker the site asks for**, any script URL
 (`http(s):`, `blob:`, and `data:` alike), and delivers the signal into each

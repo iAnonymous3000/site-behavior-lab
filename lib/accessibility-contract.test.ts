@@ -780,15 +780,15 @@ test("the share retention a reader is told comes from the store's own defaults",
     [
       "app/not-found.tsx",
       [
-        /Shared links to live scan reports expire after about \{DEFAULT_REPORT_MAX_AGE_DAYS\} days on the reference\s+deployment, and can be removed sooner once \{DEFAULT_REPORT_MAX_COUNT\} newer shares have been saved\./
+        /Shared links to live v3 scan reports expire after \{DEFAULT_REPORT_MAX_AGE_DAYS\} days on the reference\s+deployment \(with no share-count cap\); legacy v1\/v2 report shares could also be pruned once\{" "\}\s+\{DEFAULT_REPORT_MAX_COUNT\} newer shares were saved\./
       ]
     ],
     [
       "app/privacy/page.tsx",
       [
-        /expire after about \{DEFAULT_REPORT_MAX_AGE_DAYS\} days<\/strong> on the reference deployment/,
-        /An expired report&apos;s link stops working\. Its stored copy\s+is deleted when it is next read or at a later routine cleanup\./,
-        /keeps only\s+the newest \{DEFAULT_REPORT_MAX_COUNT\} shares and deletes the oldest to make room\. It never deletes a share\s+less than \{REFERENCE_REPORT_MIN_SURVIVAL_MINUTES\} minutes old this way, so a burst of saves can briefly\s+hold more than \{DEFAULT_REPORT_MAX_COUNT\}\./
+        /Live v3 share reports <strong>expire after \{DEFAULT_REPORT_MAX_AGE_DAYS\} days<\/strong> \(fixed in the v3\s+store, with no share-count cap\)\./,
+        /An expired report&apos;s link stops working immediately and its stored\s+copy and cached PDFs are removed during routine expiry cleanup\./,
+        /keeps only the newest\{" "\}\s+\{DEFAULT_REPORT_MAX_COUNT\} shares, never pruning a share less than\{" "\}\s+\{REFERENCE_REPORT_MIN_SURVIVAL_MINUTES\} minutes old so a burst of saves can briefly hold more than\{" "\}\s+\{DEFAULT_REPORT_MAX_COUNT\}\./
       ]
     ]
   ] as const) {

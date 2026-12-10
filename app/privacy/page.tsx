@@ -116,12 +116,13 @@ export default function PrivacyPage() {
             above.
           </li>
           <li>
-            Live share reports <strong>expire after about {DEFAULT_REPORT_MAX_AGE_DAYS} days</strong> on the reference deployment
-            (configurable by whoever runs the instance). An expired report&apos;s link stops working. Its stored copy
-            is deleted when it is next read or at a later routine cleanup. The reference deployment also keeps only
-            the newest {DEFAULT_REPORT_MAX_COUNT} shares and deletes the oldest to make room. It never deletes a share
-            less than {REFERENCE_REPORT_MIN_SURVIVAL_MINUTES} minutes old this way, so a burst of saves can briefly
-            hold more than {DEFAULT_REPORT_MAX_COUNT}.
+            Live v3 share reports <strong>expire after {DEFAULT_REPORT_MAX_AGE_DAYS} days</strong> (fixed in the v3
+            store, with no share-count cap). An expired report&apos;s link stops working immediately and its stored
+            copy and cached PDFs are removed during routine expiry cleanup. The legacy report store (used only for
+            archived v1/v2 shares) also supports an operator-configurable age and keeps only the newest{" "}
+            {DEFAULT_REPORT_MAX_COUNT} shares, never pruning a share less than{" "}
+            {REFERENCE_REPORT_MIN_SURVIVAL_MINUTES} minutes old so a burst of saves can briefly hold more than{" "}
+            {DEFAULT_REPORT_MAX_COUNT}.
           </li>
           <li>
             A separate, deliberately published research corpus appears in the public directory. Those curated

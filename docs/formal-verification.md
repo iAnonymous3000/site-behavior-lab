@@ -24,25 +24,27 @@ The suites state these claims in their own docblocks, and their commit
 messages state them again. The code is the authority. Where a commit message
 and its suite disagree, this register says what the suite holds.
 
-`lib/formal-verification-register.test.ts` holds this file to the suites in
-both directions. It checks names, numbers and words, not meaning: a row whose
-Property misstates what its tests hold passes when its names, numbers and words
-are in order. The guard holds the register against honest drift and accidental
-edits by a maintainer, not against a suite or register rewritten to evade it;
-the Limits section below names what it does not follow. It refuses a row that
-is missing a field, names a method outside the list below, uses a word from the
-wording list, states a number it cannot find in the source, names a file that
-does not exist or a name in code or in quotes that the files it names do not
-hold, or cites a test that does not exist, by that exact name, in that file. It
-refuses a cited test, or a test a cited family matches, that carries skip,
-todo, only or expectFailure, takes options other than a plain object literal,
-sits under anything but blocks, loops and the callbacks of tests it does not
-refuse, has no function literal to run, or calls its context's skip or todo. It
-also refuses a suite file this register does not name, a test in a suite file
-that no row cites, and an open test cited as a claim. It reads each named
-commit from git, and refuses one that is missing, is not a commit, is not an
-ancestor of the checked-out commit, does not hold the row's tests and families,
-or whose first parent holds any of them.
+Historically, `lib/formal-verification-register.test.ts` (removed in commit
+`2bffb6d1`) held this file to the suites in both directions; the active
+formal-verification gate now runs the 12 suites listed under Files below via
+`scripts/formal-verification-report.mjs`. Historically that guard checked
+names, numbers and words, not meaning: a row whose Property misstates what its
+tests hold passes when its names, numbers and words are in order. The guard held
+the register against honest drift and accidental edits by a maintainer, not
+against a suite or register rewritten to evade it; the Limits section below
+names what it did not follow. It refused a row that is missing a field, names a
+method outside the list below, uses a word from the wording list, states a
+number it cannot find in the source, names a file that does not exist or a name
+in code or in quotes that the files it names do not hold, or cites a test that
+does not exist, by that exact name, in that file. It refused a cited test, or a
+test a cited family matches, that carries skip, todo, only or expectFailure,
+takes options other than a plain object literal, sits under anything but blocks,
+loops and the callbacks of tests it does not refuse, has no function literal to
+run, or calls its context's skip or todo. It also refused a suite file this
+register does not name, a test in a suite file that no row cites, and an open
+test cited as a claim. It read each named commit from git, and refused one that
+is missing, is not a commit, is not an ancestor of the checked-out commit, does
+not hold the row's tests and families, or whose first parent holds any of them.
 
 ## What a row says
 
@@ -166,12 +168,10 @@ objects are read past, so a commit shows its own tree. A missing or stranded
 commit is most likely a rebase of unpushed history, which gives every commit a
 new id: the message says so, and the fix is to find, for each row, the commit
 whose subject matches the batch that landed its tests in `git log`, and put its
-full id in the Commit field. CI's history is owned by one test,
-`lib/ci-performance-contract.test.ts`, "every job that runs the unit suite checks out the whole history, unfiltered",
-which holds every workflow job that runs the unit suite to a full, unfiltered
-checkout. A build context with no repository at all, as the container image
-build has by design, skips the commit checks on the checkout by name and runs
-every other check.
+full id in the Commit field. CI's full-history checkout requirement was previously enforced by
+`lib/ci-performance-contract.test.ts` (removed in commit `2bffb6d1`). A build
+context with no repository at all, as the container image build has by design,
+skips the commit checks on the checkout by name and runs every other check.
 
 ## Limits of the guard
 
@@ -258,7 +258,7 @@ release looks for those runs at the release's commit.
 - Anything about an input outside a row's domain or past its bounds.
 - That a restated oracle states the right rule.
 - Anything about a visit made with the scanner's investigation seam set. No suite sets the seam, or hands a check the boundary callback or the deadline margin that only the seam supplies.
-- That a scan's address decision rests on the kernel. It rests on `lib/ip-safety.ts`.
+- That a scan's address decision rests on the kernel alone, or on URL parsing, DNS resolution, redirects, or browser egress. In live scans (`lib/address-kernel-comparison.ts`), an address is public only when both `lib/ip-safety.ts` and the kernel agree (`tsDecision && outcome.record === "agreed"`), failing closed on any load failure, reader mismatch, or disagreement.
 - That TLC or Verus ran at a commit, beyond what the hosted runs at that commit show.
 
 ## Files
@@ -917,19 +917,9 @@ lie outside these rows. Nothing calls the kernel's canonical JSON.
 - **Variants:** none: the runner's seeded breaks need Verus.
 - **Commit:** cf699bc2d1b8dc699ef6d8ff21404ccdc0902773
 
-### TK-ENC. Two different admitted trees never share bytes
+### TK-ENC. Two different admitted trees never share bytes (retired)
 
-- **Property:** The encoder returns bytes exactly when the tree is admitted, and those bytes are the written encoding of that tree. Two different admitted trees never have the same bytes. In an admitted object each key is less than every later key. The encoder indexes nothing out of range and overflows no integer.
-- **Code:** `encode_admitted` in `tools/trust-kernel/kernel/src/encode.rs`.
-- **Domain:** Every value tree of the encoder's type. "Admitted" is wider than canonical.
-- **Bounds:** none
-- **Axioms:** none of the environment.
-- **Method:** machine-checked argument
-- **Not claimed:** That the written encoding is JSON, or is what `lib/canonical-json.ts` writes: a generated comparison in the hosted workflow holds that on its cases and on no others. How a tree is built from bytes (the parser, the number text, the normalization), and so that every tree the kernel builds is admitted. Memory and stack depth. Any use: no code of the scanner, the Worker or the site calls the kernel's canonical JSON.
-- **Checked by:** as TK-A4.
-- **Tests:** none: the unit suite has none.
-- **Variants:** none: the runner's seeded breaks need Verus.
-- **Commit:** c4470db9aa0322f9ef5eb0c04148d9793a12306a
+> **Retired:** `tools/trust-kernel/kernel/src/encode.rs` (`encode_admitted`) was removed from the trust-kernel crate in commit `2bffb6d1` because nothing in the scanner, Worker, or site called the kernel's canonical JSON encoder. This row is kept only as a historical record of commit `c4470db9aa0322f9ef5eb0c04148d9793a12306a`.
 
 ### TK-MOD. The module the scanner loads is the pinned one
 

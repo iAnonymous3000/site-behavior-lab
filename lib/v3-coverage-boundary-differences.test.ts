@@ -275,6 +275,18 @@ const METHODOLOGY_FACTS: {
       label: "request body limit as the browser applies it"
     },
     {
+      statement: /\bdecompressed up to 1 MiB\b/,
+      file: KEYSTROKE_FILE,
+      text: "export const MAX_DECOMPRESSED_BODY_BYTES = 1024 * 1024;",
+      label: "typing-test decompression ceiling"
+    },
+    {
+      statement: /\bsearched up to 128,000 characters\b/,
+      file: KEYSTROKE_FILE,
+      text: "export const MAX_INSPECTED_CHARS = 128_000;",
+      label: "typing-test post-decompression search limit"
+    },
+    {
       statement: /\bbodies stop being kept once a visit holds 12 MiB of them\b/,
       file: CDP_SESSION_FILE,
       text: "const MAX_TOTAL_POST_DATA_BYTES = 12 * 1024 * 1024;",

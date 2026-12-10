@@ -33,8 +33,9 @@ export default function NotFound() {
           scanner or browse the currently retained public evidence library.
         </p>
         <p>
-          Shared links to live scan reports expire after about {DEFAULT_REPORT_MAX_AGE_DAYS} days on the reference
-          deployment, and can be removed sooner once {DEFAULT_REPORT_MAX_COUNT} newer shares have been saved.
+          Shared links to live v3 scan reports expire after {DEFAULT_REPORT_MAX_AGE_DAYS} days on the reference
+          deployment (with no share-count cap); legacy v1/v2 report shares could also be pruned once{" "}
+          {DEFAULT_REPORT_MAX_COUNT} newer shares were saved.
         </p>
         <div className="route-state-actions">
           <a className="primary-button" href={staticAssetPath("/")}>Scan a site</a>

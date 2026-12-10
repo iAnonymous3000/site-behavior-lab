@@ -50,12 +50,13 @@ as quickly as is practical for a volunteer-maintained project.
   response bytes, and upload bytes; an HTTPS CONNECT tunnel is one opaque proxy
   transaction, so the byte caps remain the bound inside a reused tunnel. GPC,
   Shields, and consent comparisons each consume two rate-limit tokens but
-  occupy one scan slot until both sequential visits finish. The configured
-  report store prunes by age and count. Node keeps a
-  per-process defense; the reference Containers deployment additionally charges
-  its minute and day quotas atomically in Durable Object SQLite and uses edge WAF
-  controls. Other public or horizontally scaled deployments still need an
-  equivalent external limit.
+  occupy one scan slot until both visits finish. Live v3 share reports expire
+  after a fixed 7-day retention window with no share-count cap (the legacy
+  v1/v2 report store separately pruned by configurable age and count). Node
+  keeps a per-process defense; the reference Containers deployment additionally
+  charges its minute and day quotas atomically in Durable Object SQLite and
+  uses edge WAF controls. Other public or horizontally scaled deployments still
+  need an equivalent external limit.
 - **Unauthorized scanner use.** Operator-only deployments should set
   `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` or enforce equivalent upstream access.
   An intentionally open Containers deployment must instead use Turnstile plus
