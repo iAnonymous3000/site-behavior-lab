@@ -2452,9 +2452,6 @@ test("real Chromium: a frame that navigates while a readout drains keeps the wor
         document.body.append(frame);
         window.mainWorker = new Worker("/busy-main.js");
         window.mainWorker.onmessage = (event) => fetch("/done/" + event.data);
-      } else if (location.search === "?frame") {
-        const worker = new Worker("/frame-worker.js");
-        worker.onmessage = () => fetch("/done/frame-read");
       }
     </script>`,
     scripts: {
@@ -2475,9 +2472,18 @@ test("real Chromium: a frame that navigates while a readout drains keeps the wor
     }
   });
   await harness.page.goto(`${origin}/`, { timeout: 10_000 });
-  await waitFor(() => done.includes("frame-read") && done.includes("main-started"), 15_000);
   const frame = harness.page.frames().find((candidate) => candidate.url().endsWith("/?frame"));
   assert.ok(frame, "the iframe must be loaded");
+  // Start the iframe's worker once the iframe document has loaded (as the
+  // cross-site frame test above does). Spawning it inside the iframe's inline
+  // parser script during initial navigation intermittently drops the worker in
+  // headless Linux Chromium under CPU contention, even without our CDP channel.
+  await frame.evaluate(() => {
+    const worker = new Worker("/frame-worker.js");
+    worker.onmessage = () => fetch("/done/frame-read");
+    (window as unknown as { frameWorker?: Worker }).frameWorker = worker;
+  });
+  await waitFor(() => done.includes("frame-read") && done.includes("main-started"), 15_000);
   const frameWorker = harness.workers.find((worker) => scriptOf.get(worker.sessionId) === "/frame-worker.js");
   if (!frameWorker) assert.fail(`no recorded worker of /frame-worker.js: ${describeMissingWorker(harness, done, scriptOf)}`);
 
