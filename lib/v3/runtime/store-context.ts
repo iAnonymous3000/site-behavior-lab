@@ -287,15 +287,58 @@ export function resolveRegionalUpstreamsFromEnv(
   }
 }
 
+const MANIFEST_SHA256_RE = /^[a-f0-9]{64}$/i;
+
+function canFastSkipSeedEntryV3(
+  entry: V3SeedManifestEntryV3,
+  existing: {
+    visibility: IndexedReportVisibilityV3;
+    reportDigest: string;
+    entityCount: number;
+    beaconCount: number;
+  } | undefined
+): boolean {
+  if (!existing || existing.visibility !== "corpus" || isPendingReportDigestV3(existing.reportDigest)) {
+    return false;
+  }
+  if (
+    typeof entry.file !== "string" ||
+    entry.file !== `reports/${entry.reportId}.json` ||
+    !MANIFEST_SHA256_RE.test(entry.sha256) ||
+    typeof entry.reportDigest !== "string" ||
+    !MANIFEST_SHA256_RE.test(entry.reportDigest) ||
+    !Number.isSafeInteger(entry.entityCount) ||
+    (entry.entityCount as number) < 0 ||
+    !Number.isSafeInteger(entry.beaconCount) ||
+    (entry.beaconCount as number) < 0
+  ) {
+    return false;
+  }
+  return (
+    existing.reportDigest === entry.reportDigest.toLowerCase() &&
+    existing.entityCount === entry.entityCount &&
+    existing.beaconCount === entry.beaconCount
+  );
+}
+
 /**
  * Idempotently hydrate committed redacted v3 reports from `public/v3/manifest.json`
  * into `reportIndex`. Verifies each file's SHA-256 and v3 schema before indexing.
+ *
+ * When a manifest entry records `reportDigest`, `entityCount`, and `beaconCount`
+ * and the existing `corpus` index row already matches all three, hydration skips
+ * disk reads, JSON parsing, canonical digesting, and primary-store reads.
  *
  * When an already-indexed `corpus` report's canonical digest changed or
  * `primaryBlobStore` holds stale JSON bytes for it, this refreshes primary
  * storage, evicts any cached PDFs for that report, and updates the index row.
  * Existing non-corpus rows (`public` / `unlisted`) sharing a report ID are
  * skipped so their visibility, expiry, and stored blobs stay untouched.
+ *
+ * When a refresh replaces seed report IDs and `primaryBlobStore` is available,
+ * orphaned `corpus` rows absent from the current manifest and backed by no
+ * primary JSON blob are retired alongside any stale cached PDFs so persistent
+ * indexes do not retain dangling 404 rows.
  */
 export async function hydrateV3SeedCorpus(
   reportIndex: D1ReportIndexStoreV3,
@@ -308,6 +351,7 @@ export async function hydrateV3SeedCorpus(
   }
 
   const existingStates = await reportIndex.listIndexedReportStates();
+  const manifestReportIds = new Set<string>();
   let hydrated = 0;
   let skipped = 0;
   let rejected = 0;
@@ -317,8 +361,13 @@ export async function hydrateV3SeedCorpus(
       rejected += 1;
       continue;
     }
+    manifestReportIds.add(entry.reportId);
     const existing = existingStates.get(entry.reportId);
     if (existing && existing.visibility !== "corpus") {
+      skipped += 1;
+      continue;
+    }
+    if (canFastSkipSeedEntryV3(entry, existing)) {
       skipped += 1;
       continue;
     }
@@ -385,6 +434,30 @@ export async function hydrateV3SeedCorpus(
       hydrated += 1;
     } catch {
       rejected += 1;
+    }
+  }
+
+  // Retire superseded committed seed rows (no longer in manifest.json and backed
+  // by no JSON blob in primary storage). Guarded on hydrated + skipped > 0 so a
+  // broken manifest never wipes live rows, and fail-closed on storage errors.
+  if (primaryBlobStore && (hydrated > 0 || skipped > 0)) {
+    for (const [reportId, state] of existingStates.entries()) {
+      if (state.visibility !== "corpus" || manifestReportIds.has(reportId)) {
+        continue;
+      }
+      if (isPendingReportDigestV3(state.reportDigest)) {
+        continue;
+      }
+      try {
+        const primaryRaw = await primaryBlobStore.getJson(reportBlobKeyV3(reportId));
+        if (primaryRaw !== null) {
+          continue;
+        }
+        await reportIndex.deleteReportRows(reportId);
+        await deleteCachedReportPdfsV3(primaryBlobStore, reportId).catch(() => {});
+      } catch {
+        // Transient storage/index failure: leave the row intact.
+      }
     }
   }
 

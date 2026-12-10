@@ -305,6 +305,9 @@ export type V3SeedManifestEntryV3 = {
   file: string;
   sha256: string;
   bytes?: number;
+  reportDigest?: string;
+  entityCount?: number;
+  beaconCount?: number;
 };
 
 export type V3SeedManifestV3 = {

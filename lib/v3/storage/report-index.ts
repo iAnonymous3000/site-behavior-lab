@@ -481,6 +481,11 @@ export class D1ReportIndexStoreV3 {
    * Update only `report_digest` on an existing `corpus` row when every other
    * parent column and every child entity/beacon row already match `report`.
    * Preserves `expires_at` and avoids touching child tables.
+   *
+   * Also returns `true` if a concurrent instance already upgraded the row to
+   * `prepared.digest` and all parent columns and child rows match `report`, so
+   * stale boot snapshots do not fall through to a destructive `indexReport`
+   * rewrite on an already-current row.
    */
   async updateCorpusDigestIfConsistent(
     report: ScanReportV3,
@@ -490,15 +495,7 @@ export class D1ReportIndexStoreV3 {
     if (isPendingReportDigestV3(previousDigest)) return false;
     const prepared = this.prepareIndexedReportWrite(report, { r2Key, visibility: "corpus" });
 
-    const runCheckAndUpdate = async (): Promise<boolean> => {
-      const rawRow = await this.db.first<Record<string, unknown>>(
-        `SELECT * FROM reports WHERE report_id = ?`,
-        [report.reportId]
-      );
-      if (!rawRow) return false;
-      if (String(rawRow.visibility) !== "corpus" || String(rawRow.report_digest) !== previousDigest) {
-        return false;
-      }
+    const rowAndChildrenMatch = async (rawRow: Record<string, unknown>): Promise<boolean> => {
       for (const [col, expected] of Object.entries(prepared.parentColumns)) {
         const actual = rawRow[col] === undefined ? null : rawRow[col];
         if (actual !== expected) return false;
@@ -552,11 +549,39 @@ export class D1ReportIndexStoreV3 {
         }
       }
 
+      return true;
+    };
+
+    const runCheckAndUpdate = async (): Promise<boolean> => {
+      const rawRow = await this.db.first<Record<string, unknown>>(
+        `SELECT * FROM reports WHERE report_id = ?`,
+        [report.reportId]
+      );
+      if (!rawRow || String(rawRow.visibility) !== "corpus") return false;
+      const currentDigest = String(rawRow.report_digest);
+      if (currentDigest !== previousDigest && currentDigest !== prepared.digest) {
+        return false;
+      }
+      if (!(await rowAndChildrenMatch(rawRow))) return false;
+      if (currentDigest === prepared.digest) {
+        return true;
+      }
+
       const updated = await this.db.run(
         `UPDATE reports SET report_digest = ? WHERE report_id = ? AND visibility = 'corpus' AND report_digest = ?`,
         [prepared.digest, report.reportId, previousDigest]
       );
-      return updated.changes === 1;
+      if (updated.changes === 1) return true;
+
+      // Another instance may have upgraded `report_digest` between our read and UPDATE.
+      const reread = await this.db.first<Record<string, unknown>>(
+        `SELECT * FROM reports WHERE report_id = ?`,
+        [report.reportId]
+      );
+      if (!reread || String(reread.visibility) !== "corpus" || String(reread.report_digest) !== prepared.digest) {
+        return false;
+      }
+      return rowAndChildrenMatch(reread);
     };
 
     return this.runSerializedWrite(runCheckAndUpdate);

@@ -124,61 +124,80 @@ jobs:
           const fs = require("node:fs");
           const path = require("node:path");
           const { validateScanReportV3 } = require("./.unit-test-dist/lib/v3/schema.js");
-          const { assertNoUnredactedSecretsV3 } = require("./.unit-test-dist/lib/v3/redaction.js");
+          const { assertNoUnredactedSecretsV3, reportV3Digest } = require("./.unit-test-dist/lib/v3/redaction.js");
+          const { openNodeSqliteReportIndex } = require("./.unit-test-dist/lib/v3/storage/report-index.js");
 
-          const srcDir = path.join(process.env.RUNNER_TEMP, "v3-seed");
-          const manifest = JSON.parse(fs.readFileSync(path.join(srcDir, "manifest.json"), "utf8"));
-          if (manifest?.schemaVersion !== 1 || !Array.isArray(manifest.reports) || manifest.reports.length === 0) {
-            throw new Error("Invalid v3 seed manifest.");
-          }
-          const reportIdRe = /^\d{8}-[a-f0-9]{16,64}$/;
-          const destDir = path.resolve("public", "v3");
-          const destReports = path.join(destDir, "reports");
-          fs.rmSync(destReports, { recursive: true, force: true });
-          fs.mkdirSync(destReports, { recursive: true });
+          (async () => {
+            const srcDir = path.join(process.env.RUNNER_TEMP, "v3-seed");
+            const manifest = JSON.parse(fs.readFileSync(path.join(srcDir, "manifest.json"), "utf8"));
+            if (manifest?.schemaVersion !== 1 || !Array.isArray(manifest.reports) || manifest.reports.length === 0) {
+              throw new Error("Invalid v3 seed manifest.");
+            }
+            const reportIdRe = /^\d{8}-[a-f0-9]{16,64}$/;
+            const destDir = path.resolve("public", "v3");
+            const destReports = path.join(destDir, "reports");
+            fs.rmSync(destReports, { recursive: true, force: true });
+            fs.mkdirSync(destReports, { recursive: true });
 
-          let totalBytes = 0;
-          for (const entry of manifest.reports) {
-            if (!reportIdRe.test(entry.reportId) || entry.file !== `reports/${entry.reportId}.json`) {
-              throw new Error(`Invalid manifest entry: ${entry.reportId}`);
+            const { store: memIndex, close: closeMemIndex } = await openNodeSqliteReportIndex(":memory:");
+            let totalBytes = 0;
+            try {
+              for (const entry of manifest.reports) {
+                if (!reportIdRe.test(entry.reportId) || entry.file !== `reports/${entry.reportId}.json`) {
+                  throw new Error(`Invalid manifest entry: ${entry.reportId}`);
+                }
+                const raw = fs.readFileSync(path.join(srcDir, entry.file), "utf8");
+                const sha = crypto.createHash("sha256").update(raw, "utf8").digest("hex");
+                if (sha !== entry.sha256) {
+                  throw new Error(`SHA-256 mismatch for ${entry.reportId}`);
+                }
+                const report = JSON.parse(raw);
+                const schemaIssues = validateScanReportV3(report);
+                if (schemaIssues.length > 0) throw new Error(`Schema invalid for ${entry.reportId}: ${schemaIssues.join("; ")}`);
+                assertNoUnredactedSecretsV3(report);
+                const expectedDigest = reportV3Digest(report);
+                if (entry.reportDigest !== expectedDigest) {
+                  throw new Error(`Canonical reportDigest mismatch for ${entry.reportId}`);
+                }
+                const expectedCounts = memIndex.expectedChildRowCounts(report);
+                if (entry.entityCount !== expectedCounts.entityCount || entry.beaconCount !== expectedCounts.beaconCount) {
+                  throw new Error(`Child row count mismatch for ${entry.reportId}`);
+                }
+                totalBytes += Buffer.byteLength(raw, "utf8");
+                fs.writeFileSync(path.join(destReports, `${entry.reportId}.json`), raw, "utf8");
+              }
+            } finally {
+              closeMemIndex();
             }
-            const raw = fs.readFileSync(path.join(srcDir, entry.file), "utf8");
-            const sha = crypto.createHash("sha256").update(raw, "utf8").digest("hex");
-            if (sha !== entry.sha256) {
-              throw new Error(`SHA-256 mismatch for ${entry.reportId}`);
+            if (totalBytes > 25 * 1024 * 1024) {
+              throw new Error(`v3 seed bundle exceeds 25 MiB cap (${totalBytes} bytes).`);
             }
-            const report = JSON.parse(raw);
-            const schemaIssues = validateScanReportV3(report);
-            if (schemaIssues.length > 0) throw new Error(`Schema invalid for ${entry.reportId}: ${schemaIssues.join("; ")}`);
-            assertNoUnredactedSecretsV3(report);
-            totalBytes += Buffer.byteLength(raw, "utf8");
-            fs.writeFileSync(path.join(destReports, `${entry.reportId}.json`), raw, "utf8");
-          }
-          if (totalBytes > 25 * 1024 * 1024) {
-            throw new Error(`v3 seed bundle exceeds 25 MiB cap (${totalBytes} bytes).`);
-          }
-          const snapshotRaw = fs.readFileSync(path.join(srcDir, "corpus-snapshot.json"), "utf8");
-          if (Buffer.byteLength(snapshotRaw, "utf8") > 1024 * 1024) {
-            throw new Error("corpus-snapshot.json exceeds 1 MiB cap.");
-          }
-          const snapshot = JSON.parse(snapshotRaw);
-          if (
-            snapshot?.schemaVersion !== 1 ||
-            !snapshot?.stats ||
-            !Array.isArray(snapshot?.items) ||
-            snapshot.items.length !== manifest.reports.length
-          ) {
-            throw new Error("Invalid corpus-snapshot.json structure or item count mismatch.");
-          }
-          const manifestIds = new Set(manifest.reports.map((e) => e.reportId));
-          for (const item of snapshot.items) {
-            if (!manifestIds.has(item?.reportId)) {
-              throw new Error(`corpus-snapshot.json references unexpected reportId: ${item?.reportId}`);
+            const snapshotRaw = fs.readFileSync(path.join(srcDir, "corpus-snapshot.json"), "utf8");
+            if (Buffer.byteLength(snapshotRaw, "utf8") > 1024 * 1024) {
+              throw new Error("corpus-snapshot.json exceeds 1 MiB cap.");
             }
-          }
-          fs.copyFileSync(path.join(srcDir, "manifest.json"), path.join(destDir, "manifest.json"));
-          fs.writeFileSync(path.join(destDir, "corpus-snapshot.json"), snapshotRaw, "utf8");
-          console.log(`Validated ${manifest.reports.length} reports (${(totalBytes / 1024 / 1024).toFixed(2)} MiB).`);
+            const snapshot = JSON.parse(snapshotRaw);
+            if (
+              snapshot?.schemaVersion !== 1 ||
+              !snapshot?.stats ||
+              !Array.isArray(snapshot?.items) ||
+              snapshot.items.length !== manifest.reports.length
+            ) {
+              throw new Error("Invalid corpus-snapshot.json structure or item count mismatch.");
+            }
+            const manifestIds = new Set(manifest.reports.map((e) => e.reportId));
+            for (const item of snapshot.items) {
+              if (!manifestIds.has(item?.reportId)) {
+                throw new Error(`corpus-snapshot.json references unexpected reportId: ${item?.reportId}`);
+              }
+            }
+            fs.copyFileSync(path.join(srcDir, "manifest.json"), path.join(destDir, "manifest.json"));
+            fs.writeFileSync(path.join(destDir, "corpus-snapshot.json"), snapshotRaw, "utf8");
+            console.log(`Validated ${manifest.reports.length} reports (${(totalBytes / 1024 / 1024).toFixed(2)} MiB).`);
+          })().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
           NODE
 
       - name: Open pull request if public/v3 changed

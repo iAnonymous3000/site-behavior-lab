@@ -111,6 +111,7 @@ async function runPublicSeed(opts, modules, targets) {
     closeSharedBrowserV3,
     dispatchScanV3,
     serializePublicSeedReportV3,
+    reportV3Digest,
     extractAllArmEntitiesV3,
     openNodeSqliteReportIndex,
     reportBlobKeyV3,
@@ -232,13 +233,17 @@ async function runPublicSeed(opts, modules, targets) {
       await writeFile(path.join(opts.outDir, relFile), item.serialized, "utf8");
       const byteLength = Buffer.byteLength(item.serialized, "utf8");
       totalBytes += byteLength;
+      const expectedCounts = memIndex.expectedChildRowCounts(item.report);
       manifestEntries.push({
         reportId: item.report.reportId,
         canonicalDomain: item.report.canonicalDomain,
         scannedAt: item.report.scannedAt,
         file: relFile,
         sha256: item.sha256,
-        bytes: byteLength
+        bytes: byteLength,
+        reportDigest: reportV3Digest(item.report),
+        entityCount: expectedCounts.entityCount,
+        beaconCount: expectedCounts.beaconCount
       });
     }
 
@@ -329,7 +334,7 @@ async function main() {
     path.join(ROOT, ".unit-test-dist/lib/v3/storage/blob-store.js")
   );
   const { openNodeSqliteReportIndex } = require(path.join(ROOT, ".unit-test-dist/lib/v3/storage/report-index.js"));
-  const { serializePublicSeedReportV3 } = require(path.join(
+  const { serializePublicSeedReportV3, reportV3Digest } = require(path.join(
     ROOT,
     ".unit-test-dist/lib/v3/redaction.js"
   ));
@@ -343,6 +348,7 @@ async function main() {
         closeSharedBrowserV3,
         dispatchScanV3,
         serializePublicSeedReportV3,
+        reportV3Digest,
         extractAllArmEntitiesV3,
         openNodeSqliteReportIndex,
         reportBlobKeyV3,

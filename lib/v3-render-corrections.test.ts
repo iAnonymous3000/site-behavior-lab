@@ -382,6 +382,9 @@ async function verifyCommittedSeedDirV3(seedDir: string): Promise<string[]> {
       file: string;
       sha256: string;
       bytes: number;
+      reportDigest?: string;
+      entityCount?: number;
+      beaconCount?: number;
     }[];
   };
   assert.equal(manifest.schemaVersion, 1);
@@ -405,6 +408,8 @@ async function verifyCommittedSeedDirV3(seedDir: string): Promise<string[]> {
   const listed = new Set<string>();
   const seenReportIds = new Set<string>();
   const seenFiles = new Set<string>();
+  const { store: memIndex, close: closeMemIndex } = await openNodeSqliteReportIndex(":memory:");
+  try {
   for (const entry of manifest.reports) {
     if (seenReportIds.has(entry.reportId)) {
       problems.push(`${entry.reportId}: duplicate reportId in manifest`);
@@ -427,6 +432,17 @@ async function verifyCommittedSeedDirV3(seedDir: string): Promise<string[]> {
     if (entry.scannedAt !== report.scannedAt) {
       problems.push(`${entry.file}: scannedAt (${String(entry.scannedAt)} !== ${report.scannedAt})`);
     }
+    const expectedDigest = reportV3Digest(report);
+    if (entry.reportDigest !== expectedDigest) {
+      problems.push(`${entry.file}: reportDigest (${String(entry.reportDigest)} !== ${expectedDigest})`);
+    }
+    const expectedCounts = memIndex.expectedChildRowCounts(report);
+    if (entry.entityCount !== expectedCounts.entityCount) {
+      problems.push(`${entry.file}: entityCount (${String(entry.entityCount)} !== ${expectedCounts.entityCount})`);
+    }
+    if (entry.beaconCount !== expectedCounts.beaconCount) {
+      problems.push(`${entry.file}: beaconCount (${String(entry.beaconCount)} !== ${expectedCounts.beaconCount})`);
+    }
     if (validateScanReportV3(report).length > 0) problems.push(`${entry.file}: schema`);
     if (canonicalJsonV3(report) !== canonicalJsonV3(redactScanReportV3(report))) {
       problems.push(`${entry.file}: not a redaction fixed point`);
@@ -435,6 +451,9 @@ async function verifyCommittedSeedDirV3(seedDir: string): Promise<string[]> {
     for (const highlight of report.highlights ?? []) {
       if (/dark-pattern/i.test(`${highlight.title} ${highlight.detail}`)) problems.push(`${entry.file}: highlight ${highlight.id}`);
     }
+  }
+  } finally {
+    closeMemIndex();
   }
   walk(manifest, "manifest.json");
   walk(JSON.parse(await readFile(path.join(seedDir, "corpus-snapshot.json"), "utf8")), "corpus-snapshot.json");

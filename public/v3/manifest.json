@@ -8,7 +8,10 @@
       "scannedAt": "2026-12-04T15:06:42.748Z",
       "file": "reports/20261204-cf3fdd70c67a28518ed86271f08917c7.json",
       "sha256": "3ee7ee5b5b77946a3c2a089d87be1b57ac3853524e8e24df48f24973cb5d0b29",
-      "bytes": 13418
+      "bytes": 13418,
+      "reportDigest": "924d3d8bbaf4775da14f71bb36f3c63a0c7f1e42777e76970ea88eb99f3abb25",
+      "entityCount": 0,
+      "beaconCount": 0
     },
     {
       "reportId": "20261204-beda8a70492248b0e9f710ad00c89831",
@@ -16,7 +19,10 @@
       "scannedAt": "2026-12-04T15:06:50.222Z",
       "file": "reports/20261204-beda8a70492248b0e9f710ad00c89831.json",
       "sha256": "188ea0fcf56c265f891e27b79034b68317c5bca56234c02cc34e8c76abeb60ae",
-      "bytes": 202762
+      "bytes": 202762,
+      "reportDigest": "8f36ad8d259831d4ca4ca0c62092dba5d8c083f6f075825fee356c5ef30cd245",
+      "entityCount": 1,
+      "beaconCount": 1
     },
     {
       "reportId": "20261204-5e6159008f4ede3724a216bdde91acb6",
@@ -24,7 +30,10 @@
       "scannedAt": "2026-12-04T15:06:54.450Z",
       "file": "reports/20261204-5e6159008f4ede3724a216bdde91acb6.json",
       "sha256": "608459601b3f77c093258ba3b647f8f527b7ed50b907347e0fb6bf1b7fd30c5d",
-      "bytes": 29006
+      "bytes": 29006,
+      "reportDigest": "66783cdf6f7ff08a1c7cdc1ae0153623c23e8dbb6286d43d79f285af3685be69",
+      "entityCount": 0,
+      "beaconCount": 0
     },
     {
       "reportId": "20261204-caa6b7dfef863354b57b2505b3020761",
@@ -32,7 +41,10 @@
       "scannedAt": "2026-12-04T15:07:31.809Z",
       "file": "reports/20261204-caa6b7dfef863354b57b2505b3020761.json",
       "sha256": "117424c8391d15ccc280bcd2b46139b6b9c82b860b72b1ea7e25cf918185c9a7",
-      "bytes": 2074278
+      "bytes": 2074278,
+      "reportDigest": "caeb2b1c3c91ad8b161b9c97203c475036b8cebcd528f3efa08f246b65ae884a",
+      "entityCount": 58,
+      "beaconCount": 2
     },
     {
       "reportId": "20261204-9c030b958675c3d91ecb27b4cf3574c5",
@@ -40,7 +52,10 @@
       "scannedAt": "2026-12-04T15:07:40.149Z",
       "file": "reports/20261204-9c030b958675c3d91ecb27b4cf3574c5.json",
       "sha256": "51f165faf3c6c07a337a21bbea37072d38ecd74286acb55d146e9684c036fbf4",
-      "bytes": 1347038
+      "bytes": 1347038,
+      "reportDigest": "d26fcaf065dafa58ef7e581df2f7657d16f8afb8c2fef5c416e01051f9bc3619",
+      "entityCount": 34,
+      "beaconCount": 3
     },
     {
       "reportId": "20261204-7f8a88cfc5836f5cd2e623618549a661",
@@ -48,7 +63,10 @@
       "scannedAt": "2026-12-04T15:07:51.976Z",
       "file": "reports/20261204-7f8a88cfc5836f5cd2e623618549a661.json",
       "sha256": "a9814f2cdd0251c803cf56b080d7d83c5a4b348c6e6d5909eff476025d1d4fb5",
-      "bytes": 2254751
+      "bytes": 2254751,
+      "reportDigest": "5a4d44bd4c965b3bbef82258dc1f80e3874418a2dad4ba6febb5ae92ef1d4e5d",
+      "entityCount": 64,
+      "beaconCount": 0
     },
     {
       "reportId": "20261204-4c9b99cb58b0c19147c0dfc0a2e72ec2",
@@ -56,7 +74,10 @@
       "scannedAt": "2026-12-04T15:08:00.720Z",
       "file": "reports/20261204-4c9b99cb58b0c19147c0dfc0a2e72ec2.json",
       "sha256": "cdf3b057e5ce1920a2cd41268e6969631c0576f3338abe964f33fc33f13bf753",
-      "bytes": 14216
+      "bytes": 14216,
+      "reportDigest": "b18f4a08b62c765c17fde8ee25099bc84c8dbab20b9be6d70503f763215be3c7",
+      "entityCount": 0,
+      "beaconCount": 0
     },
     {
       "reportId": "20261204-bd0598454934ff11b4d38e83e4f885d4",
@@ -64,7 +85,10 @@
       "scannedAt": "2026-12-04T15:08:11.271Z",
       "file": "reports/20261204-bd0598454934ff11b4d38e83e4f885d4.json",
       "sha256": "73c26a5c53a9446b20a2212d1c96221c9860bd64747044dfbdc6e62cda0b9839",
-      "bytes": 2421832
+      "bytes": 2421832,
+      "reportDigest": "769eda58ff5697f3e3fbd1be7a34d70321c01c292ca65f8b63875d0ea04f97f5",
+      "entityCount": 71,
+      "beaconCount": 4
     },
     {
       "reportId": "20261204-062949a9d543f5b2b8522e8c165a757e",
@@ -72,7 +96,10 @@
       "scannedAt": "2026-12-04T15:08:19.961Z",
       "file": "reports/20261204-062949a9d543f5b2b8522e8c165a757e.json",
       "sha256": "06969d93ded552d18ac8e01cf04bca81cfb1176eef0252ca7cf15f28ca28602e",
-      "bytes": 1113884
+      "bytes": 1113884,
+      "reportDigest": "21087ebb03cb3b287a81ef02dbd707466e27ca606002ab09f7f8f728d84e90dc",
+      "entityCount": 30,
+      "beaconCount": 2
     },
     {
       "reportId": "20261204-8c0681f9dae0e8e237aeaaff3f47e7f8",
@@ -80,7 +107,10 @@
       "scannedAt": "2026-12-04T15:08:26.150Z",
       "file": "reports/20261204-8c0681f9dae0e8e237aeaaff3f47e7f8.json",
       "sha256": "b19f3e98307f6ac797142526d8fd9efdd5c5884665b16b0b30cabf47e6b41b58",
-      "bytes": 285652
+      "bytes": 285652,
+      "reportDigest": "bb8faace028b75cf07feae541916f8782350d2f921e5edbba001a6c666a55a8a",
+      "entityCount": 6,
+      "beaconCount": 1
     },
     {
       "reportId": "20261204-8bee51f3fdba94722ded6cacde36f173",
@@ -88,7 +118,10 @@
       "scannedAt": "2026-12-04T15:08:32.944Z",
       "file": "reports/20261204-8bee51f3fdba94722ded6cacde36f173.json",
       "sha256": "03fef8057cf3fffa92511039e05657d0f6c6eda6e128ca6d9fc6c314c1d05def",
-      "bytes": 181545
+      "bytes": 181545,
+      "reportDigest": "609d070103a22eaba26d236f67b4b5e7ecf18307e4509512af659832e219eddc",
+      "entityCount": 2,
+      "beaconCount": 1
     },
     {
       "reportId": "20261204-8b64359ab252930eb5db70e9842c7c23",
@@ -96,7 +129,10 @@
       "scannedAt": "2026-12-04T15:08:40.063Z",
       "file": "reports/20261204-8b64359ab252930eb5db70e9842c7c23.json",
       "sha256": "e28f8d88ce2b735dc74f167d38da75b7363c9d53be6e00e03c3ac69314bd3df3",
-      "bytes": 330630
+      "bytes": 330630,
+      "reportDigest": "3f276046f10d121f508bcfeb01545eff6147f514bd30ef06cc2d0ea11ce123f7",
+      "entityCount": 5,
+      "beaconCount": 2
     },
     {
       "reportId": "20261204-138b5df2922376b7a992f0db31bf69b0",
@@ -104,7 +140,10 @@
       "scannedAt": "2026-12-04T15:08:46.350Z",
       "file": "reports/20261204-138b5df2922376b7a992f0db31bf69b0.json",
       "sha256": "27ec9fa7cf163210389e53af0a8930ec4dc7898d653ba54a905b2aedbd5a3c45",
-      "bytes": 171986
+      "bytes": 171986,
+      "reportDigest": "0e60aa1fe92bccda7e51cbcfd1f6775b8a725408e3677b80c707534a7991679b",
+      "entityCount": 4,
+      "beaconCount": 1
     },
     {
       "reportId": "20261204-16782b67e2dd4dc735a7fc56417a9224",
@@ -112,7 +151,10 @@
       "scannedAt": "2026-12-04T15:08:54.925Z",
       "file": "reports/20261204-16782b67e2dd4dc735a7fc56417a9224.json",
       "sha256": "9131166c776ced169f0cdc7a8a38a986d275dc631a93f59f3b4c7cda2660a1d0",
-      "bytes": 1356401
+      "bytes": 1356401,
+      "reportDigest": "21c644ffc76c2d805a49bff2c11808f707e3db0974cbd4d927899c9cc13d7b8d",
+      "entityCount": 22,
+      "beaconCount": 4
     },
     {
       "reportId": "20261204-72e9fd32e0668411b59d2417a92d3a63",
@@ -120,7 +162,10 @@
       "scannedAt": "2026-12-04T15:09:10.732Z",
       "file": "reports/20261204-72e9fd32e0668411b59d2417a92d3a63.json",
       "sha256": "b190d7fb3af95ec82d36d3d6f7bdf54b582467053c6ede3eb60dc3593acd462e",
-      "bytes": 1704768
+      "bytes": 1704768,
+      "reportDigest": "c11f64377b9d55457c6d0744502dbe57d192ccc918d1425c1dffc3d40af5a050",
+      "entityCount": 13,
+      "beaconCount": 3
     },
     {
       "reportId": "20261204-be70a1154fa88fee471376e45d7f6dd2",
@@ -128,7 +173,10 @@
       "scannedAt": "2026-12-04T15:09:17.399Z",
       "file": "reports/20261204-be70a1154fa88fee471376e45d7f6dd2.json",
       "sha256": "710d08e750995a32eba028962a551fc115979ec0fcab42c8c7648ac4fe7704b5",
-      "bytes": 1052234
+      "bytes": 1052234,
+      "reportDigest": "3723b9affbd152abaea125712ebb73a9fff526fb598f6e1b11e42af3c3aa8c3e",
+      "entityCount": 9,
+      "beaconCount": 0
     },
     {
       "reportId": "20261204-44b7934b5e97412d3b4d6de478ac902f",
@@ -136,7 +184,10 @@
       "scannedAt": "2026-12-04T15:09:23.355Z",
       "file": "reports/20261204-44b7934b5e97412d3b4d6de478ac902f.json",
       "sha256": "78ead5f07a2bd0d5b86a4f4a7d90db72c73a6085271e6a92361cb2498546c27f",
-      "bytes": 861154
+      "bytes": 861154,
+      "reportDigest": "feb1a43b2fb2cf3d25cbfa3a45e334bb18ebc31e6bbd727d5ddf6ae1558a4674",
+      "entityCount": 3,
+      "beaconCount": 1
     }
   ]
 }
