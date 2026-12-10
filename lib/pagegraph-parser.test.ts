@@ -491,7 +491,7 @@ test("a comment opener left behind by comment removal refuses the file instead o
   assert.throws(() => strictRequests(innerDoubleDash), refusal);
   assert.throws(() => legacyRequests(innerDoubleDash), refusal);
 
-  const trailingDash = graphml.replace("</graph>", `<!-- trailing- -->\n</graph>`);
+  const trailingDash = graphml.replace("</graph>", `<!-- trailing--->\n</graph>`);
   assert.throws(() => strictRequests(trailingDash), refusal);
   assert.throws(() => legacyRequests(trailingDash), refusal);
 

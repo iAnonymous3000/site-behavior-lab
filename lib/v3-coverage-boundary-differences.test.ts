@@ -178,7 +178,7 @@ const METHODOLOGY_FACTS: {
     {
       statement: /\bany other visit records the label its deployment set, or <code>local<\/code>/,
       file: SCANNER_FILE,
-      text: "process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION?.trim() ||",
+      text: "scannerEgressRegion() ||",
       label: "egress label of a visit not dispatched to a regional worker"
     },
     { statement: /\bup to five phases\b/, file: "lib/v3/schema.ts", text: '| "policy-check";', label: "phase count" },
@@ -249,7 +249,7 @@ const METHODOLOGY_FACTS: {
     {
       statement: /\bfor up to 10 seconds, and reads up to 250,000 characters\b/,
       file: RUN_ARM_FILE,
-      text: 'text: (document.body?.innerText || "").slice(0, 250_000),',
+      text: "text: fullText.slice(0, 250_000),",
       label: "policy text limit"
     },
     { statement: /\bUp to 1,500 requests\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_REQUESTS = 1_500;", label: "request cap" },

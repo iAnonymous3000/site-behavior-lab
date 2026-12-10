@@ -481,9 +481,13 @@ test("v3 redaction is idempotent, strips queries/tokens/emails, and validates cl
 });
 
 test("truncated privacy policies keep mentioned entities and claims while suppressing unmentioned-entity accusations", () => {
+  const policyBody =
+    "Shop Example Privacy Policy. We value your privacy and describe how our website collects, stores, and processes data across desktop and mobile visits. " +
+    "We work with Google Analytics to measure site performance, traffic patterns, and navigation latency across pages. " +
+    "We do not sell your personal information to third parties under any circumstances, and you can exercise your statutory privacy rights at any time by contacting our privacy team or adjusting your browser settings.";
   const truncatedPolicy = analyzePolicyTextV3({
     url: "https://shop.example/privacy",
-    text: "We work with Google Analytics to measure site performance and do not sell your personal information to third parties.",
+    text: policyBody,
     truncated: true,
     observedEntities: ["Google Analytics", "Meta Pixel"]
   });
@@ -495,7 +499,7 @@ test("truncated privacy policies keep mentioned entities and claims while suppre
 
   const completePolicy = analyzePolicyTextV3({
     url: "https://shop.example/privacy",
-    text: "We work with Google Analytics to measure site performance and do not sell your personal information to third parties.",
+    text: policyBody,
     truncated: false,
     observedEntities: ["Google Analytics", "Meta Pixel"]
   });
@@ -763,10 +767,13 @@ test("no-op comparison axes matching lead-arm conditions are stripped before quo
 
 test("redaction handles long adversarial URL paths in linear time, preserves all committed seeds, and bounds page-supplied consent and language metadata", () => {
   // 1. Long non-matching email-like runs must finish promptly without quadratic backtracking.
-  const longRun = "a".repeat(128_000);
+  const longRun = "z".repeat(128_000);
   const redactedLong = redactUrlV3(`https://shop.example/${longRun}`);
   assert.ok(redactedLong.startsWith("https://shop.example/"));
   assert.ok(redactedLong.includes("[truncated]"));
+
+  const redactedLongHex = redactUrlV3(`https://shop.example/${"a".repeat(128_000)}`);
+  assert.equal(redactedLongHex, "https://shop.example/[redacted-token]");
 
   const redactedLongWithAt = redactUrlV3(`https://shop.example/${longRun}@nodot`);
   assert.ok(redactedLongWithAt.startsWith("https://shop.example/"));
