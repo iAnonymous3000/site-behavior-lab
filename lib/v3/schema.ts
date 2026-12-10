@@ -380,7 +380,9 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "dns-lookup-failures": "one or more DNS CNAME lookups failed",
   "host-cap-reached": "the per-visit CNAME host lookup limit was reached",
   "websocket-cap-reached": "the per-visit WebSocket recording limit was reached",
+  "websocket-frame-cap-reached": "the per-visit WebSocket frame capture limit was reached",
   "cookie-cap-reached": "the per-visit cookie recording limit was reached",
+  "cookie-read-failed": "the browser cookie jar could not be read",
   "storage-cap-reached": "the per-visit storage recording limit was reached",
   "proxy-capture-limit-reached": "the network proxy reached its capture limit",
   "proxy-upstream-failure": "the network proxy hit an upstream connection failure",
@@ -389,6 +391,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "input-probe-error": "the typing test stopped with an error",
   "policy-fetch-failed": "fetching the privacy policy page failed",
   "policy-text-unreadable": "readable text could not be extracted from the privacy policy page",
+  "policy-text-truncated": "the privacy policy page exceeded the text inspection limit",
   "no-policy-link-found": "no privacy policy link was found on the page",
   "policy-probe-error": "the privacy policy check stopped with an error",
   "recorded-by-older-scanner": "withheld because this visit was recorded by an older or unrecognized scanner version"

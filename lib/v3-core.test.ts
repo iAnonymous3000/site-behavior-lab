@@ -76,13 +76,22 @@ test("global entity catalog covers 150+ multi-region entities with parent org ro
 });
 
 test("unified beacon decoder handles first-party sGTM, Google Consent Mode, Meta CAPI, Adobe Web SDK, and 10+ protocols", () => {
-  const gcm = parseGoogleConsentMode(new URLSearchParams("gcs=G101&gcd=13l3r3l3l1"));
+  const gcm = parseGoogleConsentMode(new URLSearchParams("gcs=G101&gcd=13p3r3p3q1"));
   assert.deepEqual(gcm, {
     gcs: "G101",
     adStorage: "denied",
     analyticsStorage: "granted",
     adUserData: "denied",
     adPersonalization: "denied"
+  });
+
+  // Unset Google Consent Mode v2 `gcd` letter `l` must stay "unknown", never "denied".
+  const unsetGcm = parseGoogleConsentMode(new URLSearchParams("gcd=13l3l3l2l2"));
+  assert.deepEqual(unsetGcm, {
+    adStorage: "unknown",
+    analyticsStorage: "unknown",
+    adUserData: "unknown",
+    adPersonalization: "unknown"
   });
 
   const summary = summarizeBeaconEventsV3([

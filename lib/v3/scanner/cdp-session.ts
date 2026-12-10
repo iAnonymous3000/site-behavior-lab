@@ -59,6 +59,43 @@ const FRAME_EVAL_TIMEOUT_MS = 5_000;
 
 type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
 
+const PRECONNECTION_FAILURE_ERRORS_V3 = new Set<string>([
+  "net::ERR_NAME_NOT_RESOLVED",
+  "net::ERR_NAME_RESOLUTION_FAILED",
+  "net::ERR_ADDRESS_UNREACHABLE",
+  "net::ERR_ADDRESS_INVALID",
+  "net::ERR_INTERNET_DISCONNECTED",
+  "net::ERR_CONNECTION_REFUSED",
+  "net::ERR_CONNECTION_TIMED_OUT",
+  "net::ERR_CONNECTION_FAILED",
+  "net::ERR_NETWORK_ACCESS_DENIED",
+  "net::ERR_NETWORK_CHANGED",
+  "net::ERR_PROXY_CONNECTION_FAILED",
+  "net::ERR_TUNNEL_CONNECTION_FAILED",
+  "net::ERR_CERT_AUTHORITY_INVALID",
+  "net::ERR_CERT_COMMON_NAME_INVALID",
+  "net::ERR_CERT_DATE_INVALID",
+  "net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH",
+  "net::ERR_SSL_PROTOCOL_ERROR"
+]);
+
+export function isConfirmedPreconnectionFailureV3(errorText?: string | null): boolean {
+  if (typeof errorText !== "string" || !errorText) return false;
+  return PRECONNECTION_FAILURE_ERRORS_V3.has(errorText.trim());
+}
+
+export type AttemptedFailedRequestV3 = {
+  id: number;
+  phase: ScanPhaseName;
+  url: string;
+  domain: string;
+  registrableDomain: string;
+  method: string;
+  resourceType: string;
+  thirdParty: boolean;
+  errorText: string;
+};
+
 type MutableRequest = {
   id: number;
   cdpRequestId: string;
@@ -69,6 +106,9 @@ type MutableRequest = {
   method: string;
   resourceType: string;
   status: number | null;
+  completed: boolean;
+  failedReason: string | null;
+  preconnectionFailed: boolean;
   thirdParty: boolean;
   protocol: string | null;
   encodedBytes: number;
@@ -119,6 +159,7 @@ export type CdpCollectorOptionsV3 = {
 
 export type CollectedStorageAndCookiesV3 = {
   cookies: CookieRecordV3[];
+  cookieReadSucceeded: boolean;
   rawCmpCookies: RawCmpCookieV3[];
   /** Hostname of the page URL the CMP cookies' applicability was asked for. */
   cmpCookiePageHostname: string | null;
@@ -153,7 +194,7 @@ export class CdpSessionCollectorV3 {
   private readonly requestsByCdpId = new Map<string, MutableRequest>();
   private readonly requestsByUrl = new Map<string, MutableRequest[]>();
   private readonly orderedRequests: MutableRequest[] = [];
-  private readonly blockedUrlSet = new Set<string>();
+  private readonly pendingRouteBlocks: Array<{ url: string; method?: string }> = [];
   private readonly websocketsById = new Map<string, MutableWebSocket>();
   private readonly wsKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
   private readonly redirectHopKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
@@ -207,11 +248,33 @@ export class CdpSessionCollectorV3 {
     this.currentPhase = phase;
   }
 
-  markRouteBlocked(url: string): void {
-    this.blockedUrlSet.add(url);
+  markRouteBlocked(url: string, method?: string): void {
+    const normalizedMethod = typeof method === "string" && method.trim() ? method.trim().toUpperCase() : undefined;
     const matched = this.requestsByUrl.get(url);
     if (matched) {
-      for (const req of matched) req.blockedByRoute = true;
+      // Mark ONLY a single in-flight/uncompleted request matching this URL
+      // (preferring matching HTTP method when provided) so completed HTTP 200
+      // responses sharing the URL are never retroactively marked blocked.
+      for (let i = matched.length - 1; i >= 0; i -= 1) {
+        const req = matched[i];
+        if (req.completed || req.status !== null || req.blockedByRoute) continue;
+        if (normalizedMethod && req.method !== normalizedMethod) continue;
+        req.blockedByRoute = true;
+        req.preconnectionFailed = false;
+        return;
+      }
+      if (normalizedMethod) {
+        for (let i = matched.length - 1; i >= 0; i -= 1) {
+          const req = matched[i];
+          if (req.completed || req.status !== null || req.blockedByRoute) continue;
+          req.blockedByRoute = true;
+          req.preconnectionFailed = false;
+          return;
+        }
+      }
+    }
+    if (this.pendingRouteBlocks.length < 512) {
+      this.pendingRouteBlocks.push({ url, ...(normalizedMethod ? { method: normalizedMethod } : {}) });
     }
   }
 
@@ -366,11 +429,7 @@ export class CdpSessionCollectorV3 {
     } else if (method === "Network.loadingFinished") {
       this.onLoadingFinished(scopedParams);
     } else if (method === "Network.loadingFailed") {
-      const id = String(scopedParams.requestId ?? "");
-      const entry = this.requestsByCdpId.get(id);
-      if (entry && this.shieldsMode !== "off" && this.blockedUrlSet.has(entry.rawUrl)) {
-        entry.blockedByRoute = true;
-      }
+      this.onLoadingFailed(scopedParams);
     } else if (method === "Network.webSocketCreated") {
       this.onWebSocketCreated(scopedParams);
     } else if (method === "Network.webSocketFrameSent") {
@@ -527,13 +586,7 @@ export class CdpSessionCollectorV3 {
       this.onLoadingFinished(params as Record<string, unknown>);
     });
     cdp.on("Network.loadingFailed", (params) => {
-      // Do NOT blindly attribute CORS/CSP/ORB network failures to Brave Shields;
-      // only mark Shields blocks when explicitly aborted by our Shields route handler.
-      const id = String(params.requestId ?? "");
-      const entry = this.requestsByCdpId.get(id);
-      if (entry && this.shieldsMode !== "off" && this.blockedUrlSet.has(entry.rawUrl)) {
-        entry.blockedByRoute = true;
-      }
+      this.onLoadingFailed(params as Record<string, unknown>);
     });
 
     // 3. WebSockets
@@ -702,6 +755,9 @@ export class CdpSessionCollectorV3 {
       method: typeof req?.method === "string" ? req.method.toUpperCase() : "GET",
       resourceType,
       status: null,
+      completed: false,
+      failedReason: null,
+      preconnectionFailed: false,
       thirdParty: reg !== this.firstPartyReg,
       protocol: null,
       encodedBytes: 0,
@@ -719,7 +775,7 @@ export class CdpSessionCollectorV3 {
       rawPostData,
       rawContentType: headers["content-type"] ?? null,
       rawContentEncoding: headers["content-encoding"] ?? null,
-      blockedByRoute: this.shieldsMode !== "off" && this.blockedUrlSet.has(rawUrl)
+      blockedByRoute: false
     };
 
     this.requestsByCdpId.set(requestId, record);
@@ -744,7 +800,12 @@ export class CdpSessionCollectorV3 {
     if (!entry) return;
     const resp = params.response as Record<string, unknown> | undefined;
     if (!resp) return;
-    if (typeof resp.status === "number") entry.status = resp.status;
+    if (typeof resp.status === "number") {
+      entry.status = resp.status;
+      entry.completed = true;
+      entry.blockedByRoute = false;
+      entry.preconnectionFailed = false;
+    }
     if (typeof resp.protocol === "string") entry.protocol = resp.protocol;
     if (resp.fromServiceWorker === true) {
       let bestSw: ServiceWorkerRecordV3 | null = null;
@@ -777,11 +838,43 @@ export class CdpSessionCollectorV3 {
   private onLoadingFinished(params: Record<string, unknown>): void {
     const entry = this.requestsByCdpId.get(String(params.requestId ?? ""));
     if (!entry) return;
+    entry.completed = true;
+    entry.preconnectionFailed = false;
     if (typeof params.encodedDataLength === "number" && Number.isFinite(params.encodedDataLength)) {
       entry.encodedBytes = Math.max(0, Math.round(params.encodedDataLength));
     }
     if (typeof params.timestamp === "number" && entry.cdpTimestamp > 0) {
       entry.durationMs = Math.max(0, Math.round((params.timestamp - entry.cdpTimestamp) * 1000));
+    }
+  }
+
+  private onLoadingFailed(params: Record<string, unknown>): void {
+    // Do NOT blindly attribute CORS/CSP/ORB network failures to Brave Shields;
+    // only mark Shields blocks when explicitly aborted by our Shields route handler.
+    const id = String(params.requestId ?? "");
+    const entry = this.requestsByCdpId.get(id);
+    if (!entry) return;
+    const errorText = typeof params.errorText === "string" ? params.errorText.trim() : "";
+    if (errorText) entry.failedReason = errorText;
+    if (entry.completed || entry.status !== null) return;
+
+    if (this.shieldsMode !== "off" && !entry.blockedByRoute) {
+      let idx = this.pendingRouteBlocks.findIndex(
+        (pending) => pending.url === entry.rawUrl && (!pending.method || pending.method === entry.method)
+      );
+      if (idx < 0) {
+        idx = this.pendingRouteBlocks.findIndex((pending) => pending.url === entry.rawUrl && !pending.method);
+      }
+      if (idx >= 0) {
+        this.pendingRouteBlocks.splice(idx, 1);
+        entry.blockedByRoute = true;
+        entry.preconnectionFailed = false;
+        return;
+      }
+    }
+
+    if (!entry.blockedByRoute && isConfirmedPreconnectionFailureV3(errorText)) {
+      entry.preconnectionFailed = true;
     }
   }
 
@@ -840,7 +933,9 @@ export class CdpSessionCollectorV3 {
 
   /** Produce finalized NetworkRequestV3[] with Shields BlockerResult + Entity attribution. */
   buildNetworkRequests(sourcePageUrl: string): NetworkRequestV3[] {
-    return this.orderedRequests.map((entry) => {
+    return this.orderedRequests
+      .filter((entry) => !entry.preconnectionFailed)
+      .map((entry) => {
       const subFrame = Boolean(this.mainFrameId && entry.initiator?.frameId && entry.initiator.frameId !== this.mainFrameId);
       const adblockType = mapRequestType(entry.resourceType, { subFrame });
       const shieldsResult = checkAdblockDetailed(
@@ -891,9 +986,26 @@ export class CdpSessionCollectorV3 {
     });
   }
 
+  /** Separate record of requests that failed before connecting (e.g. DNS failure) and were excluded from contacts. */
+  buildAttemptedFailedRequests(): AttemptedFailedRequestV3[] {
+    return this.orderedRequests
+      .filter((entry) => entry.preconnectionFailed)
+      .map((entry) => ({
+        id: entry.id,
+        phase: entry.phase,
+        url: entry.rawUrl,
+        domain: entry.domain,
+        registrableDomain: entry.registrableDomain,
+        method: entry.method,
+        resourceType: entry.resourceType,
+        thirdParty: entry.thirdParty,
+        errorText: entry.failedReason ?? "net::ERR_FAILED"
+      }));
+  }
+
   buildBeaconInputs(): BeaconInputV3[] {
     return this.orderedRequests
-      .filter((entry) => !(this.shieldsMode !== "off" && entry.blockedByRoute))
+      .filter((entry) => !entry.preconnectionFailed && !(this.shieldsMode !== "off" && entry.blockedByRoute))
       .map((entry) => ({
         url: entry.rawUrl,
         method: entry.method,
@@ -907,7 +1019,7 @@ export class CdpSessionCollectorV3 {
 
   buildKeystrokeCandidates(): KeystrokePayloadCandidateV3[] {
     const httpCandidates: KeystrokePayloadCandidateV3[] = this.orderedRequests
-      .filter((entry) => !(this.shieldsMode !== "off" && entry.blockedByRoute))
+      .filter((entry) => !entry.preconnectionFailed && !(this.shieldsMode !== "off" && entry.blockedByRoute))
       .map((entry) => ({
         domain: entry.domain,
         registrableDomain: entry.registrableDomain,
@@ -1157,34 +1269,43 @@ export class CdpSessionCollectorV3 {
     }
 
     let cdpCookies: Array<Record<string, unknown>> = [];
+    let cdpReadOk = false;
+    let fallbackReadOk = false;
     if (this.cdp) {
       try {
         const res = (await this.cdp.send("Storage.getCookies")) as unknown as {
           cookies?: Array<Record<string, unknown>>;
         };
-        cdpCookies = res.cookies ?? [];
+        if (res && Array.isArray(res.cookies)) {
+          cdpCookies = res.cookies;
+          cdpReadOk = true;
+        }
       } catch {
         cdpCookies = [];
       }
     }
-    if (cdpCookies.length === 0) {
+    if (!cdpReadOk || cdpCookies.length === 0) {
       try {
         const fallback = await this.context.cookies();
-        cdpCookies = fallback.map((c) => ({
-          name: c.name,
-          value: c.value,
-          domain: c.domain,
-          path: c.path,
-          expires: c.expires,
-          httpOnly: c.httpOnly,
-          secure: c.secure,
-          sameSite: c.sameSite,
-          session: c.expires <= 0
-        }));
+        fallbackReadOk = true;
+        if (fallback.length > 0 || !cdpReadOk) {
+          cdpCookies = fallback.map((c) => ({
+            name: c.name,
+            value: c.value,
+            domain: c.domain,
+            path: c.path,
+            expires: c.expires,
+            httpOnly: c.httpOnly,
+            secure: c.secure,
+            sameSite: c.sameSite,
+            session: c.expires <= 0
+          }));
+        }
       } catch {
-        cdpCookies = [];
+        if (!cdpReadOk) cdpCookies = [];
       }
     }
+    const cookieReadSucceeded = cdpReadOk || fallbackReadOk;
 
     // Consent-platform cookies are read from the whole jar, not from the
     // stored slice below: the cap bounds what a report keeps, and a consent
@@ -1238,7 +1359,8 @@ export class CdpSessionCollectorV3 {
         domain,
         registrableDomain: reg,
         path: cookiePath,
-        sameSite: typeof raw.sameSite === "string" ? raw.sameSite : "None",
+        sameSite:
+          typeof raw.sameSite === "string" && raw.sameSite.trim().length > 0 ? raw.sameSite.trim() : "Unspecified",
         secure: Boolean(raw.secure),
         httpOnly,
         session: isSession,
@@ -1253,6 +1375,7 @@ export class CdpSessionCollectorV3 {
 
     return {
       cookies,
+      cookieReadSucceeded,
       rawCmpCookies,
       cmpCookiePageHostname,
       storage,

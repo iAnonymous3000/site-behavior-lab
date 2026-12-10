@@ -3499,3 +3499,242 @@ test("a consent-platform cookie past the stored-cookie cap still reaches the con
     "the consent cookie at position 501 must still be read"
   );
 });
+
+test("unset Google Consent Mode v2 gcd letter l stays unknown and yields an inconclusive consent verdict", () => {
+  const beacons = summarizeBeaconEventsV3([
+    {
+      url: "https://www.google-analytics.com/g/collect?v=2&tid=G-UNSET&en=page_view&gcd=13l3l3l2l2",
+      method: "GET",
+      postData: null,
+      contentType: null,
+      thirdParty: true,
+      phase: "consent-choice",
+      startedAtMs: 1_500
+    }
+  ]);
+  assert.equal(beacons.length, 1);
+  assert.deepEqual(beacons[0].consentModeSignals, [
+    {
+      adStorage: "unknown",
+      analyticsStorage: "unknown",
+      adUserData: "unknown",
+      adPersonalization: "unknown",
+      phase: "consent-choice",
+      startedAtMs: 1_500
+    }
+  ]);
+  const emptyApis = {
+    tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
+    gpp: { present: false, applicableSections: [], gppStringPresent: false },
+    usp: { present: false, uspString: null }
+  };
+  const rejectVerdict = evaluateConsentVerificationV3({
+    mode: "reject-all",
+    clicked: true,
+    clickedAtMs: 500,
+    apis: emptyApis,
+    googleConsentMode: beacons[0].consentModeSignals,
+    rawCmpCookies: [],
+    pageHostname: "shop.example"
+  });
+  const acceptVerdict = evaluateConsentVerificationV3({
+    mode: "accept-all",
+    clicked: true,
+    clickedAtMs: 500,
+    apis: emptyApis,
+    googleConsentMode: beacons[0].consentModeSignals,
+    rawCmpCookies: [],
+    pageHostname: "shop.example"
+  });
+  assert.equal(rejectVerdict.consistency, "inconclusive");
+  assert.equal(acceptVerdict.consistency, "inconclusive");
+});
+
+test("confirmed preconnection DNS failures stay separate from contact totals, beacon decoding, and typing findings", async () => {
+  const handlers = new Map<string, (params: Record<string, unknown>) => void>();
+  const fakeCdp = {
+    on(event: string, fn: (params: Record<string, unknown>) => void) {
+      handlers.set(event, fn);
+    },
+    async send() {
+      return {};
+    },
+    async detach() {}
+  };
+  const fakePage = { url: () => "https://shop.example/", workers: () => [], frames: () => [], on() {} } as unknown as Page;
+  const fakeContext = {
+    serviceWorkers: () => [],
+    on() {},
+    cookies: async () => [],
+    newCDPSession: async () => fakeCdp
+  } as unknown as BrowserContext;
+  const collector = new CdpSessionCollectorV3({
+    page: fakePage,
+    context: fakeContext,
+    firstPartyHost: "shop.example",
+    shieldsMode: "off",
+    adblockEngine: null,
+    startedAtEpochMs: Date.now()
+  });
+  assert.equal(await collector.attach(), true);
+  collector.setPhase("active-input");
+  const canary = createKeystrokeCanaryV3();
+  handlers.get("Network.requestWillBeSent")!({
+    requestId: "r-dns-fail",
+    request: {
+      url: `https://nonexistent.tracker.invalid/g/collect?v=2&tid=G-1&en=page_view`,
+      method: "POST",
+      postData: `email=${canary}`
+    },
+    type: "Fetch",
+    timestamp: 1
+  });
+  handlers.get("Network.loadingFailed")!({
+    requestId: "r-dns-fail",
+    errorText: "net::ERR_NAME_NOT_RESOLVED",
+    timestamp: 1.1
+  });
+
+  const network = collector.buildNetworkRequests("https://shop.example/");
+  assert.equal(network.length, 0, "preconnection DNS failure must not count as a contacted request");
+  const attempted = collector.buildAttemptedFailedRequests();
+  assert.equal(attempted.length, 1);
+  assert.equal(attempted[0].errorText, "net::ERR_NAME_NOT_RESOLVED");
+  assert.equal(collector.buildBeaconInputs().length, 0);
+  const leaks = detectKeystrokeLeaksV3(buildSentinelEncodingsV3(canary), collector.buildKeystrokeCandidates());
+  assert.equal(leaks.length, 0, "preconnection DNS failure must not produce a typing transmission finding");
+});
+
+test("blocking one request never marks an already-completed HTTP 200 request to the same URL as blocked (#345)", async () => {
+  const handlers = new Map<string, (params: Record<string, unknown>) => void>();
+  const fakeCdp = {
+    on(event: string, fn: (params: Record<string, unknown>) => void) {
+      handlers.set(event, fn);
+    },
+    async send() {
+      return {};
+    },
+    async detach() {}
+  };
+  const fakePage = { url: () => "https://shop.example/", workers: () => [], frames: () => [], on() {} } as unknown as Page;
+  const fakeContext = {
+    serviceWorkers: () => [],
+    on() {},
+    cookies: async () => [],
+    newCDPSession: async () => fakeCdp
+  } as unknown as BrowserContext;
+  const collector = new CdpSessionCollectorV3({
+    page: fakePage,
+    context: fakeContext,
+    firstPartyHost: "shop.example",
+    shieldsMode: "standard",
+    adblockEngine: null,
+    startedAtEpochMs: Date.now()
+  });
+  assert.equal(await collector.attach(), true);
+
+  const sharedUrl = "https://tracker.example/collect?v=2&tid=G-1";
+  handlers.get("Network.requestWillBeSent")!({
+    requestId: "r-get-200",
+    request: { url: sharedUrl, method: "GET" },
+    type: "Fetch",
+    timestamp: 1
+  });
+  handlers.get("Network.responseReceived")!({
+    requestId: "r-get-200",
+    response: { status: 200, protocol: "h2", headers: {} }
+  });
+  handlers.get("Network.loadingFinished")!({
+    requestId: "r-get-200",
+    encodedDataLength: 64,
+    timestamp: 1.05
+  });
+
+  handlers.get("Network.requestWillBeSent")!({
+    requestId: "r-post-blocked",
+    request: { url: sharedUrl, method: "POST", postData: "k=v" },
+    type: "Fetch",
+    timestamp: 2
+  });
+  collector.markRouteBlocked(sharedUrl, "POST");
+  handlers.get("Network.loadingFailed")!({
+    requestId: "r-post-blocked",
+    errorText: "net::ERR_BLOCKED_BY_CLIENT",
+    timestamp: 2.02
+  });
+
+  const built = collector.buildNetworkRequests("https://shop.example/");
+  assert.equal(built.length, 2);
+  const getRow = built.find((r) => r.method === "GET");
+  const postRow = built.find((r) => r.method === "POST");
+  assert.equal(getRow?.shields.blocked, false, "completed HTTP 200 GET must stay unblocked");
+  assert.equal(postRow?.shields.blocked, true, "route-aborted POST must be marked blocked");
+  assert.equal(collector.buildBeaconInputs().length, 1, "completed GET must stay in beacon analysis");
+});
+
+test("cookie read failures report cookieReadSucceeded=false and missing CDP SameSite emits Unspecified", async () => {
+  const failingCdp = {
+    on() {},
+    async send(method: string) {
+      if (method === "Storage.getCookies") throw new Error("CDP cookies failed");
+      return {};
+    },
+    async detach() {}
+  };
+  const fakePage = { url: () => "https://shop.example/", workers: () => [], frames: () => [], on() {} } as unknown as Page;
+  const failingContext = {
+    serviceWorkers: () => [],
+    on() {},
+    cookies: async () => {
+      throw new Error("Playwright cookies failed");
+    },
+    newCDPSession: async () => failingCdp
+  } as unknown as BrowserContext;
+  const failedCollector = new CdpSessionCollectorV3({
+    page: fakePage,
+    context: failingContext,
+    firstPartyHost: "shop.example",
+    shieldsMode: "off",
+    adblockEngine: null,
+    startedAtEpochMs: Date.now()
+  });
+  assert.equal(await failedCollector.attach(), true);
+  const failedCollected = await failedCollector.collectStorageCookiesAndTelemetry();
+  assert.equal(failedCollected.cookieReadSucceeded, false);
+  assert.equal(failedCollected.cookies.length, 0);
+
+  const sameSiteCdp = {
+    on() {},
+    async send(method: string) {
+      if (method === "Storage.getCookies") {
+        return {
+          cookies: [
+            { name: "no_samesite", value: "x", domain: "shop.example", path: "/", expires: -1, session: true },
+            { name: "explicit_none", value: "y", domain: "shop.example", path: "/", expires: -1, session: true, sameSite: "None", secure: true }
+          ]
+        };
+      }
+      return {};
+    },
+    async detach() {}
+  };
+  const okContext = {
+    serviceWorkers: () => [],
+    on() {},
+    cookies: async () => [],
+    newCDPSession: async () => sameSiteCdp
+  } as unknown as BrowserContext;
+  const okCollector = new CdpSessionCollectorV3({
+    page: fakePage,
+    context: okContext,
+    firstPartyHost: "shop.example",
+    shieldsMode: "off",
+    adblockEngine: null,
+    startedAtEpochMs: Date.now()
+  });
+  assert.equal(await okCollector.attach(), true);
+  const okCollected = await okCollector.collectStorageCookiesAndTelemetry();
+  assert.equal(okCollected.cookieReadSucceeded, true);
+  assert.equal(okCollected.cookies.find((c) => c.name === "no_samesite")?.sameSite, "Unspecified");
+  assert.equal(okCollected.cookies.find((c) => c.name === "explicit_none")?.sameSite, "None");
+});

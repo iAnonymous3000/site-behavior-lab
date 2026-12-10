@@ -590,7 +590,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
               ? detailed.shouldBlockStandard
               : detailed.shouldBlockAggressive;
           if (block) {
-            activeCollector.markRouteBlocked(url);
+            activeCollector.markRouteBlocked(url, req.method());
             await route.abort("blockedbyclient");
             return;
           }
@@ -939,7 +939,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     if (omittedWs > 0 && probes.websockets.status !== "unavailable") {
       probes.websockets = { status: "partial", reason: "websocket-cap-reached", omittedCount: omittedWs };
     }
-    if (collected.omittedCookies > 0) {
+    if (!collected.cookieReadSucceeded) {
+      probes.cookies = { status: "unavailable", reason: "cookie-read-failed" };
+    } else if (collected.omittedCookies > 0) {
       probes.cookies = { status: "partial", reason: "cookie-cap-reached", omittedCount: collected.omittedCookies };
     }
     if (collected.omittedStorage > 0) {

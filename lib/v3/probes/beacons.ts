@@ -181,13 +181,13 @@ export function parseGoogleConsentMode(params: URLSearchParams): GoogleConsentMo
   }
 
   // Google Consent Mode v2 `gcd` format: `11<ad_storage>1<analytics_storage>1<ad_user_data>1<ad_personalization>1...`
-  // Letter codes: l/m/p/q/u -> denied; r/t/v/n/e -> granted (Google Tag v2 encoding).
+  // Letter codes: l -> unset (unknown); m/p/q/u -> denied; r/t/v/n/e -> granted (Google Tag v2 encoding).
   const validGcd = gcd && /^1[0-9][a-z][0-9][a-z][0-9][a-z][0-9][a-z]/i.test(gcd) ? gcd : undefined;
   if (validGcd) {
     const decodeGcdLetter = (ch: string): "granted" | "denied" | "unknown" => {
       const c = ch.toLowerCase();
       if ("rtvne".includes(c)) return "granted";
-      if ("lmpqu".includes(c)) return "denied";
+      if ("mpqu".includes(c)) return "denied";
       return "unknown";
     };
     const adS = decodeGcdLetter(validGcd[2]);
