@@ -331,11 +331,7 @@ export function formatReportMarkdownV3(
   rawReport: ScanReportV3,
   diff?: TemporalReportDiffV3 | null
 ): string {
-  const report =
-    isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion) ||
-    isTypingTestWithheldV3(rawReport.provenance.scannerVersion)
-      ? toPublicScanReportV3(rawReport)
-      : rawReport;
+  const report = toPublicScanReportV3(rawReport);
   const arm = report.leadArm;
   const s = arm.summary;
   const measured = isVisitMeasuredV3(arm);
@@ -674,22 +670,20 @@ export function verifyReportV3Json(
   let manifestMatched: boolean | null = null;
   if (options.manifestJson !== undefined && options.manifestJson !== null) {
     try {
+      type ManifestRowShape = {
+        reportId?: unknown;
+        canonicalDomain?: unknown;
+        scannedAt?: unknown;
+        file?: unknown;
+        sha256?: unknown;
+        reportDigest?: unknown;
+        bytes?: unknown;
+        byteLength?: unknown;
+      };
       const manifest = JSON.parse(options.manifestJson) as {
         schemaVersion?: number;
-        reports?: Array<{
-          reportId?: string;
-          canonicalDomain?: string;
-          sha256?: string;
-          bytes?: number;
-          byteLength?: number;
-        }>;
-        entries?: Array<{
-          reportId?: string;
-          canonicalDomain?: string;
-          sha256?: string;
-          bytes?: number;
-          byteLength?: number;
-        }>;
+        reports?: ManifestRowShape[];
+        entries?: ManifestRowShape[];
       };
       const manifestRows = Array.isArray(manifest?.reports)
         ? manifest.reports
@@ -700,15 +694,25 @@ export function verifyReportV3Json(
         manifestMatched = false;
         issues.push("Manifest JSON does not contain a reports array.");
       } else {
-        // Only an id the report carries can be looked up, and only an entry with
-        // that same id matches: a missing id on either side never matches. The
-        // report may not be an object at all, which the schema issues name.
+        // Enforce the same strict manifest identity rules as the seed loader:
+        // exactly one entry per reportId, raw-byte sha256 strictly matching raw
+        // bytes, canonical reportDigest matching canonical digest when present,
+        // and matching canonicalDomain, scannedAt, file, and byte length.
         const lookupId = typeof parsed?.reportId === "string" && parsed.reportId !== "" ? parsed.reportId : null;
-        const entry = lookupId === null ? undefined : manifestRows.find((e) => e.reportId === lookupId);
-        if (!entry) {
+        const matches =
+          lookupId === null
+            ? []
+            : manifestRows.filter((e) => Boolean(e) && typeof e === "object" && e.reportId === lookupId);
+        if (matches.length === 0) {
           manifestMatched = false;
           issues.push(`Report ${lookupId ?? "(missing id)"} was not found in the supplied manifest.`);
+        } else if (matches.length > 1) {
+          manifestMatched = false;
+          issues.push(
+            `Manifest contains ${matches.length} duplicate entries for ${lookupId}; each reportId must appear at most once.`
+          );
         } else {
+          const entry = matches[0];
           const entryHash = typeof entry.sha256 === "string" ? entry.sha256.trim().toLowerCase() : "";
           const byteLen = Buffer.byteLength(rawJson, "utf8");
           const expectedBytes =
@@ -717,20 +721,53 @@ export function verifyReportV3Json(
               : typeof entry.byteLength === "number"
                 ? entry.byteLength
                 : null;
-          const hashOk = entryHash === rawDigest || entryHash === digest;
+          const hashOk = entryHash.length === 64 && entryHash === rawDigest;
+          const reportDigestOk =
+            entry.reportDigest === undefined ||
+            (typeof entry.reportDigest === "string" &&
+              entry.reportDigest.trim().toLowerCase() === digest);
           const domainOk =
-            typeof entry.canonicalDomain !== "string" ||
-            entry.canonicalDomain.toLowerCase() === String(parsed.canonicalDomain ?? "").toLowerCase();
+            entry.canonicalDomain === undefined ||
+            (typeof entry.canonicalDomain === "string" &&
+              entry.canonicalDomain.toLowerCase() === String(parsed.canonicalDomain ?? "").toLowerCase());
+          const scannedAtOk =
+            entry.scannedAt === undefined ||
+            (typeof entry.scannedAt === "string" && entry.scannedAt === parsed.scannedAt);
+          const expectedFile = `reports/${parsed.reportId}.json`;
+          const fileOk =
+            entry.file === undefined ||
+            (typeof entry.file === "string" && entry.file === expectedFile);
           const lenOk = expectedBytes === null || expectedBytes === byteLen;
-          manifestMatched = hashOk && domainOk && lenOk;
+          manifestMatched = hashOk && reportDigestOk && domainOk && scannedAtOk && fileOk && lenOk;
           if (!hashOk) {
-            issues.push(`Manifest SHA-256 mismatch for ${parsed.reportId}: manifest has ${entryHash || "(none)"}, file raw SHA-256 is ${rawDigest}.`);
+            issues.push(
+              `Manifest SHA-256 mismatch for ${parsed.reportId}: manifest has ${entryHash || "(none)"}, file raw SHA-256 is ${rawDigest}.`
+            );
+          }
+          if (!reportDigestOk) {
+            issues.push(
+              `Manifest reportDigest mismatch for ${parsed.reportId}: manifest has ${String(entry.reportDigest ?? "(none)")}, canonical digest is ${digest}.`
+            );
           }
           if (!domainOk) {
-            issues.push(`Manifest domain mismatch for ${parsed.reportId}: manifest has ${entry.canonicalDomain}, report has ${parsed.canonicalDomain}.`);
+            issues.push(
+              `Manifest domain mismatch for ${parsed.reportId}: manifest has ${String(entry.canonicalDomain)}, report has ${parsed.canonicalDomain}.`
+            );
+          }
+          if (!scannedAtOk) {
+            issues.push(
+              `Manifest scannedAt mismatch for ${parsed.reportId}: manifest has ${String(entry.scannedAt)}, report has ${parsed.scannedAt}.`
+            );
+          }
+          if (!fileOk) {
+            issues.push(
+              `Manifest file mismatch for ${parsed.reportId}: manifest has ${String(entry.file)}, expected ${expectedFile}.`
+            );
           }
           if (!lenOk) {
-            issues.push(`Manifest byte size mismatch for ${parsed.reportId}: manifest has ${expectedBytes}, file is ${byteLen} bytes.`);
+            issues.push(
+              `Manifest byte size mismatch for ${parsed.reportId}: manifest has ${expectedBytes}, file is ${byteLen} bytes.`
+            );
           }
         }
       }

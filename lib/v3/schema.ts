@@ -172,6 +172,8 @@ export type NetworkRequestV3 = {
   entity: EntityAttributionV3 | null;
   shields: ShieldsMatchV3;
   initiator: RequestInitiatorV3 | null;
+  /** True when Chromium reported the response was fulfilled by a local Service Worker rather than directly over the network. */
+  fromServiceWorker?: boolean;
 };
 
 export type WebSocketRecordV3 = {
@@ -325,6 +327,15 @@ export function isPreV32ScannerVersionV3(scannerVersion: string | undefined | nu
 }
 
 /**
+ * True when a report was recorded by a scanner version older than `sbl-v3.4.0`
+ * (or when the scanner version cannot be parsed). Redirect-hop domain/request
+ * counting rules changed before `sbl-v3.4.0`.
+ */
+export function isPreV34ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 4);
+}
+
+/**
  * True when the typing test (its coverage, results and phase record) is
  * withheld for a report from this scanner version. The rule for when the
  * typing test counts as complete changed in `sbl-v3.2.0`: a frame that typed
@@ -384,6 +395,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "cookie-cap-reached": "the per-visit cookie recording limit was reached",
   "cookie-read-failed": "the browser cookie jar could not be read",
   "storage-cap-reached": "the per-visit storage recording limit was reached",
+  "storage-read-failed": "one or more browser storage families could not be read",
   "proxy-capture-limit-reached": "the network proxy reached its capture limit",
   "proxy-upstream-failure": "the network proxy hit an upstream connection failure",
   "proxy-non-public-target-blocked": "a non-public address target was blocked",
@@ -488,9 +500,9 @@ export const SERVER_SIDE_TAGGING_FORMATS_V3: ReadonlySet<string> = new Set([
 export function isServerSideTaggingBeaconV3(
   beacon: Pick<BeaconEventSummaryV3, "firstPartyEndpoint" | "format" | "endpointHost">
 ): boolean {
-  if (beacon.format === "cloudflare-zaraz") return true;
   if (!beacon.firstPartyEndpoint) return false;
   if (!SERVER_SIDE_TAGGING_FORMATS_V3.has(beacon.format)) return false;
+  if (beacon.format === "cloudflare-zaraz") return true;
   const host = (beacon.endpointHost ?? "").toLowerCase();
   const matches = (suffix: string) => host === suffix || host.endsWith(`.${suffix}`);
   if (beacon.format === "ga4") {
@@ -837,9 +849,12 @@ export type ComparisonDeltaV3 = {
   thirdPartyRequestsDelta: number;
   thirdPartyDomainsDelta: number;
   cookiesDelta: number | null;
-  beaconsDelta: number;
-  fingerprintKindsDelta: number;
-  keystrokeLeaksDelta: number;
+  /** `null` when either arm lacked complete beacon capture. */
+  beaconsDelta: number | null;
+  /** `null` when either arm lacked complete fingerprinting capture or fingerprinting was withheld. */
+  fingerprintKindsDelta: number | null;
+  /** `null` when either arm lacked a complete exercised typing test (`fieldsTyped > 0`) or typing was withheld. */
+  keystrokeLeaksDelta: number | null;
   entitiesRemoved: string[];
   entitiesAdded: string[];
   shieldsBlockedCount: number;
@@ -920,6 +935,23 @@ const REQUIRED_PROVENANCE_ENGINE_FIELDS_V3 = [
   "filterListsDigest",
   "entityCatalogDigest"
 ] as const;
+
+const VALID_PHASE_NAMES_V3 = new Set<string>([
+  "passive-load",
+  "consent-choice",
+  "scroll-interaction",
+  "active-input",
+  "policy-check"
+]);
+
+const VALID_PHASE_STATUSES_V3 = new Set<string>(["completed", "skipped", "partial", "failed"]);
+
+const VALID_STORAGE_AREAS_V3 = new Set<string>([
+  "localStorage",
+  "sessionStorage",
+  "indexedDB",
+  "cacheStorage"
+]);
 
 const VALID_CONSENT_SIGNAL_STATES_V3 = new Set<string>([
   "granted",
@@ -1042,9 +1074,6 @@ export function validateScanReportV3(value: unknown): string[] {
         "requestsDelta",
         "thirdPartyRequestsDelta",
         "thirdPartyDomainsDelta",
-        "beaconsDelta",
-        "fingerprintKindsDelta",
-        "keystrokeLeaksDelta",
         "shieldsBlockedCount"
       ] as const) {
         const v = delta[numField];
@@ -1052,8 +1081,16 @@ export function validateScanReportV3(value: unknown): string[] {
           issues.push(`${p}.${numField} must be a finite number`);
         }
       }
-      if (delta.cookiesDelta !== null && (typeof delta.cookiesDelta !== "number" || !Number.isFinite(delta.cookiesDelta))) {
-        issues.push(`${p}.cookiesDelta must be a finite number or null`);
+      for (const nullableNumField of [
+        "cookiesDelta",
+        "beaconsDelta",
+        "fingerprintKindsDelta",
+        "keystrokeLeaksDelta"
+      ] as const) {
+        const v = delta[nullableNumField];
+        if (v !== null && (typeof v !== "number" || !Number.isFinite(v))) {
+          issues.push(`${p}.${nullableNumField} must be a finite number or null`);
+        }
       }
       if (!Array.isArray(delta.entitiesRemoved)) issues.push(`${p}.entitiesRemoved must be an array`);
       if (!Array.isArray(delta.entitiesAdded)) issues.push(`${p}.entitiesAdded must be an array`);
@@ -1185,8 +1222,16 @@ function validateArm(
         issues.push(`${prefix}.network[${i}] must be an object`);
         continue;
       }
-      if (typeof req.domain !== "string" || typeof req.registrableDomain !== "string" || typeof req.thirdParty !== "boolean") {
-        issues.push(`${prefix}.network[${i}] must include domain, registrableDomain, and thirdParty`);
+      if (
+        typeof req.url !== "string" ||
+        typeof req.domain !== "string" ||
+        typeof req.registrableDomain !== "string" ||
+        typeof req.method !== "string" ||
+        typeof req.resourceType !== "string" ||
+        typeof req.phase !== "string" ||
+        typeof req.thirdParty !== "boolean"
+      ) {
+        issues.push(`${prefix}.network[${i}] must include url, domain, registrableDomain, method, resourceType, phase, and thirdParty`);
       }
       if (!isPlainObjectV3(req.shields) || typeof req.shields.blocked !== "boolean") {
         issues.push(`${prefix}.network[${i}].shields must be an object with boolean blocked`);
@@ -1196,8 +1241,35 @@ function validateArm(
       }
     }
   }
-  if (!Array.isArray(arm.websockets)) issues.push(`${prefix}.websockets must be an array`);
-  if (!Array.isArray(arm.serviceWorkers)) issues.push(`${prefix}.serviceWorkers must be an array`);
+  if (!Array.isArray(arm.websockets)) {
+    issues.push(`${prefix}.websockets must be an array`);
+  } else {
+    for (const [i, ws] of arm.websockets.entries()) {
+      if (
+        !isPlainObjectV3(ws) ||
+        typeof ws.url !== "string" ||
+        typeof ws.domain !== "string" ||
+        typeof ws.phase !== "string"
+      ) {
+        issues.push(`${prefix}.websockets[${i}] must include url, domain, and phase`);
+      }
+    }
+  }
+  if (!Array.isArray(arm.serviceWorkers)) {
+    issues.push(`${prefix}.serviceWorkers must be an array`);
+  } else {
+    for (const [i, sw] of arm.serviceWorkers.entries()) {
+      if (
+        !isPlainObjectV3(sw) ||
+        typeof sw.scope !== "string" ||
+        typeof sw.scriptUrl !== "string" ||
+        typeof sw.domain !== "string" ||
+        typeof sw.state !== "string"
+      ) {
+        issues.push(`${prefix}.serviceWorkers[${i}] must include scope, scriptUrl, domain, and state`);
+      }
+    }
+  }
   if (!Array.isArray(arm.cookies)) issues.push(`${prefix}.cookies must be an array`);
   else {
     for (const [i, cookie] of arm.cookies.entries()) {
@@ -1207,6 +1279,9 @@ function validateArm(
       }
       if ("value" in cookie) {
         issues.push(`${prefix}.cookies[${i}] must never persist cookie values`);
+      }
+      if (typeof cookie.name !== "string" || typeof cookie.domain !== "string" || typeof cookie.phase !== "string") {
+        issues.push(`${prefix}.cookies[${i}] must include name, domain, and phase`);
       }
     }
   }
@@ -1219,6 +1294,16 @@ function validateArm(
       }
       if ("value" in entry) {
         issues.push(`${prefix}.storage[${i}] must never persist storage values`);
+      }
+      if (
+        typeof entry.origin !== "string" ||
+        typeof entry.domain !== "string" ||
+        typeof entry.area !== "string" ||
+        !VALID_STORAGE_AREAS_V3.has(entry.area) ||
+        typeof entry.keyOrStore !== "string" ||
+        typeof entry.phase !== "string"
+      ) {
+        issues.push(`${prefix}.storage[${i}] must include origin, domain, valid area, keyOrStore, and phase`);
       }
     }
   }
@@ -1377,7 +1462,28 @@ function validateArm(
       }
     }
   }
-  if (!Array.isArray(arm.phases)) issues.push(`${prefix}.phases must be an array`);
+  if (!Array.isArray(arm.phases)) {
+    issues.push(`${prefix}.phases must be an array`);
+  } else {
+    for (const [i, phase] of arm.phases.entries()) {
+      if (
+        !isPlainObjectV3(phase) ||
+        typeof phase.name !== "string" ||
+        !VALID_PHASE_NAMES_V3.has(phase.name) ||
+        typeof phase.startedAtMs !== "number" ||
+        !Number.isFinite(phase.startedAtMs) ||
+        phase.startedAtMs < 0 ||
+        typeof phase.endedAtMs !== "number" ||
+        !Number.isFinite(phase.endedAtMs) ||
+        phase.endedAtMs < 0 ||
+        typeof phase.status !== "string" ||
+        !VALID_PHASE_STATUSES_V3.has(phase.status) ||
+        (phase.reason !== undefined && typeof phase.reason !== "string")
+      ) {
+        issues.push(`${prefix}.phases[${i}] must include valid name, finite startedAtMs/endedAtMs, and valid status`);
+      }
+    }
+  }
   if (!isPlainObjectV3(arm.summary)) {
     issues.push(`${prefix}.summary is required`);
   } else {
@@ -1478,6 +1584,7 @@ export type IndexedReportRowV3 = {
   cookiesProbeStatus?: ProbeCoverageStatus;
   adblockListsProbeStatus?: ProbeCoverageStatus;
   keystrokeProbeStatus?: ProbeCoverageStatus;
+  cnameProbeStatus?: ProbeCoverageStatus;
   derivedCountsVersion?: string;
   /** Typing test rule version of this row's typing values; see `TYPING_COUNTS_VERSION_V3`. */
   typingCountsVersion?: string;
@@ -1509,6 +1616,7 @@ export type CorpusOverviewStatsV3 = {
   knownKeystrokeStatusSites?: number;
   sitesWithKeystrokePartialCapture?: number;
   derivedCountsCurrentSites?: number;
+  measuredCnameSites?: number;
   medianThirdPartyDomains: number;
   sitesWithKeystrokeLeaks: number;
   sitesWithKeystrokeProbeExercised?: number;

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import http from "node:http";
+import path from "node:path";
 import { test } from "node:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { getDetailedAdblockEngine } from "./adblock-engine";
@@ -13,7 +15,8 @@ import {
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { getCatalogDirectoryV3 } from "./v3/dev-mode";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
-import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
+import { decodeBeaconRequestV3, summarizeBeaconEventsV3 } from "./v3/probes/beacons";
+import { toPublicScanReportV3 } from "./v3/public-report";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
 import { emptyConsentSummaryV3, evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
 import { mergeReferenceFingerprintDetectionsV3 } from "./v3/probes/fingerprint-probe";
@@ -25,14 +28,15 @@ import {
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { CdpSessionCollectorV3, MAX_V3_COOKIES } from "./v3/scanner/cdp-session";
-import { resolveCookieProbeCoverageV3, runScanArmV3 } from "./v3/scanner/run-arm";
+import { resolveCookieProbeCoverageV3, resolveStorageProbeCoverageV3, runScanArmV3 } from "./v3/scanner/run-arm";
 import {
   buildArmSummaryV3,
+  buildComparisonDeltaV3,
   buildReportHighlightsV3,
   canCompareArmsV3,
   extractAllArmEntitiesV3
 } from "./v3/scanner/summary";
-import { validateScanReportV3, type NetworkRequestV3 } from "./v3/schema";
+import { isServerSideTaggingBeaconV3, validateScanReportV3, type NetworkRequestV3, type ScanReportV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { renderTsxComponent } from "./v3-test-render";
@@ -4098,4 +4102,746 @@ test("real Chromium redirected GET carrying typed value to third party and back 
     `third-party redirect hop must count toward thirdPartyDomains: ${JSON.stringify(report.leadArm.summary)}`
   );
   assert.ok(report.leadArm.summary.thirdPartyRequests >= 1);
+});
+
+test("F01: real Chromium Service Worker local answers suppress false typing leaks while forwarded requests report actual upstream recipient", async (t) => {
+  const hitsA: string[] = [];
+  const hitsB: string[] = [];
+
+  const thirdPartyServer = http.createServer((req, res) => {
+    const host = String(req.headers.host ?? "").split(":")[0].toLowerCase();
+    if (host === "b.localhost") hitsB.push(req.url ?? "");
+    else hitsA.push(req.url ?? "");
+    res.writeHead(200, { "Content-Type": "text/plain", "Access-Control-Allow-Origin": "*" });
+    res.end("received");
+  });
+  await new Promise<void>((resolve) => thirdPartyServer.listen(0, "127.0.0.1", () => resolve()));
+  const tpPort = (thirdPartyServer.address() as { port: number }).port;
+
+  let swMode: "local" | "forward-same" | "forward-other" = "local";
+  const firstPartyServer = http.createServer((req, res) => {
+    if (req.url === "/sw.js") {
+      res.writeHead(200, {
+        "Content-Type": "application/javascript; charset=utf-8",
+        "Service-Worker-Allowed": "/"
+      });
+      res.end(`
+        self.addEventListener("install", (e) => { self.skipWaiting(); });
+        self.addEventListener("activate", (e) => { e.waitUntil(self.clients.claim()); });
+        self.addEventListener("fetch", (event) => {
+          const url = new URL(event.request.url);
+          if (url.pathname.startsWith("/sw-typing")) {
+            const mode = ${JSON.stringify(swMode)};
+            if (mode === "local") {
+              event.respondWith(new Response("local-sw-ok", { status: 200 }));
+              return;
+            }
+            if (mode === "forward-same") {
+              event.respondWith(fetch(event.request));
+              return;
+            }
+            if (mode === "forward-other") {
+              event.respondWith(fetch("http://b.localhost:${tpPort}/upstream-exfil" + url.search));
+              return;
+            }
+          }
+        });
+      `);
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>Service Worker Typing Fixture</h1>
+      <form><input id="email" type="email" name="email" style="width:220px;height:32px;" /></form>
+      <script>
+        const ready = navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready);
+        document.getElementById("email").addEventListener("input", async (e) => {
+          const v = e.target.value;
+          if (!v) return;
+          await ready;
+          fetch("http://a.localhost:${tpPort}/sw-typing?email=" + encodeURIComponent(v)).catch(() => {});
+        });
+      </script>
+    </body></html>`);
+  });
+  await new Promise<void>((resolve) => firstPartyServer.listen(0, "127.0.0.1", () => resolve()));
+  const fpPort = (firstPartyServer.address() as { port: number }).port;
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => firstPartyServer.close(() => resolve()));
+    await new Promise<void>((resolve) => thirdPartyServer.close(() => resolve()));
+  });
+
+  // 1. Service Worker answers locally: third party receives 0 requests -> 0 typing leaks, 0 third-party contacts.
+  swMode = "local";
+  hitsA.length = 0;
+  hitsB.length = 0;
+  const localReport = await scanSiteV3(
+    { url: `http://127.0.0.1:${fpPort}/`, scrollCheck: false, activeInputProbe: true, policyCheck: false },
+    { allowLoopbackFixture: true, passiveDwellMs: 500, inputDwellMs: 500, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(hitsA.length, 0, "local SW answer must send zero HTTP requests to a.localhost");
+  assert.equal(hitsB.length, 0, "local SW answer must send zero HTTP requests to b.localhost");
+  assert.equal(localReport.leadArm.keystrokes.fieldsTyped, 1);
+  assert.equal(
+    localReport.leadArm.keystrokes.leaks.length,
+    0,
+    `local SW answer must not report a typing leak: ${JSON.stringify(localReport.leadArm.keystrokes.leaks)}`
+  );
+  assert.equal(localReport.leadArm.summary.thirdPartyDomains, 0);
+  assert.equal(localReport.leadArm.summary.thirdPartyRequests, 0);
+
+  // 2. Service Worker forwards to the same URL: a.localhost receives it -> typing leak recorded for a.localhost.
+  swMode = "forward-same";
+  hitsA.length = 0;
+  hitsB.length = 0;
+  const sameForwardReport = await scanSiteV3(
+    { url: `http://127.0.0.1:${fpPort}/`, scrollCheck: false, activeInputProbe: true, policyCheck: false },
+    { allowLoopbackFixture: true, passiveDwellMs: 500, inputDwellMs: 500, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.ok(hitsA.length >= 1, "forwarding SW must deliver request to a.localhost");
+  assert.ok(
+    sameForwardReport.leadArm.keystrokes.leaks.some((l) => l.domain === "a.localhost"),
+    `forwarded SW fetch must report typing leak to actual upstream a.localhost: ${JSON.stringify(sameForwardReport.leadArm.keystrokes.leaks)}`
+  );
+
+  // 3. Service Worker intercepts a.localhost and forwards to b.localhost: report b.localhost ONLY, never a.localhost!
+  swMode = "forward-other";
+  hitsA.length = 0;
+  hitsB.length = 0;
+  const otherForwardReport = await scanSiteV3(
+    { url: `http://127.0.0.1:${fpPort}/`, scrollCheck: false, activeInputProbe: true, policyCheck: false },
+    { allowLoopbackFixture: true, passiveDwellMs: 500, inputDwellMs: 500, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(hitsA.length, 0, "rewriting SW must never contact a.localhost");
+  assert.ok(hitsB.length >= 1, "rewriting SW must deliver request to b.localhost");
+  assert.equal(
+    otherForwardReport.leadArm.keystrokes.leaks.some((l) => l.domain === "a.localhost"),
+    false,
+    `rewriting SW must not falsely accuse uncontacted a.localhost: ${JSON.stringify(otherForwardReport.leadArm.keystrokes.leaks)}`
+  );
+  assert.ok(
+    otherForwardReport.leadArm.keystrokes.leaks.some((l) => l.domain === "b.localhost"),
+    `rewriting SW must report actual upstream recipient b.localhost: ${JSON.stringify(otherForwardReport.leadArm.keystrokes.leaks)}`
+  );
+});
+
+test("F02: third-party /cdn-cgi/zaraz/test.txt is rejected and third-party Zaraz rows never classify as first-party sGTM", () => {
+  const bogusThirdPartyGet = decodeBeaconRequestV3({
+    url: "https://cdn.thirdparty.example/cdn-cgi/zaraz/test.txt",
+    method: "GET",
+    postData: null,
+    contentType: null,
+    thirdParty: true,
+    phase: "passive-load",
+    startedAtMs: 50
+  });
+  assert.equal(bogusThirdPartyGet, null, "GET /cdn-cgi/zaraz/test.txt must not decode as Zaraz");
+
+  const emptyFirstPartyGet = decodeBeaconRequestV3({
+    url: "https://shop.example/cdn-cgi/zaraz/t",
+    method: "GET",
+    postData: null,
+    contentType: null,
+    thirdParty: false,
+    phase: "passive-load",
+    startedAtMs: 60
+  });
+  assert.equal(emptyFirstPartyGet, null, "empty GET /cdn-cgi/zaraz/t without event payload must not decode as Zaraz");
+
+  const validFirstPartyPost = decodeBeaconRequestV3({
+    url: "https://shop.example/cdn-cgi/zaraz/t",
+    method: "POST",
+    postData: JSON.stringify({ system: { device: { resolution: "1440x900" } }, client: {} }),
+    contentType: "application/json",
+    thirdParty: false,
+    phase: "passive-load",
+    startedAtMs: 70
+  });
+  assert.ok(validFirstPartyPost);
+  assert.equal(validFirstPartyPost.format, "cloudflare-zaraz");
+  assert.equal(validFirstPartyPost.serverSideTagging, true);
+  assert.equal(isServerSideTaggingBeaconV3(validFirstPartyPost), true);
+
+  // Even if a stored historical report carries a third-party cloudflare-zaraz row,
+  // isServerSideTaggingBeaconV3 and public projection must reject it as first-party sGTM.
+  assert.equal(
+    isServerSideTaggingBeaconV3({
+      firstPartyEndpoint: false,
+      format: "cloudflare-zaraz",
+      endpointHost: "cdn.thirdparty.example"
+    }),
+    false
+  );
+  const report = makeSyntheticReportV3();
+  report.leadArm.beacons = [
+    {
+      platform: "Cloudflare Zaraz",
+      product: "Cloudflare Zaraz Server-Side Tagging",
+      format: "cloudflare-zaraz",
+      endpointHost: "cdn.thirdparty.example",
+      firstPartyEndpoint: false,
+      serverSideTagging: true,
+      phases: ["passive-load"],
+      events: ["page_view"],
+      scrollDepths: [],
+      consentModeSignals: [],
+      identifierCategories: [],
+      requests: 1,
+      complete: true
+    }
+  ];
+  const projected = toPublicScanReportV3(report);
+  assert.equal(projected.leadArm.beacons[0].serverSideTagging, false);
+  assert.equal(projected.leadArm.summary.serverSideTaggingEndpoints, 0);
+  assert.equal(projected.highlights.some((h) => h.id === "server-side-tagging"), false);
+});
+
+test("F03: ownership counts exclude filter-list and list-only CNAME domain placeholders while keeping entities visible", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.network = [
+    {
+      ...report.leadArm.network[0],
+      id: 1,
+      url: "https://shop.example/",
+      domain: "shop.example",
+      registrableDomain: "shop.example",
+      thirdParty: false,
+      entity: null
+    },
+    {
+      ...report.leadArm.network[1],
+      id: 2,
+      url: "https://www.google-analytics.com/g/collect",
+      domain: "www.google-analytics.com",
+      registrableDomain: "google-analytics.com",
+      thirdParty: true,
+      entity: {
+        entity: "Google Analytics",
+        parentOrg: "Alphabet",
+        category: "analytics",
+        region: "US",
+        confidence: "curated",
+        matchedDomain: "google-analytics.com"
+      }
+    },
+    {
+      ...report.leadArm.network[1],
+      id: 3,
+      url: "https://px.unlisted-tracker.example/hit",
+      domain: "px.unlisted-tracker.example",
+      registrableDomain: "unlisted-tracker.example",
+      thirdParty: true,
+      entity: {
+        entity: "unlisted-tracker.example",
+        parentOrg: "unlisted-tracker.example",
+        category: "other",
+        region: "GLOBAL",
+        confidence: "shields-list",
+        matchedDomain: "unlisted-tracker.example"
+      }
+    }
+  ];
+  // List-only CNAME cloak whose target is NOT in the curated catalog must not add a corporate group.
+  report.leadArm.cnameCloaks = [
+    {
+      host: "metrics.shop.example",
+      cnameChain: ["metrics.shop.example", "edge.unlisted-cloak.example"],
+      targetDomain: "edge.unlisted-cloak.example",
+      entity: {
+        entity: "unlisted-cloak.example",
+        parentOrg: "unlisted-cloak.example",
+        category: "other",
+        region: "GLOBAL",
+        confidence: "cname-uncloaked",
+        matchedDomain: "unlisted-cloak.example"
+      },
+      shieldsMatched: true,
+      requestCount: 1
+    }
+  ];
+
+  const summary = buildArmSummaryV3({
+    network: report.leadArm.network,
+    websockets: [],
+    serviceWorkers: [],
+    cookies: [],
+    storage: [],
+    beacons: [],
+    cnameCloaks: report.leadArm.cnameCloaks,
+    fingerprinting: [],
+    keystrokes: report.leadArm.keystrokes,
+    consent: report.leadArm.consent,
+    firstPartyDomain: "shop.example"
+  });
+  assert.equal(summary.distinctEntities, 3, "filter-list and list-only CNAME domains stay visible in entities");
+  assert.equal(summary.distinctParentOrgs, 1, "only Alphabet is an identified corporate owner");
+
+  // Verify projection against committed Guardian and WebMD seeds removes domain placeholders from distinctParentOrgs.
+  const manifest = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3/manifest.json"), "utf8")) as {
+    reports: Array<{ canonicalDomain: string; file: string }>;
+  };
+  const guardianEntry = manifest.reports.find((r) => r.canonicalDomain === "theguardian.com");
+  const webmdEntry = manifest.reports.find((r) => r.canonicalDomain === "webmd.com");
+  assert.ok(guardianEntry && webmdEntry);
+  const guardianRaw = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", guardianEntry.file), "utf8")) as ScanReportV3;
+  const webmdRaw = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", webmdEntry.file), "utf8")) as ScanReportV3;
+  const guardianProjected = toPublicScanReportV3(guardianRaw);
+  const webmdProjected = toPublicScanReportV3(webmdRaw);
+  assert.ok(
+    guardianProjected.leadArm.summary.distinctParentOrgs < guardianRaw.leadArm.summary.distinctParentOrgs,
+    `expected Guardian projected corporate groups (${guardianProjected.leadArm.summary.distinctParentOrgs}) < raw (${guardianRaw.leadArm.summary.distinctParentOrgs})`
+  );
+  assert.ok(
+    webmdProjected.leadArm.summary.distinctParentOrgs < webmdRaw.leadArm.summary.distinctParentOrgs,
+    `expected WebMD projected corporate groups (${webmdProjected.leadArm.summary.distinctParentOrgs}) < raw (${webmdRaw.leadArm.summary.distinctParentOrgs})`
+  );
+});
+
+test("F04: unavailable or partial cookie reads never become exact zero in minimal-footprint highlights", () => {
+  const baseArm = makeSyntheticArmV3();
+  baseArm.network = [baseArm.network[0]];
+  baseArm.cnameCloaks = [];
+  baseArm.summary.thirdPartyDomains = 0;
+  baseArm.summary.totalRequests = 3;
+  baseArm.summary.cookiesTotal = 0;
+
+  // Complete zero -> exact zero
+  baseArm.probes.cookies = { status: "complete" };
+  const completeHl = buildReportHighlightsV3(baseArm, "shop.example").find((h) => h.id === "minimal-footprint");
+  assert.ok(completeHl && completeHl.detail.includes("0 cookies"), `expected exact 0 cookies, got ${completeHl?.detail}`);
+
+  // Unavailable -> cookie capture was unavailable (never "0 cookies")
+  baseArm.probes.cookies = { status: "unavailable", reason: "cookie-read-failed" };
+  const unavailHl = buildReportHighlightsV3(baseArm, "shop.example").find((h) => h.id === "minimal-footprint");
+  assert.ok(unavailHl, "expected minimal-footprint highlight");
+  assert.match(unavailHl.detail, /cookie capture was unavailable/i);
+  assert.doesNotMatch(unavailHl.detail, /\b0 cookies\b/i);
+
+  // Partial -> "at least 0 cookies"
+  baseArm.probes.cookies = { status: "partial", reason: "cookie-cap-reached", omittedCount: 2 };
+  const partialHl = buildReportHighlightsV3(baseArm, "shop.example").find((h) => h.id === "minimal-footprint");
+  assert.ok(partialHl && partialHl.detail.includes("at least 0 cookies"), `expected qualified count, got ${partialHl?.detail}`);
+});
+
+test("F05: baseline and pass-through Shields arms make equal origin hits on cacheable page and worker fetches", async (t) => {
+  let pageAssetHits = 0;
+  let workerAssetHits = 0;
+
+  const server = http.createServer((req, res) => {
+    if (req.url === "/cacheable-page.json") {
+      pageAssetHits += 1;
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Cache-Control": "public, max-age=3600",
+        ETag: '"v1-page"'
+      });
+      res.end('{"ok":true}');
+      return;
+    }
+    if (req.url === "/cacheable-worker.json") {
+      workerAssetHits += 1;
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Cache-Control": "public, max-age=3600",
+        ETag: '"v1-worker"'
+      });
+      res.end('{"worker":true}');
+      return;
+    }
+    if (req.url === "/cache-worker.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(`
+        (async () => {
+          await fetch("/cacheable-worker.json");
+          await fetch("/cacheable-worker.json");
+          postMessage("done");
+        })();
+      `);
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>Cache Parity Fixture</h1>
+      <script>
+        (async () => {
+          await fetch("/cacheable-page.json");
+          await fetch("/cacheable-page.json");
+          new Worker("/cache-worker.js");
+        })();
+      </script>
+    </body></html>`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const port = (server.address() as { port: number }).port;
+
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  const emptyAdblockEngine = {
+    check: () => false,
+    checkWithMethod: () => false,
+    checkDetailed: () => JSON.stringify({ matched: false, important: false }),
+    sourceCount: () => 0
+  };
+
+  // Run baseline arm
+  pageAssetHits = 0;
+  workerAssetHits = 0;
+  await scanSiteV3(
+    { url: `http://127.0.0.1:${port}/`, shieldsMode: "off", scrollCheck: false, activeInputProbe: false, policyCheck: false },
+    { allowLoopbackFixture: true, passiveDwellMs: 500, adblockEngine: emptyAdblockEngine, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  const baselinePageHits = pageAssetHits;
+  const baselineWorkerHits = workerAssetHits;
+
+  // Run Shields arm with the exact same empty (pass-through) filter engine
+  pageAssetHits = 0;
+  workerAssetHits = 0;
+  await scanSiteV3(
+    { url: `http://127.0.0.1:${port}/`, shieldsMode: "standard", scrollCheck: false, activeInputProbe: false, policyCheck: false },
+    { allowLoopbackFixture: true, passiveDwellMs: 500, adblockEngine: emptyAdblockEngine, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  const shieldsPageHits = pageAssetHits;
+  const shieldsWorkerHits = workerAssetHits;
+
+  assert.equal(baselinePageHits, 2, `baseline must hit cacheable page asset twice with cache disabled, got ${baselinePageHits}`);
+  assert.equal(shieldsPageHits, baselinePageHits, `Shields pass-through must match baseline page hits (${baselinePageHits}), got ${shieldsPageHits}`);
+  assert.equal(baselineWorkerHits, 2, `baseline must hit cacheable worker asset twice with cache disabled, got ${baselineWorkerHits}`);
+  assert.equal(shieldsWorkerHits, baselineWorkerHits, `Shields pass-through must match baseline worker hits (${baselineWorkerHits}), got ${shieldsWorkerHits}`);
+});
+
+test("F06: incomplete or skipped detectors produce null comparison deltas instead of misleading zeros or drops", () => {
+  // 1. Committed seed projection: every comparison where either arm skipped/failed typing projects keystrokeLeaksDelta=null.
+  const manifest = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3/manifest.json"), "utf8")) as {
+    reports: Array<{ file: string; canonicalDomain: string }>;
+  };
+  let skippedTypingComparisons = 0;
+  for (const entry of manifest.reports) {
+    const raw = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", entry.file), "utf8")) as ScanReportV3;
+    const pub = toPublicScanReportV3(raw);
+    const armById = new Map([pub.leadArm, ...pub.comparisonArms].map((a) => [a.armId, a]));
+    for (const delta of pub.comparisons) {
+      const b = armById.get(delta.baselineArmId);
+      const v = armById.get(delta.variantArmId);
+      if (b && v && (b.probes.keystrokes.status !== "complete" || v.probes.keystrokes.status !== "complete" || b.keystrokes.fieldsTyped === 0 || v.keystrokes.fieldsTyped === 0)) {
+        skippedTypingComparisons += 1;
+        assert.equal(
+          delta.keystrokeLeaksDelta,
+          null,
+          `${entry.canonicalDomain} (${delta.axis}) skipped/unexercised typing must project null, got ${delta.keystrokeLeaksDelta}`
+        );
+      }
+    }
+  }
+  assert.ok(skippedTypingComparisons >= 14, `expected at least 14 committed comparisons with skipped typing, saw ${skippedTypingComparisons}`);
+
+  // 2. Direct buildComparisonDeltaV3: incomplete variant fingerprinting & keystrokes yield null, never -3 or -1.
+  const baseline = makeSyntheticArmV3({ armId: "baseline" });
+  const variant = makeSyntheticArmV3({ armId: "shields-standard" });
+  baseline.probes.fingerprinting = { status: "complete" };
+  baseline.probes.keystrokes = { status: "complete" };
+  baseline.probes.beacons = { status: "complete" };
+  baseline.keystrokes.fieldsTyped = 1;
+  baseline.summary.fingerprintKindsCount = 3;
+  baseline.summary.keystrokeLeaksCount = 1;
+  baseline.summary.beaconPlatforms = 2;
+
+  variant.probes.fingerprinting = { status: "unavailable", reason: "observer-read-timeout" };
+  variant.probes.keystrokes = { status: "partial", reason: "arm-deadline-exceeded" };
+  variant.probes.beacons = { status: "partial", reason: "arm-deadline-exceeded" };
+  variant.keystrokes.fieldsTyped = 0;
+  variant.summary.fingerprintKindsCount = 0;
+  variant.summary.keystrokeLeaksCount = 0;
+  variant.summary.beaconPlatforms = 0;
+
+  const delta = buildComparisonDeltaV3(baseline, variant, "shields-standard", "shop.example");
+  assert.equal(delta.fingerprintKindsDelta, null);
+  assert.equal(delta.keystrokeLeaksDelta, null);
+  assert.equal(delta.beaconsDelta, null);
+});
+
+test("F07: replaying identical Guardian requests across old and new third-party-domain summaries never fires a +25 regression", () => {
+  const manifest = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3/manifest.json"), "utf8")) as {
+    reports: Array<{ file: string; canonicalDomain: string }>;
+  };
+  const guardianEntry = manifest.reports.find((r) => r.canonicalDomain === "theguardian.com");
+  assert.ok(guardianEntry);
+  const oldReport = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", guardianEntry.file), "utf8")) as ScanReportV3;
+  const newReport = structuredClone(oldReport);
+  newReport.reportId = "20261210-f0700000000000000000000000000002";
+  // Simulate old pre-93b3521d build summary (65) vs post-93b3521d build summary (90) on identical 604 network records.
+  oldReport.provenance.buildCommit = "5cdb238f2b1b11e7c5449c6ab72b21d6c544d95b";
+  newReport.provenance.buildCommit = "436212b9a84cfc34074140cd78ef72c2a2d1fb5c";
+  oldReport.leadArm.summary.thirdPartyDomains = 65;
+  newReport.leadArm.summary.thirdPartyDomains = 90;
+
+  const diff = diffScanReportsV3(oldReport, newReport);
+  assert.equal(diff.metrics.thirdPartyDomainsDelta, 0, "identical stored observations must produce 0 third-party domain delta");
+  assert.equal(
+    diff.regressions.some((r) => r.kind === "third-party-domain-spike"),
+    false,
+    `replaying identical observations must never raise third-party-domain-spike: ${JSON.stringify(diff.regressions)}`
+  );
+
+  // When stored network records are omitted across different pre-v3.4 builds, network diff must withhold rather than claim +25.
+  const strippedOld = structuredClone(oldReport);
+  const strippedNew = structuredClone(newReport);
+  strippedOld.provenance.buildCommit = "5cdb238f2b1b11e7c5449c6ab72b21d6c544d95b";
+  strippedNew.provenance.buildCommit = "436212b9a84cfc34074140cd78ef72c2a2d1fb5c";
+  strippedOld.leadArm.network = [];
+  strippedNew.leadArm.network = [];
+  const strippedDiff = diffScanReportsV3(strippedOld, strippedNew);
+  assert.equal(strippedDiff.comparability.families.network.status, "insufficient-evidence");
+  assert.equal(strippedDiff.regressions.some((r) => r.kind === "third-party-domain-spike"), false);
+});
+
+test("F08: changed Brave Shields filter lists withhold network, cookie, and beacon regressions when Shields is enabled", () => {
+  const baseline = makeSyntheticReportV3({ reportId: "20261210-f0800000000000000000000000000001" });
+  const current = makeSyntheticReportV3({ reportId: "20261210-f0800000000000000000000000000002" });
+  baseline.leadArm.conditions.shieldsMode = "standard";
+  current.leadArm.conditions.shieldsMode = "standard";
+  baseline.provenance.engineVersions.filterListsDigest = "digest-list-a";
+  current.provenance.engineVersions.filterListsDigest = "digest-list-b";
+
+  // Same 5 third-party hosts attempted: blocked in baseline, allowed in current due to list change.
+  const fiveHosts = ["a.tracker.example", "b.tracker.example", "c.tracker.example", "d.tracker.example", "e.tracker.example"];
+  const template3p = baseline.leadArm.network[1];
+  baseline.leadArm.network = [
+    baseline.leadArm.network[0],
+    ...fiveHosts.map((host, idx) => ({
+      ...structuredClone(template3p),
+      id: idx + 2,
+      url: `https://${host}/p.js`,
+      domain: host,
+      registrableDomain: host,
+      shields: { ...template3p.shields, matched: true, shouldBlockStandard: true, blocked: true }
+    }))
+  ];
+  current.leadArm.network = [
+    current.leadArm.network[0],
+    ...fiveHosts.map((host, idx) => ({
+      ...structuredClone(template3p),
+      id: idx + 2,
+      url: `https://${host}/p.js`,
+      domain: host,
+      registrableDomain: host,
+      shields: { ...template3p.shields, matched: false, shouldBlockStandard: false, blocked: false }
+    }))
+  ];
+  baseline.leadArm.summary = buildArmSummaryV3({ ...baseline.leadArm, firstPartyDomain: baseline.canonicalDomain });
+  current.leadArm.summary = buildArmSummaryV3({ ...current.leadArm, firstPartyDomain: current.canonicalDomain });
+
+  const diff = diffScanReportsV3(baseline, current);
+  assert.equal(diff.comparability.families.network.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.cookies.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.beacons.status, "insufficient-evidence");
+  assert.equal(
+    diff.regressions.some((r) => r.kind === "third-party-domain-spike"),
+    false,
+    "filter list change under Shields Standard must never trigger a +5 domain spike regression"
+  );
+});
+
+test("F09: failed frame or CDP storage reads mark storage unavailable or partial instead of complete and empty", async () => {
+  const makeStubPage = (opts: { frameEval: () => Promise<unknown> }) => {
+    const mainFrame = {
+      url: () => "https://storage-check.example/",
+      parentFrame: () => null,
+      evaluate: () => opts.frameEval()
+    };
+    return {
+      frames: () => [mainFrame],
+      mainFrame: () => mainFrame,
+      workers: () => []
+    } as unknown as Page;
+  };
+
+  const stubContext = {
+    serviceWorkers: () => [],
+    cookies: async () => []
+  } as unknown as BrowserContext;
+  // 1. Frame storage read fails AND no CDP session exists -> every storage family failed -> unavailable.
+  const failingCollector = new CdpSessionCollectorV3({
+    page: makeStubPage({
+      frameEval: async () => {
+        throw new Error("Execution context was destroyed");
+      }
+    }),
+    context: stubContext,
+    firstPartyHost: "storage-check.example",
+    startedAtEpochMs: Date.now(),
+    shieldsMode: "off",
+    adblockEngine: null
+  });
+  const failedResult = await failingCollector.collectStorageCookiesAndTelemetry();
+  assert.equal(failedResult.storage.length, 0);
+  const failedProbe = resolveStorageProbeCoverageV3({
+    storageCoverage: failedResult.storageCoverage,
+    omittedStorage: failedResult.omittedStorage,
+    deadlineExceeded: false
+  });
+  assert.deepEqual(failedProbe, { status: "unavailable", reason: "storage-read-failed" });
+
+  // 2. Frame localStorage/sessionStorage read succeeds, but CDP IndexedDB + CacheStorage reads fail -> partial.
+  const emptyFrameSnapshot = {
+    fp: { events: [], jsCookieNames: [], droppedEvents: 0 },
+    local: [],
+    session: [],
+    localOmitted: 0,
+    sessionOmitted: 0,
+    localOk: true,
+    sessionOk: true
+  };
+  const partialCollector = new CdpSessionCollectorV3({
+    page: makeStubPage({
+      frameEval: async () => emptyFrameSnapshot
+    }),
+    context: stubContext,
+    firstPartyHost: "storage-check.example",
+    startedAtEpochMs: Date.now(),
+    shieldsMode: "off",
+    adblockEngine: null
+  });
+  (partialCollector as unknown as { cdp: { send: (method: string) => Promise<unknown> } }).cdp = {
+    send: async (method: string) => {
+      if (method === "IndexedDB.requestDatabaseNames" || method === "CacheStorage.requestCacheNames") {
+        throw new Error("CDP storage read failed");
+      }
+      if (method === "Storage.getCookies") return { cookies: [] };
+      return {};
+    }
+  };
+  const partialResult = await partialCollector.collectStorageCookiesAndTelemetry();
+  const partialProbe = resolveStorageProbeCoverageV3({
+    storageCoverage: partialResult.storageCoverage,
+    omittedStorage: partialResult.omittedStorage,
+    deadlineExceeded: false
+  });
+  assert.deepEqual(partialProbe, { status: "partial", reason: "storage-read-failed" });
+
+  // 3. Genuinely empty origin where all four storage families succeed with 0 items -> complete.
+  const cleanCollector = new CdpSessionCollectorV3({
+    page: makeStubPage({
+      frameEval: async () => emptyFrameSnapshot
+    }),
+    context: stubContext,
+    firstPartyHost: "storage-check.example",
+    startedAtEpochMs: Date.now(),
+    shieldsMode: "off",
+    adblockEngine: null
+  });
+  (cleanCollector as unknown as { cdp: { send: (method: string) => Promise<unknown> } }).cdp = {
+    send: async (method: string) => {
+      if (method === "IndexedDB.requestDatabaseNames") return { databaseNames: [] };
+      if (method === "CacheStorage.requestCacheNames") return { caches: [] };
+      if (method === "Storage.getCookies") return { cookies: [] };
+      return {};
+    }
+  };
+  const cleanResult = await cleanCollector.collectStorageCookiesAndTelemetry();
+  const cleanProbe = resolveStorageProbeCoverageV3({
+    storageCoverage: cleanResult.storageCoverage,
+    omittedStorage: cleanResult.omittedStorage,
+    deadlineExceeded: false
+  });
+  assert.deepEqual(cleanProbe, { status: "complete" });
+});
+
+test("F21: stalled browser.newContext honors armDeadlineMs and caller abort and closes late contexts without leaking", async () => {
+  // 1. Deadline firing while newContext is stalled settles promptly and closes the late context.
+  let resolveLateDeadlineCtx!: (ctx: BrowserContext) => void;
+  let deadlineLateCtxClosed = false;
+  const stalledDeadlineBrowser = {
+    newContext: () =>
+      new Promise<BrowserContext>((resolve) => {
+        resolveLateDeadlineCtx = resolve;
+      })
+  } as unknown as Browser;
+
+  const startDeadlineMs = Date.now();
+  const timeoutResult = await runScanArmV3({
+    browser: stalledDeadlineBrowser,
+    armId: "baseline",
+    label: "Baseline",
+    targetUrl: "https://stalled.example/",
+    conditions: {
+      device: "desktop",
+      shieldsMode: "off",
+      gpcEnabled: false,
+      consentMode: "observe",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    locale: "en-US",
+    timezone: "UTC",
+    adblockEngine: null,
+    allowLoopbackFixture: true,
+    armDeadlineMs: 20
+  });
+  assert.ok(Date.now() - startDeadlineMs < 2_000, "deadline must interrupt stalled newContext promptly");
+  assert.equal(timeoutResult.arm.loadOutcome, "timeout");
+  assert.equal(timeoutResult.arm.probes.network.status, "unavailable");
+  assert.equal(timeoutResult.arm.probes.network.reason, "arm-deadline-exceeded");
+
+  resolveLateDeadlineCtx({
+    close: async () => {
+      deadlineLateCtxClosed = true;
+    }
+  } as unknown as BrowserContext);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(deadlineLateCtxClosed, true, "late-resolving context after deadline must be closed immediately");
+
+  // 2. Caller AbortSignal firing while newContext is stalled rejects promptly and closes the late context.
+  let resolveLateAbortCtx!: (ctx: BrowserContext) => void;
+  let abortLateCtxClosed = false;
+  const stalledAbortBrowser = {
+    newContext: () =>
+      new Promise<BrowserContext>((resolve) => {
+        resolveLateAbortCtx = resolve;
+      })
+  } as unknown as Browser;
+
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 20);
+  const startAbortMs = Date.now();
+  await assert.rejects(
+    () =>
+      runScanArmV3({
+        browser: stalledAbortBrowser,
+        armId: "baseline",
+        label: "Baseline",
+        targetUrl: "https://stalled.example/",
+        conditions: {
+          device: "desktop",
+          shieldsMode: "off",
+          gpcEnabled: false,
+          consentMode: "observe",
+          scrollCheck: false,
+          activeInputProbe: false,
+          policyCheck: false
+        },
+        locale: "en-US",
+        timezone: "UTC",
+        adblockEngine: null,
+        allowLoopbackFixture: true,
+        armDeadlineMs: 10_000,
+        signal: controller.signal
+      }),
+    /aborted/i
+  );
+  assert.ok(Date.now() - startAbortMs < 2_000, "caller abort must interrupt stalled newContext promptly");
+
+  resolveLateAbortCtx({
+    close: async () => {
+      abortLateCtxClosed = true;
+    }
+  } as unknown as BrowserContext);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(abortLateCtxClosed, true, "late-resolving context after abort must be closed immediately");
 });

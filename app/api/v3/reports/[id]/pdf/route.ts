@@ -10,7 +10,11 @@ import {
   renderReportV3Pdf,
   renderReportV3PrintHtml
 } from "@/lib/v3/pdf/browser-rendering-pdf";
-import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
+import {
+  getV3RuntimeContext,
+  loadServableReportV3,
+  reportResponseCacheControlV3
+} from "@/lib/v3/runtime/store-context";
 import { reportPdfBlobKeyV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import { corsPreflight, withScanCors } from "../../../../cors";
 
@@ -57,10 +61,19 @@ async function handleReportPdfV3(
       );
     }
 
-    const { report, visibility } = servable;
-    const isPublic = visibility === "corpus" || visibility === "public";
+    const { report, visibility, expiresAt } = servable;
+    // Persistently cache PDFs only for permanent corpus reports so a process
+    // exit or late render completion can never orphan a finite-expiry PDF.
+    const canCachePdfPersistently = visibility === "corpus" && expiresAt === null;
 
     if (isHtmlPreview) {
+      const nowMs = Date.now();
+      if (expiresAt !== null && !(Date.parse(expiresAt) > nowMs)) {
+        return NextResponse.json(
+          { ok: false, error: "Report not found." },
+          { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
+        );
+      }
       // Pass the stored report so `renderReportV3PrintHtml` projects the body through
       // `toPublicScanReportV3` while hashing the stored report for Canonical SHA-256.
       const html = renderReportV3PrintHtml(report);
@@ -69,7 +82,7 @@ async function handleReportPdfV3(
         headers: {
           "content-type": "text/html; charset=utf-8",
           "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none';",
-          "cache-control": isPublic ? "public, max-age=300" : "private, no-store",
+          "cache-control": reportResponseCacheControlV3(visibility, expiresAt, 300, nowMs),
           "x-content-type-options": "nosniff",
           "x-robots-tag": "noindex, noarchive"
         }
@@ -77,7 +90,9 @@ async function handleReportPdfV3(
     }
 
     // Only charge the render budget when an uncached PDF render is needed.
-    const cachedPdf = await ctx.blobStore.getBinary(reportPdfBlobKeyV3(report)).catch(() => null);
+    const cachedPdf = canCachePdfPersistently
+      ? await ctx.blobStore.getBinary(reportPdfBlobKeyV3(report)).catch(() => null)
+      : null;
     let pdf: Uint8Array;
     let source: "r2-cache" | "cloudflare-browser-rendering" | "local-fallback";
     if (
@@ -94,7 +109,7 @@ async function handleReportPdfV3(
     } else {
       assertReportPdfRateLimit(clientKey);
       const rendered = await renderReportV3Pdf(report, {
-        cacheStore: ctx.blobStore,
+        cacheStore: canCachePdfPersistently ? ctx.blobStore : undefined,
         cloudflareBrowserRendering: ctx.browserRendering,
         // The renderer gets the shared render's own deadline; this request's
         // signal ends only this request's wait.
@@ -103,6 +118,14 @@ async function handleReportPdfV3(
       });
       pdf = rendered.pdf;
       source = rendered.source;
+    }
+
+    const responseNowMs = Date.now();
+    if (expiresAt !== null && !(Date.parse(expiresAt) > responseNowMs)) {
+      return NextResponse.json(
+        { ok: false, error: "Report not found." },
+        { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
+      );
     }
 
     const safeDomain = report.canonicalDomain.replace(/[^a-z0-9.-]/gi, "_").slice(0, 120);
@@ -114,7 +137,7 @@ async function handleReportPdfV3(
         "content-disposition": `inline; filename="site-behavior-lab-${safeDomain}-${report.reportId}.pdf"`,
         "x-sbl-pdf-source": source,
         "x-content-type-options": "nosniff",
-        "cache-control": isPublic ? "public, max-age=3600" : "private, no-store",
+        "cache-control": reportResponseCacheControlV3(visibility, expiresAt, 3600, responseNowMs),
         "x-robots-tag": "noindex, noarchive"
       }
     });

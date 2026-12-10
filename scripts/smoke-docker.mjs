@@ -759,11 +759,21 @@ async function assertV3RuntimeEndpoints(baseUrl, r2Fixture) {
   }
   if (r2Fixture) {
     const r2Keys = r2Fixture.snapshot().map((o) => o.key);
-    const matchingPdfKey = r2Keys.find(
-      (key) => key.startsWith(`v3/pdfs/${PDF_RENDERER_VERSION_V3}/${freshId}-`) && versionedV3PdfKeyRe.test(key)
+    const matchingCorpusPdfKey = r2Keys.find(
+      (key) => key.startsWith(`v3/pdfs/${PDF_RENDERER_VERSION_V3}/${reportId}-`) && versionedV3PdfKeyRe.test(key)
     );
-    if (!matchingPdfKey) {
-      throw new Error(`Fresh v3 report PDF did not cache a digest-qualified PDF under v3/pdfs/${PDF_RENDERER_VERSION_V3}/${freshId}-*.pdf in R2.`);
+    if (!matchingCorpusPdfKey) {
+      throw new Error(
+        `Seeded permanent corpus report PDF did not cache a digest-qualified PDF under v3/pdfs/${PDF_RENDERER_VERSION_V3}/${reportId}-*.pdf in R2.`
+      );
+    }
+    const unexpectedFreshPdfKey = r2Keys.find(
+      (key) => key.startsWith(`v3/pdfs/`) && key.includes(`/${freshId}`)
+    );
+    if (unexpectedFreshPdfKey) {
+      throw new Error(
+        `Expiring unlisted v3 report PDF unexpectedly wrote persistent cache object ${unexpectedFreshPdfKey} in R2.`
+      );
     }
   }
 

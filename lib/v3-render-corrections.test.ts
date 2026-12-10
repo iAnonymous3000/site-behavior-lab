@@ -2991,20 +2991,25 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // footer Canonical SHA-256 changed on affected reports) cannot be served.
   // v6 stepped the PDF cache key after #352 stopped printing "0 eligible input
   // fields" when the typing test had an unchecked frame.
+  // v7 stepped the PDF cache key after F03 excluded filter-list-only domains
+  // from corporate group counts and F06 projected non-comparable deltas to null.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
     v4: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
     v5: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
-    v6: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef"
+    v6: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
+    v7: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
     v5: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
-    v6: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba"
+    v6: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
+    v7: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
-    v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a"
+    v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
+    v7: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.
@@ -5378,11 +5383,19 @@ test("L17f: the older public view does not carry the stored fingerprinting and t
   const pub = toPublicScanReportV3(older);
   assert.deepEqual(
     pub.comparisons.map((c) => [c.fingerprintKindsDelta, c.keystrokeLeaksDelta]),
-    [[0, 0]]
+    [[null, null]]
   );
-  // Control: a current report keeps them.
+  // Control: a current report with complete exercised arms keeps them.
   const current = structuredClone(older);
   current.provenance.scannerVersion = SCANNER_V3_VERSION;
+  current.leadArm.probes.fingerprinting = { status: "complete" };
+  current.leadArm.probes.keystrokes = { status: "complete" };
+  current.leadArm.keystrokes.fieldsTyped = 1;
+  for (const arm of current.comparisonArms) {
+    arm.probes.fingerprinting = { status: "complete" };
+    arm.probes.keystrokes = { status: "complete" };
+    arm.keystrokes.fieldsTyped = 1;
+  }
   assert.deepEqual(
     toPublicScanReportV3(current).comparisons.map((c) => [c.fingerprintKindsDelta, c.keystrokeLeaksDelta]),
     [[2, 1]]

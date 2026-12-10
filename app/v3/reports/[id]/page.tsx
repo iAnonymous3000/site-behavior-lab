@@ -36,12 +36,20 @@ export async function generateMetadata(context: {
   }
   const arm = report.leadArm;
   const partialNet = isPartialNetworkCoverageV3(arm);
+  const cookieSummary =
+    arm.probes.cookies.status === "complete"
+      ? `, ${arm.summary.cookiesTotal} cookies`
+      : arm.probes.cookies.status === "partial"
+        ? `, at least ${arm.summary.cookiesTotal} cookies`
+        : arm.probes.cookies.status === "unavailable"
+          ? ", cookie capture unavailable"
+          : "";
   const description =
     arm.loadOutcome !== "ok"
       ? `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${formatLoadOutcomeV3(arm.loadOutcome)}.`
       : arm.probes.network.status === "unavailable"
         ? `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: network capture was unavailable.`
-        : `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${formatCountWithCoverageV3(arm.summary.thirdPartyDomains, partialNet)} third-party domains, ${formatCountWithCoverageV3(arm.summary.cookiesTotal, arm.probes.cookies.status === "partial")} cookies.`;
+        : `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${formatCountWithCoverageV3(arm.summary.thirdPartyDomains, partialNet)} third-party domains${cookieSummary}.`;
   const title = `${report.canonicalDomain}: Multi-Arm Behavior Report`;
   // Served only by the scan host and noindex, so no canonical; a social
   // unfurl still needs this report's own address, not the home page's.

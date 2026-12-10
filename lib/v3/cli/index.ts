@@ -8,7 +8,8 @@
  *   sbl catalog [q]    Search the 150+ global entity catalog from the terminal
  */
 
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getCatalogDirectoryV3 } from "../dev-mode";
 import { openLocalV3RuntimeContext, persistFreshReportV3 } from "../runtime/store-context";
@@ -130,7 +131,7 @@ Scan options:
   --output <path>                   Write formatted output to a file
   --save-report <path>              Also write raw ScanReportV3 JSON to a file
   --diff <baseline.json>            Compare scan result against a baseline ScanReportV3 JSON file
-  --fail-on <rules>                 Comma-separated CI policy gates (keystrokes,cname,sgtm,fingerprinting,beacon-pii,third-parties>20,new-entities,regressions)
+  --fail-on <rules>                 Comma-separated CI policy gates (keystrokes,cname,sgtm,fingerprinting,beacon-pii,third-parties>20,new-entities,regressions; in V1 the typing-test regression rule compares leak counts)
   --fail-on-insufficient-evidence   With --diff, exit with code 3 when the baseline comparison lacks comparable evidence
   --index                           Persist report into local v3 store & SQLite corpus index
   --allow-loopback                  Permit scanning localhost/127.0.0.1 staging servers
@@ -300,19 +301,6 @@ async function handleScanCommand(
     const baseline = diffBaselinePath ? await loadReportJsonFile(diffBaselinePath) : null;
     const report = await scanFn(req, allowLoopback ? { allowTargetLoopback: true } : {});
 
-    if (saveReportPath) {
-      await writeTextFile(saveReportPath, `${JSON.stringify(report, null, 2)}\n`);
-    }
-
-    if (indexLocally) {
-      const ctx = await openLocalV3RuntimeContext();
-      try {
-        await persistFreshReportV3(ctx, report, { visibility: "public" });
-      } finally {
-        ctx.close();
-      }
-    }
-
     const diff = baseline ? diffScanReportsV3(baseline, report) : null;
 
     const rendered =
@@ -325,6 +313,19 @@ async function handleScanCommand(
               2
             )}\n`
           : formatReportMarkdownV3(report, diff);
+
+    if (saveReportPath) {
+      await writeTextFile(saveReportPath, `${JSON.stringify(report, null, 2)}\n`);
+    }
+
+    if (indexLocally) {
+      const ctx = await openLocalV3RuntimeContext();
+      try {
+        await persistFreshReportV3(ctx, report, { visibility: "public" });
+      } finally {
+        ctx.close();
+      }
+    }
 
     if (outputPath) {
       await writeTextFile(outputPath, rendered);
@@ -589,6 +590,15 @@ async function loadReportJsonFile(filePath: string): Promise<ScanReportV3> {
 }
 
 async function writeTextFile(filePath: string, content: string): Promise<void> {
-  await mkdir(path.dirname(path.resolve(filePath)), { recursive: true });
-  await writeFile(filePath, content, "utf8");
+  const resolved = path.resolve(filePath);
+  const dir = path.dirname(resolved);
+  await mkdir(dir, { recursive: true });
+  const tmpPath = path.join(dir, `.sbl-tmp-${process.pid}-${randomBytes(6).toString("hex")}`);
+  try {
+    await writeFile(tmpPath, content, "utf8");
+    await rename(tmpPath, resolved);
+  } catch (error) {
+    await unlink(tmpPath).catch(() => {});
+    throw error;
+  }
 }

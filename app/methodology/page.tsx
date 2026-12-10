@@ -262,8 +262,10 @@ export default function MethodologyPage() {
         <p>
           The visits of one scan run at the same time, up to three at a time, and not one after another; a scan
           with more than three visits runs the rest as a second group. No visit sees cookies or storage left by
-          another. They do share the scan&apos;s DNS answers: those used for the CNAME check, and the address the
-          scan&apos;s proxy resolved for each host.
+          another, and every visit disables Chromium&apos;s HTTP cache across page and worker contexts so Brave
+          Shields request interception never alters caching relative to the baseline visit. They do share the
+          scan&apos;s DNS answers: those used for the CNAME check, and the address the scan&apos;s proxy resolved for
+          each host.
         </p>
         <p>
           A Global Privacy Control visit sends <code>Sec-GPC: 1</code> with the requests of its browser context and

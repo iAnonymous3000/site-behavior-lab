@@ -72,6 +72,7 @@ afterEach(async () => {
   delete process.env[ENCRYPTED_WATCHES_ENV];
   delete process.env[DURABLE_JOBS_INTERNAL_TOKEN_ENV];
   delete process.env[DURABLE_JOBS_COORDINATOR_URL_ENV];
+  delete process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR;
   for (const name of R2_ENVS) delete process.env[name];
   globalThis.fetch = originalFetch;
   await rm(hermeticStoreDir, { recursive: true, force: true });
@@ -796,6 +797,29 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
   assert.equal(d1Healthy.scansAvailable, true);
   assert.equal(d1Healthy.capabilities.savedReports, true);
   assert.deepEqual(d1Healthy.warnings, []);
+});
+
+test("F18: runtimeStatus degrades scansAvailable and savedReports when local v3 SQLite index is corrupted", async () => {
+  process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
+  process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
+  const v3Dir = path.join(hermeticStoreDir, "v3-corrupt");
+  await mkdir(v3Dir, { recursive: true });
+  await writeFile(path.join(v3Dir, "v3-index.sqlite"), "not-a-valid-sqlite-database-header", "utf8");
+  process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR = v3Dir;
+
+  const corrupted = await runtimeStatus(loadedAdblock);
+  assert.equal(corrupted.status, "degraded");
+  assert.equal(corrupted.scansAvailable, false);
+  assert.equal(corrupted.capabilities.savedReports, false);
+  assert.ok(corrupted.warnings.some((w) => /SQLite/i.test(w)));
+
+  // Removing the corrupted SQLite file restores healthy posture.
+  await rm(path.join(v3Dir, "v3-index.sqlite"), { force: true });
+  const healthy = await runtimeStatus(loadedAdblock);
+  assert.equal(healthy.status, "ok");
+  assert.equal(healthy.scansAvailable, true);
+  assert.equal(healthy.capabilities.savedReports, true);
+  assert.deepEqual(healthy.warnings, []);
 });
 
 /**

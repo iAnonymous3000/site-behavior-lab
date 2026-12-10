@@ -202,7 +202,7 @@ export function reportToSarifV3(
   // From sbl-v3.1.0 to before sbl-v3.2.0 the typing test alone of the checks
   // SARIF reports is withheld.
   const typingWithheld = isTypingTestWithheldV3(rawReport.provenance.scannerVersion);
-  const report = olderScanner || typingWithheld ? toPublicScanReportV3(rawReport) : rawReport;
+  const report = toPublicScanReportV3(rawReport);
   const results: SarifResult[] = [];
   const usedRuleIds = new Set<string>();
   const arm = report.leadArm;

@@ -7,25 +7,32 @@ import {
   type PageGraphUploadSelection
 } from "@/lib/pagegraph-upload-selection";
 import { assertClientFileReadable } from "@/lib/client-file-policy";
-import { BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES } from "@/lib/report-resource-limits";
+import {
+  BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES,
+  BROWSER_V3_SCAN_RESPONSE_MAX_BYTES
+} from "@/lib/report-resource-limits";
 
 export { pageGraphUploadSelection } from "@/lib/pagegraph-upload-selection";
 export type { PageGraphUploadSelection } from "@/lib/pagegraph-upload-selection";
 
-// Keep local report uploads at the same decompressed byte ceiling as fetched
-// reports. The actual report readers repeat this check before File.text().
+// Keep v1/v2 report uploads at the same 8 MiB decompressed ceiling as fetched
+// v1/v2 reports, and allow multi-arm v3 JSON files up to the browser v3 ceiling
+// (32 MiB) where the reader validates schemaVersion === 3 after bounded strict parse.
 export const MAX_UPLOAD_BYTES = BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES;
+export const MAX_V3_REPORT_UPLOAD_BYTES = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES;
 
 // Shared file-picker button. Resets the input after each pick so re-selecting
 // the same file fires onChange again; an optional onError surfaces a rejected
 // selection (callers that handle their own errors omit it).
 export function FileUploadButton({
   accept,
+  maxBytes = MAX_UPLOAD_BYTES,
   onSelect,
   onError,
   children
 }: {
   accept: string;
+  maxBytes?: number;
   onSelect: (file: File | null) => Promise<void>;
   onError?: (message: string) => void;
   children: ReactNode;
@@ -45,7 +52,7 @@ export function FileUploadButton({
               if (file) {
                 assertClientFileReadable(file, {
                   label: "That report file",
-                  maxBytes: MAX_UPLOAD_BYTES
+                  maxBytes
                 });
               }
             })
@@ -77,7 +84,12 @@ export function ReportUploadButton({
   children: ReactNode;
 }) {
   return (
-    <FileUploadButton accept="application/json,.json" onSelect={onUploadReport} onError={onError}>
+    <FileUploadButton
+      accept="application/json,.json"
+      maxBytes={MAX_V3_REPORT_UPLOAD_BYTES}
+      onSelect={onUploadReport}
+      onError={onError}
+    >
       {children}
     </FileUploadButton>
   );

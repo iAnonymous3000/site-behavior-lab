@@ -410,7 +410,7 @@ const METHODOLOGY_FACTS: {
     })),
     // And the eight recognized by the shape of the request.
     ...[
-      'if (pathLower.startsWith("/cdn-cgi/zaraz/t")) {',
+      '(pathLower === "/cdn-cgi/zaraz/t" || pathLower === "/cdn-cgi/zaraz/t/") &&',
       'if (pathLower.endsWith("/g/collect") && params.get("v") === "2") {',
       'if ((pathLower === "/tr" || pathLower.startsWith("/tr/")) && (isMetaHost || (params.has("ev") && params.has("id")))) {',
       'if (pathLower.startsWith("/api/v2/pixel") && (isTikTokHost || looksLikeJson(input.postData))) {',

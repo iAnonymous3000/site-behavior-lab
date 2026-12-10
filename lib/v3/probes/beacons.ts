@@ -228,7 +228,12 @@ export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | nul
   const firstPartyEndpoint = !input.thirdParty;
 
   // 1. Cloudflare Zaraz (first-party server-side tagging)
-  if (pathLower.startsWith("/cdn-cgi/zaraz/t")) {
+  if (
+    (pathLower === "/cdn-cgi/zaraz/t" || pathLower === "/cdn-cgi/zaraz/t/") &&
+    (input.method === undefined || input.method.toUpperCase() === "POST") &&
+    typeof input.postData === "string" &&
+    input.postData.trim().length > 0
+  ) {
     return decodeZaraz(host, firstPartyEndpoint, input.postData);
   }
 
@@ -1017,26 +1022,33 @@ function decodeZaraz(
   host: string,
   firstPartyEndpoint: boolean,
   postData: string | null | undefined
-): DecodedBeacon {
+): DecodedBeacon | null {
   const json = safeParseJson(postData);
+  if (!json || typeof json !== "object" || Array.isArray(json)) return null;
+  const rec = json as Record<string, unknown>;
   const events: string[] = [];
-  if (json && typeof json === "object" && !Array.isArray(json)) {
-    const rec = json as Record<string, unknown>;
-    const system = rec.system;
-    if (system && typeof system === "object") events.push("page_view");
-    const client = rec.client;
-    if (client && typeof client === "object" && typeof (client as Record<string, unknown>).__zarazTrack === "string") {
+  const system = rec.system;
+  if (system && typeof system === "object" && !Array.isArray(system)) events.push("page_view");
+  const client = rec.client;
+  if (client && typeof client === "object" && !Array.isArray(client)) {
+    const clientRec = client as Record<string, unknown>;
+    if (typeof clientRec.__zarazTrack === "string" && clientRec.__zarazTrack.trim().length > 0) {
       events.push(CUSTOM_EVENT_LABEL);
+    } else if (
+      events.length === 0 &&
+      Object.keys(clientRec).some((k) => k.startsWith("__zaraz") || k === "timestamp")
+    ) {
+      events.push("page_view");
     }
   }
-  if (events.length === 0) events.push("page_view");
+  if (events.length === 0) return null;
   return {
     platform: "Cloudflare Zaraz",
     product: "Cloudflare Zaraz Server-Side Tagging",
     format: "cloudflare-zaraz",
     endpointHost: host,
     firstPartyEndpoint,
-    serverSideTagging: true,
+    serverSideTagging: firstPartyEndpoint,
     events,
     scrollDepths: [],
     consentModeSignals: [],

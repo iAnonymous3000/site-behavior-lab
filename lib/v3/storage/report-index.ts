@@ -13,7 +13,11 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { reportV3Digest } from "../redaction";
-import { countThirdPartyTrackingRequestsV3, extractAllArmEntitiesV3 } from "../scanner/summary";
+import {
+  countIdentifiedParentOrgsV3,
+  countThirdPartyTrackingRequestsV3,
+  extractAllArmEntitiesV3
+} from "../scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
   DERIVED_COUNTS_VERSION_V3,
@@ -125,6 +129,7 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     cookies_probe_status TEXT,
     adblock_lists_probe_status TEXT,
     keystroke_probe_status TEXT,
+    cname_probe_status TEXT,
     derived_counts_version TEXT,
     typing_counts_version TEXT,
     r2_key TEXT NOT NULL,
@@ -214,44 +219,42 @@ export class D1ReportIndexStoreV3 {
     for (const stmt of V3_INDEX_SCHEMA_STATEMENTS) {
       await this.db.exec(stmt);
     }
-    // Idempotent additive migration for existing SQLite / Cloudflare D1 tables
-    // created before `keystroke_fields_typed` was recorded.
-    try {
-      await this.db.exec(`ALTER TABLE reports ADD COLUMN keystroke_fields_typed INTEGER NOT NULL DEFAULT 0`);
-    } catch {
-      // Column already exists.
-    }
-    try {
-      await this.db.exec(`ALTER TABLE reports ADD COLUMN network_probe_status TEXT`);
-    } catch {
-      // Column already exists.
-    }
-    try {
-      await this.db.exec(`ALTER TABLE reports ADD COLUMN cookies_probe_status TEXT`);
-    } catch {
-      // Column already exists.
-    }
-    try {
-      await this.db.exec(`ALTER TABLE reports ADD COLUMN adblock_lists_probe_status TEXT`);
-    } catch {
-      // Column already exists.
-    }
-    try {
-      await this.db.exec(`ALTER TABLE reports ADD COLUMN keystroke_probe_status TEXT`);
-    } catch {
-      // Column already exists.
-    }
-    try {
-      await this.db.exec(`ALTER TABLE reports ADD COLUMN derived_counts_version TEXT`);
-    } catch {
-      // Column already exists.
-    }
-    // Rows written before this column carry NULL, so their typing test values
-    // stay out of every typing test count until the report is indexed again.
-    try {
-      await this.db.exec(`ALTER TABLE reports ADD COLUMN typing_counts_version TEXT`);
-    } catch {
-      // Column already exists.
+    const readReportColumns = async (): Promise<Set<string>> => {
+      const rows = await this.db.all<{ name?: unknown }>(`PRAGMA table_info(reports)`);
+      return new Set(
+        rows
+          .map((row) => (typeof row.name === "string" ? row.name.toLowerCase() : ""))
+          .filter(Boolean)
+      );
+    };
+    const existingColumns = await readReportColumns();
+    const migrations: ReadonlyArray<readonly [string, string]> = [
+      ["keystroke_fields_typed", "INTEGER NOT NULL DEFAULT 0"],
+      ["network_probe_status", "TEXT"],
+      ["cookies_probe_status", "TEXT"],
+      ["adblock_lists_probe_status", "TEXT"],
+      ["keystroke_probe_status", "TEXT"],
+      ["cname_probe_status", "TEXT"],
+      ["derived_counts_version", "TEXT"],
+      // Rows written before this column carry NULL, so their typing test values
+      // stay out of every typing test count until the report is indexed again.
+      ["typing_counts_version", "TEXT"]
+    ];
+    for (const [column, definition] of migrations) {
+      if (existingColumns.has(column)) continue;
+      try {
+        await this.db.exec(`ALTER TABLE reports ADD COLUMN ${column} ${definition}`);
+        existingColumns.add(column);
+      } catch (err) {
+        // Confirm column presence before treating a failure as an already-applied
+        // duplicate column (concurrent boot race). Propagate all other errors so
+        // transient ALTER failures never leave an incomplete schema behind.
+        const refreshed = await readReportColumns();
+        if (!refreshed.has(column)) {
+          throw err;
+        }
+        existingColumns.add(column);
+      }
     }
   }
 
@@ -293,6 +296,59 @@ export class D1ReportIndexStoreV3 {
     await this.runSerializedWrite(() => this.writeReportRows(report, meta));
   }
 
+  /**
+   * Generation-fenced seed index write: atomically refuses to publish a seed
+   * row if a newer seed manifest watermark has already been recorded.
+   */
+  async indexSeedReportIfCurrent(
+    report: ScanReportV3,
+    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null },
+    manifestEffectiveIso: string
+  ): Promise<boolean> {
+    const manifestMs = Date.parse(manifestEffectiveIso);
+    if (!Number.isFinite(manifestMs)) return false;
+    const normalizedIso = new Date(manifestMs).toISOString();
+    return this.runSerializedWrite(async () => {
+      const existingWatermark = await this.getSeedManifestWatermark();
+      if (existingWatermark && Date.parse(existingWatermark) > manifestMs) {
+        return false;
+      }
+      return this.writeReportRows(report, meta, normalizedIso);
+    });
+  }
+
+  /**
+   * Generation-fenced seed retirement: removes an unbacked superseded seed row
+   * only while no newer manifest generation has advanced the watermark.
+   */
+  async retireSupersededSeedRowIfCurrent(
+    reportId: string,
+    manifestEffectiveIso: string
+  ): Promise<boolean> {
+    const manifestMs = Date.parse(manifestEffectiveIso);
+    if (!Number.isFinite(manifestMs)) return false;
+    const normalizedIso = new Date(manifestMs).toISOString();
+    return this.runSerializedWrite(async () => {
+      const existingWatermark = await this.getSeedManifestWatermark();
+      if (existingWatermark && Date.parse(existingWatermark) > manifestMs) {
+        return false;
+      }
+      const deleted = await this.db.run(
+        `DELETE FROM reports
+         WHERE report_id = ?
+           AND visibility = 'corpus'
+           AND NOT EXISTS (
+             SELECT 1 FROM index_meta WHERE key = 'seed_manifest_generated_at' AND value > ?
+           )`,
+        [reportId, normalizedIso]
+      );
+      if (deleted.changes < 1) return false;
+      await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
+      await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [reportId]);
+      return true;
+    });
+  }
+
   private prepareIndexedReportWrite(
     report: ScanReportV3,
     meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
@@ -329,6 +385,14 @@ export class D1ReportIndexStoreV3 {
         : report.leadArm.network.length > 0
           ? countThirdPartyTrackingRequestsV3(report.leadArm.network, siteDomain)
           : s.trackingRequests;
+    const indexedDistinctParentOrgs =
+      report.leadArm.network.length > 0 || report.leadArm.cnameCloaks.length > 0
+        ? countIdentifiedParentOrgsV3({
+            network: report.leadArm.network,
+            cnameCloaks: trackingCnameCloaks,
+            firstPartyDomain: siteDomain
+          })
+        : s.distinctParentOrgs;
     const entitiesToIndex =
       report.leadArm.network.length > 0
         ? extractAllArmEntitiesV3({
@@ -404,7 +468,7 @@ export class D1ReportIndexStoreV3 {
       shields_blocked_standard: s.shieldsBlockedStandard,
       shields_blocked_aggressive: s.shieldsBlockedAggressive,
       distinct_entities: s.distinctEntities,
-      distinct_parent_orgs: s.distinctParentOrgs,
+      distinct_parent_orgs: indexedDistinctParentOrgs,
       cookies_total: s.cookiesTotal,
       third_party_cookies: s.thirdPartyCookies,
       long_lived_cookies: s.longLivedCookies,
@@ -422,6 +486,7 @@ export class D1ReportIndexStoreV3 {
       cookies_probe_status: report.leadArm.probes.cookies.status,
       adblock_lists_probe_status: adblockListsStatus,
       keystroke_probe_status: indexedKeystrokeProbeStatus,
+      cname_probe_status: report.leadArm.probes.cname.status,
       derived_counts_version: indexedDerivedCountsVersion,
       typing_counts_version: indexedTypingCountsVersion,
       r2_key: meta.r2Key
@@ -479,6 +544,7 @@ export class D1ReportIndexStoreV3 {
         parentColumns.cookies_probe_status,
         parentColumns.adblock_lists_probe_status,
         parentColumns.keystroke_probe_status,
+        parentColumns.cname_probe_status,
         parentColumns.derived_counts_version,
         parentColumns.typing_counts_version,
         parentColumns.r2_key
@@ -505,9 +571,12 @@ export class D1ReportIndexStoreV3 {
   async updateCorpusDigestIfConsistent(
     report: ScanReportV3,
     r2Key: string,
-    previousDigest: string
+    previousDigest: string,
+    manifestEffectiveIso?: string
   ): Promise<boolean> {
     if (isPendingReportDigestV3(previousDigest)) return false;
+    const manifestMs = manifestEffectiveIso ? Date.parse(manifestEffectiveIso) : Number.NaN;
+    const normalizedManifestIso = Number.isFinite(manifestMs) ? new Date(manifestMs).toISOString() : null;
     const prepared = this.prepareIndexedReportWrite(report, { r2Key, visibility: "corpus" });
 
     const rowAndChildrenMatch = async (rawRow: Record<string, unknown>): Promise<boolean> => {
@@ -568,6 +637,12 @@ export class D1ReportIndexStoreV3 {
     };
 
     const runCheckAndUpdate = async (): Promise<boolean> => {
+      if (normalizedManifestIso) {
+        const currentWatermark = await this.getSeedManifestWatermark();
+        if (currentWatermark && Date.parse(currentWatermark) > Date.parse(normalizedManifestIso)) {
+          return false;
+        }
+      }
       const rawRow = await this.db.first<Record<string, unknown>>(
         `SELECT * FROM reports WHERE report_id = ?`,
         [report.reportId]
@@ -582,10 +657,19 @@ export class D1ReportIndexStoreV3 {
         return true;
       }
 
-      const updated = await this.db.run(
-        `UPDATE reports SET report_digest = ? WHERE report_id = ? AND visibility = 'corpus' AND report_digest = ?`,
-        [prepared.digest, report.reportId, previousDigest]
-      );
+      const updated = normalizedManifestIso
+        ? await this.db.run(
+            `UPDATE reports SET report_digest = ?
+             WHERE report_id = ? AND visibility = 'corpus' AND report_digest = ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM index_meta WHERE key = 'seed_manifest_generated_at' AND value > ?
+               )`,
+            [prepared.digest, report.reportId, previousDigest, normalizedManifestIso]
+          )
+        : await this.db.run(
+            `UPDATE reports SET report_digest = ? WHERE report_id = ? AND visibility = 'corpus' AND report_digest = ?`,
+            [prepared.digest, report.reportId, previousDigest]
+          );
       if (updated.changes === 1) return true;
 
       // Another instance may have upgraded `report_digest` between our read and UPDATE.
@@ -604,8 +688,9 @@ export class D1ReportIndexStoreV3 {
 
   private async writeReportRows(
     report: ScanReportV3,
-    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
-  ): Promise<void> {
+    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null },
+    manifestFenceIso?: string
+  ): Promise<boolean> {
     const prepared = this.prepareIndexedReportWrite(report, meta);
     const { digest, canonicalLower, entitiesToIndex, parentValues } = prepared;
     const transactionless = this.db.supportsTransactions === false;
@@ -625,9 +710,9 @@ export class D1ReportIndexStoreV3 {
         beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
         fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
         network_probe_status, cookies_probe_status, adblock_lists_probe_status,
-        keystroke_probe_status, derived_counts_version, typing_counts_version,
+        keystroke_probe_status, cname_probe_status, derived_counts_version, typing_counts_version,
         r2_key, report_digest, expires_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [...parentValues, initialDigest, meta.expiresAt ?? null]
     );
 
@@ -726,14 +811,49 @@ export class D1ReportIndexStoreV3 {
       }
     }
     if (pendingToken) {
-      const committed = await this.db.run(
-        `UPDATE reports SET report_digest = ? WHERE report_id = ? AND report_digest = ?`,
-        [digest, report.reportId, pendingToken]
-      );
+      const committed = manifestFenceIso
+        ? await this.db.run(
+            `UPDATE reports SET report_digest = ?
+             WHERE report_id = ? AND report_digest = ?
+               AND NOT EXISTS (
+                 SELECT 1 FROM index_meta WHERE key = 'seed_manifest_generated_at' AND value > ?
+               )`,
+            [digest, report.reportId, pendingToken, manifestFenceIso]
+          )
+        : await this.db.run(
+            `UPDATE reports SET report_digest = ? WHERE report_id = ? AND report_digest = ?`,
+            [digest, report.reportId, pendingToken]
+          );
       if (committed.changes !== 1) {
+        if (manifestFenceIso) {
+          // Clean up only our own pending row if it still exists.
+          try {
+            await this.db.run(
+              `DELETE FROM report_entities WHERE report_id = ? AND EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
+              [report.reportId, report.reportId, pendingToken]
+            );
+          } catch {}
+          try {
+            await this.db.run(
+              `DELETE FROM report_beacons WHERE report_id = ? AND EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
+              [report.reportId, report.reportId, pendingToken]
+            );
+          } catch {}
+          try {
+            await this.db.run(`DELETE FROM reports WHERE report_id = ? AND report_digest = ?`, [
+              report.reportId,
+              pendingToken
+            ]);
+          } catch {}
+          const latestWatermark = await this.getSeedManifestWatermark();
+          if (latestWatermark && Date.parse(latestWatermark) > Date.parse(manifestFenceIso)) {
+            return false;
+          }
+        }
         throw new Error(`Concurrent write superseded index update for ${report.reportId}`);
       }
     }
+    return true;
   }
 
   async getReportMeta(reportId: string): Promise<IndexedReportRowV3 | null> {
@@ -1073,16 +1193,18 @@ export class D1ReportIndexStoreV3 {
          SUM(CASE WHEN network_probe_status IS NOT NULL THEN 1 ELSE 0 END) AS known_network_status_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' THEN 1 ELSE 0 END) AS measured_network_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS derived_current_sites,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND cname_probe_status = 'complete' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS measured_cname_sites,
          SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? THEN 1 ELSE 0 END) AS known_keystroke_status_sites,
          SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? AND keystroke_fields_typed > 0 AND keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
          SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? AND keystroke_fields_typed > 0 THEN 1 ELSE 0 END) AS ks_tested,
          SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? AND keystroke_fields_typed > 0 AND (network_probe_status != 'complete' OR load_outcome != 'ok' OR keystroke_probe_status IS NULL OR keystroke_probe_status != 'complete') THEN 1 ELSE 0 END) AS ks_partial,
-         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND cname_probe_status = 'complete' AND derived_counts_version = ? AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
        FROM latest`,
       [
         nowIso,
+        DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         TYPING_COUNTS_VERSION_V3,
@@ -1103,6 +1225,7 @@ export class D1ReportIndexStoreV3 {
     const knownKeystrokeStatusSites = Number(totals?.known_keystroke_status_sites ?? 0);
     const sitesWithKeystrokePartialCapture = Number(totals?.ks_partial ?? 0);
     const derivedCountsCurrentSites = Number(totals?.derived_current_sites ?? 0);
+    const measuredCnameSites = Number(totals?.measured_cname_sites ?? 0);
     // The median of an even count is the mean of its two middle values, as in
     // lib/category-rollups.ts; the card labels this number "Median".
     const medianRows =
@@ -1149,6 +1272,7 @@ export class D1ReportIndexStoreV3 {
       knownKeystrokeStatusSites,
       sitesWithKeystrokePartialCapture,
       derivedCountsCurrentSites,
+      measuredCnameSites,
       medianThirdPartyDomains,
       sitesWithKeystrokeLeaks: Number(totals?.ks ?? 0),
       sitesWithKeystrokeProbeExercised: Number(totals?.ks_tested ?? 0),
@@ -1551,6 +1675,9 @@ function mapRow(r: Record<string, unknown>): IndexedReportRowV3 {
       : {}),
     ...(typeof r.keystroke_probe_status === "string"
       ? { keystrokeProbeStatus: r.keystroke_probe_status as ProbeCoverageStatus }
+      : {}),
+    ...(typeof r.cname_probe_status === "string"
+      ? { cnameProbeStatus: r.cname_probe_status as ProbeCoverageStatus }
       : {}),
     ...(typeof r.derived_counts_version === "string"
       ? { derivedCountsVersion: r.derived_counts_version }

@@ -47,11 +47,11 @@ inputs:
 
 outputs:
   report-path:
-    description: "Path to the saved redacted ScanReportV3 JSON report."
-    value: ${{ inputs.report-output }}
+    description: "Path to the saved redacted ScanReportV3 JSON report produced by this run (empty on operational failure)."
+    value: ${{ steps.scan.outputs.report_path }}
   sarif-path:
-    description: "Path to the generated SARIF 2.1.0 findings file."
-    value: ${{ inputs.sarif-output }}
+    description: "Path to the generated SARIF 2.1.0 findings file produced by this run (empty on operational failure)."
+    value: ${{ steps.scan.outputs.sarif_path }}
   baseline-comparability:
     description: "Comparability verdict when baseline is supplied: comparable, partial, insufficient-evidence, or none."
     value: ${{ steps.scan.outputs.baseline_comparability }}
@@ -116,11 +116,11 @@ runs:
           ARGS+=(--allow-loopback)
         fi
 
-        # Refuse baseline/output collisions before clearing any prior report file so
-        # the baseline is never deleted or overwritten and a failed scan never
-        # summarizes a stale report from an earlier invocation.
-        if [ -n "$SBL_BASELINE" ]; then
-          if node -e '
+        # Refuse any baseline/report/SARIF path collisions before clearing prior
+        # artifacts so the baseline is never deleted or overwritten and a failed
+        # scan never leaves or advertises stale files from an earlier invocation.
+        check_same_file() {
+          node -e '
             const fs = require("node:fs");
             const path = require("node:path");
             const canon = (p) => {
@@ -137,22 +137,45 @@ runs:
               } catch { return false; }
             };
             process.exit(canon(process.argv[1]) === canon(process.argv[2]) || sameInode(process.argv[1], process.argv[2]) ? 0 : 1);
-          ' "$SBL_BASELINE" "$SBL_REPORT_OUT"; then
-            echo "::error title=Site Behavior Lab configuration error::report-output and baseline resolve to the same file; choose a distinct report-output path."
-            {
-              echo "baseline_comparability=none"
-              echo "outcome=error"
-            } >> "$GITHUB_OUTPUT"
-            exit 1
+          ' "$1" "$2"
+        }
+
+        fail_config_error() {
+          echo "::error title=Site Behavior Lab configuration error::$1"
+          {
+            echo "report_path="
+            echo "sarif_path="
+            echo "baseline_comparability=none"
+            echo "outcome=error"
+          } >> "$GITHUB_OUTPUT"
+          exit 1
+        }
+
+        if check_same_file "$SBL_REPORT_OUT" "$SBL_SARIF_OUT"; then
+          fail_config_error "report-output and sarif-output resolve to the same file; choose distinct output paths."
+        fi
+        if [ -n "$SBL_BASELINE" ]; then
+          if check_same_file "$SBL_BASELINE" "$SBL_REPORT_OUT"; then
+            fail_config_error "report-output and baseline resolve to the same file; choose a distinct report-output path."
+          fi
+          if check_same_file "$SBL_BASELINE" "$SBL_SARIF_OUT"; then
+            fail_config_error "sarif-output and baseline resolve to the same file; choose a distinct sarif-output path."
           fi
         fi
 
-        rm -f -- "$SBL_REPORT_OUT"
+        rm -f -- "$SBL_REPORT_OUT" "$SBL_SARIF_OUT"
 
         set +e
         node "$SBL_ACTION_PATH/bin/sbl.mjs" "${ARGS[@]}"
         SCAN_EXIT=$?
         set -e
+
+        if [ "$SCAN_EXIT" -eq 1 ]; then
+          rm -f -- "$SBL_REPORT_OUT" "$SBL_SARIF_OUT"
+          if [ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = "1" ]; then
+            echo "::notice title=Ubuntu 24.04 Chromium sandbox prerequisite::This runner restricts unprivileged user namespaces (kernel.apparmor_restrict_unprivileged_userns=1). On ubuntu-24.04 runners, run 'sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0' before this Action so sandboxed Chromium can launch."
+          fi
+        fi
 
         COMPARABILITY="none"
         if [ "$SCAN_EXIT" -ne 1 ] && [ -f "$SBL_REPORT_OUT" ] && [ -n "$SBL_BASELINE" ]; then
@@ -180,7 +203,20 @@ runs:
           echo "::warning title=Site Behavior Lab baseline comparison unevaluable::Baseline comparability is '${COMPARABILITY}'; see step summary and SARIF for insufficient-evidence details."
         fi
 
+        REPORT_PATH_OUT=""
+        SARIF_PATH_OUT=""
+        if [ "$SCAN_EXIT" -ne 1 ]; then
+          if [ -f "$SBL_REPORT_OUT" ]; then
+            REPORT_PATH_OUT="$SBL_REPORT_OUT"
+          fi
+          if [ -f "$SBL_SARIF_OUT" ]; then
+            SARIF_PATH_OUT="$SBL_SARIF_OUT"
+          fi
+        fi
+
         {
+          echo "report_path=${REPORT_PATH_OUT}"
+          echo "sarif_path=${SARIF_PATH_OUT}"
           echo "baseline_comparability=${COMPARABILITY}"
           echo "outcome=${OUTCOME}"
         } >> "$GITHUB_OUTPUT"

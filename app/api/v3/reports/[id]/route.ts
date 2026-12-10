@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
-import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
+import {
+  getV3RuntimeContext,
+  loadServableReportV3,
+  reportResponseCacheControlV3
+} from "@/lib/v3/runtime/store-context";
 import { V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import { corsPreflight, withScanCors } from "../../../cors";
 
@@ -43,10 +47,15 @@ async function handleGetReportV3(
       );
     }
 
-    const cacheControl =
-      servable.visibility === "corpus" || servable.visibility === "public"
-        ? "public, max-age=300"
-        : "private, no-store";
+    const nowMs = Date.now();
+    if (servable.expiresAt !== null && !(Date.parse(servable.expiresAt) > nowMs)) {
+      return NextResponse.json(
+        { ok: false, error: "Report not found." },
+        { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
+      );
+    }
+
+    const cacheControl = reportResponseCacheControlV3(servable.visibility, servable.expiresAt, 300, nowMs);
 
     const publicReport = toPublicScanReportV3(servable.report);
 

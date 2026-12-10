@@ -9,7 +9,12 @@
  */
 
 import { partyKey } from "../../domain-utils";
-import { attributeDomainV3, isTrackingCategoryV3, lookupEntityV3 } from "../entity-catalog";
+import {
+  attributeDomainV3,
+  hasIdentifiedCorporateOwnerV3,
+  isTrackingCategoryV3,
+  lookupEntityV3
+} from "../entity-catalog";
 import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
@@ -109,17 +114,16 @@ export function extractThirdPartyRedirectHopsV3(
   return hops;
 }
 
-/**
- * Extract the COMPLETE deduplicated entity list for a scan arm (including
- * CNAME-uncloaked trackers and third-party redirect hops, deduplicated so an
- * uncloaked host isn't counted twice under a shields-list fallback).
- */
-export function extractAllArmEntitiesV3(input: {
+type ArmEntityRollupWithOwnershipV3 = ArmEntityRollupV3 & {
+  identifiedParentOrg: boolean;
+};
+
+function extractAllArmEntitiesInternalV3(input: {
   network: readonly NetworkRequestV3[];
   cnameCloaks: readonly CnameCloakV3[];
   firstPartyDomain?: string | null;
   excludeListAttributed?: boolean;
-}): ArmEntityRollupV3[] {
+}): ArmEntityRollupWithOwnershipV3[] {
   const firstPartyReg = normalizeFirstPartyRegV3(input.firstPartyDomain, input.network);
   const allTrackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
   // Every stored cloak carries confidence "cname-uncloaked", so a cloak whose
@@ -139,13 +143,15 @@ export function extractAllArmEntitiesV3(input: {
       category: NonNullable<NetworkRequestV3["entity"]>["category"];
       requests: number;
       domains: Set<string>;
+      identifiedParentOrg: boolean;
     }
   >();
 
   const recordEntity = (
     entity: NonNullable<NetworkRequestV3["entity"]>,
     domain: string,
-    seenForRequest: Set<string>
+    seenForRequest: Set<string>,
+    identifiedParentOrg: boolean
   ) => {
     const existing = entities.get(entity.entity);
     if (existing) {
@@ -154,6 +160,7 @@ export function extractAllArmEntitiesV3(input: {
         seenForRequest.add(entity.entity);
       }
       existing.domains.add(domain);
+      if (identifiedParentOrg) existing.identifiedParentOrg = true;
     } else {
       seenForRequest.add(entity.entity);
       entities.set(entity.entity, {
@@ -161,17 +168,19 @@ export function extractAllArmEntitiesV3(input: {
         parentOrg: entity.parentOrg,
         category: entity.category,
         requests: 1,
-        domains: new Set([domain])
+        domains: new Set([domain]),
+        identifiedParentOrg
       });
     }
   };
 
   for (const req of input.network) {
+    if (req.fromServiceWorker) continue;
     const seenForRequest = new Set<string>();
     if (!req.shields.blocked && !cloakedHosts.has(req.domain.toLowerCase()) && req.entity) {
       if (!(input.excludeListAttributed && req.entity.confidence === "shields-list")) {
         if (req.thirdParty || isTrackingCategoryV3(req.entity.category)) {
-          recordEntity(req.entity, req.domain, seenForRequest);
+          recordEntity(req.entity, req.domain, seenForRequest, hasIdentifiedCorporateOwnerV3(req.entity));
         }
       }
     }
@@ -180,22 +189,25 @@ export function extractAllArmEntitiesV3(input: {
       if (cloakedHosts.has(hop.host)) continue;
       const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain });
       if (!hopEntity) continue;
-      recordEntity(hopEntity, hop.host, seenForRequest);
+      recordEntity(hopEntity, hop.host, seenForRequest, hasIdentifiedCorporateOwnerV3(hopEntity));
     }
   }
 
   for (const cloak of trackingCnameCloaks) {
+    const identifiedParentOrg = hasIdentifiedCorporateOwnerV3(cloak.entity, cloak.targetDomain);
     const existing = entities.get(cloak.entity.entity);
     if (existing) {
       existing.requests += cloak.requestCount;
       existing.domains.add(cloak.host);
+      if (identifiedParentOrg) existing.identifiedParentOrg = true;
     } else {
       entities.set(cloak.entity.entity, {
         entity: cloak.entity.entity,
         parentOrg: cloak.entity.parentOrg,
         category: cloak.entity.category,
         requests: cloak.requestCount,
-        domains: new Set([cloak.host])
+        domains: new Set([cloak.host]),
+        identifiedParentOrg
       });
     }
   }
@@ -206,9 +218,44 @@ export function extractAllArmEntitiesV3(input: {
       parentOrg: e.parentOrg,
       category: e.category,
       requests: e.requests,
-      domains: e.domains.size
+      domains: e.domains.size,
+      identifiedParentOrg: e.identifiedParentOrg
     }))
     .sort((a, b) => b.requests - a.requests || a.entity.localeCompare(b.entity));
+}
+
+/**
+ * Extract the COMPLETE deduplicated entity list for a scan arm (including
+ * CNAME-uncloaked trackers and third-party redirect hops, deduplicated so an
+ * uncloaked host isn't counted twice under a shields-list fallback).
+ */
+export function extractAllArmEntitiesV3(input: {
+  network: readonly NetworkRequestV3[];
+  cnameCloaks: readonly CnameCloakV3[];
+  firstPartyDomain?: string | null;
+  excludeListAttributed?: boolean;
+}): ArmEntityRollupV3[] {
+  return extractAllArmEntitiesInternalV3(input).map(({ entity, parentOrg, category, requests, domains }) => ({
+    entity,
+    parentOrg,
+    category,
+    requests,
+    domains
+  }));
+}
+
+/**
+ * Count distinct corporate parent organizations whose ownership is actually
+ * identified in the curated catalog (excluding domain placeholders minted from
+ * filter-list matches or list-only CNAME attributions).
+ */
+export function countIdentifiedParentOrgsV3(input: {
+  network: readonly NetworkRequestV3[];
+  cnameCloaks: readonly CnameCloakV3[];
+  firstPartyDomain?: string | null;
+}): number {
+  const all = extractAllArmEntitiesInternalV3(input);
+  return new Set(all.filter((e) => e.identifiedParentOrg).map((e) => e.parentOrg)).size;
 }
 
 function hasTrackingRedirectHopV3(
@@ -228,6 +275,7 @@ export function isThirdPartyTrackingRequestV3(
   req: NetworkRequestV3,
   firstPartyReg?: string | null
 ): boolean {
+  if (req.fromServiceWorker) return false;
   if (!req.shields.blocked && req.thirdParty) {
     if (req.entity) {
       if (isTrackingCategoryV3(req.entity.category) || req.shields.shouldBlockAggressive) return true;
@@ -275,6 +323,7 @@ export function buildArmSummaryV3(input: {
   let shieldsBlockedAggressive = 0;
 
   for (const req of input.network) {
+    if (req.fromServiceWorker) continue;
     if (req.shields.matched) shieldsMatchedRequests += 1;
     if (req.shields.shouldBlockStandard) shieldsBlockedStandard += 1;
     if (req.shields.shouldBlockAggressive) shieldsBlockedAggressive += 1;
@@ -295,13 +344,23 @@ export function buildArmSummaryV3(input: {
   }
 
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
-  const allEntities = extractAllArmEntitiesV3({
+  const allEntitiesWithOwnership = extractAllArmEntitiesInternalV3({
     network: input.network,
     cnameCloaks: trackingCnameCloaks,
     firstPartyDomain: input.firstPartyDomain
   });
-  const parentOrgs = new Set(allEntities.map((e) => e.parentOrg));
-  const topEntities = allEntities.slice(0, 15);
+  const parentOrgs = new Set(
+    allEntitiesWithOwnership.filter((e) => e.identifiedParentOrg).map((e) => e.parentOrg)
+  );
+  const topEntities = allEntitiesWithOwnership
+    .slice(0, 15)
+    .map(({ entity, parentOrg, category, requests, domains }) => ({
+      entity,
+      parentOrg,
+      category,
+      requests,
+      domains
+    }));
 
   const thirdPartyCookies = input.cookies.filter((c) => c.thirdParty).length;
   const longLivedCookies = input.cookies.filter((c) => c.ttlDays !== null && c.ttlDays > 30).length;
@@ -320,7 +379,7 @@ export function buildArmSummaryV3(input: {
     shieldsMatchedRequests,
     shieldsBlockedStandard,
     shieldsBlockedAggressive,
-    distinctEntities: allEntities.length,
+    distinctEntities: allEntitiesWithOwnership.length,
     distinctParentOrgs: parentOrgs.size,
     cookiesTotal: input.cookies.length,
     thirdPartyCookies,
@@ -336,6 +395,80 @@ export function buildArmSummaryV3(input: {
     keystrokeLeaksCount: input.keystrokes.leaks.length,
     topEntities
   };
+}
+
+/**
+ * Recompute contacted network totals from stored request observations using
+ * one canonical rule (including contacted third-party redirect hops, excluding
+ * blocked and Service-Worker-fulfilled page rows). Used both when building arm
+ * summaries and when normalizing temporal diffs over stored request lists so a
+ * counting-rule revision never mimics new site behavior.
+ */
+export function recomputeContactedNetworkCountsV3(
+  network: readonly NetworkRequestV3[],
+  firstPartyDomain?: string | null
+): { totalRequests: number; thirdPartyRequests: number; thirdPartyDomains: number } {
+  const firstPartyReg = normalizeFirstPartyRegV3(firstPartyDomain, network);
+  const thirdPartyDomains = new Set<string>();
+  let totalRequests = 0;
+  let thirdPartyRequests = 0;
+
+  for (const req of network) {
+    if (req.fromServiceWorker) continue;
+    const redirectHops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
+    if (req.shields.blocked && redirectHops.length === 0) continue;
+    totalRequests += 1;
+    for (const hop of redirectHops) {
+      thirdPartyDomains.add(hop.registrableDomain);
+    }
+    const finalThirdPartyContact = !req.shields.blocked && req.thirdParty;
+    if (finalThirdPartyContact) {
+      thirdPartyDomains.add(req.registrableDomain);
+    }
+    if (finalThirdPartyContact || redirectHops.length > 0) {
+      thirdPartyRequests += 1;
+    }
+  }
+  return {
+    totalRequests,
+    thirdPartyRequests,
+    thirdPartyDomains: thirdPartyDomains.size
+  };
+}
+
+/** Per-family comparability gates for arm-to-arm comparison deltas. */
+export function areArmComparisonFamiliesComparableV3(
+  baseline: ScanArmV3,
+  variant: ScanArmV3
+): {
+  cookies: boolean;
+  beacons: boolean;
+  fingerprinting: boolean;
+  keystrokes: boolean;
+} {
+  const cookies =
+    baseline.probes.cookies.status === "complete" &&
+    variant.probes.cookies.status === "complete";
+  const beacons =
+    baseline.probes.network.status === "complete" &&
+    variant.probes.network.status === "complete" &&
+    baseline.probes.beacons.status === "complete" &&
+    variant.probes.beacons.status === "complete";
+  const fingerprinting =
+    baseline.probes.fingerprinting.status === "complete" &&
+    variant.probes.fingerprinting.status === "complete" &&
+    !isWithheldOlderScannerProbeV3(baseline.probes.fingerprinting) &&
+    !isWithheldOlderScannerProbeV3(variant.probes.fingerprinting);
+  const keystrokes =
+    baseline.probes.network.status === "complete" &&
+    variant.probes.network.status === "complete" &&
+    baseline.probes.keystrokes.status === "complete" &&
+    variant.probes.keystrokes.status === "complete" &&
+    !isWithheldOlderScannerProbeV3(baseline.probes.keystrokes) &&
+    !isWithheldOlderScannerProbeV3(variant.probes.keystrokes) &&
+    baseline.keystrokes.fieldsTyped > 0 &&
+    variant.keystrokes.fieldsTyped > 0;
+  return { cookies, beacons, fingerprinting, keystrokes };
 }
 
 export function buildComparisonDeltaV3(
@@ -364,8 +497,7 @@ export function buildComparisonDeltaV3(
   const entitiesAdded = [...variantEntities].filter((e) => !baseEntities.has(e)).sort();
   const shieldsBlockedCount = variant.network.filter((r) => r.shields.blocked).length;
 
-  const cookiesComparable =
-    baseline.probes.cookies.status === "complete" && variant.probes.cookies.status === "complete";
+  const comparable = areArmComparisonFamiliesComparableV3(baseline, variant);
   return {
     baselineArmId: baseline.armId,
     variantArmId: variant.armId,
@@ -373,10 +505,14 @@ export function buildComparisonDeltaV3(
     requestsDelta: variant.summary.totalRequests - baseline.summary.totalRequests,
     thirdPartyRequestsDelta: variant.summary.thirdPartyRequests - baseline.summary.thirdPartyRequests,
     thirdPartyDomainsDelta: variant.summary.thirdPartyDomains - baseline.summary.thirdPartyDomains,
-    cookiesDelta: cookiesComparable ? variant.summary.cookiesTotal - baseline.summary.cookiesTotal : null,
-    beaconsDelta: variant.summary.beaconPlatforms - baseline.summary.beaconPlatforms,
-    fingerprintKindsDelta: variant.summary.fingerprintKindsCount - baseline.summary.fingerprintKindsCount,
-    keystrokeLeaksDelta: variant.summary.keystrokeLeaksCount - baseline.summary.keystrokeLeaksCount,
+    cookiesDelta: comparable.cookies ? variant.summary.cookiesTotal - baseline.summary.cookiesTotal : null,
+    beaconsDelta: comparable.beacons ? variant.summary.beaconPlatforms - baseline.summary.beaconPlatforms : null,
+    fingerprintKindsDelta: comparable.fingerprinting
+      ? variant.summary.fingerprintKindsCount - baseline.summary.fingerprintKindsCount
+      : null,
+    keystrokeLeaksDelta: comparable.keystrokes
+      ? variant.summary.keystrokeLeaksCount - baseline.summary.keystrokeLeaksCount
+      : null,
     entitiesRemoved,
     entitiesAdded,
     shieldsBlockedCount
@@ -691,35 +827,56 @@ export function buildReportHighlightsV3(
 
   if (s.thirdPartyDomains > 0) {
     const domainCount = formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork);
-    const orgCount = formatCountWithCoverageV3(s.distinctParentOrgs, partialNetwork);
+    const identifiedParentOrgs =
+      leadArm.network.length > 0 || leadArm.cnameCloaks.length > 0
+        ? countIdentifiedParentOrgsV3({
+            network: leadArm.network,
+            cnameCloaks: trackingCnameCloaks,
+            firstPartyDomain: siteDomain
+          })
+        : s.distinctParentOrgs;
+    const orgCount = formatCountWithCoverageV3(identifiedParentOrgs, partialNetwork);
     const thirdPartyTracking =
-      leadArm.network.length > 0 ? countThirdPartyTrackingRequestsV3(leadArm.network) : s.trackingRequests;
+      leadArm.network.length > 0 ? countThirdPartyTrackingRequestsV3(leadArm.network, siteDomain) : s.trackingRequests;
     const thirdPartyStandard =
       leadArm.network.length > 0
-        ? leadArm.network.filter((r) => !r.shields.blocked && r.thirdParty && r.shields.shouldBlockStandard).length
+        ? leadArm.network.filter((r) => !r.shields.blocked && !r.fromServiceWorker && r.thirdParty && r.shields.shouldBlockStandard).length
         : s.shieldsBlockedStandard;
     const thirdPartyAggressive =
       leadArm.network.length > 0
-        ? leadArm.network.filter((r) => !r.shields.blocked && r.thirdParty && r.shields.shouldBlockAggressive).length
+        ? leadArm.network.filter((r) => !r.shields.blocked && !r.fromServiceWorker && r.thirdParty && r.shields.shouldBlockAggressive).length
         : s.shieldsBlockedAggressive;
     const trackingCount = formatCountWithCoverageV3(thirdPartyTracking, partialNetwork);
     const totalCount = formatCountWithCoverageV3(s.totalRequests, partialNetwork);
+    const ownershipSuffix =
+      identifiedParentOrgs > 0
+        ? ` across ${orgCount} corporate ${plural(identifiedParentOrgs, "group")}`
+        : " (no identified corporate groups)";
     highlights.push({
       id: "third-party-footprint",
       severity: s.thirdPartyDomains >= 25 ? "medium" : "info",
       category: "third-parties",
-      title: `Contacted ${domainCount} third-party ${plural(s.thirdPartyDomains, "domain")} across ${orgCount} corporate ${plural(s.distinctParentOrgs, "group")}`,
+      title: `Contacted ${domainCount} third-party ${plural(s.thirdPartyDomains, "domain")}${ownershipSuffix}`,
       detail: adblockUnavailable
         ? `Recorded ${totalCount} total requests; Brave Shields filter-list matching was unavailable during this visit.`
         : `${trackingCount} of ${totalCount} contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${thirdPartyStandard} standard / ${thirdPartyAggressive} aggressive of the third-party requests).`
     });
   } else if (netStatus === "complete") {
+    const cookieStatus = leadArm.probes.cookies.status;
+    const cookieClause =
+      cookieStatus === "complete"
+        ? ` and ${s.cookiesTotal} ${plural(s.cookiesTotal, "cookie")}.`
+        : cookieStatus === "partial"
+          ? ` and at least ${s.cookiesTotal} ${plural(s.cookiesTotal, "cookie")}.`
+          : cookieStatus === "unavailable"
+            ? "; cookie capture was unavailable."
+            : ".";
     highlights.push({
       id: "minimal-footprint",
       severity: "info",
       category: "third-parties",
       title: "No third-party domains contacted during this visit",
-      detail: `Recorded ${s.totalRequests} first-party requests and ${s.cookiesTotal} cookies.`
+      detail: `Recorded ${s.totalRequests} first-party ${plural(s.totalRequests, "request")}${cookieClause}`
     });
   }
 

@@ -334,7 +334,15 @@ export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
     };
   };
 
-  const rows: PhaseWaterfallRowV3[] = arm.phases.map((p) => ({
+  const validPhases = (Array.isArray(arm.phases) ? arm.phases : []).filter(
+    (p): p is ScanArmV3["phases"][number] =>
+      Boolean(p) &&
+      typeof p === "object" &&
+      typeof p.name === "string" &&
+      typeof p.startedAtMs === "number" &&
+      typeof p.endedAtMs === "number"
+  );
+  const rows: PhaseWaterfallRowV3[] = validPhases.map((p) => ({
     ...countPhase(p.name),
     status: p.status,
     startedAtMs: p.startedAtMs,
@@ -344,7 +352,7 @@ export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
   // Requests recorded in a phase with no phase record (the public view of an
   // older report withholds the typing test phase) stay counted in a row of
   // their own, without a status or duration.
-  const recordedPhases = new Set(arm.phases.map((p) => p.name));
+  const recordedPhases = new Set(validPhases.map((p) => p.name));
   const unrecorded = PHASE_ORDER_V3.filter(
     (name) => !recordedPhases.has(name) && (reqByPhase.has(name) || wsByPhase.has(name) || beaconsByPhase.has(name))
   );

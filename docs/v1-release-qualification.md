@@ -251,13 +251,15 @@ described above. The formal verification
 report is not a manual gap either: CI writes and signs one for each `main`
 commit, and it reaches its gate when the carrier binds the candidate's.
 
-## Collect controlled reference cases
+## Collect controlled reference cases (historical `v2/r2` pipeline)
 
-This capture is a tool, not release evidence. No gate reads its output, and a
-1.0 evidence carrier cannot bind it. It checks the scanner against a server
-whose request log is recorded independently of the scanner. The unit suite
-tests its reference checks on synthetic reports (`scripts/v1-qualification.test.mjs`)
-and does not run the capture itself.
+This capture is a tool exercising the historical **`ScanReport v2/r2`** builder
+and managed reader (not live `ScanReport v3`), and is not release evidence. No
+gate reads its output, and a 1.0 evidence carrier cannot bind it. It checks the
+historical `v2/r2` scanner against a server whose request log is recorded
+independently of the scanner. The unit suite tests its reference checks on
+synthetic reports (`scripts/v1-qualification.test.mjs`) and does not run the
+capture itself.
 
 Run `npm run release:qualification:capture -- --output /private/tmp/v1-capture-<unique-name>`
 from committed, clean source. The parent directory must exist; the output must

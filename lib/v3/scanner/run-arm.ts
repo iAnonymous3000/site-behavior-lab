@@ -79,7 +79,7 @@ import {
   type ScanPhaseRecordV3
 } from "../schema";
 import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
-import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS } from "./cdp-session";
+import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS, type StorageReadCoverageV3 } from "./cdp-session";
 import { buildArmSummaryV3, extractThirdPartyRedirectHopsV3 } from "./summary";
 
 type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
@@ -249,6 +249,45 @@ export function resolveCookieProbeCoverageV3(input: {
   }
   if (input.omittedCookies > 0) {
     return { status: "partial", reason: "cookie-cap-reached", omittedCount: input.omittedCookies };
+  }
+  return { status: "complete" };
+}
+
+/**
+ * Resolve browser storage probe coverage across all four storage families
+ * (`localStorage`, `sessionStorage`, `indexedDB`, `cacheStorage`) so failed
+ * frame/CDP reads never appear complete and empty while genuinely empty
+ * origins still report `complete`.
+ */
+export function resolveStorageProbeCoverageV3(input: {
+  storageCoverage: StorageReadCoverageV3;
+  omittedStorage: number;
+  deadlineExceeded: boolean;
+}): ProbeCoverageV3 {
+  const families = [
+    input.storageCoverage.localStorage,
+    input.storageCoverage.sessionStorage,
+    input.storageCoverage.indexedDB,
+    input.storageCoverage.cacheStorage
+  ];
+  const totalAttempted = families.reduce((sum, f) => sum + f.attempted, 0);
+  const totalSucceeded = families.reduce((sum, f) => sum + f.succeeded, 0);
+  const totalFailed = families.reduce((sum, f) => sum + f.failed, 0);
+
+  if (totalAttempted > 0 && totalSucceeded === 0 && totalFailed > 0) {
+    return input.deadlineExceeded
+      ? { status: "partial", reason: "arm-deadline-exceeded" }
+      : { status: "unavailable", reason: "storage-read-failed" };
+  }
+  if (totalFailed > 0) {
+    return {
+      status: "partial",
+      reason: input.deadlineExceeded ? "arm-deadline-exceeded" : "storage-read-failed",
+      ...(input.omittedStorage > 0 ? { omittedCount: input.omittedStorage } : {})
+    };
+  }
+  if (input.omittedStorage > 0) {
+    return { status: "partial", reason: "storage-cap-reached", omittedCount: input.omittedStorage };
   }
   return { status: "complete" };
 }
@@ -474,21 +513,13 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     };
   }
 
-  const context: BrowserContext = await options.browser.newContext(
-    buildArmContextOptionsV3({
-      device: options.conditions.device,
-      locale: options.locale,
-      timezone: options.timezone,
-      gpcEnabled: options.conditions.gpcEnabled,
-      proxyServer: options.proxyServer,
-      allowLoopbackFixture: options.allowLoopbackFixture
-    })
-  );
-
+  let context: BrowserContext | null = null;
   let collector: CdpSessionCollectorV3 | null = null;
   let workerRealmSession: DedicatedWorkerAttachSession | null = null;
+  let serviceWorkerNetworkObserver: ServiceWorkerNetworkObserverV3 | null = null;
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   let deadlineExceeded = false;
+  let cancelPendingNewContext: ((reason: "abort" | "deadline") => void) | null = null;
   const armDeadlineAtMs = Date.now() + armDeadlineMs;
   const assertNotAborted = () => {
     if (options.signal?.aborted) {
@@ -496,10 +527,13 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
   };
   const onAbort = () => {
-    void context.close().catch(() => {});
+    cancelPendingNewContext?.("abort");
+    if (context) void context.close().catch(() => {});
   };
   const onDeadlineSignal = () => {
     deadlineExceeded = true;
+    cancelPendingNewContext?.("deadline");
+    if (context) void context.close().catch(() => {});
   };
   options.signal?.addEventListener("abort", onAbort, { once: true });
   if (options.armDeadlineSignal) {
@@ -508,14 +542,153 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   }
   deadlineTimer = setTimeout(() => {
     deadlineExceeded = true;
-    void context.close().catch(() => {});
+    cancelPendingNewContext?.("deadline");
+    if (context) void context.close().catch(() => {});
   }, armDeadlineMs);
 
   let httpStatus: number | null = null;
   let finalUrl = options.targetUrl;
   let loadOutcome: ScanArmV3["loadOutcome"] = "ok";
 
+  const buildPreContextTimeoutResult = (): RunArmResultV3 => {
+    const emptyKeystrokes: ScanArmV3["keystrokes"] = {
+      fieldsTyped: 0,
+      iframeFieldsTyped: 0,
+      shadowDomFieldsTyped: 0,
+      fieldTypes: [],
+      leaks: []
+    };
+    const emptyConsent = emptyConsentSummaryV3(options.conditions.consentMode);
+    const timeoutProbes: ScanArmV3["probes"] = {
+      network: { status: "unavailable", reason: "arm-deadline-exceeded" },
+      adblockLists: { status: "unavailable", reason: "arm-deadline-exceeded" },
+      websockets: { status: "unavailable", reason: "arm-deadline-exceeded" },
+      serviceWorkers: { status: "unavailable", reason: "arm-deadline-exceeded" },
+      cookies: { status: "unavailable", reason: "arm-deadline-exceeded" },
+      storage: { status: "unavailable", reason: "arm-deadline-exceeded" },
+      beacons: { status: "unavailable", reason: "arm-deadline-exceeded" },
+      cname: { status: "unavailable", reason: "arm-deadline-exceeded" },
+      fingerprinting: { status: "unavailable", reason: "arm-deadline-exceeded" },
+      keystrokes: { status: "unavailable", reason: "arm-deadline-exceeded" },
+      consent: { status: "unavailable", reason: "arm-deadline-exceeded" },
+      policy: { status: "unavailable", reason: "arm-deadline-exceeded" }
+    };
+    return {
+      arm: {
+        armId: options.armId,
+        label: options.label,
+        conditions: options.conditions,
+        finalUrl: options.targetUrl,
+        httpStatus: null,
+        loadOutcome: "timeout",
+        durationMs: Math.max(0, Date.now() - startedAt),
+        phases: [
+          {
+            name: "passive-load",
+            startedAtMs: 0,
+            endedAtMs: Math.max(0, Date.now() - startedAt),
+            status: "partial",
+            reason: "arm-deadline-exceeded"
+          }
+        ],
+        probes: timeoutProbes,
+        network: [],
+        websockets: [],
+        serviceWorkers: [],
+        cookies: [],
+        storage: [],
+        beacons: [],
+        cnameCloaks: [],
+        fingerprinting: [],
+        keystrokes: emptyKeystrokes,
+        consent: emptyConsent,
+        policy: null,
+        summary: buildArmSummaryV3({
+          network: [],
+          websockets: [],
+          serviceWorkers: [],
+          cookies: [],
+          storage: [],
+          beacons: [],
+          cnameCloaks: [],
+          fingerprinting: [],
+          keystrokes: emptyKeystrokes,
+          consent: emptyConsent
+        })
+      },
+      sentinelsUsed: []
+    };
+  };
+
   try {
+    assertNotAborted();
+    if (deadlineExceeded) {
+      return buildPreContextTimeoutResult();
+    }
+
+    const contextPromise = options.browser.newContext(
+      buildArmContextOptionsV3({
+        device: options.conditions.device,
+        locale: options.locale,
+        timezone: options.timezone,
+        gpcEnabled: options.conditions.gpcEnabled,
+        proxyServer: options.proxyServer,
+        allowLoopbackFixture: options.allowLoopbackFixture
+      })
+    );
+    const contextOutcome = await new Promise<
+      { kind: "ready"; context: BrowserContext } | { kind: "abort" } | { kind: "deadline" }
+    >((resolve, reject) => {
+      let settled = false;
+      const finish = (outcome: { kind: "ready"; context: BrowserContext } | { kind: "abort" } | { kind: "deadline" }) => {
+        if (settled) return;
+        settled = true;
+        cancelPendingNewContext = null;
+        resolve(outcome);
+      };
+      cancelPendingNewContext = (reason) => finish({ kind: reason });
+      if (options.signal?.aborted) {
+        finish({ kind: "abort" });
+        return;
+      }
+      if (deadlineExceeded) {
+        finish({ kind: "deadline" });
+        return;
+      }
+      contextPromise.then(
+        (createdCtx) => {
+          if (settled) {
+            void createdCtx.close().catch(() => {});
+            return;
+          }
+          if (options.signal?.aborted) {
+            void createdCtx.close().catch(() => {});
+            finish({ kind: "abort" });
+            return;
+          }
+          if (deadlineExceeded) {
+            void createdCtx.close().catch(() => {});
+            finish({ kind: "deadline" });
+            return;
+          }
+          finish({ kind: "ready", context: createdCtx });
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          cancelPendingNewContext = null;
+          reject(err);
+        }
+      );
+    });
+    if (contextOutcome.kind === "abort") {
+      throw new Error("Scan arm aborted by caller");
+    }
+    if (contextOutcome.kind === "deadline") {
+      return buildPreContextTimeoutResult();
+    }
+    context = contextOutcome.context;
+
     // Install the shared reference fingerprint observer first, then the v3
     // stack-attribution and v3-only probe wrapper outside it (plus GPC when enabled).
     await context.addInitScript(fingerprintObserverInitScript, firstPartyReg);
@@ -554,14 +727,18 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     ];
     if (typeof options.devtoolsPort === "number" && options.devtoolsPort > 0) {
       try {
-        workerRealmSession = await establishWorkerRealmSessionV3(
+        const established = await establishWorkerRealmSessionV3(
           context,
           page,
           options.devtoolsPort,
-          workerRealmInstallers
+          workerRealmInstallers,
+          collector
         );
+        workerRealmSession = established.session;
+        serviceWorkerNetworkObserver = established.serviceWorkerObserver;
       } catch {
         workerRealmSession = null;
+        serviceWorkerNetworkObserver = null;
       }
     }
 
@@ -967,9 +1144,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       omittedCookies: collected.omittedCookies,
       deadlineExceeded
     });
-    if (collected.omittedStorage > 0) {
-      probes.storage = { status: "partial", reason: "storage-cap-reached", omittedCount: collected.omittedStorage };
-    }
+    probes.storage = resolveStorageProbeCoverageV3({
+      storageCoverage: collected.storageCoverage,
+      omittedStorage: collected.omittedStorage,
+      deadlineExceeded
+    });
     const beacons = summarizeBeaconEventsV3(collector.buildBeaconInputs());
     const websockets = collector.buildWebSockets();
     const serviceWorkers = collector.buildServiceWorkers();
@@ -1213,6 +1392,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
                   .filter(
                     (r) =>
                       !r.shields.blocked &&
+                      !r.fromServiceWorker &&
                       r.thirdParty &&
                       r.entity &&
                       r.entity.confidence === "curated" &&
@@ -1220,7 +1400,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
                   )
                   .map((r) => r.entity!.entity),
                 ...network.flatMap((r) => {
-                  if (r.shields.blocked) return [];
+                  if (r.shields.blocked || r.fromServiceWorker) return [];
                   return extractThirdPartyRedirectHopsV3(r, firstPartyReg)
                     .map((hop) => attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain }))
                     .filter((ent): ent is NonNullable<typeof ent> =>
@@ -1377,12 +1557,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       sentinelsUsed
     };
   } finally {
+    cancelPendingNewContext = null;
     if (deadlineTimer) clearTimeout(deadlineTimer);
     options.signal?.removeEventListener("abort", onAbort);
     options.armDeadlineSignal?.removeEventListener("abort", onDeadlineSignal);
     if (workerRealmSession) workerRealmSession.close();
+    if (serviceWorkerNetworkObserver) serviceWorkerNetworkObserver.close();
     if (collector) await collector.detach();
-    await context.close().catch(() => {});
+    if (context) await context.close().catch(() => {});
   }
 }
 
@@ -1410,6 +1592,9 @@ class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {
         { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS },
         worker.sessionId
       );
+      await channel
+        .send("Network.setCacheDisabled", { cacheDisabled: true }, worker.sessionId)
+        .catch(() => {});
       if (worker.released) {
         this.failedSessions.add(worker.sessionId);
         return;
@@ -1456,12 +1641,105 @@ class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {
   }
 }
 
+/**
+ * Lightweight browser-level DevTools observer scoped strictly to one arm's
+ * `browserContextId` that attaches to `service_worker` targets, enables
+ * `Network.enable`, and routes actual outbound Service Worker fetches to
+ * `collector.handleWorkerNetworkEvent(..., "service", ...)` so forwarded
+ * requests report their real upstream recipient and payload instead of
+ * trusting page-level `fromServiceWorker: true` guesses.
+ */
+class ServiceWorkerNetworkObserverV3 {
+  private readonly channel: DevtoolsChannel;
+  private readonly browserContextId: string;
+  private readonly collector: CdpSessionCollectorV3;
+  private readonly attachedTargetIds = new Set<string>();
+  private readonly sessionIds = new Set<string>();
+  private closed = false;
+
+  constructor(channel: DevtoolsChannel, browserContextId: string, collector: CdpSessionCollectorV3) {
+    this.channel = channel;
+    this.browserContextId = browserContextId;
+    this.collector = collector;
+    this.channel.onEvent((event) => {
+      this.onEvent(event);
+    });
+    this.channel.onClose(() => {
+      this.closed = true;
+      this.sessionIds.clear();
+    });
+  }
+
+  async start(): Promise<void> {
+    await this.channel.send("Target.setDiscoverTargets", {
+      discover: true,
+      filter: [{ type: "service_worker" }]
+    });
+  }
+
+  private onEvent(event: DevtoolsEvent): void {
+    if (this.closed) return;
+    if (event.method === "Target.targetCreated" || event.method === "Target.targetInfoChanged") {
+      const info = event.params.targetInfo as Record<string, unknown> | undefined;
+      if (
+        info?.type === "service_worker" &&
+        info?.browserContextId === this.browserContextId &&
+        typeof info?.targetId === "string" &&
+        info.targetId.length > 0 &&
+        !this.attachedTargetIds.has(info.targetId)
+      ) {
+        this.attachedTargetIds.add(info.targetId);
+        void this.attachToServiceWorker(info.targetId);
+      }
+      return;
+    }
+    if (event.method === "Target.detachedFromTarget") {
+      const sid = typeof event.params.sessionId === "string" ? event.params.sessionId : "";
+      if (sid) this.sessionIds.delete(sid);
+      return;
+    }
+    if (event.sessionId && this.sessionIds.has(event.sessionId) && event.method.startsWith("Network.")) {
+      this.collector.handleWorkerNetworkEvent(event.sessionId, "service", event.method, event.params);
+    }
+  }
+
+  private async attachToServiceWorker(targetId: string): Promise<void> {
+    if (this.closed) return;
+    try {
+      const attached = await this.channel.send("Target.attachToTarget", {
+        targetId,
+        flatten: true
+      });
+      const sessionId = typeof attached.sessionId === "string" ? attached.sessionId : "";
+      if (!sessionId || this.closed) return;
+      this.sessionIds.add(sessionId);
+      await Promise.allSettled([
+        this.channel.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }, sessionId),
+        this.channel.send("Network.setCacheDisabled", { cacheDisabled: true }, sessionId)
+      ]);
+    } catch {
+      // Service worker may have stopped before attach; fail-closed partial coverage still applies.
+    }
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.sessionIds.clear();
+    this.channel.close();
+  }
+}
+
 async function establishWorkerRealmSessionV3(
   context: BrowserContext,
   page: Page,
   devtoolsPort: number,
-  installers: readonly WorkerRealmInstaller[]
-): Promise<DedicatedWorkerAttachSession> {
+  installers: readonly WorkerRealmInstaller[],
+  collector: CdpSessionCollectorV3
+): Promise<{
+  session: DedicatedWorkerAttachSession;
+  serviceWorkerObserver: ServiceWorkerNetworkObserverV3 | null;
+}> {
   const targetSession = await context.newCDPSession(page);
   let pageTargetId: string;
   let browserContextId: string;
@@ -1485,10 +1763,19 @@ async function establishWorkerRealmSessionV3(
   const wsUrl = await devtoolsBrowserWebSocketUrl(devtoolsPort);
   const channel = await openDevtoolsBrowserChannel(wsUrl);
   const session = new DedicatedWorkerAttachSession(channel, installers);
+  let serviceWorkerObserver: ServiceWorkerNetworkObserverV3 | null = null;
   try {
     await session.watchSharedWorkers(browserContextId);
     await session.attachToPage(pageTargetId);
-    return session;
+    try {
+      const swChannel = await openDevtoolsBrowserChannel(wsUrl);
+      const observer = new ServiceWorkerNetworkObserverV3(swChannel, browserContextId, collector);
+      await observer.start();
+      serviceWorkerObserver = observer;
+    } catch {
+      serviceWorkerObserver = null;
+    }
+    return { session, serviceWorkerObserver };
   } catch (error) {
     session.close();
     throw error;

@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import { CorpusSummaryCardsV3, DEEP_CORPUS_CARD_LABELS_V3 } from "./CorpusSummaryCardsV3";
 import { resolveV3ApiUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
+import { createCorpusQueryGuardV3 } from "@/lib/v3/corpus-query-guard";
 import {
   filterStaticCorpusSnapshotV3,
   loadStaticCorpusSnapshotV3
@@ -85,9 +86,16 @@ export function DeepCorpusSection({
     if (fallback && !signal?.aborted) setStats(fallback.stats);
   }, []);
 
+  const queryGuardRef = useRef<ReturnType<typeof createCorpusQueryGuardV3> | null>(null);
+  if (!queryGuardRef.current) {
+    queryGuardRef.current = createCorpusQueryGuardV3();
+  }
+
   const loadList = useCallback(
     async (signal?: AbortSignal) => {
+      const handle = queryGuardRef.current!.beginList(signal);
       setLoading(true);
+      setLoadingMore(false);
       setListError(null);
       setItems([]);
       setTotal(0);
@@ -96,11 +104,11 @@ export function DeepCorpusSection({
         try {
           const qs = buildFilterQuery(0);
           const resp = await fetch(resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE), {
-            signal
+            signal: handle.signal
           });
           if (resp.ok) {
             const d = (await resp.json()) as { items?: IndexedReportRowV3[]; total?: number };
-            if (!signal?.aborted) {
+            if (handle.isCurrent()) {
               setItems(d.items ?? []);
               setTotal(d.total ?? 0);
             }
@@ -110,9 +118,9 @@ export function DeepCorpusSection({
           if (err instanceof DOMException && err.name === "AbortError") return;
         }
 
-        if (signal?.aborted) return;
+        if (!handle.isCurrent()) return;
         const fallback = await loadStaticCorpusSnapshotV3(STATIC_BASE_PATH);
-        if (signal?.aborted) return;
+        if (!handle.isCurrent()) return;
         if (fallback) {
           const filtered = filterStaticCorpusSnapshotV3(fallback, {
             q,
@@ -132,7 +140,8 @@ export function DeepCorpusSection({
           setListError("Signal index is currently unavailable.");
         }
       } finally {
-        if (!signal?.aborted) setLoading(false);
+        handle.cleanup();
+        if (handle.isCurrent()) setLoading(false);
       }
     },
     [buildFilterQuery, q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
@@ -144,27 +153,42 @@ export function DeepCorpusSection({
       setItems(fallbackRows.slice(0, items.length + 50));
       return;
     }
+    const handle = queryGuardRef.current!.beginLoadMore();
     setLoadingMore(true);
     try {
       const qs = buildFilterQuery(items.length);
-      const resp = await fetch(resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE));
+      const resp = await fetch(resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE), {
+        signal: handle.signal
+      });
+      if (!handle.isCurrent()) return;
       if (!resp.ok) {
         setListError("Could not load additional indexed visits.");
         return;
       }
       const d = (await resp.json()) as { items?: IndexedReportRowV3[]; total?: number };
+      if (!handle.isCurrent()) return;
       const incoming = d.items ?? [];
       setItems((prev) => {
         const seen = new Set(prev.map((row) => row.reportId));
         return [...prev, ...incoming.filter((row) => !seen.has(row.reportId))];
       });
       if (typeof d.total === "number") setTotal(d.total);
-    } catch {
-      setListError("Could not load additional indexed visits.");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (handle.isCurrent()) {
+        setListError("Could not load additional indexed visits.");
+      }
     } finally {
-      setLoadingMore(false);
+      handle.cleanup();
+      if (handle.isCurrent()) setLoadingMore(false);
     }
   }, [buildFilterQuery, fallbackRows, items.length, loadingMore, total]);
+
+  useEffect(() => {
+    return () => {
+      queryGuardRef.current?.abortAll();
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();

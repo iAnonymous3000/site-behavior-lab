@@ -29,8 +29,11 @@ import {
   fetchJsonWithPolicy,
   parseJsonTextWithPolicy
 } from "@/lib/client-fetch-policy";
-import { BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES } from "@/lib/report-resource-limits";
-import { readClientFileText } from "@/lib/client-file-policy";
+import {
+  BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES,
+  BROWSER_V3_SCAN_RESPONSE_MAX_BYTES
+} from "@/lib/report-resource-limits";
+import { ClientFileTooLargeError, readClientFileText } from "@/lib/client-file-policy";
 import { isStaticReportManifest } from "@/lib/static-report-manifest-guard";
 import type { HomepageDiscovery, HomepageFeaturedGroup } from "@/lib/homepage-discovery";
 import { OPEN_LATEST_REPORT_LABEL } from "@/lib/homepage-labels";
@@ -244,13 +247,16 @@ export function SiteBehaviorApp({
       async (signal) => {
         const contents = await readClientFileText(file, {
           label: "This report JSON",
-          maxBytes: BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES,
+          maxBytes: BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
           signal
         });
         const payload = parseJsonTextWithPolicy(contents, "This report JSON");
         signal.throwIfAborted();
         if (payload && typeof payload === "object" && (payload as { schemaVersion?: unknown }).schemaVersion === 3) {
-          const { validateScanReportV3 } = await import("@/lib/v3/schema");
+          const [{ validateScanReportV3 }, { toPublicScanReportV3 }] = await Promise.all([
+            import("@/lib/v3/schema"),
+            import("@/lib/v3/public-report")
+          ]);
           signal.throwIfAborted();
           const issues = validateScanReportV3(payload as ScanReportV3);
           if (issues.length > 0) {
@@ -258,8 +264,16 @@ export function SiteBehaviorApp({
           }
           setLoaded(null);
           setLiveV3Result(null);
-          setUploadedV3(payload as ScanReportV3);
+          setUploadedV3(toPublicScanReportV3(payload as ScanReportV3));
           return null;
+        }
+        const utf8Bytes = Math.max(file.size, new TextEncoder().encode(contents).byteLength);
+        if (utf8Bytes > BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES) {
+          throw new ClientFileTooLargeError(
+            utf8Bytes,
+            BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES,
+            "This report JSON"
+          );
         }
         const read = await readLoadedReport(payload, "This report JSON");
         signal.throwIfAborted();

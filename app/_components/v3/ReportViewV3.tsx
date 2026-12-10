@@ -16,7 +16,7 @@ import {
   rootInitiatorDomainV3,
   UNKNOWN_INITIATOR_KEY_V3
 } from "@/lib/v3/dev-mode";
-import { toPublicScanReportV3 } from "@/lib/v3/public-report";
+import { serializeV3ReportForDownload, toPublicScanReportV3 } from "@/lib/v3/public-report";
 import {
   buildReportHighlightsV3,
   canCompareArmsV3,
@@ -39,7 +39,6 @@ import {
   isConsentClickTimeUnavailableV3,
   isElevatedFingerprintDetectionV3,
   isPreV31ScannerVersionV3,
-  isPreV32ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
@@ -70,13 +69,10 @@ export function ReportViewV3({
 }) {
   const olderScanner = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion);
   const typingWithheld = isTypingTestWithheldV3(rawReport.provenance.scannerVersion);
-  // Consent verification and the typing test are withheld on reports before
-  // sbl-v3.2.0, so those project through the public view as well.
-  const projectPublicView = isPreV32ScannerVersionV3(rawReport.provenance.scannerVersion) || typingWithheld;
-  const report = useMemo(
-    () => (projectPublicView ? toPublicScanReportV3(rawReport) : rawReport),
-    [projectPublicView, rawReport]
-  );
+  // Always project through the public view so stored reports (including
+  // locally opened files and committed seeds) render consistent derived
+  // ownership counts, coverage-gated comparison deltas, and highlights.
+  const report = useMemo(() => toPublicScanReportV3(rawReport), [rawReport]);
   const allArms = useMemo(
     () => [report.leadArm, ...report.comparisonArms],
     [report]
@@ -196,7 +192,7 @@ export function ReportViewV3({
   function downloadLocalJson() {
     if (typeof window === "undefined") return;
     const safeDomain = report.canonicalDomain.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80);
-    const blob = new Blob([`${JSON.stringify(report, null, 2)}\n`], {
+    const blob = new Blob([serializeV3ReportForDownload(report)], {
       type: "application/json;charset=utf-8"
     });
     const url = URL.createObjectURL(blob);

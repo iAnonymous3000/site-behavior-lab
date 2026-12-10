@@ -168,6 +168,7 @@ type MutableRequest = {
   rawContentType: string | null;
   rawContentEncoding: string | null;
   blockedByRoute: boolean;
+  fromServiceWorker: boolean;
 };
 
 type MutableWebSocket = {
@@ -202,6 +203,19 @@ export type CdpCollectorOptionsV3 = {
   maxRequests?: number;
 };
 
+export type StorageFamilyReadStatsV3 = {
+  attempted: number;
+  succeeded: number;
+  failed: number;
+};
+
+export type StorageReadCoverageV3 = {
+  localStorage: StorageFamilyReadStatsV3;
+  sessionStorage: StorageFamilyReadStatsV3;
+  indexedDB: StorageFamilyReadStatsV3;
+  cacheStorage: StorageFamilyReadStatsV3;
+};
+
 export type CollectedStorageAndCookiesV3 = {
   cookies: CookieRecordV3[];
   cookieReadSucceeded: boolean;
@@ -209,6 +223,7 @@ export type CollectedStorageAndCookiesV3 = {
   /** Hostname of the page URL the CMP cookies' applicability was asked for. */
   cmpCookiePageHostname: string | null;
   storage: StorageRecordV3[];
+  storageCoverage: StorageReadCoverageV3;
   fingerprintEvents: RawFingerprintEventV3[];
   droppedFingerprintEvents: number;
   omittedCookies: number;
@@ -517,6 +532,7 @@ export class CdpSessionCollectorV3 {
 
       const [networkRes] = await Promise.allSettled([
         cdp.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }),
+        cdp.send("Network.setCacheDisabled", { cacheDisabled: true }),
         cdp.send("Performance.enable"),
         cdp.send("Runtime.enable"),
         cdp.send("ServiceWorker.enable"),
@@ -733,6 +749,31 @@ export class CdpSessionCollectorV3 {
     const existing = this.requestsByCdpId.get(requestId);
     const redirectResponse = params.redirectResponse as Record<string, unknown> | undefined;
     if (existing && redirectResponse) {
+      const redirectFromSw = redirectResponse.fromServiceWorker === true;
+      if (redirectFromSw) {
+        // A Service Worker locally synthesized this redirect; the named hop
+        // never received an upstream HTTP request on this page session.
+        existing.rawUrl = rawUrl;
+        this.indexRequestByUrl(rawUrl, existing);
+        const host = safeHostname(rawUrl);
+        if (host) {
+          existing.domain = host;
+          existing.registrableDomain = partyKey(host).toLowerCase();
+          existing.thirdParty = existing.registrableDomain !== this.firstPartyReg;
+        }
+        if (typeof req?.method === "string") existing.method = req.method.toUpperCase();
+        const hopHeaders = normalizeHeaderMap(req?.headers);
+        if (typeof req?.postData === "string") {
+          existing.rawPostData = this.retainPostData(req.postData);
+          existing.rawContentType = hopHeaders["content-type"] ?? existing.rawContentType;
+          existing.rawContentEncoding = hopHeaders["content-encoding"] ?? existing.rawContentEncoding;
+        } else if (req?.hasPostData !== true) {
+          existing.rawPostData = null;
+          existing.rawContentType = hopHeaders["content-type"] ?? null;
+          existing.rawContentEncoding = hopHeaders["content-encoding"] ?? null;
+        }
+        return;
+      }
       if (existing.redirectChain.length < 16) existing.redirectChain.push(existing.rawUrl);
       const redirectHeaders = normalizeHeaderMap(redirectResponse.headers);
       // Every unblocked redirect hop (both GET query URLs and POST bodies)
@@ -876,7 +917,8 @@ export class CdpSessionCollectorV3 {
       rawPostData,
       rawContentType: headers["content-type"] ?? null,
       rawContentEncoding: headers["content-encoding"] ?? null,
-      blockedByRoute: false
+      blockedByRoute: false,
+      fromServiceWorker: false
     };
 
     this.requestsByCdpId.set(requestId, record);
@@ -909,6 +951,7 @@ export class CdpSessionCollectorV3 {
     }
     if (typeof resp.protocol === "string") entry.protocol = resp.protocol;
     if (resp.fromServiceWorker === true) {
+      entry.fromServiceWorker = true;
       let bestSw: ServiceWorkerRecordV3 | null = null;
       for (const sw of this.serviceWorkers.values()) {
         if (entry.rawUrl.startsWith(sw.scope)) {
@@ -1125,7 +1168,8 @@ export class CdpSessionCollectorV3 {
           rewrittenUrl: shieldsResult.rewrittenUrl,
           important: shieldsResult.important
         },
-        initiator: entry.initiator
+        initiator: entry.initiator,
+        ...(entry.fromServiceWorker ? { fromServiceWorker: true } : {})
       };
     });
   }
@@ -1152,6 +1196,7 @@ export class CdpSessionCollectorV3 {
       .filter(
         (entry) =>
           !entry.preconnectionFailed &&
+          !entry.fromServiceWorker &&
           !entry.rolledBackBeaconHop &&
           !(this.shieldsMode !== "off" && entry.blockedByRoute)
       )
@@ -1172,6 +1217,7 @@ export class CdpSessionCollectorV3 {
       .filter(
         (entry) =>
           !entry.preconnectionFailed &&
+          !entry.fromServiceWorker &&
           !entry.rolledBackKeystrokeHop &&
           !(this.shieldsMode !== "off" && entry.blockedByRoute)
       )
@@ -1230,6 +1276,12 @@ export class CdpSessionCollectorV3 {
     const frameOrigins = new Set<string>();
     const seenStorageKeys = new Set<string>();
     const seenOmissionPartitions = new Set<string>();
+    const storageCoverage: StorageReadCoverageV3 = {
+      localStorage: { attempted: 0, succeeded: 0, failed: 0 },
+      sessionStorage: { attempted: 0, succeeded: 0, failed: 0 },
+      indexedDB: { attempted: 0, succeeded: 0, failed: 0 },
+      cacheStorage: { attempted: 0, succeeded: 0, failed: 0 }
+    };
 
     const pushStorage = (rec: StorageRecordV3, partitionKey: string) => {
       const dedupKey = `${partitionKey}|${rec.area}|${rec.keyOrStore}`;
@@ -1281,6 +1333,8 @@ export class CdpSessionCollectorV3 {
       const entity = attributeDomainV3(host, { registrableDomain: reg });
       const partitionKey = resolveFramePartitionKey(frame, origin);
 
+      storageCoverage.localStorage.attempted += 1;
+      storageCoverage.sessionStorage.attempted += 1;
       try {
         const snapshot = await raceTimeout(
           frame.evaluate(
@@ -1290,6 +1344,8 @@ export class CdpSessionCollectorV3 {
               const session: { key: string; bytes: number }[] = [];
               let localOmitted = 0;
               let sessionOmitted = 0;
+              let localOk = false;
+              let sessionOk = false;
               try {
                 const totalLocal = window.localStorage.length;
                 const localLimit = Math.min(totalLocal, 200);
@@ -1301,6 +1357,7 @@ export class CdpSessionCollectorV3 {
                   }
                 }
                 if (totalLocal > 200) localOmitted = totalLocal - 200;
+                localOk = true;
               } catch {}
               try {
                 const totalSession = window.sessionStorage.length;
@@ -1313,13 +1370,16 @@ export class CdpSessionCollectorV3 {
                   }
                 }
                 if (totalSession > 200) sessionOmitted = totalSession - 200;
+                sessionOk = true;
               } catch {}
               return {
                 fp: fp ?? { events: [], jsCookieNames: [], droppedEvents: 0 },
                 local,
                 session,
                 localOmitted,
-                sessionOmitted
+                sessionOmitted,
+                localOk,
+                sessionOk
               };
             },
             FINGERPRINT_V3_GLOBAL_KEY
@@ -1327,7 +1387,15 @@ export class CdpSessionCollectorV3 {
           FRAME_EVAL_TIMEOUT_MS,
           null
         );
-        if (!snapshot) continue;
+        if (!snapshot) {
+          storageCoverage.localStorage.failed += 1;
+          storageCoverage.sessionStorage.failed += 1;
+          continue;
+        }
+        if (snapshot.localOk) storageCoverage.localStorage.succeeded += 1;
+        else storageCoverage.localStorage.failed += 1;
+        if (snapshot.sessionOk) storageCoverage.sessionStorage.succeeded += 1;
+        else storageCoverage.sessionStorage.failed += 1;
 
         for (const ev of snapshot.fp.events) {
           if (ev.detail && ev.detail.cid !== undefined && ev.detail.ctx === undefined) {
@@ -1384,6 +1452,8 @@ export class CdpSessionCollectorV3 {
         }
       } catch {
         // Cross-origin frame detached or navigation in progress
+        storageCoverage.localStorage.failed += 1;
+        storageCoverage.sessionStorage.failed += 1;
       }
     }
 
@@ -1422,6 +1492,7 @@ export class CdpSessionCollectorV3 {
         const thirdParty = reg !== this.firstPartyReg;
         const entity = attributeDomainV3(host, { registrableDomain: reg });
 
+        storageCoverage.indexedDB.attempted += 1;
         try {
           const idb = await raceTimeout(
             this.cdp.send("IndexedDB.requestDatabaseNames", { securityOrigin: origin }) as Promise<{
@@ -1430,29 +1501,36 @@ export class CdpSessionCollectorV3 {
             2_500,
             null
           );
-          const dbNames = idb?.databaseNames ?? [];
-          if (dbNames.length > 50) {
-            omittedStorage += dbNames.length - 50;
-          }
-          for (const dbName of dbNames.slice(0, 50)) {
-            pushStorage(
-              {
-                origin,
-                domain: host,
-                thirdParty,
-                area: "indexedDB",
-                keyOrStore: dbName,
-                valueBytes: 0,
-                phase: this.currentPhase,
-                entity
-              },
-              origin
-            );
+          if (!idb) {
+            storageCoverage.indexedDB.failed += 1;
+          } else {
+            storageCoverage.indexedDB.succeeded += 1;
+            const dbNames = idb.databaseNames ?? [];
+            if (dbNames.length > 50) {
+              omittedStorage += dbNames.length - 50;
+            }
+            for (const dbName of dbNames.slice(0, 50)) {
+              pushStorage(
+                {
+                  origin,
+                  domain: host,
+                  thirdParty,
+                  area: "indexedDB",
+                  keyOrStore: dbName,
+                  valueBytes: 0,
+                  phase: this.currentPhase,
+                  entity
+                },
+                origin
+              );
+            }
           }
         } catch {
           // IndexedDB query unsupported or origin closed
+          storageCoverage.indexedDB.failed += 1;
         }
 
+        storageCoverage.cacheStorage.attempted += 1;
         try {
           const caches = await raceTimeout(
             this.cdp.send("CacheStorage.requestCacheNames", { securityOrigin: origin }) as Promise<{
@@ -1461,31 +1539,43 @@ export class CdpSessionCollectorV3 {
             2_500,
             null
           );
-          const cacheNames = (caches?.caches ?? [])
-            .map((c) => c.cacheName)
-            .filter((name): name is string => typeof name === "string" && name.length > 0);
-          if (cacheNames.length > 50) {
-            omittedStorage += cacheNames.length - 50;
-          }
-          for (const cacheName of cacheNames.slice(0, 50)) {
-            pushStorage(
-              {
-                origin,
-                domain: host,
-                thirdParty,
-                area: "cacheStorage",
-                keyOrStore: cacheName,
-                valueBytes: 0,
-                phase: this.currentPhase,
-                entity
-              },
-              origin
-            );
+          if (!caches) {
+            storageCoverage.cacheStorage.failed += 1;
+          } else {
+            storageCoverage.cacheStorage.succeeded += 1;
+            const cacheNames = (caches.caches ?? [])
+              .map((c) => c.cacheName)
+              .filter((name): name is string => typeof name === "string" && name.length > 0);
+            if (cacheNames.length > 50) {
+              omittedStorage += cacheNames.length - 50;
+            }
+            for (const cacheName of cacheNames.slice(0, 50)) {
+              pushStorage(
+                {
+                  origin,
+                  domain: host,
+                  thirdParty,
+                  area: "cacheStorage",
+                  keyOrStore: cacheName,
+                  valueBytes: 0,
+                  phase: this.currentPhase,
+                  entity
+                },
+                origin
+              );
+            }
           }
         } catch {
           // CacheStorage query unsupported
+          storageCoverage.cacheStorage.failed += 1;
         }
       }
+    } else if (frameOrigins.size > 0) {
+      // Without a DevTools session, IndexedDB and CacheStorage were never read.
+      storageCoverage.indexedDB.attempted += frameOrigins.size;
+      storageCoverage.indexedDB.failed += frameOrigins.size;
+      storageCoverage.cacheStorage.attempted += frameOrigins.size;
+      storageCoverage.cacheStorage.failed += frameOrigins.size;
     }
 
     // 3. Collect cookies with TTL & CHIPS partitionKey via CDP `Storage.getCookies` (fallback to context.cookies)
@@ -1623,6 +1713,7 @@ export class CdpSessionCollectorV3 {
       rawCmpCookies,
       cmpCookiePageHostname,
       storage,
+      storageCoverage,
       fingerprintEvents,
       droppedFingerprintEvents,
       omittedCookies,

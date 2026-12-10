@@ -32,10 +32,12 @@ import {
   expiringRetentionBlobKeyV3,
   loadReportV3,
   readSeedManifestV3,
+  readSharedSeedWatermarkV3,
   readVerifiedSeedReportJsonV3,
   reportBlobKeyV3,
   saveReportV3,
   V3_REPORT_RETENTION_MS,
+  writeSharedSeedWatermarkV3,
   type BlobStoreV3,
   type V3SeedManifestEntryV3,
   type V3SeedManifestV3
@@ -112,28 +114,47 @@ export async function persistFreshReportV3(
   report: ScanReportV3,
   meta: { visibility: IndexedReportVisibilityV3; expiresAt?: string | null }
 ): Promise<string> {
-  const r2Key = await saveReportV3(stores.blobStore, report);
   const leaseKey = expiringRetentionBlobKeyV3(report.reportId);
+  const targetKey = reportBlobKeyV3(report.reportId);
   const hasFiniteExpiry =
     typeof meta.expiresAt === "string" &&
     meta.expiresAt.trim().length > 0 &&
     !Number.isNaN(Date.parse(meta.expiresAt));
   let wroteLease = false;
+  let saveAttempted = false;
+  let r2Key: string | null = null;
   try {
+    // Write the durable expiry lease BEFORE writing report JSON so a crash or
+    // failed rollback can never strand an expiring blob outside cleanup.
     if (hasFiniteExpiry) {
       await stores.blobStore.putJson(
         leaseKey,
         JSON.stringify({ reportId: report.reportId, expiresAt: meta.expiresAt })
       );
       wroteLease = true;
-    } else {
+    }
+    saveAttempted = true;
+    r2Key = await saveReportV3(stores.blobStore, report);
+    if (!hasFiniteExpiry) {
       await stores.blobStore.delete(leaseKey).catch(() => {});
     }
     await stores.reportIndex.indexReport(report, { r2Key, ...meta });
   } catch (error) {
     await stores.reportIndex.deleteReportRows(report.reportId).catch(() => {});
-    if (wroteLease) await stores.blobStore.delete(leaseKey).catch(() => {});
-    await stores.blobStore.delete(r2Key).catch(() => {});
+    let reportDeleted = !saveAttempted;
+    if (saveAttempted) {
+      try {
+        await stores.blobStore.delete(r2Key ?? targetKey);
+        reportDeleted = true;
+      } catch {
+        reportDeleted = false;
+      }
+    }
+    // Keep the retention lease whenever report JSON deletion failed so a
+    // subsequent post-expiry cleanup removes every remaining object.
+    if (wroteLease && reportDeleted) {
+      await stores.blobStore.delete(leaseKey).catch(() => {});
+    }
     throw error;
   }
   return r2Key;
@@ -145,7 +166,32 @@ export type ServableReportV3 = {
   report: ScanReportV3;
   /** The index row's visibility; corpus for a committed seed read with no row; null for any other read with no row. */
   visibility: IndexedReportVisibilityV3 | null;
+  /** Effective finite expiry timestamp (ISO-8601), or null for permanent reports. */
+  expiresAt: string | null;
 };
+
+/**
+ * Compute `Cache-Control` for a v3 report response so shared caches never serve
+ * an expiring public report past its retention deadline.
+ */
+export function reportResponseCacheControlV3(
+  visibility: IndexedReportVisibilityV3 | null,
+  expiresAt: string | null,
+  permanentMaxAgeSec: number,
+  nowMs = Date.now()
+): string {
+  const isPublic = visibility === "corpus" || visibility === "public";
+  if (!isPublic) return "private, no-store";
+  if (expiresAt === null) {
+    return `public, max-age=${permanentMaxAgeSec}`;
+  }
+  const expiresAtMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expiresAtMs)) return "private, no-store";
+  const remainingSec = Math.floor((expiresAtMs - nowMs) / 1_000);
+  if (remainingSec <= 0) return "private, no-store";
+  const boundedMaxAge = Math.min(permanentMaxAgeSec, remainingSec);
+  return `public, max-age=${boundedMaxAge}, must-revalidate`;
+}
 
 /**
  * The one rule for what a read by report id may serve. With an index row: the
@@ -157,6 +203,42 @@ export type ServableReportV3 = {
  * stored report whose own scan time is less than V3_REPORT_RETENTION_MS ago.
  * Anything else is not found. An index or storage read error rejects.
  */
+async function isLocalSeedReportSupersededV3(
+  seedDir: string,
+  reportId: string,
+  sources: {
+    reportIndex?: Pick<D1ReportIndexStoreV3, "getSeedManifestWatermark">;
+    blobStore?: Pick<BlobStoreV3, "getJson">;
+  }
+): Promise<boolean> {
+  const localManifest = await readSeedManifestV3(seedDir);
+  if (!localManifest) return false;
+  const localEffectiveMs = resolveManifestEffectiveTimeMsV3(localManifest);
+  if (!Number.isFinite(localEffectiveMs)) return false;
+
+  const sharedWatermark = sources.blobStore
+    ? await readSharedSeedWatermarkV3(sources.blobStore)
+    : null;
+  if (sharedWatermark) {
+    const sharedMs = Date.parse(sharedWatermark.effectiveAt);
+    if (Number.isFinite(sharedMs) && sharedMs > localEffectiveMs) {
+      return !sharedWatermark.manifestReportIds.includes(reportId);
+    }
+  }
+
+  const indexWatermarkIso =
+    sources.reportIndex && typeof sources.reportIndex.getSeedManifestWatermark === "function"
+      ? await sources.reportIndex.getSeedManifestWatermark().catch(() => null)
+      : null;
+  if (indexWatermarkIso) {
+    const indexMs = Date.parse(indexWatermarkIso);
+    if (Number.isFinite(indexMs) && indexMs > localEffectiveMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export async function loadServableReportV3(
   ctx: Pick<V3RuntimeContext, "blobStore" | "reportIndex" | "seedDir">,
   reportId: string,
@@ -170,13 +252,22 @@ export async function loadServableReportV3(
       // A manifest-verified committed seed file is the canonical copy for a live
       // corpus row, so neither a failed primary-store rewrite during boot
       // hydration nor a transient primary R2 outage takes bundled seeds offline.
-      const seed = await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir), reportId);
-      if (seed) return { report: seed, visibility: "corpus" };
+      const superseded = await isLocalSeedReportSupersededV3(ctx.seedDir, reportId, {
+        reportIndex: ctx.reportIndex,
+        blobStore: ctx.blobStore
+      });
+      if (!superseded) {
+        const seed = await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir), reportId);
+        if (seed) return { report: seed, visibility: "corpus", expiresAt: meta.expiresAt };
+      }
     }
     if (isPendingReportDigestV3(meta.reportDigest)) return null;
     const stored = await loadReportV3(ctx.blobStore, reportId);
     if (!stored) return null;
-    return { report: stored, visibility: meta.visibility };
+    if (stored.reportId !== reportId || reportV3Digest(stored) !== meta.reportDigest) {
+      throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against index metadata.`);
+    }
+    return { report: stored, visibility: meta.visibility, expiresAt: meta.expiresAt };
   }
   if (
     typeof ctx.reportIndex.isCorpusReportExpired === "function" &&
@@ -185,14 +276,20 @@ export async function loadServableReportV3(
     return null;
   }
   if (ctx.seedDir) {
-    const seed = await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir), reportId);
-    if (seed) return { report: seed, visibility: "corpus" };
+    const superseded = await isLocalSeedReportSupersededV3(ctx.seedDir, reportId, {
+      reportIndex: ctx.reportIndex,
+      blobStore: ctx.blobStore
+    });
+    if (!superseded) {
+      const seed = await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir), reportId);
+      if (seed) return { report: seed, visibility: "corpus", expiresAt: null };
+    }
   }
   const stored = await loadReportV3(ctx.blobStore, reportId);
   if (!stored) return null;
   const servedUntilMs = Date.parse(stored.scannedAt) + V3_REPORT_RETENTION_MS;
   if (!(servedUntilMs > nowMs)) return null;
-  return { report: stored, visibility: null };
+  return { report: stored, visibility: null, expiresAt: new Date(servedUntilMs).toISOString() };
 }
 
 export function resolveV3DataDir(env: NodeJS.ProcessEnv = process.env): string {
@@ -249,13 +346,51 @@ export function resolveD1HttpConfigFromEnv(
 }
 
 export function resolveBlobStoreFromEnv(env: NodeJS.ProcessEnv = process.env): BlobStoreV3 {
-  const endpoint = env.SITE_BEHAVIOR_LAB_R2_ENDPOINT?.trim();
-  const bucket = env.SITE_BEHAVIOR_LAB_R2_BUCKET?.trim();
-  const accessKeyId = env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID?.trim();
-  const secretAccessKey = env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY?.trim();
+  const backend = env.SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND?.trim().toLowerCase() ?? "";
+  const endpoint = env.SITE_BEHAVIOR_LAB_R2_ENDPOINT?.trim() ?? "";
+  const bucket = env.SITE_BEHAVIOR_LAB_R2_BUCKET?.trim() ?? "";
+  const accessKeyId = env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID?.trim() ?? "";
+  const secretAccessKey = env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY?.trim() ?? "";
+
+  // Honor explicit backend selection first so shipped filesystem examples
+  // (which include a default SITE_BEHAVIOR_LAB_R2_BUCKET placeholder) keep
+  // working while explicit R2 or partial R2 credentials fail closed.
+  if (backend === "filesystem") {
+    return createFsBlobStoreV3(path.join(resolveV3DataDir(env), "blobs"));
+  }
+  if (backend === "r2") {
+    const missing: string[] = [];
+    if (!endpoint) missing.push("SITE_BEHAVIOR_LAB_R2_ENDPOINT");
+    if (!bucket) missing.push("SITE_BEHAVIOR_LAB_R2_BUCKET");
+    if (!accessKeyId) missing.push("SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID");
+    if (!secretAccessKey) missing.push("SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY");
+    if (missing.length > 0) {
+      throw new Error(
+        `SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND=r2 requires complete R2 configuration; missing ${missing.join(", ")}.`
+      );
+    }
+    return createS3R2BlobStoreV3({ endpoint, bucket, accessKeyId, secretAccessKey });
+  }
+  if (backend !== "") {
+    throw new Error(
+      `Unsupported SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND="${backend}" (expected "filesystem" or "r2").`
+    );
+  }
 
   if (endpoint && bucket && accessKeyId && secretAccessKey) {
     return createS3R2BlobStoreV3({ endpoint, bucket, accessKeyId, secretAccessKey });
+  }
+  // When backend is unset, active R2 connection/credential vars without the
+  // complete quartet must fail closed rather than silently writing to disk.
+  if (endpoint || accessKeyId || secretAccessKey) {
+    const missing: string[] = [];
+    if (!endpoint) missing.push("SITE_BEHAVIOR_LAB_R2_ENDPOINT");
+    if (!bucket) missing.push("SITE_BEHAVIOR_LAB_R2_BUCKET");
+    if (!accessKeyId) missing.push("SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID");
+    if (!secretAccessKey) missing.push("SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY");
+    throw new Error(
+      `Partial R2 configuration detected (missing ${missing.join(", ")}); complete all four SITE_BEHAVIOR_LAB_R2_* variables or set SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND=filesystem.`
+    );
   }
   return createFsBlobStoreV3(path.join(resolveV3DataDir(env), "blobs"));
 }
@@ -382,11 +517,87 @@ export async function hydrateV3SeedCorpus(
   }
 
   const effectiveManifestMs = resolveManifestEffectiveTimeMsV3(manifest);
-  const watermarkIso = await reportIndex.getSeedManifestWatermark();
-  const watermarkMs = watermarkIso ? Date.parse(watermarkIso) : Number.NaN;
+  const effectiveManifestIso = Number.isFinite(effectiveManifestMs)
+    ? new Date(effectiveManifestMs).toISOString()
+    : null;
+  const indexWatermarkIso = await reportIndex.getSeedManifestWatermark();
+  const indexWatermarkMs = indexWatermarkIso ? Date.parse(indexWatermarkIso) : Number.NaN;
+
+  // Warm fast-skip: when this index already recorded this exact manifest
+  // generation, every manifest row already matches its digest & child counts,
+  // and no superseded corpus rows exist to retire, return without hitting disk
+  // or primary object storage.
+  if (Number.isFinite(indexWatermarkMs) && Number.isFinite(effectiveManifestMs) && indexWatermarkMs === effectiveManifestMs) {
+    const existingFastCheck = await reportIndex.listIndexedReportStates();
+    const manifestIdsFast = new Set(
+      manifest.reports
+        .filter((e): e is V3SeedManifestEntryV3 => Boolean(e) && typeof e.reportId === "string")
+        .map((e) => e.reportId)
+    );
+    const allFastSkippable =
+      manifest.reports.length > 0 &&
+      manifest.reports.every((entry) => {
+        if (!entry || typeof entry.reportId !== "string" || typeof entry.sha256 !== "string") return false;
+        const existing = existingFastCheck.get(entry.reportId);
+        return (existing && existing.visibility !== "corpus") || canFastSkipSeedEntryV3(entry, existing);
+      });
+    const hasSupersededCorpusRow = [...existingFastCheck.entries()].some(
+      ([id, state]) =>
+        state.visibility === "corpus" &&
+        !manifestIdsFast.has(id) &&
+        !isPendingReportDigestV3(state.reportDigest)
+    );
+    if (allFastSkippable && !hasSupersededCorpusRow) {
+      return { hydrated: 0, skipped: manifest.reports.length, rejected: 0 };
+    }
+  }
+
+  const sharedWatermark = primaryBlobStore
+    ? await readSharedSeedWatermarkV3(primaryBlobStore)
+    : null;
+  const sharedWatermarkMs = sharedWatermark ? Date.parse(sharedWatermark.effectiveAt) : Number.NaN;
+  const watermarkMs =
+    Number.isFinite(indexWatermarkMs) && Number.isFinite(sharedWatermarkMs)
+      ? Math.max(indexWatermarkMs, sharedWatermarkMs)
+      : Number.isFinite(indexWatermarkMs)
+        ? indexWatermarkMs
+        : sharedWatermarkMs;
+
+  const isSupersededByNewerManifest = async (): Promise<boolean> => {
+    if (!Number.isFinite(effectiveManifestMs)) return true;
+    const latestIndexIso = await reportIndex.getSeedManifestWatermark();
+    if (latestIndexIso && Date.parse(latestIndexIso) > effectiveManifestMs) return true;
+    if (primaryBlobStore) {
+      const latestShared = await readSharedSeedWatermarkV3(primaryBlobStore);
+      if (latestShared && Date.parse(latestShared.effectiveAt) > effectiveManifestMs) return true;
+    }
+    return false;
+  };
+
   // Never let an older container booting during an overlapping deployment
   // re-insert retired entries or delete the promoted manifest's corpus rows.
   if (Number.isFinite(watermarkMs) && (!Number.isFinite(effectiveManifestMs) || effectiveManifestMs < watermarkMs)) {
+    // Sync a newer shared watermark from primary object storage into a local
+    // SQLite index and retire any unbacked local seed rows not in the newer manifest.
+    if (sharedWatermark && Number.isFinite(sharedWatermarkMs)) {
+      await reportIndex.updateSeedManifestWatermark(sharedWatermark.effectiveAt);
+      const allowedIds = new Set(sharedWatermark.manifestReportIds);
+      const localStates = await reportIndex.listIndexedReportStates();
+      for (const [reportId, state] of localStates.entries()) {
+        if (state.visibility !== "corpus" || allowedIds.has(reportId) || isPendingReportDigestV3(state.reportDigest)) {
+          continue;
+        }
+        const rowScannedMs = Date.parse(state.scannedAt);
+        if (Number.isFinite(rowScannedMs) && rowScannedMs > sharedWatermarkMs) continue;
+        try {
+          const primaryRaw = await primaryBlobStore!.getJson(reportBlobKeyV3(reportId));
+          if (primaryRaw !== null) continue;
+          await reportIndex.retireSupersededSeedRowIfCurrent(reportId, sharedWatermark.effectiveAt);
+        } catch {
+          // Transient storage error: keep row intact for retry.
+        }
+      }
+    }
     return { hydrated: 0, skipped: manifest.reports.length, rejected: 0 };
   }
 
@@ -448,6 +659,11 @@ export async function hydrateV3SeedCorpus(
         skipped += 1;
         continue;
       }
+      // Re-check manifest generation immediately before any primary or index mutation
+      // so an older hydration paused mid-boot cannot overwrite a newer promotion.
+      if (effectiveManifestIso && (await isSupersededByNewerManifest())) {
+        return { hydrated, skipped: skipped + (manifest.reports.length - (hydrated + skipped + rejected)), rejected };
+      }
       if (primaryBlobStore && needsPrimarySync) {
         await primaryBlobStore.putJson(r2Key, raw);
         if (!existing?.expiresAt) {
@@ -466,14 +682,34 @@ export async function hydrateV3SeedCorpus(
         // while still preserving any existing finite corpus expiry.
         const updatedInPlace =
           existing !== undefined && !existingPending && countsMatch
-            ? await reportIndex.updateCorpusDigestIfConsistent(report, r2Key, existing.reportDigest)
+            ? await reportIndex.updateCorpusDigestIfConsistent(
+                report,
+                r2Key,
+                existing.reportDigest,
+                effectiveManifestIso ?? undefined
+              )
             : false;
         if (!updatedInPlace) {
-          await reportIndex.indexReport(report, {
-            r2Key,
-            visibility: "corpus",
-            expiresAt: existing?.expiresAt ?? null
-          });
+          if (effectiveManifestIso) {
+            const indexed = await reportIndex.indexSeedReportIfCurrent(
+              report,
+              {
+                r2Key,
+                visibility: "corpus",
+                expiresAt: existing?.expiresAt ?? null
+              },
+              effectiveManifestIso
+            );
+            if (!indexed) {
+              return { hydrated, skipped: skipped + (manifest.reports.length - (hydrated + skipped + rejected)), rejected };
+            }
+          } else {
+            await reportIndex.indexReport(report, {
+              r2Key,
+              visibility: "corpus",
+              expiresAt: existing?.expiresAt ?? null
+            });
+          }
         }
       }
       existingStates.set(report.reportId, {
@@ -493,8 +729,8 @@ export async function hydrateV3SeedCorpus(
   // Retire superseded committed seed rows (no longer in manifest.json, no newer
   // than this manifest, and backed by no JSON blob in primary storage). Guarded
   // on hydrated + skipped > 0 so a broken manifest never wipes live rows, and
-  // fail-closed on storage errors.
-  if (primaryBlobStore && (hydrated > 0 || skipped > 0) && Number.isFinite(effectiveManifestMs)) {
+  // fail-closed on storage errors or a concurrently promoted newer manifest.
+  if (primaryBlobStore && (hydrated > 0 || skipped > 0) && effectiveManifestIso) {
     for (const [reportId, state] of existingStates.entries()) {
       if (state.visibility !== "corpus" || manifestReportIds.has(reportId)) {
         continue;
@@ -507,14 +743,19 @@ export async function hydrateV3SeedCorpus(
         continue;
       }
       try {
+        if (await isSupersededByNewerManifest()) {
+          break;
+        }
         const primaryRaw = await primaryBlobStore.getJson(reportBlobKeyV3(reportId));
         if (primaryRaw !== null) {
           continue;
         }
-        await deleteCachedReportPdfsV3(primaryBlobStore, reportId, {
-          reportDigest: state.reportDigest
-        });
-        await reportIndex.deleteReportRows(reportId);
+        const retired = await reportIndex.retireSupersededSeedRowIfCurrent(reportId, effectiveManifestIso);
+        if (retired) {
+          await deleteCachedReportPdfsV3(primaryBlobStore, reportId, {
+            reportDigest: state.reportDigest
+          });
+        }
       } catch {
         // Transient storage/index failure: leave the row intact for retry.
       }
@@ -522,11 +763,19 @@ export async function hydrateV3SeedCorpus(
   }
 
   if (
-    Number.isFinite(effectiveManifestMs) &&
+    effectiveManifestIso &&
     (hydrated > 0 || skipped > 0) &&
-    (!Number.isFinite(watermarkMs) || effectiveManifestMs > watermarkMs)
+    !(await isSupersededByNewerManifest())
   ) {
-    await reportIndex.updateSeedManifestWatermark(new Date(effectiveManifestMs).toISOString());
+    if (!Number.isFinite(indexWatermarkMs) || effectiveManifestMs > indexWatermarkMs) {
+      await reportIndex.updateSeedManifestWatermark(effectiveManifestIso);
+    }
+    if (
+      primaryBlobStore &&
+      (!Number.isFinite(sharedWatermarkMs) || effectiveManifestMs >= sharedWatermarkMs)
+    ) {
+      await writeSharedSeedWatermarkV3(primaryBlobStore, effectiveManifestIso, [...manifestReportIds]);
+    }
   }
 
   return { hydrated, skipped, rejected };
@@ -539,8 +788,11 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
   const envKey = [
     dataDir,
     seedDir ?? "",
+    env.SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND ?? "",
     env.SITE_BEHAVIOR_LAB_R2_ENDPOINT ?? "",
     env.SITE_BEHAVIOR_LAB_R2_BUCKET ?? "",
+    env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID ? "r2ak" : "",
+    env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY ? "r2sk" : "",
     env.CLOUDFLARE_ACCOUNT_ID ?? "",
     env.CLOUDFLARE_D1_DATABASE_ID ?? "",
     env.CLOUDFLARE_D1_API_TOKEN ? "d1tok" : env.CLOUDFLARE_API_TOKEN ? "cftok" : "",
@@ -568,7 +820,16 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
 
     const primaryBlobStore = resolveBlobStoreFromEnv(env);
     const blobStore = seedDir
-      ? createLayeredBlobStoreV3(primaryBlobStore, createReadOnlySeedBlobStoreV3(seedDir))
+      ? createLayeredBlobStoreV3(primaryBlobStore, createReadOnlySeedBlobStoreV3(seedDir), {
+          shouldSuppressFallback: async (key) => {
+            const m = /^v3\/reports\/(\d{8}-[a-f0-9]{16,64})\.json$/.exec(key);
+            if (!m) return false;
+            return isLocalSeedReportSupersededV3(seedDir, m[1], {
+              reportIndex,
+              blobStore: primaryBlobStore
+            });
+          }
+        })
       : primaryBlobStore;
 
     if (seedDir) {

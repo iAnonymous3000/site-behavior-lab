@@ -349,6 +349,23 @@ export function attributeDomainV3(
   return null;
 }
 
+/**
+ * Whether an entity attribution identifies a corporate owner from the curated
+ * catalog rather than a domain placeholder minted from a filter-list match
+ * (including list-only CNAME attributions).
+ */
+export function hasIdentifiedCorporateOwnerV3(
+  entity: Pick<EntityAttributionV3, "entity" | "parentOrg" | "confidence" | "matchedDomain">,
+  targetDomain?: string
+): boolean {
+  if (entity.confidence === "shields-list") return false;
+  if (entity.confidence === "cname-uncloaked") {
+    const lookupTarget = targetDomain ?? entity.matchedDomain ?? entity.entity;
+    return lookupEntityV3(lookupTarget) !== null;
+  }
+  return entity.confidence === "curated";
+}
+
 /** Whether a service category counts as a tracking/behavioral/ad/identity service. */
 export function isTrackingCategoryV3(category: ServiceCategoryV3): boolean {
   return isTrackingServiceCategoryV3(category);

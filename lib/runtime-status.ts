@@ -1,3 +1,6 @@
+import { existsSync, statSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { adblockEngineStatus, type AdblockEngineStatus } from "./adblock-engine";
 import { recordedBuildCommit } from "./build-provenance";
 import { scanAccessTokenConfigured } from "./access-control";
@@ -42,7 +45,11 @@ import {
   resolveScannerEgressRegion,
   SCANNER_EGRESS_REGION_ENV
 } from "./scanner-egress";
-import { resolveD1HttpConfigFromEnv } from "./v3/runtime/store-context";
+import {
+  resolveBlobStoreFromEnv,
+  resolveD1HttpConfigFromEnv,
+  resolveV3DataDir
+} from "./v3/runtime/store-context";
 import { createCloudflareD1HttpExecutorV3 } from "./v3/storage/report-index";
 
 // Backend-agnostic public projection: never exposes a filesystem path or an R2
@@ -277,16 +284,67 @@ export async function runtimeStatus(
 }
 
 async function checkV3IndexHealth(): Promise<{ healthy: boolean; warning?: string }> {
-  const d1Config = resolveD1HttpConfigFromEnv(process.env);
-  if (!d1Config) return { healthy: true };
+  // 1. Validate the selected v3 blob store configuration first (fails closed on
+  //    explicit backend=r2 or partial R2 credentials with missing fields).
   try {
-    const executor = createCloudflareD1HttpExecutorV3({ ...d1Config, timeoutMs: 5_000 });
-    await executor.first("SELECT 1 AS ok");
+    resolveBlobStoreFromEnv(process.env);
+  } catch {
+    return {
+      healthy: false,
+      warning: "The v3 report blob store is misconfigured and unavailable; new v3 scans cannot be persisted."
+    };
+  }
+
+  // 2. Probe the active v3 index backend (Cloudflare D1 HTTP or local SQLite).
+  const d1Config = resolveD1HttpConfigFromEnv(process.env);
+  if (d1Config) {
+    try {
+      const executor = createCloudflareD1HttpExecutorV3({ ...d1Config, timeoutMs: 5_000 });
+      await executor.first("SELECT 1 AS ok");
+      return { healthy: true };
+    } catch {
+      return {
+        healthy: false,
+        warning: "The v3 report index (Cloudflare D1) is unavailable; new v3 scans cannot be persisted."
+      };
+    }
+  }
+
+  const dataDir = resolveV3DataDir(process.env);
+  const dbPath = path.join(dataDir, "v3-index.sqlite");
+  try {
+    if (existsSync(dataDir) && !statSync(dataDir).isDirectory()) {
+      return {
+        healthy: false,
+        warning: "The local v3 report index directory is invalid; new v3 scans cannot be persisted."
+      };
+    }
+    if (!existsSync(dbPath)) {
+      return { healthy: true };
+    }
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const checkRow = db.prepare("PRAGMA quick_check(1)").get() as { quick_check?: string } | undefined;
+      if (!checkRow || String(checkRow.quick_check).toLowerCase() !== "ok") {
+        return {
+          healthy: false,
+          warning: "The local v3 report index (SQLite) failed integrity verification; new v3 scans cannot be persisted."
+        };
+      }
+      const hasReports = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'reports'")
+        .get() as { name?: string } | undefined;
+      if (hasReports?.name === "reports") {
+        db.prepare("SELECT report_id FROM reports LIMIT 1").get();
+      }
+    } finally {
+      db.close();
+    }
     return { healthy: true };
   } catch {
     return {
       healthy: false,
-      warning: "The v3 report index (Cloudflare D1) is unavailable; new v3 scans cannot be persisted."
+      warning: "The local v3 report index (SQLite) is unavailable or corrupted; new v3 scans cannot be persisted."
     };
   }
 }

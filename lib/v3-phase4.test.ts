@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { link, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -13,7 +14,16 @@ import {
 } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
 import { diffToSarifV3, reportToSarifV3 } from "./v3/cli/sarif";
-import { redactScanReportV3 } from "./v3/redaction";
+import {
+  BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES,
+  BROWSER_V3_SCAN_RESPONSE_MAX_BYTES
+} from "./report-resource-limits";
+import { ClientFileTooLargeError, readClientFileText } from "./client-file-policy";
+import { parseJsonTextWithPolicy } from "./client-fetch-policy";
+import { createCorpusQueryGuardV3 } from "./v3/corpus-query-guard";
+import { buildPhaseTimelineV3 } from "./v3/dev-mode";
+import { serializeV3ReportForDownload, toPublicScanReportV3 } from "./v3/public-report";
+import { redactScanReportV3, reportV3Digest } from "./v3/redaction";
 import {
   getV3RuntimeContext,
   loadServableReportV3,
@@ -22,7 +32,7 @@ import {
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION, type ScanSiteV3Deps } from "./v3/scanner";
 import { buildArmContextOptionsV3 } from "./v3/scanner/run-arm";
-import type { ScanReportV3 } from "./v3/schema";
+import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 import { assertPageMatchV3, assertPageNoMatchV3 } from "./v3-test-render";
 
 function makeFixtureReport(opts: {
@@ -1278,4 +1288,426 @@ test("sbl verify rejects missing nested structures that would crash summary or d
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("F11 and F12: verify rejects conflicting or canonical-hash manifests and malformed arm phase arrays", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f11-f12-"));
+  try {
+    const base = makeFixtureReport({
+      reportId: "20261210-f1100000000000000000000000000001",
+      domain: "verify-strict.example",
+      thirdPartyDomains: 2,
+      darkPatternScore: 0
+    });
+    const rawJson = `${JSON.stringify(base, null, 2)}\n`;
+    const reportPath = path.join(dir, `${base.reportId}.json`);
+    await writeFile(reportPath, rawJson, "utf8");
+    const rawSha = createHash("sha256").update(rawJson, "utf8").digest("hex");
+    const canonicalDigest = reportV3Digest(base);
+    assert.notEqual(rawSha, canonicalDigest, "pretty-printed JSON raw SHA must differ from canonical digest");
+
+    // 1. Valid manifest entry passes.
+    const validEntry = {
+      reportId: base.reportId,
+      canonicalDomain: base.canonicalDomain,
+      scannedAt: base.scannedAt,
+      file: `reports/${base.reportId}.json`,
+      sha256: rawSha,
+      bytes: Buffer.byteLength(rawJson, "utf8"),
+      reportDigest: canonicalDigest
+    };
+    const asManifest = (reports: unknown[]) => JSON.stringify({ schemaVersion: 1, reports });
+    const validVerify = verifyReportV3Json(rawJson, { manifestJson: asManifest([validEntry]) });
+    assert.equal(validVerify.ok, true, validVerify.issues.join("; "));
+    assert.equal(validVerify.manifestMatched, true);
+
+    // 2. Duplicate conflicting reportId entries in manifest must fail.
+    const dupVerify = verifyReportV3Json(rawJson, {
+      manifestJson: asManifest([validEntry, { ...validEntry, sha256: "f".repeat(64) }])
+    });
+    assert.equal(dupVerify.ok, false);
+    assert.equal(dupVerify.manifestMatched, false);
+    assert.ok(dupVerify.issues.some((i) => /duplicate entries/i.test(i)));
+
+    // 3. Manifest sha256 containing canonical digest instead of raw file SHA-256 must fail.
+    const canonicalAsRawVerify = verifyReportV3Json(rawJson, {
+      manifestJson: asManifest([{ ...validEntry, sha256: canonicalDigest }])
+    });
+    assert.equal(canonicalAsRawVerify.ok, false);
+    assert.equal(canonicalAsRawVerify.manifestMatched, false);
+
+    // 4. Manifest metadata mismatch (reportDigest, scannedAt, file) must fail.
+    const wrongDigestVerify = verifyReportV3Json(rawJson, {
+      manifestJson: asManifest([{ ...validEntry, reportDigest: "0".repeat(64) }])
+    });
+    assert.equal(wrongDigestVerify.ok, false);
+    const wrongScannedAtVerify = verifyReportV3Json(rawJson, {
+      manifestJson: asManifest([{ ...validEntry, scannedAt: "2026-12-01T00:00:00.000Z" }])
+    });
+    assert.equal(wrongScannedAtVerify.ok, false);
+
+    // 5. F12: phases: [null] must fail validateScanReportV3 and CLI sbl verify, while buildPhaseTimelineV3 stays crash-free.
+    const badPhase = structuredClone(base) as unknown as Record<string, unknown>;
+    (badPhase.leadArm as Record<string, unknown>).phases = [null];
+    const issues = validateScanReportV3(badPhase);
+    assert.ok(issues.some((i) => i.includes("leadArm.phases[0]")), `expected phases[0] issue, got ${JSON.stringify(issues)}`);
+
+    const badPhasePath = path.join(dir, "bad-phase.json");
+    await writeFile(badPhasePath, JSON.stringify(badPhase), "utf8");
+    let verifyOut = "";
+    assert.equal(
+      await runSblCli(["verify", badPhasePath, "--json"], {
+        stdout: (s) => {
+          verifyOut += s;
+        },
+        stderr: () => {}
+      }),
+      2
+    );
+    const parsedBad = JSON.parse(verifyOut) as { ok: boolean; issues: string[] };
+    assert.equal(parsedBad.ok, false);
+    assert.ok(parsedBad.issues.some((i) => i.includes("leadArm.phases[0]")));
+
+    // Defensive check on buildPhaseTimelineV3 with malformed phases
+    assert.doesNotThrow(() => buildPhaseTimelineV3((badPhase.leadArm as unknown) as ScanReportV3["leadArm"]));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key order, handles near-limit downloads, and keeps non-v3 capped at 8 MiB", async () => {
+  const makeMemFile = (text: string): Pick<File, "size" | "arrayBuffer"> => {
+    const bytes = new TextEncoder().encode(text);
+    return {
+      size: bytes.byteLength,
+      arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+    };
+  };
+
+  // Helper matching app/site-behavior-app.tsx's exact upload path (bounded strict parse, no header sniff).
+  const openUploadedReport = async (file: Pick<File, "size" | "arrayBuffer">): Promise<{ kind: "v3"; report: ScanReportV3 } | { kind: "other"; payload: unknown }> => {
+    const contents = await readClientFileText(file, {
+      label: "This report JSON",
+      maxBytes: BROWSER_V3_SCAN_RESPONSE_MAX_BYTES
+    });
+    const payload = parseJsonTextWithPolicy(contents, "This report JSON");
+    if (payload && typeof payload === "object" && (payload as { schemaVersion?: unknown }).schemaVersion === 3) {
+      const issues = validateScanReportV3(payload as ScanReportV3);
+      assert.deepEqual(issues, [], `valid v3 upload failed schema validation: ${issues.join("; ")}`);
+      return { kind: "v3", report: toPublicScanReportV3(payload as ScanReportV3) };
+    }
+    const utf8Bytes = Math.max(file.size, new TextEncoder().encode(contents).byteLength);
+    if (utf8Bytes > BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES) {
+      throw new ClientFileTooLargeError(utf8Bytes, BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES, "This report JSON");
+    }
+    return { kind: "other", payload };
+  };
+
+  // Build an actual ~11.6 MiB multi-arm v3 report AND a near-limit ~23 MiB compact report
+  // whose pretty-printed JSON exceeds 32 MiB.
+  const base = makeFixtureReport({
+    reportId: "20261210-f2200000000000000000000000000001",
+    domain: "large-import.example",
+    thirdPartyDomains: 2,
+    darkPatternScore: 0
+  });
+  const benignUrl = `https://cdn.large-import.example/${"segment/item/".repeat(20)}app.js`;
+  const makeArmReqs = (count: number, redirectHops: number): ScanReportV3["leadArm"]["network"] => {
+    const hops = Array.from({ length: redirectHops }, (_, h) => `https://hop${h}.large-import.example/${"r/seg/".repeat(18)}h.js`);
+    return Array.from({ length: count }, (_, i) => ({
+      id: i + 1,
+      phase: "passive-load" as const,
+      url: `${benignUrl}?idx=${i}`,
+      domain: "cdn.large-import.example",
+      registrableDomain: "large-import.example",
+      method: "GET",
+      resourceType: "script",
+      status: 200,
+      thirdParty: false,
+      protocol: "h2",
+      encodedBytes: 512,
+      startedAtMs: 10,
+      durationMs: 15,
+      redirectChain: hops,
+      responseHeaders: {},
+      requestHeaders: {},
+      entity: null,
+      shields: {
+        matched: false,
+        shouldBlockStandard: false,
+        shouldBlockAggressive: false,
+        blocked: false,
+        rule: null,
+        list: null,
+        exception: null,
+        redirect: null,
+        rewrittenUrl: null,
+        important: false
+      },
+      initiator: {
+        type: "script" as const,
+        scriptUrl: benignUrl,
+        scriptDomain: "cdn.large-import.example",
+        callStack: Array.from({ length: 4 }, (_, f) => ({
+          functionName: `fn_${f}`,
+          url: benignUrl,
+          domain: "cdn.large-import.example",
+          lineNumber: f + 1,
+          columnNumber: 4
+        }))
+      }
+    }));
+  };
+
+  // 1. ~11.6 MiB report: pretty-printed download stays under 32 MiB and reopens cleanly
+  //    even when schemaVersion is placed at the VERY END of the JSON object.
+  const midReport = structuredClone(base);
+  midReport.leadArm.network = makeArmReqs(1_000, 8);
+  midReport.comparisonArms = [
+    { ...structuredClone(midReport.leadArm), armId: "shields-standard" },
+    { ...structuredClone(midReport.leadArm), armId: "gpc" }
+  ];
+  const midDownload = serializeV3ReportForDownload(midReport);
+  const midBytes = Buffer.byteLength(midDownload, "utf8");
+  assert.ok(midBytes > BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES, `expected >8 MiB download, got ${midBytes}`);
+  assert.ok(midBytes < BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, `expected <32 MiB download, got ${midBytes}`);
+  // Re-serialize putting provenance and top-level schemaVersion LAST (far past 64 KiB) to prove key order is unrestricted.
+  const { schemaVersion, provenance, ...restMid } = midReport;
+  const lateKeyJson = JSON.stringify({ ...restMid, provenance, schemaVersion });
+  assert.ok(lateKeyJson.indexOf('"schemaVersion":3') > 65_536, "schemaVersion must appear after 64 KiB");
+  const openedLate = await openUploadedReport(makeMemFile(lateKeyJson));
+  assert.equal(openedLate.kind, "v3");
+  assert.equal(openedLate.report.reportId, midReport.reportId);
+
+  // 2. Near-limit report (~22-28 MiB compact, >32 MiB pretty-printed):
+  //    serializeV3ReportForDownload falls back to compact JSON <= 32 MiB so download -> reopen succeeds!
+  const nearLimit = structuredClone(base);
+  nearLimit.leadArm.network = makeArmReqs(1_300, 12);
+  nearLimit.comparisonArms = [
+    { ...structuredClone(nearLimit.leadArm), armId: "shields-standard" },
+    { ...structuredClone(nearLimit.leadArm), armId: "shields-aggressive" },
+    { ...structuredClone(nearLimit.leadArm), armId: "gpc" },
+    { ...structuredClone(nearLimit.leadArm), armId: "consent-reject" }
+  ];
+  const compactSize = Buffer.byteLength(`${JSON.stringify(nearLimit)}\n`, "utf8");
+  const prettySize = Buffer.byteLength(`${JSON.stringify(nearLimit, null, 2)}\n`, "utf8");
+  assert.ok(compactSize < BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, `compact size ${compactSize} should be <32 MiB`);
+  assert.ok(prettySize > BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, `pretty size ${prettySize} should exceed 32 MiB`);
+  const nearLimitDownload = serializeV3ReportForDownload(nearLimit);
+  assert.ok(
+    Buffer.byteLength(nearLimitDownload, "utf8") <= BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
+    "near-limit download must fit within browser reopen ceiling"
+  );
+  const openedNearLimit = await openUploadedReport(makeMemFile(nearLimitDownload));
+  assert.equal(openedNearLimit.kind, "v3");
+  assert.equal(openedNearLimit.report.reportId, nearLimit.reportId);
+
+  // 3. Non-v3 JSON > 8 MiB is still rejected at BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES.
+  const oversizedV2 = JSON.stringify({ schemaVersion: 2, padding: "x".repeat(BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES + 1024) });
+  await assert.rejects(() => openUploadedReport(makeMemFile(oversizedV2)), ClientFileTooLargeError);
+});
+
+test("F23: corpus query guard drops out-of-order pagination and stale post-scan refreshes", async () => {
+  const guard = createCorpusQueryGuardV3();
+
+  // 1. Out-of-order pagination: A2 starts -> filter switches to B -> B1 finishes -> A2 finishes late.
+  const listA = guard.beginList();
+  assert.equal(listA.isCurrent(), true);
+  listA.cleanup();
+
+  const pageA2 = guard.beginLoadMore();
+  assert.equal(pageA2.isCurrent(), true);
+  assert.equal(pageA2.signal.aborted, false);
+
+  const listB = guard.beginList();
+  assert.equal(pageA2.signal.aborted, true, "switching filter to B must abort in-flight page A2");
+  assert.equal(pageA2.isCurrent(), false, "late page A2 response must not be treated as current");
+  assert.equal(listB.isCurrent(), true);
+  pageA2.cleanup();
+  listB.cleanup();
+
+  // 2. Out-of-order post-scan refresh: post-scan refresh starts -> user changes filter to C -> C finishes -> refresh finishes late.
+  const postScanRefresh = guard.beginList();
+  assert.equal(postScanRefresh.isCurrent(), true);
+  const listC = guard.beginList();
+  assert.equal(postScanRefresh.signal.aborted, true, "filter change C must abort in-flight post-scan refresh");
+  assert.equal(postScanRefresh.isCurrent(), false, "late post-scan refresh must not overwrite filter C");
+  assert.equal(listC.isCurrent(), true);
+  postScanRefresh.cleanup();
+  listC.cleanup();
+
+  // 3. Verify both corpus UI components wire createCorpusQueryGuardV3 into list & loadMore fetches.
+  const explorerSrc = await readFile(path.join(process.cwd(), "app/_components/v3/CorpusExplorerV3.tsx"), "utf8");
+  const deepSrc = await readFile(path.join(process.cwd(), "app/_components/v3/DeepCorpusSection.tsx"), "utf8");
+  for (const [name, src] of [
+    ["CorpusExplorerV3.tsx", explorerSrc],
+    ["DeepCorpusSection.tsx", deepSrc]
+  ]) {
+    assert.match(src, /createCorpusQueryGuardV3/, `${name} must use createCorpusQueryGuardV3`);
+    assert.match(src, /beginList\(/, `${name} must guard list/refresh requests`);
+    assert.match(src, /beginLoadMore\(\)/, `${name} must guard pagination requests`);
+  }
+});
+
+test("F24: action.yml removes stale SARIF on operational failure, preserves fresh SARIF on exits 2/3, and blocks path collisions", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f24-action-"));
+  const fakeActionDir = path.join(dir, "action");
+  const workDir = path.join(dir, "work");
+  await mkdir(path.join(fakeActionDir, "bin"), { recursive: true });
+  await mkdir(workDir, { recursive: true });
+
+  // Extract the exact bash script of the `id: scan` step from action.yml.
+  const actionYml = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
+  const runIdx = actionYml.indexOf("      run: |\n", actionYml.indexOf("id: scan"));
+  assert.ok(runIdx > 0, "expected run script in action.yml scan step");
+  const scanScript = actionYml
+    .slice(runIdx + "      run: |\n".length)
+    .split("\n")
+    .map((line) => (line.startsWith("        ") ? line.slice(8) : line))
+    .join("\n");
+
+  // Fake sbl.mjs driven by FAKE_SBL_MODE env var:
+  //   pass (0), policy (2), insufficient (3), error (1)
+  await writeFile(
+    path.join(fakeActionDir, "bin", "sbl.mjs"),
+    `
+import fs from "node:fs";
+const args = process.argv.slice(2);
+const cmd = args[0];
+const flag = (name) => {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : null;
+};
+if (cmd === "scan") {
+  const mode = process.env.FAKE_SBL_MODE || "pass";
+  if (mode === "error") {
+    console.error("Invalid --device value: bogus");
+    process.exit(1);
+  }
+  const sarifOut = flag("--output");
+  const reportOut = flag("--save-report");
+  if (sarifOut) fs.writeFileSync(sarifOut, JSON.stringify({ run: mode }) + "\\n");
+  if (reportOut) fs.writeFileSync(reportOut, JSON.stringify({ report: mode }) + "\\n");
+  process.exit(mode === "policy" ? 2 : mode === "insufficient" ? 3 : 0);
+}
+if (cmd === "diff" || cmd === "summary") {
+  console.log(cmd === "diff" ? JSON.stringify({ comparability: { status: "comparable" } }) : "summary");
+  process.exit(0);
+}
+process.exit(0);
+`,
+    "utf8"
+  );
+
+  const runActionStep = async (opts: {
+    mode: "pass" | "policy" | "insufficient" | "error";
+    baseline?: string;
+    reportOut?: string;
+    sarifOut?: string;
+  }) => {
+    const ghOutput = path.join(dir, `gh-out-${Math.random().toString(16).slice(2)}`);
+    const ghSummary = path.join(dir, `gh-sum-${Math.random().toString(16).slice(2)}`);
+    await writeFile(ghOutput, "", "utf8");
+    await writeFile(ghSummary, "", "utf8");
+    const res = spawnSync("bash", ["-c", scanScript], {
+      cwd: workDir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        FAKE_SBL_MODE: opts.mode,
+        SBL_ACTION_PATH: fakeActionDir,
+        SBL_URL: "https://example.com",
+        SBL_DEVICE: "desktop",
+        SBL_REGION: "auto",
+        SBL_COMPARE: "",
+        SBL_BASELINE: opts.baseline ?? "",
+        SBL_FAIL_ON: "keystrokes,cname",
+        SBL_FAIL_ON_INSUFFICIENT: "true",
+        SBL_REPORT_OUT: opts.reportOut ?? "sbl-report.v3.json",
+        SBL_SARIF_OUT: opts.sarifOut ?? "sbl-results.sarif",
+        SBL_ALLOW_LOOPBACK: "false",
+        GITHUB_OUTPUT: ghOutput,
+        GITHUB_STEP_SUMMARY: ghSummary
+      }
+    });
+    const outputs = Object.fromEntries(
+      (await readFile(ghOutput, "utf8"))
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          const idx = line.indexOf("=");
+          return [line.slice(0, idx), line.slice(idx + 1)];
+        })
+    );
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr, outputs };
+  };
+
+  try {
+    const sarifFile = path.join(workDir, "sbl-results.sarif");
+    const reportFile = path.join(workDir, "sbl-report.v3.json");
+
+    // 1. Policy exit 2 preserves fresh SARIF and report outputs.
+    const r2 = await runActionStep({ mode: "policy" });
+    assert.equal(r2.status, 2);
+    assert.equal(r2.outputs.outcome, "policy-violation");
+    assert.equal(r2.outputs.sarif_path, "sbl-results.sarif");
+    assert.equal(r2.outputs.report_path, "sbl-report.v3.json");
+    assert.equal(JSON.parse(await readFile(sarifFile, "utf8")).run, "policy");
+
+    // 2. Insufficient-evidence exit 3 preserves fresh SARIF and report outputs.
+    const r3 = await runActionStep({ mode: "insufficient" });
+    assert.equal(r3.status, 3);
+    assert.equal(r3.outputs.outcome, "insufficient-evidence");
+    assert.equal(r3.outputs.sarif_path, "sbl-results.sarif");
+    assert.equal(JSON.parse(await readFile(sarifFile, "utf8")).run, "insufficient");
+
+    // 3. Operational failure exit 1 in the SAME workspace removes stale SARIF + report and emits empty output paths.
+    const rErr = await runActionStep({ mode: "error" });
+    assert.equal(rErr.status, 1);
+    assert.equal(rErr.outputs.outcome, "error");
+    assert.equal(rErr.outputs.sarif_path, "");
+    assert.equal(rErr.outputs.report_path, "");
+    assert.equal(existsSync(sarifFile), false, "stale SARIF must be removed on operational failure");
+    assert.equal(existsSync(reportFile), false, "stale report JSON must be removed on operational failure");
+
+    // 4. Path collision between baseline and sarif-output fails without deleting baseline.
+    const baselineFile = path.join(workDir, "baseline.json");
+    await writeFile(baselineFile, '{"baseline":true}\n', "utf8");
+    const rColl = await runActionStep({ mode: "pass", baseline: "baseline.json", sarifOut: "baseline.json" });
+    assert.equal(rColl.status, 1);
+    assert.equal(rColl.outputs.sarif_path, "");
+    assert.equal(existsSync(baselineFile), true, "baseline must never be deleted on path collision");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("documented V1 typing diff rule compares leak counts while --fail-on keystrokes catches any recipient", () => {
+  const baseline = makeFixtureReport({
+    reportId: "20261210-f24a0000000000000000000000000001",
+    domain: "typing-swap.example",
+    thirdPartyDomains: 2,
+    darkPatternScore: 0,
+    keystrokeLeaks: 1
+  });
+  const current = makeFixtureReport({
+    reportId: "20261210-f24b0000000000000000000000000002",
+    domain: "typing-swap.example",
+    thirdPartyDomains: 2,
+    darkPatternScore: 0,
+    keystrokeLeaks: 1
+  });
+  baseline.leadArm.keystrokes.leaks[0].domain = "evil-a.example";
+  current.leadArm.keystrokes.leaks[0].domain = "evil-b.example";
+
+  // Count-only V1 diff rule: 1 -> 1 produces 0 count regression.
+  const diff = diffScanReportsV3(baseline, current);
+  assert.equal(diff.metrics.keystrokeLeaksDelta, 0);
+  assert.equal(diff.regressions.some((r) => r.kind === "new-keystroke-leak"), false);
+
+  // Pairing --fail-on keystrokes catches the transmission directly.
+  const violations = evaluateFailOnRulesV3(current, diff, ["keystrokes"]);
+  assert.equal(violations.length, 1);
+  assert.equal(violations[0].rule, "keystrokes");
 });

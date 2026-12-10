@@ -8,7 +8,11 @@ import { CASES, LIMITATIONS, createQualificationOrigin, referenceProblems, quali
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 const serialize = (value) => `${JSON.stringify(value, null, 2)}\n`;
 
-/** No release approval is generated here. Failures and independent receipts survive. */
+/**
+ * Controlled reference capture for the historical ScanReport v2/r2 pipeline
+ * (not live ScanReport v3). No release approval is generated here. Failures
+ * and independent receipts survive.
+ */
 export async function acquireQualification({ outputDir, buildCommit, runtime, progress = () => {} }) {
   await mkdir(outputDir); // Create-only: an earlier attempt can never be overwritten.
   const { server, events, setArm } = createQualificationOrigin();
@@ -23,7 +27,7 @@ export async function acquireQualification({ outputDir, buildCommit, runtime, pr
   };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
-  const ledger = { schemaVersion: 1, artifactKind: "site-behavior-v1-qualification-capture", candidateCommit: buildCommit,
+  const ledger = { schemaVersion: 1, artifactKind: "site-behavior-v1-qualification-capture", reportContract: "v2/r2", candidateCommit: buildCommit,
     startedAt: new Date().toISOString(), completedAt: null, limitations: LIMITATIONS,
     approval: "pending-human-review", cases: [] };
   const write = (relative, value) => writeFile(path.join(outputDir, relative), serialize(value), { flag: "wx" });

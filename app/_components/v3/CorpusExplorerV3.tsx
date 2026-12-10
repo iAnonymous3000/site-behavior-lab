@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   LIVE_SCAN_API_BASE,
   LIVE_SCAN_TURNSTILE_SITE_KEY,
@@ -18,6 +18,7 @@ import {
   type V3ScannerHealthSummary
 } from "@/lib/v3/client-urls";
 import { v3MaxComparisons } from "@/lib/v3/comparison-limits";
+import { createCorpusQueryGuardV3 } from "@/lib/v3/corpus-query-guard";
 import {
   filterStaticCorpusSnapshotV3,
   loadStaticCorpusSnapshotV3
@@ -149,9 +150,16 @@ export function CorpusExplorerV3({
     [q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
   );
 
+  const queryGuardRef = useRef<ReturnType<typeof createCorpusQueryGuardV3> | null>(null);
+  if (!queryGuardRef.current) {
+    queryGuardRef.current = createCorpusQueryGuardV3();
+  }
+
   const loadCorpusList = useCallback(
     async (signal?: AbortSignal) => {
+      const handle = queryGuardRef.current!.beginList(signal);
       setLoadingCorpus(true);
+      setLoadingMore(false);
       setCorpusError(null);
       setFallbackRows(null);
       try {
@@ -159,11 +167,11 @@ export function CorpusExplorerV3({
           const qs = buildCorpusQuery(0);
           const listResp = await fetch(
             resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE),
-            { signal }
+            { signal: handle.signal }
           );
           if (listResp.ok) {
             const d = (await listResp.json()) as { items?: IndexedReportRowV3[]; total?: number };
-            if (!signal?.aborted) {
+            if (handle.isCurrent()) {
               setItems(d.items ?? []);
               setTotal(d.total ?? 0);
             }
@@ -173,9 +181,9 @@ export function CorpusExplorerV3({
           if (err instanceof DOMException && err.name === "AbortError") return;
         }
 
-        if (signal?.aborted) return;
+        if (!handle.isCurrent()) return;
         const fallback = await loadStaticCorpusSnapshotV3(STATIC_BASE_PATH);
-        if (signal?.aborted) return;
+        if (!handle.isCurrent()) return;
         if (fallback) {
           const filtered = filterStaticCorpusSnapshotV3(fallback, {
             q,
@@ -197,7 +205,8 @@ export function CorpusExplorerV3({
           setCorpusError("Corpus index API is unavailable on this surface.");
         }
       } finally {
-        if (!signal?.aborted) setLoadingCorpus(false);
+        handle.cleanup();
+        if (handle.isCurrent()) setLoadingCorpus(false);
       }
     },
     [buildCorpusQuery, q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
@@ -209,29 +218,43 @@ export function CorpusExplorerV3({
       setItems(fallbackRows.slice(0, items.length + 50));
       return;
     }
+    const handle = queryGuardRef.current!.beginLoadMore();
     setLoadingMore(true);
     try {
       const qs = buildCorpusQuery(items.length);
       const listResp = await fetch(
-        resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE)
+        resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE),
+        { signal: handle.signal }
       );
+      if (!handle.isCurrent()) return;
       if (!listResp.ok) {
         setCorpusError("Could not load additional corpus rows.");
         return;
       }
       const d = (await listResp.json()) as { items?: IndexedReportRowV3[]; total?: number };
+      if (!handle.isCurrent()) return;
       const incoming = d.items ?? [];
       setItems((prev) => {
         const seen = new Set(prev.map((row) => row.reportId));
         return [...prev, ...incoming.filter((row) => !seen.has(row.reportId))];
       });
       if (typeof d.total === "number") setTotal(d.total);
-    } catch {
-      setCorpusError("Could not load additional corpus rows.");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (handle.isCurrent()) {
+        setCorpusError("Could not load additional corpus rows.");
+      }
     } finally {
-      setLoadingMore(false);
+      handle.cleanup();
+      if (handle.isCurrent()) setLoadingMore(false);
     }
   }, [buildCorpusQuery, fallbackRows, items.length, loadingMore, total]);
+
+  useEffect(() => {
+    return () => {
+      queryGuardRef.current?.abortAll();
+    };
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();

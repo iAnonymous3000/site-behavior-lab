@@ -381,11 +381,12 @@ test("a failure before the deadline, or after the caller's own abort, keeps its 
   assert.equal(toPublicError(ordinary).status, 500);
 
   // A client that went away is not told its scan timed out, even when the
-  // deadline also fires before the arms give up.
+  // deadline also fires before the arms give up; stalled context creation now
+  // aborts promptly instead of waiting for browser.newContext to settle.
   const caller = new AbortController();
   setTimeout(() => caller.abort(new Error("client disconnected")), 2);
   const aborted = await scanFailure({ scanDeadlineMs: 10, failAfterMs: 50, signal: caller.signal });
-  assert.match(String((aborted as Error).message), /Target page, context or browser has been closed/);
+  assert.match(String((aborted as Error).message), /Scan arm aborted by caller/);
   assert.equal(toPublicError(aborted).status, 500);
 });
 

@@ -198,6 +198,11 @@ export async function loadReportV3(store: BlobStoreV3, reportId: string): Promis
   if (issues.length > 0) {
     throw new Error(`Stored ScanReportV3 ${reportId} failed validation: ${issues.join("; ")}`);
   }
+  if (parsed.reportId !== reportId) {
+    throw new Error(
+      `Stored ScanReportV3 ${reportId} payload mismatch (contains ${parsed.reportId}).`
+    );
+  }
   return parsed;
 }
 
@@ -639,11 +644,96 @@ export function createReadOnlySeedBlobStoreV3(seedV3Dir: string): BlobStoreV3 {
   };
 }
 
+export const SEED_MANIFEST_WATERMARK_BLOB_KEY_V3 = "v3/meta/seed-manifest-watermark.json";
+
+export type SharedSeedManifestWatermarkV3 = {
+  schemaVersion: 1;
+  effectiveAt: string;
+  manifestReportIds: string[];
+};
+
+/**
+ * Read the shared seed-manifest generation watermark stored in primary object
+ * storage (`v3/meta/seed-manifest-watermark.json`). Returns null when absent,
+ * malformed, or unreadable during a transient storage outage.
+ */
+export async function readSharedSeedWatermarkV3(
+  store: Pick<BlobStoreV3, "getJson">
+): Promise<SharedSeedManifestWatermarkV3 | null> {
+  try {
+    const raw = await store.getJson(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SharedSeedManifestWatermarkV3>;
+    if (
+      !parsed ||
+      parsed.schemaVersion !== 1 ||
+      typeof parsed.effectiveAt !== "string" ||
+      !Number.isFinite(Date.parse(parsed.effectiveAt)) ||
+      !Array.isArray(parsed.manifestReportIds) ||
+      !parsed.manifestReportIds.every((id) => typeof id === "string")
+    ) {
+      return null;
+    }
+    return {
+      schemaVersion: 1,
+      effectiveAt: new Date(Date.parse(parsed.effectiveAt)).toISOString(),
+      manifestReportIds: [...parsed.manifestReportIds]
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Monotonically advance the shared seed-manifest generation watermark in
+ * primary object storage so independent runtime instances with separate local
+ * SQLite indexes cannot reinstate or serve retired seed bundles.
+ */
+export async function writeSharedSeedWatermarkV3(
+  store: Pick<BlobStoreV3, "getJson" | "putJson">,
+  effectiveAtIso: string,
+  manifestReportIds: readonly string[]
+): Promise<boolean> {
+  const nextMs = Date.parse(effectiveAtIso);
+  if (!Number.isFinite(nextMs)) return false;
+  const normalizedIso = new Date(nextMs).toISOString();
+  const sortedIds = [...new Set(manifestReportIds)].sort();
+  const existing = await readSharedSeedWatermarkV3(store);
+  if (existing) {
+    const existingMs = Date.parse(existing.effectiveAt);
+    if (existingMs > nextMs) return false;
+    if (
+      existingMs === nextMs &&
+      existing.manifestReportIds.length === sortedIds.length &&
+      existing.manifestReportIds.every((id, idx) => id === sortedIds[idx])
+    ) {
+      return false;
+    }
+  }
+  try {
+    await store.putJson(
+      SEED_MANIFEST_WATERMARK_BLOB_KEY_V3,
+      JSON.stringify({
+        schemaVersion: 1,
+        effectiveAt: normalizedIso,
+        manifestReportIds: sortedIds
+      })
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Layered blob store: all mutations go strictly to `primary` (R2 or writable FS),
  * while reads check `primary` first and fall back to `fallbackReadOnly` (committed seed files).
  */
-export function createLayeredBlobStoreV3(primary: BlobStoreV3, fallbackReadOnly: BlobStoreV3): BlobStoreV3 {
+export function createLayeredBlobStoreV3(
+  primary: BlobStoreV3,
+  fallbackReadOnly: BlobStoreV3,
+  options?: { shouldSuppressFallback?: (key: string) => Promise<boolean> }
+): BlobStoreV3 {
   return {
     async putJson(key, body) {
       await primary.putJson(key, body);
@@ -651,6 +741,10 @@ export function createLayeredBlobStoreV3(primary: BlobStoreV3, fallbackReadOnly:
     async getJson(key) {
       const primaryHit = await primary.getJson(key);
       if (primaryHit !== null) return primaryHit;
+      if (options?.shouldSuppressFallback) {
+        const suppressed = await options.shouldSuppressFallback(key).catch(() => false);
+        if (suppressed) return null;
+      }
       return fallbackReadOnly.getJson(key);
     },
     async putBinary(key, bytes, contentType) {

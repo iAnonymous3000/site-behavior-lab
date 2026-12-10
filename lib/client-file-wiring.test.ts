@@ -5,6 +5,7 @@ import test from "node:test";
 import { PAGEGRAPH_R2_MAX_ARTIFACT_BYTES } from "./pagegraph-parser";
 import {
   BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES,
+  BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
   SERVER_STORED_REPORT_JSON_MAX_BYTES
 } from "./report-resource-limits";
 import {
@@ -32,7 +33,8 @@ test("all browser upload allocations use the bounded file policy", () => {
     assert.doesNotMatch(contents, /\.arrayBuffer\s*\(/, `${file} reads an upload outside the bounded policy`);
   }
 
-  assert.match(app, /readClientFileText\(file,[\s\S]*maxBytes: BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES,[\s\S]*signal/);
+  assert.match(app, /readClientFileText\(file,[\s\S]*maxBytes: BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,[\s\S]*signal/);
+  assert.match(app, /if \(utf8Bytes > BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES\)/);
   assert.match(comparison, /readCompareUpload\(file, slot, signal\)/);
   assert.match(comparison, /readClientFileText\(file,[\s\S]*maxBytes: BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES,[\s\S]*signal/);
   assert.match(pageGraph, /readClientFileArrayBuffer\(selection\.graphml,[\s\S]*MAX_PAGEGRAPH_UPLOAD_BYTES/);
@@ -42,8 +44,10 @@ test("all browser upload allocations use the bounded file policy", () => {
 test("report and PageGraph picker caps match their downstream parser limits", () => {
   const picker = source("app/_components/file-upload-button.tsx");
   assert.match(picker, /MAX_UPLOAD_BYTES = BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES/);
+  assert.match(picker, /MAX_V3_REPORT_UPLOAD_BYTES = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES/);
   assert.match(picker, /assertClientFileReadable\(file/);
   assert.equal(BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES, 8 * 1024 * 1024);
+  assert.equal(BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, 32 * 1024 * 1024);
   assert.equal(SERVER_STORED_REPORT_JSON_MAX_BYTES, 32 * 1024 * 1024);
   assert.equal(MAX_PAGEGRAPH_UPLOAD_BYTES, 16 * 1024 * 1024);
   assert.equal(PAGEGRAPH_R2_MAX_ARTIFACT_BYTES, 32 * 1024 * 1024);

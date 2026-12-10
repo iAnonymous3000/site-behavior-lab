@@ -8,7 +8,7 @@
  * probe coverage.
  */
 
-import { extractAllArmEntitiesV3 } from "../scanner/summary";
+import { extractAllArmEntitiesV3, recomputeContactedNetworkCountsV3 } from "../scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
@@ -21,6 +21,7 @@ import {
   isElevatedFingerprintDetectionV3,
   isPreV31ScannerVersionV3,
   isPreV32ScannerVersionV3,
+  isPreV34ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
   type DiffComparabilityV3,
@@ -337,20 +338,27 @@ export function evaluateDiffComparabilityV3(
   const listAttributionChanged = filterListsChanged || prevListsUnavailable || currListsUnavailable;
   const shieldsOnLeadArm =
     prevArm.conditions.shieldsMode !== "off" || currArm.conditions.shieldsMode !== "off";
-  const shieldsListEntitiesReasons: string[] = [];
+  const shieldsBlockingModeReasons: string[] = [];
   if (shieldsOnLeadArm) {
     if (prevListsUnavailable || currListsUnavailable) {
-      shieldsListEntitiesReasons.push(
-        "Insufficient evidence for entities: Brave Shields was enabled in a visit while Brave Shields filter-list matching was unavailable, so blocked requests could differ."
+      shieldsBlockingModeReasons.push(
+        "Insufficient evidence for Brave Shields blocking comparisons: Brave Shields was enabled in a visit while Brave Shields filter-list matching was unavailable, so blocked requests could differ."
       );
     } else if (filterListsChanged) {
-      shieldsListEntitiesReasons.push(
+      shieldsBlockingModeReasons.push(
         "Not comparable: Brave Shields was enabled in a visit and the Brave Shields filter lists changed between visits, so blocked requests could differ."
       );
     }
   }
+  const shieldsListEntitiesReasons: string[] = [...shieldsBlockingModeReasons];
   const prevEntitiesWithoutRequests = prevArm.network.length === 0 && prevArm.summary.topEntities.length > 0;
   const currEntitiesWithoutRequests = currArm.network.length === 0 && currArm.summary.topEntities.length > 0;
+  const prevHasStoredNetwork = prevArm.network.length > 0 || prevArm.summary.totalRequests === 0;
+  const currHasStoredNetwork = currArm.network.length > 0 || currArm.summary.totalRequests === 0;
+  const unverifiedNetworkRuleDriftReason =
+    (!prevHasStoredNetwork || !currHasStoredNetwork) && networkCountingRuleMayDifferV3(previous, current)
+      ? "Insufficient evidence for network capture: at least one pre-sbl-v3.4.0 visit omitted stored request records across different scanner builds, so third-party domain counts cannot be recomputed under one rule."
+      : null;
   if (listAttributionChanged && (prevEntitiesWithoutRequests || currEntitiesWithoutRequests)) {
     const visitsWithoutRequests =
       prevEntitiesWithoutRequests && currEntitiesWithoutRequests
@@ -404,6 +412,7 @@ export function evaluateDiffComparabilityV3(
       ...evaluateProbePair("CNAME uncloaking", prevArm.probes.cname, currArm.probes.cname)
     ],
     beacons: [
+      ...shieldsBlockingModeReasons,
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
       ...evaluateProbePair("beacons", prevArm.probes.beacons, currArm.probes.beacons),
@@ -428,11 +437,14 @@ export function evaluateDiffComparabilityV3(
           : [])
       ],
     network: [
+      ...shieldsBlockingModeReasons,
+      ...(unverifiedNetworkRuleDriftReason ? [unverifiedNetworkRuleDriftReason] : []),
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
       ...evaluateProbePair("network", prevArm.probes.network, currArm.probes.network)
     ],
     cookies: [
+      ...shieldsBlockingModeReasons,
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
       ...evaluateProbePair("cookies", prevArm.probes.cookies, currArm.probes.cookies)
@@ -495,6 +507,18 @@ export function evaluateDiffComparabilityV3(
     families,
     insufficientEvidence
   };
+}
+
+function networkCountingRuleMayDifferV3(previous: ScanReportV3, current: ScanReportV3): boolean {
+  const anyPreV34 =
+    isPreV34ScannerVersionV3(previous.provenance.scannerVersion) ||
+    isPreV34ScannerVersionV3(current.provenance.scannerVersion);
+  if (!anyPreV34) return false;
+  if (previous.provenance.scannerVersion !== current.provenance.scannerVersion) return true;
+  const prevCommit = previous.provenance.buildCommit?.trim() ?? "";
+  const currCommit = current.provenance.buildCommit?.trim() ?? "";
+  if (!prevCommit || !currCommit || prevCommit === "unknown" || currCommit === "unknown") return true;
+  return prevCommit !== currCommit;
 }
 
 export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3): TemporalReportDiffV3 {
@@ -561,6 +585,10 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
   const regressions: WatchRegressionAlertV3[] = [];
   const improvements: string[] = [];
 
+  // V1 typing-test regression rule: compares total pre-submission transmission
+  // counts (count-only rule). A recipient change at an unchanged count (e.g. 1 -> 1)
+  // is not emitted as a count regression; enforce `--fail-on keystrokes` to gate
+  // on any pre-submission transmission regardless of baseline count.
   if (comparability.families.keystrokes.status === "comparable") {
     if (currS.keystrokeLeaksCount > prevS.keystrokeLeaksCount) {
       regressions.push({
@@ -638,13 +666,32 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
     }
   }
 
-  const tpDelta = currS.thirdPartyDomains - prevS.thirdPartyDomains;
+  const bothHaveStoredNetwork =
+    (previous.leadArm.network.length > 0 || prevS.totalRequests === 0) &&
+    (current.leadArm.network.length > 0 || currS.totalRequests === 0);
+  const recomputeNetwork = bothHaveStoredNetwork && networkCountingRuleMayDifferV3(previous, current);
+  const prevNetCounts = recomputeNetwork
+    ? recomputeContactedNetworkCountsV3(previous.leadArm.network, prevSiteDomain)
+    : {
+        totalRequests: prevS.totalRequests,
+        thirdPartyRequests: prevS.thirdPartyRequests,
+        thirdPartyDomains: prevS.thirdPartyDomains
+      };
+  const currNetCounts = recomputeNetwork
+    ? recomputeContactedNetworkCountsV3(current.leadArm.network, currSiteDomain)
+    : {
+        totalRequests: currS.totalRequests,
+        thirdPartyRequests: currS.thirdPartyRequests,
+        thirdPartyDomains: currS.thirdPartyDomains
+      };
+
+  const tpDelta = currNetCounts.thirdPartyDomains - prevNetCounts.thirdPartyDomains;
   if (comparability.families.network.status === "comparable") {
-    if (tpDelta >= 5 || (prevS.thirdPartyDomains > 0 && tpDelta / prevS.thirdPartyDomains >= 0.25 && tpDelta >= 3)) {
+    if (tpDelta >= 5 || (prevNetCounts.thirdPartyDomains > 0 && tpDelta / prevNetCounts.thirdPartyDomains >= 0.25 && tpDelta >= 3)) {
       regressions.push({
         kind: "third-party-domain-spike",
         severity: "medium",
-        title: `Third-party domain count jumped by +${tpDelta} (${prevS.thirdPartyDomains} -> ${currS.thirdPartyDomains})`,
+        title: `Third-party domain count jumped by +${tpDelta} (${prevNetCounts.thirdPartyDomains} -> ${currNetCounts.thirdPartyDomains})`,
         detail:
           comparability.families.entities.status === "comparable" && entitiesAdded.length > 0
             ? `Newly observed entities: ${entitiesAdded.slice(0, 6).join(", ")}.`
@@ -652,7 +699,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       });
     } else if (tpDelta <= -3) {
       improvements.push(
-        `Third-party domains reduced from ${prevS.thirdPartyDomains} to ${currS.thirdPartyDomains}.`
+        `Third-party domains reduced from ${prevNetCounts.thirdPartyDomains} to ${currNetCounts.thirdPartyDomains}.`
       );
     }
   }
@@ -691,8 +738,8 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
     canonicalDomain: current.canonicalDomain,
     comparability,
     metrics: {
-      totalRequestsDelta: currS.totalRequests - prevS.totalRequests,
-      thirdPartyRequestsDelta: currS.thirdPartyRequests - prevS.thirdPartyRequests,
+      totalRequestsDelta: currNetCounts.totalRequests - prevNetCounts.totalRequests,
+      thirdPartyRequestsDelta: currNetCounts.thirdPartyRequests - prevNetCounts.thirdPartyRequests,
       thirdPartyDomainsDelta: tpDelta,
       cookiesDelta: currS.cookiesTotal - prevS.cookiesTotal,
       longLivedCookiesDelta: currS.longLivedCookies - prevS.longLivedCookies,

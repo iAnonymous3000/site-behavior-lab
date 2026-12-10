@@ -9,7 +9,13 @@
  * fields and stored titles are never exposed while stored bytes stay untouched.
  */
 
-import { buildReportHighlightsV3, countThirdPartyTrackingRequestsV3 } from "./scanner/summary";
+import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
+import {
+  areArmComparisonFamiliesComparableV3,
+  buildReportHighlightsV3,
+  countIdentifiedParentOrgsV3,
+  countThirdPartyTrackingRequestsV3
+} from "./scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
@@ -42,6 +48,7 @@ function sanitizeSummary(
   summary: ArmSummaryV3,
   derived: {
     trackingRequests: number;
+    distinctParentOrgs: number;
     serverSideTaggingEndpoints: number;
     cnameCloaksCount: number;
     fingerprintKindsCount: number;
@@ -57,7 +64,7 @@ function sanitizeSummary(
     shieldsBlockedStandard: summary.shieldsBlockedStandard,
     shieldsBlockedAggressive: summary.shieldsBlockedAggressive,
     distinctEntities: summary.distinctEntities,
-    distinctParentOrgs: summary.distinctParentOrgs,
+    distinctParentOrgs: derived.distinctParentOrgs,
     cookiesTotal: summary.cookiesTotal,
     thirdPartyCookies: summary.thirdPartyCookies,
     longLivedCookies: summary.longLivedCookies,
@@ -197,8 +204,16 @@ function sanitizeArm(
     summary: sanitizeSummary(arm.summary, {
       trackingRequests:
         arm.network.length > 0
-          ? countThirdPartyTrackingRequestsV3(arm.network)
+          ? countThirdPartyTrackingRequestsV3(arm.network, siteDomain)
           : arm.summary.trackingRequests,
+      distinctParentOrgs:
+        arm.network.length > 0 || arm.cnameCloaks.length > 0
+          ? countIdentifiedParentOrgsV3({
+              network: arm.network,
+              cnameCloaks: filteredCnameCloaks,
+              firstPartyDomain: siteDomain
+            })
+          : arm.summary.distinctParentOrgs,
       serverSideTaggingEndpoints: projectedBeacons.filter((b) => b.serverSideTagging).length,
       cnameCloaksCount: filteredCnameCloaks.length,
       fingerprintKindsCount: olderScanner ? 0 : countElevatedFingerprintKindsV3(arm.fingerprinting),
@@ -215,10 +230,15 @@ function sanitizeComparison(
 ): ComparisonDeltaV3 {
   const baseline = armById.get(delta.baselineArmId);
   const variant = armById.get(delta.variantArmId);
-  const cookiesComparable =
+  const comparable =
     baseline && variant
-      ? baseline.probes.cookies.status === "complete" && variant.probes.cookies.status === "complete"
-      : delta.cookiesDelta !== null;
+      ? areArmComparisonFamiliesComparableV3(baseline, variant)
+      : {
+          cookies: delta.cookiesDelta !== null,
+          beacons: delta.beaconsDelta !== null,
+          fingerprinting: delta.fingerprintKindsDelta !== null,
+          keystrokes: delta.keystrokeLeaksDelta !== null
+        };
   return {
     baselineArmId: delta.baselineArmId,
     variantArmId: delta.variantArmId,
@@ -226,10 +246,10 @@ function sanitizeComparison(
     requestsDelta: delta.requestsDelta,
     thirdPartyRequestsDelta: delta.thirdPartyRequestsDelta,
     thirdPartyDomainsDelta: delta.thirdPartyDomainsDelta,
-    cookiesDelta: cookiesComparable ? delta.cookiesDelta : null,
-    beaconsDelta: delta.beaconsDelta,
-    fingerprintKindsDelta: olderScanner ? 0 : delta.fingerprintKindsDelta,
-    keystrokeLeaksDelta: typingWithheld ? 0 : delta.keystrokeLeaksDelta,
+    cookiesDelta: comparable.cookies ? delta.cookiesDelta : null,
+    beaconsDelta: comparable.beacons ? delta.beaconsDelta : null,
+    fingerprintKindsDelta: olderScanner || !comparable.fingerprinting ? null : delta.fingerprintKindsDelta,
+    keystrokeLeaksDelta: typingWithheld || !comparable.keystrokes ? null : delta.keystrokeLeaksDelta,
     entitiesRemoved: [...delta.entitiesRemoved],
     entitiesAdded: [...delta.entitiesAdded],
     shieldsBlockedCount: delta.shieldsBlockedCount
@@ -277,4 +297,21 @@ export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
     comparisons,
     highlights: buildReportHighlightsV3(leadArm, report.canonicalDomain)
   };
+}
+
+/**
+ * Serialize a `ScanReportV3` for local browser JSON download. Pretty-prints
+ * when the resulting UTF-8 bytes stay within the browser's reopen ceiling
+ * (`BROWSER_V3_SCAN_RESPONSE_MAX_BYTES`), and falls back to compact JSON when
+ * pretty-printing would expand a valid near-limit report past that ceiling.
+ */
+export function serializeV3ReportForDownload(
+  report: ScanReportV3,
+  maxBytes = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES
+): string {
+  const pretty = `${JSON.stringify(report, null, 2)}\n`;
+  if (new TextEncoder().encode(pretty).byteLength <= maxBytes) {
+    return pretty;
+  }
+  return `${JSON.stringify(report)}\n`;
 }
