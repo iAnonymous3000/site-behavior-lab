@@ -17,13 +17,14 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import path from "node:path";
 import { AwsClient } from "aws4fetch";
 import { readDurableScanJobInternalResponseBytes } from "../../durable-scan-job-internal-response";
+import { SERVER_STORED_REPORT_JSON_MAX_BYTES } from "../../report-resource-limits";
 import { redactScanReportV3, reportV3Digest } from "../redaction";
 import { PDF_RENDERER_VERSIONS_EVER_USED_V3, PDF_RENDERER_VERSION_V3 } from "../pdf-renderer-version";
 import { validateScanReportV3, type ScanReportV3 } from "../schema";
 
 const R2_FETCH_TIMEOUT_MS = 10_000;
 const R2_CONTROL_RESPONSE_MAX_BYTES = 64 * 1024;
-const R2_BLOB_JSON_MAX_BYTES = 24 * 1024 * 1024;
+export const R2_BLOB_JSON_MAX_BYTES = SERVER_STORED_REPORT_JSON_MAX_BYTES;
 const R2_BLOB_BINARY_MAX_BYTES = 24 * 1024 * 1024;
 const R2_RETRY_DELAYS_MS = [250];
 const R2_RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
@@ -53,6 +54,22 @@ export const V3_REPORT_ID_RE = /^\d{8}-[a-f0-9]{16,64}$/;
 export { PDF_RENDERER_VERSION_V3 };
 
 export function reportBlobKeyV3(reportId: string, prefix = "v3/reports/"): string {
+  assertSafeReportIdV3(reportId);
+  return `${prefix}${reportId}.json`;
+}
+
+export const EXPIRING_RETENTION_BLOB_PREFIX_V3 = "v3/retention/expiring/";
+
+/**
+ * Positive-expiry lease marker written alongside temporary (finite-expiry)
+ * reports so orphan sweeps across shared blob stores only remove reports that
+ * explicitly opted into expiry, never permanent (`expires_at: null`) corpus
+ * evidence owned by another local index.
+ */
+export function expiringRetentionBlobKeyV3(
+  reportId: string,
+  prefix = EXPIRING_RETENTION_BLOB_PREFIX_V3
+): string {
   assertSafeReportIdV3(reportId);
   return `${prefix}${reportId}.json`;
 }
@@ -160,8 +177,15 @@ export async function saveReportV3(store: BlobStoreV3, report: ScanReportV3): Pr
   if (issues.length > 0) {
     throw new Error(`Refusing to store invalid ScanReportV3: ${issues.join("; ")}`);
   }
+  const serialized = JSON.stringify(clean);
+  const byteLength = Buffer.byteLength(serialized, "utf8");
+  if (byteLength > R2_BLOB_JSON_MAX_BYTES) {
+    throw new Error(
+      `Refusing to store ScanReportV3 larger than ${R2_BLOB_JSON_MAX_BYTES} bytes (${byteLength} bytes)`
+    );
+  }
   const key = reportBlobKeyV3(clean.reportId);
-  await store.putJson(key, JSON.stringify(clean));
+  await store.putJson(key, serialized);
   return key;
 }
 

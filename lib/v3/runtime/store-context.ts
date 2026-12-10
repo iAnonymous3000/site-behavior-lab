@@ -29,6 +29,7 @@ import {
   createReadOnlySeedBlobStoreV3,
   createS3R2BlobStoreV3,
   deleteCachedReportPdfsV3,
+  expiringRetentionBlobKeyV3,
   loadReportV3,
   readSeedManifestV3,
   readVerifiedSeedReportJsonV3,
@@ -112,10 +113,26 @@ export async function persistFreshReportV3(
   meta: { visibility: IndexedReportVisibilityV3; expiresAt?: string | null }
 ): Promise<string> {
   const r2Key = await saveReportV3(stores.blobStore, report);
+  const leaseKey = expiringRetentionBlobKeyV3(report.reportId);
+  const hasFiniteExpiry =
+    typeof meta.expiresAt === "string" &&
+    meta.expiresAt.trim().length > 0 &&
+    !Number.isNaN(Date.parse(meta.expiresAt));
+  let wroteLease = false;
   try {
+    if (hasFiniteExpiry) {
+      await stores.blobStore.putJson(
+        leaseKey,
+        JSON.stringify({ reportId: report.reportId, expiresAt: meta.expiresAt })
+      );
+      wroteLease = true;
+    } else {
+      await stores.blobStore.delete(leaseKey).catch(() => {});
+    }
     await stores.reportIndex.indexReport(report, { r2Key, ...meta });
   } catch (error) {
     await stores.reportIndex.deleteReportRows(report.reportId).catch(() => {});
+    if (wroteLease) await stores.blobStore.delete(leaseKey).catch(() => {});
     await stores.blobStore.delete(r2Key).catch(() => {});
     throw error;
   }
@@ -433,6 +450,9 @@ export async function hydrateV3SeedCorpus(
       }
       if (primaryBlobStore && needsPrimarySync) {
         await primaryBlobStore.putJson(r2Key, raw);
+        if (!existing?.expiresAt) {
+          await primaryBlobStore.delete(expiringRetentionBlobKeyV3(report.reportId)).catch(() => {});
+        }
       }
       if (primaryBlobStore && (existing !== undefined || needsPrimarySync)) {
         await deleteCachedReportPdfsV3(primaryBlobStore, report.reportId, {
@@ -593,7 +613,7 @@ export async function openLocalV3RuntimeContext(
   const { store: reportIndex, close } = await openNodeSqliteReportIndex(
     path.join(dataDir, "v3-index.sqlite")
   );
-  const blobStore = createFsBlobStoreV3(dataDir);
+  const blobStore = createFsBlobStoreV3(path.join(dataDir, "blobs"));
   return {
     blobStore,
     reportIndex,

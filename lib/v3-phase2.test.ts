@@ -45,9 +45,11 @@ import {
   createReadOnlySeedBlobStoreV3,
   createS3R2BlobStoreV3,
   createWorkerR2BlobStoreV3,
+  expiringRetentionBlobKeyV3,
   legacyPdfBlobKeyV3,
   loadReportV3,
   pdfBlobKeyV3,
+  R2_BLOB_JSON_MAX_BYTES,
   reportBlobKeyV3,
   reportPdfBlobKeyV3,
   saveReportV3,
@@ -3861,23 +3863,21 @@ test("replacing an ephemeral SQLite index still physically deletes expired share
       scannedAt: "2026-11-23T10:00:00.000Z"
     });
 
-    const expKey = await saveReportV3(sharedBlobs, expiredUnlisted);
+    const expKey = await persistFreshReportV3(
+      { blobStore: sharedBlobs, reportIndex: index1.store },
+      expiredUnlisted,
+      { visibility: "unlisted", expiresAt: "2026-11-17T10:00:00.000Z" }
+    );
     const expPdfKey = reportPdfBlobKeyV3(expiredUnlisted);
     await sharedBlobs.putBinary(expPdfKey, new Uint8Array(Buffer.from("%PDF-1.7\nEXP\n")), "application/pdf");
-    await index1.store.indexReport(expiredUnlisted, {
-      r2Key: expKey,
-      visibility: "unlisted",
-      expiresAt: "2026-11-17T10:00:00.000Z"
-    });
 
-    const liveKey = await saveReportV3(sharedBlobs, liveUnlisted);
+    const liveKey = await persistFreshReportV3(
+      { blobStore: sharedBlobs, reportIndex: index1.store },
+      liveUnlisted,
+      { visibility: "unlisted", expiresAt: "2026-11-30T10:00:00.000Z" }
+    );
     const livePdfKey = reportPdfBlobKeyV3(liveUnlisted);
     await sharedBlobs.putBinary(livePdfKey, new Uint8Array(Buffer.from("%PDF-1.7\nLIVE\n")), "application/pdf");
-    await index1.store.indexReport(liveUnlisted, {
-      r2Key: liveKey,
-      visibility: "unlisted",
-      expiresAt: "2026-11-30T10:00:00.000Z"
-    });
 
     // Replace ephemeral index1 with fresh empty index2 and advance past expiredUnlisted's 7-day window.
     const nowIso = "2026-11-25T12:00:00.000Z";
@@ -3886,6 +3886,11 @@ test("replacing an ephemeral SQLite index still physically deletes expired share
 
     assert.equal(await sharedBlobs.getJson(expKey), null, "expired unindexed JSON must be physically deleted");
     assert.equal(await sharedBlobs.getBinary(expPdfKey), null, "expired unindexed PDF must be physically deleted");
+    assert.equal(
+      await sharedBlobs.getJson(expiringRetentionBlobKeyV3(expiredUnlisted.reportId)),
+      null,
+      "expired retention lease must be physically deleted"
+    );
     assert.ok(await sharedBlobs.getJson(liveKey), "unexpired unindexed JSON must remain intact");
     assert.ok(await sharedBlobs.getBinary(livePdfKey), "unexpired unindexed PDF must remain intact");
 
@@ -3972,4 +3977,193 @@ test("a changed report digest under an existing ID invalidates cached PDFs even 
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("two independent local SQLite indexes sharing a blob store never delete another container's permanent corpus evidence", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-two-index-corpus-"));
+  const sharedBlobs = createFsBlobStoreV3(path.join(dir, "shared-blobs"));
+  const indexA = await openNodeSqliteReportIndex(path.join(dir, "index-a.sqlite"));
+  const indexB = await openNodeSqliteReportIndex(path.join(dir, "index-b.sqlite"));
+  try {
+    const nineDaysAgo = "2026-11-16T10:00:00.000Z";
+    const nowIso = "2026-11-25T12:00:00.000Z";
+
+    // Permanent corpus report persisted via persistFreshReportV3 (expiresAt: null)
+    const corpusA = makeReport({
+      reportId: "20261116-c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+      canonicalDomain: "permanent-a.example",
+      scannedAt: nineDaysAgo
+    });
+    const corpusAKey = await persistFreshReportV3(
+      { blobStore: sharedBlobs, reportIndex: indexA.store },
+      corpusA,
+      { visibility: "corpus", expiresAt: null }
+    );
+    const corpusAPdf = reportPdfBlobKeyV3(corpusA);
+    await sharedBlobs.putBinary(corpusAPdf, new Uint8Array(Buffer.from("%PDF-1.7\nCORPUS_A\n")), "application/pdf");
+
+    // Permanent corpus report saved directly via saveReportV3 + indexReport (no lease marker)
+    const corpusB = makeReport({
+      reportId: "20261116-c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+      canonicalDomain: "permanent-b.example",
+      scannedAt: nineDaysAgo
+    });
+    const corpusBKey = await saveReportV3(sharedBlobs, corpusB);
+    await indexA.store.indexReport(corpusB, { r2Key: corpusBKey, visibility: "corpus", expiresAt: null });
+    const corpusBPdf = reportPdfBlobKeyV3(corpusB);
+    await sharedBlobs.putBinary(corpusBPdf, new Uint8Array(Buffer.from("%PDF-1.7\nCORPUS_B\n")), "application/pdf");
+
+    // Expired temporary user share owned by indexA
+    const expiringShare = makeReport({
+      reportId: "20261116-e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3",
+      canonicalDomain: "temp-share.example",
+      scannedAt: nineDaysAgo
+    });
+    const expKey = await persistFreshReportV3(
+      { blobStore: sharedBlobs, reportIndex: indexA.store },
+      expiringShare,
+      { visibility: "unlisted", expiresAt: "2026-11-23T10:00:00.000Z" }
+    );
+    const expPdf = reportPdfBlobKeyV3(expiringShare);
+    await sharedBlobs.putBinary(expPdf, new Uint8Array(Buffer.from("%PDF-1.7\nTEMP\n")), "application/pdf");
+
+    // Container B has an independent SQLite index with none of Container A's rows.
+    assert.equal(await indexB.store.getReportMeta(corpusA.reportId), null);
+    assert.equal(await indexB.store.getReportMeta(corpusB.reportId), null);
+    assert.equal(await indexB.store.pruneExpiredReports(sharedBlobs, nowIso), 1);
+
+    // Expired temporary share IS removed; both 9-day-old permanent corpus reports keep JSON + PDF intact.
+    assert.equal(await sharedBlobs.getJson(expKey), null);
+    assert.equal(await sharedBlobs.getBinary(expPdf), null);
+    assert.ok(await sharedBlobs.getJson(corpusAKey), "Container B must never delete Container A's permanent corpus JSON");
+    assert.ok(await sharedBlobs.getBinary(corpusAPdf), "Container B must never delete Container A's permanent corpus PDF");
+    assert.ok(await sharedBlobs.getJson(corpusBKey), "Container B must never delete direct-saved permanent corpus JSON");
+    assert.ok(await sharedBlobs.getBinary(corpusBPdf), "Container B must never delete direct-saved permanent corpus PDF");
+
+    // Container A still serves both permanent corpus reports cleanly.
+    const loadedA = await loadServableReportV3(
+      { blobStore: sharedBlobs, reportIndex: indexA.store, seedDir: null },
+      corpusA.reportId,
+      Date.parse(nowIso)
+    );
+    const loadedB = await loadServableReportV3(
+      { blobStore: sharedBlobs, reportIndex: indexA.store, seedDir: null },
+      corpusB.reportId,
+      Date.parse(nowIso)
+    );
+    assert.equal(loadedA?.report.reportId, corpusA.reportId);
+    assert.equal(loadedB?.report.reportId, corpusB.reportId);
+  } finally {
+    indexA.close();
+    indexB.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("S3 R2 blob store round-trips valid reports up to 32 MiB (27.8 MB) and saveReportV3 refuses reports above 32 MiB", async () => {
+  const objects = new Map<string, Uint8Array>();
+  const s3Store = createS3R2BlobStoreV3({
+    endpoint: "https://r2.invalid",
+    bucket: "test-bucket",
+    accessKeyId: "ak",
+    secretAccessKey: "sk",
+    fetchImpl: async (input, init) => {
+      const req = input instanceof Request ? input : new Request(input, init);
+      const key = decodeURIComponent(new URL(req.url).pathname.replace(/^\/test-bucket\//, ""));
+      if (req.method === "PUT") {
+        const buf = new Uint8Array(await req.arrayBuffer());
+        objects.set(key, buf);
+        return new Response(null, { status: 200 });
+      }
+      if (req.method === "GET") {
+        const hit = objects.get(key);
+        if (!hit) return new Response(null, { status: 404 });
+        return new Response(Buffer.from(hit), {
+          status: 200,
+          headers: { "content-type": "application/json; charset=utf-8" }
+        });
+      }
+      return new Response(null, { status: 405 });
+    }
+  });
+
+  // Build a realistic multi-arm valid report > 24 MiB and < 32 MiB (~27.8 MB)
+  // whose benign URLs and initiator call stacks survive redaction unchanged.
+  const largeReport = makeReport({
+    reportId: "20261210-b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+    canonicalDomain: "large-report.example",
+    scannedAt: "2026-12-10T10:00:00.000Z"
+  });
+  const longBenignUrl = `https://cdn.large-report.example/${"section/item/".repeat(25)}bundle.js`;
+  const redirectHops = Array.from({ length: 14 }, (_, h) => `https://hop${h}.large-report.example/${"path/seg/".repeat(22)}r.js`);
+  const makeLargeArm = (armId: string, reqCount: number): ScanReportV3["leadArm"] => ({
+    ...structuredClone(largeReport.leadArm),
+    armId,
+    network: Array.from({ length: reqCount }, (_, i) => ({
+      id: i + 1,
+      phase: "passive-load" as const,
+      url: `${longBenignUrl}?v=${i}`,
+      domain: "cdn.large-report.example",
+      registrableDomain: "large-report.example",
+      method: "GET",
+      resourceType: "script",
+      status: 200,
+      thirdParty: false,
+      protocol: "h2",
+      encodedBytes: 1200,
+      startedAtMs: 10,
+      durationMs: 25,
+      redirectChain: redirectHops,
+      responseHeaders: {},
+      requestHeaders: {},
+      entity: null,
+      shields: {
+        matched: false,
+        shouldBlockStandard: false,
+        shouldBlockAggressive: false,
+        blocked: false,
+        rule: null,
+        list: null,
+        exception: null,
+        redirect: null,
+        rewrittenUrl: null,
+        important: false
+      },
+      initiator: {
+        type: "script" as const,
+        scriptUrl: longBenignUrl,
+        scriptDomain: "cdn.large-report.example",
+        callStack: Array.from({ length: 6 }, (_, f) => ({
+          functionName: `handler_${f}`,
+          url: longBenignUrl,
+          domain: "cdn.large-report.example",
+          lineNumber: f + 1,
+          columnNumber: 12
+        }))
+      }
+    }))
+  });
+  largeReport.leadArm = makeLargeArm("baseline", 1_450);
+  largeReport.comparisonArms = [
+    makeLargeArm("shields-standard", 1_450),
+    makeLargeArm("shields-aggressive", 1_450),
+    makeLargeArm("gpc", 1_450),
+    makeLargeArm("consent-reject", 1_450)
+  ];
+
+  await saveReportV3(s3Store, largeReport);
+  const storedKey = reportBlobKeyV3(largeReport.reportId);
+  const storedBytes = objects.get(storedKey)?.byteLength ?? 0;
+  assert.ok(storedBytes > 24 * 1024 * 1024, `expected >24 MiB stored R2 object, got ${storedBytes}`);
+  assert.ok(storedBytes < R2_BLOB_JSON_MAX_BYTES, `expected <32 MiB stored R2 object, got ${storedBytes}`);
+  const loaded = await loadReportV3(s3Store, largeReport.reportId);
+  assert.equal(loaded?.reportId, largeReport.reportId);
+  assert.equal(loaded?.leadArm.network.length, 1_450);
+
+  // Reports exceeding 32 MiB must fail closed at save time rather than creating unreadable links.
+  const hugeReport = structuredClone(largeReport);
+  hugeReport.reportId = "20261210-b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+  hugeReport.comparisonArms.push(makeLargeArm("extra-arm-1", 1_450), makeLargeArm("extra-arm-2", 1_450));
+  await assert.rejects(() => saveReportV3(s3Store, hugeReport), /larger than/);
+  assert.equal(objects.has(reportBlobKeyV3(hugeReport.reportId)), false);
 });
