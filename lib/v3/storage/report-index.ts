@@ -240,13 +240,11 @@ export class D1ReportIndexStoreV3 {
     }
   }
 
-  async indexReport(
-    report: ScanReportV3,
-    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
-  ): Promise<void> {
-    if (this.db.supportsTransactions === false) return this.writeReportRows(report, meta);
-    // One connection holds one transaction, so writes run one at a time: a
-    // second write must not run inside the first one's transaction.
+  private async runSerializedWrite<T>(work: () => Promise<T>): Promise<T> {
+    if (this.db.supportsTransactions === false) return work();
+    // One connection holds one transaction, so every write runs one at a time
+    // inside its own transaction: a second write or delete must not execute
+    // inside an open write's transaction where a rollback would undo it.
     const previous = this.indexWriteTail;
     let release!: () => void;
     this.indexWriteTail = new Promise<void>((resolve) => {
@@ -254,10 +252,30 @@ export class D1ReportIndexStoreV3 {
     });
     try {
       await previous;
-      await this.writeReportRows(report, meta);
+      // Only the local executor reaches this; the hosted executor declares no
+      // transactions. A failed BEGIN (such as a lock held by another process)
+      // rejects here, before any statement runs.
+      await this.db.exec("BEGIN IMMEDIATE");
+      try {
+        const result = await work();
+        await this.db.exec("COMMIT");
+        return result;
+      } catch (err) {
+        try {
+          await this.db.exec("ROLLBACK");
+        } catch {}
+        throw err;
+      }
     } finally {
       release();
     }
+  }
+
+  async indexReport(
+    report: ScanReportV3,
+    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
+  ): Promise<void> {
+    await this.runSerializedWrite(() => this.writeReportRows(report, meta));
   }
 
   private prepareIndexedReportWrite(
@@ -541,18 +559,7 @@ export class D1ReportIndexStoreV3 {
       return updated.changes === 1;
     };
 
-    if (this.db.supportsTransactions === false) return runCheckAndUpdate();
-    const previous = this.indexWriteTail;
-    let release!: () => void;
-    this.indexWriteTail = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    try {
-      await previous;
-      return await runCheckAndUpdate();
-    } finally {
-      release();
-    }
+    return this.runSerializedWrite(runCheckAndUpdate);
   }
 
   private async writeReportRows(
@@ -568,143 +575,124 @@ export class D1ReportIndexStoreV3 {
     const pendingToken = transactionless ? `pending:${crypto.randomUUID()}` : null;
     const initialDigest = pendingToken ?? digest;
 
-    let inTxn = false;
-    if (!transactionless) {
-      // Only the local executor reaches this; the hosted executor declares no
-      // transactions. A failed BEGIN (such as a lock held by another process)
-      // rejects here, before any statement runs.
-      await this.db.exec("BEGIN IMMEDIATE");
-      inTxn = true;
+    await this.db.run(
+      `INSERT OR REPLACE INTO reports (
+        report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+        load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+        tracking_requests, shields_blocked_standard, shields_blocked_aggressive, distinct_entities,
+        distinct_parent_orgs, cookies_total, third_party_cookies, long_lived_cookies,
+        partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
+        beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
+        fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
+        network_probe_status, cookies_probe_status, adblock_lists_probe_status,
+        keystroke_probe_status, derived_counts_version, typing_counts_version,
+        r2_key, report_digest, expires_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      [...parentValues, initialDigest, meta.expiresAt ?? null]
+    );
+
+    if (pendingToken) {
+      await this.db.run(
+        `DELETE FROM report_entities WHERE report_id = ? AND EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
+        [report.reportId, report.reportId, pendingToken]
+      );
+    } else {
+      await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [report.reportId]);
+    }
+    // Batch multi-row inserts (10 rows * 8 params = 80 params, plus 2 fence
+    // params on D1 = 82, safely under D1's 100-param query limit) to reduce
+    // stateless D1 HTTP REST round-trips by ~10x.
+    const ENTITY_BATCH_SIZE = 10;
+    for (let i = 0; i < entitiesToIndex.length; i += ENTITY_BATCH_SIZE) {
+      const chunk = entitiesToIndex.slice(i, i + ENTITY_BATCH_SIZE);
+      const placeholders = chunk.map(() => `(?,?,?,?,?,?,?,?)`).join(",");
+      const values: unknown[] = [];
+      for (const ent of chunk) {
+        values.push(
+          report.reportId,
+          canonicalLower,
+          report.scannedAt,
+          ent.entity,
+          ent.parentOrg,
+          ent.category,
+          ent.requests,
+          ent.domains
+        );
+      }
+      if (pendingToken) {
+        await this.db.run(
+          `INSERT OR REPLACE INTO report_entities (
+            report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
+          )
+          WITH batch(c1, c2, c3, c4, c5, c6, c7, c8) AS (VALUES ${placeholders})
+          SELECT c1, c2, c3, c4, c5, c6, c7, c8 FROM batch
+          WHERE EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
+          [...values, report.reportId, pendingToken]
+        );
+      } else {
+        await this.db.run(
+          `INSERT OR REPLACE INTO report_entities (
+            report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
+          ) VALUES ${placeholders}`,
+          values
+        );
+      }
     }
 
-    try {
+    if (pendingToken) {
       await this.db.run(
-        `INSERT OR REPLACE INTO reports (
-          report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
-          load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
-          tracking_requests, shields_blocked_standard, shields_blocked_aggressive, distinct_entities,
-          distinct_parent_orgs, cookies_total, third_party_cookies, long_lived_cookies,
-          partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
-          beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
-          fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
-          network_probe_status, cookies_probe_status, adblock_lists_probe_status,
-          keystroke_probe_status, derived_counts_version, typing_counts_version,
-          r2_key, report_digest, expires_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [...parentValues, initialDigest, meta.expiresAt ?? null]
+        `DELETE FROM report_beacons WHERE report_id = ? AND EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
+        [report.reportId, report.reportId, pendingToken]
       );
-
+    } else {
+      await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [report.reportId]);
+    }
+    const BEACON_BATCH_SIZE = 10;
+    for (let i = 0; i < report.leadArm.beacons.length; i += BEACON_BATCH_SIZE) {
+      const chunk = report.leadArm.beacons.slice(i, i + BEACON_BATCH_SIZE);
+      const placeholders = chunk.map(() => `(?,?,?,?,?,?,?,?)`).join(",");
+      const values: unknown[] = [];
+      for (const beacon of chunk) {
+        values.push(
+          report.reportId,
+          canonicalLower,
+          beacon.platform,
+          beacon.format,
+          beacon.endpointHost,
+          isServerSideTaggingBeaconV3(beacon) ? 1 : 0,
+          beacon.identifierCategories.length > 0 ? 1 : 0,
+          beacon.requests
+        );
+      }
       if (pendingToken) {
         await this.db.run(
-          `DELETE FROM report_entities WHERE report_id = ? AND EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
-          [report.reportId, report.reportId, pendingToken]
+          `INSERT OR REPLACE INTO report_beacons (
+            report_id, canonical_domain, platform, format, endpoint_host,
+            server_side_tagging, has_identifiers, request_count
+          )
+          WITH batch(c1, c2, c3, c4, c5, c6, c7, c8) AS (VALUES ${placeholders})
+          SELECT c1, c2, c3, c4, c5, c6, c7, c8 FROM batch
+          WHERE EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
+          [...values, report.reportId, pendingToken]
         );
       } else {
-        await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [report.reportId]);
-      }
-      // Batch multi-row inserts (10 rows * 8 params = 80 params, plus 2 fence
-      // params on D1 = 82, safely under D1's 100-param query limit) to reduce
-      // stateless D1 HTTP REST round-trips by ~10x.
-      const ENTITY_BATCH_SIZE = 10;
-      for (let i = 0; i < entitiesToIndex.length; i += ENTITY_BATCH_SIZE) {
-        const chunk = entitiesToIndex.slice(i, i + ENTITY_BATCH_SIZE);
-        const placeholders = chunk.map(() => `(?,?,?,?,?,?,?,?)`).join(",");
-        const values: unknown[] = [];
-        for (const ent of chunk) {
-          values.push(
-            report.reportId,
-            canonicalLower,
-            report.scannedAt,
-            ent.entity,
-            ent.parentOrg,
-            ent.category,
-            ent.requests,
-            ent.domains
-          );
-        }
-        if (pendingToken) {
-          await this.db.run(
-            `INSERT OR REPLACE INTO report_entities (
-              report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
-            )
-            WITH batch(c1, c2, c3, c4, c5, c6, c7, c8) AS (VALUES ${placeholders})
-            SELECT c1, c2, c3, c4, c5, c6, c7, c8 FROM batch
-            WHERE EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
-            [...values, report.reportId, pendingToken]
-          );
-        } else {
-          await this.db.run(
-            `INSERT OR REPLACE INTO report_entities (
-              report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
-            ) VALUES ${placeholders}`,
-            values
-          );
-        }
-      }
-
-      if (pendingToken) {
         await this.db.run(
-          `DELETE FROM report_beacons WHERE report_id = ? AND EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
-          [report.reportId, report.reportId, pendingToken]
+          `INSERT OR REPLACE INTO report_beacons (
+            report_id, canonical_domain, platform, format, endpoint_host,
+            server_side_tagging, has_identifiers, request_count
+          ) VALUES ${placeholders}`,
+          values
         );
-      } else {
-        await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [report.reportId]);
       }
-      const BEACON_BATCH_SIZE = 10;
-      for (let i = 0; i < report.leadArm.beacons.length; i += BEACON_BATCH_SIZE) {
-        const chunk = report.leadArm.beacons.slice(i, i + BEACON_BATCH_SIZE);
-        const placeholders = chunk.map(() => `(?,?,?,?,?,?,?,?)`).join(",");
-        const values: unknown[] = [];
-        for (const beacon of chunk) {
-          values.push(
-            report.reportId,
-            canonicalLower,
-            beacon.platform,
-            beacon.format,
-            beacon.endpointHost,
-            isServerSideTaggingBeaconV3(beacon) ? 1 : 0,
-            beacon.identifierCategories.length > 0 ? 1 : 0,
-            beacon.requests
-          );
-        }
-        if (pendingToken) {
-          await this.db.run(
-            `INSERT OR REPLACE INTO report_beacons (
-              report_id, canonical_domain, platform, format, endpoint_host,
-              server_side_tagging, has_identifiers, request_count
-            )
-            WITH batch(c1, c2, c3, c4, c5, c6, c7, c8) AS (VALUES ${placeholders})
-            SELECT c1, c2, c3, c4, c5, c6, c7, c8 FROM batch
-            WHERE EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
-            [...values, report.reportId, pendingToken]
-          );
-        } else {
-          await this.db.run(
-            `INSERT OR REPLACE INTO report_beacons (
-              report_id, canonical_domain, platform, format, endpoint_host,
-              server_side_tagging, has_identifiers, request_count
-            ) VALUES ${placeholders}`,
-            values
-          );
-        }
+    }
+    if (pendingToken) {
+      const committed = await this.db.run(
+        `UPDATE reports SET report_digest = ? WHERE report_id = ? AND report_digest = ?`,
+        [digest, report.reportId, pendingToken]
+      );
+      if (committed.changes !== 1) {
+        throw new Error(`Concurrent write superseded index update for ${report.reportId}`);
       }
-      if (pendingToken) {
-        const committed = await this.db.run(
-          `UPDATE reports SET report_digest = ? WHERE report_id = ? AND report_digest = ?`,
-          [digest, report.reportId, pendingToken]
-        );
-        if (committed.changes !== 1) {
-          throw new Error(`Concurrent write superseded index update for ${report.reportId}`);
-        }
-      }
-      if (inTxn) await this.db.exec("COMMIT");
-    } catch (err) {
-      if (inTxn) {
-        try {
-          await this.db.exec("ROLLBACK");
-        } catch {}
-      }
-      throw err;
     }
   }
 
@@ -1078,27 +1066,31 @@ export class D1ReportIndexStoreV3 {
 
   /** Clean up expired report metadata rows (blobs expire natively via R2 object lifecycle or `pruneExpiredReports`). */
   async deleteExpiredRows(nowIso = new Date().toISOString()): Promise<number> {
-    await this.db.run(
-      `DELETE FROM report_entities WHERE report_id IN (SELECT report_id FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?)`,
-      [nowIso]
-    );
-    await this.db.run(
-      `DELETE FROM report_beacons WHERE report_id IN (SELECT report_id FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?)`,
-      [nowIso]
-    );
-    const res = await this.db.run(
-      `DELETE FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?`,
-      [nowIso]
-    );
-    return res.changes;
+    return this.runSerializedWrite(async () => {
+      await this.db.run(
+        `DELETE FROM report_entities WHERE report_id IN (SELECT report_id FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?)`,
+        [nowIso]
+      );
+      await this.db.run(
+        `DELETE FROM report_beacons WHERE report_id IN (SELECT report_id FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?)`,
+        [nowIso]
+      );
+      const res = await this.db.run(
+        `DELETE FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?`,
+        [nowIso]
+      );
+      return res.changes;
+    });
   }
 
   /** Removes every index row of one report. Returns how many `reports` rows went. */
   async deleteReportRows(reportId: string): Promise<number> {
-    await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
-    await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [reportId]);
-    const res = await this.db.run(`DELETE FROM reports WHERE report_id = ?`, [reportId]);
-    return res.changes;
+    return this.runSerializedWrite(async () => {
+      await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
+      await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [reportId]);
+      const res = await this.db.run(`DELETE FROM reports WHERE report_id = ?`, [reportId]);
+      return res.changes;
+    });
   }
 
   /**
