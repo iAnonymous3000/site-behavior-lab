@@ -47,7 +47,10 @@ test("public page metadata is base-path aware through the shared absolute helper
     "app/corrections/page.tsx",
     "app/categories/[category]/page.tsx",
     "app/directory/page/[page]/page.tsx",
-    "app/sites/[domain]/page.tsx"
+    "app/sites/[domain]/page.tsx",
+    "app/v3/page.tsx",
+    "app/v3/explorer/page.tsx",
+    "app/v3/catalog/page.tsx"
   ]) {
     const source = readFileSync(path.join(root, file), "utf8");
     assert.match(source, /publicPageMetadata\(/, `${file} bypasses complete absolute page metadata`);
