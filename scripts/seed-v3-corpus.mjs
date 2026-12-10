@@ -114,6 +114,7 @@ async function runPublicSeed(opts, modules, targets) {
     extractAllArmEntitiesV3,
     openNodeSqliteReportIndex,
     reportBlobKeyV3,
+    deleteCachedReportPdfsV3,
     getV3RuntimeContext,
     saveReportV3
   } = modules;
@@ -278,6 +279,7 @@ async function runPublicSeed(opts, modules, targets) {
       try {
         for (const item of staged) {
           const r2Key = await saveReportV3(ctx.blobStore, item.report);
+          await deleteCachedReportPdfsV3(ctx.blobStore, item.report.reportId);
           await ctx.reportIndex.indexReport(item.report, { r2Key, visibility: "corpus" });
         }
         console.log(`Synced ${staged.length} reports to runtime backend (${ctx.indexBackend}).`);
@@ -323,7 +325,9 @@ async function main() {
   const { scanSiteV3, closeSharedBrowserV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/scanner/index.js"));
   const { getV3RuntimeContext, persistFreshReportV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/runtime/store-context.js"));
   const { dispatchScanV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/runtime/worker-dispatch.js"));
-  const { saveReportV3, reportBlobKeyV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/storage/blob-store.js"));
+  const { saveReportV3, reportBlobKeyV3, deleteCachedReportPdfsV3 } = require(
+    path.join(ROOT, ".unit-test-dist/lib/v3/storage/blob-store.js")
+  );
   const { openNodeSqliteReportIndex } = require(path.join(ROOT, ".unit-test-dist/lib/v3/storage/report-index.js"));
   const { serializePublicSeedReportV3 } = require(path.join(
     ROOT,
@@ -342,6 +346,7 @@ async function main() {
         extractAllArmEntitiesV3,
         openNodeSqliteReportIndex,
         reportBlobKeyV3,
+        deleteCachedReportPdfsV3,
         getV3RuntimeContext,
         saveReportV3
       },

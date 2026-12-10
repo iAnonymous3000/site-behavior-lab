@@ -18,7 +18,7 @@ import path from "node:path";
 import { AwsClient } from "aws4fetch";
 import { readDurableScanJobInternalResponseBytes } from "../../durable-scan-job-internal-response";
 import { redactScanReportV3 } from "../redaction";
-import { PDF_RENDERER_VERSION_V3 } from "../pdf-renderer-version";
+import { PDF_RENDERER_VERSIONS_EVER_USED_V3, PDF_RENDERER_VERSION_V3 } from "../pdf-renderer-version";
 import { validateScanReportV3, type ScanReportV3 } from "../schema";
 
 const R2_FETCH_TIMEOUT_MS = 10_000;
@@ -60,6 +60,17 @@ export function pdfBlobKeyV3(
 export function legacyPdfBlobKeyV3(reportId: string, prefix = "v3/pdfs/"): string {
   assertSafeReportIdV3(reportId);
   return `${prefix}${reportId}.pdf`;
+}
+
+/** Delete cached PDFs for one report across every renderer version ever used and the unversioned legacy key. */
+export async function deleteCachedReportPdfsV3(
+  blobStore: Pick<BlobStoreV3, "delete">,
+  reportId: string
+): Promise<void> {
+  for (const rendererVersion of PDF_RENDERER_VERSIONS_EVER_USED_V3) {
+    await blobStore.delete(pdfBlobKeyV3(reportId, undefined, rendererVersion)).catch(() => {});
+  }
+  await blobStore.delete(legacyPdfBlobKeyV3(reportId)).catch(() => {});
 }
 
 export function assertSafeReportIdV3(reportId: string): void {

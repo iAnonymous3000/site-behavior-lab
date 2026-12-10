@@ -31,24 +31,24 @@
       "canonicalDomain": "theguardian.com",
       "scannedAt": "2026-12-04T15:07:31.809Z",
       "file": "reports/20261204-caa6b7dfef863354b57b2505b3020761.json",
-      "sha256": "f38cf96dbffbc85d215b68bf165f319c6000420a3b080e9eda2e3b4025c6610a",
-      "bytes": 2074396
+      "sha256": "117424c8391d15ccc280bcd2b46139b6b9c82b860b72b1ea7e25cf918185c9a7",
+      "bytes": 2074278
     },
     {
       "reportId": "20261204-9c030b958675c3d91ecb27b4cf3574c5",
       "canonicalDomain": "bbc.com",
       "scannedAt": "2026-12-04T15:07:40.149Z",
       "file": "reports/20261204-9c030b958675c3d91ecb27b4cf3574c5.json",
-      "sha256": "fb36a0f418cddc63f48cd02dc218b85e5cb4321217dd1c9b419c4801fb4845ac",
-      "bytes": 1347125
+      "sha256": "51f165faf3c6c07a337a21bbea37072d38ecd74286acb55d146e9684c036fbf4",
+      "bytes": 1347038
     },
     {
       "reportId": "20261204-7f8a88cfc5836f5cd2e623618549a661",
       "canonicalDomain": "npr.org",
       "scannedAt": "2026-12-04T15:07:51.976Z",
       "file": "reports/20261204-7f8a88cfc5836f5cd2e623618549a661.json",
-      "sha256": "7b044a9a2edf79b49b928a9741ce0dc2fc847b6f09021540fcb3db37459e79a0",
-      "bytes": 2254913
+      "sha256": "a9814f2cdd0251c803cf56b080d7d83c5a4b348c6e6d5909eff476025d1d4fb5",
+      "bytes": 2254751
     },
     {
       "reportId": "20261204-4c9b99cb58b0c19147c0dfc0a2e72ec2",
@@ -63,16 +63,16 @@
       "canonicalDomain": "webmd.com",
       "scannedAt": "2026-12-04T15:08:11.271Z",
       "file": "reports/20261204-bd0598454934ff11b4d38e83e4f885d4.json",
-      "sha256": "d7f95d5d6b48bb67129718ff944831e3d915c6d1952f7edd86506f52bf995dcb",
-      "bytes": 2421898
+      "sha256": "73c26a5c53a9446b20a2212d1c96221c9860bd64747044dfbdc6e62cda0b9839",
+      "bytes": 2421832
     },
     {
       "reportId": "20261204-062949a9d543f5b2b8522e8c165a757e",
       "canonicalDomain": "healthline.com",
       "scannedAt": "2026-12-04T15:08:19.961Z",
       "file": "reports/20261204-062949a9d543f5b2b8522e8c165a757e.json",
-      "sha256": "182dd8f0059eedca86076be1d45cd8dd26c1f450f2ddb4bdb5660f221de5c29a",
-      "bytes": 1113917
+      "sha256": "06969d93ded552d18ac8e01cf04bca81cfb1176eef0252ca7cf15f28ca28602e",
+      "bytes": 1113884
     },
     {
       "reportId": "20261204-8c0681f9dae0e8e237aeaaff3f47e7f8",
@@ -95,8 +95,8 @@
       "canonicalDomain": "nasa.gov",
       "scannedAt": "2026-12-04T15:08:40.063Z",
       "file": "reports/20261204-8b64359ab252930eb5db70e9842c7c23.json",
-      "sha256": "cf7cea08c56039cf46b21c096709fd4a9dcec2d05d3fe0e9753e20ec6ef7507f",
-      "bytes": 330888
+      "sha256": "e28f8d88ce2b735dc74f167d38da75b7363c9d53be6e00e03c3ac69314bd3df3",
+      "bytes": 330630
     },
     {
       "reportId": "20261204-138b5df2922376b7a992f0db31bf69b0",
@@ -111,16 +111,16 @@
       "canonicalDomain": "medicare.gov",
       "scannedAt": "2026-12-04T15:08:54.925Z",
       "file": "reports/20261204-16782b67e2dd4dc735a7fc56417a9224.json",
-      "sha256": "e3a6230d8563562c50eebb2197818ec0a0ab130171a0ae16903be5876cdef19e",
-      "bytes": 1357673
+      "sha256": "9131166c776ced169f0cdc7a8a38a986d275dc631a93f59f3b4c7cda2660a1d0",
+      "bytes": 1356401
     },
     {
       "reportId": "20261204-72e9fd32e0668411b59d2417a92d3a63",
       "canonicalDomain": "target.com",
       "scannedAt": "2026-12-04T15:09:10.732Z",
       "file": "reports/20261204-72e9fd32e0668411b59d2417a92d3a63.json",
-      "sha256": "49daaadd14479dac292d7d1424255c85f4dabf4bbe629b6a8bc49c81163f31ae",
-      "bytes": 1704900
+      "sha256": "b190d7fb3af95ec82d36d3d6f7bdf54b582467053c6ede3eb60dc3593acd462e",
+      "bytes": 1704768
     },
     {
       "reportId": "20261204-be70a1154fa88fee471376e45d7f6dd2",

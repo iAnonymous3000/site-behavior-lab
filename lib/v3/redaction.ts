@@ -23,6 +23,33 @@ const JWT_EMBEDDED = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}
 const LONG_HEX_SEGMENT = /(?:^|[^0-9a-f])[0-9a-f]{24,}(?:$|[^0-9a-f])/i;
 const HIGH_ENTROPY_TOKEN = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_-]{28,}$/;
 const PREFIXED_HIGH_ENTROPY_TOKEN = /(?:^|[_:-])(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9]{24,}(?:$|[_:-])/;
+// A run of letters and digits that holds both, after any separator: a token
+// after "=", ";" or "." is a token too.
+const EMBEDDED_HIGH_ENTROPY_TOKEN = /(?:^|[^A-Za-z0-9])(?=[A-Za-z0-9]*[A-Za-z])(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{24,}(?:$|[^A-Za-z0-9])/;
+// Standard base64, with "+", "/" and "=" padding.
+const BASE64_TOKEN = /^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9+/_-]{28,}={0,2}$/;
+const SIMPLE_TERMINAL_ASSET_RE = /^[A-Za-z0-9._-]+\.([A-Za-z0-9]{1,8})$/;
+const REDACTED_TOKEN_ASSET_RE = /^\[redacted-token\]\.([a-z0-9]{1,8})$/;
+const PRESERVED_ASSET_EXTENSIONS = new Set([
+  "css",
+  "js",
+  "mjs",
+  "woff2",
+  "woff",
+  "ttf",
+  "otf",
+  "eot",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "webp",
+  "avif",
+  "svg",
+  "ico",
+  "wasm",
+  "map"
+]);
 const VALID_GCS_RE = /^G1[01-][01-]$/;
 const URL_IN_PROSE_RE = /https?:\/\/[^\s"'<>]+/gi;
 const MAX_URL_LENGTH = 512;
@@ -54,8 +81,13 @@ export function redactUrlV3(raw: string, sentinels: readonly string[] = []): str
     }
     const host = parsed.hostname.toLowerCase();
     const port = parsed.port ? `:${parsed.port}` : "";
-    const segments = parsed.pathname.split("/").slice(0, MAX_PATH_SEGMENTS + 1);
-    const cleaned = segments.map((segment) => redactPathSegment(segment, sentinels));
+    const rawSegments = parsed.pathname.split("/");
+    const pathTruncated = rawSegments.length > MAX_PATH_SEGMENTS + 1;
+    const segments = rawSegments.slice(0, MAX_PATH_SEGMENTS + 1);
+    const lastIndex = segments.length - 1;
+    const cleaned = segments.map((segment, index) =>
+      redactPathSegment(segment, sentinels, !pathTruncated && index === lastIndex)
+    );
     let pathname = cleaned.join("/");
     if (!pathname.startsWith("/")) pathname = `/${pathname}`;
     const result = `${parsed.protocol}//${host}${port}${pathname}`;
@@ -77,10 +109,23 @@ export function redactOriginV3(raw: string): string {
   }
 }
 
-function redactPathSegment(segment: string, sentinels: readonly string[] = []): string {
+function simpleTerminalAssetExtension(decodedSegment: string): string | null {
+  const match = SIMPLE_TERMINAL_ASSET_RE.exec(decodedSegment);
+  if (!match) return null;
+  const ext = match[1].toLowerCase();
+  return PRESERVED_ASSET_EXTENSIONS.has(ext) ? ext : null;
+}
+
+function isRedactedTokenAsset(segment: string): boolean {
+  const match = REDACTED_TOKEN_ASSET_RE.exec(segment);
+  return match !== null && PRESERVED_ASSET_EXTENSIONS.has(match[1]);
+}
+
+function redactPathSegment(segment: string, sentinels: readonly string[] = [], isTerminal = false): string {
   if (!segment) return "";
   if (
     segment === "[redacted-token]" ||
+    isRedactedTokenAsset(segment) ||
     segment === "[redacted-email]" ||
     segment === "[redacted-sentinel]" ||
     segment === "[truncated]"
@@ -109,6 +154,13 @@ function redactPathSegment(segment: string, sentinels: readonly string[] = []): 
     HIGH_ENTROPY_TOKEN.test(decoded) ||
     PREFIXED_HIGH_ENTROPY_TOKEN.test(decoded)
   ) {
+    return "[redacted-token]";
+  }
+  if (EMBEDDED_HIGH_ENTROPY_TOKEN.test(decoded) || BASE64_TOKEN.test(decoded)) {
+    if (isTerminal) {
+      const ext = simpleTerminalAssetExtension(decoded);
+      if (ext) return `[redacted-token].${ext}`;
+    }
     return "[redacted-token]";
   }
   return segment.length > 96 ? `${segment.slice(0, 64)}[truncated]` : segment;

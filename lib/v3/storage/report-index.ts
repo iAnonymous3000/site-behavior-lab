@@ -32,8 +32,7 @@ import {
   type ScanReportV3,
   type ServiceCategoryV3
 } from "../schema";
-import { legacyPdfBlobKeyV3, pdfBlobKeyV3, type BlobStoreV3 } from "./blob-store";
-import { PDF_RENDERER_VERSIONS_EVER_USED_V3 } from "../pdf-renderer-version";
+import { deleteCachedReportPdfsV3, type BlobStoreV3 } from "./blob-store";
 
 export type {
   CorpusOverviewStatsV3,
@@ -158,10 +157,25 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_report_beacons_platform ON report_beacons(platform)`
 ];
 
-// Rows that have not expired, as the routes and the prune judge it (live while
-// expires_at is later than now). It filters expiry only: every read keeps its
-// own visibility clauses. Each statement binds its one "now" first.
-const LIVE_REPORTS_CTE = `live AS (SELECT * FROM reports WHERE expires_at IS NULL OR expires_at > ?)`;
+// Rows that have not expired and have finished committing all child rows
+// (live while expires_at is later than now and report_digest is neither empty
+// nor an in-flight `pending:<token>` marker). It filters expiry and write
+// completeness only: every read keeps its own visibility clauses. Each
+// statement binds its one "now" first.
+const LIVE_REPORTS_CTE = `live AS (SELECT * FROM reports WHERE (expires_at IS NULL OR expires_at > ?) AND report_digest != '' AND report_digest NOT LIKE 'pending:%')`;
+
+/** True when a row's digest marks an unfinished transactionless write. */
+export function isPendingReportDigestV3(reportDigest: string): boolean {
+  return reportDigest === "" || reportDigest.startsWith("pending:");
+}
+
+export type IndexedReportStateV3 = {
+  visibility: IndexedReportVisibilityV3;
+  reportDigest: string;
+  expiresAt: string | null;
+  entityCount: number;
+  beaconCount: number;
+};
 
 /**
  * The same rule as LIVE_REPORTS_CTE for one row already read: live while it
@@ -246,13 +260,14 @@ export class D1ReportIndexStoreV3 {
     }
   }
 
-  private async writeReportRows(
+  private prepareIndexedReportWrite(
     report: ScanReportV3,
     meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
-  ): Promise<void> {
+  ) {
     const s = report.leadArm.summary;
     const visibility = meta.visibility ?? "public";
     const digest = reportV3Digest(report);
+    const canonicalLower = report.canonicalDomain.toLowerCase();
     const siteDomain = inferFirstPartySiteDomainV3({
       canonicalDomain: report.canonicalDomain,
       finalUrl: report.leadArm.finalUrl
@@ -290,8 +305,271 @@ export class D1ReportIndexStoreV3 {
           })
         : s.topEntities;
 
+    // Last-wins deduplication matching the PRIMARY KEY constraints so expected
+    // child-row counts and comparisons match what INSERT OR REPLACE stores.
+    const entityByPk = new Map<
+      string,
+      {
+        canonical_domain: string;
+        scanned_at: string;
+        entity: string;
+        parent_org: string;
+        category: string;
+        request_count: number;
+        domain_count: number;
+      }
+    >();
+    for (const ent of entitiesToIndex) {
+      entityByPk.set(ent.entity, {
+        canonical_domain: canonicalLower,
+        scanned_at: report.scannedAt,
+        entity: ent.entity,
+        parent_org: ent.parentOrg,
+        category: ent.category,
+        request_count: ent.requests,
+        domain_count: ent.domains
+      });
+    }
+    const beaconByPk = new Map<
+      string,
+      {
+        canonical_domain: string;
+        platform: string;
+        format: string;
+        endpoint_host: string;
+        server_side_tagging: number;
+        has_identifiers: number;
+        request_count: number;
+      }
+    >();
+    for (const beacon of report.leadArm.beacons) {
+      beaconByPk.set(`${beacon.platform}\0${beacon.endpointHost}`, {
+        canonical_domain: canonicalLower,
+        platform: beacon.platform,
+        format: beacon.format,
+        endpoint_host: beacon.endpointHost,
+        server_side_tagging: isServerSideTaggingBeaconV3(beacon) ? 1 : 0,
+        has_identifiers: beacon.identifierCategories.length > 0 ? 1 : 0,
+        request_count: beacon.requests
+      });
+    }
+
+    const parentColumns: Record<string, string | number | null> = {
+      report_id: report.reportId,
+      canonical_domain: canonicalLower,
+      final_url: report.finalUrl,
+      scanned_at: report.scannedAt,
+      visibility,
+      egress_region: report.provenance.egressRegion,
+      device: report.leadArm.conditions.device,
+      load_outcome: report.leadArm.loadOutcome,
+      http_status: report.leadArm.httpStatus,
+      total_requests: s.totalRequests,
+      third_party_requests: s.thirdPartyRequests,
+      third_party_domains: s.thirdPartyDomains,
+      tracking_requests: indexedTrackingRequests,
+      shields_blocked_standard: s.shieldsBlockedStandard,
+      shields_blocked_aggressive: s.shieldsBlockedAggressive,
+      distinct_entities: s.distinctEntities,
+      distinct_parent_orgs: s.distinctParentOrgs,
+      cookies_total: s.cookiesTotal,
+      third_party_cookies: s.thirdPartyCookies,
+      long_lived_cookies: s.longLivedCookies,
+      partitioned_cookies: s.partitionedCookies,
+      storage_keys_total: s.storageKeysTotal,
+      websockets_total: s.websocketsTotal,
+      service_workers_total: s.serviceWorkersTotal,
+      beacon_platforms: s.beaconPlatforms,
+      server_side_tagging_endpoints: sgtmEndpointsCount,
+      cname_cloaks_count: trackingCnameCloaks.length,
+      fingerprint_kinds_count: indexedFingerprintKindsCount,
+      keystroke_leaks_count: indexedKeystrokeLeaksCount,
+      keystroke_fields_typed: indexedKeystrokeFieldsTyped,
+      network_probe_status: report.leadArm.probes.network.status,
+      cookies_probe_status: report.leadArm.probes.cookies.status,
+      adblock_lists_probe_status: adblockListsStatus,
+      keystroke_probe_status: indexedKeystrokeProbeStatus,
+      derived_counts_version: indexedDerivedCountsVersion,
+      typing_counts_version: indexedTypingCountsVersion,
+      r2_key: meta.r2Key
+    };
+
+    return {
+      digest,
+      canonicalLower,
+      entitiesToIndex,
+      entityRows: [...entityByPk.values()].sort((a, b) => (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0)),
+      beaconRows: [...beaconByPk.values()].sort((a, b) =>
+        a.platform !== b.platform
+          ? a.platform < b.platform
+            ? -1
+            : 1
+          : a.endpoint_host < b.endpoint_host
+            ? -1
+            : a.endpoint_host > b.endpoint_host
+              ? 1
+              : 0
+      ),
+      parentColumns,
+      parentValues: [
+        parentColumns.report_id,
+        parentColumns.canonical_domain,
+        parentColumns.final_url,
+        parentColumns.scanned_at,
+        parentColumns.visibility,
+        parentColumns.egress_region,
+        parentColumns.device,
+        parentColumns.load_outcome,
+        parentColumns.http_status,
+        parentColumns.total_requests,
+        parentColumns.third_party_requests,
+        parentColumns.third_party_domains,
+        parentColumns.tracking_requests,
+        parentColumns.shields_blocked_standard,
+        parentColumns.shields_blocked_aggressive,
+        parentColumns.distinct_entities,
+        parentColumns.distinct_parent_orgs,
+        parentColumns.cookies_total,
+        parentColumns.third_party_cookies,
+        parentColumns.long_lived_cookies,
+        parentColumns.partitioned_cookies,
+        parentColumns.storage_keys_total,
+        parentColumns.websockets_total,
+        parentColumns.service_workers_total,
+        parentColumns.beacon_platforms,
+        parentColumns.server_side_tagging_endpoints,
+        parentColumns.cname_cloaks_count,
+        parentColumns.fingerprint_kinds_count,
+        parentColumns.keystroke_leaks_count,
+        parentColumns.keystroke_fields_typed,
+        parentColumns.network_probe_status,
+        parentColumns.cookies_probe_status,
+        parentColumns.adblock_lists_probe_status,
+        parentColumns.keystroke_probe_status,
+        parentColumns.derived_counts_version,
+        parentColumns.typing_counts_version,
+        parentColumns.r2_key
+      ]
+    };
+  }
+
+  /** Expected child-table row counts for a report under the current indexing rules. */
+  expectedChildRowCounts(report: ScanReportV3): { entityCount: number; beaconCount: number } {
+    const prepared = this.prepareIndexedReportWrite(report, { r2Key: "", visibility: "corpus" });
+    return { entityCount: prepared.entityRows.length, beaconCount: prepared.beaconRows.length };
+  }
+
+  /**
+   * Update only `report_digest` on an existing `corpus` row when every other
+   * parent column and every child entity/beacon row already match `report`.
+   * Preserves `expires_at` and avoids touching child tables.
+   */
+  async updateCorpusDigestIfConsistent(
+    report: ScanReportV3,
+    r2Key: string,
+    previousDigest: string
+  ): Promise<boolean> {
+    if (isPendingReportDigestV3(previousDigest)) return false;
+    const prepared = this.prepareIndexedReportWrite(report, { r2Key, visibility: "corpus" });
+
+    const runCheckAndUpdate = async (): Promise<boolean> => {
+      const rawRow = await this.db.first<Record<string, unknown>>(
+        `SELECT * FROM reports WHERE report_id = ?`,
+        [report.reportId]
+      );
+      if (!rawRow) return false;
+      if (String(rawRow.visibility) !== "corpus" || String(rawRow.report_digest) !== previousDigest) {
+        return false;
+      }
+      for (const [col, expected] of Object.entries(prepared.parentColumns)) {
+        const actual = rawRow[col] === undefined ? null : rawRow[col];
+        if (actual !== expected) return false;
+      }
+
+      const existingEntities = await this.db.all<Record<string, unknown>>(
+        `SELECT canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
+         FROM report_entities
+         WHERE report_id = ?
+         ORDER BY entity ASC`,
+        [report.reportId]
+      );
+      if (existingEntities.length !== prepared.entityRows.length) return false;
+      for (let i = 0; i < prepared.entityRows.length; i += 1) {
+        const exp = prepared.entityRows[i];
+        const act = existingEntities[i];
+        if (
+          String(act.canonical_domain) !== exp.canonical_domain ||
+          String(act.scanned_at) !== exp.scanned_at ||
+          String(act.entity) !== exp.entity ||
+          String(act.parent_org) !== exp.parent_org ||
+          String(act.category) !== exp.category ||
+          Number(act.request_count) !== exp.request_count ||
+          Number(act.domain_count) !== exp.domain_count
+        ) {
+          return false;
+        }
+      }
+
+      const existingBeacons = await this.db.all<Record<string, unknown>>(
+        `SELECT canonical_domain, platform, format, endpoint_host, server_side_tagging, has_identifiers, request_count
+         FROM report_beacons
+         WHERE report_id = ?
+         ORDER BY platform ASC, endpoint_host ASC`,
+        [report.reportId]
+      );
+      if (existingBeacons.length !== prepared.beaconRows.length) return false;
+      for (let i = 0; i < prepared.beaconRows.length; i += 1) {
+        const exp = prepared.beaconRows[i];
+        const act = existingBeacons[i];
+        if (
+          String(act.canonical_domain) !== exp.canonical_domain ||
+          String(act.platform) !== exp.platform ||
+          String(act.format) !== exp.format ||
+          String(act.endpoint_host) !== exp.endpoint_host ||
+          Number(act.server_side_tagging) !== exp.server_side_tagging ||
+          Number(act.has_identifiers) !== exp.has_identifiers ||
+          Number(act.request_count) !== exp.request_count
+        ) {
+          return false;
+        }
+      }
+
+      const updated = await this.db.run(
+        `UPDATE reports SET report_digest = ? WHERE report_id = ? AND visibility = 'corpus' AND report_digest = ?`,
+        [prepared.digest, report.reportId, previousDigest]
+      );
+      return updated.changes === 1;
+    };
+
+    if (this.db.supportsTransactions === false) return runCheckAndUpdate();
+    const previous = this.indexWriteTail;
+    let release!: () => void;
+    this.indexWriteTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      await previous;
+      return await runCheckAndUpdate();
+    } finally {
+      release();
+    }
+  }
+
+  private async writeReportRows(
+    report: ScanReportV3,
+    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
+  ): Promise<void> {
+    const prepared = this.prepareIndexedReportWrite(report, meta);
+    const { digest, canonicalLower, entitiesToIndex, parentValues } = prepared;
+    const transactionless = this.db.supportsTransactions === false;
+    // On transactionless D1, each write mints a unique fencing token in
+    // report_digest so overlapping writers cannot overwrite or commit each
+    // other's child rows, and public queries hide uncommitted rows until CAS.
+    const pendingToken = transactionless ? `pending:${crypto.randomUUID()}` : null;
+    const initialDigest = pendingToken ?? digest;
+
     let inTxn = false;
-    if (this.db.supportsTransactions !== false) {
+    if (!transactionless) {
       // Only the local executor reaches this; the hosted executor declares no
       // transactions. A failed BEGIN (such as a lock held by another process)
       // rejects here, before any statement runs.
@@ -313,54 +591,21 @@ export class D1ReportIndexStoreV3 {
           keystroke_probe_status, derived_counts_version, typing_counts_version,
           r2_key, report_digest, expires_at
         ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [
-          report.reportId,
-          report.canonicalDomain.toLowerCase(),
-          report.finalUrl,
-          report.scannedAt,
-          visibility,
-          report.provenance.egressRegion,
-          report.leadArm.conditions.device,
-          report.leadArm.loadOutcome,
-          report.leadArm.httpStatus,
-          s.totalRequests,
-          s.thirdPartyRequests,
-          s.thirdPartyDomains,
-          indexedTrackingRequests,
-          s.shieldsBlockedStandard,
-          s.shieldsBlockedAggressive,
-          s.distinctEntities,
-          s.distinctParentOrgs,
-          s.cookiesTotal,
-          s.thirdPartyCookies,
-          s.longLivedCookies,
-          s.partitionedCookies,
-          s.storageKeysTotal,
-          s.websocketsTotal,
-          s.serviceWorkersTotal,
-          s.beaconPlatforms,
-          sgtmEndpointsCount,
-          trackingCnameCloaks.length,
-          indexedFingerprintKindsCount,
-          indexedKeystrokeLeaksCount,
-          indexedKeystrokeFieldsTyped,
-          report.leadArm.probes.network.status,
-          report.leadArm.probes.cookies.status,
-          adblockListsStatus,
-          indexedKeystrokeProbeStatus,
-          indexedDerivedCountsVersion,
-          indexedTypingCountsVersion,
-          meta.r2Key,
-          digest,
-          meta.expiresAt ?? null
-        ]
+        [...parentValues, initialDigest, meta.expiresAt ?? null]
       );
 
-      await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [report.reportId]);
-      // Batch multi-row inserts (10 rows * 8 params = 80 params, safely under D1's 100-param query limit)
-      // to reduce stateless D1 HTTP REST round-trips by ~10x.
+      if (pendingToken) {
+        await this.db.run(
+          `DELETE FROM report_entities WHERE report_id = ? AND EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
+          [report.reportId, report.reportId, pendingToken]
+        );
+      } else {
+        await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [report.reportId]);
+      }
+      // Batch multi-row inserts (10 rows * 8 params = 80 params, plus 2 fence
+      // params on D1 = 82, safely under D1's 100-param query limit) to reduce
+      // stateless D1 HTTP REST round-trips by ~10x.
       const ENTITY_BATCH_SIZE = 10;
-      const canonicalLower = report.canonicalDomain.toLowerCase();
       for (let i = 0; i < entitiesToIndex.length; i += ENTITY_BATCH_SIZE) {
         const chunk = entitiesToIndex.slice(i, i + ENTITY_BATCH_SIZE);
         const placeholders = chunk.map(() => `(?,?,?,?,?,?,?,?)`).join(",");
@@ -377,15 +622,34 @@ export class D1ReportIndexStoreV3 {
             ent.domains
           );
         }
-        await this.db.run(
-          `INSERT OR REPLACE INTO report_entities (
-            report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
-          ) VALUES ${placeholders}`,
-          values
-        );
+        if (pendingToken) {
+          await this.db.run(
+            `INSERT OR REPLACE INTO report_entities (
+              report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
+            )
+            WITH batch(c1, c2, c3, c4, c5, c6, c7, c8) AS (VALUES ${placeholders})
+            SELECT c1, c2, c3, c4, c5, c6, c7, c8 FROM batch
+            WHERE EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
+            [...values, report.reportId, pendingToken]
+          );
+        } else {
+          await this.db.run(
+            `INSERT OR REPLACE INTO report_entities (
+              report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
+            ) VALUES ${placeholders}`,
+            values
+          );
+        }
       }
 
-      await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [report.reportId]);
+      if (pendingToken) {
+        await this.db.run(
+          `DELETE FROM report_beacons WHERE report_id = ? AND EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
+          [report.reportId, report.reportId, pendingToken]
+        );
+      } else {
+        await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [report.reportId]);
+      }
       const BEACON_BATCH_SIZE = 10;
       for (let i = 0; i < report.leadArm.beacons.length; i += BEACON_BATCH_SIZE) {
         const chunk = report.leadArm.beacons.slice(i, i + BEACON_BATCH_SIZE);
@@ -403,13 +667,35 @@ export class D1ReportIndexStoreV3 {
             beacon.requests
           );
         }
-        await this.db.run(
-          `INSERT OR REPLACE INTO report_beacons (
-            report_id, canonical_domain, platform, format, endpoint_host,
-            server_side_tagging, has_identifiers, request_count
-          ) VALUES ${placeholders}`,
-          values
+        if (pendingToken) {
+          await this.db.run(
+            `INSERT OR REPLACE INTO report_beacons (
+              report_id, canonical_domain, platform, format, endpoint_host,
+              server_side_tagging, has_identifiers, request_count
+            )
+            WITH batch(c1, c2, c3, c4, c5, c6, c7, c8) AS (VALUES ${placeholders})
+            SELECT c1, c2, c3, c4, c5, c6, c7, c8 FROM batch
+            WHERE EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
+            [...values, report.reportId, pendingToken]
+          );
+        } else {
+          await this.db.run(
+            `INSERT OR REPLACE INTO report_beacons (
+              report_id, canonical_domain, platform, format, endpoint_host,
+              server_side_tagging, has_identifiers, request_count
+            ) VALUES ${placeholders}`,
+            values
+          );
+        }
+      }
+      if (pendingToken) {
+        const committed = await this.db.run(
+          `UPDATE reports SET report_digest = ? WHERE report_id = ? AND report_digest = ?`,
+          [digest, report.reportId, pendingToken]
         );
+        if (committed.changes !== 1) {
+          throw new Error(`Concurrent write superseded index update for ${report.reportId}`);
+        }
       }
       if (inTxn) await this.db.exec("COMMIT");
     } catch (err) {
@@ -436,6 +722,41 @@ export class D1ReportIndexStoreV3 {
       ? await this.db.all<{ report_id: string }>(`SELECT report_id FROM reports WHERE visibility = ?`, [visibility])
       : await this.db.all<{ report_id: string }>(`SELECT report_id FROM reports`);
     return new Set(rows.map((r) => String(r.report_id)));
+  }
+
+  /** Lightweight ID, visibility, digest, expiry, and child-count map used by seed hydration to refresh or repair corpus rows safely. */
+  async listIndexedReportStates(): Promise<Map<string, IndexedReportStateV3>> {
+    const rows = await this.db.all<{
+      report_id: string;
+      visibility: string;
+      report_digest: string;
+      expires_at: string | null;
+      entity_count: number;
+      beacon_count: number;
+    }>(
+      `SELECT
+         r.report_id,
+         r.visibility,
+         r.report_digest,
+         r.expires_at,
+         (SELECT COUNT(*) FROM report_entities e WHERE e.report_id = r.report_id) AS entity_count,
+         (SELECT COUNT(*) FROM report_beacons b WHERE b.report_id = r.report_id) AS beacon_count
+       FROM reports r`
+    );
+    const states = new Map<string, IndexedReportStateV3>();
+    for (const row of rows) {
+      const vis = String(row.visibility);
+      const visibility: IndexedReportVisibilityV3 =
+        vis === "corpus" ? "corpus" : vis === "unlisted" ? "unlisted" : "public";
+      states.set(String(row.report_id), {
+        visibility,
+        reportDigest: String(row.report_digest),
+        expiresAt: row.expires_at === null || row.expires_at === undefined ? null : String(row.expires_at),
+        entityCount: Number(row.entity_count ?? 0),
+        beaconCount: Number(row.beacon_count ?? 0)
+      });
+    }
+    return states;
   }
 
   async queryCorpus(
@@ -802,12 +1123,7 @@ export class D1ReportIndexStoreV3 {
       const r2Key = String(row.r2_key);
       try {
         await blobStore.delete(r2Key);
-        // A PDF cached under any renderer version ever used, not only the
-        // current one, so a step of the renderer leaves no PDF behind.
-        for (const rendererVersion of PDF_RENDERER_VERSIONS_EVER_USED_V3) {
-          await blobStore.delete(pdfBlobKeyV3(reportId, undefined, rendererVersion)).catch(() => {});
-        }
-        await blobStore.delete(legacyPdfBlobKeyV3(reportId)).catch(() => {});
+        await deleteCachedReportPdfsV3(blobStore, reportId);
         removed += await this.deleteReportRows(reportId);
       } catch {
         // Leave the row in place so the next retention pass retries blob deletion.
