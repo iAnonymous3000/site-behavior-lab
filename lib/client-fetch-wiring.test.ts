@@ -150,6 +150,6 @@ test("Turnstile follows its measured container across the 300px responsive bound
 test("v3 homepage live scan submission uses the bounded shared fetch policy", () => {
   const v3Client = source("lib/v3/client-scan.ts");
   assert.match(v3Client, /fetchJsonResponseWithPolicy/);
-  assert.match(v3Client, /maxBytes: BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES/);
+  assert.match(v3Client, /maxBytes: BROWSER_V3_SCAN_RESPONSE_MAX_BYTES/);
   assert.doesNotMatch(v3Client, /response\.json\s*\(/);
 });

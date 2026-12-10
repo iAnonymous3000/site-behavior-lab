@@ -42,6 +42,8 @@ import {
   resolveScannerEgressRegion,
   SCANNER_EGRESS_REGION_ENV
 } from "./scanner-egress";
+import { resolveD1HttpConfigFromEnv } from "./v3/runtime/store-context";
+import { createCloudflareD1HttpExecutorV3 } from "./v3/storage/report-index";
 
 // Backend-agnostic public projection: never exposes a filesystem path or an R2
 // bucket/endpoint to /api/health, only the backend kind and shared policy.
@@ -157,6 +159,10 @@ export async function runtimeStatus(
   const encryptedWatches = encryptedWatchesRuntimeCheck(durableJobs.check);
   warnings.push(...encryptedWatches.warnings);
   const egressRegion = resolveScannerEgressRegion();
+  const v3Index = await checkV3IndexHealth();
+  if (!v3Index.healthy && v3Index.warning) {
+    warnings.push(v3Index.warning);
+  }
   if (egressRegion.status === "misconfigured") {
     warnings.push(
       `${SCANNER_EGRESS_REGION_ENV} must be an r2-safe stable region, or Cloudflare must provide the full region/location/country placement tuple.`
@@ -221,7 +227,8 @@ export async function runtimeStatus(
       publicR2Status !== "misconfigured" &&
       durableJobs.check.readiness !== "misconfigured" &&
       store.public.retentionHealthy &&
-      !store.public.capacityExhausted,
+      !store.public.capacityExhausted &&
+      v3Index.healthy,
     // Top-level `storage` is the shared-contract field the client status text
     // reads; the Browser Run worker already emits it, and without it here the
     // Node scanner's status line never says where reports live.
@@ -252,7 +259,11 @@ export async function runtimeStatus(
       // offer share links it cannot honor. A full store still serves the
       // reports it holds but saves no new one, and this capability is read as
       // "a scan run now ends in a saved report".
-      savedReports: store.reason === null && store.public.retentionHealthy && !store.public.capacityExhausted,
+      savedReports:
+        store.reason === null &&
+        store.public.retentionHealthy &&
+        !store.public.capacityExhausted &&
+        v3Index.healthy,
       // The Node runtime can prove the private preparation boundary only. The
       // edge must verify its isolated Worker-only key and DO scheduler before
       // promoting this capability.
@@ -263,6 +274,21 @@ export async function runtimeStatus(
     },
     warnings
   });
+}
+
+async function checkV3IndexHealth(): Promise<{ healthy: boolean; warning?: string }> {
+  const d1Config = resolveD1HttpConfigFromEnv(process.env);
+  if (!d1Config) return { healthy: true };
+  try {
+    const executor = createCloudflareD1HttpExecutorV3({ ...d1Config, timeoutMs: 5_000 });
+    await executor.first("SELECT 1 AS ok");
+    return { healthy: true };
+  } catch {
+    return {
+      healthy: false,
+      warning: "The v3 report index (Cloudflare D1) is unavailable; new v3 scans cannot be persisted."
+    };
+  }
 }
 
 function encryptedWatchesRuntimeCheck(

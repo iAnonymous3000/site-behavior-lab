@@ -3,7 +3,7 @@
  * a platform binding. Bound the complete exchange (dispatch, headers, and body)
  * and never await cancellation from a non-cooperative implementation.
  */
-export const CONTAINER_FORWARD_OPERATION_TIMEOUT_MS = 180_000;
+export const CONTAINER_FORWARD_OPERATION_TIMEOUT_MS = 300_000;
 export const CONTAINER_FORWARD_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 
 export class ContainerForwardTimeoutError extends Error {

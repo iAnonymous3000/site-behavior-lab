@@ -10,7 +10,9 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { redactScanReportV3 } from "../redaction";
+import { normalizeUrl } from "../../url-safety";
+import { distinctV3ComparisonAxes, type RequestableComparisonAxisV3 } from "../comparison-limits";
+import { redactScanReportV3, redactUrlV3 } from "../redaction";
 import { validateScanReportV3, type ScanRegionIdV3, type ScanReportV3 } from "../schema";
 import type { ScanRequestV3 } from "../scanner";
 
@@ -143,8 +145,10 @@ export async function dispatchScanV3(
     throw new Error(`Regional worker HMAC secret for ${upstream.region} is too short`);
   }
 
+  const nowFn = options.nowMs ?? Date.now;
+  const requestStartedAtMs = nowFn();
   const body = JSON.stringify(enriched);
-  const timestampSec = String(Math.floor((options.nowMs ?? Date.now)() / 1000));
+  const timestampSec = String(Math.floor(requestStartedAtMs / 1000));
   const signature = signWorkerDispatchPayloadV3(upstream.hmacSecret, timestampSec, body);
   const nonce = randomBytes(12).toString("hex");
   const fetchFn = options.fetchImpl ?? fetch;
@@ -179,9 +183,97 @@ export async function dispatchScanV3(
     if (issues.length > 0) {
       throw new Error(`Regional worker (${upstream.region}) returned invalid ScanReportV3: ${issues.join("; ")}`);
     }
+    const matchIssues = verifyRegionalWorkerReportMatchV3(
+      redacted,
+      enriched,
+      upstream,
+      requestStartedAtMs,
+      nowFn()
+    );
+    if (matchIssues.length > 0) {
+      throw new Error(
+        `Regional worker (${upstream.region}) returned a report that does not match the request: ${matchIssues.join("; ")}`
+      );
+    }
     return { report: redacted, backend: "regional-http-worker" };
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onCallerAbort);
   }
+}
+
+function expectedComparisonArmId(axis: RequestableComparisonAxisV3): string {
+  return axis === "gpc" ? "gpc-enabled" : axis;
+}
+
+function verifyRegionalWorkerReportMatchV3(
+  report: ScanReportV3,
+  request: ScanRequestV3,
+  upstream: RegionalWorkerUpstreamConfigV3,
+  requestStartedAtMs: number,
+  responseReceivedAtMs: number
+): string[] {
+  const issues: string[] = [];
+  let expectedTargetUrl = "";
+  try {
+    expectedTargetUrl = redactUrlV3(normalizeUrl(request.url).toString());
+  } catch {
+    expectedTargetUrl = redactUrlV3(request.url);
+  }
+  if (report.targetUrl !== expectedTargetUrl) {
+    issues.push(`targetUrl mismatch (expected ${expectedTargetUrl}, got ${report.targetUrl})`);
+  }
+
+  const expectedConditions = {
+    device: request.device ?? "desktop",
+    gpcEnabled: Boolean(request.gpcEnabled),
+    shieldsMode: request.shieldsMode ?? "off",
+    consentMode: request.consentMode ?? "observe",
+    scrollCheck: request.scrollCheck !== false,
+    activeInputProbe: request.activeInputProbe !== false,
+    policyCheck: request.policyCheck !== false
+  };
+  const actual = report.leadArm.conditions;
+  for (const key of [
+    "device",
+    "gpcEnabled",
+    "shieldsMode",
+    "consentMode",
+    "scrollCheck",
+    "activeInputProbe",
+    "policyCheck"
+  ] as const) {
+    if (actual[key] !== expectedConditions[key]) {
+      issues.push(`leadArm.conditions.${key} mismatch (expected ${String(expectedConditions[key])}, got ${String(actual[key])})`);
+    }
+  }
+
+  const expectedAxes = distinctV3ComparisonAxes(request.comparisons, expectedConditions);
+  const expectedArmIds = expectedAxes.map(expectedComparisonArmId);
+  const actualArmIds = report.comparisonArms.map((arm) => arm.armId);
+  if (
+    actualArmIds.length !== expectedArmIds.length ||
+    actualArmIds.some((armId, idx) => armId !== expectedArmIds[idx])
+  ) {
+    issues.push(`comparisonArms mismatch (expected [${expectedArmIds.join(", ")}], got [${actualArmIds.join(", ")}])`);
+  }
+
+  if (report.provenance.egressRegion !== upstream.region) {
+    issues.push(`egressRegion mismatch (expected ${upstream.region}, got ${report.provenance.egressRegion})`);
+  }
+  if (request.locale && report.provenance.locale !== request.locale) {
+    issues.push(`locale mismatch (expected ${request.locale}, got ${report.provenance.locale})`);
+  }
+  if (request.timezone && report.provenance.timezone !== request.timezone) {
+    issues.push(`timezone mismatch (expected ${request.timezone}, got ${report.provenance.timezone})`);
+  }
+
+  const scannedAtMs = Date.parse(report.scannedAt);
+  const maxSkewMs = 60_000;
+  const earliestAllowedMs = requestStartedAtMs - maxSkewMs;
+  const latestAllowedMs = Math.max(requestStartedAtMs, responseReceivedAtMs) + maxSkewMs;
+  if (!Number.isFinite(scannedAtMs) || scannedAtMs < earliestAllowedMs || scannedAtMs > latestAllowedMs) {
+    issues.push(`scannedAt (${report.scannedAt}) falls outside the active dispatch window`);
+  }
+  return issues;
 }

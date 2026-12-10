@@ -147,7 +147,11 @@ const nextConfig = {
             },
             {
               source: "/api/:path*",
-              headers: noStoreHeaders
+              headers: securityHeaders
+            },
+            {
+              source: "/api/((?!v3/reports/[^/]+(?:/pdf)?$).*)",
+              headers: [{ key: "Cache-Control", value: "no-store" }]
             },
             {
               source: "/api/v3/reports/:id/pdf",

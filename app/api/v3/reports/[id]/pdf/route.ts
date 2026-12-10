@@ -44,7 +44,7 @@ async function handleReportPdfV3(
     if (!V3_REPORT_ID_RE.test(id)) {
       return NextResponse.json(
         { ok: false, error: "Invalid v3 report ID." },
-        { status: 400, headers: { "x-content-type-options": "nosniff" } }
+        { status: 400, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
       );
     }
 
@@ -53,7 +53,7 @@ async function handleReportPdfV3(
     if (!servable) {
       return NextResponse.json(
         { ok: false, error: "Report not found." },
-        { status: 404, headers: { "x-content-type-options": "nosniff" } }
+        { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
       );
     }
 
@@ -122,7 +122,7 @@ async function handleReportPdfV3(
     if (request.signal.aborted) {
       return NextResponse.json(
         { ok: false, error: "The request ended before the PDF finished." },
-        { status: 499, headers: { "x-content-type-options": "nosniff" } }
+        { status: 499, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
       );
     }
     if (error instanceof Error && (/No PDF renderer configured/i.test(error.message) || /renderer busy/i.test(error.message))) {
@@ -133,12 +133,15 @@ async function handleReportPdfV3(
         },
         {
           status: 503,
-          headers: { "retry-after": "10", "x-content-type-options": "nosniff" }
+          headers: { "cache-control": "no-store", "retry-after": "10", "x-content-type-options": "nosniff" }
         }
       );
     }
     const publicError = toPublicError(error);
-    const headers: Record<string, string> = { "x-content-type-options": "nosniff" };
+    const headers: Record<string, string> = {
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    };
     if (publicError.status === 429) headers["retry-after"] = "60";
     return NextResponse.json({ ok: false, error: publicError.message }, { status: publicError.status, headers });
   }

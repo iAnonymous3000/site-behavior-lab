@@ -184,3 +184,21 @@ test("under the container build's settings the dynamic v3 pages' social cards na
   const badSite = await sitesPage.generateMetadata({ params: Promise.resolve({ domain: "not a domain" }) });
   assert.equal(badSite.alternates?.canonical, null);
 });
+
+test("next.config.mjs preserves public v3 report and PDF Cache-Control while keeping other /api routes and error paths no-store", () => {
+  const nextConfig = readFileSync(path.join(root, "next.config.mjs"), "utf8");
+  const reportRoute = readFileSync(path.join(root, "app", "api", "v3", "reports", "[id]", "route.ts"), "utf8");
+  const pdfRoute = readFileSync(path.join(root, "app", "api", "v3", "reports", "[id]", "pdf", "route.ts"), "utf8");
+
+  assert.match(nextConfig, /source: "\/api\/\(\(\?!v3\/reports\/\[\^\/\]\+\(\?:\/pdf\)\?\$\)\.\*\)"/);
+  const noStoreApiPattern = /^\/api\/((?!v3\/reports\/[^/]+(?:\/pdf)?$).*)$/;
+  assert.equal(noStoreApiPattern.test("/api/health"), true);
+  assert.equal(noStoreApiPattern.test("/api/v3/scan"), true);
+  assert.equal(noStoreApiPattern.test("/api/v3/corpus"), true);
+  assert.equal(noStoreApiPattern.test("/api/v3/reports/20261204-abc123"), false);
+  assert.equal(noStoreApiPattern.test("/api/v3/reports/20261204-abc123/pdf"), false);
+  assert.equal(noStoreApiPattern.test("/api/v3/reports/20261204-abc123/extra"), true);
+
+  assert.equal((reportRoute.match(/"cache-control": "no-store"/g) ?? []).length >= 3, true);
+  assert.equal((pdfRoute.match(/"cache-control": "no-store"/g) ?? []).length >= 5, true);
+});

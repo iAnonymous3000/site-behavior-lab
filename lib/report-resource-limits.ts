@@ -9,6 +9,14 @@ export const BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES =
   NODE_SCAN_REPORT_V2_R2_MAX_PUBLIC_BYTES;
 
 /**
+ * Multi-arm v3 live scan responses can legitimately exceed the 8 MiB v1/v2
+ * wire ceiling when three concurrent arms each capture up to 1,500 requests,
+ * 500 cookies, and 1,000 storage entries. Keep browser parsing bounded at the
+ * same 32 MiB ceiling as server-stored reports.
+ */
+export const BROWSER_V3_SCAN_RESPONSE_MAX_BYTES = 32 * 1024 * 1024;
+
+/**
  * Server-side readers must retain compatibility with historical managed
  * reports, remediation input, and the retired Browser Run store.
  */

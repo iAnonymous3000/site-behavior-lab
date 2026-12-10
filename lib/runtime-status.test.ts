@@ -53,6 +53,11 @@ afterEach(async () => {
   delete process.env.CLOUDFLARE_REGION;
   delete process.env.CLOUDFLARE_LOCATION;
   delete process.env.CLOUDFLARE_COUNTRY_A2;
+  delete process.env.CLOUDFLARE_ACCOUNT_ID;
+  delete process.env.CLOUDFLARE_D1_DATABASE_ID;
+  delete process.env.CLOUDFLARE_D1_API_TOKEN;
+  delete process.env.CLOUDFLARE_API_TOKEN;
+  delete process.env.CLOUDFLARE_API_BASE_URL;
   delete process.env[ALLOW_UNAUTHENTICATED_SCANS_ENV];
   delete process.env[REPORT_STORE_BACKEND_ENV];
   delete process.env[REPORT_MAX_AGE_DAYS_ENV];
@@ -758,6 +763,39 @@ test("runtimeStatus degrades when Brave adblock cannot load", async () => {
   assert.equal(status.capabilities.gpcComparison, true);
   assert.equal(status.capabilities.singleScan, true);
   assert.deepEqual(status.warnings, ["Brave Shields classification is unavailable; tracker labels use the curated catalog only."]);
+});
+
+test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades scansAvailable/savedReports; 200 stays ok)", async () => {
+  process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
+  process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
+  process.env.CLOUDFLARE_ACCOUNT_ID = "acct-123";
+  process.env.CLOUDFLARE_D1_DATABASE_ID = "db-456";
+  process.env.CLOUDFLARE_D1_API_TOKEN = "bad-token";
+  process.env.CLOUDFLARE_API_BASE_URL = "https://api.cloudflare.test/client/v4";
+
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ success: false, errors: [{ code: 10000, message: "Authentication error" }] }), {
+      status: 401,
+      headers: { "content-type": "application/json" }
+    })) as typeof fetch;
+
+  const d1Unauthorized = await runtimeStatus(loadedAdblock);
+  assert.equal(d1Unauthorized.status, "degraded");
+  assert.equal(d1Unauthorized.scansAvailable, false);
+  assert.equal(d1Unauthorized.capabilities.savedReports, false);
+  assert.ok(d1Unauthorized.warnings.some((w) => /Cloudflare D1/.test(w)));
+
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ success: true, result: [{ success: true, results: [{ ok: 1 }] }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" }
+    })) as typeof fetch;
+
+  const d1Healthy = await runtimeStatus(loadedAdblock);
+  assert.equal(d1Healthy.status, "ok");
+  assert.equal(d1Healthy.scansAvailable, true);
+  assert.equal(d1Healthy.capabilities.savedReports, true);
+  assert.deepEqual(d1Healthy.warnings, []);
 });
 
 /**

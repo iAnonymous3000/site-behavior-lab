@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  CONTAINER_FORWARD_OPERATION_TIMEOUT_MS,
   ContainerForwardResponseTooLargeError,
   ContainerForwardTimeoutError,
   forwardContainerResponseWithinDeadline
@@ -33,7 +34,7 @@ test("container dispatch loses an explicit deadline race even when it ignores ab
     (error: unknown) => error instanceof ContainerForwardTimeoutError
   );
   assert.equal((observedSignal as AbortSignal | null)?.aborted, true);
-  assert.ok(Date.now() - started < 1_000, "the 5ms deadline must win, not the 180s default");
+  assert.ok(Date.now() - started < 1_000, "the 5ms deadline must win, not the 300s default");
 });
 
 test("container body deadline returns without awaiting a non-cooperative read or cancel", async () => {
@@ -128,4 +129,34 @@ test("the public container ingress applies the whole-operation forwarding bounda
   assert.match(source, /return await forwardContainerResponseWithinDeadline\(/);
   assert.match(source, /\{ signal: request\.signal \}/);
   assert.match(source, /return containerUnavailableResponse\(request, env\)/);
+});
+
+test("default container forwarding deadline covers 290s v3 comparison scans without aborting at 180s", async (t) => {
+  assert.ok(
+    CONTAINER_FORWARD_OPERATION_TIMEOUT_MS >= 300_000,
+    `expected default forward timeout >= 300000ms, got ${CONTAINER_FORWARD_OPERATION_TIMEOUT_MS}`
+  );
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let resolveSlow!: (value: Response) => void;
+  const pending = forwardContainerResponseWithinDeadline(
+    () =>
+      new Promise<Response>((resolve) => {
+        resolveSlow = resolve;
+      })
+  );
+  await Promise.resolve();
+  // Advance past the old 180s cutoff to 190s: the response must still succeed.
+  t.mock.timers.tick(190_000);
+  resolveSlow(new Response('{"ok":true}', { status: 200 }));
+  const res = await pending;
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), '{"ok":true}');
+
+  // A request that truly stalls past the 300s default must still time out.
+  const stalled = forwardContainerResponseWithinDeadline(
+    () => new Promise<Response>(() => undefined)
+  );
+  await Promise.resolve();
+  t.mock.timers.tick(CONTAINER_FORWARD_OPERATION_TIMEOUT_MS + 1);
+  await assert.rejects(stalled, (error: unknown) => error instanceof ContainerForwardTimeoutError);
 });

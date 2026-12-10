@@ -587,12 +587,15 @@ test("renderReportV3PrintHtml escapes XSS and renderReportV3Pdf offloads + cache
 });
 
 test("dispatchScanV3 supports pure-Cloudflare default + HMAC-signed regional worker upstreams", async () => {
+  const nowMs = 1_764_100_000_000;
   const sampleReport = makeReport({
     reportId: "20261125-11112222333344445555666677778888",
     canonicalDomain: "eu-site.example",
-    scannedAt: "2026-11-25T12:00:00.000Z",
+    scannedAt: new Date(nowMs).toISOString(),
     egressRegion: "eu-central"
   });
+  sampleReport.provenance.locale = "de-DE";
+  sampleReport.provenance.timezone = "Europe/Berlin";
 
   // Regional profile enrichment sets locale & timezone without fabricating
   // physical egress unless verifiedEgress is true.
@@ -619,7 +622,6 @@ test("dispatchScanV3 supports pure-Cloudflare default + HMAC-signed regional wor
 
   // Regional signed upstream dispatch
   const secret = "super-secret-regional-dispatch-key-32b";
-  const nowMs = 1_764_100_000_000;
   let capturedSig = "";
   let capturedTs = "";
   let capturedBody = "";
@@ -647,6 +649,43 @@ test("dispatchScanV3 supports pure-Cloudflare default + HMAC-signed regional wor
     }
   );
   assert.equal(regionalRes.backend, "regional-http-worker");
+
+  // Upstream mismatch guards: wrong target, wrong conditions, missing comparison arm, wrong region/locale, or stale report must reject
+  const dispatchWith = (returnedReport: ScanReportV3, requestOverrides: Partial<{ comparisons: ("gpc")[] }> = {}) =>
+    dispatchScanV3(
+      { url: "https://eu-site.example/", ...requestOverrides },
+      {
+        region: "eu-central",
+        upstreams: [{ region: "eu-central", endpointUrl: "https://eu.worker.example", hmacSecret: secret }],
+        defaultExecutor: async () => {
+          throw new Error("Should not call default executor");
+        },
+        nowMs: () => nowMs,
+        fetchImpl: async () =>
+          new Response(JSON.stringify(returnedReport), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+      }
+    );
+
+  const wrongTarget = structuredClone(sampleReport);
+  wrongTarget.targetUrl = "https://other.example/";
+  await assert.rejects(() => dispatchWith(wrongTarget), /targetUrl mismatch/);
+
+  const wrongDevice = structuredClone(sampleReport);
+  wrongDevice.leadArm.conditions.device = "mobile";
+  await assert.rejects(() => dispatchWith(wrongDevice), /leadArm\.conditions\.device mismatch/);
+
+  await assert.rejects(() => dispatchWith(sampleReport, { comparisons: ["gpc"] }), /comparisonArms mismatch/);
+
+  const wrongRegion = structuredClone(sampleReport);
+  wrongRegion.provenance.egressRegion = "us-east";
+  await assert.rejects(() => dispatchWith(wrongRegion), /egressRegion mismatch/);
+
+  const staleReport = structuredClone(sampleReport);
+  staleReport.scannedAt = new Date(nowMs - 10 * 60_000).toISOString();
+  await assert.rejects(() => dispatchWith(staleReport), /outside the active dispatch window/);
 
   // Signature verification: valid, tampered, expired
   assert.equal(

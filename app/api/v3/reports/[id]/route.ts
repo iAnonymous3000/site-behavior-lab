@@ -28,7 +28,10 @@ async function handleGetReportV3(
     assertReportReadRateLimit(clientKeyFromRequest(request));
     const { id } = await context.params;
     if (!V3_REPORT_ID_RE.test(id)) {
-      return NextResponse.json({ ok: false, error: "Invalid v3 report ID." }, { status: 400 });
+      return NextResponse.json(
+        { ok: false, error: "Invalid v3 report ID." },
+        { status: 400, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
+      );
     }
 
     const ctx = await getV3RuntimeContext();
@@ -36,7 +39,7 @@ async function handleGetReportV3(
     if (!servable) {
       return NextResponse.json(
         { ok: false, error: "Report not found." },
-        { status: 404, headers: { "x-content-type-options": "nosniff" } }
+        { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
       );
     }
 
@@ -58,7 +61,10 @@ async function handleGetReportV3(
     });
   } catch (error) {
     const publicError = toPublicError(error);
-    const headers: Record<string, string> = { "x-content-type-options": "nosniff" };
+    const headers: Record<string, string> = {
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff"
+    };
     if (publicError.status === 429) headers["retry-after"] = "60";
     return NextResponse.json({ ok: false, error: publicError.message }, { status: publicError.status, headers });
   }
