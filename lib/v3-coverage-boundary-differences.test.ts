@@ -296,7 +296,7 @@ const METHODOLOGY_FACTS: {
     { statement: /\b128 random bits\b/, file: SCANNER_FILE, text: "const reportId = `${ymd}-${randomBytes(16).toString(\"hex\")}`;", label: "report id entropy" },
     {
       statement: /\bexpires seven days after the scan\b/,
-      file: "lib/v3/runtime/store-context.ts",
+      file: "lib/v3/storage/blob-store.ts",
       text: "export const V3_REPORT_RETENTION_MS = 7 * 86_400_000;",
       label: "report expiry period"
     },
