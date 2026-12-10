@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - "investigation/**"
+      - "cloudflare/investigation-*"
+      - "wrangler.*.jsonc"
       - "tsconfig.investigation-test.json"
       - "specs/case-machine/**"
       - "lib/investigation-*"
@@ -18,6 +20,8 @@ on:
   pull_request:
     paths:
       - "investigation/**"
+      - "cloudflare/investigation-*"
+      - "wrangler.*.jsonc"
       - "tsconfig.investigation-test.json"
       - "specs/case-machine/**"
       - "lib/investigation-*"

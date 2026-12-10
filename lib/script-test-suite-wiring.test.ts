@@ -289,14 +289,22 @@ function missingInvestigationEventTriggers(yaml: string, requiredFiles: readonly
   return missing;
 }
 
-const INVESTIGATION_SEAM_TRIGGER_FILES = ["lib/scanner.ts", "lib/scroll-check.ts", "lib/seam-visit-mark.ts"] as const;
+const INVESTIGATION_SEAM_TRIGGER_FILES = [
+  "lib/scanner.ts",
+  "lib/scroll-check.ts",
+  "lib/seam-visit-mark.ts",
+  "cloudflare/investigation-worker.ts",
+  "wrangler.investigation.jsonc"
+] as const;
 
 /**
- * The investigation seam suites live outside test:unit and run only in the
- * Investigation Workspace workflow, so edits to the scanner, scroll-check, or
- * seam-mark files they guard must start both push and pull_request runs.
+ * The investigation seam and workspace suites live outside test:unit and run
+ * only in the Investigation Workspace workflow, so edits to the scanner,
+ * scroll-check, seam-mark, workspace Worker entry, or workspace config files
+ * they guard must start both push and pull_request runs without triggering on
+ * the public container Worker.
  */
-test("investigation workflow push and pull_request path filters independently cover seam files", () => {
+test("investigation workflow push and pull_request path filters independently cover seam and workspace files", () => {
   const workflow = readFileSync(path.join(root, ".github", "workflows", "investigation.yml"), "utf8");
   const guardSource = readFileSync(path.join(root, "lib", "investigation-seam-guard.test.ts"), "utf8");
   const seamGuardFiles = [...new Set([...guardSource.matchAll(/\bread\("(lib\/[^"]+)"\)/g)].map((match) => match[1]))].sort();
@@ -321,6 +329,11 @@ test("investigation workflow push and pull_request path filters independently co
         `investigation.yml ${event}.paths does not match ${file}`
       );
     }
+    assert.equal(
+      workflowPathsMatchFile(globs, "cloudflare/container-worker.ts"),
+      false,
+      `investigation.yml ${event}.paths must not trigger on cloudflare/container-worker.ts`
+    );
   }
   assert.deepEqual(missingInvestigationEventTriggers(workflow, requiredFiles), []);
 });
@@ -385,10 +398,14 @@ test("investigation workflow trigger check catches a missing or negated path on 
     "      - 'lib/scanner.ts' # single-quoted",
     "      - lib/scroll-check.ts",
     '      - "lib/seam-visit-mark.ts"',
+    '      - "cloudflare/investigation-*"',
+    '      - "wrangler.*.jsonc"',
     "  push:",
     "    paths:",
     "      - lib/scanner.ts",
-    "      - 'lib/seam-visit-mark.ts'"
+    "      - 'lib/seam-visit-mark.ts'",
+    "      - cloudflare/investigation-*",
+    "      - wrangler.*.jsonc"
   ].join("\n");
   assert.deepEqual(
     missingInvestigationEventTriggers(reorderedMixedQuotes, INVESTIGATION_SEAM_TRIGGER_FILES),
