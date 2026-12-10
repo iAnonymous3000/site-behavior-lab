@@ -41,9 +41,11 @@ export function CatalogExplorerV3({
   // Reverse vendor lookup + multi-vendor block impact simulator
   const [selectedVendors, setSelectedVendors] = useState<string[]>(initialEntity ? [initialEntity] : []);
   const [footprints, setFootprints] = useState<Record<string, EntityFootprintResultV3>>({});
+  const [failedVendors, setFailedVendors] = useState<string[]>([]);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [loadingVendor, setLoadingVendor] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
-  const attemptedVendorsRef = useRef<Set<string>>(new Set());
+  const requestGenRef = useRef(0);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -68,18 +70,19 @@ export function CatalogExplorerV3({
   }, [entries, search, region, category]);
 
   useEffect(() => {
-    const missing = selectedVendors.filter((v) => !attemptedVendorsRef.current.has(v));
+    const gen = ++requestGenRef.current;
+    const missing = selectedVendors.filter(
+      (v) => !(v in footprints) && !failedVendors.includes(v)
+    );
     if (missing.length === 0) {
-      // A failed vendor leaves the attempted set, so nothing missing means no
-      // failed vendor is still selected: its error must not outlive it.
-      setLookupError(null);
+      setLoadingVendor(false);
+      if (selectedVendors.every((v) => v in footprints)) {
+        setLookupError(null);
+      }
       return;
     }
-    for (const v of missing) attemptedVendorsRef.current.add(v);
 
     const controller = new AbortController();
-    let cancelled = false;
-    let settled = false;
     async function fetchMissing() {
       setLoadingVendor(true);
       setLookupError(null);
@@ -93,67 +96,111 @@ export function CatalogExplorerV3({
               );
               if (resp.ok) {
                 const data = (await resp.json()) as { footprint?: EntityFootprintResultV3 };
-                if (data.footprint) return [name, data.footprint] as const;
+                if (data.footprint) return { name, footprint: data.footprint };
               }
             } catch (err) {
               if (err instanceof DOMException && err.name === "AbortError") throw err;
             }
             const fallback = await loadStaticCorpusSnapshotV3(STATIC_BASE_PATH);
-            return fallback ? ([name, buildVendorFootprintFromSnapshotV3(fallback, name)] as const) : null;
+            return fallback
+              ? { name, footprint: buildVendorFootprintFromSnapshotV3(fallback, name) }
+              : { name, footprint: null };
           })
         );
-        if (cancelled) return;
-        settled = true;
-        const additions = fetched.filter((pair): pair is readonly [string, EntityFootprintResultV3] => pair !== null);
+        if (requestGenRef.current !== gen) return;
+        const additions = fetched.filter(
+          (item): item is { name: string; footprint: EntityFootprintResultV3 } => item.footprint !== null
+        );
+        const failed = fetched.filter((item) => item.footprint === null).map((item) => item.name);
         if (additions.length > 0) {
           setFootprints((prev) => {
             const next = { ...prev };
-            for (const [k, v] of additions) next[k] = v;
+            for (const item of additions) next[item.name] = item.footprint;
             return next;
           });
-        } else {
-          for (const v of missing) attemptedVendorsRef.current.delete(v);
+        }
+        if (failed.length > 0) {
+          setFailedVendors((prev) => [...new Set([...prev, ...failed])]);
           setLookupError("Live corpus lookup is currently unavailable.");
+        } else {
+          setLookupError(null);
         }
       } catch (err) {
-        if (!cancelled && !(err instanceof DOMException && err.name === "AbortError")) {
-          for (const v of missing) attemptedVendorsRef.current.delete(v);
+        if (requestGenRef.current === gen && !(err instanceof DOMException && err.name === "AbortError")) {
+          setFailedVendors((prev) => [...new Set([...prev, ...missing])]);
           setLookupError(err instanceof Error ? err.message : "Live corpus lookup is unavailable.");
         }
       } finally {
-        if (!cancelled) setLoadingVendor(false);
+        if (requestGenRef.current === gen) setLoadingVendor(false);
       }
     }
     void fetchMissing();
     return () => {
-      cancelled = true;
-      if (!settled) {
-        for (const v of missing) attemptedVendorsRef.current.delete(v);
-      }
       controller.abort();
     };
-  }, [selectedVendors]);
+  }, [selectedVendors, footprints, failedVendors, retryNonce]);
 
-  const hasPendingVendor = selectedVendors.some((v) => !(v in footprints));
-  const isResolvingVendor = loadingVendor || (hasPendingVendor && !lookupError);
+  const hasPendingVendor = selectedVendors.some(
+    (v) => !(v in footprints) && !failedVendors.includes(v)
+  );
+  const isResolvingVendor = loadingVendor || hasPendingVendor;
 
   function toggleVendor(name: string) {
+    setFailedVendors((prev) => prev.filter((x) => x !== name));
     setSelectedVendors((prev) =>
       prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]
     );
   }
 
-  // Union of sites impacted if every selected vendor/parent org were blocked
+  function clearSelection() {
+    setSelectedVendors([]);
+    setFailedVendors([]);
+    setLookupError(null);
+  }
+
+  function retryLookup() {
+    setFailedVendors([]);
+    setLookupError(null);
+    setRetryNonce((n) => n + 1);
+  }
+
+  const entityParentByLower = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const entry of entries) {
+      map.set(entry.entity.toLowerCase(), entry.parentOrg.toLowerCase());
+    }
+    return map;
+  }, [entries]);
+
+  // Union of sites impacted if every selected vendor/parent org were blocked.
+  // When both a corporate parent and one of its child entities are selected,
+  // avoid double-counting the child's requests already included in the parent.
   const simulation = useMemo(() => {
+    const selectedByLower = new Map<string, string>();
+    for (const v of selectedVendors) {
+      selectedByLower.set(v.toLowerCase(), v);
+    }
+
     const siteMap = new Map<string, { reportId: string; requests: number; vendors: string[] }>();
     let corpusSites = 0;
+    const effectiveFootprints: EntityFootprintResultV3[] = [];
     for (const v of selectedVendors) {
       const fp = footprints[v];
       if (!fp) continue;
       corpusSites = Math.max(corpusSites, fp.corpusSites);
+      const vLower = v.toLowerCase();
+      const parentLower = entityParentByLower.get(vLower);
+      const selectedParentName =
+        parentLower && parentLower !== vLower ? selectedByLower.get(parentLower) : undefined;
+      const subsumedByParent = Boolean(selectedParentName && footprints[selectedParentName]);
+      if (!subsumedByParent) {
+        effectiveFootprints.push(fp);
+      }
       for (const s of fp.sites) {
         const cur = siteMap.get(s.canonicalDomain) ?? { reportId: s.reportId, requests: 0, vendors: [] };
-        cur.requests += s.requestCount;
+        if (!subsumedByParent) {
+          cur.requests += s.requestCount;
+        }
         if (!cur.vendors.includes(v)) cur.vendors.push(v);
         siteMap.set(s.canonicalDomain, cur);
       }
@@ -161,10 +208,26 @@ export function CatalogExplorerV3({
     const impactedSites = [...siteMap.entries()]
       .map(([domain, info]) => ({ domain, ...info }))
       .sort((a, b) => b.requests - a.requests || a.domain.localeCompare(b.domain));
-    const pct = corpusSites > 0 ? Math.round((impactedSites.length / corpusSites) * 1000) / 10 : 0;
+    const hasTruncatedDetail = effectiveFootprints.some((fp) => fp.totalSites > fp.sites.length);
+    const isExactSiteCount = !hasTruncatedDetail || effectiveFootprints.length === 1;
+    const impactedSiteCount =
+      effectiveFootprints.length === 1
+        ? Math.max(impactedSites.length, effectiveFootprints[0].totalSites)
+        : Math.max(impactedSites.length, ...effectiveFootprints.map((fp) => fp.totalSites), 0);
+    const pct = corpusSites > 0 ? Math.round((impactedSiteCount / corpusSites) * 1000) / 10 : 0;
     const totalRequestsPrevented = impactedSites.reduce((sum, s) => sum + s.requests, 0);
-    return { corpusSites, impactedSites, pct, totalRequestsPrevented };
-  }, [selectedVendors, footprints]);
+    return {
+      corpusSites,
+      impactedSites,
+      impactedSiteCount,
+      isExactSiteCount,
+      hasTruncatedDetail,
+      pct,
+      totalRequestsPrevented
+    };
+  }, [selectedVendors, footprints, entityParentByLower]);
+
+  const SubHeading = embedded ? "h3" : "h2";
 
   return (
     <section
@@ -207,20 +270,33 @@ export function CatalogExplorerV3({
         <div className={styles.calloutBand}>
           <div className={styles.heroHeader}>
             <div>
-              <h3 className={styles.subHeading} style={{ marginTop: 0 }}>
+              <SubHeading className={styles.subHeading} style={{ marginTop: 0 }}>
                 Block impact simulation: {selectedVendors.join(" + ")}
-              </h3>
+              </SubHeading>
               <p className={styles.subtitle} style={{ marginTop: 4 }}>
                 {isResolvingVendor
                   ? "Querying corpus footprint…"
                   : lookupError
                     ? lookupError
-                    : `Observed on ${simulation.impactedSites.length} of ${simulation.corpusSites} indexed sites (${simulation.pct}%)${simulation.totalRequestsPrevented > 0 ? `, accounting for ${simulation.totalRequestsPrevented.toLocaleString()} baseline requests across the indexed corpus` : ""}.`}
+                    : `Observed on ${simulation.isExactSiteCount ? "" : "at least "}${simulation.impactedSiteCount} of ${simulation.corpusSites} indexed sites (${simulation.isExactSiteCount ? "" : "at least "}${simulation.pct}%)${
+                        simulation.totalRequestsPrevented > 0
+                          ? simulation.hasTruncatedDetail
+                            ? `, accounting for at least ${simulation.totalRequestsPrevented.toLocaleString()} baseline requests across the top ${simulation.impactedSites.length} sites shown`
+                            : `, accounting for ${simulation.totalRequestsPrevented.toLocaleString()} baseline requests across the indexed corpus`
+                          : ""
+                      }.`}
               </p>
             </div>
-            <button type="button" className={styles.btn} onClick={() => setSelectedVendors([])}>
-              Clear selection
-            </button>
+            <div className={styles.actionsRow}>
+              {lookupError && !isResolvingVendor && (
+                <button type="button" className={styles.btn} onClick={retryLookup}>
+                  Retry lookup
+                </button>
+              )}
+              <button type="button" className={styles.btn} onClick={clearSelection}>
+                Clear selection
+              </button>
+            </div>
           </div>
 
           {simulation.impactedSites.length > 0 ? (
@@ -265,9 +341,9 @@ export function CatalogExplorerV3({
 
       {/* Searchable 180+ Entity Directory */}
       <div className={styles.calloutBand}>
-        <h3 className={styles.subHeading} style={{ marginTop: 0 }}>
+        <SubHeading className={styles.subHeading} style={{ marginTop: 0 }}>
           Global entity &amp; parent-company register ({filtered.length} matching entities)
-        </h3>
+        </SubHeading>
         <div className={styles.formGrid}>
           <label className={styles.fieldLabel}>
             Search entity, parent org, or domain
