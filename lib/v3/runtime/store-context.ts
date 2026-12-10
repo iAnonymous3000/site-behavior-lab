@@ -581,6 +581,30 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
   return cachedContextPromise;
 }
 
+/**
+ * Open a strictly local filesystem + SQLite v3 runtime context for CLI
+ * `--index`, ignoring any Cloudflare D1 or R2 credentials present in the shell
+ * environment so local CLI scans never write to shared remote storage.
+ */
+export async function openLocalV3RuntimeContext(
+  env: NodeJS.ProcessEnv = process.env
+): Promise<V3RuntimeContext> {
+  const dataDir = resolveV3DataDir(env);
+  const { store: reportIndex, close } = await openNodeSqliteReportIndex(
+    path.join(dataDir, "v3-index.sqlite")
+  );
+  const blobStore = createFsBlobStoreV3(dataDir);
+  return {
+    blobStore,
+    reportIndex,
+    indexBackend: "sqlite",
+    seedDir: null,
+    regionalUpstreams: [],
+    dataDir,
+    close
+  };
+}
+
 /** Forget every earlier prune pass, so a test does not depend on the tests before it. */
 export function resetV3ExpiredPruneForTests(): void {
   nextExpiredPruneAtMs = 0;

@@ -116,13 +116,39 @@ runs:
           ARGS+=(--allow-loopback)
         fi
 
+        # Refuse baseline/output collisions before clearing any prior report file so
+        # the baseline is never deleted or overwritten and a failed scan never
+        # summarizes a stale report from an earlier invocation.
+        if [ -n "$SBL_BASELINE" ]; then
+          if node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const canon = (p) => {
+              const abs = path.resolve(p);
+              try { return fs.realpathSync(abs); } catch {
+                try { return path.join(fs.realpathSync(path.dirname(abs)), path.basename(abs)); } catch { return abs; }
+              }
+            };
+            process.exit(canon(process.argv[1]) === canon(process.argv[2]) ? 0 : 1);
+          ' "$SBL_BASELINE" "$SBL_REPORT_OUT"; then
+            echo "::error title=Site Behavior Lab configuration error::report-output and baseline resolve to the same file; choose a distinct report-output path."
+            {
+              echo "baseline_comparability=none"
+              echo "outcome=error"
+            } >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+        fi
+
+        rm -f -- "$SBL_REPORT_OUT"
+
         set +e
         node "$SBL_ACTION_PATH/bin/sbl.mjs" "${ARGS[@]}"
         SCAN_EXIT=$?
         set -e
 
         COMPARABILITY="none"
-        if [ -f "$SBL_REPORT_OUT" ] && [ -n "$SBL_BASELINE" ]; then
+        if [ "$SCAN_EXIT" -ne 1 ] && [ -f "$SBL_REPORT_OUT" ] && [ -n "$SBL_BASELINE" ]; then
           DIFF_JSON="$(node "$SBL_ACTION_PATH/bin/sbl.mjs" diff "$SBL_BASELINE" "$SBL_REPORT_OUT" --format json 2>/dev/null || true)"
           if [ -n "$DIFF_JSON" ]; then
             COMPARABILITY="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d?.comparability?.status || "unknown");' "$DIFF_JSON" 2>/dev/null || echo "unknown")"
@@ -152,7 +178,7 @@ runs:
           echo "outcome=${OUTCOME}"
         } >> "$GITHUB_OUTPUT"
 
-        if [ -f "$SBL_REPORT_OUT" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        if [ "$SCAN_EXIT" -ne 1 ] && [ -f "$SBL_REPORT_OUT" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
           if [ -n "$SBL_BASELINE" ]; then
             {
               echo "- **Gate outcome:** \`${OUTCOME}\` · **Baseline comparability:** \`${COMPARABILITY}\`"

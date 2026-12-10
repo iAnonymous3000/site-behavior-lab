@@ -52,6 +52,52 @@ export function isRetiredFailOnRuleV3(rawRule: string): boolean {
   return rule.startsWith("dark-patterns");
 }
 
+const KNOWN_SIMPLE_FAIL_ON_RULES_V3 = new Set([
+  "keystrokes",
+  "cname",
+  "sgtm",
+  "fingerprinting",
+  "beacon-pii",
+  "new-entities",
+  "regressions"
+]);
+
+/**
+ * Validate `--fail-on` policy rules before starting a scan so retired,
+ * malformed, or unknown rules fail immediately as configuration errors (exit 1)
+ * instead of after a full browser visit or as policy violations (exit 2).
+ */
+export function validateFailOnRulesV3(rules: readonly string[]): PolicyGateViolationV3[] {
+  const invalid: PolicyGateViolationV3[] = [];
+  for (const rawRule of rules) {
+    const rule = rawRule.trim().toLowerCase();
+    if (!rule) continue;
+    if (isRetiredFailOnRuleV3(rule)) {
+      invalid.push({
+        rule,
+        kind: "invalid-rule",
+        message: `Invalid --fail-on rule "${rawRule}": this rule was retired because consent scores were removed.`
+      });
+    } else if (rule.startsWith("third-parties>")) {
+      const rawLimit = rule.slice(rule.indexOf(">") + 1).trim();
+      if (!/^\d+$/.test(rawLimit)) {
+        invalid.push({
+          rule,
+          kind: "invalid-rule",
+          message: `Invalid numeric limit in --fail-on rule: "${rawRule}".`
+        });
+      }
+    } else if (!KNOWN_SIMPLE_FAIL_ON_RULES_V3.has(rule)) {
+      invalid.push({
+        rule,
+        kind: "invalid-rule",
+        message: `Unknown --fail-on policy rule: "${rawRule}".`
+      });
+    }
+  }
+  return invalid;
+}
+
 export type VerifyReportOptionsV3 = {
   /** Expected canonical JSON SHA-256 or raw UTF-8 file SHA-256 (64 lowercase hex chars). */
   expectedSha256?: string | null;
@@ -205,6 +251,7 @@ export function evaluateFailOnRulesV3(
       if (!/^\d+$/.test(rawLimit)) {
         violations.push({
           rule,
+          kind: "invalid-rule",
           message: `Invalid numeric limit in --fail-on rule: "${rawRule}".`
         });
         continue;
@@ -270,6 +317,7 @@ export function evaluateFailOnRulesV3(
     } else {
       violations.push({
         rule,
+        kind: "invalid-rule",
         message: `Unknown --fail-on policy rule: "${rawRule}".`
       });
     }

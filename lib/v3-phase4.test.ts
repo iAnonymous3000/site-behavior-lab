@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -928,6 +929,145 @@ test("sbl verify rejects reports missing leadArm.conditions or required summary 
       `expected leadArm.summary.thirdPartyDomains issue, got: ${parsedSummary.issues.join("; ")}`
     );
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("CLI protects baseline from aliased --save-report, keeps --index local, forwards SARIF artifact URI, and fails fast on invalid --fail-on", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-cli-hardening-"));
+  const savedEnv = {
+    SITE_BEHAVIOR_LAB_V3_DATA_DIR: process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR,
+    CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
+    CLOUDFLARE_D1_DATABASE_ID: process.env.CLOUDFLARE_D1_DATABASE_ID,
+    CLOUDFLARE_D1_API_TOKEN: process.env.CLOUDFLARE_D1_API_TOKEN,
+    CLOUDFLARE_API_BASE_URL: process.env.CLOUDFLARE_API_BASE_URL,
+    SITE_BEHAVIOR_LAB_R2_ENDPOINT: process.env.SITE_BEHAVIOR_LAB_R2_ENDPOINT,
+    SITE_BEHAVIOR_LAB_R2_BUCKET: process.env.SITE_BEHAVIOR_LAB_R2_BUCKET,
+    SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID: process.env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID,
+    SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY: process.env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY
+  };
+  try {
+    const baseline = makeFixtureReport({
+      reportId: "20261210-c1000000000000000000000000000001",
+      domain: "shop.example",
+      thirdPartyDomains: 2,
+      darkPatternScore: 0
+    });
+    const fresh = makeFixtureReport({
+      reportId: "20261210-c1000000000000000000000000000002",
+      domain: "shop.example",
+      thirdPartyDomains: 3,
+      darkPatternScore: 0,
+      keystrokeLeaks: 1
+    });
+    const baselinePath = path.join(dir, "baseline.json");
+    const baselineRaw = `${JSON.stringify(baseline, null, 2)}\n`;
+    await writeFile(baselinePath, baselineRaw, "utf8");
+    const aliasPath = path.join(dir, "baseline-link.json");
+    await symlink(baselinePath, aliasPath);
+
+    // 1. Aliased --save-report and --diff refuses with exit 1 before scanning and leaves baseline intact
+    let scanCalled = false;
+    let stderr = "";
+    const aliasCode = await runSblCli(
+      ["scan", "https://shop.example/", "--diff", baselinePath, "--save-report", aliasPath],
+      {
+        scanImpl: async () => {
+          scanCalled = true;
+          return fresh;
+        },
+        closeBrowserImpl: async () => {},
+        stdout: () => {},
+        stderr: (s) => {
+          stderr += s;
+        }
+      }
+    );
+    assert.equal(aliasCode, 1);
+    assert.equal(scanCalled, false, "aliased baseline/--save-report must fail before running scan");
+    assert.match(stderr, /Refusing to overwrite baseline/);
+    assert.equal(await readFile(baselinePath, "utf8"), baselineRaw, "baseline file must remain intact");
+
+    // 2. Unknown or malformed --fail-on fails with exit 1 BEFORE running scan (never exit 2 policy-violation)
+    for (const badRule of ["unknown-rule", "third-parties>abc"]) {
+      let ran = false;
+      let badErr = "";
+      const badCode = await runSblCli(["scan", "https://shop.example/", "--fail-on", badRule], {
+        scanImpl: async () => {
+          ran = true;
+          return fresh;
+        },
+        closeBrowserImpl: async () => {},
+        stdout: () => {},
+        stderr: (s) => {
+          badErr += s;
+        }
+      });
+      assert.equal(badCode, 1, `bad rule ${badRule} must exit 1`);
+      assert.equal(ran, false, `bad rule ${badRule} must fail before scanning`);
+      assert.match(badErr, /Invalid --fail-on rule/);
+    }
+
+    // 3. --index stays strictly local even when remote D1/R2 credentials exist in env, and custom --save-report reaches SARIF
+    const localDataDir = path.join(dir, "local-v3-data");
+    process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR = localDataDir;
+    process.env.CLOUDFLARE_ACCOUNT_ID = "00000000000000000000000000000000";
+    process.env.CLOUDFLARE_D1_DATABASE_ID = "00000000-0000-0000-0000-000000000000";
+    process.env.CLOUDFLARE_D1_API_TOKEN = "unused-remote-token";
+    process.env.CLOUDFLARE_API_BASE_URL = "http://127.0.0.1:1/unreachable-d1";
+    process.env.SITE_BEHAVIOR_LAB_R2_ENDPOINT = "http://127.0.0.1:1/unreachable-r2";
+    process.env.SITE_BEHAVIOR_LAB_R2_BUCKET = "unused-bucket";
+    process.env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID = "unused-key";
+    process.env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY = "unused-secret";
+
+    const customReportPath = path.join(dir, "custom-report.v3.json");
+    const sarifOutPath = path.join(dir, "custom.sarif");
+    let indexErr = "";
+    const indexCode = await runSblCli(
+      [
+        "scan",
+        "https://shop.example/",
+        "--format",
+        "sarif",
+        "--output",
+        sarifOutPath,
+        "--save-report",
+        customReportPath,
+        "--index"
+      ],
+      {
+        scanImpl: async () => fresh,
+        closeBrowserImpl: async () => {},
+        stdout: () => {},
+        stderr: (s) => {
+          indexErr += s;
+        }
+      }
+    );
+    assert.equal(indexCode, 0, indexErr);
+    assert.equal(existsSync(path.join(localDataDir, "v3-index.sqlite")), true, "--index must write local SQLite");
+    const sarif = JSON.parse(await readFile(sarifOutPath, "utf8")) as {
+      runs: { results: { locations: { physicalLocation: { artifactLocation: { uri: string } } }[] }[] }[];
+    };
+    const uris = sarif.runs[0].results.flatMap((r) =>
+      r.locations.map((l) => l.physicalLocation.artifactLocation.uri)
+    );
+    assert.ok(uris.length > 0);
+    assert.ok(
+      uris.every((uri) => uri.endsWith("custom-report.v3.json")),
+      `SARIF artifactLocation.uri must reflect --save-report path, got: ${JSON.stringify(uris)}`
+    );
+
+    // 4. action.yml prevents baseline collision, removes stale report before scanning, and skips summary on exit 1
+    const actionYml = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
+    assertPageMatchV3(actionYml, /rm -f -- "\$SBL_REPORT_OUT"/);
+    assertPageMatchV3(actionYml, /"\$SCAN_EXIT" -ne 1.*-f "\$SBL_REPORT_OUT"/);
+    assertPageMatchV3(actionYml, /report-output and baseline resolve to the same file/);
+  } finally {
+    for (const [key, val] of Object.entries(savedEnv)) {
+      if (val === undefined) delete process.env[key];
+      else process.env[key] = val;
+    }
     await rm(dir, { recursive: true, force: true });
   }
 });

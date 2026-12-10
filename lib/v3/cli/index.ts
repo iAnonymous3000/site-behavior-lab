@@ -8,10 +8,10 @@
  *   sbl catalog [q]    Search the 150+ global entity catalog from the terminal
  */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getCatalogDirectoryV3 } from "../dev-mode";
-import { getV3RuntimeContext, persistFreshReportV3 } from "../runtime/store-context";
+import { openLocalV3RuntimeContext, persistFreshReportV3 } from "../runtime/store-context";
 import { diffScanReportsV3, getRegressionGateInsufficientEvidenceV3 } from "../runtime/watch-diff";
 import { applyRegionalProfileV3, type ScanRegionIdV3 } from "../runtime/worker-dispatch";
 import { closeSharedBrowserV3, SCANNER_V3_VERSION, scanSiteV3, type ScanRequestV3, type ScanSiteV3Deps } from "../scanner";
@@ -26,6 +26,7 @@ import {
   formatDiffMarkdownV3,
   formatReportMarkdownV3,
   isRetiredFailOnRuleV3,
+  validateFailOnRulesV3,
   verifyReportV3Json,
   type PolicyGateViolationV3
 } from "./formatters";
@@ -48,6 +49,26 @@ export function formatInvalidFailOnRulesStderrV3(invalidRules: readonly PolicyGa
     lines.push(`  - [${v.rule}] ${v.message}\n`);
   }
   return lines.join("");
+}
+
+async function resolveCanonicalFilePath(filePath: string): Promise<string> {
+  const resolved = path.resolve(filePath);
+  try {
+    return await realpath(resolved);
+  } catch {
+    try {
+      const parentReal = await realpath(path.dirname(resolved));
+      return path.join(parentReal, path.basename(resolved));
+    } catch {
+      return resolved;
+    }
+  }
+}
+
+function toSarifArtifactUri(saveReportPath: string): string {
+  const rel = path.relative(process.cwd(), path.resolve(saveReportPath));
+  const preferred = rel && !rel.startsWith("..") && !path.isAbsolute(rel) ? rel : saveReportPath;
+  return preferred.replace(/\\/g, "/").replace(/^\.\//, "");
 }
 
 export type SblCliDeps = {
@@ -210,6 +231,34 @@ async function handleScanCommand(
     }
   }
 
+  const invalidFailOnRules = validateFailOnRulesV3(failOnRules);
+  if (invalidFailOnRules.length > 0) {
+    err(formatInvalidFailOnRulesStderrV3(invalidFailOnRules));
+    return 1;
+  }
+
+  if (diffBaselinePath) {
+    const baselineCanonical = await resolveCanonicalFilePath(diffBaselinePath);
+    if (saveReportPath) {
+      const saveCanonical = await resolveCanonicalFilePath(saveReportPath);
+      if (saveCanonical === baselineCanonical) {
+        err(
+          `Refusing to overwrite baseline: --save-report (${saveReportPath}) and --diff (${diffBaselinePath}) resolve to the same file.\n`
+        );
+        return 1;
+      }
+    }
+    if (outputPath) {
+      const outCanonical = await resolveCanonicalFilePath(outputPath);
+      if (outCanonical === baselineCanonical) {
+        err(
+          `Refusing to overwrite baseline: --output (${outputPath}) and --diff (${diffBaselinePath}) resolve to the same file.\n`
+        );
+        return 1;
+      }
+    }
+  }
+
   const req = applyRegionalProfileV3(
     {
       url,
@@ -224,6 +273,7 @@ async function handleScanCommand(
   const closeFn = deps.closeBrowserImpl ?? closeSharedBrowserV3;
 
   try {
+    const baseline = diffBaselinePath ? await loadReportJsonFile(diffBaselinePath) : null;
     const report = await scanFn(req, allowLoopback ? { allowTargetLoopback: true } : {});
 
     if (saveReportPath) {
@@ -231,7 +281,7 @@ async function handleScanCommand(
     }
 
     if (indexLocally) {
-      const ctx = await getV3RuntimeContext();
+      const ctx = await openLocalV3RuntimeContext();
       try {
         await persistFreshReportV3(ctx, report, { visibility: "public" });
       } finally {
@@ -239,17 +289,17 @@ async function handleScanCommand(
       }
     }
 
-    let diff = null;
-    if (diffBaselinePath) {
-      const baseline = await loadReportJsonFile(diffBaselinePath);
-      diff = diffScanReportsV3(baseline, report);
-    }
+    const diff = baseline ? diffScanReportsV3(baseline, report) : null;
 
     const rendered =
       format === "json"
         ? `${JSON.stringify(diff ? { report, diff } : report, null, 2)}\n`
         : format === "sarif"
-          ? `${JSON.stringify(reportToSarifV3(report, diff), null, 2)}\n`
+          ? `${JSON.stringify(
+              reportToSarifV3(report, diff, saveReportPath ? toSarifArtifactUri(saveReportPath) : undefined),
+              null,
+              2
+            )}\n`
           : formatReportMarkdownV3(report, diff);
 
     if (outputPath) {

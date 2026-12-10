@@ -436,9 +436,9 @@ in one checkout.
 `keystrokes`, `cname`, `sgtm`, `fingerprinting`, `beacon-pii`,
 `third-parties>N` (for example `third-parties>20`), `new-entities` and
 `regressions`; the last two need `--diff <baseline.json>`. Exit code 0 is a
-pass, 1 an invocation or runtime error, 2 a failed gate or a confirmed
-regression (an unknown or malformed rule also exits 2), and 3 a check that
-lacked the evidence to decide. `node bin/sbl.mjs --help` lists every option.
+pass, 1 an invocation, configuration (including an unknown, retired, or
+malformed `--fail-on` rule), or runtime error, 2 a failed gate or a confirmed
+regression, and 3 a check that lacked the evidence to decide. `node bin/sbl.mjs --help` lists every option.
 Like the hosted scanner, the CLI refuses local and private network targets;
 `--allow-loopback` permits only the loopback host and port the scanned address
 names (`localhost`, `::1` or an address in `127.0.0.0/8`), through the same
