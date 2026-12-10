@@ -231,6 +231,29 @@ export function resolveFingerprintingProbeCoverageV3(
 }
 
 /**
+ * Pure status and primary-reason resolver for the cookie jar probe.
+ *
+ * If the browser context closed because the arm deadline expired before the
+ * final cookie read ran, attribute the incomplete read to
+ * `arm-deadline-exceeded` rather than `cookie-read-failed`.
+ */
+export function resolveCookieProbeCoverageV3(input: {
+  cookieReadSucceeded: boolean;
+  omittedCookies: number;
+  deadlineExceeded: boolean;
+}): ProbeCoverageV3 {
+  if (!input.cookieReadSucceeded) {
+    return input.deadlineExceeded
+      ? { status: "partial", reason: "arm-deadline-exceeded" }
+      : { status: "unavailable", reason: "cookie-read-failed" };
+  }
+  if (input.omittedCookies > 0) {
+    return { status: "partial", reason: "cookie-cap-reached", omittedCount: input.omittedCookies };
+  }
+  return { status: "complete" };
+}
+
+/**
  * Pure end-of-arm deadline sweep: marks any probe still `complete` as
  * `partial` with `arm-deadline-exceeded`, leaving `unavailable`, `skipped`,
  * and existing `partial` reasons untouched.
@@ -939,11 +962,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     if (omittedWs > 0 && probes.websockets.status !== "unavailable") {
       probes.websockets = { status: "partial", reason: "websocket-cap-reached", omittedCount: omittedWs };
     }
-    if (!collected.cookieReadSucceeded) {
-      probes.cookies = { status: "unavailable", reason: "cookie-read-failed" };
-    } else if (collected.omittedCookies > 0) {
-      probes.cookies = { status: "partial", reason: "cookie-cap-reached", omittedCount: collected.omittedCookies };
-    }
+    probes.cookies = resolveCookieProbeCoverageV3({
+      cookieReadSucceeded: collected.cookieReadSucceeded,
+      omittedCookies: collected.omittedCookies,
+      deadlineExceeded
+    });
     if (collected.omittedStorage > 0) {
       probes.storage = { status: "partial", reason: "storage-cap-reached", omittedCount: collected.omittedStorage };
     }

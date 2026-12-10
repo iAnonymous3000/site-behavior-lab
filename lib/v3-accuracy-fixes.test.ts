@@ -25,7 +25,7 @@ import {
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { CdpSessionCollectorV3, MAX_V3_COOKIES } from "./v3/scanner/cdp-session";
-import { runScanArmV3 } from "./v3/scanner/run-arm";
+import { resolveCookieProbeCoverageV3, runScanArmV3 } from "./v3/scanner/run-arm";
 import {
   buildArmSummaryV3,
   buildReportHighlightsV3,
@@ -3737,6 +3737,23 @@ test("cookie read failures report cookieReadSucceeded=false and missing CDP Same
   assert.equal(okCollected.cookieReadSucceeded, true);
   assert.equal(okCollected.cookies.find((c) => c.name === "no_samesite")?.sameSite, "Unspecified");
   assert.equal(okCollected.cookies.find((c) => c.name === "explicit_none")?.sameSite, "None");
+
+  assert.deepEqual(
+    resolveCookieProbeCoverageV3({ cookieReadSucceeded: false, omittedCookies: 0, deadlineExceeded: false }),
+    { status: "unavailable", reason: "cookie-read-failed" }
+  );
+  assert.deepEqual(
+    resolveCookieProbeCoverageV3({ cookieReadSucceeded: false, omittedCookies: 0, deadlineExceeded: true }),
+    { status: "partial", reason: "arm-deadline-exceeded" }
+  );
+  assert.deepEqual(
+    resolveCookieProbeCoverageV3({ cookieReadSucceeded: true, omittedCookies: 4, deadlineExceeded: true }),
+    { status: "partial", reason: "cookie-cap-reached", omittedCount: 4 }
+  );
+  assert.deepEqual(
+    resolveCookieProbeCoverageV3({ cookieReadSucceeded: true, omittedCookies: 0, deadlineExceeded: false }),
+    { status: "complete" }
+  );
 });
 
 test("canvas attribution never crosses unrelated execution contexts with colliding numeric IDs (#310)", () => {
