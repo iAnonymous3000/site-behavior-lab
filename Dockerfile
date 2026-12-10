@@ -136,7 +136,7 @@ RUN npm run check && rm -rf .next/cache && npm prune --omit=dev
 FROM source AS compiled
 RUN npm run check:without-unit && rm -rf .next/cache && npm prune --omit=dev
 
-FROM playwright-base AS runner
+FROM playwright-base AS runner-base
 
 # The runtime serves the already-built app with node alone. Remove the base
 # image's global package managers (their bundled tar, undici, and sigstore
@@ -180,15 +180,16 @@ FROM playwright-base AS runner
 # lib/toolchain-provenance.test.ts ties this list to the pins and base-fixed
 # minimums and keeps the check in this step.
 #
-# It is the stage's first step, ahead of the build commit's ARG and ENV and of
-# the files copied from the build, and it reads nothing of them: it rewrites
-# the base's sources to the fixed HTTPS snapshot, upgrades the nine pinned
+# This stage holds only the commit-independent package step, ahead of the build
+# commit's ARG and ENV and of the files copied from the build: it rewrites the
+# base's sources to the fixed HTTPS snapshot, upgrades the nine pinned
 # packages, verifies the fetched index origin, purges the unused GStreamer
 # plugins, strips global package managers, and checks all fourteen versions.
 # With nothing of a commit in scope, its layer depends on the base and on this
-# step's own text alone, so a builder that keeps its layers reuses it from one
-# commit to the next. Hosted CI caches the deps stage's layers only
-# (.github/workflows/ci.yml), so every image build there runs this step.
+# step's own text alone, so it forms its own stage (`runner-base`) and hosted
+# CI exports it to its own build-cache scope alongside `deps`
+# (.github/workflows/ci.yml) without exporting any per-commit layers. `FROM
+# runner-base AS runner` below adds no layer.
 #
 # Because playwright-base already verified apt and libapt-pkg6.0t64 >=
 # 2.8.4ubuntu0.1 (past CVE-2026-109518), both deps and runner use bounded
@@ -257,6 +258,8 @@ RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261209T000000
   && test "$(dpkg-query -W -f='${db:Status-Status}' libdbus-1-3)" = installed \
   && v=$(dpkg-query -W -f='${Version}' libdbus-1-3) \
   && dpkg --compare-versions "$v" ge 1.14.10-4ubuntu4.2
+
+FROM runner-base AS runner
 
 ARG SITE_BEHAVIOR_LAB_BUILD_COMMIT
 

@@ -140,7 +140,8 @@ test("Playwright package, lockfile, installation, and container base use one exa
     "FROM deps AS source",
     "FROM source AS build",
     "FROM source AS compiled",
-    "FROM playwright-base AS runner"
+    "FROM playwright-base AS runner-base",
+    "FROM runner-base AS runner"
   ]);
 
   const runtimePin =
@@ -156,7 +157,7 @@ test("Playwright package, lockfile, installation, and container base use one exa
   // bundle carries its own tar/undici/sigstore copies) and assert the absence,
   // matching the release-evidence container probe's absence contract.
   const runnerDockerfile = source("Dockerfile");
-  const runnerStage = runnerDockerfile.slice(runnerDockerfile.indexOf("FROM playwright-base AS runner"));
+  const runnerStage = runnerDockerfile.slice(runnerDockerfile.indexOf("FROM playwright-base AS runner-base"));
   assert.match(runnerStage, /rm -rf \/usr\/lib\/node_modules \/usr\/local\/lib\/node_modules/);
   assert.match(runnerStage, /apt-get purge -y gstreamer1\.0-plugins-bad libgstreamer-plugins-bad1\.0-0/);
   assert.match(runnerStage, /! command -v npm && ! command -v npx && ! command -v yarn && ! command -v corepack/);
@@ -230,7 +231,7 @@ test("the runner stage fails the build unless every advisory-named package is at
     ["libapt-pkg6.0t64", APT_CVE_FIX]
   ]);
   const dockerfile = source("Dockerfile");
-  const runnerStage = dockerfile.slice(dockerfile.indexOf("FROM playwright-base AS runner"));
+  const runnerStage = dockerfile.slice(dockerfile.indexOf("FROM playwright-base AS runner-base"));
   const upgrade =
     /^RUN sed -i '[^'\n]+' \/etc\/apt\/sources\.list\.d\/ubuntu\.sources \\\n {2}&& ! grep -rqsE '[^'\n]+' \/etc\/apt\/sources\.list \/etc\/apt\/sources\.list\.d \\\n {2}&& apt-get -o Acquire::Retries=(?:0|3) -o APT::Update::Error-Mode=any update \\\n {2}&& apt-get -o Acquire::Retries=(?:0|3) install -y --no-install-recommends --only-upgrade \\\n((?: {4}\S.* \\\n)+)/m.exec(
       runnerStage
@@ -399,26 +400,51 @@ test("every step that runs apt-get update reads Ubuntu's archive at one fixed pa
   assert.doesNotMatch(apt.join("\n"), /dpkg -i|\.deb\b/);
 });
 
-test("the runner stage's package step comes before anything of a commit", () => {
+test("the runner-base package step stays isolated from commit inputs and uses its own CI cache scope", () => {
   // The step removes and upgrades what the base ships and reads nothing the
-  // build produced. As the stage's first step its layer depends on the base
-  // and on its own text alone, so a builder that keeps its layers reuses it.
-  // An ARG in scope or an ENV set before it would put a commit's value into
-  // its environment and end that. Hosted CI caches the deps stage's layers
-  // only, so every image build there runs this step.
+  // build produced. Isolating it in runner-base ahead of runner's build-commit
+  // ARG lets hosted CI export it under its own cache scope alongside deps,
+  // without caching any per-commit layer.
   const dockerfile = source("Dockerfile");
-  const runnerStage = dockerfile.slice(dockerfile.indexOf("FROM playwright-base AS runner"));
-  const instructions = runnerStage.split("\n").filter((line) => /^[A-Z]+ /.test(line));
+  const runnerBaseStart = dockerfile.indexOf("FROM playwright-base AS runner-base");
+  const runnerStart = dockerfile.indexOf("FROM runner-base AS runner");
+  assert.ok(runnerBaseStart >= 0 && runnerStart > runnerBaseStart, "runner-base must precede runner");
+  const runnerBaseStage = dockerfile.slice(runnerBaseStart, runnerStart);
+  const runnerBaseInstructions = runnerBaseStage.split("\n").filter((line) => /^[A-Z]+ /.test(line));
   assert.deepEqual(
-    instructions.slice(0, 3).map((line) => line.split(" ")[0]),
-    ["FROM", "RUN", "ARG"],
-    "the runner stage must run its package step first, before the build commit's ARG"
+    runnerBaseInstructions.map((line) => line.split(" ")[0]),
+    ["FROM", "RUN"],
+    "runner-base must contain only FROM and its single commit-independent package RUN"
   );
-  const firstStep = runnerStage.slice(runnerStage.indexOf("\nRUN ") + 1, runnerStage.indexOf("\nARG "));
-  assert.match(firstStep, /apt-get [^\n]*install -y --no-install-recommends --only-upgrade \\\n/, "the stage's first step must be the package step");
+  const firstStep = runnerBaseStage.slice(runnerBaseStage.indexOf("\nRUN ") + 1);
+  assert.match(firstStep, /apt-get [^\n]*install -y --no-install-recommends --only-upgrade \\\n/, "runner-base's single step must be the package step");
   assert.match(firstStep, /apt-get purge -y gstreamer1\.0-plugins-bad libgstreamer-plugins-bad1\.0-0 \\\n/, "the package step must keep purging the GStreamer plugins");
-  assert.match(firstStep, /\n {2}&& dpkg --compare-versions "\$v" ge \S+\n$/, "and it must end with the version assertion");
+  assert.match(firstStep, /\n {2}&& dpkg --compare-versions "\$v" ge \S+\n\n$/, "and it must end with the version assertion");
   assert.doesNotMatch(firstStep, /SITE_BEHAVIOR_LAB|\/app\b/, "the package step must read nothing of the build");
+
+  const runnerStage = dockerfile.slice(runnerStart);
+  const runnerInstructions = runnerStage.split("\n").filter((line) => /^[A-Z]+ /.test(line));
+  assert.deepEqual(
+    runnerInstructions.slice(0, 2).map((line) => line.split(" ")[0]),
+    ["FROM", "ARG"],
+    "runner must begin directly from runner-base and declare the build commit ARG"
+  );
+
+  const ci = source(".github/workflows/ci.yml");
+  const dockerStart = ci.indexOf("\n  docker:");
+  const attestStart = ci.indexOf("\n  attest:");
+  const dockerJob = ci.slice(dockerStart, attestStart);
+  const refreshStart = dockerJob.indexOf("- name: Refresh the runner-base layer cache");
+  const buildStart = dockerJob.indexOf("- name: Build exact deployable Docker image");
+  const recordStart = dockerJob.indexOf("- name: Record the split build");
+  assert.ok(refreshStart > 0 && buildStart > refreshStart && recordStart > buildStart, "docker must refresh runner-base before building the deployable image");
+  const refreshStep = dockerJob.slice(refreshStart, buildStart);
+  assert.match(refreshStep, /target: runner-base\n/);
+  assert.match(refreshStep, /cache-to: type=gha,scope=scanner-runner-base-amd64-v1,version=2,mode=max\n/);
+  assert.doesNotMatch(refreshStep, /scope=scanner-amd64-v1,version=2,mode=max/, "runner-base must use its own cache scope separate from deps");
+  const buildStep = dockerJob.slice(buildStart, recordStart);
+  assert.match(buildStep, /type=gha,scope=scanner-amd64-v1,version=2\n/);
+  assert.match(buildStep, /type=gha,scope=scanner-runner-base-amd64-v1,version=2\n/);
 });
 
 test("the container base's bundled scan browser is the one the installed playwright-core names", () => {
@@ -461,8 +487,8 @@ test("the container base's bundled scan browser is the one the installed playwri
     /^RUN test "\$\(node --version\)" = "v\d+\.\d+\.\d+" \\\n {2}&& test "\$\(npm --version\)" = "\d+\.\d+\.\d+" \\\n {2}&& set -- \/ms-playwright\//m,
     "the runtime version check and the browser check must be the same step"
   );
-  // The runner stage must not install or copy a browser of its own.
-  const runnerStage = dockerfile.slice(dockerfile.indexOf("FROM playwright-base AS runner"));
+  // The runner stages must not install or copy a browser of their own.
+  const runnerStage = dockerfile.slice(dockerfile.indexOf("FROM playwright-base AS runner-base"));
   assert.doesNotMatch(runnerStage, /playwright install|ms-playwright|PLAYWRIGHT_BROWSERS_PATH/);
 });
 

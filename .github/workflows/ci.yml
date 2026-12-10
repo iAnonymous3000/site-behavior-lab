@@ -795,6 +795,25 @@ jobs:
         id: compiled_image
         run: node scripts/split-image.mjs prefix "$RUNNER_TEMP/source-oci" "$RUNNER_TEMP/compiled-oci" >> "$GITHUB_OUTPUT"
 
+      # Cache the commit-independent runner-base package layer under its own
+      # scope alongside the deps cache (scanner-amd64-v1). It depends only on
+      # the pinned base, snapshot timestamp, and package pins, never on source
+      # or build commit, so subsequent commits and PRs reuse it without hitting
+      # snapshot.ubuntu.com while smoke, Trivy, package-evidence, and
+      # exact-source checks still run on every deployable image.
+      - name: Refresh the runner-base layer cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          target: runner-base
+          push: false
+          provenance: false
+          cache-from: |
+            type=gha,scope=scanner-runner-base-amd64-v1,version=2
+            type=gha,scope=scanner-amd64-v1,version=2
+          cache-to: type=gha,scope=scanner-runner-base-amd64-v1,version=2,mode=max
+
       # Smoke and fresh Trivy scans use this local image; only trusted main may
       # publish it after the gates. Its build stage is the compiled image
       # above, by digest, so this build runs no part of check again.
@@ -812,7 +831,9 @@ jobs:
             SITE_BEHAVIOR_LAB_VERIFIED_MEASUREMENT_CANDIDATE_PROOF=${{ steps.container_inputs.outputs.proof }}
           build-contexts: |
             build=oci-layout://${{ runner.temp }}/compiled-oci@${{ steps.compiled_image.outputs.oci_digest }}
-          cache-from: type=gha,scope=scanner-amd64-v1,version=2
+          cache-from: |
+            type=gha,scope=scanner-amd64-v1,version=2
+            type=gha,scope=scanner-runner-base-amd64-v1,version=2
 
       # Binds the loaded release image to the exact source image the
       # image-Node legs tested and the compiled image it was built from.
