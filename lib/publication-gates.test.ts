@@ -97,6 +97,12 @@ test("scheduled v3 corpus refresh isolates untrusted scanning, keeps the Chromiu
   assert.match(scanJob, /node bin\/sbl\.mjs verify/);
 
   // Publisher validates SHA-256 digests, schema, and redaction offline and opens a PR.
+  assert.match(scanJob, /outputs:\n[\s\S]*?\battempt: \$\{\{ github\.run_attempt \}\}/);
+  assert.match(
+    proposeJob,
+    /name: v3-corpus-seed-\$\{\{ github\.run_id \}\}-\$\{\{ needs\.seed-v3-corpus\.outputs\.attempt \}\}/
+  );
+  assert.doesNotMatch(proposeJob, /name: v3-corpus-seed-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(proposeJob, /npm ci --ignore-scripts/);
   assert.match(proposeJob, /validateScanReportV3/);
   assert.match(proposeJob, /assertNoUnredactedSecretsV3/);

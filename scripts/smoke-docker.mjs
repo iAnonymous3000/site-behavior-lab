@@ -584,7 +584,12 @@ async function assertV3RuntimeEndpoints(baseUrl, r2Fixture) {
       return readResponseJsonWithinLimit(response, { maxBytes: 1024 * 1024, label: "v3 corpus stats" });
     }
   );
-  if (!stats?.ok || !stats?.stats || stats.stats.distinctSites < 1) {
+  if (
+    !stats?.ok ||
+    !stats?.stats ||
+    !Number.isSafeInteger(stats.stats.distinctSites) ||
+    stats.stats.distinctSites < 1
+  ) {
     throw new Error("v3 corpus stats did not hydrate committed seed reports on cold start.");
   }
 

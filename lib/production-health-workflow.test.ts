@@ -998,3 +998,91 @@ test("posture is skipped only while a rollout is pending, which is what the issu
     "posture must be gated only by the rollout-pending output"
   );
 });
+
+test("v3 corpus health probe requires a positive safe integer distinctSites and measures full-body read latency", () => {
+  const stepStart = requireIndex(workflow, "- name: Verify live v3 corpus, report read latency, and PDF export\n", WORKFLOW);
+  const stepEnd = workflow.indexOf("\n      - name: ", stepStart + 1);
+  const step = workflow.slice(stepStart, stepEnd > stepStart ? stepEnd : undefined);
+  const block = step.match(/node <<'NODE'\n([\s\S]*?)\n *NODE/);
+  assert.ok(block, "v3 corpus health node script could not be located");
+  const probeScript = block[1]
+    .split("\n")
+    .map((line) => line.replace(/^ {10}/, ""))
+    .join("\n");
+
+  const runProbe = (statsPayload: unknown, bodyDelayMs = 0) => {
+    const reportId = "20261204-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const harness = `
+      const statsPayload = ${JSON.stringify(statsPayload)};
+      const bodyDelayMs = ${bodyDelayMs};
+      const reportId = ${JSON.stringify(reportId)};
+      function delayedResponse(bodyBytes, contentType) {
+        const stream = new ReadableStream({
+          start(controller) {
+            if (bodyDelayMs > 0) {
+              setTimeout(() => {
+                controller.enqueue(bodyBytes);
+                controller.close();
+              }, bodyDelayMs);
+            } else {
+              controller.enqueue(bodyBytes);
+              controller.close();
+            }
+          }
+        });
+        return new Response(stream, { status: 200, headers: { "content-type": contentType } });
+      }
+      globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.endsWith("/api/v3/corpus?view=stats")) {
+          return delayedResponse(new TextEncoder().encode(JSON.stringify(statsPayload)), "application/json");
+        }
+        if (u.endsWith("/api/v3/corpus?limit=1")) {
+          return delayedResponse(
+            new TextEncoder().encode(JSON.stringify({ ok: true, items: [{ reportId }] })),
+            "application/json"
+          );
+        }
+        if (u.endsWith("/api/v3/reports/" + reportId)) {
+          return delayedResponse(
+            new TextEncoder().encode(JSON.stringify({ schemaVersion: 3, reportId })),
+            "application/json"
+          );
+        }
+        if (u.endsWith("/api/v3/reports/" + reportId + "/pdf")) {
+          return delayedResponse(new TextEncoder().encode("%PDF-1.7\\nTEST\\n"), "application/pdf");
+        }
+        return new Response("not found", { status: 404 });
+      };
+      ${probeScript}
+    `;
+    const run = spawnSyncBounded(process.execPath, ["--input-type=commonjs", "-e", harness], {
+      encoding: "utf8",
+      env: { ...process.env, SCAN_BASE_URL: "https://probe.invalid", GITHUB_STEP_SUMMARY: "" }
+    });
+    return { status: run.status ?? -1, stdout: run.stdout, stderr: run.stderr };
+  };
+
+  for (const invalidStats of [
+    { ok: true, stats: {} },
+    { ok: true, stats: { distinctSites: "unknown" } },
+    { ok: true, stats: { distinctSites: 1.5 } },
+    { ok: true, stats: { distinctSites: 0 } },
+    { ok: true, stats: { distinctSites: -2 } }
+  ]) {
+    const failed = runProbe(invalidStats);
+    assert.notEqual(
+      failed.status,
+      0,
+      `invalid distinctSites payload must fail the health step: ${JSON.stringify(invalidStats)}`
+    );
+  }
+
+  const delayed = runProbe({ ok: true, stats: { distinctSites: 17 } }, 120);
+  assert.equal(delayed.status, 0, delayed.stderr);
+  const match = delayed.stdout.match(/stats (\d+)ms, report (\d+)ms, pdf (\d+)ms/);
+  assert.ok(match, `unexpected probe stdout: ${delayed.stdout}`);
+  assert.ok(Number(match[1]) >= 100, `stats read latency must include body delay, got ${match[1]}ms`);
+  assert.ok(Number(match[2]) >= 100, `report read latency must include body delay, got ${match[2]}ms`);
+  assert.ok(Number(match[3]) >= 100, `pdf read latency must include body delay, got ${match[3]}ms`);
+});

@@ -664,44 +664,59 @@ jobs:
           set -euo pipefail
           node <<'NODE'
           const base = process.env.SCAN_BASE_URL;
-          async function timedFetch(url, timeoutMs, accept) {
+          async function timedReadJson(url, timeoutMs, label) {
+            const t0 = Date.now();
+            const resp = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+            if (!resp.ok) throw new Error(`GET ${label} failed with HTTP ${resp.status}`);
+            const data = await resp.json();
+            return { data, elapsedMs: Date.now() - t0 };
+          }
+          async function timedReadBytes(url, timeoutMs, label, accept) {
             const t0 = Date.now();
             const resp = await fetch(url, {
               headers: accept ? { accept } : undefined,
               signal: AbortSignal.timeout(timeoutMs)
             });
-            return { resp, elapsedMs: Date.now() - t0 };
+            if (!resp.ok) throw new Error(`GET ${label} failed with HTTP ${resp.status}`);
+            const bytes = new Uint8Array(await resp.arrayBuffer());
+            return { bytes, elapsedMs: Date.now() - t0 };
           }
           (async () => {
-            const { resp: statsResp, elapsedMs: statsMs } = await timedFetch(`${base}/api/v3/corpus?view=stats`, 10_000);
-            if (!statsResp.ok) throw new Error(`GET /api/v3/corpus?view=stats failed with HTTP ${statsResp.status}`);
-            const statsData = await statsResp.json();
-            if (!statsData?.ok || !statsData?.stats || statsData.stats.distinctSites < 1) {
+            const { data: statsData, elapsedMs: statsMs } = await timedReadJson(
+              `${base}/api/v3/corpus?view=stats`,
+              10_000,
+              "/api/v3/corpus?view=stats"
+            );
+            const distinctSites = statsData?.stats?.distinctSites;
+            if (!statsData?.ok || !statsData?.stats || !Number.isSafeInteger(distinctSites) || distinctSites < 1) {
               throw new Error(`v3 corpus stats invalid: ${JSON.stringify(statsData).slice(0, 200)}`);
             }
 
-            const { resp: listResp } = await timedFetch(`${base}/api/v3/corpus?limit=1`, 10_000);
-            if (!listResp.ok) throw new Error(`GET /api/v3/corpus?limit=1 failed with HTTP ${listResp.status}`);
-            const listData = await listResp.json();
+            const { data: listData } = await timedReadJson(
+              `${base}/api/v3/corpus?limit=1`,
+              10_000,
+              "/api/v3/corpus?limit=1"
+            );
             const reportId = listData?.items?.[0]?.reportId;
             if (typeof reportId !== "string" || !/^\d{8}-[a-f0-9]{16,64}$/.test(reportId)) {
               throw new Error("v3 corpus list did not return a valid seeded reportId");
             }
 
-            const { resp: repResp, elapsedMs: repMs } = await timedFetch(`${base}/api/v3/reports/${reportId}`, 10_000);
-            if (!repResp.ok) throw new Error(`GET /api/v3/reports/${reportId} failed with HTTP ${repResp.status}`);
-            const rep = await repResp.json();
+            const { data: rep, elapsedMs: repMs } = await timedReadJson(
+              `${base}/api/v3/reports/${reportId}`,
+              10_000,
+              `/api/v3/reports/${reportId}`
+            );
             if (rep?.schemaVersion !== 3 || rep?.reportId !== reportId) {
               throw new Error(`GET /api/v3/reports/${reportId} returned invalid v3 payload`);
             }
 
-            const { resp: pdfResp, elapsedMs: pdfMs } = await timedFetch(
+            const { bytes: pdfBytes, elapsedMs: pdfMs } = await timedReadBytes(
               `${base}/api/v3/reports/${reportId}/pdf`,
               45_000,
+              `/api/v3/reports/${reportId}/pdf`,
               "application/pdf"
             );
-            if (!pdfResp.ok) throw new Error(`GET /api/v3/reports/${reportId}/pdf failed with HTTP ${pdfResp.status}`);
-            const pdfBytes = new Uint8Array(await pdfResp.arrayBuffer());
             if (
               pdfBytes.byteLength < 5 ||
               pdfBytes[0] !== 0x25 ||
@@ -714,13 +729,13 @@ jobs:
             }
 
             console.log(
-              `v3 production health ok: ${statsData.stats.distinctSites} sites (stats ${statsMs}ms, report ${repMs}ms, pdf ${pdfMs}ms, ${pdfBytes.byteLength} B).`
+              `v3 production health ok: ${distinctSites} sites (stats ${statsMs}ms, report ${repMs}ms, pdf ${pdfMs}ms, ${pdfBytes.byteLength} B).`
             );
             const fs = require("node:fs");
             if (process.env.GITHUB_STEP_SUMMARY) {
               fs.appendFileSync(
                 process.env.GITHUB_STEP_SUMMARY,
-                `- v3 corpus & report endpoints: **ok** (${statsData.stats.distinctSites} sites, report JSON ${repMs}ms, PDF ${pdfMs}ms)\n`
+                `- v3 corpus & report endpoints: **ok** (${distinctSites} sites, report JSON ${repMs}ms, PDF ${pdfMs}ms)\n`
               );
             }
           })().catch((err) => {
