@@ -54,12 +54,16 @@ type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "pol
 export function ReportViewV3({
   report: rawReport,
   embedded = false,
+  localOnly = false,
+  initialArmId,
   initialTab = "requests",
   initialScopeOpen = false,
   initialDevMode = false
 }: {
   report: ScanReportV3;
   embedded?: boolean;
+  localOnly?: boolean;
+  initialArmId?: string;
   initialTab?: EvidenceTab;
   initialScopeOpen?: boolean;
   initialDevMode?: boolean;
@@ -77,7 +81,11 @@ export function ReportViewV3({
     () => [report.leadArm, ...report.comparisonArms],
     [report]
   );
-  const [selectedArmId, setSelectedArmId] = useState(report.leadArm.armId);
+  const [selectedArmId, setSelectedArmId] = useState(() =>
+    initialArmId && allArms.some((arm) => arm.armId === initialArmId)
+      ? initialArmId
+      : report.leadArm.armId
+  );
   const [scopeOpen, setScopeOpen] = useState(initialScopeOpen);
   const [devMode, setDevMode] = useState(initialDevMode);
   const [activeTab, setActiveTab] = useState<EvidenceTab>(initialTab);
@@ -124,8 +132,8 @@ export function ReportViewV3({
   const causalityRoots = useMemo(() => buildInitiatorCausalityTreeV3(activeArm), [activeArm]);
   const devRules = useMemo(() => buildDeveloperRuleBreakdownV3(activeArm), [activeArm]);
   const computedHighlights = useMemo(
-    () => buildReportHighlightsV3(report.leadArm, report.canonicalDomain),
-    [report.leadArm, report.canonicalDomain]
+    () => buildReportHighlightsV3(activeArm, report.canonicalDomain),
+    [activeArm, report.canonicalDomain]
   );
   const activeCnameCloaks = useMemo(
     () =>
@@ -185,6 +193,35 @@ export function ReportViewV3({
 
   const maxPhaseReq = Math.max(1, ...phaseTimeline.map((p) => p.totalRequests));
 
+  function downloadLocalJson() {
+    if (typeof window === "undefined") return;
+    const safeDomain = report.canonicalDomain.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80);
+    const blob = new Blob([`${JSON.stringify(report, null, 2)}\n`], {
+      type: "application/json;charset=utf-8"
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `site-behavior-lab-${safeDomain}-${report.reportId}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function openLocalPrintView(autoPrint: boolean) {
+    if (typeof window === "undefined") return;
+    if (autoPrint) {
+      window.print();
+      return;
+    }
+    const html = renderLocalSummaryHtmlV3(report, activeArm, computedHighlights);
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank", "noopener,noreferrer");
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
   return (
     <>
       {/* Layer 1: Hero & Behavior-First Actions */}
@@ -222,33 +259,53 @@ export function ReportViewV3({
             >
               Site History &amp; Diff
             </a>
-            <a
-              href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}`, LIVE_SCAN_API_BASE)}
-              className={styles.btn}
-              target="_blank"
-              rel="noreferrer"
-            >
-              JSON
-              <span className="visually-hidden"> (opens in a new tab)</span>
-            </a>
-            <a
-              href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}/pdf?format=html`, LIVE_SCAN_API_BASE)}
-              className={styles.btn}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Print HTML
-              <span className="visually-hidden"> (opens in a new tab)</span>
-            </a>
-            <a
-              href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}/pdf`, LIVE_SCAN_API_BASE)}
-              className={`${styles.btn} ${styles.btnPrimary}`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              PDF
-              <span className="visually-hidden"> (opens in a new tab)</span>
-            </a>
+            {localOnly ? (
+              <>
+                <button type="button" className={styles.btn} onClick={downloadLocalJson}>
+                  Download JSON
+                </button>
+                <button type="button" className={styles.btn} onClick={() => openLocalPrintView(false)}>
+                  Print HTML
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.btn} ${styles.btnPrimary}`}
+                  onClick={() => openLocalPrintView(true)}
+                >
+                  Print / Save PDF
+                </button>
+              </>
+            ) : (
+              <>
+                <a
+                  href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}`, LIVE_SCAN_API_BASE)}
+                  className={styles.btn}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  JSON
+                  <span className="visually-hidden"> (opens in a new tab)</span>
+                </a>
+                <a
+                  href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}/pdf?format=html`, LIVE_SCAN_API_BASE)}
+                  className={styles.btn}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Print HTML
+                  <span className="visually-hidden"> (opens in a new tab)</span>
+                </a>
+                <a
+                  href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}/pdf`, LIVE_SCAN_API_BASE)}
+                  className={`${styles.btn} ${styles.btnPrimary}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  PDF
+                  <span className="visually-hidden"> (opens in a new tab)</span>
+                </a>
+              </>
+            )}
           </div>
         </div>
 
@@ -517,7 +574,9 @@ export function ReportViewV3({
 
       {/* Behavior-First Highlights */}
       <section className={styles.panel}>
-        <h2 className={styles.sectionTitle}>Key Observed Behaviors</h2>
+        <h2 className={styles.sectionTitle}>
+          Key Observed Behaviors{allArms.length > 1 ? ` (${activeArm.label})` : ""}
+        </h2>
         <ul className={styles.highlightsList}>
           {computedHighlights.length === 0 ? (
             <li className={styles.highlightItem}>No elevated behavioral signals observed during this visit.</li>
@@ -1089,6 +1148,80 @@ export function ReportViewV3({
                 </tbody>
               </table>
             </div>
+
+            {activeArm.websockets.length > 0 && (
+              <div className={styles.tableWrap}>
+                <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
+                  WebSockets ({activeArm.websockets.length})
+                </h3>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>Endpoint</th>
+                      <th>Party / Service</th>
+                      <th>Phase</th>
+                      <th className={styles.num}>Frames (sent / recv)</th>
+                      <th className={styles.num}>Bytes (sent / recv)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeArm.websockets.map((ws) => (
+                      <tr key={`ws-${ws.id}-${ws.url}`}>
+                        <td className={styles.mono}>
+                          <div>{ws.domain}</div>
+                          <div style={{ fontSize: 11, color: "var(--a-slate)", wordBreak: "break-all" }}>{ws.url}</div>
+                        </td>
+                        <td>
+                          {ws.thirdParty ? "3P" : "1P"}
+                          {ws.entity ? ` · ${ws.entity.entity}` : ""}
+                        </td>
+                        <td className={styles.mono}>{ws.phase}</td>
+                        <td className={styles.num}>
+                          {ws.framesSent} / {ws.framesReceived}
+                        </td>
+                        <td className={styles.num}>
+                          {ws.bytesSent.toLocaleString()} / {ws.bytesReceived.toLocaleString()} B
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {activeArm.serviceWorkers.length > 0 && (
+              <div className={styles.tableWrap}>
+                <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
+                  Service Workers ({activeArm.serviceWorkers.length})
+                </h3>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>Domain</th>
+                      <th>Scope</th>
+                      <th>Script</th>
+                      <th>State</th>
+                      <th className={styles.num}>Intercepted Req</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeArm.serviceWorkers.map((sw, idx) => (
+                      <tr key={`sw-${sw.scope}-${sw.scriptUrl}-${idx}`}>
+                        <td className={styles.mono}>{sw.domain}</td>
+                        <td className={styles.mono} style={{ wordBreak: "break-all" }}>
+                          {sw.scope}
+                        </td>
+                        <td className={styles.mono} style={{ wordBreak: "break-all" }}>
+                          {sw.scriptUrl}
+                        </td>
+                        <td className={styles.mono}>{sw.state}</td>
+                        <td className={styles.num}>{sw.interceptedRequests}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         )}
 
@@ -1386,4 +1519,56 @@ function signed(n: number): string {
 function formatUtcTimestamp(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : `${d.toISOString().replace("T", " ").slice(0, 19)} UTC`;
+}
+
+function escapeLocalHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function renderLocalSummaryHtmlV3(
+  report: ScanReportV3,
+  arm: ScanArmV3,
+  highlights: readonly { title: string; detail: string }[]
+): string {
+  const highlightItems = highlights.length
+    ? highlights
+        .map(
+          (h) =>
+            `<li><strong>${escapeLocalHtml(h.title)}</strong><div>${escapeLocalHtml(h.detail)}</div></li>`
+        )
+        .join("")
+    : "<li>No elevated behavioral signals observed during this visit.</li>";
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Site Behavior Lab — ${escapeLocalHtml(report.canonicalDomain)}</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; color: #0f172a; }
+    h1 { font-size: 22px; margin: 0 0 6px; }
+    p, li { font-size: 14px; line-height: 1.45; }
+    .meta { color: #475569; font-size: 13px; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
+    .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; }
+    .card strong { display: block; font-size: 18px; }
+  </style>
+</head>
+<body>
+  <h1>${escapeLocalHtml(report.canonicalDomain)} — ${escapeLocalHtml(arm.label)}</h1>
+  <p class="meta">${escapeLocalHtml(report.finalUrl)} · Scanned ${escapeLocalHtml(formatUtcTimestamp(report.scannedAt))} · Report ${escapeLocalHtml(report.reportId)}</p>
+  <div class="grid">
+    <div class="card"><span>3P Domains</span><strong>${arm.summary.thirdPartyDomains}</strong></div>
+    <div class="card"><span>Total Requests</span><strong>${arm.summary.totalRequests}</strong></div>
+    <div class="card"><span>Cookies</span><strong>${arm.summary.cookiesTotal}</strong></div>
+    <div class="card"><span>Entities</span><strong>${arm.summary.distinctEntities}</strong></div>
+  </div>
+  <h2>Key Observed Behaviors</h2>
+  <ul>${highlightItems}</ul>
+</body>
+</html>`;
 }

@@ -449,7 +449,12 @@ export function SiteBehaviorApp({
                 Back to library
               </button>
             </div>
-            <LazyReportViewV3 key={activeV3Report.reportId} embedded report={activeV3Report} />
+            <LazyReportViewV3
+              key={activeV3Report.reportId}
+              embedded
+              localOnly={!activeV3Permalink}
+              report={activeV3Report}
+            />
           </Suspense>
         )}
         {!activeV3Report && (
