@@ -251,6 +251,22 @@ export function evaluateDiffComparabilityV3(
       `Insufficient evidence: consent interaction settings differ (baseline: ${formatConsentModeLabel(prevArm.conditions.consentMode)}; current: ${formatConsentModeLabel(currArm.conditions.consentMode)}).`
     );
   }
+  if (previous.provenance.locale !== current.provenance.locale) {
+    globalReasons.push(
+      `Insufficient evidence: browser locale settings differ (baseline: ${previous.provenance.locale}; current: ${current.provenance.locale}).`
+    );
+    notes.push(
+      `Browser locales differ (${previous.provenance.locale} vs ${current.provenance.locale}); localized banners, content, and trackers may vary.`
+    );
+  }
+  if (previous.provenance.timezone !== current.provenance.timezone) {
+    globalReasons.push(
+      `Insufficient evidence: browser timezone settings differ (baseline: ${previous.provenance.timezone}; current: ${current.provenance.timezone}).`
+    );
+    notes.push(
+      `Browser timezones differ (${previous.provenance.timezone} vs ${current.provenance.timezone}); geo-dependent consent banners or trackers may vary.`
+    );
+  }
 
   // Non-blocking context advisories so developers can inspect and compare
   // staging vs. production or cross-region snapshots honestly.
@@ -289,6 +305,10 @@ export function evaluateDiffComparabilityV3(
   const scrollMismatchReason =
     prevArm.conditions.scrollCheck !== currArm.conditions.scrollCheck
       ? `Insufficient evidence: scroll settings differed between visits (baseline: ${prevArm.conditions.scrollCheck ? "enabled" : "disabled"}; current: ${currArm.conditions.scrollCheck ? "enabled" : "disabled"}).`
+      : null;
+  const activeInputMismatchReason =
+    prevArm.conditions.activeInputProbe !== currArm.conditions.activeInputProbe
+      ? `Insufficient evidence: typing-test settings differed between visits (baseline: ${prevArm.conditions.activeInputProbe ? "enabled" : "disabled"}; current: ${currArm.conditions.activeInputProbe ? "enabled" : "disabled"}).`
       : null;
 
   const filterListsChanged =
@@ -384,6 +404,7 @@ export function evaluateDiffComparabilityV3(
     ],
     beacons: [
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
+      ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
       ...evaluateProbePair("beacons", prevArm.probes.beacons, currArm.probes.beacons),
       ...evaluateProbePair("network (required for beacons)", prevArm.probes.network, currArm.probes.network)
     ],
@@ -407,17 +428,21 @@ export function evaluateDiffComparabilityV3(
       ],
     network: [
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
+      ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
       ...evaluateProbePair("network", prevArm.probes.network, currArm.probes.network)
     ],
     cookies: [
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
+      ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
       ...evaluateProbePair("cookies", prevArm.probes.cookies, currArm.probes.cookies)
     ],
     entities: [
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
       ...shieldsListEntitiesReasons,
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
-      ...evaluateProbePair("network capture (required for entity attribution)", prevArm.probes.network, currArm.probes.network)
+      ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
+      ...evaluateProbePair("network capture (required for entity attribution)", prevArm.probes.network, currArm.probes.network),
+      ...evaluateProbePair("CNAME uncloaking (required for cloaked entity attribution)", prevArm.probes.cname, currArm.probes.cname)
     ],
     policy: [
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
@@ -563,12 +588,16 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
   if (comparability.families.beacons.status === "comparable") {
     const prevSgtmBeacons = previous.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b));
     const currSgtmBeacons = current.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b));
-    if (currSgtmBeacons.length > prevSgtmBeacons.length) {
+    const prevSgtmHosts = new Set(prevSgtmBeacons.map((b) => b.endpointHost.toLowerCase()));
+    const addedSgtmHosts = [...new Set(currSgtmBeacons.map((b) => b.endpointHost.toLowerCase()))]
+      .filter((host) => !prevSgtmHosts.has(host))
+      .sort();
+    if (addedSgtmHosts.length > 0) {
       regressions.push({
         kind: "new-server-side-tagging",
         severity: "high",
         title: `New first-party server-side tagging endpoint detected`,
-        detail: `Endpoints: ${currSgtmBeacons.map((b) => b.endpointHost).join(", ")}.`
+        detail: `Endpoints: ${addedSgtmHosts.join(", ")}.`
       });
     }
 

@@ -2197,6 +2197,68 @@ test("diffScanReportsV3 gates keystroke, condition, and load-outcome judgments o
   assert.equal(stagingDiff.comparability.status, "comparable");
   assert.ok(stagingDiff.comparability.notes.some((n) => /different domains/i.test(n)));
   assert.ok(stagingDiff.regressions.some((r) => r.kind === "new-keystroke-leak"));
+
+  // 6. Unavailable CNAME probe withholds entity-diff regressions while leaving unrelated families inspectable
+  const cnameFailedVisit = structuredClone(cleanTestedVisit);
+  cnameFailedVisit.reportId = "20261126-aaaa0000000000000000000000000007";
+  cnameFailedVisit.leadArm.probes.cname = { status: "unavailable", reason: "dns-unavailable" };
+  const cnameDiff = diffScanReportsV3(cnameFailedVisit, leakVisit);
+  assert.equal(cnameDiff.comparability.families.cname.status, "insufficient-evidence");
+  assert.equal(cnameDiff.comparability.families.entities.status, "insufficient-evidence");
+  assert.equal(cnameDiff.comparability.families.network.status, "comparable");
+
+  // 7. Mismatched activeInputProbe marks network, cookies, entities, beacons, and keystrokes insufficient-evidence
+  const noTypingVisit = structuredClone(cleanTestedVisit);
+  noTypingVisit.reportId = "20261126-aaaa0000000000000000000000000008";
+  noTypingVisit.leadArm.conditions.activeInputProbe = false;
+  const typingMismatchDiff = diffScanReportsV3(noTypingVisit, leakVisit);
+  assert.equal(typingMismatchDiff.comparability.families.network.status, "insufficient-evidence");
+  assert.equal(typingMismatchDiff.comparability.families.cookies.status, "insufficient-evidence");
+  assert.equal(typingMismatchDiff.comparability.families.entities.status, "insufficient-evidence");
+  assert.equal(typingMismatchDiff.comparability.families.beacons.status, "insufficient-evidence");
+  assert.equal(typingMismatchDiff.comparability.families.keystrokes.status, "insufficient-evidence");
+  assert.equal(typingMismatchDiff.regressions.length, 0);
+
+  // 8. Replacing one sGTM endpoint host with another still triggers new-server-side-tagging
+  const sgtmBase = structuredClone(cleanTestedVisit);
+  sgtmBase.reportId = "20261126-aaaa0000000000000000000000000009";
+  sgtmBase.leadArm.beacons = [
+    {
+      platform: "Google Analytics",
+      product: "GA4",
+      format: "ga4",
+      endpointHost: "sgtm-a.checkout.example",
+      firstPartyEndpoint: true,
+      serverSideTagging: true,
+      phases: ["passive-load"],
+      events: ["page_view"],
+      scrollDepths: [],
+      consentModeSignals: [],
+      identifierCategories: [],
+      requests: 1,
+      complete: true
+    }
+  ];
+  const sgtmReplaced = structuredClone(sgtmBase);
+  sgtmReplaced.reportId = "20261126-aaaa0000000000000000000000000010";
+  sgtmReplaced.leadArm.beacons[0].endpointHost = "sgtm-b.checkout.example";
+  const sgtmDiff = diffScanReportsV3(sgtmBase, sgtmReplaced);
+  const sgtmAlert = sgtmDiff.regressions.find((r) => r.kind === "new-server-side-tagging");
+  assert.ok(sgtmAlert, "replacing an sGTM endpoint host must still trigger new-server-side-tagging");
+  assert.match(sgtmAlert.detail, /sgtm-b\.checkout\.example/);
+
+  // 9. Locale or timezone differences are disclosed and withhold regressions globally
+  const euLocaleVisit = structuredClone(leakVisit);
+  euLocaleVisit.reportId = "20261126-aaaa0000000000000000000000000011";
+  euLocaleVisit.provenance.locale = "de-DE";
+  euLocaleVisit.provenance.timezone = "Europe/Berlin";
+  const localeDiff = diffScanReportsV3(cleanTestedVisit, euLocaleVisit);
+  assert.equal(localeDiff.comparability.status, "insufficient-evidence");
+  assert.ok(localeDiff.comparability.reasons.some((r) => /locale/i.test(r)));
+  assert.ok(localeDiff.comparability.reasons.some((r) => /timezone/i.test(r)));
+  assert.ok(localeDiff.comparability.notes.some((n) => /de-DE/.test(n)));
+  assert.ok(localeDiff.comparability.notes.some((n) => /Europe\/Berlin/.test(n)));
+  assert.equal(localeDiff.regressions.length, 0);
 });
 
 test("read-only seed blob store serves manifest-verified files and refuses digest mismatches or unlisted files", async () => {
