@@ -2971,24 +2971,40 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // and that does need a renderer step.
   const currentHtml = renderReportV3PrintHtml(fixtureAt("20261126-f1000000000000000000000000000001", "sbl-v3.2.0"));
   const olderHtml = renderReportV3PrintHtml(fixtureAt("20261126-f1000000000000000000000000000002", "sbl-v3.0.0"));
+  const partialTypingFixture = fixtureAt("20261126-f1000000000000000000000000000003", "sbl-v3.2.0");
+  partialTypingFixture.leadArm.keystrokes.fieldsTyped = 0;
+  partialTypingFixture.leadArm.probes.keystrokes = { status: "partial", reason: "input-frame-unchecked" };
+  const partialTypingHtml = renderReportV3PrintHtml(partialTypingFixture);
   const olderNotice = /recorded by an older or unrecognized scanner version/;
   assertPageMatchV3(olderHtml, olderNotice, "the older-report fixture must reach the older-report branch");
   assertPageNoMatchV3(currentHtml, olderNotice, "the current fixture must not reach the older-report branch");
+  assertPageNoMatchV3(
+    partialTypingHtml,
+    /0 eligible input fields/i,
+    "the partial-typing drift fixture must not state 0 eligible input fields when a frame could not be checked"
+  );
 
   // History: each row is the current fixture's hash under that renderer
   // version. The v2 and v3 rows were taken when the fixture still named
   // sbl-v3.1.0; they stay as they were. v5 stepped the PDF cache key after
   // tightening embedded/base64 URL redaction so pre-fix v4 cached PDFs (whose
   // footer Canonical SHA-256 changed on affected reports) cannot be served.
+  // v6 stepped the PDF cache key after #352 stopped printing "0 eligible input
+  // fields" when the typing test had an unchecked frame.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
     v4: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
-    v5: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef"
+    v5: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
+    v6: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
-    v5: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba"
+    v5: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
+    v6: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba"
+  };
+  const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
+    v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.
@@ -3005,6 +3021,11 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     sha256(olderHtml),
     PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION[PDF_RENDERER_VERSION_V3],
     `Older-report PDF HTML changed while PDF_RENDERER_VERSION_V3 stayed ${PDF_RENDERER_VERSION_V3}; bump PDF_RENDERER_VERSION_V3 and update the pin`
+  );
+  assert.equal(
+    sha256(partialTypingHtml),
+    PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION[PDF_RENDERER_VERSION_V3],
+    `Partial-typing PDF HTML changed while PDF_RENDERER_VERSION_V3 stayed ${PDF_RENDERER_VERSION_V3}; bump PDF_RENDERER_VERSION_V3 and update the pin`
   );
 });
 

@@ -1729,6 +1729,7 @@ test("pruneExpiredReports deletes the PDF under every renderer version ever used
       `v3/pdfs/v3/${expiring.reportId}.pdf`,
       `v3/pdfs/v4/${expiring.reportId}.pdf`,
       `v3/pdfs/v5/${expiring.reportId}.pdf`,
+      `v3/pdfs/v6/${expiring.reportId}.pdf`,
       `v3/pdfs/${expiring.reportId}.pdf`
     ];
     for (const key of pdfKeys) {
