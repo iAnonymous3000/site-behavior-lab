@@ -909,10 +909,37 @@ const REQUIRED_PROBES: readonly ProbeName[] = [
   "policy"
 ];
 
+function isPlainObjectV3(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+const REQUIRED_PROVENANCE_ENGINE_FIELDS_V3 = [
+  "chromium",
+  "playwright",
+  "adblockRust",
+  "filterListsDigest",
+  "entityCatalogDigest"
+] as const;
+
+const VALID_CONSENT_SIGNAL_STATES_V3 = new Set<string>([
+  "granted",
+  "denied",
+  "mixed",
+  "unknown",
+  "unavailable"
+]);
+
+const VALID_CONSENT_CONSISTENCY_V3 = new Set<string>([
+  "verified",
+  "contradicted",
+  "inconclusive",
+  "unavailable"
+]);
+
 /** Structural validator for ScanReportV3; returns an empty list on valid reports. */
 export function validateScanReportV3(value: unknown): string[] {
   const issues: string[] = [];
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  if (!isPlainObjectV3(value)) {
     return ["report must be an object"];
   }
   const report = value as Partial<ScanReportV3>;
@@ -924,6 +951,12 @@ export function validateScanReportV3(value: unknown): string[] {
   }
   if (typeof report.scannedAt !== "string" || Number.isNaN(Date.parse(report.scannedAt))) {
     issues.push("scannedAt must be a valid ISO timestamp");
+  }
+  if (typeof report.targetUrl !== "string" || !report.targetUrl) {
+    issues.push("targetUrl must be a non-empty string");
+  }
+  if (typeof report.finalUrl !== "string" || !report.finalUrl) {
+    issues.push("finalUrl must be a non-empty string");
   }
   const isLoopbackCanonicalDomain =
     report.canonicalDomain === "localhost" ||
@@ -937,13 +970,43 @@ export function validateScanReportV3(value: unknown): string[] {
   ) {
     issues.push("canonicalDomain must be a valid domain");
   }
-  if (!report.provenance || report.provenance.schemaVersion !== SCAN_REPORT_V3_SCHEMA_VERSION) {
-    issues.push("provenance.schemaVersion must be 3");
+  if (!isPlainObjectV3(report.provenance)) {
+    issues.push("provenance is required");
+  } else {
+    const prov = report.provenance as Partial<ReportProvenanceV3>;
+    if (prov.schemaVersion !== SCAN_REPORT_V3_SCHEMA_VERSION) {
+      issues.push("provenance.schemaVersion must be 3");
+    }
+    if (typeof prov.scannerVersion !== "string" || !prov.scannerVersion) {
+      issues.push("provenance.scannerVersion must be a non-empty string");
+    }
+    if (typeof prov.buildCommit !== "string") {
+      issues.push("provenance.buildCommit must be a string");
+    }
+    if (typeof prov.egressRegion !== "string") {
+      issues.push("provenance.egressRegion must be a string");
+    }
+    if (typeof prov.locale !== "string") {
+      issues.push("provenance.locale must be a string");
+    }
+    if (typeof prov.timezone !== "string") {
+      issues.push("provenance.timezone must be a string");
+    }
+    if (!isPlainObjectV3(prov.engineVersions)) {
+      issues.push("provenance.engineVersions is required");
+    } else {
+      const ev = prov.engineVersions as Record<string, unknown>;
+      for (const field of REQUIRED_PROVENANCE_ENGINE_FIELDS_V3) {
+        if (typeof ev[field] !== "string") {
+          issues.push(`provenance.engineVersions.${field} must be a string`);
+        }
+      }
+    }
   }
   const olderScanner = isPreV31ScannerVersionV3(report.provenance?.scannerVersion);
   const olderConsentVerification = isPreV32ScannerVersionV3(report.provenance?.scannerVersion);
   const typingWithheld = isTypingTestWithheldV3(report.provenance?.scannerVersion);
-  if (!report.leadArm || typeof report.leadArm !== "object") {
+  if (!isPlainObjectV3(report.leadArm)) {
     issues.push("leadArm is required");
   } else {
     issues.push(...validateArm(report.leadArm, "leadArm", olderScanner, olderConsentVerification, typingWithheld));
@@ -959,9 +1022,58 @@ export function validateScanReportV3(value: unknown): string[] {
   }
   if (!Array.isArray(report.comparisons)) {
     issues.push("comparisons must be an array");
+  } else {
+    for (const [idx, delta] of report.comparisons.entries()) {
+      const p = `comparisons[${idx}]`;
+      if (!isPlainObjectV3(delta)) {
+        issues.push(`${p} must be an object`);
+        continue;
+      }
+      if (typeof delta.baselineArmId !== "string" || !delta.baselineArmId) {
+        issues.push(`${p}.baselineArmId is required`);
+      }
+      if (typeof delta.variantArmId !== "string" || !delta.variantArmId) {
+        issues.push(`${p}.variantArmId is required`);
+      }
+      if (typeof delta.axis !== "string" || !delta.axis) {
+        issues.push(`${p}.axis is required`);
+      }
+      for (const numField of [
+        "requestsDelta",
+        "thirdPartyRequestsDelta",
+        "thirdPartyDomainsDelta",
+        "beaconsDelta",
+        "fingerprintKindsDelta",
+        "keystrokeLeaksDelta",
+        "shieldsBlockedCount"
+      ] as const) {
+        const v = delta[numField];
+        if (typeof v !== "number" || !Number.isFinite(v)) {
+          issues.push(`${p}.${numField} must be a finite number`);
+        }
+      }
+      if (delta.cookiesDelta !== null && (typeof delta.cookiesDelta !== "number" || !Number.isFinite(delta.cookiesDelta))) {
+        issues.push(`${p}.cookiesDelta must be a finite number or null`);
+      }
+      if (!Array.isArray(delta.entitiesRemoved)) issues.push(`${p}.entitiesRemoved must be an array`);
+      if (!Array.isArray(delta.entitiesAdded)) issues.push(`${p}.entitiesAdded must be an array`);
+    }
   }
   if (!Array.isArray(report.highlights)) {
     issues.push("highlights must be an array");
+  } else {
+    for (const [idx, highlight] of report.highlights.entries()) {
+      const p = `highlights[${idx}]`;
+      if (!isPlainObjectV3(highlight)) {
+        issues.push(`${p} must be an object`);
+        continue;
+      }
+      for (const strField of ["id", "severity", "category", "title", "detail"] as const) {
+        if (typeof highlight[strField] !== "string") {
+          issues.push(`${p}.${strField} must be a string`);
+        }
+      }
+    }
   }
   return issues;
 }
@@ -1000,13 +1112,18 @@ function validateArm(
   olderConsentVerification: boolean,
   typingWithheld: boolean
 ): string[] {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  if (!isPlainObjectV3(value)) {
     return [`${prefix} must be an object`];
   }
   const arm = value as Partial<ScanArmV3>;
   const issues: string[] = [];
   if (typeof arm.armId !== "string" || !arm.armId) issues.push(`${prefix}.armId is required`);
-  if (!arm.conditions || typeof arm.conditions !== "object" || Array.isArray(arm.conditions)) {
+  if (typeof arm.label !== "string") issues.push(`${prefix}.label must be a string`);
+  if (typeof arm.finalUrl !== "string") issues.push(`${prefix}.finalUrl must be a string`);
+  if (typeof arm.durationMs !== "number" || !Number.isFinite(arm.durationMs) || arm.durationMs < 0) {
+    issues.push(`${prefix}.durationMs must be a non-negative finite number`);
+  }
+  if (!isPlainObjectV3(arm.conditions)) {
     issues.push(`${prefix}.conditions is required`);
   } else {
     const cond = arm.conditions as Partial<ArmConditionsV3>;
@@ -1031,7 +1148,7 @@ function validateArm(
   if (typeof arm.loadOutcome !== "string" || !VALID_LOAD_OUTCOMES.has(arm.loadOutcome)) {
     issues.push(`${prefix}.loadOutcome must be one of: ${LOAD_OUTCOMES_V3.join(", ")}`);
   }
-  if (!arm.probes || typeof arm.probes !== "object") {
+  if (!isPlainObjectV3(arm.probes)) {
     issues.push(`${prefix}.probes is required`);
   } else {
     for (const probe of REQUIRED_PROBES) {
@@ -1060,11 +1177,35 @@ function validateArm(
       }
     }
   }
-  if (!Array.isArray(arm.network)) issues.push(`${prefix}.network must be an array`);
+  if (!Array.isArray(arm.network)) {
+    issues.push(`${prefix}.network must be an array`);
+  } else {
+    for (const [i, req] of arm.network.entries()) {
+      if (!isPlainObjectV3(req)) {
+        issues.push(`${prefix}.network[${i}] must be an object`);
+        continue;
+      }
+      if (typeof req.domain !== "string" || typeof req.registrableDomain !== "string" || typeof req.thirdParty !== "boolean") {
+        issues.push(`${prefix}.network[${i}] must include domain, registrableDomain, and thirdParty`);
+      }
+      if (!isPlainObjectV3(req.shields) || typeof req.shields.blocked !== "boolean") {
+        issues.push(`${prefix}.network[${i}].shields must be an object with boolean blocked`);
+      }
+      if (req.redirectChain !== undefined && !Array.isArray(req.redirectChain)) {
+        issues.push(`${prefix}.network[${i}].redirectChain must be an array`);
+      }
+    }
+  }
+  if (!Array.isArray(arm.websockets)) issues.push(`${prefix}.websockets must be an array`);
+  if (!Array.isArray(arm.serviceWorkers)) issues.push(`${prefix}.serviceWorkers must be an array`);
   if (!Array.isArray(arm.cookies)) issues.push(`${prefix}.cookies must be an array`);
   else {
     for (const [i, cookie] of arm.cookies.entries()) {
-      if (cookie && typeof cookie === "object" && "value" in cookie) {
+      if (!isPlainObjectV3(cookie)) {
+        issues.push(`${prefix}.cookies[${i}] must be an object`);
+        continue;
+      }
+      if ("value" in cookie) {
         issues.push(`${prefix}.cookies[${i}] must never persist cookie values`);
       }
     }
@@ -1072,25 +1213,172 @@ function validateArm(
   if (!Array.isArray(arm.storage)) issues.push(`${prefix}.storage must be an array`);
   else {
     for (const [i, entry] of arm.storage.entries()) {
-      if (entry && typeof entry === "object" && "value" in entry) {
+      if (!isPlainObjectV3(entry)) {
+        issues.push(`${prefix}.storage[${i}] must be an object`);
+        continue;
+      }
+      if ("value" in entry) {
         issues.push(`${prefix}.storage[${i}] must never persist storage values`);
       }
     }
   }
-  if (
-    arm.consent?.verification?.reason !== undefined &&
-    !CONSENT_VERIFICATION_REASONS_V3.has(arm.consent.verification.reason)
-  ) {
-    issues.push(
-      `${prefix}.consent.verification.reason must be "consent-click-time-unavailable" or "recorded-by-older-scanner" when present`
-    );
-  } else if (!olderConsentVerification && isWithheldOlderScannerReasonV3(arm.consent?.verification?.reason)) {
-    issues.push(
-      `${prefix}.consent.verification.reason "${WITHHELD_OLDER_SCANNER_REASON_V3}" is only allowed on reports from an older or unrecognized scanner version`
-    );
+  if (!Array.isArray(arm.beacons)) {
+    issues.push(`${prefix}.beacons must be an array`);
+  } else {
+    for (const [i, beacon] of arm.beacons.entries()) {
+      if (
+        !isPlainObjectV3(beacon) ||
+        typeof beacon.platform !== "string" ||
+        typeof beacon.endpointHost !== "string" ||
+        !Array.isArray(beacon.identifierCategories)
+      ) {
+        issues.push(`${prefix}.beacons[${i}] must include platform, endpointHost, and identifierCategories`);
+      }
+    }
+  }
+  if (!Array.isArray(arm.cnameCloaks)) {
+    issues.push(`${prefix}.cnameCloaks must be an array`);
+  } else {
+    for (const [i, cloak] of arm.cnameCloaks.entries()) {
+      if (
+        !isPlainObjectV3(cloak) ||
+        typeof cloak.host !== "string" ||
+        typeof cloak.targetDomain !== "string" ||
+        !isPlainObjectV3(cloak.entity) ||
+        typeof cloak.entity.entity !== "string"
+      ) {
+        issues.push(`${prefix}.cnameCloaks[${i}] must include host, targetDomain, and entity`);
+      }
+    }
+  }
+  if (!Array.isArray(arm.fingerprinting)) {
+    issues.push(`${prefix}.fingerprinting must be an array`);
+  } else {
+    for (const [i, fp] of arm.fingerprinting.entries()) {
+      if (!isPlainObjectV3(fp) || typeof fp.kind !== "string" || typeof fp.count !== "number" || !Number.isFinite(fp.count)) {
+        issues.push(`${prefix}.fingerprinting[${i}] must include kind and finite count`);
+      }
+    }
+  }
+  if (!isPlainObjectV3(arm.keystrokes)) {
+    issues.push(`${prefix}.keystrokes is required`);
+  } else {
+    const ks = arm.keystrokes as Partial<KeystrokeSummaryV3>;
+    for (const field of ["fieldsTyped", "iframeFieldsTyped", "shadowDomFieldsTyped"] as const) {
+      const n = ks[field];
+      if (typeof n !== "number" || !Number.isFinite(n) || n < 0) {
+        issues.push(`${prefix}.keystrokes.${field} must be a non-negative finite number`);
+      }
+    }
+    if (!Array.isArray(ks.fieldTypes)) issues.push(`${prefix}.keystrokes.fieldTypes must be an array`);
+    if (!Array.isArray(ks.leaks)) {
+      issues.push(`${prefix}.keystrokes.leaks must be an array`);
+    } else {
+      for (const [i, leak] of ks.leaks.entries()) {
+        if (
+          !isPlainObjectV3(leak) ||
+          typeof leak.domain !== "string" ||
+          typeof leak.transport !== "string" ||
+          typeof leak.encoding !== "string" ||
+          typeof leak.phase !== "string"
+        ) {
+          issues.push(`${prefix}.keystrokes.leaks[${i}] must include domain, transport, encoding, and phase`);
+        }
+      }
+    }
+  }
+  if (!isPlainObjectV3(arm.consent)) {
+    issues.push(`${prefix}.consent is required`);
+  } else {
+    const consent = arm.consent as Partial<ConsentSummaryV3>;
+    if (typeof consent.mode !== "string" || !VALID_CONSENT_MODES_V3.has(consent.mode)) {
+      issues.push(`${prefix}.consent.mode must be "observe", "accept-all", or "reject-all"`);
+    }
+    if (!isPlainObjectV3(consent.banner)) {
+      issues.push(`${prefix}.consent.banner is required`);
+    } else {
+      const banner = consent.banner as Partial<ConsentBannerAuditV3>;
+      for (const flag of ["detected", "hasFirstLayerAccept", "hasFirstLayerReject", "hasSettingsEntry"] as const) {
+        if (typeof banner[flag] !== "boolean") {
+          issues.push(`${prefix}.consent.banner.${flag} must be a boolean`);
+        }
+      }
+      if (banner.cmp !== null && typeof banner.cmp !== "string") {
+        issues.push(`${prefix}.consent.banner.cmp must be a string or null`);
+      }
+    }
+    if (!isPlainObjectV3(consent.interaction)) {
+      issues.push(`${prefix}.consent.interaction is required`);
+    } else {
+      const inter = consent.interaction as Partial<ConsentSummaryV3["interaction"]>;
+      if (typeof inter.attempted !== "boolean") {
+        issues.push(`${prefix}.consent.interaction.attempted must be a boolean`);
+      }
+      if (typeof inter.clicked !== "boolean") {
+        issues.push(`${prefix}.consent.interaction.clicked must be a boolean`);
+      }
+      if (inter.layer !== null && inter.layer !== 1 && inter.layer !== 2) {
+        issues.push(`${prefix}.consent.interaction.layer must be 1, 2, or null`);
+      }
+    }
+    if (!isPlainObjectV3(consent.verification)) {
+      issues.push(`${prefix}.consent.verification is required`);
+    } else {
+      const ver = consent.verification as Partial<ConsentVerificationV3>;
+      if (!isPlainObjectV3(ver.tcf) || typeof ver.tcf.present !== "boolean" || !VALID_CONSENT_SIGNAL_STATES_V3.has(String(ver.tcf.state))) {
+        issues.push(`${prefix}.consent.verification.tcf must be an object with boolean present and valid state`);
+      }
+      if (
+        !isPlainObjectV3(ver.gpp) ||
+        typeof ver.gpp.present !== "boolean" ||
+        !Array.isArray(ver.gpp.applicableSections) ||
+        !VALID_CONSENT_SIGNAL_STATES_V3.has(String(ver.gpp.state))
+      ) {
+        issues.push(`${prefix}.consent.verification.gpp must be an object with boolean present, applicableSections array, and valid state`);
+      }
+      if (!isPlainObjectV3(ver.usp) || typeof ver.usp.present !== "boolean") {
+        issues.push(`${prefix}.consent.verification.usp must be an object with boolean present`);
+      }
+      if (!Array.isArray(ver.googleConsentMode)) {
+        issues.push(`${prefix}.consent.verification.googleConsentMode must be an array`);
+      }
+      if (!Array.isArray(ver.cmpCookies)) {
+        issues.push(`${prefix}.consent.verification.cmpCookies must be an array`);
+      }
+      if (typeof ver.consistency !== "string" || !VALID_CONSENT_CONSISTENCY_V3.has(ver.consistency)) {
+        issues.push(`${prefix}.consent.verification.consistency must be verified, contradicted, inconclusive, or unavailable`);
+      }
+      if (ver.reason !== undefined && !CONSENT_VERIFICATION_REASONS_V3.has(ver.reason)) {
+        issues.push(
+          `${prefix}.consent.verification.reason must be "consent-click-time-unavailable" or "recorded-by-older-scanner" when present`
+        );
+      } else if (!olderConsentVerification && isWithheldOlderScannerReasonV3(ver.reason)) {
+        issues.push(
+          `${prefix}.consent.verification.reason "${WITHHELD_OLDER_SCANNER_REASON_V3}" is only allowed on reports from an older or unrecognized scanner version`
+        );
+      }
+    }
+  }
+  if (arm.policy !== null) {
+    if (!isPlainObjectV3(arm.policy)) {
+      issues.push(`${prefix}.policy must be an object or null`);
+    } else {
+      const policy = arm.policy as Partial<PolicySummaryV3>;
+      if (typeof policy.url !== "string") issues.push(`${prefix}.policy.url must be a string`);
+      if (typeof policy.textLength !== "number" || !Number.isFinite(policy.textLength) || policy.textLength < 0) {
+        issues.push(`${prefix}.policy.textLength must be a non-negative finite number`);
+      }
+      if (!Array.isArray(policy.claims)) issues.push(`${prefix}.policy.claims must be an array`);
+      if (!Array.isArray(policy.mentionedEntities)) {
+        issues.push(`${prefix}.policy.mentionedEntities must be an array`);
+      }
+      if (!Array.isArray(policy.unmentionedEntities)) {
+        issues.push(`${prefix}.policy.unmentionedEntities must be an array`);
+      }
+    }
   }
   if (!Array.isArray(arm.phases)) issues.push(`${prefix}.phases must be an array`);
-  if (!arm.summary || typeof arm.summary !== "object" || Array.isArray(arm.summary)) {
+  if (!isPlainObjectV3(arm.summary)) {
     issues.push(`${prefix}.summary is required`);
   } else {
     const summary = arm.summary as Partial<ArmSummaryV3>;
@@ -1102,6 +1390,21 @@ function validateArm(
     }
     if (!Array.isArray(summary.topEntities)) {
       issues.push(`${prefix}.summary.topEntities must be an array`);
+    } else {
+      for (const [i, ent] of summary.topEntities.entries()) {
+        if (
+          !isPlainObjectV3(ent) ||
+          typeof ent.entity !== "string" ||
+          typeof ent.parentOrg !== "string" ||
+          typeof ent.category !== "string" ||
+          typeof ent.requests !== "number" ||
+          !Number.isFinite(ent.requests) ||
+          typeof ent.domains !== "number" ||
+          !Number.isFinite(ent.domains)
+        ) {
+          issues.push(`${prefix}.summary.topEntities[${i}] must include entity, parentOrg, category, requests, and domains`);
+        }
+      }
     }
   }
   return issues;

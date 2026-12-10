@@ -8,7 +8,7 @@
  *   sbl catalog [q]    Search the 150+ global entity catalog from the terminal
  */
 
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getCatalogDirectoryV3 } from "../dev-mode";
 import { openLocalV3RuntimeContext, persistFreshReportV3 } from "../runtime/store-context";
@@ -63,6 +63,31 @@ async function resolveCanonicalFilePath(filePath: string): Promise<string> {
       return resolved;
     }
   }
+}
+
+/**
+ * Detect whether two file paths refer to the same underlying file — across
+ * relative paths, symlinks, case-insensitive filesystems, AND hard links
+ * (matching `dev` + `ino` via `stat(..., { bigint: true })`).
+ */
+async function refersToSameFile(pathA: string, pathB: string): Promise<boolean> {
+  const [canonA, canonB] = await Promise.all([
+    resolveCanonicalFilePath(pathA),
+    resolveCanonicalFilePath(pathB)
+  ]);
+  if (canonA === canonB) return true;
+  try {
+    const [statA, statB] = await Promise.all([
+      stat(pathA, { bigint: true }),
+      stat(pathB, { bigint: true })
+    ]);
+    if (statA.ino !== BigInt(0) && statA.dev === statB.dev && statA.ino === statB.ino) {
+      return true;
+    }
+  } catch {
+    // At least one file does not exist yet; canonical path equality above covers it.
+  }
+  return false;
 }
 
 function toSarifArtifactUri(saveReportPath: string): string {
@@ -238,25 +263,24 @@ async function handleScanCommand(
   }
 
   if (diffBaselinePath) {
-    const baselineCanonical = await resolveCanonicalFilePath(diffBaselinePath);
-    if (saveReportPath) {
-      const saveCanonical = await resolveCanonicalFilePath(saveReportPath);
-      if (saveCanonical === baselineCanonical) {
-        err(
-          `Refusing to overwrite baseline: --save-report (${saveReportPath}) and --diff (${diffBaselinePath}) resolve to the same file.\n`
-        );
-        return 1;
-      }
+    if (saveReportPath && (await refersToSameFile(saveReportPath, diffBaselinePath))) {
+      err(
+        `Refusing to overwrite baseline: --save-report (${saveReportPath}) and --diff (${diffBaselinePath}) refer to the same file.\n`
+      );
+      return 1;
     }
-    if (outputPath) {
-      const outCanonical = await resolveCanonicalFilePath(outputPath);
-      if (outCanonical === baselineCanonical) {
-        err(
-          `Refusing to overwrite baseline: --output (${outputPath}) and --diff (${diffBaselinePath}) resolve to the same file.\n`
-        );
-        return 1;
-      }
+    if (outputPath && (await refersToSameFile(outputPath, diffBaselinePath))) {
+      err(
+        `Refusing to overwrite baseline: --output (${outputPath}) and --diff (${diffBaselinePath}) refer to the same file.\n`
+      );
+      return 1;
     }
+  }
+  if (saveReportPath && outputPath && (await refersToSameFile(saveReportPath, outputPath))) {
+    err(
+      `Refusing to overwrite saved report: --output (${outputPath}) and --save-report (${saveReportPath}) refer to the same file.\n`
+    );
+    return 1;
   }
 
   const req = applyRegionalProfileV3(
@@ -392,6 +416,21 @@ async function handleDiffCommand(
       failOnRegression = true;
     } else {
       err(`Unknown option: ${flag}\n`);
+      return 1;
+    }
+  }
+
+  if (outputPath) {
+    if (await refersToSameFile(outputPath, beforePath)) {
+      err(
+        `Refusing to overwrite input report: --output (${outputPath}) and before report (${beforePath}) refer to the same file.\n`
+      );
+      return 1;
+    }
+    if (await refersToSameFile(outputPath, afterPath)) {
+      err(
+        `Refusing to overwrite input report: --output (${outputPath}) and after report (${afterPath}) refer to the same file.\n`
+      );
       return 1;
     }
   }

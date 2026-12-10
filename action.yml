@@ -129,7 +129,14 @@ runs:
                 try { return path.join(fs.realpathSync(path.dirname(abs)), path.basename(abs)); } catch { return abs; }
               }
             };
-            process.exit(canon(process.argv[1]) === canon(process.argv[2]) ? 0 : 1);
+            const sameInode = (a, b) => {
+              try {
+                const sa = fs.statSync(a, { bigint: true });
+                const sb = fs.statSync(b, { bigint: true });
+                return sa.ino !== 0n && sa.dev === sb.dev && sa.ino === sb.ino;
+              } catch { return false; }
+            };
+            process.exit(canon(process.argv[1]) === canon(process.argv[2]) || sameInode(process.argv[1], process.argv[2]) ? 0 : 1);
           ' "$SBL_BASELINE" "$SBL_REPORT_OUT"; then
             echo "::error title=Site Behavior Lab configuration error::report-output and baseline resolve to the same file; choose a distinct report-output path."
             {

@@ -6532,3 +6532,59 @@ for (const tab of ["requests", "beacons", "cookies", "privacy-signals", "policy"
     assert.equal(attribute(selected[0], "aria-controls"), attribute(panels[0], "id"), "the selected tab names the rendered panel");
   });
 }
+
+test("local print HTML export qualifies partial counts with at least on committed PBS Kids report and withholds failed/unavailable arms", async () => {
+  const { loadTsxModule } = await import("./v3-test-render");
+  const { renderLocalSummaryHtmlV3 } = loadTsxModule<{
+    renderLocalSummaryHtmlV3: (
+      report: ScanReportV3,
+      arm: ScanReportV3["leadArm"],
+      highlights: readonly { title: string; detail: string }[]
+    ) => string;
+  }>("app/_components/v3/ReportViewV3.tsx");
+
+  const seedDir = path.join(process.cwd(), "public", "v3");
+  const manifest = JSON.parse(await readFile(path.join(seedDir, "manifest.json"), "utf8")) as {
+    reports: Array<{ canonicalDomain: string; file: string }>;
+  };
+  const pbsEntry = manifest.reports.find((r) => r.canonicalDomain === "pbskids.org");
+  assert.ok(pbsEntry, "expected committed pbskids.org seed report");
+  const pbsReport = JSON.parse(await readFile(path.join(seedDir, pbsEntry.file), "utf8")) as ScanReportV3;
+  assert.equal(pbsReport.leadArm.probes.network.status, "partial", "PBS Kids seed report has partial network capture");
+  const pbsHtml = renderLocalSummaryHtmlV3(
+    pbsReport,
+    pbsReport.leadArm,
+    buildReportHighlightsV3(pbsReport.leadArm, pbsReport.canonicalDomain)
+  );
+  const expected3p = `at least ${pbsReport.leadArm.summary.thirdPartyDomains}`;
+  assertPageMatchV3(
+    pbsHtml,
+    new RegExp(`<span>3P Domains</span><strong>${expected3p}</strong>`),
+    `local print export must qualify PBS Kids partial 3P domains as "${expected3p}"`
+  );
+  assertPageMatchV3(
+    pbsHtml,
+    new RegExp(`<span>Total Requests</span><strong>at least ${pbsReport.leadArm.summary.totalRequests}</strong>`)
+  );
+
+  // Failed visit arm must print Not measured, never bare numeric 0
+  const failedReport = makeSyntheticReportV3();
+  failedReport.leadArm.loadOutcome = "http-error";
+  failedReport.leadArm.httpStatus = 403;
+  const failedHtml = renderLocalSummaryHtmlV3(
+    failedReport,
+    failedReport.leadArm,
+    buildReportHighlightsV3(failedReport.leadArm, failedReport.canonicalDomain)
+  );
+  assertPageMatchV3(failedHtml, /<span>3P Domains<\/span><strong>Not measured<\/strong>/);
+
+  // Unavailable network probe must print Unavailable
+  const unavailReport = makeSyntheticReportV3();
+  unavailReport.leadArm.probes.network = { status: "unavailable", reason: "cdp-attach-failed" };
+  const unavailHtml = renderLocalSummaryHtmlV3(
+    unavailReport,
+    unavailReport.leadArm,
+    buildReportHighlightsV3(unavailReport.leadArm, unavailReport.canonicalDomain)
+  );
+  assertPageMatchV3(unavailHtml, /<span>3P Domains<\/span><strong>Unavailable<\/strong>/);
+});

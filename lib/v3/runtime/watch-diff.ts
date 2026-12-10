@@ -191,6 +191,7 @@ function evaluatePolicyComparability(prevArm: ScanArmV3, currArm: ScanArmV3): st
   }
   reasons.push(...evaluateProbePair("privacy policy", prevArm.probes.policy, currArm.probes.policy));
   reasons.push(...evaluateProbePair("network capture (required for policy cross-check)", prevArm.probes.network, currArm.probes.network));
+  reasons.push(...evaluateProbePair("CNAME uncloaking (required for policy cross-check)", prevArm.probes.cname, currArm.probes.cname));
   if (!prevArm.policy) {
     reasons.push(
       `Insufficient evidence for privacy policy disclosure: no readable privacy policy was analyzed in baseline (${formatProbeNote(prevArm.probes.policy)}).`
@@ -446,6 +447,9 @@ export function evaluateDiffComparabilityV3(
     ],
     policy: [
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
+      ...shieldsListEntitiesReasons,
+      ...(scrollMismatchReason ? [scrollMismatchReason] : []),
+      ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
       ...evaluatePolicyComparability(prevArm, currArm)
     ]
   };

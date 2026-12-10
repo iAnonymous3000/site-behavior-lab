@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -14,6 +14,11 @@ import {
 import { runSblCli } from "./v3/cli/index";
 import { diffToSarifV3, reportToSarifV3 } from "./v3/cli/sarif";
 import { redactScanReportV3 } from "./v3/redaction";
+import {
+  getV3RuntimeContext,
+  loadServableReportV3,
+  resetV3RuntimeContextForTests
+} from "./v3/runtime/store-context";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION, type ScanSiteV3Deps } from "./v3/scanner";
 import { buildArmContextOptionsV3 } from "./v3/scanner/run-arm";
@@ -1046,6 +1051,11 @@ test("CLI protects baseline from aliased --save-report, keeps --index local, for
     );
     assert.equal(indexCode, 0, indexErr);
     assert.equal(existsSync(path.join(localDataDir, "v3-index.sqlite")), true, "--index must write local SQLite");
+    assert.equal(
+      existsSync(path.join(localDataDir, "blobs", "v3", "reports", `${fresh.reportId}.json`)),
+      true,
+      "--index must write report blobs under <dataDir>/blobs so the local web server can serve them"
+    );
     const sarif = JSON.parse(await readFile(sarifOutPath, "utf8")) as {
       runs: { results: { locations: { physicalLocation: { artifactLocation: { uri: string } } }[] }[] }[];
     };
@@ -1058,16 +1068,214 @@ test("CLI protects baseline from aliased --save-report, keeps --index local, for
       `SARIF artifactLocation.uri must reflect --save-report path, got: ${JSON.stringify(uris)}`
     );
 
-    // 4. action.yml prevents baseline collision, removes stale report before scanning, and skips summary on exit 1
+    // 3b. Local web server runtime context against the same SITE_BEHAVIOR_LAB_V3_DATA_DIR loads the CLI-indexed report
+    delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    delete process.env.CLOUDFLARE_D1_DATABASE_ID;
+    delete process.env.CLOUDFLARE_D1_API_TOKEN;
+    delete process.env.CLOUDFLARE_API_BASE_URL;
+    delete process.env.SITE_BEHAVIOR_LAB_R2_ENDPOINT;
+    delete process.env.SITE_BEHAVIOR_LAB_R2_BUCKET;
+    delete process.env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID;
+    delete process.env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY;
+    await resetV3RuntimeContextForTests();
+    const webCtx = await getV3RuntimeContext({
+      SITE_BEHAVIOR_LAB_V3_DATA_DIR: localDataDir,
+      SITE_BEHAVIOR_LAB_V3_SEED_DIR: "none"
+    });
+    try {
+      const servable = await loadServableReportV3(webCtx, fresh.reportId);
+      assert.equal(servable?.report.reportId, fresh.reportId, "local web server must read report indexed by CLI --index");
+    } finally {
+      await resetV3RuntimeContextForTests();
+    }
+
+    // 4. Hard-linked --save-report / --output on scan and --output on diff refuse before writing
+    const hardlinkPath = path.join(dir, "baseline-hardlink.json");
+    await link(baselinePath, hardlinkPath);
+    let hlScanned = false;
+    let hlErr = "";
+    const hlScanCode = await runSblCli(
+      ["scan", "https://shop.example/", "--diff", baselinePath, "--save-report", hardlinkPath],
+      {
+        scanImpl: async () => {
+          hlScanned = true;
+          return fresh;
+        },
+        closeBrowserImpl: async () => {},
+        stdout: () => {},
+        stderr: (s) => {
+          hlErr += s;
+        }
+      }
+    );
+    assert.equal(hlScanCode, 1);
+    assert.equal(hlScanned, false, "hard-linked baseline/--save-report must fail before scanning");
+    assert.match(hlErr, /Refusing to overwrite baseline/);
+    assert.equal(await readFile(baselinePath, "utf8"), baselineRaw);
+
+    const freshPath = path.join(dir, "after.json");
+    const freshRaw = `${JSON.stringify(fresh, null, 2)}\n`;
+    await writeFile(freshPath, freshRaw, "utf8");
+    for (const targetOut of [baselinePath, freshPath, hardlinkPath]) {
+      let diffErr = "";
+      const diffCode = await runSblCli(["diff", baselinePath, freshPath, "--output", targetOut], {
+        stdout: () => {},
+        stderr: (s) => {
+          diffErr += s;
+        }
+      });
+      assert.equal(diffCode, 1, `sbl diff --output ${targetOut} must refuse to overwrite input`);
+      assert.match(diffErr, /Refusing to overwrite input report/);
+    }
+    assert.equal(await readFile(baselinePath, "utf8"), baselineRaw);
+    assert.equal(await readFile(freshPath, "utf8"), freshRaw);
+
+    // 5. action.yml prevents baseline collision (including hard links), removes stale report before scanning, and skips summary on exit 1
     const actionYml = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
     assertPageMatchV3(actionYml, /rm -f -- "\$SBL_REPORT_OUT"/);
     assertPageMatchV3(actionYml, /"\$SCAN_EXIT" -ne 1.*-f "\$SBL_REPORT_OUT"/);
     assertPageMatchV3(actionYml, /report-output and baseline resolve to the same file/);
+    assertPageMatchV3(actionYml, /sameInode/);
   } finally {
     for (const [key, val] of Object.entries(savedEnv)) {
       if (val === undefined) delete process.env[key];
       else process.env[key] = val;
     }
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("sbl verify rejects missing nested structures that would crash summary or diff, and CNAME-partial diffs withhold policy disclosure regressions", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-verify-policy-gate-"));
+  try {
+    const base = makeFixtureReport({
+      reportId: "20261210-d1000000000000000000000000000001",
+      domain: "shop.example",
+      thirdPartyDomains: 2,
+      darkPatternScore: 0
+    });
+    const validPath = path.join(dir, "valid.json");
+    await writeFile(validPath, `${JSON.stringify(base, null, 2)}\n`, "utf8");
+
+    // 1. Removing leadArm.consent.banner must fail verify AND fail summary cleanly (exit 1, not crash)
+    const noBanner = structuredClone(base) as unknown as Record<string, unknown>;
+    delete ((noBanner.leadArm as Record<string, unknown>).consent as Record<string, unknown>).banner;
+    const noBannerPath = path.join(dir, "no-banner.json");
+    await writeFile(noBannerPath, `${JSON.stringify(noBanner)}\n`, "utf8");
+
+    let verifyBannerOut = "";
+    assert.equal(
+      await runSblCli(["verify", noBannerPath, "--json"], {
+        stdout: (s) => {
+          verifyBannerOut += s;
+        },
+        stderr: () => {}
+      }),
+      2
+    );
+    const parsedBanner = JSON.parse(verifyBannerOut) as { ok: boolean; issues: string[] };
+    assert.equal(parsedBanner.ok, false);
+    assert.ok(parsedBanner.issues.some((i) => i.includes("leadArm.consent.banner")));
+
+    let summaryErr = "";
+    assert.equal(
+      await runSblCli(["summary", noBannerPath], {
+        stdout: () => {},
+        stderr: (s) => {
+          summaryErr += s;
+        }
+      }),
+      1
+    );
+    assert.match(summaryErr, /leadArm\.consent\.banner/);
+
+    // 2. Removing provenance.engineVersions must fail verify AND fail diff cleanly (exit 1, not crash)
+    const noEngineVersions = structuredClone(base) as unknown as Record<string, unknown>;
+    delete (noEngineVersions.provenance as Record<string, unknown>).engineVersions;
+    const noEvPath = path.join(dir, "no-engine-versions.json");
+    await writeFile(noEvPath, `${JSON.stringify(noEngineVersions)}\n`, "utf8");
+
+    let verifyEvOut = "";
+    assert.equal(
+      await runSblCli(["verify", noEvPath, "--json"], {
+        stdout: (s) => {
+          verifyEvOut += s;
+        },
+        stderr: () => {}
+      }),
+      2
+    );
+    const parsedEv = JSON.parse(verifyEvOut) as { ok: boolean; issues: string[] };
+    assert.equal(parsedEv.ok, false);
+    assert.ok(parsedEv.issues.some((i) => i.includes("provenance.engineVersions")));
+
+    let diffEvErr = "";
+    assert.equal(
+      await runSblCli(["diff", noEvPath, validPath], {
+        stdout: () => {},
+        stderr: (s) => {
+          diffEvErr += s;
+        }
+      }),
+      1
+    );
+    assert.match(diffEvErr, /provenance\.engineVersions/);
+
+    // 3. Unchanged site where baseline DNS CNAME lookup failed and current succeeded:
+    //    both entities and policy disclosure must be insufficient-evidence, so --fail-on regressions
+    //    never emits a policy-disclosure violation (exit 2).
+    const prevVisit = makeFixtureReport({
+      reportId: "20261210-d2000000000000000000000000000001",
+      domain: "shop.example",
+      thirdPartyDomains: 2,
+      darkPatternScore: 0,
+      cnameCloaks: 0
+    });
+    prevVisit.leadArm.probes.cname = { status: "partial", reason: "dns-lookup-failures", omittedCount: 1 };
+    prevVisit.leadArm.policy = {
+      url: "https://shop.example/privacy",
+      language: "en",
+      textLength: 4200,
+      fromIframe: false,
+      claims: [],
+      mentionedEntities: ["Google Analytics"],
+      unmentionedEntities: []
+    };
+
+    const currVisit = makeFixtureReport({
+      reportId: "20261210-d2000000000000000000000000000002",
+      domain: "shop.example",
+      thirdPartyDomains: 2,
+      darkPatternScore: 0,
+      cnameCloaks: 1
+    });
+    currVisit.leadArm.policy = {
+      url: "https://shop.example/privacy",
+      language: "en",
+      textLength: 4200,
+      fromIframe: false,
+      claims: [],
+      mentionedEntities: ["Google Analytics"],
+      unmentionedEntities: ["Adobe Experience Cloud"]
+    };
+
+    const diff = diffScanReportsV3(prevVisit, currVisit);
+    assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
+    assert.equal(diff.comparability.families.policy.status, "insufficient-evidence");
+    assert.equal(
+      diff.regressions.some((r) => r.kind === "policy-disclosure-regression"),
+      false,
+      "partial CNAME check must suppress policy-disclosure-regression"
+    );
+    assert.equal(diff.regressions.length, 0);
+    const gateResults = evaluateFailOnRulesV3(currVisit, diff, ["regressions"]);
+    assert.ok(gateResults.length > 0);
+    assert.equal(
+      gateResults.every((v) => v.kind === "insufficient-evidence"),
+      true,
+      `--fail-on regressions must report insufficient-evidence, not a policy violation: ${JSON.stringify(gateResults)}`
+    );
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

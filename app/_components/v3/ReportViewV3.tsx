@@ -1530,11 +1530,15 @@ function escapeLocalHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function renderLocalSummaryHtmlV3(
+export function renderLocalSummaryHtmlV3(
   report: ScanReportV3,
   arm: ScanArmV3,
   highlights: readonly { title: string; detail: string }[]
 ): string {
+  const thirdPartyDomainsText = formatArmProbeCountV3(arm, "network", arm.summary.thirdPartyDomains);
+  const totalRequestsText = formatArmProbeCountV3(arm, "network", arm.summary.totalRequests);
+  const cookiesText = formatArmProbeCountV3(arm, "cookies", arm.summary.cookiesTotal);
+  const entitiesText = formatArmProbeCountV3(arm, "network", arm.summary.distinctEntities);
   const highlightItems = highlights.length
     ? highlights
         .map(
@@ -1542,7 +1546,9 @@ function renderLocalSummaryHtmlV3(
             `<li><strong>${escapeLocalHtml(h.title)}</strong><div>${escapeLocalHtml(h.detail)}</div></li>`
         )
         .join("")
-    : "<li>No elevated behavioral signals observed during this visit.</li>";
+    : isVisitMeasuredV3(arm) && !isPartialNetworkCoverageV3(arm)
+      ? "<li>No elevated behavioral signals observed during this visit.</li>"
+      : "<li>No additional highlight items were generated for this visit; inspect the load outcome and check coverage above.</li>";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -1560,12 +1566,12 @@ function renderLocalSummaryHtmlV3(
 </head>
 <body>
   <h1>${escapeLocalHtml(report.canonicalDomain)} — ${escapeLocalHtml(arm.label)}</h1>
-  <p class="meta">${escapeLocalHtml(report.finalUrl)} · Scanned ${escapeLocalHtml(formatUtcTimestamp(report.scannedAt))} · Report ${escapeLocalHtml(report.reportId)}</p>
+  <p class="meta">${escapeLocalHtml(report.finalUrl)} · Scanned ${escapeLocalHtml(formatUtcTimestamp(report.scannedAt))} · Report ${escapeLocalHtml(report.reportId)} · HTTP ${escapeLocalHtml(String(arm.httpStatus ?? "n/a"))} (${escapeLocalHtml(formatLoadOutcomeV3(arm.loadOutcome))})</p>
   <div class="grid">
-    <div class="card"><span>3P Domains</span><strong>${arm.summary.thirdPartyDomains}</strong></div>
-    <div class="card"><span>Total Requests</span><strong>${arm.summary.totalRequests}</strong></div>
-    <div class="card"><span>Cookies</span><strong>${arm.summary.cookiesTotal}</strong></div>
-    <div class="card"><span>Entities</span><strong>${arm.summary.distinctEntities}</strong></div>
+    <div class="card"><span>3P Domains</span><strong>${escapeLocalHtml(thirdPartyDomainsText)}</strong></div>
+    <div class="card"><span>Total Requests</span><strong>${escapeLocalHtml(totalRequestsText)}</strong></div>
+    <div class="card"><span>Cookies</span><strong>${escapeLocalHtml(cookiesText)}</strong></div>
+    <div class="card"><span>Entities</span><strong>${escapeLocalHtml(entitiesText)}</strong></div>
   </div>
   <h2>Key Observed Behaviors</h2>
   <ul>${highlightItems}</ul>
