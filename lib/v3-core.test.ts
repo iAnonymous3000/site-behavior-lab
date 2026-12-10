@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
 import { test } from "node:test";
 import { partyKey } from "./domain-utils";
+import { scanTokenCost } from "./edge-scan-gate";
+import { scannerEgressRegion } from "./scanner-egress";
+import { formatReportMarkdownV3 } from "./v3/cli/formatters";
+import { distinctV3ComparisonAxes } from "./v3/comparison-limits";
 import {
   GLOBAL_ENTITY_CATALOG_V3,
   GLOBAL_ENTITY_CATALOG_V3_STATS,
@@ -9,13 +13,19 @@ import {
   detectServerSideTaggingSignature,
   lookupEntityV3
 } from "./v3/entity-catalog";
+import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
+import { toPublicScanReportV3 } from "./v3/public-report";
+import {
+  buildComparisonDeltaV3,
+  buildReportHighlightsV3
+} from "./v3/scanner/summary";
 import {
   decodeBeaconRequestV3,
   parseGoogleConsentMode,
   summarizeBeaconEventsV3
 } from "./v3/probes/beacons";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
-import { buildConsentBannerFactsV3, evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
+import { buildConsentBannerFactsV3, emptyConsentSummaryV3, evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
 import {
   analyzeFingerprintTelemetryV3,
   type RawFingerprintEventV3
@@ -32,7 +42,7 @@ import {
   redactUrlV3,
   reportV3Digest
 } from "./v3/redaction";
-import { validateScanReportV3, type NetworkRequestV3, type ScanReportV3 } from "./v3/schema";
+import { validateScanReportV3, type NetworkRequestV3, type ScanArmV3, type ScanReportV3 } from "./v3/schema";
 
 test("global entity catalog covers 150+ multi-region entities with parent org rollups and stable digest", () => {
   assert.ok(GLOBAL_ENTITY_CATALOG_V3.length >= 140, `expected >= 140 entities, got ${GLOBAL_ENTITY_CATALOG_V3.length}`);
@@ -465,4 +475,285 @@ test("v3 redaction is idempotent, strips queries/tokens/emails, and validates cl
   assert.equal(cleanReport.targetUrl, "https://shop.example/");
   assertNoUnredactedSecretsV3(cleanReport, ["sblcanary12345678"]);
   assert.equal(reportV3Digest(cleanReport), reportV3Digest(redactScanReportV3(cleanReport)));
+});
+
+test("truncated privacy policies keep mentioned entities and claims while suppressing unmentioned-entity accusations", () => {
+  const truncatedPolicy = analyzePolicyTextV3({
+    url: "https://shop.example/privacy",
+    text: "We work with Google Analytics to measure site performance and do not sell your personal information to third parties.",
+    truncated: true,
+    observedEntities: ["Google Analytics", "Meta Pixel"]
+  });
+  assert.ok(truncatedPolicy);
+  assert.equal(truncatedPolicy.truncated, true);
+  assert.deepEqual(truncatedPolicy.mentionedEntities, ["Google Analytics"]);
+  assert.deepEqual(truncatedPolicy.unmentionedEntities, []);
+  assert.ok(truncatedPolicy.claims.some((c) => c.kind === "no-selling-or-sharing"));
+
+  const completePolicy = analyzePolicyTextV3({
+    url: "https://shop.example/privacy",
+    text: "We work with Google Analytics to measure site performance and do not sell your personal information to third parties.",
+    truncated: false,
+    observedEntities: ["Google Analytics", "Meta Pixel"]
+  });
+  assert.ok(completePolicy);
+  assert.equal(completePolicy.truncated, undefined);
+  assert.deepEqual(completePolicy.unmentionedEntities, ["Meta Pixel"]);
+});
+
+test("capped or unavailable cookie probes withhold numeric cookiesDelta across builder, public report, Markdown, and print HTML", () => {
+  const makeArm = (armId: string, cookiesTotal: number, cookieStatus: "complete" | "partial"): ScanArmV3 => ({
+    armId,
+    label: armId,
+    conditions: {
+      device: "desktop",
+      gpcEnabled: armId === "gpc",
+      shieldsMode: "off",
+      consentMode: "observe",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    finalUrl: "https://shop.example/",
+    httpStatus: 200,
+    loadOutcome: "ok",
+    durationMs: 1000,
+    phases: [],
+    probes: {
+      network: { status: "complete" },
+      websockets: { status: "complete" },
+      serviceWorkers: { status: "complete" },
+      cookies: cookieStatus === "partial" ? { status: "partial", reason: "cookie-cap-reached" } : { status: "complete" },
+      storage: { status: "complete" },
+      beacons: { status: "complete" },
+      cname: { status: "complete" },
+      fingerprinting: { status: "complete" },
+      keystrokes: { status: "complete" },
+      consent: { status: "complete" },
+      policy: { status: "skipped" }
+    },
+    network: [],
+    websockets: [],
+    serviceWorkers: [],
+    cookies: [],
+    storage: [],
+    beacons: [],
+    cnameCloaks: [],
+    fingerprinting: [],
+    keystrokes: { fieldsTyped: 0, iframeFieldsTyped: 0, shadowDomFieldsTyped: 0, fieldTypes: [], leaks: [] },
+    consent: emptyConsentSummaryV3("observe"),
+    policy: {
+      url: "https://shop.example/privacy",
+      language: "en",
+      textLength: 250000,
+      fromIframe: false,
+      truncated: true,
+      claims: [],
+      mentionedEntities: [],
+      unmentionedEntities: ["Meta Pixel"]
+    },
+    summary: {
+      totalRequests: armId === "baseline" ? 40 : 30,
+      thirdPartyRequests: armId === "baseline" ? 20 : 10,
+      thirdPartyDomains: armId === "baseline" ? 8 : 5,
+      trackingRequests: 0,
+      shieldsMatchedRequests: 0,
+      shieldsBlockedStandard: 0,
+      shieldsBlockedAggressive: 0,
+      distinctEntities: 0,
+      distinctParentOrgs: 0,
+      cookiesTotal,
+      thirdPartyCookies: 0,
+      longLivedCookies: 0,
+      partitionedCookies: 0,
+      storageKeysTotal: 0,
+      websocketsTotal: 0,
+      serviceWorkersTotal: 0,
+      beaconPlatforms: 0,
+      serverSideTaggingEndpoints: 0,
+      cnameCloaksCount: 0,
+      fingerprintKindsCount: 0,
+      keystrokeLeaksCount: 0,
+      topEntities: []
+    }
+  });
+
+  const baseline = makeArm("baseline", 500, "partial");
+  const variant = makeArm("gpc", 500, "complete");
+  const delta = buildComparisonDeltaV3(baseline, variant, "gpc", "shop.example");
+  assert.equal(delta.requestsDelta, -10);
+  assert.equal(delta.cookiesDelta, null, "partial baseline cookies must suppress numeric cookiesDelta");
+
+  // Truncated policy must also not emit an unmentioned-entity highlight even if unmentionedEntities was populated.
+  const highlights = buildReportHighlightsV3(baseline, "shop.example");
+  assert.equal(highlights.some((h) => h.id === "policy-unmentioned"), false);
+
+  const report: ScanReportV3 = {
+    schemaVersion: 3,
+    reportId: "20261210-abcdef0123456789",
+    scannedAt: "2026-12-10T00:00:00.000Z",
+    targetUrl: "https://shop.example/",
+    finalUrl: "https://shop.example/",
+    canonicalDomain: "shop.example",
+    provenance: {
+      schemaVersion: 3,
+      scannerVersion: "sbl-v3.2.0",
+      buildCommit: "test",
+      engineVersions: {
+        chromium: "136",
+        playwright: "1.55",
+        adblockRust: "0.9",
+        filterListsDigest: "abc",
+        entityCatalogDigest: "def"
+      },
+      egressRegion: "WNAM/San-Jose/US",
+      locale: "en-US",
+      timezone: "America/New_York",
+      acquisition: "live-api"
+    },
+    leadArm: baseline,
+    comparisonArms: [variant],
+    // Simulate an older persisted report that still carried a numeric cookiesDelta despite a partial cookie probe.
+    comparisons: [{ ...delta, cookiesDelta: 0 }],
+    highlights
+  };
+  const projected = toPublicScanReportV3(report);
+  assert.equal(projected.comparisons[0]?.cookiesDelta, null);
+
+  const md = formatReportMarkdownV3(projected);
+  assert.match(md, /\| gpc \| -10 \| -3 \| Not comparable \| 0 \|/);
+
+  const html = renderReportV3PrintHtml(projected);
+  assert.match(html, /<td>gpc<\/td><td class="num">-10<\/td><td class="num">-3<\/td><td class="num">Not comparable<\/td>/);
+});
+
+test("validateScanReportV3 accepts localhost and [::1] loopback targets while rejecting unsafe canonical domains", () => {
+  const baseReport: ScanReportV3 = {
+    schemaVersion: 3,
+    reportId: "20261210-abcdef0123456789",
+    scannedAt: "2026-12-10T00:00:00.000Z",
+    targetUrl: "http://localhost:3000/",
+    finalUrl: "http://localhost:3000/",
+    canonicalDomain: "localhost",
+    provenance: {
+      schemaVersion: 3,
+      scannerVersion: "sbl-v3.2.0",
+      buildCommit: "test",
+      engineVersions: {
+        chromium: "136",
+        playwright: "1.55",
+        adblockRust: "0.9",
+        filterListsDigest: "abc",
+        entityCatalogDigest: "def"
+      },
+      egressRegion: "local",
+      locale: "en-US",
+      timezone: "America/New_York",
+      acquisition: "cli"
+    },
+    leadArm: {
+      armId: "baseline",
+      label: "Baseline",
+      conditions: {
+        device: "desktop",
+        gpcEnabled: false,
+        shieldsMode: "off",
+        consentMode: "observe",
+        scrollCheck: false,
+        activeInputProbe: false,
+        policyCheck: false
+      },
+      finalUrl: "http://localhost:3000/",
+      httpStatus: 200,
+      loadOutcome: "ok",
+      durationMs: 100,
+      phases: [],
+      probes: {
+        network: { status: "complete" },
+        websockets: { status: "complete" },
+        serviceWorkers: { status: "complete" },
+        cookies: { status: "complete" },
+        storage: { status: "complete" },
+        beacons: { status: "complete" },
+        cname: { status: "complete" },
+        fingerprinting: { status: "complete" },
+        keystrokes: { status: "complete" },
+        consent: { status: "complete" },
+        policy: { status: "skipped" }
+      },
+      network: [],
+      websockets: [],
+      serviceWorkers: [],
+      cookies: [],
+      storage: [],
+      beacons: [],
+      cnameCloaks: [],
+      fingerprinting: [],
+      keystrokes: { fieldsTyped: 0, iframeFieldsTyped: 0, shadowDomFieldsTyped: 0, fieldTypes: [], leaks: [] },
+      consent: emptyConsentSummaryV3("observe"),
+      policy: null,
+      summary: {
+        totalRequests: 0,
+        thirdPartyRequests: 0,
+        thirdPartyDomains: 0,
+        trackingRequests: 0,
+        shieldsMatchedRequests: 0,
+        shieldsBlockedStandard: 0,
+        shieldsBlockedAggressive: 0,
+        distinctEntities: 0,
+        distinctParentOrgs: 0,
+        cookiesTotal: 0,
+        thirdPartyCookies: 0,
+        longLivedCookies: 0,
+        partitionedCookies: 0,
+        storageKeysTotal: 0,
+        websocketsTotal: 0,
+        serviceWorkersTotal: 0,
+        beaconPlatforms: 0,
+        serverSideTaggingEndpoints: 0,
+        cnameCloaksCount: 0,
+        fingerprintKindsCount: 0,
+        keystrokeLeaksCount: 0,
+        topEntities: []
+      }
+    },
+    comparisonArms: [],
+    comparisons: [],
+    highlights: []
+  };
+
+  assert.deepEqual(validateScanReportV3(baseReport), []);
+  assert.deepEqual(validateScanReportV3({ ...baseReport, canonicalDomain: "[::1]" }), []);
+  assert.deepEqual(validateScanReportV3({ ...baseReport, canonicalDomain: "::1" }), []);
+  assert.ok(
+    validateScanReportV3({ ...baseReport, canonicalDomain: "bad\r\nheader.example" }).some((i) =>
+      i.includes("canonicalDomain")
+    )
+  );
+  assert.ok(
+    validateScanReportV3({ ...baseReport, canonicalDomain: "intranet" }).some((i) => i.includes("canonicalDomain"))
+  );
+});
+
+test("no-op comparison axes matching lead-arm conditions are stripped before quota charging and Cloudflare placement resolves egress", () => {
+  assert.deepEqual(distinctV3ComparisonAxes(["gpc"], { gpcEnabled: true }), []);
+  assert.deepEqual(distinctV3ComparisonAxes(["shields-standard"], { shieldsMode: "standard" }), []);
+  assert.deepEqual(distinctV3ComparisonAxes(["shields-aggressive"], { shieldsMode: "aggressive" }), []);
+  assert.deepEqual(distinctV3ComparisonAxes(["consent-accept"], { consentMode: "accept-all" }), []);
+  assert.deepEqual(distinctV3ComparisonAxes(["consent-reject"], { consentMode: "reject-all" }), []);
+  assert.deepEqual(
+    distinctV3ComparisonAxes(["gpc", "shields-standard"], { gpcEnabled: true, shieldsMode: "off" }),
+    ["shields-standard"]
+  );
+  assert.equal(scanTokenCost({ gpcEnabled: true, comparisons: ["gpc"] }), 1);
+  assert.equal(scanTokenCost({ shieldsMode: "standard", comparisons: ["shields-standard", "gpc"] }), 2);
+
+  assert.equal(
+    scannerEgressRegion({
+      CLOUDFLARE_REGION: "WNAM",
+      CLOUDFLARE_LOCATION: "San-Jose",
+      CLOUDFLARE_COUNTRY_A2: "US"
+    }),
+    "WNAM/San-Jose/US"
+  );
 });

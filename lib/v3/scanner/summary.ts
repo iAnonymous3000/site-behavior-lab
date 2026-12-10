@@ -254,6 +254,8 @@ export function buildComparisonDeltaV3(
   const entitiesAdded = [...variantEntities].filter((e) => !baseEntities.has(e)).sort();
   const shieldsBlockedCount = variant.network.filter((r) => r.shields.blocked).length;
 
+  const cookiesComparable =
+    baseline.probes.cookies.status === "complete" && variant.probes.cookies.status === "complete";
   return {
     baselineArmId: baseline.armId,
     variantArmId: variant.armId,
@@ -261,7 +263,7 @@ export function buildComparisonDeltaV3(
     requestsDelta: variant.summary.totalRequests - baseline.summary.totalRequests,
     thirdPartyRequestsDelta: variant.summary.thirdPartyRequests - baseline.summary.thirdPartyRequests,
     thirdPartyDomainsDelta: variant.summary.thirdPartyDomains - baseline.summary.thirdPartyDomains,
-    cookiesDelta: variant.summary.cookiesTotal - baseline.summary.cookiesTotal,
+    cookiesDelta: cookiesComparable ? variant.summary.cookiesTotal - baseline.summary.cookiesTotal : null,
     beaconsDelta: variant.summary.beaconPlatforms - baseline.summary.beaconPlatforms,
     fingerprintKindsDelta: variant.summary.fingerprintKindsCount - baseline.summary.fingerprintKindsCount,
     keystrokeLeaksDelta: variant.summary.keystrokeLeaksCount - baseline.summary.keystrokeLeaksCount,
@@ -563,6 +565,7 @@ export function buildReportHighlightsV3(
 
   if (
     leadArm.policy &&
+    !leadArm.policy.truncated &&
     leadArm.policy.unmentionedEntities.length > 0 &&
     leadArm.probes.policy.status === "complete" &&
     netStatus === "complete"

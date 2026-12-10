@@ -86,7 +86,7 @@ type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
 
 export type SharedArmCachesV3 = {
   cnameByHost: Map<string, Promise<{ chain: string[]; terminated: boolean }>>;
-  policyByUrl: Map<string, Promise<{ text: string; language: string | null } | null>>;
+  policyByUrl: Map<string, Promise<{ text: string; truncated: boolean; language: string | null } | null>>;
 };
 
 export type RunArmOptionsV3 = {
@@ -1202,12 +1202,15 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
               text: fetched.text,
               language: fetched.language,
               fromIframe: selected.fromIframe,
+              truncated: fetched.truncated,
               observedEntities
             });
             if (!policy) {
               probes.policy = deadlineExceeded
                 ? { status: "partial", reason: "arm-deadline-exceeded" }
                 : { status: "unavailable", reason: "policy-text-unreadable" };
+            } else if (fetched.truncated && probes.policy.status === "complete") {
+              probes.policy = { status: "partial", reason: "policy-text-truncated" };
             }
           } else {
             probes.policy = deadlineExceeded
@@ -1832,17 +1835,21 @@ async function fetchPolicyTextShared(
   context: BrowserContext,
   url: string,
   sharedCaches?: SharedArmCachesV3
-): Promise<{ text: string; language: string | null } | null> {
+): Promise<{ text: string; truncated: boolean; language: string | null } | null> {
   const load = async () => {
     const policyPage = await context.newPage();
     try {
       const resp = await policyPage.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });
       if (!resp || resp.status() >= 400) return null;
       return await withEvalTimeout(
-        policyPage.evaluate(() => ({
-          text: (document.body?.innerText || "").slice(0, 250_000),
-          language: document.documentElement?.lang || null
-        })),
+        policyPage.evaluate(() => {
+          const fullText = document.body?.innerText || "";
+          return {
+            text: fullText.slice(0, 250_000),
+            truncated: fullText.length > 250_000,
+            language: document.documentElement?.lang || null
+          };
+        }),
         4_000,
         null
       );

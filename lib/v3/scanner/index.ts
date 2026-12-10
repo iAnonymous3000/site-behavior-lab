@@ -24,7 +24,9 @@ import {
 } from "../../public-scan-proxy";
 import { normalizeHostname } from "../../ip-safety";
 import { PublicScanError } from "../../public-errors";
+import { scannerEgressRegion } from "../../scanner-egress";
 import { assertPublicHttpUrl, normalizeUrl } from "../../url-safety";
+import { distinctV3ComparisonAxes } from "../comparison-limits";
 import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "../entity-catalog";
 import { assertNoUnredactedSecretsV3, redactScanReportV3 } from "../redaction";
 import {
@@ -268,7 +270,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
       { armId: "baseline", label: leadLabel, conditions: leadConditions }
     ];
 
-    for (const axis of request.comparisons ?? []) {
+    for (const axis of distinctV3ComparisonAxes(request.comparisons, leadConditions)) {
       if (axis === "shields-standard") {
         armSpecs.push({
           armId: "shields-standard",
@@ -444,7 +446,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
           },
           egressRegion:
             request.egressRegion?.trim() ||
-            process.env.SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION?.trim() ||
+            scannerEgressRegion() ||
             "local",
           locale: request.locale ?? "en-US",
           timezone: request.timezone ?? "America/New_York",

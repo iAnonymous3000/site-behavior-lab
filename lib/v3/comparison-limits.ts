@@ -36,16 +36,41 @@ export function isV3ComparisonAxis(value: unknown): value is RequestableComparis
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(V3_COMPARISON_AXES, value);
 }
 
+export type V3LeadConditionHints = {
+  gpcEnabled?: unknown;
+  shieldsMode?: unknown;
+  consentMode?: unknown;
+};
+
+function isNoOpV3ComparisonAxis(
+  axis: RequestableComparisonAxisV3,
+  leadConditions?: V3LeadConditionHints
+): boolean {
+  if (!leadConditions) return false;
+  if (axis === "gpc" && Boolean(leadConditions.gpcEnabled)) return true;
+  if (axis === "shields-standard" && leadConditions.shieldsMode === "standard") return true;
+  if (axis === "shields-aggressive" && leadConditions.shieldsMode === "aggressive") return true;
+  if (axis === "consent-accept" && leadConditions.consentMode === "accept-all") return true;
+  if (axis === "consent-reject" && leadConditions.consentMode === "reject-all") return true;
+  return false;
+}
+
 /**
- * The distinct valid axes a body names, in the order it names them. Unknown
- * entries and repeats are dropped, never counted: the route has always run
- * exactly these, so every limit and price is taken over this list.
+ * The distinct valid axes a body names that actually vary the lead-arm
+ * condition, in the order it names them. Unknown entries, repeats, and axes
+ * already active on the lead arm are dropped before charging quota or running
+ * comparison arms.
  */
-export function distinctV3ComparisonAxes(value: unknown): RequestableComparisonAxisV3[] {
+export function distinctV3ComparisonAxes(
+  value: unknown,
+  leadConditions?: V3LeadConditionHints
+): RequestableComparisonAxisV3[] {
   if (!Array.isArray(value)) return [];
   const axes: RequestableComparisonAxisV3[] = [];
   for (const item of value) {
-    if (isV3ComparisonAxis(item) && !axes.includes(item)) axes.push(item);
+    if (isV3ComparisonAxis(item) && !isNoOpV3ComparisonAxis(item, leadConditions) && !axes.includes(item)) {
+      axes.push(item);
+    }
   }
   return axes;
 }

@@ -349,6 +349,7 @@ type ScanGatePayload = {
   url?: unknown;
   device?: unknown;
   gpcEnabled?: unknown;
+  shieldsMode?: unknown;
   consentMode?: unknown;
   compareGpc?: unknown;
   compareShields?: unknown;
@@ -5435,7 +5436,7 @@ async function gateScanRequest(
   // run: Node refused it only after this gate redeemed the Turnstile token and
   // charged the quota for every arm. It is refused below with Node's limit and
   // sentence, in Node's order: after the access check, before any charge.
-  const v3ComparisonCount = distinctV3ComparisonAxes(payload.comparisons).length;
+  const v3ComparisonCount = distinctV3ComparisonAxes(payload.comparisons, payload).length;
   const assertV3ComparisonsWithinLimit = (operatorAuthenticated: boolean) => {
     const limit = v3MaxComparisons(operatorAuthenticated);
     if (v3ComparisonCount > limit) {

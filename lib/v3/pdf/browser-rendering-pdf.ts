@@ -100,7 +100,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   const comparisonRows = comparableDeltas
     .map(
       (c) =>
-        `<tr><td>${esc(c.axis)}</td><td class="num">${signed(c.requestsDelta)}</td><td class="num">${signed(c.thirdPartyDomainsDelta)}</td><td class="num">${signed(c.cookiesDelta)}</td><td class="num">${c.shieldsBlockedCount}</td></tr>`
+        `<tr><td>${esc(c.axis)}</td><td class="num">${signed(c.requestsDelta)}</td><td class="num">${signed(c.thirdPartyDomainsDelta)}</td><td class="num">${c.cookiesDelta === null ? "Not comparable" : signed(c.cookiesDelta)}</td><td class="num">${c.shieldsBlockedCount}</td></tr>`
     )
     .join("");
 

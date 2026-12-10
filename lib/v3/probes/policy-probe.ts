@@ -98,6 +98,7 @@ export function analyzePolicyTextV3(input: {
   text: string;
   language?: string | null;
   fromIframe?: boolean;
+  truncated?: boolean;
   observedEntities: readonly string[];
 }): PolicySummaryV3 | null {
   const normalized = input.text.replace(/\s+/g, " ").trim();
@@ -132,13 +133,15 @@ export function analyzePolicyTextV3(input: {
     else unmentionedEntities.push(entity);
   }
 
+  const truncated = Boolean(input.truncated);
   return {
     url: input.url,
     language: input.language ?? null,
     textLength: normalized.length,
     fromIframe: Boolean(input.fromIframe),
+    ...(truncated ? { truncated: true } : {}),
     claims,
     mentionedEntities,
-    unmentionedEntities: unmentionedEntities.slice(0, 30)
+    unmentionedEntities: truncated ? [] : unmentionedEntities.slice(0, 30)
   };
 }

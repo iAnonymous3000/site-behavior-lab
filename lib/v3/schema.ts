@@ -741,6 +741,7 @@ export type PolicySummaryV3 = {
   language: string | null;
   textLength: number;
   fromIframe: boolean;
+  truncated?: boolean;
   claims: { kind: PolicyClaimKindV3; quote: string }[];
   mentionedEntities: string[];
   unmentionedEntities: string[];
@@ -835,7 +836,7 @@ export type ComparisonDeltaV3 = {
   requestsDelta: number;
   thirdPartyRequestsDelta: number;
   thirdPartyDomainsDelta: number;
-  cookiesDelta: number;
+  cookiesDelta: number | null;
   beaconsDelta: number;
   fingerprintKindsDelta: number;
   keystrokeLeaksDelta: number;
@@ -924,10 +925,15 @@ export function validateScanReportV3(value: unknown): string[] {
   if (typeof report.scannedAt !== "string" || Number.isNaN(Date.parse(report.scannedAt))) {
     issues.push("scannedAt must be a valid ISO timestamp");
   }
+  const isLoopbackCanonicalDomain =
+    report.canonicalDomain === "localhost" ||
+    report.canonicalDomain === "[::1]" ||
+    report.canonicalDomain === "::1";
   if (
     typeof report.canonicalDomain !== "string" ||
-    !/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])$/i.test(report.canonicalDomain) ||
-    !report.canonicalDomain.includes(".")
+    (!isLoopbackCanonicalDomain &&
+      (!/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])$/i.test(report.canonicalDomain) ||
+        !report.canonicalDomain.includes(".")))
   ) {
     issues.push("canonicalDomain must be a valid domain");
   }

@@ -210,8 +210,15 @@ function sanitizeArm(
 function sanitizeComparison(
   delta: ComparisonDeltaV3,
   olderScanner: boolean,
-  typingWithheld: boolean
+  typingWithheld: boolean,
+  armById: ReadonlyMap<string, ScanArmV3>
 ): ComparisonDeltaV3 {
+  const baseline = armById.get(delta.baselineArmId);
+  const variant = armById.get(delta.variantArmId);
+  const cookiesComparable =
+    baseline && variant
+      ? baseline.probes.cookies.status === "complete" && variant.probes.cookies.status === "complete"
+      : delta.cookiesDelta !== null;
   return {
     baselineArmId: delta.baselineArmId,
     variantArmId: delta.variantArmId,
@@ -219,7 +226,7 @@ function sanitizeComparison(
     requestsDelta: delta.requestsDelta,
     thirdPartyRequestsDelta: delta.thirdPartyRequestsDelta,
     thirdPartyDomainsDelta: delta.thirdPartyDomainsDelta,
-    cookiesDelta: delta.cookiesDelta,
+    cookiesDelta: cookiesComparable ? delta.cookiesDelta : null,
     beaconsDelta: delta.beaconsDelta,
     fingerprintKindsDelta: olderScanner ? 0 : delta.fingerprintKindsDelta,
     keystrokeLeaksDelta: typingWithheld ? 0 : delta.keystrokeLeaksDelta,
@@ -250,7 +257,13 @@ export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
   const comparisonArms = report.comparisonArms.map((arm) =>
     sanitizeArm(arm, report.canonicalDomain, olderScanner, olderConsentVerification, typingWithheld)
   );
-  const comparisons = report.comparisons.map((delta) => sanitizeComparison(delta, olderScanner, typingWithheld));
+  const armById = new Map<string, ScanArmV3>([
+    [leadArm.armId, leadArm],
+    ...comparisonArms.map((arm): [string, ScanArmV3] => [arm.armId, arm])
+  ]);
+  const comparisons = report.comparisons.map((delta) =>
+    sanitizeComparison(delta, olderScanner, typingWithheld, armById)
+  );
   return {
     schemaVersion: report.schemaVersion,
     reportId: report.reportId,

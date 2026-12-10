@@ -98,21 +98,26 @@ async function handleScanV3(request: Request): Promise<Response> {
 
     // The edge gate applies the same limit before any charge
     // (lib/v3/comparison-limits.ts); this is the Node-side refusal.
-    const comparisons = distinctV3ComparisonAxes(raw.comparisons);
+    const gpcEnabled = Boolean(raw.gpcEnabled);
+    const comparisons = distinctV3ComparisonAxes(raw.comparisons, {
+      gpcEnabled,
+      shieldsMode,
+      consentMode
+    });
     const maxComparisons = v3MaxComparisons(isOperatorAuthenticated);
     if (comparisons.length > maxComparisons) {
       throw new PublicScanError(tooManyV3ComparisonsMessage(maxComparisons), 400, "request-rejected");
     }
 
     const clientKey = clientKeyFromRequest(request);
-    const rateCost = scanTokenCost({ comparisons });
+    const rateCost = scanTokenCost({ comparisons, gpcEnabled, shieldsMode, consentMode });
     assertRateLimit(clientKey, Date.now(), rateCost);
     releaseSlot = await acquireScanSlot(undefined, request.signal);
 
     const scanRequest: ScanRequestV3 = {
       url: raw.url.trim(),
       device,
-      gpcEnabled: Boolean(raw.gpcEnabled),
+      gpcEnabled,
       shieldsMode,
       consentMode,
       scrollCheck: raw.scrollCheck !== false,

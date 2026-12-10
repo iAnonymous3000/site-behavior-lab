@@ -106,6 +106,9 @@ export function assertJsonContentType(headers: Headers): void {
 }
 
 export type ComparisonModeFlags = {
+  gpcEnabled?: unknown;
+  shieldsMode?: unknown;
+  consentMode?: unknown;
   compareGpc?: unknown;
   compareShields?: unknown;
   compareConsent?: unknown;
@@ -150,7 +153,10 @@ export const V3_SCAN_MAX_TOKEN_COST = (1 + V3_PUBLIC_MAX_COMPARISONS) as ScanTok
  */
 export function scanTokenCost(payload: ComparisonModeFlags): ScanTokenCost {
   if (Array.isArray(payload.comparisons)) {
-    return Math.min(V3_SCAN_MAX_TOKEN_COST, 1 + distinctV3ComparisonAxes(payload.comparisons).length) as ScanTokenCost;
+    return Math.min(
+      V3_SCAN_MAX_TOKEN_COST,
+      1 + distinctV3ComparisonAxes(payload.comparisons, payload).length
+    ) as ScanTokenCost;
   }
   return comparisonModeCount(payload) > 0 || payload.check === SCROLL_CHECK_REQUEST_VALUE ? 2 : 1;
 }

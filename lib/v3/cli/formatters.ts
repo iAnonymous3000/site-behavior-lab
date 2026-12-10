@@ -417,7 +417,7 @@ export function formatReportMarkdownV3(
     lines.push("| --- | ---: | ---: | ---: | ---: |");
     for (const c of comparableDeltas) {
       lines.push(
-        `| ${c.axis} | ${signed(c.requestsDelta)} | ${signed(c.thirdPartyDomainsDelta)} | ${signed(c.cookiesDelta)} | ${c.shieldsBlockedCount} |`
+        `| ${c.axis} | ${signed(c.requestsDelta)} | ${signed(c.thirdPartyDomainsDelta)} | ${c.cookiesDelta === null ? "Not comparable" : signed(c.cookiesDelta)} | ${c.shieldsBlockedCount} |`
       );
     }
   }

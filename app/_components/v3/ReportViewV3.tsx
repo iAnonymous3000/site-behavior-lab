@@ -485,7 +485,7 @@ export function ReportViewV3({
                     <div className={styles.deltaRow}>
                       <span>Req: {signed(delta.requestsDelta)}</span>
                       <span>3P: {signed(delta.thirdPartyDomainsDelta)}</span>
-                      <span>Cookies: {signed(delta.cookiesDelta)}</span>
+                      <span>Cookies: {delta.cookiesDelta === null ? "Not comparable" : signed(delta.cookiesDelta)}</span>
                       {delta.shieldsBlockedCount > 0 && <span>Blocked {delta.shieldsBlockedCount}</span>}
                     </div>
                   ) : (
