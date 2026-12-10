@@ -49,7 +49,8 @@ import {
   loadReportV3,
   pdfBlobKeyV3,
   reportBlobKeyV3,
-  saveReportV3
+  saveReportV3,
+  type BlobStoreV3
 } from "./v3/storage/blob-store";
 import {
   createCloudflareD1HttpExecutorV3,
@@ -3425,6 +3426,262 @@ test("hydrateV3SeedCorpus retires superseded unbacked seed rows while preserving
     assert.equal(stats.totalReports, 3, "totalReports must exclude retired seed rows");
     const history = await store.getSiteHistory("retire-domain.example", 25, "2026-12-10T00:00:00.000Z");
     assert.deepEqual(history.map((h) => h.reportId), [newSeed.report.reportId]);
+  } finally {
+    sqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("overlapping deployments starting older and newer seed bundles in either order keep the promoted manifest", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-rolling-deploy-"));
+  const oldSeedDir = path.join(dir, "seed-old");
+  const newSeedDir = path.join(dir, "seed-new");
+  const primaryDir = path.join(dir, "primary");
+  await mkdir(path.join(oldSeedDir, "reports"), { recursive: true });
+  await mkdir(path.join(newSeedDir, "reports"), { recursive: true });
+
+  const oldSeed = serializePublicSeedReportV3(
+    makeReport({
+      reportId: "20261204-a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      canonicalDomain: "rolling.example",
+      scannedAt: "2026-12-04T15:00:00.000Z"
+    })
+  );
+  const newSeed = serializePublicSeedReportV3(
+    makeReport({
+      reportId: "20261207-b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      canonicalDomain: "rolling.example",
+      scannedAt: "2026-12-07T15:00:00.000Z"
+    })
+  );
+
+  await writeFile(path.join(oldSeedDir, "reports", `${oldSeed.report.reportId}.json`), oldSeed.serialized, "utf8");
+  await writeFile(path.join(newSeedDir, "reports", `${newSeed.report.reportId}.json`), newSeed.serialized, "utf8");
+
+  const primary = createFsBlobStoreV3(primaryDir);
+  const writeBundleManifest = async (
+    targetDir: string,
+    generatedAt: string,
+    item: typeof oldSeed,
+    store: D1ReportIndexStoreV3
+  ) => {
+    const counts = store.expectedChildRowCounts(item.report);
+    await writeFile(
+      path.join(targetDir, "manifest.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        generatedAt,
+        reports: [
+          {
+            reportId: item.report.reportId,
+            canonicalDomain: item.report.canonicalDomain,
+            scannedAt: item.report.scannedAt,
+            file: `reports/${item.report.reportId}.json`,
+            sha256: createHash("sha256").update(item.serialized, "utf8").digest("hex"),
+            bytes: Buffer.byteLength(item.serialized, "utf8"),
+            reportDigest: reportV3Digest(item.report),
+            entityCount: counts.entityCount,
+            beaconCount: counts.beaconCount
+          }
+        ]
+      }),
+      "utf8"
+    );
+  };
+
+  // Order 1: newer bundle starts first, then older bundle starts against the same shared index.
+  const order1 = hookedSqliteIndex({ supportsTransactions: false });
+  // Order 2: older bundle starts first, newer bundle promotes, then older bundle boots again.
+  const order2 = hookedSqliteIndex({ supportsTransactions: false });
+  // Order 3: pre-watermark index holds newer blobless corpus row, then older bundle boots.
+  const order3 = hookedSqliteIndex({ supportsTransactions: false });
+
+  try {
+    await order1.store.init();
+    await order2.store.init();
+    await order3.store.init();
+    await writeBundleManifest(oldSeedDir, "2026-12-04T15:10:00.000Z", oldSeed, order1.store);
+    await writeBundleManifest(newSeedDir, "2026-12-07T15:10:00.000Z", newSeed, order1.store);
+
+    assert.deepEqual(await hydrateV3SeedCorpus(order1.store, newSeedDir, primary), { hydrated: 1, skipped: 0, rejected: 0 });
+    assert.deepEqual(await hydrateV3SeedCorpus(order1.store, oldSeedDir, primary), { hydrated: 0, skipped: 1, rejected: 0 });
+    assert.ok(await order1.store.getReportMeta(newSeed.report.reportId), "newer seed must survive older container boot");
+    assert.equal(await order1.store.getReportMeta(oldSeed.report.reportId), null, "older container must not re-insert retired seed");
+
+    assert.deepEqual(await hydrateV3SeedCorpus(order2.store, oldSeedDir, primary), { hydrated: 1, skipped: 0, rejected: 0 });
+    assert.deepEqual(await hydrateV3SeedCorpus(order2.store, newSeedDir, primary), { hydrated: 1, skipped: 0, rejected: 0 });
+    assert.equal(await order2.store.getReportMeta(oldSeed.report.reportId), null, "newer bundle must retire older seed");
+    assert.deepEqual(await hydrateV3SeedCorpus(order2.store, oldSeedDir, primary), { hydrated: 0, skipped: 1, rejected: 0 });
+    assert.ok(await order2.store.getReportMeta(newSeed.report.reportId), "promoted seed must remain after trailing older boot");
+    assert.equal(await order2.store.getReportMeta(oldSeed.report.reportId), null, "trailing older boot must not resurrect old seed");
+
+    // Pre-watermark defense-in-depth: scannedAt newer than older manifest protects the row even without watermark.
+    await order3.store.indexReport(newSeed.report, { r2Key: reportBlobKeyV3(newSeed.report.reportId), visibility: "corpus" });
+    await hydrateV3SeedCorpus(order3.store, oldSeedDir, primary);
+    assert.ok(
+      await order3.store.getReportMeta(newSeed.report.reportId),
+      "older manifest must never delete a blobless corpus row scanned after that manifest"
+    );
+  } finally {
+    order1.sqlite.close();
+    order2.sqlite.close();
+    order3.sqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("loadServableReportV3 serves intact bundled seed reports when primary R2 fails with HTTP 503", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-r2-503-seed-"));
+  const seedDir = path.join(dir, "seed");
+  await mkdir(path.join(seedDir, "reports"), { recursive: true });
+
+  const seed = serializePublicSeedReportV3(
+    makeReport({
+      reportId: "20261204-50305030503050305030503050305030",
+      canonicalDomain: "seed-resilient.example",
+      scannedAt: "2026-12-04T15:00:00.000Z"
+    })
+  );
+  const unlisted = makeReport({
+    reportId: "20261209-50315031503150315031503150315031",
+    canonicalDomain: "unlisted-r2.example",
+    scannedAt: "2026-12-09T15:00:00.000Z"
+  });
+  await writeFile(path.join(seedDir, "reports", `${seed.report.reportId}.json`), seed.serialized, "utf8");
+  await writeFile(
+    path.join(seedDir, "manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      generatedAt: "2026-12-04T15:10:00.000Z",
+      reports: [
+        {
+          reportId: seed.report.reportId,
+          canonicalDomain: seed.report.canonicalDomain,
+          scannedAt: seed.report.scannedAt,
+          file: `reports/${seed.report.reportId}.json`,
+          sha256: createHash("sha256").update(seed.serialized, "utf8").digest("hex"),
+          bytes: Buffer.byteLength(seed.serialized, "utf8")
+        }
+      ]
+    }),
+    "utf8"
+  );
+
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    await store.indexReport(seed.report, { r2Key: reportBlobKeyV3(seed.report.reportId), visibility: "corpus" });
+    await store.indexReport(unlisted, {
+      r2Key: reportBlobKeyV3(unlisted.reportId),
+      visibility: "unlisted",
+      expiresAt: "2026-12-20T00:00:00.000Z"
+    });
+
+    const failingPrimary: BlobStoreV3 = {
+      putJson: async () => {
+        throw new Error("R2 PUT failed with HTTP 503");
+      },
+      getJson: async (key) => {
+        throw new Error(`R2 GET ${key} failed with HTTP 503`);
+      },
+      putBinary: async () => {
+        throw new Error("R2 PUT failed with HTTP 503");
+      },
+      getBinary: async (key) => {
+        throw new Error(`R2 GET ${key} failed with HTTP 503`);
+      },
+      delete: async () => {
+        throw new Error("R2 DELETE failed with HTTP 503");
+      }
+    };
+    const layered = createLayeredBlobStoreV3(failingPrimary, createReadOnlySeedBlobStoreV3(seedDir));
+    const ctx = { blobStore: layered, reportIndex: store, seedDir };
+    const nowMs = Date.parse("2026-12-10T00:00:00.000Z");
+
+    const served = await loadServableReportV3(ctx, seed.report.reportId, nowMs);
+    assert.ok(served, "bundled corpus report must remain readable during an R2 503 outage");
+    assert.equal(served.visibility, "corpus");
+    assert.equal(served.report.reportId, seed.report.reportId);
+
+    const html = renderReportV3PrintHtml(served.report);
+    assert.match(html, /seed-resilient\.example/);
+
+    // Non-seed unlisted report still fails closed on R2 503.
+    await assert.rejects(loadServableReportV3(ctx, unlisted.reportId, nowMs), /HTTP 503/);
+  } finally {
+    close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("an explicitly expired bundled corpus report stays unreadable through pruning and subsequent cold hydration", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-expired-bundled-seed-"));
+  const seedDir = path.join(dir, "seed");
+  const primaryDir = path.join(dir, "primary");
+  await mkdir(path.join(seedDir, "reports"), { recursive: true });
+
+  const seed = serializePublicSeedReportV3(
+    makeReport({
+      reportId: "20261204-e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9",
+      canonicalDomain: "expired-seed.example",
+      scannedAt: "2026-12-04T15:00:00.000Z"
+    })
+  );
+  await writeFile(path.join(seedDir, "reports", `${seed.report.reportId}.json`), seed.serialized, "utf8");
+
+  const primary = createFsBlobStoreV3(primaryDir);
+  const { sqlite, store } = hookedSqliteIndex({ supportsTransactions: false });
+  try {
+    await store.init();
+    const counts = store.expectedChildRowCounts(seed.report);
+    await writeFile(
+      path.join(seedDir, "manifest.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        generatedAt: "2026-12-04T15:10:00.000Z",
+        reports: [
+          {
+            reportId: seed.report.reportId,
+            canonicalDomain: seed.report.canonicalDomain,
+            scannedAt: seed.report.scannedAt,
+            file: `reports/${seed.report.reportId}.json`,
+            sha256: createHash("sha256").update(seed.serialized, "utf8").digest("hex"),
+            bytes: Buffer.byteLength(seed.serialized, "utf8"),
+            reportDigest: reportV3Digest(seed.report),
+            entityCount: counts.entityCount,
+            beaconCount: counts.beaconCount
+          }
+        ]
+      }),
+      "utf8"
+    );
+
+    const pastExpiry = "2026-12-05T00:00:00.000Z";
+    const nowAfterIso = "2026-12-10T00:00:00.000Z";
+    const nowAfterMs = Date.parse(nowAfterIso);
+    await primary.putJson(reportBlobKeyV3(seed.report.reportId), seed.serialized);
+    await store.indexReport(seed.report, {
+      r2Key: reportBlobKeyV3(seed.report.reportId),
+      visibility: "corpus",
+      expiresAt: pastExpiry
+    });
+
+    const layered = createLayeredBlobStoreV3(primary, createReadOnlySeedBlobStoreV3(seedDir));
+    const ctx = { blobStore: layered, reportIndex: store, seedDir };
+
+    // 1. Unreadable before pruning.
+    assert.equal(await loadServableReportV3(ctx, seed.report.reportId, nowAfterMs), null);
+
+    // 2. Ordinary expiry cleanup prunes the row and blobs, and no-row fallback stays closed.
+    assert.equal(await store.pruneExpiredReports(primary, nowAfterIso), 1);
+    assert.equal(await store.getReportMeta(seed.report.reportId), null);
+    assert.equal(await loadServableReportV3(ctx, seed.report.reportId, nowAfterMs), null);
+
+    // 3. Subsequent cold hydration does not recreate the row with null expiry.
+    assert.deepEqual(await hydrateV3SeedCorpus(store, seedDir, primary), { hydrated: 0, skipped: 1, rejected: 0 });
+    assert.equal(await store.getReportMeta(seed.report.reportId), null);
+    assert.equal(await loadServableReportV3(ctx, seed.report.reportId, nowAfterMs), null);
+    assert.deepEqual((await store.queryCorpus({ visibility: "all-public" }, nowAfterIso)).items, []);
+    assert.deepEqual(await store.getSiteHistory(seed.report.canonicalDomain, 25, nowAfterIso), []);
   } finally {
     sqlite.close();
     await rm(dir, { recursive: true, force: true });

@@ -108,3 +108,13 @@ CREATE TABLE IF NOT EXISTS watch_runs (
   PRIMARY KEY (watch_id, run_index),
   FOREIGN KEY (watch_id) REFERENCES watches(watch_id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS index_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS expired_corpus_reports (
+  report_id TEXT PRIMARY KEY,
+  expires_at TEXT NOT NULL
+);

@@ -154,7 +154,15 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     request_count INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (report_id, platform, endpoint_host)
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_report_beacons_platform ON report_beacons(platform)`
+  `CREATE INDEX IF NOT EXISTS idx_report_beacons_platform ON report_beacons(platform)`,
+  `CREATE TABLE IF NOT EXISTS index_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS expired_corpus_reports (
+    report_id TEXT PRIMARY KEY,
+    expires_at TEXT NOT NULL
+  )`
 ];
 
 // Rows that have not expired and have finished committing all child rows
@@ -171,6 +179,7 @@ export function isPendingReportDigestV3(reportDigest: string): boolean {
 
 export type IndexedReportStateV3 = {
   visibility: IndexedReportVisibilityV3;
+  scannedAt: string;
   reportDigest: string;
   expiresAt: string | null;
   entityCount: number;
@@ -737,11 +746,12 @@ export class D1ReportIndexStoreV3 {
     return new Set(rows.map((r) => String(r.report_id)));
   }
 
-  /** Lightweight ID, visibility, digest, expiry, and child-count map used by seed hydration to refresh or repair corpus rows safely. */
+  /** Lightweight ID, visibility, scan time, digest, expiry, and child-count map used by seed hydration to refresh or repair corpus rows safely. */
   async listIndexedReportStates(): Promise<Map<string, IndexedReportStateV3>> {
     const rows = await this.db.all<{
       report_id: string;
       visibility: string;
+      scanned_at: string;
       report_digest: string;
       expires_at: string | null;
       entity_count: number;
@@ -750,6 +760,7 @@ export class D1ReportIndexStoreV3 {
       `SELECT
          r.report_id,
          r.visibility,
+         r.scanned_at,
          r.report_digest,
          r.expires_at,
          (SELECT COUNT(*) FROM report_entities e WHERE e.report_id = r.report_id) AS entity_count,
@@ -763,6 +774,7 @@ export class D1ReportIndexStoreV3 {
         vis === "corpus" ? "corpus" : vis === "unlisted" ? "unlisted" : "public";
       states.set(String(row.report_id), {
         visibility,
+        scannedAt: String(row.scanned_at),
         reportDigest: String(row.report_digest),
         expiresAt: row.expires_at === null || row.expires_at === undefined ? null : String(row.expires_at),
         entityCount: Number(row.entity_count ?? 0),
@@ -770,6 +782,51 @@ export class D1ReportIndexStoreV3 {
       });
     }
     return states;
+  }
+
+  /** Monotonic ISO timestamp of the newest seed manifest that has hydrated this index. */
+  async getSeedManifestWatermark(): Promise<string | null> {
+    const row = await this.db.first<{ value: string }>(
+      `SELECT value FROM index_meta WHERE key = 'seed_manifest_generated_at'`
+    );
+    return row && typeof row.value === "string" && row.value.length > 0 ? row.value : null;
+  }
+
+  /** Atomically advance the seed-manifest watermark; an older timestamp never moves it backward. */
+  async updateSeedManifestWatermark(generatedAtIso: string): Promise<void> {
+    const parsedMs = Date.parse(generatedAtIso);
+    if (!Number.isFinite(parsedMs)) return;
+    const normalizedIso = new Date(parsedMs).toISOString();
+    await this.runSerializedWrite(async () => {
+      await this.db.run(
+        `INSERT INTO index_meta (key, value) VALUES ('seed_manifest_generated_at', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value
+         WHERE excluded.value > index_meta.value`,
+        [normalizedIso]
+      );
+    });
+  }
+
+  /** True when a bundled corpus report was explicitly expired and pruned, so no-row seed fallback stays closed. */
+  async isCorpusReportExpired(reportId: string, nowIso = new Date().toISOString()): Promise<boolean> {
+    const row = await this.db.first<{ expires_at: string }>(
+      `SELECT expires_at FROM expired_corpus_reports WHERE report_id = ?`,
+      [reportId]
+    );
+    if (!row || typeof row.expires_at !== "string") return false;
+    return !isLiveReportRowV3(row.expires_at, nowIso);
+  }
+
+  /** Map of explicitly expired bundled corpus report IDs to their recorded expiry timestamps. */
+  async listExpiredCorpusReports(): Promise<Map<string, string>> {
+    const rows = await this.db.all<{ report_id: string; expires_at: string }>(
+      `SELECT report_id, expires_at FROM expired_corpus_reports`
+    );
+    const out = new Map<string, string>();
+    for (const row of rows) {
+      out.set(String(row.report_id), String(row.expires_at));
+    }
+    return out;
   }
 
   async queryCorpus(
@@ -1093,6 +1150,13 @@ export class D1ReportIndexStoreV3 {
   async deleteExpiredRows(nowIso = new Date().toISOString()): Promise<number> {
     return this.runSerializedWrite(async () => {
       await this.db.run(
+        `INSERT INTO expired_corpus_reports (report_id, expires_at)
+         SELECT report_id, expires_at FROM reports
+         WHERE visibility = 'corpus' AND expires_at IS NOT NULL AND expires_at <= ?
+         ON CONFLICT(report_id) DO UPDATE SET expires_at = excluded.expires_at`,
+        [nowIso]
+      );
+      await this.db.run(
         `DELETE FROM report_entities WHERE report_id IN (SELECT report_id FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?)`,
         [nowIso]
       );
@@ -1118,6 +1182,26 @@ export class D1ReportIndexStoreV3 {
     });
   }
 
+  private async deleteExpiredReportRows(
+    reportId: string,
+    visibility: IndexedReportVisibilityV3,
+    expiresAt: string | null
+  ): Promise<number> {
+    return this.runSerializedWrite(async () => {
+      if (visibility === "corpus" && expiresAt !== null) {
+        await this.db.run(
+          `INSERT INTO expired_corpus_reports (report_id, expires_at) VALUES (?, ?)
+           ON CONFLICT(report_id) DO UPDATE SET expires_at = excluded.expires_at`,
+          [reportId, expiresAt]
+        );
+      }
+      await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
+      await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [reportId]);
+      const res = await this.db.run(`DELETE FROM reports WHERE report_id = ?`, [reportId]);
+      return res.changes;
+    });
+  }
+
   /**
    * Delete expired report JSON + cached PDF blobs from `blobStore` and remove
    * their index metadata rows so the 7-day retention window is enforced even
@@ -1128,8 +1212,13 @@ export class D1ReportIndexStoreV3 {
     nowIso = new Date().toISOString(),
     limit = 100
   ): Promise<number> {
-    const expired = await this.db.all<{ report_id: string; r2_key: string }>(
-      `SELECT report_id, r2_key FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ? LIMIT ?`,
+    const expired = await this.db.all<{
+      report_id: string;
+      r2_key: string;
+      visibility: string;
+      expires_at: string | null;
+    }>(
+      `SELECT report_id, r2_key, visibility, expires_at FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ? LIMIT ?`,
       [nowIso, Math.max(1, Math.min(500, limit))]
     );
     if (expired.length === 0) return 0;
@@ -1138,10 +1227,14 @@ export class D1ReportIndexStoreV3 {
     for (const row of expired) {
       const reportId = String(row.report_id);
       const r2Key = String(row.r2_key);
+      const vis = String(row.visibility);
+      const visibility: IndexedReportVisibilityV3 =
+        vis === "corpus" ? "corpus" : vis === "unlisted" ? "unlisted" : "public";
+      const expiresAt = row.expires_at === null || row.expires_at === undefined ? null : String(row.expires_at);
       try {
         await blobStore.delete(r2Key);
         await deleteCachedReportPdfsV3(blobStore, reportId);
-        removed += await this.deleteReportRows(reportId);
+        removed += await this.deleteExpiredReportRows(reportId, visibility, expiresAt);
       } catch {
         // Leave the row in place so the next retention pass retries blob deletion.
       }

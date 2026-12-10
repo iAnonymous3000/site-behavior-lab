@@ -149,27 +149,33 @@ export async function loadServableReportV3(
   reportId: string,
   nowMs = Date.now()
 ): Promise<ServableReportV3 | null> {
-  const [stored, meta] = await Promise.all([
-    loadReportV3(ctx.blobStore, reportId),
-    ctx.reportIndex.getReportMeta(reportId)
-  ]);
+  const nowIso = new Date(nowMs).toISOString();
+  const meta = await ctx.reportIndex.getReportMeta(reportId);
   if (meta) {
-    if (!isLiveReportRowV3(meta.expiresAt, new Date(nowMs).toISOString())) return null;
+    if (!isLiveReportRowV3(meta.expiresAt, nowIso)) return null;
     if (meta.visibility === "corpus" && ctx.seedDir) {
       // A manifest-verified committed seed file is the canonical copy for a live
-      // corpus row, so a failed primary-store rewrite during boot hydration
-      // cannot serve stale pre-correction primary bytes.
+      // corpus row, so neither a failed primary-store rewrite during boot
+      // hydration nor a transient primary R2 outage takes bundled seeds offline.
       const seed = await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir), reportId);
       if (seed) return { report: seed, visibility: "corpus" };
     }
     if (isPendingReportDigestV3(meta.reportDigest)) return null;
+    const stored = await loadReportV3(ctx.blobStore, reportId);
     if (!stored) return null;
     return { report: stored, visibility: meta.visibility };
+  }
+  if (
+    typeof ctx.reportIndex.isCorpusReportExpired === "function" &&
+    (await ctx.reportIndex.isCorpusReportExpired(reportId, nowIso))
+  ) {
+    return null;
   }
   if (ctx.seedDir) {
     const seed = await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir), reportId);
     if (seed) return { report: seed, visibility: "corpus" };
   }
+  const stored = await loadReportV3(ctx.blobStore, reportId);
   if (!stored) return null;
   const servedUntilMs = Date.parse(stored.scannedAt) + V3_REPORT_RETENTION_MS;
   if (!(servedUntilMs > nowMs)) return null;
@@ -340,6 +346,18 @@ function canFastSkipSeedEntryV3(
  * primary JSON blob are retired alongside any stale cached PDFs so persistent
  * indexes do not retain dangling 404 rows.
  */
+function resolveManifestEffectiveTimeMsV3(manifest: V3SeedManifestV3): number {
+  let maxMs = Date.parse(manifest.generatedAt);
+  for (const entry of manifest.reports) {
+    if (!entry || typeof entry.scannedAt !== "string") continue;
+    const scannedMs = Date.parse(entry.scannedAt);
+    if (Number.isFinite(scannedMs) && (!Number.isFinite(maxMs) || scannedMs > maxMs)) {
+      maxMs = scannedMs;
+    }
+  }
+  return maxMs;
+}
+
 export async function hydrateV3SeedCorpus(
   reportIndex: D1ReportIndexStoreV3,
   seedDir: string,
@@ -350,7 +368,19 @@ export async function hydrateV3SeedCorpus(
     return { hydrated: 0, skipped: 0, rejected: 0 };
   }
 
-  const existingStates = await reportIndex.listIndexedReportStates();
+  const effectiveManifestMs = resolveManifestEffectiveTimeMsV3(manifest);
+  const watermarkIso = await reportIndex.getSeedManifestWatermark();
+  const watermarkMs = watermarkIso ? Date.parse(watermarkIso) : Number.NaN;
+  // Never let an older container booting during an overlapping deployment
+  // re-insert retired entries or delete the promoted manifest's corpus rows.
+  if (Number.isFinite(watermarkMs) && (!Number.isFinite(effectiveManifestMs) || effectiveManifestMs < watermarkMs)) {
+    return { hydrated: 0, skipped: manifest.reports.length, rejected: 0 };
+  }
+
+  const [existingStates, expiredCorpus] = await Promise.all([
+    reportIndex.listIndexedReportStates(),
+    reportIndex.listExpiredCorpusReports()
+  ]);
   const manifestReportIds = new Set<string>();
   let hydrated = 0;
   let skipped = 0;
@@ -363,6 +393,10 @@ export async function hydrateV3SeedCorpus(
     }
     manifestReportIds.add(entry.reportId);
     const existing = existingStates.get(entry.reportId);
+    if (!existing && expiredCorpus.has(entry.reportId)) {
+      skipped += 1;
+      continue;
+    }
     if (existing && existing.visibility !== "corpus") {
       skipped += 1;
       continue;
@@ -426,6 +460,7 @@ export async function hydrateV3SeedCorpus(
       }
       existingStates.set(report.reportId, {
         visibility: "corpus",
+        scannedAt: report.scannedAt,
         reportDigest: expectedDigest,
         expiresAt: existing?.expiresAt ?? null,
         entityCount: expectedCounts.entityCount,
@@ -437,10 +472,11 @@ export async function hydrateV3SeedCorpus(
     }
   }
 
-  // Retire superseded committed seed rows (no longer in manifest.json and backed
-  // by no JSON blob in primary storage). Guarded on hydrated + skipped > 0 so a
-  // broken manifest never wipes live rows, and fail-closed on storage errors.
-  if (primaryBlobStore && (hydrated > 0 || skipped > 0)) {
+  // Retire superseded committed seed rows (no longer in manifest.json, no newer
+  // than this manifest, and backed by no JSON blob in primary storage). Guarded
+  // on hydrated + skipped > 0 so a broken manifest never wipes live rows, and
+  // fail-closed on storage errors.
+  if (primaryBlobStore && (hydrated > 0 || skipped > 0) && Number.isFinite(effectiveManifestMs)) {
     for (const [reportId, state] of existingStates.entries()) {
       if (state.visibility !== "corpus" || manifestReportIds.has(reportId)) {
         continue;
@@ -448,17 +484,29 @@ export async function hydrateV3SeedCorpus(
       if (isPendingReportDigestV3(state.reportDigest)) {
         continue;
       }
+      const rowScannedMs = Date.parse(state.scannedAt);
+      if (Number.isFinite(rowScannedMs) && rowScannedMs > effectiveManifestMs) {
+        continue;
+      }
       try {
         const primaryRaw = await primaryBlobStore.getJson(reportBlobKeyV3(reportId));
         if (primaryRaw !== null) {
           continue;
         }
+        await deleteCachedReportPdfsV3(primaryBlobStore, reportId);
         await reportIndex.deleteReportRows(reportId);
-        await deleteCachedReportPdfsV3(primaryBlobStore, reportId).catch(() => {});
       } catch {
-        // Transient storage/index failure: leave the row intact.
+        // Transient storage/index failure: leave the row intact for retry.
       }
     }
+  }
+
+  if (
+    Number.isFinite(effectiveManifestMs) &&
+    (hydrated > 0 || skipped > 0) &&
+    (!Number.isFinite(watermarkMs) || effectiveManifestMs > watermarkMs)
+  ) {
+    await reportIndex.updateSeedManifestWatermark(new Date(effectiveManifestMs).toISOString());
   }
 
   return { hydrated, skipped, rejected };
