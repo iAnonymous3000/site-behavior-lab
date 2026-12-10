@@ -985,6 +985,192 @@ test("a failed BEGIN rejects the index write before any statement runs", async (
   }
 });
 
+test("pruneExpiredReports, deleteExpiredRows, deleteReportRows, and updateCorpusDigestIfConsistent serialize with indexReport so a rollback cannot undo them", async () => {
+  const expiredForPrune = makeReport({
+    reportId: "20261125-d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+    canonicalDomain: "expired-prune.example",
+    scannedAt: "2026-11-25T08:00:00.000Z"
+  });
+  const expiredForDelete = makeReport({
+    reportId: "20261125-e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0",
+    canonicalDomain: "expired-delete.example",
+    scannedAt: "2026-11-25T08:05:00.000Z"
+  });
+  const directRowDelete = makeReport({
+    reportId: "20261125-e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+    canonicalDomain: "direct-delete.example",
+    scannedAt: "2026-11-25T08:10:00.000Z"
+  });
+  const corpusForDigestUpgrade = makeReport({
+    reportId: "20261125-e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+    canonicalDomain: "digest-upgrade.example",
+    scannedAt: "2026-11-25T08:15:00.000Z"
+  });
+  const failingIncoming = makeReport({
+    reportId: "20261125-f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+    canonicalDomain: "failing-incoming.example",
+    scannedAt: "2026-11-25T10:00:00.000Z"
+  });
+
+  const sqlite = new DatabaseSync(":memory:");
+  let pauseIncoming: Promise<void> | null = null;
+  let releaseBlobs!: () => void;
+  const blobsDeleted = new Promise<void>((resolve) => {
+    releaseBlobs = resolve;
+  });
+  const store = new D1ReportIndexStoreV3({
+    supportsTransactions: true,
+    exec: async (sql) => {
+      sqlite.exec(sql);
+    },
+    run: async (sql, params = []) => {
+      if (sql.includes("INTO report_beacons") && params[0] === failingIncoming.reportId) {
+        if (pauseIncoming) await pauseIncoming;
+        throw new Error("beacon insert failed for incoming");
+      }
+      const res = sqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+      return { changes: Number(res.changes ?? 0) };
+    },
+    all: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+      sqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+    first: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []) =>
+      (sqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+  });
+  try {
+    await store.init();
+    await store.indexReport(expiredForPrune, {
+      r2Key: reportBlobKeyV3(expiredForPrune.reportId),
+      visibility: "public",
+      expiresAt: "2026-11-26T00:00:00.000Z"
+    });
+    const deletedBlobs: string[] = [];
+    const blobStore = {
+      async delete(key: string) {
+        deletedBlobs.push(key);
+        if (key === legacyPdfBlobKeyV3(expiredForPrune.reportId)) releaseBlobs();
+      }
+    };
+    pauseIncoming = blobsDeleted.then(async () => {
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    });
+
+    const [writeOne, pruned] = await Promise.allSettled([
+      store.indexReport(failingIncoming, { r2Key: reportBlobKeyV3(failingIncoming.reportId), visibility: "public" }),
+      store.pruneExpiredReports(blobStore, "2026-12-01T00:00:00.000Z")
+    ]);
+    assert.equal(writeOne.status, "rejected");
+    assert.equal(pruned.status, "fulfilled");
+    assert.equal(pruned.value, 1);
+    assert.ok(deletedBlobs.includes(reportBlobKeyV3(expiredForPrune.reportId)));
+    assert.equal(
+      await store.getReportMeta(expiredForPrune.reportId),
+      null,
+      "a rolled-back indexReport must not resurrect a row whose blobs pruneExpiredReports deleted"
+    );
+
+    pauseIncoming = null;
+    await store.indexReport(expiredForDelete, {
+      r2Key: reportBlobKeyV3(expiredForDelete.reportId),
+      visibility: "public",
+      expiresAt: "2026-11-26T00:00:00.000Z"
+    });
+    const [writeTwo, deleted] = await Promise.allSettled([
+      store.indexReport(failingIncoming, { r2Key: reportBlobKeyV3(failingIncoming.reportId), visibility: "public" }),
+      store.deleteExpiredRows("2026-12-01T00:00:00.000Z")
+    ]);
+    assert.equal(writeTwo.status, "rejected");
+    assert.equal(deleted.status, "fulfilled");
+    assert.equal(deleted.value, 1);
+    assert.equal(
+      await store.getReportMeta(expiredForDelete.reportId),
+      null,
+      "a rolled-back indexReport must not resurrect a row removed by deleteExpiredRows"
+    );
+
+    await store.indexReport(directRowDelete, {
+      r2Key: reportBlobKeyV3(directRowDelete.reportId),
+      visibility: "public",
+      expiresAt: "2026-12-08T00:00:00.000Z"
+    });
+    const [writeThree, directDeleted] = await Promise.allSettled([
+      store.indexReport(failingIncoming, { r2Key: reportBlobKeyV3(failingIncoming.reportId), visibility: "public" }),
+      store.deleteReportRows(directRowDelete.reportId)
+    ]);
+    assert.equal(writeThree.status, "rejected");
+    assert.equal(directDeleted.status, "fulfilled");
+    assert.equal(directDeleted.value, 1);
+    assert.equal(
+      await store.getReportMeta(directRowDelete.reportId),
+      null,
+      "a rolled-back indexReport must not resurrect a row removed by deleteReportRows"
+    );
+
+    const corpusKey = reportBlobKeyV3(corpusForDigestUpgrade.reportId);
+    const oldDigest = "a".repeat(64);
+    await store.indexReport(corpusForDigestUpgrade, { r2Key: corpusKey, visibility: "corpus" });
+    sqlite
+      .prepare(`UPDATE reports SET report_digest = ? WHERE report_id = ?`)
+      .run(oldDigest, corpusForDigestUpgrade.reportId);
+    const [writeFour, digestUpdated] = await Promise.allSettled([
+      store.indexReport(failingIncoming, { r2Key: reportBlobKeyV3(failingIncoming.reportId), visibility: "public" }),
+      store.updateCorpusDigestIfConsistent(corpusForDigestUpgrade, corpusKey, oldDigest)
+    ]);
+    assert.equal(writeFour.status, "rejected");
+    assert.equal(digestUpdated.status, "fulfilled");
+    assert.equal(digestUpdated.value, true);
+    assert.equal(
+      (await store.getReportMeta(corpusForDigestUpgrade.reportId))?.reportDigest,
+      reportV3Digest(corpusForDigestUpgrade),
+      "a rolled-back indexReport must not revert a committed updateCorpusDigestIfConsistent write"
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("deleteExpiredRows and deleteReportRows roll back child-table deletes when deleting from reports fails", async () => {
+  const expired = makeReport({
+    reportId: "20261125-d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
+    canonicalDomain: "atomic-delete.example",
+    scannedAt: "2026-11-25T08:00:00.000Z"
+  });
+  let failReportsDelete = false;
+  const { sqlite, store } = hookedSqliteIndex({
+    run: (sql) => {
+      if (failReportsDelete && sql.startsWith("DELETE FROM reports WHERE ")) {
+        throw new Error("simulated reports delete failure");
+      }
+    }
+  });
+  try {
+    await store.init();
+    await store.indexReport(expired, {
+      r2Key: reportBlobKeyV3(expired.reportId),
+      visibility: "public",
+      expiresAt: "2026-11-26T00:00:00.000Z"
+    });
+    const beforeCounts = indexRowCounts(sqlite, expired.reportId);
+    assert.ok(beforeCounts.reports === 1 && beforeCounts.report_entities > 0 && beforeCounts.report_beacons > 0);
+
+    failReportsDelete = true;
+    await assert.rejects(store.deleteExpiredRows("2026-12-01T00:00:00.000Z"), /simulated reports delete failure/);
+    assert.deepEqual(
+      indexRowCounts(sqlite, expired.reportId),
+      beforeCounts,
+      "child rows must not be lost when deleteExpiredRows fails on reports"
+    );
+
+    await assert.rejects(store.deleteReportRows(expired.reportId), /simulated reports delete failure/);
+    assert.deepEqual(
+      indexRowCounts(sqlite, expired.reportId),
+      beforeCounts,
+      "child rows must not be lost when deleteReportRows fails on reports"
+    );
+  } finally {
+    sqlite.close();
+  }
+});
+
 // Rows of one report in each index table.
 function indexRowCounts(sqlite: DatabaseSync, reportId: string): Record<string, number> {
   const counts: Record<string, number> = {};
