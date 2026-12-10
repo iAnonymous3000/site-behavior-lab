@@ -932,8 +932,16 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
     ],
     [
       "docs/runtime-boundaries.md",
-      ["run by `npm run test:investigation-seam`"],
-      ["It runs in the serial lane of the unit tests", "Node Playwright scanner, async job queue,", "but no test stage runs it"]
+      [
+        "run by `npm run test:investigation-seam`",
+        "including `lib/scanner.ts`, `lib/scroll-check.ts`, and `lib/seam-visit-mark.ts`."
+      ],
+      [
+        "It runs in the serial lane of the unit tests",
+        "Node Playwright scanner, async job queue,",
+        "but no test stage runs it",
+        "and the scanner's own files are not among them"
+      ]
     ],
     [
       "docs/configuration.md",
@@ -971,9 +979,10 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
 
 // docs/runtime-boundaries.md says the seam setting test is compiled with the
 // investigation tests and run by test:investigation-seam, which the
-// Investigation Workspace workflow runs through test:investigation:all; that
-// the workflow is not a required check; and that its push path filter names
-// none of the scanner's own files. Each of those is read here.
+// Investigation Workspace workflow runs through test:investigation:all, and
+// that the workflow is not a required check. The workflow's push and
+// pull_request path filters are verified independently in
+// lib/script-test-suite-wiring.test.ts.
 test("the seam setting test runs only in the investigation workflow, as the boundaries doc says", () => {
   const unitConfig = JSON.parse(source("tsconfig.test.json")) as { exclude?: string[] };
   assert.ok((unitConfig.exclude ?? []).includes("lib/investigation-*.test.ts"), "the unit tests now compile the investigation tests: re-check docs/runtime-boundaries.md");
@@ -990,19 +999,4 @@ test("the seam setting test runs only in the investigation workflow, as the boun
   assert.ok(jobNames.length > 0, "the investigation workflow's job names could not be read");
   const required = (JSON.parse(source(".github/required-ci-jobs.json")) as { jobs: string[] }).jobs;
   for (const name of jobNames) assert.ok(!required.includes(name), `${name} is now a required check: re-check docs/runtime-boundaries.md`);
-
-  const push = workflow.slice(workflow.indexOf("\n  push:"), workflow.indexOf("\n  pull_request:"));
-  const globs = [...push.slice(push.indexOf("paths:")).matchAll(/^\s+- "([^"]+)"\s*$/gm)].map((match) => match[1]);
-  assert.ok(globs.includes("lib/investigation-*"), "the investigation workflow's push path filter could not be read");
-  // A path filter glob: "**" crosses folders, "*" does not.
-  const pattern = (glob: string) =>
-    new RegExp(`^${glob.split("**").map((part) => part.split("*").map((piece) => RegExp.escape(piece)).join("[^/]*")).join(".*")}$`);
-  assert.ok(globs.some((glob) => pattern(glob).test("lib/investigation-seam.ts")), "the path filter matcher matches nothing the filter names");
-  const modules = [...source("lib/investigation-seam-setting.test.ts").matchAll(/from "\.\/([\w-]+)"/g)]
-    .map((match) => `lib/${match[1]}.ts`)
-    .filter((file) => !path.basename(file).startsWith("investigation-"));
-  assert.ok(modules.includes("lib/scanner.ts") && modules.includes("lib/scroll-check.ts"), "the seam setting test's scanner imports could not be read");
-  for (const file of modules) {
-    assert.ok(!globs.some((glob) => pattern(glob).test(file)), `a push that changes ${file} now starts the investigation workflow: re-check docs/runtime-boundaries.md`);
-  }
 });

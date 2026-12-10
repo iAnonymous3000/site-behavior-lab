@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -200,4 +200,198 @@ test("every scripts and research test file is named by a command CI runs", () =>
   assert.ok(launched.includes("scripts/calibration-study-lib.test.mjs"), "the dist/schema launcher's suite was not resolved");
   const unnamed = files.filter((file) => !named.includes(file));
   assert.deepEqual(unnamed, [], "these test files run in no command CI reaches: name each in a stage that test:unit or a workflow runs");
+});
+
+function workflowEventPaths(yaml: string, event: "push" | "pull_request"): string[] | null {
+  const lines = yaml.split(/\r?\n/);
+  const onIndex = lines.findIndex((line) => /^on:\s*(?:#.*)?$/.test(line));
+  if (onIndex === -1) return null;
+
+  let onChildIndent: number | null = null;
+  let eventIndex = -1;
+  const eventHeader = new RegExp(`^\\s+${RegExp.escape(event)}:\\s*(?:#.*)?$`);
+  for (let i = onIndex + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^\s*(?:#.*)?$/.test(line)) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0) break;
+    if (onChildIndent === null) onChildIndent = indent;
+    if (indent === onChildIndent && eventHeader.test(line)) {
+      eventIndex = i;
+      break;
+    }
+  }
+  if (eventIndex === -1 || onChildIndent === null) return null;
+
+  let eventChildIndent: number | null = null;
+  let pathsIndex = -1;
+  for (let i = eventIndex + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^\s*(?:#.*)?$/.test(line)) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent <= onChildIndent) break;
+    if (eventChildIndent === null) eventChildIndent = indent;
+    if (indent === eventChildIndent && /^\s+paths:\s*(?:#.*)?$/.test(line)) {
+      pathsIndex = i;
+      break;
+    }
+  }
+  if (pathsIndex === -1 || eventChildIndent === null) return null;
+
+  const globs: string[] = [];
+  for (let i = pathsIndex + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^\s*(?:#.*)?$/.test(line)) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent < eventChildIndent || (indent === eventChildIndent && !line.trimStart().startsWith("-"))) break;
+    const item = /^\s+-\s+(?:"([^"]+)"|'([^']+)'|([^#\s]+))\s*(?:#.*)?$/.exec(line);
+    if (!item) continue;
+    globs.push(item[1] ?? item[2] ?? item[3]);
+  }
+  return globs;
+}
+
+function workflowPathPattern(glob: string): RegExp {
+  return new RegExp(
+    `^${glob
+      .split("**")
+      .map((part) => part.split("*").map((piece) => RegExp.escape(piece)).join("[^/]*"))
+      .join(".*")}$`
+  );
+}
+
+function workflowPathsMatchFile(globs: readonly string[], file: string): boolean {
+  let matched = false;
+  for (const glob of globs) {
+    if (glob.startsWith("!")) {
+      if (workflowPathPattern(glob.slice(1)).test(file)) matched = false;
+    } else if (workflowPathPattern(glob).test(file)) {
+      matched = true;
+    }
+  }
+  return matched;
+}
+
+function missingInvestigationEventTriggers(yaml: string, requiredFiles: readonly string[]): string[] {
+  const missing: string[] = [];
+  for (const event of ["push", "pull_request"] as const) {
+    const globs = workflowEventPaths(yaml, event);
+    if (!globs || globs.length === 0) {
+      missing.push(`${event}: <missing paths filter>`);
+      continue;
+    }
+    for (const file of requiredFiles) {
+      if (!workflowPathsMatchFile(globs, file)) {
+        missing.push(`${event}: ${file}`);
+      }
+    }
+  }
+  return missing;
+}
+
+const INVESTIGATION_SEAM_TRIGGER_FILES = ["lib/scanner.ts", "lib/scroll-check.ts", "lib/seam-visit-mark.ts"] as const;
+
+/**
+ * The investigation seam suites live outside test:unit and run only in the
+ * Investigation Workspace workflow, so edits to the scanner, scroll-check, or
+ * seam-mark files they guard must start both push and pull_request runs.
+ */
+test("investigation workflow push and pull_request path filters independently cover seam files", () => {
+  const workflow = readFileSync(path.join(root, ".github", "workflows", "investigation.yml"), "utf8");
+  const guardSource = readFileSync(path.join(root, "lib", "investigation-seam-guard.test.ts"), "utf8");
+  const seamGuardFiles = [...new Set([...guardSource.matchAll(/\bread\("(lib\/[^"]+)"\)/g)].map((match) => match[1]))].sort();
+  assert.ok(
+    seamGuardFiles.includes("lib/scanner.ts") && seamGuardFiles.includes("lib/scroll-check.ts"),
+    "the seam guard's target files could not be read"
+  );
+
+  const requiredFiles = [
+    ...new Set(["lib/investigation-seam.ts", ...INVESTIGATION_SEAM_TRIGGER_FILES, ...seamGuardFiles])
+  ].sort();
+  for (const file of requiredFiles) {
+    assert.ok(existsSync(path.join(root, file)), `${file} does not exist on disk`);
+  }
+
+  for (const event of ["push", "pull_request"] as const) {
+    const globs = workflowEventPaths(workflow, event);
+    assert.ok(globs && globs.length > 0, `investigation.yml ${event}.paths could not be read`);
+    for (const file of requiredFiles) {
+      assert.ok(
+        workflowPathsMatchFile(globs, file),
+        `investigation.yml ${event}.paths does not match ${file}`
+      );
+    }
+  }
+  assert.deepEqual(missingInvestigationEventTriggers(workflow, requiredFiles), []);
+});
+
+test("investigation workflow trigger check catches a missing or negated path on either event independently", () => {
+  const fixture = (pushPaths: readonly string[], pullRequestPaths: readonly string[]) =>
+    [
+      "name: Investigation Workspace",
+      "on:",
+      "  push:",
+      "    branches:",
+      "      - main",
+      "    paths:",
+      ...pushPaths.map((entry) => `      - ${entry}`),
+      "  pull_request:",
+      "    paths:",
+      ...pullRequestPaths.map((entry) => `      - ${entry}`),
+      "  workflow_dispatch:"
+    ].join("\n");
+
+  const allQuoted = INVESTIGATION_SEAM_TRIGGER_FILES.map((file) => `"${file}"`);
+  assert.deepEqual(
+    missingInvestigationEventTriggers(fixture(allQuoted, allQuoted), INVESTIGATION_SEAM_TRIGGER_FILES),
+    []
+  );
+
+  for (const file of INVESTIGATION_SEAM_TRIGGER_FILES) {
+    const withoutFile = INVESTIGATION_SEAM_TRIGGER_FILES.filter((candidate) => candidate !== file).map(
+      (candidate) => `"${candidate}"`
+    );
+
+    assert.deepEqual(
+      missingInvestigationEventTriggers(fixture(withoutFile, allQuoted), INVESTIGATION_SEAM_TRIGGER_FILES),
+      [`push: ${file}`]
+    );
+    assert.deepEqual(
+      missingInvestigationEventTriggers(fixture(allQuoted, withoutFile), INVESTIGATION_SEAM_TRIGGER_FILES),
+      [`pull_request: ${file}`]
+    );
+    assert.deepEqual(
+      missingInvestigationEventTriggers(
+        fixture([...allQuoted, `"!${file}"`], allQuoted),
+        INVESTIGATION_SEAM_TRIGGER_FILES
+      ),
+      [`push: ${file}`]
+    );
+    assert.deepEqual(
+      missingInvestigationEventTriggers(
+        fixture(allQuoted, [...allQuoted, `"!${file}"`]),
+        INVESTIGATION_SEAM_TRIGGER_FILES
+      ),
+      [`pull_request: ${file}`]
+    );
+  }
+
+  // Formatting variations (single quotes, unquoted entries, inline comments,
+  // reordered events) still parse and attribute missing paths per event.
+  const reorderedMixedQuotes = [
+    "on:",
+    "  pull_request:",
+    "    paths:",
+    "      - 'lib/scanner.ts' # single-quoted",
+    "      - lib/scroll-check.ts",
+    '      - "lib/seam-visit-mark.ts"',
+    "  push:",
+    "    paths:",
+    "      - lib/scanner.ts",
+    "      - 'lib/seam-visit-mark.ts'"
+  ].join("\n");
+  assert.deepEqual(
+    missingInvestigationEventTriggers(reorderedMixedQuotes, INVESTIGATION_SEAM_TRIGGER_FILES),
+    ["push: lib/scroll-check.ts"]
+  );
 });
