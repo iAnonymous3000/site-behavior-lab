@@ -36,7 +36,7 @@ import { dispatchScanV3, verifyWorkerDispatchSignatureV3 } from "./v3/runtime/wo
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
-import { pdfBlobKeyV3, type BlobStoreV3 } from "./v3/storage/blob-store";
+import { reportPdfBlobKeyV3, type BlobStoreV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
 function minimalReport(id: string, domain: string): ScanReportV3 {
@@ -415,7 +415,7 @@ test("H2 single-flight: a joiner gets the PDF when the first caller disconnects,
     assert.deepEqual(outcomeB.value.pdf, JOINED_PDF_BYTES);
   }
   assert.equal(renderer.calls.length, 1, "the renderer ran once");
-  assert.deepEqual(store.binaries.get(pdfBlobKeyV3(rep.reportId)), JOINED_PDF_BYTES, "the render filled the cache");
+  assert.deepEqual(store.binaries.get(reportPdfBlobKeyV3(rep)), JOINED_PDF_BYTES, "the render filled the cache");
 
   const later = await renderReportV3Pdf(rep, localPdfOptions(store, renderer.render));
   assert.equal(later.source, "r2-cache");

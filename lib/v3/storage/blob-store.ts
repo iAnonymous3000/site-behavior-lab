@@ -13,11 +13,11 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AwsClient } from "aws4fetch";
 import { readDurableScanJobInternalResponseBytes } from "../../durable-scan-job-internal-response";
-import { redactScanReportV3 } from "../redaction";
+import { redactScanReportV3, reportV3Digest } from "../redaction";
 import { PDF_RENDERER_VERSIONS_EVER_USED_V3, PDF_RENDERER_VERSION_V3 } from "../pdf-renderer-version";
 import { validateScanReportV3, type ScanReportV3 } from "../schema";
 
@@ -28,13 +28,26 @@ const R2_BLOB_BINARY_MAX_BYTES = 24 * 1024 * 1024;
 const R2_RETRY_DELAYS_MS = [250];
 const R2_RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 
+export type BlobListResultV3 = {
+  keys: string[];
+  cursor?: string;
+};
+
 export type BlobStoreV3 = {
   putJson(key: string, body: string): Promise<void>;
   getJson(key: string): Promise<string | null>;
   putBinary(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
   getBinary(key: string): Promise<Uint8Array | null>;
   delete(key: string): Promise<void>;
+  listKeys?(prefix: string, options?: { limit?: number; cursor?: string }): Promise<BlobListResultV3>;
 };
+
+/**
+ * How long a report outside the corpus is served: the scan route sets its
+ * index row to expire this long after the save, and a report with no row is
+ * served for this long after its own scan time.
+ */
+export const V3_REPORT_RETENTION_MS = 7 * 86_400_000;
 
 export const V3_REPORT_ID_RE = /^\d{8}-[a-f0-9]{16,64}$/;
 export { PDF_RENDERER_VERSION_V3 };
@@ -47,14 +60,30 @@ export function reportBlobKeyV3(reportId: string, prefix = "v3/reports/"): strin
 export function pdfBlobKeyV3(
   reportId: string,
   prefix = "v3/pdfs/",
-  rendererVersion = PDF_RENDERER_VERSION_V3
+  rendererVersion = PDF_RENDERER_VERSION_V3,
+  reportDigest?: string
 ): string {
   assertSafeReportIdV3(reportId);
   const safeVersion = rendererVersion.replace(/[^a-z0-9._-]/gi, "");
   if (!safeVersion) {
     throw new Error(`Invalid PDF renderer version: ${rendererVersion}`);
   }
+  if (reportDigest !== undefined) {
+    const normalizedDigest = reportDigest.trim().toLowerCase();
+    if (!SEED_SHA256_RE.test(normalizedDigest)) {
+      throw new Error(`Invalid v3 report digest for PDF cache key: ${reportDigest}`);
+    }
+    return `${prefix}${safeVersion}/${reportId}-${normalizedDigest}.pdf`;
+  }
   return `${prefix}${safeVersion}/${reportId}.pdf`;
+}
+
+/** Canonical digest-bound PDF cache key for one report under the active renderer version. */
+export function reportPdfBlobKeyV3(
+  report: ScanReportV3,
+  rendererVersion = PDF_RENDERER_VERSION_V3
+): string {
+  return pdfBlobKeyV3(report.reportId, undefined, rendererVersion, reportV3Digest(report));
 }
 
 export function legacyPdfBlobKeyV3(reportId: string, prefix = "v3/pdfs/"): string {
@@ -62,15 +91,61 @@ export function legacyPdfBlobKeyV3(reportId: string, prefix = "v3/pdfs/"): strin
   return `${prefix}${reportId}.pdf`;
 }
 
-/** Delete cached PDFs for one report across every renderer version ever used and the unversioned legacy key. */
+/**
+ * Delete cached PDFs for one report across every renderer version ever used
+ * (both digest-qualified and legacy undigested keys) plus the unversioned key.
+ * Propagates storage errors after attempting remaining keys so callers retain
+ * durable retry state when a deletion fails transiently.
+ */
 export async function deleteCachedReportPdfsV3(
-  blobStore: Pick<BlobStoreV3, "delete">,
-  reportId: string
+  blobStore: Pick<BlobStoreV3, "delete"> & Partial<Pick<BlobStoreV3, "listKeys">>,
+  reportId: string,
+  options?: { reportDigest?: string }
 ): Promise<void> {
+  assertSafeReportIdV3(reportId);
+  const keysToDelete = new Set<string>();
+  const normalizedDigest =
+    typeof options?.reportDigest === "string" && SEED_SHA256_RE.test(options.reportDigest.trim())
+      ? options.reportDigest.trim().toLowerCase()
+      : undefined;
   for (const rendererVersion of PDF_RENDERER_VERSIONS_EVER_USED_V3) {
-    await blobStore.delete(pdfBlobKeyV3(reportId, undefined, rendererVersion)).catch(() => {});
+    if (normalizedDigest) {
+      keysToDelete.add(pdfBlobKeyV3(reportId, undefined, rendererVersion, normalizedDigest));
+    }
+    keysToDelete.add(pdfBlobKeyV3(reportId, undefined, rendererVersion));
   }
-  await blobStore.delete(legacyPdfBlobKeyV3(reportId)).catch(() => {});
+  keysToDelete.add(legacyPdfBlobKeyV3(reportId));
+
+  const errors: unknown[] = [];
+  if (typeof blobStore.listKeys === "function") {
+    for (const rendererVersion of PDF_RENDERER_VERSIONS_EVER_USED_V3) {
+      const versionPrefix = `v3/pdfs/${rendererVersion}/${reportId}-`;
+      let cursor: string | undefined;
+      try {
+        for (let page = 0; page < 10; page += 1) {
+          const listed = await blobStore.listKeys(versionPrefix, { limit: 100, cursor });
+          for (const key of listed.keys) {
+            if (key.endsWith(".pdf")) keysToDelete.add(key);
+          }
+          if (!listed.cursor || listed.keys.length === 0) break;
+          cursor = listed.cursor;
+        }
+      } catch (err) {
+        errors.push(err);
+      }
+    }
+  }
+
+  for (const key of keysToDelete) {
+    try {
+      await blobStore.delete(key);
+    } catch (err) {
+      errors.push(err);
+    }
+  }
+  if (errors.length > 0) {
+    throw errors[0];
+  }
 }
 
 export function assertSafeReportIdV3(reportId: string): void {
@@ -107,6 +182,11 @@ export function createWorkerR2BlobStoreV3(bucket: {
   put(key: string, value: string | ArrayBuffer | Uint8Array, opts?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
   get(key: string): Promise<{ text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> } | null>;
   delete(key: string): Promise<void>;
+  list?(options?: { prefix?: string; limit?: number; cursor?: string }): Promise<{
+    objects: Array<{ key: string }>;
+    truncated?: boolean;
+    cursor?: string;
+  }>;
 }): BlobStoreV3 {
   return {
     async putJson(key, body) {
@@ -126,7 +206,74 @@ export function createWorkerR2BlobStoreV3(bucket: {
     },
     async delete(key) {
       await bucket.delete(key);
+    },
+    ...(typeof bucket.list === "function"
+      ? {
+          async listKeys(prefix: string, options?: { limit?: number; cursor?: string }): Promise<BlobListResultV3> {
+            const limit = Math.max(1, Math.min(1_000, options?.limit ?? 1_000));
+            const res = await bucket.list!({
+              prefix,
+              limit,
+              ...(options?.cursor ? { cursor: options.cursor } : {})
+            });
+            return {
+              keys: res.objects.map((o) => o.key),
+              ...(res.truncated && res.cursor ? { cursor: res.cursor } : {})
+            };
+          }
+        }
+      : {})
+  };
+}
+
+function decodeS3XmlText(raw: string): string {
+  return raw.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (_match, entity: string) => {
+    switch (entity) {
+      case "amp":
+        return "&";
+      case "lt":
+        return "<";
+      case "gt":
+        return ">";
+      case "quot":
+        return '"';
+      case "apos":
+        return "'";
+      default: {
+        const cp = entity.startsWith("#x")
+          ? Number.parseInt(entity.slice(2), 16)
+          : Number.parseInt(entity.slice(1), 10);
+        return Number.isSafeInteger(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : "";
+      }
     }
+  });
+}
+
+function parseS3ListObjectsV2Xml(xml: string): BlobListResultV3 {
+  let doc = xml.trim();
+  if (doc.startsWith("<?xml")) {
+    const end = doc.indexOf("?>");
+    if (end < 0) throw new Error("Malformed S3 ListObjectsV2 XML declaration");
+    doc = doc.slice(end + 2).trim();
+  }
+  const root = /^<ListBucketResult(?:\s+[^<>]*)?>([\s\S]*)<\/ListBucketResult>$/.exec(doc);
+  if (!root) {
+    throw new Error("Malformed S3 ListObjectsV2 XML response");
+  }
+  const body = root[1];
+  const keys: string[] = [];
+  const keyRe = /<Contents>[\s\S]*?<Key>([\s\S]*?)<\/Key>[\s\S]*?<\/Contents>/g;
+  let match: RegExpExecArray | null;
+  while ((match = keyRe.exec(body)) !== null) {
+    keys.push(decodeS3XmlText(match[1]));
+  }
+  const truncatedMatch = /<IsTruncated>([\s\S]*?)<\/IsTruncated>/.exec(body);
+  const isTruncated = truncatedMatch ? truncatedMatch[1].trim().toLowerCase() === "true" : false;
+  const tokenMatch = /<NextContinuationToken>([\s\S]*?)<\/NextContinuationToken>/.exec(body);
+  const cursor = isTruncated && tokenMatch ? decodeS3XmlText(tokenMatch[1].trim()) : undefined;
+  return {
+    keys,
+    ...(cursor ? { cursor } : {})
   };
 }
 
@@ -239,6 +386,18 @@ export function createS3R2BlobStoreV3(config: {
       if (!res.ok && res.status !== 404) {
         throw new Error(`R2 DELETE ${key} failed with HTTP ${res.status}`);
       }
+    },
+    async listKeys(prefix, options) {
+      const limit = Math.max(1, Math.min(1_000, options?.limit ?? 1_000));
+      const params = new URLSearchParams({ "list-type": "2", "max-keys": String(limit) });
+      if (prefix) params.set("prefix", prefix);
+      if (options?.cursor) params.set("continuation-token", options.cursor);
+      const res = await signedFetchBytes(`${baseUrl}?${params.toString()}`, { method: "GET" }, R2_BLOB_JSON_MAX_BYTES);
+      if (!res.ok) {
+        throw new Error(`R2 LIST ${prefix} failed with HTTP ${res.status}`);
+      }
+      const xml = new TextDecoder("utf-8", { fatal: true }).decode(res.bytes);
+      return parseS3ListObjectsV2Xml(xml);
     }
   };
 }
@@ -291,6 +450,45 @@ export function createFsBlobStoreV3(rootDir: string): BlobStoreV3 {
     },
     async delete(key) {
       await rm(safeResolve(key), { force: true });
+    },
+    async listKeys(prefix, options) {
+      const rootResolved = path.resolve(rootDir);
+      const normalizedPrefix = prefix.replace(/^\/+/, "");
+      const lastSlash = normalizedPrefix.lastIndexOf("/");
+      const dirPrefix = lastSlash >= 0 ? normalizedPrefix.slice(0, lastSlash) : "";
+      const walkRoot = dirPrefix ? safeResolve(dirPrefix) : rootResolved;
+      const limit = Math.max(1, Math.min(1_000, options?.limit ?? 1_000));
+      const matched: string[] = [];
+
+      const walk = async (dirPath: string): Promise<void> => {
+        let entries;
+        try {
+          entries = await readdir(dirPath, { withFileTypes: true });
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return;
+          throw err;
+        }
+        for (const entry of entries) {
+          const full = path.join(dirPath, entry.name);
+          if (entry.isDirectory()) {
+            await walk(full);
+          } else if (entry.isFile()) {
+            const relKey = path.relative(rootResolved, full).split(path.sep).join("/");
+            if (relKey.startsWith(normalizedPrefix)) {
+              matched.push(relKey);
+            }
+          }
+        }
+      };
+
+      await walk(walkRoot);
+      matched.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      const filtered = options?.cursor ? matched.filter((k) => k > options.cursor!) : matched;
+      const page = filtered.slice(0, limit);
+      return {
+        keys: page,
+        ...(filtered.length > page.length && page.length > 0 ? { cursor: page[page.length - 1] } : {})
+      };
     }
   };
 }
@@ -441,6 +639,13 @@ export function createLayeredBlobStoreV3(primary: BlobStoreV3, fallbackReadOnly:
     },
     async delete(key) {
       await primary.delete(key);
-    }
+    },
+    ...(typeof primary.listKeys === "function"
+      ? {
+          listKeys(prefix: string, options?: { limit?: number; cursor?: string }) {
+            return primary.listKeys!(prefix, options);
+          }
+        }
+      : {})
   };
 }

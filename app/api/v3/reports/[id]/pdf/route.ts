@@ -11,7 +11,7 @@ import {
   renderReportV3PrintHtml
 } from "@/lib/v3/pdf/browser-rendering-pdf";
 import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
-import { pdfBlobKeyV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
+import { reportPdfBlobKeyV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import { corsPreflight, withScanCors } from "../../../../cors";
 
 export const runtime = "nodejs";
@@ -77,7 +77,7 @@ async function handleReportPdfV3(
     }
 
     // Only charge the render budget when an uncached PDF render is needed.
-    const cachedPdf = await ctx.blobStore.getBinary(pdfBlobKeyV3(report.reportId)).catch(() => null);
+    const cachedPdf = await ctx.blobStore.getBinary(reportPdfBlobKeyV3(report)).catch(() => null);
     let pdf: Uint8Array;
     let source: "r2-cache" | "cloudflare-browser-rendering" | "local-fallback";
     if (

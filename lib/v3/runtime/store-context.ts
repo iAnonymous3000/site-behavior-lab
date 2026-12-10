@@ -34,6 +34,7 @@ import {
   readVerifiedSeedReportJsonV3,
   reportBlobKeyV3,
   saveReportV3,
+  V3_REPORT_RETENTION_MS,
   type BlobStoreV3,
   type V3SeedManifestEntryV3,
   type V3SeedManifestV3
@@ -121,12 +122,7 @@ export async function persistFreshReportV3(
   return r2Key;
 }
 
-/**
- * How long a report outside the corpus is served: the scan route sets its
- * index row to expire this long after the save, and a report with no row is
- * served for this long after its own scan time.
- */
-export const V3_REPORT_RETENTION_MS = 7 * 86_400_000;
+export { V3_REPORT_RETENTION_MS };
 
 export type ServableReportV3 = {
   report: ScanReportV3;
@@ -361,7 +357,7 @@ function resolveManifestEffectiveTimeMsV3(manifest: V3SeedManifestV3): number {
 export async function hydrateV3SeedCorpus(
   reportIndex: D1ReportIndexStoreV3,
   seedDir: string,
-  primaryBlobStore?: Pick<BlobStoreV3, "getJson" | "putJson" | "delete">
+  primaryBlobStore?: Pick<BlobStoreV3, "getJson" | "putJson" | "delete"> & Partial<Pick<BlobStoreV3, "listKeys">>
 ): Promise<{ hydrated: number; skipped: number; rejected: number }> {
   const manifest = await readSeedManifestV3(seedDir);
   if (!manifest || manifest.reports.length === 0) {
@@ -439,7 +435,9 @@ export async function hydrateV3SeedCorpus(
         await primaryBlobStore.putJson(r2Key, raw);
       }
       if (primaryBlobStore && (existing !== undefined || needsPrimarySync)) {
-        await deleteCachedReportPdfsV3(primaryBlobStore, report.reportId);
+        await deleteCachedReportPdfsV3(primaryBlobStore, report.reportId, {
+          reportDigest: existing?.reportDigest
+        });
       }
       if (needsIndex) {
         // When an existing corpus row already has matching parent and child rows
@@ -493,7 +491,9 @@ export async function hydrateV3SeedCorpus(
         if (primaryRaw !== null) {
           continue;
         }
-        await deleteCachedReportPdfsV3(primaryBlobStore, reportId);
+        await deleteCachedReportPdfsV3(primaryBlobStore, reportId, {
+          reportDigest: state.reportDigest
+        });
         await reportIndex.deleteReportRows(reportId);
       } catch {
         // Transient storage/index failure: leave the row intact for retry.

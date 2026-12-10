@@ -32,7 +32,11 @@ import {
   type ScanReportV3,
   type ServiceCategoryV3
 } from "../schema";
-import { deleteCachedReportPdfsV3, type BlobStoreV3 } from "./blob-store";
+import {
+  deleteCachedReportPdfsV3,
+  V3_REPORT_RETENTION_MS,
+  type BlobStoreV3
+} from "./blob-store";
 
 export type {
   CorpusOverviewStatsV3,
@@ -1206,22 +1210,29 @@ export class D1ReportIndexStoreV3 {
    * Delete expired report JSON + cached PDF blobs from `blobStore` and remove
    * their index metadata rows so the 7-day retention window is enforced even
    * when an R2 lifecycle rule has not yet been attached to the `v3/` prefix.
+   *
+   * When `blobStore` exposes `listKeys` and `getJson` (e.g. shared R2 or local
+   * filesystem behind an ephemeral container-local SQLite index), also sweep
+   * unindexed `v3/reports/<id>.json` objects whose own `scannedAt` is past
+   * `V3_REPORT_RETENTION_MS` (deleting their cached PDFs before the JSON so
+   * failed PDF deletions keep durable retry state).
    */
   async pruneExpiredReports(
-    blobStore: Pick<BlobStoreV3, "delete">,
+    blobStore: Pick<BlobStoreV3, "delete"> & Partial<Pick<BlobStoreV3, "getJson" | "listKeys">>,
     nowIso = new Date().toISOString(),
     limit = 100
   ): Promise<number> {
+    const boundedLimit = Math.max(1, Math.min(500, limit));
     const expired = await this.db.all<{
       report_id: string;
       r2_key: string;
       visibility: string;
       expires_at: string | null;
+      report_digest: string;
     }>(
-      `SELECT report_id, r2_key, visibility, expires_at FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ? LIMIT ?`,
-      [nowIso, Math.max(1, Math.min(500, limit))]
+      `SELECT report_id, r2_key, visibility, expires_at, report_digest FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ? LIMIT ?`,
+      [nowIso, boundedLimit]
     );
-    if (expired.length === 0) return 0;
 
     let removed = 0;
     for (const row of expired) {
@@ -1231,14 +1242,73 @@ export class D1ReportIndexStoreV3 {
       const visibility: IndexedReportVisibilityV3 =
         vis === "corpus" ? "corpus" : vis === "unlisted" ? "unlisted" : "public";
       const expiresAt = row.expires_at === null || row.expires_at === undefined ? null : String(row.expires_at);
+      const reportDigest = String(row.report_digest ?? "");
       try {
+        await deleteCachedReportPdfsV3(blobStore, reportId, { reportDigest });
         await blobStore.delete(r2Key);
-        await deleteCachedReportPdfsV3(blobStore, reportId);
         removed += await this.deleteExpiredReportRows(reportId, visibility, expiresAt);
       } catch {
         // Leave the row in place so the next retention pass retries blob deletion.
       }
     }
+
+    if (
+      removed < boundedLimit &&
+      typeof blobStore.listKeys === "function" &&
+      typeof blobStore.getJson === "function"
+    ) {
+      const nowMs = Date.parse(nowIso);
+      if (Number.isFinite(nowMs)) {
+        const [indexedIds, expiredCorpus] = await Promise.all([
+          this.listIndexedReportIds(),
+          this.listExpiredCorpusReports()
+        ]);
+        const reportKeyRe = /^v3\/reports\/(\d{8}-[a-f0-9]{16,64})\.json$/;
+        let cursor: string | undefined;
+        for (let page = 0; page < 10 && removed < boundedLimit; page += 1) {
+          let listed;
+          try {
+            listed = await blobStore.listKeys("v3/reports/", { limit: 200, cursor });
+          } catch {
+            break;
+          }
+          for (const key of listed.keys) {
+            if (removed >= boundedLimit) break;
+            const match = reportKeyRe.exec(key);
+            if (!match) continue;
+            const reportId = match[1];
+            if (indexedIds.has(reportId)) continue;
+            try {
+              const raw = await blobStore.getJson(key);
+              if (raw === null) continue;
+              const parsed = JSON.parse(raw) as Partial<ScanReportV3>;
+              const scannedAtMs = typeof parsed?.scannedAt === "string" ? Date.parse(parsed.scannedAt) : Number.NaN;
+              const expiredByAge = Number.isFinite(scannedAtMs) && scannedAtMs + V3_REPORT_RETENTION_MS <= nowMs;
+              const expiredTombstoneAt = expiredCorpus.get(reportId);
+              const expiredByTombstone =
+                expiredTombstoneAt !== undefined && !isLiveReportRowV3(expiredTombstoneAt, nowIso);
+              if (!expiredByAge && !expiredByTombstone) continue;
+              let reportDigest: string | undefined;
+              try {
+                if (parsed && typeof parsed === "object" && parsed.schemaVersion === 3) {
+                  reportDigest = reportV3Digest(parsed as ScanReportV3);
+                }
+              } catch {
+                // Prefix-listing deletion still removes any cached PDFs for this reportId.
+              }
+              await deleteCachedReportPdfsV3(blobStore, reportId, { reportDigest });
+              await blobStore.delete(key);
+              removed += 1;
+            } catch {
+              // Leave unindexed JSON in place so a later pass retries deletion cleanly.
+            }
+          }
+          if (!listed.cursor || listed.keys.length === 0) break;
+          cursor = listed.cursor;
+        }
+      }
+    }
+
     return removed;
   }
 }

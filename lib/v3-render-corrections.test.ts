@@ -682,7 +682,7 @@ test("upgrading an affected corpus report updates public JSON, canonical index d
   const oldPrimaryJson = JSON.stringify(oldReport);
   const oldStaleDigest = "1".repeat(64);
   const oldV4PdfKey = pdfBlobKeyV3(affectedId, undefined, "v4");
-  const currentPdfKey = pdfBlobKeyV3(affectedId);
+  const currentPdfKey = pdfBlobKeyV3(affectedId, undefined, PDF_RENDERER_VERSION_V3, canonicalDigest);
   assert.notEqual(currentPdfKey, oldV4PdfKey, "corrected PDFs must use a renderer cache version newer than v4");
   const oldPdfBytes = new Uint8Array(Buffer.from("%PDF-1.7\nOLD_UNCLEAN_V4_CACHED_PDF\n"));
 
@@ -854,7 +854,7 @@ test("PDF cache key includes renderer version so stale pre-fix cached PDFs are n
   const report = makeLegacyStoredReportV3();
   const store = createFsBlobStoreV3(dir);
   const oldKey = `v3/pdfs/${report.reportId}.pdf`;
-  const currentKey = pdfBlobKeyV3(report.reportId);
+  const currentKey = pdfBlobKeyV3(report.reportId, undefined, PDF_RENDERER_VERSION_V3, reportV3Digest(report));
   assert.notEqual(currentKey, oldKey, "pdfBlobKeyV3 must include a renderer version token");
 
   await store.putBinary(oldKey, new Uint8Array(Buffer.from("%PDF-1.4\nSTALE_SCORE_75")), "application/pdf");

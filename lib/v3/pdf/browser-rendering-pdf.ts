@@ -28,7 +28,7 @@ import {
   isConsentClickTimeUnavailableV3,
   type ScanReportV3
 } from "../schema";
-import { pdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
+import { reportPdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
 
 export type CloudflareBrowserRenderingConfig = {
   accountId: string;
@@ -287,7 +287,7 @@ export async function renderReportV3Pdf(
   report: ScanReportV3,
   options: RenderPdfOptionsV3 = {}
 ): Promise<RenderPdfResultV3> {
-  const cacheKey = pdfBlobKeyV3(report.reportId);
+  const cacheKey = reportPdfBlobKeyV3(report);
 
   if (options.cacheStore) {
     const cached = await options.cacheStore.getBinary(cacheKey);

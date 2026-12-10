@@ -49,6 +49,7 @@ import {
   loadReportV3,
   pdfBlobKeyV3,
   reportBlobKeyV3,
+  reportPdfBlobKeyV3,
   saveReportV3,
   type BlobStoreV3
 } from "./v3/storage/blob-store";
@@ -3684,6 +3685,189 @@ test("an explicitly expired bundled corpus report stays unreadable through pruni
     assert.deepEqual(await store.getSiteHistory(seed.report.canonicalDomain, 25, nowAfterIso), []);
   } finally {
     sqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("failed PDF deletion preserves durable retry state until a later prune pass removes every object", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-pdf-delete-retry-"));
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    const backing = createFsBlobStoreV3(dir);
+    const expiring = makeReport({
+      reportId: "20261110-f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1",
+      canonicalDomain: "pdf-retry.example",
+      scannedAt: "2026-11-10T10:00:00.000Z"
+    });
+    const r2Key = await saveReportV3(backing, expiring);
+    const currentPdfKey = reportPdfBlobKeyV3(expiring);
+    await backing.putBinary(currentPdfKey, new Uint8Array(Buffer.from("%PDF-1.7\nCURRENT\n")), "application/pdf");
+    await store.indexReport(expiring, {
+      r2Key,
+      visibility: "unlisted",
+      expiresAt: "2026-11-17T10:00:00.000Z"
+    });
+
+    // Transient failure on the current PDF alone must keep the index row and report 0 removed.
+    let failCurrentPdf = true;
+    const flakyStore: BlobStoreV3 = {
+      putJson: (k, b) => backing.putJson(k, b),
+      getJson: (k) => backing.getJson(k),
+      putBinary: (k, b, c) => backing.putBinary(k, b, c),
+      getBinary: (k) => backing.getBinary(k),
+      listKeys: (p, o) => backing.listKeys!(p, o),
+      delete: async (key) => {
+        if (failCurrentPdf && key === currentPdfKey) {
+          throw new Error("simulated R2 503 deleting current PDF");
+        }
+        return backing.delete(key);
+      }
+    };
+
+    const firstPass = await store.pruneExpiredReports(flakyStore, "2026-11-25T12:00:00.000Z");
+    assert.equal(firstPass, 0, "transient PDF deletion failure must not report the record removed");
+    assert.ok(await store.getReportMeta(expiring.reportId), "index row must stay as durable retry state");
+    assert.ok(await backing.getBinary(currentPdfKey), "failed PDF bytes remain until retry");
+
+    // Subsequent healthy pass removes every object and deletes the index row.
+    failCurrentPdf = false;
+    const secondPass = await store.pruneExpiredReports(flakyStore, "2026-11-25T12:05:00.000Z");
+    assert.equal(secondPass, 1, "healthy retry pass must finish removing the expired report");
+    assert.equal(await store.getReportMeta(expiring.reportId), null);
+    assert.equal(await backing.getJson(r2Key), null);
+    assert.equal(await backing.getBinary(currentPdfKey), null);
+  } finally {
+    close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("replacing an ephemeral SQLite index still physically deletes expired shared JSON and PDF blobs", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-ephemeral-sweep-"));
+  const sharedBlobs = createFsBlobStoreV3(path.join(dir, "shared-blobs"));
+  const index1 = await openNodeSqliteReportIndex(":memory:");
+  const index2 = await openNodeSqliteReportIndex(":memory:");
+  try {
+    const expiredUnlisted = makeReport({
+      reportId: "20261110-e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+      canonicalDomain: "ephemeral-expired.example",
+      scannedAt: "2026-11-10T10:00:00.000Z"
+    });
+    const liveUnlisted = makeReport({
+      reportId: "20261123-e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+      canonicalDomain: "ephemeral-live.example",
+      scannedAt: "2026-11-23T10:00:00.000Z"
+    });
+
+    const expKey = await saveReportV3(sharedBlobs, expiredUnlisted);
+    const expPdfKey = reportPdfBlobKeyV3(expiredUnlisted);
+    await sharedBlobs.putBinary(expPdfKey, new Uint8Array(Buffer.from("%PDF-1.7\nEXP\n")), "application/pdf");
+    await index1.store.indexReport(expiredUnlisted, {
+      r2Key: expKey,
+      visibility: "unlisted",
+      expiresAt: "2026-11-17T10:00:00.000Z"
+    });
+
+    const liveKey = await saveReportV3(sharedBlobs, liveUnlisted);
+    const livePdfKey = reportPdfBlobKeyV3(liveUnlisted);
+    await sharedBlobs.putBinary(livePdfKey, new Uint8Array(Buffer.from("%PDF-1.7\nLIVE\n")), "application/pdf");
+    await index1.store.indexReport(liveUnlisted, {
+      r2Key: liveKey,
+      visibility: "unlisted",
+      expiresAt: "2026-11-30T10:00:00.000Z"
+    });
+
+    // Replace ephemeral index1 with fresh empty index2 and advance past expiredUnlisted's 7-day window.
+    const nowIso = "2026-11-25T12:00:00.000Z";
+    assert.equal(await index2.store.getReportMeta(expiredUnlisted.reportId), null);
+    assert.equal(await index2.store.pruneExpiredReports(sharedBlobs, nowIso), 1);
+
+    assert.equal(await sharedBlobs.getJson(expKey), null, "expired unindexed JSON must be physically deleted");
+    assert.equal(await sharedBlobs.getBinary(expPdfKey), null, "expired unindexed PDF must be physically deleted");
+    assert.ok(await sharedBlobs.getJson(liveKey), "unexpired unindexed JSON must remain intact");
+    assert.ok(await sharedBlobs.getBinary(livePdfKey), "unexpired unindexed PDF must remain intact");
+
+    // Also verify S3 R2 ListObjectsV2 XML adapter round-trips listKeys pagination cleanly.
+    const s3Objects = new Map<string, Uint8Array>([
+      [liveKey, new TextEncoder().encode(JSON.stringify(liveUnlisted))],
+      [livePdfKey, new TextEncoder().encode("%PDF-1.7\nLIVE\n")]
+    ]);
+    const s3Store = createS3R2BlobStoreV3({
+      endpoint: "https://r2.invalid",
+      bucket: "test-bucket",
+      accessKeyId: "ak",
+      secretAccessKey: "sk",
+      fetchImpl: async (input) => {
+        const reqUrl = new URL(typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url);
+        if (reqUrl.searchParams.get("list-type") === "2") {
+          const prefix = reqUrl.searchParams.get("prefix") ?? "";
+          const keys = [...s3Objects.keys()].filter((k) => k.startsWith(prefix)).sort();
+          const xml =
+            `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult>` +
+            keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join("") +
+            `<IsTruncated>false</IsTruncated></ListBucketResult>`;
+          return new Response(xml, { status: 200, headers: { "content-type": "application/xml" } });
+        }
+        return new Response(null, { status: 404 });
+      }
+    });
+    const listed = await s3Store.listKeys!("v3/reports/");
+    assert.deepEqual(listed.keys, [liveKey]);
+  } finally {
+    index1.close();
+    index2.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a changed report digest under an existing ID invalidates cached PDFs even with an empty local index and unchanged renderer version", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-pdf-digest-invalidate-"));
+  const cacheStore = createFsBlobStoreV3(dir);
+  try {
+    const reportId = "20261204-d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9d9";
+    const original = makeReport({
+      reportId,
+      canonicalDomain: "digest-pdf.example",
+      scannedAt: "2026-12-04T15:00:00.000Z",
+      thirdPartyDomains: 5
+    });
+    const corrected = makeReport({
+      reportId,
+      canonicalDomain: "digest-pdf.example",
+      scannedAt: "2026-12-04T15:00:00.000Z",
+      thirdPartyDomains: 3
+    });
+    assert.notEqual(reportV3Digest(original), reportV3Digest(corrected));
+
+    // Seed persistent PDF cache with both the old digest-bound key and legacy undigested key.
+    const oldMarker = new Uint8Array(Buffer.from("%PDF-1.7\nOLD_DIGEST_MARKER\n"));
+    const newMarker = new Uint8Array(Buffer.from("%PDF-1.7\nNEW_DIGEST_MARKER\n"));
+    await cacheStore.putBinary(reportPdfBlobKeyV3(original), oldMarker, "application/pdf");
+    await cacheStore.putBinary(pdfBlobKeyV3(reportId), oldMarker, "application/pdf");
+
+    let renderCalls = 0;
+    const rendered = await renderReportV3Pdf(corrected, {
+      cacheStore,
+      localHtmlToPdf: async () => {
+        renderCalls += 1;
+        return newMarker;
+      }
+    });
+    assert.equal(renderCalls, 1, "changed report digest must miss stale cached PDFs");
+    assert.equal(rendered.source, "local-fallback");
+    assert.deepEqual(rendered.pdf, newMarker);
+
+    const repeat = await renderReportV3Pdf(corrected, {
+      cacheStore,
+      localHtmlToPdf: async () => {
+        renderCalls += 1;
+        return new Uint8Array(Buffer.from("%PDF-1.7\nUNEXPECTED\n"));
+      }
+    });
+    assert.equal(renderCalls, 1, "repeat request for corrected digest must hit the new cache entry");
+    assert.equal(repeat.source, "r2-cache");
+    assert.deepEqual(repeat.pdf, newMarker);
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
