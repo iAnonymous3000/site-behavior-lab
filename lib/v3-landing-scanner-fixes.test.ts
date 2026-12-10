@@ -781,8 +781,8 @@ const CONSENT_AND_TYPING_NOTICE =
 const CONSENT_AND_TYPING_DIFF_REASON =
   "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose consent verification and typing test rules have since changed.";
 
-test("the scanner steps to sbl-v3.2.0 and a sbl-v3.1.0 report withholds its consent verification and typing test", () => {
-  assert.equal(SCANNER_V3_VERSION, "sbl-v3.2.0");
+test("the scanner steps to sbl-v3.3.0 and a sbl-v3.1.0 report withholds its consent verification and typing test", () => {
+  assert.equal(SCANNER_V3_VERSION, "sbl-v3.3.0");
 
   const stored = makeConsentRulesReportV3("sbl-v3.1.0", "20261204-d8000000000000000000000000000001");
   const pub = toPublicScanReportV3(stored);

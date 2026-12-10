@@ -44,7 +44,7 @@ import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
 import { runScanArmV3, type SharedArmCachesV3 } from "./run-arm";
 import { buildComparisonDeltaV3, buildReportHighlightsV3, canCompareArmsV3 } from "./summary";
 
-export const SCANNER_V3_VERSION = "sbl-v3.2.0";
+export const SCANNER_V3_VERSION = "sbl-v3.3.0";
 
 export type ScanRequestV3 = {
   url: string;
