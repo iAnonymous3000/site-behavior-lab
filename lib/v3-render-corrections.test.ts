@@ -6,7 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import React from "react";
-import { evaluateFailOnRulesV3, formatDiffMarkdownV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
+import { evaluateFailOnRulesV3, formatDiffMarkdownV3, formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { formatInvalidFailOnRulesStderrV3, runSblCli } from "./v3/cli/index";
 import { diffToSarifV3, OLDER_SCANNER_RULE_DESCRIPTION_V3, reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
@@ -373,7 +373,8 @@ test("the report routes, page and watch diff serve a report with no index row un
 // removed score fields, and each must still match its manifest entry so cold
 // starts hydrate it.
 async function verifyCommittedSeedDirV3(seedDir: string): Promise<string[]> {
-  const manifest = JSON.parse(await readFile(path.join(seedDir, "manifest.json"), "utf8")) as {
+  const manifestText = await readFile(path.join(seedDir, "manifest.json"), "utf8");
+  const manifest = JSON.parse(manifestText) as {
     schemaVersion: number;
     reports: {
       reportId: string;
@@ -446,6 +447,14 @@ async function verifyCommittedSeedDirV3(seedDir: string): Promise<string[]> {
     if (validateScanReportV3(report).length > 0) problems.push(`${entry.file}: schema`);
     if (canonicalJsonV3(report) !== canonicalJsonV3(redactScanReportV3(report))) {
       problems.push(`${entry.file}: not a redaction fixed point`);
+    }
+    const projectedText = JSON.stringify(toPublicScanReportV3(report));
+    if (projectedText !== text) {
+      problems.push(`${entry.file}: not a public-view fixed point (toPublicScanReportV3 mutates committed bytes)`);
+    }
+    const verifyVerdict = verifyReportV3Json(projectedText, { manifestJson: manifestText });
+    if (!verifyVerdict.ok || verifyVerdict.manifestMatched !== true) {
+      problems.push(`${entry.file}: projected public JSON fails sbl verify (${verifyVerdict.issues.join("; ")})`);
     }
     walk(report, entry.file);
     for (const highlight of report.highlights ?? []) {
@@ -5834,7 +5843,36 @@ test("committed seed guard refuses duplicate manifest entries and manifest scann
     `guard must refuse mismatched canonicalDomain, got ${JSON.stringify(domainProblems)}`
   );
 
-  // Restore scratch manifest and confirm clean pass.
+  // 4. A committed seed that diverges under toPublicScanReportV3 must be refused.
+  const firstEntry = originalManifest.reports[0] as { reportId: string; file: string; sha256: string; bytes: number };
+  const firstPath = path.join(scratchDir, firstEntry.file);
+  const originalFirstText = await readFile(firstPath, "utf8");
+  const driftedReport = JSON.parse(originalFirstText) as ScanReportV3;
+  driftedReport.leadArm.summary.distinctParentOrgs += 99;
+  const driftedText = JSON.stringify(driftedReport);
+  await writeFile(firstPath, driftedText, "utf8");
+  const driftedManifest = {
+    ...originalManifest,
+    reports: originalManifest.reports.map((entry, idx) =>
+      idx === 0
+        ? {
+            ...entry,
+            sha256: createHash("sha256").update(driftedText, "utf8").digest("hex"),
+            bytes: Buffer.byteLength(driftedText, "utf8"),
+            reportDigest: reportV3Digest(driftedReport)
+          }
+        : entry
+    )
+  };
+  await writeFile(manifestPath, JSON.stringify(driftedManifest, null, 2), "utf8");
+  const driftProblems = await verifyCommittedSeedDirV3(scratchDir);
+  assert.ok(
+    driftProblems.some((p) => /public-view fixed point/i.test(p)),
+    `guard must refuse a committed seed mutated by toPublicScanReportV3, got ${JSON.stringify(driftProblems)}`
+  );
+
+  // Restore scratch files and confirm clean pass.
+  await writeFile(firstPath, originalFirstText, "utf8");
   await writeFile(manifestPath, originalManifestText, "utf8");
   assert.deepEqual(await verifyCommittedSeedDirV3(scratchDir), []);
 });

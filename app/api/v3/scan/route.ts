@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { assertScanAccess } from "@/lib/access-control";
 import { assertJsonContentType, readRequestBodyWithinLimit, scanTokenCost } from "@/lib/edge-scan-gate";
-import { PublicScanError, publicErrorBody, publicErrorHeaders, toPublicError } from "@/lib/public-errors";
+import { PublicFacingError, PublicScanError, publicErrorBody, publicErrorHeaders, toPublicError } from "@/lib/public-errors";
 import {
   acquireScanSlot,
   assertRateLimit,
@@ -41,6 +41,7 @@ export async function POST(request: Request): Promise<Response> {
 
 async function handleScanV3(request: Request): Promise<Response> {
   let releaseSlot: (() => void) | null = null;
+  let stage: "parse" | "rate-limit" | "context" | "scan" | "persist" = "parse";
   try {
     assertScanAccess(request);
     assertJsonContentType(request.headers);
@@ -109,6 +110,7 @@ async function handleScanV3(request: Request): Promise<Response> {
       throw new PublicScanError(tooManyV3ComparisonsMessage(maxComparisons), 400, "request-rejected");
     }
 
+    stage = "rate-limit";
     const clientKey = clientKeyFromRequest(request);
     const rateCost = scanTokenCost({ comparisons, gpcEnabled, shieldsMode, consentMode });
     assertRateLimit(clientKey, Date.now(), rateCost);
@@ -127,7 +129,9 @@ async function handleScanV3(request: Request): Promise<Response> {
       acquisition: "live-api"
     };
 
+    stage = "context";
     const ctx = await getV3RuntimeContext();
+    stage = "scan";
     const { report: dispatchedReport, backend } = await dispatchScanV3(scanRequest, {
       region,
       upstreams: ctx.regionalUpstreams,
@@ -143,6 +147,7 @@ async function handleScanV3(request: Request): Promise<Response> {
         ? { ...dispatchedReport, reportId: `${ymd}-${randomBytes(16).toString("hex")}` }
         : dispatchedReport;
 
+    stage = "persist";
     const expiresAt =
       visibility === "corpus" ? null : new Date(Date.now() + V3_REPORT_RETENTION_MS).toISOString();
     await persistFreshReportV3(ctx, report, { visibility, expiresAt });
@@ -161,6 +166,18 @@ async function handleScanV3(request: Request): Promise<Response> {
       { headers: { "x-content-type-options": "nosniff" } }
     );
   } catch (error) {
+    if (!(error instanceof PublicFacingError)) {
+      const errObj = error instanceof Error ? error : null;
+      const errCode =
+        error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string"
+          ? (error as { code: string }).code
+          : undefined;
+      console.error("[v3/scan] unexpected failure", {
+        stage,
+        name: errObj?.name ?? typeof error,
+        ...(errCode ? { code: errCode } : {})
+      });
+    }
     const publicError = toPublicError(error);
     const headers: Record<string, string> = { ...publicErrorHeaders(publicError) };
     if (!headers["Retry-After"]) {

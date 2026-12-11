@@ -650,8 +650,8 @@ async function main() {
 
     const firstReport = manifest.reports[0];
     if (typeof firstReport.headline !== "string" || !firstReport.headline) fail("manifest report lacks its canonical headline");
-    await assertStaticSeoContract(manifest, firstReport, corrections);
-    pass("static canonicals, social URLs, indexability, and sitemap dates satisfy the SEO contract");
+    await assertStaticSeoContract(manifest, firstReport, corrections, baseUrl);
+    pass("static canonicals, social URLs, 404 metadata, v3 manifest files, indexability, and sitemap dates satisfy the SEO contract");
     await page.getByLabel("Search reports").fill(firstReport.domain);
     const matchingDomainCount = manifest.reports.filter((report) => searchableReportText(report).includes(firstReport.domain.toLowerCase())).length;
     await expectCardCount(page, Math.min(archivePageSize, matchingDomainCount));
@@ -1459,7 +1459,7 @@ async function assertStaticExportSize() {
   );
 }
 
-async function assertStaticSeoContract(manifest, firstReport, corrections) {
+async function assertStaticSeoContract(manifest, firstReport, corrections, baseUrl) {
   const isSuppressed = id => reportCorrectionSuppressesIndexing(corrections, id);
   const configuredOrigin = process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL?.trim();
   if (!configuredOrigin) fail("static SEO contract requires NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL");
@@ -1564,6 +1564,51 @@ async function assertStaticSeoContract(manifest, firstReport, corrections) {
   for (const match of sitemapXml.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)) {
     const timestamp = Date.parse(match[1]);
     if (!Number.isFinite(timestamp) || timestamp > now) fail(`sitemap contains an invalid or future lastmod: ${match[1]}`);
+  }
+
+  // 404 page metadata must emit exactly one `noindex` robots tag, zero canonical link,
+  // and its own Twitter card title instead of inheriting the home page.
+  const notFoundHtml = await readFile(path.join(outDir, "404.html"), "utf8");
+  const notFoundRobots = [...notFoundHtml.matchAll(/<meta name="robots" content="([^"]*)"/g)].map((m) => m[1]);
+  if (notFoundRobots.length !== 1 || notFoundRobots[0] !== "noindex") {
+    fail(`404.html must emit exactly one robots="noindex" meta tag, found ${JSON.stringify(notFoundRobots)}`);
+  }
+  if (/<link rel="canonical"\b/i.test(notFoundHtml)) {
+    fail("404.html must not emit a canonical link");
+  }
+  const notFoundTwitterTitle = metaContent(notFoundHtml, "name", "twitter:title");
+  if (notFoundTwitterTitle !== "Report or page not available · Site Behavior Lab") {
+    fail(`404.html twitter:title drifted: ${JSON.stringify(notFoundTwitterTitle)}`);
+  }
+
+  // Every v3 manifest entry served from static Pages must resolve with HTTP 200
+  // and match its declared sha256 and byte length byte-for-byte.
+  const { response: v3ManifestResponse, value: v3Manifest } = await fetchJsonResource(
+    `${baseUrl}/v3/manifest.json`,
+    undefined,
+    "static /v3/manifest.json",
+    1024 * 1024
+  );
+  if (v3ManifestResponse.status !== 200) {
+    fail(`/v3/manifest.json answered ${v3ManifestResponse.status}; expected 200`);
+  }
+  if (!Array.isArray(v3Manifest?.reports) || v3Manifest.reports.length === 0) {
+    fail("/v3/manifest.json listed no reports");
+  }
+  for (const entry of v3Manifest.reports) {
+    const { response: reportResponse, value: bytes } = await fetchBytesResource(
+      `${baseUrl}/v3/${entry.file}`,
+      undefined,
+      `static /v3/${entry.file}`,
+      32 * 1024 * 1024
+    );
+    if (reportResponse.status !== 200) {
+      fail(`/v3/${entry.file} answered ${reportResponse.status}; expected 200`);
+    }
+    const sha = createHash("sha256").update(bytes).digest("hex");
+    if (bytes.byteLength !== entry.bytes || sha !== entry.sha256) {
+      fail(`/v3/${entry.file} bytes/sha256 mismatched manifest (${bytes.byteLength}/${sha} vs ${entry.bytes}/${entry.sha256})`);
+    }
   }
 }
 
@@ -2758,13 +2803,14 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
   originalFallbackExact.finalUrl = "https://exact-original.example/";
   originalFallbackExact.leadArm.finalUrl = "https://exact-original.example/";
   originalFallbackExact.highlights = [];
-  const zeroTypingComparisons = Array.isArray(originalFallbackExact.comparisons)
-    ? originalFallbackExact.comparisons.filter((c) => c.keystrokeLeaksDelta === 0).length
-    : 0;
-  if (zeroTypingComparisons < 2) {
+  if (!Array.isArray(originalFallbackExact.comparisons) || originalFallbackExact.comparisons.length < 2) {
     fail(
-      `expected committed seed fixture to carry at least two stored keystrokeLeaksDelta === 0 entries for BOM original-fallback smoke, found ${zeroTypingComparisons}`
+      `expected committed seed fixture to carry at least two comparisons for BOM original-fallback smoke, found ${originalFallbackExact.comparisons?.length ?? 0}`
     );
+  }
+  // Simulate a historical pre-F06 file carrying stored `keystrokeLeaksDelta: 0` on skipped-typing comparisons.
+  for (const comp of originalFallbackExact.comparisons) {
+    comp.keystrokeLeaksDelta = 0;
   }
   const origBaseBytes = Buffer.byteLength(JSON.stringify(originalFallbackExact), "utf8");
   const origPadBytes = MAX_BYTES - UTF8_BOM.byteLength - origBaseBytes;

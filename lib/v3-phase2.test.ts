@@ -5979,3 +5979,26 @@ test("F03: pre-upgrade retained report outside the 18-seed manifest keeps filter
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("S3 R2 blob store retries transient 5xx and network blips across multiple attempts before failing", async () => {
+  let putAttempts = 0;
+  const r2 = createS3R2BlobStoreV3({
+    endpoint: "https://r2.invalid",
+    bucket: "test-bucket",
+    accessKeyId: "ak",
+    secretAccessKey: "sk",
+    fetchImpl: async () => {
+      putAttempts += 1;
+      if (putAttempts === 1) {
+        throw new TypeError("fetch failed");
+      }
+      if (putAttempts <= 3) {
+        return new Response("transient outage", { status: 503 });
+      }
+      return new Response(null, { status: 200 });
+    }
+  });
+
+  await r2.putJson("v3/reports/20261211-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json", JSON.stringify({ ok: true }));
+  assert.equal(putAttempts, 4, "R2 store must retry transient network + 503 blips up to 3 times (4 total attempts)");
+});

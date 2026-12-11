@@ -1168,11 +1168,13 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const websockets = collector.buildWebSockets();
     const serviceWorkers = collector.buildServiceWorkers();
     const resolvedWorkerReadout = await withEvalTimeout(
-      fingerprintWorkerInstaller.readout({
-        session: workerRealmSession,
-        witness: dedicatedWorkerWitness,
-        settleMs: WORKER_REALM_READOUT_SETTLE_MS
-      }),
+      fingerprintWorkerInstaller
+        .readout({
+          session: workerRealmSession,
+          witness: dedicatedWorkerWitness,
+          settleMs: WORKER_REALM_READOUT_SETTLE_MS
+        })
+        .catch(() => null),
       5_000,
       null
     );
@@ -1180,7 +1182,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       resolvedWorkerReadout === null
         ? null
         : await withEvalTimeout(
-            collectFingerprintObservationsWithCoverage(page.frames(), resolvedWorkerReadout),
+            collectFingerprintObservationsWithCoverage(page.frames(), resolvedWorkerReadout).catch(() => null),
             5_000,
             null
           );
@@ -1200,10 +1202,18 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       };
       const mainFrame = page.mainFrame();
       const childFrames = page.frames().filter((f) => f !== mainFrame);
-      const mainFp = await withEvalTimeout(collectFingerprintObservationsWithCoverage([mainFrame]), 2_000, null);
+      const mainFp = await withEvalTimeout(
+        collectFingerprintObservationsWithCoverage([mainFrame]).catch(() => null),
+        2_000,
+        null
+      );
       if (mainFp) recordRealmKinds(mainFp.observations.detections, "main");
       if (childFrames.length > 0) {
-        const iframeFp = await withEvalTimeout(collectFingerprintObservationsWithCoverage(childFrames), 2_000, null);
+        const iframeFp = await withEvalTimeout(
+          collectFingerprintObservationsWithCoverage(childFrames).catch(() => null),
+          2_000,
+          null
+        );
         if (iframeFp) recordRealmKinds(iframeFp.observations.detections, "iframe");
       }
       const dedicatedCount = resolvedWorkerReadout.diagnostics.readable;
@@ -1241,7 +1251,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         let distinct = 0;
         let allEvaluated = true;
         for (const frame of page.frames()) {
-          const frameFp = await withEvalTimeout(collectFingerprintObservationsWithCoverage([frame]), 1_000, null);
+          const frameFp = await withEvalTimeout(
+            collectFingerprintObservationsWithCoverage([frame]).catch(() => null),
+            1_000,
+            null
+          );
           if (!frameFp) {
             allEvaluated = false;
             continue;
@@ -2255,15 +2269,28 @@ function wrapSharedCnameResolver(
 }
 
 function withEvalTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([
-    promise.finally(() => {
-      if (timer) clearTimeout(timer);
-    }),
-    new Promise<T>((resolve) => {
-      timer = setTimeout(() => resolve(fallback), ms);
-    })
-  ]);
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(fallback);
+    }, ms);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      }
+    );
+  });
 }
 
 function sleep(ms: number): Promise<void> {

@@ -750,7 +750,9 @@ test("the 404 page carries its own metadata instead of inheriting the home page'
   const notFound = source("app/not-found.tsx");
   assert.match(notFound, /export const metadata: Metadata = \{/);
   assert.match(notFound, /title: "Report or page not available"/);
-  assert.match(notFound, /robots: \{ index: false/);
+  assert.match(notFound, /robots: null/);
+  assert.match(notFound, /alternates: \{ canonical: null \}/);
+  assert.match(notFound, /twitter: \{[\s\S]*title: "Report or page not available · Site Behavior Lab"/);
 });
 
 test("the share retention a reader is told comes from the store's own defaults", () => {

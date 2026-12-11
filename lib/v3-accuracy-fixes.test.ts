@@ -4540,25 +4540,29 @@ test("F03: ownership counts exclude filter-list and list-only CNAME domain place
   assert.equal(summary.distinctEntities, 3, "filter-list and list-only CNAME domains stay visible in entities");
   assert.equal(summary.distinctParentOrgs, 1, "only Alphabet is an identified corporate owner");
 
-  // Verify projection against committed Guardian and WebMD seeds removes domain placeholders from distinctParentOrgs.
+  // Verify committed Guardian and WebMD seeds already match toPublicScanReportV3 (37 identified corporate groups)
+  // AND that a legacy pre-F03 stored clone carrying inflated domain placeholders still projects down to 37.
   const manifest = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3/manifest.json"), "utf8")) as {
     reports: Array<{ canonicalDomain: string; file: string }>;
   };
   const guardianEntry = manifest.reports.find((r) => r.canonicalDomain === "theguardian.com");
   const webmdEntry = manifest.reports.find((r) => r.canonicalDomain === "webmd.com");
   assert.ok(guardianEntry && webmdEntry);
-  const guardianRaw = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", guardianEntry.file), "utf8")) as ScanReportV3;
-  const webmdRaw = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", webmdEntry.file), "utf8")) as ScanReportV3;
-  const guardianProjected = toPublicScanReportV3(guardianRaw);
-  const webmdProjected = toPublicScanReportV3(webmdRaw);
-  assert.ok(
-    guardianProjected.leadArm.summary.distinctParentOrgs < guardianRaw.leadArm.summary.distinctParentOrgs,
-    `expected Guardian projected corporate groups (${guardianProjected.leadArm.summary.distinctParentOrgs}) < raw (${guardianRaw.leadArm.summary.distinctParentOrgs})`
-  );
-  assert.ok(
-    webmdProjected.leadArm.summary.distinctParentOrgs < webmdRaw.leadArm.summary.distinctParentOrgs,
-    `expected WebMD projected corporate groups (${webmdProjected.leadArm.summary.distinctParentOrgs}) < raw (${webmdRaw.leadArm.summary.distinctParentOrgs})`
-  );
+  const guardianSeed = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", guardianEntry.file), "utf8")) as ScanReportV3;
+  const webmdSeed = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", webmdEntry.file), "utf8")) as ScanReportV3;
+  const guardianProjected = toPublicScanReportV3(guardianSeed);
+  const webmdProjected = toPublicScanReportV3(webmdSeed);
+  assert.equal(guardianSeed.leadArm.summary.distinctParentOrgs, 37);
+  assert.equal(guardianProjected.leadArm.summary.distinctParentOrgs, 37);
+  assert.equal(webmdSeed.leadArm.summary.distinctParentOrgs, 37);
+  assert.equal(webmdProjected.leadArm.summary.distinctParentOrgs, 37);
+
+  const legacyGuardian = structuredClone(guardianSeed);
+  legacyGuardian.leadArm.summary.distinctParentOrgs = 51;
+  const legacyWebmd = structuredClone(webmdSeed);
+  legacyWebmd.leadArm.summary.distinctParentOrgs = 57;
+  assert.equal(toPublicScanReportV3(legacyGuardian).leadArm.summary.distinctParentOrgs, 37);
+  assert.equal(toPublicScanReportV3(legacyWebmd).leadArm.summary.distinctParentOrgs, 37);
 });
 
 test("F04: unavailable or partial cookie reads never become exact zero in minimal-footprint highlights", () => {

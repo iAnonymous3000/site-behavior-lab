@@ -144,7 +144,7 @@ async function acquireSharedBrowser(): Promise<Browser> {
     sharedBrowserIdleTimer = null;
   }
   if (!sharedBrowserPromise) {
-    sharedBrowserPromise = (async () => {
+    const launchPromise = (async () => {
       const devtoolsPort = await reserveLoopbackPort();
       const browser = await chromium.launch({
         headless: true,
@@ -161,10 +161,18 @@ async function acquireSharedBrowser(): Promise<Browser> {
         ]
       });
       sharedBrowserDevtoolsPorts.set(browser, devtoolsPort);
+      browser.once("disconnected", () => {
+        if (sharedBrowserPromise === launchPromise) {
+          sharedBrowserPromise = null;
+        }
+      });
       return browser;
     })();
-    sharedBrowserPromise.catch(() => {
-      sharedBrowserPromise = null;
+    sharedBrowserPromise = launchPromise;
+    launchPromise.catch(() => {
+      if (sharedBrowserPromise === launchPromise) {
+        sharedBrowserPromise = null;
+      }
     });
   }
   const browser = await sharedBrowserPromise;
@@ -243,7 +251,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
 
   try {
     const adblockEngine = deps.adblockEngine !== undefined ? deps.adblockEngine : await getDetailedAdblockEngine();
-    const browser = deps.browser ?? (await acquireSharedBrowser());
+    let browser = deps.browser ?? (await acquireSharedBrowser());
 
     const leadConditions: ArmConditionsV3 = {
       device: request.device ?? "desktop",
@@ -311,43 +319,62 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
 
     // Run arms in bounded concurrency batches with Promise.allSettled so sibling
     // contexts always finish teardown cleanly before the proxy closes.
-    const armResults: Awaited<ReturnType<typeof runScanArmV3>>[] = [];
-    for (let i = 0; i < armSpecs.length; i += MAX_CONCURRENT_ARMS_PER_SCAN) {
-      const batch = armSpecs.slice(i, i + MAX_CONCURRENT_ARMS_PER_SCAN);
-      const settled = await Promise.allSettled(
-        batch.map((spec) =>
-          runScanArmV3({
-            armId: spec.armId,
-            label: spec.label,
-            axis: spec.axis,
-            targetUrl,
-            conditions: spec.conditions,
-            browser,
-            devtoolsPort: sharedBrowserDevtoolsPorts.get(browser),
-            adblockEngine,
-            proxyServer: proxy?.server,
-            allowLoopbackFixture: deps.allowLoopbackFixture === true,
-            locale: request.locale,
-            timezone: request.timezone,
-            navigationTimeoutMs: deps.navigationTimeoutMs,
-            passiveDwellMs: deps.passiveDwellMs,
-            scrollDwellMs: deps.scrollDwellMs,
-            inputDwellMs: deps.inputDwellMs,
-            armDeadlineMs: Math.max(
-              1,
-              Math.min(deps.armDeadlineMs ?? V3_ARM_DEADLINE_MS, wholeScanDeadlineAtMs - Date.now())
-            ),
-            maxRequests: deps.maxRequests,
-            signal: effectiveSignal,
-            resolveCnameChain: deps.resolveCnameChain,
-            sharedCaches
-          })
-        )
-      );
-      const firstRejected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
-      if (firstRejected) throw firstRejected.reason;
-      for (const r of settled) {
-        if (r.status === "fulfilled") armResults.push(r.value);
+    const runArmBatches = async (activeBrowser: Browser) => {
+      const results: Awaited<ReturnType<typeof runScanArmV3>>[] = [];
+      for (let i = 0; i < armSpecs.length; i += MAX_CONCURRENT_ARMS_PER_SCAN) {
+        const batch = armSpecs.slice(i, i + MAX_CONCURRENT_ARMS_PER_SCAN);
+        const settled = await Promise.allSettled(
+          batch.map((spec) =>
+            runScanArmV3({
+              armId: spec.armId,
+              label: spec.label,
+              axis: spec.axis,
+              targetUrl,
+              conditions: spec.conditions,
+              browser: activeBrowser,
+              devtoolsPort: sharedBrowserDevtoolsPorts.get(activeBrowser),
+              adblockEngine,
+              proxyServer: proxy?.server,
+              allowLoopbackFixture: deps.allowLoopbackFixture === true,
+              locale: request.locale,
+              timezone: request.timezone,
+              navigationTimeoutMs: deps.navigationTimeoutMs,
+              passiveDwellMs: deps.passiveDwellMs,
+              scrollDwellMs: deps.scrollDwellMs,
+              inputDwellMs: deps.inputDwellMs,
+              armDeadlineMs: Math.max(
+                1,
+                Math.min(deps.armDeadlineMs ?? V3_ARM_DEADLINE_MS, wholeScanDeadlineAtMs - Date.now())
+              ),
+              maxRequests: deps.maxRequests,
+              signal: effectiveSignal,
+              resolveCnameChain: deps.resolveCnameChain,
+              sharedCaches
+            })
+          )
+        );
+        const firstRejected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+        if (firstRejected) throw firstRejected.reason;
+        for (const r of settled) {
+          if (r.status === "fulfilled") results.push(r.value);
+        }
+      }
+      return results;
+    };
+
+    let armResults: Awaited<ReturnType<typeof runScanArmV3>>[];
+    try {
+      armResults = await runArmBatches(browser);
+    } catch (firstErr) {
+      // If the shared browser disconnected mid-scan (e.g. Chromium crashed or
+      // restarted in the container) and the caller/deadline has not aborted,
+      // relaunch once on a clean browser before failing the request.
+      if (!deps.browser && !effectiveSignal.aborted && !browser.isConnected()) {
+        sharedBrowserPromise = null;
+        browser = await acquireSharedBrowser();
+        armResults = await runArmBatches(browser);
+      } else {
+        throw firstErr;
       }
     }
 

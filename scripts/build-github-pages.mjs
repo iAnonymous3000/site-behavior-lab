@@ -57,12 +57,11 @@ const serverOnlyAppDirs = [
   path.join(rootDir, "app", "reports", "[id]", "print"),
   // Dynamic D1/R2-backed v3 report permalinks & site history routes require
   // the Node/Cloudflare runtime and stay excluded from static GitHub Pages.
+  // Committed `public/v3/reports/*.json` stay included alongside
+  // `public/v3/manifest.json` so every manifest path resolves with HTTP 200
+  // and verifies byte-for-byte with `sbl verify --manifest`.
   path.join(rootDir, "app", "v3", "reports"),
-  path.join(rootDir, "app", "v3", "sites"),
-  // Raw v3 seed report blobs (public/v3/reports/*.json) are read only by the
-  // container runtime; static Pages consumes the compact corpus-snapshot.json
-  // so excluding them avoids shipping ~15 MiB of unused JSON in out/.
-  path.join(rootDir, "public", "v3", "reports")
+  path.join(rootDir, "app", "v3", "sites")
 ];
 const runtimeReportRouteFiles = [
   path.join("app", "reports", "[id]", "page.tsx"),

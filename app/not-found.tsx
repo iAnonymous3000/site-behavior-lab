@@ -5,15 +5,23 @@ import { staticAssetPath } from "./client-runtime";
 import { SiteChrome } from "./_components/site-chrome";
 
 // Without this the 404 inherits the root layout, so a dead report permalink produced a
-// tab title, bookmark, history entry, and social card that all claimed to be the scanner
-// home page while the body said the report was missing. Report links are the product's
-// main shared artifact, so expired ones are routine rather than an edge case.
+// tab title, bookmark, history entry, canonical link, and social card that all claimed
+// to be the scanner home page while the body said the report was missing. Next.js
+// always injects `<meta name="robots" content="noindex"/>` for the not-found route, so
+// `robots: null` clears the root layout's `index, follow` without emitting a second
+// conflicting robots tag, and `alternates: { canonical: null }` drops the home canonical.
 export const metadata: Metadata = {
   title: "Report or page not available",
   description:
     "This link is incomplete, expired, or points to a report that was not published. Browse the retained public evidence library instead.",
-  robots: { index: false, follow: true },
+  robots: null,
+  alternates: { canonical: null },
   openGraph: {
+    title: "Report or page not available · Site Behavior Lab",
+    description: "This link is incomplete, expired, or points to a report that was not published."
+  },
+  twitter: {
+    card: "summary_large_image",
     title: "Report or page not available · Site Behavior Lab",
     description: "This link is incomplete, expired, or points to a report that was not published."
   }
