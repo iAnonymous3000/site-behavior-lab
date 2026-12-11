@@ -6,6 +6,7 @@ import { SiteHistoryViewV3 } from "@/app/_components/v3/SiteHistoryViewV3";
 import styles from "@/app/v3/v3.module.css";
 import { siteBaseUrl, siteUrl } from "@/lib/site-url";
 import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
+import { isSiteDomainV3 } from "@/lib/v3/schema";
 import "@/app/_design/fonts.css";
 import "@/app/_design/tokens.css";
 import "@/app/_design/base.css";
@@ -22,10 +23,7 @@ function safeDecodeDomain(raw: string): string | null {
     return null;
   }
   const normalized = decoded.trim().toLowerCase();
-  if (!normalized || normalized.length > 253 || !/^[a-z0-9.-]+$/.test(normalized) || !normalized.includes(".")) {
-    return null;
-  }
-  return normalized;
+  return isSiteDomainV3(normalized) ? normalized : null;
 }
 
 export async function generateMetadata(context: {
@@ -59,9 +57,10 @@ export default async function V3SiteHistoryPage(context: {
   if (!normalized) notFound();
 
   const ctx = await getV3RuntimeContext();
+  const now = new Date().toISOString();
   const [history, totalHistoryCount] = await Promise.all([
-    ctx.reportIndex.getSiteHistory(normalized, 30),
-    ctx.reportIndex.countSiteHistory(normalized)
+    ctx.reportIndex.getSiteHistory(normalized, 30, now),
+    ctx.reportIndex.countSiteHistory(normalized, now)
   ]);
 
   return (
@@ -76,7 +75,7 @@ export default async function V3SiteHistoryPage(context: {
             <li aria-current="page">{normalized}</li>
           </ol>
         </nav>
-        <SiteHistoryViewV3 domain={normalized} history={history} totalHistoryCount={totalHistoryCount} />
+        <SiteHistoryViewV3 key={normalized} domain={normalized} history={history} totalHistoryCount={totalHistoryCount} />
       </div>
     </SiteChrome>
   );

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
 import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
-import type { ServiceCategoryV3 } from "@/lib/v3/schema";
+import { isSiteDomainV3, type ServiceCategoryV3 } from "@/lib/v3/schema";
 import type { CorpusQueryFiltersV3 } from "@/lib/v3/storage/report-index";
 import { corsPreflight, withScanCors } from "../../cors";
 
@@ -60,15 +60,19 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
       return NextResponse.json({ ok: true, footprint });
     }
 
-    const domain = params.get("domain")?.trim().slice(0, 128);
-    if (domain) {
+    const domain = params.get("domain")?.trim().toLowerCase();
+    if (domain !== undefined) {
+      if (!isSiteDomainV3(domain)) {
+        return NextResponse.json({ ok: false, error: "Invalid site history domain." }, { status: 400 });
+      }
       const limit = parsePositiveInt(params.get("limit"), 25, 100);
       const offset = Math.max(0, parseOptionalInt(params.get("offset")) ?? 0);
+      const now = new Date().toISOString();
       const [history, total] = await Promise.all([
-        ctx.reportIndex.getSiteHistory(domain, limit, undefined, offset),
-        ctx.reportIndex.countSiteHistory(domain)
+        ctx.reportIndex.getSiteHistory(domain, limit, now, offset),
+        ctx.reportIndex.countSiteHistory(domain, now)
       ]);
-      return NextResponse.json({ ok: true, domain: domain.toLowerCase(), history, total });
+      return NextResponse.json({ ok: true, domain, history, total });
     }
 
     const rawCategory = params.get("category")?.trim();

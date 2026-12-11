@@ -4,6 +4,7 @@ import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import type { TemporalReportDiffV3 } from "./v3/schema";
 import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { mountWithHooksV3 } from "./v3-test-hooks";
+import { loadTsxModule } from "./v3-test-render";
 
 // The site history page computes its comparison in an effect, so a static
 // render never sees what a reader sees after choosing another pair. These
@@ -32,9 +33,10 @@ function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-function mountHistory() {
+function mountHistory(totalHistoryCount = 3) {
   return mountWithHooksV3("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
     domain: "shop.example",
+    totalHistoryCount,
     history: [
       makeIndexedRowV3({ reportId: ID_NEWEST, scannedAt: "2026-11-26T12:00:00.000Z" }),
       makeIndexedRowV3({ reportId: ID_MIDDLE, scannedAt: "2026-11-25T12:00:00.000Z" }),
@@ -53,7 +55,85 @@ async function showFirstPair(view: ReturnType<typeof mountHistory>): Promise<voi
   assert.equal(markup.includes(NOT_FOUND), false);
 }
 
+test("the corpus route looks up the entire history domain, never a truncated prefix", async () => {
+  const domain = ["a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(61)].join(".");
+  const lookups: string[] = [];
+  const route = loadTsxModule<{ GET(request: Request): Promise<Response> }>("app/api/v3/corpus/route.ts", {
+    "@/lib/scan-limits": { assertReportReadRateLimit() {}, clientKeyFromRequest() { return "local"; } },
+    "@/lib/v3/runtime/store-context": {
+      getV3RuntimeContext: async () => ({
+        reportIndex: {
+          getSiteHistory: async (name: string) => { lookups.push(name); return []; },
+          countSiteHistory: async (name: string) => { lookups.push(name); return 0; }
+        }
+      })
+    }
+  });
+  const request = (name: string) => new Request("https://scanner.example/api/v3/corpus?domain=" + name);
+  const response = await route.GET(request(domain.toUpperCase()));
+  assert.deepEqual(await response.json(), { ok: true, domain, history: [], total: 0 });
+  for (const invalid of [domain + "e", "", "%20"]) {
+    assert.equal((await route.GET(request(invalid))).status, 400);
+  }
+  assert.deepEqual(lookups, [domain, domain]);
+});
+
+test("history matches the stored domain case-insensitively, as the index does", async () => {
+  const diff = { ...pairDiff(ID_MIDDLE, ID_NEWEST), canonicalDomain: "Shop.Example" };
+  globalThis.fetch = async () => jsonResponse(200, { ok: true, diff });
+  const view = mountHistory();
+  const html = await view.waitFor((m) => !m.includes(COMPUTING), "mixed-case comparison");
+  assert.match(html, /Temporal Regression Diff/);
+  view.unmount();
+});
+
+test("a successful diff response must name the selected reports in the selected order and site", async () => {
+  for (const diff of [
+    pairDiff(ID_NEWEST, ID_MIDDLE),
+    pairDiff(ID_OLDEST, ID_NEWEST),
+    { ...pairDiff(ID_MIDDLE, ID_NEWEST), canonicalDomain: "other.example" }
+  ]) {
+    globalThis.fetch = async () => jsonResponse(200, { ok: true, diff });
+    const view = mountHistory();
+    const markup = await view.waitFor((m) => !m.includes(COMPUTING), "comparison result");
+    assert.ok(!markup.includes(DIFF_HEADING));
+    assert.match(markup, /does not match the selected snapshots/);
+    view.unmount();
+  }
+});
+
+test("a changed history page cannot silently duplicate rows, mix domains or trap the reader at one offset", async () => {
+  const next = makeIndexedRowV3({ reportId: "20261123-aaaa0000000000000000000000000004" });
+  const last = makeIndexedRowV3({ reportId: "20261122-aaaa0000000000000000000000000005" });
+  for (const [history, total] of [
+    [[makeIndexedRowV3({ reportId: ID_NEWEST }), next], 5],
+    [[next, next], 5],
+    [[{ ...next, reportId: 1 }, last], 5],
+    [[{ ...next, canonicalDomain: "other.example" }, last], 5],
+    [[next, last], 6],
+    [[], 5]
+  ]) {
+    globalThis.fetch = async (url) => String(url).includes("/corpus?")
+      ? jsonResponse(200, { ok: true, domain: "shop.example", history, total })
+      : jsonResponse(200, { ok: true, diff: pairDiff(ID_MIDDLE, ID_NEWEST) });
+    const view = mountHistory(5);
+    await showFirstPair(view);
+    const button = view.findElement((type) => type === "button");
+    (button.onClick as () => void)();
+    const markup = await view.waitFor((m) => !m.includes("Loading older"), "history page");
+    assert.match(markup, /[Rr]eload/);
+    assert.ok(!markup.includes(next.reportId));
+    assert.ok(markup.includes("showing 3"));
+    view.unmount();
+  }
+});
+
 for (const failure of [
+  {
+    name: "an incomplete comparison",
+    fail: async () => jsonResponse(200, { ok: true, diff: { previousReportId: ID_OLDEST, currentReportId: ID_NEWEST, canonicalDomain: "shop.example" } }),
+    message: "Could not compute temporal diff."
+  },
   {
     name: "an ok: false answer",
     fail: async () => jsonResponse(404, { ok: false, error: NOT_FOUND }),
@@ -87,6 +167,26 @@ for (const failure of [
     view.unmount();
   });
 }
+
+test("a late response cannot replace a newer selection even when the transport ignores cancellation", async () => {
+  let release!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve) => { release = resolve; });
+  let calls = 0;
+  globalThis.fetch = async () => ++calls === 2
+    ? delayed
+    : jsonResponse(200, { ok: true, diff: pairDiff(ID_MIDDLE, ID_NEWEST) });
+  const view = mountHistory();
+  await showFirstPair(view);
+  chooseBaseline(view, ID_MIDDLE, ID_OLDEST);
+  assert.ok(view.render().includes(COMPUTING));
+  chooseBaseline(view, ID_OLDEST, ID_MIDDLE);
+  await showFirstPair(view);
+  assert.equal(calls, 3);
+  release(jsonResponse(200, { ok: true, diff: pairDiff(ID_OLDEST, ID_NEWEST) }));
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(view.render().includes(DIFF_HEADING));
+  view.unmount();
+});
 
 test("choosing the same report for both sides while a comparison is in flight leaves no loading line", async () => {
   let release: (response: Response) => void = () => {};

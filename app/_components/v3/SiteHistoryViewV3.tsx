@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import { resolveV3ApiUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
-import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
+import { formatDeltaV3, formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
 import { formatDiffFamilyNameV3, type IndexedReportRowV3, type TemporalReportDiffV3 } from "@/lib/v3/schema";
 
 const V3_LOCATION = {
@@ -12,6 +12,11 @@ const V3_LOCATION = {
   scanApiBase: LIVE_SCAN_API_BASE,
   basePath: STATIC_BASE_PATH
 };
+
+type ComparisonResult = {
+  previousId: string;
+  currentId: string;
+} & ({ diff: TemporalReportDiffV3; error?: never } | { error: string; diff?: never });
 
 export function SiteHistoryViewV3({
   domain,
@@ -25,14 +30,24 @@ export function SiteHistoryViewV3({
   initialDiff?: TemporalReportDiffV3 | null;
 }) {
   const [loadedHistory, setLoadedHistory] = useState<IndexedReportRowV3[]>(history);
-  const [totalCount, setTotalCount] = useState<number>(Math.max(history.length, totalHistoryCount ?? history.length));
+  const totalCount = Math.max(history.length, totalHistoryCount ?? history.length);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [currentId, setCurrentId] = useState(history[0]?.reportId ?? "");
   const [previousId, setPreviousId] = useState(history[1]?.reportId ?? "");
-  const [diff, setDiff] = useState<TemporalReportDiffV3 | null>(initialDiff);
-  const [diffLoading, setDiffLoading] = useState(false);
-  const [diffError, setDiffError] = useState<string | null>(null);
+  // Bind results to the ordered selection during render. Effects run after paint.
+  const [result, setResult] = useState<ComparisonResult | null>(
+    initialDiff ? { previousId, currentId, diff: initialDiff } : null
+  );
+  const comparing = Boolean(previousId && currentId && previousId !== currentId);
+  const selected = comparing && result?.previousId === previousId && result.currentId === currentId ? result : null;
+  const diffLoading = comparing && !selected;
+  const received = selected?.diff;
+  const diff = received?.previousReportId === previousId && received.currentReportId === currentId &&
+    typeof received.canonicalDomain === "string" && received.canonicalDomain.toLowerCase() === domain ? received : null;
+  const diffError = received && !diff
+    ? "Insufficient evidence. This comparison does not match the selected snapshots."
+    : selected?.error;
 
   async function loadMoreSnapshots() {
     if (loadingMore || loadedHistory.length >= totalCount) return;
@@ -51,17 +66,26 @@ export function SiteHistoryViewV3({
       }
       const data = (await resp.json()) as {
         ok?: boolean;
+        domain?: string;
         history?: IndexedReportRowV3[];
         total?: number;
       };
-      const incoming = data.history ?? [];
-      setLoadedHistory((prev) => {
-        const seen = new Set(prev.map((row) => row.reportId));
-        return [...prev, ...incoming.filter((row) => !seen.has(row.reportId))];
-      });
-      if (typeof data.total === "number" && Number.isFinite(data.total)) {
-        setTotalCount(data.total);
+      // Offset pages can overlap or skip rows when the index changes. A new
+      // total or a repeated ID means we can no longer claim a complete list.
+      const seen = new Set(loadedHistory.map((row) => row.reportId));
+      if (
+        data.ok !== true || data.domain !== domain || data.total !== totalCount ||
+        !Array.isArray(data.history) || data.history.length !== Math.min(30, totalCount - loadedHistory.length) ||
+        data.history.some((row) => {
+          if (typeof row?.reportId !== "string" || !row.reportId || row.canonicalDomain !== domain || seen.has(row.reportId)) return true;
+          seen.add(row.reportId);
+          return false;
+        })
+      ) {
+        setLoadMoreError("The available snapshots changed or the page was incomplete. Reload the history to continue.");
+        return;
       }
+      setLoadedHistory([...loadedHistory, ...data.history]);
     } catch (err) {
       setLoadMoreError(err instanceof Error ? err.message : "Could not load older snapshots.");
     } finally {
@@ -70,43 +94,33 @@ export function SiteHistoryViewV3({
   }
 
   useEffect(() => {
-    if (!previousId || !currentId || previousId === currentId) {
-      setDiff(null);
-      setDiffLoading(false);
-      setDiffError(null);
-      return;
-    }
-    let cancelled = false;
+    setResult(null);
+    if (!previousId || !currentId || previousId === currentId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     async function loadDiff() {
-      // The diff on screen belongs to the previous pair; never show it under
-      // this pair's loading line or error.
-      setDiff(null);
-      setDiffLoading(true);
-      setDiffError(null);
       try {
         const resp = await fetch(
           resolveV3ApiUrl(
             `/api/v3/watches/diff?previous=${encodeURIComponent(previousId)}&current=${encodeURIComponent(currentId)}`,
             LIVE_SCAN_API_BASE
-          )
+          ),
+          { signal }
         );
         const data = (await resp.json()) as { ok?: boolean; diff?: TemporalReportDiffV3; error?: string };
-        if (cancelled) return;
-        if (!resp.ok || !data.ok || !data.diff) {
-          setDiffError(data.error ?? "Could not compute temporal diff.");
-          return;
+        if (signal.aborted) return;
+        if (!resp.ok || data.ok !== true || !data.diff?.comparability?.families || !data.diff.metrics) {
+          const message = typeof data.error === "string" && data.error;
+          setResult({ previousId, currentId, error: message || "Could not compute temporal diff." });
+        } else {
+          setResult({ previousId, currentId, diff: data.diff });
         }
-        setDiff(data.diff);
       } catch (err) {
-        if (!cancelled) setDiffError(err instanceof Error ? err.message : "Network error");
-      } finally {
-        if (!cancelled) setDiffLoading(false);
+        if (!signal.aborted) setResult({ previousId, currentId, error: err instanceof Error ? err.message : "Network error" });
       }
     }
     void loadDiff();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [previousId, currentId]);
 
   return (
@@ -153,7 +167,7 @@ export function SiteHistoryViewV3({
 
       {diffError && (
         <section className={styles.panel}>
-          <div className={`${styles.highlightItem} ${styles.hlCritical}`}>{diffError}</div>
+          <div className={`${styles.highlightItem} ${styles.hlCritical}`} role="alert">{diffError}</div>
         </section>
       )}
 
@@ -228,25 +242,25 @@ export function SiteHistoryViewV3({
             <div className={styles.kpiGrid} style={{ marginTop: 12 }}>
               <div className={styles.kpiCard}>
                 <div className={styles.kpiValue}>
-                  {diff.comparability.families.network?.status === "comparable"
-                    ? signed(diff.metrics.thirdPartyDomainsDelta)
-                    : "Not comparable"}
+                  {formatDeltaV3(diff.comparability.families.network?.status === "comparable"
+                    ? diff.metrics.thirdPartyDomainsDelta
+                    : null)}
                 </div>
                 <div className={styles.kpiLabel}>3P Domains Δ</div>
               </div>
               <div className={styles.kpiCard}>
                 <div className={styles.kpiValue}>
-                  {diff.comparability.families.network?.status === "comparable"
-                    ? signed(diff.metrics.thirdPartyRequestsDelta)
-                    : "Not comparable"}
+                  {formatDeltaV3(diff.comparability.families.network?.status === "comparable"
+                    ? diff.metrics.thirdPartyRequestsDelta
+                    : null)}
                 </div>
                 <div className={styles.kpiLabel}>3P Requests Δ</div>
               </div>
               <div className={styles.kpiCard}>
                 <div className={styles.kpiValue}>
-                  {diff.comparability.families.cookies?.status === "comparable"
-                    ? signed(diff.metrics.cookiesDelta)
-                    : "Not comparable"}
+                  {formatDeltaV3(diff.comparability.families.cookies?.status === "comparable"
+                    ? diff.metrics.cookiesDelta
+                    : null)}
                 </div>
                 <div className={styles.kpiLabel}>Cookies Δ</div>
               </div>
@@ -362,11 +376,6 @@ export function SiteHistoryViewV3({
       </section>
     </>
   );
-}
-
-function signed(n: number): string {
-  if (n === 0) return "no change";
-  return n > 0 ? `+${n}` : String(n);
 }
 
 function formatUtcTimestamp(iso: string): string {

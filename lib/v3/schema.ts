@@ -969,6 +969,11 @@ const VALID_CONSENT_CONSISTENCY_V3 = new Set<string>([
   "unavailable"
 ]);
 
+/** The same public site key is used by reports, history URLs and subsequent API pages. */
+export function isSiteDomainV3(value: string): boolean {
+  return /^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$/i.test(value) && value.includes(".");
+}
+
 /** Structural validator for ScanReportV3; returns an empty list on valid reports. */
 export function validateScanReportV3(value: unknown): string[] {
   const issues: string[] = [];
@@ -997,9 +1002,7 @@ export function validateScanReportV3(value: unknown): string[] {
     report.canonicalDomain === "::1";
   if (
     typeof report.canonicalDomain !== "string" ||
-    (!isLoopbackCanonicalDomain &&
-      (!/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])$/i.test(report.canonicalDomain) ||
-        !report.canonicalDomain.includes(".")))
+    (!isLoopbackCanonicalDomain && !isSiteDomainV3(report.canonicalDomain))
   ) {
     issues.push("canonicalDomain must be a valid domain");
   }
