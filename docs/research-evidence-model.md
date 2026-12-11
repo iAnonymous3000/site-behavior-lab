@@ -61,11 +61,14 @@ say `observed-difference` even when its descriptive effects align.
 
 ## Preregistered A/A repeatability studies
 
-The scanner-fidelity driver records every repeated attempt (including failures
-and censored runs) into a digest-bound attempt ledger with per-target metric
-spread, third-party-domain Jaccard, AB/BA order counts, and identity-drift
-exclusions (`scripts/scanner-fidelity-study-lib.mjs`). Those numbers are
-descriptive until a study declares acceptance thresholds BEFORE collecting.
+The historical process-local A/A driver (`scripts/aa-study-acquire.mjs`)
+records every repeated attempt, including failures and censored runs, in a
+digest-bound ledger. Its reader (`scripts/scanner-fidelity-study-lib.mjs`)
+tracks per-target metric spread, third-party-domain Jaccard, AB/BA order
+counts and identity-drift exclusions. Those numbers are descriptive until
+a study declares acceptance thresholds before collecting. The manual v3
+scanner-fidelity smoke produces separate operational diagnostics that cannot
+qualify an A/A study.
 
 `scripts/aa-study-lib.mjs` defines that contract. A preregistration fixes, in
 one committed v2 JSON declared before any scan: the exact study-local

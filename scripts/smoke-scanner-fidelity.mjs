@@ -1,45 +1,14 @@
 #!/usr/bin/env node
-// Scan real websites and assert INVARIANTS OF THE SCANNER.
-//
-// Every other test in this repository drives the scanner with a fixture, and a
-// fixture never has a ninety-character headline in its footer. That is exactly
-// how a link-label budget came to censor the detector evidence of two-thirds of
-// all scans, publish "this scan was cut short" over complete request logs, and
-// report a time budget that had not run out — none of which any unit test,
-// audit, or adversarial review caught, because none of them ever loaded a real
-// page.
-//
-// THE RULE THAT KEEPS THIS FROM BEING FLAKY: assert only what must hold no
-// matter what the sites do. Never assert a tracker count, a policy URL, or that
-// a particular site is clean; those change hourly and would make the gate lie
-// in both directions. Assert instead that the scanner does not contradict
-// itself, does not claim a budget it did not exhaust, and does not describe an
-// instrument's limit as a fact about the site. A site redesign must never turn
-// this red; a scanner regression always must.
-//
-// The invariants themselves live in scanner-fidelity-invariants.mjs, which is
-// version-aware across both wire generations (the v1 flat summary and the r2
-// run.summary.counts nesting) and also renders every report through the same
-// view/headline/findings/JSON-LD modules the site uses. This script only
-// drives the scans.
+// Opt-in live v3 smoke. Check properties of the instrument on real page
+// shapes, never a particular site's counts, consent choices or policy links.
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  attemptRecord,
-  attemptScanRequest,
-  readScannerFidelityResponse
-} from "./scanner-fidelity-response.mjs";
-import { ensureRenderBridge, evaluateScanBody } from "./scanner-fidelity-invariants.mjs";
-import {
-  boundedInteger,
-  buildAttemptLedger,
-  censoredFamilyTally,
-  sanitizeAttemptReason,
-  scannerFidelitySitesOf,
-  selectShard
-} from "./scanner-fidelity-study-lib.mjs";
+import { attemptRecord, attemptScanRequest, fidelityGate } from "./scanner-fidelity-response.mjs";
+import { boundedInteger, censoredFamilyTally, scannerFidelitySitesOf, selectShard } from "./scanner-fidelity-study-lib.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BASE = process.env.SCANNER_FIDELITY_BASE_URL?.trim() || "http://127.0.0.1:3000";
@@ -68,7 +37,6 @@ const MIN_REPEATABLE_TARGETS = boundedInteger(process.env.SCANNER_FIDELITY_MIN_R
   max: 1000,
   label: "SCANNER_FIDELITY_MIN_REPEATABLE_TARGETS"
 });
-const SCAN_TIMEOUT_MS = 180_000;
 const MODES = new Set(["single", "shields", "gpc", "consent"]);
 if (!MODES.has(MODE)) {
   throw new Error("SCANNER_FIDELITY_MODE must be single, shields, gpc, or consent.");
@@ -77,174 +45,72 @@ if (DEVICE !== "desktop" && DEVICE !== "mobile") {
   throw new Error("SCANNER_FIDELITY_DEVICE must be desktop or mobile.");
 }
 
-let failures = 0;
-let checks = 0;
-const pass = (message) => {
-  checks += 1;
-  console.log(`PASS ${message}`);
-};
-const fail = (message) => {
-  failures += 1;
-  console.log(`FAIL ${message}`);
-  console.log(`::error title=Scanner fidelity::${message}`);
-};
-
-
-async function scan(url) {
-  const payload = {
-    url,
-    device: DEVICE,
-    gpcEnabled: false,
-    consentMode: "observe"
-  };
-  if (MODE === "shields") payload.compareShields = true;
-  if (MODE === "gpc") payload.compareGpc = true;
-  if (MODE === "consent") payload.compareConsent = true;
-  const response = await fetch(`${BASE}/api/scan`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(SCAN_TIMEOUT_MS)
-  });
-  // Only a refusal whose declared cause is the target's is a skipped target.
-  // Every other refusal, and every throw, fails the run even when enough other
-  // targets answered to meet the ordinary coverage threshold.
-  return readScannerFidelityResponse(response, `scan ${url}`);
+if (!/^[a-f0-9]{40}$/.test(EXPECTED_BUILD_COMMIT)) {
+  throw new Error("Set SITE_BEHAVIOR_LAB_BUILD_COMMIT to the full expected scanner commit before scanning.");
 }
-
-const sitesPath = path.join(rootDir, SITES_FILE);
-const sitesBytes = readFileSync(sitesPath);
-const sitesFileDigest = createHash("sha256").update(sitesBytes).digest("hex");
-const measurementIdentityPath = path.join(
-  rootDir,
-  "research",
-  "measurement-candidate",
-  "measurement-identity.json"
-);
-const measurementIdentityDigest = existsSync(measurementIdentityPath)
-  ? createHash("sha256").update(readFileSync(measurementIdentityPath)).digest("hex")
-  : null;
-const config = JSON.parse(sitesBytes.toString("utf8"));
-const allSites = scannerFidelitySitesOf(config);
+const base = new URL(BASE);
+if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.pathname !== "/" || base.search || base.hash) {
+  throw new Error("SCANNER_FIDELITY_BASE_URL must be an HTTP(S) origin.");
+}
+const sitesBytes = readFileSync(path.resolve(rootDir, SITES_FILE));
+const allSites = scannerFidelitySitesOf(JSON.parse(sitesBytes.toString("utf8")));
 const sites = selectShard(allSites, SHARD_INDEX, SHARD_COUNT);
-const MIN_ANSWERING_TARGETS = Math.max(1, Math.ceil(sites.length * 0.6));
+if (!sites.length || new Set(sites.map(({ url }) => url)).size !== sites.length) {
+  throw new Error("The selected shard must contain distinct targets.");
+}
+if (MIN_REPEATABLE_TARGETS > sites.length || (MIN_REPEATABLE_TARGETS && REPETITIONS < 2)) {
+  throw new Error("The repeatable target threshold is impossible with this shard and repetition count.");
+}
+const output = OUTPUT_FILE && path.resolve(OUTPUT_FILE);
+if (output) {
+  const publicDir = realpathSync(path.join(rootDir, "public"));
+  const directory = realpathSync(path.dirname(output));
+  if (directory === publicDir || directory.startsWith(`${publicDir}${path.sep}`)) {
+    throw new Error("Scanner fidelity diagnostics must stay outside public/.");
+  }
+  if (existsSync(output)) throw new Error("Scanner fidelity diagnostics need a new file.");
+}
 
+if (process.env.SITE_BEHAVIOR_LAB_SCHEMA_DIST_READY !== "1") {
+  execFileSync(process.execPath, [path.join(rootDir, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.schema.json"], {
+    cwd: rootDir, stdio: "inherit"
+  });
+}
+const { scanFidelityV3 } = createRequire(import.meta.url)(path.join(rootDir, "dist", "schema", "lib", "scanner-fidelity-v3.js"));
 console.log(
-  `Scanner fidelity: ${sites.length}/${allSites.length} targets, shard ${SHARD_INDEX + 1}/${SHARD_COUNT}, ` +
-  `${REPETITIONS} repetition(s), mode=${MODE}, device=${DEVICE}, via ${BASE}\n`
+  `Scanner fidelity v3: ${sites.length}/${allSites.length} targets, shard ${SHARD_INDEX + 1}/${SHARD_COUNT}, ` +
+  `${REPETITIONS} repetition(s), mode=${MODE}, device=${DEVICE}, via ${base.origin}`
 );
-// Build the render bridge BEFORE scanning: if the site's own render modules
-// will not compile, that is a red gate, not a reason to silently check less.
-const bridge = ensureRenderBridge();
-const answeredTargets = new Set();
 const attempts = [];
-const collectionStartedAt = new Date().toISOString();
-
+const startedAt = new Date().toISOString();
 for (const site of sites) {
-  for (let repetition = 1; repetition <= REPETITIONS; repetition += 1) {
-    const result = await attemptScanRequest(() => scan(site.url));
-    if (result.kind === "refused") {
-      // The target refused us. Not a scanner defect, and not evidence of health.
-      const record = attemptRecord(site, repetition, result);
-      console.log(`SKIP ${site.url} repetition ${repetition}: ${sanitizeAttemptReason(record.reason)}`);
-      attempts.push(record);
-      continue;
-    }
-    if (result.kind === "scanner-failure") {
-      const record = attemptRecord(site, repetition, result);
-      // Not fail(): that counts invariant failures, and this run never
-      // reached the invariants. The ledger counts it as scannerFailedRuns.
-      const message = `${site.url} repetition ${repetition}: ${sanitizeAttemptReason(record.reason)}`;
-      console.log(`SCANNER FAIL ${message}`);
-      console.log(`::error title=Scanner fidelity::${message}`);
-      attempts.push(record);
-      continue;
-    }
-    answeredTargets.add(site.url);
-    const evaluation = evaluateScanBody(site.url, result.report, bridge);
-    for (const entry of evaluation.censoredDetail ?? []) {
-      console.log(
-        `  censored ${entry.tag} ${entry.family}: reasons ${entry.reasons.join(", ") || "-"}; losses ${entry.losses.join(", ") || "-"}` +
-          (entry.observerLines?.length ? `; observer lines ${entry.observerLines.join(", ")}` : "")
-      );
-    }
-    if (evaluation.failures.length === 0) {
-      pass(`${site.url} repetition ${repetition} (${site.shape})`);
-    } else {
-      for (const message of evaluation.failures) fail(message);
-    }
-    attempts.push(attemptRecord(site, repetition, result, evaluation));
+  for (let repetition = 1; repetition <= REPETITIONS; repetition++) {
+    const result = await attemptScanRequest(() => scanFidelityV3({
+      origin: base.origin, url: site.url, mode: MODE, device: DEVICE, expectedBuildCommit: EXPECTED_BUILD_COMMIT
+    }));
+    const record = attemptRecord(site, repetition, result);
+    attempts.push(record);
+    console.log(`${record.outcome} ${site.url} repetition ${repetition} ${record.reason ?? ""}`);
   }
 }
 
-const collectionCompletedAt = new Date().toISOString();
-const ledger = buildAttemptLedger({
-  createdAt: new Date().toISOString(),
-  collection: {
-    startedAt: collectionStartedAt,
-    completedAt: collectionCompletedAt
-  },
-  baseOrigin: new URL(BASE).origin,
-  sitesFile: SITES_FILE,
-  shardIndex: SHARD_INDEX,
-  shardCount: SHARD_COUNT,
-  conditions: {
-    mode: MODE,
-    device: DEVICE,
-    gpcEnabled: false,
-    consentMode: "observe"
-  },
-  provenance: {
-    expectedBuildCommit: EXPECTED_BUILD_COMMIT,
-    measurementIdentityDigest,
-    sitesFileDigest,
-    driverRuntime: {
-      nodeVersion: process.versions.node,
-      platform: process.platform,
-      architecture: process.arch
-    }
-  },
-  acceptanceThresholds: {
-    minimumAnsweringTargets: MIN_ANSWERING_TARGETS,
-    minimumRepeatableTargets: MIN_REPEATABLE_TARGETS
-  },
-  repetitions: REPETITIONS,
-  selectedTargets: sites.length,
-  attempts
-});
-
-console.log(
-  `\n${answeredTargets.size}/${sites.length} targets answered; ${checks} invariant-clean, ` +
-  `${failures} invariant failure(s), ${ledger.scannerFailedRuns} scanner failure(s); gate ${ledger.acceptance.outcome}`
-);
-// Tallied from the written ledger, one report per answered attempt, so the
-// numerator and answeredRuns share a unit: a comparison censored in both arms
-// is one report, not two.
-const censoredFamilyCounts = censoredFamilyTally(ledger);
-if (censoredFamilyCounts.length > 0) {
-  console.log("censoring observed (reported, not asserted; sites differ):");
-  for (const [family, count] of censoredFamilyCounts) {
-    console.log(`  ${count}/${ledger.answeredRuns} reports ${family}`);
-  }
+const gate = fidelityGate(attempts, sites.length, REPETITIONS, MIN_REPEATABLE_TARGETS);
+console.log(`${gate.answeredTargets}/${sites.length} targets answered, ${gate.repeatableTargets} eligible for repeats`);
+for (const [family, count] of censoredFamilyTally({ attempts })) {
+  console.log(`${count}/${gate.answeredRuns} reports with partial or unavailable ${family}`);
 }
-
-if (ledger.acceptance.outcome === "fail") {
-  for (const reason of ledger.acceptance.reasons) {
-    console.log(`GATE FAIL ${reason}`);
-    console.log(`::error title=Scanner fidelity gate::${reason}`);
-  }
+if (output) {
+  const diagnostics = {
+    kind: "scanner-fidelity-v3",
+    startedAt, completedAt: new Date().toISOString(),
+    origin: base.origin, expectedBuildCommit: EXPECTED_BUILD_COMMIT,
+    sitesFileDigest: createHash("sha256").update(sitesBytes).digest("hex"),
+    shardIndex: SHARD_INDEX, shardCount: SHARD_COUNT, selectedTargets: sites.length,
+    mode: MODE, device: DEVICE, repetitions: REPETITIONS, attempts, gate
+  };
+  writeFileSync(output, `${JSON.stringify(diagnostics, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+  console.log(`Wrote private diagnostics to ${output}`);
 }
-if (OUTPUT_FILE) {
-  const output = path.resolve(OUTPUT_FILE);
-  const publicDir = path.join(rootDir, "public");
-  if (output === publicDir || output.startsWith(`${publicDir}${path.sep}`)) {
-    throw new Error("Scanner-fidelity attempt ledgers must not be written under public/.");
-  }
-  writeFileSync(output, `${JSON.stringify(ledger, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-  console.log(`wrote create-only attempt ledger ${output}`);
-}
-if (ledger.acceptance.outcome === "fail") {
-  console.log("\nScanner fidelity FAILED.");
-  process.exit(1);
-}
-console.log("\nScanner fidelity passed.");
+for (const reason of gate.reasons) console.error(`GATE FAIL ${reason}`);
+console.log(`Scanner fidelity ${gate.outcome}`);
+if (gate.outcome === "fail") process.exitCode = 1;

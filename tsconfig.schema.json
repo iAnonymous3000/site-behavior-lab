@@ -40,6 +40,7 @@
     "lib/report-headline.ts",
     "lib/report-findings.ts",
     "lib/report-jsonld.ts",
+    "lib/scanner-fidelity-v3.ts",
     "lib/jsonld-script.ts",
     "lib/aggregate-v2-shadow-cli.ts",
     "lib/verify-v2-shadow-cli.ts",

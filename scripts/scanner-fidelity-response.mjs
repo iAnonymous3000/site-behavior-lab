@@ -1,59 +1,22 @@
-import { readResponseJsonWithinLimit } from "./http-response.mjs";
 import { SWEEP_TARGET_FAILURE_CAUSES } from "./calibration-reliability-sweep-response-lib.mjs";
+import { isAnsweredOutcome, sanitizeAttemptReason } from "./scanner-fidelity-study-lib.mjs";
 
-/**
- * Which failures are the target's, as the owner ruled them for the reliability
- * sweep on 2026-10-03 (docs/reliability-sweep-cluster-design.md). Imported,
- * never restated, so the two gates cannot disagree about a cause.
- */
+// Use the same cause classifications as the reliability sweep. A 5xx can
+// describe a target that did not load. An unknown cause, an unreadable answer
+// or a timeout in the bounded v3 client must fail even above the coverage floor.
 const TARGET_FAILURE_CAUSES = new Set(SWEEP_TARGET_FAILURE_CAUSES);
 
-/**
- * Read one scan answer into a tagged result:
- *   - "answered": the scanner returned a report;
- *   - "refused": the scanner declared a cause that the target's own behaviour
- *     explains (a name that does not resolve, a page that did not load in
- *     time). Not evidence of scanner health, and not a scanner defect;
- *   - "scanner-failure": every other refusal. A declared service cause or no
- *     cause at all is the instrument failing.
- * A body that cannot be read throws, and attemptScanRequest records the throw
- * as a scanner failure.
- *
- * The declared cause decides, never the status: the service answers a page
- * that did not load with 504 and a failed page load with 502, so "every 5xx is
- * the scanner's" turns third-party downtime into a red gate, and "every
- * readable refusal is the target's" hides a busy or broken scanner.
- */
-export async function readScannerFidelityResponse(response, label) {
-  const body = await readResponseJsonWithinLimit(response, {
-    maxBytes: 32 * 1024 * 1024,
-    label
-  });
-  if (response.ok && body?.ok !== false) {
-    return { kind: "answered", report: body?.report ?? body };
-  }
-  const message =
-    typeof body?.error === "string" && body.error.trim() ? body.error : `HTTP ${response.status}`;
-  const cause = typeof body?.cause === "string" ? body.cause : null;
-  if (cause !== null && TARGET_FAILURE_CAUSES.has(cause)) {
-    return { kind: "refused", reason: message };
-  }
-  return {
-    kind: "scanner-failure",
-    reason: `scanner refused the request (HTTP ${response.status}, cause ${cause ?? "none"}): ${message}`
-  };
-}
-
-/**
- * Run one scan request. A throw (a transport error, the driver's own timeout,
- * or a body that cannot be read) is the instrument failing: the driver waits
- * longer than the longest answer the scanner states for itself
- * (scanResponseDeadlineMs in lib/scan-deadlines.ts), so a target cannot
- * explain it.
- */
 export async function attemptScanRequest(scan) {
   try {
-    return await scan();
+    const result = await scan();
+    if (result.kind === "answered") return result;
+    if (result.kind === "rejected" && TARGET_FAILURE_CAUSES.has(result.cause)) {
+      return { kind: "refused", reason: result.reason };
+    }
+    return {
+      kind: "scanner-failure",
+      reason: `scanner refusal (${result.cause ?? "unknown cause"}): ${result.reason}`
+    };
   } catch (error) {
     return {
       kind: "scanner-failure",
@@ -62,24 +25,61 @@ export async function attemptScanRequest(scan) {
   }
 }
 
-/** The ledger attempt for one tagged result and, when answered, its evaluation. */
-export function attemptRecord(site, repetition, result, evaluation = null) {
+export function attemptRecord(site, repetition, result) {
   const base = { url: site.url, shape: site.shape, repetition };
-  if (result.kind === "refused") {
-    return { ...base, outcome: "scan-failure", reason: result.reason, censoredFamilies: [], observation: null };
+  if (result.kind === "refused" || result.kind === "scanner-failure") {
+    return {
+      ...base,
+      outcome: result.kind === "refused" ? "scan-failure" : "scanner-failure",
+      reason: sanitizeAttemptReason(result.reason),
+      censoredFamilies: [],
+      observation: null
+    };
   }
-  if (result.kind === "scanner-failure") {
-    return { ...base, outcome: "scanner-failure", reason: result.reason, censoredFamilies: [], observation: null };
+  if (result.kind !== "answered" || !result.evaluation) {
+    throw new Error("An answered scan needs its evaluation.");
   }
-  if (result.kind !== "answered" || evaluation === null) {
-    throw new Error("An answered scan needs its evaluation, and no other result kind exists.");
-  }
-  const clean = evaluation.failures.length === 0;
+  const { failures, censored, observation } = result.evaluation;
   return {
     ...base,
-    outcome: clean ? "pass" : "invariant-failure",
-    reason: clean ? null : evaluation.failures.join(" | "),
-    censoredFamilies: evaluation.censored,
-    observation: evaluation.observation ?? null
+    outcome: failures.length ? "invariant-failure" : "pass",
+    reason: failures.length ? sanitizeAttemptReason(failures.join(" | ")) : null,
+    censoredFamilies: censored,
+    observation
+  };
+}
+
+// This counts eligible repeats only. V3 reports have neither the old A/A
+// runtime fingerprints nor its metric definitions, so never mint an A/A ledger.
+export function fidelityGate(attempts, selectedTargets, repetitions, minimumRepeatableTargets) {
+  const minimumAnsweringTargets = Math.max(1, Math.ceil(selectedTargets * 0.6));
+  const answered = attempts.filter(({ outcome }) => isAnsweredOutcome(outcome));
+  const answeredTargets = new Set(answered.map(({ url }) => url)).size;
+  const reportIds = new Set();
+  const completeByTarget = new Map();
+  const reasons = [];
+  for (const { url, outcome, observation } of attempts) {
+    if (outcome === "invariant-failure" || outcome === "scanner-failure") reasons.push(`${url} ${outcome}`);
+    if (outcome !== "pass") continue;
+    if (reportIds.has(observation.reportId)) {
+      reasons.push("scanner reused a report ID");
+      continue;
+    }
+    reportIds.add(observation.reportId);
+    if (observation.requestComplete) {
+      const digests = completeByTarget.get(url) ?? [];
+      digests.push(observation.producerDigest);
+      completeByTarget.set(url, digests);
+    }
+  }
+  const repeatableTargets = [...completeByTarget.values()].filter(
+    (digests) => digests.length >= 2 && new Set(digests).size === 1
+  ).length;
+  if (attempts.length !== selectedTargets * repetitions) reasons.push("incomplete attempt denominator");
+  if (answeredTargets < minimumAnsweringTargets) reasons.push(`needed ${minimumAnsweringTargets} answering targets`);
+  if (repeatableTargets < minimumRepeatableTargets) reasons.push(`needed ${minimumRepeatableTargets} repeatable targets`);
+  return {
+    answeredRuns: answered.length, answeredTargets, minimumAnsweringTargets, repeatableTargets, minimumRepeatableTargets,
+    outcome: reasons.length ? "fail" : "pass", reasons
   };
 }

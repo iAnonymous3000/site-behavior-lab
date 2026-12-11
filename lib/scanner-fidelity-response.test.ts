@@ -3,21 +3,29 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 
+import { adblockListMeta } from "./adblock-engine";
+import { NODE_ADBLOCK_ENGINE_VERSION, NODE_PLAYWRIGHT_VERSION } from "./legacy-methodology";
+import { scanFidelityV3 } from "./scanner-fidelity-v3";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { loadTsxModule, renderTsxComponent } from "./v3-test-render";
+import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
+import { toPublicScanReportV3 } from "./v3/public-report";
+import { buildComparisonDeltaV3 } from "./v3/scanner/summary";
+import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
+
+type Scan = Awaited<ReturnType<typeof scanFidelityV3>>;
+type Mode = Parameters<typeof scanFidelityV3>[0]["mode"];
 type Tagged =
-  | { kind: "answered"; report: unknown }
-  | { kind: "refused"; reason: string }
-  | { kind: "scanner-failure"; reason: string };
+  | Extract<Scan, { kind: "answered" }>
+  | { kind: "refused" | "scanner-failure"; reason: string };
 
 const nativeImport = new Function("specifier", "return import(specifier)") as (specifier: string) => Promise<any>;
 const helpers = nativeImport(pathToFileURL(path.join(process.cwd(), "scripts/scanner-fidelity-response.mjs")).href) as Promise<{
-  readScannerFidelityResponse(response: Response, label: string): Promise<Tagged>;
-  attemptScanRequest(scan: () => Promise<Tagged>): Promise<Tagged>;
-  attemptRecord(
-    site: { url: string; shape: string },
-    repetition: number,
-    result: Tagged,
-    evaluation?: { failures: string[]; censored: string[]; observation?: unknown } | null
-  ): Record<string, unknown>;
+  attemptScanRequest(scan: () => Promise<Scan>): Promise<Tagged>;
+  attemptRecord(site: { url: string; shape: string }, repetition: number, result: Tagged): Record<string, unknown>;
+  fidelityGate(attempts: unknown[], targets: number, repetitions: number, minimum: number): {
+    outcome: string; answeredTargets: number; repeatableTargets: number;
+  };
 }>;
 const sweepCauses = nativeImport(
   pathToFileURL(path.join(process.cwd(), "scripts/calibration-reliability-sweep-response-lib.mjs")).href
@@ -26,9 +34,90 @@ const sweepCauses = nativeImport(
 const refusal = (status: number, cause?: string, error = "The scanner refused this scan.") =>
   Response.json({ ok: false, error, ...(cause === undefined ? {} : { cause }) }, { status });
 
+const base = { origin: "https://scanner.example", url: "https://shop.example/", device: "desktop", expectedBuildCommit: "a".repeat(40) } as const;
+
 async function classify(response: Response): Promise<Tagged> {
-  const { attemptScanRequest, readScannerFidelityResponse } = await helpers;
-  return attemptScanRequest(() => readScannerFidelityResponse(response, "scan"));
+  const { attemptScanRequest } = await helpers;
+  return attemptScanRequest(() => scanFidelityV3({ ...base, mode: "single", fetchImpl: async () => response }));
+}
+
+function fixture(mode: Mode = "single") {
+  const report = makeSyntheticReportV3({ scannedAt: new Date().toISOString() });
+  report.provenance.buildCommit = base.expectedBuildCommit;
+  Object.assign(report.provenance.engineVersions, {
+    adblockRust: NODE_ADBLOCK_ENGINE_VERSION,
+    playwright: NODE_PLAYWRIGHT_VERSION,
+    filterListsDigest: adblockListMeta()!.manifestDigest,
+    entityCatalogDigest: GLOBAL_ENTITY_CATALOG_V3_STATS.digest
+  });
+  const lead = report.leadArm;
+  lead.probes.policy = { status: "unavailable", reason: "no-policy-link-found" };
+  lead.probes.adblockLists = { status: "complete" };
+  if (mode !== "single") {
+    const variant = structuredClone(lead);
+    variant.conditions.policyCheck = false;
+    variant.probes.policy = { status: "skipped", reason: "probe-disabled" };
+    report.comparisonArms.push(variant);
+    if (mode === "consent") {
+      lead.conditions.consentMode = lead.consent.mode = "accept-all";
+      variant.conditions.consentMode = variant.consent.mode = "reject-all";
+      variant.armId = "consent-reject";
+      // Neither arm clicked a control, so a consent delta would be unsupported.
+    } else {
+      variant.armId = mode === "gpc" ? "gpc-enabled" : "shields-standard";
+      if (mode === "gpc") variant.conditions.gpcEnabled = true;
+      if (mode === "shields") variant.conditions.shieldsMode = "standard";
+      report.comparisons.push(buildComparisonDeltaV3(lead, variant, mode === "gpc" ? "gpc" : "shields-standard"));
+    }
+  }
+  return toPublicScanReportV3(report);
+}
+
+async function evaluate(report: ScanReportV3, options: {
+  mode?: Mode; saved?: ScanReportV3; description?: string; apiPath?: string; cacheControl?: string;
+} = {}) {
+  const mode = options.mode ?? "single";
+  // Fixtures are structurally valid. A negative control must reach the
+  // semantic checks rather than failing the client's shape guard.
+  assert.deepEqual(validateScanReportV3(report), []);
+  const { reportId } = report;
+  const apiPath = `/api/v3/reports/${reportId}`;
+  const sharePath = `/v3/reports/${reportId}`;
+  const calls: string[] = [];
+  const result = await scanFidelityV3({
+    ...base, mode,
+    fetchImpl: async (url, init) => {
+      calls.push(String(url));
+      assert.equal(init?.redirect, "error");
+      if (url === base.origin + "/api/v3/scan") {
+        assert.equal(init.method, "POST");
+        assert.deepEqual(JSON.parse(String(init.body)), {
+          url: base.url, region: "auto", device: "desktop", gpcEnabled: false,
+          consentMode: mode === "consent" ? "accept-all" : "observe",
+          comparisons: { single: [], consent: ["consent-reject"], gpc: ["gpc"], shields: ["shields-standard"] }[mode]
+        });
+        return Response.json({ ok: true, reportId, report, apiPath: options.apiPath ?? apiPath, sharePath, pdfPath: apiPath + "/pdf" });
+      }
+      if (url === base.origin + apiPath) {
+        return Response.json(options.saved ?? report, { headers: { "cache-control": options.cacheControl ?? "private, no-store" } });
+      }
+      assert.equal(url, base.origin + sharePath);
+      const page = loadTsxModule<{
+        generateMetadata(ctx: { params: Promise<{ id: string }> }): Promise<{ description?: string }>;
+      }>("app/v3/reports/[id]/page.tsx", {
+        "@/lib/v3/runtime/store-context": {
+          getV3RuntimeContext: async () => ({}),
+          loadServableReportV3: async () => ({ report, visibility: "unlisted" })
+        }
+      });
+      const metadata = await page.generateMetadata({ params: Promise.resolve({ id: reportId }) });
+      const body = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
+      return new Response(`<meta name="description" content="${options.description ?? metadata.description}">${body}`);
+    }
+  });
+  assert.equal(result.kind, "answered");
+  assert.deepEqual(calls, ["/api/v3/scan", apiPath, sharePath].map((path) => base.origin + path));
+  return result;
 }
 
 test("a refusal is the target's only when its declared cause is a ruled target cause, whatever the status", async () => {
@@ -96,25 +185,126 @@ test("a driver timeout or a transport error is a scanner failure, never a skippe
   assert.match((transport as { reason: string }).reason, /fetch failed/);
 });
 
-test("fidelity keeps a site's failed visit report distinct from an admission refusal", async () => {
-  const { readScannerFidelityResponse: read } = await helpers;
-  const report = { run: { qualityFacts: { status: 403 }, quality: { run: { outcome: "failed" } } } };
-  assert.deepEqual(await read(Response.json(report), "scan"), { kind: "answered", report });
-  assert.deepEqual(await read(refusal(400, "target-unreachable", "Host does not resolve."), "scan"), {
-    kind: "refused",
-    reason: "Host does not resolve."
+test("all four v3 modes use the UI request, read stored JSON and check the rendered report", async () => {
+  for (const mode of ["single", "gpc", "shields", "consent"] as const) {
+    const { evaluation } = await evaluate(fixture(mode), { mode });
+    assert.deepEqual(evaluation.failures, [], mode);
+    assert.deepEqual(evaluation.censored, ["policy"]);
+    assert.equal(evaluation.observation.requestComplete, true);
+  }
+});
+
+test("a failed visit is an answered report, distinct from a target refusal", async () => {
+  const report = fixture();
+  report.leadArm.httpStatus = 403;
+  report.leadArm.loadOutcome = "http-error";
+  report.leadArm.phases[0].status = "partial";
+  for (const coverage of Object.values(report.leadArm.probes)) {
+    if (coverage.status === "complete") Object.assign(coverage, { status: "partial", reason: "http-error" });
+  }
+  const failed = toPublicScanReportV3(report);
+  const result = await evaluate(failed);
+  assert.deepEqual(result.evaluation.failures, []);
+  assert.equal(result.evaluation.observation.requestComplete, false);
+  const misleading = await evaluate(failed, { description: "Site Behavior Lab multi-arm report for shop.example: 1 third-party domains." });
+  assert.match(misleading.evaluation.failures.join(), /rendered/);
+  failed.leadArm.probes.storage = { status: "complete" };
+  assert.match((await evaluate(failed)).evaluation.failures.join(), /storage incorrectly marked complete/);
+  assert.deepEqual(await classify(refusal(400, "target-unreachable", "Host does not resolve.")), {
+    kind: "refused", reason: "Host does not resolve."
   });
 });
 
-test("each tagged result maps to its ledger outcome", async () => {
-  const { attemptRecord } = await helpers;
-  const site = { url: "https://example.com/", shape: "fixture" };
-  assert.equal(attemptRecord(site, 1, { kind: "refused", reason: "gone" }).outcome, "scan-failure");
-  assert.equal(attemptRecord(site, 1, { kind: "scanner-failure", reason: "HTTP 502" }).outcome, "scanner-failure");
-  const answered = { kind: "answered", report: {} } as const;
-  assert.equal(attemptRecord(site, 1, answered, { failures: [], censored: ["requests"] }).outcome, "pass");
-  const failed = attemptRecord(site, 1, answered, { failures: ["a", "b"], censored: [] });
-  assert.equal(failed.outcome, "invariant-failure");
-  assert.equal(failed.reason, "a | b");
-  assert.throws(() => attemptRecord(site, 1, answered));
+test("a successful load requires a completed passive visit and a plausible HTTP status", async () => {
+  const report = fixture();
+  report.leadArm.phases[0].status = "failed";
+  assert.match((await evaluate(report)).evaluation.failures.join(), /passive visit/);
+  report.leadArm.phases = [];
+  report.leadArm.httpStatus = 0;
+  const failures = (await evaluate(report)).evaluation.failures.join();
+  assert.match(failures, /passive visit/);
+  assert.match(failures, /invalid HTTP status/);
+});
+
+test("partial network capture bounds dependent probes, rendered counts and comparison eligibility", async () => {
+  const report = fixture("gpc");
+  for (const name of ["network", "beacons", "cname", "keystrokes"] as const) {
+    report.leadArm.probes[name] = { status: "partial", reason: "request-cap-reached" };
+  }
+  report.leadArm.probes.network.omittedCount = 1;
+  const delta = report.comparisons.pop()!;
+  const partial = toPublicScanReportV3(report);
+  assert.deepEqual((await evaluate(partial, { mode: "gpc" })).evaluation.failures, []);
+  partial.comparisons.push(delta);
+  partial.leadArm.probes.beacons = { status: "complete" };
+  partial.leadArm.probes.cname = { status: "partial" };
+  const failures = (await evaluate(partial, {
+    mode: "gpc", description: "Site Behavior Lab multi-arm report for shop.example: 1 third-party domains."
+  })).evaluation.failures.join();
+  for (const issue of ["comparison delta", "beacons", "cname", "rendered"]) assert.ok(failures.includes(issue), issue);
+});
+
+test("omitted redirect payloads can limit typing without truncating network capture", async () => {
+  const report = fixture();
+  report.leadArm.probes.keystrokes = { status: "partial", reason: "request-cap-reached", omittedCount: 1 };
+  const partial = toPublicScanReportV3(report);
+  const { evaluation } = await evaluate(partial);
+  assert.deepEqual(evaluation.failures, []);
+  assert.equal(evaluation.observation.requestComplete, true);
+  delete partial.leadArm.probes.keystrokes.omittedCount;
+  assert.match((await evaluate(partial)).evaluation.failures.join(), /unsupported request cap/);
+});
+
+test("schema-valid contradictions in either arm or the public projection fail the smoke", async () => {
+  const report = fixture("shields");
+  report.comparisonArms[0].summary.totalRequests++;
+  report.comparisonArms[0].conditions.device = "mobile";
+  report.leadArm.keystrokes.fieldsTyped = 0;
+  report.leadArm.probes.storage.omittedCount = 2;
+  report.leadArm.probes.network = { status: "partial", reason: "request-cap-reached" };
+  report.leadArm.probes.policy = { status: "partial", reason: "arm-deadline-exceeded" };
+  report.comparisons[0].requestsDelta = 9;
+  report.highlights = [];
+  const failures = (await evaluate(report, { mode: "shields" })).evaluation.failures.join();
+  for (const issue of ["summary", "comparison conditions", "typing", "storage", "comparison delta", "highlights", "deadline", "omitted requests"]) {
+    assert.ok(failures.includes(issue), failures);
+  }
+  assert.match((await evaluate(fixture(), { mode: "gpc" })).evaluation.failures.join(), /number of comparison arms/);
+});
+
+test("reject stale, mismatched, unbound and inconsistent v3 results before they can qualify", async () => {
+  const report = fixture();
+  report.provenance.buildCommit = "b".repeat(40);
+  report.scannedAt = "2024-01-01T00:00:00.000Z";
+  report.targetUrl = "https://other.example/";
+  const failures = (await evaluate(report, { saved: fixture() })).evaluation.failures.join();
+  for (const issue of ["provenance", "time", "URL", "persisted JSON"]) assert.ok(failures.includes(issue), issue);
+  const wrongDigest = fixture();
+  wrongDigest.provenance.engineVersions.filterListsDigest = "c".repeat(64);
+  assert.match((await evaluate(wrongDigest)).evaluation.failures.join(), /provenance/);
+  assert.match((await evaluate(fixture(), { cacheControl: "public" })).evaluation.failures.join(), /unlisted/);
+  await assert.rejects(evaluate(fixture(), { apiPath: "/another/report" }), /paths/);
+  assert.equal((await classify(Response.json({ ok: true, report: { schemaVersion: 2 } }))).kind, "scanner-failure");
+  assert.equal((await classify(new Response('{"ok":false,"cause":"page-load-failed","cause":"page-load-failed","error":"gone"}'))).kind, "scanner-failure");
+});
+
+test("target refusals alone can use the coverage allowance, repeated observations must be independent", async () => {
+  const { attemptRecord, fidelityGate } = await helpers;
+  const site = { url: base.url, shape: "fixture" };
+  const answer = await evaluate(fixture());
+  const pass = attemptRecord(site, 1, answer);
+  const refused = attemptRecord(site, 2, { kind: "refused", reason: "gone" });
+  const broken = attemptRecord(site, 2, { kind: "scanner-failure", reason: "HTTP 502" });
+  const second = { ...pass, repetition: 2, observation: { ...answer.evaluation.observation, reportId: "distinct" } };
+  const other = { ...second, url: "https://other.example/", repetition: 1 };
+  assert.equal(fidelityGate([pass, other, refused], 3, 1, 0).outcome, "pass");
+  assert.equal(fidelityGate([pass, refused, refused], 3, 1, 0).outcome, "fail");
+  assert.equal(fidelityGate([pass, other, broken], 3, 1, 0).outcome, "fail");
+  assert.equal(fidelityGate([pass, second], 1, 2, 1).outcome, "pass");
+  assert.equal(fidelityGate([pass, pass], 1, 2, 1).outcome, "fail");
+  assert.equal(fidelityGate([pass], 1, 2, 0).outcome, "fail");
+  second.observation.producerDigest = "drift";
+  assert.equal(fidelityGate([pass, second], 1, 2, 1).outcome, "fail");
+  answer.evaluation.failures.push("wrong count");
+  assert.equal(fidelityGate([attemptRecord(site, 1, answer)], 1, 1, 0).outcome, "fail");
 });
