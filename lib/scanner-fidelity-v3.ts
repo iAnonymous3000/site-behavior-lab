@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { adblockListMeta } from "./adblock-engine";
 import { publicReportDigest } from "./canonical-json";
 import { fetchBytesResponseWithPolicy, fetchJsonResponseWithPolicy } from "./client-fetch-policy";
+import { partyKey } from "./domain-utils";
 import { NODE_ADBLOCK_ENGINE_VERSION, NODE_PLAYWRIGHT_VERSION } from "./legacy-methodology";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "./report-resource-limits";
 import { ScanRequestError } from "./scan-client-orchestration";
@@ -16,13 +17,17 @@ import { buildArmSummaryV3, buildComparisonDeltaV3, canCompareArmsV3 } from "./v
 import {
   formatLoadOutcomeV3,
   inferFirstPartySiteDomainV3,
-  isPreV34ScannerVersionV3,
   type ArmConditionsV3,
   type ScanArmV3,
   type ScanDeviceV3,
   type ScanReportV3
 } from "./v3/schema";
 import { V3_REPORT_ID_RE } from "./v3/storage/blob-store";
+
+// A new scanner version must be checked against these invariants before its
+// answers can qualify. The positive tests use the actual producer version.
+const FIDELITY_SCANNER_VERSION = "sbl-v3.4.0";
+const VISIT_PHASES = ["passive-load", "consent-choice", "scroll-interaction", "active-input", "policy-check"];
 
 type Options = {
   origin: string;
@@ -32,6 +37,19 @@ type Options = {
   device: ScanDeviceV3;
   fetchImpl?: typeof fetch;
 };
+
+function expectedCanonicalDomain(finalUrl: string, target: string): string {
+  // A failed navigation can leave the browser on an internal error URL.
+  // Successful cross-site redirects, however, move the first-party boundary.
+  for (const candidate of [finalUrl, target]) {
+    if (!URL.canParse(candidate)) continue;
+    const { protocol, hostname } = new URL(candidate);
+    if (protocol !== "http:" && protocol !== "https:") continue;
+    const key = partyKey(hostname);
+    if (key.includes(".") && /^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$/.test(key)) return key;
+  }
+  return new URL(target).hostname;
+}
 
 function checkArm(arm: ScanArmV3, canonicalDomain: string, elapsed: number, failures: string[], censored: Set<string>) {
   const { probes, summary } = arm;
@@ -44,8 +62,18 @@ function checkArm(arm: ScanArmV3, canonicalDomain: string, elapsed: number, fail
   if (arm.loadOutcome === "ok" && (
     passive?.name !== "passive-load" || passive.status !== "completed" || (arm.httpStatus !== null && arm.httpStatus >= 400)
   )) fail("successful load lacks a completed passive visit");
+  if (arm.loadOutcome === "ok") {
+    if (!isDeepStrictEqual(arm.phases.map((phase) => phase.name), VISIT_PHASES)) fail("invalid visit phase sequence");
+    const complete = new Set(arm.phases.filter((phase) => phase.status === "completed").map((phase) => phase.name));
+    for (const [name, phase] of [["consent", "consent-choice"], ["keystrokes", "active-input"], ["policy", "policy-check"]] as const) {
+      if (probes[name].status === "complete" && !complete.has(phase)) fail(`${name} claims complete coverage for an incomplete phase`);
+    }
+    if (probes.network.status === "complete" && arm.network.length === 0) fail("successful visit has no network observations");
+  }
   if (probes.network.status === "unavailable" || probes.network.status === "skipped") fail("network capture did not run");
-  if (!probes.adblockLists || probes.adblockLists.status === "unavailable") fail("missing filter list coverage");
+  if (!probes.adblockLists || probes.adblockLists.status !== (arm.loadOutcome === "ok" ? "complete" : "partial")) {
+    fail("missing or inconsistent filter list coverage");
+  }
   if (arm.phases.some(({ startedAtMs, endedAtMs }) => endedAtMs < startedAtMs || endedAtMs > arm.durationMs)) {
     fail("phase duration contradicts the visit duration");
   }
@@ -103,7 +131,7 @@ function checkReport(report: ScanReportV3, options: Options, started: number) {
   const engines = provenance.engineVersions;
   if (
     provenance.buildCommit !== options.expectedBuildCommit || provenance.acquisition !== "live-api" ||
-    isPreV34ScannerVersionV3(provenance.scannerVersion) ||
+    provenance.scannerVersion !== FIDELITY_SCANNER_VERSION ||
     engines.filterListsDigest !== adblockListMeta()?.manifestDigest ||
     engines.entityCatalogDigest !== GLOBAL_ENTITY_CATALOG_V3_STATS.digest ||
     engines.adblockRust !== NODE_ADBLOCK_ENGINE_VERSION || engines.playwright !== NODE_PLAYWRIGHT_VERSION ||
@@ -113,6 +141,7 @@ function checkReport(report: ScanReportV3, options: Options, started: number) {
   const completed = Date.now();
   if (scannedAt < started - 60_000 || scannedAt > completed + 60_000) failures.push("scan time outside request window");
   if (report.targetUrl !== redactUrlV3(options.url) || report.finalUrl !== leadArm.finalUrl) failures.push("URL mismatch");
+  if (canonicalDomain !== expectedCanonicalDomain(leadArm.finalUrl, options.url)) failures.push("canonical domain mismatch");
   const expected: ArmConditionsV3 = {
     device, gpcEnabled: false, shieldsMode: "off", consentMode: mode === "consent" ? "accept-all" : "observe",
     scrollCheck: true, activeInputProbe: true, policyCheck: true

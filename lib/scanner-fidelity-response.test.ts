@@ -10,7 +10,7 @@ import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule, renderTsxComponent } from "./v3-test-render";
 import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
 import { toPublicScanReportV3 } from "./v3/public-report";
-import { buildComparisonDeltaV3 } from "./v3/scanner/summary";
+import { buildArmSummaryV3, buildComparisonDeltaV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 
 type Scan = Awaited<ReturnType<typeof scanFidelityV3>>;
@@ -52,11 +52,13 @@ function fixture(mode: Mode = "single") {
   });
   const lead = report.leadArm;
   lead.probes.policy = { status: "unavailable", reason: "no-policy-link-found" };
+  lead.phases[4].status = "partial";
   lead.probes.adblockLists = { status: "complete" };
   if (mode !== "single") {
     const variant = structuredClone(lead);
     variant.conditions.policyCheck = false;
     variant.probes.policy = { status: "skipped", reason: "probe-disabled" };
+    variant.phases[4].status = "skipped";
     report.comparisonArms.push(variant);
     if (mode === "consent") {
       lead.conditions.consentMode = lead.consent.mode = "accept-all";
@@ -224,6 +226,45 @@ test("a successful load requires a completed passive visit and a plausible HTTP 
   const failures = (await evaluate(report)).evaluation.failures.join();
   assert.match(failures, /passive visit/);
   assert.match(failures, /invalid HTTP status/);
+});
+
+test("the canonical domain follows cross-site redirects and cannot be supplied by an unrelated report", async () => {
+  const report = fixture();
+  report.finalUrl = report.leadArm.finalUrl = "https://www.destination.example/welcome";
+  report.canonicalDomain = "destination.example";
+  const redirected = toPublicScanReportV3(report);
+  assert.deepEqual((await evaluate(redirected)).evaluation.failures, []);
+  redirected.canonicalDomain = "unrelated.example";
+  assert.match((await evaluate(redirected)).evaluation.failures.join(), /canonical domain/);
+});
+
+test("a self-consistent empty network cannot support a complete successful load", async () => {
+  const report = fixture();
+  report.leadArm.network = [];
+  report.leadArm.summary = buildArmSummaryV3({ ...report.leadArm, firstPartyDomain: report.canonicalDomain });
+  const empty = toPublicScanReportV3(report);
+  assert.match((await evaluate(empty)).evaluation.failures.join(), /no network observations/);
+});
+
+test("a successful arm records the full phase sequence and backs complete probes with completed phases", async () => {
+  const report = fixture();
+  const [passive, consent, , typing] = report.leadArm.phases;
+  for (const phase of [consent, typing]) {
+    phase.status = "skipped";
+    assert.match((await evaluate(report)).evaluation.failures.join(), /incomplete phase/);
+    phase.status = "completed";
+  }
+  report.leadArm.phases = [passive];
+  assert.match((await evaluate(report)).evaluation.failures.join(), /phase sequence/);
+});
+
+test("a skipped filter engine and a future scanner version each invalidate the live contract", async () => {
+  const skipped = fixture();
+  skipped.leadArm.probes.adblockLists = { status: "skipped", reason: "no-filter-lists" };
+  assert.match((await evaluate(skipped)).evaluation.failures.join(), /filter list coverage/);
+  const future = fixture();
+  future.provenance.scannerVersion = "sbl-v999.0.0";
+  assert.match((await evaluate(future)).evaluation.failures.join(), /provenance/);
 });
 
 test("partial network capture bounds dependent probes, rendered counts and comparison eligibility", async () => {
