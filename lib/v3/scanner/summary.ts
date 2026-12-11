@@ -334,10 +334,7 @@ export function buildArmSummaryV3(input: {
   firstPartyDomain?: string | null;
 }): ArmSummaryV3 {
   const firstPartyReg = normalizeFirstPartyRegV3(input.firstPartyDomain, input.network);
-  const thirdPartyDomains = new Set<string>();
-
-  let contactedRequests = 0;
-  let thirdPartyRequests = 0;
+  const contacts = recomputeContactedNetworkCountsV3(input.network, input.firstPartyDomain);
   let trackingRequests = 0;
   let shieldsMatchedRequests = 0;
   let shieldsBlockedStandard = 0;
@@ -348,20 +345,7 @@ export function buildArmSummaryV3(input: {
     if (req.shields.matched) shieldsMatchedRequests += 1;
     if (req.shields.shouldBlockStandard) shieldsBlockedStandard += 1;
     if (req.shields.shouldBlockAggressive) shieldsBlockedAggressive += 1;
-    const redirectHops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
-    if (req.shields.blocked && redirectHops.length === 0) continue;
-    contactedRequests += 1;
-    for (const hop of redirectHops) {
-      thirdPartyDomains.add(hop.registrableDomain);
-    }
-    const finalThirdPartyContact = !req.shields.blocked && req.thirdParty;
-    if (finalThirdPartyContact) {
-      thirdPartyDomains.add(req.registrableDomain);
-    }
-    if (finalThirdPartyContact || redirectHops.length > 0) {
-      thirdPartyRequests += 1;
-      if (isThirdPartyTrackingRequestV3(req, firstPartyReg)) trackingRequests += 1;
-    }
+    if (isThirdPartyTrackingRequestV3(req, firstPartyReg)) trackingRequests += 1;
   }
 
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
@@ -393,9 +377,7 @@ export function buildArmSummaryV3(input: {
   const fingerprintKindsCount = countElevatedFingerprintKindsV3(input.fingerprinting);
 
   return {
-    totalRequests: contactedRequests,
-    thirdPartyRequests,
-    thirdPartyDomains: thirdPartyDomains.size,
+    ...contacts,
     trackingRequests,
     shieldsMatchedRequests,
     shieldsBlockedStandard,

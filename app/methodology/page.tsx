@@ -148,7 +148,11 @@ export default function MethodologyPage() {
             <strong>Requests.</strong> Up to 1,500 requests per visit: the address with its query string and
             fragment removed, domain, method, resource type, status, protocol, size, timing, first or third party,
             and the phase in which the request was made. A redirected request is one row with its chain of earlier
-            addresses. Each row keeps a fixed allowlist of request and response header facts and the initiator
+            addresses. Starting with scanner sbl-v3.4.0, third-party totals include earlier third-party
+            contacts in that chain, even when the final address is first-party. The request counts once.
+            Older reports keep their recorded totals. When counting rules may differ, site history uses
+            the same rule for both visits if both have the underlying request records.
+            Each row keeps a fixed allowlist of request and response header facts and the initiator
             Chromium reported, with the script and call stack for a request made by script.
           </li>
           <li>

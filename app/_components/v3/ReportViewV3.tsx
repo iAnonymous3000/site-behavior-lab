@@ -20,7 +20,6 @@ import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits
 import { planV3ReportDownload, toPublicScanReportV3 } from "@/lib/v3/public-report";
 import {
   buildReportHighlightsV3,
-  countThirdPartyTrackingRequestsV3,
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
   formatDeltaV3,
@@ -40,7 +39,6 @@ import {
   isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
   isElevatedFingerprintDetectionV3,
-  isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
   type ProbeCoverageV3,
@@ -141,18 +139,6 @@ export function ReportViewV3({
       ),
     [activeArm.cnameCloaks, activeArm.finalUrl, report.canonicalDomain]
   );
-  const activeSgtmEndpoints = useMemo(
-    () => activeArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length,
-    [activeArm.beacons]
-  );
-  const activeTrackingRequests = useMemo(
-    () =>
-      activeArm.network.length > 0
-        ? countThirdPartyTrackingRequestsV3(activeArm.network)
-        : s.trackingRequests,
-    [activeArm.network, s.trackingRequests]
-  );
-
   const probeStats = useMemo(() => {
     const entries = Object.entries(activeArm.probes).filter(
       (entry): entry is [string, ProbeCoverageV3] => Boolean(entry[1])
@@ -425,7 +411,7 @@ export function ReportViewV3({
                 ? "Not measured"
                 : activeAdblockUnavailable
                   ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`
-                  : `${formatCountWithCoverageV3(activeTrackingRequests, activePartialNet)} / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`}
+                  : `${formatCountWithCoverageV3(s.trackingRequests, activePartialNet)} / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`}
           </div>
           <div className={styles.kpiLabel}>Tracking / Total Req</div>
           <div className={styles.kpiSub}>
@@ -470,7 +456,7 @@ export function ReportViewV3({
               ? "Beacon check unavailable"
               : !activeMeasured && activeArm.loadOutcome !== "timeout"
                 ? "Not measured"
-                : `${formatArmProbeCountV3(activeArm, "beacons", activeSgtmEndpoints)} first-party sGTM / CAPI`}
+                : `${formatArmProbeCountV3(activeArm, "beacons", s.serverSideTaggingEndpoints)} first-party sGTM / CAPI`}
           </div>
         </div>
         <div className={styles.kpiCard}>
