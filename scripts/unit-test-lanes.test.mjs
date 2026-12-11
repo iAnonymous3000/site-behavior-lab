@@ -282,7 +282,8 @@ describe("nested", () => {
   const hollow = {
     empty: 'describe("empty", () => {})',
     skipped: 'test.skip("skipped", () => {})',
-    deferred: 'test.todo("later")'
+    deferred: 'test.todo("later")',
+    expectedFailure: 'test("known failure", { expectFailure: true }, () => { throw new Error("expected") })'
   };
   const files = [];
   for (const [name, body] of Object.entries(hollow)) {
