@@ -259,6 +259,11 @@
           "minimumVariants": 11
         },
         {
+          "id": "lib/fv-v3-comparisons.test.ts",
+          "minimumTests": 10,
+          "minimumVariants": 6
+        },
+        {
           "id": "lib/fv-warning-fragments.test.ts",
           "minimumTests": 22,
           "minimumVariants": 15

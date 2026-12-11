@@ -80,10 +80,9 @@ platform boundary as well.
 - **Provider rate rules (`waf-ceilings`, removed 2026-11-11).** Release 1.0
   reads no WAF receipt and no operator attestation of one, and a 1.0 evidence
   carrier that binds either is refused. The scanner's own admission limits
-  are in code and held by its tests. The provider's rate rule on the two
-  admission routes is the outer abuse filter, and it too is a setting that
-  can change the day after a release. A 1.0 release therefore does not
-  establish that the rule is in place.
+  are in code and held by its tests. The provider rule is a separate control.
+  Check its current scope against `POST /api/v3/scan`. Evidence about the
+  retired submission and admission routes cannot establish coverage for v3.
   `.github/workflows/waf-ceiling-evidence.yml` was kept as an operations
   check, dispatched by hand, and was then removed with the other evidence
   workflows in commit `2bffb6d1`, so no hosted readback runs now.
@@ -96,12 +95,11 @@ suites hold, each claim over a stated domain. The gate requires evidence that
 those suites ran at the candidate.
 
 - **The required suites.** The gate's `requiredSuites` in
-  `RELEASE_READINESS.json` names the 12 active test files the register cites
-  (shared trust-kernel and IP-safety suites, historical archive reader and
-  consistency suites, and investigation workspace suites; the 9 retired
-  v1/v2 live-scan producer suites were dropped when `/api/scan` was retired),
-  each with a pinned minimum of tests that passed and of catches recorded
-  (`minimumVariants` counts catches, not distinct variants).
+  `RELEASE_READINESS.json` names 13 active test files covering the trust
+  kernel, IP safety, historical readers, report consistency, v3 comparison
+  evidence and the investigation workspace. Each file has minimum counts
+  for passing tests and recorded catches. `minimumVariants` counts catches.
+  Nine v1/v2 live producer suites retired with `/api/scan`.
   `scripts/v1-release-contract.mjs` pins the same list. Removing the gate,
   changing its kind, dropping an entry or lowering a minimum is a refusal. The
   minimums are change detectors: one refuses a suite that lost tests and says
@@ -158,12 +156,25 @@ the suite, the gate holds only their number and that none names another
 property, and a variant caught for two properties counts twice. The report's
 counts, outcomes and catches are the producer's signed statement of one run;
 the gate re-derives its verdict from them and does not run the suites again.
-The gate does not compare the report's test names with the register's
-citations; the register's own guard test holds those in the unit suite. A pass
+  The gate does not compare the report's test names with the register's
+  citations. Review those references when changing a suite. A pass
 adds nothing to what a row of the register claims, and a row claims nothing
 outside its stated domain, bounds and axioms.
 
-## No mode review
+## Independent observations and their limits
+
+The signed suites include [V3C](formal-verification.md#v3c-comparison-evidence-within-a-v3-report).
+Its oracle derives expected differences from synthetic visit plans. It checks
+what the report can claim when inputs agree, conflict or lose coverage.
+
+The serial CI suite also runs `lib/v3-independent-observations.test.ts`.
+A loopback server records requests independently of Chromium. The tests
+exercise a mobile visit, equal and unequal GPC responses, a capture limit,
+two blocking modes with a fixed rule, an unavailable engine, consent clicks
+and an absent control. A passing run establishes behavior for those fixtures.
+It cannot establish the accuracy of current filter lists, behavior on external
+sites, equivalence to a native browser or whether a site honored a choice.
+These are CI checks outside the signed formal report.
 
 Release 1.0 has no mode review. The `mode-qualification` gate was removed on
 2026-11-11. It asked a named person to review five reports (one visit, the

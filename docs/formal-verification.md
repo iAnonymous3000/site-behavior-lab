@@ -26,7 +26,7 @@ and its suite disagree, this register says what the suite holds.
 
 Historically, `lib/formal-verification-register.test.ts` (removed in commit
 `2bffb6d1`) held this file to the suites in both directions; the active
-formal-verification gate now runs the 12 suites listed under Files below via
+formal-verification gate now runs the 13 suites listed under Files below via
 `scripts/formal-verification-report.mjs`. Historically that guard checked
 names, numbers and words, not meaning: a row whose Property misstates what its
 tests hold passes when its names, numbers and words are in order. The guard held
@@ -195,8 +195,8 @@ The release gate `formal-verification` is in code. `RELEASE_READINESS.json`
 names it, with a `requiredSuites` entry for each test file a row of this
 register cites, and `scripts/v1-release-contract.mjs` pins the same entries, so
 a manifest that drops the gate, changes its kind, drops an entry or asks an
-entry for less is refused. The guard holds that list to the files the rows
-cite, both ways.
+entry for less is refused. The live producer also refuses a missing profile.
+Checking citations against the current suites remains a review task.
 
 `npm run release:formal-verification-report` runs each of those files again,
 alone, and writes an execution report for the commit it ran at. For each file
@@ -266,10 +266,11 @@ release looks for those runs at the release's commit.
 The finite-check harness is `lib/finite-check.ts`, with its own test
 `lib/finite-check.test.ts`. Its catch log, which the Release status section
 describes, has a test of its own outside this register's rows,
-`lib/finite-check-catch-log.test.ts`. The 12 active required suites are
+`lib/finite-check-catch-log.test.ts`. The 13 active required suites are
 `lib/fv-producer-identity.test.ts`, `lib/fv-coverage-loss.test.ts`,
 `lib/fv-warning-fragments.test.ts`, `lib/fv-ipv4-classifier.test.ts`,
-`lib/fv-report-consistency.test.ts`, `lib/address-kernel.test.ts`,
+`lib/fv-report-consistency.test.ts`, `lib/fv-v3-comparisons.test.ts`,
+`lib/address-kernel.test.ts`,
 `lib/finite-check.test.ts`, `investigation/test/case-exploration.test.ts`,
 `investigation/test/evidence-model.test.ts`, `investigation/test/purge.test.ts`,
 `investigation/test/readings.test.ts`, and
@@ -834,6 +835,23 @@ report facts, and RC-A holds the activity slice with them in it.
   - `lib/fv-report-consistency.test.ts`: "the four slices above reached these headline stories, and no other"
 - **Variants:** none: each test compares the walk with production, or with a list the suite writes out.
 - **Commit:** bc1ff528b0e014a59e50b354ab3f6edc28b0fb8b
+
+## V3C. Comparison evidence within a v3 report
+
+- **Property:** Measured differences and blocked counts agree with the visit plans. Losing an optional measurement on either visit withholds its delta, including a zero. The public projection withholds unsupported claims and keeps the input intact. Offline verification distinguishes withheld measurements from contradictions.
+- **Code:** `buildComparisonDeltaV3` and `resolveArmComparisonsV3` in `lib/v3/scanner/summary.ts`, `toPublicScanReportV3` in `lib/v3/public-report.ts` and `verifyReportV3Json` in `lib/v3/cli/formatters.ts`.
+- **Domain:** Four synthetic visit plans and one GPC comparison per report. Expected results come directly from the plans. The mutation cases include incompatible observations, changed counts, duplicated visits and missing rows.
+- **Bounds:** 16 ordered pairs, 1,536 coverage cases across two pairs and three statuses, 71 mutations and controls, and four scanner version cases.
+- **Axioms:** Each contacted third-party host has one entity. Only the modeled input evidence is available.
+- **Method:** exhaustive, sampled
+- **Not claimed:** Browser capture accuracy, other intervention axes, attribution through redirects, CNAMEs or service workers, or authenticity of imported data.
+- **Tests:**
+  - `lib/fv-v3-comparisons.test.ts`: "V3C: measured differences and blocked counts match all ordered visit pairs"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C: either visit losing a family withholds only that delta, including zero"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C: public projection and offline verification distinguish missing and contradictory claims"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C: historical withholding preserves supported measurements"
+- **Variants:** The six tests in `lib/fv-v3-comparisons.test.ts` starting with "V3C catches a variant". They change request addition, match versus block accounting, missing and zero cookie values, public projection and offline verification.
+- **Commit:** `bfad58b19105e3789433fcbd5c2da261801aa178`
 
 ## Claims from the TLA+ specification
 

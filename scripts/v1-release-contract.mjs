@@ -52,6 +52,7 @@ export const V1_REQUIRED_SUITES = Object.freeze([
   { id: "lib/fv-ipv4-classifier.test.ts", minimumTests: 125, minimumVariants: 113 },
   { id: "lib/fv-producer-identity.test.ts", minimumTests: 38, minimumVariants: 29 },
   { id: "lib/fv-report-consistency.test.ts", minimumTests: 20, minimumVariants: 11 },
+  { id: "lib/fv-v3-comparisons.test.ts", minimumTests: 10, minimumVariants: 6 },
   { id: "lib/fv-warning-fragments.test.ts", minimumTests: 22, minimumVariants: 15 },
   { id: "scripts/tla-case-machine-conformance.test.mjs", minimumTests: 30, minimumVariants: 0 }
 ].map((entry) => Object.freeze(entry)));

@@ -70,6 +70,12 @@ is evidence for the research programme's contract only.
 
 ## WAF GET and POST ceilings
 
+> **Historical procedure.** The capture below targets the retired submission and
+> admission routes. The hosted capture workflow was removed. For the current
+> service, compare the enabled rule with the Worker route for `POST /api/v3/scan`.
+> A historical receipt or an application quota cannot establish an active
+> provider limit on that route.
+
 Release 1.0 does not require this capture. Where a contract has a WAF gate
 (the research programme's does), the gate permits evidence no older than 30 days, but that is a hard
 freshness ceiling, not the operating schedule. Capture the WAF probe inside
