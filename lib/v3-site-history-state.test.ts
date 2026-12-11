@@ -102,6 +102,25 @@ test("a successful diff response must name the selected reports in the selected 
   }
 });
 
+test("a matching pair with incomplete evidence shows an error instead of a broken or invented delta", async () => {
+  const valid = pairDiff(ID_MIDDLE, ID_NEWEST);
+  for (const diff of [
+    { ...valid, comparability: { ...valid.comparability, reasons: undefined } },
+    { ...valid, metrics: {} },
+    { ...valid, metrics: { ...valid.metrics, cookiesDelta: null } },
+    { ...valid, regressions: [null] },
+    { ...valid, improvements: [{}] }
+  ]) {
+    globalThis.fetch = async () => jsonResponse(200, { ok: true, diff });
+    const view = mountHistory();
+    const html = await view.waitFor((m) => !m.includes(COMPUTING), "incomplete evidence");
+    assert.match(html, /Could not compute temporal diff/);
+    assert.ok(!html.includes(DIFF_HEADING));
+    assert.ok(html.includes("All Snapshots"));
+    view.unmount();
+  }
+});
+
 test("a changed history page cannot silently duplicate rows, mix domains or trap the reader at one offset", async () => {
   const next = makeIndexedRowV3({ reportId: "20261123-aaaa0000000000000000000000000004" });
   const last = makeIndexedRowV3({ reportId: "20261122-aaaa0000000000000000000000000005" });

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
+import { isRecord } from "@/lib/guards";
 import { resolveV3ApiUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import { formatDeltaV3, formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
 import { formatDiffFamilyNameV3, type IndexedReportRowV3, type TemporalReportDiffV3 } from "@/lib/v3/schema";
@@ -17,6 +18,24 @@ type ComparisonResult = {
   previousId: string;
   currentId: string;
 } & ({ diff: TemporalReportDiffV3; error?: never } | { error: string; diff?: never });
+
+// Check the fields the history panel reads before accepting a live response.
+// A missing family still withholds its card. A missing count is never zero.
+function hasDiffDisplayFields(diff: TemporalReportDiffV3): boolean {
+  const { comparability: evidence, metrics } = diff;
+  const strings = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === "string");
+  return isRecord(evidence) && isRecord(evidence.families) &&
+    ["comparable", "partial", "insufficient-evidence"].includes(evidence.status) &&
+    strings(evidence.reasons) && strings(evidence.notes) &&
+    Array.isArray(evidence.insufficientEvidence) && evidence.insufficientEvidence.every((item) =>
+      typeof item?.family === "string" && typeof item.reason === "string" &&
+      typeof formatDiffFamilyNameV3(item.family) === "string") &&
+    isRecord(metrics) && Number.isSafeInteger(metrics.thirdPartyDomainsDelta) &&
+    Number.isSafeInteger(metrics.thirdPartyRequestsDelta) && Number.isSafeInteger(metrics.cookiesDelta) &&
+    Array.isArray(diff.regressions) && diff.regressions.every((item) =>
+      typeof item?.kind === "string" && typeof item.title === "string" && typeof item.detail === "string") &&
+    strings(diff.improvements) && strings(diff.entitiesAdded) && strings(diff.entitiesRemoved);
+}
 
 export function SiteHistoryViewV3({
   domain,
@@ -109,8 +128,8 @@ export function SiteHistoryViewV3({
         );
         const data = (await resp.json()) as { ok?: boolean; diff?: TemporalReportDiffV3; error?: string };
         if (signal.aborted) return;
-        if (!resp.ok || data.ok !== true || !data.diff?.comparability?.families || !data.diff.metrics) {
-          const message = typeof data.error === "string" && data.error;
+        if (!resp.ok || data?.ok !== true || !data.diff || !hasDiffDisplayFields(data.diff)) {
+          const message = typeof data?.error === "string" && data.error;
           setResult({ previousId, currentId, error: message || "Could not compute temporal diff." });
         } else {
           setResult({ previousId, currentId, diff: data.diff });
