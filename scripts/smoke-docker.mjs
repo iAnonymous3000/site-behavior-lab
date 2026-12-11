@@ -787,9 +787,11 @@ function assertPublicR2V3Bundles(objects) {
   if (reports.length < 2) {
     throw new Error("Public-v3/R2 Docker smoke did not persist both single and Shields comparison v3 reports.");
   }
-  const pdfs = objects.filter(({ key }) => versionedV3PdfKeyRe.test(key));
-  if (pdfs.length < 1) {
-    throw new Error("Public-v3/R2 Docker smoke did not cache a rendered v3 PDF in R2.");
+  const pdfs = objects.filter(({ key }) => key.startsWith("v3/pdfs/"));
+  if (pdfs.length > 0) {
+    throw new Error(
+      `Public-v3/R2 Docker smoke unexpectedly cached PDF(s) for finite-expiry scans in R2: ${pdfs.map((p) => p.key).join(", ")}.`
+    );
   }
   for (const object of reports) {
     const report = JSON.parse(object.body);
