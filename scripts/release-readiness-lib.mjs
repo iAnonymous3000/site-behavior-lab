@@ -5931,6 +5931,14 @@ export function evaluateReleaseReadiness(
   } catch {
     return { ready: false, manifestProblems: [`${READINESS_MANIFEST} is not valid JSON`], gates: [] };
   }
+  if (!isRecord(manifest)) {
+    return { ready: false, manifestProblems: [`${READINESS_MANIFEST} must be an object`], gates: [] };
+  }
+  // Historical research manifests predate releaseProfile. Only the live
+  // release CLI must refuse that fallback before selecting any gates.
+  if (options.requireV1Profile && manifest.releaseProfile !== V1_PROFILE) {
+    return { ready: false, manifestProblems: [`${READINESS_MANIFEST} must declare releaseProfile "${V1_PROFILE}"`], gates: [] };
+  }
   const manifestProblems = v1ProfileProblems(manifest);
   if (manifest.artifactKind !== "site-behavior-release-readiness-manifest") {
     manifestProblems.push("wrong artifactKind");

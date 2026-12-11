@@ -37,6 +37,7 @@ const result = evaluateReleaseReadiness(
   process.cwd(),
   Date.now(),
   {
+    requireV1Profile: true,
     liveArtifactContext,
     liveArtifactContextSha256,
     releaseTagGovernanceReceiptSha256:
@@ -57,12 +58,14 @@ for (const gate of deferredGates) {
   console.log(`DEFERRED ${gate.id}: ${gate.title}`);
   console.log(`  - deferred to ${gate.deferredTo}; this release does not require it and this check did not verify it`);
 }
-const failing = result.gates.filter((gate) => gate.status !== "pass").length;
-console.log(
-  result.ready
-    ? `\nRelease 1.0 readiness: READY (${result.gates.length}/${result.gates.length} gates pass).`
-    : `\nRelease 1.0 readiness: NOT READY (${failing} of ${result.gates.length} gates unsatisfied; these may share missing prerequisites).`
-);
+if (result.manifestProblems.length) {
+  console.log("\nRelease 1.0 readiness: NOT READY (invalid manifest, no gates evaluated).");
+} else if (result.ready) {
+  console.log(`\nRelease 1.0 readiness: READY (${result.gates.length}/${result.gates.length} gates pass).`);
+} else {
+  const failing = result.gates.filter((gate) => gate.status !== "pass").length;
+  console.log(`\nRelease 1.0 readiness: NOT READY (${failing} of ${result.gates.length} gates unsatisfied; these may share missing prerequisites).`);
+}
 if (deferredGates.length > 0) {
   console.log(`${deferredGates.length} deferred gate(s) are not counted above and establish nothing for this release: ${deferredGates.map((gate) => gate.id).join(", ")}.`);
 }

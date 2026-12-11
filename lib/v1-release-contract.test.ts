@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -116,6 +116,33 @@ test("v1 scope cannot silently lose gates or claim the deferred capability", asy
   assert.ok(c.v1ProfileProblems(m).length);
   const future = manifest(); future.targetRelease = "1.1.0";
   assert.ok(c.v1ProfileProblems(future).length);
+});
+
+test("the live readiness CLI cannot qualify a shortened gate list as a historical manifest", async (t) => {
+  const { evaluateReleaseReadiness } = await releaseLib();
+  const root = mkdtempSync(path.join(tmpdir(), "sbl-readiness-profile-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, "RELEASE_READINESS.json");
+  const cli = path.resolve("scripts/release-readiness.mjs");
+  const m = manifest();
+  delete m.releaseProfile;
+  m.decisions = { v1EvidenceScope: m.decisions.v1EvidenceScope };
+  m.gates = { "decisions-approved": { kind: "decisions", requiredDecisions: ["v1EvidenceScope"] } };
+  writeFileSync(file, serialize(m));
+  // Historical callers can still evaluate a self-contained set of gates.
+  assert.equal(evaluateReleaseReadiness(root).ready, true);
+  for (const mode of ["--report", "--check"]) {
+    const run = spawnSync(process.execPath, [cli, mode], { cwd: root, encoding: "utf8" });
+    assert.equal(run.status, mode === "--check" ? 1 : 0, run.stderr);
+    assert.match(run.stdout, /must declare releaseProfile "investigative-v1"/);
+    assert.match(run.stdout, /NOT READY \(invalid manifest, no gates evaluated\)/);
+  }
+  // Naming the profile restores the full contract, even on the same input.
+  m.releaseProfile = "investigative-v1";
+  writeFileSync(file, serialize(m));
+  const result = evaluateReleaseReadiness(root, Date.now(), { requireV1Profile: true });
+  assert.equal(result.ready, false);
+  assert.ok(result.manifestProblems.some((p: string) => p.includes("complete gate set")));
 });
 
 test("each governed decision must remain in both the v1 manifest and the gate's list", async () => {
