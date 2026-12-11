@@ -99,10 +99,10 @@ export default function MethodologyPage() {
             its frames, and in the open shadow roots consent platforms use. It tries the controls of known consent
             platforms first, then a conservative match on whole button labels inside a container that mentions
             cookies, consent, or privacy. A default visit only observes: it records the platform and whether the
-            first layer offers accept, reject, and a settings entry, and clicks nothing. An accept-all visit clicks
-            one first-layer accept control. A reject-all visit clicks a first-layer reject control if there is one;
-            otherwise it opens the settings layer and clicks a reject control there. After a click the scanner waits
-            1.2 seconds.
+            first layer offers accept, reject, and a settings entry, and clicks nothing. An accept-all visit looks
+            for an accept control on the first layer. A reject-all visit looks for a reject control there and may
+            open settings to find one. If the scanner cannot find the requested control, it records that it did
+            not click it. After a click the scanner waits 1.2 seconds.
           </li>
           <li>
             <strong>Scroll.</strong> Unless the scan turned this step off, the scanner scrolls by script to 35%,
@@ -159,8 +159,9 @@ export default function MethodologyPage() {
           </li>
           <li>
             <strong>WebSockets.</strong> Up to 64 WebSocket connections per visit: the address, and how many frames
-            and bytes went each way. Up to 200 frames the page sent are checked for the typing-test value, and no frame
-            content is stored.
+            and bytes went each way. The typing test checks up to 200 outgoing frames during the typing phase and
+            up to 200 more across all other phases combined. Earlier traffic cannot use up the typing phase’s
+            allowance. No frame content is stored in the report.
           </li>
           <li>
             <strong>Cookies.</strong> Up to 500 cookies per visit, read from the browser after several phases and
@@ -207,11 +208,11 @@ export default function MethodologyPage() {
             roots, and each third-party or aliased destination whose outgoing request carried the value. The
             scanner looks for the value in request addresses, in request bodies of up to 64,000 bytes (when
             compressed, decompressed up to 1 MiB and searched up to 128,000 characters; a longer body is not checked,
-            and bodies stop being kept once a visit holds 12 MiB of them), and in up to 200 WebSocket frames the page
-            sent, in plain, URL-encoded,
-            hexadecimal, Base64, MD5, SHA-1, and SHA-256 form. It reports third-party destinations and first-party
-            hosts that alias to a tracker, and ignores a transfer to the site of the frame the value was typed in.
-            A visit where no field accepted the value says the test did not run.
+            and bodies stop being kept once a visit holds 12 MiB of them), and in outgoing WebSocket frames within
+            the limits above. It checks plain, URL-encoded, hexadecimal, Base64, MD5, SHA-1, and SHA-256 forms.
+            The scanner ignores a transfer to the site of the frame where it entered the value, except when
+            the recipient aliases to a tracker. If no field kept the value, check the coverage status to see
+            whether the scanner found no eligible fields or could not finish the test.
           </li>
           <li>
             <strong>Consent.</strong> What the banner offered, what was clicked and on which layer, and what the
@@ -260,12 +261,14 @@ export default function MethodologyPage() {
           skip the policy check.
         </p>
         <p>
-          The visits of one scan run at the same time, up to three at a time, and not one after another; a scan
-          with more than three visits runs the rest as a second group. No visit sees cookies or storage left by
-          another, and every visit disables Chromium&apos;s HTTP cache across page and worker contexts so Brave
-          Shields request interception never alters caching relative to the baseline visit. They do share the
-          scan&apos;s DNS answers: those used for the CNAME check, and the address the scan&apos;s proxy resolved for
-          each host.
+          Visits run in groups of up to three at a time. No visit sees cookies or storage left by another.
+          They do share the scan&apos;s DNS answers: those used for the CNAME check, and the address the
+          scan&apos;s proxy resolved for each host.
+        </p>
+        <p>
+          The scanner tries to disable Chromium&apos;s HTTP cache in page and worker contexts on every visit
+          to keep caching comparable with and without Shields. If that step fails, the report withholds the
+          comparison.
         </p>
         <p>
           A Global Privacy Control visit sends <code>Sec-GPC: 1</code> with the requests of its browser context and
@@ -274,11 +277,10 @@ export default function MethodologyPage() {
           on each request, so a reader can see which requests carried the signal instead of assuming all did.
         </p>
         <p>
-          A difference between two visits is computed only when both loaded a page, both have complete request
-          evidence, and a consent visit clicked its control. Otherwise the report shows the visits without a
-          difference. A stated difference describes what differed between two visits. Visits to a live site can
-          differ because of timing, experiments, caching, rate limiting, or bot detection, so no difference is
-          attributed to the compared condition as its cause.
+          A comparison requires two successful page loads and complete request evidence for both visits.
+          Each visit that requested a consent choice must also have recorded a click on the requested control.
+          Otherwise the report shows the visits without a difference. Even when a difference can be measured,
+          timing, experiments, caching, rate limiting, or bot detection may explain it.
         </p>
       </section>
 

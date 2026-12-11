@@ -3,6 +3,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { COVERAGE_BOUNDARY_ENTRIES } from "./detector-coverage-boundary";
+import { renderTsxComponent } from "./v3-test-render";
 import {
   COVERAGE_BOUNDARY_V3_DIFFERENCES,
   coverageBoundaryV3DifferenceProblems,
@@ -108,6 +109,19 @@ test("the catalog page renders the differences and says which scanner the bounda
   assert.match(catalog, /v1 and v2 scanner/, "the boundary section must name the scanner it was written for");
   // The anchor a v3 note is linked by, from the entry it corrects.
   assert.match(catalog, /id=\{`v3-\$\{entry\.id\}`\}/);
+});
+
+test("the typing-test glossary link distinguishes live coverage from historical limits", () => {
+  const html = renderTsxComponent("app/glossary/page.tsx", "default", {});
+  const entry = html.match(/id="keystroke-capture"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+  assert.ok(entry, "the existing report anchor must still resolve");
+  const [live, historical] = entry.replace(/\s+/g, " ").split(/historical v1 and v2/i);
+  assert.ok(historical, "scope top-document coverage to the historical scanner");
+  assert.match(live, /v3\b.*\bsix fields\b/i);
+  assert.match(live, /\bframes\b.*\bopen shadow roots\b/i);
+  assert.match(live, /\boutgoing WebSocket frames\b/i);
+  assert.match(historical, /\beight fields\b.*\btop document\b.*\bviewport\b/i);
+  assert.match(historical, /\bHTTP requests only\b/i);
 });
 
 /** One statement on the page and the scanner text that makes it true. */
@@ -293,16 +307,16 @@ const METHODOLOGY_FACTS: {
       label: "request body total per visit"
     },
     {
-      statement: /\bUp to 200 frames the page sent are checked for the typing-test value\b/,
+      statement: /\bup to 200 outgoing frames during the typing phase\b/,
       file: CDP_SESSION_FILE,
-      text: "if (payload && this.wsKeystrokeCandidates.length < 200) {",
-      label: "WebSocket frame limit in the WebSockets entry"
+      text: "if (this.wsActiveInputKeystrokeCandidates.length < 200) {",
+      label: "WebSocket frame limit during typing"
     },
     {
-      statement: /\bup to 200 WebSocket frames the page sent\b/,
+      statement: /\bup to 200 more across all other phases combined\b/,
       file: CDP_SESSION_FILE,
       text: "if (payload && this.wsKeystrokeCandidates.length < 200) {",
-      label: "WebSocket frame limit"
+      label: "WebSocket frame limit outside typing"
     },
     { statement: /\bat most 220\s+characters\b/, file: "lib/v3/redaction.ts", text: "quote: redactProseString(c.quote, 220, sentinels)", label: "policy quote limit" },
     { statement: /\b128 random bits\b/, file: SCANNER_FILE, text: "const reportId = `${ymd}-${randomBytes(16).toString(\"hex\")}`;", label: "report id entropy" },
@@ -483,7 +497,9 @@ test("the methodology guard fires on a wrong number, an unbacked surface, and a 
     ["deadline of 45 seconds", "deadline of 145 seconds"],
     ["Up to 500 cookies", "Up to 1,500 cookies"],
     ["so at most six fields accept it", "so at most sixteen fields accept it"],
-    ["bodies of up to 64,000 bytes", "bodies of up to 164,000 bytes"]
+    ["bodies of up to 64,000 bytes", "bodies of up to 164,000 bytes"],
+    ["up to 200 outgoing frames", "up to 400 outgoing frames"],
+    ["up to 200 more", "up to 400 more"]
   ]) {
     assert.ok(v3Part.includes(from), `the fixture expects the page to say ${from}`);
     assert.notDeepEqual(methodologyProblems(v3Part.replace(from, to), METHODOLOGY_FACTS, readSource), [], `${to} passed`);
