@@ -241,10 +241,11 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     deps.scanDeadlineMs ?? resolveWholeScanDeadlineMsV3(request.comparisons?.length ?? 0);
   const wholeScanDeadlineAtMs = Date.now() + wholeScanDeadlineMs;
   const scanDeadlineController = new AbortController();
+  // This may be the only timer keeping a stalled context acquisition alive.
+  // The finally block clears it on every exit.
   const scanDeadlineTimer = setTimeout(() => {
     scanDeadlineController.abort(new Error(V3_SCAN_TIMEOUT_MESSAGE));
   }, wholeScanDeadlineMs);
-  scanDeadlineTimer.unref?.();
   const effectiveSignal = deps.signal
     ? AbortSignal.any([deps.signal, scanDeadlineController.signal])
     : scanDeadlineController.signal;
@@ -342,10 +343,8 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
               passiveDwellMs: deps.passiveDwellMs,
               scrollDwellMs: deps.scrollDwellMs,
               inputDwellMs: deps.inputDwellMs,
-              armDeadlineMs: Math.max(
-                1,
-                Math.min(deps.armDeadlineMs ?? V3_ARM_DEADLINE_MS, wholeScanDeadlineAtMs - Date.now())
-              ),
+              armDeadlineMs: Math.max(1, deps.armDeadlineMs ?? V3_ARM_DEADLINE_MS),
+              scanDeadlineAtMs: wholeScanDeadlineAtMs,
               maxRequests: deps.maxRequests,
               signal: effectiveSignal,
               resolveCnameChain: deps.resolveCnameChain,

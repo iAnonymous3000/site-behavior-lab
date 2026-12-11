@@ -109,6 +109,8 @@ export type RunArmOptionsV3 = {
   scrollDwellMs?: number;
   inputDwellMs?: number;
   armDeadlineMs?: number;
+  /** Absolute deadline enforced by the parent scan through signal. */
+  scanDeadlineAtMs?: number;
   /** Optional test seam that triggers the arm-deadline flag deterministically. */
   armDeadlineSignal?: AbortSignal;
   maxRequests?: number;
@@ -520,7 +522,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   let deadlineExceeded = false;
   let cancelPendingNewContext: ((reason: "abort" | "deadline") => void) | null = null;
-  const armDeadlineAtMs = Date.now() + armDeadlineMs;
+  const scanDeadlineAtMs = options.signal ? options.scanDeadlineAtMs : undefined;
+  const armDeadlineAtMs = Math.min(Date.now() + armDeadlineMs, scanDeadlineAtMs ?? Infinity);
   const assertNotAborted = () => {
     if (options.signal?.aborted) {
       throw new Error("Scan arm aborted by caller");
@@ -540,11 +543,12 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     if (options.armDeadlineSignal.aborted) deadlineExceeded = true;
     else options.armDeadlineSignal.addEventListener("abort", onDeadlineSignal, { once: true });
   }
-  deadlineTimer = setTimeout(() => {
-    deadlineExceeded = true;
-    cancelPendingNewContext?.("deadline");
-    if (context) void context.close().catch(() => {});
-  }, armDeadlineMs);
+  // Keep the earlier bound for CNAME lookups. When the scan owns it, only
+  // its abort may end the visit. A competing arm timer can turn a 504 into
+  // a successful report of a partial visit.
+  if (armDeadlineAtMs !== scanDeadlineAtMs) {
+    deadlineTimer = setTimeout(onDeadlineSignal, armDeadlineMs);
+  }
 
   let httpStatus: number | null = null;
   let finalUrl = options.targetUrl;
