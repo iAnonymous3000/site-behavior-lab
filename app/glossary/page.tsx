@@ -104,9 +104,9 @@ export default function GlossaryPage() {
           <p className="eyebrow">Glossary</p>
           <h1>The terms reports use</h1>
           <p>
-            New scans use <Link href="/methodology/#v3-visit">v3</Link>. When reading an older report, check its
-            version. The <Link href="/methodology/#historical-scanner">v1 and v2 scanner</Link> measured some
-            things differently.
+            New scans use <Link href="/methodology/#v3-visit">v3</Link>. Check the scanner version before
+            comparing reports. The <Link href="/methodology/#historical-scanner">v1 and v2 scanner</Link>
+            measured some things differently.
           </p>
         </header>
 
