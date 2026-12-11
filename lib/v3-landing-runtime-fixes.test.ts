@@ -6,9 +6,9 @@ import net, { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
-import type { Browser } from "playwright";
+import { chromium, type Browser, type BrowserContext } from "playwright";
 import { scanTokenCost, V3_SCAN_MAX_TOKEN_COST } from "./edge-scan-gate";
 import { toPublicError } from "./public-errors";
 import { startPublicScanProxy } from "./public-scan-proxy";
@@ -27,7 +27,7 @@ import {
   v3MaxComparisons
 } from "./v3/comparison-limits";
 import { prepareV3FormScanUrl } from "./v3/client-urls";
-import { scanSiteV3 } from "./v3/scanner";
+import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
 
 // Runtime and edge fixes made when Part 2 of the v3 work landed. Each test
@@ -400,6 +400,353 @@ test("the scanner reads the arm deadline default from its own module", async () 
   assert.match(armRunner, /import \{ V3_ARM_DEADLINE_MS \} from "\.\/arm-deadline";/);
   assert.match(armRunner, /options\.armDeadlineMs \?\? V3_ARM_DEADLINE_MS/);
   assert.doesNotMatch(armRunner, /45_?000/);
+});
+
+// ---------------------------------------------------------------------------
+// Shared browser concurrency, recovery, cancellation, and ownership
+// ---------------------------------------------------------------------------
+
+type MockSharedBrowser = Browser & {
+  readonly id: number;
+  readonly closeCount: () => number;
+  disconnect: (emitEvent?: boolean) => void;
+};
+
+function createMockSharedBrowser(options: {
+  id: number;
+  initiallyConnected?: boolean;
+  onNewContext: (browser: MockSharedBrowser) => Promise<BrowserContext>;
+}): MockSharedBrowser {
+  let connected = options.initiallyConnected ?? true;
+  let closes = 0;
+  const disconnectListeners: Array<() => void> = [];
+  const mock: MockSharedBrowser = {
+    id: options.id,
+    closeCount: () => closes,
+    disconnect(emitEvent = false) {
+      connected = false;
+      if (emitEvent) {
+        const listeners = disconnectListeners.splice(0);
+        for (const fn of listeners) fn();
+      }
+    },
+    isConnected: () => connected,
+    once(event: string, listener: () => void) {
+      if (event === "disconnected") disconnectListeners.push(listener);
+      return mock;
+    },
+    version: () => "159.0-mock",
+    newContext: () => options.onNewContext(mock),
+    close: async () => {
+      closes += 1;
+      connected = false;
+    }
+  } as unknown as MockSharedBrowser;
+  return mock;
+}
+
+const fixtureScan = (options: { browser?: Browser; signal?: AbortSignal; scanDeadlineMs?: number; armDeadlineMs?: number } = {}) =>
+  scanSiteV3({ url: "http://127.0.0.1:9/" }, { adblockEngine: null, allowLoopbackFixture: true, ...options });
+
+async function mockSharedLaunch(t: TestContext, launch: (id: number) => Promise<Browser>) {
+  await closeSharedBrowserV3();
+  let launches = 0;
+  t.mock.method(chromium, "launch", () => launch(++launches));
+  t.after(() => closeSharedBrowserV3());
+  return () => launches;
+}
+
+for (const disconnectAt of ["acquisition", "mid-scan"] as const) {
+  test(`simultaneous disconnects during ${disconnectAt} share one replacement, closed once`, async (t) => {
+    const launched: MockSharedBrowser[] = [];
+    const usedIds: number[] = [];
+    const firstFailure = Promise.withResolvers<never>();
+    const replacementStarted = Promise.withResolvers<void>();
+    const releaseReplacement = Promise.withResolvers<void>();
+    const launches = await mockSharedLaunch(t, async (id) => {
+      if (id === 2) {
+        replacementStarted.resolve();
+        await releaseReplacement.promise;
+      }
+      const browser = createMockSharedBrowser({
+        id,
+        initiallyConnected: id !== 1 || disconnectAt !== "acquisition",
+        onNewContext: (b) => {
+          usedIds.push(b.id);
+          if (b.id === 1) {
+            if (usedIds.length === 2) {
+              // Both callers observed the old browser. Delay its disconnect
+              // event until the replacement is running.
+              b.disconnect(false);
+              firstFailure.reject(new Error("disconnected mid-scan"));
+            }
+            return firstFailure.promise;
+          }
+          return Promise.reject(new Error(`stopped-on-browser-${b.id}`));
+        }
+      });
+      launched.push(browser);
+      return browser;
+    });
+
+    const scans = Promise.all([1, 2].map(() => assert.rejects(fixtureScan(), /stopped-on-browser-2/)));
+    await replacementStarted.promise;
+    releaseReplacement.resolve();
+    await scans;
+    launched[0].disconnect(true);
+    await assert.rejects(fixtureScan(), /stopped-on-browser-2/);
+    assert.equal(launches(), 2);
+    assert.deepEqual(usedIds, disconnectAt === "acquisition" ? [2, 2, 2] : [1, 1, 2, 2, 2]);
+    await closeSharedBrowserV3();
+    assert.ok(launched.every((b) => !b.isConnected()));
+    assert.equal(launched[1].closeCount(), 1);
+  });
+}
+
+test("shared browser acquisition retries are bounded when replacements remain disconnected", async (t) => {
+  const launches = await mockSharedLaunch(t, async (id) => createMockSharedBrowser({
+    id, initiallyConnected: false,
+    onNewContext: async () => assert.fail("a disconnected browser was used")
+  }));
+  await assert.rejects(fixtureScan(), /Shared Chromium browser disconnected during acquisition/);
+  assert.equal(launches(), 2);
+});
+
+test("a rejected launch fails both waiters and leaves the next shared browser acquisition usable", async (t) => {
+  const launch = Promise.withResolvers<Browser>();
+  const started = Promise.withResolvers<void>();
+  const launches = await mockSharedLaunch(t, async (id) => {
+    if (id === 1) {
+      started.resolve();
+      return launch.promise;
+    }
+    return createMockSharedBrowser({ id, onNewContext: async () => { throw new Error("fresh browser"); } });
+  });
+  const first = assert.rejects(fixtureScan(), /launch failed/);
+  await started.promise;
+  const sibling = assert.rejects(fixtureScan(), /launch failed/);
+  launch.reject(new Error("launch failed"));
+  await Promise.all([first, sibling]);
+  await assert.rejects(fixtureScan(), /fresh browser/);
+  assert.equal(launches(), 2);
+});
+
+test("caller abort during shared browser acquisition leaves a sibling's launch intact", async (t) => {
+  const launch = Promise.withResolvers<Browser>();
+  const started = Promise.withResolvers<void>();
+  let contexts = 0;
+  const launches = await mockSharedLaunch(t, async () => {
+    started.resolve();
+    return launch.promise;
+  });
+  const caller = new AbortController();
+  const first = assert.rejects(fixtureScan({ signal: caller.signal }), /caller cancelled/);
+  await started.promise;
+  const sibling = assert.rejects(fixtureScan(), /sibling reached context/);
+  caller.abort(new Error("caller cancelled"));
+  await first;
+  const browser = createMockSharedBrowser({
+    id: 1,
+    onNewContext: async () => {
+      contexts++;
+      throw new Error("sibling reached context");
+    }
+  });
+  launch.resolve(browser);
+  await sibling;
+  assert.equal(contexts, 1);
+  assert.equal(launches(), 1);
+  await closeSharedBrowserV3();
+  assert.equal(browser.closeCount(), 1);
+});
+
+test("concurrent shutdowns await the late browser once and leave the next launch intact", async (t) => {
+  const launch = Promise.withResolvers<Browser>();
+  const started = Promise.withResolvers<void>();
+  const late = createMockSharedBrowser({ id: 1, onNewContext: async () => assert.fail("retired launch was used") });
+  const next = createMockSharedBrowser({ id: 2, onNewContext: async () => { throw new Error("next browser"); } });
+  const launches = await mockSharedLaunch(t, async (id) => {
+    if (id !== 1) return next;
+    started.resolve();
+    return launch.promise;
+  });
+  const caller = new AbortController();
+  const cancelled = assert.rejects(fixtureScan({ signal: caller.signal }), /caller gone/);
+  await started.promise;
+  caller.abort(new Error("caller gone"));
+  await cancelled;
+  let completions = 0;
+  const closing = Promise.all([closeSharedBrowserV3(), closeSharedBrowserV3()].map(async (close) => {
+    await close;
+    completions++;
+  }));
+  await assert.rejects(fixtureScan(), /next browser/);
+  assert.equal(completions, 0);
+  launch.resolve(late);
+  await closing;
+  assert.equal(late.closeCount(), 1);
+  assert.equal(next.closeCount(), 0);
+  await assert.rejects(fixtureScan(), /next browser/);
+  assert.equal(launches(), 2);
+  await closeSharedBrowserV3();
+  assert.equal(next.closeCount(), 1);
+});
+
+test("explicit shutdown during a shared scan cannot launch a recovery browser", async (t) => {
+  const started = Promise.withResolvers<void>();
+  const context = Promise.withResolvers<never>();
+  const launches = await mockSharedLaunch(t, async (id) => createMockSharedBrowser({
+    id,
+    onNewContext: () => {
+      started.resolve();
+      return context.promise;
+    }
+  }));
+  const scan = assert.rejects(fixtureScan(), /Scan arm aborted|context closed/);
+  await started.promise;
+  await closeSharedBrowserV3();
+  context.reject(new Error("context closed"));
+  await scan;
+  assert.equal(launches(), 1);
+});
+
+test("a shared browser scan deadline interrupts a pending context before a late disconnect", async (t) => {
+  const started = Promise.withResolvers<void>();
+  const context = Promise.withResolvers<never>();
+  const browser = createMockSharedBrowser({
+    id: 1,
+    onNewContext: () => {
+      started.resolve();
+      return context.promise;
+    }
+  });
+  const launches = await mockSharedLaunch(t, async () => browser);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const scan = assert.rejects(fixtureScan({ scanDeadlineMs: 10 }), (err) => {
+    assert.deepEqual(toPublicError(err), { message: "Scan timed out before completing.", status: 504 });
+    return true;
+  });
+  await started.promise;
+  t.mock.timers.tick(10);
+  await scan;
+  browser.disconnect(false);
+  context.reject(new Error("late disconnect"));
+  await afterCurrentJob();
+  assert.equal(launches(), 1);
+});
+
+test("an expired scan may not relaunch a disconnected browser while its deadline callback is pending", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const launches = await mockSharedLaunch(t, async (id) => createMockSharedBrowser({
+    id,
+    onNewContext: async (browser) => {
+      now += 60_000;
+      browser.disconnect(true);
+      throw new Error("disconnected at deadline");
+    }
+  }));
+  await assert.rejects(fixtureScan({ scanDeadlineMs: 60_000 }), (err) => {
+    assert.deepEqual(toPublicError(err), { message: "Scan timed out before completing.", status: 504 });
+    return true;
+  });
+  assert.equal(launches(), 1);
+});
+
+test("a caller abort inside newContext observes a late rejection without relaunching", async (t) => {
+  const caller = new AbortController();
+  const launches = await mockSharedLaunch(t, async (id) => createMockSharedBrowser({
+    id,
+    onNewContext: async (browser) => {
+      caller.abort(new Error("caller disconnected mid-scan"));
+      browser.disconnect(false);
+      throw new Error("browser disconnected after caller abort");
+    }
+  }));
+  await assert.rejects(fixtureScan({ signal: caller.signal }), /Scan arm aborted by caller/);
+  await afterCurrentJob();
+  assert.equal(launches(), 1);
+});
+
+test("a whole-scan timeout during context cleanup cannot return a successful partial report", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const pending = Promise.withResolvers<BrowserContext>();
+  const closing = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<void>();
+  const browser = createMockSharedBrowser({ id: 1, onNewContext: () => pending.promise });
+  const scan = assert.rejects(fixtureScan({ browser, armDeadlineMs: 5, scanDeadlineMs: 10 }), (err) => {
+    assert.deepEqual(toPublicError(err), { message: "Scan timed out before completing.", status: 504 });
+    return true;
+  });
+  pending.resolve({
+    close: async () => {
+      closing.resolve();
+      await closed.promise;
+    }
+  } as unknown as BrowserContext);
+  // The arm runs out of time at the handoff. Cleanup outlasts the whole scan.
+  queueMicrotask(() => t.mock.timers.tick(5));
+  await closing.promise;
+  t.mock.timers.tick(5);
+  closed.resolve();
+  await scan;
+});
+
+for (const when of ["inside newContext", "at context handoff", "during observer setup"] as const) {
+  test(`cancelling ${when} closes the context once and stops setup`, async () => {
+    const caller = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<BrowserContext>();
+    let installs = 0;
+    let closes = 0;
+    const context = {
+      close: async () => { closes++; },
+      addInitScript: async () => {
+        installs++;
+        caller.abort();
+        throw new Error("setup interrupted");
+      }
+    } as unknown as BrowserContext;
+    const browser = createMockSharedBrowser({
+      id: 1,
+      onNewContext: () => {
+        started.resolve();
+        if (when === "inside newContext") caller.abort();
+        return pending.promise;
+      }
+    });
+    const scan = assert.rejects(fixtureScan({ browser, signal: caller.signal }),
+      when === "during observer setup" ? /setup interrupted/ : /Scan arm aborted by caller/);
+    await started.promise;
+    if (when === "inside newContext") await scan;
+    pending.resolve(context);
+    // Queue the abort behind the promise handler and before its await resumes.
+    if (when === "at context handoff") queueMicrotask(() => caller.abort());
+    await scan;
+    await afterCurrentJob();
+    assert.equal(installs, when === "during observer setup" ? 1 : 0);
+    assert.equal(closes, 1);
+    assert.equal(browser.closeCount(), 0);
+  });
+}
+
+test("caller-supplied browser disconnects leave the shared browser intact", async (t) => {
+  const shared = createMockSharedBrowser({ id: 1, onNewContext: async () => { throw new Error("shared browser"); } });
+  const launches = await mockSharedLaunch(t, async () => shared);
+  await assert.rejects(fixtureScan(), /shared browser/);
+  const browser = createMockSharedBrowser({
+    id: 99,
+    onNewContext: async (b) => {
+      b.disconnect(false);
+      throw new Error("caller-owned browser disconnected");
+    }
+  });
+  await assert.rejects(fixtureScan({ browser }), /caller-owned browser disconnected/);
+  assert.equal(browser.closeCount(), 0);
+  assert.equal(launches(), 1);
+  assert.equal(shared.isConnected(), true);
+  await closeSharedBrowserV3();
+  assert.equal(shared.closeCount(), 1);
 });
 
 // ---------------------------------------------------------------------------

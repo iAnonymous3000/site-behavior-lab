@@ -529,14 +529,21 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       throw new Error("Scan arm aborted by caller");
     }
   };
+  // Cancellation has to interrupt pending browser work immediately, while the
+  // finalizer must still await that same close before releasing this visit.
+  let contextClose: Promise<void> | undefined;
+  const closeContext = () => {
+    if (context) contextClose ??= context.close().catch(() => {});
+    return contextClose;
+  };
   const onAbort = () => {
     cancelPendingNewContext?.("abort");
-    if (context) void context.close().catch(() => {});
+    void closeContext();
   };
   const onDeadlineSignal = () => {
     deadlineExceeded = true;
     cancelPendingNewContext?.("deadline");
-    if (context) void context.close().catch(() => {});
+    void closeContext();
   };
   options.signal?.addEventListener("abort", onAbort, { once: true });
   if (options.armDeadlineSignal) {
@@ -651,14 +658,10 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         resolve(outcome);
       };
       cancelPendingNewContext = (reason) => finish({ kind: reason });
-      if (options.signal?.aborted) {
-        finish({ kind: "abort" });
-        return;
-      }
-      if (deadlineExceeded) {
-        finish({ kind: "deadline" });
-        return;
-      }
+      // Always attach fulfillment and rejection handlers to `contextPromise`
+      // even if abort/deadline flipped synchronously inside `newContext()`, so
+      // a late resolution still closes the context and a late rejection never
+      // becomes an unhandledRejection.
       contextPromise.then(
         (createdCtx) => {
           if (settled) {
@@ -684,6 +687,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           reject(err);
         }
       );
+      if (options.signal?.aborted) {
+        finish({ kind: "abort" });
+        return;
+      }
+      if (deadlineExceeded) {
+        finish({ kind: "deadline" });
+        return;
+      }
     });
     if (contextOutcome.kind === "abort") {
       throw new Error("Scan arm aborted by caller");
@@ -692,6 +703,10 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       return buildPreContextTimeoutResult();
     }
     context = contextOutcome.context;
+    // Cancellation may have run between resolving the handoff and this
+    // continuation, when the abort listener could not yet see the context.
+    assertNotAborted();
+    if (deadlineExceeded) return buildPreContextTimeoutResult();
 
     // Install the shared reference fingerprint observer first, then the v3
     // stack-attribution and v3-only probe wrapper outside it (plus GPC when enabled).
@@ -1609,10 +1624,13 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     if (deadlineTimer) clearTimeout(deadlineTimer);
     options.signal?.removeEventListener("abort", onAbort);
     options.armDeadlineSignal?.removeEventListener("abort", onDeadlineSignal);
-    if (workerRealmSession) workerRealmSession.close();
-    if (serviceWorkerNetworkObserver) serviceWorkerNetworkObserver.close();
-    if (collector) await collector.detach();
-    if (context) await context.close().catch(() => {});
+    try {
+      if (workerRealmSession) workerRealmSession.close();
+      if (serviceWorkerNetworkObserver) serviceWorkerNetworkObserver.close();
+      if (collector) await collector.detach();
+    } finally {
+      await closeContext();
+    }
   }
 }
 

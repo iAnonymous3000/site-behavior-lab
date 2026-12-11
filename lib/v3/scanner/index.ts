@@ -105,11 +105,15 @@ export function resolveWholeScanDeadlineMsV3(comparisonsCount: number): number {
 
 const MAX_CONCURRENT_ARMS_PER_SCAN = 3;
 const SHARED_BROWSER_IDLE_SHUTDOWN_MS = 90_000;
+const MAX_SHARED_BROWSER_ACQUIRE_ATTEMPTS = 2;
 
 let sharedBrowserPromise: Promise<Browser> | null = null;
 let sharedBrowserIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let activeScansV3 = 0;
 const sharedBrowserDevtoolsPorts = new WeakMap<Browser, number>();
+const sharedBrowserLaunchPromises = new WeakMap<Browser, Promise<Browser>>();
+let sharedBrowserShutdown = new AbortController();
+let sharedBrowserClose = Promise.resolve();
 
 function reserveLoopbackPort(): Promise<number> {
   return new Promise<number>((resolve, reject) => {
@@ -138,49 +142,73 @@ function scheduleSharedBrowserIdleShutdown(): void {
   sharedBrowserIdleTimer.unref?.();
 }
 
-async function acquireSharedBrowser(): Promise<Browser> {
+function invalidateSharedBrowser(launch: Promise<Browser>): void {
+  if (sharedBrowserPromise === launch) sharedBrowserPromise = null;
+}
+
+function launchSharedBrowser(): Promise<Browser> {
+  const shutdown = sharedBrowserShutdown.signal;
+  const launch: Promise<Browser> = (async () => {
+    const devtoolsPort = await reserveLoopbackPort();
+    shutdown.throwIfAborted();
+    const browser = await chromium.launch({
+      headless: true,
+      chromiumSandbox: chromiumSandboxEnabled(),
+      env: browserProcessEnvironment(),
+      args: [
+        "--disable-background-networking",
+        "--disable-sync",
+        "--metrics-recording-only",
+        // Block non-proxied WebRTC UDP ICE/STUN so scanned pages cannot probe
+        // RFC1918/loopback/internal container addresses outside PublicScanProxy.
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        `--remote-debugging-port=${devtoolsPort}`
+      ]
+    });
+    sharedBrowserDevtoolsPorts.set(browser, devtoolsPort);
+    browser.once("disconnected", () => invalidateSharedBrowser(launch));
+    return browser;
+  })();
+  // All waiters may have cancelled before Chromium reports a launch failure.
+  launch.catch(() => invalidateSharedBrowser(launch));
+  return launch;
+}
+
+function assertScanActive(signal: AbortSignal, deadlineAtMs: number): void {
+  signal.throwIfAborted();
+  // The event loop can still be draining promises when the deadline passes.
+  if (Date.now() >= deadlineAtMs) throw new PublicScanError(V3_SCAN_TIMEOUT_MESSAGE, 504);
+}
+
+async function acquireSharedBrowser(signal: AbortSignal, deadlineAtMs: number, replaceBrowser?: Browser): Promise<Browser> {
   if (sharedBrowserIdleTimer) {
     clearTimeout(sharedBrowserIdleTimer);
     sharedBrowserIdleTimer = null;
   }
-  if (!sharedBrowserPromise) {
-    const launchPromise = (async () => {
-      const devtoolsPort = await reserveLoopbackPort();
-      const browser = await chromium.launch({
-        headless: true,
-        chromiumSandbox: chromiumSandboxEnabled(),
-        env: browserProcessEnvironment(),
-        args: [
-          "--disable-background-networking",
-          "--disable-sync",
-          "--metrics-recording-only",
-          // Block non-proxied WebRTC UDP ICE/STUN so scanned pages cannot probe
-          // RFC1918/loopback/internal container addresses outside PublicScanProxy.
-          "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-          `--remote-debugging-port=${devtoolsPort}`
-        ]
-      });
-      sharedBrowserDevtoolsPorts.set(browser, devtoolsPort);
-      browser.once("disconnected", () => {
-        if (sharedBrowserPromise === launchPromise) {
-          sharedBrowserPromise = null;
-        }
-      });
-      return browser;
-    })();
-    sharedBrowserPromise = launchPromise;
-    launchPromise.catch(() => {
-      if (sharedBrowserPromise === launchPromise) {
-        sharedBrowserPromise = null;
+  // A slower sibling may still be reporting the previous browser's failure.
+  const previous = replaceBrowser && sharedBrowserLaunchPromises.get(replaceBrowser);
+  if (previous) invalidateSharedBrowser(previous);
+
+  for (let attempt = 0; attempt < MAX_SHARED_BROWSER_ACQUIRE_ATTEMPTS; attempt++) {
+    assertScanActive(signal, deadlineAtMs);
+    const launch = (sharedBrowserPromise ??= launchSharedBrowser());
+    // The scan owns only its wait. Other scans can still need this launch.
+    const cancelled = Promise.withResolvers<never>();
+    const onAbort = () => cancelled.reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      const browser = await Promise.race([launch, cancelled.promise]);
+      assertScanActive(signal, deadlineAtMs);
+      if (browser.isConnected()) {
+        sharedBrowserLaunchPromises.set(browser, launch);
+        return browser;
       }
-    });
+      invalidateSharedBrowser(launch);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+    }
   }
-  const browser = await sharedBrowserPromise;
-  if (!browser.isConnected()) {
-    sharedBrowserPromise = null;
-    return acquireSharedBrowser();
-  }
-  return browser;
+  throw new Error("Shared Chromium browser disconnected during acquisition.");
 }
 
 export async function closeSharedBrowserV3(): Promise<void> {
@@ -188,13 +216,18 @@ export async function closeSharedBrowserV3(): Promise<void> {
     clearTimeout(sharedBrowserIdleTimer);
     sharedBrowserIdleTimer = null;
   }
-  if (!sharedBrowserPromise) return;
-  const p = sharedBrowserPromise;
+  // Take ownership of this launch even if it has not resolved. Concurrent
+  // closes await the same work, and a new scan gets a fresh shutdown signal.
+  const launch = sharedBrowserPromise;
   sharedBrowserPromise = null;
-  try {
-    const b = await p;
-    await b.close();
-  } catch {}
+  if (launch) {
+    const close = launch.then((browser) => browser.close()).catch(() => {});
+    sharedBrowserClose = Promise.all([sharedBrowserClose, close]).then(() => {});
+  }
+  const shutdown = sharedBrowserShutdown;
+  sharedBrowserShutdown = new AbortController();
+  shutdown.abort(new Error("Shared Chromium browser was closed."));
+  await sharedBrowserClose;
 }
 
 function extractTargetLoopbackPin(parsed: URL): AllowedLoopbackTarget | null {
@@ -246,13 +279,16 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
   const scanDeadlineTimer = setTimeout(() => {
     scanDeadlineController.abort(new Error(V3_SCAN_TIMEOUT_MESSAGE));
   }, wholeScanDeadlineMs);
-  const effectiveSignal = deps.signal
-    ? AbortSignal.any([deps.signal, scanDeadlineController.signal])
-    : scanDeadlineController.signal;
-
   try {
+    const suppliedBrowser = deps.browser;
+    const signals = [scanDeadlineController.signal];
+    if (deps.signal) signals.push(deps.signal);
+    // Explicit shutdown ends the current shared scans, including callers
+    // that would otherwise treat the disconnect as a reason to relaunch.
+    if (!suppliedBrowser) signals.push(sharedBrowserShutdown.signal);
+    const effectiveSignal = AbortSignal.any(signals);
     const adblockEngine = deps.adblockEngine !== undefined ? deps.adblockEngine : await getDetailedAdblockEngine();
-    let browser = deps.browser ?? (await acquireSharedBrowser());
+    let browser = suppliedBrowser ?? (await acquireSharedBrowser(effectiveSignal, wholeScanDeadlineAtMs));
 
     const leadConditions: ArmConditionsV3 = {
       device: request.device ?? "desktop",
@@ -323,6 +359,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     const runArmBatches = async (activeBrowser: Browser) => {
       const results: Awaited<ReturnType<typeof runScanArmV3>>[] = [];
       for (let i = 0; i < armSpecs.length; i += MAX_CONCURRENT_ARMS_PER_SCAN) {
+        assertScanActive(effectiveSignal, wholeScanDeadlineAtMs);
         const batch = armSpecs.slice(i, i + MAX_CONCURRENT_ARMS_PER_SCAN);
         const settled = await Promise.allSettled(
           batch.map((spec) =>
@@ -368,14 +405,16 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
       // If the shared browser disconnected mid-scan (e.g. Chromium crashed or
       // restarted in the container) and the caller/deadline has not aborted,
       // relaunch once on a clean browser before failing the request.
-      if (!deps.browser && !effectiveSignal.aborted && !browser.isConnected()) {
-        sharedBrowserPromise = null;
-        browser = await acquireSharedBrowser();
+      if (!suppliedBrowser && !effectiveSignal.aborted && !browser.isConnected()) {
+        browser = await acquireSharedBrowser(effectiveSignal, wholeScanDeadlineAtMs, browser);
         armResults = await runArmBatches(browser);
       } else {
         throw firstErr;
       }
     }
+    // Even a fulfilled arm can have spent the rest of the scan's budget
+    // awaiting context teardown after recording a partial visit.
+    assertScanActive(effectiveSignal, wholeScanDeadlineAtMs);
 
     // Surface proxy traffic/byte-budget truncation or local socket failures into
     // probe coverage so truncated visits are never falsely marked "complete".
@@ -514,7 +553,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
   } finally {
     clearTimeout(scanDeadlineTimer);
     activeScansV3 = Math.max(0, activeScansV3 - 1);
-    if (activeScansV3 === 0 && !deps.browser) {
+    if (activeScansV3 === 0 && sharedBrowserPromise !== null) {
       scheduleSharedBrowserIdleShutdown();
     }
     if (proxy) {
