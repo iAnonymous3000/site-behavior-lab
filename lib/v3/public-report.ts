@@ -11,7 +11,6 @@
 
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
 import {
-  areArmComparisonFamiliesComparableV3,
   buildReportHighlightsV3,
   countIdentifiedParentOrgsV3,
   countThirdPartyTrackingRequestsV3,
@@ -223,31 +222,6 @@ function sanitizeArm(
   };
 }
 
-function sanitizeComparison(
-  delta: ComparisonDeltaV3,
-  olderScanner: boolean,
-  typingWithheld: boolean,
-  baseline: ScanArmV3,
-  variant: ScanArmV3
-): ComparisonDeltaV3 {
-  const comparable = areArmComparisonFamiliesComparableV3(baseline, variant);
-  return {
-    baselineArmId: delta.baselineArmId,
-    variantArmId: delta.variantArmId,
-    axis: delta.axis,
-    requestsDelta: delta.requestsDelta,
-    thirdPartyRequestsDelta: delta.thirdPartyRequestsDelta,
-    thirdPartyDomainsDelta: delta.thirdPartyDomainsDelta,
-    cookiesDelta: comparable.cookies ? delta.cookiesDelta : null,
-    beaconsDelta: comparable.beacons ? delta.beaconsDelta : null,
-    fingerprintKindsDelta: olderScanner || !comparable.fingerprinting ? null : delta.fingerprintKindsDelta,
-    keystrokeLeaksDelta: typingWithheld || !comparable.keystrokes ? null : delta.keystrokeLeaksDelta,
-    entitiesRemoved: [...delta.entitiesRemoved],
-    entitiesAdded: [...delta.entitiesAdded],
-    shieldsBlockedCount: delta.shieldsBlockedCount
-  };
-}
-
 /**
  * Project a stored `ScanReportV3` into its public view: drops legacy consent
  * score/flag fields from all arms and comparisons, withholds findings from
@@ -271,13 +245,13 @@ export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
   );
   // There is no null representation for the request deltas. Omit unsupported
   // rows in every public format, preserving both visit order and stored delta order.
-  const eligible = new Map<ComparisonDeltaV3, ScanArmV3>();
-  for (const { arm, delta } of resolveArmComparisonsV3({ ...report, leadArm, comparisonArms })) {
-    if (delta) eligible.set(delta, arm);
+  const eligible = new Map<string, ComparisonDeltaV3>();
+  for (const { delta } of resolveArmComparisonsV3({ ...report, leadArm, comparisonArms })) {
+    if (delta) eligible.set(delta.variantArmId, delta);
   }
   const comparisons = report.comparisons.flatMap((delta) => {
-    const arm = eligible.get(delta);
-    return arm ? [sanitizeComparison(delta, olderScanner, typingWithheld, leadArm, arm)] : [];
+    const supported = delta.baselineArmId === leadArm.armId && eligible.get(delta.variantArmId);
+    return supported ? [supported] : [];
   });
   return {
     schemaVersion: report.schemaVersion,

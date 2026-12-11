@@ -33,6 +33,7 @@ import {
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION, type ScanSiteV3Deps } from "./v3/scanner";
 import { buildArmContextOptionsV3 } from "./v3/scanner/run-arm";
+import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule } from "./v3-test-render";
 
@@ -1485,6 +1486,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   //    serializeV3ReportForDownload falls back to compact JSON <= 32 MiB so download -> reopen succeeds!
   const nearLimit = structuredClone(base);
   nearLimit.leadArm.network = makeArmReqs(1_300, 12);
+  nearLimit.leadArm.summary = buildArmSummaryV3({ ...nearLimit.leadArm, firstPartyDomain: nearLimit.canonicalDomain });
   nearLimit.comparisonArms = [
     { ...structuredClone(nearLimit.leadArm), armId: "shields-standard" },
     { ...structuredClone(nearLimit.leadArm), armId: "shields-aggressive" },

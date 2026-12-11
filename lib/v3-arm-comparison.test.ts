@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { makeLegacyStoredReportV3, makeSyntheticArmV3 } from "./v3-test-fixtures";
 import { renderTsxComponent } from "./v3-test-render";
-import { formatReportMarkdownV3 } from "./v3/cli/formatters";
+import { formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { toPublicScanReportV3 } from "./v3/public-report";
+import { redactScanReportV3 } from "./v3/redaction";
 import { canCompareArmsV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 
@@ -139,4 +140,61 @@ test("a measured zero survives alongside an unavailable cookie delta across all 
   assert.deepEqual(markdownRows, ["| gpc | no change | no change | Not comparable | 0 |"]);
   assert.equal(pdfRows.length, 1);
   assert.match(pdfRows[0], /no change.*no change.*Not comparable/);
+});
+
+test("a stored cookie difference needs the measurements in both visits, even with a matching digest", () => {
+  const report = makeLegacyStoredReportV3();
+  const [arm] = report.comparisonArms;
+  const [row] = report.comparisons;
+  arm.cookies.push({ ...arm.cookies[0], name: "another" });
+  arm.summary.cookiesTotal = 2;
+  row.cookiesDelta = 1;
+  const valid = render(report);
+  assert.match(valid.card, /Cookies: \+1/);
+  assert.match(valid.markdownRows[0], /\| \+1 \|/);
+  assert.match(valid.pdfRows[0] ?? "", />\+1</);
+  assert.ok(verifyReportV3Json(JSON.stringify(report)).ok);
+
+  row.cookiesDelta = 47;
+  const bytes = JSON.stringify(report);
+  const digest = verifyReportV3Json(bytes).digest;
+  assert.ok(digest);
+  const verification = verifyReportV3Json(bytes, { expectedSha256: digest });
+  assert.equal(verification.digestMatched, true);
+  assert.equal(verification.ok, false);
+  assert.match(verification.issues.join(", "), /comparisons\[0\]\.cookiesDelta/);
+  const projected = toPublicScanReportV3(report);
+  assert.equal(projected.comparisons[0].cookiesDelta, null);
+  assert.deepEqual(toPublicScanReportV3(projected), projected);
+  assert.ok(verifyReportV3Json(JSON.stringify(projected)).ok);
+  const withheld = render(report);
+  assert.match(withheld.card, /Req: no change.*Cookies: Not comparable/);
+  assert.match(withheld.markdownRows[0], /\| Not comparable \|/);
+  assert.match(withheld.pdfRows[0] ?? "", />Not comparable</);
+  assert.equal(JSON.stringify(report), bytes);
+});
+
+test("blocked and entity claims must match observations in the selected visits", () => {
+  for (const patch of [{ shieldsBlockedCount: 23 }, { entitiesAdded: ["Imaginary"] }, { entitiesRemoved: ["Google Analytics"] }]) {
+    const report = makeLegacyStoredReportV3();
+    Object.assign(report.comparisons[0], patch);
+    assert.deepEqual(toPublicScanReportV3(report).comparisons, []);
+    assertWithheld(report, "no unique comparison recorded");
+    assert.equal(verifyReportV3Json(JSON.stringify(report)).ok, false);
+  }
+});
+
+test("historical final-hop comparisons survive reopening, current ones require recorded redirect contacts", () => {
+  const report = makeLegacyStoredReportV3();
+  report.provenance.scannerVersion = "sbl-v3.3.0";
+  report.comparisonArms[0].network[0].redirectChain = ["https://doubleclick.net/redirect"];
+  const stored = redactScanReportV3(report);
+  const historical = toPublicScanReportV3(stored);
+  assert.equal(historical.comparisons.length, 1);
+  assert.deepEqual(historical.comparisons[0].entitiesAdded, []);
+  assert.deepEqual(toPublicScanReportV3(historical), historical);
+  assert.ok(verifyReportV3Json(JSON.stringify(stored)).ok);
+  stored.provenance.scannerVersion = "sbl-v3.4.0";
+  assert.deepEqual(toPublicScanReportV3(stored).comparisons, []);
+  assert.equal(verifyReportV3Json(JSON.stringify(stored)).ok, false);
 });

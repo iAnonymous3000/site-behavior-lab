@@ -19,7 +19,8 @@ import {
   formatCountWithCoverageV3,
   formatDeltaV3,
   isPartialNetworkCoverageV3,
-  isVisitMeasuredV3
+  isVisitMeasuredV3,
+  resolveArmComparisonsV3
 } from "../scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
@@ -582,10 +583,32 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
   return `${lines.join("\n")}\n`;
 }
 
+/** Omitted comparisons and nulls assert nothing. Ignore retired measurements
+ * that the public reader deliberately withholds for older scanner versions. */
+function comparisonIssues(report: ScanReportV3): string[] {
+  if (!report.comparisons.length) return [];
+  const supported = new Map(resolveArmComparisonsV3(report).map(({ arm, delta }) => [arm.armId, delta]));
+  const version = report.provenance.scannerVersion;
+  const issues: string[] = [];
+  for (const [i, row] of report.comparisons.entries()) {
+    const delta = row.baselineArmId === report.leadArm.armId && supported.get(row.variantArmId);
+    if (!delta) {
+      issues.push(`comparisons[${i}] is unsupported by the recorded visits`);
+      continue;
+    }
+    for (const field of ["cookiesDelta", "beaconsDelta", "fingerprintKindsDelta", "keystrokeLeaksDelta"] as const) {
+      if (field === "fingerprintKindsDelta" && isPreV31ScannerVersionV3(version)) continue;
+      if (field === "keystrokeLeaksDelta" && isTypingTestWithheldV3(version)) continue;
+      if (row[field] !== delta[field]) issues.push(`comparisons[${i}].${field} is unsupported by the recorded visits`);
+    }
+  }
+  return issues;
+}
+
 /**
  * Offline verification of a serialized `ScanReportV3` JSON document.
  *
- * Always checks schema validity, absence of unredacted secrets, redaction
+ * Always checks schema validity, comparison evidence, absence of unredacted secrets, redaction
  * fixed-point idempotency, and computes both canonical and raw-file SHA-256
  * digests. When `expectedSha256` or `manifestJson` is supplied, also verifies
  * exact digest/manifest agreement; publisher authenticity depends on how that
@@ -600,8 +623,8 @@ export function verifyReportV3Json(
   const expectedNorm = options.expectedSha256 ? options.expectedSha256.trim().toLowerCase() : null;
   const hasExternalCheck = Boolean(expectedNorm || options.manifestJson);
   const verificationScope = hasExternalCheck
-    ? "internal-consistency-and-digest-match (schema, redaction fixed-point, and caller-supplied digest/manifest checked; publisher authenticity depends on trust in the supplied digest or manifest)"
-    : "internal-consistency-only (schema, redaction fixed-point, and canonical/raw SHA-256 computed; no external digest, manifest, or publisher signature checked)";
+    ? "internal-consistency-and-digest-match (schema, comparison claims, redaction fixed-point and caller-supplied digest/manifest checked. Publisher authenticity depends on trust in the supplied digest or manifest.)"
+    : "internal-consistency-only (schema, comparison claims and redaction fixed-point checked. Canonical/raw SHA-256 computed without an external digest, manifest or publisher signature.)";
 
   let parsed: ScanReportV3;
   try {
@@ -629,6 +652,11 @@ export function verifyReportV3Json(
   let digest: string | null = null;
 
   if (schemaIssues.length === 0) {
+    try {
+      issues.push(...comparisonIssues(parsed));
+    } catch {
+      issues.push("Could not validate comparisons against the recorded visits.");
+    }
     try {
       assertNoUnredactedSecretsV3(parsed, []);
     } catch (err) {

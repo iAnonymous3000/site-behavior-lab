@@ -938,7 +938,12 @@ test("a report from sbl-v3.1.0 to before sbl-v3.2.0 withholds its typing test on
         ...structuredClone(stored.leadArm),
         armId: "gpc-enabled",
         label: "GPC enabled",
-        conditions: { ...stored.leadArm.conditions, gpcEnabled: true }
+        conditions: { ...stored.leadArm.conditions, gpcEnabled: true },
+        fingerprinting: [
+          ...stored.leadArm.fingerprinting,
+          { kind: "audio", count: 1, realms: ["main"], apis: ["AudioBuffer.getChannelData"], scriptDomains: [], evidence: {} }
+        ],
+        summary: { ...stored.leadArm.summary, fingerprintKindsCount: 2 }
       }
     ];
     withComparison.comparisons = [

@@ -25,8 +25,10 @@ import {
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
+  isPreV34ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
+  isTypingTestWithheldV3,
   isWithheldOlderScannerProbeV3,
   OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
@@ -41,6 +43,7 @@ import {
   IndexedReportRowV3,
   KeystrokeSummaryV3,
   NetworkRequestV3,
+  ProbeCoverageV3,
   ProbeName,
   ReportHighlightV3,
   ScanArmV3,
@@ -443,6 +446,10 @@ function armHasCacheDisableFailureV3(arm: ScanArmV3): boolean {
   return Object.values(arm.probes).some((probe) => probe?.reason === "cache-disable-failed");
 }
 
+function completeProbe(probe: ProbeCoverageV3): boolean {
+  return probe.status === "complete" && !probe.reason && (probe.omittedCount ?? 0) === 0;
+}
+
 /** Per-family comparability gates for arm-to-arm comparison deltas. */
 export function areArmComparisonFamiliesComparableV3(
   baseline: ScanArmV3,
@@ -456,29 +463,26 @@ export function areArmComparisonFamiliesComparableV3(
   if (armHasCacheDisableFailureV3(baseline) || armHasCacheDisableFailureV3(variant)) {
     return { cookies: false, beacons: false, fingerprinting: false, keystrokes: false };
   }
-  const cookies =
-    baseline.probes.cookies.status === "complete" &&
-    variant.probes.cookies.status === "complete";
-  const beacons =
-    baseline.probes.network.status === "complete" &&
-    variant.probes.network.status === "complete" &&
-    baseline.probes.beacons.status === "complete" &&
-    variant.probes.beacons.status === "complete";
-  const fingerprinting =
-    baseline.probes.fingerprinting.status === "complete" &&
-    variant.probes.fingerprinting.status === "complete" &&
-    !isWithheldOlderScannerProbeV3(baseline.probes.fingerprinting) &&
-    !isWithheldOlderScannerProbeV3(variant.probes.fingerprinting);
-  const keystrokes =
-    baseline.probes.network.status === "complete" &&
-    variant.probes.network.status === "complete" &&
-    baseline.probes.keystrokes.status === "complete" &&
-    variant.probes.keystrokes.status === "complete" &&
-    !isWithheldOlderScannerProbeV3(baseline.probes.keystrokes) &&
-    !isWithheldOlderScannerProbeV3(variant.probes.keystrokes) &&
-    baseline.keystrokes.fieldsTyped > 0 &&
-    variant.keystrokes.fieldsTyped > 0;
+  const complete = (name: ProbeName) => completeProbe(baseline.probes[name]) && completeProbe(variant.probes[name]);
+  const cookies = complete("cookies");
+  const beacons = complete("network") && complete("beacons");
+  const fingerprinting = complete("fingerprinting");
+  const keystrokes = complete("network") && complete("keystrokes") && [baseline, variant].every((arm) =>
+    arm.conditions.activeInputProbe && Number.isSafeInteger(arm.keystrokes.fieldsTyped) && arm.keystrokes.fieldsTyped > 0
+  );
   return { cookies, beacons, fingerprinting, keystrokes };
+}
+
+function comparisonEntitiesV3(arm: ScanArmV3, canonicalDomain?: string | null, legacy = false) {
+  // Before v3.4 the scanner attributed the final hop only. Applying today's
+  // redirect rule here would change the meaning of stored comparisons.
+  const entities = extractAllArmEntitiesV3({
+    network: legacy ? arm.network.map((r) => r.redirectChain?.length ? { ...r, redirectChain: [] } : r) : arm.network,
+    cnameCloaks: arm.cnameCloaks,
+    firstPartyDomain: inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: arm.finalUrl })
+  });
+  const recorded = legacy && !arm.network.length && !entities.length ? arm.summary.topEntities : entities;
+  return new Set(recorded.map((e) => e.entity));
 }
 
 export function buildComparisonDeltaV3(
@@ -487,22 +491,20 @@ export function buildComparisonDeltaV3(
   axis: ComparisonAxisV3,
   canonicalDomain?: string | null
 ): ComparisonDeltaV3 {
-  const baseAll = extractAllArmEntitiesV3({
-    network: baseline.network,
-    cnameCloaks: baseline.cnameCloaks,
-    firstPartyDomain: inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: baseline.finalUrl })
-  });
-  const variantAll = extractAllArmEntitiesV3({
-    network: variant.network,
-    cnameCloaks: variant.cnameCloaks,
-    firstPartyDomain: inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: variant.finalUrl })
-  });
-  const baseEntities = new Set(
-    baseAll.length > 0 ? baseAll.map((e) => e.entity) : baseline.summary.topEntities.map((e) => e.entity)
+  return comparisonDeltaV3(
+    baseline, variant, axis,
+    comparisonEntitiesV3(baseline, canonicalDomain),
+    comparisonEntitiesV3(variant, canonicalDomain)
   );
-  const variantEntities = new Set(
-    variantAll.length > 0 ? variantAll.map((e) => e.entity) : variant.summary.topEntities.map((e) => e.entity)
-  );
+}
+
+function comparisonDeltaV3(
+  baseline: ScanArmV3,
+  variant: ScanArmV3,
+  axis: ComparisonAxisV3,
+  baseEntities: Set<string>,
+  variantEntities: Set<string>
+): ComparisonDeltaV3 {
   const entitiesRemoved = [...baseEntities].filter((e) => !variantEntities.has(e)).sort();
   const entitiesAdded = [...variantEntities].filter((e) => !baseEntities.has(e)).sort();
   const shieldsBlockedCount = variant.network.filter((r) => r.shields.blocked).length;
@@ -629,8 +631,12 @@ function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, olderSc
   if (arms.some(armHasCacheDisableFailureV3)) {
     reasons.push(formatProbeReasonV3("cache-disable-failed") ?? "cache settings unavailable");
   }
-  if (arms.some(({ probes }) => probes.network.status !== "complete" && probes.network.reason !== "cache-disable-failed")) {
+  if (arms.some(({ probes }) => !completeProbe(probes.network) && probes.network.reason !== "cache-disable-failed")) {
     reasons.push("incomplete capture");
+  }
+  if (arms.some((arm) => arm.conditions.shieldsMode !== "off" &&
+    (isAdblockListsUnavailableV3(arm) || (arm.probes.adblockLists && !completeProbe(arm.probes.adblockLists))))) {
+    reasons.push("filter lists unavailable");
   }
   if (arms.some((arm) => arm.conditions.consentMode !== "observe" && (olderScanner || !arm.consent.interaction.clicked))) {
     reasons.push(olderScanner ? "older or unrecognized scanner version" : "no control clicked");
@@ -658,10 +664,37 @@ function matchesIntervention(baseline: ScanArmV3, variant: ScanArmV3, axis: Comp
   }
 }
 
-/** Match a stored delta to a unique pair. Never reinterpret historical requests under today's rules. */
+function comparisonEvidenceV3(arm: ScanArmV3, canonicalDomain: string, legacy: boolean) {
+  const summary = arm.summary;
+  // Older report summaries used a different request-counting rule and can
+  // lack individual observations. Keep those recorded totals as the inputs.
+  const counts = legacy ? summary : recomputeContactedNetworkCountsV3(
+    arm.network, inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: arm.finalUrl })
+  );
+  return {
+    requests: (["totalRequests", "thirdPartyRequests", "thirdPartyDomains"] as const)
+      .every((field) => Number.isSafeInteger(summary[field]) && summary[field] >= 0 && summary[field] === counts[field]),
+    entities: comparisonEntitiesV3(arm, canonicalDomain, legacy),
+    cookies: summary.cookiesTotal === arm.cookies.length,
+    beacons: summary.beaconPlatforms === new Set(arm.beacons.map((b) => b.platform)).size,
+    fingerprinting: summary.fingerprintKindsCount === countElevatedFingerprintKindsV3(arm.fingerprinting),
+    keystrokes: summary.keystrokeLeaksCount === arm.keystrokes.leaks.length
+  };
+}
+
+function sameEntities(stored: string[], expected: string[]): boolean {
+  if (stored.length !== expected.length || stored.some((name) => typeof name !== "string" || !name.trim())) return false;
+  const names = new Set(stored);
+  return names.size === stored.length && expected.every((name) => names.has(name));
+}
+
+/** Match a stored delta to a unique pair and keep only claims supported by both visits. */
 export function resolveArmComparisonsV3(report: ScanReportV3) {
   const { leadArm, comparisonArms, comparisons } = report;
   const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
+  const legacy = isPreV34ScannerVersionV3(report.provenance.scannerVersion);
+  const typingWithheld = isTypingTestWithheldV3(report.provenance.scannerVersion);
+  let base: ReturnType<typeof comparisonEvidenceV3> | undefined;
   const ids = new Set([leadArm.armId]);
   const duplicates = new Set<string>();
   for (const { armId } of comparisonArms) {
@@ -681,15 +714,33 @@ export function resolveArmComparisonsV3(report: ScanReportV3) {
       return { arm, delta: null, reason: "ambiguous comparison" };
     }
     if (!delta) return { arm, delta: null, reason: "no unique comparison recorded" };
-    const base = leadArm.summary;
-    const visit = arm.summary;
+    base ??= comparisonEvidenceV3(leadArm, report.canonicalDomain, legacy);
+    const visit = comparisonEvidenceV3(arm, report.canonicalDomain, legacy);
+    const expected = comparisonDeltaV3(leadArm, arm, delta.axis, base.entities, visit.entities);
     if (!matchesIntervention(leadArm, arm, delta.axis) ||
-        delta.requestsDelta !== visit.totalRequests - base.totalRequests ||
-        delta.thirdPartyRequestsDelta !== visit.thirdPartyRequests - base.thirdPartyRequests ||
-        delta.thirdPartyDomainsDelta !== visit.thirdPartyDomains - base.thirdPartyDomains) {
+        !base.requests || !visit.requests ||
+        delta.requestsDelta !== expected.requestsDelta ||
+        delta.thirdPartyRequestsDelta !== expected.thirdPartyRequestsDelta ||
+        delta.thirdPartyDomainsDelta !== expected.thirdPartyDomainsDelta ||
+        delta.shieldsBlockedCount !== expected.shieldsBlockedCount ||
+        !sameEntities(delta.entitiesAdded, expected.entitiesAdded) ||
+        !sameEntities(delta.entitiesRemoved, expected.entitiesRemoved)) {
       return { arm, delta: null, reason: "comparison contradicts the recorded visits" };
     }
-    return { arm, delta, reason: null };
+    // Nullable families may fail independently. Never supply a missing value
+    // or turn an unsupported claim into a measured zero.
+    const supported: ComparisonDeltaV3 = {
+      ...expected,
+      cookiesDelta: base.cookies && visit.cookies && delta.cookiesDelta === expected.cookiesDelta ? delta.cookiesDelta : null,
+      beaconsDelta: base.beacons && visit.beacons && delta.beaconsDelta === expected.beaconsDelta ? delta.beaconsDelta : null,
+      fingerprintKindsDelta: !olderScanner && base.fingerprinting && visit.fingerprinting &&
+        delta.fingerprintKindsDelta === expected.fingerprintKindsDelta ? delta.fingerprintKindsDelta : null,
+      keystrokeLeaksDelta: !typingWithheld && base.keystrokes && visit.keystrokes &&
+        delta.keystrokeLeaksDelta === expected.keystrokeLeaksDelta ? delta.keystrokeLeaksDelta : null,
+      entitiesAdded: [...delta.entitiesAdded],
+      entitiesRemoved: [...delta.entitiesRemoved]
+    };
+    return { arm, delta: supported, reason: null };
   });
 }
 

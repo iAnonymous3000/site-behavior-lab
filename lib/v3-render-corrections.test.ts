@@ -5397,6 +5397,17 @@ test("L17e: a visit with no network rows keeps its stored tracking request count
 test("L17f: the older public view does not carry the stored fingerprinting and typing test comparison deltas", () => {
   const older = makeLegacyStoredReportV3();
   older.provenance.scannerVersion = "sbl-v3.0.0";
+  const [variant] = older.comparisonArms;
+  variant.fingerprinting = [
+    { kind: "canvas", count: 2, realms: ["main"], apis: ["canvas2d.toDataURL"], scriptDomains: [], evidence: {} },
+    { kind: "audio", count: 1, realms: ["main"], apis: ["OfflineAudioContext.startRendering"], scriptDomains: [], evidence: {} }
+  ];
+  variant.keystrokes.leaks = [{
+    domain: "tracker.example", registrableDomain: "tracker.example", thirdParty: true,
+    transport: "http-body", encoding: "raw", phase: "active-input"
+  }];
+  variant.summary.fingerprintKindsCount = 2;
+  variant.summary.keystrokeLeaksCount = 1;
   older.comparisons = older.comparisons.map((c) => ({ ...c, fingerprintKindsDelta: 2, keystrokeLeaksDelta: 1 }));
   const pub = toPublicScanReportV3(older);
   assert.deepEqual(
