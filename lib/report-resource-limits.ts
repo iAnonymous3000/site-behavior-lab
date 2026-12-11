@@ -17,6 +17,16 @@ export const BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES =
 export const BROWSER_V3_SCAN_RESPONSE_MAX_BYTES = 32 * 1024 * 1024;
 
 /**
+ * Headroom for the JSON wrapper fields returned by `POST /api/v3/scan`
+ * (`{ ok, backend, reportId, sharePath, apiPath, pdfPath, report }`) so an
+ * exact-limit 32 MiB `ScanReportV3` can still arrive over the live API and
+ * round-trip through local download and reopen.
+ */
+export const BROWSER_V3_SCAN_ENVELOPE_HEADROOM_BYTES = 64 * 1024;
+export const BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES =
+  BROWSER_V3_SCAN_RESPONSE_MAX_BYTES + BROWSER_V3_SCAN_ENVELOPE_HEADROOM_BYTES;
+
+/**
  * Server-side readers must retain compatibility with historical managed
  * reports, remediation input, and the retired Browser Run store.
  */

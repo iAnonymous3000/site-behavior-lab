@@ -16,10 +16,12 @@ import { runSblCli } from "./v3/cli/index";
 import { diffToSarifV3, reportToSarifV3 } from "./v3/cli/sarif";
 import {
   BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES,
+  BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES,
   BROWSER_V3_SCAN_RESPONSE_MAX_BYTES
 } from "./report-resource-limits";
 import { ClientFileTooLargeError, readClientFileText } from "./client-file-policy";
 import { parseJsonTextWithPolicy } from "./client-fetch-policy";
+import { submitV3RuntimeScan } from "./v3/client-scan";
 import { createCorpusQueryGuardV3 } from "./v3/corpus-query-guard";
 import { buildPhaseTimelineV3 } from "./v3/dev-mode";
 import { serializeV3ReportForDownload, toPublicScanReportV3 } from "./v3/public-report";
@@ -33,7 +35,7 @@ import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION, type ScanSiteV3Deps } from "./v3/scanner";
 import { buildArmContextOptionsV3 } from "./v3/scanner/run-arm";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
-import { assertPageMatchV3, assertPageNoMatchV3 } from "./v3-test-render";
+import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule } from "./v3-test-render";
 
 function makeFixtureReport(opts: {
   reportId: string;
@@ -1140,10 +1142,11 @@ test("CLI protects baseline from aliased --save-report, keeps --index local, for
     assert.equal(await readFile(baselinePath, "utf8"), baselineRaw);
     assert.equal(await readFile(freshPath, "utf8"), freshRaw);
 
-    // 5. action.yml prevents baseline collision (including hard links), removes stale report before scanning, and skips summary on exit 1
+    // 5. action.yml prevents baseline collision (including hard links), removes stale report before scanning, and gates outputs/summary strictly on completed exits 0|2|3
     const actionYml = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
     assertPageMatchV3(actionYml, /rm -f -- "\$SBL_REPORT_OUT"/);
-    assertPageMatchV3(actionYml, /"\$SCAN_EXIT" -ne 1.*-f "\$SBL_REPORT_OUT"/);
+    assertPageMatchV3(actionYml, /case "\$SCAN_EXIT" in[\s\S]*0\|2\|3\)/);
+    assertPageMatchV3(actionYml, /"\$COMPLETED_RUN" -eq 1.*-f "\$SBL_REPORT_OUT"/);
     assertPageMatchV3(actionYml, /report-output and baseline resolve to the same file/);
     assertPageMatchV3(actionYml, /sameInode/);
   } finally {
@@ -1502,7 +1505,159 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   assert.equal(openedNearLimit.kind, "v3");
   assert.equal(openedNearLimit.report.reportId, nearLimit.reportId);
 
-  // 3. Non-v3 JSON > 8 MiB is still rejected at BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES.
+  // 3. Exact-limit 32 MiB (33,554,432-byte) valid v3 report:
+  //    (a) accepted in POST /api/v3/scan response envelope via submitV3RuntimeScan,
+  //    (b) serialized by serializeV3ReportForDownload at exact 33,554,432 bytes (no newline overflow),
+  //    (c) written by CLI `sbl scan --save-report` at exact 33,554,432 bytes,
+  //    (d) reopened cleanly through the real ReportUploadButton `<input type="file">` picker.
+  const exactReport = toPublicScanReportV3(structuredClone(nearLimit));
+  const currentCompactBytes = Buffer.byteLength(JSON.stringify(exactReport), "utf8");
+  assert.ok(currentCompactBytes < BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, "seed exact-limit report must start under 32 MiB");
+  const paddingNeeded = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - currentCompactBytes;
+  assert.ok(paddingNeeded > 0);
+  // Extend the first request's benign path by exact ASCII byte count so JSON.stringify(exactReport) === 33,554,432 bytes.
+  exactReport.leadArm.network[0].url = `${exactReport.leadArm.network[0].url}&pad=${"a".repeat(paddingNeeded - 5)}`;
+  const exactCompact = JSON.stringify(exactReport);
+  assert.equal(
+    Buffer.byteLength(exactCompact, "utf8"),
+    BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
+    "exact-limit fixture must serialize to exact 32 MiB (33,554,432 bytes)"
+  );
+  assert.deepEqual(validateScanReportV3(exactReport), []);
+
+  // (a) Live API response envelope ({ ok, backend, reportId, sharePath, apiPath, pdfPath, report })
+  const liveEnvelope = JSON.stringify({
+    ok: true,
+    backend: "r2",
+    reportId: exactReport.reportId,
+    sharePath: `/v3/reports/${exactReport.reportId}`,
+    apiPath: `/api/v3/reports/${exactReport.reportId}`,
+    pdfPath: `/api/v3/reports/${exactReport.reportId}/pdf`,
+    report: exactReport
+  });
+  const liveEnvelopeBytes = Buffer.byteLength(liveEnvelope, "utf8");
+  assert.ok(
+    liveEnvelopeBytes > BROWSER_V3_SCAN_RESPONSE_MAX_BYTES && liveEnvelopeBytes <= BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES,
+    `live API envelope (${liveEnvelopeBytes} B) must exceed 32 MiB raw report size while staying within envelope headroom`
+  );
+  const liveScanRes = await submitV3RuntimeScan({
+    targetUrl: "https://large-import.example/",
+    form: {
+      device: "desktop",
+      region: "auto",
+      gpcEnabled: false,
+      compareGpc: false,
+      compareShields: false,
+      shieldsStrength: "standard",
+      compareConsent: false,
+      accessKey: ""
+    },
+    gpcComparisonEnabled: false,
+    shieldsComparisonEnabled: false,
+    consentComparisonEnabled: false,
+    scannerRequiresAccessKey: false,
+    turnstileRequired: false,
+    turnstileToken: "",
+    resolveApiUrl: (p) => `https://scan.example${p}`,
+    fetcher: async () =>
+      new Response(liveEnvelope, {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8" }
+      })
+  });
+  assert.equal(liveScanRes.reportId, exactReport.reportId);
+  assert.equal(liveScanRes.report.reportId, exactReport.reportId);
+
+  // (b) Browser JSON download hits exact 33,554,432 bytes without trailing newline overflow.
+  const exactDownload = serializeV3ReportForDownload(exactReport);
+  assert.equal(Buffer.byteLength(exactDownload, "utf8"), BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
+
+  // (c) CLI `sbl scan --save-report` writes exact 33,554,432 bytes (and stays <= 32 MiB on near-limit reports).
+  const cliDir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f22-cli-"));
+  try {
+    const cliSavedPath = path.join(cliDir, "exact-limit.v3.json");
+    const cliCode = await runSblCli(
+      ["scan", "https://large-import.example/", "--format", "markdown", "--save-report", cliSavedPath],
+      {
+        scanImpl: async () => exactReport,
+        closeBrowserImpl: async () => {},
+        stdout: () => {},
+        stderr: () => {}
+      }
+    );
+    assert.equal(cliCode, 0);
+    const cliBytes = await readFile(cliSavedPath);
+    assert.equal(cliBytes.byteLength, BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
+
+    // (d) Reopen the exact-limit 32 MiB file through the real ReportUploadButton `<input type="file">` picker!
+    const uploadMod = loadTsxModule<{
+      ReportUploadButton: (props: {
+        onUploadReport: (file: File | null) => Promise<void>;
+        onError?: (message: string) => void;
+        children: unknown;
+      }) => { props: Record<string, unknown> };
+      FileUploadButton: (props: Record<string, unknown>) => { props: { children: unknown[] } };
+    }>("app/_components/file-upload-button.tsx");
+
+    type OpenedReportResult = { kind: "v3"; report: ScanReportV3 } | { kind: "other"; payload: unknown } | null;
+    const triggerRealPicker = async (
+      file: File
+    ): Promise<{ opened: OpenedReportResult; errorMessage: string | null; inputValueAfter: string }> => {
+      let opened: OpenedReportResult = null;
+      let errorMessage: string | null = null;
+      let doneResolve!: () => void;
+      const done = new Promise<void>((resolve) => {
+        doneResolve = resolve;
+      });
+      const reportBtnEl = uploadMod.ReportUploadButton({
+        onUploadReport: async (picked) => {
+          assert.ok(picked, "picker must pass selected File to onUploadReport");
+          opened = await openUploadedReport(picked);
+          doneResolve();
+        },
+        onError: (msg) => {
+          errorMessage = msg;
+          doneResolve();
+        },
+        children: "Open report JSON"
+      });
+      const fileBtnEl = uploadMod.FileUploadButton(reportBtnEl.props);
+      const children = Array.isArray(fileBtnEl.props.children) ? fileBtnEl.props.children : [fileBtnEl.props.children];
+      const inputEl = children.find(
+        (child): child is { type: string; props: { type?: string; onChange?: (ev: unknown) => void } } =>
+          Boolean(child && typeof child === "object" && (child as { type?: unknown }).type === "input")
+      );
+      assert.ok(inputEl && typeof inputEl.props.onChange === "function", "ReportUploadButton must render <input type='file'> with onChange");
+      const fakeInput = { files: [file], value: `C:\\fakepath\\${file.name}` };
+      inputEl.props.onChange({ currentTarget: fakeInput });
+      await done;
+      // Flush the `.finally(() => { input.value = ""; })` microtask chain cleanly without timers.
+      for (let i = 0; i < 4; i += 1) {
+        await Promise.resolve();
+      }
+      return { opened, errorMessage, inputValueAfter: fakeInput.value };
+    };
+
+    const exactFile = new File([cliBytes], "exact-limit.v3.json", { type: "application/json" });
+    assert.equal(exactFile.size, BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
+    const pickerOk = await triggerRealPicker(exactFile);
+    assert.equal(pickerOk.errorMessage, null, `exact-limit 32 MiB picker failed: ${pickerOk.errorMessage}`);
+    assert.equal(pickerOk.inputValueAfter, "", "picker must reset input.value after selection");
+    assert.equal(pickerOk.opened?.kind, "v3");
+    assert.equal(pickerOk.opened?.kind === "v3" ? pickerOk.opened.report.reportId : "", exactReport.reportId);
+
+    // 1 byte over 32 MiB must be rejected cleanly by the real ReportUploadButton picker before onUploadReport runs.
+    const overFile = new File([cliBytes, " "], "over-limit.v3.json", { type: "application/json" });
+    assert.equal(overFile.size, BROWSER_V3_SCAN_RESPONSE_MAX_BYTES + 1);
+    const pickerOver = await triggerRealPicker(overFile);
+    assert.equal(pickerOver.opened, null);
+    assert.match(pickerOver.errorMessage ?? "", /too large|limit|32/i);
+    assert.equal(pickerOver.inputValueAfter, "");
+  } finally {
+    await rm(cliDir, { recursive: true, force: true });
+  }
+
+  // 4. Non-v3 JSON > 8 MiB is still rejected at BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES.
   const oversizedV2 = JSON.stringify({ schemaVersion: 2, padding: "x".repeat(BROWSER_PUBLIC_REPORT_JSON_MAX_BYTES + 1024) });
   await assert.rejects(() => openUploadedReport(makeMemFile(oversizedV2)), ClientFileTooLargeError);
 });
@@ -1536,7 +1691,38 @@ test("F23: corpus query guard drops out-of-order pagination and stale post-scan 
   postScanRefresh.cleanup();
   listC.cleanup();
 
-  // 3. Verify both corpus UI components wire createCorpusQueryGuardV3 into list & loadMore fetches.
+  // 3. Scan starts under filter A -> user switches to filter B and filter B loads -> scan finishes ->
+  //    ref-backed post-scan refresh fetches filter B (never overwriting filter B with stale filter A).
+  const fetchedQueries: string[] = [];
+  let activeItems: string[] = [];
+  const makeLoadListForFilter = (filterName: string) => async () => {
+    const handle = guard.beginList();
+    fetchedQueries.push(filterName);
+    await Promise.resolve();
+    if (handle.isCurrent()) {
+      activeItems = [`${filterName}-row`];
+    }
+    handle.cleanup();
+  };
+  const loadCorpusListRef = { current: makeLoadListForFilter("filter-A") };
+  let finishScan!: () => void;
+  const scanPromise = new Promise<void>((resolve) => {
+    finishScan = resolve;
+  }).then(() => loadCorpusListRef.current());
+
+  // While scan is in flight, user switches to filter B and filter B loads.
+  loadCorpusListRef.current = makeLoadListForFilter("filter-B");
+  await loadCorpusListRef.current();
+  assert.deepEqual(activeItems, ["filter-B-row"]);
+
+  // Scan now finishes: must refresh filter B via the ref, never filter A.
+  finishScan();
+  await scanPromise;
+  assert.deepEqual(fetchedQueries, ["filter-B", "filter-B"]);
+  assert.deepEqual(activeItems, ["filter-B-row"]);
+
+  // 4. Verify both corpus UI components wire createCorpusQueryGuardV3 into list & loadMore fetches,
+  //    and CorpusExplorerV3 refreshes via loadCorpusListRef/loadStatsRef on scan completion.
   const explorerSrc = await readFile(path.join(process.cwd(), "app/_components/v3/CorpusExplorerV3.tsx"), "utf8");
   const deepSrc = await readFile(path.join(process.cwd(), "app/_components/v3/DeepCorpusSection.tsx"), "utf8");
   for (const [name, src] of [
@@ -1547,9 +1733,11 @@ test("F23: corpus query guard drops out-of-order pagination and stale post-scan 
     assert.match(src, /beginList\(/, `${name} must guard list/refresh requests`);
     assert.match(src, /beginLoadMore\(\)/, `${name} must guard pagination requests`);
   }
+  assert.match(explorerSrc, /loadCorpusListRef\.current\(\)/, "CorpusExplorerV3 scan completion must invoke loadCorpusListRef.current()");
+  assert.match(explorerSrc, /loadStatsRef\.current\(\)/, "CorpusExplorerV3 scan completion must invoke loadStatsRef.current()");
 });
 
-test("F24: action.yml removes stale SARIF on operational failure, preserves fresh SARIF on exits 2/3, and blocks path collisions", async () => {
+test("F24: action.yml removes stale SARIF on operational failure, preserves fresh SARIF on exits 2/3, blocks unexpected exits after partial writes, and blocks path collisions", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f24-action-"));
   const fakeActionDir = path.join(dir, "action");
   const workDir = path.join(dir, "work");
@@ -1567,7 +1755,7 @@ test("F24: action.yml removes stale SARIF on operational failure, preserves fres
     .join("\n");
 
   // Fake sbl.mjs driven by FAKE_SBL_MODE env var:
-  //   pass (0), policy (2), insufficient (3), error (1)
+  //   pass (0), policy (2), insufficient (3), error (1), crash-137 (writes report only then exits 137), crash-4 (writes report only then exits 4)
   await writeFile(
     path.join(fakeActionDir, "bin", "sbl.mjs"),
     `
@@ -1586,6 +1774,10 @@ if (cmd === "scan") {
   }
   const sarifOut = flag("--output");
   const reportOut = flag("--save-report");
+  if (mode === "crash-137" || mode === "crash-4") {
+    if (reportOut) fs.writeFileSync(reportOut, JSON.stringify({ partial: true }) + "\\n");
+    process.exit(mode === "crash-137" ? 137 : 4);
+  }
   if (sarifOut) fs.writeFileSync(sarifOut, JSON.stringify({ run: mode }) + "\\n");
   if (reportOut) fs.writeFileSync(reportOut, JSON.stringify({ report: mode }) + "\\n");
   process.exit(mode === "policy" ? 2 : mode === "insufficient" ? 3 : 0);
@@ -1600,7 +1792,7 @@ process.exit(0);
   );
 
   const runActionStep = async (opts: {
-    mode: "pass" | "policy" | "insufficient" | "error";
+    mode: "pass" | "policy" | "insufficient" | "error" | "crash-137" | "crash-4";
     baseline?: string;
     reportOut?: string;
     sarifOut?: string;
@@ -1640,7 +1832,8 @@ process.exit(0);
           return [line.slice(0, idx), line.slice(idx + 1)];
         })
     );
-    return { status: res.status, stdout: res.stdout, stderr: res.stderr, outputs };
+    const summary = await readFile(ghSummary, "utf8");
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr, outputs, summary };
   };
 
   try {
@@ -1654,6 +1847,7 @@ process.exit(0);
     assert.equal(r2.outputs.sarif_path, "sbl-results.sarif");
     assert.equal(r2.outputs.report_path, "sbl-report.v3.json");
     assert.equal(JSON.parse(await readFile(sarifFile, "utf8")).run, "policy");
+    assert.ok(r2.summary.trim().length > 0, "completed exit 2 should write step summary");
 
     // 2. Insufficient-evidence exit 3 preserves fresh SARIF and report outputs.
     const r3 = await runActionStep({ mode: "insufficient" });
@@ -1668,8 +1862,27 @@ process.exit(0);
     assert.equal(rErr.outputs.outcome, "error");
     assert.equal(rErr.outputs.sarif_path, "");
     assert.equal(rErr.outputs.report_path, "");
+    assert.equal(rErr.outputs.baseline_comparability, "none");
+    assert.equal(rErr.summary, "", "exit 1 must not write step summary");
     assert.equal(existsSync(sarifFile), false, "stale SARIF must be removed on operational failure");
     assert.equal(existsSync(reportFile), false, "stale report JSON must be removed on operational failure");
+
+    // 3b. Unexpected exits (137, 4) after a partial report file is written must delete partial artifacts,
+    //     emit empty output paths, outcome=error, baseline_comparability=none, and skip step summary.
+    for (const [mode, expectedExit] of [
+      ["crash-137", 137],
+      ["crash-4", 4]
+    ] as const) {
+      const rCrash = await runActionStep({ mode });
+      assert.equal(rCrash.status, expectedExit);
+      assert.equal(rCrash.outputs.outcome, "error");
+      assert.equal(rCrash.outputs.report_path, "");
+      assert.equal(rCrash.outputs.sarif_path, "");
+      assert.equal(rCrash.outputs.baseline_comparability, "none");
+      assert.equal(rCrash.summary, "", `unexpected exit ${expectedExit} must not write step summary`);
+      assert.equal(existsSync(reportFile), false, `partial report file must be deleted on unexpected exit ${expectedExit}`);
+      assert.equal(existsSync(sarifFile), false, `SARIF file must be absent on unexpected exit ${expectedExit}`);
+    }
 
     // 4. Path collision between baseline and sarif-output fails without deleting baseline.
     const baselineFile = path.join(workDir, "baseline.json");
@@ -1678,6 +1891,11 @@ process.exit(0);
     assert.equal(rColl.status, 1);
     assert.equal(rColl.outputs.sarif_path, "");
     assert.equal(existsSync(baselineFile), true, "baseline must never be deleted on path collision");
+
+    // 5. Hosted CI defines the clean Ubuntu 24.04 smoke job executing `uses: ./`.
+    const ciWorkflow = await readFile(path.join(process.cwd(), ".github/workflows/ci.yml"), "utf8");
+    assertPageMatchV3(ciWorkflow, /action-smoke:\s*\n\s*name:\s*Composite Action Ubuntu Smoke/);
+    assertPageMatchV3(ciWorkflow, /uses:\s*\.\/\s*\n\s*with:/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

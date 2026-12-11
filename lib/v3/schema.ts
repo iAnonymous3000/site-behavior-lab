@@ -373,6 +373,7 @@ export function formatLoadOutcomeV3(outcome: string): string {
 const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "cdp-attach-failed": "browser network observer could not attach",
   "network-enable-failed": "the browser's network recorder could not start",
+  "cache-disable-failed": "browser HTTP cache parity could not be enforced",
   "page-subject-unverified": "page text could not be read to verify the page",
   "adblock-engine-unavailable": "the Brave Shields filter lists did not load",
   "observer-read-timeout": "the fingerprinting check ran out of time before its results could be read",
@@ -1525,7 +1526,7 @@ export type ScanRegionIdV3 = "auto" | "us-east" | "eu-central" | "ap-northeast";
 export type IndexedReportVisibilityV3 = "public" | "unlisted" | "corpus";
 
 /** Version tag recorded on index rows whose derived counts (CNAME, sGTM, FP, tracking) used current rules. */
-export const DERIVED_COUNTS_VERSION_V3 = "v3.1";
+export const DERIVED_COUNTS_VERSION_V3 = "v3.2";
 
 /** True when an indexed row's derived counts were written under the current rule set. */
 export function hasCurrentDerivedCountsV3(

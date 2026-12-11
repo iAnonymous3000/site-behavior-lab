@@ -168,3 +168,33 @@ resolves to `169.254.169.254`, `127.0.0.1`, or an RFC-1918 host is refused **at 
 moment the browser connects**, not just at preflight. Option B passes this today via
 the connect-time proxy; Option A passes it only by refusing unauthenticated scans
 entirely.
+
+## Rolling deployments and v3 seed-corpus overlap
+
+When two container revisions overlap against shared R2 (and optionally shared D1):
+
+- **Immutable generation-keyed watermarks:** Each upgraded container publishes its
+  seed-manifest generation watermark to an immutable object under
+  `v3/meta/seed-manifest-watermarks/<epochMs>-<hash16>.json` and reads the maximum
+  valid `effectiveAt` across all paginated objects under that prefix plus the legacy
+  single key `v3/meta/seed-manifest-watermark.json`. A paused older writer resuming a
+  `PUT` writes only to its own older key and can never move the effective watermark
+  backward for upgraded readers.
+- **Immutable digest-addressed seed blobs and fenced D1 writes:** When a newer
+  manifest corrects an existing seed report ID, hydration writes the new bytes to
+  `v3/reports/<reportId>.<reportDigest>.json`, advances the D1 generation watermark
+  before mutating rows, and fences every D1 `INSERT`/`UPDATE`/`DELETE` on
+  `seed_manifest_generated_at <= effectiveManifestIso`. Upgraded readers resolve
+  `meta.r2Key` first and verify the stored canonical digest against D1.
+- **While older pre-migration binaries are still serving:** Pre-migration binaries
+  read only the legacy single watermark key (`v3/meta/seed-manifest-watermark.json`),
+  read only the legacy mutable report key (`v3/reports/<reportId>.json`), and do not
+  check `meta.r2Key` for digest-addressed seed copies. Upgraded writers best-effort
+  sync both legacy keys after advancing the immutable keys so older binaries observe
+  promotions in the common case, **but** until older binaries drain out of rotation,
+  an older binary can still (a) serve its own bundled local seed copy if a paused
+  older writer temporarily moves the legacy watermark key backward, or (b) fail
+  digest verification on a corrected same-ID report until the traffic routes to an
+  upgraded container. Once all serving instances run the upgraded binary, both
+  watermarks and corrected seed bytes remain strictly monotonic regardless of write
+  interleaving.

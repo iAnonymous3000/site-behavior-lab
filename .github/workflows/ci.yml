@@ -545,6 +545,82 @@ jobs:
       - name: Smoke test
         run: BASE_URL=http://127.0.0.1:3100 npm run test:smoke
 
+  action-smoke:
+    name: Composite Action Ubuntu Smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Enable Chromium user-namespace sandbox on Ubuntu 24.04
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Start local loopback fixture server
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/action-fixture"
+          cat > "$RUNNER_TEMP/action-fixture/index.html" <<'EOF'
+          <!doctype html>
+          <html lang="en">
+          <head><meta charset="utf-8"><title>Action Smoke Fixture</title></head>
+          <body>
+            <h1>Action Smoke Fixture</h1>
+            <p>Deterministic local loopback page verifying the shipped Site Behavior Lab composite Action on Ubuntu 24.04.</p>
+            <form><input type="email" name="email" aria-label="Email"></form>
+          </body>
+          </html>
+          EOF
+          python3 -m http.server 4199 --bind 127.0.0.1 --directory "$RUNNER_TEMP/action-fixture" > "$RUNNER_TEMP/action-fixture.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/action-fixture.pid"
+          for attempt in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:4199/ >/dev/null; then
+              exit 0
+            fi
+            sleep 0.5
+          done
+          cat "$RUNNER_TEMP/action-fixture.log"
+          exit 1
+
+      - name: Run shipped composite Action against loopback fixture
+        id: action_smoke
+        uses: ./
+        with:
+          url: http://127.0.0.1:4199/
+          allow-loopback: "true"
+          compare: shields-standard
+          fail-on: keystrokes,cname
+          report-output: ${{ runner.temp }}/action-smoke-report.v3.json
+          sarif-output: ${{ runner.temp }}/action-smoke.sarif
+
+      - name: Verify composite Action outputs and artifacts
+        env:
+          OUTCOME: ${{ steps.action_smoke.outputs.outcome }}
+          REPORT_PATH: ${{ steps.action_smoke.outputs.report-path }}
+          SARIF_PATH: ${{ steps.action_smoke.outputs.sarif-path }}
+        run: |
+          set -euo pipefail
+          test "$OUTCOME" = "pass"
+          test -s "$REPORT_PATH"
+          test -s "$SARIF_PATH"
+          node bin/sbl.mjs verify "$REPORT_PATH"
+          node -e '
+            const fs = require("node:fs");
+            const sarif = JSON.parse(fs.readFileSync(process.env.SARIF_PATH, "utf8"));
+            if (sarif.version !== "2.1.0" || !Array.isArray(sarif.runs) || sarif.runs.length !== 1) {
+              throw new Error("Invalid SARIF output from composite Action");
+            }
+          '
+
+      - name: Stop local loopback fixture server
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/action-fixture.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/action-fixture.pid")" 2>/dev/null || true
+          fi
+
   # Builds the Dockerfile's source stage once and hands it to the image-Node
   # unit legs and the release image build by digest, so every leg and the
   # release build consume the exact same source image. No deploy or publish

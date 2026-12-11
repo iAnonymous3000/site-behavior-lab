@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { getDetailedAdblockEngine } from "./adblock-engine";
 import { partyKey } from "./domain-utils";
+import { acquireScanSlot } from "./scan-limits";
 import {
   evaluateFailOnRulesV3,
   formatDiffMarkdownV3,
@@ -36,7 +37,13 @@ import {
   canCompareArmsV3,
   extractAllArmEntitiesV3
 } from "./v3/scanner/summary";
-import { isServerSideTaggingBeaconV3, validateScanReportV3, type NetworkRequestV3, type ScanReportV3 } from "./v3/schema";
+import {
+  formatProbeReasonV3,
+  isServerSideTaggingBeaconV3,
+  validateScanReportV3,
+  type NetworkRequestV3,
+  type ScanReportV3
+} from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { renderTsxComponent } from "./v3-test-render";
@@ -4192,6 +4199,28 @@ test("F01: real Chromium Service Worker local answers suppress false typing leak
   assert.equal(localReport.leadArm.summary.thirdPartyDomains, 0);
   assert.equal(localReport.leadArm.summary.thirdPartyRequests, 0);
 
+  // 1b. Locally answered SW request to a first-party CNAME-aliased subdomain must NOT
+  //     trigger a CNAME cloak finding or corporate-owner count.
+  const localCnameReport = await scanSiteV3(
+    { url: `http://127.0.0.1:${fpPort}/`, scrollCheck: false, activeInputProbe: true, policyCheck: false },
+    {
+      allowLoopbackFixture: true,
+      passiveDwellMs: 500,
+      inputDwellMs: 500,
+      resolveCnameChain: async (host) =>
+        host === "metrics.127.0.0.1" || host === "a.localhost"
+          ? { chain: [host, "collect.adobedtm.com"], terminated: true }
+          : { chain: [], terminated: true }
+    }
+  );
+  assert.equal(
+    localCnameReport.leadArm.cnameCloaks.length,
+    0,
+    `locally SW-answered request must not produce a CNAME cloak: ${JSON.stringify(localCnameReport.leadArm.cnameCloaks)}`
+  );
+  assert.equal(localCnameReport.leadArm.summary.cnameCloaksCount, 0);
+  assert.equal(localCnameReport.leadArm.summary.distinctParentOrgs, 0);
+
   // 2. Service Worker forwards to the same URL: a.localhost receives it -> typing leak recorded for a.localhost.
   swMode = "forward-same";
   hitsA.length = 0;
@@ -4514,6 +4543,127 @@ test("F05: baseline and pass-through Shields arms make equal origin hits on cach
   assert.equal(shieldsWorkerHits, baselineWorkerHits, `Shields pass-through must match baseline worker hits (${baselineWorkerHits}), got ${shieldsWorkerHits}`);
 });
 
+test("F05: rejected Network.setCacheDisabled command downgrades network coverage and blocks arm/diff comparisons", async () => {
+  const cdpHandlers = new Map<string, Array<(params: unknown) => void>>();
+  const fakeCdp = {
+    on: (ev: string, fn: (params: unknown) => void) => {
+      const list = cdpHandlers.get(ev) ?? [];
+      list.push(fn);
+      cdpHandlers.set(ev, list);
+    },
+    send: async (method: string) => {
+      if (method === "Network.setCacheDisabled") {
+        throw new Error("Protocol error: Network.setCacheDisabled rejected");
+      }
+      if (method === "Storage.getCookies") return { cookies: [] };
+      if (method === "IndexedDB.requestDatabaseNames") return { databaseNames: [] };
+      if (method === "CacheStorage.requestCacheNames") return { caches: [] };
+      if (method === "Performance.getMetrics") return { metrics: [{ name: "Timestamp", value: 1 }] };
+      return {};
+    },
+    detach: async () => {}
+  };
+  const fakeFrame = {
+    url: () => "https://cache-fail.example/",
+    parentFrame: () => null,
+    evaluate: async () => ({
+      fp: { events: [], jsCookieNames: [], droppedEvents: 0 },
+      local: [],
+      session: [],
+      localOmitted: 0,
+      sessionOmitted: 0,
+      localOk: true,
+      sessionOk: true
+    })
+  };
+  const fakePage = {
+    addInitScript: async () => {},
+    on: () => {},
+    off: () => {},
+    goto: async () => ({ status: () => 200 }),
+    url: () => "https://cache-fail.example/",
+    title: async () => "Cache Fail Fixture",
+    evaluate: async () => ({
+      textLength: 100,
+      textSample: "Cache Fail Fixture body text",
+      hasChallenge: false,
+      consentWall: false,
+      tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
+      gpp: { present: false, applicableSections: [], gppStringPresent: false },
+      usp: { present: false, uspString: null }
+    }),
+    frames: () => [fakeFrame],
+    mainFrame: () => fakeFrame,
+    workers: () => [],
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {}
+  };
+  const fakeContext = {
+    addInitScript: async () => {},
+    newPage: async () => fakePage,
+    newCDPSession: async () => fakeCdp,
+    route: async () => {},
+    on: () => {},
+    serviceWorkers: () => [],
+    cookies: async () => [],
+    close: async () => {}
+  };
+  const fakeBrowser = {
+    newContext: async () => fakeContext
+  } as unknown as Browser;
+
+  const res = await runScanArmV3({
+    browser: fakeBrowser,
+    armId: "baseline",
+    label: "Baseline",
+    targetUrl: "https://cache-fail.example/",
+    conditions: {
+      device: "desktop",
+      shieldsMode: "off",
+      gpcEnabled: false,
+      consentMode: "observe",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    locale: "en-US",
+    timezone: "UTC",
+    adblockEngine: null,
+    allowLoopbackFixture: true,
+    passiveDwellMs: 10,
+    resolveCnameChain: async () => ({ chain: [], terminated: true })
+  });
+
+  assert.equal(res.arm.probes.network.status, "partial");
+  assert.equal(res.arm.probes.network.reason, "cache-disable-failed");
+  assert.equal(res.arm.probes.beacons.status, "partial");
+  assert.equal(res.arm.probes.beacons.reason, "cache-disable-failed");
+  assert.equal(formatProbeReasonV3("cache-disable-failed"), "browser HTTP cache parity could not be enforced");
+
+  // Comparing against a healthy Shields arm must withhold the comparison.
+  const healthyVariant = makeSyntheticArmV3();
+  healthyVariant.armId = "shields-standard";
+  healthyVariant.conditions.shieldsMode = "standard";
+  assert.equal(canCompareArmsV3(res.arm, healthyVariant), false);
+  const delta = buildComparisonDeltaV3(res.arm, healthyVariant, "shields-standard", "cache-fail.example");
+  assert.equal(delta.beaconsDelta, null);
+  assert.equal(delta.keystrokeLeaksDelta, null);
+
+  // Temporal diff involving the affected arm must mark network/beacons/entities insufficient-evidence.
+  const prevRep = makeSyntheticReportV3({ reportId: "20261210-f05a0000000000000000000000000001" });
+  const currRep = makeSyntheticReportV3({ reportId: "20261210-f05b0000000000000000000000000002" });
+  currRep.leadArm.probes.network = { status: "partial", reason: "cache-disable-failed" };
+  currRep.leadArm.probes.beacons = { status: "partial", reason: "cache-disable-failed" };
+  const diff = diffScanReportsV3(prevRep, currRep);
+  assert.equal(diff.comparability.families.network.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.beacons.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
+  assert.ok(
+    diff.comparability.families.network.reasons.some((r) => /HTTP cache parity/i.test(r)),
+    `expected human-readable cache parity reason, got ${JSON.stringify(diff.comparability.families.network.reasons)}`
+  );
+});
+
 test("F06: incomplete or skipped detectors produce null comparison deltas instead of misleading zeros or drops", () => {
   // 1. Committed seed projection: every comparison where either arm skipped/failed typing projects keystrokeLeaksDelta=null.
   const manifest = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3/manifest.json"), "utf8")) as {
@@ -4562,6 +4712,35 @@ test("F06: incomplete or skipped detectors produce null comparison deltas instea
   assert.equal(delta.fingerprintKindsDelta, null);
   assert.equal(delta.keystrokeLeaksDelta, null);
   assert.equal(delta.beaconsDelta, null);
+
+  // 3. Missing comparison arm referenced in report.comparisons must null all four
+  //    family deltas in public projection and omit the row from PDF and Markdown exports.
+  const missingArmReport = makeSyntheticReportV3({ reportId: "20261210-f0600000000000000000000000000001" });
+  missingArmReport.comparisonArms = [];
+  missingArmReport.comparisons = [
+    {
+      baselineArmId: missingArmReport.leadArm.armId,
+      variantArmId: "missing-shields-arm",
+      axis: "shields-standard",
+      requestsDelta: -10,
+      thirdPartyRequestsDelta: -5,
+      thirdPartyDomainsDelta: -2,
+      cookiesDelta: -4,
+      beaconsDelta: -1,
+      fingerprintKindsDelta: -2,
+      keystrokeLeaksDelta: -3,
+      entitiesRemoved: [],
+      entitiesAdded: [],
+      shieldsBlockedCount: 0
+    }
+  ];
+  const projectedMissing = toPublicScanReportV3(missingArmReport);
+  assert.equal(projectedMissing.comparisons[0].cookiesDelta, null);
+  assert.equal(projectedMissing.comparisons[0].beaconsDelta, null);
+  assert.equal(projectedMissing.comparisons[0].fingerprintKindsDelta, null);
+  assert.equal(projectedMissing.comparisons[0].keystrokeLeaksDelta, null);
+  assert.doesNotMatch(renderReportV3PrintHtml(missingArmReport), /shields-standard/);
+  assert.doesNotMatch(formatReportMarkdownV3(missingArmReport, null), /shields-standard/);
 });
 
 test("F07: replaying identical Guardian requests across old and new third-party-domain summaries never fires a +25 regression", () => {
@@ -4597,6 +4776,18 @@ test("F07: replaying identical Guardian requests across old and new third-party-
   const strippedDiff = diffScanReportsV3(strippedOld, strippedNew);
   assert.equal(strippedDiff.comparability.families.network.status, "insufficient-evidence");
   assert.equal(strippedDiff.regressions.some((r) => r.kind === "third-party-domain-spike"), false);
+
+  // When both pre-v3.4 builds report identical non-SHA buildCommit ("local-dev"),
+  // identical observations must STILL recompute to 0 delta and never raise +25.
+  const localOld = structuredClone(oldReport);
+  const localNew = structuredClone(newReport);
+  localOld.provenance.scannerVersion = "sbl-v3.3.0";
+  localNew.provenance.scannerVersion = "sbl-v3.3.0";
+  localOld.provenance.buildCommit = "local-dev";
+  localNew.provenance.buildCommit = "local-dev";
+  const localDevDiff = diffScanReportsV3(localOld, localNew);
+  assert.equal(localDevDiff.metrics.thirdPartyDomainsDelta, 0);
+  assert.equal(localDevDiff.regressions.some((r) => r.kind === "third-party-domain-spike"), false);
 });
 
 test("F08: changed Brave Shields filter lists withhold network, cookie, and beacon regressions when Shields is enabled", () => {
@@ -4632,7 +4823,24 @@ test("F08: changed Brave Shields filter lists withhold network, cookie, and beac
       shields: { ...template3p.shields, matched: false, shouldBlockStandard: false, blocked: false }
     }))
   ];
+  baseline.leadArm.probes.keystrokes = { status: "complete" };
+  current.leadArm.probes.keystrokes = { status: "complete" };
+  baseline.leadArm.keystrokes.fieldsTyped = 1;
+  current.leadArm.keystrokes.fieldsTyped = 1;
   baseline.leadArm.summary = buildArmSummaryV3({ ...baseline.leadArm, firstPartyDomain: baseline.canonicalDomain });
+  current.leadArm.keystrokes.leaks = [
+    {
+      domain: "replay.tracker.example",
+      registrableDomain: "tracker.example",
+      thirdParty: true,
+      transport: "http-body",
+      encoding: "raw",
+      phase: "active-input"
+    }
+  ];
+  current.leadArm.fingerprinting = [
+    { kind: "canvas", count: 4, realms: ["main"], apis: ["canvas.toDataURL"], scriptDomains: ["a.tracker.example"], evidence: {} }
+  ];
   current.leadArm.summary = buildArmSummaryV3({ ...current.leadArm, firstPartyDomain: current.canonicalDomain });
 
   const diff = diffScanReportsV3(baseline, current);
@@ -4640,10 +4848,13 @@ test("F08: changed Brave Shields filter lists withhold network, cookie, and beac
   assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
   assert.equal(diff.comparability.families.cookies.status, "insufficient-evidence");
   assert.equal(diff.comparability.families.beacons.status, "insufficient-evidence");
-  assert.equal(
-    diff.regressions.some((r) => r.kind === "third-party-domain-spike"),
-    false,
-    "filter list change under Shields Standard must never trigger a +5 domain spike regression"
+  assert.equal(diff.comparability.families.keystrokes.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.fingerprinting.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.consent.status, "insufficient-evidence");
+  assert.deepEqual(
+    diff.regressions,
+    [],
+    `filter list change under active Shields must withhold all behavioral regressions, got: ${JSON.stringify(diff.regressions)}`
   );
 });
 
@@ -4844,4 +5055,252 @@ test("F21: stalled browser.newContext honors armDeadlineMs and caller abort and 
   } as unknown as BrowserContext);
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(abortLateCtxClosed, true, "late-resolving context after abort must be closed immediately");
+
+  // 3. Normal scanSiteV3 entry point + admission slot: holding slot 1, a stalled
+  //    browser.newContext on slot 2 times out via scanDeadlineMs, releases slot 2,
+  //    closes the late context, and the very next scan acquires slot 2 and succeeds.
+  const holdSlot1 = await acquireScanSlot();
+  let resolveStalledScanCtx!: (ctx: BrowserContext) => void;
+  let stalledScanCtxClosed = false;
+  let newContextCalls = 0;
+
+  const makeHealthyContext = () => {
+    const frame = {
+      url: () => "https://recovered.example/",
+      parentFrame: () => null,
+      evaluate: async () => ({
+        fp: { events: [], jsCookieNames: [], droppedEvents: 0 },
+        local: [],
+        session: [],
+        localOmitted: 0,
+        sessionOmitted: 0,
+        localOk: true,
+        sessionOk: true
+      })
+    };
+    const cdp = {
+      on: () => {},
+      send: async (method: string) => {
+        if (method === "Storage.getCookies") return { cookies: [] };
+        if (method === "IndexedDB.requestDatabaseNames") return { databaseNames: [] };
+        if (method === "CacheStorage.requestCacheNames") return { caches: [] };
+        if (method === "Performance.getMetrics") return { metrics: [{ name: "Timestamp", value: 1 }] };
+        return {};
+      },
+      detach: async () => {}
+    };
+    const page = {
+      addInitScript: async () => {},
+      on: () => {},
+      off: () => {},
+      goto: async () => ({ status: () => 200 }),
+      url: () => "https://recovered.example/",
+      title: async () => "Recovered Fixture",
+      evaluate: async () => ({
+        available: true,
+        value: "Recovered fixture body content with enough text to verify normal page subject.",
+        tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
+        gpp: { present: false, applicableSections: [], gppStringPresent: false },
+        usp: { present: false, uspString: null }
+      }),
+      frames: () => [frame],
+      mainFrame: () => frame,
+      workers: () => [],
+      waitForLoadState: async () => {},
+      waitForTimeout: async () => {}
+    };
+    return {
+      addInitScript: async () => {},
+      newPage: async () => page,
+      newCDPSession: async () => cdp,
+      route: async () => {},
+      on: () => {},
+      serviceWorkers: () => [],
+      cookies: async () => [],
+      close: async () => {}
+    } as unknown as BrowserContext;
+  };
+
+  const slotRecoveryBrowser = {
+    version: () => "159.0.0.0",
+    newContext: () => {
+      newContextCalls += 1;
+      if (newContextCalls === 1) {
+        return new Promise<BrowserContext>((resolve) => {
+          resolveStalledScanCtx = resolve;
+        });
+      }
+      return Promise.resolve(makeHealthyContext());
+    }
+  } as unknown as Browser;
+
+  const runAdmittedScan = async (scanDeadlineMs: number) => {
+    const releaseSlot = await acquireScanSlot(500);
+    try {
+      return await scanSiteV3(
+        {
+          url: "https://recovered.example/",
+          scrollCheck: false,
+          activeInputProbe: false,
+          policyCheck: false
+        },
+        {
+          browser: slotRecoveryBrowser,
+          adblockEngine: null,
+          allowLoopbackFixture: true,
+          passiveDwellMs: 10,
+          armDeadlineMs: scanDeadlineMs,
+          scanDeadlineMs,
+          resolveCnameChain: async () => ({ chain: [], terminated: true })
+        }
+      );
+    } finally {
+      releaseSlot();
+    }
+  };
+
+  try {
+    const t0 = Date.now();
+    await assert.rejects(() => runAdmittedScan(40), /timed out|aborted/i);
+    assert.ok(Date.now() - t0 < 2_000, "stalled scanSiteV3 must settle promptly on scanDeadlineMs");
+
+    // Resolve the stalled newContext late and confirm it closes without leaking.
+    resolveStalledScanCtx({
+      close: async () => {
+        stalledScanCtxClosed = true;
+      }
+    } as unknown as BrowserContext);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(stalledScanCtxClosed, true, "late context from timed-out scanSiteV3 must be closed");
+
+    // Because slot 1 is still held, the next scan can succeed ONLY if slot 2 was released.
+    const nextReport = await runAdmittedScan(5_000);
+    assert.equal(nextReport.leadArm.loadOutcome, "ok");
+    assert.equal(nextReport.canonicalDomain, "recovered.example");
+  } finally {
+    holdSlot1();
+  }
+});
+
+test("F01: locally answered Service Worker request to a CNAME-aliased first-party host never produces a CNAME cloak or policy claim", async () => {
+  const cnameLookups: string[] = [];
+  const cdpHandlers = new Map<string, Array<(params: unknown) => void>>();
+  const emit = (method: string, params: unknown) => {
+    for (const fn of cdpHandlers.get(method) ?? []) fn(params);
+  };
+  const fakeCdp = {
+    on: (ev: string, fn: (params: unknown) => void) => {
+      const list = cdpHandlers.get(ev) ?? [];
+      list.push(fn);
+      cdpHandlers.set(ev, list);
+    },
+    send: async (method: string) => {
+      if (method === "Storage.getCookies") return { cookies: [] };
+      if (method === "IndexedDB.requestDatabaseNames") return { databaseNames: [] };
+      if (method === "CacheStorage.requestCacheNames") return { caches: [] };
+      if (method === "Performance.getMetrics") return { metrics: [{ name: "Timestamp", value: 1 }] };
+      return {};
+    },
+    detach: async () => {}
+  };
+  const fakeFrame = {
+    url: () => "https://www.shop.example/",
+    parentFrame: () => null,
+    evaluate: async () => ({
+      fp: { events: [], jsCookieNames: [], droppedEvents: 0 },
+      local: [],
+      session: [],
+      localOmitted: 0,
+      sessionOmitted: 0,
+      localOk: true,
+      sessionOk: true
+    })
+  };
+  const fakePage = {
+    addInitScript: async () => {},
+    on: () => {},
+    off: () => {},
+    goto: async () => {
+      // Simulate page-level request to first-party CNAME alias answered locally by Service Worker.
+      emit("Network.requestWillBeSent", {
+        requestId: "req-sw-cname",
+        request: { url: "https://metrics.shop.example/collect", method: "GET", headers: {} },
+        type: "Fetch",
+        timestamp: 1.0
+      });
+      emit("Network.responseReceived", {
+        requestId: "req-sw-cname",
+        response: {
+          url: "https://metrics.shop.example/collect",
+          status: 200,
+          headers: {},
+          fromServiceWorker: true
+        },
+        timestamp: 1.01
+      });
+      emit("Network.loadingFinished", { requestId: "req-sw-cname", encodedDataLength: 16, timestamp: 1.02 });
+      return { status: () => 200 };
+    },
+    url: () => "https://www.shop.example/",
+    title: async () => "SW CNAME Alias Fixture",
+    evaluate: async () => ({
+      textLength: 100,
+      textSample: "SW CNAME Alias Fixture body",
+      hasChallenge: false,
+      consentWall: false,
+      tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
+      gpp: { present: false, applicableSections: [], gppStringPresent: false },
+      usp: { present: false, uspString: null }
+    }),
+    frames: () => [fakeFrame],
+    mainFrame: () => fakeFrame,
+    workers: () => [],
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {}
+  };
+  const fakeContext = {
+    addInitScript: async () => {},
+    newPage: async () => fakePage,
+    newCDPSession: async () => fakeCdp,
+    route: async () => {},
+    on: () => {},
+    serviceWorkers: () => [],
+    cookies: async () => [],
+    close: async () => {}
+  };
+  const fakeBrowser = {
+    newContext: async () => fakeContext
+  } as unknown as Browser;
+
+  const res = await runScanArmV3({
+    browser: fakeBrowser,
+    armId: "baseline",
+    label: "Baseline",
+    targetUrl: "https://www.shop.example/",
+    conditions: {
+      device: "desktop",
+      shieldsMode: "off",
+      gpcEnabled: false,
+      consentMode: "observe",
+      scrollCheck: false,
+      activeInputProbe: false,
+      policyCheck: false
+    },
+    locale: "en-US",
+    timezone: "UTC",
+    adblockEngine: null,
+    allowLoopbackFixture: true,
+    passiveDwellMs: 10,
+    resolveCnameChain: async (host) => {
+      cnameLookups.push(host);
+      return host === "metrics.shop.example"
+        ? { chain: ["metrics.shop.example", "collect.adobedtm.com"], terminated: true }
+        : { chain: [], terminated: true };
+    }
+  });
+
+  assert.equal(cnameLookups.includes("metrics.shop.example"), false, "locally SW-answered host must not be CNAME-probed");
+  assert.deepEqual(res.arm.cnameCloaks, []);
+  assert.equal(res.arm.summary.cnameCloaksCount, 0);
+  assert.equal(res.arm.summary.distinctParentOrgs, 0);
 });

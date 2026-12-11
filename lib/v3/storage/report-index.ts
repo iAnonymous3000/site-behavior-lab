@@ -195,6 +195,10 @@ export type IndexedReportStateV3 = {
   expiresAt: string | null;
   entityCount: number;
   beaconCount: number;
+  cnameProbeStatus: ProbeCoverageStatus | null;
+  derivedCountsVersion: string | null;
+  distinctParentOrgs: number;
+  r2Key: string;
 };
 
 /**
@@ -558,6 +562,24 @@ export class D1ReportIndexStoreV3 {
     return { entityCount: prepared.entityRows.length, beaconCount: prepared.beaconRows.length };
   }
 
+  /** Expected child counts and derived parent-row fields under current indexing rules. */
+  expectedDerivedState(report: ScanReportV3): {
+    entityCount: number;
+    beaconCount: number;
+    cnameProbeStatus: ProbeCoverageStatus | null;
+    derivedCountsVersion: string | null;
+    distinctParentOrgs: number;
+  } {
+    const prepared = this.prepareIndexedReportWrite(report, { r2Key: "", visibility: "corpus" });
+    return {
+      entityCount: prepared.entityRows.length,
+      beaconCount: prepared.beaconRows.length,
+      cnameProbeStatus: (prepared.parentColumns.cname_probe_status as ProbeCoverageStatus | null) ?? null,
+      derivedCountsVersion: (prepared.parentColumns.derived_counts_version as string | null) ?? null,
+      distinctParentOrgs: Number(prepared.parentColumns.distinct_parent_orgs ?? 0)
+    };
+  }
+
   /**
    * Update only `report_digest` on an existing `corpus` row when every other
    * parent column and every child entity/beacon row already match `report`.
@@ -581,6 +603,7 @@ export class D1ReportIndexStoreV3 {
 
     const rowAndChildrenMatch = async (rawRow: Record<string, unknown>): Promise<boolean> => {
       for (const [col, expected] of Object.entries(prepared.parentColumns)) {
+        if (col === "r2_key") continue;
         const actual = rawRow[col] === undefined ? null : rawRow[col];
         if (actual !== expected) return false;
       }
@@ -654,21 +677,35 @@ export class D1ReportIndexStoreV3 {
       }
       if (!(await rowAndChildrenMatch(rawRow))) return false;
       if (currentDigest === prepared.digest) {
-        return true;
+        if (String(rawRow.r2_key ?? "") === r2Key) return true;
+        const updatedKey = normalizedManifestIso
+          ? await this.db.run(
+              `UPDATE reports SET r2_key = ?
+               WHERE report_id = ? AND visibility = 'corpus' AND report_digest = ?
+                 AND NOT EXISTS (
+                   SELECT 1 FROM index_meta WHERE key = 'seed_manifest_generated_at' AND value > ?
+                 )`,
+              [r2Key, report.reportId, prepared.digest, normalizedManifestIso]
+            )
+          : await this.db.run(
+              `UPDATE reports SET r2_key = ? WHERE report_id = ? AND visibility = 'corpus' AND report_digest = ?`,
+              [r2Key, report.reportId, prepared.digest]
+            );
+        return updatedKey.changes === 1;
       }
 
       const updated = normalizedManifestIso
         ? await this.db.run(
-            `UPDATE reports SET report_digest = ?
+            `UPDATE reports SET report_digest = ?, r2_key = ?
              WHERE report_id = ? AND visibility = 'corpus' AND report_digest = ?
                AND NOT EXISTS (
                  SELECT 1 FROM index_meta WHERE key = 'seed_manifest_generated_at' AND value > ?
                )`,
-            [prepared.digest, report.reportId, previousDigest, normalizedManifestIso]
+            [prepared.digest, r2Key, report.reportId, previousDigest, normalizedManifestIso]
           )
         : await this.db.run(
-            `UPDATE reports SET report_digest = ? WHERE report_id = ? AND visibility = 'corpus' AND report_digest = ?`,
-            [prepared.digest, report.reportId, previousDigest]
+            `UPDATE reports SET report_digest = ?, r2_key = ? WHERE report_id = ? AND visibility = 'corpus' AND report_digest = ?`,
+            [prepared.digest, r2Key, report.reportId, previousDigest]
           );
       if (updated.changes === 1) return true;
 
@@ -700,21 +737,44 @@ export class D1ReportIndexStoreV3 {
     const pendingToken = transactionless ? `pending:${crypto.randomUUID()}` : null;
     const initialDigest = pendingToken ?? digest;
 
-    await this.db.run(
-      `INSERT OR REPLACE INTO reports (
-        report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
-        load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
-        tracking_requests, shields_blocked_standard, shields_blocked_aggressive, distinct_entities,
-        distinct_parent_orgs, cookies_total, third_party_cookies, long_lived_cookies,
-        partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
-        beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
-        fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
-        network_probe_status, cookies_probe_status, adblock_lists_probe_status,
-        keystroke_probe_status, cname_probe_status, derived_counts_version, typing_counts_version,
-        r2_key, report_digest, expires_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [...parentValues, initialDigest, meta.expiresAt ?? null]
-    );
+    const inserted = manifestFenceIso
+      ? await this.db.run(
+          `INSERT OR REPLACE INTO reports (
+            report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+            load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+            tracking_requests, shields_blocked_standard, shields_blocked_aggressive, distinct_entities,
+            distinct_parent_orgs, cookies_total, third_party_cookies, long_lived_cookies,
+            partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
+            beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
+            fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
+            network_probe_status, cookies_probe_status, adblock_lists_probe_status,
+            keystroke_probe_status, cname_probe_status, derived_counts_version, typing_counts_version,
+            r2_key, report_digest, expires_at
+          )
+          SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+          WHERE NOT EXISTS (
+            SELECT 1 FROM index_meta WHERE key = 'seed_manifest_generated_at' AND value > ?
+          )`,
+          [...parentValues, initialDigest, meta.expiresAt ?? null, manifestFenceIso]
+        )
+      : await this.db.run(
+          `INSERT OR REPLACE INTO reports (
+            report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+            load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+            tracking_requests, shields_blocked_standard, shields_blocked_aggressive, distinct_entities,
+            distinct_parent_orgs, cookies_total, third_party_cookies, long_lived_cookies,
+            partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
+            beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
+            fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
+            network_probe_status, cookies_probe_status, adblock_lists_probe_status,
+            keystroke_probe_status, cname_probe_status, derived_counts_version, typing_counts_version,
+            r2_key, report_digest, expires_at
+          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          [...parentValues, initialDigest, meta.expiresAt ?? null]
+        );
+    if (manifestFenceIso && inserted.changes < 1) {
+      return false;
+    }
 
     if (pendingToken) {
       await this.db.run(
@@ -872,7 +932,7 @@ export class D1ReportIndexStoreV3 {
     return new Set(rows.map((r) => String(r.report_id)));
   }
 
-  /** Lightweight ID, visibility, scan time, digest, expiry, and child-count map used by seed hydration to refresh or repair corpus rows safely. */
+  /** Lightweight ID, visibility, scan time, digest, expiry, derived metadata, and child-count map used by seed hydration to refresh or repair corpus rows safely. */
   async listIndexedReportStates(): Promise<Map<string, IndexedReportStateV3>> {
     const rows = await this.db.all<{
       report_id: string;
@@ -880,6 +940,10 @@ export class D1ReportIndexStoreV3 {
       scanned_at: string;
       report_digest: string;
       expires_at: string | null;
+      cname_probe_status: string | null;
+      derived_counts_version: string | null;
+      distinct_parent_orgs: number;
+      r2_key: string;
       entity_count: number;
       beacon_count: number;
     }>(
@@ -889,6 +953,10 @@ export class D1ReportIndexStoreV3 {
          r.scanned_at,
          r.report_digest,
          r.expires_at,
+         r.cname_probe_status,
+         r.derived_counts_version,
+         r.distinct_parent_orgs,
+         r.r2_key,
          (SELECT COUNT(*) FROM report_entities e WHERE e.report_id = r.report_id) AS entity_count,
          (SELECT COUNT(*) FROM report_beacons b WHERE b.report_id = r.report_id) AS beacon_count
        FROM reports r`
@@ -898,16 +966,52 @@ export class D1ReportIndexStoreV3 {
       const vis = String(row.visibility);
       const visibility: IndexedReportVisibilityV3 =
         vis === "corpus" ? "corpus" : vis === "unlisted" ? "unlisted" : "public";
+      const cnameStatus =
+        row.cname_probe_status === "complete" ||
+        row.cname_probe_status === "partial" ||
+        row.cname_probe_status === "unavailable" ||
+        row.cname_probe_status === "skipped"
+          ? row.cname_probe_status
+          : null;
       states.set(String(row.report_id), {
         visibility,
         scannedAt: String(row.scanned_at),
         reportDigest: String(row.report_digest),
         expiresAt: row.expires_at === null || row.expires_at === undefined ? null : String(row.expires_at),
         entityCount: Number(row.entity_count ?? 0),
-        beaconCount: Number(row.beacon_count ?? 0)
+        beaconCount: Number(row.beacon_count ?? 0),
+        cnameProbeStatus: cnameStatus,
+        derivedCountsVersion:
+          row.derived_counts_version === null || row.derived_counts_version === undefined
+            ? null
+            : String(row.derived_counts_version),
+        distinctParentOrgs: Number(row.distinct_parent_orgs ?? 0),
+        r2Key: String(row.r2_key ?? "")
       });
     }
     return states;
+  }
+
+  /** Derived-count schema version last verified across the hydrated seed corpus. */
+  async getSeedDerivedCountsVersion(): Promise<string | null> {
+    const row = await this.db.first<{ value: string }>(
+      `SELECT value FROM index_meta WHERE key = 'seed_derived_counts_version'`
+    );
+    return row && typeof row.value === "string" && row.value.length > 0 ? row.value : null;
+  }
+
+  /** Record the derived-count version verified across hydrated seeds (no-op if unchanged). */
+  async updateSeedDerivedCountsVersion(version: string): Promise<void> {
+    if (!version) return;
+    const current = await this.getSeedDerivedCountsVersion();
+    if (current === version) return;
+    await this.runSerializedWrite(async () => {
+      await this.db.run(
+        `INSERT INTO index_meta (key, value) VALUES ('seed_derived_counts_version', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [version]
+      );
+    });
   }
 
   /** Monotonic ISO timestamp of the newest seed manifest that has hydrated this index. */

@@ -58,6 +58,33 @@ export function reportBlobKeyV3(reportId: string, prefix = "v3/reports/"): strin
   return `${prefix}${reportId}.json`;
 }
 
+/**
+ * Immutable content-addressed key for a specific report digest under `v3/reports/`.
+ * Used by seed-corpus hydration when publishing or updating a shared report ID so
+ * a paused older deployment can never overwrite a newer generation's bytes.
+ */
+export function reportDigestBlobKeyV3(
+  reportId: string,
+  reportDigest: string,
+  prefix = "v3/reports/"
+): string {
+  assertSafeReportIdV3(reportId);
+  const normalized = reportDigest.trim().toLowerCase();
+  if (!SEED_SHA256_RE.test(normalized)) {
+    throw new Error(`Invalid v3 report digest for blob key: ${reportDigest}`);
+  }
+  return `${prefix}${reportId}.${normalized}.json`;
+}
+
+export function isValidReportBlobKeyForIdV3(reportId: string, key: string): boolean {
+  assertSafeReportIdV3(reportId);
+  if (key === reportBlobKeyV3(reportId)) return true;
+  const digestPrefix = `v3/reports/${reportId}.`;
+  if (!key.startsWith(digestPrefix) || !key.endsWith(".json")) return false;
+  const digestPart = key.slice(digestPrefix.length, -".json".length);
+  return SEED_SHA256_RE.test(digestPart);
+}
+
 export const EXPIRING_RETENTION_BLOB_PREFIX_V3 = "v3/retention/expiring/";
 
 /**
@@ -189,8 +216,14 @@ export async function saveReportV3(store: BlobStoreV3, report: ScanReportV3): Pr
   return key;
 }
 
-export async function loadReportV3(store: BlobStoreV3, reportId: string): Promise<ScanReportV3 | null> {
-  const key = reportBlobKeyV3(reportId);
+export async function loadReportAtKeyV3(
+  store: BlobStoreV3,
+  reportId: string,
+  key: string
+): Promise<ScanReportV3 | null> {
+  if (!isValidReportBlobKeyForIdV3(reportId, key)) {
+    throw new Error(`Invalid v3 report blob key "${key}" for report ${reportId}.`);
+  }
   const raw = await store.getJson(key);
   if (raw === null) return null;
   const parsed = JSON.parse(raw) as ScanReportV3;
@@ -204,6 +237,10 @@ export async function loadReportV3(store: BlobStoreV3, reportId: string): Promis
     );
   }
   return parsed;
+}
+
+export async function loadReportV3(store: BlobStoreV3, reportId: string): Promise<ScanReportV3 | null> {
+  return loadReportAtKeyV3(store, reportId, reportBlobKeyV3(reportId));
 }
 
 /** Cloudflare Workers native R2Bucket adapter (zero SigV4 overhead!). */
@@ -645,6 +682,10 @@ export function createReadOnlySeedBlobStoreV3(seedV3Dir: string): BlobStoreV3 {
 }
 
 export const SEED_MANIFEST_WATERMARK_BLOB_KEY_V3 = "v3/meta/seed-manifest-watermark.json";
+export const SEED_MANIFEST_WATERMARK_PREFIX_V3 = "v3/meta/seed-manifest-watermarks/";
+const SEED_MANIFEST_WATERMARK_KEY_RE =
+  /^v3\/meta\/seed-manifest-watermarks\/(\d{16})-[a-f0-9]{16}\.json$/;
+const MAX_WATERMARK_LIST_PAGES = 50;
 
 export type SharedSeedManifestWatermarkV3 = {
   schemaVersion: 1;
@@ -652,17 +693,9 @@ export type SharedSeedManifestWatermarkV3 = {
   manifestReportIds: string[];
 };
 
-/**
- * Read the shared seed-manifest generation watermark stored in primary object
- * storage (`v3/meta/seed-manifest-watermark.json`). Returns null when absent,
- * malformed, or unreadable during a transient storage outage.
- */
-export async function readSharedSeedWatermarkV3(
-  store: Pick<BlobStoreV3, "getJson">
-): Promise<SharedSeedManifestWatermarkV3 | null> {
+function parseSharedSeedWatermarkJsonV3(raw: string | null): SharedSeedManifestWatermarkV3 | null {
+  if (!raw) return null;
   try {
-    const raw = await store.getJson(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3);
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<SharedSeedManifestWatermarkV3>;
     if (
       !parsed ||
@@ -677,7 +710,7 @@ export async function readSharedSeedWatermarkV3(
     return {
       schemaVersion: 1,
       effectiveAt: new Date(Date.parse(parsed.effectiveAt)).toISOString(),
-      manifestReportIds: [...parsed.manifestReportIds]
+      manifestReportIds: [...new Set(parsed.manifestReportIds)].sort()
     };
   } catch {
     return null;
@@ -685,19 +718,174 @@ export async function readSharedSeedWatermarkV3(
 }
 
 /**
- * Monotonically advance the shared seed-manifest generation watermark in
- * primary object storage so independent runtime instances with separate local
- * SQLite indexes cannot reinstate or serve retired seed bundles.
+ * Immutable, generation-addressed blob key for a seed-manifest watermark.
+ * Each `(effectiveAt, manifestReportIds)` tuple writes to its own key under
+ * `v3/meta/seed-manifest-watermarks/`, so a paused older deployment resuming an
+ * unconditional PUT can never overwrite a newer generation's watermark.
+ */
+export function seedManifestWatermarkBlobKeyV3(
+  effectiveAtIso: string,
+  manifestReportIds: readonly string[]
+): string {
+  const nextMs = Date.parse(effectiveAtIso);
+  if (!Number.isFinite(nextMs) || nextMs < 0) {
+    throw new Error(`Invalid seed manifest effectiveAt timestamp: ${effectiveAtIso}`);
+  }
+  const normalizedIso = new Date(nextMs).toISOString();
+  const sortedIds = [...new Set(manifestReportIds)].sort();
+  const hash16 = createHash("sha256")
+    .update(
+      JSON.stringify({
+        schemaVersion: 1,
+        effectiveAt: normalizedIso,
+        manifestReportIds: sortedIds
+      }),
+      "utf8"
+    )
+    .digest("hex")
+    .slice(0, 16);
+  return `${SEED_MANIFEST_WATERMARK_PREFIX_V3}${String(Math.floor(nextMs)).padStart(16, "0")}-${hash16}.json`;
+}
+
+/**
+ * Read the newest valid shared seed-manifest generation watermark across both
+ * immutable generation-keyed objects under `v3/meta/seed-manifest-watermarks/`
+ * (paginating through all pages) and the legacy single key
+ * `v3/meta/seed-manifest-watermark.json`.
+ *
+ * Selection rule: highest valid `Date.parse(effectiveAt)`; invalid or corrupt
+ * JSON entries are skipped rather than hiding older valid watermarks; on an
+ * exact timestamp tie, generation-keyed objects win over the legacy key, and
+ * lexicographically higher keys win deterministically.
+ */
+export async function readSharedSeedWatermarkV3(
+  store: Pick<BlobStoreV3, "getJson"> & Partial<Pick<BlobStoreV3, "listKeys">>
+): Promise<SharedSeedManifestWatermarkV3 | null> {
+  let best: SharedSeedManifestWatermarkV3 | null = null;
+  let bestMs = Number.NEGATIVE_INFINITY;
+  let bestFromGenerationKey = false;
+  let bestKey = "";
+
+  const consider = (
+    candidate: SharedSeedManifestWatermarkV3 | null,
+    key: string,
+    fromGenerationKey: boolean
+  ): void => {
+    if (!candidate) return;
+    const ms = Date.parse(candidate.effectiveAt);
+    if (!Number.isFinite(ms)) return;
+    if (
+      !best ||
+      ms > bestMs ||
+      (ms === bestMs && fromGenerationKey && !bestFromGenerationKey) ||
+      (ms === bestMs && fromGenerationKey === bestFromGenerationKey && key > bestKey)
+    ) {
+      best = candidate;
+      bestMs = ms;
+      bestFromGenerationKey = fromGenerationKey;
+      bestKey = key;
+    }
+  };
+
+  if (typeof store.listKeys === "function") {
+    const listedKeys: string[] = [];
+    let cursor: string | undefined;
+    try {
+      for (let page = 0; page < MAX_WATERMARK_LIST_PAGES; page += 1) {
+        const listed = await store.listKeys(SEED_MANIFEST_WATERMARK_PREFIX_V3, {
+          limit: 100,
+          cursor
+        });
+        for (const key of listed.keys) {
+          if (key.startsWith(SEED_MANIFEST_WATERMARK_PREFIX_V3) && key.endsWith(".json")) {
+            listedKeys.push(key);
+          }
+        }
+        if (!listed.cursor || listed.keys.length === 0) break;
+        cursor = listed.cursor;
+      }
+    } catch {
+      // Fall through to any keys collected so far plus the legacy key.
+    }
+
+    // Separate timestamp-prefixed keys (inspected newest-first with early stop
+    // once filename timestamps fall strictly below our best valid watermark)
+    // from any non-standard JSON keys under the prefix.
+    const standardKeys: Array<{ key: string; encodedMs: number }> = [];
+    const nonStandardKeys: string[] = [];
+    for (const key of new Set(listedKeys)) {
+      const m = SEED_MANIFEST_WATERMARK_KEY_RE.exec(key);
+      if (m) {
+        standardKeys.push({ key, encodedMs: Number(m[1]) });
+      } else {
+        nonStandardKeys.push(key);
+      }
+    }
+    standardKeys.sort((a, b) =>
+      a.encodedMs !== b.encodedMs ? b.encodedMs - a.encodedMs : a.key < b.key ? 1 : a.key > b.key ? -1 : 0
+    );
+    for (const entry of standardKeys) {
+      if (best && entry.encodedMs < bestMs) break;
+      try {
+        const parsed = parseSharedSeedWatermarkJsonV3(await store.getJson(entry.key));
+        consider(parsed, entry.key, true);
+      } catch {
+        // Skip unreadable entry and continue searching older keys.
+      }
+    }
+    nonStandardKeys.sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+    for (const key of nonStandardKeys) {
+      try {
+        const parsed = parseSharedSeedWatermarkJsonV3(await store.getJson(key));
+        consider(parsed, key, true);
+      } catch {
+        // Skip unreadable entry.
+      }
+    }
+  }
+
+  try {
+    const legacy = parseSharedSeedWatermarkJsonV3(
+      await store.getJson(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3)
+    );
+    consider(legacy, SEED_MANIFEST_WATERMARK_BLOB_KEY_V3, false);
+  } catch {
+    // Transient storage outage on legacy key; keep any valid generation-keyed result.
+  }
+
+  return best;
+}
+
+/**
+ * Monotonically publish a shared seed-manifest generation watermark in primary
+ * object storage so independent runtime instances with separate local SQLite
+ * indexes cannot reinstate or serve retired seed bundles.
+ *
+ * Writes an immutable generation-keyed object under
+ * `v3/meta/seed-manifest-watermarks/` first, so an older writer resuming a
+ * paused PUT cannot overwrite a newer generation's key. Best-effort updates
+ * the legacy single key (`v3/meta/seed-manifest-watermark.json`) only while no
+ * newer generation exists, so pre-migration binaries still observe promotions
+ * during rolling deployments; upgraded readers resolve the maximum valid
+ * watermark across both locations and therefore remain immune even if an older
+ * binary overwrites the legacy key backward.
  */
 export async function writeSharedSeedWatermarkV3(
-  store: Pick<BlobStoreV3, "getJson" | "putJson">,
+  store: Pick<BlobStoreV3, "getJson" | "putJson"> & Partial<Pick<BlobStoreV3, "listKeys">>,
   effectiveAtIso: string,
   manifestReportIds: readonly string[]
 ): Promise<boolean> {
   const nextMs = Date.parse(effectiveAtIso);
-  if (!Number.isFinite(nextMs)) return false;
+  if (!Number.isFinite(nextMs) || nextMs < 0) return false;
   const normalizedIso = new Date(nextMs).toISOString();
   const sortedIds = [...new Set(manifestReportIds)].sort();
+  const payload = JSON.stringify({
+    schemaVersion: 1,
+    effectiveAt: normalizedIso,
+    manifestReportIds: sortedIds
+  });
+  const generationKey = seedManifestWatermarkBlobKeyV3(normalizedIso, sortedIds);
+
   const existing = await readSharedSeedWatermarkV3(store);
   if (existing) {
     const existingMs = Date.parse(existing.effectiveAt);
@@ -707,18 +895,19 @@ export async function writeSharedSeedWatermarkV3(
       existing.manifestReportIds.length === sortedIds.length &&
       existing.manifestReportIds.every((id, idx) => id === sortedIds[idx])
     ) {
-      return false;
+      // Ensure the immutable generation key exists during migration from legacy-only state.
+      const existingGen = await store.getJson(generationKey).catch(() => null);
+      if (existingGen !== null) return false;
     }
   }
   try {
-    await store.putJson(
-      SEED_MANIFEST_WATERMARK_BLOB_KEY_V3,
-      JSON.stringify({
-        schemaVersion: 1,
-        effectiveAt: normalizedIso,
-        manifestReportIds: sortedIds
-      })
-    );
+    await store.putJson(generationKey, payload);
+    // Best-effort legacy-key sync for rolling deployments where older binaries
+    // only read `v3/meta/seed-manifest-watermark.json`.
+    const latestAfterGen = await readSharedSeedWatermarkV3(store);
+    if (!latestAfterGen || Date.parse(latestAfterGen.effectiveAt) <= nextMs) {
+      await store.putJson(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3, payload).catch(() => {});
+    }
     return true;
   } catch {
     return false;

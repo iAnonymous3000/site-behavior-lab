@@ -452,7 +452,7 @@ export function formatReportMarkdownV3(
   const armById = new Map(report.comparisonArms.map((a) => [a.armId, a]));
   const comparableDeltas = report.comparisons.filter((c) => {
     const variant = armById.get(c.variantArmId);
-    return variant ? canCompareArmsV3(arm, variant) : arm.loadOutcome === "ok" && arm.probes.network.status === "complete";
+    return variant ? canCompareArmsV3(arm, variant) : false;
   });
   if (comparableDeltas.length > 0) {
     lines.push("");

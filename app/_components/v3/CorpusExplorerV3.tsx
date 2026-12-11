@@ -212,6 +212,11 @@ export function CorpusExplorerV3({
     [buildCorpusQuery, q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
   );
 
+  const loadCorpusListRef = useRef(loadCorpusList);
+  loadCorpusListRef.current = loadCorpusList;
+  const loadStatsRef = useRef(loadStats);
+  loadStatsRef.current = loadStats;
+
   const loadMoreCorpus = useCallback(async () => {
     if (loadingMore || items.length >= total) return;
     if (fallbackRows) {
@@ -250,8 +255,11 @@ export function CorpusExplorerV3({
     }
   }, [buildCorpusQuery, fallbackRows, items.length, loadingMore, total]);
 
+  const mountedRef = useRef(true);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       queryGuardRef.current?.abortAll();
     };
   }, []);
@@ -323,9 +331,10 @@ export function CorpusExplorerV3({
         setScanError(data.error ?? `Scan failed (HTTP ${resp.status})`);
         return;
       }
+      if (!mountedRef.current) return;
       setLiveResult({ report: data.report, sharePath: data.sharePath ?? `/v3/reports/${data.report.reportId}` });
-      void loadStats();
-      void loadCorpusList();
+      void loadStatsRef.current();
+      void loadCorpusListRef.current();
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Network error submitting v3 scan");
     } finally {

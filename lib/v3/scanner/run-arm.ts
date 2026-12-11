@@ -1111,6 +1111,10 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       sharedWorkerCount: sharedWorkersObserved,
       serviceWorkerCount: serviceWorkersObserved
     });
+    const cacheDisableFailed =
+      collector.getCacheDisableFailed() ||
+      workerNetworkInstaller.hasCacheDisableFailure() ||
+      (serviceWorkerNetworkObserver?.hasCacheDisableFailure() ?? false);
     if (omittedRequests > 0 && probes.network.status !== "unavailable") {
       probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: omittedRequests };
       if (probes.beacons.status === "complete") {
@@ -1121,6 +1125,17 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       }
       if (probes.keystrokes.status === "complete") {
         probes.keystrokes = { status: "partial", reason: "request-cap-reached" };
+      }
+    } else if (cacheDisableFailed && probes.network.status === "complete") {
+      probes.network = { status: "partial", reason: "cache-disable-failed" };
+      if (probes.beacons.status === "complete") {
+        probes.beacons = { status: "partial", reason: "cache-disable-failed" };
+      }
+      if (probes.cname.status === "complete") {
+        probes.cname = { status: "partial", reason: "cache-disable-failed" };
+      }
+      if (probes.keystrokes.status === "complete") {
+        probes.keystrokes = { status: "partial", reason: "cache-disable-failed" };
       }
     } else if ((hasUnobservedWorkers || workerChannelUnavailable) && probes.network.status === "complete") {
       const workerNetReason = hasUnobservedWorkers ? "worker-requests-unobserved" : "worker-channel-unavailable";
@@ -1289,7 +1304,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     } else {
       const resolveCname = wrapSharedCnameResolver(options.resolveCnameChain, options.sharedCaches);
       cnameOutcome = await runCnameProbeV3(
-        network.filter((r) => !r.shields.blocked),
+        network.filter((r) => !r.shields.blocked && !r.fromServiceWorker),
         firstPartyHost,
         {
           registrableDomain: partyKey,
@@ -1357,7 +1372,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const allGcm = beacons.flatMap((b) => b.consentModeSignals);
     if (!consent.banner.cmp) {
       consent.banner.cmp = detectCmpFromDomainsAndCookies(
-        network.map((r) => r.domain),
+        network.filter((r) => !r.shields.blocked && !r.fromServiceWorker).map((r) => r.domain),
         collected.cookies
       );
     }
@@ -1575,6 +1590,7 @@ class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {
   private readonly liveCapturedSessions = new Set<string>();
   private readonly failedSessions = new Set<string>();
   private channelLostWithLiveWorker = false;
+  private cacheDisableFailed = false;
 
   constructor(collector: CdpSessionCollectorV3) {
     this.collector = collector;
@@ -1594,7 +1610,9 @@ class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {
       );
       await channel
         .send("Network.setCacheDisabled", { cacheDisabled: true }, worker.sessionId)
-        .catch(() => {});
+        .catch(() => {
+          this.cacheDisableFailed = true;
+        });
       if (worker.released) {
         this.failedSessions.add(worker.sessionId);
         return;
@@ -1630,6 +1648,10 @@ class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {
     }
   }
 
+  hasCacheDisableFailure(): boolean {
+    return this.cacheDisableFailed;
+  }
+
   hasUnobservedWorkerTraffic(counts: {
     dedicatedWitnessCount: number;
     sharedWorkerCount: number;
@@ -1656,6 +1678,7 @@ class ServiceWorkerNetworkObserverV3 {
   private readonly attachedTargetIds = new Set<string>();
   private readonly sessionIds = new Set<string>();
   private closed = false;
+  private cacheDisableFailed = false;
 
   constructor(channel: DevtoolsChannel, browserContextId: string, collector: CdpSessionCollectorV3) {
     this.channel = channel;
@@ -1713,13 +1736,20 @@ class ServiceWorkerNetworkObserverV3 {
       const sessionId = typeof attached.sessionId === "string" ? attached.sessionId : "";
       if (!sessionId || this.closed) return;
       this.sessionIds.add(sessionId);
-      await Promise.allSettled([
+      const [, cacheRes] = await Promise.allSettled([
         this.channel.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }, sessionId),
         this.channel.send("Network.setCacheDisabled", { cacheDisabled: true }, sessionId)
       ]);
+      if (cacheRes.status === "rejected") {
+        this.cacheDisableFailed = true;
+      }
     } catch {
       // Service worker may have stopped before attach; fail-closed partial coverage still applies.
     }
+  }
+
+  hasCacheDisableFailure(): boolean {
+    return this.cacheDisableFailed;
   }
 
   close(): void {

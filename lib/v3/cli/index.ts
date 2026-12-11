@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getCatalogDirectoryV3 } from "../dev-mode";
+import { serializeV3ReportForDownload } from "../public-report";
 import { openLocalV3RuntimeContext, persistFreshReportV3 } from "../runtime/store-context";
 import { diffScanReportsV3, getRegressionGateInsufficientEvidenceV3 } from "../runtime/watch-diff";
 import { applyRegionalProfileV3, type ScanRegionIdV3 } from "../runtime/worker-dispatch";
@@ -305,7 +306,9 @@ async function handleScanCommand(
 
     const rendered =
       format === "json"
-        ? `${JSON.stringify(diff ? { report, diff } : report, null, 2)}\n`
+        ? diff
+          ? `${JSON.stringify({ report, diff }, null, 2)}\n`
+          : serializeV3ReportForDownload(report)
         : format === "sarif"
           ? `${JSON.stringify(
               reportToSarifV3(report, diff, saveReportPath ? toSarifArtifactUri(saveReportPath) : undefined),
@@ -315,7 +318,7 @@ async function handleScanCommand(
           : formatReportMarkdownV3(report, diff);
 
     if (saveReportPath) {
-      await writeTextFile(saveReportPath, `${JSON.stringify(report, null, 2)}\n`);
+      await writeTextFile(saveReportPath, serializeV3ReportForDownload(report));
     }
 
     if (indexLocally) {

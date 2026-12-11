@@ -5,9 +5,17 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { DatabaseSync } from "node:sqlite";
 import { R2_LIST_MAX_HEAD_CANDIDATES } from "./report-store-r2";
 import { runtimeStatus } from "./runtime-status";
 import { isScanRuntimeHealth, shareReportMaxAgeDays, type ScanRuntimeHealth } from "./scan-runtime-health";
+import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
+import {
+  loadServableReportV3,
+  persistFreshReportV3,
+  resolveBlobStoreFromEnv
+} from "./v3/runtime/store-context";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 
 const SCAN_ACCESS_TOKEN_ENV = "SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN";
 const REPORT_STORE_DIR_ENV = "SITE_BEHAVIOR_LAB_REPORT_STORE_DIR";
@@ -267,7 +275,7 @@ test("runtimeStatus reports ok status when production controls are configured", 
   assert.deepEqual(status.warnings, []);
 });
 
-test("runtimeStatus fails health and publication capabilities closed on durable retention debt", async () => {
+test("runtimeStatus exposes historical retention debt separately while keeping live v3 scans available", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-runtime-retention-debt-"));
   try {
     process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
@@ -287,8 +295,9 @@ test("runtimeStatus fails health and publication capabilities closed on durable 
 
     const status = await runtimeStatus(loadedAdblock);
     assert.equal(status.status, "degraded");
-    assert.equal(status.scansAvailable, false);
-    assert.equal(status.capabilities.savedReports, false);
+    assert.equal(status.scansAvailable, true);
+    assert.equal(status.capabilities.savedReports, true);
+    assert.equal(status.checks.v3ReportStore.healthy, true);
     assert.deepEqual(status.checks.reportStore, {
       kind: "filesystem",
       configuredPath: true,
@@ -405,9 +414,9 @@ test("runtimeStatus says scans are unavailable exactly while the report store is
   assert.deepEqual(oneSlotLeft.warnings, []);
 
   const full = await statusFor(R2_LIST_MAX_HEAD_CANDIDATES);
-  assert.equal(full.scansAvailable, false);
-  // The reports it holds are still served, but a scan run now ends in none.
-  assert.equal(full.capabilities.savedReports, false);
+  assert.equal(full.scansAvailable, true);
+  assert.equal(full.capabilities.savedReports, true);
+  assert.equal(full.checks.v3ReportStore.healthy, true);
   assert.deepEqual(full.checks.reportStore, {
     kind: "filesystem",
     configuredPath: true,
@@ -426,13 +435,13 @@ test("runtimeStatus says scans are unavailable exactly while the report store is
   assert.deepEqual(full.warnings, [FULL_WARNING]);
 
   // Full while an expiry backlog drains: the continuation's own sentence says
-  // scans are unaffected, which is false of a full store, so only the capacity
-  // sentence may be sent.
+  // scans are unaffected, which is false of a full legacy store, so only the
+  // capacity sentence is sent while live v3 remains available.
   const fullAndDraining = await statusFor(R2_LIST_MAX_HEAD_CANDIDATES, 40);
   assert.equal(fullAndDraining.checks.reportStore.retentionContinuationPending, true);
   assert.equal(fullAndDraining.checks.reportStore.retentionHealthy, true);
   assert.equal(fullAndDraining.checks.reportStore.capacityExhausted, true);
-  assert.equal(fullAndDraining.scansAvailable, false);
+  assert.equal(fullAndDraining.scansAvailable, true);
   assert.deepEqual(fullAndDraining.warnings, [FULL_WARNING]);
 });
 
@@ -451,14 +460,14 @@ test("runtimeStatus makes public-r2 rollout readiness explicit and refuses misco
   process.env[PUBLIC_R2_REPORTS_ENV] = "sometimes";
   const badFlag = await runtimeStatus(loadedAdblock);
   assert.equal(badFlag.status, "degraded");
-  assert.equal(badFlag.scansAvailable, false);
+  assert.equal(badFlag.scansAvailable, true);
   assert.deepEqual(badFlag.checks.publicR2Reports, { status: "misconfigured" });
   assert.equal(badFlag.warnings.some((warning) => warning.includes(`${PUBLIC_R2_REPORTS_ENV} must be 0, 1`)), true);
 
   process.env[PUBLIC_R2_REPORTS_ENV] = "1";
   const missingPrerequisites = await runtimeStatus(loadedAdblock);
   assert.equal(missingPrerequisites.status, "degraded");
-  assert.equal(missingPrerequisites.scansAvailable, false);
+  assert.equal(missingPrerequisites.scansAvailable, true);
   assert.deepEqual(missingPrerequisites.checks.publicR2Reports, { status: "misconfigured" });
   assert.equal(missingPrerequisites.warnings.some((warning) => warning.includes("full 40-character Git commit")), true);
   assert.equal(missingPrerequisites.warnings.some((warning) => warning.includes(CONSENT_VERIFICATION_ENV)), true);
@@ -799,7 +808,7 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
   assert.deepEqual(d1Healthy.warnings, []);
 });
 
-test("F18: runtimeStatus degrades scansAvailable and savedReports when local v3 SQLite index is corrupted", async () => {
+test("F18: runtimeStatus probes v3 store/schema independently of legacy report-store settings", async () => {
   process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
   process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
   const v3Dir = path.join(hermeticStoreDir, "v3-corrupt");
@@ -807,19 +816,66 @@ test("F18: runtimeStatus degrades scansAvailable and savedReports when local v3 
   await writeFile(path.join(v3Dir, "v3-index.sqlite"), "not-a-valid-sqlite-database-header", "utf8");
   process.env.SITE_BEHAVIOR_LAB_V3_DATA_DIR = v3Dir;
 
+  // 1. Corrupt local v3 SQLite index degrades scansAvailable and savedReports.
   const corrupted = await runtimeStatus(loadedAdblock);
   assert.equal(corrupted.status, "degraded");
   assert.equal(corrupted.scansAvailable, false);
   assert.equal(corrupted.capabilities.savedReports, false);
+  assert.equal(corrupted.checks.v3ReportStore.healthy, false);
   assert.ok(corrupted.warnings.some((w) => /SQLite/i.test(w)));
 
-  // Removing the corrupted SQLite file restores healthy posture.
+  // 2. Incomplete v3 SQLite schema (missing cname_probe_status / typing_counts_version) also fails closed.
+  await rm(path.join(v3Dir, "v3-index.sqlite"), { force: true });
+  const incompleteDb = new DatabaseSync(path.join(v3Dir, "v3-index.sqlite"));
+  incompleteDb.exec(`CREATE TABLE reports (report_id TEXT PRIMARY KEY)`);
+  incompleteDb.close();
+  const incompleteSchema = await runtimeStatus(loadedAdblock);
+  assert.equal(incompleteSchema.status, "degraded");
+  assert.equal(incompleteSchema.scansAvailable, false);
+  assert.equal(incompleteSchema.capabilities.savedReports, false);
+  assert.equal(incompleteSchema.checks.v3ReportStore.schemaReady, false);
+  assert.equal(incompleteSchema.checks.v3ReportStore.reason, "schema-incomplete");
+
+  // 3. Removing the broken SQLite file restores healthy posture.
   await rm(path.join(v3Dir, "v3-index.sqlite"), { force: true });
   const healthy = await runtimeStatus(loadedAdblock);
   assert.equal(healthy.status, "ok");
   assert.equal(healthy.scansAvailable, true);
   assert.equal(healthy.capabilities.savedReports, true);
+  assert.equal(healthy.checks.v3ReportStore.healthy, true);
   assert.deepEqual(healthy.warnings, []);
+
+  // 4. Conversely, a working v3 store + readback keeps scansAvailable=true and
+  //    savedReports=true even when the legacy report-store directory is broken,
+  //    while historical checks.reportStore surfaces the legacy failure separately.
+  const legacyBlockingFile = path.join(hermeticStoreDir, "not-a-legacy-dir");
+  await writeFile(legacyBlockingFile, "blocking-file", "utf8");
+  process.env[REPORT_STORE_BACKEND_ENV] = "filesystem";
+  process.env[REPORT_STORE_DIR_ENV] = legacyBlockingFile;
+
+  const { store, close } = await openNodeSqliteReportIndex(path.join(v3Dir, "v3-index.sqlite"));
+  try {
+    const blobStore = resolveBlobStoreFromEnv(process.env);
+    const rep = makeSyntheticReportV3();
+    await persistFreshReportV3({ blobStore, reportIndex: store }, rep, {
+      visibility: "unlisted",
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString()
+    });
+    const readback = await loadServableReportV3({ blobStore, reportIndex: store, seedDir: null }, rep.reportId);
+    assert.ok(readback && readback.report.reportId === rep.reportId);
+  } finally {
+    close();
+  }
+
+  const decoupled = await runtimeStatus(loadedAdblock);
+  assert.equal(decoupled.scansAvailable, true);
+  assert.equal(decoupled.capabilities.savedReports, true);
+  assert.equal(decoupled.checks.v3ReportStore.healthy, true);
+  assert.equal(decoupled.checks.v3ReportStore.blobBackend, "filesystem");
+  assert.equal(decoupled.checks.v3ReportStore.indexBackend, "sqlite");
+  assert.equal(decoupled.checks.reportStore.retentionHealthy, false);
+  assert.equal(decoupled.status, "degraded");
+  assert.ok(decoupled.warnings.some((w) => /retention/i.test(w)));
 });
 
 /**

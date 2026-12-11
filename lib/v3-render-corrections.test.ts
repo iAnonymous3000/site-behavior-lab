@@ -3524,7 +3524,11 @@ test("derived counts drift guard pins CNAME, sGTM, FP, and tracking counts for D
     });
     const actualSha256 = createHash("sha256").update(JSON.stringify(derived), "utf8").digest("hex");
     const PINNED_DERIVED_COUNTS_BY_VERSION: Record<string, string> = {
-      "v3.1": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130"
+      "v3.1": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130",
+      // v3.2 stepped DERIVED_COUNTS_VERSION_V3 for F03/F10 so upgraded existing
+      // installations re-index distinct_parent_orgs (identified corporate owners
+      // only) and cname_probe_status while keeping the 4 legacy counters unchanged.
+      "v3.2": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130"
     };
     assert.equal(
       actualSha256,
@@ -4745,6 +4749,7 @@ test("L4: a diff of two sbl-v3.0.0 reports withholds the typing test, fingerprin
     const current = makeSyntheticReportV3({ reportId: "20261102-a4000000000000000000000000000002" });
     for (const r of [previous, current]) {
       r.provenance.scannerVersion = "sbl-v3.0.0";
+      r.provenance.buildCommit = "a".repeat(40);
       r.leadArm.conditions.consentMode = "reject-all";
       r.leadArm.consent = {
         ...r.leadArm.consent,

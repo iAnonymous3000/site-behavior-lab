@@ -5,6 +5,7 @@ import { evaluateFailOnRulesV3, formatDiffMarkdownV3 } from "./v3/cli/formatters
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { closeSharedBrowserV3, SCANNER_V3_VERSION, scanSiteV3 } from "./v3/scanner";
 import {
+  DERIVED_COUNTS_VERSION_V3,
   formatProbeReasonV3,
   isPreV31ScannerVersionV3,
   isPreV32ScannerVersionV3,
@@ -931,6 +932,14 @@ test("a report from sbl-v3.1.0 to before sbl-v3.2.0 withholds its typing test on
   for (const version of ["sbl-v3.1.0", "sbl-v3.1.4", "sbl-v3.2.0-rc.1"]) {
     const stored = makeTypingRulesReportV3(version, "20261204-d9000000000000000000000000000001");
     const withComparison = structuredClone(stored);
+    withComparison.comparisonArms = [
+      {
+        ...structuredClone(stored.leadArm),
+        armId: "gpc-enabled",
+        label: "GPC enabled",
+        conditions: { ...stored.leadArm.conditions, gpcEnabled: true }
+      }
+    ];
     withComparison.comparisons = [
       {
         baselineArmId: "baseline",
@@ -1146,7 +1155,7 @@ test("the corpus index counts no typing test result from a report before sbl-v3.
     ) VALUES (
       '20261202-da000000000000000000000000000003', 'legacy.example', 'https://legacy.example/',
       '2026-12-02T12:00:00.000Z', 'corpus', 'us-east', 'desktop', 'ok', 200, 20, 10, 4, 6, 3, 1, 2, 3,
-      'complete', 'complete', 'complete', 'partial', 'v3.1',
+      'complete', 'complete', 'complete', 'partial', '${DERIVED_COUNTS_VERSION_V3}',
       'v3/reports/20261202-da000000000000000000000000000003.json', '${"d".repeat(64)}'
     )`);
 
@@ -1157,7 +1166,7 @@ test("the corpus index counts no typing test result from a report before sbl-v3.
     assert.equal(olderRow.keystrokeProbeStatus, undefined);
     assert.equal((olderRow as Record<string, unknown>).typingCountsVersion, undefined);
     assert.equal(olderRow.fingerprintKindsCount, 1, "fingerprinting keeps the sbl-v3.1.0 threshold");
-    assert.equal(olderRow.derivedCountsVersion, "v3.1");
+    assert.equal(olderRow.derivedCountsVersion, DERIVED_COUNTS_VERSION_V3);
     const currentRow = await store.getReportMeta(current.reportId);
     assert.ok(currentRow);
     assert.equal(currentRow.keystrokeLeaksCount, 1);
@@ -1275,7 +1284,7 @@ test("an index created before the typing counts column gains it on init and keep
     ) VALUES (
       '20261202-db000000000000000000000000000001', 'legacy.example', 'https://legacy.example/',
       '2026-12-02T12:00:00.000Z', 'corpus', 'us-east', 'desktop', 'ok', 200, 20, 10, 4, 6, 3, 1, 2, 3,
-      'complete', 'complete', 'complete', 'complete', 'v3.1',
+      'complete', 'complete', 'complete', 'complete', '${DERIVED_COUNTS_VERSION_V3}',
       'v3/reports/20261202-db000000000000000000000000000001.json', '${"d".repeat(64)}'
     )`);
     await store.init();

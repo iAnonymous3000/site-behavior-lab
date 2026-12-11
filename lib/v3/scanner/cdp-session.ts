@@ -243,6 +243,7 @@ export class CdpSessionCollectorV3 {
   private cdp: CDPSession | null = null;
   private cdpClockOriginSec: number | null = null;
   private attachFailureReason: string | null = null;
+  private cacheDisableFailed = false;
   private currentPhase: ScanPhaseName = "passive-load";
   private mainFrameId: string | null = null;
   private nextRequestSeq = 1;
@@ -447,6 +448,10 @@ export class CdpSessionCollectorV3 {
     return this.attachFailureReason;
   }
 
+  getCacheDisableFailed(): boolean {
+    return this.cacheDisableFailed;
+  }
+
   getOmittedWebSocketCount(): number {
     return this.omittedWebSockets;
   }
@@ -524,13 +529,14 @@ export class CdpSessionCollectorV3 {
 
   async attach(): Promise<boolean> {
     this.attachFailureReason = null;
+    this.cacheDisableFailed = false;
     this.bindPlaywrightWorkerHooks();
     try {
       const cdp = await this.context.newCDPSession(this.page);
       this.cdp = cdp;
       this.bindCdpListeners(cdp);
 
-      const [networkRes] = await Promise.allSettled([
+      const [networkRes, cacheDisableRes] = await Promise.allSettled([
         cdp.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }),
         cdp.send("Network.setCacheDisabled", { cacheDisabled: true }),
         cdp.send("Performance.enable"),
@@ -542,6 +548,9 @@ export class CdpSessionCollectorV3 {
           flatten: true
         })
       ]);
+      if (cacheDisableRes.status === "rejected") {
+        this.cacheDisableFailed = true;
+      }
       if (networkRes.status === "rejected") {
         this.attachFailureReason = "network-enable-failed";
         await this.detach();

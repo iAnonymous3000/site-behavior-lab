@@ -13,7 +13,7 @@ import {
   fetchJsonResponseWithPolicy
 } from "../client-fetch-policy";
 import { isRecord } from "../guards";
-import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
+import { BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES } from "../report-resource-limits";
 import { ScanRequestError } from "../scan-client-orchestration";
 import { NO_USABLE_SCANNER_ANSWER, reachScanner, unreadableScannerAnswer } from "../scan-job-polling";
 import { buildV3ScanBody, buildV3ScanHeaders } from "./client-urls";
@@ -130,7 +130,7 @@ export async function submitV3RuntimeScan(options: {
       },
       {
         label: "Scan response",
-        maxBytes: BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
+        maxBytes: BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES,
         connectTimeoutMs,
         operationTimeoutMs,
         fetchImpl: reachScanner(fetcher, REQUEST_MAY_HAVE_ARRIVED) as typeof fetch,

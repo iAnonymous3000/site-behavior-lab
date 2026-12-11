@@ -115,6 +115,14 @@ export type ScanRuntimeHealth = {
     reportStore?: {
       maxAgeDays?: number;
     };
+    /** Live v3 scan persistence posture (separate from the historical report store above). */
+    v3ReportStore?: {
+      healthy: boolean;
+      blobBackend: "filesystem" | "r2" | "unavailable";
+      indexBackend: "sqlite" | "d1-http" | "unavailable";
+      schemaReady: boolean;
+      reason?: string;
+    };
   };
   capabilities?: ScanRuntimeCapabilities;
   limits?: {
@@ -325,6 +333,29 @@ function isChecks(value: unknown): value is NonNullable<ScanRuntimeHealth["check
       value.v2ShadowEmission.backend !== "r2" &&
       value.v2ShadowEmission.backend !== "none"
     ) {
+      return false;
+    }
+  }
+  if (value.v3ReportStore !== undefined) {
+    if (!isRecord(value.v3ReportStore)) return false;
+    if (typeof value.v3ReportStore.healthy !== "boolean" || typeof value.v3ReportStore.schemaReady !== "boolean") {
+      return false;
+    }
+    if (
+      value.v3ReportStore.blobBackend !== "filesystem" &&
+      value.v3ReportStore.blobBackend !== "r2" &&
+      value.v3ReportStore.blobBackend !== "unavailable"
+    ) {
+      return false;
+    }
+    if (
+      value.v3ReportStore.indexBackend !== "sqlite" &&
+      value.v3ReportStore.indexBackend !== "d1-http" &&
+      value.v3ReportStore.indexBackend !== "unavailable"
+    ) {
+      return false;
+    }
+    if (value.v3ReportStore.reason !== undefined && typeof value.v3ReportStore.reason !== "string") {
       return false;
     }
   }

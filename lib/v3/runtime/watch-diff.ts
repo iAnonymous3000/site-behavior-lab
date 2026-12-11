@@ -404,7 +404,9 @@ export function evaluateDiffComparabilityV3(
     isTypingTestWithheldV3(current.provenance.scannerVersion);
 
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {
-    keystrokes: typingWithheld ? [olderConsentAndTypingReason] : evaluateKeystrokeComparability(prevArm, currArm),
+    keystrokes: typingWithheld
+      ? [olderConsentAndTypingReason]
+      : [...shieldsBlockingModeReasons, ...evaluateKeystrokeComparability(prevArm, currArm)],
     cname: [
       ...(filterListsChangedReason ? [filterListsChangedReason] : []),
       ...listUnavailableReasons,
@@ -420,10 +422,14 @@ export function evaluateDiffComparabilityV3(
     ],
     fingerprinting: olderScannerReason
       ? [olderScannerReason]
-      : evaluateProbePair("fingerprinting", prevArm.probes.fingerprinting, currArm.probes.fingerprinting),
+      : [
+          ...shieldsBlockingModeReasons,
+          ...evaluateProbePair("fingerprinting", prevArm.probes.fingerprinting, currArm.probes.fingerprinting)
+        ],
     consent: olderConsentVerification
       ? [olderConsentAndTypingReason]
       : [
+        ...shieldsBlockingModeReasons,
         ...evaluateProbePair("consent", prevArm.probes.consent, currArm.probes.consent),
         ...(isConsentClickTimeUnavailableV3(prevArm.consent)
           ? [
@@ -509,6 +515,8 @@ export function evaluateDiffComparabilityV3(
   };
 }
 
+const FULL_GIT_SHA_RE = /^[a-f0-9]{40}$/i;
+
 function networkCountingRuleMayDifferV3(previous: ScanReportV3, current: ScanReportV3): boolean {
   const anyPreV34 =
     isPreV34ScannerVersionV3(previous.provenance.scannerVersion) ||
@@ -517,8 +525,8 @@ function networkCountingRuleMayDifferV3(previous: ScanReportV3, current: ScanRep
   if (previous.provenance.scannerVersion !== current.provenance.scannerVersion) return true;
   const prevCommit = previous.provenance.buildCommit?.trim() ?? "";
   const currCommit = current.provenance.buildCommit?.trim() ?? "";
-  if (!prevCommit || !currCommit || prevCommit === "unknown" || currCommit === "unknown") return true;
-  return prevCommit !== currCommit;
+  if (!FULL_GIT_SHA_RE.test(prevCommit) || !FULL_GIT_SHA_RE.test(currCommit)) return true;
+  return prevCommit.toLowerCase() !== currCommit.toLowerCase();
 }
 
 export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3): TemporalReportDiffV3 {

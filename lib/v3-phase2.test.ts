@@ -52,9 +52,15 @@ import {
   loadReportV3,
   pdfBlobKeyV3,
   R2_BLOB_JSON_MAX_BYTES,
+  readSharedSeedWatermarkV3,
   reportBlobKeyV3,
+  reportDigestBlobKeyV3,
   reportPdfBlobKeyV3,
   saveReportV3,
+  SEED_MANIFEST_WATERMARK_BLOB_KEY_V3,
+  SEED_MANIFEST_WATERMARK_PREFIX_V3,
+  seedManifestWatermarkBlobKeyV3,
+  writeSharedSeedWatermarkV3,
   type BlobStoreV3
 } from "./v3/storage/blob-store";
 import {
@@ -4565,6 +4571,7 @@ test("F17: resolveBlobStoreFromEnv honors explicit filesystem backend and fails 
     );
     const blobsDir = path.join(isolatedDir, "blobs");
     await assert.rejects(() => readdir(blobsDir), /ENOENT/);
+    await assert.rejects(() => readFile(path.join(isolatedDir, "v3-index.sqlite")), /ENOENT/);
 
     // 3. Unset backend with partial active R2 credentials fails closed; bucket-only falls back to filesystem.
     assert.throws(
@@ -4731,6 +4738,559 @@ test("F20: generation-fenced hydration and shared storage watermarks prevent pau
     sharedSqlite.close();
     instA.close();
     instB.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("F03/F10: upgraded pre-fix index, fresh index, and corpus-snapshot agree on 10/18 CNAME and 37 orgs, and repeat hydration writes zero rows including historical NULL rows", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f03-f10-upgrade-"));
+  const seedDir = path.join(process.cwd(), "public/v3");
+  const snapshot = JSON.parse(
+    await readFile(path.join(seedDir, "corpus-snapshot.json"), "utf8")
+  ) as StaticCorpusSnapshotV3;
+
+  const fresh = await openNodeSqliteReportIndex(path.join(dir, "fresh.sqlite"));
+  const upgPath = path.join(dir, "upgraded.sqlite");
+  let upgClose: (() => void) | null = null;
+  const histDir = path.join(dir, "historical-seed");
+  await mkdir(path.join(histDir, "reports"), { recursive: true });
+  const histSqlite = new DatabaseSync(":memory:");
+
+  try {
+    // 1. Fresh hydration over committed seeds.
+    const freshRes = await hydrateV3SeedCorpus(fresh.store, seedDir);
+    assert.equal(freshRes.hydrated, 18);
+    assert.equal(freshRes.rejected, 0);
+    const freshStats = await fresh.store.getCorpusOverviewStats();
+    const freshRows = await fresh.store.queryCorpus({ limit: 50, visibility: "all-public" });
+    const freshGuardian = freshRows.items.find((r) => r.canonicalDomain.includes("theguardian"));
+    const freshWebmd = freshRows.items.find((r) => r.canonicalDomain.includes("webmd"));
+
+    // 2. Simulate an existing pre-fix installation: populate all 18 seeds, then revert
+    //    to pre-fix state (cname_probe_status=NULL, derived_counts_version='v3.1',
+    //    inflated distinct_parent_orgs=51/57, no seed_derived_counts_version meta).
+    const pre = await openNodeSqliteReportIndex(upgPath);
+    await hydrateV3SeedCorpus(pre.store, seedDir);
+    pre.close();
+    const rawDb = new DatabaseSync(upgPath);
+    rawDb.exec(`UPDATE reports SET cname_probe_status = NULL, derived_counts_version = 'v3.1'`);
+    rawDb.exec(`UPDATE reports SET distinct_parent_orgs = 51 WHERE canonical_domain LIKE '%theguardian%'`);
+    rawDb.exec(`UPDATE reports SET distinct_parent_orgs = 57 WHERE canonical_domain LIKE '%webmd%'`);
+    rawDb.exec(`DELETE FROM index_meta WHERE key = 'seed_derived_counts_version'`);
+    rawDb.close();
+
+    // Reopen with a write-counting SQL executor so we can prove hydration 2 does 0 SQL writes.
+    const upgSqlite = new DatabaseSync(upgPath);
+    upgClose = () => upgSqlite.close();
+    let sqlWriteCount = 0;
+    const isWriteSql = (sql: string) => /^\s*(INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP)\b/i.test(sql);
+    const countingStore = new D1ReportIndexStoreV3({
+      supportsTransactions: true,
+      exec: (sql) => {
+        if (isWriteSql(sql)) sqlWriteCount += 1;
+        upgSqlite.exec(sql);
+      },
+      run: (sql, params = []) => {
+        if (isWriteSql(sql)) sqlWriteCount += 1;
+        const r = upgSqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+        return { changes: Number(r.changes ?? 0) };
+      },
+      all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T[] =>
+        upgSqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+      first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T | null =>
+        (upgSqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+    });
+    await countingStore.init();
+    sqlWriteCount = 0;
+
+    // First hydration after upgrade refreshes all 18 rows cleanly.
+    const upgRes1 = await hydrateV3SeedCorpus(countingStore, seedDir);
+    assert.deepEqual(upgRes1, { hydrated: 18, skipped: 0, rejected: 0 });
+    assert.ok(sqlWriteCount > 0, "first upgrade hydration must refresh stale rows");
+
+    const upgStats = await countingStore.getCorpusOverviewStats();
+    const upgRows = await countingStore.queryCorpus({ limit: 50, visibility: "all-public" });
+    const upgGuardian = upgRows.items.find((r) => r.canonicalDomain.includes("theguardian"));
+    const upgWebmd = upgRows.items.find((r) => r.canonicalDomain.includes("webmd"));
+    const snapGuardian = snapshot.items.find((r) => r.canonicalDomain.includes("theguardian"));
+    const snapWebmd = snapshot.items.find((r) => r.canonicalDomain.includes("webmd"));
+
+    // All three surfaces (fresh index, upgraded pre-fix index, public corpus-snapshot.json) agree.
+    assert.equal(freshStats.distinctSites, 18);
+    assert.equal(freshStats.measuredCnameSites, 10);
+    assert.equal(upgStats.measuredCnameSites, 10);
+    assert.equal(snapshot.stats.measuredCnameSites, 10);
+    assert.equal(freshGuardian?.distinctParentOrgs, 37);
+    assert.equal(upgGuardian?.distinctParentOrgs, 37);
+    assert.equal(snapGuardian?.distinctParentOrgs, 37);
+    assert.equal(freshWebmd?.distinctParentOrgs, 37);
+    assert.equal(upgWebmd?.distinctParentOrgs, 37);
+    assert.equal(snapWebmd?.distinctParentOrgs, 37);
+
+    // Second hydration must perform literally zero SQL writes.
+    sqlWriteCount = 0;
+    const upgRes2 = await hydrateV3SeedCorpus(countingStore, seedDir);
+    assert.deepEqual(upgRes2, { hydrated: 0, skipped: 18, rejected: 0 });
+    assert.equal(sqlWriteCount, 0, "second hydration must perform zero SQL writes");
+
+    // 3. Historical sbl-v3.0.0 row where derived_counts_version = NULL is intentional:
+    //    second hydration must also perform zero SQL writes.
+    const histReport = makeReport({
+      reportId: "20261015-a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4",
+      canonicalDomain: "historical-v30.example",
+      scannedAt: "2026-10-15T10:00:00.000Z"
+    });
+    histReport.provenance.scannerVersion = "sbl-v3.0.0";
+    const histSerialized = serializePublicSeedReportV3(histReport);
+    await writeFile(path.join(histDir, "reports", `${histReport.reportId}.json`), histSerialized.serialized, "utf8");
+
+    let histWrites = 0;
+    const histStore = new D1ReportIndexStoreV3({
+      supportsTransactions: true,
+      exec: (sql) => {
+        if (isWriteSql(sql)) histWrites += 1;
+        histSqlite.exec(sql);
+      },
+      run: (sql, params = []) => {
+        if (isWriteSql(sql)) histWrites += 1;
+        const r = histSqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+        return { changes: Number(r.changes ?? 0) };
+      },
+      all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T[] =>
+        histSqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+      first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T | null =>
+        (histSqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+    });
+    await histStore.init();
+    const histCounts = histStore.expectedChildRowCounts(histSerialized.report);
+    await writeFile(
+      path.join(histDir, "manifest.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        generatedAt: "2026-10-15T10:10:00.000Z",
+        reports: [
+          {
+            reportId: histReport.reportId,
+            canonicalDomain: histReport.canonicalDomain,
+            scannedAt: histReport.scannedAt,
+            file: `reports/${histReport.reportId}.json`,
+            sha256: createHash("sha256").update(histSerialized.serialized, "utf8").digest("hex"),
+            bytes: Buffer.byteLength(histSerialized.serialized, "utf8"),
+            reportDigest: reportV3Digest(histSerialized.report),
+            entityCount: histCounts.entityCount,
+            beaconCount: histCounts.beaconCount
+          }
+        ]
+      }),
+      "utf8"
+    );
+
+    const h1 = await hydrateV3SeedCorpus(histStore, histDir);
+    assert.deepEqual(h1, { hydrated: 1, skipped: 0, rejected: 0 });
+    const histMeta = await histStore.getReportMeta(histReport.reportId);
+    assert.ok(histMeta);
+    assert.equal(histMeta.derivedCountsVersion, undefined, "historical sbl-v3.0.0 row omits derivedCountsVersion when SQL column is NULL");
+    const histState = (await histStore.listIndexedReportStates()).get(histReport.reportId);
+    assert.equal(histState?.derivedCountsVersion, null, "historical sbl-v3.0.0 row intentionally keeps NULL derivedCountsVersion");
+    assert.equal(histMeta.cnameProbeStatus, "complete");
+
+    histWrites = 0;
+    const h2 = await hydrateV3SeedCorpus(histStore, histDir);
+    assert.deepEqual(h2, { hydrated: 0, skipped: 1, rejected: 0 });
+    assert.equal(histWrites, 0, "second hydration with intentional NULL derivedCountsVersion must perform zero SQL writes");
+  } finally {
+    fresh.close();
+    if (upgClose) upgClose();
+    histSqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("F20: immutable watermarks resist paused-PUT backward overwrites across two SQLite indexes and paginate across legacy migration", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f20-paused-put-"));
+  const oldSeedDir = path.join(dir, "seed-old");
+  const newSeedDir = path.join(dir, "seed-new");
+  await mkdir(path.join(oldSeedDir, "reports"), { recursive: true });
+  await mkdir(path.join(newSeedDir, "reports"), { recursive: true });
+
+  const retired = serializePublicSeedReportV3(
+    makeReport({
+      reportId: "20261101-11111111111111111111111111111111",
+      canonicalDomain: "retired-put.example",
+      scannedAt: "2026-11-01T00:00:00.000Z"
+    })
+  );
+  const kept = serializePublicSeedReportV3(
+    makeReport({
+      reportId: "20261102-22222222222222222222222222222222",
+      canonicalDomain: "kept-put.example",
+      scannedAt: "2026-11-02T00:00:00.000Z"
+    })
+  );
+  await writeFile(path.join(oldSeedDir, "reports", `${retired.report.reportId}.json`), retired.serialized, "utf8");
+  await writeFile(path.join(oldSeedDir, "reports", `${kept.report.reportId}.json`), kept.serialized, "utf8");
+  await writeFile(path.join(newSeedDir, "reports", `${kept.report.reportId}.json`), kept.serialized, "utf8");
+
+  const idxA = await openNodeSqliteReportIndex(path.join(dir, "a.sqlite"));
+  const idxB = await openNodeSqliteReportIndex(path.join(dir, "b.sqlite"));
+  const idxC = await openNodeSqliteReportIndex(path.join(dir, "c.sqlite"));
+
+  try {
+    const writeManifest = async (targetDir: string, generatedAt: string, items: Array<typeof retired>) => {
+      await writeFile(
+        path.join(targetDir, "manifest.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          generatedAt,
+          reports: items.map((item) => {
+            const counts = idxA.store.expectedChildRowCounts(item.report);
+            return {
+              reportId: item.report.reportId,
+              canonicalDomain: item.report.canonicalDomain,
+              scannedAt: item.report.scannedAt,
+              file: `reports/${item.report.reportId}.json`,
+              sha256: createHash("sha256").update(item.serialized, "utf8").digest("hex"),
+              bytes: Buffer.byteLength(item.serialized, "utf8"),
+              reportDigest: reportV3Digest(item.report),
+              entityCount: counts.entityCount,
+              beaconCount: counts.beaconCount
+            };
+          })
+        }),
+        "utf8"
+      );
+    };
+    await writeManifest(oldSeedDir, "2026-11-01T12:00:00.000Z", [retired, kept]);
+    await writeManifest(newSeedDir, "2026-11-05T12:00:00.000Z", [kept]);
+
+    // Shared in-memory R2 store supporting paginated listKeys (pageSize = 2).
+    const objects = new Map<string, string>();
+    const makeSharedR2 = (pageSize = 100): BlobStoreV3 => ({
+      async putJson(key, body) {
+        objects.set(key, body);
+      },
+      async getJson(key) {
+        return objects.get(key) ?? null;
+      },
+      async putBinary() {},
+      async getBinary() {
+        return null;
+      },
+      async delete(key) {
+        objects.delete(key);
+      },
+      async listKeys(prefix, opts) {
+        const limit = Math.min(pageSize, opts?.limit ?? pageSize);
+        const all = [...objects.keys()]
+          .filter((k) => k.startsWith(prefix))
+          .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+        const filtered = opts?.cursor ? all.filter((k) => k > opts.cursor!) : all;
+        const page = filtered.slice(0, limit);
+        return {
+          keys: page,
+          ...(filtered.length > page.length && page.length > 0 ? { cursor: page[page.length - 1] } : {})
+        };
+      }
+    });
+    const sharedR2 = makeSharedR2(100);
+
+    // Pause container A right before its watermark PUT, let container B finish on
+    // independent index B, then resume container A's PUT.
+    let signalAPaused!: () => void;
+    let releaseA!: () => void;
+    const aPaused = new Promise<void>((r) => {
+      signalAPaused = r;
+    });
+    const allowA = new Promise<void>((r) => {
+      releaseA = r;
+    });
+    let pauseOnce = true;
+    const pausingR2ForA: BlobStoreV3 = {
+      ...sharedR2,
+      async putJson(key, body) {
+        if (pauseOnce && (key.startsWith(SEED_MANIFEST_WATERMARK_PREFIX_V3) || key === SEED_MANIFEST_WATERMARK_BLOB_KEY_V3)) {
+          pauseOnce = false;
+          signalAPaused();
+          await allowA;
+        }
+        return sharedR2.putJson(key, body);
+      }
+    };
+
+    const hydrateA = hydrateV3SeedCorpus(idxA.store, oldSeedDir, pausingR2ForA);
+    await aPaused;
+    await hydrateV3SeedCorpus(idxB.store, newSeedDir, sharedR2);
+    const wmAfterB = await readSharedSeedWatermarkV3(sharedR2);
+    assert.equal(wmAfterB?.effectiveAt, "2026-11-05T12:00:00.000Z");
+
+    // Resume A: even if an older binary also overwrote the legacy single key backward,
+    // the immutable generation key preserves T2 and retired seed stays unreadable.
+    releaseA();
+    await hydrateA;
+    await sharedR2.putJson(
+      SEED_MANIFEST_WATERMARK_BLOB_KEY_V3,
+      JSON.stringify({
+        schemaVersion: 1,
+        effectiveAt: "2026-11-02T00:00:00.000Z",
+        manifestReportIds: [retired.report.reportId, kept.report.reportId]
+      })
+    );
+
+    const wmAfterAResumes = await readSharedSeedWatermarkV3(sharedR2);
+    assert.equal(wmAfterAResumes?.effectiveAt, "2026-11-05T12:00:00.000Z");
+    assert.deepEqual(wmAfterAResumes?.manifestReportIds, [kept.report.reportId]);
+
+    const ctxA = {
+      reportIndex: idxA.store,
+      seedDir: oldSeedDir,
+      blobStore: createLayeredBlobStoreV3(sharedR2, createReadOnlySeedBlobStoreV3(oldSeedDir))
+    };
+    assert.equal(
+      await loadServableReportV3(ctxA, retired.report.reportId, Date.parse("2026-11-06T00:00:00.000Z")),
+      null,
+      "retired seed must stay unreadable on old instance A after paused PUT resumes"
+    );
+
+    // Fresh container C booting with old seedDir must skip retired seed and refuse to read it.
+    await hydrateV3SeedCorpus(idxC.store, oldSeedDir, sharedR2);
+    assert.equal(await idxC.store.getReportMeta(retired.report.reportId), null);
+    const ctxC = {
+      reportIndex: idxC.store,
+      seedDir: oldSeedDir,
+      blobStore: createLayeredBlobStoreV3(sharedR2, createReadOnlySeedBlobStoreV3(oldSeedDir))
+    };
+    assert.equal(await loadServableReportV3(ctxC, retired.report.reportId), null);
+
+    // Paginated migration test (pageSize = 2 across 5+ keys, corrupt newest key, and legacy key).
+    const pagedR2 = makeSharedR2(2);
+    const k1 = seedManifestWatermarkBlobKeyV3("2026-11-01T00:00:00.000Z", ["20261101-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
+    const k2 = seedManifestWatermarkBlobKeyV3("2026-11-03T00:00:00.000Z", ["20261103-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
+    const k3 = seedManifestWatermarkBlobKeyV3("2026-11-07T00:00:00.000Z", ["20261107-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
+    const kCorruptNewest = `${SEED_MANIFEST_WATERMARK_PREFIX_V3}${String(Date.parse("2026-12-31T00:00:00.000Z")).padStart(16, "0")}-deadbeefdeadbeef.json`;
+    await pagedR2.putJson(k1, JSON.stringify({ schemaVersion: 1, effectiveAt: "2026-11-01T00:00:00.000Z", manifestReportIds: ["20261101-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] }));
+    await pagedR2.putJson(k2, JSON.stringify({ schemaVersion: 1, effectiveAt: "2026-11-03T00:00:00.000Z", manifestReportIds: ["20261103-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] }));
+    await pagedR2.putJson(k3, JSON.stringify({ schemaVersion: 1, effectiveAt: "2026-11-07T00:00:00.000Z", manifestReportIds: ["20261107-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] }));
+    await pagedR2.putJson(kCorruptNewest, "{corrupt-json");
+
+    // Must paginate past k1/k2/k3/kCorruptNewest, skip corrupt newest, and select k3.
+    const pagedBest = await readSharedSeedWatermarkV3(pagedR2);
+    assert.equal(pagedBest?.effectiveAt, "2026-11-07T00:00:00.000Z");
+
+    // During migration when legacy single key is newer than all prefix keys, legacy key wins.
+    await pagedR2.putJson(
+      SEED_MANIFEST_WATERMARK_BLOB_KEY_V3,
+      JSON.stringify({ schemaVersion: 1, effectiveAt: "2026-11-09T00:00:00.000Z", manifestReportIds: ["20261109-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"] })
+    );
+    const legacyWins = await readSharedSeedWatermarkV3(pagedR2);
+    assert.equal(legacyWins?.effectiveAt, "2026-11-09T00:00:00.000Z");
+
+    // On an exact timestamp tie, generation-keyed entry wins over legacy key.
+    await writeSharedSeedWatermarkV3(pagedR2, "2026-11-09T00:00:00.000Z", ["20261109-cccccccccccccccccccccccccccccccc"]);
+    await pagedR2.putJson(
+      SEED_MANIFEST_WATERMARK_BLOB_KEY_V3,
+      JSON.stringify({ schemaVersion: 1, effectiveAt: "2026-11-09T00:00:00.000Z", manifestReportIds: ["20261109-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"] })
+    );
+    const tieWinner = await readSharedSeedWatermarkV3(pagedR2);
+    assert.deepEqual(tieWinner?.manifestReportIds, ["20261109-cccccccccccccccccccccccccccccccc"]);
+  } finally {
+    idxA.close();
+    idxB.close();
+    idxC.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("F20: two writers sharing transactionless D1 preserve newer corrected bytes, index row, and child records under the same report ID", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f20-d1-same-id-"));
+  const oldSeedDir = path.join(dir, "seed-old");
+  const newSeedDir = path.join(dir, "seed-new");
+  await mkdir(path.join(oldSeedDir, "reports"), { recursive: true });
+  await mkdir(path.join(newSeedDir, "reports"), { recursive: true });
+
+  const sharedId = "20261205-55555555555555555555555555555555";
+  const baseV0 = makeReport({
+    reportId: sharedId,
+    canonicalDomain: "same-id.example",
+    scannedAt: "2026-12-05T10:00:00.000Z"
+  });
+  const oldRevision = structuredClone(baseV0);
+  oldRevision.finalUrl = "https://same-id.example/old-revision";
+  oldRevision.leadArm.summary.topEntities = [
+    { entity: "OldTracker", parentOrg: "OldCorp", category: "advertising", requests: 2, domains: 1 }
+  ];
+  oldRevision.leadArm.beacons = [
+    {
+      platform: "OldBeacon",
+      product: "OldBeacon",
+      format: "generic",
+      endpointHost: "old.tracker.example",
+      firstPartyEndpoint: false,
+      serverSideTagging: false,
+      events: ["page_view"],
+      scrollDepths: [],
+      consentModeSignals: [],
+      identifierCategories: [],
+      phases: ["passive-load"],
+      requests: 1,
+      complete: true
+    }
+  ];
+
+  const newRevision = structuredClone(baseV0);
+  newRevision.finalUrl = "https://same-id.example/corrected-revision";
+  newRevision.leadArm.summary.topEntities = [
+    { entity: "CorrectedTracker", parentOrg: "CorrectedCorp", category: "analytics", requests: 5, domains: 2 }
+  ];
+  newRevision.leadArm.beacons = [
+    {
+      platform: "Google Analytics 4",
+      product: "GA4",
+      format: "ga4",
+      endpointHost: "www.google-analytics.com",
+      firstPartyEndpoint: false,
+      serverSideTagging: false,
+      events: ["page_view"],
+      scrollDepths: [],
+      consentModeSignals: [],
+      identifierCategories: [],
+      phases: ["passive-load"],
+      requests: 3,
+      complete: true
+    }
+  ];
+
+  const oldSeed = serializePublicSeedReportV3(oldRevision);
+  const newSeed = serializePublicSeedReportV3(newRevision);
+  const newDigest = reportV3Digest(newSeed.report);
+  await writeFile(path.join(oldSeedDir, "reports", `${sharedId}.json`), oldSeed.serialized, "utf8");
+  await writeFile(path.join(newSeedDir, "reports", `${sharedId}.json`), newSeed.serialized, "utf8");
+
+  const sharedSqlite = new DatabaseSync(":memory:");
+  const sharedR2 = createFsBlobStoreV3(path.join(dir, "shared-r2"));
+
+  let pauseOldD1Once = true;
+  let signalOldPaused!: () => void;
+  let releaseOld!: () => void;
+  const oldPaused = new Promise<void>((r) => {
+    signalOldPaused = r;
+  });
+  const allowOld = new Promise<void>((r) => {
+    releaseOld = r;
+  });
+
+  const makeSharedD1 = (pauseBeforeInsert: boolean) =>
+    new D1ReportIndexStoreV3({
+      supportsTransactions: false,
+      exec: async (sql) => {
+        sharedSqlite.exec(sql);
+      },
+      all: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<T[]> =>
+        sharedSqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+      first: async <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): Promise<T | null> =>
+        (sharedSqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null,
+      run: async (sql: string, params: readonly unknown[] = []): Promise<{ changes: number }> => {
+        if (pauseBeforeInsert && pauseOldD1Once && /INSERT OR REPLACE INTO reports/i.test(sql)) {
+          pauseOldD1Once = false;
+          signalOldPaused();
+          await allowOld;
+        }
+        const res = sharedSqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+        return { changes: Number(res.changes ?? 0) };
+      }
+    });
+
+  try {
+    const newD1 = makeSharedD1(false);
+    const oldD1 = makeSharedD1(true);
+    await newD1.init();
+
+    // Seed initial pre-correction state in D1 + R2 so both writers have work to sync on sharedId.
+    const v0Seed = serializePublicSeedReportV3(baseV0);
+    await sharedR2.putJson(reportBlobKeyV3(sharedId), v0Seed.serialized);
+    await newD1.indexReport(v0Seed.report, { r2Key: reportBlobKeyV3(sharedId), visibility: "corpus" });
+
+    const writeManifest = async (targetDir: string, generatedAt: string, item: typeof oldSeed) => {
+      const counts = newD1.expectedChildRowCounts(item.report);
+      await writeFile(
+        path.join(targetDir, "manifest.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          generatedAt,
+          reports: [
+            {
+              reportId: sharedId,
+              canonicalDomain: item.report.canonicalDomain,
+              scannedAt: item.report.scannedAt,
+              file: `reports/${sharedId}.json`,
+              sha256: createHash("sha256").update(item.serialized, "utf8").digest("hex"),
+              bytes: Buffer.byteLength(item.serialized, "utf8"),
+              reportDigest: reportV3Digest(item.report),
+              entityCount: counts.entityCount,
+              beaconCount: counts.beaconCount
+            }
+          ]
+        }),
+        "utf8"
+      );
+    };
+    await writeManifest(oldSeedDir, "2026-12-05T11:00:00.000Z", oldSeed);
+    await writeManifest(newSeedDir, "2026-12-06T11:00:00.000Z", newSeed);
+
+    // Pause older writer A right before D1 INSERT on sharedId.
+    const oldRun = hydrateV3SeedCorpus(oldD1, oldSeedDir, sharedR2);
+    await oldPaused;
+
+    // Newer writer B publishes corrected content under the same reportId.
+    const newRes = await hydrateV3SeedCorpus(newD1, newSeedDir, sharedR2);
+    assert.deepEqual(newRes, { hydrated: 1, skipped: 0, rejected: 0 });
+
+    // Resume older writer A; it must not overwrite newer bytes, index row, or child rows.
+    releaseOld();
+    await oldRun;
+
+    const meta = await newD1.getReportMeta(sharedId);
+    assert.ok(meta, "corrected index row must remain present");
+    assert.equal(meta.reportDigest, newDigest);
+    assert.equal(meta.r2Key, reportDigestBlobKeyV3(sharedId, newDigest));
+    assert.equal(meta.finalUrl, "https://same-id.example/corrected-revision");
+
+    const entityRows = (
+      sharedSqlite
+        .prepare(`SELECT entity, request_count FROM report_entities WHERE report_id = ?`)
+        .all(sharedId) as Array<{ entity: string; request_count: number }>
+    ).map((r) => ({ entity: r.entity, request_count: r.request_count }));
+    const beaconRows = (
+      sharedSqlite
+        .prepare(`SELECT platform, endpoint_host FROM report_beacons WHERE report_id = ?`)
+        .all(sharedId) as Array<{ platform: string; endpoint_host: string }>
+    ).map((r) => ({ platform: r.platform, endpoint_host: r.endpoint_host }));
+    assert.deepEqual(entityRows, [{ entity: "CorrectedTracker", request_count: 5 }]);
+    assert.deepEqual(beaconRows, [{ platform: "Google Analytics 4", endpoint_host: "www.google-analytics.com" }]);
+
+    // Fresh reader with no local seedDir AND reader with older seedDir must both read the newer bytes.
+    const freshReader = await loadServableReportV3(
+      { blobStore: sharedR2, reportIndex: newD1, seedDir: null },
+      sharedId,
+      Date.parse("2026-12-07T00:00:00.000Z")
+    );
+    assert.ok(freshReader);
+    assert.equal(reportV3Digest(freshReader.report), newDigest);
+    assert.equal(freshReader.report.finalUrl, "https://same-id.example/corrected-revision");
+
+    const olderSeedReader = await loadServableReportV3(
+      {
+        blobStore: createLayeredBlobStoreV3(sharedR2, createReadOnlySeedBlobStoreV3(oldSeedDir)),
+        reportIndex: newD1,
+        seedDir: oldSeedDir
+      },
+      sharedId,
+      Date.parse("2026-12-07T00:00:00.000Z")
+    );
+    assert.ok(olderSeedReader);
+    assert.equal(reportV3Digest(olderSeedReader.report), newDigest);
+    assert.equal(olderSeedReader.report.finalUrl, "https://same-id.example/corrected-revision");
+  } finally {
+    sharedSqlite.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

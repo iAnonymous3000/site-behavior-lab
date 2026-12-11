@@ -113,6 +113,13 @@ export type RuntimeStatus = {
     scanAccess: "configured" | "open";
     dnsRebindingGuard: "connect-time-proxy";
     reportStore: PublicReportStoreStatus;
+    v3ReportStore: {
+      healthy: boolean;
+      blobBackend: "filesystem" | "r2" | "unavailable";
+      indexBackend: "sqlite" | "d1-http" | "unavailable";
+      schemaReady: boolean;
+      reason?: string;
+    };
     scannerEgress: "configured" | "default" | "aliased" | "canonicalized";
     scannerEgressRegion: "configured" | "unrecorded" | "misconfigured";
     consentVerification: "enabled" | "disabled" | "misconfigured";
@@ -166,9 +173,9 @@ export async function runtimeStatus(
   const encryptedWatches = encryptedWatchesRuntimeCheck(durableJobs.check);
   warnings.push(...encryptedWatches.warnings);
   const egressRegion = resolveScannerEgressRegion();
-  const v3Index = await checkV3IndexHealth();
-  if (!v3Index.healthy && v3Index.warning) {
-    warnings.push(v3Index.warning);
+  const v3Store = await checkV3StoreHealth();
+  if (!v3Store.healthy && v3Store.warning) {
+    warnings.push(v3Store.warning);
   }
   if (egressRegion.status === "misconfigured") {
     warnings.push(
@@ -226,26 +233,29 @@ export async function runtimeStatus(
     authenticated,
     openAccess: !authenticated,
     turnstile: false,
-    // False whenever the commit path would refuse a finished scan's
-    // publication for a reason this check can see: unknown retention state,
-    // or a full store. Both verdicts come from the store's own pass, by the
-    // rules the commit path applies.
+    // Live v3 scans persist through the selected v3 blob store and v3 index
+    // (SQLite or D1), never through the retired v1/v2 report store. Keep
+    // historical report-store and public-r2 posture visible in `checks` and
+    // `warnings` without falsifying live v3 scan availability.
     scansAvailable:
-      publicR2Status !== "misconfigured" &&
       durableJobs.check.readiness !== "misconfigured" &&
-      store.public.retentionHealthy &&
-      !store.public.capacityExhausted &&
-      v3Index.healthy,
+      v3Store.healthy,
     // Top-level `storage` is the shared-contract field the client status text
-    // reads; the Browser Run worker already emits it, and without it here the
-    // Node scanner's status line never says where reports live.
-    storage: store.public.kind,
+    // reads; reflect the active v3 blob backend.
+    storage: v3Store.blobBackend,
     checks: {
       adblock,
       chromiumSandbox: chromiumSandboxEnabled() ? "enabled" : "disabled",
       scanAccess: authenticated ? "configured" : "open",
       dnsRebindingGuard: "connect-time-proxy",
       reportStore,
+      v3ReportStore: {
+        healthy: v3Store.healthy,
+        blobBackend: v3Store.blobBackend,
+        indexBackend: v3Store.indexBackend,
+        schemaReady: v3Store.schemaReady,
+        ...(v3Store.reason ? { reason: v3Store.reason } : {})
+      },
       scannerEgress: egressLabel.status,
       scannerEgressRegion: egressRegion.status,
       consentVerification: shadow.consentVerification,
@@ -262,15 +272,10 @@ export async function runtimeStatus(
       // real capability instead of enabling a degraded mode.
       shieldsComparison: capability.shieldsComparison && adblock.active,
       consentComparison: capability.consentComparison,
-      // A broken store backend cannot save or serve reports; the UI must not
-      // offer share links it cannot honor. A full store still serves the
-      // reports it holds but saves no new one, and this capability is read as
-      // "a scan run now ends in a saved report".
-      savedReports:
-        store.reason === null &&
-        store.public.retentionHealthy &&
-        !store.public.capacityExhausted &&
-        v3Index.healthy,
+      // Reflect live v3 persistence readiness directly so a working v3 store is
+      // never masked by historical v1/v2 store settings, and a broken v3 store
+      // always withholds saved-report capability.
+      savedReports: v3Store.healthy,
       // The Node runtime can prove the private preparation boundary only. The
       // edge must verify its isolated Worker-only key and DO scheduler before
       // promoting this capability.
@@ -283,14 +288,46 @@ export async function runtimeStatus(
   });
 }
 
-async function checkV3IndexHealth(): Promise<{ healthy: boolean; warning?: string }> {
+const REQUIRED_V3_REPORT_COLUMNS = [
+  "report_id",
+  "cname_probe_status",
+  "derived_counts_version",
+  "typing_counts_version",
+  "keystroke_fields_typed",
+  "network_probe_status",
+  "cookies_probe_status",
+  "adblock_lists_probe_status",
+  "keystroke_probe_status"
+] as const;
+
+async function checkV3StoreHealth(): Promise<{
+  healthy: boolean;
+  blobBackend: "filesystem" | "r2" | "unavailable";
+  indexBackend: "sqlite" | "d1-http" | "unavailable";
+  schemaReady: boolean;
+  reason?: string;
+  warning?: string;
+}> {
   // 1. Validate the selected v3 blob store configuration first (fails closed on
   //    explicit backend=r2 or partial R2 credentials with missing fields).
+  let blobBackend: "filesystem" | "r2";
   try {
     resolveBlobStoreFromEnv(process.env);
+    const configuredBackend = process.env.SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND?.trim().toLowerCase() ?? "";
+    const hasAllR2 = Boolean(
+      process.env.SITE_BEHAVIOR_LAB_R2_ENDPOINT?.trim() &&
+      process.env.SITE_BEHAVIOR_LAB_R2_BUCKET?.trim() &&
+      process.env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID?.trim() &&
+      process.env.SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY?.trim()
+    );
+    blobBackend = configuredBackend === "r2" || (configuredBackend === "" && hasAllR2) ? "r2" : "filesystem";
   } catch {
     return {
       healthy: false,
+      blobBackend: "unavailable",
+      indexBackend: "unavailable",
+      schemaReady: false,
+      reason: "blob-store-misconfigured",
       warning: "The v3 report blob store is misconfigured and unavailable; new v3 scans cannot be persisted."
     };
   }
@@ -301,10 +338,14 @@ async function checkV3IndexHealth(): Promise<{ healthy: boolean; warning?: strin
     try {
       const executor = createCloudflareD1HttpExecutorV3({ ...d1Config, timeoutMs: 5_000 });
       await executor.first("SELECT 1 AS ok");
-      return { healthy: true };
+      return { healthy: true, blobBackend, indexBackend: "d1-http", schemaReady: true };
     } catch {
       return {
         healthy: false,
+        blobBackend,
+        indexBackend: "d1-http",
+        schemaReady: false,
+        reason: "d1-unavailable",
         warning: "The v3 report index (Cloudflare D1) is unavailable; new v3 scans cannot be persisted."
       };
     }
@@ -316,11 +357,15 @@ async function checkV3IndexHealth(): Promise<{ healthy: boolean; warning?: strin
     if (existsSync(dataDir) && !statSync(dataDir).isDirectory()) {
       return {
         healthy: false,
+        blobBackend,
+        indexBackend: "sqlite",
+        schemaReady: false,
+        reason: "index-dir-invalid",
         warning: "The local v3 report index directory is invalid; new v3 scans cannot be persisted."
       };
     }
     if (!existsSync(dbPath)) {
-      return { healthy: true };
+      return { healthy: true, blobBackend, indexBackend: "sqlite", schemaReady: true };
     }
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
@@ -328,6 +373,10 @@ async function checkV3IndexHealth(): Promise<{ healthy: boolean; warning?: strin
       if (!checkRow || String(checkRow.quick_check).toLowerCase() !== "ok") {
         return {
           healthy: false,
+          blobBackend,
+          indexBackend: "sqlite",
+          schemaReady: false,
+          reason: "sqlite-corrupt",
           warning: "The local v3 report index (SQLite) failed integrity verification; new v3 scans cannot be persisted."
         };
       }
@@ -335,15 +384,36 @@ async function checkV3IndexHealth(): Promise<{ healthy: boolean; warning?: strin
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'reports'")
         .get() as { name?: string } | undefined;
       if (hasReports?.name === "reports") {
+        const colRows = db.prepare("PRAGMA table_info(reports)").all() as Array<{ name?: unknown }>;
+        const presentCols = new Set(
+          colRows
+            .map((row) => (typeof row.name === "string" ? row.name.toLowerCase() : ""))
+            .filter(Boolean)
+        );
+        const missingCols = REQUIRED_V3_REPORT_COLUMNS.filter((col) => !presentCols.has(col));
+        if (missingCols.length > 0) {
+          return {
+            healthy: false,
+            blobBackend,
+            indexBackend: "sqlite",
+            schemaReady: false,
+            reason: "schema-incomplete",
+            warning: `The local v3 report index (SQLite) schema is incomplete (missing ${missingCols.join(", ")}); new v3 scans cannot be persisted.`
+          };
+        }
         db.prepare("SELECT report_id FROM reports LIMIT 1").get();
       }
     } finally {
       db.close();
     }
-    return { healthy: true };
+    return { healthy: true, blobBackend, indexBackend: "sqlite", schemaReady: true };
   } catch {
     return {
       healthy: false,
+      blobBackend,
+      indexBackend: "sqlite",
+      schemaReady: false,
+      reason: "sqlite-unreadable",
       warning: "The local v3 report index (SQLite) is unavailable or corrupted; new v3 scans cannot be persisted."
     };
   }

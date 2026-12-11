@@ -234,10 +234,10 @@ function sanitizeComparison(
     baseline && variant
       ? areArmComparisonFamiliesComparableV3(baseline, variant)
       : {
-          cookies: delta.cookiesDelta !== null,
-          beacons: delta.beaconsDelta !== null,
-          fingerprinting: delta.fingerprintKindsDelta !== null,
-          keystrokes: delta.keystrokeLeaksDelta !== null
+          cookies: false,
+          beacons: false,
+          fingerprinting: false,
+          keystrokes: false
         };
   return {
     baselineArmId: delta.baselineArmId,
@@ -309,9 +309,15 @@ export function serializeV3ReportForDownload(
   report: ScanReportV3,
   maxBytes = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES
 ): string {
+  const encoder = new TextEncoder();
   const pretty = `${JSON.stringify(report, null, 2)}\n`;
-  if (new TextEncoder().encode(pretty).byteLength <= maxBytes) {
+  if (encoder.encode(pretty).byteLength <= maxBytes) {
     return pretty;
   }
-  return `${JSON.stringify(report)}\n`;
+  const compact = JSON.stringify(report);
+  const compactWithNewline = `${compact}\n`;
+  if (encoder.encode(compactWithNewline).byteLength <= maxBytes) {
+    return compactWithNewline;
+  }
+  return compact;
 }

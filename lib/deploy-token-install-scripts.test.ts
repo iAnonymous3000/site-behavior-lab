@@ -246,10 +246,11 @@ test("the tokens reach no job through a composite action, inherited secrets, toJ
   // --test can stall while it reports a failed assertion whose actual is a
   // whole workflow file, so the failure this test exists for must stay small.
   const refused = [
-    /uses:\s*\.\/|\.github\/actions\/|secrets:\s*inherit|uses:\s*[\w.-]+\/[\w.-]+\/\.github\/workflows\//,
+    /\.github\/actions\/|secrets:\s*inherit|uses:\s*[\w.-]+\/[\w.-]+\/\.github\/workflows\//,
     /toJSON\(\s*secrets\s*\)/i,
     /\bsecrets\s*\[(?!\s*(?:'[^'\n]*'|"[^"\n]*")\s*\])/i
   ];
+  const localRootAction = /uses:\s*\.\/(?=\s|$)/g;
   const refusedInStructure = [
     /^\s*\?(?:\s|$)/m,
     /^\s*<<\s*:/m,
@@ -257,6 +258,7 @@ test("the tokens reach no job through a composite action, inherited secrets, toJ
     /^\s*-\s+\*[A-Za-z_]/m,
     /^\s*(?:-\s+)?"[^"\n]*\\[^\n]*"\s*:/m
   ];
+  const reviewedLocalActionJobs = new Set(["ci.yml action-smoke"]);
   for (const { file, text } of workflows) {
     const message = `the tokens reach no job through a composite action, inherited secrets, toJSON(secrets), a computed secrets index or a YAML indirection (${file})`;
     for (const pattern of refused) {
@@ -266,5 +268,28 @@ test("the tokens reach no job through a composite action, inherited secrets, toJ
     for (const pattern of refusedInStructure) {
       assert.equal(structure.match(pattern)?.[0] ?? null, null, message);
     }
+    const fileJobs = jobsOf(file, text);
+    const totalLocalUses = (text.match(localRootAction) ?? []).length;
+    const jobLocalUses = fileJobs.reduce((sum, job) => sum + (job.text.match(localRootAction) ?? []).length, 0);
+    assert.equal(totalLocalUses, jobLocalUses, message);
+    for (const job of fileJobs) {
+      const uses = job.text.match(localRootAction) ?? [];
+      if (uses.length === 0) continue;
+      assert.equal(
+        reviewedLocalActionJobs.has(label(job)),
+        true,
+        `${message} (unexpected uses: ./ in ${label(job)})`
+      );
+      assert.equal(holders.includes(job), false, `${message} (token holder ${label(job)} uses local action)`);
+      assert.equal(job.text.match(/\bsecrets\b/i)?.[0] ?? null, null, `${message} (${label(job)} names secrets)`);
+      assert.equal(environmentKeys(job.text), 0, `${message} (${label(job)} declares an environment)`);
+    }
+  }
+  const rootActionYml = readFileSync("action.yml", "utf8");
+  assert.equal(mentions(rootActionYml, DEPLOY_TOKEN), 0, "root action.yml must not name the deploy token");
+  assert.equal(mentions(rootActionYml, PUBLISH_TOKEN), 0, "root action.yml must not name the publish token");
+  assert.equal(rootActionYml.match(/\bsecrets\b/i)?.[0] ?? null, null, "root action.yml must not reference secrets");
+  for (const install of rootActionYml.match(NPM_INSTALL) ?? []) {
+    assert.match(install, /--ignore-scripts\b/, `root action.yml install must disable scripts: ${install.trim()}`);
   }
 });
