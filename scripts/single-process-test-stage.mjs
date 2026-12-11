@@ -25,12 +25,17 @@ function canonicalPath(file) {
 
 // Under `--test-isolation=none`, node --test emits per-test events carrying
 // `data.file` and a single cumulative `test:summary` with `data.file === undefined`.
+// An empty suite, a skip and a todo can all produce test:pass. Require an
+// actual passing test in each file, even if other files ran hundreds.
 export default async function* singleProcessSummaryReporter(source) {
   const testedFiles = new Set();
   for await (const event of source) {
     if (
-      (event.type === "test:pass" || event.type === "test:fail") &&
-      typeof event.data?.file === "string"
+      event.type === "test:pass" &&
+      event.data?.details?.type === "test" &&
+      event.data.skip === undefined &&
+      event.data.todo === undefined &&
+      typeof event.data.file === "string"
     ) {
       testedFiles.add(event.data.file);
     }

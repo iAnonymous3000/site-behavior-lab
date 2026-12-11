@@ -23,18 +23,27 @@ function commandsReachableFrom(rootScript: string): string[] {
   return commands;
 }
 
-test("every lib test directory runs in an npm script that test:unit reaches", () => {
+test("test:unit reaches every lib suite directory and its build includes every suite", (t) => {
   const reachable = commandsReachableFrom("test:unit").join("\n");
   const directories = new Set<string>();
+  const missing: string[] = [];
+  // The glob still expands if the compiler silently drops one suite. Check
+  // the build running this test, unless invoked directly on the TS source.
+  assert.ok(t.filePath);
+  const outputRoot = t.filePath.endsWith(".ts") ? null : path.dirname(path.dirname(t.filePath));
   const walk = (relative: string) => {
     for (const entry of readdirSync(path.join(root, relative), { withFileTypes: true })) {
       if (entry.isDirectory()) walk(`${relative}/${entry.name}`);
       else if (entry.name.endsWith(".test.ts") && !entry.name.startsWith("investigation-")) {
         directories.add(relative);
+        if (outputRoot && !existsSync(path.join(outputRoot, relative, entry.name.replace(/\.ts$/, ".js")))) {
+          missing.push(`${relative}/${entry.name}`);
+        }
       }
     }
   };
   walk("lib");
+  assert.deepEqual(missing, [], "these lib unit suites produced no test file for their glob");
   assert.ok(directories.has("lib"), "the lib suites could not be located");
   assert.ok(directories.has("lib/corpus-overview-suite"), "the shared-corpus group could not be located");
 

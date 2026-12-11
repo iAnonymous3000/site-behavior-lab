@@ -248,7 +248,13 @@ test("the single-process stage fails on an unexpanded glob or missing file and r
   );
   await writeFile(
     second,
-    'import assert from "node:assert/strict";\nimport { test } from "node:test";\ntest("shares process", () => { assert.equal(globalThis.__sharedStagePid, process.pid); });\n'
+    `import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+describe("nested", () => {
+  test.skip("optional case", () => {});
+  test("shares process", () => { assert.equal(globalThis.__sharedStagePid, process.pid); });
+});
+`
   );
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name !== "NODE_TEST_CONTEXT"));
   const run = (args) => {
@@ -270,6 +276,23 @@ test("the single-process stage fails on an unexpanded glob or missing file and r
   const passed = stage(first, second);
   assert.equal(passed.status, 0, passed.output);
   assert.match(passed.output, /corpus-overview \(2 files, single process\) passed/);
+
+  // A passing neighbour makes the run's aggregate passed count positive.
+  // Each of these files also emits test:pass, but runs no real test.
+  const hollow = {
+    empty: 'describe("empty", () => {})',
+    skipped: 'test.skip("skipped", () => {})',
+    deferred: 'test.todo("later")'
+  };
+  const files = [];
+  for (const [name, body] of Object.entries(hollow)) {
+    const file = path.join(directory, `${name}.test.mjs`);
+    await writeFile(file, `import { describe, test } from "node:test";\n${body};\n`);
+    files.push(file);
+  }
+  const masked = stage(first, ...files);
+  assert.equal(masked.status, 1, masked.output);
+  assert.ok(masked.output.includes(`ran zero tests in ${files.join(", ")}`), masked.output);
 });
 
 test("the guarded stage fails when one named suite is missing or stops early, though node --test exits 0", async (t) => {
