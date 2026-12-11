@@ -5778,9 +5778,10 @@ test("serializePublicSeedReportV3 produces a public-view fixed point and refuses
   const reprojected = redactScanReportV3(toPublicScanReportV3(JSON.parse(serialized) as ScanReportV3));
   assert.equal(JSON.stringify(reprojected), serialized, "seed report bytes must be a public-view fixed point");
 
-  // Refuses a report carrying a secret pattern.
-  const leaky = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000001" });
-  leaky.leadArm.beacons = [
+  // Redacts secret patterns inside beacon event strings before serialization.
+  const secretToken = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
+  const redactedBeaconInput = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000001" });
+  redactedBeaconInput.leadArm.beacons = [
     {
       platform: "Custom",
       product: "Custom",
@@ -5789,7 +5790,7 @@ test("serializePublicSeedReportV3 produces a public-view fixed point and refuses
       firstPartyEndpoint: false,
       serverSideTagging: false,
       phases: ["passive-load"],
-      events: [["AKIA", "IOSFODNN7EXAMPLE"].join("")],
+      events: [secretToken],
       scrollDepths: [],
       consentModeSignals: [],
       identifierCategories: [],
@@ -5797,6 +5798,14 @@ test("serializePublicSeedReportV3 produces a public-view fixed point and refuses
       complete: true
     }
   ];
+  const scrubbedSeed = serializePublicSeedReportV3(redactedBeaconInput);
+  assert.deepEqual(scrubbedSeed.report.leadArm.beacons[0].events, ["[redacted-token]"]);
+  assert.equal(scrubbedSeed.serialized.includes(secretToken), false);
+
+  // Defense-in-depth: still refuses a report if a forbidden secret pattern
+  // appears in a non-prose structural field.
+  const leaky = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000002" });
+  leaky.provenance.egressRegion = secretToken;
   assert.throws(() => serializePublicSeedReportV3(leaky), /forbidden secret pattern/i);
 });
 

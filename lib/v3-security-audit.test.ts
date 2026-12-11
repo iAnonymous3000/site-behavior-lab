@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -20,7 +23,7 @@ import {
   resolveV3DynamicPageUrl,
   resolveV3StaticPageUrl
 } from "./v3/client-urls";
-import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
+import { evaluateFailOnRulesV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { rootInitiatorDomainV3 } from "./v3/dev-mode";
@@ -30,14 +33,30 @@ import { CMP_RULES_V3 } from "./v3/probes/consent-probe";
 import { analyzeFingerprintTelemetryV3 } from "./v3/probes/fingerprint-probe";
 import { buildSentinelEncodingsV3, detectKeystrokeLeaksV3 } from "./v3/probes/keystroke-probe";
 import { analyzePolicyTextV3 } from "./v3/probes/policy-probe";
-import { assertNoUnredactedSecretsV3, redactScanReportV3, redactUrlV3 } from "./v3/redaction";
-import { resolveRegionalUpstreamsFromEnv, resolveV3DataDir } from "./v3/runtime/store-context";
+import { assertNoUnredactedSecretsV3, redactScanReportV3, redactUrlV3, reportV3Digest, storedReportV3Digest } from "./v3/redaction";
+import {
+  hydrateV3SeedCorpus,
+  loadServableReportV3,
+  persistFreshReportV3,
+  resolveRegionalUpstreamsFromEnv,
+  resolveV3DataDir
+} from "./v3/runtime/store-context";
 import { dispatchScanV3, verifyWorkerDispatchSignatureV3 } from "./v3/runtime/worker-dispatch";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
-import { reportPdfBlobKeyV3, type BlobStoreV3 } from "./v3/storage/blob-store";
+import {
+  createFsBlobStoreV3,
+  readSharedSeedWatermarkV3,
+  reportBlobKeyV3,
+  reportDigestBlobKeyV3,
+  reportPdfBlobKeyV3,
+  saveReportV3,
+  type BlobStoreV3
+} from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { loadTsxModule } from "./v3-test-render";
 
 function minimalReport(id: string, domain: string): ScanReportV3 {
   return {
@@ -974,4 +993,554 @@ test("Redaction removes an opaque token after any separator, preserves simple te
   ]) {
     assert.equal(redactUrlV3(url), url, url);
   }
+});
+
+function historicalStorageReport() {
+  const reportId = "20261211-aaaabbbbccccdddd1111222233334444";
+  const historical = minimalReport(reportId, "shop.example");
+  historical.provenance.scannerVersion = "sbl-v3.4.0";
+  historical.leadArm.storage.push({
+    origin: "https://shop.example",
+    domain: "shop.example",
+    thirdParty: false,
+    area: "cacheStorage",
+    keyOrStore: "https://api.shop.example/u?item=42",
+    valueBytes: 120,
+    phase: "passive-load",
+    entity: null
+  });
+  historical.leadArm.summary.storageKeysTotal = 1;
+  // Computed by reportV3Digest at 8de552f8, before URL-shaped keys were scrubbed.
+  const digest = "db7d0c9d501ff2195e6117199cbf7907c48271d0b34840c24ea60dee192db8b6";
+  return { historical, reportId, digest };
+}
+
+test("Stored reports retain the original digest and receive current redaction after verification", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-redaction-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const indexPath = path.join(dir, "index.sqlite");
+  const { store: reportIndex, close } = await openNodeSqliteReportIndex(indexPath);
+  t.after(close);
+  const blobStore = createFsBlobStoreV3(path.join(dir, "blobs"));
+  const ctx = { reportIndex, blobStore, seedDir: null };
+  const { historical, reportId, digest } = historicalStorageReport();
+  assert.notEqual(reportV3Digest(historical), digest);
+  const key = reportBlobKeyV3(reportId);
+  const original = JSON.stringify(historical);
+  const now = Date.parse(historical.scannedAt);
+  const expiresAt = new Date(now + 60_000).toISOString();
+  await blobStore.putJson(key, original);
+  const read = () => loadServableReportV3(ctx, reportId, now);
+  assert.equal((await read())?.report.leadArm.storage[0].keyOrStore, "https://api.shop.example/u");
+  await reportIndex.indexReport(historical, { visibility: "public", r2Key: key, expiresAt });
+  const db = new DatabaseSync(indexPath);
+  try {
+    db.prepare("UPDATE reports SET report_digest = ?, final_url = ? WHERE report_id = ?")
+      .run(digest, "https://shop.example/?item=42", reportId);
+  } finally {
+    db.close();
+  }
+  const served = await read();
+  const listing = await reportIndex.queryCorpus({ visibility: "public" }, historical.scannedAt);
+  assert.equal(listing.items[0].finalUrl, historical.finalUrl);
+  assert.equal(served?.report.leadArm.storage[0].keyOrStore, "https://api.shop.example/u");
+  assert.equal(served?.expiresAt, expiresAt);
+  assert.equal(await blobStore.getJson(key), original);
+  assert.equal((await reportIndex.getReportMeta(reportId))?.reportDigest, digest);
+  assert.equal(await loadServableReportV3(ctx, reportId, Date.parse(expiresAt)), null);
+
+  // A different original key has the same redacted form. Reject it under both
+  // the historical digest and the digest of a newly written clean report.
+  const changed = original.replace("?item=42", "?item=43");
+  await blobStore.putJson(key, changed);
+  await assert.rejects(read, /integrity mismatch/);
+  await persistFreshReportV3(ctx, historical, { visibility: "unlisted", expiresAt });
+  assert.equal((await read())?.report.leadArm.storage[0].keyOrStore, "https://api.shop.example/u");
+  await blobStore.putJson(key, changed);
+  await assert.rejects(read, /integrity mismatch/);
+});
+
+test("Seed hydration binds the stored payload across redaction upgrades and rolling readers", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-seed-redaction-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const writer = await openNodeSqliteReportIndex(":memory:");
+  const olderReader = await openNodeSqliteReportIndex(":memory:");
+  t.after(writer.close);
+  t.after(olderReader.close);
+  const blobStore = createFsBlobStoreV3(path.join(dir, "blobs"));
+  const { historical, reportId, digest } = historicalStorageReport();
+  const older = structuredClone(historical);
+  older.leadArm.storage[0].keyOrStore = "https://api.shop.example/u?item=41";
+  const olderDigest = storedReportV3Digest(older);
+  assert.notEqual(olderDigest, digest);
+  assert.equal(reportV3Digest(older), reportV3Digest(historical));
+
+  async function seed(name: string, report: ScanReportV3, generatedAt: string, reportDigest: string) {
+    const seedDir = path.join(dir, name);
+    const file = `reports/${reportId}.json`;
+    const raw = JSON.stringify(report);
+    const sha256 = createHash("sha256").update(raw).digest("hex");
+    await mkdir(path.join(seedDir, "reports"), { recursive: true });
+    await writeFile(path.join(seedDir, file), raw);
+    await writeFile(path.join(seedDir, "manifest.json"), JSON.stringify({
+      schemaVersion: 1, generatedAt,
+      reports: [{ reportId, file, sha256, reportDigest, canonicalDomain: report.canonicalDomain, scannedAt: report.scannedAt }]
+    }));
+    return seedDir;
+  }
+
+  const oldDir = await seed("old", older, "2026-12-09T00:00:00Z", olderDigest);
+  const newDir = await seed("current", historical, "2026-12-10T00:00:00Z", digest);
+  await blobStore.putJson(reportBlobKeyV3(reportId), JSON.stringify(older));
+  for (const index of [writer.store, olderReader.store]) {
+    assert.deepEqual(await hydrateV3SeedCorpus(index, oldDir, blobStore), { hydrated: 1, skipped: 0, rejected: 0 });
+    assert.equal((await index.getReportMeta(reportId))?.reportDigest, olderDigest);
+  }
+  assert.deepEqual(await hydrateV3SeedCorpus(writer.store, newDir, blobStore), { hydrated: 1, skipped: 0, rejected: 0 });
+  const key = reportDigestBlobKeyV3(reportId, digest);
+  const row = await writer.store.getReportMeta(reportId);
+  assert.equal(row?.r2Key, key);
+  assert.equal(row?.reportDigest, digest);
+  assert.equal(await blobStore.getJson(key), JSON.stringify(historical));
+  assert.equal((await readSharedSeedWatermarkV3(blobStore))?.manifestReportDigests?.[reportId], digest);
+  const readers = [
+    { reportIndex: writer.store, seedDir: newDir },
+    { reportIndex: writer.store, seedDir: oldDir },
+    { reportIndex: writer.store, seedDir: null },
+    { reportIndex: olderReader.store, seedDir: oldDir }
+  ];
+  for (const reader of readers) {
+    const served = await loadServableReportV3({ ...reader, blobStore }, reportId);
+    assert.equal(served?.report.leadArm.storage[0].keyOrStore, "https://api.shop.example/u");
+  }
+  const badDir = await seed("bad", historical, "2026-12-11T00:00:00Z", reportV3Digest(historical));
+  assert.deepEqual(await hydrateV3SeedCorpus(writer.store, badDir, blobStore), { hydrated: 0, skipped: 0, rejected: 1 });
+  assert.equal((await writer.store.getReportMeta(reportId))?.reportDigest, digest);
+  await blobStore.putJson(key, JSON.stringify(older));
+  await assert.rejects(
+    () => loadServableReportV3({ reportIndex: olderReader.store, seedDir: oldDir, blobStore }, reportId),
+    /integrity mismatch/
+  );
+});
+
+const awsKey = ["AKIA", "IOSFODNN7EXAMPLE"].join("");
+const stripeKey = ["sk_", "live_", "1234567890abcdef"].join("");
+const ghToken = ["ghp_", "1234567890abcdefghij"].join("");
+const canary = "sblcanary1234567890abcdef";
+
+test("URL redaction handles malformed and nested encoding, host sentinels, and length limits", () => {
+  const urlCases: Array<[string, string]> = [
+    ["https://tracker.example/offer/50%-for-alice%40example.com/track", "https://tracker.example/offer/[redacted-email]/track"],
+    ["https://tracker.example/u/alice%2540example.com/track", "https://tracker.example/u/[redacted-email]/track"],
+    [
+      `https://tracker.example/${"a".repeat(30)}-alice%40example.com-${"b".repeat(40)}%ZZ/end`,
+      "https://tracker.example/[redacted-email]/end"
+    ],
+    [`https://cdn.example/keys/${awsKey}/file`, "https://cdn.example/keys/[redacted-token]/file"],
+    [`https://cdn.example/keys/${stripeKey}/file`, "https://cdn.example/keys/[redacted-token]/file"],
+    [`https://cdn.example/keys/${ghToken}/file`, "https://cdn.example/keys/[redacted-token]/file"]
+  ];
+  for (const [raw, expected] of urlCases) {
+    const once = redactUrlV3(raw);
+    assert.equal(once, expected, raw);
+    assert.equal(redactUrlV3(once), once, `must remain idempotent for ${raw}`);
+  }
+
+  // A redacted subdomain remains a valid DNS label.
+  const subdomainRedacted = redactUrlV3(`https://${canary}.evil.example/p?x=1`, [canary]);
+  assert.equal(subdomainRedacted, "https://redacted-sentinel.evil.example/p");
+  assert.equal(redactUrlV3(subdomainRedacted, [canary]), subdomainRedacted);
+
+  // Exceed the URL length limit even after the token segments shrink.
+  const longToken = "Zx9Yq8Wp7Vo6Un5Tm4Sl3Rk2Qj1Pi0Oh";
+  const longPath = Array.from({ length: 7 }, () => `${"segment".repeat(10)}/${longToken}`).join("/");
+  const longUrlOnce = redactUrlV3(`https://cdn.example/${longPath}`);
+  assert.ok(longUrlOnce.length <= 512, `truncated URL exceeded 512 chars (${longUrlOnce.length})`);
+  assert.ok(longUrlOnce.endsWith("/[redacted-token]/[truncated]"), longUrlOnce);
+  assert.equal(longUrlOnce.includes("//[truncated]"), false);
+  assert.equal(redactUrlV3(longUrlOnce), longUrlOnce, "truncated long URL must be idempotent");
+});
+
+test("Report redaction scrubs prose URLs, key names, event labels and probe sentinels idempotently", () => {
+  const pemHeader = ["-----BEGIN ", "RSA PRIVATE KEY-----"].join("");
+  const rep = minimalReport("20261211-11112222333344445555666677778888", "shop.example");
+  rep.finalUrl = "https://shop.example/checkout?session=secret123#frag";
+  rep.highlights.push({
+    id: "hl-1",
+    severity: "medium",
+    category: "policy",
+    title: `Did you visit https://shop.example/login?token=secret123? (${awsKey})`,
+    detail: `Observed wss://ws.example/feed?token=secret123. Key ${stripeKey} and ${ghToken} and ${pemHeader}`
+  });
+  rep.leadArm.consent.interaction = {
+    attempted: true,
+    clicked: true,
+    layer: 1,
+    selector: 'a[href="https://cmp.example/accept?email=alice@example.com&token=secret"]',
+    matchedText: `Accept ${awsKey} at https://cmp.example/ok?token=1?`
+  };
+  rep.leadArm.storage.push(
+    {
+      origin: "https://shop.example",
+      domain: "shop.example",
+      thirdParty: false,
+      area: "cacheStorage",
+      keyOrStore: "https://api.shop.example/u?token=secret123&uid=42",
+      valueBytes: 120,
+      phase: "passive-load",
+      entity: null
+    },
+    {
+      origin: "https://shop.example",
+      domain: "shop.example",
+      thirdParty: false,
+      area: "localStorage",
+      keyOrStore: "https://www.bbc.com_pending_events",
+      valueBytes: 64,
+      phase: "passive-load",
+      entity: null
+    }
+  );
+  rep.leadArm.cookies.push({
+    name: "https://auth.shop.example/cb?code=secret99",
+    domain: "shop.example",
+    registrableDomain: "shop.example",
+    path: "/",
+    sameSite: "Lax",
+    secure: true,
+    httpOnly: true,
+    session: true,
+    thirdParty: false,
+    ttlDays: null,
+    partitionKey: null,
+    setVia: "http",
+    phase: "passive-load",
+    entity: null
+  });
+  rep.leadArm.beacons.push({
+    platform: "Custom",
+    product: "Custom",
+    format: "generic",
+    endpointHost: `${canary}.evil.example`,
+    firstPartyEndpoint: false,
+    serverSideTagging: false,
+    phases: ["passive-load"],
+    events: ["page_view", "https://evil.example/cb?token=secret", "alice@example.com", canary, awsKey, `İ ${canary.toUpperCase()}`],
+    scrollDepths: [],
+    consentModeSignals: [],
+    identifierCategories: [],
+    requests: 1,
+    complete: true
+  });
+  rep.leadArm.network.push({
+    id: 1,
+    phase: "active-input",
+    url: `https://${canary}.evil.example/p?x=1`,
+    domain: `${canary}.evil.example`,
+    registrableDomain: "evil.example",
+    method: "GET",
+    resourceType: "fetch",
+    status: 200,
+    thirdParty: true,
+    protocol: "h2",
+    encodedBytes: 10,
+    startedAtMs: 1,
+    durationMs: 2,
+    redirectChain: [],
+    requestHeaders: { origin: `https://${canary}.evil.example` },
+    responseHeaders: {},
+    entity: {
+      entity: `${canary}.evil.example`,
+      parentOrg: "Example Org",
+      category: "other",
+      region: "GLOBAL",
+      confidence: "shields-list",
+      matchedDomain: `${canary}.evil.example`
+    },
+    shields: {
+      matched: false,
+      shouldBlockStandard: false,
+      shouldBlockAggressive: false,
+      blocked: false,
+      rule: null,
+      list: null,
+      exception: null,
+      redirect: null,
+      rewrittenUrl: null,
+      important: false
+    },
+    initiator: {
+      type: "script",
+      scriptUrl: `https://${canary}.evil.example/app.js?tok=1`,
+      scriptDomain: `${canary}.evil.example`,
+      callStack: [
+        {
+          url: `https://${canary}.evil.example/app.js?tok=1`,
+          domain: `${canary}.evil.example`,
+          functionName: "send(https://evil.example/cb?secret=1)"
+        }
+      ]
+    }
+  });
+  rep.leadArm.keystrokes.leaks.push({
+    domain: `${canary}.evil.example`,
+    registrableDomain: "evil.example",
+    thirdParty: true,
+    transport: "http-url",
+    encoding: "plain",
+    phase: "active-input"
+  });
+
+  // Unredacted report must be rejected by assertNoUnredactedSecretsV3.
+  assert.throws(() => assertNoUnredactedSecretsV3(rep, [canary]), /active probe sentinel|forbidden secret pattern|unredacted query/);
+
+  const cleaned = redactScanReportV3(rep, [canary]);
+  assert.doesNotThrow(() => assertNoUnredactedSecretsV3(cleaned, [canary]));
+  assert.equal(cleaned.highlights[0].title, "Did you visit https://shop.example/login ([redacted-token])");
+  assert.equal(
+    cleaned.highlights[0].detail,
+    "Observed wss://ws.example/feed. Key [redacted-token] and [redacted-token] and [redacted-token]"
+  );
+  assert.equal(cleaned.leadArm.consent.interaction.selector, 'a[href="https://cmp.example/accept"]');
+  assert.equal(cleaned.leadArm.storage[0].keyOrStore, "https://api.shop.example/u");
+  assert.equal(cleaned.leadArm.storage[1].keyOrStore, "https://www.bbc.com_pending_events");
+  assert.equal(cleaned.leadArm.cookies[0].name, "https://auth.shop.example/cb");
+  assert.deepEqual(cleaned.leadArm.beacons[0].events, [
+    "page_view",
+    "https://evil.example/cb",
+    "[redacted-email]",
+    "[redacted-sentinel]",
+    "[redacted-token]",
+    "İ [redacted-sentinel]"
+  ]);
+  assert.equal(cleaned.leadArm.network[0].url, "https://redacted-sentinel.evil.example/p");
+  assert.equal(cleaned.leadArm.network[0].domain, "redacted-sentinel.evil.example");
+  assert.equal(cleaned.leadArm.network[0].entity?.matchedDomain, "redacted-sentinel.evil.example");
+  assert.equal(cleaned.leadArm.network[0].entity?.parentOrg, "Example Org");
+  assert.equal(cleaned.leadArm.network[0].initiator?.callStack?.[0].functionName, "send(https://evil.example/cb)");
+  assert.equal(cleaned.leadArm.keystrokes.leaks[0].domain, "redacted-sentinel.evil.example");
+  assert.equal(
+    JSON.stringify(redactScanReportV3(cleaned, [canary])),
+    JSON.stringify(cleaned),
+    "full report redaction must be strictly idempotent"
+  );
+});
+
+test("Mixed storage keys and cookie names keep token checks before URL or length truncation", () => {
+  const report = minimalReport("20261211-11110000222200003333000044440001", "shop.example");
+  const uuid = "00000000-0000-4000-a000-000000000001";
+  const asset = "https://cdn.example/theme.css?version=1";
+  const cases = [
+    [`item:${uuid}:${asset}`, "[redacted-token]"],
+    [`item:${"z".repeat(100)}:${uuid}:${asset}`, "[redacted-token]"],
+    [`item:${"z".repeat(104)}:${asset}`, "[truncated]"],
+    [`item:${asset}`, "item:https://cdn.example/theme.css"]
+  ];
+  for (const [keyOrStore] of cases) {
+    report.leadArm.storage.push({
+      origin: "https://shop.example", domain: "shop.example", thirdParty: false, area: "cacheStorage",
+      keyOrStore, valueBytes: 120, phase: "passive-load", entity: null
+    });
+    report.leadArm.cookies.push({
+      name: keyOrStore, domain: "shop.example", registrableDomain: "shop.example", path: "/",
+      sameSite: "Lax", secure: true, httpOnly: true, session: true, thirdParty: false,
+      ttlDays: null, partitionKey: null, setVia: "http", phase: "passive-load", entity: null
+    });
+  }
+  const clean = redactScanReportV3(report);
+  assert.deepEqual(clean.leadArm.storage.map((entry) => entry.keyOrStore), cases.map(([, expected]) => expected));
+  assert.deepEqual(clean.leadArm.cookies.map((cookie) => cookie.name), cases.map(([, expected]) => expected));
+  assert.deepEqual(validateScanReportV3(clean), []);
+  assert.doesNotThrow(() => assertNoUnredactedSecretsV3(clean));
+  assert.deepEqual(redactScanReportV3(clean), clean);
+});
+
+test("Allowlisted headers keep ordinary directives and redact reflected values before storage", async (t) => {
+  const report = redactScanReportV3(makeSyntheticReportV3());
+  const request = report.leadArm.network[0];
+  request.requestHeaders = { secGpc: "1", dnt: "1", secFetchSite: "same-origin", secFetchMode: "cors" };
+  request.responseHeaders = {
+    cacheControl: 'private, max-age=60, custom="https://cache.example/key?user=private-value#frag"',
+    referrerPolicy: "strict-origin-when-cross-origin",
+    clearSiteData: '"cookies", "storage"',
+    accessControlAllowOrigin: "*"
+  };
+  assert.throws(() => assertNoUnredactedSecretsV3(report), /cacheControl/);
+  assert.equal(verifyReportV3Json(JSON.stringify(report)).ok, false);
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-headers-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const blobs = createFsBlobStoreV3(dir);
+  const saved = await blobs.getJson(await saveReportV3(blobs, report));
+  assert.ok(saved);
+  assert.equal(saved.includes("private-value"), false);
+  assert.equal(verifyReportV3Json(saved).ok, true);
+  const cleaned = (JSON.parse(saved) as ScanReportV3).leadArm.network[0];
+  assert.deepEqual(cleaned.requestHeaders, request.requestHeaders);
+  assert.deepEqual(cleaned.responseHeaders, {
+    ...request.responseHeaders,
+    cacheControl: 'private, max-age=60, custom="https://cache.example/key"'
+  });
+  request.requestHeaders.secFetchMode = "alice@example.com";
+  request.responseHeaders.referrerPolicy = "https://ref.example/p?value=1";
+  request.responseHeaders.clearSiteData = `"cookies", "${canary}"`;
+  const scrubbed = redactScanReportV3(report, [canary]).leadArm.network[0];
+  assert.equal(scrubbed.requestHeaders.secFetchMode, "[redacted-email]");
+  assert.equal(scrubbed.responseHeaders.referrerPolicy, "https://ref.example/p");
+  assert.equal(scrubbed.responseHeaders.clearSiteData, '"cookies", "[redacted-sentinel]"');
+});
+
+test("The publication guard checks consent verification and selectors", () => {
+  const badGcs = minimalReport("20261211-22222222333344445555666677778888", "shop.example");
+  badGcs.leadArm.consent.verification.googleConsentMode.push({
+    gcs: "not-valid-secret",
+    adStorage: "unknown",
+    analyticsStorage: "unknown"
+  });
+  assert.throws(() => assertNoUnredactedSecretsV3(badGcs), /invalid raw gcs token in consent verification/);
+
+  const badSelector = minimalReport("20261211-33332222333344445555666677778888", "shop.example");
+  badSelector.leadArm.consent.interaction.selector = 'a[href="https://cmp.example/ok?token=1"]';
+  assert.throws(() => assertNoUnredactedSecretsV3(badSelector), /unredacted query\/fragment/);
+});
+
+test("Storage rejects residual secrets and only indexes a clean final URL", async () => {
+  const blobs = new Map<string, string>();
+  const memStore: BlobStoreV3 = {
+    async putJson(key, body) {
+      blobs.set(key, body);
+    },
+    async getJson(key) {
+      return blobs.get(key) ?? null;
+    },
+    async putBinary() {},
+    async getBinary() {
+      return null;
+    },
+    async delete(key) {
+      blobs.delete(key);
+    }
+  };
+
+  // saveReportV3 must refuse forbidden secret patterns that survive in non-prose structural fields.
+  const nonProseSecret = minimalReport("20261211-44442222333344445555666677778888", "shop.example");
+  nonProseSecret.provenance.egressRegion = awsKey;
+  await assert.rejects(() => saveReportV3(memStore, nonProseSecret), /forbidden secret pattern/i);
+  assert.equal(blobs.size, 0, "rejected saveReportV3 must write nothing to blob store");
+
+  // persistFreshReportV3 and indexReport must never store raw query strings in reports.final_url.
+  const { store: memIndex, close: closeIndex } = await openNodeSqliteReportIndex(":memory:");
+  try {
+    const dirtyUrlReport = minimalReport("20261211-55552222333344445555666677778888", "shop.example");
+    dirtyUrlReport.finalUrl = "https://shop.example/landing?email=alice@example.com&token=secret";
+    await persistFreshReportV3(
+      { blobStore: memStore, reportIndex: memIndex },
+      dirtyUrlReport,
+      { visibility: "public", expiresAt: null }
+    );
+    const { items } = await memIndex.queryCorpus({ visibility: "all-public", limit: 10 });
+    assert.equal(items.length, 1);
+    assert.equal(items[0].finalUrl, "https://shop.example/landing");
+    assert.equal(items[0].finalUrl.includes("?"), false);
+    await memIndex.indexReport(dirtyUrlReport, {
+      r2Key: reportBlobKeyV3(dirtyUrlReport.reportId),
+      visibility: "public"
+    });
+    const direct = await memIndex.queryCorpus({ visibility: "all-public", limit: 10 });
+    assert.equal(direct.items[0].finalUrl, "https://shop.example/landing");
+  } finally {
+    closeIndex();
+  }
+});
+
+test("The scan POST returns the same public redacted report it persists for both backends", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-post-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { store: reportIndex, close } = await openNodeSqliteReportIndex(":memory:");
+  t.after(close);
+  const blobStore = createFsBlobStoreV3(dir);
+  const report = minimalReport("20261211-11110000222200003333000044440000", "shop.example");
+  report.finalUrl += "?item=42";
+  (report.leadArm.consent.banner as Record<string, unknown>).darkPatternScore = 99;
+  for (const backend of ["cloudflare-default", "regional-http-worker"]) {
+    const route = loadTsxModule<{ POST(request: Request): Promise<Response> }>("app/api/v3/scan/route.ts", {
+      "@/lib/access-control": { assertScanAccess() {} },
+      "@/lib/scan-limits": {
+        MAX_BODY_BYTES: 1024,
+        clientKeyFromRequest: () => "test",
+        assertRateLimit() {},
+        acquireScanSlot: async () => () => {}
+      },
+      "@/lib/v3/runtime/worker-dispatch": { dispatchScanV3: async () => ({ report, backend }) },
+      "@/lib/v3/runtime/store-context": {
+        getV3RuntimeContext: async () => ({ blobStore, reportIndex, regionalUpstreams: [] }),
+        maybePruneExpiredV3Reports() {},
+        persistFreshReportV3,
+        V3_REPORT_RETENTION_MS: 60_000
+      }
+    });
+    const response = await route.POST(new Request("https://shop.example/api/v3/scan", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: report.targetUrl })
+    }));
+    assert.equal(response.status, 200);
+    const body = (await response.json()) as { report: ScanReportV3; reportId: string };
+    assert.equal(body.reportId === report.reportId, backend === "cloudflare-default");
+    assert.equal(body.report.finalUrl, report.targetUrl);
+    assert.equal("darkPatternScore" in body.report.leadArm.consent.banner, false);
+    const raw = await blobStore.getJson(reportBlobKeyV3(body.reportId));
+    assert.ok(raw);
+    assert.deepEqual(body.report, JSON.parse(raw));
+  }
+});
+
+test("Regional worker results use the public view and reject residual secrets", async () => {
+  const nowMs = Date.parse("2026-12-11T15:00:00.000Z");
+  const regionalSecret = "super-secret-regional-dispatch-key-32b";
+  const regionalLegacy = minimalReport("20261211-66662222333344445555666677778888", "eu-shop.example");
+  regionalLegacy.scannedAt = new Date(nowMs).toISOString();
+  regionalLegacy.provenance.egressRegion = "eu-central";
+  regionalLegacy.provenance.locale = "de-DE";
+  regionalLegacy.provenance.timezone = "Europe/Berlin";
+  (regionalLegacy.leadArm.consent.banner as Record<string, unknown>).darkPatternScore = 99;
+  const dispatched = await dispatchScanV3(
+    { url: "https://eu-shop.example/" },
+    {
+      region: "eu-central",
+      upstreams: [{ region: "eu-central", endpointUrl: "https://eu.worker.example", hmacSecret: regionalSecret }],
+      defaultExecutor: async () => {
+        throw new Error("should not call defaultExecutor");
+      },
+      nowMs: () => nowMs,
+      fetchImpl: async () =>
+        new Response(JSON.stringify(regionalLegacy), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        })
+    }
+  );
+  assert.equal("darkPatternScore" in dispatched.report.leadArm.consent.banner, false);
+
+  const regionalLeaky = structuredClone(regionalLegacy);
+  regionalLeaky.provenance.buildCommit = awsKey;
+  await assert.rejects(
+    () =>
+      dispatchScanV3(
+        { url: "https://eu-shop.example/" },
+        {
+          region: "eu-central",
+          upstreams: [{ region: "eu-central", endpointUrl: "https://eu.worker.example", hmacSecret: regionalSecret }],
+          defaultExecutor: async () => {
+            throw new Error("should not call defaultExecutor");
+          },
+          nowMs: () => nowMs,
+          fetchImpl: async () =>
+            new Response(JSON.stringify(regionalLeaky), {
+              status: 200,
+              headers: { "content-type": "application/json" }
+            })
+        }
+      ),
+    /forbidden secret pattern/i
+  );
 });

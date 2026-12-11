@@ -16,7 +16,7 @@ import {
   CURATED_DOTTED_PARENT_ORGS_LOWER_V3,
   isKnownCuratedParentOrgV3
 } from "../entity-catalog";
-import { reportV3Digest } from "../redaction";
+import { redactUrlV3, reportV3Digest, storedReportV3Digest } from "../redaction";
 import {
   countIdentifiedParentOrgsV3,
   countThirdPartyTrackingRequestsV3,
@@ -356,6 +356,14 @@ export function isLiveReportRowV3(expiresAt: string | null, nowIso: string): boo
   return expiresAt === null || expiresAt > nowIso;
 }
 
+type ReportIndexWriteV3 = {
+  r2Key: string;
+  visibility?: IndexedReportVisibilityV3;
+  expiresAt?: string | null;
+  /** The verified seed is stored verbatim, including when its redaction rules predate this writer. */
+  source?: "verified-seed";
+};
+
 export class D1ReportIndexStoreV3 {
   private readonly db: SqlExecutorV3;
   // Settles when the last queued index write has finished; it never rejects.
@@ -429,7 +437,7 @@ export class D1ReportIndexStoreV3 {
 
   async indexReport(
     report: ScanReportV3,
-    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
+    meta: ReportIndexWriteV3
   ): Promise<void> {
     await this.runSerializedWrite(() => this.writeReportRows(report, meta));
   }
@@ -440,7 +448,7 @@ export class D1ReportIndexStoreV3 {
    */
   async indexSeedReportIfCurrent(
     report: ScanReportV3,
-    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null },
+    meta: ReportIndexWriteV3,
     manifestEffectiveIso: string
   ): Promise<boolean> {
     const manifestMs = Date.parse(manifestEffectiveIso);
@@ -451,7 +459,7 @@ export class D1ReportIndexStoreV3 {
       if (existingWatermark && Date.parse(existingWatermark) > manifestMs) {
         return false;
       }
-      return this.writeReportRows(report, meta, normalizedIso);
+      return this.writeReportRows(report, { ...meta, source: "verified-seed" }, normalizedIso);
     });
   }
 
@@ -508,11 +516,11 @@ export class D1ReportIndexStoreV3 {
 
   private prepareIndexedReportWrite(
     report: ScanReportV3,
-    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null }
+    meta: ReportIndexWriteV3
   ) {
     const s = report.leadArm.summary;
     const visibility = meta.visibility ?? "public";
-    const digest = reportV3Digest(report);
+    const digest = meta.source === "verified-seed" ? storedReportV3Digest(report) : reportV3Digest(report);
     const canonicalLower = report.canonicalDomain.toLowerCase();
     const siteDomain = inferFirstPartySiteDomainV3({
       canonicalDomain: report.canonicalDomain,
@@ -623,7 +631,7 @@ export class D1ReportIndexStoreV3 {
     const parentColumns: Record<string, string | number | null> = {
       report_id: report.reportId,
       canonical_domain: canonicalLower,
-      final_url: report.finalUrl,
+      final_url: redactUrlV3(report.finalUrl),
       scanned_at: report.scannedAt,
       visibility,
       egress_region: report.provenance.egressRegion,
@@ -764,7 +772,7 @@ export class D1ReportIndexStoreV3 {
     if (isPendingReportDigestV3(previousDigest)) return false;
     const manifestMs = manifestEffectiveIso ? Date.parse(manifestEffectiveIso) : Number.NaN;
     const normalizedManifestIso = Number.isFinite(manifestMs) ? new Date(manifestMs).toISOString() : null;
-    const prepared = this.prepareIndexedReportWrite(report, { r2Key, visibility: "corpus" });
+    const prepared = this.prepareIndexedReportWrite(report, { r2Key, visibility: "corpus", source: "verified-seed" });
 
     const rowAndChildrenMatch = async (rawRow: Record<string, unknown>): Promise<boolean> => {
       for (const [col, expected] of Object.entries(prepared.parentColumns)) {
@@ -890,7 +898,7 @@ export class D1ReportIndexStoreV3 {
 
   private async writeReportRows(
     report: ScanReportV3,
-    meta: { r2Key: string; visibility?: IndexedReportVisibilityV3; expiresAt?: string | null },
+    meta: ReportIndexWriteV3,
     manifestFenceIso?: string
   ): Promise<boolean> {
     const prepared = this.prepareIndexedReportWrite(report, meta);
@@ -1938,7 +1946,8 @@ function mapRow(r: Record<string, unknown>): IndexedReportRowV3 {
   return {
     reportId: String(r.report_id),
     canonicalDomain: String(r.canonical_domain),
-    finalUrl: String(r.final_url),
+    // Rows indexed by older writers may predate the URL rules used on insert.
+    finalUrl: redactUrlV3(String(r.final_url)),
     scannedAt: String(r.scanned_at),
     visibility: String(r.visibility) as IndexedReportVisibilityV3,
     egressRegion: String(r.egress_region),

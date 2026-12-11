@@ -21,7 +21,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { CloudflareBrowserRenderingConfig } from "../pdf/browser-rendering-pdf";
-import { reportV3Digest } from "../redaction";
+import { assertNoUnredactedSecretsV3, redactScanReportV3, storedReportV3Digest } from "../redaction";
 import { DERIVED_COUNTS_VERSION_V3, validateScanReportV3, type ScanReportV3 } from "../schema";
 import {
   createFsBlobStoreV3,
@@ -136,12 +136,13 @@ export async function persistFreshReportV3(
       );
       wroteLease = true;
     }
+    const cleanReport = redactScanReportV3(report);
     saveAttempted = true;
-    r2Key = await saveReportV3(stores.blobStore, report);
+    r2Key = await saveReportV3(stores.blobStore, cleanReport);
     if (!hasFiniteExpiry) {
       await stores.blobStore.delete(leaseKey).catch(() => {});
     }
-    await stores.reportIndex.indexReport(report, { r2Key, ...meta });
+    await stores.reportIndex.indexReport(cleanReport, { r2Key, ...meta });
   } catch (error) {
     await stores.reportIndex.deleteReportRows(report.reportId).catch(() => {});
     let reportDeleted = !saveAttempted;
@@ -310,6 +311,20 @@ export async function loadServableReportV3(
   reportId: string,
   nowMs = Date.now()
 ): Promise<ServableReportV3 | null> {
+  const stored = await loadVerifiedReportV3(ctx, reportId, nowMs);
+  if (!stored) return null;
+  // Apply current privacy rules to every read, including older and unindexed
+  // reports, only after checking the original payload and retention metadata.
+  const report = redactScanReportV3(stored.report);
+  assertNoUnredactedSecretsV3(report);
+  return { ...stored, report };
+}
+
+async function loadVerifiedReportV3(
+  ctx: Pick<V3RuntimeContext, "blobStore" | "reportIndex" | "seedDir">,
+  reportId: string,
+  nowMs: number
+): Promise<ServableReportV3 | null> {
   const nowIso = new Date(nowMs).toISOString();
   const meta = await ctx.reportIndex.getReportMeta(reportId);
   if (meta) {
@@ -336,7 +351,7 @@ export async function loadServableReportV3(
         if (
           storedNewer &&
           storedNewer.reportId === reportId &&
-          reportV3Digest(storedNewer) === freshness.sharedExpectedDigest
+          storedReportV3Digest(storedNewer) === freshness.sharedExpectedDigest
         ) {
           return { report: storedNewer, visibility: "corpus", expiresAt: meta.expiresAt };
         }
@@ -348,13 +363,13 @@ export async function loadServableReportV3(
       const seed = !freshness.supersededForReport
         ? await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir), reportId)
         : null;
-      if (seed && !isPendingReportDigestV3(meta.reportDigest) && reportV3Digest(seed) === meta.reportDigest) {
+      if (seed && !isPendingReportDigestV3(meta.reportDigest) && storedReportV3Digest(seed) === meta.reportDigest) {
         return { report: seed, visibility: "corpus", expiresAt: meta.expiresAt };
       }
       if (!isPendingReportDigestV3(meta.reportDigest)) {
         try {
           const stored = await loadIndexedPrimaryReportV3(ctx.blobStore, reportId, meta.r2Key);
-          if (stored && stored.reportId === reportId && reportV3Digest(stored) === meta.reportDigest) {
+          if (stored && stored.reportId === reportId && storedReportV3Digest(stored) === meta.reportDigest) {
             return { report: stored, visibility: "corpus", expiresAt: meta.expiresAt };
           }
           if (seed && !freshness.manifestOlder) {
@@ -379,7 +394,7 @@ export async function loadServableReportV3(
     if (isPendingReportDigestV3(meta.reportDigest)) return null;
     const stored = await loadIndexedPrimaryReportV3(ctx.blobStore, reportId, meta.r2Key);
     if (!stored) return null;
-    if (stored.reportId !== reportId || reportV3Digest(stored) !== meta.reportDigest) {
+    if (stored.reportId !== reportId || storedReportV3Digest(stored) !== meta.reportDigest) {
       throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against index metadata.`);
     }
     return { report: stored, visibility: meta.visibility, expiresAt: meta.expiresAt };
@@ -404,7 +419,7 @@ export async function loadServableReportV3(
       if (
         storedNewer &&
         storedNewer.reportId === reportId &&
-        reportV3Digest(storedNewer) === freshness.sharedExpectedDigest
+        storedReportV3Digest(storedNewer) === freshness.sharedExpectedDigest
       ) {
         return { report: storedNewer, visibility: "corpus", expiresAt: null };
       }
@@ -833,7 +848,13 @@ export async function hydrateV3SeedCorpus(
         continue;
       }
       const legacyKey = reportBlobKeyV3(report.reportId);
-      const expectedDigest = reportV3Digest(report);
+      // Hydration copies the manifest-verified bytes verbatim. Bind the shared
+      // key, watermark and index to that same payload across redactor upgrades.
+      const expectedDigest = storedReportV3Digest(report);
+      if (entry.reportDigest !== undefined && entry.reportDigest.toLowerCase() !== expectedDigest) {
+        rejected += 1;
+        continue;
+      }
       allManifestReportDigests[report.reportId] = expectedDigest;
       const digestKey = reportDigestBlobKeyV3(report.reportId, expectedDigest);
       const expectedState = reportIndex.expectedDerivedState(report);
@@ -945,6 +966,7 @@ export async function hydrateV3SeedCorpus(
           } else {
             await reportIndex.indexReport(report, {
               r2Key: targetR2Key,
+              source: "verified-seed",
               visibility: "corpus",
               expiresAt: existing?.expiresAt ?? null
             });

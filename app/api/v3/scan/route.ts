@@ -10,6 +10,8 @@ import {
   MAX_BODY_BYTES
 } from "@/lib/scan-limits";
 import { distinctV3ComparisonAxes, tooManyV3ComparisonsMessage, v3MaxComparisons } from "@/lib/v3/comparison-limits";
+import { toPublicScanReportV3 } from "@/lib/v3/public-report";
+import { redactScanReportV3 } from "@/lib/v3/redaction";
 import {
   getV3RuntimeContext,
   maybePruneExpiredV3Reports,
@@ -142,10 +144,13 @@ async function handleScanV3(request: Request): Promise<Response> {
     // Always mint a coordinator-owned reportId for regional-worker results so a
     // remote worker can never overwrite an existing report in R2 or D1.
     const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-    const report =
+    const identifiedReport =
       backend === "regional-http-worker"
         ? { ...dispatchedReport, reportId: `${ymd}-${randomBytes(16).toString("hex")}` }
         : dispatchedReport;
+    // Public projection rebuilds highlights. Redact the response itself as well
+    // as the storage copy so the initial POST uses the same privacy rules.
+    const report = redactScanReportV3(toPublicScanReportV3(identifiedReport));
 
     stage = "persist";
     const expiresAt =

@@ -18,7 +18,7 @@ import path from "node:path";
 import { AwsClient } from "aws4fetch";
 import { readDurableScanJobInternalResponseBytes } from "../../durable-scan-job-internal-response";
 import { SERVER_STORED_REPORT_JSON_MAX_BYTES } from "../../report-resource-limits";
-import { redactScanReportV3, reportV3Digest } from "../redaction";
+import { assertNoUnredactedSecretsV3, redactScanReportV3, reportV3Digest } from "../redaction";
 import { PDF_RENDERER_VERSIONS_EVER_USED_V3, PDF_RENDERER_VERSION_V3 } from "../pdf-renderer-version";
 import { validateScanReportV3, type ScanReportV3 } from "../schema";
 
@@ -200,6 +200,7 @@ export function assertSafeReportIdV3(reportId: string): void {
 
 export async function saveReportV3(store: BlobStoreV3, report: ScanReportV3): Promise<string> {
   const clean = redactScanReportV3(report);
+  assertNoUnredactedSecretsV3(clean);
   const issues = validateScanReportV3(clean);
   if (issues.length > 0) {
     throw new Error(`Refusing to store invalid ScanReportV3: ${issues.join("; ")}`);

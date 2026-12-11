@@ -12,7 +12,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { normalizeUrl } from "../../url-safety";
 import { distinctV3ComparisonAxes, type RequestableComparisonAxisV3 } from "../comparison-limits";
-import { redactScanReportV3, redactUrlV3 } from "../redaction";
+import { toPublicScanReportV3 } from "../public-report";
+import { assertNoUnredactedSecretsV3, redactScanReportV3, redactUrlV3 } from "../redaction";
 import { validateScanReportV3, type ScanRegionIdV3, type ScanReportV3 } from "../schema";
 import type { ScanRequestV3 } from "../scanner";
 
@@ -178,7 +179,13 @@ export async function dispatchScanV3(
       throw new Error(`Regional worker (${upstream.region}) failed with HTTP ${resp.status}`);
     }
     const rawReport = (await resp.json()) as ScanReportV3;
-    const redacted = redactScanReportV3(rawReport);
+    const initiallyRedacted = redactScanReportV3(rawReport);
+    const initialIssues = validateScanReportV3(initiallyRedacted);
+    if (initialIssues.length > 0) {
+      throw new Error(`Regional worker (${upstream.region}) returned invalid ScanReportV3: ${initialIssues.join("; ")}`);
+    }
+    const redacted = redactScanReportV3(toPublicScanReportV3(initiallyRedacted));
+    assertNoUnredactedSecretsV3(redacted);
     const issues = validateScanReportV3(redacted);
     if (issues.length > 0) {
       throw new Error(`Regional worker (${upstream.region}) returned invalid ScanReportV3: ${issues.join("; ")}`);
