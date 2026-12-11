@@ -5,7 +5,7 @@ import { renderTsxComponent } from "./v3-test-render";
 import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { toPublicScanReportV3 } from "./v3/public-report";
-import { canCompareArmsV3, comparableDeltasV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
+import { canCompareArmsV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 
 function render(report: ScanReportV3) {
@@ -31,6 +31,7 @@ test("a stored delta must identify one unambiguous pair with the report's lead a
   const report = makeLegacyStoredReportV3();
   const [delta] = report.comparisons;
   report.comparisons = [{ ...delta, baselineArmId: "different-lead" }];
+  assert.deepEqual(toPublicScanReportV3(report).comparisons, []);
   assertWithheld(report, "no unique comparison recorded");
   report.comparisons = [];
   assertWithheld(report, "no unique comparison recorded");
@@ -44,6 +45,20 @@ test("a stored delta must identify one unambiguous pair with the report's lead a
   assertWithheld(report, "ambiguous comparison");
 });
 
+test("public deltas must match the selected conditions and the recorded request totals", () => {
+  for (const patch of [
+    { axis: "shields-standard" as const }, { axis: "consent-accept" as const },
+    { requestsDelta: 47 }, { thirdPartyRequestsDelta: -1 }, { thirdPartyDomainsDelta: 23 }
+  ]) {
+    const report = makeLegacyStoredReportV3();
+    Object.assign(report.comparisons[0], patch);
+    const stored = structuredClone(report);
+    assert.deepEqual(toPublicScanReportV3(report).comparisons, [], JSON.stringify(patch));
+    assertWithheld(report, "no unique comparison recorded");
+    assert.deepEqual(report, stored);
+  }
+});
+
 test("a second visit with the lead ID cannot replace the baseline or supply its missing cookie evidence", () => {
   const report = makeLegacyStoredReportV3();
   const duplicate = structuredClone(report.leadArm);
@@ -51,7 +66,7 @@ test("a second visit with the lead ID cannot replace the baseline or supply its 
   report.comparisonArms.push(duplicate);
   assert.deepEqual(validateScanReportV3(report), []);
   const stored = structuredClone(report);
-  assert.deepEqual(comparableDeltasV3(report), []);
+  assert.ok(resolveArmComparisonsV3(report).every(({ delta }) => !delta));
   const projected = toPublicScanReportV3(report);
   assert.deepEqual(projected.comparisons, []);
   assert.equal(projected.comparisonArms.length, 2);
@@ -69,15 +84,15 @@ test("mixed arms retain their own ordering and an ambiguous pair does not suppre
   report.comparisonArms.push(shields);
   report.comparisons.unshift({ ...gpc, axis: "shields-standard", variantArmId: shields.armId });
   assert.deepEqual(resolveArmComparisonsV3(report).map(({ delta }) => delta?.axis), ["gpc", "shields-standard"]);
-  assert.deepEqual(comparableDeltasV3(report).map((delta) => delta.axis), ["shields-standard", "gpc"]);
+  assert.deepEqual(toPublicScanReportV3(report).comparisons.map((delta) => delta.axis), ["shields-standard", "gpc"]);
   report.comparisons.push({ ...gpc });
-  assert.deepEqual(comparableDeltasV3(report).map((delta) => delta.axis), ["shields-standard"]);
+  assert.deepEqual(toPublicScanReportV3(report).comparisons.map((delta) => delta.axis), ["shields-standard"]);
   const [shieldsDelta] = toPublicScanReportV3(report).comparisons;
   assert.equal(shieldsDelta.axis, "shields-standard");
   report.comparisons.pop();
   report.comparisonArms.unshift(structuredClone(report.comparisonArms[0]));
   assert.deepEqual(toPublicScanReportV3(report).comparisons, [shieldsDelta]);
-  assert.deepEqual(comparableDeltasV3(report).map((delta) => delta.axis), ["shields-standard"]);
+  assert.deepEqual(resolveArmComparisonsV3(report).flatMap(({ delta }) => delta ? [delta.axis] : []), ["shields-standard"]);
 });
 
 test("a cache failure and a missed consent action both explain a withheld delta", () => {
@@ -88,6 +103,7 @@ test("a cache failure and a missed consent action both explain a withheld delta"
   arm.consent.mode = "reject-all";
   arm.consent.interaction = { attempted: true, clicked: false, layer: null };
   assert.equal(canCompareArmsV3(report.leadArm, arm), false);
+  assert.deepEqual(toPublicScanReportV3(report).comparisons, []);
   assertWithheld(report, "browser HTTP cache parity could not be enforced, no control clicked");
   report.leadArm.probes.network = { status: "complete" };
   report.leadArm.probes.beacons = { status: "partial", reason: "cache-disable-failed" };

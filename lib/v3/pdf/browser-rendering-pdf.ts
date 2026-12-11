@@ -13,7 +13,6 @@
 import { toPublicScanReportV3 } from "../public-report";
 import { reportV3Digest } from "../redaction";
 import {
-  comparableDeltasV3,
   formatCountWithCoverageV3,
   formatDeltaV3,
   isPartialNetworkCoverageV3,
@@ -70,7 +69,6 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   const measured = isVisitMeasuredV3(arm);
   const partialNetwork = isPartialNetworkCoverageV3(arm);
   const partialCookies = arm.probes.cookies.status === "partial" || arm.loadOutcome === "timeout";
-  const comparableDeltas = comparableDeltasV3(report);
 
   const highlightRows = computedHighlights
     .map(
@@ -94,7 +92,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
     })
     .join("");
 
-  const comparisonRows = comparableDeltas
+  const comparisonRows = report.comparisons
     .map(
       (c) =>
         `<tr><td>${esc(c.axis)}</td><td class="num">${formatDeltaV3(c.requestsDelta)}</td><td class="num">${formatDeltaV3(c.thirdPartyDomainsDelta)}</td><td class="num">${formatDeltaV3(c.cookiesDelta)}</td><td class="num">${c.shieldsBlockedCount}</td></tr>`

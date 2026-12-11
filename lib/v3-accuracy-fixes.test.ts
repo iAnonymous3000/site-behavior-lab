@@ -4878,8 +4878,8 @@ test("F06: incomplete or skipped detectors produce null comparison deltas instea
   assert.equal(delta.keystrokeLeaksDelta, null);
   assert.equal(delta.beaconsDelta, null);
 
-  // 3. Missing comparison arm referenced in report.comparisons must null all four
-  //    family deltas in public projection and omit the row from PDF and Markdown exports.
+  // 3. Missing arms also invalidate the non-nullable request deltas. Withhold the
+  //    whole row in every projection, preserving the original observation.
   const missingArmReport = makeSyntheticReportV3({ reportId: "20261210-f0600000000000000000000000000001" });
   missingArmReport.comparisonArms = [];
   missingArmReport.comparisons = [
@@ -4900,10 +4900,8 @@ test("F06: incomplete or skipped detectors produce null comparison deltas instea
     }
   ];
   const projectedMissing = toPublicScanReportV3(missingArmReport);
-  assert.equal(projectedMissing.comparisons[0].cookiesDelta, null);
-  assert.equal(projectedMissing.comparisons[0].beaconsDelta, null);
-  assert.equal(projectedMissing.comparisons[0].fingerprintKindsDelta, null);
-  assert.equal(projectedMissing.comparisons[0].keystrokeLeaksDelta, null);
+  assert.deepEqual(projectedMissing.comparisons, []);
+  assert.equal(missingArmReport.comparisons[0].requestsDelta, -10);
   assert.doesNotMatch(renderReportV3PrintHtml(missingArmReport), /shields-standard/);
   assert.doesNotMatch(formatReportMarkdownV3(missingArmReport, null), /shields-standard/);
 });

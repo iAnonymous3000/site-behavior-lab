@@ -15,7 +15,6 @@ import {
 import { getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import {
   buildReportHighlightsV3,
-  comparableDeltasV3,
   countThirdPartyTrackingRequestsV3,
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
@@ -450,13 +449,12 @@ export function formatReportMarkdownV3(
     }
   }
 
-  const comparableDeltas = comparableDeltasV3(report);
-  if (comparableDeltas.length > 0) {
+  if (report.comparisons.length > 0) {
     lines.push("");
     lines.push("### Concurrent Intervention Comparisons (vs. Baseline)");
     lines.push("| Intervention | Requests Δ | 3P Domains Δ | Cookies Δ | Shields Blocked |");
     lines.push("| --- | ---: | ---: | ---: | ---: |");
-    for (const c of comparableDeltas) {
+    for (const c of report.comparisons) {
       lines.push(
         `| ${c.axis} | ${formatDeltaV3(c.requestsDelta)} | ${formatDeltaV3(c.thirdPartyDomainsDelta)} | ${formatDeltaV3(c.cookiesDelta)} | ${c.shieldsBlockedCount} |`
       );

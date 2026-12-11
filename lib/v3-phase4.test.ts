@@ -1653,6 +1653,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     exactNoHighlights.highlights = [];
     const compArmNull = structuredClone(exactNoHighlights.leadArm);
     compArmNull.armId = "gpc-on";
+    compArmNull.conditions.gpcEnabled = true;
     exactNoHighlights.leadArm.probes.keystrokes = { status: "unavailable", reason: "not-tested" };
     compArmNull.probes.keystrokes = { status: "unavailable", reason: "not-tested" };
     exactNoHighlights.comparisonArms = [compArmNull];
@@ -1743,8 +1744,10 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     exactWithDeltaExpansion.highlights = [];
     const compArm1 = structuredClone(exactWithDeltaExpansion.leadArm);
     compArm1.armId = "gpc-on";
+    compArm1.conditions.gpcEnabled = true;
     const compArm2 = structuredClone(exactWithDeltaExpansion.leadArm);
     compArm2.armId = "shields-standard";
+    compArm2.conditions.shieldsMode = "standard";
     for (const arm of [exactWithDeltaExpansion.leadArm, compArm1, compArm2]) {
       arm.probes.keystrokes = { status: "unavailable", reason: "not-tested" };
     }

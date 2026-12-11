@@ -15,7 +15,7 @@ import {
   buildReportHighlightsV3,
   countIdentifiedParentOrgsV3,
   countThirdPartyTrackingRequestsV3,
-  indexArmComparisonsV3
+  resolveArmComparisonsV3
 } from "./scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
@@ -227,19 +227,10 @@ function sanitizeComparison(
   delta: ComparisonDeltaV3,
   olderScanner: boolean,
   typingWithheld: boolean,
-  armById: ReadonlyMap<string, ScanArmV3 | null>
+  baseline: ScanArmV3,
+  variant: ScanArmV3
 ): ComparisonDeltaV3 {
-  const baseline = armById.get(delta.baselineArmId);
-  const variant = armById.get(delta.variantArmId);
-  const comparable =
-    baseline && variant
-      ? areArmComparisonFamiliesComparableV3(baseline, variant)
-      : {
-          cookies: false,
-          beacons: false,
-          fingerprinting: false,
-          keystrokes: false
-        };
+  const comparable = areArmComparisonFamiliesComparableV3(baseline, variant);
   return {
     baselineArmId: delta.baselineArmId,
     variantArmId: delta.variantArmId,
@@ -278,11 +269,16 @@ export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
   const comparisonArms = report.comparisonArms.map((arm) =>
     sanitizeArm(arm, report.canonicalDomain, olderScanner, olderConsentVerification, typingWithheld)
   );
-  const { armById, ambiguous } = indexArmComparisonsV3({ leadArm, comparisonArms, comparisons: report.comparisons });
-  // Ambiguous pairs cannot be represented by a numeric row. Preserve the individual visits.
-  const comparisons = report.comparisons
-    .filter((delta) => !ambiguous(delta.variantArmId) && armById.get(delta.baselineArmId) !== null)
-    .map((delta) => sanitizeComparison(delta, olderScanner, typingWithheld, armById));
+  // There is no null representation for the request deltas. Omit unsupported
+  // rows in every public format, preserving both visit order and stored delta order.
+  const eligible = new Map<ComparisonDeltaV3, ScanArmV3>();
+  for (const { arm, delta } of resolveArmComparisonsV3({ ...report, leadArm, comparisonArms })) {
+    if (delta) eligible.set(delta, arm);
+  }
+  const comparisons = report.comparisons.flatMap((delta) => {
+    const arm = eligible.get(delta);
+    return arm ? [sanitizeComparison(delta, olderScanner, typingWithheld, leadArm, arm)] : [];
+  });
   return {
     schemaVersion: report.schemaVersion,
     reportId: report.reportId,
