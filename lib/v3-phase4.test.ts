@@ -1699,9 +1699,10 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
 
     // Download via planV3ReportDownload -> projected export stays <= 32 MiB, schema-valid,
     // and preserves `keystrokeLeaksDelta: null` inside the downloaded bytes BEFORE reopening.
+    const exactNoHlFile = new File([exactNoHlJson], "exact-no-highlights.v3.json", { type: "application/json" });
     const projectedDownloadPlan = planV3ReportDownload(projectedAfterOpen, {
       maxBytes: BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
-      originalFileText: exactNoHlJson
+      originalFile: exactNoHlFile
     });
     assert.equal(projectedDownloadPlan.kind, "projected");
     assert.equal(projectedDownloadPlan.fitsReopenLimit, true);
@@ -1732,19 +1733,23 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
       "reopened report must regenerate highlights cleanly"
     );
 
-    // (f) Historical exact 33,554,432-byte file with stored `keystrokeLeaksDelta: 0` whose
-    //     `0` -> `null` projection pushes even highlight-stripped projected JSON past 32 MiB:
+    // (f) Historical exact 33,554,432-byte file containing a UTF-8 BOM + multibyte UTF-8 text
+    //     and stored `keystrokeLeaksDelta: 0` across two comparisons (+6 B on 0 -> null projection,
+    //     exceeding the 3 B BOM so even highlight-stripped projected JSON exceeds 32 MiB):
     //     - `serializeV3ReportForDownload` must NEVER silently revert `null` back to `0`.
-    //     - `planV3ReportDownload` explicitly marks the fallback as `kind: "original-fallback"`
-    //       and preserves the exact original bytes byte-for-byte.
+    //     - `planV3ReportDownload` uses the File's true byte size (not JS string `.length`),
+    //       marks `kind: "original-fallback"`, and serves the exact selected `File` untouched
+    //       so the UTF-8 BOM, multibyte bytes, and SHA-256 hash are preserved byte-for-byte.
     const exactWithDeltaExpansion = structuredClone(nearLimit);
     exactWithDeltaExpansion.highlights = [];
     const compArm1 = structuredClone(exactWithDeltaExpansion.leadArm);
     compArm1.armId = "gpc-on";
-    for (const arm of [exactWithDeltaExpansion.leadArm, compArm1]) {
+    const compArm2 = structuredClone(exactWithDeltaExpansion.leadArm);
+    compArm2.armId = "shields-standard";
+    for (const arm of [exactWithDeltaExpansion.leadArm, compArm1, compArm2]) {
       arm.probes.keystrokes = { status: "unavailable", reason: "not-tested" };
     }
-    exactWithDeltaExpansion.comparisonArms = [compArm1];
+    exactWithDeltaExpansion.comparisonArms = [compArm1, compArm2];
     exactWithDeltaExpansion.comparisons = [
       {
         baselineArmId: exactWithDeltaExpansion.leadArm.armId,
@@ -1760,26 +1765,48 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
         entitiesRemoved: [],
         entitiesAdded: [],
         shieldsBlockedCount: 0
+      },
+      {
+        baselineArmId: exactWithDeltaExpansion.leadArm.armId,
+        variantArmId: "shields-standard",
+        axis: "shields-standard",
+        requestsDelta: 0,
+        thirdPartyRequestsDelta: 0,
+        thirdPartyDomainsDelta: 0,
+        cookiesDelta: 0,
+        beaconsDelta: 0,
+        fingerprintKindsDelta: 0,
+        keystrokeLeaksDelta: 0,
+        entitiesRemoved: [],
+        entitiesAdded: [],
+        shieldsBlockedCount: 0
       }
     ];
+    const utf8Bom = Buffer.from([0xef, 0xbb, 0xbf]);
     const deltaBaseBytes = Buffer.byteLength(JSON.stringify(exactWithDeltaExpansion), "utf8");
-    const deltaPad = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - deltaBaseBytes;
-    assert.ok(deltaPad > 16);
-    exactWithDeltaExpansion.leadArm.network[0].url = `${exactWithDeltaExpansion.leadArm.network[0].url}&dp=${"c".repeat(deltaPad - 4)}`;
-    // Preserve distinctive formatting bytes (trailing space trimmed into padding) to prove exact byte identity.
-    const exactDeltaRaw = `${JSON.stringify(exactWithDeltaExpansion).slice(0, -1)} }`.replace(
-      `"c".repeat(1)`,
-      "c"
+    const deltaPadBytes = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - utf8Bom.byteLength - deltaBaseBytes;
+    assert.ok(deltaPadBytes > 16);
+    const multibyteRem = deltaPadBytes - 4; // "&dp=" is 4 ASCII bytes
+    const multibytePad = `${"あ".repeat(Math.floor(multibyteRem / 3))}${"c".repeat(multibyteRem % 3)}`;
+    exactWithDeltaExpansion.leadArm.network[0].url = `${exactWithDeltaExpansion.leadArm.network[0].url}&dp=${multibytePad}`;
+    const exactOriginalJsonNoBom = JSON.stringify(exactWithDeltaExpansion);
+    const exactOriginalBuf = Buffer.concat([utf8Bom, Buffer.from(exactOriginalJsonNoBom, "utf8")]);
+    assert.equal(exactOriginalBuf.byteLength, BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
+    assert.ok(
+      exactOriginalJsonNoBom.length < BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - 512 * 1024,
+      "multibyte UTF-8 text must keep JS string .length far below the 32 MiB byte threshold"
     );
-    const exactOriginalFileText = JSON.stringify(exactWithDeltaExpansion);
-    assert.equal(Buffer.byteLength(exactOriginalFileText, "utf8"), BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
-    assert.ok(exactDeltaRaw.length > 0);
+    const exactOriginalFile = new File([exactOriginalBuf], "exact-bom-multibyte.v3.json", {
+      type: "application/json"
+    });
+    assert.equal(exactOriginalFile.size, BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
     const projectedDelta = toPublicScanReportV3(exactWithDeltaExpansion);
     assert.equal(projectedDelta.comparisons[0].keystrokeLeaksDelta, null);
+    assert.equal(projectedDelta.comparisons[1].keystrokeLeaksDelta, null);
     assert.ok(
       Buffer.byteLength(JSON.stringify({ ...projectedDelta, highlights: [] }), "utf8") >
         BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
-      "even without highlights, projected report must exceed 32 MiB to exercise explicit original-file fallback"
+      "even without highlights and without BOM, projected report must exceed 32 MiB to exercise explicit original-file fallback"
     );
     const projectedOnlySerialized = JSON.parse(
       serializeV3ReportForDownload(projectedDelta, BROWSER_V3_SCAN_RESPONSE_MAX_BYTES)
@@ -1791,18 +1818,22 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     );
     const fallbackPlan = planV3ReportDownload(projectedDelta, {
       maxBytes: BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
-      originalFileText: exactOriginalFileText
+      originalFile: exactOriginalFile
     });
     assert.equal(fallbackPlan.kind, "original-fallback");
     assert.equal(fallbackPlan.reason, "projected-exceeds-reopen-limit");
     assert.equal(fallbackPlan.byteLength, BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
+    assert.equal(fallbackPlan.file, exactOriginalFile, "original-file fallback must serve the exact selected File object");
+    const fallbackBytes = Buffer.from(await fallbackPlan.file.arrayBuffer());
+    assert.equal(fallbackBytes.byteLength, BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
+    assert.deepEqual(fallbackBytes.subarray(0, 3), utf8Bom, "original-file fallback must preserve the UTF-8 BOM");
     assert.equal(
-      fallbackPlan.content,
-      exactOriginalFileText,
-      "original-file fallback must preserve exact unmodified original bytes"
+      createHash("sha256").update(fallbackBytes).digest("hex"),
+      createHash("sha256").update(exactOriginalBuf).digest("hex"),
+      "original-file fallback must match selected File SHA-256 identically"
     );
     const reopenedDelta = await triggerRealPicker(
-      new File([fallbackPlan.content], "reexported-original.v3.json", { type: "application/json" })
+      new File([fallbackBytes], "reexported-original.v3.json", { type: "application/json" })
     );
     assert.equal(reopenedDelta.errorMessage, null, `reopen after original fallback download failed: ${reopenedDelta.errorMessage}`);
     assert.equal(reopenedDelta.opened?.kind, "v3");

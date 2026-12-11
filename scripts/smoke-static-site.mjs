@@ -2744,10 +2744,13 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
   }
   const projectedRaw = padToExact32Mib(projectedExact, "exact 32 MiB projected roundtrip");
 
-  // Fixture 2 (original-file fallback): historical stored `keystrokeLeaksDelta: 0` grows
-  // to `null` (+6 B) in addition to regenerated highlights, pushing even highlight-stripped
-  // projected JSON past 32 MiB -> UI must explicitly offer "Download original JSON" and
-  // preserve the exact original bytes byte-for-byte.
+  // Fixture 2 (original-file fallback with UTF-8 BOM + multibyte text):
+  // Historical stored `keystrokeLeaksDelta: 0` on two comparisons grows to `null` (+6 B),
+  // exceeding the 3 B UTF-8 BOM so even highlight-stripped projected JSON exceeds 32 MiB.
+  // Padding with 3-byte UTF-8 multibyte text keeps JS string `.length` (~11.2M) far below
+  // 31.5 MiB so only true File byte size selects "Download original JSON" BEFORE click,
+  // and serving the selected File preserves the BOM and exact SHA-256 hash.
+  const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
   const originalFallbackExact = structuredClone(baseReport);
   originalFallbackExact.reportId = "20261211-f22e0000000000000000000000000002";
   originalFallbackExact.canonicalDomain = "exact-original.example";
@@ -2755,19 +2758,37 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
   originalFallbackExact.finalUrl = "https://exact-original.example/";
   originalFallbackExact.leadArm.finalUrl = "https://exact-original.example/";
   originalFallbackExact.highlights = [];
-  if (
-    !Array.isArray(originalFallbackExact.comparisons) ||
-    !originalFallbackExact.comparisons.some((c) => c.keystrokeLeaksDelta === 0)
-  ) {
-    fail("expected committed seed fixture to carry stored keystrokeLeaksDelta === 0 for original-fallback smoke");
+  const zeroTypingComparisons = Array.isArray(originalFallbackExact.comparisons)
+    ? originalFallbackExact.comparisons.filter((c) => c.keystrokeLeaksDelta === 0).length
+    : 0;
+  if (zeroTypingComparisons < 2) {
+    fail(
+      `expected committed seed fixture to carry at least two stored keystrokeLeaksDelta === 0 entries for BOM original-fallback smoke, found ${zeroTypingComparisons}`
+    );
   }
-  const originalFallbackRaw = padToExact32Mib(originalFallbackExact, "exact 32 MiB original-fallback roundtrip");
+  const origBaseBytes = Buffer.byteLength(JSON.stringify(originalFallbackExact), "utf8");
+  const origPadBytes = MAX_BYTES - UTF8_BOM.byteLength - origBaseBytes;
+  if (origPadBytes <= 16) fail(`expected positive padding for BOM multibyte original-fallback fixture, got ${origPadBytes}`);
+  const origFirstUrl = originalFallbackExact.leadArm.network[0].url;
+  const origSep = origFirstUrl.includes("?") ? "&" : "?";
+  const origRemBytes = origPadBytes - 5; // `${origSep}pad=` is 5 ASCII bytes
+  const origMultibytePad = `${"あ".repeat(Math.floor(origRemBytes / 3))}${"a".repeat(origRemBytes % 3)}`;
+  originalFallbackExact.leadArm.network[0].url = `${origFirstUrl}${origSep}pad=${origMultibytePad}`;
+  const originalFallbackJson = JSON.stringify(originalFallbackExact);
+  if (originalFallbackJson.length >= MAX_BYTES - 512 * 1024) {
+    fail(`multibyte BOM fixture JS string length (${originalFallbackJson.length}) did not stay well below byte threshold`);
+  }
+  const originalInputBuf = Buffer.concat([UTF8_BOM, Buffer.from(originalFallbackJson, "utf8")]);
+  if (originalInputBuf.byteLength !== MAX_BYTES) {
+    fail(`exact 32 MiB BOM+multibyte fixture was ${originalInputBuf.byteLength} bytes instead of ${MAX_BYTES}`);
+  }
+  const expectedOriginalSha256 = createHash("sha256").update(originalInputBuf).digest("hex");
 
   const tmpDir = await mkdtemp(path.join(tmpdir(), "sbl-smoke-32mib-"));
   const projectedInputPath = path.join(tmpDir, "exact-32mib-projected.v3.json");
   const originalInputPath = path.join(tmpDir, "exact-32mib-original.v3.json");
   await writeFile(projectedInputPath, projectedRaw, "utf8");
-  await writeFile(originalInputPath, originalFallbackRaw, "utf8");
+  await writeFile(originalInputPath, originalInputBuf);
 
   const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 1000 } });
   await context.route(`${liveScanApiBase}/**`, async (route) => {
@@ -2841,7 +2862,7 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
     await reportView.waitFor({ state: "visible", timeout: 30_000 });
     await expectText(reportView, "exact-projected.example");
 
-    // --- Flow B: Explicit original-file fallback at exact 32 MiB ---
+    // --- Flow B: Explicit original-file fallback at exact 32 MiB (UTF-8 BOM + multibyte text) ---
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
     await openHomepageTools(page);
     await page
@@ -2853,8 +2874,15 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
     await expectText(reportView, "exact-original.example");
     await reportView.locator('[data-original-download-notice="true"]').waitFor({ state: "visible", timeout: 10_000 });
 
+    // Assert the button explicitly says "Download original JSON" BEFORE clicking (never "Download JSON").
+    const originalButton = reportView.getByRole("button", { name: "Download original JSON", exact: true });
+    await originalButton.waitFor({ state: "visible", timeout: 10_000 });
+    if ((await reportView.getByRole("button", { name: "Download JSON", exact: true }).count()) !== 0) {
+      fail('multibyte BOM exact 32 MiB fallback rendered "Download JSON" instead of "Download original JSON" before click');
+    }
+
     const originalDownloadPromise = page.waitForEvent("download");
-    await reportView.getByRole("button", { name: "Download original JSON", exact: true }).click();
+    await originalButton.click();
     const originalDownload = await originalDownloadPromise;
     if (!originalDownload.suggestedFilename().endsWith("-original.json")) {
       fail(`original-file fallback download filename must identify original file: ${originalDownload.suggestedFilename()}`);
@@ -2862,10 +2890,14 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
     const originalDownloadPath = await originalDownload.path();
     if (!originalDownloadPath) fail("exact 32 MiB Download original JSON produced no file");
     const originalExportBuf = await readFile(originalDownloadPath);
-    const originalInputBuf = Buffer.from(originalFallbackRaw, "utf8");
-    if (Buffer.compare(originalExportBuf, originalInputBuf) !== 0) {
+    const actualOriginalSha256 = createHash("sha256").update(originalExportBuf).digest("hex");
+    if (
+      originalExportBuf.byteLength !== MAX_BYTES ||
+      actualOriginalSha256 !== expectedOriginalSha256 ||
+      Buffer.compare(originalExportBuf, originalInputBuf) !== 0
+    ) {
       fail(
-        `original-file fallback altered bytes (expected ${originalInputBuf.byteLength} B exact match, got ${originalExportBuf.byteLength} B)`
+        `original-file fallback altered BOM/multibyte file (expected ${MAX_BYTES} B sha256=${expectedOriginalSha256}, got ${originalExportBuf.byteLength} B sha256=${actualOriginalSha256})`
       );
     }
 
@@ -2883,7 +2915,7 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
     if (alerts.length > 0) fail(`exact 32 MiB open->download->reopen surfaced alert: ${JSON.stringify(alerts)}`);
     if (pageErrors.length > 0) fail(`exact 32 MiB open->download->reopen threw page errors: ${JSON.stringify(pageErrors)}`);
     pass(
-      `exact 32 MiB v3 exports preserve projected null deltas (${projectedExportBuf.byteLength} B) and identify/preserve exact original bytes on fallback (${originalExportBuf.byteLength} B)`
+      `exact 32 MiB v3 exports preserve projected null deltas (${projectedExportBuf.byteLength} B) and identify/preserve exact BOM+multibyte original File (${originalExportBuf.byteLength} B, sha256=${actualOriginalSha256.slice(0, 12)})`
     );
   } finally {
     await context.close();

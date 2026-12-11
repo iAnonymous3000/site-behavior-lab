@@ -55,7 +55,7 @@ export function ReportViewV3({
   report: rawReport,
   embedded = false,
   localOnly = false,
-  originalFileText = null,
+  originalFile = null,
   initialArmId,
   initialTab = "requests",
   initialScopeOpen = false,
@@ -64,7 +64,7 @@ export function ReportViewV3({
   report: ScanReportV3;
   embedded?: boolean;
   localOnly?: boolean;
-  originalFileText?: string | null;
+  originalFile?: File | null;
   initialArmId?: string;
   initialTab?: EvidenceTab;
   initialScopeOpen?: boolean;
@@ -192,25 +192,29 @@ export function ReportViewV3({
 
   const maxPhaseReq = Math.max(1, ...phaseTimeline.map((p) => p.totalRequests));
 
-  // Only pre-evaluate the download plan during render when an opened local
-  // file is already within 512 KiB of the 32 MiB browser reopen ceiling so
-  // ordinary reports pay zero serialization cost while exact-limit historical
-  // files clearly identify an original-file fallback before click.
+  // Pre-evaluate the download plan during render using the selected File's real
+  // byte size (never decoded JS UTF-16 string length) when the file is within
+  // 512 KiB of the 32 MiB browser reopen ceiling, so multibyte and BOM files
+  // clearly advertise "Download original JSON" before click while ordinary
+  // reports pay zero serialization cost.
   const precomputedDownloadPlan = useMemo(() => {
-    if (!localOnly || typeof originalFileText !== "string") return null;
-    if (originalFileText.length < BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - 512 * 1024) return null;
-    return planV3ReportDownload(report, { originalFileText });
-  }, [localOnly, originalFileText, report]);
+    if (!localOnly || !originalFile) return null;
+    if (originalFile.size < BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - 512 * 1024) return null;
+    return planV3ReportDownload(report, { originalFile });
+  }, [localOnly, originalFile, report]);
 
   const isOriginalDownloadFallback = precomputedDownloadPlan?.kind === "original-fallback";
 
   function downloadLocalJson() {
     if (typeof window === "undefined") return;
-    const plan = precomputedDownloadPlan ?? planV3ReportDownload(report, { originalFileText });
+    const plan = precomputedDownloadPlan ?? planV3ReportDownload(report, { originalFile });
     const safeDomain = report.canonicalDomain.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80);
-    const blob = new Blob([plan.content], {
-      type: "application/json;charset=utf-8"
-    });
+    const blob =
+      plan.kind === "original-fallback"
+        ? plan.file
+        : new Blob([plan.content], {
+            type: "application/json;charset=utf-8"
+          });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;

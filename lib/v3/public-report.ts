@@ -309,7 +309,7 @@ export type V3ReportDownloadPlan =
     }
   | {
       kind: "original-fallback";
-      content: string;
+      file: Blob;
       byteLength: number;
       fitsReopenLimit: true;
       reason: "projected-exceeds-reopen-limit";
@@ -325,15 +325,17 @@ export type V3ReportDownloadPlan =
  * `null` incomparable deltas) back to unprojected values.
  *
  * Only when the projected JSON still exceeds `maxBytes` even without highlights
- * AND an unmodified `originalFileText` within `maxBytes` is provided does this
- * return `kind: "original-fallback"` preserving the exact original bytes so the
- * caller can explicitly identify the download as the original opened file.
+ * AND the selected `originalFile` (`File` / `Blob`) within `maxBytes` is
+ * provided does this return `kind: "original-fallback"` serving that exact
+ * `Blob` untouched (preserving UTF-8 BOM, multibyte encoding, and SHA-256
+ * identity) so the caller can explicitly identify the download as the original
+ * opened file.
  */
 export function planV3ReportDownload(
   report: ScanReportV3,
   options?: {
     maxBytes?: number;
-    originalFileText?: string | null;
+    originalFile?: Blob | null;
   }
 ): V3ReportDownloadPlan {
   const maxBytes = options?.maxBytes ?? BROWSER_V3_SCAN_RESPONSE_MAX_BYTES;
@@ -383,17 +385,19 @@ export function planV3ReportDownload(
       omittedDerivedHighlights: true
     };
   }
-  if (typeof options?.originalFileText === "string") {
-    const originalBytes = encoder.encode(options.originalFileText).byteLength;
-    if (originalBytes <= maxBytes) {
-      return {
-        kind: "original-fallback",
-        content: options.originalFileText,
-        byteLength: originalBytes,
-        fitsReopenLimit: true,
-        reason: "projected-exceeds-reopen-limit"
-      };
-    }
+  if (
+    options?.originalFile &&
+    Number.isSafeInteger(options.originalFile.size) &&
+    options.originalFile.size > 0 &&
+    options.originalFile.size <= maxBytes
+  ) {
+    return {
+      kind: "original-fallback",
+      file: options.originalFile,
+      byteLength: options.originalFile.size,
+      fitsReopenLimit: true,
+      reason: "projected-exceeds-reopen-limit"
+    };
   }
   return {
     kind: "projected",
@@ -414,5 +418,6 @@ export function serializeV3ReportForDownload(
   report: ScanReportV3,
   maxBytes = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES
 ): string {
-  return planV3ReportDownload(report, { maxBytes }).content;
+  const plan = planV3ReportDownload(report, { maxBytes });
+  return plan.kind === "projected" ? plan.content : JSON.stringify(report);
 }
