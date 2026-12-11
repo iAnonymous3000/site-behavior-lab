@@ -11,7 +11,8 @@ import { Log, LogLevel, Miniflare, Response as MiniflareResponse, type Request a
 import { chromium, type Browser, type BrowserContext } from "playwright";
 import { scanTokenCost, V3_SCAN_MAX_TOKEN_COST } from "./edge-scan-gate";
 import { toPublicError } from "./public-errors";
-import { startPublicScanProxy } from "./public-scan-proxy";
+import * as proxyModule from "./public-scan-proxy";
+import * as urlSafety from "./url-safety";
 import type { DurableScanJobStoreSql } from "./durable-scan-job-store";
 import {
   assertPublicScanRateLimitCharge,
@@ -45,7 +46,7 @@ test("an allowed localhost target reaches a server bound only to 127.0.0.1 when 
   await listen(server, "127.0.0.1");
   const port = portOf(server);
   const dialed: string[] = [];
-  const proxy = await startPublicScanProxy({
+  const proxy = await proxyModule.startPublicScanProxy({
     allowedLoopbackTarget: { hostname: "localhost", port },
     resolveHost: async () => [
       { address: "::1", family: 6 },
@@ -78,7 +79,7 @@ test("an allowed localhost target dials the first resolved address alone when it
   await listen(server, "127.0.0.1");
   const port = portOf(server);
   const dialed: string[] = [];
-  const proxy = await startPublicScanProxy({
+  const proxy = await proxyModule.startPublicScanProxy({
     allowedLoopbackTarget: { hostname: "localhost", port },
     resolveHost: async () => [
       { address: "127.0.0.1", family: 4 },
@@ -107,7 +108,7 @@ test("trying each loopback address widens nothing for public targets", async (t)
   await listen(upstream, "127.0.0.1");
   const port = portOf(upstream);
   const dialed: net.TcpNetConnectOpts[] = [];
-  const proxy = await startPublicScanProxy({
+  const proxy = await proxyModule.startPublicScanProxy({
     allowNonStandardPortsForTests: true,
     allowedLoopbackTarget: { hostname: "localhost", port },
     resolveHost: async (hostname) =>
@@ -591,6 +592,39 @@ test("concurrent shutdowns await the late browser once and leave the next launch
   await closeSharedBrowserV3();
   assert.equal(next.closeCount(), 1);
 });
+
+for (const stage of ["URL validation", "proxy startup"] as const) {
+  test(`shutdown during ${stage} prevents a stale scan from launching a browser`, async (t) => {
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const pause = async () => {
+      started.resolve();
+      await resume.promise;
+    };
+    const launches = await mockSharedLaunch(t, async () => assert.fail("stale browser launch"));
+    t.mock.method(urlSafety, "assertPublicHttpUrl", async () => {
+      if (stage === "URL validation") await pause();
+    });
+    let proxies = 0;
+    let closes = 0;
+    t.mock.method(proxyModule, "startPublicScanProxy", async () => {
+      proxies++;
+      if (stage === "proxy startup") await pause();
+      return { close: async () => { closes++; } };
+    });
+    const scan = assert.rejects(
+      scanSiteV3({ url: "https://fixture.example/" }, { adblockEngine: null }),
+      /Shared Chromium browser was closed/
+    );
+    await started.promise;
+    await closeSharedBrowserV3();
+    resume.resolve();
+    await scan;
+    assert.equal(launches(), 0);
+    assert.equal(proxies, stage === "proxy startup" ? 1 : 0);
+    assert.equal(closes, proxies);
+  });
+}
 
 test("explicit shutdown during a shared scan cannot launch a recovery browser", async (t) => {
   const started = Promise.withResolvers<void>();

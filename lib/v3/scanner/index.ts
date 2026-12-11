@@ -244,31 +244,10 @@ function extractTargetLoopbackPin(parsed: URL): AllowedLoopbackTarget | null {
 
 /** Execute a full v3 scan (lead arm + concurrent comparison arms) and return a redacted ScanReportV3. */
 export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = {}): Promise<ScanReportV3> {
-  let targetUrl: string;
-  let allowedLoopbackTarget: AllowedLoopbackTarget | undefined;
-  if (deps.allowLoopbackFixture) {
-    const parsed = new URL(request.url);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      throw new Error("Target URL must use http or https");
-    }
-    targetUrl = parsed.toString();
-  } else {
-    const parsed = normalizeUrl(request.url);
-    const loopbackPin = deps.allowTargetLoopback ? extractTargetLoopbackPin(parsed) : null;
-    if (loopbackPin) {
-      // normalizeUrl has already refused credentials in the address.
-      allowedLoopbackTarget = loopbackPin;
-    } else {
-      await assertPublicHttpUrl(parsed);
-    }
-    targetUrl = parsed.toString();
-  }
-
+  // Enroll before any preflight await. Explicit shutdown must retire even
+  // scans that have not reached browser acquisition yet.
+  const shutdown = sharedBrowserShutdown.signal;
   let proxy: PublicScanProxy | null = null;
-  if (!deps.allowLoopbackFixture) {
-    proxy = await startPublicScanProxy(allowedLoopbackTarget ? { allowedLoopbackTarget } : {});
-  }
-
   activeScansV3 += 1;
   const wholeScanDeadlineMs =
     deps.scanDeadlineMs ?? resolveWholeScanDeadlineMsV3(request.comparisons?.length ?? 0);
@@ -283,10 +262,36 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     const suppliedBrowser = deps.browser;
     const signals = [scanDeadlineController.signal];
     if (deps.signal) signals.push(deps.signal);
-    // Explicit shutdown ends the current shared scans, including callers
-    // that would otherwise treat the disconnect as a reason to relaunch.
-    if (!suppliedBrowser) signals.push(sharedBrowserShutdown.signal);
+    if (!suppliedBrowser) signals.push(shutdown);
     const effectiveSignal = AbortSignal.any(signals);
+
+    let targetUrl: string;
+    let allowedLoopbackTarget: AllowedLoopbackTarget | undefined;
+    if (deps.allowLoopbackFixture) {
+      const parsed = new URL(request.url);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error("Target URL must use http or https");
+      }
+      targetUrl = parsed.toString();
+    } else {
+      const parsed = normalizeUrl(request.url);
+      const loopbackPin = deps.allowTargetLoopback ? extractTargetLoopbackPin(parsed) : null;
+      if (loopbackPin) {
+        // normalizeUrl has already refused credentials in the address.
+        allowedLoopbackTarget = loopbackPin;
+      } else {
+        await assertPublicHttpUrl(parsed);
+      }
+      targetUrl = parsed.toString();
+    }
+
+    assertScanActive(effectiveSignal, wholeScanDeadlineAtMs);
+    if (!deps.allowLoopbackFixture) {
+      proxy = await startPublicScanProxy(allowedLoopbackTarget ? { allowedLoopbackTarget } : {});
+      // A proxy acquired during shutdown still belongs to this scan's finally.
+      assertScanActive(effectiveSignal, wholeScanDeadlineAtMs);
+    }
+
     const adblockEngine = deps.adblockEngine !== undefined ? deps.adblockEngine : await getDetailedAdblockEngine();
     let browser = suppliedBrowser ?? (await acquireSharedBrowser(effectiveSignal, wholeScanDeadlineAtMs));
 
