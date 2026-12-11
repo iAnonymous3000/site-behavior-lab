@@ -24,6 +24,7 @@ import {
   hasCurrentDerivedCountsV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
+  isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
   isWithheldOlderScannerProbeV3,
@@ -43,6 +44,7 @@ import {
   ProbeName,
   ReportHighlightV3,
   ScanArmV3,
+  ScanReportV3,
   ServiceWorkerRecordV3,
   StorageRecordV3,
   WebSocketRecordV3
@@ -635,17 +637,63 @@ export function formatArmProbeCountV3(
   return formatCountWithCoverageV3(count, partial);
 }
 
-/**
- * Only emit numeric arm comparison deltas when both arms loaded the site cleanly
- * and completed network capture (and, for consent-action arms, clicked a control).
- */
+/** A failed load preempts checks that may never have run. Otherwise keep independent blockers. */
+function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, olderScanner: boolean): string | null {
+  if (variant.loadOutcome !== "ok") return formatLoadOutcomeV3(variant.loadOutcome);
+  if (baseline.loadOutcome !== "ok") return formatLoadOutcomeV3(baseline.loadOutcome);
+
+  const arms = [baseline, variant];
+  const reasons: string[] = [];
+  if (arms.some(armHasCacheDisableFailureV3)) {
+    reasons.push(formatProbeReasonV3("cache-disable-failed") ?? "cache settings unavailable");
+  }
+  if (arms.some(({ probes }) => probes.network.status !== "complete" && probes.network.reason !== "cache-disable-failed")) {
+    reasons.push("incomplete capture");
+  }
+  if (arms.some((arm) => arm.conditions.consentMode !== "observe" && (olderScanner || !arm.consent.interaction.clicked))) {
+    reasons.push(olderScanner ? "older or unrecognized scanner version" : "no control clicked");
+  }
+  return reasons.length ? reasons.join(", ") : null;
+}
+
 export function canCompareArmsV3(baseline: ScanArmV3, variant: ScanArmV3): boolean {
-  if (baseline.loadOutcome !== "ok" || variant.loadOutcome !== "ok") return false;
-  if (baseline.probes.network.status !== "complete" || variant.probes.network.status !== "complete") return false;
-  if (armHasCacheDisableFailureV3(baseline) || armHasCacheDisableFailureV3(variant)) return false;
-  if (baseline.conditions.consentMode !== "observe" && !baseline.consent.interaction.clicked) return false;
-  if (variant.conditions.consentMode !== "observe" && !variant.consent.interaction.clicked) return false;
-  return true;
+  return armComparisonBlockerV3(baseline, variant, false) === null;
+}
+
+/** Match projected deltas to the lead and a unique variant. Stored files may have missing or ambiguous pairs. */
+export function resolveArmComparisonsV3(report: ScanReportV3) {
+  const { leadArm, comparisonArms, comparisons } = report;
+  const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
+  const byVariant = new Map<string, ComparisonDeltaV3 | null>();
+  for (const delta of comparisons) {
+    if (delta.baselineArmId !== leadArm.armId) continue;
+    byVariant.set(delta.variantArmId, byVariant.has(delta.variantArmId) ? null : delta);
+  }
+  const seen = new Set([leadArm.armId]);
+  for (const { armId } of comparisonArms) {
+    if (seen.has(armId)) byVariant.set(armId, null);
+    seen.add(armId);
+  }
+  return comparisonArms.map((arm) => {
+    const blocker = armComparisonBlockerV3(leadArm, arm, olderScanner);
+    if (blocker) return { arm, delta: null, reason: blocker };
+    const delta = byVariant.get(arm.armId);
+    if (delta === null) return { arm, delta: null, reason: "ambiguous comparison" };
+    if (!delta) return { arm, delta: null, reason: "no matching comparison recorded" };
+    return { arm, delta, reason: null };
+  });
+}
+
+export function comparableDeltasV3(report: ScanReportV3): ComparisonDeltaV3[] {
+  // The web cards follow arm order. Exports retain the stored delta order.
+  const eligible = new Set(resolveArmComparisonsV3(report).map(({ delta }) => delta));
+  return report.comparisons.filter((delta) => eligible.has(delta));
+}
+
+export function formatDeltaV3(value: number | null): string {
+  if (value === null) return "Not comparable";
+  if (value === 0) return "no change";
+  return value > 0 ? `+${value}` : String(value);
 }
 
 /** Generate site-behavior-first highlights gated on load outcome and probe status. */

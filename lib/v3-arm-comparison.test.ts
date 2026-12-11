@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { makeLegacyStoredReportV3, makeSyntheticArmV3 } from "./v3-test-fixtures";
+import { renderTsxComponent } from "./v3-test-render";
+import { formatReportMarkdownV3 } from "./v3/cli/formatters";
+import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
+import { toPublicScanReportV3 } from "./v3/public-report";
+import { canCompareArmsV3, comparableDeltasV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
+import type { ScanReportV3 } from "./v3/schema";
+
+function render(report: ScanReportV3) {
+  const page = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
+  const markdown = formatReportMarkdownV3(report);
+  const pdf = renderReportV3PrintHtml(report);
+  return {
+    card: page.match(/<strong>Global Privacy Control[^]*?<\/button>/)?.[0] ?? "",
+    markdownRows: markdown.split("\n").filter((line) => line.startsWith("| gpc |")),
+    pdfRows: pdf.match(/<tr><td>gpc<\/td>.*?<\/tr>/g) ?? []
+  };
+}
+
+function assertWithheld(report: ScanReportV3, reason: string) {
+  const { card, markdownRows, pdfRows } = render(report);
+  assert.ok(card.includes(`Not compared (${reason})`), card);
+  assert.doesNotMatch(card, /Req:/);
+  assert.deepEqual(markdownRows, []);
+  assert.deepEqual(pdfRows, []);
+}
+
+test("a stored delta must identify one unambiguous pair with the report's lead arm", () => {
+  const report = makeLegacyStoredReportV3();
+  const [delta] = report.comparisons;
+  report.comparisons = [{ ...delta, baselineArmId: "different-lead" }];
+  assertWithheld(report, "no matching comparison recorded");
+  report.comparisons = [];
+  assertWithheld(report, "no matching comparison recorded");
+  report.comparisons = [delta, { ...delta, requestsDelta: 47 }];
+  assertWithheld(report, "ambiguous comparison");
+  report.comparisons = [delta];
+  report.comparisonArms.push({ ...report.comparisonArms[0], label: "Duplicate arm" });
+  assertWithheld(report, "ambiguous comparison");
+});
+
+test("mixed arms retain their own ordering and an ambiguous pair does not suppress a valid one", () => {
+  const report = makeLegacyStoredReportV3();
+  const [gpc] = report.comparisons;
+  const shields = makeSyntheticArmV3({ armId: "shields-standard", label: "Brave Shields (Standard)" });
+  shields.conditions.shieldsMode = "standard";
+  report.comparisonArms.push(shields);
+  report.comparisons.unshift({ ...gpc, axis: "shields-standard", variantArmId: shields.armId });
+  assert.deepEqual(resolveArmComparisonsV3(report).map(({ delta }) => delta?.axis), ["gpc", "shields-standard"]);
+  assert.deepEqual(comparableDeltasV3(report).map((delta) => delta.axis), ["shields-standard", "gpc"]);
+  report.comparisons.push({ ...gpc });
+  assert.deepEqual(comparableDeltasV3(report).map((delta) => delta.axis), ["shields-standard"]);
+});
+
+test("a cache failure and a missed consent action both explain a withheld delta", () => {
+  const report = makeLegacyStoredReportV3();
+  const arm = report.comparisonArms[0];
+  report.leadArm.probes.network = { status: "partial", reason: "cache-disable-failed" };
+  arm.conditions.consentMode = "reject-all";
+  arm.consent.mode = "reject-all";
+  arm.consent.interaction = { attempted: true, clicked: false, layer: null };
+  assert.equal(canCompareArmsV3(report.leadArm, arm), false);
+  assertWithheld(report, "browser HTTP cache parity could not be enforced, no control clicked");
+  report.leadArm.probes.network = { status: "complete" };
+  report.leadArm.probes.beacons = { status: "partial", reason: "cache-disable-failed" };
+  arm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
+  assert.equal(canCompareArmsV3(report.leadArm, arm), false);
+  assertWithheld(report, "browser HTTP cache parity could not be enforced");
+});
+
+test("historical click withholding respects the scanner version without hiding observe-only comparisons", () => {
+  const report = makeLegacyStoredReportV3();
+  report.provenance.scannerVersion = "sbl-v3.0.0";
+  assert.match(render(report).card, /Req: no change/);
+  report.leadArm.conditions.consentMode = "accept-all";
+  report.leadArm.consent.mode = "accept-all";
+  report.leadArm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
+  for (const version of ["sbl-v3.0.0", "unknown"]) {
+    report.provenance.scannerVersion = version;
+    assertWithheld(report, "older or unrecognized scanner version");
+  }
+  report.provenance.scannerVersion = "sbl-v3.1.0";
+  assert.match(render(report).card, /Req: no change/);
+  assert.equal(report.leadArm.consent.interaction.clicked, true);
+});
+
+test("a measured zero survives alongside an unavailable cookie delta across all three renderers", () => {
+  const report = makeLegacyStoredReportV3();
+  report.comparisonArms[0].probes.cookies = { status: "unavailable", reason: "cookie-read-failed" };
+  const [projected] = toPublicScanReportV3(report).comparisons;
+  assert.equal(projected.requestsDelta, 0);
+  assert.equal(projected.cookiesDelta, null);
+  const { card, markdownRows, pdfRows } = render(report);
+  assert.match(card, /Req: no change.*Cookies: Not comparable/);
+  assert.deepEqual(markdownRows, ["| gpc | no change | no change | Not comparable | 0 |"]);
+  assert.equal(pdfRows.length, 1);
+  assert.match(pdfRows[0], /no change.*no change.*Not comparable/);
+});

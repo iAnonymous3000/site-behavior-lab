@@ -13,8 +13,9 @@
 import { toPublicScanReportV3 } from "../public-report";
 import { reportV3Digest } from "../redaction";
 import {
-  canCompareArmsV3,
+  comparableDeltasV3,
   formatCountWithCoverageV3,
+  formatDeltaV3,
   isPartialNetworkCoverageV3,
   isVisitMeasuredV3
 } from "../scanner/summary";
@@ -69,11 +70,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   const measured = isVisitMeasuredV3(arm);
   const partialNetwork = isPartialNetworkCoverageV3(arm);
   const partialCookies = arm.probes.cookies.status === "partial" || arm.loadOutcome === "timeout";
-  const armById = new Map(report.comparisonArms.map((a) => [a.armId, a]));
-  const comparableDeltas = report.comparisons.filter((c) => {
-    const variant = armById.get(c.variantArmId);
-    return variant ? canCompareArmsV3(arm, variant) : false;
-  });
+  const comparableDeltas = comparableDeltasV3(report);
 
   const highlightRows = computedHighlights
     .map(
@@ -100,7 +97,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   const comparisonRows = comparableDeltas
     .map(
       (c) =>
-        `<tr><td>${esc(c.axis)}</td><td class="num">${signed(c.requestsDelta)}</td><td class="num">${signed(c.thirdPartyDomainsDelta)}</td><td class="num">${c.cookiesDelta === null ? "Not comparable" : signed(c.cookiesDelta)}</td><td class="num">${c.shieldsBlockedCount}</td></tr>`
+        `<tr><td>${esc(c.axis)}</td><td class="num">${formatDeltaV3(c.requestsDelta)}</td><td class="num">${formatDeltaV3(c.thirdPartyDomainsDelta)}</td><td class="num">${formatDeltaV3(c.cookiesDelta)}</td><td class="num">${c.shieldsBlockedCount}</td></tr>`
     )
     .join("");
 
@@ -402,11 +399,6 @@ function esc(value: string): string {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
-}
-
-function signed(n: number): string {
-  if (n === 0) return "no change";
-  return n > 0 ? `+${n}` : String(n);
 }
 
 // ---------------------------------------------------------------------------

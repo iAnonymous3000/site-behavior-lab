@@ -15,10 +15,11 @@ import {
 import { getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import {
   buildReportHighlightsV3,
-  canCompareArmsV3,
+  comparableDeltasV3,
   countThirdPartyTrackingRequestsV3,
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
+  formatDeltaV3,
   isPartialNetworkCoverageV3,
   isVisitMeasuredV3
 } from "../scanner/summary";
@@ -449,11 +450,7 @@ export function formatReportMarkdownV3(
     }
   }
 
-  const armById = new Map(report.comparisonArms.map((a) => [a.armId, a]));
-  const comparableDeltas = report.comparisons.filter((c) => {
-    const variant = armById.get(c.variantArmId);
-    return variant ? canCompareArmsV3(arm, variant) : false;
-  });
+  const comparableDeltas = comparableDeltasV3(report);
   if (comparableDeltas.length > 0) {
     lines.push("");
     lines.push("### Concurrent Intervention Comparisons (vs. Baseline)");
@@ -461,7 +458,7 @@ export function formatReportMarkdownV3(
     lines.push("| --- | ---: | ---: | ---: | ---: |");
     for (const c of comparableDeltas) {
       lines.push(
-        `| ${c.axis} | ${signed(c.requestsDelta)} | ${signed(c.thirdPartyDomainsDelta)} | ${c.cookiesDelta === null ? "Not comparable" : signed(c.cookiesDelta)} | ${c.shieldsBlockedCount} |`
+        `| ${c.axis} | ${formatDeltaV3(c.requestsDelta)} | ${formatDeltaV3(c.thirdPartyDomainsDelta)} | ${formatDeltaV3(c.cookiesDelta)} | ${c.shieldsBlockedCount} |`
       );
     }
   }
@@ -520,19 +517,19 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
     lines.push("| Metric | Delta |");
     lines.push("| --- | ---: |");
     lines.push(
-      `| Third-party domains | ${networkComparable ? signed(diff.metrics.thirdPartyDomainsDelta) : "Not comparable"} |`
+      `| Third-party domains | ${formatDeltaV3(networkComparable ? diff.metrics.thirdPartyDomainsDelta : null)} |`
     );
     lines.push(
-      `| Third-party requests | ${networkComparable ? signed(diff.metrics.thirdPartyRequestsDelta) : "Not comparable"} |`
+      `| Third-party requests | ${formatDeltaV3(networkComparable ? diff.metrics.thirdPartyRequestsDelta : null)} |`
     );
     lines.push(
-      `| Cookies | ${cookiesComparable ? signed(diff.metrics.cookiesDelta) : "Not comparable"} |`
+      `| Cookies | ${formatDeltaV3(cookiesComparable ? diff.metrics.cookiesDelta : null)} |`
     );
     lines.push(
-      `| Typing test transmissions | ${keystrokesComparable ? signed(diff.metrics.keystrokeLeaksDelta) : "Not comparable"} |`
+      `| Typing test transmissions | ${formatDeltaV3(keystrokesComparable ? diff.metrics.keystrokeLeaksDelta : null)} |`
     );
     lines.push(
-      `| CNAME cloaks | ${cnameComparable ? signed(diff.metrics.cnameCloaksDelta) : "Not comparable"} |`
+      `| CNAME cloaks | ${formatDeltaV3(cnameComparable ? diff.metrics.cnameCloaksDelta : null)} |`
     );
   }
 
@@ -790,9 +787,4 @@ export function verifyReportV3Json(
     verificationScope,
     issues
   };
-}
-
-function signed(n: number): string {
-  if (n === 0) return "no change";
-  return n > 0 ? `+${n}` : String(n);
 }

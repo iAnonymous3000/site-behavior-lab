@@ -20,12 +20,13 @@ import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits
 import { planV3ReportDownload, toPublicScanReportV3 } from "@/lib/v3/public-report";
 import {
   buildReportHighlightsV3,
-  canCompareArmsV3,
   countThirdPartyTrackingRequestsV3,
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
+  formatDeltaV3,
   isPartialNetworkCoverageV3,
-  isVisitMeasuredV3
+  isVisitMeasuredV3,
+  resolveArmComparisonsV3
 } from "@/lib/v3/scanner/summary";
 import {
   beaconEndpointModeLabelV3,
@@ -39,7 +40,6 @@ import {
   isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
   isElevatedFingerprintDetectionV3,
-  isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
@@ -70,12 +70,12 @@ export function ReportViewV3({
   initialScopeOpen?: boolean;
   initialDevMode?: boolean;
 }) {
-  const olderScanner = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion);
   const typingWithheld = isTypingTestWithheldV3(rawReport.provenance.scannerVersion);
   // Always project through the public view so stored reports (including
   // locally opened files and committed seeds) render consistent derived
   // ownership counts, coverage-gated comparison deltas, and highlights.
   const report = useMemo(() => toPublicScanReportV3(rawReport), [rawReport]);
+  const comparisons = useMemo(() => resolveArmComparisonsV3(report), [report]);
   const allArms = useMemo(
     () => [report.leadArm, ...report.comparisonArms],
     [report]
@@ -549,50 +549,31 @@ export function ReportViewV3({
                 )}
               </div>
             </button>
-            {report.comparisonArms.map((arm) => {
-              const comparable = canCompareArmsV3(report.leadArm, arm);
-              const delta = comparable ? report.comparisons.find((c) => c.variantArmId === arm.armId) : undefined;
-              return (
-                <button
-                  key={arm.armId}
-                  type="button"
-                  className={`${styles.interventionCard} ${activeArm.armId === arm.armId ? styles.interventionCardActive : ""}`}
-                  onClick={() => {
-                    setSelectedArmId(arm.armId);
-                    setReqPage(1);
-                  }}
-                >
-                  <strong>{arm.label}</strong>
-                  {delta ? (
-                    <div className={styles.deltaRow}>
-                      <span>Req: {signed(delta.requestsDelta)}</span>
-                      <span>3P: {signed(delta.thirdPartyDomainsDelta)}</span>
-                      <span>Cookies: {delta.cookiesDelta === null ? "Not comparable" : signed(delta.cookiesDelta)}</span>
-                      {delta.shieldsBlockedCount > 0 && <span>Blocked {delta.shieldsBlockedCount}</span>}
-                    </div>
-                  ) : (
-                    <div className={styles.deltaRow}>
-                      <span>
-                        {/* The same arms and order as canCompareArmsV3: load, then consent, then capture. */}
-                        {arm.loadOutcome !== "ok"
-                          ? `Not compared (${formatLoadOutcomeV3(arm.loadOutcome)})`
-                          : report.leadArm.loadOutcome !== "ok"
-                            ? `Not compared (${formatLoadOutcomeV3(report.leadArm.loadOutcome)})`
-                            : olderScanner &&
-                                (arm.conditions.consentMode !== "observe" ||
-                                  report.leadArm.conditions.consentMode !== "observe")
-                              ? "Not compared (older or unrecognized scanner version)"
-                              : [arm, report.leadArm].some(
-                                    (a) => a.conditions.consentMode !== "observe" && !a.consent.interaction.clicked
-                                  )
-                                ? "Not compared (no control clicked)"
-                                : "Not compared (incomplete capture)"}
-                      </span>
-                    </div>
-                  )}
-                </button>
-              );
-            })}
+            {comparisons.map(({ arm, delta, reason }) => (
+              <button
+                key={arm.armId}
+                type="button"
+                className={`${styles.interventionCard} ${activeArm.armId === arm.armId ? styles.interventionCardActive : ""}`}
+                onClick={() => {
+                  setSelectedArmId(arm.armId);
+                  setReqPage(1);
+                }}
+              >
+                <strong>{arm.label}</strong>
+                {delta ? (
+                  <div className={styles.deltaRow}>
+                    <span>Req: {formatDeltaV3(delta.requestsDelta)}</span>
+                    <span>3P: {formatDeltaV3(delta.thirdPartyDomainsDelta)}</span>
+                    <span>Cookies: {formatDeltaV3(delta.cookiesDelta)}</span>
+                    {delta.shieldsBlockedCount > 0 && <span>Blocked {delta.shieldsBlockedCount}</span>}
+                  </div>
+                ) : (
+                  <div className={styles.deltaRow}>
+                    <span>Not compared ({reason})</span>
+                  </div>
+                )}
+              </button>
+            ))}
           </div>
         </section>
       )}
@@ -1534,11 +1515,6 @@ function formatMissingPolicyNotice(probe: { status: string; reason?: string }): 
     return "Privacy policy inspection could not complete due to an error during this visit.";
   }
   return "No privacy policy link was discovered on this page during this visit.";
-}
-
-function signed(n: number): string {
-  if (n === 0) return "no change";
-  return n > 0 ? `+${n}` : String(n);
 }
 
 function formatUtcTimestamp(iso: string): string {
