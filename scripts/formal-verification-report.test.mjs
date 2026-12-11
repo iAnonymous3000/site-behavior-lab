@@ -961,12 +961,17 @@ test("the command line's suites are the manifest's gate's, and only while the ma
   dropped.gates["formal-verification"].requiredSuites.pop();
   write(dropped);
   assert.throws(() => requiredSuitesOfManifest(root), /does not hold its release profile.*formal-verification must retain required suite /);
-  // A manifest of another profile has no such gate.
+  // Historical manifests are readable, but cannot choose what the live producer signs.
   const historical = structuredClone(committed);
   delete historical.releaseProfile;
+  write(historical);
+  assert.throws(() => requiredSuitesOfManifest(root), /requires the investigative-v1 release profile/);
+  historical.gates["formal-verification"].requiredSuites.pop();
+  write(historical);
+  assert.throws(() => requiredSuitesOfManifest(root), /requires the investigative-v1 release profile/);
   delete historical.gates["formal-verification"];
   write(historical);
-  assert.throws(() => requiredSuitesOfManifest(root), /names no formal-verification gate, so no suite is required/);
+  assert.throws(() => requiredSuitesOfManifest(root), /requires the investigative-v1 release profile/);
   write(committed);
   assert.deepEqual(requiredSuitesOfManifest(root), V1_REQUIRED_SUITES);
 });

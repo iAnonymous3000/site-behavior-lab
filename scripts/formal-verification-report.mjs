@@ -55,7 +55,7 @@ import {
 } from "./formal-verification-report-lib.mjs";
 import { resolveExactStaticDeploymentCommit } from "./static-deployment-provenance.mjs";
 import { describeLane, runLane, stopLanesOnSignal } from "./unit-test-lanes.mjs";
-import { v1ProfileProblems } from "./v1-release-contract.mjs";
+import { V1_PROFILE, v1ProfileProblems } from "./v1-release-contract.mjs";
 
 export const FORMAL_VERIFICATION_GATE = "formal-verification";
 const REPORTER = pathToFileURL(fileURLToPath(new URL("./formal-verification-report-lib.mjs", import.meta.url))).href;
@@ -275,13 +275,14 @@ export async function produceFormalVerificationReport({ requiredSuites, output, 
 /** The gate's own list, from the manifest, only while the manifest holds its release profile. */
 export function requiredSuitesOfManifest(root) {
   const manifest = JSON.parse(readFileSync(path.join(root, "RELEASE_READINESS.json"), "utf8"));
+  if (manifest?.releaseProfile !== V1_PROFILE) {
+    throw new Error(`The formal verification producer requires the ${V1_PROFILE} release profile`);
+  }
   const profile = v1ProfileProblems(manifest);
   if (profile.length > 0) {
     throw new Error(`RELEASE_READINESS.json does not hold its release profile, so its required suites are not the reviewed list: ${profile.join("; ")}`);
   }
-  const gate = manifest.gates?.[FORMAL_VERIFICATION_GATE];
-  if (!isRecord(gate)) throw new Error(`RELEASE_READINESS.json names no ${FORMAL_VERIFICATION_GATE} gate, so no suite is required`);
-  return gate.requiredSuites;
+  return manifest.gates[FORMAL_VERIFICATION_GATE].requiredSuites;
 }
 
 async function main(argv) {
