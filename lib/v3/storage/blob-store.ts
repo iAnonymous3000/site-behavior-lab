@@ -691,7 +691,27 @@ export type SharedSeedManifestWatermarkV3 = {
   schemaVersion: 1;
   effectiveAt: string;
   manifestReportIds: string[];
+  manifestReportDigests?: Record<string, string>;
 };
+
+const WATERMARK_DIGEST_RE = /^[a-f0-9]{64}$/i;
+
+function normalizeWatermarkDigestsV3(
+  raw: unknown,
+  allowedIds?: ReadonlySet<string>
+): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const entries: Array<[string, string]> = [];
+  for (const [id, digest] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof id !== "string" || typeof digest !== "string") continue;
+    if (allowedIds && !allowedIds.has(id)) continue;
+    if (!WATERMARK_DIGEST_RE.test(digest)) continue;
+    entries.push([id, digest.toLowerCase()]);
+  }
+  if (entries.length === 0) return undefined;
+  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return Object.fromEntries(entries);
+}
 
 function parseSharedSeedWatermarkJsonV3(raw: string | null): SharedSeedManifestWatermarkV3 | null {
   if (!raw) return null;
@@ -707,10 +727,13 @@ function parseSharedSeedWatermarkJsonV3(raw: string | null): SharedSeedManifestW
     ) {
       return null;
     }
+    const sortedIds = [...new Set(parsed.manifestReportIds)].sort();
+    const digests = normalizeWatermarkDigestsV3(parsed.manifestReportDigests, new Set(sortedIds));
     return {
       schemaVersion: 1,
       effectiveAt: new Date(Date.parse(parsed.effectiveAt)).toISOString(),
-      manifestReportIds: [...new Set(parsed.manifestReportIds)].sort()
+      manifestReportIds: sortedIds,
+      ...(digests ? { manifestReportDigests: digests } : {})
     };
   } catch {
     return null;
@@ -719,13 +742,15 @@ function parseSharedSeedWatermarkJsonV3(raw: string | null): SharedSeedManifestW
 
 /**
  * Immutable, generation-addressed blob key for a seed-manifest watermark.
- * Each `(effectiveAt, manifestReportIds)` tuple writes to its own key under
- * `v3/meta/seed-manifest-watermarks/`, so a paused older deployment resuming an
- * unconditional PUT can never overwrite a newer generation's watermark.
+ * Each `(effectiveAt, manifestReportIds, manifestReportDigests)` tuple writes to
+ * its own key under `v3/meta/seed-manifest-watermarks/`, so a paused older
+ * deployment resuming an unconditional PUT can never overwrite a newer
+ * generation's watermark.
  */
 export function seedManifestWatermarkBlobKeyV3(
   effectiveAtIso: string,
-  manifestReportIds: readonly string[]
+  manifestReportIds: readonly string[],
+  manifestReportDigests?: Readonly<Record<string, string>>
 ): string {
   const nextMs = Date.parse(effectiveAtIso);
   if (!Number.isFinite(nextMs) || nextMs < 0) {
@@ -733,12 +758,14 @@ export function seedManifestWatermarkBlobKeyV3(
   }
   const normalizedIso = new Date(nextMs).toISOString();
   const sortedIds = [...new Set(manifestReportIds)].sort();
+  const normalizedDigests = normalizeWatermarkDigestsV3(manifestReportDigests, new Set(sortedIds));
   const hash16 = createHash("sha256")
     .update(
       JSON.stringify({
         schemaVersion: 1,
         effectiveAt: normalizedIso,
-        manifestReportIds: sortedIds
+        manifestReportIds: sortedIds,
+        ...(normalizedDigests ? { manifestReportDigests: normalizedDigests } : {})
       }),
       "utf8"
     )
@@ -873,28 +900,32 @@ export async function readSharedSeedWatermarkV3(
 export async function writeSharedSeedWatermarkV3(
   store: Pick<BlobStoreV3, "getJson" | "putJson"> & Partial<Pick<BlobStoreV3, "listKeys">>,
   effectiveAtIso: string,
-  manifestReportIds: readonly string[]
+  manifestReportIds: readonly string[],
+  manifestReportDigests?: Readonly<Record<string, string>>
 ): Promise<boolean> {
   const nextMs = Date.parse(effectiveAtIso);
   if (!Number.isFinite(nextMs) || nextMs < 0) return false;
   const normalizedIso = new Date(nextMs).toISOString();
   const sortedIds = [...new Set(manifestReportIds)].sort();
+  const normalizedDigests = normalizeWatermarkDigestsV3(manifestReportDigests, new Set(sortedIds));
   const payload = JSON.stringify({
     schemaVersion: 1,
     effectiveAt: normalizedIso,
-    manifestReportIds: sortedIds
+    manifestReportIds: sortedIds,
+    ...(normalizedDigests ? { manifestReportDigests: normalizedDigests } : {})
   });
-  const generationKey = seedManifestWatermarkBlobKeyV3(normalizedIso, sortedIds);
+  const generationKey = seedManifestWatermarkBlobKeyV3(normalizedIso, sortedIds, normalizedDigests);
 
   const existing = await readSharedSeedWatermarkV3(store);
   if (existing) {
     const existingMs = Date.parse(existing.effectiveAt);
     if (existingMs > nextMs) return false;
-    if (
-      existingMs === nextMs &&
+    const sameIds =
       existing.manifestReportIds.length === sortedIds.length &&
-      existing.manifestReportIds.every((id, idx) => id === sortedIds[idx])
-    ) {
+      existing.manifestReportIds.every((id, idx) => id === sortedIds[idx]);
+    const sameDigests =
+      JSON.stringify(existing.manifestReportDigests ?? null) === JSON.stringify(normalizedDigests ?? null);
+    if (existingMs === nextMs && sameIds && sameDigests) {
       // Ensure the immutable generation key exists during migration from legacy-only state.
       const existingGen = await store.getJson(generationKey).catch(() => null);
       if (existingGen !== null) return false;

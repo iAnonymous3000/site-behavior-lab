@@ -1526,7 +1526,7 @@ export type ScanRegionIdV3 = "auto" | "us-east" | "eu-central" | "ap-northeast";
 export type IndexedReportVisibilityV3 = "public" | "unlisted" | "corpus";
 
 /** Version tag recorded on index rows whose derived counts (CNAME, sGTM, FP, tracking) used current rules. */
-export const DERIVED_COUNTS_VERSION_V3 = "v3.2";
+export const DERIVED_COUNTS_VERSION_V3 = "v3.3";
 
 /** True when an indexed row's derived counts were written under the current rule set. */
 export function hasCurrentDerivedCountsV3(

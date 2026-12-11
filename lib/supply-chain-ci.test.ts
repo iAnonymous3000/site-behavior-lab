@@ -149,11 +149,13 @@ test("a job of its own writes the formal verification report for its exact commi
   assert.equal(workflow.split("npm run release:formal-verification-report").length - 1, 1, "the report is written in one place");
   assert.equal(workflow.split("\n          name: exact-sha-formal-verification-report-${{ github.sha }}\n").length - 1, 2, "one upload and one download name the report");
   const join = workflow.slice(appStart, typecheckStart);
-  assert.match(join, /\n    needs:\n      - typecheck\n      - tests\n      - pages\n      - formal-verification\n      - image-tests\n/);
+  assert.match(join, /\n    needs:\n      - typecheck\n      - tests\n      - pages\n      - formal-verification\n      - image-tests\n      - action-smoke\n/);
   assert.match(join, /FORMAL_VERIFICATION_RESULT: \$\{\{ needs\.formal-verification\.result \}\}\n/);
   assert.match(join, /"\$FORMAL_VERIFICATION_RESULT" != "success"/);
   assert.match(join, /IMAGE_TEST_RESULT: \$\{\{ needs\.image-tests\.result \}\}\n/);
   assert.match(join, /"\$IMAGE_TEST_RESULT" != "success"/);
+  assert.match(join, /ACTION_SMOKE_RESULT: \$\{\{ needs\.action-smoke\.result \}\}\n/);
+  assert.match(join, /"\$ACTION_SMOKE_RESULT" != "success"/);
   assert.match(
     record,
     /\n        run: >-\n          npm run release:formal-verification-report --\n          --output "\$RUNNER_TEMP\/site-behavior-lab-formal-verification-report\.json"\n/

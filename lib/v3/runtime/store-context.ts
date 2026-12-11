@@ -213,12 +213,35 @@ async function inspectLocalSeedManifestFreshnessV3(
     reportIndex?: Pick<D1ReportIndexStoreV3, "getSeedManifestWatermark">;
     blobStore?: Pick<BlobStoreV3, "getJson"> & Partial<Pick<BlobStoreV3, "listKeys">>;
   }
-): Promise<{ retiredBySharedWatermark: boolean; supersededForReport: boolean; manifestOlder: boolean }> {
+): Promise<{
+  inLocalManifest: boolean;
+  retiredBySharedWatermark: boolean;
+  supersededForReport: boolean;
+  manifestOlder: boolean;
+  sharedExpectedDigest: string | null;
+}> {
   const localManifest = await readSeedManifestV3(seedDir);
-  if (!localManifest) return { retiredBySharedWatermark: false, supersededForReport: false, manifestOlder: false };
+  if (!localManifest) {
+    return {
+      inLocalManifest: false,
+      retiredBySharedWatermark: false,
+      supersededForReport: false,
+      manifestOlder: false,
+      sharedExpectedDigest: null
+    };
+  }
+  const inLocalManifest = localManifest.reports.some(
+    (entry) => Boolean(entry) && typeof entry.reportId === "string" && entry.reportId === reportId
+  );
   const localEffectiveMs = resolveManifestEffectiveTimeMsV3(localManifest);
   if (!Number.isFinite(localEffectiveMs)) {
-    return { retiredBySharedWatermark: false, supersededForReport: false, manifestOlder: false };
+    return {
+      inLocalManifest,
+      retiredBySharedWatermark: false,
+      supersededForReport: false,
+      manifestOlder: false,
+      sharedExpectedDigest: null
+    };
   }
 
   const sharedWatermark = sources.blobStore
@@ -234,10 +257,39 @@ async function inspectLocalSeedManifestFreshnessV3(
   const sharedNewer = Number.isFinite(sharedMs) && sharedMs > localEffectiveMs;
   const indexNewer = Number.isFinite(indexMs) && indexMs > localEffectiveMs;
   const manifestOlder = sharedNewer || indexNewer;
-  const retiredBySharedWatermark = sharedNewer && !sharedWatermark!.manifestReportIds.includes(reportId);
+  // A newer shared seed manifest can retire a report only when that report
+  // belonged to our older local seed manifest; operator-published corpus
+  // reports that never belonged to either seed manifest stay servable.
+  const retiredBySharedWatermark =
+    inLocalManifest && sharedNewer && !sharedWatermark!.manifestReportIds.includes(reportId);
+  const rawSharedDigest = sharedNewer ? sharedWatermark?.manifestReportDigests?.[reportId] : undefined;
+  const sharedExpectedDigest =
+    typeof rawSharedDigest === "string" && /^[a-f0-9]{64}$/i.test(rawSharedDigest)
+      ? rawSharedDigest.toLowerCase()
+      : null;
   const supersededForReport = sharedNewer ? retiredBySharedWatermark : indexNewer;
 
-  return { retiredBySharedWatermark, supersededForReport, manifestOlder };
+  return {
+    inLocalManifest,
+    retiredBySharedWatermark,
+    supersededForReport,
+    manifestOlder,
+    sharedExpectedDigest
+  };
+}
+
+async function hasPrimaryReportBlobV3(
+  primaryBlobStore: Pick<BlobStoreV3, "getJson">,
+  reportId: string,
+  r2Key?: string
+): Promise<boolean> {
+  const legacyKey = reportBlobKeyV3(reportId);
+  if (r2Key && r2Key !== legacyKey && isValidReportBlobKeyForIdV3(reportId, r2Key)) {
+    const atDigestKey = await primaryBlobStore.getJson(r2Key);
+    if (atDigestKey !== null) return true;
+  }
+  const atLegacyKey = await primaryBlobStore.getJson(legacyKey);
+  return atLegacyKey !== null;
 }
 
 async function loadIndexedPrimaryReportV3(
@@ -272,6 +324,25 @@ export async function loadServableReportV3(
         blobStore: ctx.blobStore
       });
       if (freshness.retiredBySharedWatermark) {
+        return null;
+      }
+      // If a newer shared manifest corrected this same reportId while our local
+      // SQLite index still holds the older digest, read the newer digest-addressed
+      // bytes from shared storage and verify against the newer shared digest
+      // instead of serving stale local seed bytes.
+      if (freshness.sharedExpectedDigest && freshness.sharedExpectedDigest !== meta.reportDigest) {
+        const authoritativeKey = reportDigestBlobKeyV3(reportId, freshness.sharedExpectedDigest);
+        const storedNewer = await loadIndexedPrimaryReportV3(ctx.blobStore, reportId, authoritativeKey);
+        if (
+          storedNewer &&
+          storedNewer.reportId === reportId &&
+          reportV3Digest(storedNewer) === freshness.sharedExpectedDigest
+        ) {
+          return { report: storedNewer, visibility: "corpus", expiresAt: meta.expiresAt };
+        }
+        if (storedNewer) {
+          throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against newer shared watermark.`);
+        }
         return null;
       }
       const seed = !freshness.supersededForReport
@@ -325,6 +396,21 @@ export async function loadServableReportV3(
       blobStore: ctx.blobStore
     });
     if (freshness.retiredBySharedWatermark) {
+      return null;
+    }
+    if (freshness.sharedExpectedDigest) {
+      const authoritativeKey = reportDigestBlobKeyV3(reportId, freshness.sharedExpectedDigest);
+      const storedNewer = await loadIndexedPrimaryReportV3(ctx.blobStore, reportId, authoritativeKey);
+      if (
+        storedNewer &&
+        storedNewer.reportId === reportId &&
+        reportV3Digest(storedNewer) === freshness.sharedExpectedDigest
+      ) {
+        return { report: storedNewer, visibility: "corpus", expiresAt: null };
+      }
+      if (storedNewer) {
+        throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against newer shared watermark.`);
+      }
       return null;
     }
     if (!freshness.supersededForReport && !freshness.manifestOlder) {
@@ -668,8 +754,7 @@ export async function hydrateV3SeedCorpus(
         const rowScannedMs = Date.parse(state.scannedAt);
         if (Number.isFinite(rowScannedMs) && rowScannedMs > sharedWatermarkMs) continue;
         try {
-          const primaryRaw = await primaryBlobStore!.getJson(reportBlobKeyV3(reportId));
-          if (primaryRaw !== null) continue;
+          if (await hasPrimaryReportBlobV3(primaryBlobStore!, reportId, state.r2Key)) continue;
           await reportIndex.retireSupersededSeedRowIfCurrent(reportId, sharedWatermark.effectiveAt);
         } catch {
           // Transient storage error: keep row intact for retry.
@@ -686,8 +771,20 @@ export async function hydrateV3SeedCorpus(
   const allManifestReportIds = manifest.reports
     .filter((e): e is V3SeedManifestEntryV3 => Boolean(e) && typeof e.reportId === "string")
     .map((e) => e.reportId);
+  const allManifestReportDigests: Record<string, string> = {};
+  for (const e of manifest.reports) {
+    if (!e || typeof e.reportId !== "string") continue;
+    if (typeof e.reportDigest === "string" && /^[a-f0-9]{64}$/i.test(e.reportDigest)) {
+      allManifestReportDigests[e.reportId] = e.reportDigest.toLowerCase();
+    } else {
+      const existingDigest = existingStates.get(e.reportId)?.reportDigest;
+      if (existingDigest && !isPendingReportDigestV3(existingDigest) && /^[a-f0-9]{64}$/i.test(existingDigest)) {
+        allManifestReportDigests[e.reportId] = existingDigest.toLowerCase();
+      }
+    }
+  }
   const manifestReportIds = new Set<string>();
-  let watermarkPromoted = false;
+  let indexWatermarkPromoted = false;
   let hydrated = 0;
   let skipped = 0;
   let rejected = 0;
@@ -724,6 +821,7 @@ export async function hydrateV3SeedCorpus(
       }
       const legacyKey = reportBlobKeyV3(report.reportId);
       const expectedDigest = reportV3Digest(report);
+      allManifestReportDigests[report.reportId] = expectedDigest;
       const digestKey = reportDigestBlobKeyV3(report.reportId, expectedDigest);
       const expectedState = reportIndex.expectedDerivedState(report);
       const existingPending = existing !== undefined && isPendingReportDigestV3(existing.reportDigest);
@@ -745,10 +843,18 @@ export async function hydrateV3SeedCorpus(
         primaryLegacyRaw = await primaryBlobStore.getJson(legacyKey);
         const existingUsesDigestKey = Boolean(existing?.r2Key && existing.r2Key !== legacyKey);
         const digestCorrection = existing !== undefined && !digestMatches;
+        const prevSharedDigest = sharedWatermark?.manifestReportDigests?.[report.reportId];
+        const sharedDigestCorrection = Boolean(
+          sharedWatermark &&
+            Number.isFinite(sharedWatermarkMs) &&
+            effectiveManifestMs > sharedWatermarkMs &&
+            sharedWatermark.manifestReportIds.includes(report.reportId) &&
+            (!prevSharedDigest || prevSharedDigest !== expectedDigest)
+        );
         if (primaryLegacyRaw !== null && primaryLegacyRaw !== raw) {
           needsPrimarySync = true;
           useDigestKey = true;
-        } else if (digestCorrection || existingUsesDigestKey) {
+        } else if (digestCorrection || existingUsesDigestKey || sharedDigestCorrection) {
           const existingDigestRaw = await primaryBlobStore.getJson(digestKey);
           if (existingDigestRaw !== raw) {
             needsPrimarySync = true;
@@ -769,21 +875,18 @@ export async function hydrateV3SeedCorpus(
       if (effectiveManifestIso && (await isSupersededByNewerManifest())) {
         return { hydrated, skipped: skipped + (manifest.reports.length - (hydrated + skipped + rejected)), rejected };
       }
-      // Promote the manifest watermark before mutating rows on a newer generation
-      // so paused older writers sharing D1 are immediately fenced out on the same reportId.
+      // Promote the index manifest watermark before mutating index rows on a newer
+      // generation so paused older writers sharing D1 are immediately fenced out
+      // on the same reportId. Shared storage watermark publication runs after any
+      // corrected digest-addressed blobs are written so older containers with
+      // separate SQLite indexes always find the referenced digest blob in R2.
       if (
-        !watermarkPromoted &&
+        !indexWatermarkPromoted &&
         effectiveManifestIso &&
         (!Number.isFinite(indexWatermarkMs) || effectiveManifestMs > indexWatermarkMs)
       ) {
         await reportIndex.updateSeedManifestWatermark(effectiveManifestIso);
-        if (
-          primaryBlobStore &&
-          (!Number.isFinite(sharedWatermarkMs) || effectiveManifestMs >= sharedWatermarkMs)
-        ) {
-          await writeSharedSeedWatermarkV3(primaryBlobStore, effectiveManifestIso, allManifestReportIds);
-        }
-        watermarkPromoted = true;
+        indexWatermarkPromoted = true;
       }
       if (primaryBlobStore && needsPrimarySync) {
         // Write the immutable digest-addressed key first so concurrent older
@@ -884,12 +987,11 @@ export async function hydrateV3SeedCorpus(
         if (await isSupersededByNewerManifest()) {
           break;
         }
-        const primaryRaw = await primaryBlobStore.getJson(reportBlobKeyV3(reportId));
-        if (primaryRaw !== null) {
+        if (await hasPrimaryReportBlobV3(primaryBlobStore, reportId, state.r2Key)) {
           continue;
         }
         const retired = await reportIndex.retireSupersededSeedRowIfCurrent(reportId, effectiveManifestIso);
-        if (retired) {
+        if (retired && !(await isSupersededByNewerManifest())) {
           await deleteCachedReportPdfsV3(primaryBlobStore, reportId, {
             reportDigest: state.reportDigest
           });
@@ -905,15 +1007,19 @@ export async function hydrateV3SeedCorpus(
     (hydrated > 0 || skipped > 0) &&
     !(await isSupersededByNewerManifest())
   ) {
-    if (!watermarkPromoted && (!Number.isFinite(indexWatermarkMs) || effectiveManifestMs > indexWatermarkMs)) {
+    if (!indexWatermarkPromoted && (!Number.isFinite(indexWatermarkMs) || effectiveManifestMs > indexWatermarkMs)) {
       await reportIndex.updateSeedManifestWatermark(effectiveManifestIso);
     }
     if (
-      !watermarkPromoted &&
       primaryBlobStore &&
       (!Number.isFinite(sharedWatermarkMs) || effectiveManifestMs >= sharedWatermarkMs)
     ) {
-      await writeSharedSeedWatermarkV3(primaryBlobStore, effectiveManifestIso, [...manifestReportIds]);
+      await writeSharedSeedWatermarkV3(
+        primaryBlobStore,
+        effectiveManifestIso,
+        allManifestReportIds,
+        allManifestReportDigests
+      );
     }
     if (rejected === 0 && !indexDerivedVersionCurrent) {
       await reportIndex.updateSeedDerivedCountsVersion(DERIVED_COUNTS_VERSION_V3);

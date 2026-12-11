@@ -4,7 +4,8 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -318,6 +319,8 @@ async function main() {
         await assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest);
         await assertModeLinkWaitsForHealth(browser, baseUrl, manifest);
         await assertHomepageLiveV3ScanFlow(browser, baseUrl);
+        await assertExact32MibV3RoundtripFlow(browser, baseUrl);
+        await assertMountedCorpusExplorerRaceFlow(browser, baseUrl);
       }
     }
 
@@ -2699,6 +2702,245 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     await expectText(page.locator(".error-banner"), "The scanner only visits public web pages");
 
     pass("homepage live scan submits through /api/v3/scan, renders ReportViewV3 with permalink/copy, and surfaces declared errors");
+  } finally {
+    await context.close();
+  }
+}
+
+async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
+  const MAX_BYTES = 32 * 1024 * 1024;
+  const v3Manifest = JSON.parse(await readFile(path.join(rootDir, "public", "v3", "manifest.json"), "utf8"));
+  const fixtureId = v3Manifest.reports[0]?.reportId;
+  if (!fixtureId) fail("no committed v3 seed report available for exact 32 MiB open->download->reopen smoke");
+  const baseReport = JSON.parse(
+    await readFile(path.join(rootDir, "public", "v3", "reports", `${fixtureId}.json`), "utf8")
+  );
+  // Strip highlights so opening through toPublicScanReportV3 regenerates highlights
+  // and expands the in-memory report past 33,554,432 bytes before Download JSON.
+  const exactReport = structuredClone(baseReport);
+  exactReport.reportId = "20261211-f22e0000000000000000000000000001";
+  exactReport.canonicalDomain = "exact-roundtrip.example";
+  exactReport.targetUrl = "https://exact-roundtrip.example/";
+  exactReport.finalUrl = "https://exact-roundtrip.example/";
+  exactReport.leadArm.finalUrl = "https://exact-roundtrip.example/";
+  exactReport.highlights = [];
+  const baseLen = Buffer.byteLength(JSON.stringify(exactReport), "utf8");
+  const padNeeded = MAX_BYTES - baseLen;
+  if (padNeeded <= 16) fail(`expected positive padding for 32 MiB roundtrip fixture, got ${padNeeded}`);
+  const firstUrl = exactReport.leadArm.network[0].url;
+  const sep = firstUrl.includes("?") ? "&" : "?";
+  exactReport.leadArm.network[0].url = `${firstUrl}${sep}pad=${"a".repeat(padNeeded - 5)}`;
+  const exactRaw = JSON.stringify(exactReport);
+  if (Buffer.byteLength(exactRaw, "utf8") !== MAX_BYTES) {
+    fail(`exact 32 MiB roundtrip fixture was ${Buffer.byteLength(exactRaw, "utf8")} bytes instead of ${MAX_BYTES}`);
+  }
+
+  const tmpDir = await mkdtemp(path.join(tmpdir(), "sbl-smoke-32mib-"));
+  const inputPath = path.join(tmpDir, "exact-32mib.v3.json");
+  await writeFile(inputPath, exactRaw, "utf8");
+
+  const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 1000 } });
+  await context.route(`${liveScanApiBase}/**`, async (route) => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    const cors = { "access-control-allow-origin": "*" };
+    if (request.method() === "GET" && pathname === "/api/health") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: cors,
+        body: JSON.stringify({ ...scannerFixture, turnstile: false })
+      });
+    }
+    return route.abort();
+  });
+
+  try {
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    // 1. Open exact 33,554,432-byte v3 file through real homepage picker.
+    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
+    await openHomepageTools(page);
+    const picker = page.locator("label.file-button", { hasText: "Open report file" }).first().locator('input[type="file"]');
+    await picker.setInputFiles(inputPath);
+    const reportView = page.locator('[data-report-v3="true"]');
+    await reportView.waitFor({ state: "visible", timeout: 30_000 });
+    await expectText(reportView, "exact-roundtrip.example");
+
+    // 2. Click real Download JSON button and assert exported file fits <= 33,554,432 bytes.
+    const downloadPromise = page.waitForEvent("download");
+    await reportView.getByRole("button", { name: "Download JSON", exact: true }).click();
+    const download = await downloadPromise;
+    const downloadPath = await download.path();
+    if (!downloadPath) fail("exact 32 MiB v3 report Download JSON produced no file");
+    const exportedStats = await stat(downloadPath);
+    if (exportedStats.size > MAX_BYTES) {
+      fail(`open -> download expanded exact 32 MiB v3 report to ${exportedStats.size} bytes (> ${MAX_BYTES})`);
+    }
+
+    // 3. Reopen the exact downloaded file through the real homepage picker.
+    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
+    await openHomepageTools(page);
+    const reopenPicker = page.locator("label.file-button", { hasText: "Open report file" }).first().locator('input[type="file"]');
+    await reopenPicker.setInputFiles(downloadPath);
+    await reportView.waitFor({ state: "visible", timeout: 30_000 });
+    await expectText(reportView, "exact-roundtrip.example");
+    const alerts = (await page.locator('[role="alert"]').allInnerTexts()).map((t) => t.trim()).filter(Boolean);
+    if (alerts.length > 0) fail(`exact 32 MiB open->download->reopen surfaced alert: ${JSON.stringify(alerts)}`);
+    if (pageErrors.length > 0) fail(`exact 32 MiB open->download->reopen threw page errors: ${JSON.stringify(pageErrors)}`);
+    pass(`exact 32 MiB v3 report round-trips open -> download (${exportedStats.size} B) -> reopen cleanly through real picker`);
+  } finally {
+    await context.close();
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+}
+
+async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
+  const v3Manifest = JSON.parse(await readFile(path.join(rootDir, "public", "v3", "manifest.json"), "utf8"));
+  const fixtureId = v3Manifest.reports[0]?.reportId;
+  if (!fixtureId) fail("no committed v3 seed report available for mounted CorpusExplorerV3 race smoke");
+  const fixtureReport = JSON.parse(
+    await readFile(path.join(rootDir, "public", "v3", "reports", `${fixtureId}.json`), "utf8")
+  );
+  const snapshot = JSON.parse(await readFile(path.join(rootDir, "public", "v3", "corpus-snapshot.json"), "utf8"));
+  const templateRow = snapshot.items[0];
+  if (!templateRow) fail("no corpus snapshot item available for mounted CorpusExplorerV3 race smoke");
+
+  const rowA = { ...templateRow, reportId: "20261211-aa000000000000000000000000000001", canonicalDomain: "alpha-only.example", finalUrl: "https://alpha-only.example/" };
+  const rowB1 = { ...templateRow, reportId: "20261211-bb000000000000000000000000000001", canonicalDomain: "beta-one.example", finalUrl: "https://beta-one.example/" };
+  const rowB2 = { ...templateRow, reportId: "20261211-bb000000000000000000000000000002", canonicalDomain: "beta-two.example", finalUrl: "https://beta-two.example/" };
+
+  let scanStartedResolve;
+  let releaseScanResolve;
+  const scanStarted = new Promise((resolve) => { scanStartedResolve = resolve; });
+  const releaseScan = new Promise((resolve) => { releaseScanResolve = resolve; });
+  let recordPostScanQueries = false;
+  const postScanCorpusQueries = [];
+  let postScanRefreshDoneResolve;
+  const postScanRefreshDone = new Promise((resolve) => { postScanRefreshDoneResolve = resolve; });
+
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  await context.route(`${liveScanApiBase}/**`, async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const cors = { "access-control-allow-origin": "*" };
+    if (request.method() === "OPTIONS") {
+      return route.fulfill({
+        status: 204,
+        headers: {
+          ...cors,
+          "access-control-allow-methods": "GET, POST",
+          "access-control-allow-headers": request.headers()["access-control-request-headers"] ?? "content-type"
+        }
+      });
+    }
+    if (request.method() === "GET" && url.pathname === "/api/health") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: cors,
+        body: JSON.stringify({ ...scannerFixture, turnstile: false })
+      });
+    }
+    if (request.method() === "GET" && url.pathname === "/api/v3/corpus") {
+      if (url.searchParams.get("view") === "stats") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          headers: cors,
+          body: JSON.stringify({ stats: snapshot.stats })
+        });
+      }
+      const q = (url.searchParams.get("q") || "").toLowerCase();
+      if (recordPostScanQueries) {
+        postScanCorpusQueries.push(q);
+      }
+      const payload =
+        q === "alpha"
+          ? { items: [rowA], total: 1 }
+          : q === "beta"
+            ? { items: [rowB1, rowB2], total: 2 }
+            : { items: [rowA, rowB1, rowB2], total: 3 };
+      const fulfilled = route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: cors,
+        body: JSON.stringify(payload)
+      });
+      if (recordPostScanQueries) {
+        postScanRefreshDoneResolve();
+      }
+      return fulfilled;
+    }
+    if (request.method() === "POST" && url.pathname === "/api/v3/scan") {
+      scanStartedResolve();
+      await releaseScan;
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: cors,
+        body: JSON.stringify({
+          ok: true,
+          reportId: fixtureReport.reportId,
+          sharePath: `/v3/reports/${fixtureReport.reportId}`,
+          apiPath: `/api/v3/reports/${fixtureReport.reportId}`,
+          pdfPath: `/api/v3/reports/${fixtureReport.reportId}/pdf`,
+          report: fixtureReport
+        })
+      });
+    }
+    return route.abort();
+  });
+
+  try {
+    const page = await context.newPage();
+    await page.goto(`${baseUrl}/v3/explorer/`, { waitUntil: "networkidle" });
+    await page.getByRole("button", { name: "Run v3 Scan", exact: true }).waitFor({ state: "visible", timeout: 15_000 });
+
+    // 1. Load Filter A (`alpha`) and assert 1 matching site (`alpha-only.example`).
+    const searchInput = page.getByLabel("Search domain");
+    await searchInput.fill("alpha");
+    await page.locator("h2", { hasText: "Searchable Evidence Corpus (1 matching sites)" }).waitFor({
+      state: "visible",
+      timeout: 10_000
+    });
+    await page.getByText("alpha-only.example").first().waitFor({ state: "visible", timeout: 10_000 });
+
+    // 2. Start a scan while Filter A is active (`POST /api/v3/scan` stays held open).
+    await page.getByLabel("Website URL").fill("https://scanned-race.example/");
+    await page.getByRole("button", { name: "Run v3 Scan", exact: true }).click();
+    await scanStarted;
+
+    // 3. Switch to Filter B (`beta`) while the scan is in flight and wait for B's 2 rows to load.
+    await searchInput.fill("beta");
+    await page.locator("h2", { hasText: "Searchable Evidence Corpus (2 matching sites)" }).waitFor({
+      state: "visible",
+      timeout: 10_000
+    });
+    await page.getByText("beta-one.example").first().waitFor({ state: "visible", timeout: 10_000 });
+    await page.getByText("beta-two.example").first().waitFor({ state: "visible", timeout: 10_000 });
+
+    // 4. Finish the scan and verify the post-scan refresh fetches Filter B (never stale Filter A)
+    //    and keeps Filter B's rows and total visible in the mounted explorer.
+    recordPostScanQueries = true;
+    releaseScanResolve();
+    await page.getByText(/Live Scan Complete:/).first().waitFor({ state: "visible", timeout: 15_000 });
+    await postScanRefreshDone;
+    await page.waitForTimeout(250);
+
+    if (postScanCorpusQueries.length === 0 || !postScanCorpusQueries.every((q) => q === "beta")) {
+      fail(`mounted CorpusExplorerV3 post-scan refresh queried unexpected filters: ${JSON.stringify(postScanCorpusQueries)}`);
+    }
+    await expectText(page.locator("h2", { hasText: "Searchable Evidence Corpus" }), "(2 matching sites)");
+    if ((await page.getByText("beta-one.example").count()) === 0 || (await page.getByText("beta-two.example").count()) === 0) {
+      fail("mounted CorpusExplorerV3 lost Filter B rows after scan completion");
+    }
+    if ((await page.getByText("alpha-only.example").count()) !== 0) {
+      fail("mounted CorpusExplorerV3 overwrote Filter B with stale Filter A row after scan completion");
+    }
+    pass("mounted CorpusExplorerV3 preserves Filter B rows and total when a scan started under Filter A finishes");
   } finally {
     await context.close();
   }

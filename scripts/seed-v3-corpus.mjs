@@ -112,7 +112,8 @@ async function runPublicSeed(opts, modules, targets) {
     dispatchScanV3,
     serializePublicSeedReportV3,
     reportV3Digest,
-    extractAllArmEntitiesV3,
+    extractAllArmEntitiesWithOwnershipV3,
+    filterTrackingCnameCloaksV3,
     openNodeSqliteReportIndex,
     reportBlobKeyV3,
     deleteCachedReportPdfsV3,
@@ -166,10 +167,21 @@ async function runPublicSeed(opts, modules, targets) {
           visibility: "corpus"
         });
 
+        const trackingCnames = filterTrackingCnameCloaksV3(clean.leadArm.cnameCloaks, clean.canonicalDomain);
         const allEntities =
           clean.leadArm.network.length > 0
-            ? extractAllArmEntitiesV3({ ...clean.leadArm, firstPartyDomain: clean.canonicalDomain })
-            : clean.leadArm.summary.topEntities;
+            ? extractAllArmEntitiesWithOwnershipV3({
+                network: clean.leadArm.network,
+                cnameCloaks: trackingCnames,
+                firstPartyDomain: clean.canonicalDomain
+              })
+            : clean.leadArm.summary.topEntities.map((ent) => ({
+                ...ent,
+                identifiedParentOrg: !(
+                  ent.parentOrg.trim().toLowerCase() === ent.entity.trim().toLowerCase() &&
+                  ent.parentOrg.includes(".")
+                )
+              }));
         const parentAgg = new Map();
         for (const ent of allEntities) {
           const eSet = entityDomains.get(ent.entity) ?? new Set();
@@ -185,6 +197,7 @@ async function runPublicSeed(opts, modules, targets) {
           });
           entitySiteStats.set(ent.entity, eStats);
 
+          if (!ent.identifiedParentOrg) continue;
           const pSet = parentOrgDomains.get(ent.parentOrg) ?? new Set();
           pSet.add(clean.canonicalDomain);
           parentOrgDomains.set(ent.parentOrg, pSet);
@@ -340,7 +353,8 @@ async function main() {
     ROOT,
     ".unit-test-dist/lib/v3/redaction.js"
   ));
-  const { extractAllArmEntitiesV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/scanner/summary.js"));
+  const { extractAllArmEntitiesWithOwnershipV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/scanner/summary.js"));
+  const { filterTrackingCnameCloaksV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/schema.js"));
 
   if (opts.publicSeed) {
     await runPublicSeed(
@@ -351,7 +365,8 @@ async function main() {
         dispatchScanV3,
         serializePublicSeedReportV3,
         reportV3Digest,
-        extractAllArmEntitiesV3,
+        extractAllArmEntitiesWithOwnershipV3,
+        filterTrackingCnameCloaksV3,
         openNodeSqliteReportIndex,
         reportBlobKeyV3,
         deleteCachedReportPdfsV3,

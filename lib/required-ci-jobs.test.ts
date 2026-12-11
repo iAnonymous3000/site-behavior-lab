@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -193,4 +194,58 @@ test("the history baselines are explicit trusted revisions, and production is on
     "transparency against production_baseline, ${{ github.event_name != 'pull_request' }}"
   ]);
   assert.equal(typecheck.split("verify-history").length - 1, gates.length, "every history gate in the typecheck job must be one of the four above");
+});
+
+test("F24: the required app join job requires action-smoke to succeed and fails on failed or skipped outcomes", async () => {
+  const ci = await source(".github/workflows/ci.yml");
+  const appStart = ci.indexOf("\n  app:\n");
+  const typecheckStart = ci.indexOf("\n  typecheck:\n");
+  assert.ok(appStart > 0 && typecheckStart > appStart, "ci.yml must declare app before typecheck");
+  const appJob = ci.slice(appStart, typecheckStart);
+
+  // 1. app must depend on action-smoke and be required by both direct and fallback promotion.
+  const needsMatch = appJob.match(/^ {4}needs:\n((?: {6}- [\w-]+\n)+)/m);
+  assert.ok(needsMatch, "app job must declare block-style needs");
+  const appNeeds = needsMatch[1]
+    .trim()
+    .split("\n")
+    .map((line) => line.trim().slice(2));
+  assert.ok(appNeeds.includes("action-smoke"), `app.needs must include action-smoke, got: ${JSON.stringify(appNeeds)}`);
+  assert.match(appJob, /ACTION_SMOKE_RESULT:\s*\$\{\{\s*needs\.action-smoke\.result\s*\}\}/);
+
+  const { requiredCiJobs } = await checker;
+  assert.ok(
+    requiredCiJobs(ROOT).includes("Typecheck, Unit Tests, Build"),
+    "required-ci-jobs.json must require the app join job so fallback promotion and release tags also enforce action-smoke"
+  );
+
+  // 2. Execute the exact bash gate script from the app job for success, failure, skipped, cancelled, and empty action-smoke outcomes.
+  const runIdx = appJob.indexOf("        run: |\n");
+  assert.ok(runIdx > 0, "app job must define a shell run block");
+  const script = appJob
+    .slice(runIdx + "        run: |\n".length)
+    .split("\n")
+    .map((line) => (line.startsWith("          ") ? line.slice(10) : line))
+    .join("\n");
+
+  const runGate = (actionSmokeResult: string) =>
+    spawnSync("bash", ["-c", script], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        TYPECHECK_RESULT: "success",
+        TEST_RESULT: "success",
+        BUILD_RESULT: "success",
+        FORMAL_VERIFICATION_RESULT: "success",
+        IMAGE_TEST_RESULT: "success",
+        ACTION_SMOKE_RESULT: actionSmokeResult
+      }
+    });
+
+  assert.equal(runGate("success").status, 0, "all-success dependencies must pass the app join gate");
+  for (const badOutcome of ["failure", "skipped", "cancelled", ""]) {
+    const res = runGate(badOutcome);
+    assert.equal(res.status, 1, `action-smoke outcome ${JSON.stringify(badOutcome)} must fail the app join gate`);
+    assert.match(res.stdout, /composite Action smoke:/, "failure log must report the action-smoke outcome");
+  }
 });

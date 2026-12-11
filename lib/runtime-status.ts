@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { accessSync, constants as fsConstants, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { adblockEngineStatus, type AdblockEngineStatus } from "./adblock-engine";
@@ -50,7 +50,11 @@ import {
   resolveD1HttpConfigFromEnv,
   resolveV3DataDir
 } from "./v3/runtime/store-context";
-import { createCloudflareD1HttpExecutorV3 } from "./v3/storage/report-index";
+import {
+  createCloudflareD1HttpExecutorV3,
+  findMissingV3IndexSchemaItems,
+  REQUIRED_V3_INDEX_SCHEMA
+} from "./v3/storage/report-index";
 
 // Backend-agnostic public projection: never exposes a filesystem path or an R2
 // bucket/endpoint to /api/health, only the backend kind and shared policy.
@@ -288,17 +292,31 @@ export async function runtimeStatus(
   });
 }
 
-const REQUIRED_V3_REPORT_COLUMNS = [
-  "report_id",
-  "cname_probe_status",
-  "derived_counts_version",
-  "typing_counts_version",
-  "keystroke_fields_typed",
-  "network_probe_status",
-  "cookies_probe_status",
-  "adblock_lists_probe_status",
-  "keystroke_probe_status"
-] as const;
+function checkWritableDirectoryChain(pathsToVerify: readonly string[]): string | null {
+  let deepestExistingDir: string | null = null;
+  for (const target of pathsToVerify) {
+    if (!existsSync(target)) break;
+    if (!statSync(target).isDirectory()) {
+      return `path is not a directory (${path.basename(target)})`;
+    }
+    deepestExistingDir = target;
+  }
+  if (deepestExistingDir) {
+    accessSync(deepestExistingDir, fsConstants.R_OK | fsConstants.W_OK);
+  } else if (pathsToVerify.length > 0) {
+    let parent = path.dirname(pathsToVerify[0]);
+    while (!existsSync(parent)) {
+      const next = path.dirname(parent);
+      if (next === parent) break;
+      parent = next;
+    }
+    if (!existsSync(parent) || !statSync(parent).isDirectory()) {
+      return "parent directory is invalid";
+    }
+    accessSync(parent, fsConstants.R_OK | fsConstants.W_OK);
+  }
+  return null;
+}
 
 async function checkV3StoreHealth(): Promise<{
   healthy: boolean;
@@ -332,12 +350,82 @@ async function checkV3StoreHealth(): Promise<{
     };
   }
 
-  // 2. Probe the active v3 index backend (Cloudflare D1 HTTP or local SQLite).
   const d1Config = resolveD1HttpConfigFromEnv(process.env);
+  const dataDir = resolveV3DataDir(process.env);
+
+  // 1b. When using the local filesystem blob store, verify the blob directory
+  //     chain (`<dataDir>`, `<dataDir>/blobs`, `<dataDir>/blobs/v3`,
+  //     `<dataDir>/blobs/v3/reports`) is usable and writable before advertising
+  //     saved-report readiness.
+  if (blobBackend === "filesystem") {
+    try {
+      const blobsDir = path.join(dataDir, "blobs");
+      const dirErr = checkWritableDirectoryChain([
+        dataDir,
+        blobsDir,
+        path.join(blobsDir, "v3"),
+        path.join(blobsDir, "v3", "reports")
+      ]);
+      if (dirErr) {
+        return {
+          healthy: false,
+          blobBackend: "unavailable",
+          indexBackend: d1Config ? "d1-http" : "sqlite",
+          schemaReady: false,
+          reason: "blob-dir-invalid",
+          warning: `The local v3 report blob store directory is unusable (${dirErr}); new v3 scans cannot be persisted.`
+        };
+      }
+    } catch {
+      return {
+        healthy: false,
+        blobBackend: "unavailable",
+        indexBackend: d1Config ? "d1-http" : "sqlite",
+        schemaReady: false,
+        reason: "blob-dir-invalid",
+        warning: "The local v3 report blob store directory is unreadable or unwritable; new v3 scans cannot be persisted."
+      };
+    }
+  }
+
+  // 2. Probe the active v3 index backend (Cloudflare D1 HTTP or local SQLite)
+  //    against the full table and column schema required by the scan path.
   if (d1Config) {
     try {
       const executor = createCloudflareD1HttpExecutorV3({ ...d1Config, timeoutMs: 5_000 });
-      await executor.first("SELECT 1 AS ok");
+      const tableRows = await executor.all<{ name?: unknown }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table'"
+      );
+      const presentTables = new Set(
+        tableRows
+          .map((row) => (typeof row.name === "string" ? row.name.toLowerCase() : ""))
+          .filter(Boolean)
+      );
+      const presentColsByTable = new Map<string, Set<string>>();
+      for (const table of Object.keys(REQUIRED_V3_INDEX_SCHEMA)) {
+        if (!presentTables.has(table)) continue;
+        const colRows = await executor.all<{ name?: unknown }>(`PRAGMA table_info(${table})`);
+        presentColsByTable.set(
+          table,
+          new Set(
+            colRows
+              .map((row) => (typeof row.name === "string" ? row.name.toLowerCase() : ""))
+              .filter(Boolean)
+          )
+        );
+      }
+      const missingSchema = findMissingV3IndexSchemaItems(presentColsByTable);
+      if (missingSchema.length > 0) {
+        return {
+          healthy: false,
+          blobBackend,
+          indexBackend: "d1-http",
+          schemaReady: false,
+          reason: "schema-incomplete",
+          warning: `The v3 report index (Cloudflare D1) schema is incomplete (missing ${missingSchema.slice(0, 6).join(", ")}); new v3 scans cannot be persisted.`
+        };
+      }
+      await executor.first("SELECT report_id, canonical_domain FROM reports LIMIT 1");
       return { healthy: true, blobBackend, indexBackend: "d1-http", schemaReady: true };
     } catch {
       return {
@@ -351,22 +439,33 @@ async function checkV3StoreHealth(): Promise<{
     }
   }
 
-  const dataDir = resolveV3DataDir(process.env);
   const dbPath = path.join(dataDir, "v3-index.sqlite");
   try {
-    if (existsSync(dataDir) && !statSync(dataDir).isDirectory()) {
+    const dirErr = checkWritableDirectoryChain([dataDir]);
+    if (dirErr) {
       return {
         healthy: false,
         blobBackend,
         indexBackend: "sqlite",
         schemaReady: false,
         reason: "index-dir-invalid",
-        warning: "The local v3 report index directory is invalid; new v3 scans cannot be persisted."
+        warning: `The local v3 report index directory is invalid (${dirErr}); new v3 scans cannot be persisted.`
       };
     }
     if (!existsSync(dbPath)) {
       return { healthy: true, blobBackend, indexBackend: "sqlite", schemaReady: true };
     }
+    if (!statSync(dbPath).isFile()) {
+      return {
+        healthy: false,
+        blobBackend,
+        indexBackend: "sqlite",
+        schemaReady: false,
+        reason: "sqlite-unreadable",
+        warning: "The local v3 report index (SQLite) path is not a regular file; new v3 scans cannot be persisted."
+      };
+    }
+    accessSync(dbPath, fsConstants.R_OK | fsConstants.W_OK);
     const db = new DatabaseSync(dbPath, { readOnly: true });
     try {
       const checkRow = db.prepare("PRAGMA quick_check(1)").get() as { quick_check?: string } | undefined;
@@ -380,29 +479,39 @@ async function checkV3StoreHealth(): Promise<{
           warning: "The local v3 report index (SQLite) failed integrity verification; new v3 scans cannot be persisted."
         };
       }
-      const hasReports = db
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'reports'")
-        .get() as { name?: string } | undefined;
-      if (hasReports?.name === "reports") {
-        const colRows = db.prepare("PRAGMA table_info(reports)").all() as Array<{ name?: unknown }>;
-        const presentCols = new Set(
-          colRows
-            .map((row) => (typeof row.name === "string" ? row.name.toLowerCase() : ""))
-            .filter(Boolean)
+      const tableRows = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all() as Array<{ name?: unknown }>;
+      const presentTables = new Set(
+        tableRows
+          .map((row) => (typeof row.name === "string" ? row.name.toLowerCase() : ""))
+          .filter(Boolean)
+      );
+      const presentColsByTable = new Map<string, Set<string>>();
+      for (const table of Object.keys(REQUIRED_V3_INDEX_SCHEMA)) {
+        if (!presentTables.has(table)) continue;
+        const colRows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: unknown }>;
+        presentColsByTable.set(
+          table,
+          new Set(
+            colRows
+              .map((row) => (typeof row.name === "string" ? row.name.toLowerCase() : ""))
+              .filter(Boolean)
+          )
         );
-        const missingCols = REQUIRED_V3_REPORT_COLUMNS.filter((col) => !presentCols.has(col));
-        if (missingCols.length > 0) {
-          return {
-            healthy: false,
-            blobBackend,
-            indexBackend: "sqlite",
-            schemaReady: false,
-            reason: "schema-incomplete",
-            warning: `The local v3 report index (SQLite) schema is incomplete (missing ${missingCols.join(", ")}); new v3 scans cannot be persisted.`
-          };
-        }
-        db.prepare("SELECT report_id FROM reports LIMIT 1").get();
       }
+      const missingSchema = findMissingV3IndexSchemaItems(presentColsByTable);
+      if (missingSchema.length > 0) {
+        return {
+          healthy: false,
+          blobBackend,
+          indexBackend: "sqlite",
+          schemaReady: false,
+          reason: "schema-incomplete",
+          warning: `The local v3 report index (SQLite) schema is incomplete (missing ${missingSchema.slice(0, 6).join(", ")}); new v3 scans cannot be persisted.`
+        };
+      }
+      db.prepare("SELECT report_id, canonical_domain FROM reports LIMIT 1").get();
     } finally {
       db.close();
     }

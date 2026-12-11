@@ -161,9 +161,11 @@ export function buildCorpusSummaryCardsV3(
       sgtmSub = "Not counted under current rules";
     } else {
       sgtmValue = String(stats.sitesWithServerSideTagging);
-      if (typeof stats.measuredCnameSites === "number" && stats.measuredCnameSites === 0) {
+      if (typeof stats.measuredCnameSites !== "number") {
+        sgtmSub = `CNAME coverage unknown · sGTM counted on ${derivedCurrent} of ${siteCountV3(stats.distinctSites)} (complete visits under current rules)`;
+      } else if (stats.measuredCnameSites === 0) {
         sgtmSub = `CNAME coverage incomplete or unknown · sGTM counted on ${derivedCurrent} of ${siteCountV3(stats.distinctSites)} (complete visits under current rules)`;
-      } else if (typeof stats.measuredCnameSites === "number" && stats.measuredCnameSites !== derivedCurrent) {
+      } else if (stats.measuredCnameSites !== derivedCurrent) {
         sgtmSub = `${stats.sitesWithCnameCloaks} CNAME-cloaked (${stats.measuredCnameSites} of ${siteCountV3(stats.distinctSites)} complete CNAME) · sGTM counted on ${derivedCurrent} of ${siteCountV3(stats.distinctSites)} (complete visits under current rules)`;
       } else {
         sgtmSub = `${stats.sitesWithCnameCloaks} CNAME-cloaked · counted on ${derivedCurrent} of ${siteCountV3(stats.distinctSites)} (complete visits under current rules)`;

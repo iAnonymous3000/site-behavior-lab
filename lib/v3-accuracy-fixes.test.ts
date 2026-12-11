@@ -4125,7 +4125,7 @@ test("F01: real Chromium Service Worker local answers suppress false typing leak
   await new Promise<void>((resolve) => thirdPartyServer.listen(0, "127.0.0.1", () => resolve()));
   const tpPort = (thirdPartyServer.address() as { port: number }).port;
 
-  let swMode: "local" | "forward-same" | "forward-other" = "local";
+  let swMode: "local" | "delayed-local" | "forward-same" | "forward-other" = "local";
   const firstPartyServer = http.createServer((req, res) => {
     if (req.url === "/sw.js") {
       res.writeHead(200, {
@@ -4141,6 +4141,10 @@ test("F01: real Chromium Service Worker local answers suppress false typing leak
             const mode = ${JSON.stringify(swMode)};
             if (mode === "local") {
               event.respondWith(new Response("local-sw-ok", { status: 200 }));
+              return;
+            }
+            if (mode === "delayed-local") {
+              event.respondWith(new Promise((resolve) => setTimeout(() => resolve(new Response("delayed-local-ok", { status: 200 })), 30_000)));
               return;
             }
             if (mode === "forward-same") {
@@ -4220,6 +4224,27 @@ test("F01: real Chromium Service Worker local answers suppress false typing leak
   );
   assert.equal(localCnameReport.leadArm.summary.cnameCloaksCount, 0);
   assert.equal(localCnameReport.leadArm.summary.distinctParentOrgs, 0);
+
+  // 1c. Delayed local SW response still pending when the scan ends must NOT record
+  //     a confirmed typing leak or third-party contact to a.localhost.
+  swMode = "delayed-local";
+  hitsA.length = 0;
+  hitsB.length = 0;
+  const delayedLocalReport = await scanSiteV3(
+    { url: `http://127.0.0.1:${fpPort}/`, scrollCheck: false, activeInputProbe: true, policyCheck: false },
+    { allowLoopbackFixture: true, passiveDwellMs: 500, inputDwellMs: 400, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+  );
+  assert.equal(hitsA.length, 0, "delayed local SW must send zero HTTP requests to a.localhost");
+  assert.equal(hitsB.length, 0, "delayed local SW must send zero HTTP requests to b.localhost");
+  assert.equal(delayedLocalReport.leadArm.keystrokes.fieldsTyped, 1);
+  assert.equal(
+    delayedLocalReport.leadArm.keystrokes.leaks.length,
+    0,
+    `pending delayed local SW response must not report a confirmed typing leak: ${JSON.stringify(delayedLocalReport.leadArm.keystrokes.leaks)}`
+  );
+  assert.equal(delayedLocalReport.leadArm.summary.thirdPartyDomains, 0);
+  assert.equal(delayedLocalReport.leadArm.summary.thirdPartyRequests, 0);
+  assert.equal(delayedLocalReport.leadArm.probes.keystrokes.status, "partial");
 
   // 2. Service Worker forwards to the same URL: a.localhost receives it -> typing leak recorded for a.localhost.
   swMode = "forward-same";
@@ -4638,26 +4663,54 @@ test("F05: rejected Network.setCacheDisabled command downgrades network coverage
   assert.equal(res.arm.probes.network.reason, "cache-disable-failed");
   assert.equal(res.arm.probes.beacons.status, "partial");
   assert.equal(res.arm.probes.beacons.reason, "cache-disable-failed");
+  assert.equal(res.arm.probes.cookies.status, "partial");
+  assert.equal(res.arm.probes.cookies.reason, "cache-disable-failed");
+  assert.equal(res.arm.probes.fingerprinting.status, "partial");
   assert.equal(formatProbeReasonV3("cache-disable-failed"), "browser HTTP cache parity could not be enforced");
 
-  // Comparing against a healthy Shields arm must withhold the comparison.
+  // Comparing against a healthy Shields arm must withhold ALL comparison deltas while preserving observations.
   const healthyVariant = makeSyntheticArmV3();
   healthyVariant.armId = "shields-standard";
   healthyVariant.conditions.shieldsMode = "standard";
   assert.equal(canCompareArmsV3(res.arm, healthyVariant), false);
   const delta = buildComparisonDeltaV3(res.arm, healthyVariant, "shields-standard", "cache-fail.example");
+  assert.equal(delta.cookiesDelta, null);
   assert.equal(delta.beaconsDelta, null);
+  assert.equal(delta.fingerprintKindsDelta, null);
   assert.equal(delta.keystrokeLeaksDelta, null);
 
-  // Temporal diff involving the affected arm must mark network/beacons/entities insufficient-evidence.
+  // Replayed temporal diff where ONLY probes.network has cache-disable-failed and probes.fingerprinting
+  // still reports complete with an elevated fingerprinting observation must withhold ALL affected
+  // comparisons (no high-severity fingerprinting alert) while preserving the underlying observation.
   const prevRep = makeSyntheticReportV3({ reportId: "20261210-f05a0000000000000000000000000001" });
   const currRep = makeSyntheticReportV3({ reportId: "20261210-f05b0000000000000000000000000002" });
   currRep.leadArm.probes.network = { status: "partial", reason: "cache-disable-failed" };
-  currRep.leadArm.probes.beacons = { status: "partial", reason: "cache-disable-failed" };
+  currRep.leadArm.probes.fingerprinting = { status: "complete" };
+  currRep.leadArm.fingerprinting = [
+    {
+      kind: "canvas",
+      count: 4,
+      realms: ["main"],
+      apis: ["canvas2d.toDataURL"],
+      scriptDomains: ["fp.tracker.example"],
+      evidence: {}
+    }
+  ];
+  currRep.leadArm.summary.fingerprintKindsCount = 1;
   const diff = diffScanReportsV3(prevRep, currRep);
   assert.equal(diff.comparability.families.network.status, "insufficient-evidence");
   assert.equal(diff.comparability.families.beacons.status, "insufficient-evidence");
   assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.fingerprinting.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.cookies.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.consent.status, "insufficient-evidence");
+  assert.equal(
+    diff.regressions.some((r) => r.kind === "new-fingerprint-signal"),
+    false,
+    `cache-disable-failed must suppress new-fingerprint-signal alerts: ${JSON.stringify(diff.regressions)}`
+  );
+  assert.deepEqual(diff.regressions, []);
+  assert.equal(currRep.leadArm.fingerprinting.length, 1, "underlying fingerprinting observations stay preserved");
   assert.ok(
     diff.comparability.families.network.reasons.some((r) => /HTTP cache parity/i.test(r)),
     `expected human-readable cache parity reason, got ${JSON.stringify(diff.comparability.families.network.reasons)}`

@@ -39,7 +39,12 @@ import {
   verifyWorkerDispatchSignatureV3
 } from "./v3/runtime/worker-dispatch";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
-import { DERIVED_COUNTS_VERSION_V3, type FingerprintSignalKindV3, type ScanReportV3 } from "./v3/schema";
+import {
+  DERIVED_COUNTS_VERSION_V3,
+  type CorpusOverviewStatsV3,
+  type FingerprintSignalKindV3,
+  type ScanReportV3
+} from "./v3/schema";
 import {
   assertSafeReportIdV3,
   createFsBlobStoreV3,
@@ -70,7 +75,7 @@ import {
   openCloudflareD1HttpReportIndex,
   openNodeSqliteReportIndex
 } from "./v3/storage/report-index";
-import { renderTsxComponent } from "./v3-test-render";
+import { loadTsxModule, renderTsxComponent } from "./v3-test-render";
 
 function makeReport(overrides: {
   reportId: string;
@@ -4827,6 +4832,68 @@ test("F03/F10: upgraded pre-fix index, fresh index, and corpus-snapshot agree on
     assert.equal(upgWebmd?.distinctParentOrgs, 37);
     assert.equal(snapWebmd?.distinctParentOrgs, 37);
 
+    // F03: parent-organization rankings, filters, and static snapshot maps include ONLY
+    // identified corporate owners (no raw domain placeholders like `google.com`), while
+    // keeping `google.com` searchable as an entity across both SQL and static snapshot.
+    for (const [label, statsObj] of [
+      ["fresh", freshStats],
+      ["upgraded", upgStats],
+      ["snapshot", snapshot.stats]
+    ] as const) {
+      assert.equal(
+        statsObj.topParentOrgs.some((p) => p.parentOrg.toLowerCase() === "google.com"),
+        false,
+        `${label} topParentOrgs must not list raw domain placeholder google.com`
+      );
+      assert.equal(
+        statsObj.topParentOrgs.find((p) => p.parentOrg === "Alphabet")?.siteCount,
+        13,
+        `${label} topParentOrgs must retain Alphabet at 13 sites`
+      );
+    }
+    assert.equal((await countingStore.queryCorpus({ parentOrg: "google.com", visibility: "all-public" })).total, 0);
+    assert.equal((await countingStore.queryCorpus({ entity: "google.com", visibility: "all-public" })).total, 7);
+    assert.equal((await countingStore.queryCorpus({ parentOrg: "Alphabet", visibility: "all-public" })).total, 13);
+    assert.equal(snapshot.parentOrgDomains?.["google.com"], undefined);
+    assert.equal(snapshot.parentOrgSiteStats?.["google.com"], undefined);
+    assert.equal(snapshot.entityDomains?.["google.com"]?.length, 7);
+    assert.equal(
+      filterStaticCorpusSnapshotV3(snapshot, {
+        q: "",
+        entity: "",
+        parentOrg: "google.com",
+        sort: "newest",
+        hasKeystrokes: false,
+        hasCname: false,
+        hasSgtm: false,
+        hasFp: false
+      }).length,
+      0
+    );
+    assert.equal(
+      filterStaticCorpusSnapshotV3(snapshot, {
+        q: "",
+        entity: "google.com",
+        parentOrg: "",
+        sort: "newest",
+        hasKeystrokes: false,
+        hasCname: false,
+        hasSgtm: false,
+        hasFp: false
+      }).length,
+      7
+    );
+
+    // F10: an older static snapshot lacking `measuredCnameSites` renders CNAME coverage as unknown.
+    const { buildCorpusSummaryCardsV3 } = loadTsxModule<{
+      buildCorpusSummaryCardsV3: (stats: CorpusOverviewStatsV3) => Array<{ value: string; label: string; sub: string }>;
+    }>("app/_components/v3/CorpusSummaryCardsV3.tsx");
+    const legacyStatsWithoutCname = { ...snapshot.stats };
+    delete legacyStatsWithoutCname.measuredCnameSites;
+    const legacyCards = buildCorpusSummaryCardsV3(legacyStatsWithoutCname);
+    assert.match(legacyCards[3].sub, /CNAME coverage unknown/i);
+    assert.doesNotMatch(legacyCards[3].sub, /CNAME-cloaked/i);
+
     // Second hydration must perform literally zero SQL writes.
     sqlWriteCount = 0;
     const upgRes2 = await hydrateV3SeedCorpus(countingStore, seedDir);
@@ -5289,6 +5356,337 @@ test("F20: two writers sharing transactionless D1 preserve newer corrected bytes
     assert.ok(olderSeedReader);
     assert.equal(reportV3Digest(olderSeedReader.report), newDigest);
     assert.equal(olderSeedReader.report.finalUrl, "https://same-id.example/corrected-revision");
+  } finally {
+    sharedSqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("F20: older container with its own SQLite index serves corrected same-ID bytes and operator-published corpus reports while refusing retired seeds", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f20-own-sqlite-"));
+  const oldSeedDir = path.join(dir, "seed-old");
+  const newSeedDir = path.join(dir, "seed-new");
+  await mkdir(path.join(oldSeedDir, "reports"), { recursive: true });
+  await mkdir(path.join(newSeedDir, "reports"), { recursive: true });
+
+  const sharedId = "20261110-11112222333344445555666677778888";
+  const retiredId = "20261110-99990000111122223333444455556666";
+  const operatorId = "20261110-aaaa1111bbbb2222cccc3333dddd4444";
+
+  const oldSharedBase = makeReport({
+    reportId: sharedId,
+    canonicalDomain: "corrected-sqlite.example",
+    scannedAt: "2026-11-10T10:00:00.000Z"
+  });
+  oldSharedBase.finalUrl = "https://corrected-sqlite.example/stale-v1";
+  const oldShared = serializePublicSeedReportV3(oldSharedBase);
+
+  const newSharedBase = structuredClone(oldSharedBase);
+  newSharedBase.finalUrl = "https://corrected-sqlite.example/corrected-v2";
+  const newShared = serializePublicSeedReportV3(newSharedBase);
+  const newSharedDigest = reportV3Digest(newShared.report);
+
+  const retiredSeed = serializePublicSeedReportV3(
+    makeReport({
+      reportId: retiredId,
+      canonicalDomain: "retired-sqlite.example",
+      scannedAt: "2026-11-10T09:00:00.000Z"
+    })
+  );
+
+  const operatorReport = serializePublicSeedReportV3(
+    makeReport({
+      reportId: operatorId,
+      canonicalDomain: "operator-published.example",
+      scannedAt: "2026-11-10T08:00:00.000Z"
+    })
+  );
+
+  await writeFile(path.join(oldSeedDir, "reports", `${sharedId}.json`), oldShared.serialized, "utf8");
+  await writeFile(path.join(oldSeedDir, "reports", `${retiredId}.json`), retiredSeed.serialized, "utf8");
+  await writeFile(path.join(newSeedDir, "reports", `${sharedId}.json`), newShared.serialized, "utf8");
+
+  const idxA = await openNodeSqliteReportIndex(path.join(dir, "container-a.sqlite"));
+  const idxB = await openNodeSqliteReportIndex(path.join(dir, "container-b.sqlite"));
+  const sharedR2 = createFsBlobStoreV3(path.join(dir, "shared-r2"));
+
+  try {
+    const writeManifest = async (
+      targetDir: string,
+      generatedAt: string,
+      items: Array<typeof oldShared>
+    ) => {
+      await writeFile(
+        path.join(targetDir, "manifest.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          generatedAt,
+          reports: items.map((item) => {
+            const counts = idxA.store.expectedChildRowCounts(item.report);
+            return {
+              reportId: item.report.reportId,
+              canonicalDomain: item.report.canonicalDomain,
+              scannedAt: item.report.scannedAt,
+              file: `reports/${item.report.reportId}.json`,
+              sha256: createHash("sha256").update(item.serialized, "utf8").digest("hex"),
+              bytes: Buffer.byteLength(item.serialized, "utf8"),
+              reportDigest: reportV3Digest(item.report),
+              entityCount: counts.entityCount,
+              beaconCount: counts.beaconCount
+            };
+          })
+        }),
+        "utf8"
+      );
+    };
+
+    await writeManifest(oldSeedDir, "2026-11-10T11:00:00.000Z", [oldShared, retiredSeed]);
+    await writeManifest(newSeedDir, "2026-11-12T11:00:00.000Z", [newShared]);
+
+    // 1. Older container A boots with oldSeedDir and hydrates its OWN local SQLite index.
+    await hydrateV3SeedCorpus(idxA.store, oldSeedDir, sharedR2);
+
+    // 2. Operator publishes a permanent corpus report directly to shared R2 + container A's index
+    //    (never belonged to either oldSeedDir or newSeedDir).
+    const opKey = await saveReportV3(sharedR2, operatorReport.report);
+    await idxA.store.indexReport(operatorReport.report, {
+      r2Key: opKey,
+      visibility: "corpus",
+      expiresAt: null
+    });
+
+    // 3. Newer container B boots with its own fresh SQLite index and newSeedDir (correcting sharedId
+    //    and retiring retiredId), sharing only sharedR2.
+    await hydrateV3SeedCorpus(idxB.store, newSeedDir, sharedR2);
+
+    // Container A's OWN SQLite index still holds the stale v1 digest for sharedId!
+    const staleMetaOnA = await idxA.store.getReportMeta(sharedId);
+    assert.equal(staleMetaOnA?.reportDigest, reportV3Digest(oldShared.report));
+
+    const ctxA = {
+      blobStore: createLayeredBlobStoreV3(sharedR2, createReadOnlySeedBlobStoreV3(oldSeedDir)),
+      reportIndex: idxA.store,
+      seedDir: oldSeedDir
+    };
+    const readAt = Date.parse("2026-11-13T00:00:00.000Z");
+
+    // (a) Reading sharedId through older container A's OWN SQLite index must serve the newer v2 bytes!
+    const correctedReadOnA = await loadServableReportV3(ctxA, sharedId, readAt);
+    assert.ok(correctedReadOnA, "corrected same-ID seed must remain readable through older container A");
+    assert.equal(reportV3Digest(correctedReadOnA.report), newSharedDigest);
+    assert.equal(correctedReadOnA.report.finalUrl, "https://corrected-sqlite.example/corrected-v2");
+
+    // (b) Reading the operator-published corpus report (never in either manifest) through container A must succeed (not 404)!
+    const operatorReadOnA = await loadServableReportV3(ctxA, operatorId, readAt);
+    assert.ok(operatorReadOnA, "operator-published corpus report must not 404 on older container A");
+    assert.equal(operatorReadOnA.visibility, "corpus");
+    assert.equal(operatorReadOnA.report.reportId, operatorId);
+    assert.equal(operatorReadOnA.report.canonicalDomain, "operator-published.example");
+
+    // (c) Reading the genuinely retired seed through container A must still return null (404).
+    const retiredReadOnA = await loadServableReportV3(ctxA, retiredId, readAt);
+    assert.equal(retiredReadOnA, null, "genuinely retired seed must still be unreadable on older container A");
+  } finally {
+    idxA.close();
+    idxB.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("F20: paused D1 retirement resuming after a newer generation reintroduces the report cannot delete its new child rows", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f20-d1-reintroduce-"));
+  const v1Dir = path.join(dir, "seed-v1");
+  const v2Dir = path.join(dir, "seed-v2");
+  const v3Dir = path.join(dir, "seed-v3");
+  await mkdir(path.join(v1Dir, "reports"), { recursive: true });
+  await mkdir(path.join(v2Dir, "reports"), { recursive: true });
+  await mkdir(path.join(v3Dir, "reports"), { recursive: true });
+
+  const reintroId = "20261120-abababababababababababababababab";
+  const anchorId = "20261120-cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+
+  const anchorSeed = serializePublicSeedReportV3(
+    makeReport({
+      reportId: anchorId,
+      canonicalDomain: "anchor-reintro.example",
+      scannedAt: "2026-11-20T09:00:00.000Z"
+    })
+  );
+
+  const v1Base = makeReport({
+    reportId: reintroId,
+    canonicalDomain: "reintroduced.example",
+    scannedAt: "2026-11-20T10:00:00.000Z"
+  });
+  v1Base.leadArm.network = [];
+  v1Base.leadArm.summary.topEntities = [
+    { entity: "OldTrackerV1", parentOrg: "OldCorpV1", category: "advertising", requests: 2, domains: 1 }
+  ];
+  v1Base.leadArm.beacons = [
+    {
+      platform: "OldBeaconV1",
+      product: "OldBeaconV1",
+      format: "generic",
+      endpointHost: "v1.tracker.example",
+      firstPartyEndpoint: false,
+      serverSideTagging: false,
+      events: ["page_view"],
+      scrollDepths: [],
+      consentModeSignals: [],
+      identifierCategories: [],
+      phases: ["passive-load"],
+      requests: 1,
+      complete: true
+    }
+  ];
+  const v1Seed = serializePublicSeedReportV3(v1Base);
+
+  const v3Base = structuredClone(v1Base);
+  v3Base.finalUrl = "https://reintroduced.example/v3";
+  v3Base.leadArm.summary.topEntities = [
+    { entity: "ReintroducedTrackerV3", parentOrg: "ReintroducedCorp", category: "analytics", requests: 6, domains: 2 }
+  ];
+  v3Base.leadArm.beacons = [
+    {
+      platform: "Google Analytics 4",
+      product: "GA4",
+      format: "ga4",
+      endpointHost: "www.google-analytics.com",
+      firstPartyEndpoint: false,
+      serverSideTagging: false,
+      events: ["page_view"],
+      scrollDepths: [],
+      consentModeSignals: [],
+      identifierCategories: [],
+      phases: ["passive-load"],
+      requests: 4,
+      complete: true
+    }
+  ];
+  const v3Seed = serializePublicSeedReportV3(v3Base);
+  const v3Digest = reportV3Digest(v3Seed.report);
+
+  await writeFile(path.join(v1Dir, "reports", `${anchorId}.json`), anchorSeed.serialized, "utf8");
+  await writeFile(path.join(v1Dir, "reports", `${reintroId}.json`), v1Seed.serialized, "utf8");
+  await writeFile(path.join(v2Dir, "reports", `${anchorId}.json`), anchorSeed.serialized, "utf8");
+  await writeFile(path.join(v3Dir, "reports", `${anchorId}.json`), anchorSeed.serialized, "utf8");
+  await writeFile(path.join(v3Dir, "reports", `${reintroId}.json`), v3Seed.serialized, "utf8");
+
+  const sharedSqlite = new DatabaseSync(":memory:");
+  const sharedR2 = createFsBlobStoreV3(path.join(dir, "shared-r2"));
+
+  let markV2Paused!: () => void;
+  let releaseV2!: () => void;
+  const v2Paused = new Promise<void>((resolve) => {
+    markV2Paused = resolve;
+  });
+  const v2Gate = new Promise<void>((resolve) => {
+    releaseV2 = resolve;
+  });
+  let pausedOnce = false;
+
+  const makeSharedD1 = (pauseBeforeEntityDelete: boolean) =>
+    new D1ReportIndexStoreV3({
+      supportsTransactions: false,
+      exec: (sql) => {
+        sharedSqlite.exec(sql);
+      },
+      run: async (sql, params = []) => {
+        if (pauseBeforeEntityDelete && !pausedOnce && sql.includes("DELETE FROM report_entities")) {
+          pausedOnce = true;
+          markV2Paused();
+          await v2Gate;
+        }
+        const r = sharedSqlite.prepare(sql).run(...(params as (string | number | null | Uint8Array)[]));
+        return { changes: Number(r.changes ?? 0) };
+      },
+      all: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T[] =>
+        sharedSqlite.prepare(sql).all(...(params as (string | number | null | Uint8Array)[])) as T[],
+      first: <T = Record<string, unknown>>(sql: string, params: readonly unknown[] = []): T | null =>
+        (sharedSqlite.prepare(sql).get(...(params as (string | number | null | Uint8Array)[])) as T | undefined) ?? null
+    });
+
+  const d1V1 = makeSharedD1(false);
+  const d1V2 = makeSharedD1(true);
+  const d1V3 = makeSharedD1(false);
+
+  try {
+    await d1V1.init();
+    const writeManifest = async (targetDir: string, generatedAt: string, items: Array<typeof anchorSeed>) => {
+      await writeFile(
+        path.join(targetDir, "manifest.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          generatedAt,
+          reports: items.map((item) => {
+            const counts = d1V1.expectedChildRowCounts(item.report);
+            return {
+              reportId: item.report.reportId,
+              canonicalDomain: item.report.canonicalDomain,
+              scannedAt: item.report.scannedAt,
+              file: `reports/${item.report.reportId}.json`,
+              sha256: createHash("sha256").update(item.serialized, "utf8").digest("hex"),
+              bytes: Buffer.byteLength(item.serialized, "utf8"),
+              reportDigest: reportV3Digest(item.report),
+              entityCount: counts.entityCount,
+              beaconCount: counts.beaconCount
+            };
+          })
+        }),
+        "utf8"
+      );
+    };
+
+    await writeManifest(v1Dir, "2026-11-20T11:00:00.000Z", [anchorSeed, v1Seed]);
+    await writeManifest(v2Dir, "2026-11-21T11:00:00.000Z", [anchorSeed]);
+    await writeManifest(v3Dir, "2026-11-22T11:00:00.000Z", [anchorSeed, v3Seed]);
+
+    // 1. V1 hydrates both anchorId and reintroId.
+    await hydrateV3SeedCorpus(d1V1, v1Dir, sharedR2);
+
+    // 2. V2 retires reintroId through the normal hydration retirement path and pauses
+    //    after deleting the V1 parent row, right before deleting report_entities.
+    const v2Run = hydrateV3SeedCorpus(d1V2, v2Dir, sharedR2);
+    await v2Paused;
+
+    // 3. While V2 is paused mid-retirement, V3 advances the watermark and reintroduces reintroId.
+    const v3Res = await hydrateV3SeedCorpus(d1V3, v3Dir, sharedR2);
+    assert.equal(v3Res.hydrated, 1);
+
+    // 4. Resume paused V2 retirement; its fenced child-table DELETEs must NOT wipe V3's child rows!
+    releaseV2();
+    await v2Run;
+
+    const meta = await d1V3.getReportMeta(reintroId);
+    assert.ok(meta, "reintroduced V3 report row must remain intact");
+    assert.equal(meta.reportDigest, v3Digest);
+    assert.equal(meta.finalUrl, "https://reintroduced.example/v3");
+
+    const entityRows = (
+      sharedSqlite
+        .prepare(`SELECT entity, request_count FROM report_entities WHERE report_id = ?`)
+        .all(reintroId) as Array<{ entity: string; request_count: number }>
+    ).map((r) => ({ entity: r.entity, request_count: r.request_count }));
+    const beaconRows = (
+      sharedSqlite
+        .prepare(`SELECT platform, endpoint_host FROM report_beacons WHERE report_id = ?`)
+        .all(reintroId) as Array<{ platform: string; endpoint_host: string }>
+    ).map((r) => ({ platform: r.platform, endpoint_host: r.endpoint_host }));
+    assert.deepEqual(entityRows, [{ entity: "ReintroducedTrackerV3", request_count: 6 }]);
+    assert.deepEqual(beaconRows, [{ platform: "Google Analytics 4", endpoint_host: "www.google-analytics.com" }]);
+
+    const served = await loadServableReportV3(
+      {
+        blobStore: createLayeredBlobStoreV3(sharedR2, createReadOnlySeedBlobStoreV3(v3Dir)),
+        reportIndex: d1V3,
+        seedDir: v3Dir
+      },
+      reintroId,
+      Date.parse("2026-11-23T00:00:00.000Z")
+    );
+    assert.ok(served);
+    assert.equal(reportV3Digest(served.report), v3Digest);
+    assert.equal(served.report.finalUrl, "https://reintroduced.example/v3");
   } finally {
     sharedSqlite.close();
     await rm(dir, { recursive: true, force: true });

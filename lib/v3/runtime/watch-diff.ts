@@ -403,17 +403,33 @@ export function evaluateDiffComparabilityV3(
     isTypingTestWithheldV3(previous.provenance.scannerVersion) ||
     isTypingTestWithheldV3(current.provenance.scannerVersion);
 
+  const hasCacheDisableFailure = (arm: ScanArmV3): boolean =>
+    Object.values(arm.probes).some((probe) => probe?.reason === "cache-disable-failed");
+  const cacheParityReasons: string[] = [];
+  if (hasCacheDisableFailure(prevArm)) {
+    cacheParityReasons.push(
+      "Insufficient evidence: browser HTTP cache parity could not be enforced in the baseline visit."
+    );
+  }
+  if (hasCacheDisableFailure(currArm)) {
+    cacheParityReasons.push(
+      "Insufficient evidence: browser HTTP cache parity could not be enforced in the current visit."
+    );
+  }
+
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {
     keystrokes: typingWithheld
       ? [olderConsentAndTypingReason]
-      : [...shieldsBlockingModeReasons, ...evaluateKeystrokeComparability(prevArm, currArm)],
+      : [...cacheParityReasons, ...shieldsBlockingModeReasons, ...evaluateKeystrokeComparability(prevArm, currArm)],
     cname: [
+      ...cacheParityReasons,
       ...(filterListsChangedReason ? [filterListsChangedReason] : []),
       ...listUnavailableReasons,
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
       ...evaluateProbePair("CNAME uncloaking", prevArm.probes.cname, currArm.probes.cname)
     ],
     beacons: [
+      ...cacheParityReasons,
       ...shieldsBlockingModeReasons,
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
@@ -423,12 +439,14 @@ export function evaluateDiffComparabilityV3(
     fingerprinting: olderScannerReason
       ? [olderScannerReason]
       : [
+          ...cacheParityReasons,
           ...shieldsBlockingModeReasons,
           ...evaluateProbePair("fingerprinting", prevArm.probes.fingerprinting, currArm.probes.fingerprinting)
         ],
     consent: olderConsentVerification
       ? [olderConsentAndTypingReason]
       : [
+        ...cacheParityReasons,
         ...shieldsBlockingModeReasons,
         ...evaluateProbePair("consent", prevArm.probes.consent, currArm.probes.consent),
         ...(isConsentClickTimeUnavailableV3(prevArm.consent)
@@ -443,6 +461,7 @@ export function evaluateDiffComparabilityV3(
           : [])
       ],
     network: [
+      ...cacheParityReasons,
       ...shieldsBlockingModeReasons,
       ...(unverifiedNetworkRuleDriftReason ? [unverifiedNetworkRuleDriftReason] : []),
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
@@ -450,12 +469,14 @@ export function evaluateDiffComparabilityV3(
       ...evaluateProbePair("network", prevArm.probes.network, currArm.probes.network)
     ],
     cookies: [
+      ...cacheParityReasons,
       ...shieldsBlockingModeReasons,
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
       ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
       ...evaluateProbePair("cookies", prevArm.probes.cookies, currArm.probes.cookies)
     ],
     entities: [
+      ...cacheParityReasons,
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
       ...shieldsListEntitiesReasons,
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),
@@ -464,6 +485,7 @@ export function evaluateDiffComparabilityV3(
       ...evaluateProbePair("CNAME uncloaking (required for cloaked entity attribution)", prevArm.probes.cname, currArm.probes.cname)
     ],
     policy: [
+      ...cacheParityReasons,
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
       ...shieldsListEntitiesReasons,
       ...(scrollMismatchReason ? [scrollMismatchReason] : []),

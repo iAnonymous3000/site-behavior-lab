@@ -1646,6 +1646,135 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     assert.equal(pickerOk.opened?.kind, "v3");
     assert.equal(pickerOk.opened?.kind === "v3" ? pickerOk.opened.report.reportId : "", exactReport.reportId);
 
+    // (e) Open -> download -> reopen round-trip on an exact 33,554,432-byte v3 file whose
+    //     highlights array starts empty and expands past 32 MiB when `toPublicScanReportV3`
+    //     regenerates highlights: downloading must stay <= 32 MiB and reopen cleanly!
+    const exactNoHighlights = structuredClone(nearLimit);
+    exactNoHighlights.highlights = [];
+    const noHlBytes = Buffer.byteLength(JSON.stringify(exactNoHighlights), "utf8");
+    const noHlPad = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - noHlBytes;
+    assert.ok(noHlPad > 16);
+    exactNoHighlights.leadArm.network[0].url = `${exactNoHighlights.leadArm.network[0].url}&hlp=${"b".repeat(noHlPad - 5)}`;
+    const exactNoHlJson = JSON.stringify(exactNoHighlights);
+    assert.equal(Buffer.byteLength(exactNoHlJson, "utf8"), BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
+    assert.deepEqual(validateScanReportV3(exactNoHighlights), []);
+
+    // Open through real picker (runs toPublicScanReportV3 which regenerates highlights -> >32 MiB in memory).
+    const openedRoundtrip1 = await triggerRealPicker(
+      new File([exactNoHlJson], "exact-no-highlights.v3.json", { type: "application/json" })
+    );
+    assert.equal(openedRoundtrip1.errorMessage, null);
+    assert.equal(openedRoundtrip1.opened?.kind, "v3");
+    const projectedAfterOpen = openedRoundtrip1.opened!.kind === "v3" ? openedRoundtrip1.opened!.report : null;
+    assert.ok(projectedAfterOpen);
+    assert.ok(projectedAfterOpen.highlights.length > 0, "projection must regenerate highlights on open");
+    assert.ok(
+      Buffer.byteLength(JSON.stringify(projectedAfterOpen), "utf8") > BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
+      "regenerated highlights must push projected JSON past 32 MiB to exercise download ceiling protection"
+    );
+
+    // Download via serializeV3ReportForDownload -> stays <= 32 MiB and schema-valid.
+    const exportedJson = serializeV3ReportForDownload(projectedAfterOpen);
+    const exportedBytes = Buffer.byteLength(exportedJson, "utf8");
+    assert.ok(
+      exportedBytes <= BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
+      `open -> download must stay <= 32 MiB (got ${exportedBytes} bytes)`
+    );
+    assert.deepEqual(validateScanReportV3(JSON.parse(exportedJson)), []);
+
+    // Reopen the downloaded file through the real picker -> succeeds with regenerated highlights!
+    const reopenedRoundtrip2 = await triggerRealPicker(
+      new File([exportedJson], "reexported.v3.json", { type: "application/json" })
+    );
+    assert.equal(reopenedRoundtrip2.errorMessage, null, `reopen after download failed: ${reopenedRoundtrip2.errorMessage}`);
+    assert.equal(reopenedRoundtrip2.opened?.kind, "v3");
+    assert.equal(reopenedRoundtrip2.opened?.kind === "v3" ? reopenedRoundtrip2.opened.report.reportId : "", exactNoHighlights.reportId);
+    assert.ok(
+      reopenedRoundtrip2.opened?.kind === "v3" && reopenedRoundtrip2.opened.report.highlights.length > 0,
+      "reopened report must regenerate highlights cleanly"
+    );
+
+    // (f) Exact 33,554,432-byte file where `toPublicScanReportV3` expands BOTH highlights
+    //     AND non-highlight fields (`0` -> `null` across 8 comparison deltas = +24 B) more than
+    //     dropping a legacy consent field (-21 B), forcing fallback to legacy-stripped `sourceReport`.
+    const exactWithDeltaExpansion = structuredClone(nearLimit);
+    exactWithDeltaExpansion.highlights = [];
+    const compArm1 = structuredClone(exactWithDeltaExpansion.leadArm);
+    compArm1.armId = "gpc-on";
+    const compArm2 = structuredClone(exactWithDeltaExpansion.leadArm);
+    compArm2.armId = "shields-standard";
+    for (const arm of [exactWithDeltaExpansion.leadArm, compArm1, compArm2]) {
+      arm.probes.cookies = { status: "unavailable", reason: "not-tested" };
+      arm.probes.beacons = { status: "unavailable", reason: "not-tested" };
+      arm.probes.fingerprinting = { status: "unavailable", reason: "not-tested" };
+      arm.probes.keystrokes = { status: "unavailable", reason: "not-tested" };
+    }
+    exactWithDeltaExpansion.comparisonArms = [compArm1, compArm2];
+    exactWithDeltaExpansion.comparisons = [
+      {
+        baselineArmId: exactWithDeltaExpansion.leadArm.armId,
+        variantArmId: "gpc-on",
+        axis: "gpc",
+        requestsDelta: 0,
+        thirdPartyRequestsDelta: 0,
+        thirdPartyDomainsDelta: 0,
+        cookiesDelta: 0,
+        beaconsDelta: 0,
+        fingerprintKindsDelta: 0,
+        keystrokeLeaksDelta: 0,
+        entitiesRemoved: [],
+        entitiesAdded: [],
+        shieldsBlockedCount: 0
+      },
+      {
+        baselineArmId: exactWithDeltaExpansion.leadArm.armId,
+        variantArmId: "shields-standard",
+        axis: "shields-standard",
+        requestsDelta: 0,
+        thirdPartyRequestsDelta: 0,
+        thirdPartyDomainsDelta: 0,
+        cookiesDelta: 0,
+        beaconsDelta: 0,
+        fingerprintKindsDelta: 0,
+        keystrokeLeaksDelta: 0,
+        entitiesRemoved: [],
+        entitiesAdded: [],
+        shieldsBlockedCount: 0
+      }
+    ];
+    (exactWithDeltaExpansion.leadArm.consent.banner as unknown as Record<string, unknown>).darkPatternScore = 7;
+    const deltaBaseBytes = Buffer.byteLength(JSON.stringify(exactWithDeltaExpansion), "utf8");
+    const deltaPad = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - deltaBaseBytes;
+    assert.ok(deltaPad > 16);
+    exactWithDeltaExpansion.leadArm.network[0].url = `${exactWithDeltaExpansion.leadArm.network[0].url}&dp=${"c".repeat(deltaPad - 4)}`;
+    const exactDeltaRaw = JSON.stringify(exactWithDeltaExpansion);
+    assert.equal(Buffer.byteLength(exactDeltaRaw, "utf8"), BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
+    const projectedDelta = toPublicScanReportV3(exactWithDeltaExpansion);
+    assert.equal(projectedDelta.comparisons[0].keystrokeLeaksDelta, null);
+    assert.ok(
+      Buffer.byteLength(JSON.stringify({ ...projectedDelta, highlights: [] }), "utf8") >
+        BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
+      "even without highlights, projected report must exceed 32 MiB to exercise sourceReport fallback"
+    );
+    const exportedDeltaJson = serializeV3ReportForDownload(
+      projectedDelta,
+      BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
+      exactWithDeltaExpansion
+    );
+    assert.ok(
+      Buffer.byteLength(exportedDeltaJson, "utf8") <= BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
+      `open -> download with delta expansion must stay <= 32 MiB (got ${Buffer.byteLength(exportedDeltaJson, "utf8")} B)`
+    );
+    const parsedExportedDelta = JSON.parse(exportedDeltaJson) as ScanReportV3;
+    assert.deepEqual(validateScanReportV3(parsedExportedDelta), []);
+    assert.equal("darkPatternScore" in (parsedExportedDelta.leadArm.consent.banner as unknown as Record<string, unknown>), false);
+    const reopenedDelta = await triggerRealPicker(
+      new File([exportedDeltaJson], "reexported-delta.v3.json", { type: "application/json" })
+    );
+    assert.equal(reopenedDelta.errorMessage, null, `reopen after delta-expansion download failed: ${reopenedDelta.errorMessage}`);
+    assert.equal(reopenedDelta.opened?.kind, "v3");
+    assert.equal(reopenedDelta.opened?.kind === "v3" ? reopenedDelta.opened.report.comparisons[0].keystrokeLeaksDelta : 0, null);
+
     // 1 byte over 32 MiB must be rejected cleanly by the real ReportUploadButton picker before onUploadReport runs.
     const overFile = new File([cliBytes, " "], "over-limit.v3.json", { type: "application/json" });
     assert.equal(overFile.size, BROWSER_V3_SCAN_RESPONSE_MAX_BYTES + 1);

@@ -192,7 +192,7 @@ export function ReportViewV3({
   function downloadLocalJson() {
     if (typeof window === "undefined") return;
     const safeDomain = report.canonicalDomain.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80);
-    const blob = new Blob([serializeV3ReportForDownload(report)], {
+    const blob = new Blob([serializeV3ReportForDownload(report, undefined, rawReport)], {
       type: "application/json;charset=utf-8"
     });
     const url = URL.createObjectURL(blob);

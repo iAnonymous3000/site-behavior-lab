@@ -224,6 +224,25 @@ function extractAllArmEntitiesInternalV3(input: {
     .sort((a, b) => b.requests - a.requests || a.entity.localeCompare(b.entity));
 }
 
+export type ArmEntityWithOwnershipV3 = ArmEntityRollupV3 & {
+  identifiedParentOrg: boolean;
+};
+
+/**
+ * Extract the COMPLETE deduplicated entity list for a scan arm together with
+ * whether each entity's `parentOrg` represents an identified corporate owner
+ * (as opposed to a domain placeholder from filter-list matching or a list-only
+ * CNAME target).
+ */
+export function extractAllArmEntitiesWithOwnershipV3(input: {
+  network: readonly NetworkRequestV3[];
+  cnameCloaks: readonly CnameCloakV3[];
+  firstPartyDomain?: string | null;
+  excludeListAttributed?: boolean;
+}): ArmEntityWithOwnershipV3[] {
+  return extractAllArmEntitiesInternalV3(input);
+}
+
 /**
  * Extract the COMPLETE deduplicated entity list for a scan arm (including
  * CNAME-uncloaked trackers and third-party redirect hops, deduplicated so an
@@ -436,6 +455,10 @@ export function recomputeContactedNetworkCountsV3(
   };
 }
 
+function armHasCacheDisableFailureV3(arm: ScanArmV3): boolean {
+  return Object.values(arm.probes).some((probe) => probe?.reason === "cache-disable-failed");
+}
+
 /** Per-family comparability gates for arm-to-arm comparison deltas. */
 export function areArmComparisonFamiliesComparableV3(
   baseline: ScanArmV3,
@@ -446,6 +469,9 @@ export function areArmComparisonFamiliesComparableV3(
   fingerprinting: boolean;
   keystrokes: boolean;
 } {
+  if (armHasCacheDisableFailureV3(baseline) || armHasCacheDisableFailureV3(variant)) {
+    return { cookies: false, beacons: false, fingerprinting: false, keystrokes: false };
+  }
   const cookies =
     baseline.probes.cookies.status === "complete" &&
     variant.probes.cookies.status === "complete";
@@ -616,6 +642,7 @@ export function formatArmProbeCountV3(
 export function canCompareArmsV3(baseline: ScanArmV3, variant: ScanArmV3): boolean {
   if (baseline.loadOutcome !== "ok" || variant.loadOutcome !== "ok") return false;
   if (baseline.probes.network.status !== "complete" || variant.probes.network.status !== "complete") return false;
+  if (armHasCacheDisableFailureV3(baseline) || armHasCacheDisableFailureV3(variant)) return false;
   if (baseline.conditions.consentMode !== "observe" && !baseline.consent.interaction.clicked) return false;
   if (variant.conditions.consentMode !== "observe" && !variant.consent.interaction.clicked) return false;
   return true;

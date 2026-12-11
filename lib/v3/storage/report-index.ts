@@ -16,7 +16,7 @@ import { reportV3Digest } from "../redaction";
 import {
   countIdentifiedParentOrgsV3,
   countThirdPartyTrackingRequestsV3,
-  extractAllArmEntitiesV3
+  extractAllArmEntitiesWithOwnershipV3
 } from "../scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
@@ -175,6 +175,96 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     expires_at TEXT NOT NULL
   )`
 ];
+
+export const REQUIRED_V3_INDEX_SCHEMA: Readonly<Record<string, readonly string[]>> = {
+  reports: [
+    "report_id",
+    "canonical_domain",
+    "final_url",
+    "scanned_at",
+    "visibility",
+    "egress_region",
+    "device",
+    "load_outcome",
+    "http_status",
+    "total_requests",
+    "third_party_requests",
+    "third_party_domains",
+    "tracking_requests",
+    "shields_blocked_standard",
+    "shields_blocked_aggressive",
+    "distinct_entities",
+    "distinct_parent_orgs",
+    "cookies_total",
+    "third_party_cookies",
+    "long_lived_cookies",
+    "partitioned_cookies",
+    "storage_keys_total",
+    "websockets_total",
+    "service_workers_total",
+    "beacon_platforms",
+    "server_side_tagging_endpoints",
+    "cname_cloaks_count",
+    "fingerprint_kinds_count",
+    "keystroke_leaks_count",
+    "keystroke_fields_typed",
+    "network_probe_status",
+    "cookies_probe_status",
+    "adblock_lists_probe_status",
+    "keystroke_probe_status",
+    "cname_probe_status",
+    "derived_counts_version",
+    "typing_counts_version",
+    "r2_key",
+    "report_digest",
+    "expires_at"
+  ],
+  report_entities: [
+    "report_id",
+    "canonical_domain",
+    "scanned_at",
+    "entity",
+    "parent_org",
+    "category",
+    "request_count",
+    "domain_count"
+  ],
+  report_beacons: [
+    "report_id",
+    "canonical_domain",
+    "platform",
+    "format",
+    "endpoint_host",
+    "server_side_tagging",
+    "has_identifiers",
+    "request_count"
+  ],
+  index_meta: ["key", "value"],
+  expired_corpus_reports: ["report_id", "expires_at"]
+};
+
+/**
+ * Return every missing table or `table.column` required by the v3 scan
+ * persistence and corpus query paths.
+ */
+export function findMissingV3IndexSchemaItems(
+  presentColumnsByTable: ReadonlyMap<string, ReadonlySet<string>>
+): string[] {
+  const missing: string[] = [];
+  for (const [table, columns] of Object.entries(REQUIRED_V3_INDEX_SCHEMA)) {
+    const presentCols = presentColumnsByTable.get(table);
+    if (!presentCols) {
+      missing.push(table);
+      continue;
+    }
+    for (const col of columns) {
+      if (!presentCols.has(col)) {
+        missing.push(`${table}.${col}`);
+      }
+    }
+  }
+  return missing;
+}
 
 // Rows that have not expired and have finished committing all child rows
 // (live while expires_at is later than now and report_digest is neither empty
@@ -347,8 +437,27 @@ export class D1ReportIndexStoreV3 {
         [reportId, normalizedIso]
       );
       if (deleted.changes < 1) return false;
-      await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
-      await this.db.run(`DELETE FROM report_beacons WHERE report_id = ?`, [reportId]);
+      // Fence child-table deletes against both a newer manifest watermark AND a
+      // reintroduced parent row so a paused D1 retirement can never wipe child
+      // rows written by a newer generation that reintroduced this reportId.
+      await this.db.run(
+        `DELETE FROM report_entities
+         WHERE report_id = ?
+           AND NOT EXISTS (SELECT 1 FROM reports WHERE report_id = ?)
+           AND NOT EXISTS (
+             SELECT 1 FROM index_meta WHERE key = 'seed_manifest_generated_at' AND value > ?
+           )`,
+        [reportId, reportId, normalizedIso]
+      );
+      await this.db.run(
+        `DELETE FROM report_beacons
+         WHERE report_id = ?
+           AND NOT EXISTS (SELECT 1 FROM reports WHERE report_id = ?)
+           AND NOT EXISTS (
+             SELECT 1 FROM index_meta WHERE key = 'seed_manifest_generated_at' AND value > ?
+           )`,
+        [reportId, reportId, normalizedIso]
+      );
       return true;
     });
   }
@@ -399,15 +508,24 @@ export class D1ReportIndexStoreV3 {
         : s.distinctParentOrgs;
     const entitiesToIndex =
       report.leadArm.network.length > 0
-        ? extractAllArmEntitiesV3({
+        ? extractAllArmEntitiesWithOwnershipV3({
             network: report.leadArm.network,
             cnameCloaks: trackingCnameCloaks,
             firstPartyDomain: siteDomain
           })
-        : s.topEntities;
+        : s.topEntities.map((ent) => ({
+            ...ent,
+            identifiedParentOrg: !(
+              ent.parentOrg.trim().toLowerCase() === ent.entity.trim().toLowerCase() &&
+              ent.parentOrg.includes(".")
+            )
+          }));
 
     // Last-wins deduplication matching the PRIMARY KEY constraints so expected
     // child-row counts and comparisons match what INSERT OR REPLACE stores.
+    // Entities without an identified corporate owner store `parent_org = ''`
+    // so they remain searchable as entities while never appearing in parent-org
+    // rankings or parent-org filters.
     const entityByPk = new Map<
       string,
       {
@@ -425,7 +543,7 @@ export class D1ReportIndexStoreV3 {
         canonical_domain: canonicalLower,
         scanned_at: report.scannedAt,
         entity: ent.entity,
-        parent_org: ent.parentOrg,
+        parent_org: ent.identifiedParentOrg ? ent.parentOrg : "",
         category: ent.category,
         request_count: ent.requests,
         domain_count: ent.domains
@@ -798,7 +916,7 @@ export class D1ReportIndexStoreV3 {
           canonicalLower,
           report.scannedAt,
           ent.entity,
-          ent.parentOrg,
+          ent.identifiedParentOrg ? ent.parentOrg : "",
           ent.category,
           ent.requests,
           ent.domains
@@ -1103,7 +1221,7 @@ export class D1ReportIndexStoreV3 {
       params.push(filters.entity);
     }
     if (filters.parentOrg) {
-      clauses.push(`EXISTS (SELECT 1 FROM report_entities e WHERE e.report_id = r.report_id AND lower(e.parent_org) = lower(?))`);
+      clauses.push(`EXISTS (SELECT 1 FROM report_entities e WHERE e.report_id = r.report_id AND e.parent_org != '' AND lower(e.parent_org) = lower(?))`);
       params.push(filters.parentOrg);
     }
     if (filters.category) {
@@ -1224,7 +1342,7 @@ export class D1ReportIndexStoreV3 {
            WHERE r2.canonical_domain = r.canonical_domain AND r2.visibility IN ('public', 'corpus')
            ORDER BY CASE WHEN r2.visibility = 'corpus' THEN 0 ELSE 1 END, r2.scanned_at DESC, r2.report_id DESC LIMIT 1
          )
-         AND (lower(e.entity) = lower(?) OR lower(e.parent_org) = lower(?))`,
+         AND (lower(e.entity) = lower(?) OR (e.parent_org != '' AND lower(e.parent_org) = lower(?)))`,
       [nowIso, trimmed, trimmed]
     );
     const totalSites = Number(matchedCountRow?.cnt ?? 0);
@@ -1362,6 +1480,7 @@ export class D1ReportIndexStoreV3 {
        SELECT e.parent_org, COUNT(DISTINCT e.canonical_domain) AS site_count
        FROM report_entities e
        JOIN latest l ON l.report_id = e.report_id
+       WHERE e.parent_org != ''
        GROUP BY e.parent_org
        ORDER BY site_count DESC, e.parent_org ASC
        LIMIT 12`,

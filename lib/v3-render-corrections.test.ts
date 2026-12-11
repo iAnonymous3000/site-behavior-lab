@@ -3528,7 +3528,11 @@ test("derived counts drift guard pins CNAME, sGTM, FP, and tracking counts for D
       // v3.2 stepped DERIVED_COUNTS_VERSION_V3 for F03/F10 so upgraded existing
       // installations re-index distinct_parent_orgs (identified corporate owners
       // only) and cname_probe_status while keeping the 4 legacy counters unchanged.
-      "v3.2": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130"
+      "v3.2": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130",
+      // v3.3 stepped DERIVED_COUNTS_VERSION_V3 for F03 so upgraded existing
+      // installations re-index report_entities.parent_org to exclude
+      // non-identified domain placeholders while keeping all 4 legacy counters unchanged.
+      "v3.3": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130"
     };
     assert.equal(
       actualSha256,
@@ -6364,6 +6368,7 @@ test("corpus sGTM/CNAME KPI card explains current-rule denominator in plain pros
     sitesWithKeystrokeProbeExercised: 2,
     sitesWithKeystrokePartialCapture: 0,
     derivedCountsCurrentSites: 2,
+    measuredCnameSites: 2,
     medianThirdPartyDomains: 4,
     sitesWithKeystrokeLeaks: 0,
     sitesWithCnameCloaks: 1,

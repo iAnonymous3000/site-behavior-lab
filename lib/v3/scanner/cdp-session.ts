@@ -169,6 +169,8 @@ type MutableRequest = {
   rawContentEncoding: string | null;
   blockedByRoute: boolean;
   fromServiceWorker: boolean;
+  fromPageTarget: boolean;
+  sawNetworkDispatch: boolean;
 };
 
 type MutableWebSocket = {
@@ -927,7 +929,9 @@ export class CdpSessionCollectorV3 {
       rawContentType: headers["content-type"] ?? null,
       rawContentEncoding: headers["content-encoding"] ?? null,
       blockedByRoute: false,
-      fromServiceWorker: false
+      fromServiceWorker: false,
+      fromPageTarget: !workerType,
+      sawNetworkDispatch: false
     };
 
     this.requestsByCdpId.set(requestId, record);
@@ -938,6 +942,7 @@ export class CdpSessionCollectorV3 {
   private onRequestExtraInfo(params: Record<string, unknown>): void {
     const entry = this.requestsByCdpId.get(String(params.requestId ?? ""));
     if (!entry) return;
+    entry.sawNetworkDispatch = true;
     const headers = normalizeHeaderMap(params.headers);
     entry.requestHeaders = {
       ...entry.requestHeaders,
@@ -968,6 +973,8 @@ export class CdpSessionCollectorV3 {
         }
       }
       if (bestSw) bestSw.interceptedRequests += 1;
+    } else {
+      entry.sawNetworkDispatch = true;
     }
     const headers = normalizeHeaderMap(resp.headers);
     entry.responseHeaders = {
@@ -979,6 +986,7 @@ export class CdpSessionCollectorV3 {
   private onResponseExtraInfo(params: Record<string, unknown>): void {
     const entry = this.requestsByCdpId.get(String(params.requestId ?? ""));
     if (!entry) return;
+    entry.sawNetworkDispatch = true;
     const headers = normalizeHeaderMap(params.headers);
     const merged = extractAllowlistedResponseHeaders(headers);
     if (typeof headers["set-cookie"] === "string" && headers["set-cookie"].length > 0) {
@@ -1127,10 +1135,28 @@ export class CdpSessionCollectorV3 {
     }
   }
 
+  /**
+   * True when a page-level request is still unresolved at scan end while a
+   * Service Worker is active and Chromium never emitted a wire-dispatch signal
+   * (`Network.requestWillBeSentExtraInfo`, non-SW `responseReceived`, or
+   * redirect hop). Such a request may be held locally by the Service Worker
+   * and must not be reported as a confirmed network contact or typing recipient;
+   * any request the Service Worker actually forwards upstream is captured on
+   * the Service Worker's own target (`fromPageTarget: false`).
+   */
+  private isUnconfirmedServiceWorkerInterception(entry: MutableRequest): boolean {
+    if (entry.fromServiceWorker) return true;
+    if (!entry.fromPageTarget) return false;
+    if (entry.completed || entry.status !== null) return false;
+    if (entry.sawNetworkDispatch) return false;
+    if (entry.redirectChain.length > 0) return false;
+    return this.getObservedServiceWorkerCount() > 0;
+  }
+
   /** Produce finalized NetworkRequestV3[] with Shields BlockerResult + Entity attribution. */
   buildNetworkRequests(sourcePageUrl: string): NetworkRequestV3[] {
     return this.orderedRequests
-      .filter((entry) => !entry.preconnectionFailed)
+      .filter((entry) => !entry.preconnectionFailed && (entry.fromServiceWorker || !this.isUnconfirmedServiceWorkerInterception(entry)))
       .map((entry) => {
       const subFrame = Boolean(this.mainFrameId && entry.initiator?.frameId && entry.initiator.frameId !== this.mainFrameId);
       const adblockType = mapRequestType(entry.resourceType, { subFrame });
@@ -1205,7 +1231,7 @@ export class CdpSessionCollectorV3 {
       .filter(
         (entry) =>
           !entry.preconnectionFailed &&
-          !entry.fromServiceWorker &&
+          !this.isUnconfirmedServiceWorkerInterception(entry) &&
           !entry.rolledBackBeaconHop &&
           !(this.shieldsMode !== "off" && entry.blockedByRoute)
       )
@@ -1226,7 +1252,7 @@ export class CdpSessionCollectorV3 {
       .filter(
         (entry) =>
           !entry.preconnectionFailed &&
-          !entry.fromServiceWorker &&
+          !this.isUnconfirmedServiceWorkerInterception(entry) &&
           !entry.rolledBackKeystrokeHop &&
           !(this.shieldsMode !== "off" && entry.blockedByRoute)
       )

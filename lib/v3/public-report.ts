@@ -299,15 +299,62 @@ export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
   };
 }
 
+const REMOVED_LEGACY_BANNER_KEYS_V3 = [
+  "darkPatternScore",
+  "darkPatternFlags",
+  "clicksToAccept",
+  "clicksToReject"
+] as const;
+
+function stripLegacyBannerFieldsOnly(banner: ConsentBannerAuditV3): ConsentBannerAuditV3 {
+  const copy = { ...(banner as unknown as Record<string, unknown>) };
+  for (const key of REMOVED_LEGACY_BANNER_KEYS_V3) {
+    delete copy[key];
+  }
+  return copy as unknown as ConsentBannerAuditV3;
+}
+
+function stripLegacyArmFieldsOnly(arm: ScanArmV3): ScanArmV3 {
+  return {
+    ...arm,
+    consent: {
+      ...arm.consent,
+      banner: stripLegacyBannerFieldsOnly(arm.consent.banner)
+    }
+  };
+}
+
+function stripLegacyComparisonFieldsOnly(delta: ComparisonDeltaV3): ComparisonDeltaV3 {
+  const copy = { ...(delta as unknown as Record<string, unknown>) };
+  delete copy.darkPatternScoreDelta;
+  return copy as unknown as ComparisonDeltaV3;
+}
+
+function stripLegacyConsentFieldsOnly(report: ScanReportV3): ScanReportV3 {
+  return {
+    ...report,
+    leadArm: stripLegacyArmFieldsOnly(report.leadArm),
+    comparisonArms: report.comparisonArms.map(stripLegacyArmFieldsOnly),
+    comparisons: report.comparisons.map(stripLegacyComparisonFieldsOnly)
+  };
+}
+
 /**
  * Serialize a `ScanReportV3` for local browser JSON download. Pretty-prints
  * when the resulting UTF-8 bytes stay within the browser's reopen ceiling
- * (`BROWSER_V3_SCAN_RESPONSE_MAX_BYTES`), and falls back to compact JSON when
- * pretty-printing would expand a valid near-limit report past that ceiling.
+ * (`BROWSER_V3_SCAN_RESPONSE_MAX_BYTES`), falls back to compact JSON when
+ * pretty-printing would expand a valid near-limit report past that ceiling,
+ * omits regenerated derived `highlights` if their expansion alone pushed an
+ * exact-limit report over the ceiling, and finally falls back to the validated
+ * `sourceReport` (with removed legacy consent fields stripped) when projection
+ * also grew non-highlight fields (e.g., `0` -> `null` comparison deltas or
+ * older-scanner withholding reasons) so a valid opened file always exports
+ * within the reopen limit.
  */
 export function serializeV3ReportForDownload(
   report: ScanReportV3,
-  maxBytes = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES
+  maxBytes = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
+  sourceReport?: ScanReportV3
 ): string {
   const encoder = new TextEncoder();
   const pretty = `${JSON.stringify(report, null, 2)}\n`;
@@ -319,5 +366,26 @@ export function serializeV3ReportForDownload(
   if (encoder.encode(compactWithNewline).byteLength <= maxBytes) {
     return compactWithNewline;
   }
-  return compact;
+  if (encoder.encode(compact).byteLength <= maxBytes) {
+    return compact;
+  }
+  const withoutHighlights =
+    report.highlights.length > 0 ? JSON.stringify({ ...report, highlights: [] }) : null;
+  if (withoutHighlights && encoder.encode(withoutHighlights).byteLength <= maxBytes) {
+    return withoutHighlights;
+  }
+  if (sourceReport) {
+    const strippedSource = stripLegacyConsentFieldsOnly(sourceReport);
+    const sourceCompact = JSON.stringify(strippedSource);
+    if (encoder.encode(sourceCompact).byteLength <= maxBytes) {
+      return sourceCompact;
+    }
+    if (strippedSource.highlights.length > 0) {
+      const sourceWithoutHighlights = JSON.stringify({ ...strippedSource, highlights: [] });
+      if (encoder.encode(sourceWithoutHighlights).byteLength <= maxBytes) {
+        return sourceWithoutHighlights;
+      }
+    }
+  }
+  return withoutHighlights ?? compact;
 }

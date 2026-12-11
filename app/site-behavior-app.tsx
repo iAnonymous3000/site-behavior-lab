@@ -253,10 +253,7 @@ export function SiteBehaviorApp({
         const payload = parseJsonTextWithPolicy(contents, "This report JSON");
         signal.throwIfAborted();
         if (payload && typeof payload === "object" && (payload as { schemaVersion?: unknown }).schemaVersion === 3) {
-          const [{ validateScanReportV3 }, { toPublicScanReportV3 }] = await Promise.all([
-            import("@/lib/v3/schema"),
-            import("@/lib/v3/public-report")
-          ]);
+          const { validateScanReportV3 } = await import("@/lib/v3/schema");
           signal.throwIfAborted();
           const issues = validateScanReportV3(payload as ScanReportV3);
           if (issues.length > 0) {
@@ -264,7 +261,9 @@ export function SiteBehaviorApp({
           }
           setLoaded(null);
           setLiveV3Result(null);
-          setUploadedV3(toPublicScanReportV3(payload as ScanReportV3));
+          // ReportViewV3 always projects through toPublicScanReportV3 while
+          // retaining the validated source for exact-limit JSON downloads.
+          setUploadedV3(payload as ScanReportV3);
           return null;
         }
         const utf8Bytes = Math.max(file.size, new TextEncoder().encode(contents).byteLength);

@@ -229,6 +229,7 @@ jobs:
       - pages
       - formal-verification
       - image-tests
+      - action-smoke
     # Keep the existing required check as a fail-closed join. A skipped
     # dependency must fail this check, not become an implicitly passing skip.
     if: ${{ always() }}
@@ -242,10 +243,11 @@ jobs:
           BUILD_RESULT: ${{ needs.pages.result }}
           FORMAL_VERIFICATION_RESULT: ${{ needs.formal-verification.result }}
           IMAGE_TEST_RESULT: ${{ needs.image-tests.result }}
+          ACTION_SMOKE_RESULT: ${{ needs.action-smoke.result }}
         run: |
           set -euo pipefail
-          if [[ "$TYPECHECK_RESULT" != "success" || "$TEST_RESULT" != "success" || "$BUILD_RESULT" != "success" || "$FORMAL_VERIFICATION_RESULT" != "success" || "$IMAGE_TEST_RESULT" != "success" ]]; then
-            echo "::error::Typecheck: $TYPECHECK_RESULT; tests: $TEST_RESULT; builds and static smoke: $BUILD_RESULT; formal verification report: $FORMAL_VERIFICATION_RESULT; image-Node tests: $IMAGE_TEST_RESULT"
+          if [[ "$TYPECHECK_RESULT" != "success" || "$TEST_RESULT" != "success" || "$BUILD_RESULT" != "success" || "$FORMAL_VERIFICATION_RESULT" != "success" || "$IMAGE_TEST_RESULT" != "success" || "$ACTION_SMOKE_RESULT" != "success" ]]; then
+            echo "::error::Typecheck: $TYPECHECK_RESULT; tests: $TEST_RESULT; builds and static smoke: $BUILD_RESULT; formal verification report: $FORMAL_VERIFICATION_RESULT; image-Node tests: $IMAGE_TEST_RESULT; composite Action smoke: $ACTION_SMOKE_RESULT"
             exit 1
           fi
 

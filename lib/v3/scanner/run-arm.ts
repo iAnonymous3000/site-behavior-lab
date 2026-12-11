@@ -1489,6 +1489,21 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     assertNotAborted();
+    if (cacheDisableFailed) {
+      for (const probeKey of [
+        "network",
+        "beacons",
+        "cname",
+        "keystrokes",
+        "cookies",
+        "fingerprinting",
+        "consent"
+      ] as const) {
+        if (probes[probeKey].status === "complete") {
+          probes[probeKey] = { status: "partial", reason: "cache-disable-failed" };
+        }
+      }
+    }
     if (deadlineExceeded) {
       if (loadOutcome === "ok") loadOutcome = "timeout";
       Object.assign(probes, applyArmDeadlineSweepV3(probes));

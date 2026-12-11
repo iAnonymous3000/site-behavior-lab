@@ -253,6 +253,7 @@ test("corpus summary cards use the singular for one site in every count they pri
     sitesWithKeystrokePartialCapture: 0,
     sitesWithKeystrokeProbeExercised: 1,
     derivedCountsCurrentSites: 1,
+    measuredCnameSites: 1,
     medianThirdPartyDomains: 4,
     sitesWithKeystrokeLeaks: 0,
     sitesWithCnameCloaks: 0,

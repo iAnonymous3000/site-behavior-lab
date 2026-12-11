@@ -795,17 +795,48 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
   assert.equal(d1Unauthorized.capabilities.savedReports, false);
   assert.ok(d1Unauthorized.warnings.some((w) => /Cloudflare D1/.test(w)));
 
+  // 2. D1 returning only `SELECT 1` / empty sqlite_master (missing required tables)
+  //    must report schemaReady=false and withhold scansAvailable/savedReports.
   globalThis.fetch = (async () =>
     new Response(JSON.stringify({ success: true, result: [{ success: true, results: [{ ok: 1 }] }] }), {
       status: 200,
       headers: { "content-type": "application/json" }
     })) as typeof fetch;
 
-  const d1Healthy = await runtimeStatus(loadedAdblock);
-  assert.equal(d1Healthy.status, "ok");
-  assert.equal(d1Healthy.scansAvailable, true);
-  assert.equal(d1Healthy.capabilities.savedReports, true);
-  assert.deepEqual(d1Healthy.warnings, []);
+  const d1MissingSchema = await runtimeStatus(loadedAdblock);
+  assert.equal(d1MissingSchema.status, "degraded");
+  assert.equal(d1MissingSchema.scansAvailable, false);
+  assert.equal(d1MissingSchema.capabilities.savedReports, false);
+  assert.equal(d1MissingSchema.checks.v3ReportStore.healthy, false);
+  assert.equal(d1MissingSchema.checks.v3ReportStore.schemaReady, false);
+  assert.equal(d1MissingSchema.checks.v3ReportStore.reason, "schema-incomplete");
+
+  // 3. D1 initialized with the real v3 schema passes full table + column probes.
+  const d1MemPath = path.join(hermeticStoreDir, "d1-schema-probe.sqlite");
+  const d1Init = await openNodeSqliteReportIndex(d1MemPath);
+  d1Init.close();
+  const d1Backing = new DatabaseSync(d1MemPath, { readOnly: true });
+  try {
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { sql?: string; params?: unknown[] };
+      const sql = String(body.sql ?? "");
+      const rows = d1Backing.prepare(sql).all(...((body.params ?? []) as (string | number | null | Uint8Array)[]));
+      return new Response(JSON.stringify({ success: true, result: [{ success: true, results: rows }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      });
+    }) as typeof fetch;
+
+    const d1Healthy = await runtimeStatus(loadedAdblock);
+    assert.equal(d1Healthy.status, "ok");
+    assert.equal(d1Healthy.scansAvailable, true);
+    assert.equal(d1Healthy.capabilities.savedReports, true);
+    assert.equal(d1Healthy.checks.v3ReportStore.healthy, true);
+    assert.equal(d1Healthy.checks.v3ReportStore.schemaReady, true);
+    assert.deepEqual(d1Healthy.warnings, []);
+  } finally {
+    d1Backing.close();
+  }
 });
 
 test("F18: runtimeStatus probes v3 store/schema independently of legacy report-store settings", async () => {
@@ -824,10 +855,21 @@ test("F18: runtimeStatus probes v3 store/schema independently of legacy report-s
   assert.equal(corrupted.checks.v3ReportStore.healthy, false);
   assert.ok(corrupted.warnings.some((w) => /SQLite/i.test(w)));
 
-  // 2. Incomplete v3 SQLite schema (missing cname_probe_status / typing_counts_version) also fails closed.
+  // 2. Incomplete v3 SQLite schema (including a reports table missing canonical_domain
+  //    or missing child tables) fails closed with schema-incomplete.
   await rm(path.join(v3Dir, "v3-index.sqlite"), { force: true });
   const incompleteDb = new DatabaseSync(path.join(v3Dir, "v3-index.sqlite"));
-  incompleteDb.exec(`CREATE TABLE reports (report_id TEXT PRIMARY KEY)`);
+  incompleteDb.exec(`CREATE TABLE reports (
+    report_id TEXT PRIMARY KEY,
+    cname_probe_status TEXT,
+    derived_counts_version TEXT,
+    typing_counts_version TEXT,
+    keystroke_fields_typed INTEGER,
+    network_probe_status TEXT,
+    cookies_probe_status TEXT,
+    adblock_lists_probe_status TEXT,
+    keystroke_probe_status TEXT
+  )`);
   incompleteDb.close();
   const incompleteSchema = await runtimeStatus(loadedAdblock);
   assert.equal(incompleteSchema.status, "degraded");
@@ -835,6 +877,35 @@ test("F18: runtimeStatus probes v3 store/schema independently of legacy report-s
   assert.equal(incompleteSchema.capabilities.savedReports, false);
   assert.equal(incompleteSchema.checks.v3ReportStore.schemaReady, false);
   assert.equal(incompleteSchema.checks.v3ReportStore.reason, "schema-incomplete");
+  assert.ok(incompleteSchema.warnings.some((w) => /canonical_domain/.test(w)));
+
+  // 2b. Regular file occupying `<v3DataDir>/blobs` prevents blob persistence and must degrade health.
+  await rm(path.join(v3Dir, "v3-index.sqlite"), { force: true });
+  const blobsFilePath = path.join(v3Dir, "blobs");
+  await writeFile(blobsFilePath, "not-a-directory", "utf8");
+  const badBlobs = await runtimeStatus(loadedAdblock);
+  assert.equal(badBlobs.status, "degraded");
+  assert.equal(badBlobs.scansAvailable, false);
+  assert.equal(badBlobs.capabilities.savedReports, false);
+  assert.equal(badBlobs.checks.v3ReportStore.healthy, false);
+  assert.equal(badBlobs.checks.v3ReportStore.reason, "blob-dir-invalid");
+  await assert.rejects(
+    async () => {
+      const { store, close } = await openNodeSqliteReportIndex(path.join(v3Dir, "v3-index.sqlite"));
+      try {
+        await persistFreshReportV3(
+          { blobStore: resolveBlobStoreFromEnv(process.env), reportIndex: store },
+          makeSyntheticReportV3(),
+          { visibility: "unlisted", expiresAt: new Date(Date.now() + 86_400_000).toISOString() }
+        );
+      } finally {
+        close();
+      }
+    },
+    /EEXIST|ENOTDIR|file already exists/i
+  );
+  await rm(blobsFilePath, { force: true });
+  await rm(path.join(v3Dir, "v3-index.sqlite"), { force: true });
 
   // 3. Removing the broken SQLite file restores healthy posture.
   await rm(path.join(v3Dir, "v3-index.sqlite"), { force: true });
