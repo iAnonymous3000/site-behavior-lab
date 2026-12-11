@@ -71,32 +71,37 @@ export function loadStaticCorpusSnapshotV3(basePath = ""): Promise<StaticCorpusS
   return cached;
 }
 
+// Mirror the public corpus route's input limits and the live index's hostname
+// search without importing the server-only SQLite implementation into the client.
+function searchDomain(value: string): string {
+  const query = value.trim().slice(0, 128).trimEnd().toLowerCase();
+  if (/^https?:\/\//.test(query)) {
+    try {
+      return new URL(query).hostname.replace(/^www\./, "");
+    } catch {
+      // Incomplete URLs are still literal search terms while the user types.
+    }
+  }
+  return query.replace(/^www\./, "");
+}
+
+function matchingDomains(index: Record<string, string[]> | undefined, term: string): Set<string> | null {
+  const key = term.trim().slice(0, 128).toLowerCase();
+  if (!key) return null;
+  return new Set(Object.entries(index ?? {}).flatMap(([name, domains]) => name.toLowerCase() === key ? domains : []));
+}
+
 export function filterStaticCorpusSnapshotV3(
   snapshot: StaticCorpusSnapshotV3,
   filters: CorpusSnapshotFilterStateV3
 ): IndexedReportRowV3[] {
-  const qNorm = filters.q.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "");
-  const entityKey = filters.entity.trim().toLowerCase();
-  const parentKey = filters.parentOrg.trim().toLowerCase();
-  const entitySet = entityKey
-    ? new Set(
-        Object.entries(snapshot.entityDomains ?? {})
-          .filter(([name]) => name.toLowerCase() === entityKey)
-          .flatMap(([, domains]) => domains)
-      )
-    : null;
-  const parentSet = parentKey
-    ? new Set(
-        Object.entries(snapshot.parentOrgDomains ?? {})
-          .filter(([name]) => name.toLowerCase() === parentKey)
-          .flatMap(([, domains]) => domains)
-      )
-    : null;
+  const qNorm = searchDomain(filters.q);
+  const entitySet = matchingDomains(snapshot.entityDomains, filters.entity);
+  const parentSet = matchingDomains(snapshot.parentOrgDomains, filters.parentOrg);
 
   const matched = snapshot.items.filter((row) => {
-    if (qNorm) {
-      const hay = `${row.canonicalDomain} ${row.finalUrl}`.toLowerCase();
-      if (!hay.includes(qNorm)) return false;
+    if (qNorm && !row.canonicalDomain.toLowerCase().includes(qNorm) && !row.finalUrl?.toLowerCase().includes(qNorm)) {
+      return false;
     }
     if (entitySet && !entitySet.has(row.canonicalDomain)) return false;
     if (parentSet && !parentSet.has(row.canonicalDomain)) return false;
@@ -107,14 +112,13 @@ export function filterStaticCorpusSnapshotV3(
     return true;
   });
 
+  const tracking = (row: IndexedReportRowV3) => hasCurrentDerivedCountsV3(row) ? row.trackingRequests : -1;
   return matched.sort((a, b) => {
-    if (filters.sort === "third-parties") return b.thirdPartyDomains - a.thirdPartyDomains;
-    if (filters.sort === "tracking-requests") {
-      const score = (row: IndexedReportRowV3) => (hasCurrentDerivedCountsV3(row) ? row.trackingRequests : -1);
-      return score(b) - score(a) || b.scannedAt.localeCompare(a.scannedAt);
-    }
-    if (filters.sort === "cookies") return b.cookiesTotal - a.cookiesTotal;
-    return b.scannedAt.localeCompare(a.scannedAt);
+    const newest = b.scannedAt.localeCompare(a.scannedAt);
+    if (filters.sort === "third-parties") return b.thirdPartyDomains - a.thirdPartyDomains || newest;
+    if (filters.sort === "tracking-requests") return tracking(b) - tracking(a) || newest;
+    if (filters.sort === "cookies") return b.cookiesTotal - a.cookiesTotal || newest;
+    return newest || b.reportId.localeCompare(a.reportId);
   });
 }
 
