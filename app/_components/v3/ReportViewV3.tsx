@@ -80,10 +80,9 @@ export function ReportViewV3({
     () => [report.leadArm, ...report.comparisonArms],
     [report]
   );
-  const [selectedArmId, setSelectedArmId] = useState(() =>
-    initialArmId && allArms.some((arm) => arm.armId === initialArmId)
-      ? initialArmId
-      : report.leadArm.armId
+  // Stored IDs can repeat. Visit positions stay unique within the report.
+  const [selectedArmIndex, setSelectedArmIndex] = useState(() =>
+    initialArmId ? Math.max(0, allArms.findIndex((arm) => arm.armId === initialArmId)) : 0
   );
   const [scopeOpen, setScopeOpen] = useState(initialScopeOpen);
   const [devMode, setDevMode] = useState(initialDevMode);
@@ -97,8 +96,8 @@ export function ReportViewV3({
   const [reqInitiatorFilter, setReqInitiatorFilter] = useState<string>("");
   const [reqPage, setReqPage] = useState(1);
 
-  const activeArm: ScanArmV3 =
-    allArms.find((a) => a.armId === selectedArmId) ?? report.leadArm;
+  const activeArmIndex = selectedArmIndex < allArms.length ? selectedArmIndex : 0;
+  const activeArm = allArms[activeArmIndex];
   const s = activeArm.summary;
   const activeMeasured = isVisitMeasuredV3(activeArm);
   const activePartialNet = isPartialNetworkCoverageV3(activeArm);
@@ -522,9 +521,10 @@ export function ReportViewV3({
           <div className={styles.interventionGrid}>
             <button
               type="button"
-              className={`${styles.interventionCard} ${activeArm.armId === report.leadArm.armId ? styles.interventionCardActive : ""}`}
+              aria-pressed={activeArmIndex === 0}
+              className={`${styles.interventionCard} ${activeArmIndex === 0 ? styles.interventionCardActive : ""}`}
               onClick={() => {
-                setSelectedArmId(report.leadArm.armId);
+                setSelectedArmIndex(0);
                 setReqPage(1);
               }}
             >
@@ -549,13 +549,14 @@ export function ReportViewV3({
                 )}
               </div>
             </button>
-            {comparisons.map(({ arm, delta, reason }) => (
+            {comparisons.map(({ arm, delta, reason }, index) => (
               <button
-                key={arm.armId}
+                key={index}
                 type="button"
-                className={`${styles.interventionCard} ${activeArm.armId === arm.armId ? styles.interventionCardActive : ""}`}
+                aria-pressed={activeArmIndex === index + 1}
+                className={`${styles.interventionCard} ${activeArmIndex === index + 1 ? styles.interventionCardActive : ""}`}
                 onClick={() => {
-                  setSelectedArmId(arm.armId);
+                  setSelectedArmIndex(index + 1);
                   setReqPage(1);
                 }}
               >
