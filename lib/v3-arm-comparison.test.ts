@@ -117,9 +117,11 @@ test("historical click withholding respects the scanner version without hiding o
   const report = makeLegacyStoredReportV3();
   report.provenance.scannerVersion = "sbl-v3.0.0";
   assert.match(render(report).card, /Req: no change/);
-  report.leadArm.conditions.consentMode = "accept-all";
-  report.leadArm.consent.mode = "accept-all";
-  report.leadArm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
+  for (const arm of [report.leadArm, ...report.comparisonArms]) {
+    arm.conditions.consentMode = "accept-all";
+    arm.consent.mode = "accept-all";
+    arm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
+  }
   for (const version of ["sbl-v3.0.0", "unknown"]) {
     report.provenance.scannerVersion = version;
     assertWithheld(report, "older or unrecognized scanner version");
@@ -127,6 +129,66 @@ test("historical click withholding respects the scanner version without hiding o
   report.provenance.scannerVersion = "sbl-v3.1.0";
   assert.match(render(report).card, /Req: no change/);
   assert.equal(report.leadArm.consent.interaction.clicked, true);
+});
+
+test("named comparisons isolate the intervention while allowing a lead-only policy read", () => {
+  for (const axis of ["gpc", "shields-standard", "shields-aggressive", "consent-accept", "consent-reject"] as const) {
+    const report = makeLegacyStoredReportV3();
+    const [arm] = report.comparisonArms;
+    report.comparisons[0].axis = axis;
+    arm.conditions.gpcEnabled = axis === "gpc";
+    if (axis === "shields-standard") arm.conditions.shieldsMode = "standard";
+    if (axis === "shields-aggressive") arm.conditions.shieldsMode = "aggressive";
+    if (axis === "consent-accept" || axis === "consent-reject") {
+      arm.conditions.consentMode = arm.consent.mode = axis === "consent-accept" ? "accept-all" : "reject-all";
+      arm.consent.interaction = { attempted: true, clicked: true, layer: axis === "consent-accept" ? 1 : 2 };
+    }
+    assert.notEqual(report.leadArm.conditions.policyCheck, arm.conditions.policyCheck);
+    assert.equal(toPublicScanReportV3(report).comparisons[0]?.axis, axis);
+    assert.ok(verifyReportV3Json(JSON.stringify(report)).ok);
+    for (const change of [
+      { device: "mobile" }, { scrollCheck: false },
+      ...(axis === "gpc" ? [] : [{ gpcEnabled: true }]),
+      ...(axis.startsWith("shields-") ? [] : [{ shieldsMode: "aggressive" }])
+    ]) {
+      const mixed = structuredClone(report);
+      Object.assign(mixed.comparisonArms[0].conditions, change);
+      assert.deepEqual(toPublicScanReportV3(mixed).comparisons, [], JSON.stringify({ axis, change }));
+      assert.equal(verifyReportV3Json(JSON.stringify(mixed)).ok, false);
+      if (axis === "gpc") assertWithheld(mixed, "no unique comparison recorded");
+    }
+    if (!axis.startsWith("consent-")) {
+      arm.conditions.consentMode = arm.consent.mode = "accept-all";
+      arm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
+      assert.deepEqual(toPublicScanReportV3(report).comparisons, []);
+      assert.equal(verifyReportV3Json(JSON.stringify(report)).ok, false);
+    }
+  }
+});
+
+test("consent comparisons require consistent modes, attempts and clicks in both visits", () => {
+  const report = makeLegacyStoredReportV3();
+  const [arm] = report.comparisonArms;
+  arm.conditions.gpcEnabled = false;
+  arm.conditions.consentMode = arm.consent.mode = "reject-all";
+  arm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
+  report.comparisons[0].axis = "consent-reject";
+  assert.equal(toPublicScanReportV3(report).comparisons.length, 1);
+  for (const change of [
+    (r: ScanReportV3) => { r.comparisonArms[0].consent.mode = "accept-all"; },
+    (r: ScanReportV3) => { r.comparisonArms[0].consent.interaction.attempted = false; },
+    (r: ScanReportV3) => { r.comparisonArms[0].consent.interaction.layer = null; },
+    (r: ScanReportV3) => { r.comparisonArms[0].probes.consent = { status: "partial" }; },
+    (r: ScanReportV3) => { r.leadArm.consent.interaction = { attempted: true, clicked: true, layer: 1 }; }
+  ]) {
+    const bad = structuredClone(report);
+    change(bad);
+    assert.deepEqual(validateScanReportV3(bad), []);
+    assert.deepEqual(toPublicScanReportV3(bad).comparisons, []);
+    assert.equal(verifyReportV3Json(JSON.stringify(bad)).ok, false);
+    assert.doesNotMatch(formatReportMarkdownV3(bad), /\| consent-reject \|/);
+    assert.doesNotMatch(renderReportV3PrintHtml(bad), /<td>consent-reject<\/td>/);
+  }
 });
 
 test("a measured zero survives alongside an unavailable cookie delta across all three renderers", () => {

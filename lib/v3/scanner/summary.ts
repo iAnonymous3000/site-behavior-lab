@@ -648,18 +648,34 @@ export function canCompareArmsV3(baseline: ScanArmV3, variant: ScanArmV3): boole
   return armComparisonBlockerV3(baseline, variant, false) === null;
 }
 
-/** A named intervention must actually change the condition named by the stored row. */
+function matchesConsentChoice(arm: ScanArmV3): boolean {
+  const { mode, interaction } = arm.consent;
+  if (mode !== arm.conditions.consentMode) return false;
+  if (mode === "observe") return !interaction.attempted && !interaction.clicked && interaction.layer === null;
+  // Only rejection can require a second layer. A click does not establish
+  // whether the site honored the choice, or require a click timestamp.
+  return completeProbe(arm.probes.consent) && interaction.attempted && interaction.clicked &&
+    (interaction.layer === 1 || (mode === "reject-all" && interaction.layer === 2));
+}
+
+/** A named intervention must change its own setting in otherwise comparable visits. */
 function matchesIntervention(baseline: ScanArmV3, variant: ScanArmV3, axis: ComparisonAxisV3): boolean {
+  if (axis === "custom" || axis === "temporal") return true;
   const from = baseline.conditions;
   const to = variant.conditions;
+  // The scanner disables the policy read on comparison arms. Typing coverage
+  // is checked separately by areArmComparisonFamiliesComparableV3.
+  if (from.device !== to.device || from.scrollCheck !== to.scrollCheck ||
+      !matchesConsentChoice(baseline) || !matchesConsentChoice(variant)) return false;
+  const sameGpc = from.gpcEnabled === to.gpcEnabled;
+  const sameShields = from.shieldsMode === to.shieldsMode;
+  const sameConsent = from.consentMode === to.consentMode;
   switch (axis) {
-    case "gpc": return !from.gpcEnabled && to.gpcEnabled;
-    case "shields-standard": return from.shieldsMode !== "standard" && to.shieldsMode === "standard";
-    case "shields-aggressive": return from.shieldsMode !== "aggressive" && to.shieldsMode === "aggressive";
-    case "consent-accept": return from.consentMode !== "accept-all" && to.consentMode === "accept-all";
-    case "consent-reject": return from.consentMode !== "reject-all" && to.consentMode === "reject-all";
-    case "custom":
-    case "temporal": return true;
+    case "gpc": return sameShields && sameConsent && !from.gpcEnabled && to.gpcEnabled;
+    case "shields-standard": return sameGpc && sameConsent && !sameShields && to.shieldsMode === "standard";
+    case "shields-aggressive": return sameGpc && sameConsent && !sameShields && to.shieldsMode === "aggressive";
+    case "consent-accept": return sameGpc && sameShields && !sameConsent && to.consentMode === "accept-all";
+    case "consent-reject": return sameGpc && sameShields && !sameConsent && to.consentMode === "reject-all";
     default: return false;
   }
 }
