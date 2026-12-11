@@ -453,8 +453,12 @@ test("no formal-verification suite sets the seam, so each of the register's rows
     gates: { "formal-verification": { requiredSuites: { id: string }[] } };
   };
   const suites = manifest.gates["formal-verification"].requiredSuites.map((suite) => suite.id);
-  assert.equal(suites.length, 12);
-  assert.ok(suites.includes("lib/fv-ipv4-classifier.test.ts") && suites.includes("lib/fv-report-consistency.test.ts"));
+  const { V1_REQUIRED_SUITES }: { V1_REQUIRED_SUITES: readonly { id: string }[] } =
+    require(path.join(root, "scripts/v1-release-contract.mjs"));
+  assert.deepEqual(suites, V1_REQUIRED_SUITES.map((suite) => suite.id));
+  for (const id of ["lib/fv-ipv4-classifier.test.ts", "lib/fv-report-consistency.test.ts", "lib/fv-v3-comparisons.test.ts"]) {
+    assert.ok(suites.includes(id), `missing required suite ${id}`);
+  }
   // The option by any of its names, and the two fields only a seam hands a check.
   const seamNames = /investigationSeam|deadlineMarginMs|\bboundary\s*[:=(]|\.boundary\b/i;
   for (const suite of suites) {
