@@ -21,6 +21,12 @@ export const V1_GATES = Object.freeze({
   "durable-soak": "durable-soak",
   "formal-verification": "formal-verification"
 });
+// Keep the minimum scope independent of the two editable manifest lists.
+// Additional decisions still go through the ordinary approval checks.
+const V1_REQUIRED_DECISIONS = Object.freeze([
+  "claimBoundary", "stableApiClaim", "compatibilitySurface", "reportRevisionR3",
+  "calibrationCensoringPolicy", "wasmReproducibility", "jobRecovery", "v1EvidenceScope"
+]);
 export const V1_FORMAL_VERIFICATION_REPORT_PATH = "research/measurement-candidate/site-behavior-lab-formal-verification-report.json";
 export const V1_FORMAL_VERIFICATION_BUNDLE_PATH = "research/measurement-candidate/formal-verification-report.bundle.json";
 // Every active test file a row of docs/formal-verification.md cites, with the least
@@ -97,6 +103,16 @@ export function v1ProfileProblems(manifest) {
   if (manifest.targetRelease !== "1.0.0") problems.push("investigative-v1 only qualifies target release 1.0.0");
   const actual = Object.fromEntries(Object.entries(manifest.gates ?? {}).map(([id, gate]) => [id, gate?.kind]));
   if (!isDeepStrictEqual(actual, V1_GATES)) problems.push("investigative-v1 must retain its complete gate set and kinds");
+  const required = manifest.gates?.["decisions-approved"]?.requiredDecisions;
+  if (!Array.isArray(required) || !required.every(text) || new Set(required).size !== required.length) {
+    problems.push("decisions-approved must list unique decision names");
+  } else {
+    for (const name of V1_REQUIRED_DECISIONS) {
+      if (!required.includes(name) || !record(manifest.decisions?.[name])) {
+        problems.push(`investigative-v1 must retain decision ${name} in decisions and requiredDecisions`);
+      }
+    }
+  }
   const scope = manifest.decisions?.v1EvidenceScope;
   if (scope?.selected !== V1_PROFILE || scope?.status !== "approved" || !text(scope.decidedBy) || !instant(scope.decidedAt)) {
     problems.push("investigative-v1 requires the approved v1EvidenceScope decision");

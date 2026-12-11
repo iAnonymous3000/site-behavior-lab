@@ -118,6 +118,58 @@ test("v1 scope cannot silently lose gates or claim the deferred capability", asy
   assert.ok(c.v1ProfileProblems(future).length);
 });
 
+test("each governed decision must remain in both the v1 manifest and the gate's list", async () => {
+  const { v1ProfileProblems } = await contract();
+  const original = manifest();
+  const names = original.gates["decisions-approved"].requiredDecisions;
+  assert.deepEqual(v1ProfileProblems(original), []);
+  for (const name of names) {
+    const m = structuredClone(original);
+    m.gates["decisions-approved"].requiredDecisions = names.filter((other: string) => other !== name);
+    const missing = (value: Any) => assert.ok(v1ProfileProblems(value).some((p: string) => p.includes(name)), name);
+    missing(m);
+    delete m.decisions[name];
+    missing(m);
+    m.gates["decisions-approved"].requiredDecisions = names;
+    missing(m);
+  }
+  const duplicate = structuredClone(original);
+  duplicate.gates["decisions-approved"].requiredDecisions.push(names[0]);
+  assert.ok(v1ProfileProblems(duplicate).length);
+});
+
+test("the decision gate preserves the exact historical calibration approval, including who and when", async (t) => {
+  const { evaluateReleaseReadiness } = await releaseLib();
+  const original = manifest();
+  const history = JSON.parse(readFileSync("docs/release-gate-history/research-program-2026-09-05.json", "utf8"));
+  const policy = original.decisions.calibrationCensoringPolicy;
+  assert.deepEqual(policy.superseded, history.decisions.calibrationCensoringPolicy.superseded);
+
+  // Run the real decision evaluator alone, with both pinned artifacts.
+  const root = mkdtempSync(path.join(tmpdir(), "sbl-decisions-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const { policyArtifactPath } of [policy, policy.superseded]) {
+    const target = path.join(root, policyArtifactPath);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, readFileSync(policyArtifactPath));
+  }
+  const check = (change: { decidedBy?: string; decidedAt?: string }) => {
+    const m = structuredClone(original);
+    delete m.releaseProfile;
+    m.gates = { "decisions-approved": m.gates["decisions-approved"] };
+    Object.assign(m.decisions.calibrationCensoringPolicy.superseded, change);
+    writeFileSync(path.join(root, "RELEASE_READINESS.json"), serialize(m));
+    return evaluateReleaseReadiness(root).gates[0];
+  };
+  const control = check({});
+  assert.equal(control.status, "pass", control.reasons.join(" "));
+  for (const change of [{ decidedBy: "Another Reviewer" }, { decidedAt: "2026-08-02T22:10:01.000Z" }]) {
+    const gate = check(change);
+    assert.equal(gate.status, "fail");
+    assert.match(gate.reasons.join(" "), /exact historical approval tuple/);
+  }
+});
+
 test("each deferral is held by name: a dropped, retargeted, hollow or doubled record is refused", async () => {
   const c = await contract();
   const refusal = (mutate: (m: Any) => void): string[] => { const m = manifest(); mutate(m); return c.v1ProfileProblems(m); };

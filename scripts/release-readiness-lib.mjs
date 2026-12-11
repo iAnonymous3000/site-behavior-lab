@@ -333,16 +333,15 @@ function calibrationCensoringDecisionProblems(
       "decision calibrationCensoringPolicy must preserve the superseded zero-censoring approval for historical verification"
     );
   } else {
-    const superseded = decision.superseded;
-    if (
-      superseded.id !== CALIBRATION_SUPERSEDED_POLICY_ID ||
-      superseded.policyArtifactPath !== CALIBRATION_SUPERSEDED_POLICY_PATH ||
-      superseded.policyArtifactSha256 !== CALIBRATION_SUPERSEDED_POLICY_SHA256 ||
-      superseded.dispositionSha256 !== CALIBRATION_SUPERSEDED_DISPOSITION_SHA256 ||
-      typeof superseded.decidedBy !== "string" ||
-      superseded.decidedBy.length === 0 ||
-      typeof superseded.decidedAt !== "string"
-    ) {
+    // The attribution belongs to the archived approval, not the new policy.
+    if (!isDeepStrictEqual(decision.superseded, {
+      id: CALIBRATION_SUPERSEDED_POLICY_ID,
+      policyArtifactPath: CALIBRATION_SUPERSEDED_POLICY_PATH,
+      policyArtifactSha256: CALIBRATION_SUPERSEDED_POLICY_SHA256,
+      dispositionSha256: CALIBRATION_SUPERSEDED_DISPOSITION_SHA256,
+      decidedBy: "iAnonymous3000",
+      decidedAt: "2026-08-02T22:10:00.000Z"
+    })) {
       problems.push(
         "decision calibrationCensoringPolicy superseded block must preserve the exact historical approval tuple"
       );
