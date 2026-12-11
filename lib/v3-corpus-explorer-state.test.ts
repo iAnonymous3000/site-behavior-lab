@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import { afterEach, test, type TestContext } from "node:test";
-import type { IndexedReportRowV3 } from "./v3/schema";
+import type { CorpusOverviewStatsV3, IndexedReportRowV3 } from "./v3/schema";
+import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 import { mountWithHooksV3 } from "./v3-test-hooks";
 
 // The corpus explorer lists reports in an effect, first through the live
@@ -18,13 +17,14 @@ afterEach(() => {
   globalThis.fetch = realFetch;
 });
 
-function mountExplorer(snapshot: unknown) {
-  return mountWithHooksV3("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {}, {
+function mountSearch(snapshot: unknown, name = "CorpusExplorerV3") {
+  return mountWithHooksV3(`app/_components/v3/${name}.tsx`, name, {}, {
     "@/lib/v3/corpus-snapshot-client": {
       loadStaticCorpusSnapshotV3: async () => snapshot,
-      filterStaticCorpusSnapshotV3: () => []
-    }
-  });
+      filterStaticCorpusSnapshotV3
+    },
+    "./ReportViewV3": { ReportViewV3: ({ embedded }: { embedded?: boolean }) => embedded ? "Embedded report" : "Standalone report" }
+  }, ["./useCorpusSearchV3"]);
 }
 
 /**
@@ -38,7 +38,7 @@ async function settled(
   label: string
 ): Promise<string> {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const view = mountExplorer(snapshot);
+  const view = mountSearch(snapshot);
   view.render();
   t.mock.timers.tick(200);
   const markup = await view.waitFor(predicate, label);
@@ -60,6 +60,8 @@ test("a corpus list that loads empty still says no report matches the filters", 
     })) as typeof fetch;
   const markup = await settled(t, null, (m) => m.includes(NO_MATCH) && !m.includes("Querying"), "the empty state");
   assert.equal(markup.includes(UNAVAILABLE), false);
+  assert.doesNotMatch(markup, /Run a live scan above|seed-v3-corpus/);
+  assert.match(markup, /unlisted/);
 });
 
 function makeIndexedRow(index: number): IndexedReportRowV3 {
@@ -135,7 +137,7 @@ test("CorpusExplorerV3 blocks unverified submit when /api/health fails, recovers
     );
   }) as typeof fetch;
 
-  const view = mountExplorer(null);
+  const view = mountSearch(null);
   view.render();
   t.mock.timers.tick(200);
 
@@ -165,19 +167,232 @@ test("CorpusExplorerV3 blocks unverified submit when /api/health fails, recovers
   (loadMoreBtn.onClick as () => void)();
   const expanded = await view.waitFor((m) => m.includes("site-65.example"), "second corpus page");
   assert.equal(expanded.includes("Load more sites"), false);
+  assert.equal(expanded.match(/<h1\b/g)?.length, 1);
   view.unmount();
+});
 
-  // 4. Single-<h1> contract (#325): CorpusExplorerV3 mounts live ReportViewV3 with embedded
-  const explorerSource = readFileSync(
-    path.join(process.cwd(), "app", "_components", "v3", "CorpusExplorerV3.tsx"),
-    "utf8"
-  );
-  assert.match(explorerSource, /<ReportViewV3 key=\{liveResult\.report\.reportId\} embedded report=\{liveResult\.report\} \/>/);
+function changeDomain(view: ReturnType<typeof mountSearch>, domain: string) {
+  const input = view.findElement((type, props) => type === "input" && props.type !== "url" && props.placeholder === "e.g. example.com");
+  (input.onChange as (event: { target: { value: string } }) => void)({ target: { value: domain } });
+  return view.render();
+}
+
+function clickMore(view: ReturnType<typeof mountSearch>) {
+  const button = view.findElement((type, props) => type === "button" && String(props.children).startsWith("Load more sites"));
+  (button.onClick as () => void)();
+  view.render();
+}
+
+test("F23: completing an unlisted scan leaves the current filter and its public results untouched", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const scan = Promise.withResolvers<Response>();
+  const queries: string[] = [];
+  let submission: Record<string, unknown> | undefined;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/health") return Response.json({ ok: true, authenticated: false, turnstile: false, scansAvailable: true });
+    if (url.pathname === "/api/v3/scan") {
+      submission = JSON.parse(String(init?.body));
+      return scan.promise;
+    }
+    const q = url.searchParams.get("q");
+    queries.push(url.searchParams.get("view") ?? q ?? "");
+    return Response.json({ items: [makeIndexedRow(q ? 2 : 1)], total: 1 });
+  };
+  const view = mountSearch(null);
+  view.render();
+  t.mock.timers.tick(200);
+  await view.waitFor((m) => m.includes("site-1.example") && m.includes("Run v3 Scan"), "first page and scan form");
+  const url = view.findElement((type, props) => type === "input" && props.type === "url");
+  (url.onChange as (event: { target: { value: string } }) => void)({ target: { value: "https://unlisted.example" } });
+  view.render();
+  const form = view.findElement((type) => type === "form");
+  const pending = (form.onSubmit as (event: { preventDefault(): void }) => Promise<void>)({ preventDefault() {} });
+  assert.ok(submission);
+  assert.equal(submission.visibility ?? "unlisted", "unlisted");
+  changeDomain(view, "site-2");
+  t.mock.timers.tick(200);
+  await view.waitFor((m) => m.includes("site-2.example"), "second filter");
+  scan.resolve(Response.json({ ok: true, report: { reportId: "fixture" } }));
+  await pending;
+  const markup = view.render();
+  assert.match(markup, /Embedded report/);
+  assert.match(markup, /site-2\.example/);
+  assert.doesNotMatch(markup, /site-1\.example/);
+  assert.equal(markup.match(/<h1\b/g)?.length, 1);
+  assert.deepEqual(queries, ["stats", "", "site-2"]);
+  view.unmount();
+});
+
+for (const [name, sort, delay] of [["CorpusExplorerV3", "newest", 200], ["DeepCorpusSection", "third-parties", 150]] as const) {
+  test(`F23: ${name} cancels stale pages before the debounce and ignores late first-page answers`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const more = Promise.withResolvers<Response>();
+    const first = Promise.withResolvers<Response>();
+    const calls: { sort: string | null; signal?: AbortSignal | null }[] = [];
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname !== "/api/v3/corpus" || url.searchParams.has("view")) return Response.json({});
+      calls.push({ sort: url.searchParams.get("sort"), signal: init?.signal });
+      if (url.searchParams.has("offset")) return more.promise;
+      if (url.searchParams.get("q") === "first") return first.promise;
+      const latest = url.searchParams.get("q") === "latest";
+      return Response.json({ items: [makeIndexedRow(latest ? 3 : 1)], total: latest ? 1 : 2 });
+    };
+    const view = mountSearch(null, name);
+    view.render();
+    t.mock.timers.tick(delay - 1);
+    assert.equal(calls.length, 0);
+    t.mock.timers.tick(1);
+    await view.waitFor((m) => m.includes("Load more sites"), "first result");
+    clickMore(view);
+    assert.equal(calls[0].sort, sort);
+    const waiting = changeDomain(view, "first");
+    assert.equal(calls[1].signal?.aborted, true);
+    assert.doesNotMatch(waiting, /site-1\.example|Load more sites/);
+    more.resolve(Response.json({ items: [makeIndexedRow(2)], total: 2 }));
+    t.mock.timers.tick(delay);
+    changeDomain(view, "latest");
+    assert.equal(calls[2].signal?.aborted, true);
+    t.mock.timers.tick(delay);
+    await view.waitFor((m) => m.includes("site-3.example"), "newest result");
+    first.resolve(Response.json({ items: [makeIndexedRow(4)], total: 1 }));
+    await new Promise((resolve) => setImmediate(resolve));
+    const final = view.render();
+    assert.match(final, /site-3\.example/);
+    assert.doesNotMatch(final, /site-[124]\.example/);
+    view.unmount();
+  });
+}
+
+test("pagination retries a failed request at the same offset and clears the error", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const offsets: number[] = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname !== "/api/v3/corpus" || url.searchParams.has("view")) return Response.json({});
+    const offset = Number(url.searchParams.get("offset") ?? "0");
+    offsets.push(offset);
+    if (offsets.length === 2) return new Response(null, { status: 503 });
+    const rows = offset === 0 ? [1, 2] : offset === 2 ? [3, 4] : [5];
+    return Response.json({ items: rows.map(makeIndexedRow), total: 5 });
+  };
+  const view = mountSearch(null);
+  view.render();
+  t.mock.timers.tick(200);
+  await view.waitFor((m) => m.includes("Load more sites"), "initial list");
+  clickMore(view);
+  await view.waitFor((m) => m.includes("Could not load additional"), "failure");
+  clickMore(view);
+  const retry = await view.waitFor((m) => m.includes("site-3.example"), "retry");
+  assert.doesNotMatch(retry, /Could not load additional/);
+  assert.equal(retry.match(/>site-2\.example<\/a>/g)?.length, 1);
+  clickMore(view);
+  const final = await view.waitFor((m) => m.includes("site-5.example"), "last result");
+  assert.doesNotMatch(final, /Load more sites/);
+  assert.deepEqual(offsets, [0, 2, 2, 4]);
+  view.unmount();
+});
+
+function overview(count: number): CorpusOverviewStatsV3 {
+  return {
+    distinctSites: count, totalReports: count, medianThirdPartyDomains: 2,
+    sitesWithKeystrokeLeaks: 0, sitesWithCnameCloaks: 0, sitesWithServerSideTagging: 0,
+    sitesWithFingerprinting: 0, topEntities: [], topParentOrgs: []
+  };
+}
+
+for (const name of ["CorpusExplorerV3", "DeepCorpusSection"]) {
+  test(`${name} restarts the same search when the public index changes between pages`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const secondPage of [
+      { total: 5, items: [makeIndexedRow(2), makeIndexedRow(3)] },
+      { total: 5, items: [{ ...makeIndexedRow(3), canonicalDomain: "site-1.example" }] },
+      { total: 0, items: [] },
+      { total: 6, items: [makeIndexedRow(3)] },
+      { total: 5, items: [] },
+      { total: 5, items: [3, 4, 5, 6].map(makeIndexedRow) }
+    ]) {
+      const requests: URLSearchParams[] = [];
+      globalThis.fetch = async (input) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname !== "/api/v3/corpus" || url.searchParams.has("view")) return Response.json({});
+        requests.push(url.searchParams);
+        if (url.searchParams.has("offset")) return Response.json(secondPage);
+        if (requests.length > 1) return Response.json({ items: [makeIndexedRow(7)], total: 1 });
+        return Response.json({ items: [makeIndexedRow(1), makeIndexedRow(2)], total: 5 });
+      };
+      const view = mountSearch(null, name);
+      view.render();
+      changeDomain(view, "example");
+      t.mock.timers.tick(200);
+      await view.waitFor((m) => m.includes("Load more sites"), "initial page");
+      clickMore(view);
+      const paused = await view.waitFor((m) => m.includes('role="alert"'), "index changed warning");
+      assert.doesNotMatch(paused, /site-[1-6]\.example|Load more sites|[0-9] matching sites/);
+      const refresh = view.findElement((type, props) => type === "button" && /refresh/i.test(String(props.children)));
+      (refresh.onClick as () => void)();
+      view.render();
+      t.mock.timers.tick(200);
+      const refreshed = await view.waitFor((m) => m.includes("site-7.example"), "refreshed index");
+      assert.doesNotMatch(refreshed, /site-[1-6]\.example|role="alert"/);
+      assert.deepEqual(requests.map((q) => [q.get("q"), q.get("offset")]), [["example", null], ["example", "2"], ["example", null]]);
+      view.unmount();
+    }
+  });
+
+  test(`${name} never presents snapshot or invalid summary counts alongside live results`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const [stats, showSummary] of [
+      [null, false], [{}, false], [{ ...overview(1), totalReports: -1 }, false],
+      [{ ...overview(1), totalReports: 0 }, false], [overview(1), true]
+    ] as const) {
+      globalThis.fetch = async (input) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.searchParams.has("view")) return stats ? Response.json({ stats }) : new Response(null, { status: 503 });
+        return Response.json({ items: [makeIndexedRow(1)], total: 1 });
+      };
+      const view = mountSearch({ items: [makeIndexedRow(18)], stats: overview(18) }, name);
+      view.render();
+      t.mock.timers.tick(200);
+      const markup = await view.waitFor((m) => m.includes("site-1.example"), "live results");
+      assert.doesNotMatch(markup, /undefined|published snapshot|site-18\.example/);
+      assert.equal(/Indexed sites/i.test(markup), showSummary);
+      view.unmount();
+    }
+  });
+}
+
+test("a malformed first page falls back to the published snapshot and paginates locally", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let listRequests = 0;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/v3/corpus" && !url.searchParams.has("view")) listRequests++;
+    if (url.searchParams.has("view")) return Response.json({ stats: overview(1) });
+    return Response.json({ ok: false, items: [], total: 0 });
+  };
+  const items = Array.from({ length: 55 }, (_, i) => ({
+    ...makeIndexedRow(i + 1),
+    scannedAt: new Date(Date.UTC(2026, 11, 10, 0, 0, 55 - i)).toISOString()
+  }));
+  const view = mountSearch({ items, stats: overview(55) });
+  view.render();
+  t.mock.timers.tick(200);
+  const first = await view.waitFor((m) => m.includes("Load more sites (50 of 55 shown)"), "snapshot list");
+  assert.match(first, /published snapshot/);
+  assert.match(first, /55 total v3 snapshots/);
+  assert.doesNotMatch(first, /site-55\.example/);
+  clickMore(view);
+  const last = await view.waitFor((m) => m.includes("site-55.example"), "last snapshot page");
+  assert.doesNotMatch(last, /Load more sites/);
+  assert.equal(listRequests, 1);
+  view.unmount();
 });
 
 test("DeepCorpusSection keeps loading through snapshot fallback, avoids false zero-match on outage (#315), and paginates >50 rows", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  let resolveSnapshot!: (value: null) => void;
+  const snapshot = Promise.withResolvers<null>();
   globalThis.fetch = (async () => new Response("{}", { status: 503 })) as typeof fetch;
 
   const outageView = mountWithHooksV3(
@@ -186,13 +401,11 @@ test("DeepCorpusSection keeps loading through snapshot fallback, avoids false ze
     {},
     {
       "@/lib/v3/corpus-snapshot-client": {
-        loadStaticCorpusSnapshotV3: () =>
-          new Promise<null>((resolve) => {
-            resolveSnapshot = resolve;
-          }),
+        loadStaticCorpusSnapshotV3: () => snapshot.promise,
         filterStaticCorpusSnapshotV3: () => []
       }
-    }
+    },
+    ["./useCorpusSearchV3"]
   );
   outageView.render();
   t.mock.timers.tick(150);
@@ -203,7 +416,7 @@ test("DeepCorpusSection keeps loading through snapshot fallback, avoids false ze
   );
   assert.equal(midFallback.includes("No indexed multi-arm visits match"), false);
 
-  resolveSnapshot(null);
+  snapshot.resolve(null);
   const failed = await outageView.waitFor(
     (m) => m.includes("Signal index is currently unavailable."),
     "outage error"
@@ -226,12 +439,7 @@ test("DeepCorpusSection keeps loading through snapshot fallback, avoids false ze
     );
   }) as typeof fetch;
 
-  const pagedView = mountWithHooksV3("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {}, {
-    "@/lib/v3/corpus-snapshot-client": {
-      loadStaticCorpusSnapshotV3: async () => null,
-      filterStaticCorpusSnapshotV3: () => []
-    }
-  });
+  const pagedView = mountSearch(null, "DeepCorpusSection");
   pagedView.render();
   t.mock.timers.tick(150);
   await pagedView.waitFor((m) => m.includes("Load more sites (50 of 60 shown)"), "deep corpus first page");
@@ -245,8 +453,9 @@ test("DeepCorpusSection keeps loading through snapshot fallback, avoids false ze
 });
 
 test("SiteHistoryViewV3 displays full snapshot total and loads snapshots past row 30", async () => {
-  const initial30 = Array.from({ length: 30 }, (_, i) => makeIndexedRow(i + 1));
-  const extra5 = Array.from({ length: 5 }, (_, i) => makeIndexedRow(i + 31));
+  const siteRow = (i: number) => ({ ...makeIndexedRow(i), canonicalDomain: "shop.example", finalUrl: "https://shop.example/" });
+  const initial30 = Array.from({ length: 30 }, (_, i) => siteRow(i + 1));
+  const extra5 = Array.from({ length: 5 }, (_, i) => siteRow(i + 31));
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://localhost");
     if (url.pathname === "/api/v3/corpus" && url.searchParams.get("domain") === "shop.example") {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   LIVE_SCAN_API_BASE,
   LIVE_SCAN_TURNSTILE_SITE_KEY,
@@ -18,15 +18,10 @@ import {
   type V3ScannerHealthSummary
 } from "@/lib/v3/client-urls";
 import { v3MaxComparisons } from "@/lib/v3/comparison-limits";
-import { createCorpusQueryGuardV3 } from "@/lib/v3/corpus-query-guard";
-import {
-  filterStaticCorpusSnapshotV3,
-  loadStaticCorpusSnapshotV3
-} from "@/lib/v3/corpus-snapshot-client";
+import { useCorpusSearchV3 } from "./useCorpusSearchV3";
+import { CorpusSignalsV3 } from "./CorpusSignalsV3";
 import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
 import {
-  hasCurrentDerivedCountsV3,
-  hasCurrentTypingCountsV3,
   type ComparisonAxisV3,
   type CorpusOverviewStatsV3,
   type IndexedReportRowV3,
@@ -68,22 +63,13 @@ export function CorpusExplorerV3({
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const [accessToken, setAccessToken] = useState("");
 
-  // Faceted corpus search state
-  const [stats, setStats] = useState<CorpusOverviewStatsV3 | null>(initialStats);
-  const [items, setItems] = useState<IndexedReportRowV3[]>(initialItems ?? []);
-  const [total, setTotal] = useState(initialItems?.length ?? 0);
-  const [loadingCorpus, setLoadingCorpus] = useState(initialItems === undefined);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [corpusError, setCorpusError] = useState<string | null>(null);
-  const [fallbackRows, setFallbackRows] = useState<IndexedReportRowV3[] | null>(null);
-  const [q, setQ] = useState("");
-  const [entity, setEntity] = useState("");
-  const [parentOrg, setParentOrg] = useState("");
-  const [sort, setSort] = useState("newest");
-  const [hasKeystrokes, setHasKeystrokes] = useState(false);
-  const [hasCname, setHasCname] = useState(false);
-  const [hasSgtm, setHasSgtm] = useState(false);
-  const [hasFp, setHasFp] = useState(false);
+  const {
+    filters, update, items, total, stats, loading, loadingMore, hasMore, loadMore,
+    failed, fromSnapshot, indexChanged, refresh
+  } = useCorpusSearchV3(initialItems, initialStats, "newest", 200);
+  const corpusError = indexChanged ? "The index changed while you were browsing." : failed
+    ? items.length ? "Could not load additional corpus rows." : "Corpus index API is unavailable on this surface."
+    : null;
 
   const turnstileRequired = health?.turnstileRequired === true;
   const turnstileSiteKeyConfigured = Boolean(LIVE_SCAN_TURNSTILE_SITE_KEY);
@@ -116,171 +102,11 @@ export function CorpusExplorerV3({
     }
   }, []);
 
-  const loadStats = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const resp = await fetch(resolveV3ApiUrl("/api/v3/corpus?view=stats", LIVE_SCAN_API_BASE), { signal });
-      if (resp.ok) {
-        const d = (await resp.json()) as { stats?: CorpusOverviewStatsV3 };
-        if (d.stats) {
-          setStats(d.stats);
-          return;
-        }
-      }
-    } catch {}
-    if (signal?.aborted) return;
-    const fallback = await loadStaticCorpusSnapshotV3(STATIC_BASE_PATH);
-    if (fallback && !signal?.aborted) setStats(fallback.stats);
-  }, []);
-
-  const buildCorpusQuery = useCallback(
-    (offset = 0) => {
-      const qs = new URLSearchParams();
-      if (q.trim()) qs.set("q", q.trim());
-      if (entity.trim()) qs.set("entity", entity.trim());
-      if (parentOrg.trim()) qs.set("parentOrg", parentOrg.trim());
-      if (sort) qs.set("sort", sort);
-      if (hasKeystrokes) qs.set("keystrokes", "1");
-      if (hasCname) qs.set("cname", "1");
-      if (hasSgtm) qs.set("sgtm", "1");
-      if (hasFp) qs.set("fingerprinting", "1");
-      qs.set("limit", "50");
-      if (offset > 0) qs.set("offset", String(offset));
-      return qs;
-    },
-    [q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
-  );
-
-  const queryGuardRef = useRef<ReturnType<typeof createCorpusQueryGuardV3> | null>(null);
-  if (!queryGuardRef.current) {
-    queryGuardRef.current = createCorpusQueryGuardV3();
-  }
-
-  const loadCorpusList = useCallback(
-    async (signal?: AbortSignal) => {
-      const handle = queryGuardRef.current!.beginList(signal);
-      setLoadingCorpus(true);
-      setLoadingMore(false);
-      setCorpusError(null);
-      setFallbackRows(null);
-      try {
-        try {
-          const qs = buildCorpusQuery(0);
-          const listResp = await fetch(
-            resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE),
-            { signal: handle.signal }
-          );
-          if (listResp.ok) {
-            const d = (await listResp.json()) as { items?: IndexedReportRowV3[]; total?: number };
-            if (handle.isCurrent()) {
-              setItems(d.items ?? []);
-              setTotal(d.total ?? 0);
-            }
-            return;
-          }
-        } catch (err) {
-          if (err instanceof DOMException && err.name === "AbortError") return;
-        }
-
-        if (!handle.isCurrent()) return;
-        const fallback = await loadStaticCorpusSnapshotV3(STATIC_BASE_PATH);
-        if (!handle.isCurrent()) return;
-        if (fallback) {
-          const filtered = filterStaticCorpusSnapshotV3(fallback, {
-            q,
-            entity,
-            parentOrg,
-            sort,
-            hasKeystrokes,
-            hasCname,
-            hasSgtm,
-            hasFp
-          });
-          setFallbackRows(filtered);
-          setItems(filtered.slice(0, 50));
-          setTotal(filtered.length);
-          setStats((prev) => prev ?? fallback.stats);
-        } else {
-          setItems([]);
-          setTotal(0);
-          setCorpusError("Corpus index API is unavailable on this surface.");
-        }
-      } finally {
-        handle.cleanup();
-        if (handle.isCurrent()) setLoadingCorpus(false);
-      }
-    },
-    [buildCorpusQuery, q, entity, parentOrg, sort, hasKeystrokes, hasCname, hasSgtm, hasFp]
-  );
-
-  const loadCorpusListRef = useRef(loadCorpusList);
-  loadCorpusListRef.current = loadCorpusList;
-  const loadStatsRef = useRef(loadStats);
-  loadStatsRef.current = loadStats;
-
-  const loadMoreCorpus = useCallback(async () => {
-    if (loadingMore || items.length >= total) return;
-    if (fallbackRows) {
-      setItems(fallbackRows.slice(0, items.length + 50));
-      return;
-    }
-    const handle = queryGuardRef.current!.beginLoadMore();
-    setLoadingMore(true);
-    try {
-      const qs = buildCorpusQuery(items.length);
-      const listResp = await fetch(
-        resolveV3ApiUrl(`/api/v3/corpus?${qs.toString()}`, LIVE_SCAN_API_BASE),
-        { signal: handle.signal }
-      );
-      if (!handle.isCurrent()) return;
-      if (!listResp.ok) {
-        setCorpusError("Could not load additional corpus rows.");
-        return;
-      }
-      const d = (await listResp.json()) as { items?: IndexedReportRowV3[]; total?: number };
-      if (!handle.isCurrent()) return;
-      const incoming = d.items ?? [];
-      setItems((prev) => {
-        const seen = new Set(prev.map((row) => row.reportId));
-        return [...prev, ...incoming.filter((row) => !seen.has(row.reportId))];
-      });
-      if (typeof d.total === "number") setTotal(d.total);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      if (handle.isCurrent()) {
-        setCorpusError("Could not load additional corpus rows.");
-      }
-    } finally {
-      handle.cleanup();
-      if (handle.isCurrent()) setLoadingMore(false);
-    }
-  }, [buildCorpusQuery, fallbackRows, items.length, loadingMore, total]);
-
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      queryGuardRef.current?.abortAll();
-    };
-  }, []);
-
   useEffect(() => {
     const controller = new AbortController();
     void loadHealth(controller.signal);
-    void loadStats(controller.signal);
     return () => controller.abort();
-  }, [loadHealth, loadStats]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void loadCorpusList(controller.signal);
-    }, 200);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [loadCorpusList]);
+  }, [loadHealth]);
 
   function toggleComparison(axis: ComparisonAxisV3) {
     setComparisons((prev) => {
@@ -331,10 +157,8 @@ export function CorpusExplorerV3({
         setScanError(data.error ?? `Scan failed (HTTP ${resp.status})`);
         return;
       }
-      if (!mountedRef.current) return;
+      // This form submits unlisted scans. They do not change public rows or statistics.
       setLiveResult({ report: data.report, sharePath: data.sharePath ?? `/v3/reports/${data.report.reportId}` });
-      void loadStatsRef.current();
-      void loadCorpusListRef.current();
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Network error submitting v3 scan");
     } finally {
@@ -538,14 +362,14 @@ export function CorpusExplorerV3({
 
       {/* Faceted Searchable Corpus Explorer */}
       <section className={styles.panel}>
-        <h2 className={styles.sectionTitle}>Searchable Evidence Corpus ({total} matching sites)</h2>
+        <h2 className={styles.sectionTitle}>Searchable Evidence Corpus ({total ?? "…"} matching sites)</h2>
         <div className={styles.formGrid}>
           <label className={styles.fieldLabel}>
             Search domain
             <input
               className={styles.input}
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
+              value={filters.q}
+              onChange={(e) => update({ q: e.target.value })}
               placeholder="e.g. example.com"
             />
           </label>
@@ -553,8 +377,8 @@ export function CorpusExplorerV3({
             Filter by Entity
             <input
               className={styles.input}
-              value={entity}
-              onChange={(e) => setEntity(e.target.value)}
+              value={filters.entity}
+              onChange={(e) => update({ entity: e.target.value })}
               placeholder="e.g. Google Analytics, Meta Pixel"
             />
           </label>
@@ -562,14 +386,14 @@ export function CorpusExplorerV3({
             Parent Org
             <input
               className={styles.input}
-              value={parentOrg}
-              onChange={(e) => setParentOrg(e.target.value)}
+              value={filters.parentOrg}
+              onChange={(e) => update({ parentOrg: e.target.value })}
               placeholder="e.g. Alphabet, Meta, ByteDance"
             />
           </label>
           <label className={styles.fieldLabel}>
             Sort by
-            <select className={styles.select} value={sort} onChange={(e) => setSort(e.target.value)}>
+            <select className={styles.select} value={filters.sort} onChange={(e) => update({ sort: e.target.value })}>
               <option value="newest">Most recent</option>
               <option value="third-parties">Most 3P domains</option>
               <option value="tracking-requests">Most tracking requests</option>
@@ -580,37 +404,38 @@ export function CorpusExplorerV3({
 
         <div className={styles.checkboxRow}>
           <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={hasKeystrokes} onChange={(e) => setHasKeystrokes(e.target.checked)} />
+            <input type="checkbox" checked={filters.hasKeystrokes} onChange={(e) => update({ hasKeystrokes: e.target.checked })} />
             Typing test transmissions
           </label>
           <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={hasCname} onChange={(e) => setHasCname(e.target.checked)} />
+            <input type="checkbox" checked={filters.hasCname} onChange={(e) => update({ hasCname: e.target.checked })} />
             CNAME cloaking
           </label>
           <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={hasSgtm} onChange={(e) => setHasSgtm(e.target.checked)} />
+            <input type="checkbox" checked={filters.hasSgtm} onChange={(e) => update({ hasSgtm: e.target.checked })} />
             Server-side tagging (sGTM/CAPI)
           </label>
           <label className={styles.checkboxLabel}>
-            <input type="checkbox" checked={hasFp} onChange={(e) => setHasFp(e.target.checked)} />
+            <input type="checkbox" checked={filters.hasFp} onChange={(e) => update({ hasFp: e.target.checked })} />
             Fingerprinting / DOM replay
           </label>
         </div>
 
         <div className={styles.tableWrap} style={{ marginTop: 14 }}>
+          {fromSnapshot && <p role="status">Showing the published snapshot. The live index is unavailable.</p>}
           {corpusError && (
-            <div className={`${styles.highlightItem} ${styles.hlHigh}`} style={{ marginBottom: 12 }}>
+            <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginBottom: 12 }}>
               {corpusError}
+              {indexChanged && <button type="button" className={styles.btn} onClick={refresh}>Refresh results</button>}
             </div>
           )}
-          {loadingCorpus ? (
-            <div className={styles.emptyState}>Querying D1/SQLite corpus index...</div>
+          {loading ? (
+            <div className={styles.emptyState}>Searching the public index…</div>
           ) : items.length === 0 ? (
             // A list that could not load is not a list with no match.
             !corpusError && (
               <div className={styles.emptyState}>
-                No v3 reports match these filters yet. Run a live scan above or populate the corpus with{" "}
-                <code>node scripts/seed-v3-corpus.mjs</code>.
+                No v3 reports match these filters yet. Try clearing a filter. Scans from the form above are unlisted and do not appear here.
               </div>
             )
           ) : (
@@ -642,23 +467,7 @@ export function CorpusExplorerV3({
                     <td className={styles.num}>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</td>
                     <td className={styles.num}>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
                     <td>
-                      <div className={styles.chipsRow} style={{ marginTop: 0 }}>
-                        {hasCurrentTypingCountsV3(row) && row.keystrokeLeaksCount > 0 && (
-                          <span className={`${styles.chip} ${styles.chipLoud}`}>
-                            {row.keystrokeLeaksCount} typing test{" "}
-                            {row.keystrokeLeaksCount === 1 ? "transmission" : "transmissions"}
-                          </span>
-                        )}
-                        {hasCurrentDerivedCountsV3(row) && row.cnameCloaksCount > 0 && (
-                          <span className={`${styles.chip} ${styles.chipWarn}`}>{row.cnameCloaksCount} CNAME</span>
-                        )}
-                        {hasCurrentDerivedCountsV3(row) && row.serverSideTaggingEndpoints > 0 && (
-                          <span className={`${styles.chip} ${styles.chipWarn}`}>sGTM</span>
-                        )}
-                        {hasCurrentDerivedCountsV3(row) && row.fingerprintKindsCount > 0 && (
-                          <span className={`${styles.chip} ${styles.chipInfo}`}>{row.fingerprintKindsCount} elevated FP</span>
-                        )}
-                      </div>
+                      <CorpusSignalsV3 row={row} marginTop={0} />
                     </td>
                     <td>
                       <div className={styles.actionsRow}>
@@ -678,13 +487,13 @@ export function CorpusExplorerV3({
               </tbody>
             </table>
           )}
-          {!loadingCorpus && items.length > 0 && items.length < total && (
+          {hasMore && (
             <div className={styles.actionsRow} style={{ marginTop: 12 }}>
               <button
                 type="button"
                 className={styles.btn}
                 disabled={loadingMore}
-                onClick={() => void loadMoreCorpus()}
+                onClick={loadMore}
               >
                 {loadingMore
                   ? "Loading more sites…"

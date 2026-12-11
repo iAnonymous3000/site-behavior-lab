@@ -22,7 +22,6 @@ import {
 import { ClientFileTooLargeError, readClientFileText } from "./client-file-policy";
 import { parseJsonTextWithPolicy } from "./client-fetch-policy";
 import { submitV3RuntimeScan } from "./v3/client-scan";
-import { createCorpusQueryGuardV3 } from "./v3/corpus-query-guard";
 import { buildPhaseTimelineV3 } from "./v3/dev-mode";
 import { planV3ReportDownload, serializeV3ReportForDownload, toPublicScanReportV3 } from "./v3/public-report";
 import { redactScanReportV3, reportV3Digest } from "./v3/redaction";
@@ -1855,80 +1854,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   await assert.rejects(() => openUploadedReport(makeMemFile(oversizedV2)), ClientFileTooLargeError);
 });
 
-test("F23: corpus query guard drops out-of-order pagination and stale post-scan refreshes", async () => {
-  const guard = createCorpusQueryGuardV3();
-
-  // 1. Out-of-order pagination: A2 starts -> filter switches to B -> B1 finishes -> A2 finishes late.
-  const listA = guard.beginList();
-  assert.equal(listA.isCurrent(), true);
-  listA.cleanup();
-
-  const pageA2 = guard.beginLoadMore();
-  assert.equal(pageA2.isCurrent(), true);
-  assert.equal(pageA2.signal.aborted, false);
-
-  const listB = guard.beginList();
-  assert.equal(pageA2.signal.aborted, true, "switching filter to B must abort in-flight page A2");
-  assert.equal(pageA2.isCurrent(), false, "late page A2 response must not be treated as current");
-  assert.equal(listB.isCurrent(), true);
-  pageA2.cleanup();
-  listB.cleanup();
-
-  // 2. Out-of-order post-scan refresh: post-scan refresh starts -> user changes filter to C -> C finishes -> refresh finishes late.
-  const postScanRefresh = guard.beginList();
-  assert.equal(postScanRefresh.isCurrent(), true);
-  const listC = guard.beginList();
-  assert.equal(postScanRefresh.signal.aborted, true, "filter change C must abort in-flight post-scan refresh");
-  assert.equal(postScanRefresh.isCurrent(), false, "late post-scan refresh must not overwrite filter C");
-  assert.equal(listC.isCurrent(), true);
-  postScanRefresh.cleanup();
-  listC.cleanup();
-
-  // 3. Scan starts under filter A -> user switches to filter B and filter B loads -> scan finishes ->
-  //    ref-backed post-scan refresh fetches filter B (never overwriting filter B with stale filter A).
-  const fetchedQueries: string[] = [];
-  let activeItems: string[] = [];
-  const makeLoadListForFilter = (filterName: string) => async () => {
-    const handle = guard.beginList();
-    fetchedQueries.push(filterName);
-    await Promise.resolve();
-    if (handle.isCurrent()) {
-      activeItems = [`${filterName}-row`];
-    }
-    handle.cleanup();
-  };
-  const loadCorpusListRef = { current: makeLoadListForFilter("filter-A") };
-  let finishScan!: () => void;
-  const scanPromise = new Promise<void>((resolve) => {
-    finishScan = resolve;
-  }).then(() => loadCorpusListRef.current());
-
-  // While scan is in flight, user switches to filter B and filter B loads.
-  loadCorpusListRef.current = makeLoadListForFilter("filter-B");
-  await loadCorpusListRef.current();
-  assert.deepEqual(activeItems, ["filter-B-row"]);
-
-  // Scan now finishes: must refresh filter B via the ref, never filter A.
-  finishScan();
-  await scanPromise;
-  assert.deepEqual(fetchedQueries, ["filter-B", "filter-B"]);
-  assert.deepEqual(activeItems, ["filter-B-row"]);
-
-  // 4. Verify both corpus UI components wire createCorpusQueryGuardV3 into list & loadMore fetches,
-  //    and CorpusExplorerV3 refreshes via loadCorpusListRef/loadStatsRef on scan completion.
-  const explorerSrc = await readFile(path.join(process.cwd(), "app/_components/v3/CorpusExplorerV3.tsx"), "utf8");
-  const deepSrc = await readFile(path.join(process.cwd(), "app/_components/v3/DeepCorpusSection.tsx"), "utf8");
-  for (const [name, src] of [
-    ["CorpusExplorerV3.tsx", explorerSrc],
-    ["DeepCorpusSection.tsx", deepSrc]
-  ]) {
-    assert.match(src, /createCorpusQueryGuardV3/, `${name} must use createCorpusQueryGuardV3`);
-    assert.match(src, /beginList\(/, `${name} must guard list/refresh requests`);
-    assert.match(src, /beginLoadMore\(\)/, `${name} must guard pagination requests`);
-  }
-  assert.match(explorerSrc, /loadCorpusListRef\.current\(\)/, "CorpusExplorerV3 scan completion must invoke loadCorpusListRef.current()");
-  assert.match(explorerSrc, /loadStatsRef\.current\(\)/, "CorpusExplorerV3 scan completion must invoke loadStatsRef.current()");
-});
+// F23 now drives both actual search components in v3-corpus-explorer-state.test.ts.
 
 test("F24: action.yml removes stale SARIF on operational failure, preserves fresh SARIF on exits 2/3, blocks unexpected exits after partial writes, and blocks path collisions", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f24-action-"));

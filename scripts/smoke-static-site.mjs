@@ -2990,8 +2990,6 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
   const releaseScan = new Promise((resolve) => { releaseScanResolve = resolve; });
   let recordPostScanQueries = false;
   const postScanCorpusQueries = [];
-  let postScanRefreshDoneResolve;
-  const postScanRefreshDone = new Promise((resolve) => { postScanRefreshDoneResolve = resolve; });
 
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   await context.route(`${liveScanApiBase}/**`, async (route) => {
@@ -3017,6 +3015,7 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
       });
     }
     if (request.method() === "GET" && url.pathname === "/api/v3/corpus") {
+      if (recordPostScanQueries) postScanCorpusQueries.push(url.search);
       if (url.searchParams.get("view") === "stats") {
         return route.fulfill({
           status: 200,
@@ -3026,25 +3025,18 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
         });
       }
       const q = (url.searchParams.get("q") || "").toLowerCase();
-      if (recordPostScanQueries) {
-        postScanCorpusQueries.push(q);
-      }
       const payload =
         q === "alpha"
           ? { items: [rowA], total: 1 }
           : q === "beta"
             ? { items: [rowB1, rowB2], total: 2 }
             : { items: [rowA, rowB1, rowB2], total: 3 };
-      const fulfilled = route.fulfill({
+      return route.fulfill({
         status: 200,
         contentType: "application/json",
         headers: cors,
         body: JSON.stringify(payload)
       });
-      if (recordPostScanQueries) {
-        postScanRefreshDoneResolve();
-      }
-      return fulfilled;
     }
     if (request.method() === "POST" && url.pathname === "/api/v3/scan") {
       scanStartedResolve();
@@ -3094,23 +3086,20 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
     await page.getByText("beta-one.example").first().waitFor({ state: "visible", timeout: 10_000 });
     await page.getByText("beta-two.example").first().waitFor({ state: "visible", timeout: 10_000 });
 
-    // 4. Finish the scan and verify the post-scan refresh fetches Filter B (never stale Filter A)
-    //    and keeps Filter B's rows and total visible in the mounted explorer.
+    // An unlisted scan does not affect either the public list or its stats.
     recordPostScanQueries = true;
     releaseScanResolve();
     await page.getByText(/Live Scan Complete:/).first().waitFor({ state: "visible", timeout: 15_000 });
-    await postScanRefreshDone;
-    await page.waitForTimeout(250);
-
-    if (postScanCorpusQueries.length === 0 || !postScanCorpusQueries.every((q) => q === "beta")) {
-      fail(`mounted CorpusExplorerV3 post-scan refresh queried unexpected filters: ${JSON.stringify(postScanCorpusQueries)}`);
-    }
+    if (await page.locator("h1").count() !== 1) fail("embedded report introduced another page heading");
     await expectText(page.locator("h2", { hasText: "Searchable Evidence Corpus" }), "(2 matching sites)");
     if ((await page.getByText("beta-one.example").count()) === 0 || (await page.getByText("beta-two.example").count()) === 0) {
       fail("mounted CorpusExplorerV3 lost Filter B rows after scan completion");
     }
     if ((await page.getByText("alpha-only.example").count()) !== 0) {
       fail("mounted CorpusExplorerV3 overwrote Filter B with stale Filter A row after scan completion");
+    }
+    if (postScanCorpusQueries.length !== 0) {
+      fail(`unlisted scan reloaded the public corpus: ${JSON.stringify(postScanCorpusQueries)}`);
     }
     pass("mounted CorpusExplorerV3 preserves Filter B rows and total when a scan started under Filter A finishes");
   } finally {

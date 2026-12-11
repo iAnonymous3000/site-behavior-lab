@@ -1,4 +1,5 @@
 import React from "react";
+import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadTsxModule } from "./v3-test-render";
 
@@ -41,7 +42,10 @@ export function mountWithHooksV3<P extends Record<string, unknown>>(
   relPath: string,
   exportName: string,
   props: P,
-  mocks: Record<string, unknown> = {}
+  mocks: Record<string, unknown> = {},
+  // Relative imports that call hooks in the parent's render. Child components
+  // still use React's renderer and must not inherit the parent's hook cursor.
+  hookModules: string[] = []
 ): HookHarnessV3<P> {
   const states: unknown[] = [];
   const effects: EffectSlot[] = [];
@@ -94,7 +98,11 @@ export function mountWithHooksV3<P extends Record<string, unknown>>(
   };
 
   const reactMock = { ...React, ...hooks, default: { ...React, ...hooks }, __esModule: true };
-  const mod = loadTsxModule<Record<string, (props: P) => React.ReactNode>>(relPath, { react: reactMock, ...mocks });
+  const imports: Record<string, unknown> = { react: reactMock, ...mocks };
+  for (const id of hookModules) {
+    imports[id] = loadTsxModule(path.join(path.dirname(relPath), id), imports);
+  }
+  const mod = loadTsxModule<Record<string, (props: P) => React.ReactNode>>(relPath, imports);
   const Component = mod[exportName];
   if (typeof Component !== "function") {
     throw new Error(`Export "${exportName}" in ${relPath} is not a component function`);

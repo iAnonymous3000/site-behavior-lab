@@ -1,0 +1,167 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH } from "@/app/client-runtime";
+import { resolveV3ApiUrl } from "@/lib/v3/client-urls";
+import {
+  filterStaticCorpusSnapshotV3,
+  loadStaticCorpusSnapshotV3,
+  type CorpusSnapshotFilterStateV3 as Filters
+} from "@/lib/v3/corpus-snapshot-client";
+import type { CorpusOverviewStatsV3, IndexedReportRowV3 } from "@/lib/v3/schema";
+
+const PAGE_SIZE = 50;
+
+type Page = {
+  items: IndexedReportRowV3[];
+  total: number;
+  snapshot?: { rows: IndexedReportRowV3[]; stats: CorpusOverviewStatsV3 };
+};
+
+type Request = { filters: Filters; previous?: Page };
+type Outcome = Page | "index-changed" | null;
+
+function summaryStats(stats: CorpusOverviewStatsV3 | null | undefined) {
+  if (!stats || !Number.isFinite(stats.medianThirdPartyDomains) || stats.medianThirdPartyDomains < 0) return null;
+  const counts = [
+    stats.distinctSites, stats.totalReports, stats.sitesWithKeystrokeLeaks,
+    stats.sitesWithCnameCloaks, stats.sitesWithServerSideTagging, stats.sitesWithFingerprinting
+  ];
+  return counts.every((n) => Number.isSafeInteger(n) && n >= 0) && stats.totalReports >= stats.distinctSites
+    ? stats : null;
+}
+
+function queryString(filters: Filters, offset: number) {
+  const params = new URLSearchParams();
+  for (const key of ["q", "entity", "parentOrg"] as const) {
+    const value = filters[key].trim();
+    if (value) params.set(key, value);
+  }
+  params.set("sort", filters.sort);
+  if (filters.hasKeystrokes) params.set("keystrokes", "1");
+  if (filters.hasCname) params.set("cname", "1");
+  if (filters.hasSgtm) params.set("sgtm", "1");
+  if (filters.hasFp) params.set("fingerprinting", "1");
+  params.set("limit", String(PAGE_SIZE));
+  if (offset) params.set("offset", String(offset));
+  return params;
+}
+
+async function fetchCorpus<T>(query: URLSearchParams | string, signal: AbortSignal): Promise<T | null> {
+  try {
+    const response = await fetch(resolveV3ApiUrl(`/api/v3/corpus?${query}`, LIVE_SCAN_API_BASE), { signal });
+    if (!response.ok) return null;
+    const data = await response.json() as (T & { ok?: boolean }) | null;
+    return data?.ok === false ? null : data;
+  } catch {
+    // Offline, interrupted, or a static host serving HTML for an unknown path.
+    return null;
+  }
+}
+
+async function loadPage({ filters, previous }: Request, signal: AbortSignal): Promise<Outcome> {
+  const offset = previous?.items.length ?? 0;
+  let snapshot = previous?.snapshot;
+  if (!snapshot) {
+    const data = await fetchCorpus<{ items: IndexedReportRowV3[]; total: number }>(queryString(filters, offset), signal);
+    if (signal.aborted) return null;
+    if (
+      Array.isArray(data?.items) && Number.isSafeInteger(data.total) && data.total >= 0 &&
+      data.items.every((row) => typeof row?.reportId === "string" && row.reportId &&
+        typeof row.canonicalDomain === "string" && row.canonicalDomain)
+    ) {
+      // The public index returns one report per site. Dropping a duplicate
+      // and advancing the offset would silently skip another site.
+      const items = previous ? [...previous.items, ...data.items] : data.items;
+      if (
+        (!previous || data.total === previous.total) &&
+        items.length <= data.total && (data.items.length > 0 || data.total === 0) &&
+        new Set(items.map((row) => row.reportId)).size === items.length &&
+        new Set(items.map((row) => row.canonicalDomain)).size === items.length
+      ) return { items, total: data.total };
+      if (previous) return "index-changed";
+    }
+    // Never append a page from a different dataset to live results.
+    if (previous) return null;
+    const fallback = await loadStaticCorpusSnapshotV3(STATIC_BASE_PATH);
+    if (signal.aborted || !fallback) return null;
+    snapshot = { rows: filterStaticCorpusSnapshotV3(fallback, filters), stats: fallback.stats };
+  }
+  const items = snapshot.rows.slice(0, offset + PAGE_SIZE);
+  return { items, total: snapshot.rows.length, snapshot };
+}
+
+export function useCorpusSearchV3(
+  initialItems: IndexedReportRowV3[] | undefined,
+  initialStats: CorpusOverviewStatsV3 | null,
+  initialSort: "newest" | "third-parties",
+  debounceMs: number
+) {
+  const [request, setRequest] = useState<Request>({
+    filters: {
+      q: "", entity: "", parentOrg: "", sort: initialSort,
+      hasKeystrokes: false, hasCname: false, hasSgtm: false, hasFp: false
+    }
+  });
+  const [result, setResult] = useState<{ request: Request; page: Outcome } | null>(
+    initialItems ? { request, page: { items: initialItems, total: initialItems.length } } : null
+  );
+  const [stats, setStats] = useState(initialStats);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function loadStats() {
+      const data = await fetchCorpus<{ stats?: CorpusOverviewStatsV3 }>("view=stats", signal);
+      if (!signal.aborted) setStats(summaryStats(data?.stats));
+    }
+    void loadStats();
+    return () => controller.abort();
+  }, [revision]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      const page = await loadPage(request, controller.signal);
+      if (!controller.signal.aborted) setResult({ request, page });
+    }
+    // Cleanup runs on the filter change, before the next debounce starts.
+    // This also cancels a pending pagination request on filter edits.
+    const timer = request.previous ? undefined : setTimeout(load, debounceMs);
+    if (request.previous) void load();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [request, debounceMs]);
+
+  // A new filter hides stale rows immediately. Only pagination (including a
+  // failed page fetch) may keep displaying the previous page of this query.
+  const current = result?.request === request ? result : null;
+  const outcome = current?.page;
+  const indexChanged = outcome === "index-changed";
+  const page = indexChanged ? undefined : outcome ?? request.previous;
+  const hasMore = !!page && page.items.length < page.total;
+  return {
+    filters: request.filters,
+    update: (patch: Partial<Filters>) => setRequest((prev) => ({ filters: { ...prev.filters, ...patch } })),
+    stats: indexChanged ? null : page?.snapshot ? summaryStats(page.snapshot.stats) : stats,
+    fromSnapshot: !!page?.snapshot,
+    items: page?.items ?? [],
+    total: page?.total,
+    loading: !current && !page,
+    loadingMore: !current && !!page,
+    failed: current?.page === null,
+    indexChanged,
+    refresh() {
+      setStats(null);
+      setRevision((n) => n + 1);
+      setRequest({ filters: request.filters });
+    },
+    hasMore,
+    loadMore() {
+      if (hasMore && current) setRequest({ filters: request.filters, previous: page });
+    }
+  };
+}
