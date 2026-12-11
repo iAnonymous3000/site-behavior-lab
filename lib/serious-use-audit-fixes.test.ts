@@ -148,8 +148,8 @@ test("releasing a durable preparation slot is fenced on the reservation it holds
   );
   assert.match(
     worker,
-    /reservedExpiresAt: reservation\.expiresAt/,
-    "the call site must pass the reservation it actually holds"
+    /releaseDurablePreparationInStore\(\s*this\.ctx\.storage\.sql,\s*input\.capabilityHash,\s*input\.reservedExpiresAt\s*\)/,
+    "the Durable Object must pass the reservation expiry through to the store"
   );
 });
 

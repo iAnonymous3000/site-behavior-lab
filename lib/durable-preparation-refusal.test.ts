@@ -17,7 +17,7 @@ import {
   reserveDurablePreparation
 } from "./durable-preparation-reservation";
 import type { DurableScanJobStoreSql } from "./durable-scan-job-store";
-import { assertOrdered, requireIndex, sliceToNext } from "./source-markers";
+import { assertOrdered, sliceToNext } from "./source-markers";
 
 const WORKER = "cloudflare/container-worker.ts";
 const worker = readFileSync(path.join(process.cwd(), "cloudflare", "container-worker.ts"), "utf8");
@@ -138,7 +138,7 @@ test("only a definitive refusal of the request is remembered", () => {
   }
 });
 
-test("the Worker records the refusal before it frees the slot, and answers a replay before any preparation", () => {
+test("the retained Durable Object checks a refusal before reserving and records it atomically", () => {
   // The DO checks the marker first, in the same transaction that reserves.
   const reserve = sliceToNext(worker, "reserveDurablePreparationSlot(input:", "recordDurablePreparationRefusal(input:", WORKER);
   assertOrdered(
@@ -147,34 +147,11 @@ test("the Worker records the refusal before it frees the slot, and answers a rep
     WORKER
   );
 
-  // Recorded only in Node's definitive-refusal branch, and awaited before that
-  // response is returned, so before the caller's finally releases the slot.
-  const submit = sliceToNext(worker, "async function submitDurableScanJob(", "async function recordDefinitivePreparationRefusal(", WORKER);
-  const refused = submit.slice(requireIndex(submit, "if (preparedResponse.status !== 202) {", WORKER));
+  const record = sliceToNext(worker, "recordDurablePreparationRefusal(input:", "releaseDurablePreparationSlot(input:", WORKER);
   assertOrdered(
-    refused,
-    [
-      "if (isDefinitivePreparationRefusal(preparedResponse.status)) {",
-      "await recordDefinitivePreparationRefusal(env, scanAdmissionKey.capabilityHash, commitNotAfter);",
-      "return new Response(new Uint8Array(preparedBody)"
-    ],
+    record,
+    ["this.ctx.storage.transactionSync(", "recordDurablePreparationRefusalInStore(this.ctx.storage.sql, input.capabilityHash, now, input.expiresAt)"],
     WORKER
-  );
-  assert.equal(worker.split("recordDefinitivePreparationRefusal(env,").length - 1, 1);
-
-  // The replay is refused where the other reservation outcomes are, before
-  // the deferred quota peek and the crossing to Node.
-  const handler = worker.slice(requireIndex(worker, "reserveDurablePreparationSlot({", WORKER));
-  assertOrdered(
-    handler,
-    ['if (reservation.status === "refused") {', "throw new DurablePreparationRefusedGateError();", '"defer",', "submitDurableScanJob("],
-    WORKER
-  );
-
-  // A fixed sentence with no cause: the marker holds no refusal text to echo.
-  assert.match(
-    worker,
-    /class DurablePreparationRefusedGateError extends EdgeScanGateError \{\s*constructor\(\) \{\s*super\("This scan request was already refused, so it was not prepared again\.", 409\);/
   );
 });
 

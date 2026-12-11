@@ -828,8 +828,8 @@ test("the Worker charges report reads only on its public path, never its own rea
   // request can be forwarded. The import is the only other mention.
   assert.equal(count("enforcePublicReportRouteEdge("), 1, "the gate must be called from exactly one place");
   const publicFetch = source.slice(
-    requireIndex(source, "export default {\n  async fetch(request: Request, env: Env, ctx: ExecutionContext)"),
-    requireIndex(source, "const durableAdmission = durableScanJobsEnabled")
+    requireIndex(source, "export default {\n  async fetch("),
+    requireIndex(source, "} satisfies ExportedHandler<Env>")
   );
   const gate = requireIndex(publicFetch, "await enforcePublicReportRouteEdge(", "the public fetch handler");
   assert.match(
@@ -838,7 +838,7 @@ test("the Worker charges report reads only on its public path, never its own rea
     "the gate's answer must be returned, and its charge must be the scanner Durable Object's"
   );
   assert.ok(
-    gate < requireIndex(publicFetch, "if (!isScan) {\n      return forwardToContainer(request, env);", "the public fetch handler"),
+    gate < requireIndex(publicFetch, "return forwardToContainer(request, env);", "the public fetch handler"),
     "the quota must settle before report storage or rendering can start"
   );
   assert.equal(count(".chargeReportReadRateLimit("), 1, "nothing else may spend the report-read quotas");

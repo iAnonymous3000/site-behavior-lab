@@ -351,21 +351,8 @@ test("due driver reuse kicks the existing alarm instead of postponing it", () =>
   assert.equal(immediateKicks, 5);
 });
 
-test("Worker wiring preserves Phase 1 while closing durable private boundaries", async () => {
+test("Worker keeps the durable coordinator and pump separate from public scan submission", async () => {
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
-  assert.match(source, /ctx\.waitUntil\(\s*recordAcceptedScanJob\(/);
-  assert.match(
-    source,
-    /submitDurableScanJob\(\s*forwarded,\s*env,\s*replayFaultMode,\s*deferredRateLimit,\s*scanAdmissionKey,\s*signal,\s*commitNotAfter\s*\)/
-  );
-  assert.match(source, /isScan &&\s*\(\s*durableScanJobsFlagMisconfigured\(env\)/);
-  assert.match(source, /await finalizeDurableScanJobAdmission\(/);
-  assert.match(source, /awaitDurableScanJobAdmissionStep/);
-  assert.match(
-    source,
-    /new Request\(prepareUrl,[\s\S]*body: request\.body,[\s\S]*signal[\s\S]*readDurableScanJobInternalResponseBytes\(preparedResponse, signal\)/
-  );
-  assert.match(source, /admitDurablePreparation\([\s\S]*scanAdmissionKey,[\s\S]*commitNotAfter/);
   assert.match(source, /assertDurableAdmissionCommitActive\(commitNotAfter, now\)/);
   assert.match(source, /isDurableScanJobNodePrivatePath\(url\.pathname\)/);
   assert.match(source, /stripDurableScanJobInternalHeaders\(request\.headers\)/);
@@ -382,8 +369,6 @@ test("Worker wiring preserves Phase 1 while closing durable private boundaries",
   assert.match(source, /schedule\(1, DURABLE_SCAN_JOB_PUMP_CALLBACK\)/);
   assert.match(source, /preflightDurableScanJobAdmission\(this\.ctx\.storage\.sql, admission\)/);
   assert.match(source, /ensureImmediateDurablePumpWake/);
-  assert.match(source, /prepareUrl\.pathname = `\$\{DURABLE_SCAN_JOB_NODE_PATH_PREFIX\}\/prepare`/);
-  assert.match(source, /Object\.entries\(\s*scanCorsHeaders\(request\.headers\.get\("origin"\)/);
   assert.match(source, /attempt === 1 \? 5_000 : attempt === 2 \? 15_000 : 60_000/);
   assert.match(source, /Math\.min\(now \+ delay, snapshot\.deadlineAt\)/);
   assert.match(source, /finally \{[\s\S]*await this\.rearmDurablePumpAfterCallback\(\)/);
@@ -467,22 +452,23 @@ test("Worker wiring preserves Phase 1 while closing durable private boundaries",
   assert.match(source, /findStagingDurableReplayFault\(jobId\)/);
 });
 
-test("durable quota is deferred into admission while Phase 1 keeps immediate edge charging", async () => {
+test("public v3 scans charge up front and only watch creation defers the charge", async () => {
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
   const fetchHandler = sliceBetween(source, "export default", "type DurableScanJobConfig", "source");
   const gate = sliceBetween(source, "async function gateScanRequest", "function parseScanGatePayload", "source");
-  const submit = sliceBetween(source, "async function submitDurableScanJob", "async function handleDurableScanJobRequest", "source");
+  const watch = sliceBetween(source, "async function handleEncryptedWatchCreationWithinDeadline(", "function encryptedWatchAdmissionProofMatches(", "source");
 
-  assert.match(
-    fetchHandler,
-    /if \(durableAdmission\)[\s\S]*withDurableScanJobAdmissionDeadline[\s\S]*readRequestBodyWithinLimit\(request, MAX_BODY_BYTES,[\s\S]*gateScanRequest\(request, body, env, "authorize", undefined, signal\)[\s\S]*"defer",[\s\S]*signal[\s\S]*submitDurableScanJob/
+  assert.equal(source.match(/\bawait gateScanRequest\(/g)?.length, 2, "recheck every submission path");
+  assert.ok(
+    requireIndex(fetchHandler, 'await gateScanRequest(request, body, env, "charge", request.signal)') <
+      requireIndex(fetchHandler, "return forwardToContainer(forwarded, env)"),
+    "v3 must apply the scan gate before forwarding"
   );
-  assert.match(
-    fetchHandler,
-    /await gateScanRequest\(request, body, env, "charge", undefined, request\.signal\)/
+  assert.ok(
+    requireIndex(watch, 'await gateScanRequest(request, body, env, "defer", signal)') <
+      requireIndex(watch, "new Request(prepareUrl"),
+    "watch creation must preflight quota before requesting preparation"
   );
-  assert.match(fetchHandler, /if \(durableAdmission\)[\s\S]*submitDurableScanJob\([\s\S]*deferredRateLimit/);
-  assert.match(fetchHandler, /const response = await forwardToContainer\(forwarded, env\)/);
   assert.match(gate, /if \(chargeMode === "charge"\) return null/);
   assert.match(
     gate,
@@ -494,15 +480,11 @@ test("durable quota is deferred into admission while Phase 1 keeps immediate edg
   );
   assert.ok(
     requireIndex(gate, "await assertDeferredScanRateLimitAvailable(rateLimit, env)", "gate") < requireIndex(gate, "chargePublicScanRateLimit(rateLimit)", "gate"),
-    "durable mode must preflight quota without consuming it before the Phase-1 charge"
+    "deferred quota checks must return before the immediate charge"
   );
   assert.match(
     gate,
     /scope: "authenticated"[\s\S]*await assertDeferredScanRateLimitAvailable\(rateLimit, env\);[\s\S]*return rateLimit/
-  );
-  assert.ok(
-    requireIndex(fetchHandler, "deferredRateLimit = await gateScanRequest", "fetchHandler") < requireIndex(fetchHandler, "submitDurableScanJob(", "fetchHandler"),
-    "the non-consuming DO quota check must finish before Node preparation starts"
   );
   assert.match(
     gate,
@@ -513,9 +495,8 @@ test("durable quota is deferred into admission while Phase 1 keeps immediate edg
     /catch \(error\)[\s\S]*throw error/,
     "DO quota preflight failures must never expose raw storage or RPC errors"
   );
-  assert.match(submit, /result\.status === "rate-limited"/);
-  assert.match(submit, /error instanceof DurableScanJobRateLimitError/);
-  assert.match(submit, /return gateErrorResponse\(admissionError, request, env\)/);
+  assert.match(watch, /result\.status === "rate-limited"/);
+  assert.match(watch, /return gateErrorResponse\(new DurableScanJobRateLimitError\(rateLimit\.scope, result\.retryAfterSeconds\), request, env\)/);
 });
 
 test("DO scan-admission recovery helper charges its dedicated limiter before capability lookup", async () => {
@@ -647,13 +628,6 @@ test("Durable Object RPC mutations own time and return plain conflict envelopes"
     finalAdmissionTransaction,
     /commitIdempotentScanAdmission\([\s\S]*armDurableReplayFault[\s\S]*\(\) => assertDurableAdmissionCommitActive\(commitNotAfter\)/
   );
-  assert.match(source, /result\.status === "refused"[\s\S]*throw new DurableScanJobRefusedError/);
-  assert.match(source, /!durableScanJobAdmissionProofMatches\(result\.snapshot, value\)/);
-  assert.match(
-    source,
-    /\(error, attempt\) =>[\s\S]*error instanceof DurableScanJobRateLimitError[\s\S]*attempt === 1 && error instanceof DurableScanJobRefusedError/
-  );
-
   assert.match(coordinator, /result\.status === "conflict"\) return privateControlResponse\(409\)/);
   assert.doesNotMatch(coordinator, /instanceof DurableScanJobStateError/);
   assert.match(publicControl, /cancelled\.status === "conflict"\) return publicJobConflictResponse/);
@@ -813,7 +787,7 @@ test("the edge reads scan job paths through the decoding parser and refuses a ma
   // path, so an encoded spelling cannot route around them, and a path whose id
   // will not decode is answered here rather than handed to Node.
   const source = await readFile(path.join(process.cwd(), "cloudflare/container-worker.ts"), "utf8");
-  const routing = sliceBetween(source, "const isScan = request.method === \"POST\"", "const durableRestartEvidenceJobId", "source");
+  const routing = sliceBetween(source, "return retiredLegacyScanApiResponse(request, env);", "const durableRestartEvidenceJobId", "source");
   assert.match(routing, /const scanJobPath = parseScanJobPath\(url\.pathname\);/);
   assert.match(
     routing,

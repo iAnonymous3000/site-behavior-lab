@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { readStoredScanReport } from "./scan-report-reader";
+import { assertOrdered } from "./source-markers";
 
 const root = process.cwd();
 
@@ -196,8 +197,8 @@ test("the text that calls the old job features retired holds only while the code
     .map(([file]) => file);
   assert.deepEqual(handBuilt, [], "a live file builds an access key header by hand: app/privacy/page.tsx says the key is sent only with the scan request");
 
-  // The private Node routes the Worker calls to prepare a restart-safe job or
-  // a scheduled rescan. With none served, neither can be created.
+  // Keep the retired private Node routes unserved, including preparation for
+  // scheduled rescans.
   const pages = "app/privacy/page.tsx, app/methodology/page.tsx, README.md, docs/encrypted-watches.md, docs/operations.md and docs/scan-job-model.md";
   const contract = readFileSync(path.join(root, "lib", "durable-scan-job-contract.ts"), "utf8");
   assert.ok(contract.includes('export const DURABLE_SCAN_JOB_NODE_PATH_PREFIX = "/api/internal/durable-scans";'), "the private Node route prefix moved; re-check this guard");
@@ -234,28 +235,25 @@ test("the text that calls the old job features retired holds only while the code
   const nextConfig = readFileSync(path.join(root, "next.config.mjs"), "utf8");
   assert.ok(!/\brewrites\b|\/api\/internal/.test(nextConfig), `next.config.mjs rewrites requests or names /api/internal: ${pages} say restart-safe jobs and scheduled rescans no longer run`);
 
-  // Restart-safe admission sits behind POST /api/scan, which the Worker
-  // answers with 410 first.
-  const retiredStart = worker.indexOf("// Legacy v1/v2 live scan routes are retired");
-  const retired = worker.indexOf("return retiredLegacyScanApiResponse(request, env);");
-  const retiredBlock = retiredStart > 0 && retired > retiredStart ? worker.slice(retiredStart, retired) : "";
-  assert.ok(
-    retiredBlock.includes('decodedPathname === "/api/scan" ||') && retiredBlock.includes('decodedPathname.startsWith("/api/scans/")'),
-    `the Worker's 410 block no longer covers POST /api/scan and /api/scans: ${pages} say restart-safe jobs no longer run`
-  );
-  const isScan = worker.indexOf('const isScan = request.method === "POST" && decodedPathname === "/api/scan";');
-  const forwardOthers = worker.indexOf("if (!isScan) {", isScan);
-  const durableAdmission = worker.indexOf("const durableAdmission = durableScanJobsEnabled(env);");
-  const admissions = worker.split("await submitDurableScanJob(").length - 1;
-  const admission = worker.indexOf("await submitDurableScanJob(");
-  const routeOrder = retiredStart > 0 && retired > retiredStart && isScan > retired && forwardOthers > isScan && durableAdmission > forwardOthers;
-  assert.ok(routeOrder, `the Worker no longer answers POST /api/scan with 410 before restart-safe admission: ${pages} say restart-safe jobs no longer run`);
-  assert.equal(admissions, 1, `restart-safe admission is reached from ${admissions} places: ${pages} say restart-safe jobs no longer run`);
-  assert.ok(admission > durableAdmission, `restart-safe admission runs outside the retired POST /api/scan path: ${pages} say restart-safe jobs no longer run`);
+  // A retired request must be answered before even an admission attempt.
+  assertOrdered(worker, [
+    'decodedPathname === "/api/scan" ||',
+    'decodedPathname === SCAN_ADMISSION_RECOVERY_PATH ||',
+    'decodedPathname === "/api/scans" ||',
+    'decodedPathname.startsWith("/api/scans/")',
+    "return retiredLegacyScanApiResponse(request, env);",
+    "await enforceAdmissionAttemptLimit("
+  ], "retired Worker routes");
 
-  // Every durable job is committed by admitDurableScanJob, in three methods.
-  // The scan path above reaches one; the two watch paths need the private
-  // prepare-watch route, which the route checks above keep unserved.
+  // A reference beyond the original RPC definition is a new caller, including
+  // aliases and bracket access. Revisit the retirement claim before adding one.
+  for (const rpc of ["registerScanJob", "admitDurablePreparation"]) {
+    assert.equal(worker.split(rpc).length - 1, 1, `${rpc} must have only its declaration: ${pages}`);
+    assert.deepEqual(namedOutside(sources, rpc, ["cloudflare/container-worker.ts"]), [], `new ${rpc} consumer: ${pages}`);
+  }
+
+  // Three Durable Object methods can commit a job. The old scan RPC has no
+  // caller and both watch paths require the unserved prepare-watch route.
   const commits = worker.split("admitDurableScanJob(this.ctx.storage.sql,").length - 1;
   const committers = [
     ["admitDurablePreparation", bodyOf(worker, "  async admitDurablePreparation(", "  ")],
@@ -266,7 +264,6 @@ test("the text that calls the old job features retired holds only while the code
   assert.equal(commits, 3, `durable jobs are committed in ${commits} places: ${pages} say restart-safe jobs no longer run`);
   assert.equal(committed, commits, `a durable job is committed outside the three known methods: ${pages} say restart-safe jobs no longer run`);
   const callers: Array<[string, number, string]> = [
-    [".admitDurablePreparation(", 1, bodyOf(worker, "async function submitDurableScanJob(")],
     [".admitEncryptedWatchPreparation(", 1, bodyOf(worker, "async function handleEncryptedWatchCreationWithinDeadline(")],
     ["this.admitEncryptedWatchClaim(", 1, worker]
   ];

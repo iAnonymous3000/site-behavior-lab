@@ -60,7 +60,7 @@ test("creation resolves any optional endpoint second factor before capability, D
   assert.match(handler, /createEncryptedWatchCredentialFromToken/);
   assert.match(handler, /admitEncryptedWatchPreparation\([\s\S]*capabilityToken/);
   assert.match(handler, /readRequestBodyWithinLimit\([\s\S]*signal[\s\S]*REQUEST_BODY_OPERATION_TIMEOUT_MS/);
-  assert.match(handler, /gateScanRequest\(request, body, env, "defer", undefined, signal\)/);
+  assert.match(handler, /gateScanRequest\(request, body, env, "defer", signal\)/);
   assert.match(handler, /awaitDurableScanJobAdmissionStep/);
   assert.match(handler, /readDurableScanJobInternalResponseBytes\(preparedResponse, signal\)/);
   assert.match(handler, /admitEncryptedWatchPreparation\([\s\S]*commitNotAfter/);
@@ -219,7 +219,7 @@ test("watch capabilities terminate at the edge and watch drift does not disable 
     health,
     /encryptedWatches\.check\.readiness === "ready"[\s\S]*ensureEncryptedWatchPumpWake\(\)/
   );
-  const activation = sliceToNext(source, "async ensureEncryptedWatchPumpWake(", "/** Encrypt, schedule", WORKER);
+  const activation = sliceToNext(source, "async ensureEncryptedWatchPumpWake(", "async admitDurablePreparation(", WORKER);
   assert.match(activation, /nextEncryptedWatchWakeAt/);
   assert.match(activation, /watchWakeAt <= now[\s\S]*ensureImmediateDurablePumpWake/);
   assert.match(activation, /else \{[\s\S]*scheduleNextDurablePump/);
@@ -270,7 +270,7 @@ test("watch auth and health coexist with the open public scanner contract", asyn
   assert.match(creation, /Unauthorized scheduled-rescan creation\./);
   assert.match(creation, /else if \(presentedWatchAccessToken !== null\)/);
   assert.match(creation, /creation authorization is not configured\./);
-  assert.match(creation, /gateScanRequest\(request, body, env, "defer", undefined, signal\)/);
+  assert.match(creation, /gateScanRequest\(request, body, env, "defer", signal\)/);
   assert.match(creation, /rateLimit\.cost !== 1/);
 
   const healthPatch = sliceBetween(

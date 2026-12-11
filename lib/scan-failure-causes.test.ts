@@ -342,11 +342,6 @@ test("the quota cause is a new id, so a page built before it renders the server'
     worker,
     /Too many public scans\. Try again in about \$\{formatPublicScanRetryAfter\(charge\.retryAfterSeconds\)\}\.`,\s*429,\s*"request-limit",\s*charge\.retryAfterSeconds\s*\)/
   );
-  // A duplicate preparation in flight is not a quota refusal and stays uncaused.
-  assert.match(
-    worker,
-    /class DurablePreparationInFlightError extends EdgeScanGateError[\s\S]*?formatPublicScanRetryAfter\(retryAfterSeconds\)\}\.`,\s*429\s*\)/
-  );
 });
 
 test("no public scan error declares a cause outside the closed vocabulary", () => {

@@ -32,11 +32,8 @@ import {
   SCAN_ADMISSION_COMMITMENT_HEADER,
   SCAN_ADMISSION_RECOVERY_PATH,
   hashScanAdmissionCapabilityToken,
-  scanAdmissionCredentialFromHeaders,
-  scanAdmissionSemanticsFromBody
+  scanAdmissionCredentialFromHeaders
 } from "../lib/scan-admission-capability";
-import { INSPECTION_DURABLE_REFUSAL, scanBodyNamesInspection } from "../lib/connection-inspection-address";
-import { SCROLL_CHECK_DURABLE_REFUSAL, scanBodyNamesScrollCheck } from "../lib/scroll-check-request";
 import {
   ScanAdmissionCapacityError,
   ScanAdmissionConflictError,
@@ -53,7 +50,6 @@ import {
 } from "../lib/durable-preparation-reservation";
 import {
   findDurablePreparationRefusal,
-  isDefinitivePreparationRefusal,
   recordDurablePreparationRefusal as recordDurablePreparationRefusalInStore,
   type DurablePreparationRefused
 } from "../lib/durable-preparation-refusal";
@@ -132,8 +128,7 @@ import {
   readDurableScanJobPreparation,
   stripDurableScanJobInternalHeaders,
   type DurableScanJobExecutionOwner,
-  type DurableScanJobPreparation,
-  type DurableScanJobSubmission
+  type DurableScanJobPreparation
 } from "../lib/durable-scan-job-contract";
 import {
   DEFAULT_PUBLIC_SCAN_RATE_LIMIT_PER_DAY,
@@ -155,7 +150,6 @@ import {
   readRequestBodyWithinLimit,
   scanAccessTokenMatches,
   scanTokenCost,
-  turnstileAdmissionIdempotencyKey,
   withPublicScanAccessCheck
 } from "../lib/edge-scan-gate";
 import {
@@ -165,7 +159,6 @@ import {
 } from "../lib/v3/comparison-limits";
 import {
   findDurableScanJob,
-  recordAcceptedScanJob,
   registerDurableScanJob,
   parseScanJobPath,
   type DurableScanJobRegistration
@@ -245,12 +238,10 @@ import {
   DurableScanJobAdmissionTimeoutError,
   durablePumpReuseNeedsAlarmKick,
   durableReconciliationTimeoutMs,
-  durableScanJobAdmissionProofMatches,
   durableScanJobKeyIsIsolated,
   durableScanJobNodeHealthState,
   durableScanJobSecretsAreDistinct,
   durableScanJobsFlagState,
-  finalizeDurableScanJobAdmission,
   throwIfDurableScanJobAdmissionAborted,
   withDurableScanJobAdmissionDeadline
 } from "../lib/durable-scan-job-edge-wiring";
@@ -499,83 +490,10 @@ class DurableScanJobRateLimitError extends EdgeScanGateError {
   }
 }
 
-/**
- * One admission capability already has an uncommitted preparation in flight.
- *
- * This is a concurrency refusal, not a quota charge: nothing was spent, and the
- * caller may retry as soon as the holder finishes. An honest sequential retry
- * never reaches here, because a committed admission is recovered before the
- * reservation is taken. See lib/durable-preparation-reservation.ts.
- */
-class DurablePreparationInFlightError extends EdgeScanGateError {
-  constructor(retryAfterSeconds: number) {
-    // Deliberately no "request-limit" cause: this is a duplicate in flight, not
-    // a quota refusal, and that notice would say a limit was reached.
-    super(
-      `This scan request is already being prepared. Try again in about ${formatPublicScanRetryAfter(retryAfterSeconds)}.`,
-      429
-    );
-    this.name = "DurablePreparationInFlightError";
-  }
-}
-
-/**
- * Node definitively refused this exact request moments ago, inside the same
- * admission window. Uncaused and fixed: the marker holds no refusal text, and an
- * honest client that sees any durable 4xx drops the capability, so its next
- * scan is prepared afresh and shows the real reason.
- */
-class DurablePreparationRefusedGateError extends EdgeScanGateError {
-  constructor() {
-    super("This scan request was already refused, so it was not prepared again.", 409);
-    this.name = "DurablePreparationRefusedGateError";
-  }
-}
-
-/**
- * The admission window was already over when the authoritative clock read it.
- * Retryable: the two machines disagree about the time, or the round trip was
- * genuinely slow. Never a client error, and never an opaque server error.
- */
-class DurablePreparationWindowError extends EdgeScanGateError {
-  constructor(retryAfterSeconds: number) {
-    super(
-      `The scanner could not start this scan in time. Try again in about ${formatPublicScanRetryAfter(retryAfterSeconds)}.`,
-      503
-    );
-    this.name = "DurablePreparationWindowError";
-  }
-}
-
-/** More distinct capabilities are preparing concurrently than the DO will hold. */
-class DurablePreparationCapacityError extends EdgeScanGateError {
-  constructor(retryAfterSeconds: number) {
-    super(
-      `The scanner is preparing too many scans right now. Try again in about ${formatPublicScanRetryAfter(retryAfterSeconds)}.`,
-      503
-    );
-    this.name = "DurablePreparationCapacityError";
-  }
-}
-
-class DurableScanJobRefusedError extends Error {
-  constructor() {
-    super("The authoritative durable scan-job admission was refused.");
-    this.name = "DurableScanJobRefusedError";
-  }
-}
-
 class DurableScanJobAdmissionDeadlineExpiredError extends Error {
   constructor() {
     super("The durable scan-job admission commit deadline expired.");
     this.name = "DurableScanJobAdmissionDeadlineExpiredError";
-  }
-}
-
-class ScanAdmissionConflictGateError extends EdgeScanGateError {
-  constructor() {
-    super("This scan-admission capability is already bound to a different request.", 409);
-    this.name = "ScanAdmissionConflictGateError";
   }
 }
 
@@ -1005,7 +923,7 @@ export class ScannerContainer extends Container<Env> {
     }
   }
 
-  /** Encrypt, schedule, and atomically admit before the edge may expose 202. */
+  /** Retained Durable Object RPC. The public Worker no longer submits legacy jobs. */
   async admitDurablePreparation(
     preparation: DurableScanJobPreparation,
     replayFaultMode: DurableReplayFaultMode | null,
@@ -2886,7 +2804,7 @@ export class ScannerContainer extends Container<Env> {
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     // Node-private execution routes are never public, even if a caller tries to
@@ -3042,13 +2960,6 @@ export default {
       if (refusal) return refusal;
     }
 
-    const isScan = request.method === "POST" && decodedPathname === "/api/scan";
-    if (
-      isScan &&
-      (durableScanJobsFlagMisconfigured(env) || durableReplayFaultConfig(env).status === "misconfigured")
-    ) {
-      return durableUnavailableResponse(request, env);
-    }
     // Every reading of a scan job path below goes through the decoding parser,
     // because Next decodes route segments: an encoded spelling of the id is
     // the same job, and a literal-only match let it reach Node past the
@@ -3138,9 +3049,6 @@ export default {
       });
     }
 
-    // Gate v3 scan submissions at the edge with the same Turnstile + Durable Object
-    // rate-limit and access-token controls as POST /api/scan so v3 never bypasses
-    // public-ingress protection on Cloudflare (using decoded canonical segments).
     if (request.method === "POST" && decodedPathname === "/api/v3/scan") {
       let body: string | null;
       try {
@@ -3155,7 +3063,7 @@ export default {
             env
           );
         }
-        await gateScanRequest(request, body, env, "charge", undefined, request.signal);
+        await gateScanRequest(request, body, env, "charge", request.signal);
       } catch (error) {
         return gateErrorResponse(error, request, env);
       }
@@ -3171,187 +3079,7 @@ export default {
       return forwardToContainer(forwarded, env);
     }
 
-    // Non-scan routes forward only after any route-specific edge controls.
-    if (!isScan) {
-      return forwardToContainer(request, env);
-    }
-
-    const durableAdmission = durableScanJobsEnabled(env);
-    let replayFaultMode: DurableReplayFaultMode | null = null;
-    if (durableAdmission) {
-      try {
-        return await withDurableScanJobAdmissionDeadline(async (signal, commitNotAfter) => {
-          // Body receipt, Siteverify, Node preparation (headers and body), and
-          // authoritative commit share one caller-composed deadline.
-          const body = await readRequestBodyWithinLimit(request, MAX_BODY_BYTES, {
-            signal,
-            timeoutMs: REQUEST_BODY_OPERATION_TIMEOUT_MS
-          });
-          if (body === null) {
-            return gateErrorResponse(
-              new EdgeScanGateError("The scan request is too large.", 413, "request-rejected"),
-              request,
-              env
-            );
-          }
-          // Authenticate before capability lookup, but do not redeem Turnstile
-          // or touch quota for an exact committed retry. This whole sequence,
-          // including Siteverify, Node preparation, and DO commit, shares one
-          // caller-composed operation deadline.
-          await gateScanRequest(request, body, env, "authorize", undefined, signal);
-          // An inspection has no place in the exact-keyed admission
-          // commitment, so a body naming one gets its own sentence here
-          // rather than the capability error it would otherwise meet.
-          if (scanBodyNamesInspection(body)) {
-            throw new EdgeScanGateError(INSPECTION_DURABLE_REFUSAL, 400);
-          }
-          // So has an after-scrolling check, whose result is never saved.
-          if (scanBodyNamesScrollCheck(body)) {
-            throw new EdgeScanGateError(SCROLL_CHECK_DURABLE_REFUSAL, 400);
-          }
-          replayFaultMode = await readStagingDurableReplayFaultRequest(request, env);
-          const scanAdmissionKey = await scanAdmissionStoreKey(request.headers, body);
-          throwIfDurableScanJobAdmissionAborted(signal);
-          if (!scanAdmissionKey) {
-            throw new EdgeScanGateError("A canonical scan-admission capability is required.", 400);
-          }
-          const existing = await getContainer(env.SCANNER).findCommittedScanAdmission(scanAdmissionKey);
-          throwIfDurableScanJobAdmissionAborted(signal);
-          if (existing.status === "conflict") throw new ScanAdmissionConflictGateError();
-          if (existing.status === "found") {
-            return scanAdmissionResponse(existing.admission, request, env, 202);
-          }
-
-          // Bound uncommitted preparation to one per capability BEFORE buying
-          // any of it. Turnstile redemption is idempotent per capability, so
-          // without this a single solved token replayed concurrently performs
-          // preparation (including a fresh DNS resolution of the caller's
-          // target) once per replay and only then loses the commit race. The
-          // committed-admission recovery above already returned, so an honest
-          // retry never reaches this line. Closes the activation gate in
-          // docs/scan-job-model.md.
-          const reservation = await getContainer(env.SCANNER).reserveDurablePreparationSlot({
-            capabilityHash: scanAdmissionKey.capabilityHash,
-            expiresAt: commitNotAfter
-          });
-          throwIfDurableScanJobAdmissionAborted(signal);
-          if (reservation.status === "in-flight") {
-            throw new DurablePreparationInFlightError(reservation.retryAfterSeconds);
-          }
-          if (reservation.status === "at-capacity") {
-            throw new DurablePreparationCapacityError(reservation.retryAfterSeconds);
-          }
-          if (reservation.status === "window-elapsed") {
-            throw new DurablePreparationWindowError(reservation.retryAfterSeconds);
-          }
-          if (reservation.status === "refused") {
-            throw new DurablePreparationRefusedGateError();
-          }
-          try {
-            const deferredRateLimit = await gateScanRequest(
-              request,
-              body,
-              env,
-              "defer",
-              scanAdmissionKey.capabilityHash,
-              signal
-            );
-            throwIfDurableScanJobAdmissionAborted(signal);
-            if (!deferredRateLimit) throw new Error("Durable scan admission did not produce a quota charge.");
-
-            const forwardedHeaders = scanForwardHeaders(request.headers);
-            const forwarded = new Request(request.url, {
-              method: "POST",
-              headers: forwardedHeaders,
-              body,
-              signal
-            });
-            return await submitDurableScanJob(
-              forwarded,
-              env,
-              replayFaultMode,
-              deferredRateLimit,
-              scanAdmissionKey,
-              signal,
-              commitNotAfter
-            );
-          } finally {
-            // Free the slot on every exit, including the aborted-deadline path.
-            // A crashed isolate never runs this, which is why the reservation
-            // also expires with the admission window it was taken under.
-            try {
-              await getContainer(env.SCANNER).releaseDurablePreparationSlot({
-                capabilityHash: scanAdmissionKey.capabilityHash,
-                // Fence on the reservation this attempt actually holds, so a
-                // late release cannot delete a successor's row.
-                reservedExpiresAt: reservation.expiresAt
-              });
-            } catch (error) {
-              // The row expires on its own; never convert a cleanup failure
-              // into the caller's error.
-              console.error("Could not release a durable preparation reservation.", error);
-            }
-          }
-        }, { signal: request.signal });
-      } catch (error) {
-        if (request.signal.aborted) {
-          return gateErrorResponse(
-            new EdgeScanGateError("The request ended before scan admission completed.", 499),
-            request,
-            env
-          );
-        }
-        if (error instanceof DurableScanJobAdmissionTimeoutError) {
-          console.error("Durable scan-job admission exceeded its whole-operation deadline.", error);
-          return durableUnavailableResponse(request, env);
-        }
-        return gateErrorResponse(error, request, env);
-      }
-    }
-
-    // Phase 1 remains a separate compatibility path, but its public body read
-    // is still finite and caller-cancellable before gate or container work.
-    let body: string | null;
-    try {
-      body = await readRequestBodyWithinLimit(request, MAX_BODY_BYTES, {
-        signal: request.signal,
-        timeoutMs: REQUEST_BODY_OPERATION_TIMEOUT_MS
-      });
-    } catch (error) {
-      return gateErrorResponse(error, request, env);
-    }
-    if (body === null) {
-      return gateErrorResponse(new EdgeScanGateError("The scan request is too large.", 413, "request-rejected"), request, env);
-    }
-
-    try {
-      await gateScanRequest(request, body, env, "charge", undefined, request.signal);
-    } catch (error) {
-      return gateErrorResponse(error, request, env);
-    }
-
-    try {
-      replayFaultMode = await readStagingDurableReplayFaultRequest(request, env);
-    } catch (error) {
-      return gateErrorResponse(error, request, env);
-    }
-    const forwardedHeaders = scanForwardHeaders(request.headers);
-    const forwarded = new Request(request.url, {
-      method: "POST",
-      headers: forwardedHeaders,
-      body,
-      signal: request.signal
-    });
-    const response = await forwardToContainer(forwarded, env);
-    ctx.waitUntil(
-      recordAcceptedScanJob(
-        response,
-        body,
-        (registration) => getContainer(env.SCANNER).registerScanJob(registration),
-        (error) => console.error("Could not register an accepted scan job in Durable Object storage.", error)
-      )
-    );
-    return response;
+    return forwardToContainer(request, env);
   }
 } satisfies ExportedHandler<Env>;
 
@@ -3363,10 +3091,6 @@ type DurableScanJobConfig = {
 
 function durableScanJobsEnabled(env: Env): boolean {
   return durableScanJobsFlagState(env[DURABLE_SCAN_JOBS_ENV]) === "enabled";
-}
-
-function durableScanJobsFlagMisconfigured(env: Env): boolean {
-  return durableScanJobsFlagState(env[DURABLE_SCAN_JOBS_ENV]) === "misconfigured";
 }
 
 /**
@@ -3505,204 +3229,6 @@ function requireDurableScanJobInternalToken(env: Env): string {
     throw new Error("Durable scan-job internal authentication is not configured.");
   }
   return internalToken;
-}
-
-async function readStagingDurableReplayFaultRequest(
-  request: Request,
-  env: Env
-): Promise<DurableReplayFaultMode | null> {
-  const mode = request.headers.get(DURABLE_REPLAY_FAULT_MODE_HEADER);
-  const presentedToken = request.headers.get(DURABLE_REPLAY_FAULT_TOKEN_HEADER);
-  if (mode === null && presentedToken === null) return null;
-
-  const config = durableReplayFaultConfig(env);
-  const expectedToken = env.SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULT_TOKEN ?? "";
-  if (
-    config.status !== "ready" ||
-    !DURABLE_REPLAY_FAULT_MODES.some((candidate) => candidate === mode) ||
-    !presentedToken ||
-    !(await constantTimeEqual(presentedToken, expectedToken))
-  ) {
-    throw new EdgeScanGateError("Invalid staging replay-fault authorization.", 401);
-  }
-  return mode as DurableReplayFaultMode;
-}
-
-async function submitDurableScanJob(
-  request: Request,
-  env: Env,
-  replayFaultMode: DurableReplayFaultMode | null,
-  rateLimit: PublicScanRateLimitCharge,
-  scanAdmissionKey: ScanAdmissionStoreKey,
-  signal: AbortSignal,
-  commitNotAfter: number
-): Promise<Response> {
-  throwIfDurableScanJobAdmissionAborted(signal);
-  let config: DurableScanJobConfig;
-  try {
-    config = requireDurableScanJobConfig(env);
-    // Validate the Worker-only key before asking Node to charge/prepare. The DO
-    // repeats this import before encryption, but an invalid deployment must not
-    // consume an admission charge it can never commit.
-    await importDurableScanJobEncryptionKey(config.encryptionKey);
-  } catch (error) {
-    console.error("Durable scan-job admission is unavailable.", error);
-    return durableUnavailableResponse(request, env);
-  }
-  throwIfDurableScanJobAdmissionAborted(signal);
-
-  let preparedResponse: Response;
-  try {
-    const prepareUrl = new URL(request.url);
-    prepareUrl.pathname = `${DURABLE_SCAN_JOB_NODE_PATH_PREFIX}/prepare`;
-    prepareUrl.search = "";
-    preparedResponse = await awaitDurableScanJobAdmissionStep(
-      () =>
-        forwardToContainer(
-          new Request(prepareUrl, {
-            method: "POST",
-            headers: request.headers,
-            body: request.body,
-            signal
-          }),
-          env,
-          config.internalToken
-        ),
-      signal
-    );
-  } catch (error) {
-    if (signal.aborted) throw error;
-    console.error("Could not prepare a durable scan job in Node.", error);
-    return durableUnavailableResponse(request, env);
-  }
-  const publicHeaders = stripDurableScanJobInternalHeaders(preparedResponse.headers);
-  publicHeaders.delete("content-length");
-  for (const [name, value] of Object.entries(
-    scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN)
-  )) {
-    publicHeaders.set(name, value);
-  }
-  const preparation =
-    preparedResponse.status === 202
-      ? readDurableScanJobPreparation(preparedResponse)
-      : null;
-  let preparedBody: Uint8Array;
-  try {
-    preparedBody = await awaitDurableScanJobAdmissionStep(
-      () => readDurableScanJobInternalResponseBytes(preparedResponse, signal),
-      signal
-    );
-  } catch (error) {
-    if (signal.aborted) throw error;
-    console.error("Node returned an unreadable durable scan-job preparation body.", error);
-    return durableUnavailableResponse(request, env);
-  }
-  throwIfDurableScanJobAdmissionAborted(signal);
-  if (preparedResponse.status === 404) {
-    return durableUnavailableResponse(request, env);
-  }
-  if (preparedResponse.status !== 202) {
-    if (isDefinitivePreparationRefusal(preparedResponse.status)) {
-      // Before returning, so before the caller's finally frees the slot.
-      await recordDefinitivePreparationRefusal(env, scanAdmissionKey.capabilityHash, commitNotAfter);
-    }
-    return new Response(new Uint8Array(preparedBody), {
-      status: preparedResponse.status,
-      statusText: preparedResponse.statusText,
-      headers: publicHeaders
-    });
-  }
-  if (!preparation) {
-    console.error("Node returned an invalid durable scan-job preparation header.");
-    return durableUnavailableResponse(request, env);
-  }
-
-  let admissionError: unknown;
-  const admission = await finalizeDurableScanJobAdmission(
-    preparation,
-    async (value) => {
-      const result = await getContainer(env.SCANNER).admitDurablePreparation(
-        value,
-        replayFaultMode,
-        rateLimit,
-        scanAdmissionKey,
-        commitNotAfter
-      );
-      // Expected full/collision control flow crossed RPC as a plain envelope;
-      // throw only here, in the edge isolate, so exact readback can still
-      // recover a response-lost idempotent commit without resetting the DO.
-      if (result.status === "rate-limited") {
-        throw new DurableScanJobRateLimitError(rateLimit.scope, result.retryAfterSeconds);
-      }
-      if (result.status === "refused") {
-        throw new DurableScanJobRefusedError();
-      }
-      if (result.status === "conflict") {
-        throw new ScanAdmissionConflictGateError();
-      }
-      if (result.status === "expired") {
-        throw new DurableScanJobAdmissionTimeoutError();
-      }
-      if (!result.recovered && !durableScanJobAdmissionProofMatches(result.snapshot, value)) {
-        throw new DurableScanJobCapacityError();
-      }
-      return scanAdmissionSubmission(result.admission);
-    },
-    (error) => {
-      admissionError = error;
-      if (
-        !(error instanceof DurableScanJobCapacityError) &&
-        !(error instanceof DurableScanJobRefusedError) &&
-        !(error instanceof DurableScanJobRateLimitError) &&
-        !(error instanceof ScanAdmissionConflictGateError) &&
-        !(error instanceof DurableScanJobAdmissionTimeoutError)
-      ) {
-        console.error("Could not commit durable scan-job admission.", error);
-      }
-    },
-    async () => {
-      const recovered = await getContainer(env.SCANNER).findCommittedScanAdmission(scanAdmissionKey);
-      if (recovered.status === "conflict") throw new ScanAdmissionConflictGateError();
-      return recovered.status === "found"
-        ? scanAdmissionSubmission(recovered.admission)
-        : false;
-    },
-    (error, attempt) =>
-      error instanceof DurableScanJobRateLimitError ||
-      error instanceof ScanAdmissionConflictGateError ||
-      error instanceof DurableScanJobAdmissionTimeoutError ||
-      (attempt === 1 && error instanceof DurableScanJobRefusedError),
-    (committed) => durableScanJobSubmissionFromUnknown(committed),
-    { signal }
-  );
-  if (!admission.accepted) {
-    if (admissionError instanceof DurableScanJobRateLimitError) {
-      return gateErrorResponse(admissionError, request, env);
-    }
-    if (admissionError instanceof ScanAdmissionConflictGateError) {
-      return gateErrorResponse(admissionError, request, env);
-    }
-    // No store/schedule failure detail and no private header reaches the caller.
-    return durableUnavailableResponse(request, env);
-  }
-
-  publicHeaders.set("content-type", "application/json; charset=utf-8");
-  publicHeaders.set("cache-control", "no-store");
-  return new Response(JSON.stringify(admission.submission), { status: admission.status, headers: publicHeaders });
-}
-
-async function recordDefinitivePreparationRefusal(
-  env: Env,
-  capabilityHash: ArrayBuffer,
-  expiresAt: number
-): Promise<void> {
-  try {
-    await getContainer(env.SCANNER).recordDurablePreparationRefusal({ capabilityHash, expiresAt });
-  } catch (error) {
-    // The reservation still bounds concurrent replays; a missing marker must
-    // never replace Node's refusal with a server error.
-    console.error("Could not record a durable preparation refusal.", error);
-  }
 }
 
 async function handleEncryptedWatchCreation(request: Request, env: Env): Promise<Response> {
@@ -3862,7 +3388,7 @@ async function handleEncryptedWatchCreationWithinDeadline(
 
   let rateLimit: PublicScanRateLimitCharge | null;
   try {
-    rateLimit = await gateScanRequest(request, body, env, "defer", undefined, signal);
+    rateLimit = await gateScanRequest(request, body, env, "defer", signal);
   } catch (error) {
     if (signal.aborted) throw error;
     return gateErrorResponse(error, request, env);
@@ -4618,26 +4144,6 @@ function privateControlResponse(status: number): Response {
   return new Response(null, { status, headers: { "cache-control": "no-store" } });
 }
 
-async function scanAdmissionStoreKey(
-  headers: Headers,
-  body: string
-): Promise<ScanAdmissionStoreKey | null> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body) as unknown;
-  } catch {
-    return null;
-  }
-  const semantics = scanAdmissionSemanticsFromBody(parsed);
-  if (!semantics) return null;
-  const credential = await scanAdmissionCredentialFromHeaders(headers, semantics);
-  if (!credential) return null;
-  return Object.freeze({
-    capabilityHash: await hashScanAdmissionCapabilityToken(credential.capabilityToken),
-    requestCommitment: credential.requestCommitment
-  });
-}
-
 async function scanAdmissionStoreKeyFromRecoveryHeaders(
   headers: Headers
 ): Promise<ScanAdmissionStoreKey | null> {
@@ -4646,58 +4152,6 @@ async function scanAdmissionStoreKeyFromRecoveryHeaders(
   return Object.freeze({
     capabilityHash: await hashScanAdmissionCapabilityToken(credential.capabilityToken),
     requestCommitment: credential.requestCommitment
-  });
-}
-
-function scanAdmissionSubmission(admission: ScanAdmissionSnapshot): DurableScanJobSubmission {
-  return {
-    ok: true,
-    jobId: admission.jobId,
-    status: "queued",
-    statusPath: `/api/scans/${admission.jobId}`,
-    reportId: admission.reportId
-  };
-}
-
-function durableScanJobSubmissionFromUnknown(value: unknown): DurableScanJobSubmission | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record).sort();
-  const expected = ["jobId", "ok", "reportId", "status", "statusPath"].sort();
-  if (
-    keys.length !== expected.length ||
-    keys.some((key, index) => key !== expected[index]) ||
-    record.ok !== true ||
-    record.status !== "queued" ||
-    !isScanJobId(record.jobId) ||
-    !isScanJobId(record.reportId) ||
-    record.jobId === record.reportId ||
-    record.statusPath !== `/api/scans/${record.jobId}`
-  ) {
-    return null;
-  }
-  return {
-    ok: true,
-    jobId: record.jobId,
-    status: "queued",
-    statusPath: record.statusPath,
-    reportId: record.reportId
-  };
-}
-
-function scanAdmissionResponse(
-  admission: ScanAdmissionSnapshot,
-  request: Request,
-  env: Env,
-  status: 200 | 202
-): Response {
-  return new Response(JSON.stringify(scanAdmissionSubmission(admission)), {
-    status,
-    headers: {
-      ...scanCorsHeaders(request.headers.get("origin"), env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN),
-      "content-type": "application/json; charset=utf-8",
-      "cache-control": "no-store"
-    }
   });
 }
 
@@ -5420,9 +4874,8 @@ async function gateScanRequest(
   request: Request,
   body: string,
   env: Env,
-  chargeMode: "authorize" | "charge" | "defer",
-  turnstileAdmissionCapabilityHash?: ArrayBuffer,
-  signal?: AbortSignal
+  chargeMode: "charge" | "defer",
+  signal: AbortSignal
 ): Promise<PublicScanRateLimitCharge | null> {
   const payload = parseScanGatePayload(body);
   // Node refuses a body naming more than one comparison axis, but only after
@@ -5455,7 +4908,6 @@ async function gateScanRequest(
     if (!isProductionSyntheticScanPayload(payload)) {
       throw new EdgeScanGateError("The synthetic monitor credential is limited to its fixed scan contract.", 400);
     }
-    if (chargeMode === "authorize") return null;
     if (chargeMode === "charge") return null;
     // A future durable production lane charges the monitor like other trusted
     // operator traffic, never against a visitor's public quota.
@@ -5475,7 +4927,6 @@ async function gateScanRequest(
       throw new EdgeScanGateError("Unauthorized scan request.", 401, "access-key-required");
     }
     assertV3ComparisonsWithinLimit(true);
-    if (chargeMode === "authorize") return null;
     if (chargeMode === "charge") return null;
     // The non-durable token path continues to use Node's process-local limiter.
     // Durable admission needs the equivalent policy inside the authoritative DO
@@ -5501,20 +4952,15 @@ async function gateScanRequest(
 
   const secret = env.TURNSTILE_SECRET_KEY?.trim();
   if (secret) {
-    if (chargeMode === "authorize") return null;
     const token =
       typeof payload.turnstileToken === "string" ? payload.turnstileToken : request.headers.get("cf-turnstile-response") || "";
-    const idempotencyKey = turnstileAdmissionCapabilityHash && token
-      ? await turnstileAdmissionIdempotencyKey(turnstileAdmissionCapabilityHash, token)
-      : undefined;
     await assertTurnstileToken({
       secret,
       token,
       remoteIp: request.headers.get("cf-connecting-ip"),
       allowedOrigin: env.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN,
       requestHost: new URL(request.url).hostname,
-      signal,
-      ...(idempotencyKey ? { idempotencyKey } : {})
+      signal
     });
   } else if (
     openScanBlockedForMissingTurnstile({
@@ -5527,8 +4973,6 @@ async function gateScanRequest(
       503
     );
   }
-
-  if (chargeMode === "authorize") return null;
 
   const rateLimit: PublicScanRateLimitCharge = {
     scope: "public",
@@ -5554,29 +4998,8 @@ async function gateScanRequest(
   return null;
 }
 
-/**
- * ADVISORY quota preflight for the durable admission path, not a charge.
- *
- * The authoritative charge happens inside `admitDurablePreparation`, after the
- * request has crossed to Node `/prepare`. Quota integrity therefore holds: the
- * Durable Object serializes the commits and rejects the surplus.
- *
- * The work in between is bounded separately, and must stay that way. N
- * concurrent requests could otherwise all clear this peek, all perform
- * preparation (including a fresh DNS resolution of the caller's target), and
- * only then lose the race, so the preparation cost amplified by whatever
- * concurrency the caller chose. Turnstile redemption is deliberately idempotent
- * per capability, so one solved token replayed concurrently reaches here N times
- * and `findCommittedScanAdmission` answers "not found" for all of them because
- * none has committed yet. The caller therefore holds a per-capability
- * reservation across this peek and the crossing to Node
- * (`reserveDurablePreparationSlot`, lib/durable-preparation-reservation.ts):
- * this peek stays advisory, but only one uncommitted preparation per capability
- * can be in flight to act on it.
- *
- * The live synchronous path does not use this function: it charges atomically
- * up front with chargeMode "charge".
- */
+// Watch creation checks quota before preparation, then charges it atomically
+// with the watch in admitEncryptedWatchPreparation. Public v3 scans charge up front.
 async function assertDeferredScanRateLimitAvailable(
   rateLimit: PublicScanRateLimitCharge,
   env: Env

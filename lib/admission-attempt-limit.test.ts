@@ -250,26 +250,45 @@ test("the production Worker refuses concurrent malformed requests before contain
     // Warm only the runtime with an edge-only OPTIONS request; it must not
     // consume one of the ten attempts or invoke a nonexistent container.
     assert.equal((await mf.dispatchFetch("https://scanner.invalid/api/v3/scan", { method: "OPTIONS" })).status, 204);
-    // Retired legacy scan routes return 410 Gone at the edge without touching
-    // quota or invoking the container.
-    for (const [method, retiredPath] of [
-      ["POST", "/api/scan"],
-      ["GET", "/api/scan/admission"],
-      ["GET", "/api/scans/20260101-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
-    ] as const) {
-      const retired = await mf.dispatchFetch(`https://scanner.invalid${retiredPath}`, {
-        method,
-        ...(method === "POST" ? { body: "{}" } : {}),
-        headers: { "cf-connecting-ip": "203.0.113.10", origin: "https://sitebehavior.org" }
-      });
-      assert.equal(retired.status, 410, `${method} ${retiredPath}`);
-      assert.equal(retired.headers.get("access-control-allow-origin"), "https://sitebehavior.org");
-      assert.deepEqual(await retired.json(), {
-        ok: false,
-        error: "The legacy v1/v2 scan endpoint has been retired. Submit scans to POST /api/v3/scan.",
-        migration: "/api/v3/scan",
-        cause: "feature-unavailable"
-      });
+    // Even an old deployment flag must not reactivate admission. The v3
+    // requests below must still have all ten attempts after these requests.
+    const jobPath = "/api/scans/20260101-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    for (const flag of ["0", "1", "misconfigured"]) {
+      for (const [method, retiredPath, body] of [
+        ["POST", "/api/scan", "{}"],
+        ["POST", "/%61pi/scan/?retry=1", '{"inspect":true}'],
+        ["POST", "/api/scan", '{"check":true}'],
+        ["GET", "/api/scan/admission"],
+        ["GET", jobPath],
+        ["DELETE", jobPath],
+        ["HEAD", jobPath],
+        ["OPTIONS", "/api/scan"]
+      ] as const) {
+        const retired = await mf.dispatchFetch(`https://scanner.invalid${retiredPath}`, {
+          method,
+          body,
+          headers: {
+            "content-type": "application/json",
+            "cf-connecting-ip": "203.0.113.10",
+            "x-harness-durable-jobs": flag,
+            origin: "https://sitebehavior.org"
+          }
+        });
+        assert.equal(retired.status, method === "OPTIONS" ? 204 : 410, `${method} ${retiredPath}, flag ${flag}`);
+        assert.equal(retired.headers.get("access-control-allow-origin"), "https://sitebehavior.org");
+        if (method === "HEAD" || method === "OPTIONS") {
+          assert.equal(await retired.text(), "");
+          continue;
+        }
+        assert.equal(retired.headers.get("cache-control"), "no-store");
+        assert.equal(retired.headers.get("x-content-type-options"), "nosniff");
+        assert.deepEqual(await retired.json(), {
+          ok: false,
+          error: "The legacy v1/v2 scan endpoint has been retired. Submit scans to POST /api/v3/scan.",
+          migration: "/api/v3/scan",
+          cause: "feature-unavailable"
+        });
+      }
     }
     // Non-JSON Content-Type is refused with 415 before spending any admission attempt.
     const nonJson = await mf.dispatchFetch("https://scanner.invalid/api/v3/scan", {
