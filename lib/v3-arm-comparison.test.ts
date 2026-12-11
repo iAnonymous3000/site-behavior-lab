@@ -6,7 +6,7 @@ import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { canCompareArmsV3, comparableDeltasV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
-import type { ScanReportV3 } from "./v3/schema";
+import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 
 function render(report: ScanReportV3) {
   const page = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
@@ -31,14 +31,34 @@ test("a stored delta must identify one unambiguous pair with the report's lead a
   const report = makeLegacyStoredReportV3();
   const [delta] = report.comparisons;
   report.comparisons = [{ ...delta, baselineArmId: "different-lead" }];
-  assertWithheld(report, "no matching comparison recorded");
+  assertWithheld(report, "no unique comparison recorded");
   report.comparisons = [];
-  assertWithheld(report, "no matching comparison recorded");
+  assertWithheld(report, "no unique comparison recorded");
   report.comparisons = [delta, { ...delta, requestsDelta: 47 }];
-  assertWithheld(report, "ambiguous comparison");
+  assert.equal(resolveArmComparisonsV3(report)[0].reason, "ambiguous comparison");
+  assert.deepEqual(toPublicScanReportV3(report).comparisons, []);
+  assertWithheld(report, "no unique comparison recorded");
   report.comparisons = [delta];
   report.comparisonArms.push({ ...report.comparisonArms[0], label: "Duplicate arm" });
+  assert.deepEqual(toPublicScanReportV3(report).comparisons, []);
   assertWithheld(report, "ambiguous comparison");
+});
+
+test("a second visit with the lead ID cannot replace the baseline or supply its missing cookie evidence", () => {
+  const report = makeLegacyStoredReportV3();
+  const duplicate = structuredClone(report.leadArm);
+  report.leadArm.probes.cookies = { status: "unavailable", reason: "cookie-read-failed" };
+  report.comparisonArms.push(duplicate);
+  assert.deepEqual(validateScanReportV3(report), []);
+  const stored = structuredClone(report);
+  assert.deepEqual(comparableDeltasV3(report), []);
+  const projected = toPublicScanReportV3(report);
+  assert.deepEqual(projected.comparisons, []);
+  assert.equal(projected.comparisonArms.length, 2);
+  assert.equal(projected.leadArm.probes.cookies.status, "unavailable");
+  assert.deepEqual(toPublicScanReportV3(projected), projected);
+  assertWithheld(report, "ambiguous comparison");
+  assert.deepEqual(report, stored);
 });
 
 test("mixed arms retain their own ordering and an ambiguous pair does not suppress a valid one", () => {
@@ -51,6 +71,12 @@ test("mixed arms retain their own ordering and an ambiguous pair does not suppre
   assert.deepEqual(resolveArmComparisonsV3(report).map(({ delta }) => delta?.axis), ["gpc", "shields-standard"]);
   assert.deepEqual(comparableDeltasV3(report).map((delta) => delta.axis), ["shields-standard", "gpc"]);
   report.comparisons.push({ ...gpc });
+  assert.deepEqual(comparableDeltasV3(report).map((delta) => delta.axis), ["shields-standard"]);
+  const [shieldsDelta] = toPublicScanReportV3(report).comparisons;
+  assert.equal(shieldsDelta.axis, "shields-standard");
+  report.comparisons.pop();
+  report.comparisonArms.unshift(structuredClone(report.comparisonArms[0]));
+  assert.deepEqual(toPublicScanReportV3(report).comparisons, [shieldsDelta]);
   assert.deepEqual(comparableDeltasV3(report).map((delta) => delta.axis), ["shields-standard"]);
 });
 

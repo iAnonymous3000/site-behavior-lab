@@ -660,26 +660,37 @@ export function canCompareArmsV3(baseline: ScanArmV3, variant: ScanArmV3): boole
   return armComparisonBlockerV3(baseline, variant, false) === null;
 }
 
-/** Match projected deltas to the lead and a unique variant. Stored files may have missing or ambiguous pairs. */
-export function resolveArmComparisonsV3(report: ScanReportV3) {
-  const { leadArm, comparisonArms, comparisons } = report;
-  const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
+/** Missing references are absent. Explicit null means multiple arms or deltas claimed the same identity. */
+export function indexArmComparisonsV3({
+  leadArm,
+  comparisonArms,
+  comparisons
+}: Pick<ScanReportV3, "leadArm" | "comparisonArms" | "comparisons">) {
+  const armById = new Map<string, ScanArmV3 | null>([[leadArm.armId, leadArm]]);
+  for (const arm of comparisonArms) {
+    armById.set(arm.armId, armById.has(arm.armId) ? null : arm);
+  }
   const byVariant = new Map<string, ComparisonDeltaV3 | null>();
   for (const delta of comparisons) {
     if (delta.baselineArmId !== leadArm.armId) continue;
     byVariant.set(delta.variantArmId, byVariant.has(delta.variantArmId) ? null : delta);
   }
-  const seen = new Set([leadArm.armId]);
-  for (const { armId } of comparisonArms) {
-    if (seen.has(armId)) byVariant.set(armId, null);
-    seen.add(armId);
-  }
+  const ambiguous = (variantId: string) =>
+    armById.get(leadArm.armId) === null || armById.get(variantId) === null || byVariant.get(variantId) === null;
+  return { armById, byVariant, ambiguous };
+}
+
+/** Match projected deltas to the lead and a unique variant. Stored files may have missing or ambiguous pairs. */
+export function resolveArmComparisonsV3(report: ScanReportV3) {
+  const { leadArm, comparisonArms } = report;
+  const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
+  const { byVariant, ambiguous } = indexArmComparisonsV3(report);
   return comparisonArms.map((arm) => {
     const blocker = armComparisonBlockerV3(leadArm, arm, olderScanner);
     if (blocker) return { arm, delta: null, reason: blocker };
+    if (ambiguous(arm.armId)) return { arm, delta: null, reason: "ambiguous comparison" };
     const delta = byVariant.get(arm.armId);
-    if (delta === null) return { arm, delta: null, reason: "ambiguous comparison" };
-    if (!delta) return { arm, delta: null, reason: "no matching comparison recorded" };
+    if (!delta) return { arm, delta: null, reason: "no unique comparison recorded" };
     return { arm, delta, reason: null };
   });
 }

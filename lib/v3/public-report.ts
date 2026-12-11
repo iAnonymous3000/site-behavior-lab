@@ -14,7 +14,8 @@ import {
   areArmComparisonFamiliesComparableV3,
   buildReportHighlightsV3,
   countIdentifiedParentOrgsV3,
-  countThirdPartyTrackingRequestsV3
+  countThirdPartyTrackingRequestsV3,
+  indexArmComparisonsV3
 } from "./scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
@@ -226,7 +227,7 @@ function sanitizeComparison(
   delta: ComparisonDeltaV3,
   olderScanner: boolean,
   typingWithheld: boolean,
-  armById: ReadonlyMap<string, ScanArmV3>
+  armById: ReadonlyMap<string, ScanArmV3 | null>
 ): ComparisonDeltaV3 {
   const baseline = armById.get(delta.baselineArmId);
   const variant = armById.get(delta.variantArmId);
@@ -277,13 +278,11 @@ export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
   const comparisonArms = report.comparisonArms.map((arm) =>
     sanitizeArm(arm, report.canonicalDomain, olderScanner, olderConsentVerification, typingWithheld)
   );
-  const armById = new Map<string, ScanArmV3>([
-    [leadArm.armId, leadArm],
-    ...comparisonArms.map((arm): [string, ScanArmV3] => [arm.armId, arm])
-  ]);
-  const comparisons = report.comparisons.map((delta) =>
-    sanitizeComparison(delta, olderScanner, typingWithheld, armById)
-  );
+  const { armById, ambiguous } = indexArmComparisonsV3({ leadArm, comparisonArms, comparisons: report.comparisons });
+  // Ambiguous pairs cannot be represented by a numeric row. Preserve the individual visits.
+  const comparisons = report.comparisons
+    .filter((delta) => !ambiguous(delta.variantArmId) && armById.get(delta.baselineArmId) !== null)
+    .map((delta) => sanitizeComparison(delta, olderScanner, typingWithheld, armById));
   return {
     schemaVersion: report.schemaVersion,
     reportId: report.reportId,
