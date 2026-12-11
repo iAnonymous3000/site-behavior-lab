@@ -266,8 +266,17 @@ type IndexedEntry = {
 
 const domainIndex: Map<string, IndexedEntry> = new Map();
 const entityAliasIndex: Map<string, readonly string[]> = new Map();
+const curatedParentOrgLowerSet: Set<string> = new Set();
+const curatedDottedParentOrgLowerSet: Set<string> = new Set();
 
 for (const entry of GLOBAL_ENTITY_CATALOG_V3) {
+  const parentLower = entry.parentOrg.trim().toLowerCase();
+  if (parentLower) {
+    curatedParentOrgLowerSet.add(parentLower);
+    if (parentLower.includes(".") && !parentLower.includes(" ")) {
+      curatedDottedParentOrgLowerSet.add(parentLower);
+    }
+  }
   const aliases = entry.aliases ?? [entry.entity.toLowerCase()];
   entityAliasIndex.set(entry.entity, aliases);
   for (const suffix of entry.suffixes) {
@@ -282,6 +291,14 @@ for (const entry of GLOBAL_ENTITY_CATALOG_V3) {
       aliases
     });
   }
+}
+
+/** Lowercased curated parent organization names that resemble a hostname (contain `.` with no space), e.g. `media.net`. */
+export const CURATED_DOTTED_PARENT_ORGS_LOWER_V3: readonly string[] = [...curatedDottedParentOrgLowerSet].sort();
+
+/** True when `parentOrg` is an identified corporate owner in the curated catalog. */
+export function isKnownCuratedParentOrgV3(parentOrg: string): boolean {
+  return curatedParentOrgLowerSet.has(parentOrg.trim().toLowerCase());
 }
 
 export const GLOBAL_ENTITY_CATALOG_V3_STATS = {

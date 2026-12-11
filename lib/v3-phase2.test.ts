@@ -5692,3 +5692,290 @@ test("F20: paused D1 retirement resuming after a newer generation reintroduces t
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("F20: interrupted publication preserves previously published report on blob upload failure and converges two independent readers after shared watermark retry", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f20-interrupted-"));
+  const v1Dir = path.join(dir, "seed-v1");
+  const v2Dir = path.join(dir, "seed-v2");
+  await mkdir(path.join(v1Dir, "reports"), { recursive: true });
+  await mkdir(path.join(v2Dir, "reports"), { recursive: true });
+
+  const unchangedId = "20261124-11111111111111111111111111111111";
+  const targetId = "20261124-22222222222222222222222222222222";
+
+  const unchangedSeed = serializePublicSeedReportV3(
+    makeReport({
+      reportId: unchangedId,
+      canonicalDomain: "unchanged-anchor.example",
+      scannedAt: "2026-11-24T10:00:00.000Z"
+    })
+  );
+  const v1Base = makeReport({
+    reportId: targetId,
+    canonicalDomain: "interrupted-pub.example",
+    scannedAt: "2026-11-24T10:00:00.000Z"
+  });
+  v1Base.finalUrl = "https://interrupted-pub.example/v1";
+  const v1Seed = serializePublicSeedReportV3(v1Base);
+  const v1Digest = reportV3Digest(v1Seed.report);
+
+  const v2Base = structuredClone(v1Base);
+  v2Base.finalUrl = "https://interrupted-pub.example/v2-corrected";
+  const v2Seed = serializePublicSeedReportV3(v2Base);
+  const v2Digest = reportV3Digest(v2Seed.report);
+  assert.notEqual(v1Digest, v2Digest);
+
+  await writeFile(path.join(v1Dir, "reports", `${unchangedId}.json`), unchangedSeed.serialized, "utf8");
+  await writeFile(path.join(v1Dir, "reports", `${targetId}.json`), v1Seed.serialized, "utf8");
+  await writeFile(path.join(v2Dir, "reports", `${unchangedId}.json`), unchangedSeed.serialized, "utf8");
+  await writeFile(path.join(v2Dir, "reports", `${targetId}.json`), v2Seed.serialized, "utf8");
+
+  const backingR2 = createFsBlobStoreV3(path.join(dir, "shared-r2"));
+  let failCorrectedBlobUpload = false;
+  let failWatermarkUpload = false;
+  const faultR2: BlobStoreV3 = {
+    getJson: (k) => backingR2.getJson(k),
+    putJson: async (k, body) => {
+      if (failCorrectedBlobUpload && k.includes(v2Digest)) {
+        throw new Error("simulated transient R2 failure uploading corrected report blob");
+      }
+      if (failWatermarkUpload && k.startsWith("v3/meta/seed-manifest-watermark")) {
+        throw new Error("simulated transient R2 failure uploading shared seed generation marker");
+      }
+      return backingR2.putJson(k, body);
+    },
+    getBinary: (k) => backingR2.getBinary(k),
+    putBinary: (k, b, ct) => backingR2.putBinary(k, b, ct),
+    delete: (k) => backingR2.delete(k),
+    listKeys: (p, opts) => backingR2.listKeys!(p, opts)
+  };
+
+  const readerA = await openNodeSqliteReportIndex(path.join(dir, "reader-a.sqlite"));
+  const readerB = await openNodeSqliteReportIndex(path.join(dir, "reader-b.sqlite"));
+
+  try {
+    const writeManifest = async (targetDir: string, generatedAt: string, items: Array<typeof v1Seed>) => {
+      await writeFile(
+        path.join(targetDir, "manifest.json"),
+        JSON.stringify({
+          schemaVersion: 1,
+          generatedAt,
+          reports: items.map((item) => {
+            const counts = readerA.store.expectedChildRowCounts(item.report);
+            return {
+              reportId: item.report.reportId,
+              canonicalDomain: item.report.canonicalDomain,
+              scannedAt: item.report.scannedAt,
+              file: `reports/${item.report.reportId}.json`,
+              sha256: createHash("sha256").update(item.serialized, "utf8").digest("hex"),
+              bytes: Buffer.byteLength(item.serialized, "utf8"),
+              reportDigest: reportV3Digest(item.report),
+              entityCount: counts.entityCount,
+              beaconCount: counts.beaconCount
+            };
+          })
+        }),
+        "utf8"
+      );
+    };
+    await writeManifest(v1Dir, "2026-11-24T11:00:00.000Z", [unchangedSeed, v1Seed]);
+    await writeManifest(v2Dir, "2026-11-25T11:00:00.000Z", [unchangedSeed, v2Seed]);
+
+    // 1. Publish V1 cleanly across shared R2 and both independent SQLite indexes.
+    await backingR2.putJson(reportBlobKeyV3(targetId), v1Seed.serialized);
+    await hydrateV3SeedCorpus(readerA.store, v1Dir, faultR2);
+    await hydrateV3SeedCorpus(readerB.store, v1Dir, faultR2);
+
+    const ctxA = {
+      blobStore: createLayeredBlobStoreV3(faultR2, createReadOnlySeedBlobStoreV3(v1Dir)),
+      reportIndex: readerA.store,
+      seedDir: v1Dir
+    };
+    const ctxB = {
+      blobStore: createLayeredBlobStoreV3(faultR2, createReadOnlySeedBlobStoreV3(v2Dir)),
+      reportIndex: readerB.store,
+      seedDir: v2Dir
+    };
+
+    // 2. Case A: Corrected report blob fails to upload on Reader B while unchangedId succeeds/skips.
+    //    Previously published V1 MUST remain readable on both Reader A and Reader B, and shared
+    //    watermark must NOT advertise the un-uploaded V2 digest.
+    failCorrectedBlobUpload = true;
+    const blobFailRes = await hydrateV3SeedCorpus(readerB.store, v2Dir, faultR2);
+    assert.equal(blobFailRes.rejected, 1, "failed blob upload must record rejected=1");
+    const wmAfterBlobFail = await readSharedSeedWatermarkV3(backingR2);
+    assert.equal(wmAfterBlobFail?.effectiveAt, "2026-11-24T11:00:00.000Z");
+    assert.equal(wmAfterBlobFail?.manifestReportDigests?.[targetId], v1Digest);
+
+    const readAAfterBlobFail = await loadServableReportV3(ctxA, targetId, Date.parse("2026-11-26T00:00:00.000Z"));
+    const readBAfterBlobFail = await loadServableReportV3(ctxB, targetId, Date.parse("2026-11-26T00:00:00.000Z"));
+    assert.ok(readAAfterBlobFail, "Reader A must still serve previously published V1 after V2 upload failure");
+    assert.ok(readBAfterBlobFail, "Reader B must still serve previously published V1 after V2 upload failure");
+    assert.equal(reportV3Digest(readAAfterBlobFail.report), v1Digest);
+    assert.equal(reportV3Digest(readBAfterBlobFail.report), v1Digest);
+    assert.equal(readAAfterBlobFail.report.finalUrl, "https://interrupted-pub.example/v1");
+    assert.equal(readBAfterBlobFail.report.finalUrl, "https://interrupted-pub.example/v1");
+
+    // 3. Case B: Corrected blob upload recovers, but shared generation marker upload fails.
+    failCorrectedBlobUpload = false;
+    failWatermarkUpload = true;
+    await hydrateV3SeedCorpus(readerB.store, v2Dir, faultR2);
+    // Local Reader B indexed V2, while shared watermark and published-marker metadata stay at V1.
+    assert.equal((await readerB.store.getReportMeta(targetId))?.reportDigest, v2Digest);
+    assert.equal((await readSharedSeedWatermarkV3(backingR2))?.effectiveAt, "2026-11-24T11:00:00.000Z");
+    assert.equal(
+      await readerB.store.getSeedSharedWatermarkPublishedAt(),
+      "2026-11-24T11:00:00.000Z",
+      "failed shared generation marker upload must not mark the new generation as published"
+    );
+
+    // 4. Storage recovers; retry hydration on Reader B. Warm fast-skip MUST NOT skip
+    //    because the shared watermark was not durably published yet.
+    failWatermarkUpload = false;
+    const retryRes = await hydrateV3SeedCorpus(readerB.store, v2Dir, faultR2);
+    assert.equal(retryRes.rejected, 0);
+    const wmAfterRetry = await readSharedSeedWatermarkV3(backingR2);
+    assert.equal(wmAfterRetry?.effectiveAt, "2026-11-25T11:00:00.000Z");
+    assert.equal(wmAfterRetry?.manifestReportDigests?.[targetId], v2Digest);
+    assert.equal(await readerB.store.getSeedSharedWatermarkPublishedAt(), "2026-11-25T11:00:00.000Z");
+
+    // Both independent readers (Reader A with its own older SQLite index + V1 seedDir,
+    // and Reader B with V2 index + seedDir) must now converge on the corrected V2 digest!
+    const readAConverged = await loadServableReportV3(ctxA, targetId, Date.parse("2026-11-26T00:00:00.000Z"));
+    const readBConverged = await loadServableReportV3(ctxB, targetId, Date.parse("2026-11-26T00:00:00.000Z"));
+    assert.ok(readAConverged && readBConverged);
+    assert.equal(reportV3Digest(readAConverged.report), v2Digest);
+    assert.equal(reportV3Digest(readBConverged.report), v2Digest);
+    assert.equal(readAConverged.report.finalUrl, "https://interrupted-pub.example/v2-corrected");
+    assert.equal(readBConverged.report.finalUrl, "https://interrupted-pub.example/v2-corrected");
+  } finally {
+    readerA.close();
+    readerB.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("F03: pre-upgrade retained report outside the 18-seed manifest keeps filter-list domains searchable as entities while showing parent-org results only when ownership is supported", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f03-retained-outside-seeds-"));
+  const dbPath = path.join(dir, "v3-index.sqlite");
+  const opened = await openNodeSqliteReportIndex(dbPath);
+  const rawDb = new DatabaseSync(dbPath);
+  try {
+    // 1. Hydrate the committed 18-seed manifest under current v3.3 rules.
+    await hydrateV3SeedCorpus(opened.store, path.join(process.cwd(), "public", "v3"));
+
+    // 2. Insert a pre-upgrade retained report OUTSIDE the 18-seed manifest (derived_counts_version='v3.2')
+    //    carrying:
+    //    - unsupported filter-list domain `tracker-retained.example` (parent_org = entity)
+    //    - unsupported filter-list domain `google.com` (parent_org = 'google.com')
+    //    - curated dotted owner `Media.net` (parent_org = 'Media.net', ownership supported)
+    //    - curated corporate owner `Google Analytics` -> `Alphabet` (ownership supported)
+    const retainedId = "20261201-99999999999999999999999999999999";
+    const retainedDomain = "retained-nonseed.example";
+    const retainedScannedAt = "2026-12-01T12:00:00.000Z";
+    rawDb
+      .prepare(
+        `INSERT INTO reports (
+          report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
+          load_outcome, http_status, total_requests, third_party_requests, third_party_domains,
+          tracking_requests, shields_blocked_standard, shields_blocked_aggressive, distinct_entities,
+          distinct_parent_orgs, cookies_total, third_party_cookies, long_lived_cookies,
+          partitioned_cookies, storage_keys_total, websockets_total, service_workers_total,
+          beacon_platforms, server_side_tagging_endpoints, cname_cloaks_count,
+          fingerprint_kinds_count, keystroke_leaks_count, keystroke_fields_typed,
+          network_probe_status, cookies_probe_status, adblock_lists_probe_status,
+          keystroke_probe_status, cname_probe_status, derived_counts_version, typing_counts_version,
+          r2_key, report_digest, expires_at
+        ) VALUES (
+          ?, ?, ?, ?, 'corpus', 'us-east', 'desktop',
+          'ok', 200, 30, 12, 5,
+          8, 4, 5, 4,
+          4, 2, 1, 0,
+          0, 0, 0, 0,
+          0, 0, 0,
+          0, 0, 0,
+          'complete', 'complete', 'complete',
+          'unavailable', 'complete', 'v3.2', 'v2',
+          ?, ?, NULL
+        )`
+      )
+      .run(
+        retainedId,
+        retainedDomain,
+        `https://${retainedDomain}/`,
+        retainedScannedAt,
+        reportBlobKeyV3(retainedId),
+        "9".repeat(64)
+      );
+
+    const insertEnt = rawDb.prepare(
+      `INSERT INTO report_entities (
+        report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    insertEnt.run(retainedId, retainedDomain, retainedScannedAt, "tracker-retained.example", "tracker-retained.example", "other", 4, 1);
+    insertEnt.run(retainedId, retainedDomain, retainedScannedAt, "google.com", "google.com", "other", 3, 1);
+    insertEnt.run(retainedId, retainedDomain, retainedScannedAt, "Media.net", "Media.net", "advertising", 2, 1);
+    insertEnt.run(retainedId, retainedDomain, retainedScannedAt, "Google Analytics", "Alphabet", "analytics", 3, 1);
+
+    const nowIso = "2026-12-11T00:00:00.000Z";
+    const stats = await opened.store.getCorpusOverviewStats(nowIso);
+
+    // Filter-list domains from the pre-upgrade retained report stay searchable as entities...
+    const retainedFilterEntityQuery = await opened.store.queryCorpus({ entity: "tracker-retained.example" }, nowIso);
+    assert.deepEqual(
+      retainedFilterEntityQuery.items.map((r) => r.canonicalDomain),
+      [retainedDomain]
+    );
+    const retainedFilterFootprint = await opened.store.getEntityFootprint("tracker-retained.example", 50, nowIso);
+    assert.equal(retainedFilterFootprint.totalSites, 1);
+    assert.equal(retainedFilterFootprint.sites[0].canonicalDomain, retainedDomain);
+
+    const googleEntityQuery = await opened.store.queryCorpus({ entity: "google.com" }, nowIso);
+    assert.equal(googleEntityQuery.total, 8, "google.com remains searchable as an entity across 7 seeds + retained report");
+    assert.ok(googleEntityQuery.items.some((r) => r.canonicalDomain === retainedDomain));
+
+    // ...and MUST NOT appear in parent-organization rankings or parent-organization filters!
+    assert.equal(
+      stats.topParentOrgs.some((p) => p.parentOrg.toLowerCase() === "tracker-retained.example"),
+      false,
+      "pre-upgrade retained filter-list domain must not appear in topParentOrgs"
+    );
+    assert.equal(
+      stats.topParentOrgs.some((p) => p.parentOrg.toLowerCase() === "google.com"),
+      false,
+      "pre-upgrade retained google.com filter-list placeholder must not appear in topParentOrgs"
+    );
+    assert.equal(
+      (await opened.store.queryCorpus({ parentOrg: "tracker-retained.example" }, nowIso)).total,
+      0
+    );
+    assert.equal((await opened.store.queryCorpus({ parentOrg: "google.com" }, nowIso)).total, 0);
+
+    // topEntities must merge pre-upgrade and v3.3 google.com rows rather than splitting on parent_org.
+    const googleTopEntityRows = stats.topEntities.filter((e) => e.entity.toLowerCase() === "google.com");
+    assert.ok(googleTopEntityRows.length <= 1, "google.com must not split into duplicate topEntities rows");
+    if (googleTopEntityRows.length === 1) {
+      assert.equal(googleTopEntityRows[0].parentOrg, "");
+      assert.equal(googleTopEntityRows[0].siteCount, 8);
+    }
+
+    // Supported corporate owners on that same retained report (including curated dotted `Media.net`
+    // and `Alphabet`) MUST remain present in parent-organization queries and rankings!
+    const mediaNetParentQuery = await opened.store.queryCorpus({ parentOrg: "Media.net" }, nowIso);
+    assert.ok(
+      mediaNetParentQuery.items.some((r) => r.canonicalDomain === retainedDomain),
+      "curated dotted parentOrg Media.net must remain searchable in parentOrg filters"
+    );
+    const alphabetParentQuery = await opened.store.queryCorpus({ parentOrg: "Alphabet" }, nowIso);
+    assert.ok(
+      alphabetParentQuery.items.some((r) => r.canonicalDomain === retainedDomain),
+      "curated parentOrg Alphabet must remain searchable on retained pre-upgrade report"
+    );
+    assert.equal(stats.topParentOrgs.find((p) => p.parentOrg === "Alphabet")?.siteCount, 14);
+  } finally {
+    rawDb.close();
+    opened.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

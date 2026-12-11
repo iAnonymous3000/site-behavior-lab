@@ -4279,6 +4279,114 @@ test("F01: real Chromium Service Worker local answers suppress false typing leak
     otherForwardReport.leadArm.keystrokes.leaks.some((l) => l.domain === "b.localhost"),
     `rewriting SW must report actual upstream recipient b.localhost: ${JSON.stringify(otherForwardReport.leadArm.keystrokes.leaks)}`
   );
+
+  // 4. F01 — Shields evidence with a Service Worker present:
+  //    An explicitly Shields-blocked request must remain in arm.network marked
+  //    `shields.blocked: true`, while contributing zero confirmed contacts,
+  //    zero beacons, and zero typing recipients.
+  swMode = "local";
+  hitsA.length = 0;
+  hitsB.length = 0;
+  const swShieldsServer = http.createServer((req, res) => {
+    if (req.url === "/sw.js") {
+      res.writeHead(200, {
+        "Content-Type": "application/javascript; charset=utf-8",
+        "Service-Worker-Allowed": "/"
+      });
+      res.end(`
+        self.addEventListener("install", (e) => { self.skipWaiting(); });
+        self.addEventListener("activate", (e) => { e.waitUntil(self.clients.claim()); });
+        self.addEventListener("fetch", () => { /* pass through so Shields route handles third-party tracker */ });
+      `);
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html lang="en"><body>
+      <h1>SW + Shields Fixture</h1>
+      <form><input id="email" type="email" name="email" style="width:220px;height:32px;" /></form>
+      <script>
+        const ready = navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready);
+        document.getElementById("email").addEventListener("input", async (e) => {
+          const v = e.target.value;
+          if (!v) return;
+          await ready;
+          fetch("http://a.localhost:${tpPort}/g/collect?v=2&tid=G-SWBLOCK99&en=page_view&email=" + encodeURIComponent(v)).catch(() => {});
+        });
+      </script>
+    </body></html>`);
+  });
+  await new Promise<void>((resolve) => swShieldsServer.listen(0, "127.0.0.1", () => resolve()));
+  const swShieldsPort = (swShieldsServer.address() as { port: number }).port;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const customShieldsEngine = {
+      check: (url: string) => url.includes("a.localhost") && url.includes("/g/collect"),
+      checkWithMethod: (url: string) => url.includes("a.localhost") && url.includes("/g/collect"),
+      checkDetailed: (url: string) => {
+        const matched = url.includes("a.localhost") && url.includes("/g/collect");
+        return JSON.stringify({
+          shouldBlock: matched,
+          shouldBlockStandard: matched,
+          shouldBlockAggressive: matched,
+          matched,
+          isThirdParty: matched,
+          important: false,
+          filter: matched ? "||a.localhost/g/collect^" : null,
+          filterList: matched ? "easylist-fixture" : null,
+          filterLine: matched ? 1 : null,
+          exception: null,
+          exceptionList: null,
+          redirect: null,
+          rewrittenUrl: null
+        });
+      }
+    };
+    const blockedArmResult = await runScanArmV3({
+      browser,
+      targetUrl: `http://127.0.0.1:${swShieldsPort}/`,
+      armId: "shields-standard",
+      label: "Brave Shields (Standard)",
+      conditions: {
+        device: "desktop",
+        gpcEnabled: false,
+        shieldsMode: "standard",
+        consentMode: "observe",
+        scrollCheck: false,
+        activeInputProbe: true,
+        policyCheck: false
+      },
+      locale: "en-US",
+      timezone: "America/New_York",
+      adblockEngine: customShieldsEngine as unknown as NonNullable<Parameters<typeof runScanArmV3>[0]["adblockEngine"]>,
+      allowLoopbackFixture: true,
+      passiveDwellMs: 500,
+      inputDwellMs: 500,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    });
+    const blockedArm = blockedArmResult.arm;
+    assert.ok(blockedArm.serviceWorkers.length >= 1, "active Service Worker must be observed in Shields arm");
+    assert.equal(hitsA.length, 0, "Shields-blocked request must never reach a.localhost");
+    const blockedNetworkRows = blockedArm.network.filter(
+      (r) => r.domain === "a.localhost" && r.url.includes("/g/collect")
+    );
+    assert.ok(
+      blockedNetworkRows.length >= 1,
+      `explicitly Shields-blocked request must remain in arm.network even with a Service Worker present: ${JSON.stringify(blockedArm.network)}`
+    );
+    assert.ok(
+      blockedNetworkRows.every((r) => r.shields.blocked === true && r.shields.matched === true),
+      `blocked rows must carry shields.blocked=true: ${JSON.stringify(blockedNetworkRows)}`
+    );
+    assert.equal(blockedArm.summary.thirdPartyDomains, 0, "blocked request must contribute zero confirmed third-party domains");
+    assert.equal(blockedArm.summary.thirdPartyRequests, 0, "blocked request must contribute zero confirmed third-party requests");
+    assert.equal(blockedArm.summary.topEntities.length, 0, "blocked request must contribute zero confirmed entity contacts");
+    assert.equal(blockedArm.beacons.length, 0, "blocked GA4 request must contribute zero confirmed beacons");
+    assert.equal(blockedArm.keystrokes.fieldsTyped, 1);
+    assert.equal(blockedArm.keystrokes.leaks.length, 0, "blocked typing request must contribute zero confirmed typing recipients");
+  } finally {
+    await browser.close();
+    await new Promise<void>((resolve) => swShieldsServer.close(() => resolve()));
+  }
 });
 
 test("F02: third-party /cdn-cgi/zaraz/test.txt is rejected and third-party Zaraz rows never classify as first-party sGTM", () => {
@@ -5202,7 +5310,7 @@ test("F21: stalled browser.newContext honors armDeadlineMs and caller abort and 
           adblockEngine: null,
           allowLoopbackFixture: true,
           passiveDwellMs: 10,
-          armDeadlineMs: scanDeadlineMs,
+          armDeadlineMs: Math.max(2_000, scanDeadlineMs * 4),
           scanDeadlineMs,
           resolveCnameChain: async () => ({ chain: [], terminated: true })
         }

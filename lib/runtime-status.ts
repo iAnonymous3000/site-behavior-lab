@@ -52,7 +52,7 @@ import {
 } from "./v3/runtime/store-context";
 import {
   createCloudflareD1HttpExecutorV3,
-  findMissingV3IndexSchemaItems,
+  findUnmigratableV3IndexSchemaItems,
   REQUIRED_V3_INDEX_SCHEMA
 } from "./v3/storage/report-index";
 
@@ -353,19 +353,28 @@ async function checkV3StoreHealth(): Promise<{
   const d1Config = resolveD1HttpConfigFromEnv(process.env);
   const dataDir = resolveV3DataDir(process.env);
 
-  // 1b. When using the local filesystem blob store, verify the blob directory
-  //     chain (`<dataDir>`, `<dataDir>/blobs`, `<dataDir>/blobs/v3`,
-  //     `<dataDir>/blobs/v3/reports`) is usable and writable before advertising
-  //     saved-report readiness.
+  // 1b. When using the local filesystem blob store, verify both the report blob
+  //     directory chain (`blobs/v3/reports`) and the retention-lease directory
+  //     chain (`blobs/v3/retention/expiring`) are usable and writable before
+  //     advertising saved-report readiness.
   if (blobBackend === "filesystem") {
     try {
       const blobsDir = path.join(dataDir, "blobs");
-      const dirErr = checkWritableDirectoryChain([
-        dataDir,
-        blobsDir,
-        path.join(blobsDir, "v3"),
-        path.join(blobsDir, "v3", "reports")
-      ]);
+      const v3Dir = path.join(blobsDir, "v3");
+      const dirErr =
+        checkWritableDirectoryChain([
+          dataDir,
+          blobsDir,
+          v3Dir,
+          path.join(v3Dir, "reports")
+        ]) ??
+        checkWritableDirectoryChain([
+          dataDir,
+          blobsDir,
+          v3Dir,
+          path.join(v3Dir, "retention"),
+          path.join(v3Dir, "retention", "expiring")
+        ]);
       if (dirErr) {
         return {
           healthy: false,
@@ -389,43 +398,79 @@ async function checkV3StoreHealth(): Promise<{
   }
 
   // 2. Probe the active v3 index backend (Cloudflare D1 HTTP or local SQLite)
-  //    against the full table and column schema required by the scan path.
+  //    against what normal `D1ReportIndexStoreV3.init()` + persistence can use:
+  //    fresh empty databases and supported databases behind only by additive
+  //    migrations report ready, while stub endpoints or existing tables missing
+  //    non-migrated columns (such as `reports.canonical_domain`) fail closed.
   if (d1Config) {
     try {
       const executor = createCloudflareD1HttpExecutorV3({ ...d1Config, timeoutMs: 5_000 });
       const tableRows = await executor.all<{ name?: unknown }>(
         "SELECT name FROM sqlite_master WHERE type = 'table'"
       );
-      const presentTables = new Set(
-        tableRows
-          .map((row) => (typeof row.name === "string" ? row.name.toLowerCase() : ""))
-          .filter(Boolean)
-      );
-      const presentColsByTable = new Map<string, Set<string>>();
-      for (const table of Object.keys(REQUIRED_V3_INDEX_SCHEMA)) {
-        if (!presentTables.has(table)) continue;
-        const colRows = await executor.all<{ name?: unknown }>(`PRAGMA table_info(${table})`);
-        presentColsByTable.set(
-          table,
-          new Set(
-            colRows
-              .map((row) => (typeof row.name === "string" ? row.name.toLowerCase() : ""))
-              .filter(Boolean)
-          )
-        );
-      }
-      const missingSchema = findMissingV3IndexSchemaItems(presentColsByTable);
-      if (missingSchema.length > 0) {
+      if (tableRows.some((row) => typeof row.name !== "string" || row.name.length === 0)) {
         return {
           healthy: false,
           blobBackend,
           indexBackend: "d1-http",
           schemaReady: false,
           reason: "schema-incomplete",
-          warning: `The v3 report index (Cloudflare D1) schema is incomplete (missing ${missingSchema.slice(0, 6).join(", ")}); new v3 scans cannot be persisted.`
+          warning: "The v3 report index (Cloudflare D1) did not return a valid sqlite_master table catalog; new v3 scans cannot be persisted."
         };
       }
-      await executor.first("SELECT report_id, canonical_domain FROM reports LIMIT 1");
+      const countRow = await executor.first<{ table_count?: unknown }>(
+        "SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table'"
+      );
+      const numericTableCount =
+        countRow && typeof countRow.table_count === "number"
+          ? countRow.table_count
+          : countRow && typeof countRow.table_count === "string" && /^\d+$/.test(countRow.table_count)
+            ? Number(countRow.table_count)
+            : Number.NaN;
+      if (!Number.isSafeInteger(numericTableCount) || numericTableCount !== tableRows.length) {
+        return {
+          healthy: false,
+          blobBackend,
+          indexBackend: "d1-http",
+          schemaReady: false,
+          reason: "schema-incomplete",
+          warning: "The v3 report index (Cloudflare D1) failed catalog verification; new v3 scans cannot be persisted."
+        };
+      }
+      const presentTables = new Set(tableRows.map((row) => String(row.name).toLowerCase()));
+      const presentColsByTable = new Map<string, Set<string>>();
+      for (const table of Object.keys(REQUIRED_V3_INDEX_SCHEMA)) {
+        if (!presentTables.has(table)) continue;
+        const colRows = await executor.all<{ name?: unknown }>(`PRAGMA table_info(${table})`);
+        if (colRows.length === 0 || colRows.some((row) => typeof row.name !== "string" || row.name.length === 0)) {
+          return {
+            healthy: false,
+            blobBackend,
+            indexBackend: "d1-http",
+            schemaReady: false,
+            reason: "schema-incomplete",
+            warning: `The v3 report index (Cloudflare D1) returned an invalid schema definition for ${table}; new v3 scans cannot be persisted.`
+          };
+        }
+        presentColsByTable.set(
+          table,
+          new Set(colRows.map((row) => String(row.name).toLowerCase()))
+        );
+      }
+      const unmigratableSchema = findUnmigratableV3IndexSchemaItems(presentColsByTable);
+      if (unmigratableSchema.length > 0) {
+        return {
+          healthy: false,
+          blobBackend,
+          indexBackend: "d1-http",
+          schemaReady: false,
+          reason: "schema-incomplete",
+          warning: `The v3 report index (Cloudflare D1) schema is incomplete (missing ${unmigratableSchema.slice(0, 6).join(", ")}); new v3 scans cannot be persisted.`
+        };
+      }
+      if (presentTables.has("reports")) {
+        await executor.first("SELECT report_id, canonical_domain FROM reports LIMIT 1");
+      }
       return { healthy: true, blobBackend, indexBackend: "d1-http", schemaReady: true };
     } catch {
       return {
@@ -500,18 +545,20 @@ async function checkV3StoreHealth(): Promise<{
           )
         );
       }
-      const missingSchema = findMissingV3IndexSchemaItems(presentColsByTable);
-      if (missingSchema.length > 0) {
+      const unmigratableSchema = findUnmigratableV3IndexSchemaItems(presentColsByTable);
+      if (unmigratableSchema.length > 0) {
         return {
           healthy: false,
           blobBackend,
           indexBackend: "sqlite",
           schemaReady: false,
           reason: "schema-incomplete",
-          warning: `The local v3 report index (SQLite) schema is incomplete (missing ${missingSchema.slice(0, 6).join(", ")}); new v3 scans cannot be persisted.`
+          warning: `The local v3 report index (SQLite) schema is incomplete (missing ${unmigratableSchema.slice(0, 6).join(", ")}); new v3 scans cannot be persisted.`
         };
       }
-      db.prepare("SELECT report_id, canonical_domain FROM reports LIMIT 1").get();
+      if (presentTables.has("reports")) {
+        db.prepare("SELECT report_id, canonical_domain FROM reports LIMIT 1").get();
+      }
     } finally {
       db.close();
     }

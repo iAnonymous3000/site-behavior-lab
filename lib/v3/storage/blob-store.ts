@@ -928,7 +928,7 @@ export async function writeSharedSeedWatermarkV3(
     if (existingMs === nextMs && sameIds && sameDigests) {
       // Ensure the immutable generation key exists during migration from legacy-only state.
       const existingGen = await store.getJson(generationKey).catch(() => null);
-      if (existingGen !== null) return false;
+      if (existingGen !== null) return true;
     }
   }
   try {

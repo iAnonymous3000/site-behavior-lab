@@ -162,7 +162,7 @@ export function SiteBehaviorApp({
   const [staticReports, setStaticReports] = useState<StaticReportManifestEntry[] | null>(null);
   const [staticReportsError, setStaticReportsError] = useState<string | null>(null);
   const [archiveRequested, setArchiveRequested] = useState(false);
-  const [uploadedV3, setUploadedV3] = useState<ScanReportV3 | null>(null);
+  const [uploadedV3, setUploadedV3] = useState<{ report: ScanReportV3; originalFileText: string } | null>(null);
   const reportRegionRef = useRef<HTMLElement | null>(null);
   const recoveryBannerRef = useRef<HTMLElement | null>(null);
   const archiveOperationRef = useRef<LatestClientOperation | null>(null);
@@ -172,7 +172,8 @@ export function SiteBehaviorApp({
   const archiveOperation = archiveOperationRef.current;
   const reportOpenOperation = reportOpenOperationRef.current;
 
-  const activeV3Report = liveV3Result?.report ?? uploadedV3;
+  const activeV3Report = liveV3Result?.report ?? uploadedV3?.report ?? null;
+  const activeV3OriginalFileText = liveV3Result ? null : (uploadedV3?.originalFileText ?? null);
   const activeV3Permalink = liveV3Result
     ? resolveV3DynamicPageUrl(liveV3Result.sharePath, V3_LOCATION)
     : null;
@@ -261,9 +262,10 @@ export function SiteBehaviorApp({
           }
           setLoaded(null);
           setLiveV3Result(null);
-          // ReportViewV3 always projects through toPublicScanReportV3 while
-          // retaining the validated source for exact-limit JSON downloads.
-          setUploadedV3(payload as ScanReportV3);
+          // ReportViewV3 projects through toPublicScanReportV3 while preserving
+          // the exact opened bytes for an explicitly labelled original-file fallback
+          // if projection expands an exact-limit file past 32 MiB.
+          setUploadedV3({ report: payload as ScanReportV3, originalFileText: contents });
           return null;
         }
         const utf8Bytes = Math.max(file.size, new TextEncoder().encode(contents).byteLength);
@@ -466,6 +468,7 @@ export function SiteBehaviorApp({
               key={activeV3Report.reportId}
               embedded
               localOnly={!activeV3Permalink}
+              originalFileText={activeV3OriginalFileText}
               report={activeV3Report}
             />
           </Suspense>

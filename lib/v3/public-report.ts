@@ -299,93 +299,120 @@ export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
   };
 }
 
-const REMOVED_LEGACY_BANNER_KEYS_V3 = [
-  "darkPatternScore",
-  "darkPatternFlags",
-  "clicksToAccept",
-  "clicksToReject"
-] as const;
-
-function stripLegacyBannerFieldsOnly(banner: ConsentBannerAuditV3): ConsentBannerAuditV3 {
-  const copy = { ...(banner as unknown as Record<string, unknown>) };
-  for (const key of REMOVED_LEGACY_BANNER_KEYS_V3) {
-    delete copy[key];
-  }
-  return copy as unknown as ConsentBannerAuditV3;
-}
-
-function stripLegacyArmFieldsOnly(arm: ScanArmV3): ScanArmV3 {
-  return {
-    ...arm,
-    consent: {
-      ...arm.consent,
-      banner: stripLegacyBannerFieldsOnly(arm.consent.banner)
+export type V3ReportDownloadPlan =
+  | {
+      kind: "projected";
+      content: string;
+      byteLength: number;
+      fitsReopenLimit: boolean;
+      omittedDerivedHighlights: boolean;
     }
-  };
-}
+  | {
+      kind: "original-fallback";
+      content: string;
+      byteLength: number;
+      fitsReopenLimit: true;
+      reason: "projected-exceeds-reopen-limit";
+    };
 
-function stripLegacyComparisonFieldsOnly(delta: ComparisonDeltaV3): ComparisonDeltaV3 {
-  const copy = { ...(delta as unknown as Record<string, unknown>) };
-  delete copy.darkPatternScoreDelta;
-  return copy as unknown as ComparisonDeltaV3;
-}
-
-function stripLegacyConsentFieldsOnly(report: ScanReportV3): ScanReportV3 {
+/**
+ * Plan a local browser JSON download for a projected `ScanReportV3`.
+ *
+ * Always prefers the projected public view (matching what the viewer displays):
+ * pretty-printed when within `maxBytes`, then compact JSON, then compact JSON
+ * with derived `highlights` omitted (since `toPublicScanReportV3` recomputes
+ * highlights fresh on reopen). Never silently reverts projected values (such as
+ * `null` incomparable deltas) back to unprojected values.
+ *
+ * Only when the projected JSON still exceeds `maxBytes` even without highlights
+ * AND an unmodified `originalFileText` within `maxBytes` is provided does this
+ * return `kind: "original-fallback"` preserving the exact original bytes so the
+ * caller can explicitly identify the download as the original opened file.
+ */
+export function planV3ReportDownload(
+  report: ScanReportV3,
+  options?: {
+    maxBytes?: number;
+    originalFileText?: string | null;
+  }
+): V3ReportDownloadPlan {
+  const maxBytes = options?.maxBytes ?? BROWSER_V3_SCAN_RESPONSE_MAX_BYTES;
+  const encoder = new TextEncoder();
+  const compact = JSON.stringify(report);
+  const compactBytes = encoder.encode(compact).byteLength;
+  if (compactBytes < maxBytes) {
+    const pretty = `${JSON.stringify(report, null, 2)}\n`;
+    const prettyBytes = encoder.encode(pretty).byteLength;
+    if (prettyBytes <= maxBytes) {
+      return {
+        kind: "projected",
+        content: pretty,
+        byteLength: prettyBytes,
+        fitsReopenLimit: true,
+        omittedDerivedHighlights: false
+      };
+    }
+  }
+  if (compactBytes + 1 <= maxBytes) {
+    return {
+      kind: "projected",
+      content: `${compact}\n`,
+      byteLength: compactBytes + 1,
+      fitsReopenLimit: true,
+      omittedDerivedHighlights: false
+    };
+  }
+  if (compactBytes <= maxBytes) {
+    return {
+      kind: "projected",
+      content: compact,
+      byteLength: compactBytes,
+      fitsReopenLimit: true,
+      omittedDerivedHighlights: false
+    };
+  }
+  const withoutHighlights =
+    report.highlights.length > 0 ? JSON.stringify({ ...report, highlights: [] }) : null;
+  const withoutHighlightsBytes = withoutHighlights ? encoder.encode(withoutHighlights).byteLength : null;
+  if (withoutHighlights && withoutHighlightsBytes !== null && withoutHighlightsBytes <= maxBytes) {
+    return {
+      kind: "projected",
+      content: withoutHighlights,
+      byteLength: withoutHighlightsBytes,
+      fitsReopenLimit: true,
+      omittedDerivedHighlights: true
+    };
+  }
+  if (typeof options?.originalFileText === "string") {
+    const originalBytes = encoder.encode(options.originalFileText).byteLength;
+    if (originalBytes <= maxBytes) {
+      return {
+        kind: "original-fallback",
+        content: options.originalFileText,
+        byteLength: originalBytes,
+        fitsReopenLimit: true,
+        reason: "projected-exceeds-reopen-limit"
+      };
+    }
+  }
   return {
-    ...report,
-    leadArm: stripLegacyArmFieldsOnly(report.leadArm),
-    comparisonArms: report.comparisonArms.map(stripLegacyArmFieldsOnly),
-    comparisons: report.comparisons.map(stripLegacyComparisonFieldsOnly)
+    kind: "projected",
+    content: withoutHighlights ?? compact,
+    byteLength: withoutHighlightsBytes ?? compactBytes,
+    fitsReopenLimit: false,
+    omittedDerivedHighlights: Boolean(withoutHighlights)
   };
 }
 
 /**
- * Serialize a `ScanReportV3` for local browser JSON download. Pretty-prints
- * when the resulting UTF-8 bytes stay within the browser's reopen ceiling
- * (`BROWSER_V3_SCAN_RESPONSE_MAX_BYTES`), falls back to compact JSON when
- * pretty-printing would expand a valid near-limit report past that ceiling,
- * omits regenerated derived `highlights` if their expansion alone pushed an
- * exact-limit report over the ceiling, and finally falls back to the validated
- * `sourceReport` (with removed legacy consent fields stripped) when projection
- * also grew non-highlight fields (e.g., `0` -> `null` comparison deltas or
- * older-scanner withholding reasons) so a valid opened file always exports
- * within the reopen limit.
+ * Serialize a projected `ScanReportV3` for local JSON export (CLI `--save-report`
+ * and browser `Download JSON`). Never silently downgrades projected evidence to
+ * unprojected source bytes; callers that want an explicitly labelled original-file
+ * fallback should use `planV3ReportDownload`.
  */
 export function serializeV3ReportForDownload(
   report: ScanReportV3,
-  maxBytes = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
-  sourceReport?: ScanReportV3
+  maxBytes = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES
 ): string {
-  const encoder = new TextEncoder();
-  const pretty = `${JSON.stringify(report, null, 2)}\n`;
-  if (encoder.encode(pretty).byteLength <= maxBytes) {
-    return pretty;
-  }
-  const compact = JSON.stringify(report);
-  const compactWithNewline = `${compact}\n`;
-  if (encoder.encode(compactWithNewline).byteLength <= maxBytes) {
-    return compactWithNewline;
-  }
-  if (encoder.encode(compact).byteLength <= maxBytes) {
-    return compact;
-  }
-  const withoutHighlights =
-    report.highlights.length > 0 ? JSON.stringify({ ...report, highlights: [] }) : null;
-  if (withoutHighlights && encoder.encode(withoutHighlights).byteLength <= maxBytes) {
-    return withoutHighlights;
-  }
-  if (sourceReport) {
-    const strippedSource = stripLegacyConsentFieldsOnly(sourceReport);
-    const sourceCompact = JSON.stringify(strippedSource);
-    if (encoder.encode(sourceCompact).byteLength <= maxBytes) {
-      return sourceCompact;
-    }
-    if (strippedSource.highlights.length > 0) {
-      const sourceWithoutHighlights = JSON.stringify({ ...strippedSource, highlights: [] });
-      if (encoder.encode(sourceWithoutHighlights).byteLength <= maxBytes) {
-        return sourceWithoutHighlights;
-      }
-    }
-  }
-  return withoutHighlights ?? compact;
+  return planV3ReportDownload(report, { maxBytes }).content;
 }

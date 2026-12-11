@@ -672,19 +672,32 @@ export async function hydrateV3SeedCorpus(
   const effectiveManifestIso = Number.isFinite(effectiveManifestMs)
     ? new Date(effectiveManifestMs).toISOString()
     : null;
-  const [indexWatermarkIso, indexDerivedVersion] = await Promise.all([
+  const [indexWatermarkIso, indexDerivedVersion, indexSharedWatermarkPublishedIso] = await Promise.all([
     reportIndex.getSeedManifestWatermark(),
-    reportIndex.getSeedDerivedCountsVersion()
+    reportIndex.getSeedDerivedCountsVersion(),
+    primaryBlobStore && typeof reportIndex.getSeedSharedWatermarkPublishedAt === "function"
+      ? reportIndex.getSeedSharedWatermarkPublishedAt()
+      : Promise.resolve(null)
   ]);
   const indexWatermarkMs = indexWatermarkIso ? Date.parse(indexWatermarkIso) : Number.NaN;
+  const indexSharedWatermarkPublishedMs = indexSharedWatermarkPublishedIso
+    ? Date.parse(indexSharedWatermarkPublishedIso)
+    : Number.NaN;
   const indexDerivedVersionCurrent = indexDerivedVersion === DERIVED_COUNTS_VERSION_V3;
+  const sharedWatermarkAlreadyPublished =
+    !primaryBlobStore ||
+    (Number.isFinite(indexSharedWatermarkPublishedMs) &&
+      Number.isFinite(effectiveManifestMs) &&
+      indexSharedWatermarkPublishedMs === effectiveManifestMs);
 
   // Warm fast-skip: when this index already recorded this exact manifest
-  // generation AND derived-count version, every manifest row already matches
-  // its digest, derived fields, and child counts, and no superseded corpus rows
-  // exist to retire, return without hitting disk, primary storage, or SQL writes.
+  // generation, its shared storage watermark (if backed by primary storage),
+  // AND derived-count version, every manifest row already matches its digest,
+  // derived fields, and child counts, and no superseded corpus rows exist to
+  // retire, return without hitting disk, primary storage, or SQL writes.
   if (
     indexDerivedVersionCurrent &&
+    sharedWatermarkAlreadyPublished &&
     Number.isFinite(indexWatermarkMs) &&
     Number.isFinite(effectiveManifestMs) &&
     indexWatermarkMs === effectiveManifestMs
@@ -875,11 +888,19 @@ export async function hydrateV3SeedCorpus(
       if (effectiveManifestIso && (await isSupersededByNewerManifest())) {
         return { hydrated, skipped: skipped + (manifest.reports.length - (hydrated + skipped + rejected)), rejected };
       }
-      // Promote the index manifest watermark before mutating index rows on a newer
-      // generation so paused older writers sharing D1 are immediately fenced out
-      // on the same reportId. Shared storage watermark publication runs after any
-      // corrected digest-addressed blobs are written so older containers with
-      // separate SQLite indexes always find the referenced digest blob in R2.
+      if (primaryBlobStore && needsPrimarySync) {
+        // Upload the immutable digest-addressed blob BEFORE advancing any index
+        // watermark or mutating index rows so a failed upload never leaves the
+        // index or shared watermark pointing at an un-uploaded digest and the
+        // previously published report stays readable.
+        await primaryBlobStore.putJson(targetR2Key, raw);
+        if (!existing?.expiresAt) {
+          await primaryBlobStore.delete(expiringRetentionBlobKeyV3(report.reportId)).catch(() => {});
+        }
+      }
+      // Promote the index manifest watermark only after any required blob upload
+      // for this entry succeeded, and immediately before mutating index rows so
+      // paused older writers sharing D1 are fenced out on the same reportId.
       if (
         !indexWatermarkPromoted &&
         effectiveManifestIso &&
@@ -887,14 +908,6 @@ export async function hydrateV3SeedCorpus(
       ) {
         await reportIndex.updateSeedManifestWatermark(effectiveManifestIso);
         indexWatermarkPromoted = true;
-      }
-      if (primaryBlobStore && needsPrimarySync) {
-        // Write the immutable digest-addressed key first so concurrent older
-        // writers can never overwrite this generation's bytes.
-        await primaryBlobStore.putJson(targetR2Key, raw);
-        if (!existing?.expiresAt) {
-          await primaryBlobStore.delete(expiringRetentionBlobKeyV3(report.reportId)).catch(() => {});
-        }
       }
       if (primaryBlobStore && (existing !== undefined || needsPrimarySync)) {
         await deleteCachedReportPdfsV3(primaryBlobStore, report.reportId, {
@@ -1004,6 +1017,7 @@ export async function hydrateV3SeedCorpus(
 
   if (
     effectiveManifestIso &&
+    rejected === 0 &&
     (hydrated > 0 || skipped > 0) &&
     !(await isSupersededByNewerManifest())
   ) {
@@ -1014,14 +1028,17 @@ export async function hydrateV3SeedCorpus(
       primaryBlobStore &&
       (!Number.isFinite(sharedWatermarkMs) || effectiveManifestMs >= sharedWatermarkMs)
     ) {
-      await writeSharedSeedWatermarkV3(
+      const published = await writeSharedSeedWatermarkV3(
         primaryBlobStore,
         effectiveManifestIso,
         allManifestReportIds,
         allManifestReportDigests
       );
+      if (published && typeof reportIndex.updateSeedSharedWatermarkPublishedAt === "function") {
+        await reportIndex.updateSeedSharedWatermarkPublishedAt(effectiveManifestIso);
+      }
     }
-    if (rejected === 0 && !indexDerivedVersionCurrent) {
+    if (!indexDerivedVersionCurrent) {
       await reportIndex.updateSeedDerivedCountsVersion(DERIVED_COUNTS_VERSION_V3);
     }
   }

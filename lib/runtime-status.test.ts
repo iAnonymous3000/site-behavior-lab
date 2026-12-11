@@ -9,7 +9,11 @@ import { DatabaseSync } from "node:sqlite";
 import { R2_LIST_MAX_HEAD_CANDIDATES } from "./report-store-r2";
 import { runtimeStatus } from "./runtime-status";
 import { isScanRuntimeHealth, shareReportMaxAgeDays, type ScanRuntimeHealth } from "./scan-runtime-health";
-import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
+import {
+  openCloudflareD1HttpReportIndex,
+  openNodeSqliteReportIndex,
+  V3_INDEX_SCHEMA_STATEMENTS
+} from "./v3/storage/report-index";
 import {
   loadServableReportV3,
   persistFreshReportV3,
@@ -811,6 +815,99 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
   assert.equal(d1MissingSchema.checks.v3ReportStore.schemaReady, false);
   assert.equal(d1MissingSchema.checks.v3ReportStore.reason, "schema-incomplete");
 
+  // 2b. A D1 database whose `reports` table is missing a core non-migrated column
+  //     (canonical_domain) fails closed in health AND fails normal initialization/persistence.
+  const brokenD1Path = path.join(hermeticStoreDir, "d1-broken-schema.sqlite");
+  const brokenD1Db = new DatabaseSync(brokenD1Path);
+  brokenD1Db.exec(`CREATE TABLE reports (report_id TEXT PRIMARY KEY)`);
+  try {
+    const wireD1Sqlite = (db: DatabaseSync) => {
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { sql?: string; params?: unknown[] };
+        const sql = String(body.sql ?? "").trim();
+        const params = (body.params ?? []) as (string | number | null | Uint8Array)[];
+        if (/^(SELECT|PRAGMA|WITH)\b/i.test(sql)) {
+          const rows = db.prepare(sql).all(...params);
+          return new Response(JSON.stringify({ success: true, result: [{ success: true, results: rows }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          });
+        }
+        const res = db.prepare(sql).run(...params);
+        return new Response(
+          JSON.stringify({
+            success: true,
+            result: [{ success: true, results: [], meta: { changes: Number(res.changes ?? 0) } }]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }) as typeof fetch;
+    };
+
+    wireD1Sqlite(brokenD1Db);
+    const d1BrokenHealth = await runtimeStatus(loadedAdblock);
+    assert.equal(d1BrokenHealth.scansAvailable, false);
+    assert.equal(d1BrokenHealth.capabilities.savedReports, false);
+    assert.equal(d1BrokenHealth.checks.v3ReportStore.healthy, false);
+    assert.equal(d1BrokenHealth.checks.v3ReportStore.schemaReady, false);
+    assert.equal(d1BrokenHealth.checks.v3ReportStore.reason, "schema-incomplete");
+    await assert.rejects(
+      async () => {
+        const { store, close } = await openCloudflareD1HttpReportIndex({
+          accountId: "acc-123",
+          databaseId: "db-123",
+          apiToken: "tok-123"
+        });
+        try {
+          await persistFreshReportV3(
+            { blobStore: resolveBlobStoreFromEnv(process.env), reportIndex: store },
+            makeSyntheticReportV3(),
+            { visibility: "unlisted", expiresAt: new Date(Date.now() + 86_400_000).toISOString() }
+          );
+        } finally {
+          close();
+        }
+      },
+      /canonical_domain|no column|D1/i
+    );
+
+    // 2c. A fresh empty D1-compatible database (0 tables before first init) advertises
+    //     scansAvailable=true and succeeds through normal D1 init + report persistence.
+    const freshD1Path = path.join(hermeticStoreDir, "d1-fresh-empty.sqlite");
+    const freshD1Db = new DatabaseSync(freshD1Path);
+    try {
+      wireD1Sqlite(freshD1Db);
+      const freshD1Health = await runtimeStatus(loadedAdblock);
+      assert.equal(freshD1Health.status, "ok");
+      assert.equal(freshD1Health.scansAvailable, true);
+      assert.equal(freshD1Health.capabilities.savedReports, true);
+      assert.equal(freshD1Health.checks.v3ReportStore.healthy, true);
+      assert.equal(freshD1Health.checks.v3ReportStore.schemaReady, true);
+
+      const { store, close } = await openCloudflareD1HttpReportIndex({
+        accountId: "acc-123",
+        databaseId: "db-123",
+        apiToken: "tok-123"
+      });
+      try {
+        const blobStore = resolveBlobStoreFromEnv(process.env);
+        const rep = makeSyntheticReportV3();
+        await persistFreshReportV3({ blobStore, reportIndex: store }, rep, {
+          visibility: "unlisted",
+          expiresAt: new Date(Date.now() + 86_400_000).toISOString()
+        });
+        const readback = await loadServableReportV3({ blobStore, reportIndex: store, seedDir: null }, rep.reportId);
+        assert.ok(readback && readback.report.reportId === rep.reportId);
+      } finally {
+        close();
+      }
+    } finally {
+      freshD1Db.close();
+    }
+  } finally {
+    brokenD1Db.close();
+  }
+
   // 3. D1 initialized with the real v3 schema passes full table + column probes.
   const d1MemPath = path.join(hermeticStoreDir, "d1-schema-probe.sqlite");
   const d1Init = await openNodeSqliteReportIndex(d1MemPath);
@@ -905,6 +1002,80 @@ test("F18: runtimeStatus probes v3 store/schema independently of legacy report-s
     /EEXIST|ENOTDIR|file already exists/i
   );
   await rm(blobsFilePath, { force: true });
+  await rm(path.join(v3Dir, "v3-index.sqlite"), { force: true });
+
+  // 2c. Regular file occupying `<v3DataDir>/blobs/v3/retention` (or `.../retention/expiring`)
+  //     blocks expiring retention-lease writes in persistFreshReportV3 and must degrade health.
+  const retentionParent = path.join(v3Dir, "blobs", "v3");
+  await mkdir(path.join(retentionParent, "reports"), { recursive: true });
+  const retentionFilePath = path.join(retentionParent, "retention");
+  await writeFile(retentionFilePath, "not-a-directory", "utf8");
+  const badRetentionDir = await runtimeStatus(loadedAdblock);
+  assert.equal(badRetentionDir.status, "degraded");
+  assert.equal(badRetentionDir.scansAvailable, false);
+  assert.equal(badRetentionDir.capabilities.savedReports, false);
+  assert.equal(badRetentionDir.checks.v3ReportStore.healthy, false);
+  assert.equal(badRetentionDir.checks.v3ReportStore.reason, "blob-dir-invalid");
+  await assert.rejects(
+    async () => {
+      const { store, close } = await openNodeSqliteReportIndex(path.join(v3Dir, "v3-index.sqlite"));
+      try {
+        await persistFreshReportV3(
+          { blobStore: resolveBlobStoreFromEnv(process.env), reportIndex: store },
+          makeSyntheticReportV3(),
+          { visibility: "unlisted", expiresAt: new Date(Date.now() + 86_400_000).toISOString() }
+        );
+      } finally {
+        close();
+      }
+    },
+    /EEXIST|ENOTDIR|file already exists/i
+  );
+  await rm(retentionFilePath, { force: true });
+  await mkdir(retentionFilePath, { recursive: true });
+  const expiringFilePath = path.join(retentionFilePath, "expiring");
+  await writeFile(expiringFilePath, "not-a-directory", "utf8");
+  const badExpiringDir = await runtimeStatus(loadedAdblock);
+  assert.equal(badExpiringDir.scansAvailable, false);
+  assert.equal(badExpiringDir.capabilities.savedReports, false);
+  assert.equal(badExpiringDir.checks.v3ReportStore.healthy, false);
+  assert.equal(badExpiringDir.checks.v3ReportStore.reason, "blob-dir-invalid");
+  await rm(path.join(v3Dir, "blobs"), { recursive: true, force: true });
+  await rm(path.join(v3Dir, "v3-index.sqlite"), { force: true });
+
+  // 2d. A supported SQLite database one migration behind (missing auto-migrated
+  //     `cname_probe_status` and `expired_corpus_reports`) advertises scansAvailable=true
+  //     and succeeds through normal initialization + report persistence.
+  const oneBehindDb = new DatabaseSync(path.join(v3Dir, "v3-index.sqlite"));
+  const reportsDdlWithoutCname = V3_INDEX_SCHEMA_STATEMENTS[0].replace(/\s*cname_probe_status TEXT,\n/, "\n");
+  oneBehindDb.exec(reportsDdlWithoutCname);
+  for (const stmt of V3_INDEX_SCHEMA_STATEMENTS.slice(1)) {
+    if (stmt.includes("expired_corpus_reports")) continue;
+    oneBehindDb.exec(stmt);
+  }
+  oneBehindDb.close();
+  const oneBehindHealth = await runtimeStatus(loadedAdblock);
+  assert.equal(oneBehindHealth.status, "ok");
+  assert.equal(oneBehindHealth.scansAvailable, true);
+  assert.equal(oneBehindHealth.capabilities.savedReports, true);
+  assert.equal(oneBehindHealth.checks.v3ReportStore.healthy, true);
+  assert.equal(oneBehindHealth.checks.v3ReportStore.schemaReady, true);
+  const migratedOpen = await openNodeSqliteReportIndex(path.join(v3Dir, "v3-index.sqlite"));
+  try {
+    const blobStore = resolveBlobStoreFromEnv(process.env);
+    const rep = makeSyntheticReportV3();
+    await persistFreshReportV3({ blobStore, reportIndex: migratedOpen.store }, rep, {
+      visibility: "unlisted",
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString()
+    });
+    const readback = await loadServableReportV3(
+      { blobStore, reportIndex: migratedOpen.store, seedDir: null },
+      rep.reportId
+    );
+    assert.ok(readback && readback.report.reportId === rep.reportId);
+  } finally {
+    migratedOpen.close();
+  }
   await rm(path.join(v3Dir, "v3-index.sqlite"), { force: true });
 
   // 3. Removing the broken SQLite file restores healthy posture.

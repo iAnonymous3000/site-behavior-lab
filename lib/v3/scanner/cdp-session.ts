@@ -1146,6 +1146,10 @@ export class CdpSessionCollectorV3 {
    */
   private isUnconfirmedServiceWorkerInterception(entry: MutableRequest): boolean {
     if (entry.fromServiceWorker) return true;
+    // Explicitly Shields-blocked requests were aborted before wire dispatch by
+    // our route handler and must remain in the network log marked `blocked`
+    // (while staying excluded from beacons, typing leaks, and confirmed contacts).
+    if (this.shieldsMode !== "off" && entry.blockedByRoute) return false;
     if (!entry.fromPageTarget) return false;
     if (entry.completed || entry.status !== null) return false;
     if (entry.sawNetworkDispatch) return false;

@@ -16,7 +16,8 @@ import {
   rootInitiatorDomainV3,
   UNKNOWN_INITIATOR_KEY_V3
 } from "@/lib/v3/dev-mode";
-import { serializeV3ReportForDownload, toPublicScanReportV3 } from "@/lib/v3/public-report";
+import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
+import { planV3ReportDownload, toPublicScanReportV3 } from "@/lib/v3/public-report";
 import {
   buildReportHighlightsV3,
   canCompareArmsV3,
@@ -54,6 +55,7 @@ export function ReportViewV3({
   report: rawReport,
   embedded = false,
   localOnly = false,
+  originalFileText = null,
   initialArmId,
   initialTab = "requests",
   initialScopeOpen = false,
@@ -62,6 +64,7 @@ export function ReportViewV3({
   report: ScanReportV3;
   embedded?: boolean;
   localOnly?: boolean;
+  originalFileText?: string | null;
   initialArmId?: string;
   initialTab?: EvidenceTab;
   initialScopeOpen?: boolean;
@@ -189,16 +192,32 @@ export function ReportViewV3({
 
   const maxPhaseReq = Math.max(1, ...phaseTimeline.map((p) => p.totalRequests));
 
+  // Only pre-evaluate the download plan during render when an opened local
+  // file is already within 512 KiB of the 32 MiB browser reopen ceiling so
+  // ordinary reports pay zero serialization cost while exact-limit historical
+  // files clearly identify an original-file fallback before click.
+  const precomputedDownloadPlan = useMemo(() => {
+    if (!localOnly || typeof originalFileText !== "string") return null;
+    if (originalFileText.length < BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - 512 * 1024) return null;
+    return planV3ReportDownload(report, { originalFileText });
+  }, [localOnly, originalFileText, report]);
+
+  const isOriginalDownloadFallback = precomputedDownloadPlan?.kind === "original-fallback";
+
   function downloadLocalJson() {
     if (typeof window === "undefined") return;
+    const plan = precomputedDownloadPlan ?? planV3ReportDownload(report, { originalFileText });
     const safeDomain = report.canonicalDomain.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80);
-    const blob = new Blob([serializeV3ReportForDownload(report, undefined, rawReport)], {
+    const blob = new Blob([plan.content], {
       type: "application/json;charset=utf-8"
     });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `site-behavior-lab-${safeDomain}-${report.reportId}.json`;
+    link.download =
+      plan.kind === "original-fallback"
+        ? `site-behavior-lab-${safeDomain}-${report.reportId}-original.json`
+        : `site-behavior-lab-${safeDomain}-${report.reportId}.json`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -235,6 +254,12 @@ export function ReportViewV3({
               {formatUtcTimestamp(report.scannedAt)} · HTTP {activeArm.httpStatus ?? "n/a"} (
               {formatLoadOutcomeV3(activeArm.loadOutcome)})
             </p>
+            {isOriginalDownloadFallback ? (
+              <p className={styles.subtitle} data-original-download-notice="true">
+                Projected JSON exceeds the 32 MiB reopen limit; Download original JSON preserves the unmodified opened
+                file bytes.
+              </p>
+            ) : null}
           </div>
           <div className={styles.actionsRow}>
             <button
@@ -258,7 +283,7 @@ export function ReportViewV3({
             {localOnly ? (
               <>
                 <button type="button" className={styles.btn} onClick={downloadLocalJson}>
-                  Download JSON
+                  {isOriginalDownloadFallback ? "Download original JSON" : "Download JSON"}
                 </button>
                 <button type="button" className={styles.btn} onClick={() => openLocalPrintView(false)}>
                   Print HTML

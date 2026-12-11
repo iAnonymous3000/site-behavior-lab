@@ -2715,29 +2715,59 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
   const baseReport = JSON.parse(
     await readFile(path.join(rootDir, "public", "v3", "reports", `${fixtureId}.json`), "utf8")
   );
-  // Strip highlights so opening through toPublicScanReportV3 regenerates highlights
-  // and expands the in-memory report past 33,554,432 bytes before Download JSON.
-  const exactReport = structuredClone(baseReport);
-  exactReport.reportId = "20261211-f22e0000000000000000000000000001";
-  exactReport.canonicalDomain = "exact-roundtrip.example";
-  exactReport.targetUrl = "https://exact-roundtrip.example/";
-  exactReport.finalUrl = "https://exact-roundtrip.example/";
-  exactReport.leadArm.finalUrl = "https://exact-roundtrip.example/";
-  exactReport.highlights = [];
-  const baseLen = Buffer.byteLength(JSON.stringify(exactReport), "utf8");
-  const padNeeded = MAX_BYTES - baseLen;
-  if (padNeeded <= 16) fail(`expected positive padding for 32 MiB roundtrip fixture, got ${padNeeded}`);
-  const firstUrl = exactReport.leadArm.network[0].url;
-  const sep = firstUrl.includes("?") ? "&" : "?";
-  exactReport.leadArm.network[0].url = `${firstUrl}${sep}pad=${"a".repeat(padNeeded - 5)}`;
-  const exactRaw = JSON.stringify(exactReport);
-  if (Buffer.byteLength(exactRaw, "utf8") !== MAX_BYTES) {
-    fail(`exact 32 MiB roundtrip fixture was ${Buffer.byteLength(exactRaw, "utf8")} bytes instead of ${MAX_BYTES}`);
+  const padToExact32Mib = (report, label) => {
+    const baseLen = Buffer.byteLength(JSON.stringify(report), "utf8");
+    const padNeeded = MAX_BYTES - baseLen;
+    if (padNeeded <= 16) fail(`expected positive padding for ${label}, got ${padNeeded}`);
+    const firstUrl = report.leadArm.network[0].url;
+    const sep = firstUrl.includes("?") ? "&" : "?";
+    report.leadArm.network[0].url = `${firstUrl}${sep}pad=${"a".repeat(padNeeded - 5)}`;
+    const raw = JSON.stringify(report);
+    if (Buffer.byteLength(raw, "utf8") !== MAX_BYTES) {
+      fail(`${label} fixture was ${Buffer.byteLength(raw, "utf8")} bytes instead of ${MAX_BYTES}`);
+    }
+    return raw;
+  };
+
+  // Fixture 1 (projected export): unavailable typing deltas are already `null`, while
+  // `highlights: []` expands past 32 MiB on open -> Download JSON must keep `null` in
+  // the downloaded bytes before reopening and stay <= 32 MiB.
+  const projectedExact = structuredClone(baseReport);
+  projectedExact.reportId = "20261211-f22e0000000000000000000000000001";
+  projectedExact.canonicalDomain = "exact-projected.example";
+  projectedExact.targetUrl = "https://exact-projected.example/";
+  projectedExact.finalUrl = "https://exact-projected.example/";
+  projectedExact.leadArm.finalUrl = "https://exact-projected.example/";
+  projectedExact.highlights = [];
+  for (const comp of projectedExact.comparisons) {
+    comp.keystrokeLeaksDelta = null;
   }
+  const projectedRaw = padToExact32Mib(projectedExact, "exact 32 MiB projected roundtrip");
+
+  // Fixture 2 (original-file fallback): historical stored `keystrokeLeaksDelta: 0` grows
+  // to `null` (+6 B) in addition to regenerated highlights, pushing even highlight-stripped
+  // projected JSON past 32 MiB -> UI must explicitly offer "Download original JSON" and
+  // preserve the exact original bytes byte-for-byte.
+  const originalFallbackExact = structuredClone(baseReport);
+  originalFallbackExact.reportId = "20261211-f22e0000000000000000000000000002";
+  originalFallbackExact.canonicalDomain = "exact-original.example";
+  originalFallbackExact.targetUrl = "https://exact-original.example/";
+  originalFallbackExact.finalUrl = "https://exact-original.example/";
+  originalFallbackExact.leadArm.finalUrl = "https://exact-original.example/";
+  originalFallbackExact.highlights = [];
+  if (
+    !Array.isArray(originalFallbackExact.comparisons) ||
+    !originalFallbackExact.comparisons.some((c) => c.keystrokeLeaksDelta === 0)
+  ) {
+    fail("expected committed seed fixture to carry stored keystrokeLeaksDelta === 0 for original-fallback smoke");
+  }
+  const originalFallbackRaw = padToExact32Mib(originalFallbackExact, "exact 32 MiB original-fallback roundtrip");
 
   const tmpDir = await mkdtemp(path.join(tmpdir(), "sbl-smoke-32mib-"));
-  const inputPath = path.join(tmpDir, "exact-32mib.v3.json");
-  await writeFile(inputPath, exactRaw, "utf8");
+  const projectedInputPath = path.join(tmpDir, "exact-32mib-projected.v3.json");
+  const originalInputPath = path.join(tmpDir, "exact-32mib-original.v3.json");
+  await writeFile(projectedInputPath, projectedRaw, "utf8");
+  await writeFile(originalInputPath, originalFallbackRaw, "utf8");
 
   const context = await browser.newContext({ acceptDownloads: true, viewport: { width: 1440, height: 1000 } });
   await context.route(`${liveScanApiBase}/**`, async (route) => {
@@ -2760,37 +2790,101 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
     const pageErrors = [];
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
-    // 1. Open exact 33,554,432-byte v3 file through real homepage picker.
+    // --- Flow A: Projected exact 32 MiB export ---
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
     await openHomepageTools(page);
-    const picker = page.locator("label.file-button", { hasText: "Open report file" }).first().locator('input[type="file"]');
-    await picker.setInputFiles(inputPath);
+    await page
+      .locator("label.file-button", { hasText: "Open report file" })
+      .first()
+      .locator('input[type="file"]')
+      .setInputFiles(projectedInputPath);
     const reportView = page.locator('[data-report-v3="true"]');
     await reportView.waitFor({ state: "visible", timeout: 30_000 });
-    await expectText(reportView, "exact-roundtrip.example");
-
-    // 2. Click real Download JSON button and assert exported file fits <= 33,554,432 bytes.
-    const downloadPromise = page.waitForEvent("download");
-    await reportView.getByRole("button", { name: "Download JSON", exact: true }).click();
-    const download = await downloadPromise;
-    const downloadPath = await download.path();
-    if (!downloadPath) fail("exact 32 MiB v3 report Download JSON produced no file");
-    const exportedStats = await stat(downloadPath);
-    if (exportedStats.size > MAX_BYTES) {
-      fail(`open -> download expanded exact 32 MiB v3 report to ${exportedStats.size} bytes (> ${MAX_BYTES})`);
+    await expectText(reportView, "exact-projected.example");
+    if ((await reportView.locator('[data-original-download-notice="true"]').count()) !== 0) {
+      fail("projected exact 32 MiB export unexpectedly showed original-file fallback notice");
     }
 
-    // 3. Reopen the exact downloaded file through the real homepage picker.
+    const projectedDownloadPromise = page.waitForEvent("download");
+    await reportView.getByRole("button", { name: "Download JSON", exact: true }).click();
+    const projectedDownload = await projectedDownloadPromise;
+    if (projectedDownload.suggestedFilename().endsWith("-original.json")) {
+      fail(`projected exact 32 MiB download used original-fallback filename: ${projectedDownload.suggestedFilename()}`);
+    }
+    const projectedDownloadPath = await projectedDownload.path();
+    if (!projectedDownloadPath) fail("exact 32 MiB projected Download JSON produced no file");
+    const projectedExportBuf = await readFile(projectedDownloadPath);
+    if (projectedExportBuf.byteLength > MAX_BYTES) {
+      fail(`open -> download expanded exact 32 MiB projected report to ${projectedExportBuf.byteLength} bytes (> ${MAX_BYTES})`);
+    }
+    // Assert unavailable typing delta is `null` in the downloaded bytes BEFORE reopening.
+    const parsedProjectedExport = JSON.parse(projectedExportBuf.toString("utf8"));
+    if (
+      !Array.isArray(parsedProjectedExport.comparisons) ||
+      parsedProjectedExport.comparisons.length === 0 ||
+      !parsedProjectedExport.comparisons.every((c) => c.keystrokeLeaksDelta === null)
+    ) {
+      fail(
+        `projected exact 32 MiB downloaded bytes did not keep unavailable typing delta as null: ${JSON.stringify(
+          parsedProjectedExport.comparisons?.map((c) => c.keystrokeLeaksDelta)
+        )}`
+      );
+    }
+
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
     await openHomepageTools(page);
-    const reopenPicker = page.locator("label.file-button", { hasText: "Open report file" }).first().locator('input[type="file"]');
-    await reopenPicker.setInputFiles(downloadPath);
+    await page
+      .locator("label.file-button", { hasText: "Open report file" })
+      .first()
+      .locator('input[type="file"]')
+      .setInputFiles(projectedDownloadPath);
     await reportView.waitFor({ state: "visible", timeout: 30_000 });
-    await expectText(reportView, "exact-roundtrip.example");
+    await expectText(reportView, "exact-projected.example");
+
+    // --- Flow B: Explicit original-file fallback at exact 32 MiB ---
+    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
+    await openHomepageTools(page);
+    await page
+      .locator("label.file-button", { hasText: "Open report file" })
+      .first()
+      .locator('input[type="file"]')
+      .setInputFiles(originalInputPath);
+    await reportView.waitFor({ state: "visible", timeout: 30_000 });
+    await expectText(reportView, "exact-original.example");
+    await reportView.locator('[data-original-download-notice="true"]').waitFor({ state: "visible", timeout: 10_000 });
+
+    const originalDownloadPromise = page.waitForEvent("download");
+    await reportView.getByRole("button", { name: "Download original JSON", exact: true }).click();
+    const originalDownload = await originalDownloadPromise;
+    if (!originalDownload.suggestedFilename().endsWith("-original.json")) {
+      fail(`original-file fallback download filename must identify original file: ${originalDownload.suggestedFilename()}`);
+    }
+    const originalDownloadPath = await originalDownload.path();
+    if (!originalDownloadPath) fail("exact 32 MiB Download original JSON produced no file");
+    const originalExportBuf = await readFile(originalDownloadPath);
+    const originalInputBuf = Buffer.from(originalFallbackRaw, "utf8");
+    if (Buffer.compare(originalExportBuf, originalInputBuf) !== 0) {
+      fail(
+        `original-file fallback altered bytes (expected ${originalInputBuf.byteLength} B exact match, got ${originalExportBuf.byteLength} B)`
+      );
+    }
+
+    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
+    await openHomepageTools(page);
+    await page
+      .locator("label.file-button", { hasText: "Open report file" })
+      .first()
+      .locator('input[type="file"]')
+      .setInputFiles(originalDownloadPath);
+    await reportView.waitFor({ state: "visible", timeout: 30_000 });
+    await expectText(reportView, "exact-original.example");
+
     const alerts = (await page.locator('[role="alert"]').allInnerTexts()).map((t) => t.trim()).filter(Boolean);
     if (alerts.length > 0) fail(`exact 32 MiB open->download->reopen surfaced alert: ${JSON.stringify(alerts)}`);
     if (pageErrors.length > 0) fail(`exact 32 MiB open->download->reopen threw page errors: ${JSON.stringify(pageErrors)}`);
-    pass(`exact 32 MiB v3 report round-trips open -> download (${exportedStats.size} B) -> reopen cleanly through real picker`);
+    pass(
+      `exact 32 MiB v3 exports preserve projected null deltas (${projectedExportBuf.byteLength} B) and identify/preserve exact original bytes on fallback (${originalExportBuf.byteLength} B)`
+    );
   } finally {
     await context.close();
     await rm(tmpDir, { recursive: true, force: true });

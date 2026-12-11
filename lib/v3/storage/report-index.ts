@@ -12,6 +12,10 @@
 
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import {
+  CURATED_DOTTED_PARENT_ORGS_LOWER_V3,
+  isKnownCuratedParentOrgV3
+} from "../entity-catalog";
 import { reportV3Digest } from "../redaction";
 import {
   countIdentifiedParentOrgsV3,
@@ -244,26 +248,78 @@ export const REQUIRED_V3_INDEX_SCHEMA: Readonly<Record<string, readonly string[]
 };
 
 /**
- * Return every missing table or `table.column` required by the v3 scan
- * persistence and corpus query paths.
+ * Additive `reports` columns automatically added by `D1ReportIndexStoreV3.init()`.
+ * Shared with health readiness checks so a supported database one migration behind
+ * reports ready while missing core non-migrated columns fail closed.
  */
-export function findMissingV3IndexSchemaItems(
+export const V3_INDEX_ADDITIVE_REPORT_MIGRATIONS: ReadonlyArray<readonly [string, string]> = [
+  ["keystroke_fields_typed", "INTEGER NOT NULL DEFAULT 0"],
+  ["network_probe_status", "TEXT"],
+  ["cookies_probe_status", "TEXT"],
+  ["adblock_lists_probe_status", "TEXT"],
+  ["keystroke_probe_status", "TEXT"],
+  ["cname_probe_status", "TEXT"],
+  ["derived_counts_version", "TEXT"],
+  // Rows written before this column carry NULL, so their typing test values
+  // stay out of every typing test count until the report is indexed again.
+  ["typing_counts_version", "TEXT"]
+];
+
+const ADDITIVE_REPORT_MIGRATION_COLUMNS: ReadonlySet<string> = new Set(
+  V3_INDEX_ADDITIVE_REPORT_MIGRATIONS.map(([column]) => column)
+);
+
+/**
+ * Return only missing schema items that `D1ReportIndexStoreV3.init()` cannot
+ * create or migrate automatically:
+ * - Missing tables are created by `CREATE TABLE IF NOT EXISTS ...`.
+ * - Missing additive columns in `V3_INDEX_ADDITIVE_REPORT_MIGRATIONS` on
+ *   `reports` are added by `ALTER TABLE reports ADD COLUMN ...`.
+ * - Any other missing column on an existing required table (e.g., `reports.canonical_domain`
+ *   or columns on `report_entities` / `report_beacons`) cannot be repaired by `init()`
+ *   and must fail closed.
+ */
+export function findUnmigratableV3IndexSchemaItems(
   presentColumnsByTable: ReadonlyMap<string, ReadonlySet<string>>
 ): string[] {
-  const missing: string[] = [];
+  const unmigratable: string[] = [];
   for (const [table, columns] of Object.entries(REQUIRED_V3_INDEX_SCHEMA)) {
     const presentCols = presentColumnsByTable.get(table);
     if (!presentCols) {
-      missing.push(table);
+      // Missing table will be created by `CREATE TABLE IF NOT EXISTS` during init().
       continue;
     }
     for (const col of columns) {
-      if (!presentCols.has(col)) {
-        missing.push(`${table}.${col}`);
-      }
+      if (presentCols.has(col)) continue;
+      if (table === "reports" && ADDITIVE_REPORT_MIGRATION_COLUMNS.has(col)) continue;
+      unmigratable.push(`${table}.${col}`);
     }
   }
-  return missing;
+  return unmigratable;
+}
+
+/**
+ * SQL predicate matching `report_entities` rows whose `parent_org` represents
+ * supported corporate ownership rather than a pre-upgrade filter-list domain
+ * placeholder. Rows indexed under `DERIVED_COUNTS_VERSION_V3` already store
+ * `parent_org = ''` for unsupported entities; pre-upgrade rows outside the
+ * 18-seed manifest (where `derived_counts_version` is older or NULL) suppress
+ * raw domain placeholders while keeping curated owners (including curated dotted
+ * names such as `Media.net` and spaced names such as `Snap Inc.`).
+ */
+function supportedParentOrgSql(
+  reportAlias: string,
+  entityAlias: string
+): { sql: string; params: string[] } {
+  const dottedAllow = CURATED_DOTTED_PARENT_ORGS_LOWER_V3;
+  const dottedClause =
+    dottedAllow.length > 0
+      ? ` OR lower(${entityAlias}.parent_org) IN (${dottedAllow.map(() => "?").join(",")})`
+      : "";
+  return {
+    sql: `(${entityAlias}.parent_org != '' AND (${reportAlias}.derived_counts_version = ? OR instr(${entityAlias}.parent_org, '.') = 0 OR instr(${entityAlias}.parent_org, ' ') > 0${dottedClause}))`,
+    params: [DERIVED_COUNTS_VERSION_V3, ...dottedAllow]
+  };
 }
 
 // Rows that have not expired and have finished committing all child rows
@@ -322,19 +378,7 @@ export class D1ReportIndexStoreV3 {
       );
     };
     const existingColumns = await readReportColumns();
-    const migrations: ReadonlyArray<readonly [string, string]> = [
-      ["keystroke_fields_typed", "INTEGER NOT NULL DEFAULT 0"],
-      ["network_probe_status", "TEXT"],
-      ["cookies_probe_status", "TEXT"],
-      ["adblock_lists_probe_status", "TEXT"],
-      ["keystroke_probe_status", "TEXT"],
-      ["cname_probe_status", "TEXT"],
-      ["derived_counts_version", "TEXT"],
-      // Rows written before this column carry NULL, so their typing test values
-      // stay out of every typing test count until the report is indexed again.
-      ["typing_counts_version", "TEXT"]
-    ];
-    for (const [column, definition] of migrations) {
+    for (const [column, definition] of V3_INDEX_ADDITIVE_REPORT_MIGRATIONS) {
       if (existingColumns.has(column)) continue;
       try {
         await this.db.exec(`ALTER TABLE reports ADD COLUMN ${column} ${definition}`);
@@ -515,10 +559,13 @@ export class D1ReportIndexStoreV3 {
           })
         : s.topEntities.map((ent) => ({
             ...ent,
-            identifiedParentOrg: !(
-              ent.parentOrg.trim().toLowerCase() === ent.entity.trim().toLowerCase() &&
-              ent.parentOrg.includes(".")
-            )
+            identifiedParentOrg:
+              isKnownCuratedParentOrgV3(ent.parentOrg) ||
+              !(
+                ent.parentOrg.trim().toLowerCase() === ent.entity.trim().toLowerCase() &&
+                ent.parentOrg.includes(".") &&
+                !ent.parentOrg.includes(" ")
+              )
           }));
 
     // Last-wins deduplication matching the PRIMARY KEY constraints so expected
@@ -1155,6 +1202,29 @@ export class D1ReportIndexStoreV3 {
     });
   }
 
+  /** ISO timestamp of the newest seed manifest whose shared storage watermark was durably published. */
+  async getSeedSharedWatermarkPublishedAt(): Promise<string | null> {
+    const row = await this.db.first<{ value: string }>(
+      `SELECT value FROM index_meta WHERE key = 'seed_shared_watermark_published_at'`
+    );
+    return row && typeof row.value === "string" && row.value.length > 0 ? row.value : null;
+  }
+
+  /** Record that the shared storage seed watermark for `generatedAtIso` was durably published. */
+  async updateSeedSharedWatermarkPublishedAt(generatedAtIso: string): Promise<void> {
+    const parsedMs = Date.parse(generatedAtIso);
+    if (!Number.isFinite(parsedMs)) return;
+    const normalizedIso = new Date(parsedMs).toISOString();
+    await this.runSerializedWrite(async () => {
+      await this.db.run(
+        `INSERT INTO index_meta (key, value) VALUES ('seed_shared_watermark_published_at', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value
+         WHERE excluded.value > index_meta.value`,
+        [normalizedIso]
+      );
+    });
+  }
+
   /** True when a bundled corpus report was explicitly expired and pruned, so no-row seed fallback stays closed. */
   async isCorpusReportExpired(reportId: string, nowIso = new Date().toISOString()): Promise<boolean> {
     const row = await this.db.first<{ expires_at: string }>(
@@ -1221,8 +1291,11 @@ export class D1ReportIndexStoreV3 {
       params.push(filters.entity);
     }
     if (filters.parentOrg) {
-      clauses.push(`EXISTS (SELECT 1 FROM report_entities e WHERE e.report_id = r.report_id AND e.parent_org != '' AND lower(e.parent_org) = lower(?))`);
-      params.push(filters.parentOrg);
+      const supportedParent = supportedParentOrgSql("r", "e");
+      clauses.push(
+        `EXISTS (SELECT 1 FROM report_entities e WHERE e.report_id = r.report_id AND ${supportedParent.sql} AND lower(e.parent_org) = lower(?))`
+      );
+      params.push(...supportedParent.params, filters.parentOrg);
     }
     if (filters.category) {
       clauses.push(`EXISTS (SELECT 1 FROM report_entities e WHERE e.report_id = r.report_id AND e.category = ?)`);
@@ -1331,6 +1404,7 @@ export class D1ReportIndexStoreV3 {
     );
     const corpusSites = Number(totalSitesRow?.cnt ?? 0);
 
+    const supportedFootprintParent = supportedParentOrgSql("r", "e");
     const matchedCountRow = await this.db.first<{ cnt: number }>(
       `WITH ${LIVE_REPORTS_CTE}
        SELECT COUNT(DISTINCT e.canonical_domain) AS cnt
@@ -1342,8 +1416,8 @@ export class D1ReportIndexStoreV3 {
            WHERE r2.canonical_domain = r.canonical_domain AND r2.visibility IN ('public', 'corpus')
            ORDER BY CASE WHEN r2.visibility = 'corpus' THEN 0 ELSE 1 END, r2.scanned_at DESC, r2.report_id DESC LIMIT 1
          )
-         AND (lower(e.entity) = lower(?) OR (e.parent_org != '' AND lower(e.parent_org) = lower(?)))`,
-      [nowIso, trimmed, trimmed]
+         AND (lower(e.entity) = lower(?) OR (${supportedFootprintParent.sql} AND lower(e.parent_org) = lower(?)))`,
+      [nowIso, trimmed, ...supportedFootprintParent.params, trimmed]
     );
     const totalSites = Number(matchedCountRow?.cnt ?? 0);
 
@@ -1366,11 +1440,11 @@ export class D1ReportIndexStoreV3 {
            WHERE r2.canonical_domain = r.canonical_domain AND r2.visibility IN ('public', 'corpus')
            ORDER BY CASE WHEN r2.visibility = 'corpus' THEN 0 ELSE 1 END, r2.scanned_at DESC, r2.report_id DESC LIMIT 1
          )
-         AND (lower(e.entity) = lower(?) OR lower(e.parent_org) = lower(?))
+         AND (lower(e.entity) = lower(?) OR (${supportedFootprintParent.sql} AND lower(e.parent_org) = lower(?)))
        GROUP BY e.canonical_domain, e.report_id, e.scanned_at
        ORDER BY request_count DESC, e.canonical_domain ASC
        LIMIT ?`,
-      [nowIso, trimmed, trimmed, Math.max(1, Math.min(500, limit))]
+      [nowIso, trimmed, ...supportedFootprintParent.params, trimmed, Math.max(1, Math.min(500, limit))]
     );
 
     const sites = rows.map((r) => ({
@@ -1464,15 +1538,20 @@ export class D1ReportIndexStoreV3 {
         ? 0
         : medianRows.reduce((sum, row) => sum + Number(row.third_party_domains ?? 0), 0) / medianRows.length;
 
+    const supportedLatestParent = supportedParentOrgSql("l", "e");
     const topEntitiesRows = await this.db.all<Record<string, unknown>>(
       `${latestCte}
-       SELECT e.entity, e.parent_org, e.category, COUNT(DISTINCT e.canonical_domain) AS site_count
+       SELECT
+         e.entity,
+         CASE WHEN ${supportedLatestParent.sql} THEN e.parent_org ELSE '' END AS parent_org,
+         e.category,
+         COUNT(DISTINCT e.canonical_domain) AS site_count
        FROM report_entities e
        JOIN latest l ON l.report_id = e.report_id
-       GROUP BY e.entity, e.parent_org, e.category
+       GROUP BY e.entity, CASE WHEN ${supportedLatestParent.sql} THEN e.parent_org ELSE '' END, e.category
        ORDER BY site_count DESC, e.entity ASC
        LIMIT 15`,
-      [nowIso]
+      [nowIso, ...supportedLatestParent.params, ...supportedLatestParent.params]
     );
 
     const topParentRows = await this.db.all<Record<string, unknown>>(
@@ -1480,11 +1559,11 @@ export class D1ReportIndexStoreV3 {
        SELECT e.parent_org, COUNT(DISTINCT e.canonical_domain) AS site_count
        FROM report_entities e
        JOIN latest l ON l.report_id = e.report_id
-       WHERE e.parent_org != ''
+       WHERE ${supportedLatestParent.sql}
        GROUP BY e.parent_org
        ORDER BY site_count DESC, e.parent_org ASC
        LIMIT 12`,
-      [nowIso]
+      [nowIso, ...supportedLatestParent.params]
     );
 
     return {
