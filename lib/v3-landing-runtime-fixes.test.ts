@@ -30,6 +30,8 @@ import {
 import { prepareV3FormScanUrl } from "./v3/client-urls";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
+import * as armRunner from "./v3/scanner/run-arm";
+import { makeSyntheticArmV3 } from "./v3-test-fixtures";
 
 // Runtime and edge fixes made when Part 2 of the v3 work landed. Each test
 // here failed on the tree before its fix.
@@ -436,7 +438,7 @@ function createMockSharedBrowser(options: {
       if (event === "disconnected") disconnectListeners.push(listener);
       return mock;
     },
-    version: () => "159.0-mock",
+    version: () => `159.0-mock-${options.id}`,
     newContext: () => options.onNewContext(mock),
     close: async () => {
       closes += 1;
@@ -501,6 +503,78 @@ for (const disconnectAt of ["acquisition", "mid-scan"] as const) {
     await closeSharedBrowserV3();
     assert.ok(launched.every((b) => !b.isConnected()));
     assert.equal(launched[1].closeCount(), 1);
+  });
+}
+
+for (const outcome of ["recovery", "second disconnect", "caller cancellation"] as const) {
+  test(`a disconnected multi-arm scan waits for siblings and replays at most once: ${outcome}`, async (t) => {
+    const disconnected = Promise.withResolvers<void>();
+    const finishSibling = Promise.withResolvers<void>();
+    const caller = new AbortController();
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const launches = await mockSharedLaunch(t, async (id) => {
+      assert.ok(id <= 2, "more than one replay");
+      return createMockSharedBrowser({ id, onNewContext: async () => assert.fail("unexpected browser context") });
+    });
+    const attempts: string[] = [];
+    const deadlines = new Set<number>();
+    const cacheSizes: number[][] = [];
+    // Exercise the real batch, browser replacement and report assembly. One
+    // arm finished, one is still closing, and a third loses the browser.
+    t.mock.method(armRunner, "runScanArmV3", async (options: armRunner.RunArmOptionsV3) => {
+      const { armId, conditions, sharedCaches, scanDeadlineAtMs } = options;
+      const browser = options.browser as MockSharedBrowser;
+      attempts.push(`${browser.id}/${armId}`);
+      assert.ok(sharedCaches && scanDeadlineAtMs);
+      deadlines.add(scanDeadlineAtMs);
+      cacheSizes.push([sharedCaches.cnameByHost.size, sharedCaches.policyByUrl.size]);
+      if (armId === "baseline") {
+        sharedCaches.cnameByHost.set("shop.example", Promise.resolve({ chain: [], terminated: true }));
+        sharedCaches.policyByUrl.set("https://shop.example/privacy", Promise.resolve(null));
+      }
+      if (browser.id === 1 && armId === "gpc-enabled") await finishSibling.promise;
+      if (armId === "consent-accept" && (browser.id === 1 || outcome === "second disconnect")) {
+        browser.disconnect(true);
+        disconnected.resolve();
+        throw new Error(`disconnect during attempt ${browser.id}`);
+      }
+      const arm = makeSyntheticArmV3({ armId, conditions, label: options.label });
+      arm.network[0].url = `https://shop.example/attempt-${browser.id}/${armId}`;
+      if (conditions.consentMode === "accept-all") {
+        arm.consent.mode = "accept-all";
+        arm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
+      }
+      return { arm, sentinelsUsed: [] };
+    });
+    const scan = scanSiteV3(
+      { url: "http://127.0.0.1:9/", comparisons: ["gpc", "consent-accept"] },
+      { allowLoopbackFixture: true, adblockEngine: null, signal: caller.signal }
+    );
+    await Promise.race([disconnected.promise, scan]);
+    await afterCurrentJob();
+    assert.equal(launches(), 1, "replacement started during sibling cleanup");
+    now += 1_000;
+    if (outcome === "caller cancellation") caller.abort();
+    finishSibling.resolve();
+    if (outcome === "recovery") {
+      const report = await scan;
+      assert.equal(report.provenance.engineVersions.chromium, "159.0-mock-2");
+      const arms = [report.leadArm, ...report.comparisonArms];
+      assert.deepEqual(arms.map((arm) => arm.network[0].url), [
+        "https://shop.example/attempt-2/baseline",
+        "https://shop.example/attempt-2/gpc-enabled",
+        "https://shop.example/attempt-2/consent-accept"
+      ]);
+      assert.deepEqual(report.comparisons.map((delta) => delta.axis), ["gpc", "consent-accept"]);
+    } else {
+      await assert.rejects(scan, outcome === "caller cancellation" ? /disconnect during attempt 1/ : /disconnect during attempt 2/);
+    }
+    const ids = outcome === "caller cancellation" ? [1] : [1, 2];
+    assert.equal(launches(), ids.length);
+    assert.deepEqual(attempts, ids.flatMap((id) => [`${id}/baseline`, `${id}/gpc-enabled`, `${id}/consent-accept`]));
+    assert.equal(deadlines.size, 1, "recovery reset the deadline");
+    assert.deepEqual(cacheSizes, ids.flatMap(() => [[0, 0], [1, 1], [1, 1]]), "cache sharing crossed attempt boundaries");
   });
 }
 

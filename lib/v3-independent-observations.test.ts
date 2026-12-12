@@ -12,20 +12,22 @@ after(closeSharedBrowserV3);
 // Each navigation gets its own path prefix. Join concurrent arms to the server
 // log by the control script, independently of launch order, GPC or the action
 // the scanner says it took. Every resource in these fixtures has a distinct URL.
-type Receipt = { url: string; method: string; gpc?: string };
+type Receipt = { url: string; method: string; gpc?: string; status: number };
 
 function matchVisit(arm: ScanArmV3, logs: Map<string, Receipt[]>, maxRequests?: number): Receipt[] {
   if (arm.loadOutcome === "unavailable") {
     assert.deepEqual(arm.network, []);
     return [];
   }
-  assert.equal(arm.loadOutcome, "ok");
   const marker = arm.network.find((r) => r.url.endsWith("/control.js"));
   assert.ok(marker, `${arm.armId} lacks the control script`);
   const prefix = new URL(".", marker.url).pathname;
   const log = logs.get(prefix);
   assert.ok(log, `missing or reused server log for ${prefix}`);
   logs.delete(prefix);
+  const failed = log[0].status >= 400;
+  assert.equal(arm.httpStatus, log[0].status);
+  assert.equal(arm.loadOutcome, failed ? "http-error" : "ok");
 
   // A stopped request stays in the trace but must never reach the server.
   const remaining = new Map(log.map((hit) => [hit.url, hit]));
@@ -34,35 +36,47 @@ function matchVisit(arm: ScanArmV3, logs: Map<string, Receipt[]>, maxRequests?: 
     if (row.shields.blocked) {
       assert.ok(!log.some((hit) => hit.url === row.url), `server received blocked request ${row.url}`);
     } else {
-      assert.deepEqual(remaining.get(row.url), { url: row.url, method: row.method, gpc: row.requestHeaders.secGpc });
+      assert.deepEqual(remaining.get(row.url), {
+        url: row.url, method: row.method, gpc: row.requestHeaders.secGpc, status: row.status
+      });
       remaining.delete(row.url);
     }
   }
   const omitted = Math.max(0, log.length - (maxRequests ?? log.length));
   assert.equal(remaining.size, omitted);
   assert.equal(arm.probes.network.omittedCount ?? 0, omitted);
-  assert.equal(arm.probes.network.status, omitted ? "partial" : "complete");
+  assert.equal(arm.probes.network.status, omitted || failed ? "partial" : "complete");
   assert.equal(arm.summary.totalRequests, log.length - omitted);
-  const thirdParty = log.filter((hit) => new URL(hit.url).hostname === "a.localhost");
+  const thirdParty = log.filter((hit) => !remaining.has(hit.url) && new URL(hit.url).hostname === "a.localhost");
   assert.equal(arm.summary.thirdPartyRequests, thirdParty.length);
   assert.equal(arm.summary.thirdPartyDomains, thirdParty.length ? 1 : 0);
   return log;
 }
 
-async function visit(
+type FixtureControls = Pick<ScanSiteV3Deps, "adblockEngine" | "maxRequests"> & {
+  repetitions?: number;
+  documentStatus?: (gpc?: string) => number;
+  policyStatus?: 200 | 404;
+};
+
+async function visitSeries(
   request: Omit<ScanRequestV3, "url">,
   body: (prefix: string, port: number) => string,
-  controls: Pick<ScanSiteV3Deps, "adblockEngine" | "maxRequests"> = {}
+  { repetitions = 1, documentStatus, policyStatus, ...controls }: FixtureControls = {}
 ) {
   const logs = new Map<string, Receipt[]>();
+  const policyReads: Receipt[] = [];
   const unexpected: string[] = [];
   let port: number;
+  let navigations = 0;
   const server = http.createServer((req, res) => {
     const url = new URL(req.url!, `http://${req.headers.host}`);
-    const hit = { url: url.href, method: req.method!, gpc: req.headers["sec-gpc"]?.toString() };
+    const gpc = req.headers["sec-gpc"]?.toString();
+    if (url.pathname === "/" && documentStatus) res.statusCode = documentStatus(gpc);
+    const hit = { url: url.href, method: req.method!, gpc, status: res.statusCode };
     res.setHeader("Cache-Control", "no-store");
     if (url.pathname === "/") {
-      const prefix = `/visit-${logs.size + 1}/`;
+      const prefix = `/visit-${++navigations}/`;
       logs.set(prefix, [hit]);
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.end(`<!doctype html><html lang="en"><head>
@@ -70,6 +84,16 @@ async function visit(
         <base href="${prefix}"><link rel="icon" href="data:,"><title>Local store</title>
         </head><body><h1>Local store</h1><script src="control.js"></script>
         ${body(prefix, port)}</body></html>`);
+    } else if (policyStatus && url.pathname.endsWith("/privacy-policy")) {
+      // The lead browser context opens this page after freezing its visit.
+      // Count it separately so the main log cannot silently absorb the read.
+      policyReads.push({ ...hit, status: policyStatus });
+      res.writeHead(policyStatus, { "Content-Type": "text/html", "Set-Cookie": "policy=seen; Path=/" });
+      res.end(`<!doctype html><html lang="en"><head><link rel="icon" href="data:,"></head><body>
+        <script>localStorage.setItem("policy", "seen")</script>
+        <p>We honor Global Privacy Control (GPC) signals sent by your browser.</p>
+        <p>${"The local store retains order details to process purchases and respond to returns. ".repeat(6)}</p>
+        </body></html>`);
     } else {
       const entries = logs.get(`/${url.pathname.split("/")[1]}/`);
       if (entries) entries.push(hit);
@@ -78,16 +102,13 @@ async function visit(
       res.end("/* served */");
     }
   });
-  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
-  try {
-    const address = server.address();
-    assert.ok(address && typeof address !== "string");
-    port = address.port;
+  async function scan() {
     const raw = await scanSiteV3(
       { url: `http://127.0.0.1:${port}/`, scrollCheck: false, activeInputProbe: false, policyCheck: false, ...request },
       {
         allowLoopbackFixture: true,
         passiveDwellMs: 350,
+        scrollDwellMs: 350,
         inputDwellMs: 350,
         resolveCnameChain: async () => ({ chain: [], terminated: true }),
         ...controls
@@ -101,10 +122,23 @@ async function visit(
     const arms = [report.leadArm, ...report.comparisonArms];
     const receipts = arms.map((arm) => matchVisit(arm, logs, controls.maxRequests));
     assert.equal(logs.size, 0, "unaccounted browser visit");
-    return { report, arms, receipts };
+    return { report, arms, receipts, policyReceipts: policyReads.splice(0) };
+  }
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    port = address.port;
+    const visits = [];
+    for (let i = 0; i < repetitions; i++) visits.push(await scan());
+    return visits;
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+}
+
+async function visit(...args: Parameters<typeof visitSeries>) {
+  return (await visitSeries(...args))[0];
 }
 
 function paths(receipts: Receipt[]) {
@@ -118,6 +152,43 @@ test("single mobile visit reaches the narrow touch layout without a comparison",
   assert.deepEqual(receipts.map(paths), [["/", "control.js", "touch"]]);
   assert.deepEqual(report.comparisonArms, []);
   assert.deepEqual(report.comparisons, []);
+});
+
+test("identical desktop scans start fresh on the same origin and reproduce the scripted requests", async () => {
+  // This checks the fixed page only. It cannot estimate variation on external sites.
+  const visits = await visitSeries(
+    { device: "desktop", scrollCheck: true, activeInputProbe: true },
+    () => `<div style="height:3000px"></div>
+      <input type="email" oninput="if (this.value) { this.oninput = null; fetch('typed', {method:'POST'}); }">
+      <script>
+        const fresh = !document.cookie && !localStorage.length && !sessionStorage.length;
+        fetch(fresh && innerWidth > 900 && !navigator.maxTouchPoints ? 'fresh-wide' : 'unexpected');
+        document.cookie = 'visit=marked; path=/';
+        localStorage.setItem('view', 'marked');
+        sessionStorage.setItem('session', 'marked');
+        addEventListener('scroll', () => fetch('scrolled'), {once: true});
+      </script>`,
+    { repetitions: 2 }
+  );
+  const [first, second] = visits;
+  assert.equal(first.report.targetUrl, second.report.targetUrl);
+  assert.notEqual(first.report.reportId, second.report.reportId);
+  assert.notEqual(first.receipts[0][1].url, second.receipts[0][1].url, "reused navigation");
+  for (const { report, receipts } of visits) {
+    assert.deepEqual(receipts.map(paths), [["/", "control.js", "fresh-wide", "scrolled", "typed"]]);
+    const arm = report.leadArm;
+    assert.deepEqual(arm.network.map((r) => [r.phase, r.method]), [
+      ["passive-load", "GET"], ["passive-load", "GET"], ["passive-load", "GET"],
+      ["scroll-interaction", "GET"], ["active-input", "POST"]
+    ]);
+    assert.deepEqual(arm.cookies.map((c) => c.name), ["visit"]);
+    assert.deepEqual(arm.storage.map((s) => [s.area, s.keyOrStore]).sort(), [
+      ["localStorage", "view"], ["sessionStorage", "session"]
+    ]);
+    assert.equal(arm.keystrokes.fieldsTyped, 1);
+    assert.equal(arm.keystrokes.leaks.length, 0);
+    assert.deepEqual(report.comparisons, []);
+  }
 });
 
 for (const scenario of ["unchanged", "one fewer", "capped"] as const) {
@@ -206,10 +277,88 @@ function banner(withReject: boolean) {
     </div>`;
 }
 
+for (const policyStatus of [200, 404] as const) {
+  test(`only the lead reads the policy and its HTTP ${policyStatus} response stays outside the measured visits`, async () => {
+    const { arms, receipts, policyReceipts, report } = await visit(
+      { comparisons: ["gpc"], policyCheck: true },
+      () => '<a href="privacy-policy">Privacy Policy</a>',
+      { policyStatus }
+    );
+    assert.deepEqual(receipts.map(paths), [["/", "control.js"], ["/", "control.js"]]);
+    const url = new URL("privacy-policy", receipts[0][1].url).href;
+    assert.deepEqual(policyReceipts, [{ url, method: "GET", gpc: undefined, status: policyStatus }]);
+    for (const arm of arms) {
+      assert.deepEqual(arm.cookies, []);
+      assert.deepEqual(arm.storage, []);
+    }
+    if (policyStatus === 200) {
+      assert.equal(arms[0].probes.policy.status, "complete");
+      assert.equal(arms[0].policy?.url, url);
+      assert.ok(arms[0].policy?.claims.some((claim) => claim.kind === "honors-gpc"));
+    } else {
+      assert.equal(arms[0].probes.policy.reason, "policy-fetch-failed");
+      assert.equal(arms[0].policy, null);
+    }
+    assert.equal(arms[1].probes.policy.status, "skipped");
+    assert.equal(arms[1].policy, null);
+    assert.deepEqual(report.comparisons.map((d) => [d.requestsDelta, d.cookiesDelta]), [[0, 0]]);
+  });
+}
+
+for (const failure of ["capped", "http-error"] as const) {
+  test(`GPC capture failure withholds only its comparison beside a measured consent visit: ${failure}`, async () => {
+    // The GPC visit alone receives three extra requests or an error page.
+    // The baseline and the accept visit still have complete, comparable logs.
+    const { arms, receipts, report } = await visit(
+      { comparisons: ["gpc", "consent-accept"] },
+      () => `${banner(true)}<script>
+        if (navigator.globalPrivacyControl === true && ${failure === "capped"}) {
+          fetch('one'); fetch('two'); fetch('three');
+        }
+      </script>`,
+      failure === "capped" ? { maxRequests: 4 } : { documentStatus: (gpc) => gpc === "1" ? 404 : 200 }
+    );
+    assert.deepEqual(receipts.map(paths), [
+      ["/", "control.js"],
+      failure === "capped" ? ["/", "control.js", "one", "three", "two"] : ["/", "control.js"],
+      ["/", "accepted", "analytics", "control.js"]
+    ]);
+    assert.deepEqual(arms.map((a) => a.probes.network.status), ["complete", "partial", "complete"]);
+    assert.equal(arms[1].probes.network.reason, failure === "capped" ? "request-cap-reached" : "http-error");
+    assert.deepEqual(report.comparisons.map((d) => [d.axis, d.requestsDelta]), [["consent-accept", 2]]);
+  });
+}
+
+test("a failed baseline cannot support a reduction against a successful GPC visit", async () => {
+  const { arms, receipts, report } = await visit(
+    { comparisons: ["gpc"] },
+    () => `<script>if (!navigator.globalPrivacyControl) fetch('error-detail')</script>`,
+    { documentStatus: (gpc) => gpc === "1" ? 200 : 404 }
+  );
+  assert.deepEqual(receipts.map(paths), [["/", "control.js", "error-detail"], ["/", "control.js"]]);
+  assert.deepEqual(arms.map((a) => a.loadOutcome), ["http-error", "ok"]);
+  assert.deepEqual(report.comparisons, []);
+});
+
 test("consent comparisons follow actual accept and reject clicks", async () => {
-  const { report, receipts } = await visit({ consentMode: "accept-all", comparisons: ["consent-reject"] }, () => banner(true));
+  const { report, arms, receipts } = await visit({ consentMode: "accept-all", comparisons: ["consent-reject"] }, () => banner(true));
   assert.deepEqual(receipts.map(paths), [["/", "accepted", "analytics", "control.js"], ["/", "control.js", "rejected"]]);
+  assert.deepEqual(arms.map((arm) => arm.consent.interaction.layer), [1, 1]);
+  assert.deepEqual(arms.map((arm) => arm.network.filter((r) => r.phase === "consent-choice")
+    .map((r) => new URL(r.url).pathname.split("/").at(-1)).sort()), [["accepted", "analytics"], ["rejected"]]);
   assert.deepEqual(report.comparisons.map((d) => [d.axis, d.requestsDelta]), [["consent-reject", -1]]);
+});
+
+test("second-layer rejection records both settings and rejection traffic without an acceptance", async () => {
+  const { arms, receipts, report } = await visit({ comparisons: ["consent-reject"] }, () => `
+    <div role="dialog"><p>Cookie consent settings</p>
+      <button id="onetrust-accept-btn-handler" onclick="fetch('accepted')">Accept All</button>
+      <button id="onetrust-pc-btn-handler" onclick="fetch('settings'); document.querySelector('.ot-pc-refuse-all-handler').hidden = false">Cookie Settings</button>
+      <button class="ot-pc-refuse-all-handler" hidden onclick="fetch('rejected')">Reject All</button>
+    </div>`);
+  assert.deepEqual(receipts.map(paths), [["/", "control.js"], ["/", "control.js", "rejected", "settings"]]);
+  assert.deepEqual(arms.map((arm) => arm.consent.interaction.layer), [null, 2]);
+  assert.deepEqual(report.comparisons.map((d) => [d.axis, d.requestsDelta]), [["consent-reject", 2]]);
 });
 
 test("a missing reject button produces no click and no reject delta", async () => {

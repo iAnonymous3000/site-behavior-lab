@@ -305,11 +305,6 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
       policyCheck: request.policyCheck ?? true
     };
 
-    const sharedCaches: SharedArmCachesV3 = {
-      cnameByHost: new Map(),
-      policyByUrl: new Map()
-    };
-
     const leadLabel =
       leadConditions.consentMode === "accept-all"
         ? "Consent: Accept All"
@@ -362,6 +357,12 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     // Run arms in bounded concurrency batches with Promise.allSettled so sibling
     // contexts always finish teardown cleanly before the proxy closes.
     const runArmBatches = async (activeBrowser: Browser) => {
+      // Share measurements only within this attempt. A replay must not
+      // inherit lookups or policy reads from the discarded browser.
+      const sharedCaches: SharedArmCachesV3 = {
+        cnameByHost: new Map(),
+        policyByUrl: new Map()
+      };
       const results: Awaited<ReturnType<typeof runScanArmV3>>[] = [];
       for (let i = 0; i < armSpecs.length; i += MAX_CONCURRENT_ARMS_PER_SCAN) {
         assertScanActive(effectiveSignal, wholeScanDeadlineAtMs);

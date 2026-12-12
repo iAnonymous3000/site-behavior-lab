@@ -14,37 +14,16 @@ about a Rust function for every value of a type. The unit suite runs neither
 tool. Each such row says where the tool runs, what the unit suite holds in its
 place, and what the tool was trusted for.
 
-The register covers the suites of the F batches, named by their file prefix
-and listed under Files below. Other tests also use `lib/finite-check.ts`, the
-walks of the investigation workspace's W1 and W2 suites among them, and this
-register claims nothing for them, except the W2 tests the F5 suite names, which
-have rows of their own.
+The [active suites](#files) include the investigation workspace, the
+address kernel and v3 comparisons. Use of `lib/finite-check.ts` alone does
+not put a test in this register. Review each claim against its suite and
+the code the suite exercises.
 
-The suites state these claims in their own docblocks, and their commit
-messages state them again. The code is the authority. Where a commit message
-and its suite disagree, this register says what the suite holds.
-
-Historically, `lib/formal-verification-register.test.ts` (removed in commit
-`2bffb6d1`) held this file to the suites in both directions; the active
-formal-verification gate now runs the 13 suites listed under Files below via
-`scripts/formal-verification-report.mjs`. Historically that guard checked
-names, numbers and words, not meaning: a row whose Property misstates what its
-tests hold passes when its names, numbers and words are in order. The guard held
-the register against honest drift and accidental edits by a maintainer, not
-against a suite or register rewritten to evade it; the Limits section below
-names what it did not follow. It refused a row that is missing a field, names a
-method outside the list below, uses a word from the wording list, states a
-number it cannot find in the source, names a file that does not exist or a name
-in code or in quotes that the files it names do not hold, or cites a test that
-does not exist, by that exact name, in that file. It refused a cited test, or a
-test a cited family matches, that carries skip, todo, only or expectFailure,
-takes options other than a plain object literal, sits under anything but blocks,
-loops and the callbacks of tests it does not refuse, has no function literal to
-run, or calls its context's skip or todo. It also refused a suite file this
-register does not name, a test in a suite file that no row cites, and an open
-test cited as a claim. It read each named commit from git, and refused one that
-is missing, is not a commit, is not an ancestor of the checked-out commit, does
-not hold the row's tests and families, or whose first parent holds any of them.
+Commit `2bffb6d1` removed `lib/formal-verification-register.test.ts`.
+That guard compared register entries with source text and Git history.
+The [release gate](#release-status) now checks the signed execution report
+for the 13 required suites. Matching these entries to the tests and reviewing
+the scope of each claim are manual tasks.
 
 ## What a row says
 
@@ -88,106 +67,30 @@ of those cases, which the Domain names as the suite's, and the cases themselves
 are a sample of a wider set, so such a row lists both exhaustive and sampled.
 The same holds of a bounded walk over an alphabet the suite writes out, which
 lists bounded and sampled. A row whose domain mixes these says, in its Domain,
-which part each method covers. A count a suite pins (states, transitions,
-cases, variants) is a change detector, never evidence, and this register states
-no such count.
+which part each method covers. Counts of cases, states, transitions and
+variants help reviewers spot a change in scope. A larger count alone says
+nothing about whether an oracle expresses the right rule.
 
-## Wording
+## Reviewing a claim
 
-The guard refuses each of these words and phrases anywhere in this file, as a
-whole word and in any case, except in this list and in one sentence that
-closes the Methods entry for `machine-checked argument`, which the guard holds
-word for word and admits in that place only. A space in a phrase also
-matches a hyphen or a slash, a trailing star stands for any ending of the word,
-and emphasis and link marks are read through:
-
-- `proof`, `proofs`, `prove`, `proves`, `proved`, `proven`, `proving`, `provable`, `provably`: a finite check holds a property over its domain at a commit, and these words claim more than that. The kernel rows state an argument for every value of a type, and name it by their method, `machine-checked argument`, and by no other word.
-- `theorem`, `theorems`: these name a statement settled by such an argument, which no row is.
-- `guarant*`, `bulletproof`: these words promise behavior on whatever input arrives, and a row speaks only of its domain, bounds and axioms.
-- `formally verif*`: this names code held to a written specification by a machine-checked argument. No finite check here is one, and nothing here says it of the scanner. The Methods entry for `machine-checked argument` says it once, of the functions the kernel rows name and of nothing else; the rows name their method and do not use the phrase. "Formal verification" names the program and its release gate, and stays allowed.
-- `verified`, `verifies`, `certified`, `certifies`: these give the code a verdict against a standard, where a row says only that its tests held over their domain.
-- `sound*`: these speak of a method beyond the domain it was run on, and a row speaks of one domain.
-- `correct`, `correctly`, `correctness`, `incorrect`, `incorrectly`: as a verdict this says the code is right or wrong. A restated oracle catches drift from a rule and never a wrong rule, and a check against a hand-written table holds only that table.
-- `ensur*`, `assur*`: these say the code makes a property true wherever it runs, where a row says only that the property held over its domain.
-
-Further rules refuse unbounded wording. A quantifier (any, every, all, each or
-arbitrary, with fillers such as "of the", "possible", "given", "live" or "web")
-over sites, websites, pages, URLs, domains, origins, user agents or browsers,
-named or not, names an open domain no check walks, and so do real-world before
-pages or sites, a phrase for the whole of the web, and the phrases that claim a
-scope with no domain, which the guard lists. A quantifier over inputs must name
-the row's domain or bounds at once, and not a domain or bounds of something
-else. A browser named without a quantifier is not refused, since the register
-names Chromium where it says what is not measured. Every, all and never are not
-refused on their own: they belong to the suites' own property names, and a
-row's Domain scopes them. The file is plain ASCII with no HTML entity, and no
-HTML tag, comment, declaration or processing instruction outside code spans, so
-no character outside ASCII and no markup the guard reads hides a word from
-these rules; the Limits section names markup it does not read. A cited test
-name, a family's prefix and the titles it matches, and each case and member are
-held to the same words under their own refusal, which names the suite file;
-none trips it today.
-
-A number is stated only where it states a bound or a domain. The guard reads
-the words as a reader sees them, with emphasis and link marks read through. It
-counts any run of digits, whatever follows it, and a decimal with a leading
-dot; spelled numbers above one, spelled ordinals past the second, and spelled
-multipliers; and "one" only where it states a bound (after "up to", "at most",
-"at least", "exactly" or "plus", or before "past" or "more"). "zero" names a
-convention here, not a count. Each number a row states sits inside a phrase
-the guard anchors to suite source that holds it: the code that sets or pins it
-where there is such code, and otherwise the suite's own words for it, in a
-comment, a docblock, a test name or a property name. A phrase holds a
-whole clause from its lead and appears in its row once, so swapped numbers or
-swapped clauses fail, and a number outside the rows fails. A number inside a
-cited test name, or inside a quote of a suite's own words longer than a pair
-of words, is the suite's own, held verbatim by the exact-name and quote
-checks; a quote of a word or a pair is read like any other words.
+When a suite changes, check the property against its oracle and the code under
+test. Review the inputs, bounds, assumptions and exclusions alongside any new
+cases. Check that the names under Tests and Variants still match the suite
+and that each seeded fault fails for the intended property. Describe only
+the domains exercised. Keep statements about recorded observations separate
+from claims about actual browser behavior.
 
 ## What the commit means
 
-The Commit of a row is a commit whose tree holds its cited tests and families
-and whose first parent holds none of them, not the commit that holds this file,
-so a row never names its own commit. The guard checks what the field says: a
-full commit id, of type commit, an ancestor of the checked-out commit, in whose
-tree each cited test and family is present, and in whose first parent none is.
-It does not say where a test first appeared in history: a test deleted and
-added again, a file renamed, a merge whose second parent held the test, and
-members a family gained after its Commit all pass. `npm run test:unit` reruns the lib suites in its unit lanes, while
-`npm run test:investigation:all` runs the workspace suites in
-`npm run test:investigation`, the case exploration in
-`npm run test:investigation-exploration`, and the conformance suite in
-`npm run test:tla-case-machine`, wherever it runs. A row states what its tests hold at the commit
-that holds this file, and a test may have held less, or held a different rule,
-at its Commit. What binds a run of the cited tests to a release candidate is
-the signed execution report the Release status section describes.
+The Commit field identifies an ancestor containing the cited tests whose
+first parent had none of them. It records the introduction of those tests
+on that line of development. A test may have changed since then. Read each
+row against the source revision containing the register. The signed
+execution report binds the tested source to a release candidate.
 
-A shallow or partial clone, a clone with grafts, a commit that is not found,
-or a git that fails, fails the guard, with a message that says so; replacement
-objects are read past, so a commit shows its own tree. A missing or stranded
-commit is most likely a rebase of unpushed history, which gives every commit a
-new id: the message says so, and the fix is to find, for each row, the commit
-whose subject matches the batch that landed its tests in `git log`, and put its
-full id in the Commit field. CI's full-history checkout requirement was previously enforced by
-`lib/ci-performance-contract.test.ts` (removed in commit `2bffb6d1`). A build
-context with no repository at all, as the container image build has by design,
-skips the commit checks on the checkout by name and runs every other check.
-
-## Limits of the guard
-
-The guard reads the spellings this register lists and, within names, numbers
-and words, holds the register against honest drift and accidental edits, not
-against a suite or register rewritten to evade it. It does not follow these:
-
-- `node:test` reached through a spelling beyond those the guard reads: an import of it, a name bound to one by assignment or destructuring, and the `test`, `it` and modifier members of those names. A computed or chained spelling, as in `nt[name]` or `nt.test.skip`, is not read.
-- A test context aliased, or passed to a named function, so a subtest or a skip through it is not seen. A cited test whose body is not a function literal is refused.
-- `this.skip()` inside a `function` callback, which skips the test through the context bound to `this`.
-- A test the code never reaches for a reason only control flow shows, such as an empty loop, a test in a loop's incrementor, or a `continue`, `break`, `return` or `throw` before it. The guard reads where a test sits, not whether the code reaches it.
-- Markup the word and HTML rules do not read as the page does: an escaped backtick, which the HTML rule takes as opening a code span, so a tag after it is not refused when a later backtick on that line closes the span; a code span paired across a line break, which the HTML rule does not take as code; and a reference-style link, whose marks the word rules do not read through.
-- Quantifier and number spellings beyond the ones the Wording section lists.
-- A table-driven open test's entries the table reader does not read. It takes a case only from an object literal in the array literal the test loops over, whose name is a plain string literal; an entry named by a template literal, an entry built by a call or a spread, and an entry added to the array by a later statement are left out of the table with no refusal, so Cases can match the table while the suite runs an open case the register does not list.
-- The fixture side of the guard's own check that each refusal is caught first by something. That check reads the refusals the git fixture tests catch from `FIXTURE_PROPERTIES` in `lib/formal-verification-register.test.ts`, a list written by hand, and not from the fixture tests. The failing-git refusal has no planted variant and is caught only by fixture tests, so deleting every fixture test that catches it would leave that check passing.
-- Meaning: a Property that misstates what its tests hold, as the opening says.
+`npm run test:unit` runs the library suites. `npm run test:investigation:all`
+runs the investigation tests, case exploration and conformance checks.
+The release report runs its required files separately.
 
 ## Release status
 
@@ -223,7 +126,7 @@ report for the candidate commit, with a signature bundle made by CI at that
 commit, and the gate then reads the report against the same entries. CI's
 formal-verification job writes the report for each commit CI tests, and its attest job signs
 it on the main branch. Until a carrier binds a signed report for a candidate,
-the gate fails, and it fails today: no carrier exists.
+the gate remains unsatisfied.
 
 What the report does not hold. A count a suite pins inside a test (states,
 transitions, cases) stays inside that test: the report counts tests and
@@ -238,10 +141,10 @@ caught for more than one property is counted once for each. The counts and
 the outcomes are likewise the producer's own statement of its run: the
 signature attributes that statement to a CI run at the commit, and checks
 nothing else of it. The report names no method, which is a statement of a row
-and nothing a run can observe. The gate does not compare the report's test
-names with the tests the rows cite: the guard holds those at each commit, and
-the guard is not among the files the report runs. A report shows that the
-cited files ran and passed at a commit. It adds nothing to what a row claims.
+and nothing a run can observe. The gate checks execution of the required
+files. Reviewers must compare individual test names and the scope of the
+claims here with the source. A signed report adds nothing to the domain,
+bounds or assumptions of a row.
 
 The gate's execution report runs the unit suite's files. It runs neither TLC
 nor Verus. What a `machine-checked argument` row rests on is a hosted workflow
@@ -838,6 +741,8 @@ report facts, and RC-A holds the activity slice with them in it.
 
 ## V3C. Comparison evidence within a v3 report
 
+The single-comparison checks below use GPC. The [shared-control checks](#v3c-m-two-interventions-with-a-shared-control) exercise all five interventions a scan can request.
+
 - **Property:** Measured differences and blocked counts agree with the visit plans. Losing an optional measurement on either visit withholds its delta, including a zero. The public projection withholds unsupported claims and keeps the input intact. Offline verification distinguishes withheld measurements from contradictions.
 - **Code:** `buildComparisonDeltaV3` and `resolveArmComparisonsV3` in `lib/v3/scanner/summary.ts`, `toPublicScanReportV3` in `lib/v3/public-report.ts` and `verifyReportV3Json` in `lib/v3/cli/formatters.ts`.
 - **Domain:** Four synthetic visit plans and one GPC comparison per report. Expected results come directly from the plans. The mutation cases include incompatible observations, changed counts, duplicated visits and missing rows.
@@ -850,8 +755,34 @@ report facts, and RC-A holds the activity slice with them in it.
   - `lib/fv-v3-comparisons.test.ts`: "V3C: either visit losing a family withholds only that delta, including zero"
   - `lib/fv-v3-comparisons.test.ts`: "V3C: public projection and offline verification distinguish missing and contradictory claims"
   - `lib/fv-v3-comparisons.test.ts`: "V3C: historical withholding preserves supported measurements"
-- **Variants:** The six tests in `lib/fv-v3-comparisons.test.ts` starting with "V3C catches a variant". They change request addition, match versus block accounting, missing and zero cookie values, public projection and offline verification.
+- **Variants:** In `lib/fv-v3-comparisons.test.ts`
+  - "V3C catches a variant: adds request counts"
+  - "V3C catches a variant: counts matches as blocks"
+  - "V3C catches a variant: reports zero after cookie loss"
+  - "V3C catches a variant: hides genuine zero cookie changes"
+  - "V3C catches a variant: publishes unverified rows"
+  - "V3C catches a variant: accepts contradictory rows offline"
 - **Commit:** `bfad58b19105e3789433fcbd5c2da261801aa178`
+
+### V3C-M. Two interventions with a shared control
+
+- **Property:** Each comparison uses the evidence for its own visit and the shared control. The reader rejects the tested label and condition mismatches while preserving the other comparison. A missing optional measurement withholds only the affected differences. A supported zero stays numeric. Public rows retain their stored order. Offline verification rejects stale numeric claims and accepts the projected comparisons. Redaction, JSON export and reopening preserve the supported rows and withheld fields.
+- **Code:** `buildComparisonDeltaV3` and `resolveArmComparisonsV3` in `lib/v3/scanner/summary.ts`, `toPublicScanReportV3` and `serializeV3ReportForDownload` in `lib/v3/public-report.ts`, `redactScanReportV3` in `lib/v3/redaction.ts` and `verifyReportV3Json` in `lib/v3/cli/formatters.ts`.
+- **Domain:** A synthetic control with two comparison visits. Pair each entry with the next in a cycle of GPC, Shields Standard, Shields Aggressive, accept and reject. The row order reverses the visit order. Expected counts come from the visit plans. The coverage walk selects every subset of cookies, beacons, fingerprinting and typing for loss on the control and first visit. The second visit loses the complementary subset to the first. The control has partial coverage, the first visit reports omissions and the second reports unavailable checks.
+- **Bounds:** Five pairs. Each has ten label and condition cases, 16 by 16 coverage cases and ten redacted JSON round trips. The totals are 50, 1,280 and 50 respectively. Round trips sample complete, withheld, missing, duplicate, contradictory and incomplete comparisons, including simultaneous losses on all three visits.
+- **Axioms:** Each contacted third-party host has one entity. The plans supply the evidence. Only the control requests the policy check.
+- **Method:** exhaustive, sampled
+- **Not claimed:** Other combinations of visits, independent loss patterns on all three visits, custom or temporal comparisons, historical multi-visit reports, browser capture, causal effects, whether a site honored a choice, or authenticity of imported data. JSON round trips use the ordinary download size limit and a synthetic cookie marker.
+- **Tests:**
+  - `lib/fv-v3-comparisons.test.ts`: "V3C: named interventions reject a wrong label or mixed conditions only on the affected visit"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C: shared and visit-specific family losses preserve each sibling's measured zeros"
+  - `lib/fv-v3-comparisons.test.ts`: "V3C: redacted multi-visit downloads reopen with exactly the supported comparisons"
+- **Variants:** In `lib/fv-v3-comparisons.test.ts`
+  - "V3C catches a variant: accepts a device change as part of an intervention"
+  - "V3C catches a variant: reorders rows by visit"
+  - "V3C catches a variant: shares one visit's cookie claim with its sibling"
+  - "V3C catches a variant: exports a withheld measurement as zero"
+- **Commit:** `46aad71727afaa2710d31d2828e1c60103303ef5`
 
 ## Claims from the TLA+ specification
 
