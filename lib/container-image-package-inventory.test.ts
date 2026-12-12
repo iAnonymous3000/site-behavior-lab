@@ -28,7 +28,7 @@ const LAYERS = [`sha256:${"c".repeat(64)}`, `sha256:${"d".repeat(64)}`];
 function fixture(): any {
   const trivyReport = {
     SchemaVersion: 2,
-    Trivy: { Version: "0.70.0" },
+    Trivy: { Version: "0.77.0" },
     ReportID: "nondeterministic-report-id",
     CreatedAt: "2026-08-01T00:00:00Z",
     ArtifactID: "scanner-specific-artifact-id",
@@ -157,6 +157,13 @@ test("container inventory is deterministic and excludes raw Trivy scan noise", a
 test("container inventory rejects identity, platform, and rootfs mismatches", async () => {
   const { buildContainerImagePackageInventory } = await inventoryLib();
   const mutations: Array<[string, (input: ReturnType<typeof fixture>) => void, RegExp]> = [
+    [
+      "previous scanner",
+      (input) => {
+        input.trivyReport.Trivy.Version = "0.70.0";
+      },
+      /Trivy report must identify version 0\.77\.0/
+    ],
     [
       "image ID",
       (input) => {

@@ -3,54 +3,54 @@
   "artifactKind": "site-behavior-downloaded-build-tool-manifest",
   "id": "github-cli",
   "name": "GitHub CLI",
-  "version": "2.96.0",
-  "sourceUrl": "https://github.com/cli/cli/releases/tag/v2.96.0",
+  "version": "2.107.0",
+  "sourceUrl": "https://github.com/cli/cli/releases/tag/v2.107.0",
   "checksumManifest": {
-    "url": "https://github.com/cli/cli/releases/download/v2.96.0/gh_2.96.0_checksums.txt",
-    "sha256": "fc046371efa250e2875208341a786a35a01717d5eebec6903e199a9b8a3f3565"
+    "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_checksums.txt",
+    "sha256": "2c8e0db538feb4f30477e1b160738de183f792a881cc646f07f2de64d1d244e7"
   },
   "license": "MIT",
   "licenseStatus": "declared-in-tagged-upstream-license",
-  "licenseEvidence": "https://github.com/cli/cli/blob/v2.96.0/LICENSE",
+  "licenseEvidence": "https://github.com/cli/cli/blob/v2.107.0/LICENSE",
   "usage": "build-only",
   "runtime": false,
   "redistributed": false,
   "assets": [
     {
       "platform": "linux-x64",
-      "archive": "gh_2.96.0_linux_amd64.tar.gz",
-      "directory": "gh_2.96.0_linux_amd64",
+      "archive": "gh_2.107.0_linux_amd64.tar.gz",
+      "directory": "gh_2.107.0_linux_amd64",
       "format": "tar.gz",
-      "url": "https://github.com/cli/cli/releases/download/v2.96.0/gh_2.96.0_linux_amd64.tar.gz",
-      "archiveSha256": "83d5c2ccad5498f58bf6368acb1ab32588cf43ab3a4b1c301bf36328b1c8bd60",
-      "binarySha256": "56b8bbbb27b066ecb33dbef9a256dc9d1314adaeff0908a752feba6c34053b40"
+      "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_amd64.tar.gz",
+      "archiveSha256": "3ff57ee1d323cf8ccb836f8fa4e59b9490aec0ebf596478e90f2ddd796bbb270",
+      "binarySha256": "65e098a13a11574c11336202c5fb2bf7dea32988af63786a9f70ce9e12ac7514"
     },
     {
       "platform": "linux-arm64",
-      "archive": "gh_2.96.0_linux_arm64.tar.gz",
-      "directory": "gh_2.96.0_linux_arm64",
+      "archive": "gh_2.107.0_linux_arm64.tar.gz",
+      "directory": "gh_2.107.0_linux_arm64",
       "format": "tar.gz",
-      "url": "https://github.com/cli/cli/releases/download/v2.96.0/gh_2.96.0_linux_arm64.tar.gz",
-      "archiveSha256": "06f86ec7103d41993b76cd78072f43595c34aaa56506d971d9860e67140bf909",
-      "binarySha256": "f903d2fa04ae78ee8f8df0186364d0b92f078d2720053941a47e0a3beaef54f0"
+      "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_linux_arm64.tar.gz",
+      "archiveSha256": "2aa49071b5cc4665ae6f3af7d513f874fa9a648daf0aa4107f0630444ffbca1f",
+      "binarySha256": "5570224fa0dd3c12f2a4cd32118d5321674f4418c618c2438881a1154bf7bcb4"
     },
     {
       "platform": "darwin-x64",
-      "archive": "gh_2.96.0_macOS_amd64.zip",
-      "directory": "gh_2.96.0_macOS_amd64",
+      "archive": "gh_2.107.0_macOS_amd64.zip",
+      "directory": "gh_2.107.0_macOS_amd64",
       "format": "zip",
-      "url": "https://github.com/cli/cli/releases/download/v2.96.0/gh_2.96.0_macOS_amd64.zip",
-      "archiveSha256": "4bd449df9ad639391bc62b8032546f0fe9edcd8526e06682a4f88abd8c5d163c",
-      "binarySha256": "49380b19e758c14ce5509afe0ced58777fe45cfbcd5989941f7314d5f7e468c8"
+      "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_macOS_amd64.zip",
+      "archiveSha256": "fdaeb8bc75e2af94ef5beb57723c9d7521e546070479dffa370f98de95f006be",
+      "binarySha256": "bd80dc6703b82b40cf17cde660afbb9d2179c285ea95adf2a5333a5c04ce645a"
     },
     {
       "platform": "darwin-arm64",
-      "archive": "gh_2.96.0_macOS_arm64.zip",
-      "directory": "gh_2.96.0_macOS_arm64",
+      "archive": "gh_2.107.0_macOS_arm64.zip",
+      "directory": "gh_2.107.0_macOS_arm64",
       "format": "zip",
-      "url": "https://github.com/cli/cli/releases/download/v2.96.0/gh_2.96.0_macOS_arm64.zip",
-      "archiveSha256": "f23a0c37d963aacc3bed703ccbd59b41c5ca22101fab7f00eb2b7cad23aba463",
-      "binarySha256": "b1d6c442fde99ca27c04e1e74d624895abe37785f4a3e9e9b684bf7586ce4bc8"
+      "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_macOS_arm64.zip",
+      "archiveSha256": "91e143fc21df77ec3130b7e68711f71075dd6aae330296f25fc8819a2f574fbe",
+      "binarySha256": "9a2e84a10b145de385dd4aa8a5a70ee05cf0c960a9cdc6b392eed4017b047d4f"
     }
   ]
 }

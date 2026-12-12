@@ -29,6 +29,9 @@ on:
       - "lib/ip-safety.ts"
       - "lib/trust-kernel-wasm/**"
       - "scripts/trust-kernel*"
+      - "scripts/rust-tool-source.mjs"
+      - "scripts/install-cargo-audit.mjs"
+      - "tools/cargo-audit.json"
       - ".github/workflows/trust-kernel.yml"
   pull_request:
     paths:
@@ -37,6 +40,9 @@ on:
       - "lib/ip-safety.ts"
       - "lib/trust-kernel-wasm/**"
       - "scripts/trust-kernel*"
+      - "scripts/rust-tool-source.mjs"
+      - "scripts/install-cargo-audit.mjs"
+      - "tools/cargo-audit.json"
       - ".github/workflows/trust-kernel.yml"
   workflow_dispatch:
 
@@ -76,13 +82,13 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: npm
 
       - name: Verify exact Node and npm runtime
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       - name: Install dependencies
@@ -205,6 +211,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Verify exact Node and npm runtime
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.15.0"
+          test "$(npm --version)" = "11.21.3"
+
       # A unique database path forces cargo-audit to fetch RustSec during
       # this run. Omitting --no-fetch and --stale makes an unavailable or
       # stale advisory database a failure, not a cache-only success.
@@ -214,10 +232,16 @@ jobs:
         run: |
           set -euo pipefail
           test ! -e "$RUSTSEC_DB"
-          cargo install cargo-audit --locked --version 0.22.1 --force
-          test "$(cargo audit --version)" = "cargo-audit-audit 0.22.1"
-          cargo audit \
+          tools="$RUNNER_TEMP/rust-audit-tools"
+          node scripts/install-cargo-audit.mjs "$tools"
+          auditor="$tools/bin/cargo-audit"
+          test "$("$auditor" audit --version)" = "cargo-audit-audit 0.23.0"
+          "$auditor" audit \
             --db "$RUSTSEC_DB" \
             --url https://github.com/RustSec/advisory-db.git \
             --file tools/trust-kernel/Cargo.lock \
             --deny warnings
+          "$auditor" audit \
+            --db "$RUSTSEC_DB" \
+            --url https://github.com/RustSec/advisory-db.git \
+            --file "$tools/cargo-audit.lock" --deny yanked

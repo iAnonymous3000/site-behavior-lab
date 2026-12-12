@@ -188,6 +188,11 @@ receipt was saved. The deletion routine exists only in the test harness.
 
 ### Before a private visit
 
+The [offline recorder audit](supply-chain-assurance.md#offline-investigation-fixtures)
+found advisories in the historical S4 inputs. Keep that image confined to
+its recorded fixture use. Before collecting new private evidence, qualify
+a patched recorder and runtime with their own pinned image and controls.
+
 1. Run `node investigation/runner/s5/preflight.mjs` on Docker Desktop to
    check the local Linux ARM64 images and locked npm bytes. Use `--help`
    to check supplied build directories. It never pulls, installs or

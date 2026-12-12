@@ -32,8 +32,8 @@ const INVENTORY = {
     {
       id: "github-cli",
       name: "GitHub CLI",
-      version: "2.96.0",
-      sourceUrl: "https://github.com/cli/cli/releases/tag/v2.96.0",
+      version: "2.107.0",
+      sourceUrl: "https://github.com/cli/cli/releases/tag/v2.107.0",
       license: "MIT",
       usage: "build-only",
       runtime: false,
@@ -49,7 +49,7 @@ test("sync creates unreviewed rows for third-party items only and preserves revi
     first.ledger.reviews.map((row: { key: string }) => row.key).sort(),
     [
       "cargo:adblock@0.13.2",
-      "downloaded-tool:github-cli@2.96.0",
+      "downloaded-tool:github-cli@2.107.0",
       "filter-list:https://lists.example/a.txt@sha256:" + "a".repeat(64),
       "npm:dev-tool@2.0.0",
       "npm:left-pad@1.0.0"
@@ -62,13 +62,13 @@ test("sync creates unreviewed rows for third-party items only and preserves revi
   );
   assert.deepEqual(
     first.ledger.reviews.find(
-      (row: { key: string }) => row.key === "downloaded-tool:github-cli@2.96.0"
+      (row: { key: string }) => row.key === "downloaded-tool:github-cli@2.107.0"
     ),
     {
-      key: "downloaded-tool:github-cli@2.96.0",
+      key: "downloaded-tool:github-cli@2.107.0",
       ecosystem: "downloaded-tool",
       name: "GitHub CLI",
-      version: "2.96.0",
+      version: "2.107.0",
       runtime: false,
       status: "unreviewed",
       declaredLicense: "MIT",
@@ -79,7 +79,7 @@ test("sync creates unreviewed rows for third-party items only and preserves revi
       notes: null,
       redistributed: false,
       usage: "build-only",
-      sourceUrl: "https://github.com/cli/cli/releases/tag/v2.96.0"
+      sourceUrl: "https://github.com/cli/cli/releases/tag/v2.107.0"
     }
   );
 
@@ -287,7 +287,7 @@ test("downloaded build-tool scope and redistribution posture are inventory truth
   ] as const) {
     const doctored = structuredClone(ledger);
     const row = doctored.reviews.find(
-      (candidate: { key: string }) => candidate.key === "downloaded-tool:github-cli@2.96.0"
+      (candidate: { key: string }) => candidate.key === "downloaded-tool:github-cli@2.107.0"
     );
     row[field] = value;
     const verdict = checkReviewLedger(INVENTORY, doctored);

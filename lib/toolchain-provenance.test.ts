@@ -23,10 +23,8 @@ type PackageLock = {
 
 const ROOT = process.cwd();
 const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
-const REQUIRED_NODE = "26.14.0";
+const REQUIRED_NODE = "26.15.0";
 const REQUIRED_NPM = "11.21.3";
-const REQUIRED_CONTAINER_NODE = "26.13.1";
-const REQUIRED_CONTAINER_NPM = "11.20.0";
 
 function source(relativePath: string): string {
   return readFileSync(path.join(ROOT, relativePath), "utf8");
@@ -74,12 +72,12 @@ test("repository and non-CI workflows use one exact Node and npm toolchain", () 
     setupNodeJobs += setupCount;
 
     assert.equal(
-      (workflow.match(/^\s*node-version:\s*26\.14\.0\s*$/gm) ?? []).length,
+      (workflow.match(/^\s*node-version:\s*26\.15\.0\s*$/gm) ?? []).length,
       setupCount,
       `${name} must pin every setup-node input to Node ${REQUIRED_NODE}`
     );
     assert.equal(
-      (workflow.match(/^\s*test "\$\(node --version\)" = "v26\.14\.0"\s*$/gm) ?? []).length,
+      (workflow.match(/^\s*test "\$\(node --version\)" = "v26\.15\.0"\s*$/gm) ?? []).length,
       setupCount,
       `${name} must verify the exact Node runtime before install`
     );
@@ -145,13 +143,11 @@ test("Playwright package, lockfile, installation, and container base use one exa
   ]);
 
   const runtimePin =
-    /RUN test "\$\(node --version\)" = "v(\d+\.\d+\.\d+)" \\\n\s+&& test "\$\(npm --version\)" = "(\d+\.\d+\.\d+)"/.exec(
+    /&& test "\$\(node --version\)" = "v(\d+\.\d+\.\d+)" \\\n\s+&& test "\$\(npm --version\)" = "(\d+\.\d+\.\d+)"/.exec(
       dockerfile
     );
-  assert.ok(runtimePin, "Dockerfile must fail closed on exact Node/npm versions from the pinned base digest");
-  assert.deepEqual(runtimePin.slice(1), [REQUIRED_CONTAINER_NODE, REQUIRED_CONTAINER_NPM]);
-  assert.notEqual(REQUIRED_CONTAINER_NODE, REQUIRED_NODE, "container and host Node pins are intentionally distinct");
-  assert.notEqual(REQUIRED_CONTAINER_NPM, REQUIRED_NPM, "container and host npm pins are intentionally distinct");
+  assert.ok(runtimePin, "Dockerfile must verify Node and npm after upgrading the base's NodeSource package");
+  assert.deepEqual(runtimePin.slice(1), [REQUIRED_NODE, REQUIRED_NPM]);
 
   // The runner stage must strip every global package manager (the base's npm
   // bundle carries its own tar/undici/sigstore copies) and assert the absence,
@@ -394,9 +390,24 @@ test("every step that runs apt-get update reads Ubuntu's archive at one fixed pa
     assert.equal(second, first + 1, `and unless no index came from another ubuntu.com host: ${where}`);
     assert.ok(cleared > second, `both checks must read the indexes before the step removes them: ${where}`);
   }
-  // Nothing outside the deps and runner package steps may reach for a package source.
-  const others = instructions.filter((instruction) => !apt.includes(instruction)).join("\n");
-  assert.doesNotMatch(others, /sources\.list|ubuntu\.com|dpkg -i|\.deb\b/);
+  // The one non-apt download is the checksum-pinned NodeSource upgrade in
+  // the base. Check the entire chain before exempting it from the .deb ban.
+  const others = instructions.filter((instruction) => !apt.includes(instruction)).join("\n").replace(/ \\\n +/g, " ");
+  const upgrade = [
+    "&& arch=$(dpkg --print-architecture)",
+    '&& case "$arch" in',
+    "amd64) sha=5f68232f2f7bd82952211c8f2a7acabf983a8b288a42935eaa201d254e336855 ;;",
+    "arm64) sha=7dfc7e786dcc92d59889339e77560a0be3ac8f53335a2df7e7b043d6be75c641 ;;",
+    "*) exit 1 ;; esac",
+    "&& curl --proto '=https' --fail --silent --show-error --location --retry 3 --max-time 120",
+    '"https://deb.nodesource.com/node_26.x/pool/main/n/nodejs/nodejs_' + REQUIRED_NODE + '-1nodesource1_${arch}.deb" -o /tmp/nodejs.deb',
+    "&& printf '%s  /tmp/nodejs.deb\\n' \"$sha\" | sha256sum -c -",
+    "&& dpkg -i /tmp/nodejs.deb",
+    "&& rm /tmp/nodejs.deb",
+    '&& test "$(node --version)"'
+  ].join(" ");
+  assert.ok(others.includes(upgrade), "verify NodeSource bytes before install, then probe the runtime");
+  assert.doesNotMatch(others.replace(upgrade, ""), /sources\.list|ubuntu\.com|dpkg -i|\.deb\b|deb\.nodesource\.com/);
   assert.doesNotMatch(apt.join("\n"), /dpkg -i|\.deb\b/);
 });
 
@@ -440,11 +451,11 @@ test("the runner-base package step stays isolated from commit inputs and uses it
   assert.ok(refreshStart > 0 && buildStart > refreshStart && recordStart > buildStart, "docker must refresh runner-base before building the deployable image");
   const refreshStep = dockerJob.slice(refreshStart, buildStart);
   assert.match(refreshStep, /target: runner-base\n/);
-  assert.match(refreshStep, /cache-to: type=gha,scope=scanner-runner-base-amd64-v1,version=2,mode=max\n/);
-  assert.doesNotMatch(refreshStep, /scope=scanner-amd64-v1,version=2,mode=max/, "runner-base must use its own cache scope separate from deps");
+  assert.match(refreshStep, /cache-to: type=gha,scope=scanner-runner-base-amd64-v2,version=2,mode=max\n/);
+  assert.doesNotMatch(refreshStep, /scope=scanner-amd64-v2,version=2,mode=max/, "runner-base must use its own cache scope separate from deps");
   const buildStep = dockerJob.slice(buildStart, recordStart);
-  assert.match(buildStep, /type=gha,scope=scanner-amd64-v1,version=2\n/);
-  assert.match(buildStep, /type=gha,scope=scanner-runner-base-amd64-v1,version=2\n/);
+  assert.match(buildStep, /type=gha,scope=scanner-amd64-v2,version=2\n/);
+  assert.match(buildStep, /type=gha,scope=scanner-runner-base-amd64-v2,version=2\n/);
 });
 
 test("the container base's bundled scan browser is the one the installed playwright-core names", () => {
@@ -470,12 +481,8 @@ test("the container base's bundled scan browser is the one the installed playwri
     { revision: shell.revision, version: shell.browserVersion }
   );
   assert.equal(dockerfile.split("/chrome-headless-shell").length - 1, 1, "only the base stage names the headless shell");
-  // The base stage is one step, and the browser check is part of it. A step
-  // that changes no file adds the same empty layer each time, every image
-  // built FROM this stage inherits it, and the container package inventory
-  // refuses an image whose rootfs lists one layer twice. Two checking steps
-  // here passed every emulated build, where they leave Node's compile cache in
-  // /tmp and so one layer is not empty, and failed the first native one.
+  // The Node upgrade, runtime checks and browser check share one step.
+  // Extra assertion-only steps can create duplicate empty rootfs layers.
   const baseSteps = baseStage.split("\n").filter((line) => /^(RUN|COPY|ADD|WORKDIR)\b/.test(line));
   assert.deepEqual(
     baseSteps.map((line) => line.split(" ")[0]),
@@ -484,7 +491,7 @@ test("the container base's bundled scan browser is the one the installed playwri
   );
   assert.match(
     baseStage,
-    /^RUN test "\$\(node --version\)" = "v\d+\.\d+\.\d+" \\\n {2}&& test "\$\(npm --version\)" = "\d+\.\d+\.\d+" \\\n {2}&& set -- \/ms-playwright\//m,
+    /^ {2}&& test "\$\(node --version\)" = "v\d+\.\d+\.\d+" \\\n {2}&& test "\$\(npm --version\)" = "\d+\.\d+\.\d+" \\\n {2}&& set -- \/ms-playwright\//m,
     "the runtime version check and the browser check must be the same step"
   );
   // The runner stages must not install or copy a browser of their own.

@@ -1,0 +1,60 @@
+{
+  "url": "https://static.crates.io/crates/cargo-audit/cargo-audit-0.23.0.crate",
+  "bytes": 64105,
+  "sha256": "956f85aedfb64db887ec38466f982fc2b1ae55de726d4a12f2fddd5b812c6446",
+  "directory": "cargo-audit-0.23.0",
+  "lockSha256": "de8f907004200995439a9ebe170713799a832cd7fc9c2a8f380f5a47be720dc4",
+  "buildLockSha256": "7bcbebff990bb706903548f9425068648f21b96d8a6435c5c844334f3814886b",
+  "updates": {
+    "form_urlencoded": {
+      "from": "1.2.2",
+      "to": "1.2.3",
+      "checksum": "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
+    },
+    "pin-project-lite": {
+      "from": "0.2.17",
+      "to": "0.2.19",
+      "checksum": "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+    },
+    "quinn-proto": {
+      "from": "0.11.18",
+      "to": "0.11.19",
+      "checksum": "0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe"
+    },
+    "quinn-udp": {
+      "from": "0.5.15",
+      "to": "0.5.16",
+      "checksum": "af66907df18639dcf4db56ca65490cabc4b27a97dbadd96f2926cca73298f016"
+    },
+    "rustix": {
+      "from": "1.1.5",
+      "to": "1.1.6",
+      "checksum": "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+    },
+    "serde": {
+      "from": "1.0.229",
+      "to": "1.0.230",
+      "checksum": "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
+    },
+    "serde_core": {
+      "from": "1.0.229",
+      "to": "1.0.230",
+      "checksum": "10d1b8f4d9b0d838d1d99669695e4f1624eee663c864b8082bf19e9ee97d9d28"
+    },
+    "serde_derive": {
+      "from": "1.0.229",
+      "to": "1.0.230",
+      "checksum": "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
+    },
+    "serde_json": {
+      "from": "1.0.151",
+      "to": "1.0.157",
+      "checksum": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+    },
+    "url": {
+      "from": "2.5.8",
+      "to": "2.5.9",
+      "checksum": "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
+    }
+  }
+}

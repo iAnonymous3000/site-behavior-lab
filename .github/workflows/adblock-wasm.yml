@@ -28,6 +28,7 @@ on:
       - tools/adblock-wasm/**
       - lib/adblock-wasm/sbl_adblock_wasm*
       - scripts/adblock-wasm-build.mjs
+      - scripts/rust-tool-source.mjs
       - scripts/verify-wasm-reproducibility.mjs
       - .github/workflows/adblock-wasm.yml
   pull_request:
@@ -35,6 +36,7 @@ on:
       - tools/adblock-wasm/**
       - lib/adblock-wasm/sbl_adblock_wasm*
       - scripts/adblock-wasm-build.mjs
+      - scripts/rust-tool-source.mjs
       - scripts/verify-wasm-reproducibility.mjs
       - .github/workflows/adblock-wasm.yml
   workflow_dispatch:
@@ -71,12 +73,12 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
 
       - name: Verify exact Node and npm runtime
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       # The files this run rebuilds are the files the contract binds.
@@ -96,8 +98,8 @@ jobs:
 
       # One archive from the binaryen release page and one crate archive
       # from crates.io, each refused unless its size and sha256 are the
-      # pinned ones. wasm-bindgen is compiled from the crate with the lock
-      # file inside it.
+      # pinned ones. The wasm-bindgen build checks both the original lock
+      # and the reviewed build lock before compiling.
       - name: Install the pinned wasm-opt and wasm-bindgen
         run: node scripts/adblock-wasm-build.mjs tools --into "$RUNNER_TEMP/adblock-wasm-tools"
 

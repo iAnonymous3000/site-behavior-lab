@@ -18,19 +18,27 @@ package set with every row `unreviewed`, not a release requirement.
 
 ## Enforced CI checks
 
-The `Supply-chain Security` CI job is a required production-promotion
-dependency. It uses exactly Node 26.14.0 and npm 11.21.3, then:
+Production promotion requires the `Supply-chain Security` and Docker jobs.
+CI uses Node 26.15.0 and npm 11.21.3.
 
-- pings the live npm registry and performs a fresh, all-severity JSON audit of
-  the lockfile;
-- installs cargo-audit 0.22.1 from its locked package, creates a unique RustSec
-  database checkout for the run, denies vulnerabilities and warnings, and
-  preserves JSON;
-- runs Trivy v0.70.0 through the reviewed immutable v0.36.0 action commit over
-  the repository, lockfiles, secrets, and configuration; and
-- scans the exact `site-behavior-lab:smoke` image after both Docker smoke lanes;
-  then runs a separate standard-license pass over every OS package in that
-  already-smoked image.
+- The npm check contacts the live registry and audits the root lockfile at
+  every severity. The investigation fixtures have separate locks.
+- cargo-audit 0.23.0 checks the project locks against a fresh RustSec
+  database. Vulnerabilities and warnings fail those checks.
+- The [auditor](../tools/cargo-audit.json) and
+  [wasm-bindgen CLI](../tools/adblock-wasm/build-pins.json) have their own
+  dependency locks. The build checks each upstream archive and original
+  lock digest, replaces only the listed versions and checksums, verifies the
+  resulting lock digest and builds with `--locked`. The separate tool
+  audits fail on vulnerabilities and yanked crates. Their JSON reports
+  retain maintenance and soundness warnings for review.
+- Trivy v0.77.0 runs through the pinned v0.36.0 action over the repository,
+  lockfiles, secrets and configuration. The Docker job scans the exact
+  `site-behavior-lab:smoke` image after both runtime smoke tests. It then
+  records license evidence for every OS package in that same image.
+- Both Docker jobs use Buildx v0.39.1 and a digest-pinned BuildKit v0.35.2.
+  The dependency and runtime base caches use separate scopes. Their v2
+  keys exclude layers cached by the previous builder.
 
 Both fixed and unfixed HIGH/CRITICAL Trivy findings fail their jobs. Scanner
 steps continue only far enough to upload machine-readable JSON; explicit final
@@ -40,16 +48,40 @@ mandatory. The first real GitHub run still has to prove outbound advisory/DB
 access and the current absence of findings; static workflow tests cannot supply
 that receipt.
 
-The digest-pinned Playwright base is verified at Node 26.13.1/npm 11.20.0 and
-Dockerfile assertions fail the build if those base versions drift. The runtime
-stage then removes the base's global npm/yarn/corepack (whose bundled tar,
-undici, and sigstore copies would otherwise ship as unexecuted vulnerable
-code) and the WebKit-only GStreamer "bad" plugins. Release evidence executes
-the node version command from the exact inspected image ID with `--pull=never`,
-no network, a read-only root filesystem, all capabilities dropped, and
-no-new-privileges, and separately asserts that no npm binary answers from that
-image. This is a verified-but-distinct container runtime, not
-parity with the Node 26.14.0/npm 11.21.3 host and Actions toolchain.
+The [Node security release](https://nodejs.org/en/blog/release/v26.15.0)
+applies to the image as well as the build host. The Dockerfile checks the
+original NodeSource package in the pinned Playwright base, verifies the
+replacement by architecture and SHA-256, and installs it before running
+Node. It then checks Node 26.15.0, npm 11.21.3 and the unchanged Chromium
+revision. The runtime stage removes global package managers and the
+WebKit-only GStreamer "bad" plugins. Release evidence runs the inspected
+image by ID with `--pull=never`, networking disabled, a read-only root
+filesystem, all capabilities dropped and no new privileges. It checks the
+Node version and confirms that no npm binary answers.
+
+### Offline investigation fixtures
+
+The saved recorder inputs reproduce earlier measurements. They are
+excluded from the public runtime. Check the versioned manifests under
+`investigation/runner/s4` and `investigation/runner/s5/steps` separately.
+Copy each pair to a fresh temporary directory as `package.json` and
+`package-lock.json`, then run `npm audit --package-lock-only --ignore-scripts`
+there. This requires no install or fixture execution.
+
+On December 12, 2026 the S5 scanner lock had no reported advisories.
+The S4 recorder lock for REA 6.8.0 had nine affected package entries,
+including indirect findings. The two critical entries trace to
+[cross-spawn on Windows](https://github.com/advisories/GHSA-ghv9-86vm-4v8m).
+The fixture runs on Linux. Other entries include
+[isomorphic-git](https://github.com/advisories/GHSA-pvh8-4vwp-j58p),
+[ws](https://github.com/advisories/GHSA-37g9-w4hg-h9qr) and
+[Zod](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5). The package
+counts alone cannot establish which paths a fixture executes.
+
+Keep these inputs for isolated reproduction only. A replacement recorder
+needs a new lock, runtime pins, image digest, schema and control checks,
+and a repeat of the [sealed fixture run](post-rc1-checks.md#before-a-private-visit).
+Keep the prior recording and its inputs together.
 
 ## Third-party inventory
 
@@ -70,7 +102,7 @@ does not name, and records the license as declared only where the committed
 license file states it. `scripts/build-design-fonts.mjs` remakes the files from
 the upstream files.
 
-The downloaded-tool entry is GitHub CLI 2.96.0, used only to verify artifact
+The downloaded-tool entry is GitHub CLI 2.107.0, used only to verify artifact
 attestations when a build host does not provide the exact CLI. The inventory
 binds the immutable upstream release and tagged MIT license, the upstream
 checksum manifest, and the exact Linux x64/arm64 and macOS x64/arm64 archive
@@ -122,7 +154,7 @@ file is a deterministic source inventory;
 an OS package set is instead a property of one platform-specific final image,
 its immutable base, and every runtime-stage filesystem change.
 
-After Docker smoke, CI runs a second pinned Trivy v0.70.0 image pass with the
+After Docker smoke, CI runs a second pinned Trivy v0.77.0 image pass with the
 standard license scanner, OS-only package scope, and `list-all-pkgs`. The raw
 `trivy-container-image-licenses.json` is preserved with the vulnerability JSON
 as diagnostic scanner output, but it is not canonical evidence: Trivy includes
@@ -295,8 +327,8 @@ result with the vendored files byte for byte. Its pins are in
   by size and SHA-256 of the archive and SHA-256 of the files the build runs.
 - wasm-bindgen 0.2.130 compiled from the crate archive crates.io serves
   (SHA-256 `c37f6904387d19a319525c74af274c73912f3871c35555aa49f3ea64ebb2fc7a`)
-  with `--locked`, so with the `Cargo.lock` inside that archive, which names
-  walrus 0.27.3. The prebuilt wasm-bindgen from the project's release page
+  with `--locked` after checking the upstream and updated build locks as
+  described above. Both name walrus 0.27.3. The prebuilt wasm-bindgen from the project's release page
   is not used: it writes its git commit into the `producers` section, so its
   output differs from the vendored module in that string.
 - Two values taken from the host that built the vendored module first (macOS

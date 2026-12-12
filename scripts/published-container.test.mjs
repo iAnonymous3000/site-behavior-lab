@@ -153,7 +153,7 @@ function receipts() {
     inputs: { productionContainerConfig: { path: "wrangler.container.jsonc", bytes: configBytes.length, sha256: sha256(configBytes) } },
     artifacts: [{ name: "container-image", kind: "docker-image-inspection", image: "site-behavior-lab:smoke",
       imageId, repoDigests: [], os: "linux", architecture: "amd64", sourceCommit: commit,
-      rootfsLayers: [`sha256:${"5".repeat(64)}`], bytes: 12345, runtime: { node: "26.13.1" } }]
+      rootfsLayers: [`sha256:${"5".repeat(64)}`], bytes: 12345, runtime: { node: "26.15.0" } }]
   };
   const published = structuredClone(tested);
   published.artifacts[0].repoDigests = [reference];
@@ -205,7 +205,7 @@ test("a refused publication names each differing receipt path with both values",
   published.extraClaim = true;
   assert.deepEqual(receiptDifferences(published, tested).sort(), [
     "artifacts[0].bytes: published 12346, tested 12345",
-    'artifacts[0].runtime: published absent, tested {"node":"26.13.1"}',
+    'artifacts[0].runtime: published absent, tested {"node":"26.15.0"}',
     "extraClaim: published true, tested absent",
     `source.commit: published "${"7".repeat(40)}", tested "${commit}"`
   ], "a refused publication names each differing receipt path with both values");

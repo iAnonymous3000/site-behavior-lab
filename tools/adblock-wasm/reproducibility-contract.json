@@ -51,8 +51,8 @@
     },
     {
       "path": "tools/adblock-wasm/build-pins.json",
-      "bytes": 5745,
-      "sha256": "8231d958c798f2070abad2f8978530a24b3c71346beec227059b92b9d5184424"
+      "bytes": 7076,
+      "sha256": "5f5771dbfa306a823503ac2024d584a5858cc55af94586fcd7aefeb3f7eda8b6"
     }
   ],
   "outputs": [

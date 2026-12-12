@@ -128,7 +128,7 @@ test("the verifier never executes hostile PATH or cwd gh candidates", (t) => {
   ]) {
     writeFileSync(
       candidate,
-      `#!/bin/sh\n: > ${JSON.stringify(marker)}\nprintf 'gh version 2.96.0 (fake)\\n'\n`,
+      `#!/bin/sh\n: > ${JSON.stringify(marker)}\nprintf 'gh version 2.107.0 (fake)\\n'\n`,
       "utf8"
     );
     chmodSync(candidate, 0o700);
@@ -150,7 +150,7 @@ test("the verifier never executes hostile PATH or cwd gh candidates", (t) => {
     });
     assert.notEqual(result.status, 0);
     assert.equal(result.stdout, "");
-    assert.match(result.stderr, /No byte-pinned GitHub CLI 2\.96\.0 verifier/);
+    assert.match(result.stderr, /No byte-pinned GitHub CLI 2\.107\.0 verifier/);
     assert.equal(existsSync(marker), false);
   }
 });

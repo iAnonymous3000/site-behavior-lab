@@ -22,10 +22,9 @@ const OCI_LICENSES = "org.opencontainers.image.licenses";
 const RELEASE_POLICY_SCHEMA_VERSION = 2;
 const RELEASE_DATE_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 export { RELEASE_VERSION_PATTERN };
-const REQUIRED_NODE = "26.14.0";
+const REQUIRED_NODE = "26.15.0";
 const REQUIRED_NPM = "11.21.3";
 const REQUIRED_PACKAGE_MANAGER = `npm@${REQUIRED_NPM}`;
-const REQUIRED_CONTAINER_NODE = "26.13.1";
 const DOCKER_TIMEOUT_MS = 30_000;
 const DOCKER_MAX_BUFFER_BYTES = 1024 * 1024;
 
@@ -427,7 +426,7 @@ function containerArtifactEvidence(root, image, commit, release, dockerBin) {
   }
 
   const runtime = {
-    node: containerRuntimeVersion(root, dockerBin, imageId, "node", REQUIRED_CONTAINER_NODE),
+    node: containerRuntimeVersion(root, dockerBin, imageId, "node", REQUIRED_NODE),
     npm: containerPackageManagerAbsence(root, dockerBin, imageId),
     probeIsolation: {
       pull: "never",

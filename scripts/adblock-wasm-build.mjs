@@ -48,8 +48,8 @@
 //   value cargo computes, which differs between host platforms (see
 //   `wrapperScript`). Without this the same source gave one module on
 //   aarch64-apple-darwin and another on x86_64-unknown-linux-gnu;
-// - wasm-bindgen is built from the pinned crate archive with the lock file
-//   inside it, and wasm-opt comes from the pinned binaryen release archive.
+// - wasm-bindgen is built from the pinned crate archive with the reviewed
+//   build lock, and wasm-opt comes from the pinned binaryen release archive.
 //
 // What binds the tools to the pins:
 // - the compiler, as in scripts/trust-kernel-build.mjs: rustc and cargo
@@ -61,14 +61,13 @@
 //   files the build runs have the pinned sha256, checked again before every
 //   build;
 // - wasm-bindgen: the crate archive has the pinned size and sha256 and its
-//   Cargo.lock the pinned sha256. cargo builds it with --locked, so each of
-//   its dependencies is checked against that lock. The built program is not
+//   original and updated lock files each have a pinned sha256. Cargo
+//   checks dependencies against the latter with --locked. The built program is not
 //   compared with anything (it differs by host); its output is, and `tools`
 //   writes its sha256 beside it so that `verify` runs the program `tools`
 //   built.
 
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   cpSync,
@@ -84,6 +83,8 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { download, extract, prepareToolSource, sha256 } from "./rust-tool-source.mjs";
+export { assertArchiveEntries, sha256 } from "./rust-tool-source.mjs";
 
 const ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const WORKSPACE = path.join(ROOT, "tools/adblock-wasm");
@@ -99,8 +100,6 @@ export const OUTPUT_FILES = [
   "sbl_adblock_wasm_bg.wasm.d.ts"
 ];
 const MODULE_FILE = "sbl_adblock_wasm_bg.wasm";
-
-export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 export function readPins(root = ROOT) {
   return JSON.parse(readFileSync(path.join(root, PINS_PATH), "utf8"));
@@ -325,39 +324,6 @@ function toolchain(pins) {
   return { ...found, sysroot, cargo };
 }
 
-/** One file from the network, refused unless it has the pinned size and sha256. */
-function download(pin, file) {
-  execFileSync(
-    "curl",
-    ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--tlsv1.2", "--max-filesize", String(pin.bytes), "--output", file, pin.url],
-    { stdio: "inherit" }
-  );
-  const bytes = readFileSync(file);
-  if (bytes.length !== pin.bytes || sha256(bytes) !== pin.sha256) {
-    throw new Error(`${pin.url} is not the pinned file: ${bytes.length} bytes, sha256 ${sha256(bytes)}`);
-  }
-  return bytes;
-}
-
-/** Every entry of an archive listing must sit inside the one directory the pin names. */
-export function assertArchiveEntries(entries, directory) {
-  if (entries.length === 0) throw new Error("the archive lists no entries");
-  for (const entry of entries) {
-    const parts = entry.split("/");
-    if (parts[0] !== directory || parts.includes("..") || entry.startsWith("/")) {
-      throw new Error(`the archive holds an entry outside ${directory}/: ${JSON.stringify(entry)}`);
-    }
-  }
-}
-
-function extract(archive, directory, into) {
-  const entries = execFileSync("tar", ["-tzf", archive], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n").filter(Boolean);
-  assertArchiveEntries(entries, directory);
-  mkdirSync(into, { recursive: true });
-  execFileSync("tar", ["-xzf", archive, "-C", into], { stdio: "inherit" });
-  return path.join(into, directory);
-}
-
 function withScratch(run) {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "sbl-adblock-wasm-build-"));
   try {
@@ -418,7 +384,8 @@ function checkTools(pins, directory, host) {
   if (optimizer !== pins.binaryen.reports) throw new Error(`wasm-opt reports "${optimizer}"; the pin is "${pins.binaryen.reports}"`);
   const receipt = JSON.parse(readFileSync(path.join(directory, RECEIPT), "utf8"));
   const built = sha256(readFileSync(paths.wasmBindgen));
-  if (receipt.host !== host || receipt.wasmBindgenSha256 !== built || receipt.crateSha256 !== pins.wasmBindgenCli.crate.sha256) {
+  if (receipt.host !== host || receipt.wasmBindgenSha256 !== built || receipt.crateSha256 !== pins.wasmBindgenCli.crate.sha256 ||
+      receipt.buildLockSha256 !== pins.wasmBindgenCli.crate.buildLockSha256) {
     throw new Error(`the wasm-bindgen in ${directory} is not the one \`tools\` built there from the pinned crate`);
   }
   const bindgen = execFileSync(paths.wasmBindgen, ["--version"], { encoding: "utf8" }).trim();
@@ -441,10 +408,7 @@ function installTools(pins, into) {
     extract(path.join(scratch, "binaryen.tar.gz"), paths.asset.directory, directory);
 
     const crate = pins.wasmBindgenCli.crate;
-    download(crate, path.join(scratch, "cli.crate"));
-    const source = extract(path.join(scratch, "cli.crate"), crate.directory, path.join(scratch, "cli"));
-    const lock = sha256(readFileSync(path.join(source, "Cargo.lock")));
-    if (lock !== crate.lockSha256) throw new Error(`the crate's Cargo.lock is ${lock}; the pin is ${crate.lockSha256}`);
+    const source = prepareToolSource(crate, scratch);
     const walrus = /\nname = "walrus"\nversion = "([^"]+)"\n/.exec(readFileSync(path.join(source, "Cargo.lock"), "utf8"))?.[1];
     if (walrus !== pins.wasmBindgenCli.walrus) throw new Error(`the crate's Cargo.lock names walrus ${walrus}; the pin is ${pins.wasmBindgenCli.walrus}`);
     execFileSync(
@@ -455,7 +419,11 @@ function installTools(pins, into) {
   });
   writeFileSync(
     path.join(directory, RECEIPT),
-    `${JSON.stringify({ host: tools.host, crateSha256: pins.wasmBindgenCli.crate.sha256, wasmBindgenSha256: sha256(readFileSync(paths.wasmBindgen)) }, null, 2)}\n`
+    `${JSON.stringify({
+      host: tools.host, crateSha256: pins.wasmBindgenCli.crate.sha256,
+      buildLockSha256: pins.wasmBindgenCli.crate.buildLockSha256,
+      wasmBindgenSha256: sha256(readFileSync(paths.wasmBindgen))
+    }, null, 2)}\n`
   );
   const checked = checkTools(pins, directory, tools.host);
   console.log(

@@ -42,12 +42,12 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
 
       - name: Verify exact Node and npm runtime
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       - name: Install locked dependencies
@@ -112,10 +112,12 @@ jobs:
         run: |
           set -euo pipefail
           test ! -e "$RUSTSEC_DB"
-          cargo install cargo-audit --locked --version 0.22.1 --force
-          test "$(cargo audit --version)" = "cargo-audit-audit 0.22.1"
+          tools="$RUNNER_TEMP/rust-audit-tools"
+          node scripts/install-cargo-audit.mjs "$tools" --include-bindgen-lock
+          auditor="$tools/bin/cargo-audit"
+          test "$("$auditor" audit --version)" = "cargo-audit-audit 0.23.0"
           set +e
-          cargo audit \
+          "$auditor" audit \
             --db "$RUSTSEC_DB" \
             --url https://github.com/RustSec/advisory-db.git \
             --file tools/adblock-wasm/Cargo.lock \
@@ -123,7 +125,7 @@ jobs:
             --format json \
             > "$SUPPLY_CHAIN_REPORT_DIR/cargo-audit.json"
           adblock_status=$?
-          cargo audit \
+          "$auditor" audit \
             --db "$RUSTSEC_DB" \
             --url https://github.com/RustSec/advisory-db.git \
             --file tools/trust-kernel/Cargo.lock \
@@ -140,6 +142,17 @@ jobs:
           if [ "$adblock_status" -ne 0 ] || [ "$kernel_status" -ne 0 ]; then
             audit_status=1
           fi
+          # Tool locks carry upstream maintenance and soundness warnings.
+          # Retain those reports and fail on vulnerabilities or withdrawn crates.
+          for tool in cargo-audit wasm-bindgen-cli; do
+            report="$SUPPLY_CHAIN_REPORT_DIR/$tool-build.json"
+            "$auditor" audit \
+              --db "$RUSTSEC_DB" \
+              --url https://github.com/RustSec/advisory-db.git \
+              --file "$tools/$tool.lock" --deny yanked --format json \
+              > "$report" || audit_status=1
+            node -e 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"))' "$report"
+          done
           exit "$audit_status"
 
       # Filesystem mode covers lockfiles plus the deployable Dockerfile and
@@ -150,7 +163,7 @@ jobs:
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          version: v0.70.0
+          version: v0.77.0
           scan-type: fs
           scan-ref: .
           scanners: vuln,secret,misconfig
@@ -264,13 +277,13 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: npm
 
       - name: Verify exact Node and npm runtime
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       - name: Install dependencies
@@ -358,13 +371,13 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: npm
 
       - name: Verify exact Node and npm runtime
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       - name: Install dependencies
@@ -391,13 +404,13 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: npm
 
       - name: Verify exact Node and npm runtime
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       - name: Install dependencies
@@ -450,13 +463,13 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: npm
 
       - name: Verify exact Node and npm runtime
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       - name: Install dependencies
@@ -518,13 +531,13 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: npm
 
       - name: Verify exact Node and npm runtime
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       - name: Install dependencies
@@ -663,19 +676,19 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
 
       - name: Verify exact Node and npm runtime
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       - name: Set up Docker layer caching
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          version: v0.37.0
-          driver-opts: image=moby/buildkit:v0.33.0
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
           cleanup: false
 
       - name: Resolve exact container build inputs
@@ -693,6 +706,7 @@ jobs:
       # GitHub isolates PR caches from main. Only the deps stage is exported:
       # every later layer follows COPY . . and can never be reused by another
       # commit, and exporting those took 14 to 113 seconds of every run.
+      # Both v2 scopes start cold to exclude layers written by older builders.
       - name: Refresh the dependency-layer cache
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -701,8 +715,8 @@ jobs:
           target: deps
           push: false
           provenance: false
-          cache-from: type=gha,scope=scanner-amd64-v1,version=2
-          cache-to: type=gha,scope=scanner-amd64-v1,version=2,mode=max
+          cache-from: type=gha,scope=scanner-amd64-v2,version=2
+          cache-to: type=gha,scope=scanner-amd64-v2,version=2,mode=max
 
       - name: Build the exact source image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -715,7 +729,7 @@ jobs:
           build-args: |
             SITE_BEHAVIOR_LAB_BUILD_COMMIT=${{ steps.container_inputs.outputs.commit }}
             SITE_BEHAVIOR_LAB_VERIFIED_MEASUREMENT_CANDIDATE_PROOF=${{ steps.container_inputs.outputs.proof }}
-          cache-from: type=gha,scope=scanner-amd64-v1,version=2
+          cache-from: type=gha,scope=scanner-amd64-v2,version=2
           outputs: type=oci,dest=${{ runner.temp }}/source-oci,tar=false
 
       # docker load on the runners' classic image store needs a docker-save
@@ -834,13 +848,13 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           package-manager-cache: false
 
       - name: Verify exact Node and npm runtime
         run: |
           set -euo pipefail
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       - name: Install dependencies
@@ -855,8 +869,8 @@ jobs:
       - name: Set up Docker layer caching
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
-          version: v0.37.0
-          driver-opts: image=moby/buildkit:v0.33.0
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
           cleanup: false
 
       - name: Resolve exact container build inputs
@@ -908,7 +922,7 @@ jobs:
         run: node scripts/split-image.mjs prefix "$RUNNER_TEMP/source-oci" "$RUNNER_TEMP/compiled-oci" >> "$GITHUB_OUTPUT"
 
       # Cache the commit-independent runner-base package layer under its own
-      # scope alongside the deps cache (scanner-amd64-v1). It depends only on
+      # scope alongside the deps cache (scanner-amd64-v2). It depends only on
       # the pinned base, snapshot timestamp, and package pins, never on source
       # or build commit, so subsequent commits and PRs reuse it without hitting
       # snapshot.ubuntu.com while smoke, Trivy, package-evidence, and
@@ -922,9 +936,9 @@ jobs:
           push: false
           provenance: false
           cache-from: |
-            type=gha,scope=scanner-runner-base-amd64-v1,version=2
-            type=gha,scope=scanner-amd64-v1,version=2
-          cache-to: type=gha,scope=scanner-runner-base-amd64-v1,version=2,mode=max
+            type=gha,scope=scanner-runner-base-amd64-v2,version=2
+            type=gha,scope=scanner-amd64-v2,version=2
+          cache-to: type=gha,scope=scanner-runner-base-amd64-v2,version=2,mode=max
 
       # Smoke and fresh Trivy scans use this local image; only trusted main may
       # publish it after the gates. Its build stage is the compiled image
@@ -944,8 +958,8 @@ jobs:
           build-contexts: |
             build=oci-layout://${{ runner.temp }}/compiled-oci@${{ steps.compiled_image.outputs.oci_digest }}
           cache-from: |
-            type=gha,scope=scanner-amd64-v1,version=2
-            type=gha,scope=scanner-runner-base-amd64-v1,version=2
+            type=gha,scope=scanner-amd64-v2,version=2
+            type=gha,scope=scanner-runner-base-amd64-v2,version=2
 
       # Binds the loaded release image to the exact source image the
       # image-Node legs tested and the compiled image it was built from.
@@ -980,7 +994,7 @@ jobs:
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          version: v0.70.0
+          version: v0.77.0
           scan-type: image
           image-ref: site-behavior-lab:smoke
           scanners: vuln
@@ -1016,7 +1030,7 @@ jobs:
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          version: v0.70.0
+          version: v0.77.0
           scan-type: image
           image-ref: site-behavior-lab:smoke
           scanners: license
@@ -1290,7 +1304,7 @@ jobs:
             }
             if (
               inventory?.scanner?.name !== "trivy" ||
-              inventory?.scanner?.version !== "0.70.0" ||
+              inventory?.scanner?.version !== "0.77.0" ||
               inventory?.scanner?.reportSchemaVersion !== 2 ||
               inventory?.scanner?.scope !== "os-packages" ||
               inventory?.scanner?.licenseMode !== "standard"

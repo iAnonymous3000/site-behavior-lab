@@ -15,7 +15,7 @@
 // of it is a count, and that no entry names two different properties.
 //
 // node's counts leave three things out, and its exit status leaves out two of
-// them on the Node this repository pins (26.14.0) and all three on some other
+// them on the Node this repository pins (26.15.0) and all three on some other
 // versions, so each would let a run that did not hold stand as one that did.
 // A describe block that fails as a block (a hook of its own throws) is listed
 // under failing tests while node counts no failure; the pinned Node then exits
@@ -365,8 +365,7 @@ export function formalVerificationReportTotals(report) {
 // The v1.65.1-noble base moves the image to Node 26.13.1, where that file
 // passed whole too (52 tests, linux/arm64 only, 2026-11-17).
 //
-// The pin then moved to Node 26.14.0, the version package.json pins and the
-// one CI's tests job writes the report on, and the reading was derived again
+// The pin then moved to Node 26.14.0 and the reading was derived again
 // there (darwin/arm64, 2026-12-03). Every fixture in that file but the two
 // that change the checkout (one leaves a file behind, one commits) was run
 // alone on 26.14.0 and on 24.14.1, and every event, output events included,
@@ -375,8 +374,12 @@ export function formalVerificationReportTotals(report) {
 // where 26.14.0 does what this note records of 24.22.1 and 26.13.0 (it exits
 // 1 on both, and passes the mark down), and for five fields 26.14.0 adds to
 // its events (classname, entryFile, parentId, tags and testId), which this
-// reading does not read. That file passes whole on 26.14.0 (52 tests), and
-// its two rows held exactly on the pinned version now hold 26.14.0's lines.
+// reading does not read. All 52 tests passed on 26.14.0.
+//
+// On 2026-12-12 (darwin/arm64), all 52 tests passed on 26.15.0. The 19
+// fixtures that leave the checkout unchanged produced the same 457 events
+// as 26.14.0, excluding durations and stack traces. The exit codes and
+// harness catch logs agreed too.
 //
 // A later Node may differ again. When the pinned version moves, run
 // scripts/formal-verification-report.test.mjs on it before trusting a

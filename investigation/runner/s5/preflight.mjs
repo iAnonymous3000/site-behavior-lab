@@ -22,7 +22,8 @@ By default look in ~/.npm. An explicit directory replaces the cache for that sta
 Exit 0 means the exact S4 and scanner images and scanner packages are available.
 Cache hits still need staging into the build context. Exit 1 means missing or
 unverified inputs. Exit 2 means the checks could not run. A rebuild must match
-the pinned S4 digest before use. No result qualifies a release.`;
+the pinned S4 digest before use. No result qualifies a release.
+Historical fixture inputs only. A digest match does not clear dependency advisories.`;
 
 function docker(args) {
   // Use only Desktop's Unix socket, even if the caller has selected a remote daemon.
@@ -120,7 +121,11 @@ function preflight(options) {
   const scannerImage = inspect(scanner[1]);
   const scannerPackages = tarballs(s5, cache, options["s5-tarballs"]);
   const s5AssetsVerified = [recorderImage, scannerImage].every((i) => i.status === "verified") && scannerPackages.complete;
-  const report = { s5AssetsVerified, recorderImage, scannerImage, scannerPackages };
+  const report = {
+    scope: "offline-fixture-only",
+    dependencyNotice: "Historical recorder inputs have known advisories. See docs/supply-chain-assurance.md before reuse.",
+    s5AssetsVerified, recorderImage, scannerImage, scannerPackages
+  };
   if (recorderImage.status !== "verified" || dl) {
     const baseImage = inspect(base[1]);
     const found = dl ? digest(join(dl, "node", archive.archive), "sha256") : "not-supplied";

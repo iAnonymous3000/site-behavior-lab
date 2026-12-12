@@ -586,11 +586,11 @@ test("a passing run is written whole for the exact commit: node's counts, each t
 // Two rows below are held exactly on the pinned Node only, because what node does with their
 // fixtures differs by version, in two ways this file has run on both sides of:
 //
-// - A describe block that fails as a block. 26.14.0 (pinned) counts no failure and exits 1,
+// - A describe block that fails as a block. 26.15.0 (pinned) counts no failure and exits 1,
 //   so the lane's verdict joins the block's own event among the reasons. 24.14.1 (pinned
 //   before 26.14.0) counts no failure either and exits 0, so the lane passes and the block's
 //   own event is all that refuses the run.
-// - A describe block marked expectFailure. 26.14.0 passes the mark down, so the test inside,
+// - A describe block marked expectFailure. 26.15.0 passes the mark down, so the test inside,
 //   which passes, arrives as a failure, node exits 1, and node adds a failure for the file
 //   itself. 24.14.1 leaves the test inside it alone.
 //
@@ -601,8 +601,9 @@ test("a passing run is written whole for the exact commit: node's counts, each t
 // entryFile, parentId, tags and testId), none of which the reporter reads.
 // 24.22.1 (the image's Node until its v1.65.0-noble base) and 26.13.0 (from that base) were
 // recorded doing in both what 26.14.0 does (2026-11-10); their counts and lines were not
-// compared with 26.14.0's. From the v1.65.1-noble base the image's Node is 26.13.1, and this
-// file passes whole on it (linux/arm64, 2026-11-17).
+// compared with 26.14.0's. This file passed on the v1.65.1-noble base's Node 26.13.1
+// (linux/arm64, 2026-11-17). The same 19 fixtures produced matching events on 26.14.0
+// and 26.15.0 using the same exclusions (darwin/arm64, 2026-12-12).
 //
 // On every Node the run is refused and no report is written. On the pinned Node the reasons
 // are these exactly. On any other, each row says what must still hold of them: for the first,

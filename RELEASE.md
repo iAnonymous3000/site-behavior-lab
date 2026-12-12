@@ -683,7 +683,7 @@ fails unless:
 - package, lockfile, and release-policy versions agree, and the citation
   names the most recent receipted release (the declared version itself once
   its receipt is archived) with that receipt's recorded date;
-- the evidence builder runs on exactly Node 26.14.0 with npm 11.21.3;
+- the evidence builder runs on exactly Node 26.15.0 with npm 11.21.3;
 - the development status still has no tag, stable-API, or npm-publication
   claim; and
 - each recorded artifact independently identifies that exact source commit.
@@ -693,7 +693,7 @@ Given the same source and artifact bytes, it serializes identically. Static
 evidence lists every output file with its byte length and SHA-256 and validates
 `deployment.json`. Container evidence records the exact local image ID, rootfs
 layer IDs, OCI source/revision labels, architecture, size, embedded runtime
-build commit, the independently executed Node 26.13.1 version, and the asserted
+build commit, the independently executed Node 26.15.0 version, and the asserted
 absence of any package manager in the runtime image (the runner stage strips
 the base's global npm/yarn/corepack). The probes use the exact image ID with
 pulling and networking disabled, a read-only root filesystem, every capability
@@ -915,14 +915,12 @@ a later candidate and must be refreshed before any readiness claim:
   Node `24.14.1` with npm `11.11.0`; that toolchain mismatch and the public preview posture are
   release-control gaps even though the observed production SHA converged.
 
-The digest-pinned Playwright base is verified at Node 26.13.1 with npm 11.20.0
-during the build, and the runtime stage then strips every global package
-manager, so the smoke image runs the app with node alone. Dockerfile build
-assertions and the hardened release-evidence probes enforce the exact
-container Node version plus that package-manager absence. The container
-runtime is intentionally distinct from the repository and Actions Node
-26.14.0/npm 11.21.3 pins; neither toolchain is presented as parity with the
-other.
+The digest-pinned Playwright base supplies the measured browser. The build
+verifies and upgrades its NodeSource package to Node 26.15.0 with npm 11.21.3
+before installing dependencies. The repository, Actions and image builds use
+the same versions. The runtime stage removes global package managers. The
+release-evidence probes check the Node version and absence of npm on the
+tested image.
 
 The source, deployment, WAF, and log observations are useful operational
 evidence for that exact snapshot. The governance, toolchain, and public-preview

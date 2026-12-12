@@ -70,7 +70,7 @@ async function makeInventory() {
     },
     scanner: {
       name: "trivy",
-      version: "0.70.0",
+      version: "0.77.0",
       reportSchemaVersion: 2,
       scope: "os-packages",
       licenseMode: "standard"

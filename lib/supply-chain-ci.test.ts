@@ -306,18 +306,43 @@ test("RustSec audit uses an exact tool and a per-run fresh advisory database", (
   assert.match(step, /id: cargo_audit\n\s+continue-on-error: true/);
   assert.match(step, /rustsec-advisory-db-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(step, /test ! -e "\$RUSTSEC_DB"/);
-  assert.match(step, /cargo install cargo-audit --locked --version 0\.22\.1 --force/);
-  assert.match(step, /cargo-audit-audit 0\.22\.1/);
+  const kernel = readFileSync(".github/workflows/trust-kernel.yml", "utf8").split("\n  trust-kernel-audit:")[1];
+  const pin = JSON.parse(readFileSync("tools/cargo-audit.json", "utf8"));
+  assert.equal(pin.directory, "cargo-audit-0.23.0");
+  assert.equal(pin.url, `https://static.crates.io/crates/cargo-audit/${pin.directory}.crate`);
+  for (const job of [step, kernel]) {
+    assert.match(job, /node scripts\/install-cargo-audit\.mjs "\$tools"/);
+    assert.match(job, /auditor="\$tools\/bin\/cargo-audit"/);
+    assert.match(job, /cargo-audit-audit 0\.23\.0/);
+    assert.match(job, /--file tools\/trust-kernel\/Cargo\.lock\s+\\\s+--deny warnings/);
+    assert.doesNotMatch(job.replace(/^\s*#.*$/gm, ""), /--ignore\b|--no-yanked|--no-fetch|--stale/);
+  }
+  const install = readFileSync("scripts/install-cargo-audit.mjs", "utf8");
+  assert.match(install, /prepareToolSource\(readPin\("cargo-audit\.json"\), root\)/);
+  assert.match(install, /"cargo", \["install", "--locked", "--path", source/);
+  assert.match(step, /--include-bindgen-lock/);
+  assert.match(step, /for tool in cargo-audit wasm-bindgen-cli; do/);
+  assert.match(step, /--file "\$tools\/\$tool\.lock" --deny yanked --format json/);
+  assert.match(step, /> "\$report" \|\| audit_status=1/);
+  assert.match(kernel, /--file "\$tools\/cargo-audit\.lock" --deny yanked/);
   assert.match(step, /--url https:\/\/github\.com\/RustSec\/advisory-db\.git/);
-  assert.match(step, /--file tools\/adblock-wasm\/Cargo\.lock/);
-  assert.match(step, /--file tools\/trust-kernel\/Cargo\.lock/);
-  assert.match(step, /--deny warnings/);
+  assert.match(step, /--file tools\/adblock-wasm\/Cargo\.lock\s+\\\s+--deny warnings/);
   assert.match(step, /--format json/);
   assert.match(step, /cargo-audit\.json/);
   assert.match(step, /cargo-audit-trust-kernel\.json/);
   assert.match(step, /JSON\.parse/);
   assert.match(step, /exit "\$audit_status"/);
-  assert.doesNotMatch(step, /--no-fetch|--stale/);
+});
+
+test("both container build jobs use the reviewed Buildx and BuildKit image", () => {
+  const image = "moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c";
+  for (const job of [imageSourceJob, dockerJob]) {
+    const steps = job.split("\n      - name: ").filter((step) => step.includes("uses: docker/setup-buildx-action@"));
+    assert.equal(steps.length, 1);
+    assert.match(steps[0], /^ +version: v0\.39\.1$/m);
+    assert.ok(steps[0].split("\n").some((line) => line.trim() === `driver-opts: image=${image}`));
+    assert.doesNotMatch(job, /scope=scanner-(?:runner-base-)?amd64-v1,/);
+  }
 });
 
 test("Trivy is immutable, exact-versioned, fresh, and scans deployable configuration", () => {
@@ -330,7 +355,7 @@ test("Trivy is immutable, exact-versioned, fresh, and scans deployable configura
     steps,
     /uses: aquasecurity\/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0\.36\.0/
   );
-  assert.match(steps, /version: v0\.70\.0/);
+  assert.match(steps, /version: v0\.77\.0\n/);
   assert.match(steps, /scan-type: fs/);
   assert.match(steps, /scan-ref: \./);
   assert.match(steps, /scanners: vuln,secret,misconfig/);
@@ -395,7 +420,7 @@ test("the smoke-tested container image keeps its fresh blocking vulnerability ga
     scan,
     /uses: aquasecurity\/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0\.36\.0/
   );
-  assert.match(scan, /version: v0\.70\.0/);
+  assert.match(scan, /version: v0\.77\.0\n/);
   assert.match(scan, /scan-type: image/);
   assert.match(scan, /image-ref: site-behavior-lab:smoke/);
   assert.match(scan, /scanners: vuln/);
@@ -448,7 +473,8 @@ test("exact-image OS licenses are normalized, review-bound, preserved, and indep
     2
   );
   assert.match(licenseScan, /id: trivy_image_license_scan\n\s+continue-on-error: true/);
-  assert.match(licenseScan, /version: v0\.70\.0/);
+  assert.match(licenseScan, /version: v0\.77\.0\n/);
+  assert.match(attestJob, /inventory\?\.scanner\?\.version !== "0\.77\.0"/);
   assert.match(licenseScan, /scan-type: image/);
   assert.match(licenseScan, /image-ref: site-behavior-lab:smoke/);
   assert.match(licenseScan, /scanners: license/);
@@ -518,8 +544,8 @@ test("exact-image OS licenses are normalized, review-bound, preserved, and indep
 test("every CI Node job verifies the exact reviewed Node and npm runtime", () => {
   const setupCount = (workflow.match(/uses: actions\/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce/g) ?? []).length;
   assert.equal(setupCount, 8);
-  assert.equal((workflow.match(/node-version: 26\.14\.0/g) ?? []).length, setupCount);
-  assert.equal((workflow.match(/test "\$\(node --version\)" = "v26\.14\.0"/g) ?? []).length, setupCount);
+  assert.equal((workflow.match(/node-version: 26\.15\.0/g) ?? []).length, setupCount);
+  assert.equal((workflow.match(/test "\$\(node --version\)" = "v26\.15\.0"/g) ?? []).length, setupCount);
   assert.equal((workflow.match(/test "\$\(npm --version\)" = "11\.21\.3"/g) ?? []).length, setupCount);
 });
 

@@ -34,8 +34,14 @@ type Helpers = {
 };
 
 const root = process.cwd();
-const nativeImport = new Function("specifier", "return import(specifier)") as (specifier: string) => Promise<Helpers>;
-const helpers = nativeImport(pathToFileURL(path.join(root, "scripts", "adblock-wasm-build.mjs")).href);
+const nativeImport = new Function("specifier", "return import(specifier)") as <T>(specifier: string) => Promise<T>;
+const helpers = nativeImport<Helpers>(pathToFileURL(path.join(root, "scripts", "adblock-wasm-build.mjs")).href);
+type RustToolSource = {
+  reviewedToolLock(original: Buffer, pin: {
+    lockSha256: string; buildLockSha256: string;
+    updates: Record<string, { from: string; to: string; checksum: string }>;
+  }): string;
+};
 const source = (file: string): string => readFileSync(path.join(root, file), "utf8");
 const vendoredModule = (): Buffer => readFileSync(path.join(root, "lib/adblock-wasm/sbl_adblock_wasm_bg.wasm"));
 
@@ -238,6 +244,27 @@ test("an archive entry outside the pinned directory is refused before anything i
   for (const entry of ["tool-2/bin/run", "/tool-1/bin/run", "tool-1/../../escape", "../tool-1/x", "tool-1x/y"]) {
     assert.throws(() => assertArchiveEntries(["tool-1/", entry], "tool-1"), /outside tool-1\//, entry);
   }
+});
+
+test("the tool lock accepts only the pinned input, selected versions and exact reviewed result", async () => {
+  const { reviewedToolLock } = await nativeImport<RustToolSource>(pathToFileURL(path.join(root, "scripts", "rust-tool-source.mjs")).href);
+  const checksum = (text: string) => createHash("sha256").update(text).digest("hex");
+  const entry = (version: string, digit: string) =>
+    `[[package]]\nname = "sample"\nversion = "${version}"\nsource = "registry+https://example.com"\nchecksum = "${digit.repeat(64)}"\n`;
+  const original = entry("1.2.2", "a") + entry("2.0.0", "b");
+  const updated = entry("1.2.3", "c") + entry("2.0.0", "b");
+  const pin = {
+    lockSha256: checksum(original), buildLockSha256: checksum(updated),
+    updates: { sample: { from: "1.2.2", to: "1.2.3", checksum: "c".repeat(64) } }
+  };
+  const bytes = Buffer.from(original);
+  assert.equal(reviewedToolLock(bytes, pin), updated);
+  assert.throws(() => reviewedToolLock(Buffer.from(updated), pin), /upstream Cargo.lock/);
+  assert.throws(() => reviewedToolLock(bytes, { ...pin, updates: {} }), /build Cargo.lock/);
+  assert.throws(() => reviewedToolLock(bytes, { ...pin, updates: { unknown: pin.updates.sample } }), /Missing locked dependency/);
+  assert.throws(() => reviewedToolLock(bytes, { ...pin, updates: {
+    sample: { ...pin.updates.sample, checksum: "d".repeat(64) }
+  } }), /build Cargo.lock/);
 });
 
 test("the compiler's archives are read from one unambiguous manifest section each", async () => {

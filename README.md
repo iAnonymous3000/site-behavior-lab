@@ -35,7 +35,7 @@ enter a public URL you have permission to test. The site receives a real
 visit. Avoid sensitive URLs. Anyone with a live report link can read it for
 seven days. [How scans are handled](https://sitebehavior.org/privacy/)
 
-**From a clone**, use Node.js 26.14.0 and npm 11.21.3. Start with a published
+**From a clone**, use Node.js 26.15.0 and npm 11.21.3. Start with a published
 example. These commands install dependencies, verify a report against the
 manifest and print a summary without visiting the target.
 
@@ -244,7 +244,7 @@ Git history and earlier release archives keep the original bytes.
 
 ## Run it locally
 
-Use Node.js 26.14.0 and npm 11.21.3. After the [quick start](#quick-start),
+Use Node.js 26.15.0 and npm 11.21.3. After the [quick start](#quick-start),
 set `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` in your environment to a private
 access key and run `npm run dev`. Open <http://127.0.0.1:3000> and enter the
 key when prompted. With no key and the default cross-origin settings, other

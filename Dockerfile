@@ -6,10 +6,10 @@ ARG SITE_BEHAVIOR_LAB_VERIFIED_MEASUREMENT_CANDIDATE_PROOF=""
 # the digest, preventing the runtime image from drifting behind the scanner.
 FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579 AS playwright-base
 
-# The digest-pinned Playwright base intentionally carries its own runtime,
-# distinct from the host/Actions authoring toolchain that package.json pins.
-# Fail the image build if that immutable base ever resolves to different Node
-# or npm bytes without a reviewed epoch.
+# Upgrade the base's NodeSource package before running Node in any stage.
+# Keep the measured browser fixed. Both package hashes come from the signed
+# NodeSource 26.x indexes (docs/toolchain-epoch.md). Retire this step when a
+# qualified browser base supplies the required Node and npm versions.
 #
 # Production launches the headless shell in this base's own /ms-playwright:
 # the runner stage below is FROM playwright-base and copies only /app from the
@@ -22,18 +22,23 @@ FROM mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791c
 # revision fails here. lib/toolchain-provenance.test.ts ties the revision and
 # version to browsers.json.
 #
-# All three checks (Node/npm, bundled headless shell, and fixed apt) are one
-# step, and this stage has no other. Verifying apt and libapt-pkg6.0t64 >=
-# 2.8.4ubuntu0.1 (past CVE-2026-109518) here protects the first download in
-# both deps and runner so both stages can use bounded Acquire::Retries=3. A
-# step that changes no file still adds a layer, the same empty one each time,
-# and the container package inventory refuses an image whose rootfs lists one
-# layer twice. Every image built FROM this stage inherits its layers, so two
-# checking steps here are two copies of that layer in the runtime image. An
-# emulated build does not show it: there these commands leave Node's compile
-# cache in /tmp, so the layer is not empty, while a native build leaves nothing.
-RUN test "$(node --version)" = "v26.13.1" \
-  && test "$(npm --version)" = "11.20.0" \
+# Verify apt and libapt-pkg6.0t64 before the first apt download. The Node
+# upgrade uses no apt index. Only the package for this architecture with
+# the exact digest below may reach dpkg.
+RUN test "$(dpkg-query -W -f='${Version}' nodejs)" = "26.13.1-1nodesource1" \
+  && arch=$(dpkg --print-architecture) \
+  && case "$arch" in \
+       amd64) sha=5f68232f2f7bd82952211c8f2a7acabf983a8b288a42935eaa201d254e336855 ;; \
+       arm64) sha=7dfc7e786dcc92d59889339e77560a0be3ac8f53335a2df7e7b043d6be75c641 ;; \
+       *) exit 1 ;; \
+     esac \
+  && curl --proto '=https' --fail --silent --show-error --location --retry 3 --max-time 120 \
+       "https://deb.nodesource.com/node_26.x/pool/main/n/nodejs/nodejs_26.15.0-1nodesource1_${arch}.deb" -o /tmp/nodejs.deb \
+  && printf '%s  /tmp/nodejs.deb\n' "$sha" | sha256sum -c - \
+  && dpkg -i /tmp/nodejs.deb \
+  && rm /tmp/nodejs.deb \
+  && test "$(node --version)" = "v26.15.0" \
+  && test "$(npm --version)" = "11.21.3" \
   && set -- /ms-playwright/chromium_headless_shell-1255/*/chrome-headless-shell \
   && test "$#" -eq 1 \
   && test -x "$1" \

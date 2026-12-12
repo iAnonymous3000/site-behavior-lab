@@ -672,7 +672,7 @@ function readdirRecursive(dir: string): string[] {
  * The first version of this guard read only "Node.js X.Y.Z" and "npm X.Y.Z",
  * so "Node 24.14.1", "Node.js v24.14.1" or "npm@10.9.0" passed it. Every
  * spelling is read now. A version may name less than the pin ("Node 26",
- * "Node.js 26.14") where it agrees with the pin as far as it goes; a range
+ * "Node.js 26.15") where it agrees with the pin as far as it goes; a range
  * ("Node >= 22") is not the pin and is refused.
  */
 const TOOLCHAIN_VERSION_SPELLINGS = {
@@ -703,16 +703,16 @@ test("the README version reader sees every spelling of a Node or npm version", (
     "Use Node version 24.14.1.",
     "FROM node:24.14.1-slim",
     "Use Node >= 22.",
-    "Use Node 26.15.0."
+    "Use Node 26.14.0."
   ];
   for (const line of stale) {
-    assert.equal(versionsDisagreeingWithPin(line, "node", "26.14.0").length, 1, `the reader misses "${line}"`);
+    assert.equal(versionsDisagreeingWithPin(line, "node", "26.15.0").length, 1, `the reader misses "${line}"`);
   }
   for (const line of ["Use npm 10.9.0.", "Use npm v10.9.0.", "packageManager npm@10.9.0", "Use npm 11.22.", "Use npm ^11."]) {
     assert.equal(versionsDisagreeingWithPin(line, "npm", "11.21.3").length, 1, `the reader misses "${line}"`);
   }
-  const agreeing = "Use Node.js 26.14.0, Node 26, node v26.14 and npm 11.21.3, npm@11.21.3 or npm 11.";
-  assert.deepEqual(versionsDisagreeingWithPin(agreeing, "node", "26.14.0"), []);
+  const agreeing = "Use Node.js 26.15.0, Node 26, node v26.15 and npm 11.21.3, npm@11.21.3 or npm 11.";
+  assert.deepEqual(versionsDisagreeingWithPin(agreeing, "node", "26.15.0"), []);
   assert.deepEqual(versionsDisagreeingWithPin(agreeing, "npm", "11.21.3"), []);
   assert.equal(statedToolchainVersions(agreeing, "node").length, 3);
   assert.equal(statedToolchainVersions(agreeing, "npm").length, 3);

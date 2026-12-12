@@ -133,24 +133,19 @@ those suites ran at the candidate.
   named and the property that caught it. It writes
   nothing if a test was skipped, left todo, failed, cancelled or failed as
   expected, if a describe block was skipped, left todo or failed as a block,
-  or if a minimum was not met. The test runner counts no failure for a
-  describe block that fails as a block, and on some versions (24.14.1, the
-  pin before 26.14.0) it also exits cleanly on one. It counts a test that
-  failed as expected as passed, and exits cleanly on one on every version
-  read. Both are therefore read from its events. That reading was derived
-  on 24.14.1 and derived again on the Node this repository now pins
-  (26.14.0, darwin/arm64, 2026-12-03): compared field by field, with
-  durations and stack traces set aside, the two versions' events agree for
-  every fixture compared (all but the two that change the checkout) but in
-  two of the cases, where 26.14.0 does what 24.22.1 and 26.13.0 were
-  recorded doing, and in five fields 26.14.0 adds that the reading does not
-  read. Its tests also pass on the container image's Node: 24.22.1 until
-  the image's v1.65.0-noble base, and
-  26.13.0 from it, both of which differ from 24.14.1 in those two cases as
-  26.14.0 does. From the v1.65.1-noble base the image's Node is 26.13.1,
-  where the tests pass too (linux/arm64 only); how it exits in those two
-  cases was not read. The reading must be derived again when the pin moves. `--dry-run` judges the same run on a
-  working tree and writes nothing.
+  or if a minimum was not met. Node counts a test that failed as expected
+  as a pass. A failing describe block can leave the failure count at zero.
+  The reporter checks both outcomes in the test events.
+
+  Node 24.14.1 and 26.14.0 differed in two fixtures and five unused event
+  fields (darwin/arm64, 2026-12-03). The
+  [reporter](../scripts/formal-verification-report-lib.mjs) records the
+  differences and the earlier container checks. On 2026-12-12, all 52
+  reporter tests passed on Node 26.15.0 (darwin/arm64). The 19 fixtures
+  that leave the checkout unchanged produced 457 matching events on 26.14.0
+  and 26.15.0, excluding durations and stack traces. Exit codes and catch logs
+  also matched. Repeat this comparison when the pin moves. `--dry-run`
+  judges the same run on a working tree and writes nothing.
 - **The binding.** The carrier commits the report and its Sigstore bundle at
   `research/measurement-candidate/site-behavior-lab-formal-verification-report.json`
   and `research/measurement-candidate/formal-verification-report.bundle.json`.

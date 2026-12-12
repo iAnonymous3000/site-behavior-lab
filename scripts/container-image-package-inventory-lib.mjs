@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 export const CONTAINER_PACKAGE_INVENTORY_ARTIFACT_KIND =
   "site-behavior-container-image-package-inventory";
 export const CONTAINER_PACKAGE_INVENTORY_SCHEMA_VERSION = 1;
-export const REQUIRED_TRIVY_VERSION = "0.70.0";
+export const REQUIRED_TRIVY_VERSION = "0.77.0";
 export const REQUIRED_TRIVY_REPORT_SCHEMA_VERSION = 2;
 
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;

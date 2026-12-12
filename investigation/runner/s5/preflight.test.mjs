@@ -89,7 +89,10 @@ else if (state.missing && args.at(-1).startsWith("sbl-s4-runner:")) {
 
 test("only the pinned Linux ARM64 images and exact scanner bytes satisfy the preflight", (t) => {
   const { run, cached } = fixture(t);
-  assert.equal(run({}, 0).s5AssetsVerified, true);
+  const complete = run({}, 0);
+  assert.equal(complete.s5AssetsVerified, true);
+  assert.equal(complete.scope, "offline-fixture-only");
+  assert.match(complete.dependencyNotice, /known advisories/);
   for (const state of [{ platform: "linux/amd64" }, { digest: "sha256:" + "0".repeat(64) }]) {
     assert.equal(run(state, 1).recorderImage.status, "digest-or-platform-mismatch");
   }

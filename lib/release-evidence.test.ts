@@ -104,13 +104,9 @@ async function assertReceiptFollowingCitation(root: string): Promise<void> {
   }
 }
 
-// scripts/release-evidence.mjs is a host-only release tool: it refuses to run
-// under any runtime other than the declared repository toolchain, by design.
-// The runtime container image pins its own, different Node from the Playwright
-// base, so inside the image's `npm run check` that refusal fires before the
-// behaviors below can be reached. State that environmental precondition as an
-// explicit skip; every host lane (CI runners, release machines) runs these.
-const HOST_TOOLCHAIN_NODE = "26.14.0";
+// The evidence tool refuses other Node versions. Both CI and the image
+// build run these fixtures on the same pinned toolchain.
+const HOST_TOOLCHAIN_NODE = "26.15.0";
 const hostToolchainSkip =
   process.versions.node === HOST_TOOLCHAIN_NODE
     ? false
@@ -153,7 +149,7 @@ test("repository metadata truthfully describes the governed 0.x and exact 1.0 li
   assert.equal(lock.version, policy.version);
   assert.equal(lock.packages[""].version, policy.version);
   assert.equal(manifest.packageManager, "npm@11.21.3");
-  assert.deepEqual(manifest.engines, { node: "26.14.0", npm: "11.21.3" });
+  assert.deepEqual(manifest.engines, { node: "26.15.0", npm: "11.21.3" });
   assert.equal(lock.packages[""].packageManager, manifest.packageManager);
   assert.deepEqual(lock.packages[""].engines, manifest.engines);
   // CITATION.cff tracks the last version that actually EXISTS as a tagged,
@@ -251,7 +247,7 @@ test("repository metadata truthfully describes the governed 0.x and exact 1.0 li
   assert.match(releaseGuide, /Pages still declared `NODE_VERSION=22`[\s\S]*Node `24\.14\.1` with npm `11\.11\.0`/);
   assert.match(
     releaseGuide,
-    /Playwright base[\s\S]*Node 26\.13\.1 with npm 11\.20\.0[\s\S]*intentionally distinct/
+    /Playwright base[\s\S]*NodeSource package to Node 26\.15\.0 with npm 11\.21\.3[\s\S]*absence of npm/
   );
   assert.match(releaseGuide, /Preview deployments[\s\S]*remained public by default/);
   assert.match(
@@ -290,7 +286,7 @@ test("container and CI source contracts preserve exact-SHA evidence after the re
   assert.match(dockerfile, /org\.opencontainers\.image\.licenses="AGPL-3\.0-or-later"/);
   assert.match(
     dockerfile,
-    /RUN test "\$\(node --version\)" = "v26\.13\.1" \\\n\s+&& test "\$\(npm --version\)" = "11\.20\.0"/
+    /&& test "\$\(node --version\)" = "v26\.15\.0" \\\n\s+&& test "\$\(npm --version\)" = "11\.21\.3"/
   );
 
   const app = workflow.slice(workflow.indexOf("\n  pages:"), workflow.indexOf("\n  smoke:"));
@@ -330,7 +326,7 @@ test("static evidence is deterministic and changes on artifact tampering", { ski
 
   const receipt = JSON.parse(firstBytes);
   assert.equal(receipt.source.commit, fixture.commit);
-  assert.equal(receipt.source.requiredNode, "26.14.0");
+  assert.equal(receipt.source.requiredNode, "26.15.0");
   assert.equal(receipt.source.requiredNpm, "11.21.3");
   assert.equal(["development", "released"].includes(receipt.release.status), true);
   assert.equal(receipt.artifacts[0].name, "static-pages");
@@ -448,7 +444,7 @@ if (process.env.FIXTURE_DOCKER_LOG) fs.appendFileSync(process.env.FIXTURE_DOCKER
 if (args[0] === "run") {
   const entrypoint = args.find((value) => value.startsWith("--entrypoint="));
   if (entrypoint === "--entrypoint=node") {
-    process.stdout.write((process.env.FIXTURE_CONTAINER_NODE || "v26.13.1") + "\\n");
+    process.stdout.write((process.env.FIXTURE_CONTAINER_NODE || "v26.15.0") + "\\n");
     process.exit(0);
   }
   if (entrypoint === "--entrypoint=npm") {
@@ -507,7 +503,7 @@ process.stdout.write(JSON.stringify([{
     rootfsLayers: [layer],
     sourceCommit: fixture.commit,
     runtime: {
-      node: "26.13.1",
+      node: "26.15.0",
       npm: "absent",
       probeIsolation: {
         pull: "never",
@@ -557,16 +553,16 @@ process.stdout.write(JSON.stringify([{
     {
       DOCKER_BIN: docker,
       FIXTURE_COMMIT: fixture.commit,
-      FIXTURE_CONTAINER_NODE: "v24.19.0"
+      FIXTURE_CONTAINER_NODE: "v26.13.1"
     }
   );
   assert.notEqual(wrongRuntime.status, 0);
-  assert.match(wrongRuntime.stderr, /requires node 26\.13\.1, not v24\.19\.0/);
+  assert.match(wrongRuntime.stderr, /requires node 26\.15\.0, not v26\.13\.1/);
 
   // A runtime image that ships ANY answering package manager is rejected,
   // including one at the base's own pinned version: the contract is absence,
   // not a version.
-  for (const presentNpm of ["11.20.0", "11.17.0"]) {
+  for (const presentNpm of ["11.21.3", "11.20.0"]) {
     const npmPresent = runEvidence(
       fixture.root,
       ["--container-image", "site-behavior-lab:smoke"],
@@ -675,7 +671,7 @@ const commit = process.env.FIXTURE_COMMIT;
 const args = process.argv.slice(2);
 if (args[0] === "run") {
   const entrypoint = args.find((value) => value.startsWith("--entrypoint="));
-  if (entrypoint === "--entrypoint=node") process.stdout.write("v26.13.1\\n");
+  if (entrypoint === "--entrypoint=node") process.stdout.write("v26.15.0\\n");
   else if (entrypoint === "--entrypoint=npm") {
     // Docker's own not-found answer. A bare 127 with no stderr is now treated
     // as inconclusive, because "absent" is an attested supply-chain claim and
@@ -790,7 +786,7 @@ async function makeFixture(
       version: options.packageVersion ?? "0.1.0",
       private: true,
       packageManager: "npm@11.21.3",
-      engines: { node: "26.14.0", npm: "11.21.3" },
+      engines: { node: "26.15.0", npm: "11.21.3" },
       repository: { type: "git", url: "git+https://github.com/iAnonymous3000/site-behavior-lab.git" }
     })}\n`
   );
@@ -804,7 +800,7 @@ async function makeFixture(
         "": {
           version: options.packageVersion ?? "0.1.0",
           packageManager: "npm@11.21.3",
-          engines: { node: "26.14.0", npm: "11.21.3" }
+          engines: { node: "26.15.0", npm: "11.21.3" }
         }
       }
     })}\n`

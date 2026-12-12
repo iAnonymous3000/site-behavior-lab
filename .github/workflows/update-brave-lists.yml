@@ -82,12 +82,12 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: npm
 
       - name: Verify pinned Node and npm
         run: |
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       - name: Install dependencies
@@ -460,12 +460,12 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
+          node-version: 26.15.0
           cache: npm
 
       - name: Verify pinned Node and npm
         run: |
-          test "$(node --version)" = "v26.14.0"
+          test "$(node --version)" = "v26.15.0"
           test "$(npm --version)" = "11.21.3"
 
       - name: Install integrity-checked package metadata

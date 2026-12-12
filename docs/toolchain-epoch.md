@@ -121,11 +121,56 @@ The contract binds `build-pins.json` as an input, so regenerate the contract (`-
 
 Treat any generated artifact, lockfile, disclosed version, Docker pin, or methodology guard that does not move together as a failed epoch.
 
-That includes `CONTAINER_IMAGE_PACKAGE_REVIEWS.json`. A new base image can change the OS packages the runtime image ships. The ledger keys each package by name, upstream version and architecture, and each row's evidence digest covers the source package and Trivy's detected licenses, so main CI's container package-evidence gate fails, and blocks publication of the tested image, until the ledger matches any change in those. It does not see a Debian-revision-only update (the 2026-09 base moved dozens, among them glibc and OpenSSL security revisions); CI's image vulnerability scan still catches a HIGH or CRITICAL finding in one. Sync the ledger in the candidate before the staging deploy, so the staged commit is the commit CI promotes: scan a `linux/amd64` image built from the commit before the sync commit with Trivy v0.70.0 exactly as CI does (license scanner, OS package types, every package), then run the inventory and review-sync producers described in [supply-chain assurance](./supply-chain-assurance.md). Either image works: the full deployable image, or a runner-stage stand-in: the candidate Dockerfile's runner stage built `FROM` the pinned base digest directly (skipping the base stage's Node and npm version assertion), with the same labels, environment and purge step, without the `COPY --from=build` lines, and with a `mkdir -p /app/.next` before the `chown` step, which otherwise fails without the copied `.next` directory. Application files cannot change an OS-package inventory, because the scan is limited to OS package types and the inventory producer rejects any non-OS package result. CI re-derives the inventory from the exact deployable image and checks it against the committed ledger. Never derive or edit a row by hand or from `dpkg-query`.
+Sync `CONTAINER_IMAGE_PACKAGE_REVIEWS.json` before deploying a staging candidate.
+The ledger keys each OS package by name, upstream version and architecture.
+Each evidence digest covers the source package and detected licenses. The
+ledger does not detect Debian revision changes alone. CI independently
+checks the exact image for vulnerabilities and blocks publication on a
+stale package ledger.
 
-The image's two package steps, the `deps` stage's `unzip` install and the `runner-base` stage's pinned security-upgrade step, read Ubuntu's archive from Ubuntu's snapshot service as it stood at one fixed time, which the Dockerfile names in both as `https://snapshot.ubuntu.com/ubuntu/YYYYMMDDTHHMMSSZ/`. A pocket of the live archive lists only the newest version of each package, so an exact pin against a live mirror fails with "Version not found" from the day a newer version is published, and a released tag can then never be built again. The snapshot keeps the superseded version installable. The exact pins and the `runner-base` stage's installed-version checks stay as a check on what the snapshot holds. Each step rewrites every `URIs` line of the base's `/etc/apt/sources.list.d/ubuntu.sources`, the security pocket's among them, rejects any remaining plain `http://` source, passes `-o APT::Update::Error-Mode=any`, and fails the build unless the security pocket's index came from the snapshot service and no index came from another `ubuntu.com` host. Because `playwright-base`'s single checking `RUN` verifies that `apt` and `libapt-pkg6.0t64` are installed at `2.8.4ubuntu0.1` or newer (past CVE-2026-109518) before either stage downloads packages, both `deps` and `runner-base` use bounded `Acquire::Retries=3` instead of `0`. Hosted CI caches `runner-base` under its own cache scope (`scanner-runner-base-amd64-v1`) alongside `deps` (`scanner-amd64-v1`).
+1. Build the `linux/amd64` image from the clean commit before the ledger
+   sync. For a local OS-only inventory you can build a smaller image. Keep
+   the complete `playwright-base`, `runner-base` and `runner` stages, including
+   the NodeSource upgrade, labels, environment and purge step. Omit the
+   `COPY --from=build` lines and create `/app/.next` before `chown`.
+2. Scan the image with Trivy v0.77.0 using the CI license scanner, OS
+   package types and every package. The inventory producer rejects non-OS
+   package results. The smaller image cannot provide deployment evidence.
+3. Run the inventory and review-sync producers in
+   [supply-chain assurance](./supply-chain-assurance.md). Never derive or edit
+   a row by hand or from `dpkg-query`. CI repeats the inventory on the exact
+   deployable image and compares it with the committed ledger.
 
-Move the time in an epoch that moves the base digest or a pin, and leave it otherwise. Choose it by these rules:
+### NodeSource and Ubuntu packages
+
+The pinned Playwright image includes Node 26.13.1. To take the
+[Node 26.15.0 security fixes](https://nodejs.org/en/blog/release/v26.15.0)
+without changing the measured browser, `playwright-base` upgrades the
+existing NodeSource package before running Node. Each architecture has its
+own SHA-256 pin. On December 12, 2026 the amd64 and arm64 packages both
+matched their signed indexes and contained npm 11.21.3. The runner removes
+global package managers after the upgrade.
+
+To renew the pins, verify the NodeSource
+[InRelease signature](https://deb.nodesource.com/node_26.x/dists/nodistro/InRelease)
+against the reviewed signing key (`6F71F525282841EEDAF851B42F59B5F99B1BE0B4`).
+Check the SHA-256 of each `main/binary-<arch>/Packages` index against the
+signed release, then each downloaded package against its index. Keep the
+versioned HTTPS URL and digest checks before `dpkg`. Remove the upgrade
+when a qualified Playwright base provides the required Node and npm versions.
+
+The two apt steps install `unzip` in `deps` and upgrade pinned packages in
+`runner-base`. Both read Ubuntu's archive from a single fixed
+`https://snapshot.ubuntu.com/ubuntu/YYYYMMDDTHHMMSSZ/` snapshot. Live
+mirrors can drop older versions. Both steps rewrite every Ubuntu source
+to HTTPS, reject any remaining plain HTTP source, require
+`APT::Update::Error-Mode=any` and verify the downloaded index origins.
+Before either step runs, `playwright-base` checks that `apt` and
+`libapt-pkg6.0t64` are at least `2.8.4ubuntu0.1` (past CVE-2026-109518).
+That permits bounded `Acquire::Retries=3`. Hosted CI caches `runner-base`
+under `scanner-runner-base-amd64-v2` and `deps` under `scanner-amd64-v2`.
+
+Move the Ubuntu snapshot time when the base digest or an Ubuntu package pin changes. Leave it fixed for a NodeSource-only update. Choose it by these rules:
 
 - It is a UTC time in the past, written `YYYYMMDDTHHMMSSZ`. Use 00:00:00 of the day the epoch's base digest or pin is verified, and keep the same time wherever the Dockerfile names the snapshot.
 - It is not earlier than the base image was created, so no package the base ships is newer than the snapshot lists.
