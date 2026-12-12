@@ -657,17 +657,22 @@ for (const [name, id, minimums, reasons, onAnotherNode] of [
     eachAmongThem
   ],
   [
-    // Four tests "pass" by node's count. Two of them threw.
+    // Four tests "pass" by node's count. Two of them threw. The lane must
+    // refuse the file and the report must still explain the individual loss.
     "a test and a subtest that failed as expected, which node counts as passed",
     "lib/fv-expected-failure.test.ts",
     [2, 0],
-    ['lib/fv-expected-failure.test.ts: 2 tests failed as expected, which is no pass, the first by name "a property that is violated, marked as expected to fail"']
+    [
+      "lib/fv-expected-failure.test.ts: its run did not pass",
+      'lib/fv-expected-failure.test.ts: 2 tests failed as expected, which is no pass, the first by name "a property that is violated, marked as expected to fail"'
+    ]
   ],
   [
     "a test that failed as expected counted toward its minimum",
     "lib/fv-expected-failure.test.ts",
     [3, 0],
     [
+      "lib/fv-expected-failure.test.ts: its run did not pass",
       'lib/fv-expected-failure.test.ts: 2 tests failed as expected, which is no pass, the first by name "a property that is violated, marked as expected to fail"',
       "lib/fv-expected-failure.test.ts: 2 tests passed, below its pinned minimum of 3"
     ]
@@ -687,7 +692,11 @@ for (const [name, id, minimums, reasons, onAnotherNode] of [
     "a todo describe block with no test in it, which moves none of node's counts",
     "lib/fv-todo-empty-block.test.ts",
     [1, 0],
-    ['lib/fv-todo-empty-block.test.ts: describe block "a block with nothing in it yet" is left todo', "lib/fv-todo-empty-block.test.ts: 1 describe block left todo"]
+    [
+      "lib/fv-todo-empty-block.test.ts: its run did not pass",
+      'lib/fv-todo-empty-block.test.ts: describe block "a block with nothing in it yet" is left todo',
+      "lib/fv-todo-empty-block.test.ts: 1 describe block left todo"
+    ]
   ],
   [
     // Not a test of the file, and in none of the file's counts: listed as one, it would
