@@ -1,12 +1,20 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Server } from "node:http";
 import { HANDLER_ORIGIN } from "../core/case-container";
 import { liveAttemptRows, type LiveOutput } from "../core/live-attempt";
-import { CASES_BINDING, CREATE_PLAN, hostWorld, OBJECTS_BINDING } from "./case-host-fixture";
+import { CASES_BINDING, CREATE_FIELDS, CREATE_PLAN, hostWorld, OBJECTS_BINDING } from "./case-host-fixture";
+import { canonicalBytes } from "../core/canonical-json";
+import { actorsFor, ATTEMPT_IDS, IDENTITY_ALDER, logEvent, risingClock, runScript } from "./case-fixture";
+import { verifiedOwnerActor } from "./log-fixture";
+import { NOW_MS } from "./token-fixture";
+import { memoryStores } from "./memory-log-store";
+import { attemptPlanBytes } from "../core/attempt-plan";
+import { putEvidence } from "../core/case-log";
+import { runCommand } from "../core/case-store";
 import { RUNNER_CALL_CAPS, RUNNER_CALL_HEADER, RUNNER_CASE_HEADER, RUNNER_DIGEST_HEADER, RUNNER_TOKEN_HEADER, runnerHandler } from "../core/runner-handler";
-import { decodeEvent } from "../core/case-events";
+import { configurationKey, decodeEvent } from "../core/case-events";
 import { CLEANUP_EVENT_TYPES, MAX_RUNNER_OBJECTS_PER_ATTEMPT, MAX_RUNNER_OBJECT_BYTES_PER_ATTEMPT, RUNNER_EVENT_TYPES } from "../core/case-runner";
 import path from "node:path";
 import { test } from "node:test";
@@ -274,6 +282,11 @@ const checkProductionEntry = (readFile: Read = read) => {
 
 test("the production entry's import graph and text name no ForTests option and no stand-in (G-6, answer 4, test 15)", async () => {
   checkProductionEntry();
+  const entry = read(`${S5}/entry-production.mjs`);
+  const afterLaunch = entry.indexOf("const { plan, handlerOrigin }");
+  assert.ok(afterLaunch > 0);
+  assert.ok(entry.includes('readLaunchFile("/run/sbl/plan.json", process.env, build)'));
+  assert.doesNotMatch(entry.slice(afterLaunch), /console\.|process\.std(?:out|err)/);
   const plant = (target: string, line: string): Read => (file) => (file === target ? `${line}\n${read(file)}` : read(file));
   await assertCaughtBy("the shared core setting a test option", PRODUCTION_CLEAN, () => checkProductionEntry(plant(`${S5}/runner/core.mjs`, "const o = { connectProxyUpstreamForTests: () => null };")));
   await assertCaughtBy("the shared core importing the stand-in", PRODUCTION_CLEAN, () => checkProductionEntry(plant(`${S5}/runner/core.mjs`, 'import { startStandIn } from "../fixture/standin.mjs";')));
@@ -573,10 +586,32 @@ function recordedOutputs(slot: CaptureSlot, caseId: string, attemptId: string): 
   return outputs;
 }
 
-test("an exploratory baseline and instrumented capture reach the private viewer with exact bytes and timing limits", { timeout: 180_000 }, async (t) => {
-  const world = await hostWorld("investigation/test/workerd-case-host-entry.ts", "workerd-case-host-entry.js", { bindings: { TEST_CONTAINER: "1" } });
+// Test deployment only. The image and build identifiers here are synthetic.
+const configuration = {
+  ...IDENTITY_ALDER, reaRelease: RECORDER_6_8_0.release,
+  reaIntegrity: "sha512-" + Buffer.from(RECORDER_6_8_0.integrity.slice(7), "hex").toString("base64")
+};
+const caseFields = CREATE_FIELDS.map(([name, value]) => [
+  name, name === "rea-release" ? configuration.reaRelease : name === "rea-integrity" ? configuration.reaIntegrity : value
+] as const);
+const pins = { configuration, targetUrl: "https://capture.invalid/control.html", identityDigest: "f1".repeat(32) };
+const testBindings = { TEST_CONTAINER: "1", TEST_LAUNCH_PINS: JSON.stringify(pins) };
+const ownerPlan = (caseId: string) => ({
+  version: 1, caseId, configurationDigest: createHash("sha256").update(configurationKey(configuration)).digest("hex"),
+  url: pins.targetUrl, device: "desktop", gpcEnabled: false, consentMode: "observe", observeMs: 5000, visitDeadlineMs: 240000
+});
+const canonicalText = (value: unknown) => new TextDecoder().decode(canonicalBytes(value)!);
+const loadLaunch = () => require(path.join(ROOT, S5, "runner/launch.mjs")) as {
+  readLaunchFile(file: string, env: unknown, build: unknown): { handlerOrigin: string; plan: { caseId: string; attemptId: string; slot: string; identity: string } } | null;
+  MAX_LAUNCH_BYTES: number;
+};
+
+test("offline handoff and persistence replay bring both exploratory arms to the private viewer with exact bytes and timing limits", { timeout: 180_000 }, async (t) => {
+  const world = await hostWorld("investigation/test/workerd-case-host-entry.ts", "workerd-case-host-entry.js", { bindings: testBindings });
   t.after(() => world.dispose());
-  const caseId = await world.create();
+  const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "sbl-staging-")));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const caseId = await world.create(caseFields);
   const root = `/cases/${caseId}`;
   const open = async () => {
     const { answer } = await world.direct(CASES_BINDING, caseId, { call: "open", caseId, assertion: world.ownerToken });
@@ -584,7 +619,7 @@ test("an exploratory baseline and instrumented capture reach the private viewer 
     return answer.case as {
       head: string;
       state: {
-        machine: { attempts: { slot: string; attemptId: string; configuration: string; phase: string; cleanup: string }[]; closedBy: string };
+        machine: { attempts: { slot: string; attemptId: string; configuration: string; phase: string; cleanup: string }[]; closedBy: string; controlMet: boolean; exploratory: boolean };
         record: { rows: { id: string; digest: string; limits: string[] }[] };
       };
     };
@@ -593,15 +628,58 @@ test("an exploratory baseline and instrumented capture reach the private viewer 
     const response = await world.send(root + route, { fields: [["head", (await open()).head], ...fields] });
     assert.equal(response.status, 303, route);
   };
-  await command("/plan/freeze", [["plan", "Offline storage and viewer check"]]);
+  await command("/plan/freeze", [["plan", canonicalText(ownerPlan(caseId))]]);
+  const stage = async (head: string) => (await world.direct(CASES_BINDING, caseId, { call: "test-stage-plan", head })).answer;
+  assert.deepEqual(await stage((await open()).head), { ok: false });
   const bucket = await world.miniflare.getR2Bucket(OBJECTS_BINDING);
-  const client = loadHandlerClient().handlerClient(HANDLER_ORIGIN);
   for (const slot of ["B1", "I1"] as const) {
     if (slot === "I1") await command("/baseline-rule", [["result", "met"]]);
     await command("/exception", [["slot", slot], ["reason", "Offline replay with no control run"]]);
+    const before = await open();
     await command(`/attempts/${slot}/start`);
-    const attempt = (await open()).state.machine.attempts.find((a) => a.slot === slot)!;
+    const started = await open();
+    const attempt = started.state.machine.attempts.find((a) => a.slot === slot)!;
     const { attemptId } = attempt;
+    assert.equal(started.state.machine.controlMet, false);
+    assert.equal(started.state.machine.exploratory, true);
+    assert.deepEqual(await stage(before.head), { ok: false });
+    const staged = await stage(started.head);
+    assert.equal(staged.ok, true);
+    assert.equal(typeof staged.file, "string");
+    const file = path.join(directory, slot);
+    writeFileSync(file, String(staged.file), { mode: 0o400, flag: "wx" });
+    const { answer } = await world.direct(CASES_BINDING, caseId, { call: "test-container-calls" });
+    const starts = (answer as unknown as { call: string; detail: { enableInternet: boolean; env: object } }[]).filter(row => row.call === "start");
+    const { env, enableInternet } = starts.at(-1)!.detail;
+    assert.equal(enableInternet, false);
+    assert.equal(JSON.stringify(answer).includes(pins.targetUrl), false);
+    const build = { identityDigest: pins.identityDigest, buildCommit: configuration.commit, recorderRelease: configuration.reaRelease };
+    const { readLaunchFile } = loadLaunch();
+    // Compare the exact launch consumed, without reopening the path.
+    // Read-only mode alone cannot authenticate the supervisor's bytes.
+    const verifiedLaunch = (name: string) => {
+      const launch = readLaunchFile(name, env, build);
+      if (!launch) return null;
+      const consumed = canonicalText({ buildCommit: build.buildCommit, plan: launch.plan });
+      return createHash("sha256").update(consumed).digest("hex") === staged.digest ? launch : null;
+    };
+    const altered = JSON.parse(String(staged.file));
+    altered.plan.payload.gpcEnabled = true;
+    const substitute = file + "-altered";
+    writeFileSync(substitute, canonicalText(altered), { mode: 0o400, flag: "wx" });
+    assert.ok(readLaunchFile(substitute, env, build), "the replacement has valid syntax and start identifiers");
+    assert.equal(verifiedLaunch(substitute), null);
+    const accepted = verifiedLaunch(file);
+    assert.ok(accepted);
+    assert.deepEqual(accepted, {
+      handlerOrigin: HANDLER_ORIGIN,
+      plan: {
+        caseId, slot, attemptId, identity: pins.identityDigest, arm: slot === "B1" ? "baseline" : "instrumented",
+        origin: "https://capture.invalid", observeMs: 5000, visitDeadlineMs: 240000,
+        payload: { url: pins.targetUrl, device: "desktop", gpcEnabled: false, consentMode: "observe" }
+      }
+    });
+    if (slot === "I1") assert.equal(readLaunchFile(path.join(directory, "B1"), env, build), null);
     const intercept = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
       assert.equal(url, HANDLER_ORIGIN + "/");
       // The test container forwards these JSON bytes through the binding registered by this start.
@@ -614,28 +692,31 @@ test("an exploratory baseline and instrumented capture reach the private viewer 
       });
       return Response.json(answer.answer, { status: Number(answer.status) });
     });
-    const handed = await client.token(caseId, attemptId);
+    const { plan } = accepted;
+    assert.ok(plan.slot === "B1" || plan.slot === "I1");
+    const client = loadHandlerClient().handlerClient(accepted.handlerOrigin);
+    const handed = await client.token(plan.caseId, plan.attemptId);
     assert.ok(handed.ok && handed.token && handed.head, handed.refusal);
     const token = handed.token;
     let head = handed.head;
     const write = async (event: unknown) => {
-      const answer = await client.write(caseId, token, head, event);
+      const answer = await client.write(plan.caseId, token, head, event);
       assert.ok(answer.ok && answer.head, answer.refusal);
       head = answer.head;
     };
     const store = async (bytes: Uint8Array) => {
-      const answer = await client.object(caseId, token, bytes);
+      const answer = await client.object(plan.caseId, token, bytes);
       assert.ok(answer.ok && answer.digest, answer.refusal);
       return answer.digest;
     };
-    await write({ type: "capture-began", data: { slot } });
-    const identity = createHash("sha256").update(attempt.configuration).digest("hex");
-    await write({ type: "source-recorded", data: { slot, commit: CREATE_PLAN.configuration.commit, identity } });
-    const outputs = recordedOutputs(slot, caseId, attemptId);
-    const result = await loadPersistence().recordCapture({ slot, outputs, liveAttemptRows, write, store });
+    await write({ type: "capture-began", data: { slot: plan.slot } });
+    assert.deepEqual(await stage(head), { ok: false });
+    await write({ type: "source-recorded", data: { slot: plan.slot, commit: build.buildCommit, identity: plan.identity } });
+    const outputs = recordedOutputs(plan.slot, plan.caseId, plan.attemptId);
+    const result = await loadPersistence().recordCapture({ slot: plan.slot, outputs, liveAttemptRows, write, store });
     assert.equal(result.outcome, "usable");
     assert.equal(result.objects.length, outputs.length);
-    await write({ type: "cleanup-confirmed", data: { slot } });
+    await write({ type: "cleanup-confirmed", data: { slot: plan.slot } });
     intercept.mock.restore();
     const { state } = await open();
     const closed = state.machine.attempts.find((a) => a.slot === slot)!;
@@ -744,4 +825,97 @@ test("the private scanner uses the repository browser, revision and exact locked
       assert.equal(lock[key][field], pinned[field], key + " " + field);
     }
   }
+});
+
+test("the runner refuses substituted, linked, writable or noncanonical plan files", (t) => {
+  const { readLaunchFile, MAX_LAUNCH_BYTES } = loadLaunch();
+  const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "sbl-plan-")));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "plan.json");
+  const env = { SBL_CASE_ID: wireProps.caseId, SBL_SLOT: wireProps.slot, SBL_HANDLER_ORIGIN: HANDLER_ORIGIN, SBL_ATTEMPT_ID: wireProps.attemptId };
+  const build = { buildCommit: configuration.commit, identityDigest: pins.identityDigest, recorderRelease: "6.8.0" };
+  const payload = { url: pins.targetUrl, gpcEnabled: true, device: "mobile", consentMode: "reject-all" };
+  const plan = { ...wireProps, origin: "https://capture.invalid", arm: "instrumented", payload, identity: pins.identityDigest, observeMs: 5000, visitDeadlineMs: 240000 };
+  const wrapper = { buildCommit: build.buildCommit, plan };
+  const text = canonicalText(wrapper);
+  assert.equal(readLaunchFile(file, env, build), null);
+  assert.equal(readLaunchFile(directory, env, build), null);
+  writeFileSync(file, text, { mode: 0o600, flag: "wx" });
+  assert.equal(readLaunchFile(file, env, build), null);
+  chmodSync(file, 0o444);
+  assert.deepEqual(readLaunchFile(file, env, build), { handlerOrigin: HANDLER_ORIGIN, plan });
+  assert.equal(readLaunchFile(file, env, { ...build, buildCommit: "e".repeat(40) }), null);
+  assert.equal(readLaunchFile(file, env, { ...build, identityDigest: "e".repeat(64) }), null);
+  const link = path.join(directory, "alias");
+  symlinkSync(file, link);
+  assert.equal(readLaunchFile(link, env, build), null);
+  linkSync(file, path.join(directory, "other"));
+  assert.equal(readLaunchFile(file, env, build), null);
+  const invalid = [
+    text + "\n", canonicalText(plan), canonicalText({ ...wrapper, token: wireToken }),
+    '{"buildCommit":"' + build.buildCommit + '",' + text.slice(1),
+    " ".repeat(MAX_LAUNCH_BYTES + 1), Buffer.from([255, 254]),
+    ...["http://capture.invalid/", "https://capture.invalid./", "https://capture.invalid:443/",
+      pins.targetUrl + "?", pins.targetUrl + "#", "https://child.case-handler.internal/"].map(url =>
+      canonicalText({ ...wrapper, plan: { ...plan, origin: new URL(url).origin, payload: { ...payload, url } } }))
+  ];
+  for (const [index, content] of invalid.entries()) {
+    const bad = path.join(directory, String(index));
+    writeFileSync(bad, content, { mode: 0o400, flag: "wx" });
+    assert.equal(readLaunchFile(bad, env, build), null, String(index));
+  }
+});
+
+test("only the owner's exact, current case and independently pinned target can produce a plan file", async () => {
+  const owner = await verifiedOwnerActor();
+  const start = { caseId: wireProps.caseId, slot: "B1", attemptId: ATTEMPT_IDS.B1 } as const;
+  const now = risingClock(NOW_MS);
+  const scenario = ownerPlan(start.caseId);
+  const prepare = async (text: string, caseId = start.caseId) => {
+    const stores = memoryStores();
+    const saved = await putEvidence(stores, new TextEncoder().encode(text));
+    assert.ok(saved.ok);
+    const { last } = await runScript({ stores, caseId, actorOf: actorsFor(owner), now, commands: [
+      { as: "owner", event: logEvent("case-planned", { configuration, slots: [{ slot: start.slot, attemptId: start.attemptId }] }) },
+      { as: "owner", event: logEvent("plan-frozen", { planDigest: saved.digest }) },
+      { as: "owner", event: logEvent("exception-recorded", { slot: start.slot, reason: "Offline test" }) },
+      { as: "owner", event: logEvent("attempt-started", { slot: start.slot }) }
+    ] });
+    return { stores, last, digest: saved.digest };
+  };
+  const text = canonicalText(scenario);
+  for (const invalid of [
+    "Owner notes", text + "\n", '{"version":1,' + text.slice(1),
+    ...[{ version: 2 }, { caseId: "5".repeat(32) }, { configurationDigest: wireHead },
+      { url: "https://other.invalid/" }, { device: "unknown" }, { gpcEnabled: "false" },
+      { consentMode: "default" }, { observeMs: 0 }, { observeMs: scenario.visitDeadlineMs },
+      { visitDeadlineMs: 900000 }, { slot: "B1" }, { token: wireToken }, { publicUrlAlreadyVerified: true }
+    ].map(change => canonicalText({ ...scenario, ...change }))
+  ]) {
+    const { stores, last } = await prepare(invalid);
+    assert.equal(await attemptPlanBytes(stores, start, last.head, pins), null);
+  }
+  const { stores, last } = await prepare(text);
+  assert.ok(await attemptPlanBytes(stores, start, last.head, pins));
+  for (const change of [{ attemptId: ATTEMPT_IDS.B2 }, { slot: "I1" as const }, { caseId: "5".repeat(32) }]) {
+    assert.equal(await attemptPlanBytes(stores, { ...start, ...change }, last.head, pins), null);
+  }
+  for (const change of [
+    { targetUrl: "https://other.invalid/" }, { identityDigest: "none" },
+    { configuration: { ...configuration, runnerImage: "sha256:" + "2".repeat(64) } }
+  ]) assert.equal(await attemptPlanBytes(stores, start, last.head, { ...pins, ...change }), null);
+  const read = stores.head.read.bind(stores.head);
+  let calls = 0;
+  stores.head.read = async () => ++calls === 1 ? last.head : wireHead;
+  assert.equal(await attemptPlanBytes(stores, start, last.head, pins), null);
+  stores.head.read = read;
+  const cancelled = await runCommand(stores, last, { actor: owner, now, event: logEvent("case-cancelled") });
+  assert.ok(cancelled.ok);
+  assert.equal(await attemptPlanBytes(stores, start, cancelled.case.head, pins), null);
+  const zero = "0".repeat(32);
+  const emptyId = await prepare(canonicalText(ownerPlan(zero)), zero);
+  assert.equal(await attemptPlanBytes(emptyId.stores, { ...start, caseId: zero }, emptyId.last.head, pins), null);
+  const damaged = await prepare(text);
+  damaged.stores.evidence.objects.set(damaged.digest, new TextEncoder().encode(text + " "));
+  assert.equal(await attemptPlanBytes(damaged.stores, start, damaged.last.head, pins), null);
 });

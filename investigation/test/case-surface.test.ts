@@ -7,6 +7,7 @@ import ts from "@typescript/typescript6";
 import { assertCaughtBy, holds, loadVariant, type SourceEdit } from "../../lib/finite-check";
 import type { Actor } from "../core/actor";
 import * as aggregates from "../core/aggregates";
+import * as attemptPlan from "../core/attempt-plan";
 import { aggregate, evidenceForAttempt } from "../core/aggregates";
 import * as canonicalJson from "../core/canonical-json";
 import * as caseEvents from "../core/case-events";
@@ -62,6 +63,7 @@ const CORE = "investigation/core";
 const TEST = "investigation/test";
 
 const EXPORTS: Readonly<Record<string, readonly string[]>> = {
+  "attempt-plan.ts": ["attemptPlanBytes"],
   "aggregates.ts": ["SPLIT_KEYS", "aggregate", "aggregateRowsOf", "evidenceForAttempt", "limitsOfReading"],
   "canonical-json.ts": ["MAX_CANONICAL_DEPTH", "bytesEqual", "canonicalBytes", "hasExactly", "parseCanonical", "sha256Hex"],
   "case-log.ts": ["GENESIS_HEAD", "MAX_ENTRY_BYTES", "MAX_EVIDENCE_BYTES", "MAX_HEAD_CHARS", "appendCommand", "checkFirstEntry", "createLog", "isCaseId", "isDigest", "openLog", "putEvidence", "readEvidence", "verifyAgainstSavedHead"],
@@ -95,6 +97,7 @@ const EXPORTS: Readonly<Record<string, readonly string[]>> = {
 };
 
 const MODULES: Readonly<Record<string, object>> = {
+  "attempt-plan.ts": attemptPlan,
   "aggregates.ts": aggregates,
   "canonical-json.ts": canonicalJson,
   "case-log.ts": caseLog,
@@ -679,7 +682,7 @@ const S4_TESTS = ["recorder-shapes-6-8-0.test.ts", "runner-boundaries.test.ts"];
 const S5D_TESTS = ["live-attempt.test.ts"];
 
 /** S5e's, a case object starting and stopping its runner's container, and the handler its runner calls. */
-const S5E_TESTS = ["case-container-workerd.test.ts", "runner-handler.test.ts"];
+const S5E_TESTS = ["case-container-workerd.test.ts", "runner-handler.test.ts", "control-replay.ts", "disposable-purge.ts"];
 
 test("the lists of new test files are every test file W2, W3, F5, W4, S1, S2, S4, S5b, S5d and S5e added beside the ones before them", () => {
   const earlier = ["access-token.test.ts", "actor.test.ts", "canonical-json.test.ts", "case-log-walk.test.ts", "case-log-workerd.test.ts", "case-log.test.ts", "deployment-config.test.ts", "fs-kill-child.ts", "fs-log-store-kill.test.ts", "fs-log-store.test.ts", "log-fixture.ts", "memory-log-store.ts", "token-fixture.ts", "workerd-case-log-entry.ts", "workspace-boundaries.test.ts", "workspace-config.test.ts", "workspace-gate.test.ts"];

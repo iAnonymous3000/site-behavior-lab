@@ -1,0 +1,195 @@
+#!/usr/bin/env node
+// Independent snapshot, never an attestation or a scan. Run with Node 26:
+// node scripts/check-production-health.mjs
+// 0 all checks passed, 1 observed failure, 2 pending or insufficient evidence.
+// GitHub metadata measures delivery and outcome, not execution of individual
+// probes. A green workflow may defer deep checks while production rolls out.
+import { readResponseJsonWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
+import { REPOSITORY } from "./production-ci-lib.mjs";
+import {
+  DURABLE_SOAK_DEEP_RUN_NAME as DEEP,
+  DURABLE_SOAK_SHALLOW_RUN_NAME as SHALLOW,
+  DURABLE_SOAK_HEALTH_WORKFLOW as WORKFLOW,
+  DURABLE_SOAK_MAXIMUM_GAP_MINUTES as DEEP_MINUTES
+} from "./durable-soak-ledger-lib.mjs";
+
+const minute = 60_000;
+const github = `https://api.github.com/repos/${REPOSITORY}`;
+const workflow = `${github}/actions/workflows/production-health.yml`;
+const scanner = "https://scan.sitebehavior.org";
+const sha = value => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
+const id = value => Number.isSafeInteger(value) && value > 0;
+function instant(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value)) return NaN;
+  const ms = Date.parse(value);
+  const canonical = value.length === 20 ? value.slice(0, -1) + ".000Z" : value;
+  return Number.isFinite(ms) && new Date(ms).toISOString() === canonical ? ms : NaN;
+}
+const unverified = reason => ({ status: "unverified", reason });
+const failure = reason => ({ status: "failed", reason });
+const ok = { status: "ok" };
+
+// Keep both wall time and decompressed response size bounded. Never forward
+// headers, raw error messages or response samples into the scheduler's log.
+async function read(fetcher, url, timeoutMs) {
+  const metadata = url.startsWith(github);
+  const start = performance.now();
+  let phase = "headers";
+  try {
+    return await withHttpOperationDeadline({ label: "production read", timeoutMs }, async signal => {
+      const response = await fetcher(url, {
+        method: "GET", credentials: "omit", redirect: "manual", cache: "no-store", signal,
+        headers: { accept: "application/json" }
+      });
+      if (response.status !== 200) {
+        response.body?.cancel().catch(() => {});
+        const reason = response.status >= 300 && response.status < 400 ? "redirect" : "http-error";
+        return {
+          ...(metadata ? unverified : failure)(reason),
+          httpStatus: response.status, elapsedMs: Math.round(performance.now() - start)
+        };
+      }
+      phase = "body";
+      const data = await readResponseJsonWithinLimit(response, {
+        label: "production read", maxBytes: metadata ? 1024 * 1024 : 128 * 1024
+      });
+      return { data, elapsedMs: Math.round(performance.now() - start) };
+    });
+  } catch (error) {
+    return {
+      ...unverified(error?.name === "TimeoutError" ? "timeout" : phase === "body" ? "invalid-body" : "network"),
+      phase, elapsedMs: Math.round(performance.now() - start)
+    };
+  }
+}
+
+function scannerCheck(data, now) {
+  const measured = instant(data?.timestamp);
+  if (!Number.isFinite(measured) || measured > now + minute) return unverified("invalid-timestamp");
+  const state = { measuredAt: new Date(measured).toISOString() };
+  if (now - measured > 5 * minute) return { ...failure("stale"), ...state };
+  // The same bounded retention continuation as production-health.yml.
+  const store = data.checks?.reportStore;
+  const continuation = data.status === "degraded" && data.warnings?.length === 1 &&
+    data.warnings[0] === "Report retention reached its per-pass limit and continues on the next pass; scans and saved reports are unaffected." &&
+    store?.retentionContinuationPending === true && store.retentionHealthy === true &&
+    store.capacityExhausted === false && data.capabilities?.savedReports === true;
+  if (data.ok !== true || data.scansAvailable !== true || data.authenticated !== false ||
+      data.openAccess !== true || data.turnstile !== true || data.storage !== "r2" ||
+      !Array.isArray(data.warnings) || (!continuation && (data.status !== "ok" || data.warnings.length))) {
+    return { ...failure("not-ready"), ...state };
+  }
+  return { ...ok, ...state, retentionContinuation: continuation };
+}
+
+function ingressCheck(data) {
+  const c = data?.checks;
+  return data?.ok === true && data.status === "ready" && data.scope === "public-ingress-preflight" &&
+    c?.openAccess === true && c.turnstile?.configuration === "verified" && c.turnstile.challengeSolved === false &&
+    c.quota?.readiness === "ready" && c.quota.consumed === false && c.monitorBypassUsed === false &&
+    c.scanSubmitted === false ? ok : failure("not-ready");
+}
+
+function scheduled(data, now, deep) {
+  const items = data?.workflow_runs;
+  if (!Array.isArray(items) || !Number.isSafeInteger(data.total_count) ||
+      items.length !== Math.min(data.total_count, 24)) return unverified("invalid-run-list");
+  if (new Set(items.map(run => run?.id)).size !== items.length ||
+      items.some(run => !id(run?.id) || !id(run.run_attempt) || run.repository?.full_name !== REPOSITORY ||
+      run.path !== WORKFLOW || run.head_branch !== "main" || run.event !== "schedule" ||
+      !sha(run.head_sha) || ![DEEP, SHALLOW].includes(run.display_title) ||
+      !Number.isFinite(instant(run.created_at)) || instant(run.created_at) > now + minute)) {
+    return unverified("invalid-run-identity");
+  }
+  // created_at is the schedule delivery time. Retries cannot refresh it.
+  const lanes = items.filter(run => !deep || run.display_title === DEEP)
+    .sort((a, b) => instant(b.created_at) - instant(a.created_at) || b.id - a.id);
+  // Three quarter-hour ticks are a local alert threshold, not a delivery SLA.
+  const maxAgeMinutes = deep ? DEEP_MINUTES : 45;
+  if (!lanes.length) {
+    // A burst of delayed shallow runs can push a recent hourly run off
+    // this page. Only infer a gap if the sample reaches past the cutoff.
+    if (data.total_count > items.length) {
+      const coversWindow = items.some(run => now - instant(run.created_at) > maxAgeMinutes * minute);
+      return { ...(coversWindow ? failure("stale") : unverified("short-window")), maxAgeMinutes };
+    }
+    return { ...failure("absent"), maxAgeMinutes };
+  }
+  const run = lanes[0];
+  const created = instant(run.created_at);
+  const info = {
+    runId: run.id, attempt: run.run_attempt, lane: run.display_title === DEEP ? "deep" : "shallow",
+    createdAt: new Date(created).toISOString(), maxAgeMinutes, stale: now - created > maxAgeMinutes * minute
+  };
+  if (run.status === "completed") {
+    if (!["action_required", "cancelled", "failure", "neutral", "skipped", "stale", "success", "timed_out", "startup_failure"]
+      .includes(run.conclusion)) return { ...unverified("invalid-conclusion"), ...info };
+    if (run.conclusion !== "success") return { ...failure("unsuccessful"), ...info, conclusion: run.conclusion };
+    return { ...(info.stale ? failure("stale") : ok), ...info, conclusion: "success" };
+  }
+  if (!["queued", "in_progress", "requested", "waiting", "pending"].includes(run.status) || run.conclusion !== null) {
+    return { ...unverified("invalid-status"), ...info };
+  }
+  return { ...(info.stale ? failure("stale") : { status: "pending" }), ...info };
+}
+
+export async function checkProductionHealth({ fetcher = fetch, clock = Date.now, timeoutMs = 10_000 } = {}) {
+  // Cache-bust the Pages receipt as the deployment workflow does. The
+  // public-ingress route requires no query and consumes no visitor scan.
+  const results = await Promise.all([
+    `https://sitebehavior.org/deployment.json?monitor=independent-${clock()}`,
+    `${scanner}/api/health`,
+    `${scanner}/api/health/public-ingress`,
+    `${scanner}/api/v3/corpus?view=stats`,
+    `${github}/git/ref/heads/production`,
+    workflow,
+    `${workflow}/runs?event=schedule&branch=main&per_page=24`
+  ].map(url => read(fetcher, url, timeoutMs)));
+  const now = clock();
+  const [pages, health, ingress, corpus, ref, monitor, runs] = results;
+  function evaluate(source, assess) {
+    return source.status ? source : { ...assess(source.data), elapsedMs: source.elapsedMs };
+  }
+  const checks = {
+    pages: evaluate(pages, data => data?.schemaVersion === 1 && sha(data.deployment)
+      ? { ...ok, commit: data.deployment } : unverified("invalid-receipt")),
+    scanner: evaluate(health, data => ({
+      ...scannerCheck(data, now), commit: sha(data?.deployment) ? data.deployment : null
+    })),
+    ingress: evaluate(ingress, ingressCheck),
+    corpus: evaluate(corpus, data => data?.ok === true && id(data.stats?.distinctSites)
+      ? { ...ok, sites: data.stats.distinctSites } : failure("invalid-stats")),
+    production: evaluate(ref, data => data?.ref === "refs/heads/production" &&
+      data.object?.type === "commit" && sha(data.object.sha)
+      ? { ...ok, commit: data.object.sha } : unverified("invalid-ref")),
+    workflow: evaluate(monitor, data => {
+      if (data?.path !== WORKFLOW) return unverified("invalid-workflow");
+      if (data.state === "active") return ok;
+      return ["deleted", "disabled_fork", "disabled_inactivity", "disabled_manually"].includes(data.state)
+        ? failure("not-active") : unverified("invalid-workflow-state");
+    }),
+    scheduled: evaluate(runs, data => scheduled(data, now, false)),
+    hourly: evaluate(runs, data => scheduled(data, now, true))
+  };
+  const commits = [checks.pages.commit, checks.scanner.commit, checks.production.commit];
+  checks.deployment = new Set(commits.filter(Boolean)).size > 1 ? failure("revision-mismatch")
+    : commits.every(Boolean) ? ok : unverified("missing-revision");
+  const issues = Object.keys(checks).filter(key => checks[key].status !== "ok");
+  const exitCode = issues.some(key => checks[key].status === "failed") ? 1 : issues.length ? 2 : 0;
+  return {
+    observedAt: new Date(now).toISOString(),
+    status: ["healthy", "failed", "unverified"][exitCode], exitCode, issues, checks
+  };
+}
+
+if (import.meta.main) {
+  checkProductionHealth().then(report => {
+    console.log(JSON.stringify(report));
+    process.exitCode = report.exitCode;
+  }).catch(() => {
+    console.log(JSON.stringify({
+      observedAt: new Date().toISOString(), status: "unverified", exitCode: 2, issues: ["checker"], checks: {}
+    }));
+    process.exitCode = 2;
+  });
+}

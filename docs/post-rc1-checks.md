@@ -105,18 +105,54 @@ status. The scanner stage now matches the repository Playwright image and
 six locked packages. The historical [toolchain record](toolchain-epoch-2027-01.md)
 describes the earlier mismatch.
 
+### What the offline rehearsal checks
+
+The test supervisor pins a synthetic image configuration, build identity
+and reserved target independently of the owner form. A version 1 frozen plan
+is canonical JSON. It binds the case ID, SHA-256 of the configuration key,
+exact HTTPS URL, device, GPC setting, consent choice and timing. Old text
+notes remain readable and cannot launch an attempt. A frozen plan stays in
+the case, even if the runner refuses it. Keep credentials and private links
+out of plan text, including URL paths.
+
+The supervisor reopens the case, verifies the stored bytes and checks the
+current head before and after projecting the active attempt. The test passes
+the file through the runner's reader and compares the result with the
+supervisor's independently held digest. A valid read-only file with the
+same IDs and a changed GPC setting fails this comparison. File permissions
+and the build checks alone cannot authenticate the scenario. The production
+container has no trusted delivery or digest channel today.
+
+The control test verifies a pinned REA 6.8.0 recording, its inline script,
+the observation window, cleanup and evidence of a call to `branchy`. Only
+the synthetic case's control writer records this result. It says nothing
+about a fresh control or a different build. The two-arm replay uses
+explicit exploratory exceptions.
+
+The deletion test uses a disposable evidence store. It loses each of eight
+delete responses in turn, covering seven named objects and one upload
+whose row never arrived. It verifies retained objects and checks a second
+case with overlapping digests. A separate reader compares a copied inventory
+against a receipt whose hash was saved before deletion. It can tell which
+objects remain. Retrying the writes still requires the original process.
+Ordinary case opening rejects a missing historical object. The test assumes
+a single writer, a complete listing and a durable record of each intended
+upload. The hosted store has yet to demonstrate these properties.
+
 ### Before a private visit
 
-1. Reproduce the full sealed fixture run with the exact S4 recorder digest
+1. Run `node investigation/runner/s5/preflight.mjs` on Docker Desktop to
+   check the local Linux ARM64 images and locked npm bytes. Use `--help`
+   to check supplied build directories. It never pulls, installs or
+   starts a container. Complete inputs still require a digest check on the
+   resulting image. Reproduce the full sealed fixture run with the S4 digest
    from the [S5 Dockerfile](../investigation/runner/s5/Dockerfile). The
    scanner stage alone cannot show recorder isolation, process cleanup or
    fresh-container behavior. A diagnostic subset has no pass verdict.
-2. Bind an owner-approved target and scenario to the frozen case plan.
-   The private entry checks the supervisor's four start values and image
-   against a separate read-only plan at `/run/sbl/plan.json`. No component
-   provisions that file today. Keep starts closed until a trusted delivery
-   path and control-run writer have been tested. An exploratory exception
-   must remain distinguishable from a successful control.
+2. Provide a trusted, attempt-specific read-only mount for
+   `/run/sbl/plan.json` and verify its exact bytes independently throughout
+   delivery. Test a fresh control on the same build against its frozen
+   criterion. Keep private starts closed until both checks pass.
 3. Prove recovery and verified deletion for all retained private bytes,
    including interrupted uploads and unreferenced objects. Confirm the
    retention policy and the handling of failed deletions before collection.
@@ -152,6 +188,26 @@ Before depending on a fixed detection interval, verify delivery with an
 independent monitor that also detects missed checks. The existing
 `production-health` repository dispatch event can request a fresh check.
 Keep its evidence distinct from scheduled observations.
+
+Run `node scripts/check-production-health.mjs` from an independent observer.
+It uses seven unauthenticated GET requests, never submits a scan and writes
+one JSON snapshot to standard output. Exit 0 means every sampled check
+passed, 1 means at least one failure was observed, and 2 means verification
+is incomplete or pending. Inspect the individual checks even on failure.
+
+- Compare the Pages and scanner revisions with the production ref. During
+  rollout recheck a mismatch before treating it as persistent.
+- Check scanner freshness, public-ingress readiness and corpus statistics
+  separately. A request that times out leaves that observation unknown.
+- Track the latest scheduled delivery and the latest hourly run by creation
+  time, ignoring retries as new deliveries. The alert thresholds are 45 and
+  90 minutes respectively. A short, truncated page of shallow runs cannot
+  establish that an hourly check was missed. A green workflow can defer
+  work, so it cannot prove that an individual probe executed.
+
+A local observer stops sampling when its device sleeps. Leave gaps visible.
+Neither this snapshot nor a manual dispatch fills a missed interval or
+replaces the deployment-linked release checks.
 
 The formal report and lane totals now read the same raw test stream.
 Separate checks still reject missing summaries, skipped tests, unexpected

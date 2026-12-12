@@ -4,7 +4,9 @@ import { caseIndexObject, caseObject, hostedCasesFrom, type CaseHostObject, type
 import type { Deadlines } from "../core/case-supervision";
 import { runnerCredentialsOver } from "../core/case-runner";
 import type { SlotName } from "../core/case-machine";
-import { bucketObjectStore, sqlHeadStore, type HostBucket, type HostStorage } from "../core/case-host-stores";
+import { bucketObjectStore, hostedStores, sqlHeadStore, type HostBucket, type HostStorage } from "../core/case-host-stores";
+import { attemptPlanBytes, type LaunchPins } from "../core/attempt-plan";
+import type { HandlerProps } from "../core/case-container";
 import { viewerRoutes } from "../core/viewer-routes";
 import { handleWorkspaceRequest } from "../core/workspace-gate";
 import { RUNNER_CALL_HEADER, runnerHandler } from "../core/runner-handler";
@@ -47,7 +49,7 @@ const STOP_FAILS_KEY = "test-fault/stop-fails";
 const SLOW_EVIDENCE_KEY = "test-fault/slow-evidence-put";
 
 type ObjectState = Readonly<{ id: Readonly<{ name?: string }>; storage: HostStorage & { getAlarm(): Promise<number | null> }; exports?: unknown }>;
-type TestEnv = HostEnv & { TEST_DEADLINES?: string; TEST_CONTAINER?: string };
+type TestEnv = HostEnv & { TEST_DEADLINES?: string; TEST_CONTAINER?: string; TEST_LAUNCH_PINS?: string };
 type Fetching = { fetch(input: string, init?: RequestInit): Promise<Response> };
 type HandlerExport = ((options: { props: unknown }) => Fetching) & Fetching;
 
@@ -227,9 +229,12 @@ export class InvestigationCase {
   private readonly bucket: HostBucket;
   private readonly container: StandInContainer | null;
   private readonly handler: HandlerExport | null;
+  private readonly pins: LaunchPins | null;
+  private registered: HandlerProps | null = null;
 
   constructor(state: ObjectState, env: TestEnv) {
     this.storage = state.storage;
+    this.pins = env.TEST_LAUNCH_PINS ? JSON.parse(env.TEST_LAUNCH_PINS) : null;
     this.bucket = env.INVESTIGATION_OBJECTS as HostBucket;
     const { sql } = this.storage;
     sql.exec("CREATE TABLE IF NOT EXISTS test_stops (slot TEXT NOT NULL, at_ms INTEGER NOT NULL, stopped INTEGER NOT NULL)").toArray();
@@ -244,6 +249,7 @@ export class InvestigationCase {
           ? undefined
           : (props) => {
               container.log("handler-for", props);
+              this.registered = props;
               return handler({ props });
             },
       name: state.id.name,
@@ -295,6 +301,14 @@ export class InvestigationCase {
     if (call.call === "test-storage") {
       const tables = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name").toArray();
       return Response.json(Object.fromEntries(tables.map(({ name }) => [String(name), sql.exec(`SELECT * FROM "${String(name)}"`).toArray()])));
+    }
+    // The test supervisor takes the identities from the actual start and
+    // the pins from its own binding. No request gets to choose either.
+    if (call.call === "test-stage-plan") {
+      if (!this.container?.running || !this.pins || !this.registered || !call.head) return Response.json({ ok: false });
+      const stores = hostedStores(this.storage, this.bucket, this.registered.caseId);
+      const bytes = await attemptPlanBytes(stores, this.registered, call.head, this.pins);
+      return Response.json(bytes ? { ok: true, file: new TextDecoder().decode(bytes), digest: await sha256Hex(bytes) } : { ok: false });
     }
     if (call.call === "test-container-calls") {
       return Response.json(sql.exec("SELECT call, detail FROM test_container_calls ORDER BY seq").toArray().map((row) => ({ call: row.call, detail: JSON.parse(String(row.detail)) })));

@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { runAttempt } from "./runner/core.mjs";
 import { handlerClient } from "./runner/handler-client.mjs";
-import { boundLaunch } from "./runner/launch.mjs";
+import { readLaunchFile } from "./runner/launch.mjs";
 
 const GUARD_PORT = 8899;
 const BROWSER = "/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux-arm64/chrome-headless-shell";
@@ -20,7 +20,7 @@ let build;
 try {
   if (process.argv.length === 2) {
     build = JSON.parse(readFileSync("/opt/s5/build.json", "utf8"));
-    launch = boundLaunch(process.env, JSON.parse(readFileSync("/run/sbl/plan.json", "utf8")), build);
+    launch = readLaunchFile("/run/sbl/plan.json", process.env, build);
   }
 } catch {
   // No file contents or exception details in the container log.
@@ -50,7 +50,9 @@ const result = await runAttempt({
   domains: JSON.parse(readFileSync("/opt/s5/recorder-domains-6.8.0.json", "utf8")),
   shapes: { readObserveOutput680: shapes680.readObserveOutput680, readInspectOutput680: shapes680.readInspectOutput680, readRecorderFailure: shapes680.readRecorderFailure, isShapeRefusal: shapes.isShapeRefusal },
   browserExecutable: BROWSER,
-  progress: (line) => console.log(JSON.stringify(line)),
+  // Internal progress can contain a target URL or a thrown message.
+  // Report the exit code without printing the visit details.
+  progress: () => {},
   startRecorderGuard: async ({ cdpPort, onRefusal }) => {
     const server = await startGuardProxy({ port: GUARD_PORT, allowedOrigins: [`http://127.0.0.1:${cdpPort}`], logPath: "/tmp/recorder-guard.jsonl", onRefusal });
     return { port: GUARD_PORT, close: () => server.close() };

@@ -4,16 +4,27 @@ import path from "node:path";
 import { test } from "node:test";
 import ts from "@typescript/typescript6";
 import { assertCaughtBy, holds, loadVariant, type SourceEdit } from "../../lib/finite-check";
+import type { OwnerActor } from "../core/actor";
+import { canonicalBytes, parseCanonical } from "../core/canonical-json";
+import { createLog, putEvidence } from "../core/case-log";
 import * as machine from "../core/case-machine";
 import { retentionOf, step, type MachineEvent, type MachineState } from "../core/case-machine";
+import { openCase } from "../core/case-store";
 import * as production from "../core/purge";
 import { purgeStep, retentionTier, type PathState, type PurgeEvent, type PurgeManifest } from "../core/purge";
-import { captureOf, confirmOf, controlMet, driven, finishOf, frozen, OWNER, planOf, runnerOf, startOf } from "./case-fixture";
+import {
+  actorsFor, CAPTURE_LABELS, captureOf, CASE_SCRIPT, confirmOf, continueScript, controlMet, digestOfRaw,
+  driven, finishOf, frozen, IDENTITY_ALDER, logEvent, OWNER, planOf, RAW_OBJECTS, risingClock, runnerOf,
+  runScript, startOf
+} from "./case-fixture";
+import { disposablePurgeCase, inspectPurgeInventory } from "./disposable-purge";
+import { CASE_A, CASE_B, encode, sha256OfBytes, sha256OfText, verifiedOwnerActor } from "./log-fixture";
+import { NOW_MS } from "./token-fixture";
 
 /**
- * What the raw tier still holds, as a read. No purge route exists yet, so this is the rule
- * alone, and nothing here deletes anything. The domain is what the plan names: up to three
- * paths, each read as absent or as remaining, in every order to a stated depth, against a
+ * What the raw tier still holds, as a read. No purge route exists. The reducer's
+ * domain covers up to three paths, each read as absent or as remaining,
+ * in every order to a stated depth, against a
  * plain map kept here.
  */
 
@@ -301,5 +312,190 @@ test("through the machine a purge is the owner's, needs a closed case, and leave
   const again = step(back.state, { type: "purge-path-absent", path: PATH_ONE, by: OWNER });
   assert.ok(again.ok);
   assert.deepEqual(again.state, secondGone.state);
+});
+
+// Storage checks use disposable maps only. These cases exercise a verified
+// fixture owner and the actual fold. They say nothing about durable recovery,
+// remote storage, concurrent writes, or when a purge should be scheduled.
+const purgeTime = NOW_MS + 180_000;
+const retained = ["raw-plan", "raw-fixture", "raw-criterion", "raw-patch"];
+const controlOnly = "a fixture named only by a missed control";
+const namedRaw = [...CAPTURE_LABELS.map(digestOfRaw), sha256OfText(controlOnly)].sort();
+
+async function closedFixture(owner: OwnerActor, caseId = CASE_A) {
+  const trial = disposablePurgeCase(caseId);
+  // A later owner event keeps this digest. Its earlier upload cannot
+  // authorize deleting it as a stranded capture.
+  await trial.upload(encode(RAW_OBJECTS["raw-patch"]));
+  const control = await putEvidence(trial.stores, encode(controlOnly));
+  assert.ok(control.ok);
+  const commands = CASE_SCRIPT.map((command) => command.mark !== "control-failed" ? command : {
+    ...command, event: logEvent("control-recorded", {
+      configuration: { ...IDENTITY_ALDER, fixtureDigest: control.digest }, result: "not_met"
+    })
+  });
+  await runScript({ stores: trial.stores, caseId, actorOf: actorsFor(owner), now: risingClock(NOW_MS), commands });
+  return trial;
+}
+
+test("only a verified owner can purge a closed fixture, and a started visit forbids an empty manifest", async () => {
+  const owner = await verifiedOwnerActor();
+  for (const started of [false, true]) {
+    const trial = disposablePurgeCase(CASE_A);
+    const { stores } = trial;
+    assert.ok((await createLog(stores)).ok);
+    for (const label of retained.slice(0, 3)) assert.ok((await putEvidence(stores, encode(RAW_OBJECTS[label]))).ok);
+    const world = { stores, caseId: CASE_A, actorOf: actorsFor(owner), now: risingClock(NOW_MS) };
+    await continueScript({ ...world, commands: CASE_SCRIPT.slice(0, started ? 6 : 2) });
+    assert.deepEqual(await trial.purge(owner, purgeTime), { ok: false, tier: "RAW_HELD", reason: "case-open" });
+    if (started) await trial.upload(encode("interrupted without a row"));
+    await continueScript({ ...world, commands: [CASE_SCRIPT.at(-1)!] });
+    const before = structuredClone(stores.evidence.objects);
+    const head = stores.head.value;
+    for (const actor of [actorsFor(owner)("B1"), { ...owner }]) {
+      assert.deepEqual(await trial.purge(actor, purgeTime), { ok: false, tier: "RAW_HELD", reason: "owner-only" });
+    }
+    assert.deepEqual(await trial.purge(owner, owner.exp * 1000), { ok: false, tier: "RAW_HELD", reason: "owner-time" });
+    assert.equal(stores.head.value, head);
+    const result = await trial.purge(owner, purgeTime);
+    if (started) {
+      assert.deepEqual(result, { ok: false, tier: "RAW_HELD", reason: "manifest-empty-after-a-visit" });
+      assert.equal(stores.head.value, head);
+    } else {
+      assert.deepEqual(result, { ok: true, tier: "SUMMARY_ONLY", kept: [...before.keys()].sort(), named: [], orphans: [] });
+    }
+    assert.deepEqual(stores.evidence.objects, before);
+  }
+});
+
+test("exact inventory includes an unacknowledged upload, keeps owner objects and isolates equal digests in another case", async () => {
+  const owner = await verifiedOwnerActor();
+  const trial = await closedFixture(owner);
+  const other = await closedFixture(owner, CASE_B);
+  const untouched = structuredClone(other.stores.evidence.objects);
+  const { evidence, entries } = trial.stores;
+  const history = structuredClone(entries.objects);
+  const orphan = "only the upload landed";
+  const write = evidence.createOnly.bind(evidence);
+  evidence.createOnly = async (...args) => {
+    await write(...args);
+    throw new Error("write acknowledgement lost");
+  };
+  await assert.rejects(trial.upload(encode(orphan)), /write acknowledgement lost/);
+  evidence.createOnly = write;
+  assert.equal(evidence.objects.size, retained.length + namedRaw.length + 1);
+  const result = await trial.purge(owner, purgeTime);
+  assert.deepEqual(result, {
+    ok: true, tier: "SUMMARY_ONLY", kept: retained.map(digestOfRaw).sort(), named: namedRaw, orphans: [sha256OfText(orphan)]
+  });
+  assert.deepEqual(evidence.objects, new Map(retained.map((key) => [digestOfRaw(key), encode(RAW_OBJECTS[key])])));
+  for (const [path, bytes] of history) assert.deepEqual(entries.objects.get(path), bytes);
+  const final = trial.checkpoint()!;
+  assert.deepEqual(final.state?.machine.purge, namedRaw.map((path) => ({ path, state: "absent" })));
+  assert.deepEqual(await trial.purge(owner, purgeTime), result);
+  assert.equal(trial.checkpoint()?.head, final.head, "a retry writes no repeated confirmation");
+  assert.deepEqual(other.stores.evidence.objects, untouched);
+  assert.ok((await openCase(other.stores, CASE_B)).ok);
+  // The ordinary reader still requires all historical capture bytes.
+  const cold = await openCase(trial.stores, CASE_A);
+  assert.ok(!cold.ok && cold.refusal === "evidence-missing");
+});
+
+test("an object with no upload record or a damaged retained object blocks deletion", async () => {
+  const owner = await verifiedOwnerActor();
+  for (const reason of ["unexplained-object", "evidence-changed"]) {
+    const trial = await closedFixture(owner);
+    const { stores } = trial;
+    if (reason === "unexplained-object") await putEvidence(stores, encode("no known writer"));
+    else stores.evidence.objects.set(digestOfRaw("raw-plan"), encode("edited"));
+    const before = structuredClone(stores.evidence.objects);
+    const head = stores.head.value;
+    assert.deepEqual(await trial.purge(owner, purgeTime), { ok: false, tier: "RAW_HELD", reason });
+    assert.equal(stores.head.value, head);
+    assert.deepEqual(stores.evidence.objects, before);
+  }
+});
+
+test("a delete acknowledgement or a failed read cannot confirm absence", async () => {
+  const owner = await verifiedOwnerActor();
+  const trial = await closedFixture(owner);
+  const { evidence } = trial.stores;
+  const remove = evidence.objects.delete.bind(evidence.objects);
+  evidence.objects.delete = () => true;
+  assert.deepEqual(await trial.purge(owner, purgeTime), { ok: false, tier: "RAW_HELD", reason: "object-remains" });
+  const manifest = () => trial.checkpoint()!.state!.machine.purge!;
+  assert.deepEqual(manifest()[0], { path: namedRaw[0], state: "remains" });
+  evidence.objects.delete = remove;
+  const read = evidence.read.bind(evidence);
+  evidence.read = async (path, bound) => evidence.objects.has(path) ? read(path, bound) : "not-an-object";
+  assert.deepEqual(await trial.purge(owner, purgeTime), { ok: false, tier: "RAW_HELD", reason: "verification-failed" });
+  assert.equal(manifest()[0].state, "remains");
+  evidence.read = read;
+  assert.equal((await trial.purge(owner, purgeTime)).tier, "SUMMARY_ONLY");
+});
+
+test("retry after losing each delete response rechecks absence and finishes in the same isolate", async () => {
+  const owner = await verifiedOwnerActor();
+  const orphan = "arrived before a row";
+  const paths = [sha256OfText(orphan), ...namedRaw];
+  for (const lost of paths) {
+    const trial = await closedFixture(owner);
+    await trial.upload(encode(orphan));
+    const objects = trial.stores.evidence.objects;
+    const remove = objects.delete.bind(objects);
+    const deleted: string[] = [];
+    let anchor = "";
+    objects.delete = (path) => {
+      // Model a trusted digest saved separately before the first delete.
+      if (!deleted.length) {
+        const receipt = trial.receipt()!;
+        assert.deepEqual(parseCanonical(receipt), {
+          caseId: CASE_A, manifestHead: trial.stores.head.value, kept: retained.map(digestOfRaw).sort(),
+          named: namedRaw, orphans: [sha256OfText(orphan)]
+        });
+        anchor = sha256OfBytes(receipt);
+      }
+      deleted.push(path);
+      const removed = remove(path);
+      if (path === lost) throw new Error("delete acknowledgement lost");
+      return removed;
+    };
+    await assert.rejects(trial.purge(owner, purgeTime), /delete acknowledgement lost/);
+    assert.equal(objects.has(lost), false);
+    assert.equal(retentionOf(trial.checkpoint()!.state!.machine), "RAW_HELD");
+
+    // A fresh reader receives only receipt bytes, the independent anchor,
+    // case ID and a complete snapshot. Even the last loss permits only a
+    // statement about these objects. Resuming the log still needs the writer.
+    const receipt = trial.receipt()!;
+    const copy = structuredClone(new Map(objects));
+    const cut = paths.indexOf(lost) + 1;
+    assert.deepEqual(inspectPurgeInventory(CASE_A, receipt, anchor, copy), {
+      ok: true, remaining: paths.slice(cut), absent: paths.slice(0, cut)
+    });
+    assert.deepEqual(copy, new Map(objects));
+    assert.deepEqual(inspectPurgeInventory(CASE_B, receipt, anchor, copy), { ok: false, reason: "wrong-case" });
+    const edited = canonicalBytes({ caseId: CASE_A, manifestHead: PATH_ONE, kept: [], named: [], orphans: [] })!;
+    assert.deepEqual(inspectPurgeInventory(CASE_A, edited, anchor, copy), { ok: false, reason: "receipt-changed" });
+    const extra = new Map(copy).set(sha256OfText("unknown"), encode("unknown"));
+    assert.deepEqual(inspectPurgeInventory(CASE_A, receipt, anchor, extra), { ok: false, reason: "unknown-object" });
+    if (cut < paths.length) {
+      const damaged = new Map(copy).set(paths[cut], encode("changed capture"));
+      assert.deepEqual(inspectPurgeInventory(CASE_A, receipt, anchor, damaged), { ok: false, reason: "object-changed" });
+    }
+    const plan = digestOfRaw("raw-plan");
+    copy.get(plan)![0] ^= 1;
+    assert.deepEqual(inspectPurgeInventory(CASE_A, receipt, anchor, copy), { ok: false, reason: "object-changed" });
+    copy.delete(plan);
+    assert.deepEqual(inspectPurgeInventory(CASE_A, receipt, anchor, copy), { ok: false, reason: "retained-object-missing" });
+
+    const head = trial.stores.head.value;
+    assert.equal((await trial.purge(actorsFor(owner)("B1"), purgeTime)).ok, false);
+    assert.deepEqual(await trial.purge(owner, purgeTime - 1), { ok: false, tier: "RAW_HELD", reason: "time-went-backward" });
+    assert.equal(trial.stores.head.value, head);
+    assert.equal((await trial.purge(owner, purgeTime)).tier, "SUMMARY_ONLY");
+    assert.deepEqual(deleted, paths, "a retry only deletes objects it still finds");
+    assert.deepEqual([...objects.keys()].sort(), retained.map(digestOfRaw).sort());
+  }
 });
 

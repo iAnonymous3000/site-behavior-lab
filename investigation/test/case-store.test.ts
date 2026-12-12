@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { assertCaughtBy, holds, loadVariant, type SourceEdit } from "../../lib/finite-check";
 import { runnerActorFrom, type Actor, type OwnerActor } from "../core/actor";
@@ -35,6 +36,7 @@ import {
   type ScriptActor,
   type ScriptCommand
 } from "./case-fixture";
+import { REPLAY_CONFIGURATION, replayArchivedControl } from "./control-replay";
 import { CASE_A, CASE_B, EXP, FILESYSTEM_BACKEND, MEMORY_BACKEND, verifiedOwnerActor, type Backend } from "./log-fixture";
 import { copyOfStores, memoryStores, type MemoryStores } from "./memory-log-store";
 import { NOW_MS } from "./token-fixture";
@@ -56,6 +58,45 @@ const variant = (...edits: SourceEdit[]) => loadVariant<StoreModule>(require.res
 const fresh = async () => ({ owner: await verifiedOwnerActor() });
 
 const startAt = NOW_MS + 1000;
+
+test("the archived S4 control replays under its own test identity with no visit", async () => {
+  const { owner } = await fresh();
+  const bytes = readFileSync("investigation/test/recorded/rea-6.8.0/observe-control.json");
+  assert.deepEqual(await replayArchivedControl(owner, bytes), {
+    ok: true, replay: "s4-archive-replay-only", entries: 3,
+    replayCriterionMet: true, recordedByControl: true, visitsStarted: 0
+  });
+});
+
+test("S4 replay refuses changed bytes, other configurations, stale heads and substitute actors", async () => {
+  const { owner } = await fresh();
+  const bytes = readFileSync("investigation/test/recorded/rea-6.8.0/observe-control.json");
+  const changed = Buffer.from(bytes);
+  const at = changed.indexOf("branchy");
+  assert.ok(at >= 0);
+  changed[at] ^= 1;
+  for (const observation of [changed, bytes.subarray(0, -1), Buffer.concat([bytes, Buffer.from(" ")])]) {
+    assert.deepEqual(await replayArchivedControl(owner, observation), { ok: false, refusal: "archive-changed" });
+  }
+  for (const other of [
+    { runnerImage: IDENTITY_ALDER.runnerImage },
+    { commit: IDENTITY_ALDER.commit },
+    { reaRelease: "6.7.0" },
+    { reaIntegrity: IDENTITY_ALDER.reaIntegrity },
+    { chromium: IDENTITY_ALDER.chromium },
+    { fixtureDigest: REPLAY_CONFIGURATION.criterionDigest, criterionDigest: REPLAY_CONFIGURATION.fixtureDigest },
+    { instruments: ["rea-observe"] },
+    { grammarVersion: 2 }
+  ]) {
+    const configuration = { ...REPLAY_CONFIGURATION, ...other };
+    assert.deepEqual(await replayArchivedControl(owner, bytes, { configuration }), { ok: false, refusal: "replay-mismatch" });
+  }
+  assert.deepEqual(await replayArchivedControl(owner, bytes, { viewedHead: GENESIS_HEAD }), { ok: false, refusal: "conflict" });
+  const otherRunner = runnerActorFrom(FOREIGN_RUN_ID);
+  assert.ok(otherRunner);
+  assert.deepEqual(await replayArchivedControl({ ...owner }, bytes), { ok: false, refusal: "not-an-actor", at: null });
+  assert.deepEqual(await replayArchivedControl(otherRunner, bytes), { ok: false, refusal: "owner-only", at: null });
+});
 
 /**
  * A stretch of the script, run by the real store and then opened by the module under test. A case
