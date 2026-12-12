@@ -1101,8 +1101,11 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
       };
       ${probeScript}
     `;
-    const run = spawnSyncBounded(process.execPath, ["--permission", "--input-type=commonjs", "-e", harness], {
+    // Use stdin as the workflow does. In Linux containers Node's eval startup
+    // can try to resolve /proc/.reset before any probe code runs.
+    const run = spawnSyncBounded(process.execPath, ["--permission", "--input-type=commonjs", "-"], {
       encoding: "utf8",
+      input: harness,
       env: { ...process.env, SCAN_BASE_URL: "https://probe.invalid", GITHUB_STEP_SUMMARY: "" }
     });
     return { status: run.status ?? -1, stdout: run.stdout, stderr: run.stderr };
@@ -1117,10 +1120,10 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
   ]) {
     const failed = runProbe({ ...invalidStats, diagnostic: "private-canary" });
     assert.doesNotMatch(failed.stderr, /private-canary/);
-    assert.notEqual(
-      failed.status,
-      0,
-      `invalid distinctSites payload must fail the health step: ${JSON.stringify(invalidStats)}`
+    assert.equal(failed.status, 1);
+    assert.equal(
+      failed.stderr.trim(),
+      "::error title=v3 production health regression::corpus stats did not confirm a positive site count"
     );
   }
 
