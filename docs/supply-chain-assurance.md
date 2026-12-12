@@ -217,9 +217,11 @@ evidence merely because the licensing producer could read it.
 ## Vendored trust kernel WASM
 
 `lib/trust-kernel-wasm/sbl_trust_kernel_wasm.wasm` is first-party: it is
-built from `tools/trust-kernel` and imports nothing. It answers beside the
-address decision in comparison mode and decides nothing
-(`docs/address-kernel-flip-criteria.md`). Three things hold its bytes:
+built from `tools/trust-kernel` and imports nothing. The scanner requires
+both the module and TypeScript to classify an address as public. If the
+module cannot load, the scanner refuses the address. See the
+[decision record](address-kernel-flip-criteria.md#flip-decision-record).
+Three checks bind the module to its recorded bytes.
 
 - `lib/address-kernel.ts` refuses a file whose SHA-256 is not the pinned one
   before compiling it.

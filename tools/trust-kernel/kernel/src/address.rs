@@ -2,10 +2,10 @@
 //! public, with a machine-checked argument (Verus) that the executable
 //! functions return exactly what a written specification says.
 //!
-//! The reference is `lib/ip-safety.ts`. This file follows it and replaces
-//! nothing: the scanner asks `is_public_ipv4` and `is_public_ipv6` beside
-//! the reference and records a difference, and the answer it acts on is
-//! still the one `lib/ip-safety.ts` gives.
+//! The scanner accepts an address as public only when both this classifier
+//! and `lib/ip-safety.ts` say it is public. The TypeScript check also covers
+//! the spelling of the address. Disagreement or an unavailable kernel means
+//! refusal. See `lib/address-kernel-comparison.ts` for the decision rule.
 //!
 //! Everything in this file is inside `verus!`. An ordinary `cargo build`
 //! erases the specifications and the lemmas and compiles the executable

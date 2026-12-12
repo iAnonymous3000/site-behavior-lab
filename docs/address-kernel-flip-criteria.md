@@ -1,24 +1,22 @@
-# Address classifier: criteria for letting the kernel decide
+# Address classification and the decision to require both checks
 
-Written 2026-11-13, before the comparison mode existed and before any
-comparison record existed. A later edit to a criterion is a new decision by
-the owner and is dated here, below the criterion it changes. It is not a
-correction.
+**Current behavior.** The scanner treats an address as public only if both
+`lib/ip-safety.ts` and the pinned kernel agree that it is public. A failed
+kernel load or a disagreement refuses the address. See the
+[decision record](#flip-decision-record) for the change and the criteria
+that were waived.
 
-## What this is about
+## Original comparison plan
 
-`lib/ip-safety.ts` decides whether an address is public, and so where a scan
-may connect. `tools/trust-kernel/kernel/src/address.rs` holds the same
-decision on address values, and Verus accepts that its two executable
-functions return what a written table and rule say, for every 32-bit and
-every 128-bit value.
+The plan dates to 2026-11-13, before the scanner collected comparison
+records. Changes to its criteria require a dated owner decision. In the
+original comparison mode, TypeScript alone decided where a scan could
+connect. The kernel classified the same address and the scanner recorded
+differences. The plan called the transition to enforcement “the flip”.
 
-In comparison mode the TypeScript answer decides, as before. Beside it the
-checked function answers for the same address, given the address as a value,
-and the two answers are compared. This file says what must be seen before the
-checked function's answer may become the deciding one ("the flip"), and how
-the decision must fail after that. The flip is a separate change with its own
-review. Nothing here performs it.
+Verus checks that the two Rust functions in
+`tools/trust-kernel/kernel/src/address.rs` implement their written table
+and rule for every 32-bit and 128-bit value.
 
 ## What is compared, and what is not
 
@@ -108,13 +106,12 @@ how they were summed.
 
 ## Flip decision record
 
-**Decided and enacted 2026-11-26 (commit `2bffb6d1`):** `lib/address-kernel-comparison.ts`
-enabled live fail-closed dual enforcement (`tsDecision && outcome.record === "agreed"`)
-for all three compared public-address call sites (`url-resolved-addresses`,
-`url-literal`, and `proxy-connect`). An address is treated as public only when
-both the pinned Verus-checked WASM kernel and `lib/ip-safety.ts` agree that it
-is public; any kernel load failure, reader mismatch, or disagreement fails
-closed (refuses the address).
+On 2026-11-26 UTC, commit `2bffb6d1` enabled the joint decision in
+[`lib/address-kernel-comparison.ts`](../lib/address-kernel-comparison.ts)
+at all three sites (`url-resolved-addresses`, `url-address-literal` and
+`proxy-connect-addresses`). The rule is
+`tsDecision && outcome.record === "agreed"`. Agreement that an address is
+private also yields `false`.
 
 - **Criteria met:** Criterion 1 (pinned WASM bytes verified on `aarch64-apple-darwin`
   and `x86_64-unknown-linux-gnu` with Verus acceptance in `trust-kernel.yml`),
@@ -125,11 +122,13 @@ closed (refuses the address).
   observation window) were waived because dual fail-closed enforcement cannot
   admit any address that `lib/ip-safety.ts` previously refused, while still
   counting and logging every disagreement or kernel error.
-- **Frozen Rust header note:** The top-of-file comment in
-  `tools/trust-kernel/kernel/src/address.rs:5-8` predates the 2026-11-26 flip
-  and is intentionally left unchanged until the next pinned kernel rebuild,
-  because `tools/trust-kernel/reproducibility-contract.json` pins the exact
-  source bytes of `address.rs` alongside the reproducible WASM output.
+
+On 2026-12-12, the Rust header was updated to describe this rule. Two
+clean builds on each of native Apple silicon and emulated Linux x86-64
+produced the same 24,243 bytes as the vendored module. The
+[reproducibility contract](../tools/trust-kernel/reproducibility-contract.json)
+records the updated source digest and the environments used for these
+builds. The previous hosted observation applies to the earlier source.
 
 ## What these criteria do not show
 

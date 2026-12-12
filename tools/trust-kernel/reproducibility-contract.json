@@ -49,8 +49,8 @@
     },
     {
       "path": "tools/trust-kernel/kernel/src/address.rs",
-      "bytes": 24264,
-      "sha256": "b14d70202432624e684e03740f440c754bfeed65e1d1279aaecd4f0a0c7613a3"
+      "bytes": 24303,
+      "sha256": "ed9c1526a99a1f8afa2a7dbabbc4989971e3a5c35110227949b94ac35d0e55e4"
     },
     {
       "path": "tools/trust-kernel/kernel/src/address_text.rs",
@@ -83,7 +83,7 @@
     "x86_64-unknown-linux-gnu": {
       "bytes": 24243,
       "sha256": "2c99533ef3cc49933e447aeecfcaa2ee68259b64397268c0eefcff262ba0d6bb",
-      "environment": "GitHub Actions ubuntu-24.04 x86_64 runner (run 45729358890)"
+      "environment": "Docker Desktop linux/amd64 emulated on Apple silicon, Ubuntu 24.04"
     }
   },
   "notObserved": "Any host platform that is not a key of `observed`."

@@ -30,8 +30,18 @@ function publicByValue(text: string): boolean {
 
 test("the vendored module is the bytes the contract records for every host that built it", () => {
   const contract = JSON.parse(readFileSync(path.join(root, "tools/trust-kernel/reproducibility-contract.json"), "utf8")) as {
+    inputs: { path: string; bytes: number; sha256: string }[];
     observed: Record<string, { bytes: number; sha256: string }>;
   };
+  // A comment change can leave the compiled bytes untouched. Catch a stale
+  // source pin in main CI even before the separate rebuild workflow runs.
+  assert.ok(contract.inputs.some((entry) => entry.path === "tools/trust-kernel/kernel/src/address.rs"));
+  for (const entry of contract.inputs) {
+    assert.ok(entry.path.startsWith("tools/trust-kernel/") && !entry.path.split("/").includes(".."), entry.path);
+    const source = readFileSync(path.join(root, entry.path));
+    assert.equal(source.length, entry.bytes, entry.path);
+    assert.equal(createHash("sha256").update(source).digest("hex"), entry.sha256, entry.path);
+  }
   const hosts = Object.keys(contract.observed);
   assert.ok(hosts.length >= 1, "the contract lists at least one host");
   const bytes = vendored();

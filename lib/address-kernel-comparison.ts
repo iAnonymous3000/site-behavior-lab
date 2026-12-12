@@ -8,17 +8,12 @@ import {
 } from "./address-kernel";
 import { isIpAddress, isPublicIpAddress, normalizeHostname } from "./ip-safety";
 
-// Live fail-closed enforcement for the Verus-verified address classifier.
-//
-// Per docs/address-kernel-flip-criteria.md (2026-11-13 ruling):
-// - An address is public ONLY when the pinned Verus-checked WASM function
-//   (`is_public_ipv4` / `is_public_ipv6`) answers `true` AND `lib/ip-safety.ts`
-//   also answers `true` (preserving the TypeScript spelling refusals beside
-//   the value rule).
-// - Any kernel load failure, digest mismatch, trap, reader disagreement, or
-//   negative verdict from either side fails closed (`false`).
-// - Differences continue to be counted and logged without ever including the
-//   address or host text.
+// See the decision record in docs/address-kernel-flip-criteria.md.
+// TypeScript checks the spelling and the value. The pinned WASM module
+// checks the value. Both must classify the address as public. A load failure,
+// digest mismatch, trap or reader disagreement refuses the address.
+// Counts and logs omit the address and host text. Verus checks the Rust
+// value functions. See lib/address-kernel.ts for the limits of that proof.
 //
 // Node only, like lib/address-kernel.ts.
 
