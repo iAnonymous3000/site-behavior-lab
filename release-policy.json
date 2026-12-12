@@ -5,8 +5,5 @@
   "releaseTag": "v1.0.0-rc.1",
   "releaseDate": "2026-11-24",
   "stablePublicApi": false,
-  "npmPublication": "disabled",
-  "tagPending": {
-    "declaredAt": "2026-11-24"
-  }
+  "npmPublication": "disabled"
 }

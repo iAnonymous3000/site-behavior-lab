@@ -28,19 +28,23 @@ default to ScanReport v3 (`POST /api/v3/scan`); legacy `POST /api/scan` is
 retired (`410 Gone`), while the historical `public/reports/` corpus remains
 preserved read-only under its existing retention and corrections policy.
 
-The current release is `v0.6.0`, declared on 2026-09-06 and tagged on
+The current release is `v1.0.0-rc.1`, a release candidate for 1.0.0.
+It was declared on 2026-11-24 and tagged on 2026-12-12 UTC at
+`4ce2def28cd28ce65069dc4c229e75561ac6045c` by Cut Release Tag run
+[`48934646656`](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/48934646656).
+`CITATION.cff` cites `1.0.0-rc.1` using the release date in the
+[archived receipt](docs/release-receipts/1.0.0-rc.1/release-receipt.json).
+The [release attestation](https://github.com/iAnonymous3000/site-behavior-lab/attestations/80172414)
+covers that receipt. The [source binding](https://github.com/iAnonymous3000/site-behavior-lab/blob/v1.0.0-rc.1/research/v1-release-binding.json)
+links the candidate to its signed evidence and governance record.
+
+The previous release, `v0.6.0`, was declared on 2026-09-06 and tagged on
 2026-09-24 at `ee525b5fabc5ba4cc23dad4b9a7ea53f595d6217` by Cut Release Tag run
 [`36047081291`](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/36047081291),
 with its receipt durably archived at
 [`docs/release-receipts/0.6.0/release-receipt.json`](docs/release-receipts/0.6.0/release-receipt.json).
 The earlier `0.5.0` declaration was never tagged; its dated milestone remains in
-the changelog. `CITATION.cff` cites `0.6.0`.
-
-`release-policy.json` declares `1.0.0-rc.1`, a release candidate for 1.0.0,
-on 2026-11-24. It is declared and not yet tagged: no `v1.0.0-rc.1` tag and no
-receipt exist, and the policy carries `tagPending` until the receipt-archive
-PR removes it. Until then `v0.6.0` remains the current release and the
-version to cite.
+the changelog.
 
 The governed tag authority is configured: the dedicated release App
 `sbl-release-tagger-ianon` (Integration `5055694`), its private key only on the

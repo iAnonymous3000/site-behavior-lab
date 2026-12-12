@@ -14,8 +14,8 @@ license: "AGPL-3.0-or-later"
 # not assert a release date for a version whose tag and receipt do not yet
 # exist. Advance it in the archive PR that lands the version's
 # docs/release-receipts/<version>/release-receipt.json, never before.
-version: "0.6.0"
-date-released: "2026-09-06"
+version: "1.0.0-rc.1"
+date-released: "2026-11-24"
 keywords:
   - web transparency
   - privacy
