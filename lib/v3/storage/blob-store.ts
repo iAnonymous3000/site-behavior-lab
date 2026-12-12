@@ -942,9 +942,10 @@ export async function writeSharedSeedWatermarkV3(
     // Best-effort legacy-key sync for rolling deployments where older binaries
     // only read `v3/meta/seed-manifest-watermark.json`.
     const latestAfterGen = await readSharedSeedWatermarkV3(store);
-    if (!latestAfterGen || Date.parse(latestAfterGen.effectiveAt) <= nextMs) {
-      await store.putJson(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3, payload).catch(() => {});
-    }
+    // A newer publisher may have won while this PUT was in flight. Our
+    // immutable object exists but cannot qualify the old index for serving.
+    if (latestAfterGen && Date.parse(latestAfterGen.effectiveAt) > nextMs) return false;
+    await store.putJson(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3, payload).catch(() => {});
     return true;
   } catch {
     return false;

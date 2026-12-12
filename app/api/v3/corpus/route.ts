@@ -45,6 +45,20 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
   try {
     assertReportReadRateLimit(clientKeyFromRequest(request));
     const ctx = await getV3RuntimeContext();
+    const pending = await ctx.ensureSeedCorpus?.();
+    if (pending) {
+      return NextResponse.json(
+        { ok: false, error: "The corpus index is incomplete. Try again later." },
+        {
+          status: 503,
+          headers: {
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+            "retry-after": String(pending.retryAfterSeconds)
+          }
+        }
+      );
+    }
     const params = new URL(request.url).searchParams;
 
     const view = params.get("view");

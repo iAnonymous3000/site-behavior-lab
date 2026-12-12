@@ -63,6 +63,8 @@ export type V3RuntimeContext = {
   reportIndex: D1ReportIndexStoreV3;
   indexBackend: "d1-http" | "sqlite";
   seedDir: string | null;
+  /** Retry an incomplete boot on demand. Only corpus reads require all seeds. */
+  ensureSeedCorpus?: () => Promise<{ retryAfterSeconds: number } | null>;
   browserRendering?: CloudflareBrowserRenderingConfig;
   regionalUpstreams: RegionalWorkerUpstreamConfigV3[];
   dataDir: string;
@@ -590,6 +592,10 @@ export function resolveRegionalUpstreamsFromEnv(
 }
 
 const MANIFEST_SHA256_RE = /^[a-f0-9]{64}$/i;
+// Each in-flight read can hold a complete report. Bound both memory and
+// object-store concurrency independently of the size of the seed manifest.
+const COLD_SEED_BATCH_SIZE = 6;
+const SEED_RETRY_DELAY_MS = 30_000;
 
 function canFastSkipSeedEntryV3(
   entry: V3SeedManifestEntryV3,
@@ -673,14 +679,28 @@ function resolveManifestEffectiveTimeMsV3(manifest: V3SeedManifestV3): number {
   return maxMs;
 }
 
+type SeedPrimaryStore = Pick<BlobStoreV3, "getJson" | "putJson" | "delete"> & Partial<Pick<BlobStoreV3, "listKeys">>;
+type SeedCounts = { hydrated: number; skipped: number; rejected: number };
+
 export async function hydrateV3SeedCorpus(
   reportIndex: D1ReportIndexStoreV3,
   seedDir: string,
-  primaryBlobStore?: Pick<BlobStoreV3, "getJson" | "putJson" | "delete"> & Partial<Pick<BlobStoreV3, "listKeys">>
-): Promise<{ hydrated: number; skipped: number; rejected: number }> {
+  primaryBlobStore?: SeedPrimaryStore
+): Promise<SeedCounts> {
+  const { hydrated, skipped, rejected } = await runSeedHydration(reportIndex, seedDir, primaryBlobStore);
+  return { hydrated, skipped, rejected };
+}
+
+// Skipped rows can mean either a verified warm index or an obsolete bundle.
+// Preserve the existing maintenance counts while telling the runtime which.
+async function runSeedHydration(
+  reportIndex: D1ReportIndexStoreV3,
+  seedDir: string,
+  primaryBlobStore?: SeedPrimaryStore
+): Promise<SeedCounts & { complete: boolean }> {
   const manifest = await readSeedManifestV3(seedDir);
   if (!manifest || manifest.reports.length === 0) {
-    return { hydrated: 0, skipped: 0, rejected: 0 };
+    return { hydrated: 0, skipped: 0, rejected: 0, complete: manifest !== null };
   }
 
   const effectiveManifestMs = resolveManifestEffectiveTimeMsV3(manifest);
@@ -740,7 +760,7 @@ export async function hydrateV3SeedCorpus(
         !isPendingReportDigestV3(state.reportDigest)
     );
     if (allFastSkippable && !hasSupersededCorpusRow) {
-      return { hydrated: 0, skipped: manifest.reports.length, rejected: 0 };
+      return { hydrated: 0, skipped: manifest.reports.length, rejected: 0, complete: true };
     }
   }
 
@@ -789,7 +809,7 @@ export async function hydrateV3SeedCorpus(
         }
       }
     }
-    return { hydrated: 0, skipped: manifest.reports.length, rejected: 0 };
+    return { hydrated: 0, skipped: manifest.reports.length, rejected: 0, complete: false };
   }
 
   const [existingStates, expiredCorpus] = await Promise.all([
@@ -817,35 +837,35 @@ export async function hydrateV3SeedCorpus(
   let skipped = 0;
   let rejected = 0;
 
-  for (const entry of manifest.reports) {
+  const prepareEntry = async (entry: V3SeedManifestEntryV3) => {
     if (!entry || typeof entry.reportId !== "string" || typeof entry.sha256 !== "string") {
       rejected += 1;
-      continue;
+      return null;
     }
     manifestReportIds.add(entry.reportId);
     const existing = existingStates.get(entry.reportId);
     if (!existing && expiredCorpus.has(entry.reportId)) {
       skipped += 1;
-      continue;
+      return null;
     }
     if (existing && existing.visibility !== "corpus") {
       skipped += 1;
-      continue;
+      return null;
     }
     if (canFastSkipSeedEntryV3(entry, existing, indexDerivedVersionCurrent)) {
       skipped += 1;
-      continue;
+      return null;
     }
     try {
       const raw = await readVerifiedSeedReportJsonV3(seedDir, entry);
       if (raw === null) {
         rejected += 1;
-        continue;
+        return null;
       }
       const report = JSON.parse(raw) as ScanReportV3;
       if (report.reportId !== entry.reportId || validateScanReportV3(report).length > 0) {
         rejected += 1;
-        continue;
+        return null;
       }
       const legacyKey = reportBlobKeyV3(report.reportId);
       // Hydration copies the manifest-verified bytes verbatim. Bind the shared
@@ -853,9 +873,29 @@ export async function hydrateV3SeedCorpus(
       const expectedDigest = storedReportV3Digest(report);
       if (entry.reportDigest !== undefined && entry.reportDigest.toLowerCase() !== expectedDigest) {
         rejected += 1;
-        continue;
+        return null;
       }
       allManifestReportDigests[report.reportId] = expectedDigest;
+      const primaryLegacyRaw = primaryBlobStore ? await primaryBlobStore.getJson(legacyKey) : null;
+      const prevSharedDigest = sharedWatermark?.manifestReportDigests?.[report.reportId];
+      const sharedDigestCorrection = Boolean(
+        sharedWatermark &&
+          Number.isFinite(sharedWatermarkMs) &&
+          effectiveManifestMs > sharedWatermarkMs &&
+          sharedWatermark.manifestReportIds.includes(report.reportId) &&
+          (!prevSharedDigest || prevSharedDigest !== expectedDigest)
+      );
+      return { report, raw, expectedDigest, existing, legacyKey, primaryLegacyRaw, sharedDigestCorrection };
+    } catch {
+      rejected += 1;
+      return null;
+    }
+  };
+
+  type PreparedEntry = NonNullable<Awaited<ReturnType<typeof prepareEntry>>>;
+  const writeEntry = async (prepared: PreparedEntry): Promise<boolean> => {
+    const { report, raw, expectedDigest, existing, legacyKey, primaryLegacyRaw, sharedDigestCorrection } = prepared;
+    try {
       const digestKey = reportDigestBlobKeyV3(report.reportId, expectedDigest);
       const expectedState = reportIndex.expectedDerivedState(report);
       const existingPending = existing !== undefined && isPendingReportDigestV3(existing.reportDigest);
@@ -870,21 +910,11 @@ export async function hydrateV3SeedCorpus(
         existing.derivedCountsVersion === expectedState.derivedCountsVersion &&
         existing.distinctParentOrgs === expectedState.distinctParentOrgs;
 
-      let primaryLegacyRaw: string | null = null;
       let needsPrimarySync = false;
       let useDigestKey = false;
       if (primaryBlobStore) {
-        primaryLegacyRaw = await primaryBlobStore.getJson(legacyKey);
         const existingUsesDigestKey = Boolean(existing?.r2Key && existing.r2Key !== legacyKey);
         const digestCorrection = existing !== undefined && !digestMatches;
-        const prevSharedDigest = sharedWatermark?.manifestReportDigests?.[report.reportId];
-        const sharedDigestCorrection = Boolean(
-          sharedWatermark &&
-            Number.isFinite(sharedWatermarkMs) &&
-            effectiveManifestMs > sharedWatermarkMs &&
-            sharedWatermark.manifestReportIds.includes(report.reportId) &&
-            (!prevSharedDigest || prevSharedDigest !== expectedDigest)
-        );
         if (primaryLegacyRaw !== null && primaryLegacyRaw !== raw) {
           needsPrimarySync = true;
           useDigestKey = true;
@@ -902,12 +932,12 @@ export async function hydrateV3SeedCorpus(
 
       if (!needsIndex && !needsPrimarySync) {
         skipped += 1;
-        continue;
+        return true;
       }
       // Re-check manifest generation immediately before any primary or index mutation
       // so an older hydration paused mid-boot cannot overwrite a newer promotion.
       if (effectiveManifestIso && (await isSupersededByNewerManifest())) {
-        return { hydrated, skipped: skipped + (manifest.reports.length - (hydrated + skipped + rejected)), rejected };
+        return false;
       }
       if (primaryBlobStore && needsPrimarySync) {
         // Upload the immutable digest-addressed blob BEFORE advancing any index
@@ -961,7 +991,7 @@ export async function hydrateV3SeedCorpus(
               effectiveManifestIso
             );
             if (!indexed) {
-              return { hydrated, skipped: skipped + (manifest.reports.length - (hydrated + skipped + rejected)), rejected };
+              return false;
             }
           } else {
             await reportIndex.indexReport(report, {
@@ -1000,6 +1030,47 @@ export async function hydrateV3SeedCorpus(
     } catch {
       rejected += 1;
     }
+    return true;
+  };
+
+  // A cold SQLite index normally needs only verified local rows. Read the
+  // primary keys concurrently, then re-check the shared generation *after*
+  // all reads in the batch, immediately before one fenced local transaction.
+  // Never reuse a generation check across transactions or blob mutations.
+  // Keep duplicate IDs, D1, existing rows and repairs on the ordered path.
+  const batchSize = primaryBlobStore && effectiveManifestIso && reportIndex.supportsAtomicSeedBatches &&
+    new Set(allManifestReportIds).size === manifest.reports.length
+    ? COLD_SEED_BATCH_SIZE : 1;
+  const superseded = () => ({
+    hydrated, skipped: manifest.reports.length - hydrated - rejected, rejected, complete: false
+  });
+  for (let i = 0; i < manifest.reports.length; i += batchSize) {
+    const batch = manifest.reports.slice(i, i + batchSize);
+    const prepared = (await Promise.all(batch.map(prepareEntry))).filter((entry) => entry !== null);
+    if (
+      batchSize > 1 && effectiveManifestIso && prepared.length > 0 &&
+      prepared.every(({ existing, primaryLegacyRaw, raw, sharedDigestCorrection }) =>
+        !existing && !sharedDigestCorrection && (primaryLegacyRaw === null || primaryLegacyRaw === raw)
+      )
+    ) {
+      const rows = prepared.map(({ report, legacyKey }) => ({ report, r2Key: legacyKey }));
+      try {
+        if (await isSupersededByNewerManifest()) return superseded();
+        const inserted = await reportIndex.insertNewSeedsIfCurrent(rows, effectiveManifestIso);
+        if (inserted === null) return superseded();
+        indexWatermarkPromoted = true;
+        hydrated += inserted;
+        skipped += rows.length - inserted;
+      } catch {
+        // The entire local transaction rolled back. Do not advertise this
+        // generation as complete; a retry can safely recover the missing rows.
+        rejected += rows.length;
+      }
+    } else {
+      for (const entry of prepared) {
+        if (!(await writeEntry(entry))) return superseded();
+      }
+    }
   }
 
   // Retire superseded committed seed rows (no longer in manifest.json, no newer
@@ -1037,12 +1108,8 @@ export async function hydrateV3SeedCorpus(
     }
   }
 
-  if (
-    effectiveManifestIso &&
-    rejected === 0 &&
-    (hydrated > 0 || skipped > 0) &&
-    !(await isSupersededByNewerManifest())
-  ) {
+  if (effectiveManifestIso && rejected === 0 && (hydrated > 0 || skipped > 0)) {
+    if (await isSupersededByNewerManifest()) return superseded();
     if (!indexWatermarkPromoted && (!Number.isFinite(indexWatermarkMs) || effectiveManifestMs > indexWatermarkMs)) {
       await reportIndex.updateSeedManifestWatermark(effectiveManifestIso);
     }
@@ -1056,7 +1123,8 @@ export async function hydrateV3SeedCorpus(
         allManifestReportIds,
         allManifestReportDigests
       );
-      if (published && typeof reportIndex.updateSeedSharedWatermarkPublishedAt === "function") {
+      if (!published) return { hydrated, skipped, rejected, complete: false };
+      if (typeof reportIndex.updateSeedSharedWatermarkPublishedAt === "function") {
         await reportIndex.updateSeedSharedWatermarkPublishedAt(effectiveManifestIso);
       }
     }
@@ -1065,7 +1133,33 @@ export async function hydrateV3SeedCorpus(
     }
   }
 
-  return { hydrated, skipped, rejected };
+  return { hydrated, skipped, rejected, complete: rejected === 0 };
+}
+
+// Keep a failed seed load separate from a failed runtime. Reports and scans
+// can still use the same open store. Concurrent corpus readers join one pass
+// and never see the intermediate rows of a failed or running hydration.
+function createSeedCorpusCheck(
+  reportIndex: D1ReportIndexStoreV3,
+  seedDir: string,
+  primaryBlobStore: BlobStoreV3
+): NonNullable<V3RuntimeContext["ensureSeedCorpus"]> {
+  let ready = false;
+  let retryAt = 0;
+  let pending: Promise<void> | null = null;
+  return async () => {
+    if (!ready && Date.now() >= retryAt) {
+      pending ??= runSeedHydration(reportIndex, seedDir, primaryBlobStore)
+        .then(({ complete }) => { ready = complete; })
+        .catch(() => { ready = false; })
+        .finally(() => {
+          if (!ready) retryAt = Date.now() + SEED_RETRY_DELAY_MS;
+          pending = null;
+        });
+      await pending;
+    }
+    return ready ? null : { retryAfterSeconds: Math.max(1, Math.ceil((retryAt - Date.now()) / 1_000)) };
+  };
 }
 
 export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env): Promise<V3RuntimeContext> {
@@ -1123,19 +1217,15 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
         })
       : primaryBlobStore;
 
-    if (seedDir) {
-      try {
-        await hydrateV3SeedCorpus(reportIndex, seedDir, primaryBlobStore);
-      } catch {
-        // Seed hydration is best-effort so a transient remote D1 error never bricks server boot.
-      }
-    }
+    const ensureSeedCorpus = seedDir ? createSeedCorpusCheck(reportIndex, seedDir, primaryBlobStore) : undefined;
+    await ensureSeedCorpus?.();
 
     const runtimeCtx: V3RuntimeContext = {
       blobStore,
       reportIndex,
       indexBackend,
       seedDir,
+      ensureSeedCorpus,
       browserRendering: resolveBrowserRenderingFromEnv(env),
       regionalUpstreams: resolveRegionalUpstreamsFromEnv(env),
       dataDir,
@@ -1145,7 +1235,9 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
     return runtimeCtx;
   })();
 
-  cachedContextPromise.catch(() => {
+  const opening = cachedContextPromise;
+  opening.catch(() => {
+    if (cachedContextPromise !== opening) return;
     cachedContextPromise = null;
     cachedDataDirKey = null;
   });

@@ -463,6 +463,46 @@ export class D1ReportIndexStoreV3 {
     });
   }
 
+  get supportsAtomicSeedBatches(): boolean {
+    return this.db.supportsTransactions !== false;
+  }
+
+  /**
+   * Insert new, verified seeds as one local transaction. No remote work may
+   * run inside it. A different connection can publish a row or tombstone
+   * during the blob reads, so check ownership again under BEGIN IMMEDIATE.
+   * Return null when this generation lost its fence.
+   */
+  async insertNewSeedsIfCurrent(
+    entries: readonly { report: ScanReportV3; r2Key: string }[],
+    manifestEffectiveIso: string
+  ): Promise<number | null> {
+    if (!this.supportsAtomicSeedBatches) throw new Error("Seed batch requires a transactional index.");
+    const manifestMs = Date.parse(manifestEffectiveIso);
+    if (!Number.isFinite(manifestMs) || !entries.length) return null;
+    const normalizedIso = new Date(manifestMs).toISOString();
+    return this.runSerializedWrite(async () => {
+      const current = await this.getSeedManifestWatermark();
+      if (current && Date.parse(current) > manifestMs) return null;
+      await this.advanceSeedManifestWatermark(normalizedIso);
+      let inserted = 0;
+      for (const { report, r2Key } of entries) {
+        const occupied = await this.db.first(
+          `SELECT 1 FROM reports WHERE report_id = ?
+           UNION ALL SELECT 1 FROM expired_corpus_reports WHERE report_id = ? LIMIT 1`,
+          [report.reportId, report.reportId]
+        );
+        if (occupied) continue;
+        const written = await this.writeReportRows(
+          report, { r2Key, visibility: "corpus", source: "verified-seed" }, normalizedIso
+        );
+        if (!written) throw new Error("Seed batch lost its generation fence.");
+        inserted += 1;
+      }
+      return inserted;
+    });
+  }
+
   /**
    * Generation-fenced seed retirement: removes an unbacked superseded seed row
    * only while no newer manifest generation has advanced the watermark.
@@ -1200,14 +1240,16 @@ export class D1ReportIndexStoreV3 {
     const parsedMs = Date.parse(generatedAtIso);
     if (!Number.isFinite(parsedMs)) return;
     const normalizedIso = new Date(parsedMs).toISOString();
-    await this.runSerializedWrite(async () => {
-      await this.db.run(
-        `INSERT INTO index_meta (key, value) VALUES ('seed_manifest_generated_at', ?)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value
-         WHERE excluded.value > index_meta.value`,
-        [normalizedIso]
-      );
-    });
+    await this.runSerializedWrite(() => this.advanceSeedManifestWatermark(normalizedIso));
+  }
+
+  private async advanceSeedManifestWatermark(normalizedIso: string): Promise<void> {
+    await this.db.run(
+      `INSERT INTO index_meta (key, value) VALUES ('seed_manifest_generated_at', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value
+       WHERE excluded.value > index_meta.value`,
+      [normalizedIso]
+    );
   }
 
   /** ISO timestamp of the newest seed manifest whose shared storage watermark was durably published. */
