@@ -68,7 +68,7 @@ FROM playwright-base AS deps
 # fails the step. The https source both deps and runner read is Ubuntu's
 # snapshot of its archive at one fixed time, which also makes the unzip this
 # stage installs the same in every build.
-RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261209T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
+RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261212T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
   && ! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d \
   && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update \
   && apt-get -o Acquire::Retries=3 install -y --no-install-recommends unzip \
@@ -151,67 +151,57 @@ FROM playwright-base AS runner-base
 # above still uses the base's npm; this stage must end with no package manager
 # at all, and container release evidence independently asserts that absence.
 #
-# The image scan refuses a base package with a HIGH or CRITICAL advisory. The
-# v1.65.1-noble base already ships five advisory-named fixes on both linux/amd64
-# and linux/arm64: libssl3t64 and openssl 3.0.13-0ubuntu3.16 (past
-# CVE-2026-84782, HIGH, OpenSSL), libbrotli1 1.1.0-2ubuntu0.1 (past
-# CVE-2026-111497, HIGH, out-of-bounds write in the Brotli decoder), and apt
-# and libapt-pkg6.0t64 2.8.4ubuntu0.1 (past CVE-2026-109518, HIGH, remote code
-# execution via hard link reuse during package download retries). Two newer
-# HIGH advisories affect the base: CVE-2026-136270 (glibc OUTPUT_CHARSET
-# sanitization: libc-bin and libc6 2.39-0ubuntu8.12, fixed in 2.39-0ubuntu8.13)
-# and CVE-2026-143951 (D-Bus privilege escalation via forged replies: dbus,
-# dbus-bin, dbus-daemon, dbus-session-bus-common, dbus-system-bus-common,
-# dbus-user-session and libdbus-1-3 1.14.10-4ubuntu4.1, fixed in
-# 1.14.10-4ubuntu4.2). This step upgrades exactly those nine packages to their
-# patched Ubuntu revisions (--only-upgrade, installing and removing nothing
-# beyond the GStreamer purge below). Both fixes are Ubuntu-revision-only updates
-# so CONTAINER_IMAGE_PACKAGE_REVIEWS.json stays unchanged. Drop each pin when a
-# base digest ships its fix.
+# Pin the security updates from the fixed Ubuntu snapshot. Keep the nine
+# glibc and D-Bus pins for CVE-2026-136270 and CVE-2026-143951 first. The
+# remaining pins cover packages with fixes in the December 12 OS scan.
+# This stage has no application inputs, so the package layer can be cached.
 #
-# The end of this step fails the image build unless every package an advisory
-# above names is installed exactly once and at or past its fix: the five
-# base-shipped fixes (libssl3t64, openssl, libbrotli1, apt, libapt-pkg6.0t64)
-# and the nine pinned packages (libc-bin, libc6, dbus, dbus-bin, dbus-daemon,
-# dbus-session-bus-common, dbus-system-bus-common, dbus-user-session,
-# libdbus-1-3). dpkg-query prints the status of each copy it knows, so the
-# check passes only for one copy whose status is installed: a missing package,
-# one left as configuration files or half installed, and a second
-# architecture's copy, whose version the read would join to the first one's,
-# all stop the chain. It ends this step rather than taking a step of its own:
-# a step that changes no file still adds a layer, the same empty one each time,
-# the base stage's checking step already adds one, and the container package
-# inventory refuses an image that lists one layer twice.
-# lib/toolchain-provenance.test.ts ties this list to the pins and base-fixed
-# minimums and keeps the check in this step.
-#
-# This stage holds only the commit-independent package step, ahead of the build
-# commit's ARG and ENV and of the files copied from the build: it rewrites the
-# base's sources to the fixed HTTPS snapshot, upgrades the nine pinned
-# packages, verifies the fetched index origin, purges the unused GStreamer
-# plugins, strips global package managers, and checks all fourteen versions.
-# With nothing of a commit in scope, its layer depends on the base and on this
-# step's own text alone, so it forms its own stage (`runner-base`) and hosted
-# CI exports it to its own build-cache scope alongside `deps`
-# (.github/workflows/ci.yml) without exporting any per-commit layers. `FROM
-# runner-base AS runner` below adds no layer.
-#
-# Because playwright-base already verified apt and libapt-pkg6.0t64 >=
-# 2.8.4ubuntu0.1 (past CVE-2026-109518), both deps and runner use bounded
-# Acquire::Retries=3 while keeping APT::Update::Error-Mode=any, the HTTPS
-# snapshot rewrite, plain-HTTP rejection, and the two /var/lib/apt/lists
-# snapshot-origin checks so a failed index still fails closed and no live
-# Ubuntu mirror can slip in. docs/toolchain-epoch.md says how to choose and
-# verify the snapshot time, and lib/toolchain-provenance.test.ts enforces all
-# three stages' rules.
-RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261209T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
+# Use one list for apt and the final installed-version checks. --only-upgrade
+# skips missing packages, so require exactly one installed copy at each pin
+# after the purge. A second architecture would add a second dpkg-query row.
+# Keep independent minimum checks for the original high-severity fixes and
+# for packages the base already provides. Both apt steps verify their origin.
+RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261212T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
   && ! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d \
   && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update \
-  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends --only-upgrade \
+  && set -- \
     libc-bin=2.39-0ubuntu8.13 libc6=2.39-0ubuntu8.13 \
     dbus=1.14.10-4ubuntu4.2 dbus-bin=1.14.10-4ubuntu4.2 dbus-daemon=1.14.10-4ubuntu4.2 \
     dbus-session-bus-common=1.14.10-4ubuntu4.2 dbus-system-bus-common=1.14.10-4ubuntu4.2 \
     dbus-user-session=1.14.10-4ubuntu4.2 libdbus-1-3=1.14.10-4ubuntu4.2 \
+    bsdutils=1:2.39.3-9ubuntu6.7 gcc-14-base=14.2.0-4ubuntu2~24.04.2 \
+    git=1:2.43.0-1ubuntu7.5 git-man=1:2.43.0-1ubuntu7.5 \
+    gstreamer1.0-plugins-base=1.24.2-1ubuntu0.8 \
+    gstreamer1.0-plugins-good=1.24.2-1ubuntu1.10 krb5-locales=1.20.1-6ubuntu2.12 \
+    libasound2-data=1.2.11-1ubuntu0.6 libasound2t64=1.2.11-1ubuntu0.6 \
+    libatomic1=14.2.0-4ubuntu2~24.04.2 libblkid1=2.39.3-9ubuntu6.7 \
+    libcups2t64=2.4.7-1.2ubuntu7.17 libdw1t64=0.190-1.1ubuntu0.2 \
+    libelf1t64=0.190-1.1ubuntu0.2 libevent-2.1-7t64=2.1.12-stable-9ubuntu2.3 \
+    libexpat1=2.6.1-2ubuntu0.9 libfdisk1=2.39.3-9ubuntu6.7 \
+    libgcc-s1=14.2.0-4ubuntu2~24.04.2 libgfortran5=14.2.0-4ubuntu2~24.04.2 \
+    libgomp1=14.2.0-4ubuntu2~24.04.2 libgssapi-krb5-2=1.20.1-6ubuntu2.12 \
+    libgstreamer-gl1.0-0=1.24.2-1ubuntu0.8 \
+    libgstreamer-plugins-base1.0-0=1.24.2-1ubuntu0.8 \
+    libgstreamer-plugins-good1.0-0=1.24.2-1ubuntu1.10 \
+    libgstreamer1.0-0=1.24.2-1ubuntu0.2 libharfbuzz-icu0=8.3.0-2ubuntu0.1 \
+    libharfbuzz0b=8.3.0-2ubuntu0.1 libicu74=74.2-1ubuntu3.3 \
+    libk5crypto3=1.20.1-6ubuntu2.12 libkrb5-3=1.20.1-6ubuntu2.12 \
+    libkrb5support0=1.20.1-6ubuntu2.12 libmount1=2.39.3-9ubuntu6.7 \
+    libopenjp2-7=2.5.0-2ubuntu0.6 libpython3.12-minimal=3.12.3-1ubuntu0.18 \
+    libpython3.12-stdlib=3.12.3-1ubuntu0.18 libsasl2-2=2.1.28+dfsg1-5ubuntu3.2 \
+    libsasl2-modules=2.1.28+dfsg1-5ubuntu3.2 \
+    libsasl2-modules-db=2.1.28+dfsg1-5ubuntu3.2 libslang2=2.3.3-3ubuntu0.1 \
+    libsmartcols1=2.39.3-9ubuntu6.7 libsndfile1=1.2.2-1ubuntu5.24.04.3 \
+    libspeex1=1.2.1-2ubuntu2.24.04.2 libsqlite3-0=3.45.1-1ubuntu2.12 \
+    libssl3t64=3.0.13-0ubuntu3.18 libstdc++6=14.2.0-4ubuntu2~24.04.2 \
+    libtag1v5=1.13.1-1ubuntu0.1 libtag1v5-vanilla=1.13.1-1ubuntu0.1 \
+    libtiff6=4.5.1+git230720-4ubuntu2.7 libuuid1=2.39.3-9ubuntu6.7 \
+    libxi6=2:1.8.1-1ubuntu0.2 libxrender1=1:0.9.10-1.1ubuntu0.1 \
+    libzstd1=1.5.5+dfsg2-2ubuntu0.1 mount=2.39.3-9ubuntu6.7 \
+    openssl=3.0.13-0ubuntu3.18 python3.12=3.12.3-1ubuntu0.18 \
+    python3.12-minimal=3.12.3-1ubuntu0.18 tar=1.35+dfsg-3ubuntu0.5 \
+    util-linux=2.39.3-9ubuntu6.7 zstd=1.5.5+dfsg2-2ubuntu0.1 \
+  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends --only-upgrade "$@" \
   && ls /var/lib/apt/lists | grep -q '^snapshot\.ubuntu\.com_ubuntu_[0-9TZ]*_dists_noble-security_InRelease$' \
   && ! ls /var/lib/apt/lists | grep -v '^snapshot\.ubuntu\.com_' | grep -q 'ubuntu\.com' \
   && apt-get purge -y gstreamer1.0-plugins-bad libgstreamer-plugins-bad1.0-0 \
@@ -221,12 +211,16 @@ RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261209T000000
   && rm -f /usr/bin/npm /usr/bin/npx /usr/bin/corepack /usr/bin/yarn /usr/bin/yarnpkg \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
   && ! command -v npm && ! command -v npx && ! command -v yarn && ! command -v corepack \
+  && for pin in "$@"; do \
+       installed=$(dpkg-query -W -f='${db:Status-Status}=${Version}' "${pin%%=*}") || exit 1; \
+       test "$installed" = "installed=${pin#*=}" || exit 1; \
+     done \
   && test "$(dpkg-query -W -f='${db:Status-Status}' libssl3t64)" = installed \
   && v=$(dpkg-query -W -f='${Version}' libssl3t64) \
-  && dpkg --compare-versions "$v" ge 3.0.13-0ubuntu3.16 \
+  && dpkg --compare-versions "$v" ge 3.0.13-0ubuntu3.18 \
   && test "$(dpkg-query -W -f='${db:Status-Status}' openssl)" = installed \
   && v=$(dpkg-query -W -f='${Version}' openssl) \
-  && dpkg --compare-versions "$v" ge 3.0.13-0ubuntu3.16 \
+  && dpkg --compare-versions "$v" ge 3.0.13-0ubuntu3.18 \
   && test "$(dpkg-query -W -f='${db:Status-Status}' libbrotli1)" = installed \
   && v=$(dpkg-query -W -f='${Version}' libbrotli1) \
   && dpkg --compare-versions "$v" ge 1.1.0-2ubuntu0.1 \

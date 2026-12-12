@@ -202,39 +202,35 @@ test("playwright-base verifies fixed apt and libapt-pkg6.0t64 before any stage d
 });
 
 test("the runner stage fails the build unless every advisory-named package is at or past its fix", () => {
-  // libssl3t64, openssl (CVE-2026-84782), libbrotli1 (CVE-2026-111497), apt
-  // and libapt-pkg6.0t64 (CVE-2026-109518) are shipped fixed by the
-  // v1.65.1-noble base on amd64 and arm64, so their pins are dropped and their
-  // assertions stay to stop a later base from regressing. Every package the
-  // runner stage's --only-upgrade pins (currently libc-bin/libc6 for
-  // CVE-2026-136270 and the seven D-Bus packages for CVE-2026-143951) must be
-  // asserted at its pinned version too, after the upgrade and before USER, in
-  // one && chain that dash stops at the first failed check, read or
-  // comparison. The chain ends the package step and has no step of its own: a
-  // step that changes no file still adds a layer, the same empty one each
-  // time, the base stage's checking step already adds one, and the container
-  // package inventory refuses an image whose rootfs lists one layer twice.
-  const OPENSSL_FIX = "3.0.13-0ubuntu3.16";
-  const BROTLI_FIX = "1.1.0-2ubuntu0.1";
-  // A package the base already ships fixed is held by its minimum alone. If
-  // one is pinned again, its entry here goes, so the pin's version is the one
-  // asserted and the two cannot disagree.
+  // Check each exact revision after the purge. Retain independent minimums
+  // for high-severity fixes even if a future base already ships them.
+  const criticalPins = new Map([
+    ...["libssl3t64", "openssl"].map((name) => [name, "3.0.13-0ubuntu3.18"] as const),
+    ...["libc-bin", "libc6"].map((name) => [name, "2.39-0ubuntu8.13"] as const),
+    ...["dbus", "dbus-bin", "dbus-daemon", "dbus-session-bus-common", "dbus-system-bus-common",
+      "dbus-user-session", "libdbus-1-3"].map((name) => [name, "1.14.10-4ubuntu4.2"] as const)
+  ]);
   const fixedInBase = new Map([
-    ["libssl3t64", OPENSSL_FIX],
-    ["openssl", OPENSSL_FIX],
-    ["libbrotli1", BROTLI_FIX],
+    ["libbrotli1", "1.1.0-2ubuntu0.1"],
     ["apt", APT_CVE_FIX],
     ["libapt-pkg6.0t64", APT_CVE_FIX]
   ]);
   const dockerfile = source("Dockerfile");
   const runnerStage = dockerfile.slice(dockerfile.indexOf("FROM playwright-base AS runner-base"));
   const upgrade =
-    /^RUN sed -i '[^'\n]+' \/etc\/apt\/sources\.list\.d\/ubuntu\.sources \\\n {2}&& ! grep -rqsE '[^'\n]+' \/etc\/apt\/sources\.list \/etc\/apt\/sources\.list\.d \\\n {2}&& apt-get -o Acquire::Retries=(?:0|3) -o APT::Update::Error-Mode=any update \\\n {2}&& apt-get -o Acquire::Retries=(?:0|3) install -y --no-install-recommends --only-upgrade \\\n((?: {4}\S.* \\\n)+)/m.exec(
+    /^RUN sed -i '[^'\n]+' \/etc\/apt\/sources\.list\.d\/ubuntu\.sources \\\n {2}&& ! grep -rqsE '[^'\n]+' \/etc\/apt\/sources\.list \/etc\/apt\/sources\.list\.d \\\n {2}&& apt-get -o Acquire::Retries=(?:0|3) -o APT::Update::Error-Mode=any update \\\n {2}&& set -- \\\n((?: {4}\S.* \\\n)+) {2}&& apt-get -o Acquire::Retries=(?:0|3) install -y --no-install-recommends --only-upgrade "\$@" \\\n/m.exec(
       runnerStage
     );
   assert.ok(upgrade, "the runner stage must keep its exact-version upgrade step");
-  const pinned = new Map([...upgrade[1].matchAll(/([a-z0-9][a-z0-9.+-]*)=(\S+)/g)].map((pin) => [pin[1], pin[2]]));
-  assert.ok(pinned.size > 0, "the upgrade step must pin at least one package");
+  const pinned = new Map<string, string>();
+  for (const spec of upgrade[1].replace(/\\\n/g, " ").trim().split(/\s+/)) {
+    const match = /^([a-z0-9][a-z0-9.+-]*)=([0-9][0-9a-zA-Z.+:~-]*)$/.exec(spec);
+    assert.ok(match, "every package argument must be a literal version pin");
+    assert.ok(!pinned.has(match[1]), "each package must be pinned once");
+    pinned.set(match[1], match[2]);
+  }
+  assert.equal(pinned.size, 68);
+  for (const [name, version] of criticalPins) assert.equal(pinned.get(name), version, name);
   for (const name of fixedInBase.keys()) {
     assert.ok(!pinned.has(name), `${name} is pinned and also listed as fixed in the base`);
   }
@@ -243,6 +239,16 @@ test("the runner stage fails the build unless every advisory-named package is at
   assert.ok(upgradeEnd > upgrade.index, "the upgrade step must end at a blank line");
   assert.ok(upgradeEnd < runnerStage.indexOf("\nUSER pwuser\n"), "the upgrade step and its version assertion must run as root, before USER");
   const upgradeStep = runnerStage.slice(upgrade.index, upgradeEnd);
+  const afterInstall = upgradeStep.slice(upgrade[0].length);
+  assert.doesNotMatch(afterInstall, /\bset\s+--|\bshift\b/, "the list passed to apt must survive until verification");
+  const check = [
+    '&& for pin in "$@"; do',
+    "installed=$(dpkg-query -W -f='${db:Status-Status}=${Version}' \"${pin%%=*}\") || exit 1;",
+    'test "$installed" = "installed=${pin#*=}" || exit 1;',
+    "done && test"
+  ].join(" ");
+  const afterPurge = afterInstall.slice(afterInstall.indexOf("&& apt-get purge "));
+  assert.ok(afterPurge.replace(/ \\\n +/g, " ").includes(check), "every pin must be checked after the purge");
   const start = upgradeStep.indexOf(' \\\n  && test "$(dpkg-query ');
   assert.ok(start >= 0, "the upgrade step must end with the version assertion, not leave it to a step of its own");
   assert.ok(start >= upgrade[0].length, "the version assertion must follow the upgrade");
@@ -256,7 +262,7 @@ test("the runner stage fails the build unless every advisory-named package is at
   const asserted = parseDpkgVersionAssertions(upgradeStep);
   assert.deepEqual(
     Object.fromEntries([...asserted].sort()),
-    Object.fromEntries([...pinned, ...fixedInBase].sort())
+    Object.fromEntries([...criticalPins, ...fixedInBase].sort())
   );
 });
 
@@ -428,7 +434,7 @@ test("the runner-base package step stays isolated from commit inputs and uses it
     "runner-base must contain only FROM and its single commit-independent package RUN"
   );
   const firstStep = runnerBaseStage.slice(runnerBaseStage.indexOf("\nRUN ") + 1);
-  assert.match(firstStep, /apt-get [^\n]*install -y --no-install-recommends --only-upgrade \\\n/, "runner-base's single step must be the package step");
+  assert.match(firstStep, /apt-get [^\n]*install -y --no-install-recommends --only-upgrade "\$@" \\\n/, "runner-base's single step must be the package step");
   assert.match(firstStep, /apt-get purge -y gstreamer1\.0-plugins-bad libgstreamer-plugins-bad1\.0-0 \\\n/, "the package step must keep purging the GStreamer plugins");
   assert.match(firstStep, /\n {2}&& dpkg --compare-versions "\$v" ge \S+\n\n$/, "and it must end with the version assertion");
   assert.doesNotMatch(firstStep, /SITE_BEHAVIOR_LAB|\/app\b/, "the package step must read nothing of the build");

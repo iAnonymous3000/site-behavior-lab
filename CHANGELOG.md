@@ -12,6 +12,9 @@ API, and a release tag never declares one.
 - Updated Node to 26.15.0 for the host, CI and scanner image. The image
   verifies a separate NodeSource package digest for each architecture and
   keeps the recorded Chromium build.
+- Applied 59 additional Ubuntu security updates from the December 12
+  snapshot. The scanner build verifies all 68 pinned package versions
+  after removing unused plugins.
 - Pinned BuildKit 0.35.2 by digest, rotated the Docker caches and updated
   Buildx, Trivy and the GitHub CLI attestation verifier. CI also audits the
   dependencies used to build cargo-audit and the wasm-bindgen CLI.
