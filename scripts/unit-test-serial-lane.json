@@ -10,6 +10,7 @@
   "lib/consent-verification.test.ts": "launches Chromium and bounds elapsed time between 75 and 1500 ms",
   "lib/container-forward-response.test.ts": "asserts elapsed time under 1000 ms three times",
   "lib/controlled-publication-receipt.test.ts": "recompiles dist/schema in place under a 60 s compile timeout, which other tests read",
+  "lib/deploy-container-script.test.ts": "runs the staging deployer with a Wrangler CLI fixture and a bounded secret readback",
   "lib/devtools-worker-channel.test.ts": "launches Chromium and holds paused workers under DevTools watchdogs and short handshake timeouts",
   "lib/durable-replay-smoke-guard.test.ts": "gives a child request a 2000 ms deadline",
   "lib/durable-scan-job-edge-wiring.test.ts": "races millisecond deadlines",
