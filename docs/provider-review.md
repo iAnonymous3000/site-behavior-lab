@@ -6,7 +6,19 @@ the hosting account. Keep a dated readback when those settings change.
 
 ## What was checked
 
-On **December 12, 2026**, [Pages](https://sitebehavior.org/deployment.json)
+On **December 12, 2026 at 12:02 Pacific**, the [Pages receipt](https://sitebehavior.org/deployment.json)
+and [scanner health](https://scan.sitebehavior.org/api/health) both reported
+[`4dc3831c`](https://github.com/iAnonymous3000/site-behavior-lab/commit/4dc3831c3939fd9b9dcfa4f7f6b29723d0cb881b).
+The [Pages deployment](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/49018983405)
+finished first. The [initial check](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/49019099192)
+failed while the scanner still served the previous build. After the
+[container deployment](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/49018983379),
+the [follow-up check](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/49019595205)
+passed the posture, synthetic scan and R2 deletion checks. The deployment
+verifier matched both services to the signed artifacts from
+[CI](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/49006265580).
+
+Earlier on **December 12, 2026**, [Pages](https://sitebehavior.org/deployment.json)
 and [scanner health](https://scan.sitebehavior.org/api/health) both reported
 the [v1.0.0 source](https://github.com/iAnonymous3000/site-behavior-lab/tree/v1.0.0).
 The scanner reported an available public service with Turnstile, R2 object
@@ -57,7 +69,7 @@ and removal process.
 
 ### Logging
 
-The deployed scanner had invocation logging and dashboard persistence on,
+At the morning review, the scanner had invocation logging and dashboard persistence on,
 with 100% sampling. Traces and Logpush were off. The Worker showed no
 export destinations. The active plan listed seven days for Observability,
 consistent with the [Workers Logs retention limit](https://developers.cloudflare.com/workers/observability/logs/workers-logs/).
@@ -66,11 +78,14 @@ user traffic or verify account-wide access and downstream copies.
 
 [Invocation logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#invocation-logs)
 can include the client address and requested path even when a report omits
-them. The [scanner configuration](../wrangler.container.jsonc) on `main`
-disables automatic invocation logs while keeping application diagnostics.
-This change needs deployment. After promotion, check the effective settings
-and use a synthetic request to verify the result. It does not remove existing
-records or disable separate container, network or security logs.
+them. At **12:11 Pacific on December 12, 2026**, the production Worker
+dashboard showed **Include Invocation logs** off, matching the
+[deployed configuration](https://github.com/iAnonymous3000/site-behavior-lab/blob/4dc3831c3939fd9b9dcfa4f7f6b29723d0cb881b/wrangler.container.jsonc).
+Application logs and dashboard persistence remained on. Traces and Logpush
+were off and no export destination was listed. This check read the settings
+only. It did not inspect traffic or trace a synthetic request through each
+log sink. The change does not erase prior records or disable separate
+container, network or security logs.
 
 ## Recheck after a provider change
 
