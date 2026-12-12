@@ -341,6 +341,11 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "research/repeatability-2/": "preregistration only; its sites file was never committed or collected",
   "research/shields-first-party-2026-10/PREREGISTRATION.md":
     "prose, not collected; every roster site is the subject of committed reports, which are read",
+  // Do not classify the directory. A future plan, ledger or report needs its own review.
+  "research/v3-fieldwork/README.md": "coverage counts over public/v3/reports, which is read",
+  "research/v3-fieldwork/attempt-ledger.ts": "offline validator without a target list or recorded visits",
+  "research/v3-fieldwork/coverage.ts": "analysis code over public/v3/reports, which is read",
+  "research/v3-fieldwork/tsconfig.json": "compiler settings for the offline checks",
   "calibration/cname-uncloaking-*": "this study's own frame artifacts: reading them would make a rebuild exclude its own pilot",
   "calibration/pixel-events-pilot-2026-07-28/REPORT.md": "prose over frame.json, which is read",
   "calibration/pixel-events-pilot-2026-07-28/analysis.json": "rates; no site",

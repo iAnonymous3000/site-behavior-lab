@@ -1,0 +1,4 @@
+{
+  "extends": "../../tsconfig.test.json",
+  "include": ["coverage.ts", "attempt-ledger.ts", "../../lib/v3-fieldwork.test.ts"]
+}
