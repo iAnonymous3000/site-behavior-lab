@@ -4,6 +4,10 @@ title: "[Feature] "
 labels:
   - enhancement
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Use a public or synthetic example. Keep private links, unlisted report IDs and personal data out of this issue.
   - type: textarea
     id: problem
     attributes:
@@ -15,14 +19,14 @@ body:
     id: proposal
     attributes:
       label: Proposed outcome
-      description: Describe the result, not only a preferred implementation.
+      description: What would a reader be able to verify or do after this change?
     validations:
       required: true
   - type: textarea
     id: evidence
     attributes:
       label: Evidence and tradeoffs
-      description: Include affected users, privacy or reputation risks, and alternatives considered.
+      description: What evidence would support this change? Describe limitations, privacy risks and what should happen when evidence is incomplete.
     validations:
       required: true
   - type: checkboxes

@@ -7,13 +7,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        Do not include secrets, personal data, sensitive URLs, or vulnerability details. Use private security reporting for those.
+        **This issue is public.** Use synthetic examples. Keep unlisted report links and IDs, personal data, access tokens and raw captures out of issues.
+        [Report security or privacy incidents privately](https://github.com/iAnonymous3000/site-behavior-lab/security/advisories/new).
+        To dispute a finding, use the [evidence form](https://github.com/iAnonymous3000/site-behavior-lab/issues/new?template=evidence-problem.yml).
   - type: input
     id: surface
     attributes:
       label: Affected surface
       description: Page, report, API route, workflow, or command.
-      placeholder: /reports/... or Scan Featured Sites
+      placeholder: Report viewer, CLI, GitHub Action or POST /api/v3/scan
     validations:
       required: true
   - type: textarea
@@ -42,12 +44,12 @@ body:
   - type: input
     id: revision
     attributes:
-      label: Deployment revision or report ID
-      description: Copy it from the report or status page when available.
+      label: Version and environment
+      description: For the hosted site, use the revision on the status page. For a local run, include the commit, OS, Node and browser versions if relevant.
   - type: checkboxes
     id: safety
     attributes:
       label: Public-data check
       options:
-        - label: I removed secrets, personal data, access tokens, and sensitive unredacted URLs.
+        - label: I removed secrets, personal data, sensitive URLs and unlisted report identifiers.
           required: true

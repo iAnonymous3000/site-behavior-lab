@@ -6,3 +6,6 @@ contact_links:
   - name: Methodology and evidence limits
     url: https://sitebehavior.org/methodology/
     about: Check what a controlled visit can and cannot establish before filing.
+  - name: Report corrections
+    url: https://sitebehavior.org/corrections/
+    about: Identify the report type and see what you can safely include in a public correction request.

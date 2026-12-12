@@ -38,12 +38,16 @@ export function reportActivation(input: {
     profilePath: reportSiteProfilePath(input.view, input.siteHistoryAvailable),
     exactRescanHref: exactTarget ? scanPrefillHref(exactTarget) : null,
     siteRescanHref: siteTarget ? scanPrefillHref(siteTarget) : null,
-    evidenceIssueUrl: evidenceProblemUrl({
-      id: input.id,
-      domain: input.view.domain,
-      reportUrl: input.reportUrl,
-      scannedAt: input.view.latestRunAt ?? input.view.scannedAt
-    })
+    // Only committed directory reports have public history. Opening a form
+    // already sends its query to GitHub, even if the reader never submits it.
+    evidenceIssueUrl: input.siteHistoryAvailable
+      ? evidenceProblemUrl({
+          id: input.id,
+          domain: input.view.domain,
+          reportUrl: input.reportUrl,
+          scannedAt: input.view.latestRunAt ?? input.view.scannedAt
+        })
+      : `${EVIDENCE_ISSUE_URL}?template=evidence-problem.yml&report=unlisted`
   };
 }
 

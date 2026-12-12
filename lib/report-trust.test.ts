@@ -51,7 +51,7 @@ test("legacy reports offer an exact-route rescan only for a safe recorded URL", 
   assert.equal(redacted.exactRescanHref, null);
 });
 
-test("time-limited share reports never advertise a corpus profile that may not exist", () => {
+test("unlisted shares have no public profile and send no report details to GitHub", () => {
   const view = viewFromV2(makePublicSingleReportV2R2(), 2);
   const activation = reportActivation({
     id: "20260721-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -60,6 +60,13 @@ test("time-limited share reports never advertise a corpus profile that may not e
     view
   });
   assert.equal(activation.profilePath, null);
+  const link = new URL(activation.evidenceIssueUrl);
+  assert.equal(link.origin + link.pathname, "https://github.com/iAnonymous3000/site-behavior-lab/issues/new");
+  assert.deepEqual([...link.searchParams], [
+    ["template", "evidence-problem.yml"],
+    ["report", "unlisted"]
+  ]);
+  assert.equal(link.hash, "");
 });
 
 test("evidence issue fields cannot inject extra query parameters or multiline markdown", () => {
