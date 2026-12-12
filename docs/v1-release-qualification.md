@@ -23,14 +23,36 @@ verifiers and historical reports, schemas, receipts and approvals remain intact.
 
 ## What must hold
 
-| User promise | Release requirement | What it does not establish |
+Decide on eight outcomes. The nine entries in `RELEASE_READINESS.json` are
+evidence controls. Some protect the same outcome, and several outcomes also
+depend on CI or production. Never average these into a score or trade a failed
+check against a passing one.
+
+| Outcome | What would block release | Where to check |
 | --- | --- | --- |
-| Inspect a truthful observation | Current deep readers and consistency checks | Population accuracy or detector error rates; that a person compared any report with an independent reference |
-| Understand uncertainty and interventions | No gate of its own. The scanner's tests run in CI on the candidate, and the signed formal verification report covers the suites it lists | That a covered negative is universal absence, or an intervention proves compliance; that a person reviewed how any report presents unknowns, scanner effects or an incomplete visit |
-| Reopen and share the same meaning | Compatibility and corrections gates | Reconstruction of observations never recorded; a human review of display, comparison, persistence or export |
-| Use a safely operated service | The approved recovery scope, with durable jobs, sharding and watches committed off. No provider evidence | Reliability of disabled durable jobs; an egress boundary independent of the application guard; a re-verified log-retention window; that the storage bucket's lifecycle rule or the provider's rate rules are in place |
-| Identify the shipped instrument | Source-bound CI evidence, an evidence-only carrier, external binding approval, promotion and live verification | Correctness merely because a build passed |
-| Know the bounded checks ran on the shipped source | A signed execution report for the candidate: every required suite file ran, no test or describe block was skipped, left todo or failed, and each file met its pinned minimums of tests passed and catches recorded | That a claim holds outside its stated domain, or that a restated rule is the right rule |
+| A visit records what happened | A controlled server saw different traffic, an intervention leaked between visits or a retry reused abandoned evidence | Chromium observations, scanner lifecycle and retry tests |
+| Comparisons respect uncertainty | Missing coverage becomes zero, a changed condition gets the wrong label, or a partial visit supports a stronger conclusion than its evidence | Bounded V3C suite, independent observations and the signed `formal-verification` report |
+| Readers get the same meaning | Reopening, JSON, print, PDF or CLI changes a count, caveat or withheld difference | Chromium smoke test, controlled report acceptance and `compatibility-surface-pinned` |
+| Published evidence stays traceable | An old ID acquires new bytes, a correction disappears or a benchmark changes under its reader | Seed history against both baselines, `errata-resolution`, `published-corpus-consistency` and `release-receipt-archive` for earlier tags |
+| Privacy and operating limits are explicit | The public disclosure contradicts the scanner, retained data exceeds the stated application lifetime or disabled features are enabled without qualification | Disclosure, redaction and expiry tests, `decisions-approved` and the disabled scope checked by `durable-soak` |
+| The exact source is identifiable | CI evidence spans attempts, an unrelated change enters the evidence commit, or the release export differs from the tested bytes | `release-candidate-binding`, signature and manifest checks for the two revisions below |
+| The deployed service works | Either deployment lacks a matching readback, the live scan or storage check was deferred, or production has moved | Promotion App, deploy records and completed production health jobs for each revision |
+| Only an approved release can be tagged | Stale governance, a missing external digest, an unapproved actor or a missing release App | `release-tag-governance`, protected tag job and final production check |
+
+Run `npm run release:rehearse` with the pinned toolchain, installed dependencies
+and Playwright Chromium. It recompiles the tests, so run it separately from
+`npm run check` and the formal report. Missing, empty, skipped, unfinished or
+failing suites refuse the rehearsal. CI also starts the built application and
+runs `npm run test:smoke` separately. Both steps must complete successfully.
+Local fixture success cannot select evidence, promote source or authorize a tag.
+
+At approval, review the current provider rate rule for both spellings of the
+v3 submission path, report deletion policy, logging, promotion pause and
+recovery plan against the public claims. Record gaps explicitly. The automated
+contract does not attest these settings. A public ingress preflight checks
+configuration without solving a visitor challenge or consuming a scan token.
+The monitored scan exercises a separate path. Neither demonstrates general
+availability to every visitor.
 
 ## Operational protections 1.0 does not verify
 
@@ -64,12 +86,11 @@ platform boundary as well.
 
 - **Report storage lifecycle (`r2-lifecycle`, removed 2026-11-11).** Release
   1.0 reads no lifecycle receipt, and a 1.0 evidence carrier that binds one is
-  refused. The application enforces report retention itself: it stops serving
-  a saved report at its expiry and prunes by age and count, and
-  `lib/report-store.test.ts` holds that. The bucket's own eight-day deletion
-  rule is a provider setting that can change the day after a release, so a
-  readback at release time said nothing about the days that follow. A 1.0
-  release therefore does not establish that the rule is in place.
+  refused. Live v3 reports expire after seven days. The application refuses
+  expired reports and separates expiring storage from published seeds.
+  Historical v1/v2 age and count rules do not define v3 retention. The
+  bucket's eight-day deletion rule in the dated receipt is a separate
+  provider setting. Application expiry alone cannot prove physical deletion.
   `.github/workflows/r2-lifecycle-evidence.yml` was kept as an operations
   check, dispatched by hand, and was then removed with the other evidence
   workflows in commit `2bffb6d1`, so no hosted readback runs now. The dated
@@ -167,14 +188,17 @@ The signed suites include [V3C](formal-verification.md#v3c-comparison-evidence-w
 Its oracle derives expected differences from synthetic visit plans. It checks
 what the report can claim when inputs agree, conflict or lose coverage.
 
-The serial CI suite also runs `lib/v3-independent-observations.test.ts`.
-A loopback server records requests independently of Chromium. The tests
-exercise a mobile visit, equal and unequal GPC responses, a capture limit,
-two blocking modes with a fixed rule, an unavailable engine, consent clicks
-and an absent control. A passing run establishes behavior for those fixtures.
-It cannot establish the accuracy of current filter lists, behavior on external
-sites, equivalence to a native browser or whether a site honored a choice.
-These are CI checks outside the signed formal report.
+The rehearsal runs `lib/v3-independent-observations.test.ts` with real
+Chromium and an independent loopback request log. It covers repeated visits,
+fresh storage, mobile conditions, asymmetric GPC responses, capture limits,
+a fixed blocking rule, an unavailable engine, consent choices, policy traffic
+and incomplete visits. A separate smoke test exercises the saved report and
+compares the meaning of controlled observations across browser, JSON, print,
+PDF and CLI. These are required CI checks outside the signed suite report.
+
+The fixtures cannot establish current filter list accuracy, behavior on an
+arbitrary site, equivalence to a native browser or whether a site honored a
+choice. A repeat under controlled conditions cannot estimate population noise.
 
 Release 1.0 has no mode review. The `mode-qualification` gate was removed on
 2026-11-11. It asked a named person to review five reports (one visit, the
@@ -190,25 +214,23 @@ independent reference, for any mode. Consent comparison remains experimental.
 A 1.0 evidence carrier may not bind anything under `research/v1-qualification/`:
 the binding refuses those paths.
 
-What remains is machine-checked and is not release evidence. CI runs the unit
-suite and its Chromium, static export and container smoke tests on every
-commit it tests. The controlled reference capture described
-under "Collect controlled reference cases" below is a tool a maintainer can
-run by hand; CI does not run it.
+The optional historical reference capture below exercises a different reader.
+It is separate from the required v3 CI checks.
 
 ## Source and evidence sequence
 
-1. Finish source, configuration, release metadata, compatibility decisions and
-   reusable license materials. Select a tested commit **C**, with durable jobs,
-   sharding and watches still disabled. Run the existing main CI and production
-   verification. Selection does not require a Monday, a scheduled collection or
-   enabling a disabled feature.
-2. Collect the evidence on C or an evidence-only
-   descendant. Retain the existing CI container evidence, package inventory and
-   their Sigstore bundles, and the formal verification execution report with
-   its bundle, all from the `main` CI run at C, and the release governance
-   receipt. Release 1.0 requires no provider evidence and no operator
-   attestation.
+1. Finish source, release metadata, configuration and compatibility decisions.
+   Select **C**, a commit on `main` with every required job successful. Keep
+   durable jobs, sharding and watches disabled. With deployment approval,
+   promote the exact commit using the promotion App. Check both deployments,
+   signed container record, Pages readback and full production health result.
+   A timeout leaves that check unresolved until a complete run succeeds.
+2. Use the container evidence, inventory and formal report with their three
+   signature bundles from one successful CI run and attempt for C. Verify each
+   signature and the common invocation. Capture fresh governance only after
+   the candidate is qualified. The 24-hour window includes the next commit's
+   CI, promotion, verification and review. Keep provider operations records
+   separate from the binding.
 3. Add `research/v1-release-binding.json` in the final evidence carrier **S**.
    It has schema version 1, kind `site-behavior-v1-release-binding`, repository,
    target release `1.0.0`, C's full `candidateCommit` and `candidateTree`, and an
@@ -221,12 +243,22 @@ run by hand; CI does not run it.
    six fixed evidence files and the binding are in the tree, so the final
    `1.0.0` candidate must first delete those seven files; `RELEASE.md` lists
    them under "After a successful tag".
-4. Run `npm run release:readiness:check`. Independently verify and hash the whole
-   binding, then select that digest with the existing
-   `RELEASE_MEASUREMENT_BINDING_SHA256` variable. Its historical variable name is
-   retained. The release workflow selects the v1 artifact path and authenticates
-   the raw bytes again before obtaining release authority. Governance selection,
-   exact-S CI checks, artifact attestation, promotion App and live checks remain.
+4. Require a successful main CI run for **S** and, with separate deployment
+   approval, promote and verify S as well. Independently verify the binding,
+   select its SHA-256 in `RELEASE_MEASUREMENT_BINDING_SHA256` and select the
+   fresh receipt in `RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256`. Run
+   `npm run release:readiness:check` at S with the selected receipt digest.
+5. Rehearse **Cut Release Tag** with the version and exact S, leaving
+   `publish` off. It checks the signed CI and deployment evidence for both
+   revisions, tests the selected CI export again and recomputes the static
+   manifest in a fresh job. It skips signing and the protected tag job.
+   Missing or expired artifacts block this path. The tested export has a
+   one-day lifetime. Investigate any mismatch before selecting new evidence.
+6. Only with explicit publication approval, start a fresh dispatch with
+   `publish` on. It repeats verification and signs the receipt. The protected
+   tag job then checks the release author, binding, live governance and current
+   production tip before creating a tag. See [RELEASE.md](../RELEASE.md) for
+   expiry, retries and archival. A rehearsal never substitutes for approval.
 
 The binding holds only at S. The verifier requires the binding to be added in
 the commit it is run at, so `npm run release:readiness` on any later commit of

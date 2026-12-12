@@ -385,13 +385,15 @@ test("the lane reporter records each file's summary and never the run's cumulati
     // A skipped test is in the counts already, and a skipped suite in none of them.
     yield { type: "test:pass", data: { name: "skipped test", skip: true, details: { type: "test" }, file: "/repo/.unit-test-dist/lib/a.test.js" } };
     yield { type: "test:pass", data: { name: "skipped suite", skip: true, details: { type: "suite" }, file: "/repo/.unit-test-dist/lib/a.test.js" } };
+    yield { type: "test:pass", data: { name: "todo suite", todo: true, details: { type: "suite" }, file: "/repo/.unit-test-dist/lib/a.test.js" } };
+    yield { type: "test:pass", data: { name: "expected failure", expectFailure: true, details: { type: "test" }, file: "/repo/.unit-test-dist/lib/a.test.js" } };
     yield { type: "test:pass", data: { name: "elsewhere", skip: true, details: { type: "suite" }, file: "/repo/.unit-test-dist/lib/b.test.js" } };
     yield { type: "test:summary", data: { file: "/repo/.unit-test-dist/lib/a.test.js", success: true, counts: {} } };
     yield { type: "test:summary", data: { file: undefined, success: true, counts: {} } };
   }
   const lines = [];
   for await (const line of fileSummaries(events())) lines.push(line);
-  assert.deepEqual(lines, [`${JSON.stringify({ file: "/repo/.unit-test-dist/lib/a.test.js", counts: {}, skippedSuites: 1 })}\n`]);
+  assert.deepEqual(lines, [`${JSON.stringify({ file: "/repo/.unit-test-dist/lib/a.test.js", counts: {}, skippedSuites: 2, invalidPass: true })}\n`]);
 });
 
 test("a file counts as finished only through its own summary, under any spelling of its path", async (t) => {

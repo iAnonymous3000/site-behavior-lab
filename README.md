@@ -220,10 +220,12 @@ has nothing to route. The reference deployment keeps their flags committed at
 **Road to 1.0.** The [investigative-v1 qualification contract](docs/v1-release-qualification.md)
 requires a release candidate bound to its source, with signed build and
 formal verification evidence, plus release-authority evidence.
-`npm run release:readiness` evaluates it. A green build or healthy deployment
-is not qualification. No person has reviewed scan outcomes against
-independent references, and 1.0 does not require it. There is no stable
-public API and no npm package.
+Run `npm run release:rehearse` for controlled Chromium observations and
+release workflow tests. Run `npm run release:readiness` for the nine evidence
+controls. Qualification also requires successful CI, matching production
+deployments, completed live checks and approval. Controlled cases do not
+establish error rates on arbitrary sites. There is no stable public API
+and no npm package.
 
 **Retention and corrections.** The [corrections page](https://sitebehavior.org/corrections/)
 explains how to raise an issue for each collection.

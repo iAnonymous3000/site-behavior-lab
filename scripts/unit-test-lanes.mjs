@@ -118,16 +118,24 @@ export function laneReporterFlags(summaryLog) {
 }
 
 export default async function* fileSummaries(source) {
-  // A skipped describe runs nothing and is in none of a summary's counts.
+  // A skipped or todo describe can be absent from all test counts.
   const skippedSuites = new Map();
+  const invalidPasses = new Set();
   for await (const event of source) {
     const file = event.data?.file;
-    if (event.type === "test:pass" && event.data.skip !== undefined && event.data.details?.type === "suite" && typeof file === "string") {
+    // A failed suite can have zero failing tests. Node also counts expected
+    // failures as passes. Neither can satisfy a strict evidence lane.
+    if ((event.type === "test:fail" && event.data.details?.type === "suite") || (event.type === "test:pass" &&
+        event.data.expectFailure !== undefined && event.data.expectFailure !== false)) {
+      invalidPasses.add(file);
+    }
+    if (event.type === "test:pass" && (event.data.skip !== undefined || event.data.todo !== undefined) &&
+        event.data.details?.type === "suite" && typeof file === "string") {
       skippedSuites.set(file, (skippedSuites.get(file) ?? 0) + 1);
     }
     // The run's cumulative summary names no file and vouches for none.
     if (event.type === "test:summary" && typeof file === "string") {
-      yield `${JSON.stringify({ file, counts: event.data.counts, skippedSuites: skippedSuites.get(file) ?? 0 })}\n`;
+      yield `${JSON.stringify({ file, counts: event.data.counts, skippedSuites: skippedSuites.get(file) ?? 0, invalidPass: invalidPasses.has(file) })}\n`;
     }
   }
 }
@@ -156,7 +164,7 @@ export function filesWithoutRealTests(files, summaryLog, root = process.cwd()) {
     const summary = summaries.get(canonicalPath(path.resolve(root, file)));
     if (summary === undefined) return false;
     const { counts: count, skippedSuites = 0 } = summary;
-    return count.passed + count.failed === 0 || count.skipped + count.todo + skippedSuites > 0;
+    return summary.invalidPass || count.passed + count.failed === 0 || count.cancelled + count.skipped + count.todo + skippedSuites > 0;
   });
 }
 

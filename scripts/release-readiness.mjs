@@ -47,8 +47,13 @@ const result = evaluateReleaseReadiness(
 for (const problem of result.manifestProblems) {
   console.log(`::error title=Release readiness::${problem}`);
 }
+const scope = new Map([
+  ["release-receipt-archive", "Checks the integrity of historical releases only."],
+  ["durable-soak", "Checks the approved disabled feature scope. No durable recovery exercise is claimed."]
+]);
 for (const gate of result.gates) {
   console.log(`${gate.status === "pass" ? "PASS" : "FAIL"} ${gate.id}: ${gate.title}`);
+  if (scope.has(gate.id)) console.log(`  - ${scope.get(gate.id)}`);
   for (const reason of gate.reasons) console.log(`  - ${reason}`);
 }
 // A deferred gate is neither a pass nor a failure. Name each one, so a reader
@@ -61,7 +66,7 @@ for (const gate of deferredGates) {
 if (result.manifestProblems.length) {
   console.log("\nRelease 1.0 readiness: NOT READY (invalid manifest, no gates evaluated).");
 } else if (result.ready) {
-  console.log(`\nRelease 1.0 readiness: READY (${result.gates.length}/${result.gates.length} gates pass).`);
+  console.log(`\nRelease 1.0 evidence controls satisfied (${result.gates.length}/${result.gates.length} gates pass).`);
 } else {
   const failing = result.gates.filter((gate) => gate.status !== "pass").length;
   console.log(`\nRelease 1.0 readiness: NOT READY (${failing} of ${result.gates.length} gates unsatisfied; these may share missing prerequisites).`);
@@ -69,6 +74,6 @@ if (result.manifestProblems.length) {
 if (deferredGates.length > 0) {
   console.log(`${deferredGates.length} deferred gate(s) are not counted above and establish nothing for this release: ${deferredGates.map((gate) => gate.id).join(", ")}.`);
 }
-console.log("Passing these checks establishes the configured release-evidence requirements, not detector error rates or representative mode accuracy.");
-console.log("CI validates code and artifacts; deployment health validates exercised operations. See docs/v1-release-qualification.md for the current evidence boundaries and release sequence.");
+console.log("The count covers evidence controls only. It does not measure product quality, detector accuracy or release authorization.");
+console.log("Release also requires exact CI runs, verified deployments, completed live checks and approval. See docs/v1-release-qualification.md for the current evidence boundaries and release sequence.");
 if (mode === "--check" && !result.ready) process.exit(1);

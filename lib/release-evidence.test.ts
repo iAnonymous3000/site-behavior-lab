@@ -914,6 +914,7 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   assert.match(workflow, /release-policy\.json status must be released before a tag is cut/);
   assert.match(workflow, /already exists; releases are immutable/);
   assert.match(prepare, /git merge-base --is-ancestor "\$RELEASE_SHA" origin\/production/);
+  assert.ok(prepare.includes('"$release_sha" != "$GITHUB_SHA" || "$release_sha" != "$(git rev-parse origin/main)"'));
   // Run-level success for a SHA is not proof; the gate requires a completed
   // trusted main-branch run of THIS repository and verifies each required job.
   assert.match(workflow, /No successful trusted main-branch CI run recorded for/);
@@ -1068,7 +1069,20 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
     "workflow-owned API prefetch must finish before the candidate no-token boundary"
   );
   assert.match(prepare, /npx playwright install --with-deps chromium/);
-  assert.match(prepare, /npm run build:pages/);
+  assert.doesNotMatch(prepare, /npm run build:pages/);
+  assert.match(prepare, /run-id: \$\{\{ steps\.ci_run\.outputs\.run_id \}\}/);
+  assert.match(prepare, /name: tested-pages-\$\{\{ steps\.release\.outputs\.release_sha \}\}/);
+  assert.match(prepare, /mv "\$RUNNER_TEMP\/tested-pages" out/);
+  assert.match(prepare, /STATIC_SMOKE_SCANNER_FIXTURE: "1"/);
+  const production = workflowJob(workflow, "production");
+  assert.match(production, /ref: \$\{\{ github\.sha \}\}/);
+  assert.match(production, /run: node scripts\/verify-release-sources\.mjs/);
+  assert.doesNotMatch(production, /: write|secrets\.|npm (ci|run)|environment:/);
+  assert.match(workflow, /publish:\n[^\n]*\n\s+type: boolean\n\s+default: false/);
+  assert.match(tag, /if: inputs\.publish == true/);
+  assert.equal(attest.match(/if: inputs\.publish == true/g)?.length, 3);
+  assert.match(attest, /PRODUCTION_MANIFEST: \$\{\{ needs\.production\.outputs\.manifest \}\}/);
+  assert.match(tag, /branch === "production" && comparison\.status !== "identical"/);
   assert.match(prepare, /npm run test:smoke:static/);
   assert.ok(
     prepare.indexOf("npm ci") <
@@ -1132,7 +1146,7 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
 
   // Attestation authority receives one immutable artifact ID on a fresh
   // runner, validates it as hostile data, and cannot write repository refs.
-  assert.match(attest, /needs: prepare/);
+  assert.match(attest, /needs: \[prepare, production\]/);
   assert.match(
     attest,
     /permissions:\n\s+contents: read\n\s+actions: read\n\s+id-token: write\n\s+attestations: write\n\s+artifact-metadata: write/
@@ -1312,8 +1326,16 @@ test("the release workflow tags only a promoted, CI-green revision and attests i
   );
   const governanceReadback = tag.slice(
     tag.indexOf("- name: Verify pinned tag and production governance"),
+    tag.indexOf("- name: Confirm the production tip after governance readback")
+  );
+  const finalTipCheck = tag.slice(
+    tag.indexOf("- name: Confirm the production tip after governance readback"),
     tag.indexOf("- name: Create the annotated release tag atomically through the Git database API")
   );
+  assert.match(finalTipCheck, /GH_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.match(finalTipCheck, /git\/ref\/heads\/production/);
+  assert.match(finalTipCheck, /"\$tip" == "\$RELEASE_SHA"[\s\S]*exit 1/);
+  assert.doesNotMatch(finalTipCheck, /release_app_token/);
   assert.match(
     governanceReadback,
     /GH_TOKEN: \$\{\{ steps\.release_app_token\.outputs\.token \}\}/
@@ -1995,6 +2017,9 @@ async function attestContext(
       ARTIFACT_ID: "11",
       ARTIFACT_DIGEST: `sha256:${digest}`,
       STATIC_ARTIFACT_ID: "12",
+      PRODUCTION_CI_RUN: "1111",
+      SELECTED_CI_RUN: "1111",
+      PRODUCTION_MANIFEST: receipt.artifacts[0].manifestSha256,
       RELEASE_SHA: fixture.commit,
       REQUESTED_SHA: fixture.commit,
       RELEASE_VERSION: releaseVersion,
@@ -2027,6 +2052,19 @@ test("the isolated release validator accepts one honest receipt", { skip: hostTo
   assert.match(output, /^receipt_sha256=[0-9a-f]{64}$/m);
   assert.match(output, /^receipt_file=site-behavior-lab-release-9001-1\.json$/m);
   assert.match(output, /^attest_run_attempt=1$/m);
+});
+
+test("refuse a consistent release receipt when production used a different CI run or Pages export", { skip: hostToolchainSkip }, async (t) => {
+  const controller = releaseValidatorController(await source(".github/workflows/release.yml"));
+  const context = await attestContext(t);
+  for (const mismatch of [
+    { PRODUCTION_MANIFEST: "f".repeat(64) }, { PRODUCTION_MANIFEST: "" },
+    { PRODUCTION_CI_RUN: "1112" }, { PRODUCTION_CI_RUN: "", SELECTED_CI_RUN: "" }
+  ]) {
+    const result = runValidator(controller, context, mismatch);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout + result.stderr, /differ from verified production/);
+  }
 });
 
 test("an attest-only rerun validates the handoff its own prepare attempt uploaded", { skip: hostToolchainSkip }, async (t) => {
@@ -2682,7 +2720,7 @@ test("release trust-root snapshot and version classifier fail closed", async (t)
   assert.equal(runClassify("1.0.1", "1.0.1", binding).result.status, 1);
 });
 
-test("pre-authority measurement trust root rejects skeletons and skips all 0.x fetches", async (t) => {
+test("pre-authority measurement trust root verifies ancestry, rejects skeletons and skips 0.x fetches", async (t) => {
   const workflow = await source(".github/workflows/release.yml");
   const controller = releaseWorkflowShellStep(
     workflow,
@@ -2696,13 +2734,35 @@ test("pre-authority measurement trust root rejects skeletons and skips all 0.x f
   const gh = path.join(bin, "gh");
   await writeFile(
     gh,
-    `#!/bin/sh\nset -eu\nprintf '%s\\n' "$*" >> "$GH_CALL_LOG"\ncase "$*" in\n  *contents/research/measurement-candidate-binding.json*|*contents/research/v1-release-binding.json*) /bin/cat "$BINDING_FIXTURE" ;;\n  *git/commits/*) /bin/cat "$COMMIT_FIXTURE" ;;\n  *compare/*) /bin/cat "$COMPARE_FIXTURE" ;;\n  *) exit 97 ;;\nesac\n`
+    `#!/bin/sh
+set -eu
+printf '%s\\n' "$*" >> "$GH_CALL_LOG"
+case "$*" in
+  *contents/research/measurement-candidate-binding.json*|*contents/research/v1-release-binding.json*) /bin/cat "$BINDING_FIXTURE" ;;
+  "api repos/$GITHUB_REPOSITORY/git/commits/$EXPECTED_CANDIDATE") /bin/cat "$CANDIDATE_FIXTURE" ;;
+  "api repos/$GITHUB_REPOSITORY/git/commits/$RELEASE_SHA") /bin/cat "$RELEASE_FIXTURE" ;;
+  "api repos/$GITHUB_REPOSITORY/compare/$EXPECTED_CANDIDATE...$RELEASE_SHA?per_page=1") /bin/cat "$COMPARE_FIXTURE" ;;
+  *) exit 97 ;;
+esac
+`
   );
   await chmod(gh, 0o755);
 
   const candidate = "c".repeat(40);
   const candidateTree = "d".repeat(40);
   const release = "e".repeat(40);
+  const candidateCommit = { sha: candidate, tree: { sha: candidateTree } };
+  const releaseCommit = { sha: release, tree: { sha: "f".repeat(40) } };
+  // The REST Compare response has a paginated commits array and no head_commit.
+  const comparison = {
+    base_commit: { sha: candidate },
+    merge_base_commit: { sha: candidate },
+    status: "ahead",
+    ahead_by: 1,
+    behind_by: 0,
+    total_commits: 1,
+    commits: [{ sha: release }]
+  };
   const governance = "a".repeat(64);
   const fullBinding = {
     schemaVersion: 1,
@@ -2733,29 +2793,23 @@ test("pre-authority measurement trust root rejects skeletons and skips all 0.x f
     required: string,
     bindingBytes: string,
     selectedDigest: string,
-    githubCandidateTree: string = candidateTree,
-    releaseBindingPath: string = "research/measurement-candidate-binding.json"
+    options: {
+      candidateCommit?: unknown;
+      releaseCommit?: unknown;
+      comparison?: unknown;
+      releaseBindingPath?: string;
+    } = {}
   ) => {
     const runnerTemp = await mkdtemp(path.join(root, "run-"));
     const bindingFixture = path.join(runnerTemp, "binding.json");
-    const commitFixture = path.join(runnerTemp, "commit.json");
+    const candidateFixture = path.join(runnerTemp, "candidate.json");
+    const releaseFixture = path.join(runnerTemp, "release.json");
     const compareFixture = path.join(runnerTemp, "compare.json");
     const callLog = path.join(runnerTemp, "gh-calls.log");
     await writeFile(bindingFixture, bindingBytes);
-    await writeFile(
-      commitFixture,
-      JSON.stringify({ sha: candidate, tree: { sha: githubCandidateTree } })
-    );
-    await writeFile(
-      compareFixture,
-      JSON.stringify({
-        base_commit: { sha: candidate },
-        head_commit: { sha: release },
-        merge_base_commit: { sha: candidate },
-        status: "ahead",
-        behind_by: 0
-      })
-    );
+    await writeFile(candidateFixture, JSON.stringify(options.candidateCommit ?? candidateCommit));
+    await writeFile(releaseFixture, JSON.stringify(options.releaseCommit ?? releaseCommit));
+    await writeFile(compareFixture, JSON.stringify(options.comparison ?? comparison));
     const result = spawnSyncBounded("bash", ["-c", controller], {
       encoding: "utf8",
       env: {
@@ -2764,14 +2818,16 @@ test("pre-authority measurement trust root rejects skeletons and skips all 0.x f
         GITHUB_REPOSITORY: "iAnonymous3000/site-behavior-lab",
         GH_CALL_LOG: callLog,
         BINDING_FIXTURE: bindingFixture,
-        COMMIT_FIXTURE: commitFixture,
+        EXPECTED_CANDIDATE: candidate,
+        CANDIDATE_FIXTURE: candidateFixture,
+        RELEASE_FIXTURE: releaseFixture,
         COMPARE_FIXTURE: compareFixture,
         RELEASE_SHA: release,
         RELEASE_VERSION: version,
         RELEASE_MEASUREMENT_BINDING_REQUIRED: required,
         RELEASE_MEASUREMENT_BINDING_SHA256: selectedDigest,
         RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256: governance,
-        RELEASE_BINDING_PATH: releaseBindingPath
+        RELEASE_BINDING_PATH: options.releaseBindingPath ?? "research/measurement-candidate-binding.json"
       }
     });
     let calls = "";
@@ -2798,15 +2854,40 @@ test("pre-authority measurement trust root rejects skeletons and skips all 0.x f
   };
   const coreBytes = canonical(coreBinding);
   const coreDigest = createHash("sha256").update(coreBytes).digest("hex");
-  const core = await run("1.0.0", "true", coreBytes, coreDigest, candidateTree, "research/v1-release-binding.json");
+  const coreOptions = { releaseBindingPath: "research/v1-release-binding.json" };
+  const core = await run("1.0.0", "true", coreBytes, coreDigest, coreOptions);
   assert.equal(core.result.status, 0, core.result.stderr);
   assert.match(core.calls, /contents\/research\/v1-release-binding\.json/);
+  const multi = await run("1.0.0", "true", coreBytes, coreDigest, {
+    ...coreOptions,
+    comparison: { ...comparison, ahead_by: 2, total_commits: 2, commits: [{ sha: "1".repeat(40) }] }
+  });
+  assert.equal(multi.result.status, 0, multi.result.stderr);
+  for (const [name, override] of [
+    ["wrong candidate", { candidateCommit: { ...candidateCommit, sha: release } }],
+    ["wrong candidate tree", { candidateCommit: { ...candidateCommit, tree: releaseCommit.tree } }],
+    ["wrong release", { releaseCommit: { ...releaseCommit, sha: "1".repeat(40) } }],
+    ["missing release tree", { releaseCommit: { sha: release } }],
+    ["malformed release tree", { releaseCommit: { sha: release, tree: { sha: [candidateTree] } } }],
+    ["wrong base", { comparison: { ...comparison, base_commit: { sha: release } } }],
+    ["wrong merge base", { comparison: { ...comparison, merge_base_commit: { sha: release } } }],
+    ["diverged", { comparison: { ...comparison, status: "diverged" } }],
+    ["identical", { comparison: { ...comparison, status: "identical" } }],
+    ["behind", { comparison: { ...comparison, behind_by: 1 } }],
+    ["no descendants", { comparison: { ...comparison, ahead_by: 0, total_commits: 0 } }],
+    ["non-numeric count", { comparison: { ...comparison, ahead_by: "1", total_commits: "1" } }],
+    ["conflicting counts", { comparison: { ...comparison, total_commits: 2 } }]
+  ] as const) {
+    const refused = await run("1.0.0", "true", coreBytes, coreDigest, { ...coreOptions, ...override });
+    assert.equal(refused.result.status, 1, name);
+    assert.match(refused.result.stderr, /candidate commit\/tree identity is not an ancestor/, name);
+  }
   const crossContract = await run("1.0.0", "true", coreBytes, coreDigest);
   assert.equal(crossContract.result.status, 1, "a core binding cannot impersonate the legacy contract");
-  const invalidPath = await run("1.0.0", "true", coreBytes, coreDigest, candidateTree, "research/arbitrary.json");
+  const invalidPath = await run("1.0.0", "true", coreBytes, coreDigest, { releaseBindingPath: "research/arbitrary.json" });
   assert.equal(invalidPath.result.status, 1);
   assert.equal(invalidPath.calls, "");
-  const coreMismatch = await run("1.0.0", "true", coreBytes, "f".repeat(64), candidateTree, "research/v1-release-binding.json");
+  const coreMismatch = await run("1.0.0", "true", coreBytes, "f".repeat(64), coreOptions);
   assert.equal(coreMismatch.result.status, 1);
   assert.match(coreMismatch.result.stderr, /external maintainer pin/);
 
@@ -2843,7 +2924,7 @@ test("pre-authority measurement trust root rejects skeletons and skips all 0.x f
     "true",
     fullBytes,
     createHash("sha256").update(fullBytes).digest("hex"),
-    "f".repeat(40)
+    { candidateCommit: { ...candidateCommit, tree: releaseCommit.tree } }
   );
   assert.equal(wrongTree.result.status, 1);
   assert.match(wrongTree.result.stderr, /candidate commit\/tree identity is not an ancestor/);
@@ -2856,7 +2937,7 @@ test("pre-authority measurement trust root rejects skeletons and skips all 0.x f
   );
   assert.equal(accepted.result.status, 0, `${accepted.result.stderr}${accepted.result.stdout}`);
   assert.match(accepted.result.stdout, /Verified external measurement-binding sha256:/);
-  assert.equal(accepted.calls.trim().split("\n").length, 3);
+  assert.equal(accepted.calls.trim().split("\n").length, 4);
 });
 
 test("the dedicated-release-App configuration executes as a real separation gate", async () => {

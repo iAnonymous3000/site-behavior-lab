@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { spawnSyncBounded } from "./bounded-spawn";
 import { initFixtureRepo, removeFixtureTree, runFixtureGit } from "./git-fixture";
 import * as canonical from "./measurement-candidate-binding";
+import { v1CiBundleFixture } from "./v1-ci-bundle-fixture";
 
 // The producer of research/v1-release-binding.json, held to the contract that
 // reads its file. Every history here is a real git repository, and the bytes,
@@ -52,6 +53,11 @@ function fixture(t: { after: (callback: () => void) => void }, c: Any, atCandida
   const candidateTree = git("rev-parse", "HEAD^{tree}");
   const fixed = Object.keys(c.V1_FIXED_EVIDENCE) as string[];
   for (const relative of fixed) write(relative, { fixture: c.V1_FIXED_EVIDENCE[relative] });
+  write(canonical.MEASUREMENT_CANDIDATE_ATTESTATION_BUNDLE_PATH,
+    v1CiBundleFixture(root, candidate, canonical.MEASUREMENT_CANDIDATE_SOURCE_EVIDENCE_PATH));
+  write(canonical.MEASUREMENT_CANDIDATE_PACKAGE_ATTESTATION_BUNDLE_PATH,
+    v1CiBundleFixture(root, candidate, canonical.MEASUREMENT_CANDIDATE_PACKAGE_INVENTORY_PATH));
+  write(c.V1_FORMAL_VERIFICATION_BUNDLE_PATH, v1CiBundleFixture(root, candidate, c.V1_FORMAL_VERIFICATION_REPORT_PATH));
   const receiptBytes = serialize({ fixture: "governance", capturedFor: candidate });
   const receiptSha256 = hash(receiptBytes);
   const receipt = receiptPathOf(receiptSha256);

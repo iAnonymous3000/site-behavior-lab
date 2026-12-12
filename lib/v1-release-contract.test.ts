@@ -7,6 +7,7 @@ import path from "node:path";
 import { before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import * as canonical from "./measurement-candidate-binding";
+import { v1CiBundleFixture } from "./v1-ci-bundle-fixture";
 import { buildCorpusStats } from "./corpus-stats-builder";
 import * as corpusSchema from "./corpus-stats";
 
@@ -24,6 +25,11 @@ const DEFERRALS: [string, string][] = [["detector-calibration", "calibration"], 
 const REMOVED_OPERATOR_DEFERRALS = ["egress-backstop", "log-retention"];
 const FV_REPORT = "research/measurement-candidate/site-behavior-lab-formal-verification-report.json";
 const FV_BUNDLE = "research/measurement-candidate/formal-verification-report.bundle.json";
+const CI_SUBJECTS = [
+  [canonical.MEASUREMENT_CANDIDATE_SOURCE_EVIDENCE_PATH, canonical.MEASUREMENT_CANDIDATE_ATTESTATION_BUNDLE_PATH],
+  [canonical.MEASUREMENT_CANDIDATE_PACKAGE_INVENTORY_PATH, canonical.MEASUREMENT_CANDIDATE_PACKAGE_ATTESTATION_BUNDLE_PATH],
+  [FV_REPORT, FV_BUNDLE]
+] as const;
 const FV_UNVERIFIED = "the formal verification report's Sigstore bundle was not verified for this subject at the candidate commit";
 
 // The report's own module, loaded once: the fixture below builds a report with
@@ -69,16 +75,22 @@ function fixture(t: { after: (callback: () => void) => void }, atCandidate: Reco
     evidence.push({ category, path: relative, change: "added", sha256: hash(readFileSync(path.join(root, relative))) });
   };
   add(canonical.MEASUREMENT_CANDIDATE_SOURCE_EVIDENCE_PATH, "container-evidence", { fixture: "source" });
-  add(canonical.MEASUREMENT_CANDIDATE_ATTESTATION_BUNDLE_PATH, "container-attestation", { fixture: "bundle" });
+  add(canonical.MEASUREMENT_CANDIDATE_ATTESTATION_BUNDLE_PATH, "container-attestation",
+    v1CiBundleFixture(root, candidate, canonical.MEASUREMENT_CANDIDATE_SOURCE_EVIDENCE_PATH));
   add(canonical.MEASUREMENT_CANDIDATE_PACKAGE_INVENTORY_PATH, "container-package-inventory", { fixture: "inventory" });
-  add(canonical.MEASUREMENT_CANDIDATE_PACKAGE_ATTESTATION_BUNDLE_PATH, "container-package-attestation", { fixture: "bundle" });
+  add(canonical.MEASUREMENT_CANDIDATE_PACKAGE_ATTESTATION_BUNDLE_PATH, "container-package-attestation",
+    v1CiBundleFixture(root, candidate, canonical.MEASUREMENT_CANDIDATE_PACKAGE_INVENTORY_PATH));
   // No operator gate is live. The two deferred to 1.1 are bound by the tests
   // that exercise a carrier presenting their evidence anyway.
   add(`research/ops-receipts/release-tag-governance/${"a".repeat(64)}.json`, "release-tag-governance-receipt", { fixture: "governance" });
   // The execution report CI would have signed at the candidate, and its bundle.
   const report: Any = fv.buildFormalVerificationReport({ commit: candidate, tree: candidateTree, suites: requiredSuiteRecords() });
   add(FV_REPORT, "formal-verification-report", report);
-  add(FV_BUNDLE, "formal-verification-attestation", { fixture: "bundle" });
+  add(FV_BUNDLE, "formal-verification-attestation", v1CiBundleFixture(root, candidate, FV_REPORT));
+  const replaceBundle = (bundle: string, value: string) => {
+    write(bundle, value);
+    evidence.find((e) => e.path === bundle).sha256 = hash(readFileSync(path.join(root, bundle)));
+  };
   /** Replace the bound report's bytes, keeping its binding entry true to them. */
   const rewriteReport = (value: unknown) => {
     write(FV_REPORT, value);
@@ -99,7 +111,7 @@ function fixture(t: { after: (callback: () => void) => void }, atCandidate: Reco
       assert.deepEqual(value, { fixture: "inventory" }); assert.equal(c, candidate); assert.deepEqual(container, { fixture: "container" });
     }
   };
-  return { root, candidate, candidateTree, git, write, commit, add, bind, evidence, instruments, calls, report, rewriteReport,
+  return { root, candidate, candidateTree, git, write, commit, add, bind, evidence, instruments, calls, report, rewriteReport, replaceBundle,
     options: { attestationVerifier: (request: Any) => { calls.push(request); } } };
 }
 
@@ -456,6 +468,7 @@ test("v1 accepts an authenticated evidence-only carrier without a research freez
   const c = await contract(); const f = fixture(t); f.bind();
   const binding = c.verifyV1ReleaseBinding(f.root, f.instruments, f.options);
   assert.equal(binding.candidateCommit, f.candidate);
+  assert.deepEqual(binding.candidateCi, { runId: "12345", runAttempt: "2" });
   assert.deepEqual(JSON.parse(readFileSync(path.join(f.root, "research/ops-receipts/r2-lifecycle-readback.json"), "utf8")), { historical: true });
   // The two container subjects and the formal verification report, each with its own bundle.
   assert.deepEqual(f.calls.map((call: Any) => [call.subject, path.relative(f.root, call.artifactPath), path.relative(f.root, call.bundlePath)]), [
@@ -469,6 +482,54 @@ test("v1 accepts an authenticated evidence-only carrier without a research freez
     assert.equal(call.certIdentity, "https://github.com/iAnonymous3000/site-behavior-lab/.github/workflows/ci.yml@refs/heads/main");
   }
   assert.throws(() => c.verifyV1ReleaseBinding(f.root, f.instruments, { attestationVerifier: () => { throw new Error("invalid signature"); } }), /invalid signature/);
+});
+
+test("all three authenticated subjects must identify the same CI run and attempt at C", async (t) => {
+  const c = await contract();
+  const prefix = "https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/";
+  for (const [artifact, bundle] of CI_SUBJECTS) {
+    for (const invocation of ["12346/attempts/2", "12345/attempts/3"]) {
+      const f = fixture(t);
+      f.replaceBundle(bundle, v1CiBundleFixture(f.root, f.candidate, artifact, prefix + invocation));
+      f.bind();
+      assert.throws(() => c.verifyV1ReleaseBinding(f.root, f.instruments, f.options),
+        /same CI run and attempt/, `${artifact}: ${invocation}`);
+      assert.ok(f.calls.some((request) => request.bundlePath === path.join(f.root, bundle)));
+    }
+  }
+});
+
+test("the CI invocation parser reads only an unambiguous statement for the bound subject and source", async (t) => {
+  const c = await contract();
+  const f = fixture(t);
+  const raw = readFileSync(path.join(f.root, FV_BUNDLE), "utf8");
+  const facts = { candidateCommit: f.candidate, artifactPath: FV_REPORT, artifactSha256: hash(readFileSync(path.join(f.root, FV_REPORT))) };
+  const parse = (bytes: string) => c.parseV1CiInvocation(bytes, facts);
+  const change = (edit: (statement: Any) => void) => {
+    const bundle = JSON.parse(raw);
+    const statement = JSON.parse(Buffer.from(bundle.dsseEnvelope.payload, "base64").toString());
+    edit(statement);
+    bundle.dsseEnvelope.payload = Buffer.from(JSON.stringify(statement)).toString("base64");
+    return JSON.stringify(bundle);
+  };
+  assert.deepEqual(parse(raw), { runId: "12345", runAttempt: "2" });
+  assert.throws(() => parse(raw + raw));
+  assert.throws(() => parse(raw.replace('"payload":', '"payload":"another","payload":')), /unambiguous/);
+  const unsigned = JSON.parse(raw);
+  unsigned.dsseEnvelope.signatures = [];
+  assert.throws(() => parse(JSON.stringify(unsigned)), /unambiguous/);
+  assert.throws(() => parse(change((s) => { s.subject[0].digest.sha256 = "f".repeat(64); })), /bound subject/);
+  assert.throws(() => parse(change((s) => { s.subject[0].name = "other.json"; })), /bound subject/);
+  assert.throws(() => parse(change((s) => { s.predicate.buildDefinition.externalParameters.workflow.ref = "refs/heads/feature"; })), /main CI/);
+  assert.throws(() => parse(change((s) => { s.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit = "b".repeat(40); })), /candidate commit/);
+  const prefix = "https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/";
+  for (const invocationId of [undefined, "https://github.com/other/repo/actions/runs/12345/attempts/2",
+    ...["12345", "0/attempts/2", "12345/attempts/0", "012345/attempts/2", "12345/attempts/02",
+      "12345/attempts/2?other", "9007199254740992/attempts/2"].map((suffix) => prefix + suffix)]) {
+    const forged = JSON.parse(change((s) => { s.predicate.runDetails.metadata.invocationId = invocationId; }));
+    forged.verificationMaterial.invocationId = prefix + "12345/attempts/2";
+    assert.throws(() => parse(JSON.stringify(forged)), /invocationId/, String(invocationId));
+  }
 });
 
 test("v1 rejects hidden source changes even when they are reverted before the final carrier", async (t) => {
@@ -611,6 +672,7 @@ test("a second candidate that deletes the six files and the binding, then a carr
   // The rc's receipt stays in the second candidate. It is not bound again.
   assert.equal(f.git("ls-tree", "--name-only", next.candidate, "--", receiptPath("a")), receiptPath("a"));
   for (const [relative, bytes] of kept) writeFileSync(path.join(f.root, relative), bytes);
+  for (const [artifact, bundle] of CI_SUBJECTS) f.write(bundle, v1CiBundleFixture(f.root, next.candidate, artifact));
   f.write(receiptPath("b"), { fixture: "governance, second capture" });
   f.write(BINDING, next.binding(next.rows([...fixed, [receiptPath("b"), "release-tag-governance-receipt"]])));
   const carrier = f.commit("Second carrier");
@@ -862,6 +924,7 @@ test("a report that cannot be read as one fails the formal-verification gate and
   // Bound and signed as it is: the carrier authenticates bytes, and does not read them.
   writeFileSync(path.join(f.root, FV_REPORT), "{ not json\n");
   f.evidence.find((e) => e.path === FV_REPORT).sha256 = hash(readFileSync(path.join(f.root, FV_REPORT)));
+  f.replaceBundle(FV_BUNDLE, v1CiBundleFixture(f.root, f.candidate, FV_REPORT));
   f.bind();
   const binding = c.verifyV1ReleaseBinding(f.root, f.instruments, f.options);
   assert.deepEqual(release.evaluateFormalVerification("formal-verification", fvGate(), f.root, verifiedContext(binding)).reasons,
@@ -906,23 +969,14 @@ test("a carrier with no report, or no bundle for it, is refused, and the gate sa
 test("a bundle that does not verify, or that was signed for another subject, fails the carrier by the report's name", async (t) => {
   const c = await contract(); const release = await releaseLib();
   // Stands for the host verifier, which holds a bundle to the digest of the
-  // one file it was made for. A fixture bundle names that digest in the open.
+  // one file it was made for.
   const subjectBound = (request: Any) => {
     const bundle = JSON.parse(readFileSync(request.bundlePath, "utf8"));
-    if (bundle.subjectSha256 !== hash(readFileSync(request.artifactPath))) throw new Error("the bundle's subject digest is not this artifact's");
+    const statement = JSON.parse(Buffer.from(bundle.dsseEnvelope.payload, "base64").toString());
+    if (statement.subject[0].digest.sha256 !== hash(readFileSync(request.artifactPath))) throw new Error("the bundle's subject digest is not this artifact's");
   };
-  const bundles: [string, string][] = [
-    [canonical.MEASUREMENT_CANDIDATE_SOURCE_EVIDENCE_PATH, canonical.MEASUREMENT_CANDIDATE_ATTESTATION_BUNDLE_PATH],
-    [canonical.MEASUREMENT_CANDIDATE_PACKAGE_INVENTORY_PATH, canonical.MEASUREMENT_CANDIDATE_PACKAGE_ATTESTATION_BUNDLE_PATH],
-    [FV_REPORT, FV_BUNDLE]
-  ];
-  const signed = (f: ReturnType<typeof fixture>, artifact: string) => ({ subjectSha256: hash(readFileSync(path.join(f.root, artifact))) });
   const withBundles = (rewire: (f: ReturnType<typeof fixture>) => void) => {
     const f = fixture(t);
-    for (const [artifact, bundle] of bundles) {
-      f.write(bundle, signed(f, artifact));
-      f.evidence.find((e: Any) => e.path === bundle).sha256 = hash(readFileSync(path.join(f.root, bundle)));
-    }
     rewire(f); f.bind();
     return f;
   };
@@ -934,8 +988,7 @@ test("a bundle that does not verify, or that was signed for another subject, fai
 
   // The container evidence's bundle, a real signature of another subject, put in the report's place.
   const swapped = withBundles((f) => {
-    f.write(FV_BUNDLE, signed(f, canonical.MEASUREMENT_CANDIDATE_SOURCE_EVIDENCE_PATH));
-    f.evidence.find((e: Any) => e.path === FV_BUNDLE).sha256 = hash(readFileSync(path.join(f.root, FV_BUNDLE)));
+    f.replaceBundle(FV_BUNDLE, v1CiBundleFixture(f.root, f.candidate, canonical.MEASUREMENT_CANDIDATE_SOURCE_EVIDENCE_PATH));
   });
   const OTHER_SUBJECT = "formal-verification-report attestation did not verify: the bundle's subject digest is not this artifact's";
   assert.throws(() => c.verifyV1ReleaseBinding(swapped.root, swapped.instruments, { attestationVerifier: subjectBound }), (error: Error) => error.message === OTHER_SUBJECT);

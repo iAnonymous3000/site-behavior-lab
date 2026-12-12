@@ -136,43 +136,47 @@ created only after the revision it names is already promoted:
    that has no tag and no receipt. It moves in the receipt-archive PR (see
    "After a successful tag"), once the receipt is archived. A guard enforces both halves: the cited version must lag while the
    receipt is absent, and must match once it exists.
-2. Let CI go green and let the promotion job advance `production`.
-3. Complete the governance-carrier sequence described below before dispatch:
-   configure the distinct release App and creation-only ruleset; install
-   `RELEASE_APP_PRIVATE_KEY` only on `release-tag`; capture the fresh receipt;
-   commit its content-addressed file; and let that carrier commit pass CI and
-   reach both `main` and `production`. Then set
-   `RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256` to that receipt's digest.
-4. Run the **Cut Release Tag** workflow with that version **and the exact
-   40-character governance-carrier SHA to tag**. The SHA is normally later than
-   the version-declaration commit because the selected receipt must exist in
-   the tree being tagged. Both inputs are required: a dispatch runs at whatever
-   the branch tip happens to be, and inferring the revision from the tip or
-   from the version declaration would both guess at something you know.
-   The workflow then checks out that exact revision and, against it, re-verifies
-   the policy, refuses to move an existing tag, requires the revision to contain
-   the commit that declared the version (disclosing how many later commits the
-   tag sweeps in), requires it to be an ancestor of `production`, requires a
-   completed successful CI run of this repository's `main` branch for that SHA
-   with every job in `.github/required-ci-jobs.json` concluding success,
-   runs `release:readiness:check` for exact `1.0.0` and `1.0.0-rc.N`,
-   rebuilds the static artifact, and generates the receipt. Candidate and
-   dependency code runs only in that read-only preparation job, whose checkout
-   does not persist credentials. That job hands two immutable artifacts to the
-   next one: the receipt, and the built `out/` bytes the receipt describes.
+2. Run `npm run release:rehearse`. Require the full main CI run to pass,
+   including the rehearsal and cross-format Chromium smoke test. Obtain
+   deployment approval for the exact candidate before promotion. Verify
+   Pages, the attested scanner image, and the completed health checks.
+3. Complete the governance-carrier sequence below. For 1.0, first verify all
+   three candidate bundles come from that successful run and attempt. Capture
+   the fresh receipt, commit it with the evidence and binding, and repeat
+   CI, approved promotion and live verification for the carrier. Select both
+   external digests only after independent verification. Keep the promotion
+   and release Apps separate and the release key scoped to `release-tag`.
+4. Rehearse **Cut Release Tag** with the version, exact 40-character carrier
+   SHA and `publish` left off. The workflow checks the declaration, existing
+   tags, policy, required CI jobs and production. It runs
+   `release:readiness:check` for exact `1.0.0` and `1.0.0-rc.N`. It downloads
+   `tested-pages-<sha>` from the selected successful CI run, exercises that
+   export again and generates the receipt. That export expires after one day.
+   Do not substitute a rebuild for missing evidence.
+
+   The read-only preparation job hands off the receipt and the tested
+   `out/` bytes. A separate job checks signed CI artifacts, completed
+   deployments and health evidence for the release revision and, for v1,
+   its source candidate. It requires the release SHA at the production tip.
+   Release checks use one successful CI attempt per revision. A partial rerun
+   that mixes artifacts or jobs from different attempts cannot qualify.
 
    A fresh job downloads both by ID, independently rechecks each one's GitHub
    artifact metadata, then validates the receipt as hostile data against exact
    source inputs, CI jobs, production ancestry, canonical JSON, and manifest
-   totals. Because that receipt was written by the job that built it, internal
-   consistency is not evidence: the same job then walks the downloaded bytes,
+   totals. The verifier walks the downloaded bytes,
    recomputes every file's sha256, and requires an exact set match against the
    manifest. A manifest describing a file the build never produced, a build
    carrying a file the manifest omits, any differing byte count or digest, a
    symlink, or a missing static handoff all refuse before anything is signed.
-   Only then does it attest, and it never holds repository-write permission.
+   It also compares the manifest with the authenticated CI manifest used for
+   production. Rehearsal ends here without signing or entering the tag job.
 
-   A third fresh job keeps its native workflow token read-only. It requires an
+5. With explicit publication approval, start a fresh dispatch with the same
+   version and SHA and `publish` enabled. The workflow repeats the checks
+   and signs the receipt before requesting protected tag approval.
+
+   The tag job keeps its native workflow token read-only. It requires an
    approved `github.actor` *and* `github.triggering_actor`, so re-running a
    dispatch as someone else cannot publish, and it names the `release-tag`
    environment so an external protection rule can gate the only job capable of
@@ -188,8 +192,8 @@ created only after the revision it names is already promoted:
    dedicated release App. Missing or reused configuration refuses the release;
    for this release App there is no deprecated App-ID fallback, no fallback to
    `GITHUB_TOKEN`, and no fallback to the separately scoped production
-   promotion App. The job then
-   atomically creates the annotated tag through GitHub's Git database API, with
+   promotion App. The job confirms the exact production tip again after
+   governance readback and then atomically creates the annotated tag through GitHub's Git database API, with
    no checkout, package-manager execution, OIDC, or attestation authority. The
    tag message records the receipt's sha256 so it stays identifiable after the
    uploaded artifact expires.
@@ -360,13 +364,10 @@ created only after the revision it names is already promoted:
    and leave `SITE_BEHAVIOR_LAB_SCHEMA_DIST_READY` unset so the build is not
    skipped.
 
-   Dispatch that verified carrier SHA, not the earlier version-declaration
-   SHA. It must also be `main`'s tip when you dispatch: the prepare job's
-   static build refuses when `GITHUB_SHA` (the dispatch branch tip) differs
-   from the checked-out revision, and a workflow cannot override `GITHUB_SHA`.
-   Push nothing to `main` between the carrier commit and the dispatch; if
-   `main` moves, dispatch its new tip once that tip contains the receipt and
-   its CI has promoted it. The workflow repeats the selection check in its
+   Dispatch the verified carrier at the tip of both `main` and `production`.
+   Keep both refs fixed through publication. If either moves, stop and
+   re-evaluate the candidate and carrier. A later commit does not inherit
+   a v1 binding. The workflow repeats the selection check in its
    read-only `prepare` job after the locked install; the privileged tag job
    then repeats the authoritative live App, ruleset, secret-scope, and receipt
    checks before creating the tag. If prepare or attest fails because of
@@ -459,10 +460,12 @@ created only after the revision it names is already promoted:
    5. Verify the binding offline. Then set
       `RELEASE_MEASUREMENT_BINDING_SHA256` and
       `RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256`.
-   6. Dispatch Cut Release Tag. `prepare` reads the clock here, then builds
-      the static artifact and the receipt.
-   7. Wait for the attestation job. Approve the `release-tag` environment if
-      it has a protection rule. The tag job reads the clock a second time.
+   6. Rehearse Cut Release Tag, then dispatch again with `publish` enabled
+      only with explicit publication approval. Each preparation checks time,
+      reuses the tested export and generates a receipt.
+   7. Review the attestation before approving the `release-tag` environment.
+      The tag job checks the clock again. Rehearsal never resets either
+      the governance clock or the Pages artifact lifetime.
 
    The evidence files of step 2 come from the `main` CI run at `C`, so `C`
    is green and promoted before the capture. Do not capture first and wait

@@ -307,6 +307,9 @@ jobs:
       - name: Verify append-only publication transparency log
         run: npm run transparency:verify-history -- "${{ steps.corrections_baseline.outputs.baseline }}"
 
+      - name: Verify immutable v3 seed report IDs
+        run: node scripts/check-v3-seed-history.mjs "${{ steps.corrections_baseline.outputs.baseline }}"
+
       - name: Verify append-only corrections history against the last promoted state
         if: ${{ github.event_name != 'pull_request' }}
         run: npm run corrections:verify-history -- "${{ steps.corrections_baseline.outputs.production_baseline }}"
@@ -314,6 +317,10 @@ jobs:
       - name: Verify append-only publication transparency log against the last promoted state
         if: ${{ github.event_name != 'pull_request' }}
         run: npm run transparency:verify-history -- "${{ steps.corrections_baseline.outputs.production_baseline }}"
+
+      - name: Verify immutable v3 seed report IDs against the last promoted state
+        if: ${{ github.event_name != 'pull_request' }}
+        run: node scripts/check-v3-seed-history.mjs "${{ steps.corrections_baseline.outputs.production_baseline }}"
 
       - name: Verify no commit after the last promoted state credits an AI assistant
         env:
@@ -504,6 +511,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -530,6 +540,9 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Rehearse v1 qualification without release authority
+        run: npm run release:rehearse
 
       - name: Start app
         run: |

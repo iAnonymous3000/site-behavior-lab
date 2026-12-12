@@ -183,6 +183,22 @@ jobs:
           echo "::notice title=Deploy superseded::deploy run ${run_id} asked to verify ${REQUESTED_SHA}; production had already advanced to ${EXPECTED_PRODUCTION_SHA}, which this run verifies instead."
           echo "- Deploy run ${run_id} for \`${REQUESTED_SHA}\`: **superseded** by production \`${EXPECTED_PRODUCTION_SHA}\`, which this run verifies" >> "$GITHUB_STEP_SUMMARY"
 
+      # The workflow-runs API omits dispatch inputs. Record the exact deploy
+      # in the Jobs API only after the checkout, dispatch and workflow agree.
+      # Superseded dispatches still monitor the newer revision as before.
+      - name: Confirm production deployment ${{ inputs.deploy_run }} at ${{ inputs.expected_sha }}
+        if: >-
+          github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' &&
+          inputs.deploy_run != '' && inputs.expected_sha == github.sha &&
+          env.EXPECTED_PRODUCTION_SHA == github.sha
+        env:
+          DEPLOY_RUN: ${{ inputs.deploy_run }}
+          REQUESTED_COMMIT: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_RUN" =~ ^[1-9][0-9]{0,15}$ ]]
+          [[ "$REQUESTED_COMMIT" == "$GITHUB_SHA" && "$REQUESTED_COMMIT" == "$EXPECTED_PRODUCTION_SHA" ]]
+
       - name: Wait for exact scanner and Pages revisions
         id: rollout
         env:

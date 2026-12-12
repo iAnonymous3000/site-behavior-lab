@@ -15,6 +15,10 @@ name: Cut Release Tag
 on:
   workflow_dispatch:
     inputs:
+      publish:
+        description: Sign the receipt and request protected tag approval. Leave off to rehearse without signing or tagging.
+        type: boolean
+        default: false
       version:
         description: Version to tag; must equal release-policy.json version
         required: true
@@ -53,6 +57,7 @@ jobs:
       actions: read
     outputs:
       release_sha: ${{ steps.release.outputs.release_sha }}
+      ci_run_id: ${{ steps.ci_run.outputs.run_id }}
       release_declaring_sha: ${{ steps.release.outputs.release_declaring_sha }}
       release_commits_after_declaration: ${{ steps.release.outputs.release_commits_after_declaration }}
       release_version: ${{ steps.release.outputs.release_version }}
@@ -149,6 +154,10 @@ jobs:
             exit 1
           fi
           release_sha="$(git rev-parse --verify "${requested}^{commit}")"
+          if [[ "$release_sha" != "$GITHUB_SHA" || "$release_sha" != "$(git rev-parse origin/main)" ]]; then
+            echo "::error title=Release refused::The requested revision must be the main tip used by this dispatch."
+            exit 1
+          fi
           if ! git merge-base --is-ancestor "$release_sha" origin/main; then
             echo "::error title=Release refused::${release_sha} is not reachable from main."
             exit 1
@@ -560,6 +569,17 @@ jobs:
           NODE
           echo "SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE_ARTIFACT_CONTEXT=${context}" >> "$GITHUB_ENV"
 
+      # Receive only files from the selected run. The separate production job
+      # authenticates their CI manifest and checks both deployment readbacks.
+      - name: Fetch the tested Pages export from the selected CI run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.ci_run.outputs.run_id }}
+          name: tested-pages-${{ steps.release.outputs.release_sha }}
+          path: ${{ runner.temp }}/tested-pages
+          digest-mismatch: error
+
       - name: Verify every required CI job without an API token
         run: |
           set -euo pipefail
@@ -606,12 +626,16 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
-      - name: Build the static artifact this receipt describes
+      - name: Exercise the production export without rebuilding it
         env:
-          SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE_ARTIFACT_CONTEXT_SHA256: ${{ steps.freeze_context.outputs.context_sha256 }}
+          SITE_BEHAVIOR_LAB_PAGES_BASE_PATH: ""
+          NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE: https://scan.sitebehavior.org
+          NEXT_PUBLIC_SITE_BEHAVIOR_LAB_PDF_EXPORT_ENABLED: "1"
+          STATIC_SMOKE_SCANNER_FIXTURE: "1"
         run: |
           set -euo pipefail
-          npm run build:pages
+          test ! -e out && test ! -L out || exit 1
+          mv "$RUNNER_TEMP/tested-pages" out
           npm run test:smoke:static
 
       - name: Generate the exact-source release receipt
@@ -653,11 +677,45 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Read-only, independent of the detached checkout and all of its packages.
+  # Only verifier code at the trusted dispatch SHA runs with the read token.
+  production:
+    name: Verify signed CI artifacts and completed production checks
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    outputs:
+      manifest: ${{ steps.verify.outputs.manifest }}
+      ci_run_id: ${{ steps.verify.outputs.ci_run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.14.0
+      - name: Verify the exact source and its evidence commit
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
+          CI_RUN_ID: ${{ needs.prepare.outputs.ci_run_id }}
+          REQUESTED_SHA: ${{ inputs.commit }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          BINDING_DIGEST: ${{ needs.prepare.outputs.measurement_binding_sha256 }}
+        run: node scripts/verify-release-sources.mjs
+
   # This fresh runner receives hostile data, never candidate code. It has
   # attestation authority but cannot write repository contents or tags.
   attest:
     name: Validate and attest the isolated release receipt
-    needs: prepare
+    needs: [prepare, production]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -782,6 +840,9 @@ jobs:
       - name: Validate downloaded release receipt as hostile data
         id: validate
         env:
+          PRODUCTION_MANIFEST: ${{ needs.production.outputs.manifest }}
+          PRODUCTION_CI_RUN: ${{ needs.production.outputs.ci_run_id }}
+          SELECTED_CI_RUN: ${{ steps.ci_run.outputs.run_id }}
           ARTIFACT_ID: ${{ needs.prepare.outputs.receipt_artifact_id }}
           ARTIFACT_DIGEST: ${{ needs.prepare.outputs.receipt_artifact_digest }}
           STATIC_ARTIFACT_ID: ${{ needs.prepare.outputs.static_artifact_id }}
@@ -1209,6 +1270,13 @@ jobs:
           if (sha256(JSON.stringify(walked)) !== staticArtifact.manifestSha256) {
             fail("The recomputed static manifest digest does not match the receipt.");
           }
+          if (
+            !/^[1-9][0-9]*$/.test(process.env.PRODUCTION_CI_RUN ?? "") ||
+            process.env.PRODUCTION_CI_RUN !== process.env.SELECTED_CI_RUN ||
+            process.env.PRODUCTION_MANIFEST !== staticArtifact.manifestSha256
+          ) {
+            fail("The tested CI run or static bytes differ from verified production.");
+          }
 
           const receiptSha256 = sha256(bytes);
           fs.appendFileSync(
@@ -1222,12 +1290,14 @@ jobs:
           NODE
 
       - name: Attest the validated release receipt
+        if: inputs.publish == true
         id: attest_release
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/release-receipt/${{ steps.validate.outputs.receipt_file }}
 
       - name: Require the attestation result
+        if: inputs.publish == true
         env:
           ATTESTATION_ID: ${{ steps.attest_release.outputs.attestation-id }}
           ATTESTATION_URL: ${{ steps.attest_release.outputs.attestation-url }}
@@ -1239,6 +1309,7 @@ jobs:
           test -s "$BUNDLE_PATH"
 
       - name: Preserve the validated release receipt
+        if: inputs.publish == true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: site-behavior-lab-release-${{ needs.prepare.outputs.release_version }}
@@ -1253,6 +1324,7 @@ jobs:
   # attestation permission.
   tag:
     name: Atomically publish the attested release tag
+    if: inputs.publish == true
     needs:
       - prepare
       - attest
@@ -1313,7 +1385,8 @@ jobs:
             );
             if (
               comparison?.base_commit?.sha !== process.env.RELEASE_SHA ||
-              !["ahead", "identical"].includes(comparison?.status)
+              !["ahead", "identical"].includes(comparison?.status) ||
+              (branch === "production" && comparison.status !== "identical")
             ) {
               throw new Error(`Release SHA ${process.env.RELEASE_SHA} is no longer reachable from ${branch}.`);
             }
@@ -1489,6 +1562,12 @@ jobs:
           gh api \
             "repos/${GITHUB_REPOSITORY}/git/commits/${candidate_commit}" \
             > "$context/candidate-commit.json"
+          # Compare has no head_commit, and the first page can end at an
+          # intermediate evidence commit. Resolve both Git objects by SHA
+          # and check ancestry using the same two immutable request arguments.
+          gh api \
+            "repos/${GITHUB_REPOSITORY}/git/commits/${RELEASE_SHA}" \
+            > "$context/release-commit.json"
           gh api \
             "repos/${GITHUB_REPOSITORY}/compare/${candidate_commit}...${RELEASE_SHA}?per_page=1" \
             > "$context/candidate-to-release.json"
@@ -1511,14 +1590,21 @@ jobs:
             return JSON.parse(fs.readFileSync(file, "utf8"));
           };
           const commit = boundedJson("candidate-commit.json");
+          const release = boundedJson("release-commit.json");
           const comparison = boundedJson("candidate-to-release.json");
           if (
             commit?.sha !== process.env.CANDIDATE_COMMIT ||
             commit?.tree?.sha !== process.env.CANDIDATE_TREE ||
+            release?.sha !== process.env.RELEASE_SHA ||
+            typeof release?.tree?.sha !== "string" ||
+            !/^[0-9a-f]{40}$/.test(release.tree.sha) ||
+            release.sha === commit.sha ||
             comparison?.base_commit?.sha !== process.env.CANDIDATE_COMMIT ||
-            comparison?.head_commit?.sha !== process.env.RELEASE_SHA ||
             comparison?.merge_base_commit?.sha !== process.env.CANDIDATE_COMMIT ||
-            !["ahead", "identical"].includes(comparison?.status) ||
+            comparison?.status !== "ahead" ||
+            !Number.isSafeInteger(comparison.ahead_by) ||
+            comparison.ahead_by < 1 ||
+            comparison.total_commits !== comparison.ahead_by ||
             comparison?.behind_by !== 0
           ) {
             fail("The pinned candidate commit/tree identity is not an ancestor of the exact release revision.");
@@ -2201,6 +2287,18 @@ jobs:
             `Verified maintainer-pinned full bypass lists plus unchanged live public ruleset shapes for release App ${releaseAppId}.`
           );
           NODE
+
+      - name: Confirm the production tip after governance readback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          tip="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/production" --jq '.object.sha')"
+          [[ "$tip" == "$RELEASE_SHA" ]] || {
+            echo "::error title=Release refused::The production revision changed during approval."
+            exit 1
+          }
 
       - name: Create the annotated release tag atomically through the Git database API
         env:

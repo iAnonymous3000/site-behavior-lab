@@ -196,6 +196,53 @@ function allowedEvidence(entry) {
 // and the file verifyV1ReleaseBinding accepts cannot name different paths.
 export { FIXED_EVIDENCE as V1_FIXED_EVIDENCE, REPOSITORY as V1_REPOSITORY, allowedEvidence as v1AllowedEvidence, bytes as v1EvidenceBytes };
 
+/** Read the invocation from the one signed statement in a CI bundle. This is
+ * a parser, never a signature or CI-success check. Callers must authenticate
+ * these exact bytes and check the run's result independently.
+ */
+export function parseV1CiInvocation(bundleBytes, { candidateCommit, artifactPath, artifactSha256 }) {
+  requireValue((Buffer.isBuffer(bundleBytes) || typeof bundleBytes === "string") &&
+    bundleBytes.length > 0 && bundleBytes.length <= 16 * 1024 * 1024, "expected a bounded CI bundle");
+  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const raw = typeof bundleBytes === "string" ? bundleBytes : utf8.decode(bundleBytes);
+  const bundle = JSON.parse(raw);
+  const envelope = bundle?.dsseEnvelope;
+  // The pinned producer emits a single compact JSON object. Refuse duplicate
+  // keys, competing payload fields and JSONL with another statement that
+  // could have satisfied the signature verifier instead.
+  requireValue(JSON.stringify(bundle) === (raw.endsWith("\n") ? raw.slice(0, -1) : raw) &&
+    keys(bundle, ["mediaType", "verificationMaterial", "dsseEnvelope"]) &&
+    keys(envelope, ["payload", "payloadType", "signatures"]) &&
+    Array.isArray(envelope.signatures) && envelope.signatures.length === 1 && text(envelope.signatures[0]?.sig) &&
+    envelope.payloadType === "application/vnd.in-toto+json" &&
+    typeof envelope.payload === "string" && envelope.payload.length > 0,
+    "expected one unambiguous CI attestation envelope");
+  const payload = Buffer.from(envelope.payload, "base64");
+  const decoded = utf8.decode(payload);
+  const statement = JSON.parse(decoded);
+  requireValue(payload.toString("base64") === envelope.payload && JSON.stringify(statement) === decoded &&
+    statement?._type === "https://in-toto.io/Statement/v1" && statement.predicateType === "https://slsa.dev/provenance/v1" &&
+    Array.isArray(statement.subject) && statement.subject.length === 1 &&
+    statement.subject[0]?.name === path.posix.basename(artifactPath) &&
+    DIGEST.test(artifactSha256) && statement.subject[0]?.digest?.sha256 === artifactSha256,
+    "CI statement must name the bound subject and its exact digest");
+  const repository = `https://github.com/${REPOSITORY}`;
+  const definition = statement.predicate?.buildDefinition;
+  const workflow = definition?.externalParameters?.workflow;
+  const sources = definition?.resolvedDependencies;
+  requireValue(workflow?.repository === repository && workflow.ref === "refs/heads/main" &&
+    workflow.path === ".github/workflows/ci.yml" && Array.isArray(sources) && sources.length === 1 &&
+    sources[0]?.uri === `git+${repository}@refs/heads/main` && SHA.test(candidateCommit) &&
+    sources[0]?.digest?.gitCommit === candidateCommit,
+    "CI statement must name the candidate commit and main CI workflow");
+  const invocationId = statement.predicate?.runDetails?.metadata?.invocationId;
+  const prefix = `${repository}/actions/runs/`;
+  const match = text(invocationId) && invocationId.startsWith(prefix) &&
+    /^([1-9][0-9]{0,15})\/attempts\/([1-9][0-9]{0,3})$/.exec(invocationId.slice(prefix.length));
+  requireValue(match && Number.isSafeInteger(Number(match[1])), "expected an exact repository CI run and attempt in the signed invocationId");
+  return { runId: match[1], runAttempt: match[2] };
+}
+
 /** Authenticate C and every C..S edit. Only evidence may be added after C;
  * existing reports, source, configuration, policies and workflows stay pinned.
  * Every bound file is added once; none may be modified after C.
@@ -263,6 +310,7 @@ export function verifyV1ReleaseBinding(rootDir, canonical, { attestationVerifier
   canonical.verifyContainerPackageInventory(json(rootDir, inventoryPath), binding.candidateCommit, container);
   const signerWorkflow = `${REPOSITORY}/.github/workflows/ci.yml`;
   const attestations = {};
+  let candidateCi;
   // The formal verification report is authenticated here like the container
   // evidence: its bundle must verify for its exact bytes, signed by CI on main
   // at the candidate commit. Only its bytes are read here. Its content is the
@@ -279,13 +327,21 @@ export function verifyV1ReleaseBinding(rootDir, canonical, { attestationVerifier
       denySelfHostedRunners: true, predicateType: "https://slsa.dev/provenance/v1", oidcIssuer: "https://token.actions.githubusercontent.com" };
     try {
       (attestationVerifier ?? ((r) => canonical.verifyAttestationWithGh(r, rootDir)))(request);
+      const bundleBytes = bytes(rootDir, bundlePath);
+      requireValue(sha256(bundleBytes) === entries.get(bundlePath).sha256, "bundle changed during verification");
+      const invocation = parseV1CiInvocation(bundleBytes, {
+        candidateCommit: binding.candidateCommit, artifactPath, artifactSha256: entries.get(artifactPath).sha256
+      });
+      requireValue(!candidateCi || isDeepStrictEqual(candidateCi, invocation),
+        "all three candidate attestations must come from the same CI run and attempt");
+      candidateCi = invocation;
     } catch (error) {
       // Three subjects share one verifier, and its own message names none.
       throw new Error(`${subject} attestation did not verify: ${String(error?.message ?? error)}`);
     }
     attestations[name] = { ...request, status: "verified-by-gh-attestation" };
   }
-  return { ...binding, carrierCommit, acceptedProducerCommits: [binding.candidateCommit, ...commits],
+  return { ...binding, carrierCommit, candidateCi, acceptedProducerCommits: [binding.candidateCommit, ...commits],
     evidenceIntroducedAt: introduced, evidenceIntroducedAtTime: introducedTime,
     bindingSha256: sha256(bytes(rootDir, V1_BINDING_PATH)), evidenceSetDigest: sha256(JSON.stringify(binding.evidence)),
     attestationVerifications: attestations };
