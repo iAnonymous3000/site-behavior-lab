@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "evidenceKind": "exact-source-and-tested-artifact-manifest",
+  "release": {
+    "status": "released",
+    "version": "1.0.0",
+    "tag": "v1.0.0",
+    "releaseDate": "2026-12-12",
+    "stablePublicApi": false,
+    "npmPublication": "disabled",
+    "requiredNode": "26.14.0",
+    "requiredNpm": "11.21.3",
+    "repository": "https://github.com/iAnonymous3000/site-behavior-lab",
+    "tagExists": false,
+    "evidencesReleaseCommit": false
+  },
+  "source": {
+    "repository": "https://github.com/iAnonymous3000/site-behavior-lab",
+    "commit": "7f748b1bec4c1477bb6e1e7f07751eca97d63737",
+    "tree": "4fcc734cbf3b8f4c362def91d10c92e8b5ee4283",
+    "requiredNode": "26.14.0",
+    "requiredNpm": "11.21.3"
+  },
+  "inputs": {
+    "packageLock": {
+      "path": "package-lock.json",
+      "bytes": 128856,
+      "sha256": "d9d4bbd25b1b5619453504772ff02d8eae734dcf944bed4a97f6cc2d3c60d4dd"
+    },
+    "dockerfile": {
+      "path": "Dockerfile",
+      "bytes": 19518,
+      "sha256": "68aba841c7991834d2a9180519d07cc73d1722d2d3f04f06e33bc2811ee1295d"
+    },
+    "productionContainerConfig": {
+      "path": "wrangler.container.jsonc",
+      "bytes": 7425,
+      "sha256": "e80827e9632897a1af4b455792a824c7dde35d59e192277262212b102117f0dc"
+    },
+    "releasePolicy": {
+      "path": "release-policy.json",
+      "bytes": 242,
+      "sha256": "fdac2a50455038caa471518daf8d97d75756a3ae153f22feb94eaa08d93d48d8"
+    }
+  },
+  "artifacts": [
+    {
+      "name": "container-image",
+      "kind": "docker-image-inspection",
+      "image": "site-behavior-lab:smoke",
+      "imageId": "sha256:fa06f2fdec3fca7daedc2b595c99e1cbbd4a3f4a8cb19964411ce77f63f1a85a",
+      "repoDigests": [],
+      "os": "linux",
+      "architecture": "amd64",
+      "bytes": 3360477855,
+      "rootfsLayers": [
+        "sha256:21210938f5a37a9887b2d0a20428917b923a636ca6efe038c3c7d9cd9f1f9b61",
+        "sha256:e375075734df9119510306075facca662aea75b3fe4d2c966fab220810e9131a",
+        "sha256:0929356d0ff97336848918f513a781f2516a7dd84834fd11c729694745c94dc0",
+        "sha256:19943b80cee793da1a5b610909a13e72029679a43e584084129b095653003e3d",
+        "sha256:5383defbe315f6eec79a40bb96079e642e2fe0526c5ff3769f1cb96c9eb02607",
+        "sha256:8e7c16482a3fc9b31dcf1a22384b9718c3403b373fb701b1f1683870057c0457",
+        "sha256:a3130d16e3e3740084a5dc5d77cdc3123a1085bafb6002fb87f63a2566a88da7",
+        "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef",
+        "sha256:3e1fc82299f50d48d70ee821e7d0da1397853632d88c0b143e0966f6384b47d2",
+        "sha256:ec3a2bf3f2e0dc45c8539d35fb1b9fcebe53132616a2b180579e7e8dbfcafbcc",
+        "sha256:509232b613b56bb777a40405a531daafda73afab5816a7a1633f2251ad6bc15a",
+        "sha256:7270ef359eb267573b97acca1901bd97400f4454fa38436c7c13d290d9732f3b",
+        "sha256:de7feda8fd13a865b8a21ce7c621a7e567e9ce07c88c63964e1234a989e6d2dc",
+        "sha256:3fe064f7bc8fbb2f9b68deb0c86195755bcb4af3a4fce3e373673c4ae6e377e7",
+        "sha256:dabc963ce2bcaf0ee502fb5998dd8855843b2935c942fe34169f5afff2921e77",
+        "sha256:66e58f5b78696a0605ce0b2773bbe98c2d6a9981042c8b51c2b1dc3a5362aff5",
+        "sha256:7d95cd303890db6a2534d877e974422e3be2d823c7f0e6389ecaf0f7ecc25179",
+        "sha256:ae969d39fd4a3a3a745fe377a6511e3a4fceba56227c32a78080b84b52527ff8",
+        "sha256:879247915da071d22c539b4308f19818a90748c416b3744c13c9b316fe743e07",
+        "sha256:6c70ba02773137d66632e252f24c0087726c8a8e0a4c30cc1fa6024b75fa5a0d"
+      ],
+      "sourceCommit": "7f748b1bec4c1477bb6e1e7f07751eca97d63737",
+      "runtime": {
+        "node": "26.13.1",
+        "npm": "absent",
+        "probeIsolation": {
+          "pull": "never",
+          "network": "none",
+          "rootFilesystem": "read-only",
+          "capabilities": "all-dropped",
+          "noNewPrivileges": true
+        }
+      }
+    }
+  ]
+}

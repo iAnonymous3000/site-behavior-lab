@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "artifactKind": "site-behavior-v1-release-binding",
+  "repository": "iAnonymous3000/site-behavior-lab",
+  "targetRelease": "1.0.0",
+  "candidateCommit": "7f748b1bec4c1477bb6e1e7f07751eca97d63737",
+  "candidateTree": "4fcc734cbf3b8f4c362def91d10c92e8b5ee4283",
+  "evidence": [
+    {
+      "category": "container-evidence",
+      "path": "research/measurement-candidate/site-behavior-lab-container-release-evidence.json",
+      "change": "added",
+      "sha256": "18e204112d967b8f754308418f9379d04709955c3a967bed6b82e89ae2f256e4"
+    },
+    {
+      "category": "container-attestation",
+      "path": "research/measurement-candidate/container-evidence-manifest.bundle.json",
+      "change": "added",
+      "sha256": "2ec246da4d248916607ab7f600ae4875b2eeb9a59cd6df0d10cecdfc6951aa55"
+    },
+    {
+      "category": "container-package-inventory",
+      "path": "research/measurement-candidate/site-behavior-lab-container-package-inventory.json",
+      "change": "added",
+      "sha256": "1a9225834509cff20655e3b622b5a1dab3cda30e59fdd7b2985983ec8bb56df1"
+    },
+    {
+      "category": "container-package-attestation",
+      "path": "research/measurement-candidate/container-package-inventory.bundle.json",
+      "change": "added",
+      "sha256": "47bc1638ea9d8829132666dd05d04209d761589e7f53c42c700a8a5f5203ea63"
+    },
+    {
+      "category": "formal-verification-report",
+      "path": "research/measurement-candidate/site-behavior-lab-formal-verification-report.json",
+      "change": "added",
+      "sha256": "9942cc29048a7a676a55b13f33f4c29c5e42730f8c1cb765f9b78cc3a3b66802"
+    },
+    {
+      "category": "formal-verification-attestation",
+      "path": "research/measurement-candidate/formal-verification-report.bundle.json",
+      "change": "added",
+      "sha256": "21498cdc430ccf02707af48b7f253cbdc55865bf42bd1dd91466ce70c4240db5"
+    },
+    {
+      "category": "release-tag-governance-receipt",
+      "path": "research/ops-receipts/release-tag-governance/249691ae4f01f37fd4772427feabbd62889732bbaadceb2eb24c6e26a7673519.json",
+      "change": "added",
+      "sha256": "249691ae4f01f37fd4772427feabbd62889732bbaadceb2eb24c6e26a7673519"
+    }
+  ]
+}
