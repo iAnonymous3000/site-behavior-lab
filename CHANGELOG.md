@@ -7,6 +7,15 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+### Added
+
+- [Self-hosted scanners](docs/v3-share-retention.md) can limit new v3 shares
+  to one through seven days and cap the number of live and pending shares.
+  The public scanner keeps its seven-day window and no count cap.
+- Restored reviewer-approved staging cleanup and signed evidence for
+  [toolchain comparisons](docs/operator-evidence-capture.md#toolchain-comparisons).
+  The trusted workflow and the build under test have separate identities.
+
 ### Security
 
 - Updated Node to 26.15.0 for the host, CI and scanner image. The image
@@ -23,6 +32,15 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Narrowed the Brave-list comparison wording on 254 of 1,029 historical
+  reports. The selected metrics were unchanged, but 115 pairs had different
+  request totals and 114 recorded direct blocks. The stored reports,
+  calculations and approved caution are unchanged.
+- The calibration pilot check now rejects leftover tasks or later evidence
+  when both the frame and its carrier are missing.
+- The production monitor measures rollout time from the protected push.
+  A promotion hold no longer consumes the rollout window, and rerunning
+  CI cannot extend it.
 - The status page marks the historical v1/v2 benchmark as archived. The
   eight-day freshness checks still apply to v3 scans and Brave filter lists.
 - The [first corpus request](docs/corpus-startup.md) rebuilds the SQLite
