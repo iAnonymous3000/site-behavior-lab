@@ -268,10 +268,9 @@ export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | nul
     };
   }
 
-  // 4. Meta Pixel & First-Party CAPI Gateway (host-agnostic when `/tr` + `ev=` + `id=`)
-  const isMetaHost = hostMatches(host, "facebook.com");
-  if ((pathLower === "/tr" || pathLower.startsWith("/tr/")) && (isMetaHost || (params.has("ev") && params.has("id")))) {
-    return decodeMeta(host, parsed, input, firstPartyEndpoint, !isMetaHost && firstPartyEndpoint);
+  // 4. Meta Pixel & First-Party CAPI Gateway
+  if (matchesEndpoint(pathLower, "/tr")) {
+    return decodeMeta(host, params, input);
   }
 
   // 5. TikTok Pixel (host or `/api/v2/pixel`)
@@ -281,7 +280,7 @@ export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | nul
   }
 
   // 6. X (Twitter) Pixel
-  if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && pathLower.startsWith("/i/adsct")) {
+  if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && matchesEndpoint(pathLower, "/i/adsct")) {
     const sale = Number(params.get("tw_sale_amount") ?? "0");
     const qty = Number(params.get("tw_order_quantity") ?? "0");
     return {
@@ -310,7 +309,7 @@ export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | nul
   }
 
   // 9. LinkedIn Insight Tag
-  if ((hostMatches(host, "ads.linkedin.com") || hostMatches(host, "linkedin.com")) && pathLower.startsWith("/collect")) {
+  if (hostMatches(host, "linkedin.com") && matchesEndpoint(pathLower, "/collect")) {
     const conv = params.get("conversionId");
     return {
       platform: "LinkedIn",
@@ -358,7 +357,10 @@ export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | nul
   }
 
   // 13. Reddit Pixel
-  if ((hostMatches(host, "alb.reddit.com") && pathLower.startsWith("/rp.gif")) || (hostMatches(host, "events.redditmedia.com") && pathLower.includes("/events"))) {
+  if (
+    (hostMatches(host, "alb.reddit.com") && matchesEndpoint(pathLower, "/rp.gif")) ||
+    (hostMatches(host, "events.redditmedia.com") && /\/events\/?$/.test(pathLower))
+  ) {
     const rawEvent = params.get("event") ?? "";
     const event = rawEvent && isSafeEventToken(rawEvent) ? catalogEventName(rawEvent, REDDIT_EVENTS) : "PageVisit";
     return {
@@ -572,24 +574,35 @@ function decodeGa4(
   };
 }
 
-function decodeMeta(
-  host: string,
-  parsed: URL,
-  input: BeaconInputV3,
-  firstPartyEndpoint: boolean,
-  serverSideTagging: boolean
-): DecodedBeacon {
-  const params = new URLSearchParams(parsed.search);
-  let complete = true;
+function decodeMeta(host: string, query: URLSearchParams, input: BeaconInputV3): DecodedBeacon | null {
+  const isMetaHost = hostMatches(host, "facebook.com");
+  const firstPartyEndpoint = !input.thirdParty;
+  const serverSideTagging = !isMetaHost && firstPartyEndpoint;
   const body = input.postData;
-  if (body) {
-    if (body.length > MAX_BEACON_BODY_CHARS) {
-      complete = false;
-    } else if (!looksLikeJson(body) && body.includes("=")) {
-      new URLSearchParams(body).forEach((v, k) => params.append(k, v));
-    }
+  const complete = !body || body.length <= MAX_BEACON_BODY_CHARS;
+  const form = body && complete && !looksLikeJson(body) && body.includes("=") ? new URLSearchParams(body) : null;
+  if (!isMetaHost && !(query.get("ev")?.trim() && query.get("id")?.trim())) {
+    // A form alone is weaker evidence than a known vendor host. Require a
+    // first-party POST with an unambiguous pixel ID and a standard event in
+    // that same form. Never assemble the signature from unrelated fields.
+    const mediaType = input.contentType?.split(";", 1)[0].trim().toLowerCase();
+    if (
+      !serverSideTagging ||
+      input.method?.toUpperCase() !== "POST" ||
+      (mediaType && mediaType !== "application/x-www-form-urlencoded") ||
+      query.has("id") || query.has("ev") ||
+      !form ||
+      // CDP clips retained request bodies at this length.
+      body?.length === MAX_BEACON_BODY_CHARS
+    ) return null;
+    const pixelIds = form.getAll("id");
+    const eventNames = form.getAll("ev");
+    if (pixelIds.length !== 1 || !/^\d+$/.test(pixelIds[0])) return null;
+    if (eventNames.length !== 1 || !META_STANDARD_EVENTS.has(eventNames[0].toLowerCase())) return null;
   }
 
+  const params = new URLSearchParams(query);
+  form?.forEach((value, key) => params.append(key, value));
   const events: string[] = [];
   for (const token of params.getAll("ev")) {
     if (!token.trim()) continue;
@@ -1061,6 +1074,10 @@ function decodeZaraz(
 
 function hostMatches(host: string, suffix: string): boolean {
   return host === suffix || host.endsWith(`.${suffix}`);
+}
+
+function matchesEndpoint(path: string, endpoint: string): boolean {
+  return path === endpoint || path === `${endpoint}/`;
 }
 
 function lookupIdentifierKey(key: string): IdentifierCategoryV3 | undefined {

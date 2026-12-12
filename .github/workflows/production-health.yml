@@ -680,58 +680,55 @@ jobs:
           set -euo pipefail
           node <<'NODE'
           const base = process.env.SCAN_BASE_URL;
-          async function timedReadJson(url, timeoutMs, label) {
+          // Report only fixed operation names and timing. Fetch errors and
+          // JSON parser messages can include URLs, report IDs or body text.
+          class ProbeError extends Error {}
+          async function timedRead(label, path, timeoutMs, pdf = false) {
             const t0 = Date.now();
-            const resp = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
-            if (!resp.ok) throw new Error(`GET ${label} failed with HTTP ${resp.status}`);
-            const data = await resp.json();
-            return { data, elapsedMs: Date.now() - t0 };
-          }
-          async function timedReadBytes(url, timeoutMs, label, accept) {
-            const t0 = Date.now();
-            const resp = await fetch(url, {
-              headers: accept ? { accept } : undefined,
-              signal: AbortSignal.timeout(timeoutMs)
-            });
-            if (!resp.ok) throw new Error(`GET ${label} failed with HTTP ${resp.status}`);
-            const bytes = new Uint8Array(await resp.arrayBuffer());
-            return { bytes, elapsedMs: Date.now() - t0 };
+            const signal = AbortSignal.timeout(timeoutMs);
+            let headersMs;
+            try {
+              const resp = await fetch(base + path, {
+                headers: pdf ? { accept: "application/pdf" } : undefined,
+                signal
+              });
+              headersMs = Date.now() - t0;
+              if (!resp.ok) throw new ProbeError(`${label} returned HTTP ${resp.status} after ${headersMs}ms`);
+              const data = pdf ? new Uint8Array(await resp.arrayBuffer()) : await resp.json();
+              return { data, elapsedMs: Date.now() - t0 };
+            } catch (error) {
+              if (error instanceof ProbeError) throw error;
+              const phase = headersMs === undefined ? "waiting for headers" : `reading body (headers ${headersMs}ms)`;
+              const reason = signal.aborted ? "timeout" : error instanceof SyntaxError ? "parse failure" : "read failed";
+              throw new ProbeError(`${label} ${reason} while ${phase}, elapsed ${Date.now() - t0}ms, limit ${timeoutMs}ms`);
+            }
           }
           (async () => {
-            const { data: statsData, elapsedMs: statsMs } = await timedReadJson(
-              `${base}/api/v3/corpus?view=stats`,
-              10_000,
-              "/api/v3/corpus?view=stats"
+            const { data: statsData, elapsedMs: statsMs } = await timedRead(
+              "corpus stats", "/api/v3/corpus?view=stats", 10_000
             );
             const distinctSites = statsData?.stats?.distinctSites;
             if (!statsData?.ok || !statsData?.stats || !Number.isSafeInteger(distinctSites) || distinctSites < 1) {
-              throw new Error(`v3 corpus stats invalid: ${JSON.stringify(statsData).slice(0, 200)}`);
+              throw new ProbeError("corpus stats did not confirm a positive site count");
             }
 
-            const { data: listData } = await timedReadJson(
-              `${base}/api/v3/corpus?limit=1`,
-              10_000,
-              "/api/v3/corpus?limit=1"
+            const { data: listData, elapsedMs: listMs } = await timedRead(
+              "corpus list", "/api/v3/corpus?limit=1", 10_000
             );
             const reportId = listData?.items?.[0]?.reportId;
             if (typeof reportId !== "string" || !/^\d{8}-[a-f0-9]{16,64}$/.test(reportId)) {
-              throw new Error("v3 corpus list did not return a valid seeded reportId");
+              throw new ProbeError("corpus list did not return a valid seeded reportId");
             }
 
-            const { data: rep, elapsedMs: repMs } = await timedReadJson(
-              `${base}/api/v3/reports/${reportId}`,
-              10_000,
-              `/api/v3/reports/${reportId}`
+            const { data: rep, elapsedMs: repMs } = await timedRead(
+              "report JSON", `/api/v3/reports/${reportId}`, 10_000
             );
             if (rep?.schemaVersion !== 3 || rep?.reportId !== reportId) {
-              throw new Error(`GET /api/v3/reports/${reportId} returned invalid v3 payload`);
+              throw new ProbeError("report JSON did not match the expected ID and schema");
             }
 
-            const { bytes: pdfBytes, elapsedMs: pdfMs } = await timedReadBytes(
-              `${base}/api/v3/reports/${reportId}/pdf`,
-              45_000,
-              `/api/v3/reports/${reportId}/pdf`,
-              "application/pdf"
+            const { data: pdfBytes, elapsedMs: pdfMs } = await timedRead(
+              "report PDF", `/api/v3/reports/${reportId}/pdf`, 45_000, true
             );
             if (
               pdfBytes.byteLength < 5 ||
@@ -741,21 +738,21 @@ jobs:
               pdfBytes[3] !== 0x46 ||
               pdfBytes[4] !== 0x2d
             ) {
-              throw new Error(`GET /api/v3/reports/${reportId}/pdf did not return valid %PDF- bytes`);
+              throw new ProbeError("report PDF did not return valid %PDF- bytes");
             }
 
             console.log(
-              `v3 production health ok: ${distinctSites} sites (stats ${statsMs}ms, report ${repMs}ms, pdf ${pdfMs}ms, ${pdfBytes.byteLength} B).`
+              `v3 production health ok: ${distinctSites} sites (stats ${statsMs}ms, report ${repMs}ms, pdf ${pdfMs}ms, list ${listMs}ms, ${pdfBytes.byteLength} B).`
             );
             const fs = require("node:fs");
             if (process.env.GITHUB_STEP_SUMMARY) {
               fs.appendFileSync(
                 process.env.GITHUB_STEP_SUMMARY,
-                `- v3 corpus & report endpoints: **ok** (${distinctSites} sites, report JSON ${repMs}ms, PDF ${pdfMs}ms)\n`
+                `- v3 corpus & report endpoints: **ok** (${distinctSites} sites, stats ${statsMs}ms, list ${listMs}ms, report JSON ${repMs}ms, PDF ${pdfMs}ms)\n`
               );
             }
           })().catch((err) => {
-            console.error(`::error title=v3 production health regression::${err instanceof Error ? err.message : String(err)}`);
+            console.error(`::error title=v3 production health regression::${err instanceof ProbeError ? err.message : "Unexpected probe failure"}`);
             process.exit(1);
           });
           NODE

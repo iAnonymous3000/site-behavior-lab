@@ -8,6 +8,27 @@ for 1.0.0; no 1.0.0 release has been declared.
 
 ## Unreleased
 
+### Fixed
+
+- The typing test recognizes percent-escaped test values and values inside
+  complete Base64 messages. It separates Chromium's binary WebSocket transport
+  encoding from the bytes sent by the page. The advertising event decoder
+  rejects lookalike paths and recognizes a bounded first-party Meta form.
+  These changes advance the scanner to `sbl-v3.5.0`. Comparisons across the
+  detector change are withheld.
+- The private runner sends raw evidence bytes to the case handler, verifies the
+  receipts and preserves recording limits in the viewer. An incomplete capture
+  cannot count as a usable baseline. The hosted workspace remains closed.
+- Production health failures identify the affected read, elapsed time and
+  whether the probe was waiting for headers or reading the body. Formal test
+  reporting now shares one event stream with the test count checks.
+
+### Added
+
+- [Local v3 detector and repeatability checks](docs/post-rc1-checks.md) cover
+  known messages, fresh browser visits, deliberately changing responses and
+  missing evidence. Field accuracy and repeatability remain unmeasured.
+
 ## [1.0.0-rc.1] - 2026-11-24
 
 This release candidate passed the nine required

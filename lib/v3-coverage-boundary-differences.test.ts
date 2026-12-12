@@ -170,6 +170,7 @@ function methodologyProblems(
 const RUN_ARM_FILE = "lib/v3/scanner/run-arm.ts";
 const SCANNER_FILE = "lib/v3/scanner/index.ts";
 const CDP_SESSION_FILE = "lib/v3/scanner/cdp-session.ts";
+const CAPTURE_LIMITS_FILE = "lib/v3/capture-limits.ts";
 const DISPATCH_FILE = "lib/v3/runtime/worker-dispatch.ts";
 const FINGERPRINT_FILE = "lib/v3/probes/fingerprint-probe.ts";
 const KEYSTROKE_FILE = "lib/v3/probes/keystroke-probe.ts";
@@ -278,7 +279,7 @@ const METHODOLOGY_FACTS: {
     { statement: /\bUp to 1,000 storage records\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_STORAGE = 1_000;", label: "storage cap" },
     {
       statement: /\bin request bodies of up to 64,000 bytes\b/,
-      file: CDP_SESSION_FILE,
+      file: CAPTURE_LIMITS_FILE,
       text: "export const MAX_TRANSIENT_BODY_CHARS = 64_000;",
       label: "request body limit"
     },
@@ -412,9 +413,10 @@ const METHODOLOGY_FACTS: {
       'if (hostMatches(host, "bat.bing.com") && pathLower.startsWith("/action/")) {',
       'if (hostMatches(host, "ct.pinterest.com") && pathLower.startsWith("/v3")) {',
       'if (hostMatches(host, "tr.snapchat.com") && (pathLower === "/p" || pathLower.startsWith("/p/") || pathLower.startsWith("/cm/"))) {',
-      'if ((hostMatches(host, "ads.linkedin.com") || hostMatches(host, "linkedin.com")) && pathLower.startsWith("/collect")) {',
-      'if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && pathLower.startsWith("/i/adsct")) {',
-      'if ((hostMatches(host, "alb.reddit.com") && pathLower.startsWith("/rp.gif")) || (hostMatches(host, "events.redditmedia.com") && pathLower.includes("/events"))) {',
+      'if (hostMatches(host, "linkedin.com") && matchesEndpoint(pathLower, "/collect")) {',
+      'if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && matchesEndpoint(pathLower, "/i/adsct")) {',
+      '(hostMatches(host, "alb.reddit.com") && matchesEndpoint(pathLower, "/rp.gif")) ||',
+      '(hostMatches(host, "events.redditmedia.com") && /\\/events\\/?$/.test(pathLower))',
       '(hostMatches(host, "googleadservices.com") || hostMatches(host, "doubleclick.net") || hostMatches(host, "google.com")) &&'
     ].map((text) => ({
       statement: /\bthe other nine are decoded only\s+at their own service&apos;s hosts\b/,
@@ -426,7 +428,8 @@ const METHODOLOGY_FACTS: {
     ...[
       '(pathLower === "/cdn-cgi/zaraz/t" || pathLower === "/cdn-cgi/zaraz/t/") &&',
       'if (pathLower.endsWith("/g/collect") && params.get("v") === "2") {',
-      'if ((pathLower === "/tr" || pathLower.startsWith("/tr/")) && (isMetaHost || (params.has("ev") && params.has("id")))) {',
+      'if (matchesEndpoint(pathLower, "/tr")) {',
+      'if (!isMetaHost && !(query.get("ev")?.trim() && query.get("id")?.trim())) {',
       'if (pathLower.startsWith("/api/v2/pixel") && (isTikTokHost || looksLikeJson(input.postData))) {',
       'if (pathLower.includes("/b/ss/")) {',
       '(hostMatches(host, "segment.io") || hostMatches(host, "segment.com") || looksLikeJson(input.postData)) &&',
@@ -447,7 +450,7 @@ const METHODOLOGY_FACTS: {
   ],
   claimedOnlyIf: [
     { statement: /\bscreen and hardware properties\b/i, file: FINGERPRINT_FILE, text: 'kind: "screen-hardware"', label: "screen and hardware detection" },
-    { statement: /\bcompressed bodies up to 1 MiB\b/, file: CDP_SESSION_FILE, text: "export const MAX_TRANSIENT_BODY_CHARS = 1_048_576;", label: "1 MiB request body limit" }
+    { statement: /\bcompressed bodies up to 1 MiB\b/, file: CAPTURE_LIMITS_FILE, text: "export const MAX_TRANSIENT_BODY_CHARS = 1_048_576;", label: "1 MiB request body limit" }
   ],
   retracted: [
     { statement: /\bdecoded whether they go to a\s+third party or to a first-party host\b/, label: "claim that every listed beacon protocol is decoded at a first-party host" },

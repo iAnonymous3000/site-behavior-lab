@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import type { Server } from "node:http";
+import { HANDLER_ORIGIN } from "../core/case-container";
+import { liveAttemptRows, type LiveOutput } from "../core/live-attempt";
+import { CASES_BINDING, CREATE_PLAN, hostWorld, OBJECTS_BINDING } from "./case-host-fixture";
+import { RUNNER_CALL_CAPS, RUNNER_CALL_HEADER, RUNNER_CASE_HEADER, RUNNER_DIGEST_HEADER, RUNNER_TOKEN_HEADER, runnerHandler } from "../core/runner-handler";
+import { decodeEvent } from "../core/case-events";
+import { CLEANUP_EVENT_TYPES, MAX_RUNNER_OBJECTS_PER_ATTEMPT, MAX_RUNNER_OBJECT_BYTES_PER_ATTEMPT, RUNNER_EVENT_TYPES } from "../core/case-runner";
 import path from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -187,6 +195,7 @@ const S5_CODE = /\.(?:mjs|cjs)$/;
 const S5_IMPORTS: Readonly<Record<string, readonly string[]>> = {
   [`${S5}/entry-production.mjs`]: [
     "/opt/harness/guard-proxy.mjs",
+    "/opt/scanner/dist/investigation/core/live-attempt.js",
     "/opt/scanner/dist/investigation/core/recorder-shapes-6-8-0.js",
     "/opt/scanner/dist/investigation/core/recorder-shapes.js",
     "/opt/scanner/dist/lib/domain-utils.js",
@@ -196,6 +205,7 @@ const S5_IMPORTS: Readonly<Record<string, readonly string[]>> = {
     "/opt/harness/guard-proxy.mjs",
     "/opt/scanner/dist/investigation/core/case-events.js",
     "/opt/scanner/dist/investigation/core/case-runner.js",
+    "/opt/scanner/dist/investigation/core/live-attempt.js",
     "/opt/scanner/dist/investigation/core/recorder-shapes-6-8-0.js",
     "/opt/scanner/dist/investigation/core/recorder-shapes.js",
     "/opt/scanner/dist/lib/domain-utils.js",
@@ -333,6 +343,156 @@ test("the stand-in's call fields are the case object's own, and O-2's for runner
   await assertCaughtBy("the case object changing a call and the stand-in not", SAME_FIELDS, () => checkStandInFields(edit("investigation/core/case-host.ts", '"runner-token": ["attemptId", "call", "caseId"]', '"runner-token": ["attemptId", "call", "caseId", "slot"]')));
 });
 
+type RunnerReply = { ok: boolean; token?: string; head?: string | null; digest?: string; refusal?: string; seq?: number };
+type RunnerClient = {
+  token(caseId: string, attemptId: string): Promise<RunnerReply>;
+  write(caseId: string, token: string, viewedHead: string, event: unknown): Promise<RunnerReply>;
+  object(caseId: string, token: string, bytes: Uint8Array): Promise<RunnerReply>;
+};
+const loadHandlerClient = () => require(path.join(ROOT, S5, "runner/handler-client.mjs")) as {
+  handlerClient(origin: string): RunnerClient; CALL_CAPS: typeof RUNNER_CALL_CAPS
+};
+const wireProps = { caseId: "a".repeat(32), attemptId: "b".repeat(32), slot: "I1" };
+const wireToken = "c".repeat(64);
+const wireHead = "d".repeat(64);
+const wireEvent = { type: "capture-began", data: { slot: wireProps.slot } };
+
+test("the S5 client's three calls pass through the actual handler, including a binary subarray with its length and digest", async (t) => {
+  const { handlerClient, CALL_CAPS } = loadHandlerClient();
+  assert.deepEqual(CALL_CAPS, RUNNER_CALL_CAPS);
+  const { caseId, attemptId } = wireProps;
+  const client = handlerClient(HANDLER_ORIGIN);
+  const bytes = Buffer.from([9, 0xff, 0, 0x80, 0x7b, 10, 8]).subarray(1, 6);
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const received: { headers: Record<string, string>; bytes: Buffer }[] = [];
+  const cases = {
+    idFromName: (id: string) => id,
+    get: (id: string) => ({
+      fetch: async (_url: string, init: { headers: Record<string, string>; body: string | ReadableStream<Uint8Array> }) => {
+        assert.equal(id, caseId);
+        received.push({ headers: init.headers, bytes: Buffer.from(await new Response(init.body).arrayBuffer()) });
+        switch (init.headers[RUNNER_CALL_HEADER]) {
+          case "runner-token": return Response.json({ ok: true, token: wireToken, head: wireHead, seq: 1 });
+          case "runner": return Response.json({ ok: true, head: wireHead, seq: 2 });
+          case "runner-object": return Response.json({ ok: true, digest: hash });
+          default: throw new Error("unknown call");
+        }
+      }
+    })
+  };
+  const requests: Request[] = [];
+  t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
+    const request = new Request(url, init);
+    requests.push(request);
+    return runnerHandler(request, { INVESTIGATION_CASES: cases }, wireProps);
+  });
+  assert.deepEqual(await client.token(caseId, attemptId), { ok: true, token: wireToken, head: wireHead, seq: 1 });
+  assert.deepEqual(await client.write(caseId, wireToken, wireHead, wireEvent), { ok: true, head: wireHead, seq: 2 });
+  assert.deepEqual(await client.object(caseId, wireToken, bytes), { ok: true, digest: hash });
+  assert.deepEqual(JSON.parse(received[0].bytes.toString()), { call: "runner-token", caseId, attemptId });
+  assert.deepEqual(JSON.parse(received[1].bytes.toString()), { call: "runner", caseId, token: wireToken, viewedHead: wireHead, event: wireEvent });
+  assert.deepEqual(received[2].bytes, bytes);
+  assert.deepEqual(received[2].headers, {
+    [RUNNER_CALL_HEADER]: "runner-object", [RUNNER_CASE_HEADER]: caseId, [RUNNER_TOKEN_HEADER]: wireToken,
+    [RUNNER_DIGEST_HEADER]: hash, "content-length": String(bytes.byteLength), "content-type": "application/octet-stream"
+  });
+  for (const request of requests) {
+    assert.equal(request.url, HANDLER_ORIGIN + "/");
+    assert.equal(request.redirect, "error");
+    assert.equal(request.credentials, "omit");
+  }
+  assert.equal((await client.object("e".repeat(32), wireToken, bytes)).refusal, "not-this-attempt");
+  assert.equal((await client.write(caseId, wireToken, wireHead, { ...wireEvent, data: { slot: "B1" } })).refusal, "not-this-attempt");
+  assert.equal(received.length, 3);
+  const count = requests.length;
+  assert.equal((await client.token(caseId, "x".repeat(1024))).refusal, "body-too-large");
+  assert.equal((await client.write(caseId, wireToken, wireHead, "é".repeat(140_000))).refusal, "body-too-large");
+  assert.equal((await client.object(caseId, wireToken, new Uint8Array(CALL_CAPS["runner-object"] + 1))).refusal, "body-too-large");
+  assert.equal((await client.object(caseId, wireToken + "\r\n", bytes)).refusal, "malformed-call");
+  assert.equal(requests.length, count);
+});
+
+test("S5 stops reading oversized responses and never returns a server's diagnostic or a reflected token", async (t) => {
+  const { handlerClient } = loadHandlerClient();
+  const client = handlerClient(HANDLER_ORIGIN);
+  assert.throws(() => handlerClient(HANDLER_ORIGIN + "@" + wireToken), /Invalid runner handler origin/);
+  let cancelled = 0;
+  const oversized = () => new ReadableStream({
+    pull(controller) { controller.enqueue(new Uint8Array(33 * 1024)); },
+    cancel() { cancelled += 1; }
+  });
+  const replies = [
+    new Response(oversized(), { headers: { "content-length": "65537" } }),
+    new Response(oversized()),
+    new Response(wireToken),
+    Response.json({ ok: false, refusal: wireToken, at: wireToken, head: wireToken }),
+    Response.json({ ok: false, refusal: "conflict", head: wireToken }),
+    Response.json({ ok: true, head: wireToken, seq: 4 }),
+    Response.json({ ok: true, digest: wireToken }),
+    Response.json({ ok: true, head: wireHead, seq: 3 }, { status: 503 })
+  ];
+  t.mock.method(globalThis, "fetch", async () => {
+    if (!replies.length) throw Object.assign(new Error(wireToken), { name: wireToken });
+    return replies.shift();
+  });
+  for (const reason of ["answer-too-large", "answer-too-large", "answer-not-json", "malformed-answer", "malformed-answer",
+    "malformed-answer", "digest-mismatch", "malformed-answer", "unreachable"]) {
+    const result = reason === "digest-mismatch" ? await client.object(wireProps.caseId, wireToken, new Uint8Array([1])) :
+      await client.write(wireProps.caseId, wireToken, wireHead, wireEvent);
+    assert.equal(result.refusal, reason);
+    assert.equal(JSON.stringify(result).includes(wireToken), false);
+  }
+  assert.equal(cancelled, 2);
+});
+
+test("the S5 stand-in persists only admitted raw object bytes and keeps the credential out of its logs", async (t) => {
+  const { handlerClient } = loadHandlerClient();
+  const { startStandIn, OBJECT_LIMITS } = require(path.join(ROOT, S5, "fixture/standin.mjs"));
+  assert.deepEqual(OBJECT_LIMITS, { count: MAX_RUNNER_OBJECTS_PER_ATTEMPT, bytes: MAX_RUNNER_OBJECT_BYTES_PER_ATTEMPT });
+  const outDir = mkdtempSync(path.join(tmpdir(), "s5-wire-"));
+  t.after(() => rmSync(outDir, { recursive: true, force: true }));
+  const plan = { ...wireProps, caseId: JSON.parse(read(`${S5}/plans/plans.json`)).defaults.caseId, standin: { token: wireToken, ownerWriteBefore: 1 } };
+  const { server }: { server: Server } = await startStandIn({ port: 0, outDir, plan, core: { decodeEvent, RUNNER_EVENT_TYPES, CLEANUP_EVENT_TYPES } });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const origin = `http://127.0.0.1:${address.port}`;
+  const client = handlerClient(origin);
+  const { caseId, attemptId } = plan;
+  const bytes = Buffer.from([0, 1, 0xff, 0x80, 10]);
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  assert.equal((await client.object(caseId, wireToken, bytes)).refusal, "token-refused");
+  const handed = await client.token(caseId, attemptId);
+  assert.ok(handed.ok && handed.head && handed.token === wireToken);
+  const conflict = await client.write(caseId, wireToken, handed.head, wireEvent);
+  assert.ok(conflict.refusal === "conflict" && conflict.head && conflict.head !== handed.head);
+  assert.equal((await client.write(caseId, wireToken, conflict.head, wireEvent)).ok, true);
+  const old = await fetch(origin, { method: "POST", body: JSON.stringify({ call: "runner-object", caseId, token: wireToken, body: bytes.toString("base64") }) });
+  assert.equal(old.status, 400);
+  assert.deepEqual(await old.json(), { ok: false, refusal: "malformed-call" });
+  const headers = { [RUNNER_CALL_HEADER]: "runner-object", [RUNNER_CASE_HEADER]: caseId, [RUNNER_TOKEN_HEADER]: wireToken, [RUNNER_DIGEST_HEADER]: wireHead };
+  const mismatch = await fetch(origin, { method: "POST", headers, body: bytes });
+  assert.deepEqual(await mismatch.json(), { ok: false, refusal: "digest-mismatch" });
+  assert.deepEqual(readdirSync(path.join(outDir, "objects")), []);
+  for (let i = 0; i < 2; i++) assert.deepEqual(await client.object(caseId, wireToken, bytes), { ok: true, digest: hash });
+  assert.deepEqual(readdirSync(path.join(outDir, "objects")), [hash]);
+  assert.deepEqual(readFileSync(path.join(outDir, "objects", hash)), bytes);
+  for (let i = 1; i < MAX_RUNNER_OBJECTS_PER_ATTEMPT; i++) {
+    assert.equal((await client.object(caseId, wireToken, Buffer.from([i]))).ok, true);
+  }
+  assert.equal((await client.object(caseId, wireToken, Buffer.from([255]))).refusal, "object-bound");
+  assert.equal((await client.object(caseId, wireToken, bytes)).ok, true);
+  const file = path.join(outDir, "objects", hash);
+  writeFileSync(file, "wrong");
+  assert.equal((await client.object(caseId, wireToken, bytes)).refusal, "object-collision");
+  assert.equal(readFileSync(file, "utf8"), "wrong");
+  assert.equal((await client.token(caseId, attemptId)).refusal, "token-already-handed");
+  assert.equal((await client.object(caseId, wireToken, bytes)).refusal, "token-refused");
+  const log = readFileSync(path.join(outDir, "calls.jsonl"), "utf8");
+  assert.equal(log.includes(wireToken), false);
+  assert.ok(log.includes('"bytes":5'));
+});
+
 type Reference = { name: string; text: string; length: number; sha256: string };
 type ReferenceSet = { minChars: number; references: Reference[] };
 type Found = { method: string; reference: string; excess: number } | null;
@@ -377,4 +537,211 @@ test("a reference plus 10,000 characters of other code is origin not identified;
   };
   await assertCaughtBy("containment with the bound removed", BOUNDED_CONTAINMENT, () => checkBoundedContainment(unbounded, labels.labelScripts, labels.CONTAINMENT_MAX_EXCESS));
   await assertCaughtBy("the bound raised", BOUNDED_CONTAINMENT, () => checkBoundedContainment(labels.identify, labels.labelScripts, 4096));
+});
+
+// Exercise persistence with previously recorded, inert fixture bytes. Only the container's HTTP
+// intercept is substituted. The handler, SQLite case, bucket, Access gate and viewer all run locally.
+type CaptureSlot = "B1" | "I1";
+type CaptureInput = {
+  slot: CaptureSlot;
+  outputs: LiveOutput[];
+  liveAttemptRows: typeof liveAttemptRows;
+  store(bytes: Uint8Array): Promise<string>;
+  write(event: unknown): Promise<void>;
+};
+const loadPersistence = () => require(path.join(ROOT, S5, "runner/core.mjs")) as {
+  recordCapture(input: CaptureInput): Promise<{ outcome: string; objects: unknown[] }>;
+};
+
+function recordedOutputs(slot: CaptureSlot, caseId: string, attemptId: string): LiveOutput[] {
+  const file = (name: string) => path.join(ROOT, "investigation/test/recorded/s5c-pass5", slot === "B1" ? "s3-page-baseline" : "ref-default", name);
+  const outputs: LiveOutput[] = [];
+  for (const line of readFileSync(file("calls.jsonl"), "utf8").trim().split("\n")) {
+    const event = JSON.parse(line).event;
+    if (event?.type !== "evidence-recorded") continue;
+    const { instrument, window } = event.data.row;
+    let bytes = readFileSync(file(`${instrument}.json`));
+    if (instrument === "runner") {
+      // Bind the copy to the local case. Leave the recorded timing and script labels intact.
+      const record = JSON.parse(bytes.toString());
+      Object.assign(record.attempt, { caseId, attemptId });
+      bytes = Buffer.from(JSON.stringify(record));
+    }
+    outputs.push({ instrument, bytes: new Uint8Array(bytes), window });
+  }
+  assert.equal(outputs.length, slot === "B1" ? 2 : 4);
+  return outputs;
+}
+
+test("an exploratory baseline and instrumented capture reach the private viewer with exact bytes and timing limits", { timeout: 180_000 }, async (t) => {
+  const world = await hostWorld("investigation/test/workerd-case-host-entry.ts", "workerd-case-host-entry.js", { bindings: { TEST_CONTAINER: "1" } });
+  t.after(() => world.dispose());
+  const caseId = await world.create();
+  const root = `/cases/${caseId}`;
+  const open = async () => {
+    const { answer } = await world.direct(CASES_BINDING, caseId, { call: "open", caseId, assertion: world.ownerToken });
+    assert.equal(answer.ok, true);
+    return answer.case as {
+      head: string;
+      state: {
+        machine: { attempts: { slot: string; attemptId: string; configuration: string; phase: string; cleanup: string }[]; closedBy: string };
+        record: { rows: { id: string; digest: string; limits: string[] }[] };
+      };
+    };
+  };
+  const command = async (route: string, fields: [string, string][] = []) => {
+    const response = await world.send(root + route, { fields: [["head", (await open()).head], ...fields] });
+    assert.equal(response.status, 303, route);
+  };
+  await command("/plan/freeze", [["plan", "Offline storage and viewer check"]]);
+  const bucket = await world.miniflare.getR2Bucket(OBJECTS_BINDING);
+  const client = loadHandlerClient().handlerClient(HANDLER_ORIGIN);
+  for (const slot of ["B1", "I1"] as const) {
+    if (slot === "I1") await command("/baseline-rule", [["result", "met"]]);
+    await command("/exception", [["slot", slot], ["reason", "Offline replay with no control run"]]);
+    await command(`/attempts/${slot}/start`);
+    const attempt = (await open()).state.machine.attempts.find((a) => a.slot === slot)!;
+    const { attemptId } = attempt;
+    const intercept = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+      assert.equal(url, HANDLER_ORIGIN + "/");
+      // The test container forwards these JSON bytes through the binding registered by this start.
+      const request = new Request(url, init);
+      const bytes = await request.arrayBuffer();
+      assert.equal(request.headers.get("content-length"), String(bytes.byteLength));
+      const { answer } = await world.direct(CASES_BINDING, caseId, {
+        call: "test-through-handler", headers: Object.fromEntries(request.headers),
+        body: new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+      });
+      return Response.json(answer.answer, { status: Number(answer.status) });
+    });
+    const handed = await client.token(caseId, attemptId);
+    assert.ok(handed.ok && handed.token && handed.head, handed.refusal);
+    const token = handed.token;
+    let head = handed.head;
+    const write = async (event: unknown) => {
+      const answer = await client.write(caseId, token, head, event);
+      assert.ok(answer.ok && answer.head, answer.refusal);
+      head = answer.head;
+    };
+    const store = async (bytes: Uint8Array) => {
+      const answer = await client.object(caseId, token, bytes);
+      assert.ok(answer.ok && answer.digest, answer.refusal);
+      return answer.digest;
+    };
+    await write({ type: "capture-began", data: { slot } });
+    const identity = createHash("sha256").update(attempt.configuration).digest("hex");
+    await write({ type: "source-recorded", data: { slot, commit: CREATE_PLAN.configuration.commit, identity } });
+    const outputs = recordedOutputs(slot, caseId, attemptId);
+    const result = await loadPersistence().recordCapture({ slot, outputs, liveAttemptRows, write, store });
+    assert.equal(result.outcome, "usable");
+    assert.equal(result.objects.length, outputs.length);
+    await write({ type: "cleanup-confirmed", data: { slot } });
+    intercept.mock.restore();
+    const { state } = await open();
+    const closed = state.machine.attempts.find((a) => a.slot === slot)!;
+    assert.deepEqual([closed.phase, closed.cleanup], ["usable", "confirmed"]);
+    for (const { instrument, bytes } of outputs) {
+      const row = state.record.rows.find((r) => r.id === `${slot.toLowerCase()}-${instrument}`)!;
+      assert.equal(row.digest, createHash("sha256").update(bytes).digest("hex"));
+      const object = await bucket.get(`cases/${caseId}/evidence/${row.digest}`);
+      assert.ok(object);
+      assert.deepEqual(new Uint8Array(await object.arrayBuffer()), bytes);
+    }
+    const page = await world.send(`${root}/attempts/${slot}`);
+    assert.equal(page.status, 200);
+    assert.ok(!page.body.includes(token));
+    if (slot === "I1") {
+      assert.match(page.body, /recorder-armed-after-measurement/);
+      assert.match(page.body, /script-label-by-containment/);
+      assert.equal(state.machine.closedBy, "completed");
+      assert.equal(state.record.rows.length, 6);
+    }
+    assert.notEqual((await world.send(`${root}/attempts/${slot}`, { token: null })).status, 200);
+  }
+});
+
+test("a refused, partial or interrupted capture never claims successful completion", async () => {
+  const { recordCapture } = loadPersistence();
+  const outputs = recordedOutputs("I1", wireProps.caseId, wireProps.attemptId);
+  const events: unknown[] = [];
+  const stored: string[] = [];
+  const input: CaptureInput = {
+    slot: "I1", outputs, liveAttemptRows,
+    write: async (event) => { events.push(event); },
+    store: async (bytes) => {
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      stored.push(digest);
+      return digest;
+    }
+  };
+  const failed = await recordCapture({ ...input, outputs: outputs.filter((o) => o.instrument !== "rea-inspect") });
+  assert.deepEqual(failed, { outcome: "failed", objects: [] });
+  assert.deepEqual(stored, []);
+  assert.deepEqual(events, [{ type: "attempt-finished", data: { slot: "I1", outcome: "failed", reason: "instruments-not-of-arm" } }]);
+
+  events.length = 0;
+  await assert.rejects(recordCapture({ ...input, store: async (bytes) => stored.length === 0 ? input.store(bytes) : wireHead }), /digest mismatch/);
+  assert.equal(stored.length, 1);
+  assert.deepEqual(events, [{ type: "capture-finished", data: { slot: "I1" } }]);
+
+  events.length = 0;
+  const capture = outputs.find((o) => o.instrument === "runner")!;
+  const record = JSON.parse(new TextDecoder().decode(capture.bytes));
+  record.scripts.inspect.rows[0].url = null;
+  const changed = outputs.map((item) => item === capture ? { ...capture, bytes: new TextEncoder().encode(JSON.stringify(record)) } : item);
+  const partial = await recordCapture({ ...input, outputs: changed });
+  assert.equal(partial.outcome, "incomplete");
+  assert.deepEqual(events.at(-2), { type: "instrument-recorded", data: { slot: "I1", instrument: "runner", completeness: "partial", reason: "script-labels-inconsistent" } });
+  assert.deepEqual(events.at(-1), { type: "attempt-finished", data: { slot: "I1", outcome: "incomplete", reason: "script-labels-inconsistent" } });
+});
+
+test("the private start binds the supplied plan to its supervisor, slot, image and origin before token hand-out", () => {
+  const { boundLaunch } = require(path.join(ROOT, S5, "runner/launch.mjs")) as {
+    boundLaunch(env: unknown, plan: unknown, build: unknown): unknown;
+  };
+  const build = { identityDigest: wireHead, buildCommit: CREATE_PLAN.configuration.commit, recorderRelease: "6.8.0" };
+  const env = { SBL_ATTEMPT_ID: wireProps.attemptId, SBL_CASE_ID: wireProps.caseId, SBL_HANDLER_ORIGIN: HANDLER_ORIGIN, SBL_SLOT: wireProps.slot };
+  const payload = { url: "https://example.com/", device: "desktop", gpcEnabled: false, consentMode: "observe" };
+  const plan = { ...wireProps, arm: "instrumented", origin: "https://example.com", payload, identity: wireHead, observeMs: 5000, visitDeadlineMs: 240000 };
+  assert.deepEqual(boundLaunch(env, plan, build), { handlerOrigin: HANDLER_ORIGIN, plan });
+  assert.ok(boundLaunch({ ...env, SBL_SLOT: "B1" }, { ...plan, slot: "B1", arm: "baseline" }, build));
+  for (const key of Object.keys(env)) {
+    assert.equal(boundLaunch({ ...env, [key]: undefined }, plan, build), null);
+    assert.equal(boundLaunch({ ...env, [key]: "e".repeat(32) }, plan, build), null);
+  }
+  for (const change of [
+    { token: wireToken }, { arm: "baseline" }, { arm: "no-seam" }, { identity: wireToken }, { observeMs: 0 },
+    { visitDeadlineMs: plan.observeMs }, { visitDeadlineMs: 900000 }, { origin: "https://other.example" },
+    { payload: { ...payload, url: "https://user@example.com/" } }, { payload: { ...payload, publicUrlAlreadyVerified: true } },
+    { payload: { ...payload, url: HANDLER_ORIGIN }, origin: HANDLER_ORIGIN }
+  ]) assert.equal(boundLaunch(env, { ...plan, ...change }, build), null);
+  assert.equal(boundLaunch(env, null, build), null);
+  assert.equal(boundLaunch(env, plan, { ...build, recorderRelease: "6.7.0" }), null);
+});
+
+test("the private scanner uses the repository browser, revision and exact locked packages", () => {
+  const dockerfile = read(`${S5}/Dockerfile`);
+  const base = /^FROM (\S+\/playwright:v[\d.]+-noble@sha256:[a-f0-9]{64}) AS playwright-base$/m.exec(read("Dockerfile"));
+  assert.ok(base);
+  assert.ok(dockerfile.includes(`FROM ${base[1]} AS scanner\n`));
+  const shell = /^ENV SBL_CHROMIUM=(\/ms-playwright\/chromium_headless_shell-\d+)\/chrome-headless-shell-linux-arm64\/chrome-headless-shell$/m.exec(dockerfile);
+  assert.ok(shell);
+  assert.ok(read("Dockerfile").includes(shell[1] + "/*/chrome-headless-shell"));
+  for (const entry of ["entry-production.mjs", "fixture/entry-fixture.mjs"]) {
+    assert.ok(read(`${S5}/${entry}`).includes(`const BROWSER = "${shell[0].split("=")[1]}";`), entry);
+  }
+  const root = JSON.parse(read("package-lock.json")).packages;
+  const filename = `package-lock-${root["node_modules/playwright"].version}.json`;
+  assert.ok(dockerfile.includes(`COPY steps/${filename} ./package-lock.json`));
+  const lock = JSON.parse(read(`${S5}/steps/${filename}`)).packages;
+  const names = ["playwright", "playwright-core", "tldts", "tldts-core", "typescript", "undici"];
+  assert.deepEqual(Object.keys(lock).filter(Boolean).sort(), names.map((name) => `node_modules/${name}`));
+  for (const name of names) {
+    const key = `node_modules/${name}`;
+    const pinned = root[name === "typescript" ? "node_modules/@typescript/old" : key];
+    for (const field of ["version", "resolved", "integrity"]) {
+      assert.ok(pinned[field]);
+      assert.equal(lock[key][field], pinned[field], key + " " + field);
+    }
+  }
 });

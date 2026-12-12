@@ -104,24 +104,23 @@ export const TEST_BOUND_FLAGS = [`--test-timeout=${TEST_TIMEOUT_MS}`, "--test-fo
 // and there the tests after it never ran at all.
 //
 // The summary is the last thing a file's process writes, so its arrival means
-// everything before it arrived. Each lane names this module's default export
-// as a second reporter, writing every file's summary to a scratch file, and
-// fails if any of its files has none. Naming any reporter replaces node's
-// default, so spec on stdout is named again first.
-export function laneReporterFlags(summaryLog) {
+// everything before it arrived. Keep spec on stdout and one machine reporter.
+// A third reporter pushes Node 26's TestsStream past ten end listeners.
+// A lane collecting extra records uses the same per-file summary check.
+export function laneReporterFlags(summaryLog, reporter = import.meta.url) {
   return [
     "--test-reporter=spec",
     "--test-reporter-destination=stdout",
-    `--test-reporter=${import.meta.url}`,
+    `--test-reporter=${reporter}`,
     `--test-reporter-destination=${summaryLog}`
   ];
 }
 
-export default async function* fileSummaries(source) {
+export function createFileSummaryRecorder() {
   // A skipped or todo describe can be absent from all test counts.
   const skippedSuites = new Map();
   const invalidPasses = new Set();
-  for await (const event of source) {
+  return (event) => {
     const file = event.data?.file;
     // A failed suite can have zero failing tests. Node also counts expected
     // failures as passes. Neither can satisfy a strict evidence lane.
@@ -135,16 +134,30 @@ export default async function* fileSummaries(source) {
     }
     // The run's cumulative summary names no file and vouches for none.
     if (event.type === "test:summary" && typeof file === "string") {
-      yield `${JSON.stringify({ file, counts: event.data.counts, skippedSuites: skippedSuites.get(file) ?? 0, invalidPass: invalidPasses.has(file) })}\n`;
+      return `${JSON.stringify({ file, counts: event.data.counts, skippedSuites: skippedSuites.get(file) ?? 0, invalidPass: invalidPasses.has(file) })}\n`;
     }
+  };
+}
+
+export default async function* fileSummaries(source) {
+  const record = createFileSummaryRecorder();
+  for await (const event of source) {
+    const summary = record(event);
+    if (summary) yield summary;
   }
 }
 
-function readSummaries(summaryLog) {
+function readRecords(summaryLog) {
   return (existsSync(summaryLog) ? readFileSync(summaryLog, "utf8") : "")
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+}
+
+// A named test, block, file failure or formal summary cannot stand in for
+// a lane summary, even when its record names the same file.
+function readSummaries(summaryLog) {
+  return readRecords(summaryLog).filter((line) => line.kind === undefined);
 }
 
 // A file's process names itself by the absolute path it was started with, so
@@ -225,20 +238,15 @@ if (blocksStdoutIn({ env: process.env, argv: process.argv, execArgv: process.exe
   }
 }
 
-// Everything a lane hands node --test, its files last. A caller that needs
-// more of a run than its summaries names further reporters, each with its
-// destination: scripts/formal-verification-report.mjs collects every test's
-// name and outcome that way. They are added after the lane's own, so the
-// bounds, the blocking stdout and the summary guard are the same for every
-// caller.
-export function laneArguments(files, concurrency, summaryLog, reporterFlags = []) {
+// Only the machine reporter varies. Every lane keeps the same bounds,
+// blocking stdout, spec output and checks on its per-file summaries.
+export function laneArguments(files, concurrency, summaryLog, reporter) {
   return [
     BLOCKING_STDOUT_PRELOAD,
     "--test",
     `--test-concurrency=${concurrency}`,
     ...TEST_BOUND_FLAGS,
-    ...laneReporterFlags(summaryLog),
-    ...reporterFlags,
+    ...laneReporterFlags(summaryLog, reporter),
     ...files
   ];
 }
@@ -364,16 +372,17 @@ const scratch = new Set();
 
 // With no file arguments node --test would discover and run every test file
 // under the working directory, so an empty lane is skipped instead.
-export async function runLane(files, concurrency, { requireRealTests = false, reporterFlags = [] } = {}) {
+export async function runLane(files, concurrency, { requireRealTests = false, reporter } = {}) {
   if (files.length === 0) return { ok: true, skipped: true, seconds: 0, output: Buffer.alloc(0), unfinished: [], unreal: [] };
   const dir = mkdtempSync(path.join(os.tmpdir(), "unit-test-lane-"));
   scratch.add(dir);
   try {
     const summaryLog = path.join(dir, "summaries");
-    const result = await run(process.execPath, laneArguments(files, concurrency, summaryLog, reporterFlags));
+    const result = await run(process.execPath, laneArguments(files, concurrency, summaryLog, reporter));
     // A lane that never started has already failed and wrote no summaries.
     const unfinished = result.error ? [] : filesWithoutSummary(files, summaryLog);
     const unreal = requireRealTests && !result.error ? filesWithoutRealTests(files, summaryLog) : [];
+    if (reporter) result.events = readRecords(summaryLog).filter((line) => line.kind !== undefined);
     return { ...result, ok: result.ok && unfinished.length === 0 && unreal.length === 0, unfinished, unreal };
   } finally {
     rmSync(dir, { recursive: true, force: true });

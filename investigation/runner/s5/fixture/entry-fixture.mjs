@@ -19,7 +19,7 @@ const FIXTURE_PORT = 8081;
 const STANDIN_PORT = 8790;
 const GUARD_PORT = 8899;
 const SCAN_ORIGIN = "http://www.example.com";
-const BROWSER = "/ms-playwright/chromium_headless_shell-1254/chrome-headless-shell-linux-arm64/chrome-headless-shell";
+const BROWSER = "/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux-arm64/chrome-headless-shell";
 
 const name = process.argv[2] ?? "";
 mkdirSync(`${OUT}/runner`, { recursive: true });
@@ -64,6 +64,7 @@ const require = createRequire("/opt/scanner/package.json");
 const scanner = require("/opt/scanner/dist/lib/scanner.js");
 const { partyKey } = require("/opt/scanner/dist/lib/domain-utils.js");
 const { decodeEvent } = require("/opt/scanner/dist/investigation/core/case-events.js");
+const { liveAttemptRows } = require("/opt/scanner/dist/investigation/core/live-attempt.js");
 const { RUNNER_EVENT_TYPES, CLEANUP_EVENT_TYPES } = require("/opt/scanner/dist/investigation/core/case-runner.js");
 const shapes680 = require("/opt/scanner/dist/investigation/core/recorder-shapes-6-8-0.js");
 const shapes = require("/opt/scanner/dist/investigation/core/recorder-shapes.js");
@@ -90,6 +91,7 @@ let fixtureStarted = false;
 const result = await runAttempt({
   plan,
   build,
+  liveAttemptRows,
   client: handlerClient(`http://127.0.0.1:${STANDIN_PORT}`),
   scanner,
   partyKey,

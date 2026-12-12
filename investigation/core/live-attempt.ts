@@ -12,7 +12,7 @@
 //   rows, since nothing about it can then be trusted to be what it claims. Its field lists are
 //   CAPTURE_RECORD_FIELDS, held equal by test to the fields of S5c's recorded capture records.
 // - The scanner's bytes by their top level only (G-2, 03:44:04Z): one JSON object holding
-//   schemaVersion, reportType and ok, and neither key of the measurement envelope. That is a check
+//   schemaVersion 1, reportType single, ok true and neither key of the measurement envelope. That is a check
 //   of the input's top level, not a schema of the scan result.
 // - The recorder's two outputs through recorder-shapes-6-8-0.ts. A 6.8.0 failure object in place of
 //   an output, or an observation whose cleanup is not confirmed, is an observation that did not end
@@ -204,7 +204,7 @@ export function readCaptureRecord(value: unknown): CaptureRecord | Readonly<{ re
   if (!keysAre(value, "")) return at("");
   if (value.version !== CAPTURE_RECORD_VERSION) return at("version");
   const { attempt } = value;
-  if (!keysAre(attempt, "attempt") || !isString(attempt.caseId) || !isString(attempt.attemptId) || !(SLOT_NAMES as readonly unknown[]).includes(attempt.slot) || !isString(attempt.arm) || ARM_INSTRUMENTS[attempt.arm] === undefined) return at("attempt");
+  if (!keysAre(attempt, "attempt") || !isString(attempt.caseId) || !isString(attempt.attemptId) || !(SLOT_NAMES as readonly unknown[]).includes(attempt.slot) || !isString(attempt.arm) || !Object.hasOwn(ARM_INSTRUMENTS, attempt.arm)) return at("attempt");
   const instrumented = attempt.arm === "instrumented";
   // A baseline runs no recorder, so each recorder part is null; an instrumented attempt has every one.
   const present = (part: unknown) => (instrumented ? part !== null : part === null);
@@ -331,7 +331,7 @@ function isScanResultTop(bytes: Uint8Array): boolean {
   const value = decodeJson("scanner", bytes);
   if (!isPlain(value)) return false;
   if ("result" in value || "measurement" in value) return false;
-  return "schemaVersion" in value && "reportType" in value && "ok" in value;
+  return value.schemaVersion === 1 && value.reportType === "single" && value.ok === true;
 }
 
 /**

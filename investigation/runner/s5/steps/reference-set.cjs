@@ -10,8 +10,8 @@
 //   (evaluate, evaluateHandle, $eval, $$eval, waitForFunction, addInitScript), read from the
 //   transpiled sources by parse. A function given by name is taken from the module that exports it,
 //   or from its declaration in the same file.
-// - Playwright's generated injected sources, as S5a looked for them. None existed in 1.65.0; the
-//   count is recorded either way.
+// - Playwright's generated injected sources, as S5a looked for them. Record the count even
+//   when the installed release has none.
 // Nothing is evaluated: function texts are read with Function.prototype.toString or by source slice.
 "use strict";
 const fs = require("node:fs");

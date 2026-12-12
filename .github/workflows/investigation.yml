@@ -5,6 +5,8 @@ on:
     branches:
       - main
     paths:
+      - "Dockerfile"
+      - "package-lock.json"
       - "investigation/**"
       - "cloudflare/investigation-*"
       - "wrangler.*.jsonc"
@@ -19,6 +21,8 @@ on:
       - ".github/workflows/investigation.yml"
   pull_request:
     paths:
+      - "Dockerfile"
+      - "package-lock.json"
       - "investigation/**"
       - "cloudflare/investigation-*"
       - "wrangler.*.jsonc"

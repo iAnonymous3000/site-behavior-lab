@@ -111,7 +111,6 @@ function compileSuites(root, requiredSuites) {
  */
 async function runSuite(root, id, compiled) {
   const scratch = mkdtempSync(path.join(os.tmpdir(), "formal-verification-report-"));
-  const events = path.join(scratch, "events.jsonl");
   const catches = path.join(scratch, "catches.jsonl");
   const before = process.env[FORMAL_VERIFICATION_CATCH_LOG_ENV];
   try {
@@ -121,7 +120,7 @@ async function runSuite(root, id, compiled) {
     try {
       lane = await runLane([compiled], 1, {
         requireRealTests: true,
-        reporterFlags: [`--test-reporter=${REPORTER}`, `--test-reporter-destination=${events}`]
+        reporter: REPORTER
       });
     } finally {
       if (before === undefined) delete process.env[FORMAL_VERIFICATION_CATCH_LOG_ENV];
@@ -132,7 +131,7 @@ async function runSuite(root, id, compiled) {
     const failures = [];
     if (!lane.ok) failures.push(`${id}: its run did not pass`);
     const file = canonicalPath(path.resolve(root, compiled));
-    const lines = jsonLines(events).filter((line) => typeof line.file === "string" && canonicalPath(line.file) === file);
+    const lines = lane.events.filter((line) => typeof line.file === "string" && canonicalPath(line.file) === file);
     const summaries = lines.filter((line) => line.kind === "summary");
     if (summaries.length !== 1) {
       failures.push(`${id}: its run left ${summaries.length} summaries, so its results are not whole`);

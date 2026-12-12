@@ -1,29 +1,38 @@
 // The production entry (G-6). Not copied into any image S5 builds: S5 builds a fixture image only,
-// and the handler this entry calls is a later part's (S5e). It runs one attempt with the scanner's
+// and the handler is registered for one attempt. It runs that attempt with the scanner's
 // ordinary visit options and none of its test options, against the handler at the origin it is
 // given. A test holds that this file and every runner module it reaches name no test option of the
 // scanner and nothing of the stand-in.
 //
-// Arguments: the handler's origin, then the path of the attempt's plan, a JSON file the container is
-// started with. The token is never an argument or an environment variable: the runner asks the
-// handler for it.
+// The supervisor gives the start its four environment values. The separate read-only plan must
+// match them and the image. This entry stays closed until a trusted plan source is provisioned.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { runAttempt } from "./runner/core.mjs";
 import { handlerClient } from "./runner/handler-client.mjs";
+import { boundLaunch } from "./runner/launch.mjs";
 
 const GUARD_PORT = 8899;
-const BROWSER = "/ms-playwright/chromium_headless_shell-1254/chrome-headless-shell-linux-arm64/chrome-headless-shell";
+const BROWSER = "/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux-arm64/chrome-headless-shell";
 
-const [handlerOrigin, planPath] = process.argv.slice(2);
-if (!/^http:\/\/127\.0\.0\.1:\d{2,5}$/.test(handlerOrigin ?? "") || typeof planPath !== "string") {
-  console.error("usage: entry-production.mjs <handler origin on loopback> <plan file>");
+let launch;
+let build;
+try {
+  if (process.argv.length === 2) {
+    build = JSON.parse(readFileSync("/opt/s5/build.json", "utf8"));
+    launch = boundLaunch(process.env, JSON.parse(readFileSync("/run/sbl/plan.json", "utf8")), build);
+  }
+} catch {
+  // No file contents or exception details in the container log.
+}
+if (!launch) {
+  console.error("Runner start refused: no matching attempt plan");
   process.exit(64);
 }
-const plan = JSON.parse(readFileSync(planPath, "utf8"));
-const build = JSON.parse(readFileSync("/opt/s5/build.json", "utf8"));
+const { plan, handlerOrigin } = launch;
 const require = createRequire("/opt/scanner/package.json");
 const scanner = require("/opt/scanner/dist/lib/scanner.js");
+const { liveAttemptRows } = require("/opt/scanner/dist/investigation/core/live-attempt.js");
 const { partyKey } = require("/opt/scanner/dist/lib/domain-utils.js");
 const shapes680 = require("/opt/scanner/dist/investigation/core/recorder-shapes-6-8-0.js");
 const shapes = require("/opt/scanner/dist/investigation/core/recorder-shapes.js");
@@ -32,6 +41,7 @@ const { startGuardProxy } = await import("/opt/harness/guard-proxy.mjs");
 const result = await runAttempt({
   plan,
   build,
+  liveAttemptRows,
   client: handlerClient(handlerOrigin),
   scanner,
   partyKey,

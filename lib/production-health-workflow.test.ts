@@ -1010,14 +1010,25 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
     .map((line) => line.replace(/^ {10}/, ""))
     .join("\n");
 
-  const runProbe = (statsPayload: unknown, streamAdvanceMs = 0) => {
+  type ProbeFault = { request: number; mode: "headers" | "body" | "http" | "json" | "network" };
+  const runProbe = (statsPayload: unknown, streamAdvanceMs = 0, fault?: ProbeFault) => {
     const reportId = "20261204-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const harness = `
       const statsPayload = ${JSON.stringify(statsPayload)};
       const streamAdvanceMs = ${streamAdvanceMs};
       const reportId = ${JSON.stringify(reportId)};
+      const fault = ${JSON.stringify(fault)};
       let virtualClockMs = 1_000;
       Date.now = () => virtualClockMs;
+      // Simulate the actual deadline signal without sleeping or accessing a server.
+      const timers = new Map();
+      AbortSignal.timeout = (limit) => {
+        const controller = new AbortController();
+        timers.set(controller.signal, { controller, deadline: Date.now() + limit });
+        return controller.signal;
+      };
+      let requests = 0;
+      process.on("exit", () => { if (fault) console.log("requests=" + requests); });
       function streamedResponse(bodyBytes, contentType) {
         let sent = false;
         const stream = new ReadableStream({
@@ -1034,8 +1045,26 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
         });
         return new Response(stream, { status: 200, headers: { "content-type": contentType } });
       }
-      globalThis.fetch = async (url) => {
+      globalThis.fetch = async (url, { signal, headers }) => {
         const u = String(url);
+        requests++;
+        if (requests === fault?.request) {
+          const { controller, deadline } = timers.get(signal);
+          const detail = "private-canary " + u + " " + reportId;
+          const timeout = () => {
+            virtualClockMs = deadline;
+            controller.abort(new DOMException(detail, "TimeoutError"));
+            throw signal.reason;
+          };
+          if (fault.mode === "headers") return timeout();
+          virtualClockMs += 51;
+          if (fault.mode === "body") {
+            return { ok: true, json: timeout, arrayBuffer: timeout };
+          }
+          if (fault.mode === "http") return new Response(detail, { status: 503 });
+          if (fault.mode === "json") return new Response(detail);
+          throw new Error(detail);
+        }
         if (u.endsWith("/api/v3/corpus?view=stats")) {
           return streamedResponse(new TextEncoder().encode(JSON.stringify(statsPayload)), "application/json");
         }
@@ -1052,13 +1081,14 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
           );
         }
         if (u.endsWith("/api/v3/reports/" + reportId + "/pdf")) {
+          if (headers?.accept !== "application/pdf") throw new Error("missing PDF Accept header");
           return streamedResponse(new TextEncoder().encode("%PDF-1.7\\nTEST\\n"), "application/pdf");
         }
         return new Response("not found", { status: 404 });
       };
       ${probeScript}
     `;
-    const run = spawnSyncBounded(process.execPath, ["--input-type=commonjs", "-e", harness], {
+    const run = spawnSyncBounded(process.execPath, ["--permission", "--input-type=commonjs", "-e", harness], {
       encoding: "utf8",
       env: { ...process.env, SCAN_BASE_URL: "https://probe.invalid", GITHUB_STEP_SUMMARY: "" }
     });
@@ -1072,7 +1102,8 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
     { ok: true, stats: { distinctSites: 0 } },
     { ok: true, stats: { distinctSites: -2 } }
   ]) {
-    const failed = runProbe(invalidStats);
+    const failed = runProbe({ ...invalidStats, diagnostic: "private-canary" });
+    assert.doesNotMatch(failed.stderr, /private-canary/);
     assert.notEqual(
       failed.status,
       0,
@@ -1087,4 +1118,23 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
   assert.equal(Number(match[1]), 120, `stats read latency must include body stream time, got ${match[1]}ms`);
   assert.equal(Number(match[2]), 120, `report read latency must include body stream time, got ${match[2]}ms`);
   assert.equal(Number(match[3]), 120, `pdf read latency must include body stream time, got ${match[3]}ms`);
+  assert.match(streamed.stdout, /list 120ms/);
+
+  const expectFailure = (fault: ProbeFault, detail: string) => {
+    const result = runProbe({ ok: true, stats: { distinctSites: 17 } }, 0, fault);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout.trim(), `requests=${fault.request}`, "failed reads must stop the probe without retry");
+    assert.equal(result.stderr.trim(), `::error title=v3 production health regression::${detail}`);
+  };
+  for (const [index, label] of ["corpus stats", "corpus list", "report JSON", "report PDF"].entries()) {
+    const request = index + 1;
+    const limit = request === 4 ? 45_000 : 10_000;
+    expectFailure({ request, mode: "headers" },
+      `${label} timeout while waiting for headers, elapsed ${limit}ms, limit ${limit}ms`);
+    expectFailure({ request, mode: "body" },
+      `${label} timeout while reading body (headers 51ms), elapsed ${limit}ms, limit ${limit}ms`);
+  }
+  expectFailure({ request: 3, mode: "http" }, "report JSON returned HTTP 503 after 51ms");
+  expectFailure({ request: 3, mode: "json" }, "report JSON parse failure while reading body (headers 51ms), elapsed 51ms, limit 10000ms");
+  expectFailure({ request: 4, mode: "network" }, "report PDF read failed while waiting for headers, elapsed 51ms, limit 45000ms");
 });

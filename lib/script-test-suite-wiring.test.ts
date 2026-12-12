@@ -299,6 +299,8 @@ function missingInvestigationEventTriggers(yaml: string, requiredFiles: readonly
 }
 
 const INVESTIGATION_SEAM_TRIGGER_FILES = [
+  "Dockerfile",
+  "package-lock.json",
   "lib/scanner.ts",
   "lib/scroll-check.ts",
   "lib/seam-visit-mark.ts",
@@ -404,6 +406,8 @@ test("investigation workflow trigger check catches a missing or negated path on 
     "on:",
     "  pull_request:",
     "    paths:",
+    "      - Dockerfile",
+    "      - package-lock.json",
     "      - 'lib/scanner.ts' # single-quoted",
     "      - lib/scroll-check.ts",
     '      - "lib/seam-visit-mark.ts"',
@@ -411,6 +415,8 @@ test("investigation workflow trigger check catches a missing or negated path on 
     '      - "wrangler.*.jsonc"',
     "  push:",
     "    paths:",
+    "      - Dockerfile",
+    "      - package-lock.json",
     "      - lib/scanner.ts",
     "      - 'lib/seam-visit-mark.ts'",
     "      - cloudflare/investigation-*",

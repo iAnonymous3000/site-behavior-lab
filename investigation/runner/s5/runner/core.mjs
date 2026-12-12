@@ -12,9 +12,8 @@
 //  4. One scanner visit. A baseline carries an empty seam (D-3). An instrumented visit carries the hook
 //     only: at pageReady a one-time listener for the first main-frame navigation commit, which starts
 //     the recorder's observe (R-a); afterEnvelope waits for it, then runs inspect.
-//  5. Only once the visit and the recorder both ended cleanly (B-3): capture-finished, each bundled
-//     object stored (runner-object), one row per object, one instrument-recorded per instrument, the
-//     outcome usable. Then the browser is closed and cleanup-confirmed written (D-5).
+//  5. After a clean visit, evaluate the entire bundle before storing anything. Record the limits and
+//     completeness the evidence reader found. Close the browser and report cleanup separately (D-5).
 //  6. On a break (a page crash, a browser lost, an observation the page ended): no object, no row. The
 //     outcome failed, cleanup-unconfirmed, the browser killed, exit non-zero (B-1 to B-3, D-4).
 // Every write names the head the last answer gave (O-1). A conflict hands back the current head; the
@@ -118,26 +117,41 @@ export async function runAttempt(world) {
       return { exit: EXIT.failed, outcome: "failed", writes, visit: visit.summary };
     }
 
-    // 5. Clean: capture-finished, then the objects, then a row for each, then the instrument records.
-    await write({ type: "capture-finished", data: { slot } });
-    const environment = environmentCheck(token);
-    const objects = bundle(world, visit, environment);
-    const rows = [];
-    for (const object of objects) {
-      const digest = await store(object.bytes);
-      rows.push({ id: `${slot.toLowerCase()}-${object.instrument}`, slot, instrument: object.instrument, state: "present", window: object.window, limits: [], digest, observation: null });
-    }
-    for (const row of rows) await write({ type: "evidence-recorded", data: { row } });
-    for (const object of objects) await write({ type: "instrument-recorded", data: { slot, instrument: object.instrument, completeness: "complete", reason: null } });
-    await write({ type: "attempt-finished", data: { slot, outcome: "usable", reason: null } });
+    const outputs = bundle(world, visit, environmentCheck(token));
+    const result = await recordCapture({ slot, outputs, liveAttemptRows: world.liveAttemptRows, store, write });
     const closed = await closeBrowser();
     await write({ type: closed ? "cleanup-confirmed" : "cleanup-unconfirmed", data: { slot } });
-    return { exit: closed ? EXIT.ok : EXIT.failed, outcome: "usable", writes, visit: visit.summary, objects: objects.map((o) => ({ instrument: o.instrument, bytes: o.bytes.length })) };
+    return { exit: closed && result.outcome === "usable" ? EXIT.ok : EXIT.failed, ...result, writes, visit: visit.summary };
   } catch (error) {
     progress("attempt-error", { writeRefused: error?.writeRefused === true, identity: error?.identity === true, message: String(error?.message ?? error).slice(0, 200) });
     killBrowser();
     return { exit: error?.writeRefused === true ? EXIT.writeRefused : EXIT.failed, outcome: null, writes };
   }
+}
+
+/** A row may be written only after every accepted output has a matching storage receipt.
+ * A transport failure leaves the attempt for reconciliation, never a success or a guessed cleanup.
+ */
+export async function recordCapture({ slot, outputs, liveAttemptRows, store, write }) {
+  const evaluated = await liveAttemptRows({ slot, outputs });
+  if (!evaluated.ok) {
+    await write({ type: "attempt-finished", data: { slot, outcome: "failed", reason: evaluated.refusal } });
+    return { outcome: "failed", objects: [] };
+  }
+  await write({ type: "capture-finished", data: { slot } });
+  const objects = [];
+  for (const row of evaluated.rows) {
+    const output = outputs.find((item) => item.instrument === row.instrument);
+    if (!output || await store(output.bytes) !== row.digest) {
+      throw Object.assign(new Error("object digest mismatch"), { writeRefused: true });
+    }
+    objects.push({ instrument: row.instrument, bytes: output.bytes.length });
+  }
+  for (const event of evaluated.events) await write(event);
+  const incomplete = evaluated.instruments.find((item) => item.completeness !== "complete");
+  const outcome = incomplete ? "incomplete" : "usable";
+  await write({ type: "attempt-finished", data: { slot, outcome, reason: incomplete?.reason ?? null } });
+  return { outcome, objects };
 }
 
 /** The scanner's visit, and in the instrumented arm the recorder. Returns what was seen, never throws. */

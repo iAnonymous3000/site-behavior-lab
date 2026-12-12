@@ -14,6 +14,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
 import { partyKey } from "../../domain-utils";
+import { MAX_TRANSIENT_BODY_CHARS } from "../capture-limits";
 import type { KeystrokeLeakV3, KeystrokeTransportV3, ScanPhaseName } from "../schema";
 
 export const MAX_DECOMPRESSED_BODY_BYTES = 1024 * 1024;
@@ -34,6 +35,7 @@ export type KeystrokePayloadCandidateV3 = {
   contentEncoding?: string | null;
   resourceType?: string;
   isWebSocketFrame?: boolean;
+  isCdpBinaryFrame?: boolean;
   phase: ScanPhaseName;
 };
 
@@ -145,6 +147,46 @@ function isSameFrameSite(candidateUrl: string, typedFrameOrigin: string): boolea
   }
 }
 
+// Match only a generated ASCII canary. A literal search cannot see mixed
+// percent escapes, or a value whose position in a base64 envelope shifts
+// its three-byte alignment. Neither search unwraps nested encodings.
+function encodedCanaryMatcher(encodings: readonly SentinelEncodingV3[]) {
+  const canary = encodings.find((e) => e.encoding === "plain")?.value;
+  if (!canary || !/^sblcanary[0-9a-f]{1,32}$/.test(canary)) return null;
+  // Each alternative consumes one literal character or one complete escape.
+  // Preserve the plain matcher's case folding without decoding the payload.
+  const hex = (v: string) => "%" + v.charCodeAt(0).toString(16);
+  const escaped = new RegExp(Array.from(canary, (c) =>
+    "(?:" + [...new Set([c, hex(c), hex(c.toUpperCase())])].join("|") + ")"
+  ).join(""), "i");
+
+  // Some six-byte slice starting at offset 0, 1 or 2 is always aligned.
+  // Only decode a matching envelope, then confirm every canary byte and
+  // round-trip the encoding: Buffer.from alone tolerates malformed base64.
+  const anchors = [0, 1, 2].map((i) => Buffer.from(canary.slice(i, i + 6)).toString("base64"));
+  return (raw: string, capturedBodyLength: number | undefined): string | null => {
+    if (raw.includes("%") && escaped.test(raw)) return "url-encoded";
+    // Either CDP capture or post-decompression inspection can leave a prefix
+    // that round-trips as a complete envelope. Only use this fallback below both caps.
+    if (!capturedBodyLength || capturedBodyLength >= MAX_TRANSIENT_BODY_CHARS) return null;
+    if (raw.length >= MAX_INSPECTED_CHARS || !anchors.some((anchor) => raw.includes(anchor))) return null;
+    if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(raw)) return null;
+    const bytes = Buffer.from(raw, "base64");
+    if (!bytes.includes(canary)) return null;
+    const standard = bytes.toString("base64");
+    if (raw === standard || raw === standard.replace(/=+$/, "")) return "base64";
+    return raw === bytes.toString("base64url") ? "base64url" : null;
+  };
+}
+
+// CDP transports binary WebSocket frames as standard base64. Inspect only
+// the original bytes of a complete canonical frame, never the CDP wrapper.
+function readCdpBinaryFrame(body: KeystrokePayloadCandidateV3["body"]): string | null {
+  if (typeof body !== "string" || body.length >= MAX_TRANSIENT_BODY_CHARS) return null;
+  const bytes = Buffer.from(body, "base64");
+  return bytes.toString("base64") === body ? bytes.toString("latin1") : null;
+}
+
 /**
  * Inspect captured HTTP requests & WebSocket frames for values from the typing test.
  * Flags third-party recipients AND first-party hosts that are CNAME-cloaked to
@@ -160,6 +202,7 @@ export function detectKeystrokeLeaksV3(
   const seen = new Set<string>();
   const cloakMap = options?.cloakTargetByHost;
   const typedFrameOrigin = options?.typedFrameOrigin;
+  const matchEncoded = encodedCanaryMatcher(encodings);
 
   for (const candidate of candidates) {
     const domain = candidate.domain.toLowerCase();
@@ -172,7 +215,9 @@ export function detectKeystrokeLeaksV3(
 
     const surfaces: { transport: KeystrokeTransportV3; raw: string }[] = [];
     if (candidate.isWebSocketFrame) {
-      const { text } = tryDecompressBodyV3(candidate.body, candidate.contentEncoding);
+      const text = candidate.isCdpBinaryFrame
+        ? readCdpBinaryFrame(candidate.body)
+        : tryDecompressBodyV3(candidate.body, candidate.contentEncoding).text;
       if (text) surfaces.push({ transport: "websocket", raw: text });
     } else {
       if (candidate.url && (Boolean(cnameTarget) || !isKnownSearchAutocompleteUrl(candidate.url))) {
@@ -199,12 +244,18 @@ export function detectKeystrokeLeaksV3(
 
     for (const { transport, raw } of surfaces) {
       const lower = raw.toLowerCase();
+      const matches: string[] = [];
       for (const enc of encodings) {
         const haystack = enc.caseSensitive ? raw : lower;
         const needle = enc.caseSensitive ? enc.value : enc.value.toLowerCase();
-        if (!haystack.includes(needle)) continue;
-
-        const key = `${domain}|${transport}|${enc.encoding}|${candidate.phase}`;
+        if (haystack.includes(needle)) matches.push(enc.encoding);
+      }
+      if (matches.length === 0) {
+        const encoding = matchEncoded?.(raw, candidate.body?.length);
+        if (encoding) matches.push(encoding);
+      }
+      for (const encoding of matches) {
+        const key = `${domain}|${transport}|${encoding}|${candidate.phase}`;
         if (seen.has(key)) continue;
         seen.add(key);
         leaks.push({
@@ -213,7 +264,7 @@ export function detectKeystrokeLeaksV3(
           thirdParty: candidate.thirdParty,
           ...(cnameTarget ? { cnameTarget } : {}),
           transport,
-          encoding: enc.encoding,
+          encoding,
           phase: candidate.phase
         });
       }

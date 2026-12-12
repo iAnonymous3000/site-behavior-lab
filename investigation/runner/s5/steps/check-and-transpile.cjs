@@ -18,25 +18,36 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 
 const root = process.argv[2];
-const ts = require(path.join(root, "node_modules/typescript"));
 const fail = (message) => { console.error(`check-and-transpile: ${message}`); process.exit(1); };
 
 const own = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8")).packages;
 const commit = JSON.parse(fs.readFileSync(path.join(root, "commit-package-lock.json"), "utf8")).packages;
 const COMMIT_KEY = { typescript: "node_modules/@typescript/old" };
-for (const name of ["playwright", "playwright-core", "tldts", "tldts-core", "undici", "typescript"]) {
+const pins = ["playwright", "playwright-core", "tldts", "tldts-core", "undici", "typescript"];
+if (Object.keys(own).filter(Boolean).length !== pins.length) fail("the fixture lock must contain exactly six packages");
+for (const name of pins) {
   const key = `node_modules/${name}`;
   const commitKey = COMMIT_KEY[name] ?? key;
   for (const field of ["version", "resolved", "integrity"]) {
-    if (!commit[commitKey] || commit[commitKey][field] !== own[key][field]) fail(`${commitKey} ${field}: the commit pins ${commit[commitKey]?.[field]}, the image ${own[key][field]}`);
+    const value = own[key]?.[field];
+    if (typeof value !== "string" || !value || commit[commitKey]?.[field] !== value) fail(`${commitKey} ${field}: the commit pins ${commit[commitKey]?.[field]}, the image ${value}`);
   }
+  const installed = JSON.parse(fs.readFileSync(path.join(root, key, "package.json"), "utf8"));
+  if (installed.name !== name || installed.version !== own[key].version) fail(`${key} does not match the fixture lock`);
 }
+const ts = require(path.join(root, "node_modules/typescript"));
 
-// The scanner and its seam, the module the scanner computes first party with, the two core modules
-// the runner and the stand-in read events with, and the 6.8.0 recorder shapes the runner reads the
-// recorder's outputs with, and the runner's event list the stand-in holds calls to. Only what these
-// reach of investigation/core is transpiled.
-const ROOTS = ["lib/scanner.ts", "lib/investigation-seam.ts", "lib/domain-utils.ts", "investigation/core/case-events.ts", "investigation/core/canonical-json.ts", "investigation/core/recorder-shapes-6-8-0.ts", "investigation/core/case-runner.ts"];
+// The runner and its stand-in load these modules directly. Only their dependency graph is compiled.
+const ROOTS = [
+  "lib/scanner.ts",
+  "lib/investigation-seam.ts",
+  "lib/domain-utils.ts",
+  "investigation/core/case-events.ts",
+  "investigation/core/canonical-json.ts",
+  "investigation/core/recorder-shapes-6-8-0.ts",
+  "investigation/core/case-runner.ts",
+  "investigation/core/live-attempt.ts"
+];
 const SPEC = /(?:^|[\s;])(?:import|export)\s[^;]*?from\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)|require\(\s*["']([^"']+)["']\s*\)/gm;
 const seen = new Set();
 const data = new Set();

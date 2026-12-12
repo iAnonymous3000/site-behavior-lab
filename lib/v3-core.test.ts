@@ -22,6 +22,7 @@ import {
   buildReportHighlightsV3
 } from "./v3/scanner/summary";
 import {
+  MAX_BEACON_BODY_CHARS,
   decodeBeaconRequestV3,
   parseGoogleConsentMode,
   summarizeBeaconEventsV3
@@ -35,7 +36,9 @@ import {
 import {
   buildSentinelEncodingsV3,
   createKeystrokeCanaryV3,
-  detectKeystrokeLeaksV3
+  detectKeystrokeLeaksV3,
+  MAX_INSPECTED_CHARS,
+  type KeystrokePayloadCandidateV3
 } from "./v3/probes/keystroke-probe";
 import { analyzePolicyTextV3, selectPrivacyPolicyUrlV3 } from "./v3/probes/policy-probe";
 import {
@@ -181,6 +184,83 @@ test("unified beacon decoder handles first-party sGTM, Google Consent Mode, Meta
   assert.ok(decodeBeaconRequestV3({ url: "https://example.com/static/logo.png", thirdParty: false, phase: "passive-load" }) === null);
 });
 
+test("X, LinkedIn and Reddit require the beacon path on the service host", () => {
+  const decode = (url: string) => decodeBeaconRequestV3({ url, thirdParty: true, phase: "passive-load" });
+  for (const [url, format, event] of [
+    ["https://analytics.twitter.com/i/adsct?tw_order_quantity=1", "x-adsct", "Purchase"],
+    ["https://t.co/i/adsct/?txn_id=abc", "x-adsct", "Conversion tracking"],
+    ["https://px.ads.linkedin.com/collect/?pid=123&conversionId=456", "linkedin-insight", "Conversion"],
+    ["https://px.ads.linkedin.com/collect?pid=123", "linkedin-insight", "PageView"],
+    ["https://alb.reddit.com/rp.gif?event=Purchase", "reddit-pixel", "Purchase"],
+    ["https://events.redditmedia.com/api/v2/events/?event=Lead", "reddit-pixel", "Lead"]
+  ]) {
+    const decoded = decode(url);
+    assert.equal(decoded?.format, format, url);
+    assert.deepEqual(decoded?.events, [event], url);
+  }
+  for (const url of [
+    "https://analytics.twitter.com/i/adsct-help.html",
+    "https://t.co/i/adsct/help?tw_order_quantity=1",
+    "https://analytics.twitter.com.example/i/adsct",
+    "https://www.linkedin.com/collections/reading",
+    "https://px.ads.linkedin.com/collect/docs?pid=123",
+    "https://linkedin.com.example/collect?pid=123",
+    "https://alb.reddit.com/rp.gif.txt",
+    "https://events.redditmedia.com/api/v2/events-help?event=Lead",
+    "https://alb.reddit.com.example/rp.gif?event=Purchase"
+  ]) assert.equal(decode(url), null, url);
+});
+
+test("first-party Meta forms require a bounded POST with a pixel ID and standard event on /tr", () => {
+  const request = {
+    url: "https://shop.example/tr/",
+    method: "POST",
+    contentType: "Application/X-Www-Form-Urlencoded; charset=UTF-8",
+    postData: "id=123&ev=Purchase&ud%5Bem%5D=private-value",
+    thirdParty: false,
+    phase: "passive-load"
+  } as const;
+  for (const input of [request, { ...request, url: "https://shop.example/tr", contentType: null }]) {
+    const [row] = summarizeBeaconEventsV3([input]);
+    assert.equal(row.format, "meta-pixel");
+    assert.equal(row.firstPartyEndpoint, true);
+    assert.equal(row.serverSideTagging, true);
+    assert.deepEqual(row.events, ["Purchase"]);
+    assert.deepEqual(row.identifierCategories, ["email"]);
+    assert.doesNotMatch(JSON.stringify(row), /private-value|123/);
+  }
+  for (const changes of [
+    { url: "https://shop.example/tr/products" },
+    { url: "https://shop.example/tr/products?id=123&ev=Purchase" },
+    { url: "https://shop.example/checkout" },
+    { url: "https://other.example/tr/", thirdParty: true },
+    { method: "GET" },
+    { contentType: "application/json" },
+    { contentType: "multipart/form-data; boundary=x" },
+    { postData: "ev=Purchase" },
+    { postData: "id=123" },
+    { postData: "id=123&ev=update" },
+    { postData: "id=order&ev=Purchase" },
+    { postData: "id=123&id=456&ev=Purchase" },
+    { postData: "id=123&ev=Purchase&ev=Lead" },
+    { url: "https://shop.example/tr?id=123", postData: "ev=Purchase" },
+    { url: "https://shop.example/tr?id=&ev=", postData: "id=123&ev=Purchase" },
+    { postData: "id=123&ev=Purchase&pad=".padEnd(MAX_BEACON_BODY_CHARS, "x") },
+    { postData: "id=123&ev=Purchase&pad=" + "x".repeat(MAX_BEACON_BODY_CHARS) }
+  ]) assert.equal(decodeBeaconRequestV3({ ...request, ...changes }), null);
+
+  const vendor = decodeBeaconRequestV3({
+    ...request, url: "https://www.facebook.com/tr/", thirdParty: true, postData: "id=123&ev=PrivateCustomEvent"
+  });
+  assert.deepEqual(vendor?.events, ["custom event"]);
+  assert.equal(vendor?.serverSideTagging, false);
+  const query = decodeBeaconRequestV3({
+    ...request, url: "https://shop.example/tr/?id=123&ev=Purchase", postData: "x".repeat(MAX_BEACON_BODY_CHARS + 1)
+  });
+  assert.deepEqual(query?.events, ["Purchase"]);
+  assert.equal(query?.complete, false);
+});
+
 test("parallel CNAME probe uncloaks third-party trackers while ignoring plain CDN CNAMEs", async () => {
   const mkReq = (domain: string, id: number): NetworkRequestV3 => ({
     id,
@@ -319,6 +399,60 @@ test("keystroke probe catches gzip-compressed POST bodies, WebSocket frames, and
   assert.ok(leaks.some((l) => l.transport === "http-body-gzip" && l.encoding === "plain"));
   assert.ok(leaks.some((l) => l.transport === "websocket" && l.encoding === "base64"));
   assert.ok(leaks.some((l) => l.domain === "metrics.shop.example" && l.cnameTarget === "shop.eulerian.net"));
+});
+
+const typed = "sblcanary0123456789abcdef";
+const other = "sblcanary0123456789abcdee";
+const receiver = "https://collector.example/send";
+function inspectTyping(payload: Partial<KeystrokePayloadCandidateV3>) {
+  const candidate: KeystrokePayloadCandidateV3 = {
+    domain: "collector.example", registrableDomain: "collector.example", thirdParty: true,
+    url: receiver, phase: "active-input", ...payload
+  };
+  return detectKeystrokeLeaksV3(buildSentinelEncodingsV3(typed), [candidate, candidate]);
+}
+
+test("typing recognizes one layer of full and mixed percent escapes without disclosing values", () => {
+  const escapeBytes = (s: string) => Array.from(Buffer.from(s), (b) => "%" + b.toString(16)).join("");
+  for (const value of [escapeBytes(typed), "sbl%63anary0123%3456789a%62cdef", escapeBytes(typed.toUpperCase())]) {
+    assert.deepEqual(inspectTyping({ url: receiver + "?q=" + value }), [{
+      domain: "collector.example", registrableDomain: "collector.example", thirdParty: true,
+      transport: "http-url", encoding: "url-encoded", phase: "active-input"
+    }]);
+  }
+  for (const value of [escapeBytes(other), escapeBytes(typed).slice(0, -1), encodeURIComponent(escapeBytes(typed))]) {
+    assert.deepEqual(inspectTyping({ url: receiver + "?q=" + value }), []);
+  }
+  assert.deepEqual(inspectTyping({ url: receiver + "?q=" + escapeBytes(typed), thirdParty: false }), []);
+  assert.deepEqual(inspectTyping({ url: "https://clients1.google.com/complete/search?q=" + escapeBytes(typed) }), []);
+  const padding = "x".repeat(MAX_INSPECTED_CHARS - escapeBytes(typed).length);
+  assert.equal(inspectTyping({ body: padding + escapeBytes(typed) }).length, 1);
+  assert.deepEqual(inspectTyping({ body: padding + "x" + escapeBytes(typed) }), []);
+});
+
+test("typing recognizes exact sentinel bytes in a single complete base64 envelope at any alignment", () => {
+  for (const key of ["value", "value1", "value12"]) {
+    const envelope = (v: string) => Buffer.from(JSON.stringify({ [key]: v }));
+    for (const format of ["base64", "base64url"] as const) {
+      const body = envelope(typed).toString(format);
+      assert.deepEqual(inspectTyping({ body }), [{
+        domain: "collector.example", registrableDomain: "collector.example", thirdParty: true,
+        transport: "http-body", encoding: "base64", phase: "active-input"
+      }]);
+      assert.deepEqual(inspectTyping({ body: envelope(other).toString(format) }), []);
+      assert.deepEqual(inspectTyping({ body: envelope(typed.slice(0, -1)).toString(format) }), []);
+    }
+  }
+  const body = Buffer.from(JSON.stringify({ value: typed })).toString("base64");
+  assert.equal(inspectTyping({ isWebSocketFrame: true, body })[0]?.transport, "websocket");
+  assert.equal(inspectTyping({ body: gzipSync(body) })[0]?.transport, "http-body-gzip");
+  const urlSafe = Buffer.from(JSON.stringify({ value: typed, meta: "???" })).toString("base64url");
+  assert.ok(urlSafe.includes("_"));
+  assert.equal(inspectTyping({ body: urlSafe })[0]?.encoding, "base64url");
+  for (const invalid of [body + "!", body + "=", Buffer.from(body).toString("base64"),
+    "A".repeat(MAX_INSPECTED_CHARS) + body, "A".repeat(MAX_INSPECTED_CHARS - body.length) + body + "!"]) {
+    assert.deepEqual(inspectTyping({ body: invalid }), []);
+  }
 });
 
 test("consent control observation and multi-standard verification record facts without scoring", () => {

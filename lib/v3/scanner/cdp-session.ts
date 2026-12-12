@@ -22,6 +22,7 @@
 import type { BrowserContext, CDPSession, Page } from "playwright";
 import { checkAdblockDetailed, mapRequestType, shortFilterListName } from "../../adblock-engine";
 import { partyKey } from "../../domain-utils";
+import { MAX_TRANSIENT_BODY_CHARS } from "../capture-limits";
 import { attributeDomainV3 } from "../entity-catalog";
 import {
   buildFingerprintInitScriptV3,
@@ -51,7 +52,7 @@ export const MAX_V3_REQUESTS = 1_500;
 export const MAX_V3_WEBSOCKETS = 64;
 export const MAX_V3_COOKIES = 500;
 export const MAX_V3_STORAGE = 1_000;
-export const MAX_TRANSIENT_BODY_CHARS = 64_000;
+export { MAX_TRANSIENT_BODY_CHARS };
 const MAX_TOTAL_POST_DATA_BYTES = 12 * 1024 * 1024;
 /** Redirect hops kept with the hop that received them, for the typing test and beacons. */
 const MAX_REDIRECT_HOP_CANDIDATES = 500;
@@ -1112,6 +1113,7 @@ export class CdpSessionCollectorV3 {
               url: ws.rawUrl,
               body: payload.slice(0, MAX_TRANSIENT_BODY_CHARS),
               isWebSocketFrame: true,
+              isCdpBinaryFrame: resp?.opcode === 2,
               phase: this.currentPhase
             });
           } else {
@@ -1126,6 +1128,7 @@ export class CdpSessionCollectorV3 {
           url: ws.rawUrl,
           body: payload.slice(0, MAX_TRANSIENT_BODY_CHARS),
           isWebSocketFrame: true,
+          isCdpBinaryFrame: resp?.opcode === 2,
           phase: this.currentPhase
         });
       }

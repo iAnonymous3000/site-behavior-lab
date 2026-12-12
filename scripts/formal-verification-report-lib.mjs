@@ -40,7 +40,7 @@
 // change to the rule changes both at once.
 //
 // This module's default export is the reporter node --test loads to collect a
-// run's events, as scripts/unit-test-lanes.mjs does for its summaries.
+// run's events and the unit lane's per-file summaries in one pass.
 
 export const FORMAL_VERIFICATION_REPORT_KIND = "site-behavior-formal-verification-execution-report";
 // Version 2 lists a test that failed as expected under an outcome of its own
@@ -430,9 +430,15 @@ function blockOutcome(event) {
  * reason behind that one.
  */
 export default async function* formalVerificationEvents(source) {
+  // The lane accounts for every raw event independently, including those
+  // omitted from the report. Its own summaries have no "kind" tag.
+  const { createFileSummaryRecorder } = await import("./unit-test-lanes.mjs");
+  const record = createFileSummaryRecorder();
   // The files whose own process has written its last word.
   const summarized = new Set();
   for await (const event of source) {
+    const laneSummary = record(event);
+    if (laneSummary) yield laneSummary;
     const file = event.data?.file;
     if (typeof file !== "string") continue;
     if (event.type === "test:pass" || event.type === "test:fail") {

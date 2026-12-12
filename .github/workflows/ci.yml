@@ -538,6 +538,13 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
+      - name: Exercise the v3 detector panel and loopback visit controls
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          npm run test:v3:detectors
+          npm run test:v3:repeatability
+
       - name: Build
         run: npm run build
 

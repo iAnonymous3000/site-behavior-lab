@@ -28,7 +28,7 @@ import {
 } from "./v3/probes/keystroke-probe";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
-import { CdpSessionCollectorV3, MAX_V3_COOKIES } from "./v3/scanner/cdp-session";
+import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS, MAX_V3_COOKIES } from "./v3/scanner/cdp-session";
 import { resolveCookieProbeCoverageV3, resolveStorageProbeCoverageV3, runScanArmV3 } from "./v3/scanner/run-arm";
 import {
   buildArmSummaryV3,
@@ -3888,6 +3888,67 @@ test("storage collection tracks per-origin caps as omissions and deduplicates sa
     31 + 3 + 2,
     "per-origin localStorage (31), IndexedDB (3), and CacheStorage (2) overflows must all count toward omittedStorage without tripling across same-origin frames"
   );
+});
+
+function collectTypingPayload(payload: string, opcode = 1) {
+  const collector = new CdpSessionCollectorV3({
+    page: {} as Page,
+    context: {} as BrowserContext,
+    firstPartyHost: "shop.example",
+    shieldsMode: "off",
+    adblockEngine: null,
+    startedAtEpochMs: Date.now()
+  });
+  const send = (event: string, params: Record<string, unknown>) =>
+    collector.handleWorkerNetworkEvent("s1", "dedicated", event, params);
+  send("Network.webSocketCreated", { requestId: "ws", url: "wss://tracker.example/stream" });
+  const frame = { requestId: "ws", response: { opcode, payloadData: payload } };
+  send("Network.webSocketFrameSent", frame);
+  collector.setPhase("active-input");
+  send("Network.webSocketFrameSent", frame);
+  if (opcode === 1) {
+    send("Network.requestWillBeSent", {
+      requestId: "http",
+      request: { url: "https://tracker.example/send", method: "POST", postData: payload },
+      type: "Fetch",
+      timestamp: 1
+    });
+  }
+  return collector.buildKeystrokeCandidates();
+}
+
+test("typing withholds whole-envelope matches at the CDP retention limit for POST and both WebSocket buffers", () => {
+  const canary = createKeystrokeCanaryV3("0123456789abcdef");
+  const encodings = buildSentinelEncodingsV3(canary);
+  const envelope = Buffer.from(JSON.stringify({ value: canary })).toString("base64");
+  const capped = "A".repeat(MAX_TRANSIENT_BODY_CHARS - envelope.length) + envelope;
+  for (const payload of [capped + "!", capped]) {
+    const candidates = collectTypingPayload(payload);
+    assert.deepEqual(candidates.map((c) => c.body?.length), Array(3).fill(MAX_TRANSIENT_BODY_CHARS));
+    assert.deepEqual(detectKeystrokeLeaksV3(encodings, candidates), []);
+  }
+  for (const [payload, encoding] of [[capped.slice(4), "base64"], [canary + capped, "plain"]]) {
+    const leaks = detectKeystrokeLeaksV3(encodings, collectTypingPayload(payload));
+    assert.deepEqual(leaks.map((l) => [l.transport, l.phase, l.encoding]), [
+      ["http-body", "active-input", encoding],
+      ["websocket", "passive-load", encoding],
+      ["websocket", "active-input", encoding]
+    ]);
+  }
+});
+
+test("typing distinguishes the CDP binary WebSocket wrapper from the site's own encoding", () => {
+  const canary = createKeystrokeCanaryV3("0123456789abcdef");
+  const encodings = buildSentinelEncodingsV3(canary);
+  const binary = (payload: string) => detectKeystrokeLeaksV3(encodings, collectTypingPayload(payload, 2));
+  const wrap = (s: string) => Buffer.from(s).toString("base64");
+  const envelope = wrap(JSON.stringify({ value: canary }));
+  for (const frame of [wrap(canary), envelope]) {
+    assert.deepEqual(binary(frame).map((l) => l.encoding), ["plain", "plain"]);
+  }
+  assert.deepEqual(binary(wrap(envelope)).map((l) => l.encoding), ["base64", "base64"]);
+  assert.deepEqual(binary(envelope + "!"), []);
+  assert.deepEqual(binary("A".repeat(MAX_TRANSIENT_BODY_CHARS - envelope.length) + envelope + "!"), []);
 });
 
 test("busy WebSockets before typing do not exhaust active-input typing coverage and binary frames count decoded bytes", async () => {

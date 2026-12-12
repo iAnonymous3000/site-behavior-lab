@@ -412,6 +412,23 @@ test("a file counts as finished only through its own summary, under any spelling
   assert.deepEqual(filesWithoutSummary(files, path.join(dir, "never-written"), real), files);
 });
 
+test("formal records cannot replace the lane's own summary or override a strict refusal", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "unit-test-lanes-events-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const log = path.join(dir, "events");
+  const file = path.join(dir, "test.mjs");
+  const counts = { passed: 1, failed: 0, cancelled: 0, skipped: 0, todo: 0 };
+  const formal = [
+    { kind: "test", file, name: "example", outcome: "passed" },
+    { kind: "summary", file, counts }
+  ].map((event) => JSON.stringify(event)).join("\n");
+  await writeFile(log, formal);
+  assert.deepEqual(filesWithoutSummary([file], log), [file]);
+  await writeFile(log, JSON.stringify({ file, counts, invalidPass: true }) + "\n" + formal);
+  assert.deepEqual(filesWithoutSummary([file], log), []);
+  assert.deepEqual(filesWithoutRealTests([file], log), [file]);
+});
+
 test("the stdout preload acts only in a lane test file's own process, and only where it was named", () => {
   // A test file's process as node --test starts it in a lane.
   const testFile = {

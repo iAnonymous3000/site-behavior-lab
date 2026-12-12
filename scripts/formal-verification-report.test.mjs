@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import {
   FORMAL_VERIFICATION_CATCH_LOG_ENV,
   FORMAL_VERIFICATION_REPORT_KIND,
@@ -355,14 +356,17 @@ test("a long list of problems is cut, and says how many it left out", () => {
 // The producer, on fixture suites run for real.
 // ---------------------------------------------------------------------------
 
-test("a run for the report goes through the lane's own arguments, with its bounds, and adds only a reporter", () => {
-  const flags = ["--test-reporter=file:///reporter.mjs", "--test-reporter-destination=/tmp/events"];
+test("a formal run keeps the lane's bounds and spec output with one machine reporter", () => {
+  const reporter = new URL("./formal-verification-report-lib.mjs", import.meta.url).href;
   const plain = laneArguments(["a.test.js"], 1, "/tmp/summaries");
-  const reported = laneArguments(["a.test.js"], 1, "/tmp/summaries", flags);
-  assert.deepEqual(reported, [...plain.slice(0, -1), ...flags, "a.test.js"]);
+  const reported = laneArguments(["a.test.js"], 1, "/tmp/summaries", reporter);
+  assert.deepEqual(reported.filter((arg) => arg.startsWith("--test-reporter=")), [
+    "--test-reporter=spec", `--test-reporter=${reporter}`
+  ]);
+  assert.deepEqual(reported, plain.map((arg) => arg.startsWith("--test-reporter=file:") ? `--test-reporter=${reporter}` : arg));
   for (const flag of TEST_BOUND_FLAGS) assert.ok(reported.includes(flag), flag);
   const producer = readFileSync(PRODUCER, "utf8");
-  assert.match(producer, /runLane\(\[compiled\], 1, \{\s*requireRealTests: true,\s*reporterFlags:/);
+  assert.match(producer, /runLane\(\[compiled\], 1, \{\s*requireRealTests: true,\s*reporter: REPORTER/);
   assert.equal(producer.split("runLane(").length - 1, 1, "every suite must run through the one guarded lane call");
 });
 
@@ -538,6 +542,10 @@ test("a passing run is written whole for the exact commit: node's counts, each t
   const output = path.join(f.outside, "report.json");
   const result = f.produce(required, { output });
   assert.equal(result.ok, true, result.log);
+  const log = stripVTControlCharacters(result.log);
+  assert.doesNotMatch(log, /MaxListenersExceededWarning/);
+  assert.match(log, /✔ a property holds /);
+  assert.match(log, /✔ no variant here /);
   assert.deepEqual(result.totals, { suites: 2, tests: 5, variants: 2 });
 
   const bytes = readFileSync(output);

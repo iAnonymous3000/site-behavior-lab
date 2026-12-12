@@ -10,10 +10,10 @@
 //        [--only <plan,plan>] [--expect-fail <test,test>]
 // --references is the reference set built on the host from the same commit, by steps/reference-set.cjs; its
 // digest must equal the one each capture record carries, so the texts test 19 looks for are the image's.
-// With --expect-fail (a mutant image), the run passes only if each named test fails.
+// A subset is diagnostic only. A mutation verdict requires a full run with exactly the named failures.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
@@ -30,13 +30,14 @@ const HOST_LIMIT_MS = 960_000;
 const FILE_CAP = 64 * 1024 * 1024;
 if (!TAG || !RUNS || !args.references) { console.error("usage: --tag <image> --runs <folder> --references <file>"); process.exit(64); }
 const references = JSON.parse(readFileSync(args.references, "utf8"));
-const sha256Of = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+const sha256Of = (value) => createHash("sha256").update(value).digest("hex");
 const require = createRequire(import.meta.url);
 const shapes = require("../../../.investigation-test-dist/investigation/core/recorder-shapes-6-8-0.js");
 const baseShapes = require("../../../.investigation-test-dist/investigation/core/recorder-shapes.js");
 
 const only = args.only ? args.only.split(",") : null;
 const expectFail = args["expect-fail"] ? args["expect-fail"].split(",") : null;
+if (only && expectFail) throw new Error("A mutation check requires all plans");
 const runs = {};
 const log = [];
 const load = () => loadavg().map((n) => Number(n.toFixed(2)));
@@ -64,21 +65,29 @@ async function run(plan, { kill = false } = {}) {
   const loadAtStart = load();
   const console_ = [];
   const child = spawn("docker", dockerRunArgs(plan, name, out), { stdio: ["ignore", "pipe", "pipe"] });
+  // A failed start can close before even the first poll. Observe it immediately so the kill
+  // test cannot miss the only close event or send a later kill to a reused container name.
+  let ended = false;
+  const completion = new Promise((resolve) => {
+    child.once("error", () => { ended = true; resolve(null); });
+    child.once("close", (code) => { ended = true; resolve(code); });
+  });
   child.stdout.on("data", (d) => console_.push(d));
   child.stderr.on("data", (d) => console_.push(d));
   const limit = setTimeout(() => spawnSync("docker", ["kill", name]), HOST_LIMIT_MS);
   let killedAt = null;
   if (kill) {
     const until = Date.now() + KILL_WAIT_MS;
-    while (Date.now() < until && killedAt === null) {
+    while (!ended && Date.now() < until && killedAt === null) {
       await new Promise((r) => setTimeout(r, 1000));
+      if (ended) break;
       if (readCalls(out).some((c) => c.event?.type === "capture-began" && c.answer?.ok === true)) {
         spawnSync("docker", ["kill", name]);
         killedAt = new Date();
       }
     }
   }
-  const exit = await new Promise((resolve) => child.on("close", (code) => resolve(code)));
+  const exit = await completion;
   clearTimeout(limit);
   writeFileSync(`${out}.console.txt`, Buffer.concat(console_));
   const record = { plan, started: started.toISOString(), ended: new Date().toISOString(), loadAtStart, loadAtEnd: load(), exit, killedAt: killedAt?.toISOString() ?? null, containerGone: gone(name) };
@@ -97,7 +106,16 @@ function readCalls(out) {
 }
 const accepted = (r) => readCalls(r.out).filter((c) => c.call === "runner" && c.answer?.ok === true).map((c) => c.event);
 const objectFiles = (r) => { const d = join(r.out, "standin", "objects"); return existsSync(d) ? readdirSync(d) : []; };
-const objectJson = (r, digest) => readJson(join(r.out, "standin", "objects", digest));
+function objectBytes(r, digest) {
+  must(typeof digest === "string" && /^[0-9a-f]{64}$/.test(digest), `${r.plan}: invalid object digest`);
+  const file = join(r.out, "standin", "objects", digest);
+  const info = lstatSync(file);
+  must(info.isFile() && info.size <= FILE_CAP, `${r.plan}: invalid object file ${digest}`);
+  const bytes = readFileSync(file);
+  must(sha256Of(bytes) === digest, `${r.plan}: stored bytes differ from digest ${digest}`);
+  return bytes;
+}
+const objectJson = (r, digest) => JSON.parse(objectBytes(r, digest).toString("utf8"));
 const rowsOf = (r) => accepted(r).filter((e) => e.type === "evidence-recorded").map((e) => e.data.row);
 const rowOf = (r, instrument) => rowsOf(r).find((row) => row.instrument === instrument) ?? null;
 const summary = (r) => readJson(join(r.out, "runner", "summary.json"));
@@ -277,6 +295,9 @@ function runTests() {
       must(s.sources > 0 && s.counts.scanner > 0, `${p}: ${JSON.stringify(s.counts)}`);
       const contained = nonEmpty(s.rows.filter((r) => r.method === "containment"), `${p}: scripts the scanner's by containment`);
       for (const r of contained) must(r.label === "scanner" && Number.isInteger(r.excess) && r.excess > 0 && r.excess <= CONTAINMENT_MAX_EXCESS, `${p}: ${r.scriptId} ${r.reference} excess ${r.excess}`);
+      for (const instrument of ["rea-observe", "rea-inspect"]) {
+        must(rowOf(runs[p], instrument)?.limits.includes("script-label-by-containment"), `${p}: ${instrument} omits the containment limit`);
+      }
       // From the stored output itself, row by row (the rows follow the sources in order): every
       // empty-URL script that holds a reference text is labelled the scanner's. One that is not is a
       // real wrapper the image's bound refused, and its excess is reported.
@@ -335,6 +356,11 @@ function runTests() {
       const armed = t["recorder reported armed"];
       must(started && Number.isFinite(started.fromNavigationStartMs) && Number.isFinite(started.fromEnvelopeMs), `${p}: recorder started ${JSON.stringify(started)}`);
       must(armed && (armed.absent === true || (Number.isFinite(armed.fromNavigationStartMs) && Number.isFinite(armed.fromEnvelopeMs))), `${p}: recorder reported armed ${JSON.stringify(armed)}`);
+      for (const instrument of ["rea-observe", "rea-inspect", "runner"]) {
+        const limits = rowOf(runs[p], instrument)?.limits;
+        must(limits?.includes("recorder-arming-not-reported") === (armed.absent === true), `${p}: ${instrument} arming report disagrees with the record`);
+        must(limits?.includes("recorder-armed-after-measurement") === (armed.fromEnvelopeMs >= 0), `${p}: ${instrument} arming time disagrees with the record`);
+      }
       out[p] = { started: [started.fromNavigationStartMs, started.fromEnvelopeMs], armed: armed.absent ? "absent" : [armed.fromNavigationStartMs, armed.fromEnvelopeMs] };
     }
     return out;
@@ -447,14 +473,16 @@ function runTests() {
     must(i >= 0 && s[i + 1]?.answer?.refusal === "conflict" && s[i + 2]?.answer?.ok === true && s[i + 2].viewedHead === s[i + 1].answer.head && JSON.stringify(s[i + 2].event) === JSON.stringify(s[i + 1].event), "stale-head: no conflict and resend on the new head");
     return { writesChecked: chains };
   });
-  check(24, "every object is stored before a row names it; exactly one source-recorded an attempt", () => {
+  check(24, "each row names the exact bytes previously stored and each attempt records its source once", () => {
     for (const r of nonEmpty(Object.values(runs).filter((x) => types(x).includes("capture-began")), "runs that began")) {
       const calls = readCalls(r.out);
       must(types(r).filter((t) => t === "source-recorded").length === 1, `${r.plan}: source-recorded count`);
       calls.forEach((c, i) => {
         if (c.call !== "runner" || c.event?.type !== "evidence-recorded") return;
         const d = c.event.data.row.digest;
-        must(calls.slice(0, i).some((o) => o.call === "runner-object" && o.answer.digest === d) && existsSync(join(r.out, "standin", "objects", d)), `${r.plan}: row ${c.event.data.row.id} names an object not stored before it`);
+        const stored = calls.slice(0, i).find((o) => o.call === "runner-object" && o.answer?.ok && o.answer.digest === d);
+        must(stored, `${r.plan}: row ${c.event.data.row.id} names an object not stored before it`);
+        must(objectBytes(r, d).length === stored.bytes, `${r.plan}: storage receipt has the wrong byte count for ${d}`);
       });
     }
   });
@@ -467,11 +495,18 @@ function runTests() {
 }
 
 const ORDER = ["s3-page-baseline", "s3-page-instrumented", "s3-reads-seam-baseline", "s3-reads-seam-instrumented", "large-post", "crash", "standin-host", "token-refused", "ref-default", "ref-gpc", "ref-consent", "overlap-baseline-a", "overlap-instrumented", "overlap-baseline-b", "d3-empty-a", "d3-empty-b", "d3-no-seam", "retried-start", "stale-head"];
+if (only?.some((plan) => !ORDER.includes(plan) && plan !== "kill")) throw new Error("Unknown plan");
 for (const plan of ORDER) if (!only || only.includes(plan)) await run(plan);
 if (!only || only.includes("kill")) await run("kill", { kill: true });
+if (only) {
+  writeFileSync(join(RUNS, "results.json"), JSON.stringify({ tag: TAG, runs: log, results: [], expectFail: null, verdict: null }, null, 1));
+  console.log("Diagnostic subset only. Run all plans to obtain a verdict.");
+  process.exit(2);
+}
 runTests();
-const wanted = only ? results.filter((r) => !expectFail || expectFail.includes(String(r.id))) : results;
-const verdict = expectFail ? expectFail.every((id) => results.find((r) => String(r.id) === id)?.ok === false) : wanted.every((r) => r.ok);
+const failures = results.filter((r) => !r.ok).map((r) => String(r.id)).sort();
+const verdict = results.length > 0 && log.every((run) => run.exit !== null && run.containerGone) &&
+  JSON.stringify(failures) === JSON.stringify([...(expectFail ?? [])].sort());
 writeFileSync(join(RUNS, "results.json"), JSON.stringify({ tag: TAG, runs: log, results, expectFail, verdict }, null, 1));
 for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"} ${r.id} ${r.title}${r.ok ? "" : `: ${r.detail}`}`);
 console.log(verdict ? "VERDICT pass" : "VERDICT fail");

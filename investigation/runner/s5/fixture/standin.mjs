@@ -1,32 +1,21 @@
-// The stand-in handler, in the fixture entry only (G-6, answer 4): inside the container, on loopback,
-// it takes the runner's three calls in the case object's own shapes and writes each one to a file.
-// Those files are the recorded outputs.
-//
-// What it does, and no more:
-// - runner-token {caseId, attemptId}: the first answer carries the token with the case's head and seq
-//   and nothing else (S-3, O-1). A second request is refused and revokes the token (D-8, A-3).
-// - runner {caseId, token, viewedHead, event}: a write on a stale head is refused as a conflict that
-//   hands back the current head; an accepted write answers the new head and seq (O-1). Only the
-//   runner's nine events pass (case-runner.ts's list); after the outcome only a cleanup event does.
-//   Every event is read with core's decodeEvent and the reading is recorded with it.
-// - runner-object {caseId, token, body}: the bytes stored in a file named by their sha256, answered
-//   with that digest (O-2). The object's real side (the cap, create-only, the token rule) is S5e's.
-// - Anything else that reaches it (a page's request, say) is recorded by method, path and host only.
-// Each call's fields are exactly case-host.ts's for that call. The token is the plan's canary, read
-// from the image: nothing here draws a random value. It is never written to any file; a call records
-// only whether its token matched.
+// Loopback-only counterpart of the handler. Keep the recorded logical call fields stable:
+// an object's body is the exact incoming bytes, and its optional digest is checked separately.
+// The caller's token is never recorded. The case machine itself stays in the case object.
 import http from "node:http";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { CALL_CAPS } from "../runner/handler-client.mjs";
 
-/** case-host.ts's RUNNER_CALL_FIELDS, and O-2's runner-object. A text test holds the first two to case-host.ts. */
 export const CALL_FIELDS = Object.freeze({
   "runner-token": ["attemptId", "call", "caseId"],
   runner: ["call", "caseId", "event", "token", "viewedHead"],
   "runner-object": ["body", "call", "caseId", "token"]
 });
-const BODY_CAP = 48 * 1024 * 1024;
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+const refuse = (status, refusal) => [status, { ok: false, refusal }];
+const digest = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+// The image imports only the event lists. Match case-runner.ts's per-attempt limits here.
+export const OBJECT_LIMITS = Object.freeze({ count: 40, bytes: 128 * 1024 * 1024 });
 
 export function startStandIn({ port, outDir, plan, core }) {
   const { decodeEvent, RUNNER_EVENT_TYPES, CLEANUP_EVENT_TYPES } = core;
@@ -38,64 +27,131 @@ export function startStandIn({ port, outDir, plan, core }) {
   const s = plan.standin;
   const state = { handed: false, revoked: false, head: sha256(`stand-in genesis ${plan.caseId}`), seq: 0, writes: 0, outcome: false };
   let n = 0;
-  const record = (entry) => appendFileSync(callsFile, JSON.stringify({ n: ++n, t: new Date().toISOString(), ...entry }) + "\n");
+  const record = (entry) => appendFileSync(callsFile, JSON.stringify({ n: ++n, t: new Date().toISOString(), ...entry }).replaceAll(s.token, "[redacted]") + "\n");
   const advance = (what) => { state.seq += 1; state.head = sha256(`${state.head}\n${what}`); };
+  const stored = new Set();
+  let storedBytes = 0;
+  let objectInFlight = false;
 
-  const answerFor = (call) => {
-    const keys = Object.keys(call).sort();
-    const wanted = CALL_FIELDS[call.call];
-    if (!wanted || keys.length !== wanted.length || !keys.every((k, i) => k === wanted[i])) return [400, { ok: false, refusal: "malformed-call" }];
-    if (call.caseId !== plan.caseId) return [200, { ok: false, refusal: "no-such-attempt" }];
+  const answerFor = (call, expected) => {
+    if (call.caseId !== plan.caseId) return refuse(400, "not-this-attempt");
     if (call.call === "runner-token") {
-      if (call.attemptId !== plan.attemptId || s.refuseToken === true) return [200, { ok: false, refusal: "no-such-attempt" }];
-      if (state.revoked) return [200, { ok: false, refusal: "token-revoked" }];
-      if (state.handed) { state.revoked = true; return [200, { ok: false, refusal: "token-already-handed" }]; }
+      if (call.attemptId !== plan.attemptId) return refuse(400, "not-this-attempt");
+      if (s.refuseToken === true) return refuse(200, "no-such-attempt");
+      if (state.revoked) return refuse(200, "token-revoked");
+      if (state.handed) { state.revoked = true; return refuse(200, "token-already-handed"); }
       state.handed = true;
       return [200, { ok: true, token: s.token, head: state.head, seq: state.seq }];
     }
-    if (state.revoked || call.token !== s.token) return [200, { ok: false, refusal: "token-refused", at: null, head: null }];
-    if (call.call === "runner-object") {
-      if (typeof call.body !== "string") return [400, { ok: false, refusal: "malformed-call" }];
-      const bytes = Buffer.from(call.body, "base64");
-      const digest = sha256(bytes);
-      writeFileSync(`${outDir}/objects/${digest}`, bytes);
-      return [200, { ok: true, digest }];
-    }
     const event = call.event;
+    const slot = event?.type === "evidence-recorded" ? event.data?.row?.slot : event?.data?.slot;
+    if (slot !== undefined && slot !== plan.slot) return refuse(400, "not-this-attempt");
+    if (!state.handed || state.revoked || call.token !== s.token) return refuse(200, "token-refused");
+    if (call.call === "runner-object") {
+      if (state.outcome) return refuse(200, "attempt-ended");
+      const hash = sha256(call.body);
+      if (expected !== undefined && expected !== hash) return refuse(200, "digest-mismatch");
+      const file = `${outDir}/objects/${hash}`;
+      if (!stored.has(hash)) {
+        if (stored.size >= OBJECT_LIMITS.count || storedBytes + call.body.length > OBJECT_LIMITS.bytes) return refuse(200, "object-bound");
+        try { writeFileSync(file, call.body, { flag: "wx" }); }
+        catch (error) { if (error.code !== "EEXIST") throw error; }
+      }
+      const info = lstatSync(file);
+      if (!info.isFile() || info.size !== call.body.length || !readFileSync(file).equals(call.body)) return refuse(200, "object-collision");
+      if (!stored.has(hash)) { stored.add(hash); storedBytes += call.body.length; }
+      return [200, { ok: true, digest: hash }];
+    }
     if (!RUNNER_EVENT_TYPES.includes(event?.type)) return [200, { ok: false, refusal: "not-a-runner-event", at: null, head: state.head }];
     if (state.outcome && !CLEANUP_EVENT_TYPES.includes(event.type)) return [200, { ok: false, refusal: "attempt-ended", at: null, head: state.head }];
-    // O-1's stale head: an owner write lands just before the runner's write number ownerWriteBefore.
     state.writes += 1;
     if (state.writes === s.ownerWriteBefore) { advance("an owner write the stand-in makes"); record({ call: "owner-write", head: state.head, seq: state.seq }); }
     if (call.viewedHead !== state.head) return [200, { ok: false, refusal: "conflict", at: null, head: state.head }];
     const decoded = decodeEvent(event);
     if (!decoded.ok) return [200, { ok: false, refusal: decoded.refusal, at: decoded.at, head: state.head }];
     if (event.type === "attempt-finished") state.outcome = true;
+    if (CLEANUP_EVENT_TYPES.includes(event.type)) state.revoked = true;
     advance(JSON.stringify(event));
     return [200, { ok: true, head: state.head, seq: state.seq }];
   };
 
   const server = http.createServer((req, res) => {
+    const send = ([status, answer]) => res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(answer));
+    const reject = (status, reason) => {
+      res.setHeader("connection", "close");
+      send(refuse(status, reason));
+    };
+    if (req.method !== "POST" || req.url !== "/") {
+      // Page traffic may carry arbitrary data in the URL and headers.
+      appendFileSync(requestsFile, JSON.stringify({ t: new Date().toISOString(), method: req.method }) + "\n");
+      return reject(400, "malformed-call");
+    }
+    const binary = req.headers["x-runner-call"] === "runner-object";
+    const cap = binary ? CALL_CAPS["runner-object"] : CALL_CAPS.runner;
+    const length = req.headers["content-length"];
+    if (binary && length === undefined) return reject(411, "length-required");
+    if (length !== undefined && Number(length) > cap) return reject(413, "body-too-large");
+    const expected = req.headers["x-runner-digest"];
+    const caseId = req.headers["x-runner-case"];
+    const token = req.headers["x-runner-token"];
+    if (binary) {
+      if (caseId !== plan.caseId) return reject(400, "not-this-attempt");
+      if (token === undefined || (expected !== undefined && !digest(expected))) return reject(400, "malformed-call");
+      if (!state.handed || state.revoked || token !== s.token) return reject(200, "token-refused");
+      if (objectInFlight) return reject(200, "object-in-flight");
+      objectInFlight = true;
+    }
+    let holdsObject = binary;
+    const release = () => {
+      if (!holdsObject) return;
+      holdsObject = false;
+      objectInFlight = false;
+    };
+    req.on("error", release);
+    req.on("aborted", release);
     const chunks = [];
     let size = 0;
-    req.on("data", (d) => { size += d.length; if (size <= BODY_CAP) chunks.push(d); });
+    req.on("data", (d) => {
+      size += d.length;
+      if (size <= cap) chunks.push(d);
+      else { req.pause(); release(); reject(413, "body-too-large"); }
+    });
     req.on("end", () => {
-      let call = null;
-      if (req.method === "POST" && req.url === "/" && size <= BODY_CAP) { try { call = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch {} }
-      if (call === null || typeof call !== "object" || typeof call.call !== "string") {
-        appendFileSync(requestsFile, JSON.stringify({ t: new Date().toISOString(), method: String(req.method).slice(0, 10), path: String(req.url).slice(0, 200), host: String(req.headers.host ?? "").slice(0, 100) }) + "\n");
-        res.writeHead(404).end();
-        return;
+      release();
+      if (res.writableEnded) return;
+      if (length !== undefined && Number(length) !== size) return reject(400, "body-length-mismatch");
+      const bytes = Buffer.concat(chunks);
+      let call;
+      if (binary) call = { call: "runner-object", caseId, token, body: bytes };
+      else {
+        try { call = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+        catch { return reject(400, "malformed-call"); }
+        if (call?.call !== "runner-token" && call?.call !== "runner") return reject(400, "malformed-call");
       }
-      const viewedHead = call.viewedHead;
-      const [status, answer] = answerFor(call);
-      const kept = { call: String(call.call).slice(0, 20), fields: Object.keys(call).sort(), status, tokenMatched: "token" in call ? call.token === s.token : null, viewedHead: typeof viewedHead === "string" ? viewedHead : null };
-      if (call.call === "runner" && call.event && typeof call.event === "object") { kept.event = call.event; const d = decodeEvent(call.event); kept.decoded = d.ok ? "ok" : `${d.refusal}:${d.at}`; }
-      if (call.call === "runner-object") kept.bytes = typeof call.body === "string" ? Buffer.from(call.body, "base64").length : null;
-      kept.answer = answer.ok && "token" in answer ? { ok: true, tokenHanded: true, head: answer.head, seq: answer.seq } : answer;
-      record(kept);
-      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(answer));
+      const fields = Object.keys(call).sort();
+      const wanted = CALL_FIELDS[call.call];
+      if (fields.length !== wanted.length || fields.some((key, i) => key !== wanted[i])) return reject(400, "malformed-call");
+      if (size > CALL_CAPS[call.call]) return reject(413, "body-too-large");
+      try {
+        const [status, answer] = answerFor(call, expected);
+        const tokenMatched = "token" in call ? call.token === s.token : null;
+        const kept = { call: call.call, fields, status, tokenMatched, viewedHead: tokenMatched && digest(call.viewedHead) ? call.viewedHead : null };
+        if (call.call === "runner" && kept.tokenMatched && call.event && typeof call.event === "object") {
+          const d = decodeEvent(call.event);
+          if (d.ok) kept.event = call.event;
+          kept.decoded = d.ok ? "ok" : d.refusal;
+        }
+        if (binary) kept.bytes = size;
+        kept.answer = answer.ok && "token" in answer ? { ok: true, tokenHanded: true, head: answer.head, seq: answer.seq } : answer;
+        record(kept);
+        send([status, answer]);
+      } catch {
+        reject(503, "unavailable");
+      }
     });
   });
-  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ server, state })));
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => resolve({ server, state }));
+  });
 }

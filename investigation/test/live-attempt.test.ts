@@ -118,6 +118,10 @@ test("P-a: the observation's window comes from its own bytes and a given one tha
 });
 
 test("the outputs are the arm's own: an unknown, repeated, missing or extra instrument, or a slot not the record's, is refused", async () => {
+  for (const arm of ["constructor", "toString", "__proto__"]) {
+    const result = await run("ref-default", { runner: edited("ref-default", "runner", (value) => { value.attempt.arm = arm; }) });
+    assert.ok(!result.ok && result.refusal === "capture-record-refused", arm);
+  }
   const slot = slotOf("ref-default");
   const outputs = outputsOf("ref-default");
   const baseline = outputsOf("s3-page-baseline");
@@ -345,6 +349,9 @@ test("7: the function takes the scan result; an envelope, or a result that carri
     ["the envelope without its measurement", { result }],
     ["a result carrying a result key", { ...result, result: null }],
     ["a result carrying a measurement key", { ...result, measurement: null }],
+    ["a failed scan", { ...result, ok: false }],
+    ["a comparison", { ...result, reportType: "comparison" }],
+    ["a different result protocol", { ...result, schemaVersion: 3 }],
     ["a result without schemaVersion", (({ schemaVersion: _s, ...rest }) => rest)(result)],
     ["not an object", [result]]
   ];

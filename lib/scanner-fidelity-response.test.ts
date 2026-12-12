@@ -258,13 +258,15 @@ test("a successful arm records the full phase sequence and backs complete probes
   assert.match((await evaluate(report)).evaluation.failures.join(), /phase sequence/);
 });
 
-test("a skipped filter engine and a future scanner version each invalidate the live contract", async () => {
+test("a skipped filter engine or a different scanner version invalidates the live contract", async () => {
   const skipped = fixture();
   skipped.leadArm.probes.adblockLists = { status: "skipped", reason: "no-filter-lists" };
   assert.match((await evaluate(skipped)).evaluation.failures.join(), /filter list coverage/);
-  const future = fixture();
-  future.provenance.scannerVersion = "sbl-v999.0.0";
-  assert.match((await evaluate(future)).evaluation.failures.join(), /provenance/);
+  for (const version of ["sbl-v3.4.0", "sbl-v999.0.0"]) {
+    const other = fixture();
+    other.provenance.scannerVersion = version;
+    assert.match((await evaluate(other)).evaluation.failures.join(), /provenance/, version);
+  }
 });
 
 test("partial network capture bounds dependent probes, rendered counts and comparison eligibility", async () => {

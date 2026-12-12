@@ -1,41 +1,88 @@
-// The runner's three calls to whoever holds its case: the token hand-out, a write, and storing one
-// bundled object. JSON over HTTP, the same shapes the case object takes (S5b's runner-token and
-// runner, investigation/core/case-host.ts) and the shape O-2 fixed for runner-object. Each call
-// carries exactly its own fields. In fixture mode the other end is the stand-in inside the
-// container; in production it is the handler a later part builds.
-//
-// The token is never in an error, a progress line or a return value other than the hand-out's own:
-// every failure here is reported by the call's name and a status or refusal word only.
+// Only the token request and event are JSON. Object bodies are exact evidence bytes.
+// These bounds match investigation/core/runner-handler.ts; the image does not import it.
+import { createHash } from "node:crypto";
 
+export const CALL_CAPS = Object.freeze({ "runner-token": 1024, runner: 256 * 1024, "runner-object": 32 * 1024 * 1024 });
 const CALL_MS = 30_000;
 const ANSWER_CAP = 64 * 1024;
+const digest = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const refused = (refusal, head = null) => ({ ok: false, refusal, at: null, head });
+const REFUSALS = new Set([
+  "unavailable", "malformed-call", "not-this-attempt", "body-too-large", "length-required", "body-length-mismatch",
+  "answer-too-large", "no-such-attempt", "token-revoked", "token-already-handed", "token-refused", "not-a-runner-event",
+  "row-bound", "attempt-ended", "object-in-flight", "digest-mismatch", "object-bound", "object-collision", "evidence-too-large", "evidence-changed"
+]);
+
+// Never put an exception, a response body, or an arbitrary server field in runner progress.
+async function readAnswer(response, call, token, expectedDigest) {
+  const reader = response.body?.getReader();
+  if (!reader) return refused("malformed-answer");
+  const chunks = [];
+  let size = 0;
+  const tooLarge = async () => {
+    await reader.cancel().catch(() => {});
+    return refused("answer-too-large");
+  };
+  if (Number(response.headers.get("content-length")) > ANSWER_CAP) return tooLarge();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > ANSWER_CAP) return tooLarge();
+    chunks.push(value);
+  }
+  let answer;
+  try {
+    answer = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
+  } catch {
+    return refused("answer-not-json");
+  }
+  if (answer?.ok === false) {
+    if (call === "runner" && response.status === 200 && answer.refusal === "conflict" && digest(answer.head) && answer.head !== token) {
+      return refused("conflict", answer.head);
+    }
+    return refused(REFUSALS.has(answer.refusal) ? answer.refusal : "malformed-answer");
+  }
+  if (response.status !== 200 || answer?.ok !== true) return refused("malformed-answer");
+  if (call === "runner-object") {
+    return answer.digest === expectedDigest ? { ok: true, digest: expectedDigest } : refused("digest-mismatch");
+  }
+  if (!digest(answer.head) || !Number.isSafeInteger(answer.seq) || answer.seq < 0 ||
+      answer.head === token || answer.head === answer.token) return refused("malformed-answer");
+  const result = { ok: true, head: answer.head, seq: answer.seq };
+  if (call === "runner") return result;
+  return digest(answer.token) ? { ...result, token: answer.token } : refused("malformed-answer");
+}
 
 export function handlerClient(origin) {
-  const post = async (call) => {
-    let response;
+  if (typeof origin !== "string" || (origin !== "http://case-handler.internal" && !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(origin))) {
+    throw new Error("Invalid runner handler origin");
+  }
+  const post = async (call, caseId, token, data) => {
+    if (typeof caseId !== "string" || !/^[a-z0-9-]{1,32}$/.test(caseId) ||
+        (call !== "runner-token" && !digest(token))) return refused("malformed-call");
     try {
-      response = await fetch(`${origin}/`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(call),
-        signal: AbortSignal.timeout(CALL_MS)
+      const binary = call === "runner-object";
+      const body = binary ? data : Buffer.from(JSON.stringify({ call, caseId, ...data }));
+      if (!(body instanceof Uint8Array)) return refused("malformed-call");
+      if (body.byteLength > CALL_CAPS[call]) return refused("body-too-large");
+      const expectedDigest = binary ? createHash("sha256").update(body).digest("hex") : null;
+      const headers = binary ? {
+        "content-type": "application/octet-stream",
+        "x-runner-call": call, "x-runner-case": caseId, "x-runner-token": token, "x-runner-digest": expectedDigest
+      } : { "content-type": "application/json" };
+      headers["content-length"] = String(body.byteLength);
+      const response = await fetch(`${origin}/`, {
+        method: "POST", headers, body, redirect: "error", credentials: "omit", signal: AbortSignal.timeout(CALL_MS)
       });
-    } catch (error) {
-      return { ok: false, refusal: "unreachable", at: String(error?.name ?? "error").slice(0, 40), head: null };
+      return await readAnswer(response, call, token, expectedDigest);
+    } catch {
+      return refused("unreachable");
     }
-    const text = await response.text();
-    if (text.length > ANSWER_CAP) return { ok: false, refusal: "answer-too-large", at: null, head: null };
-    let answer;
-    try { answer = JSON.parse(text); } catch { return { ok: false, refusal: "answer-not-json", at: String(response.status), head: null }; }
-    if (response.status !== 200 && answer?.ok !== false) return { ok: false, refusal: "malformed-call", at: String(response.status), head: null };
-    return answer;
   };
   return {
-    /** runner-token {caseId, attemptId}: the first answer carries the token with the case's head and seq. */
-    token: (caseId, attemptId) => post({ call: "runner-token", caseId, attemptId }),
-    /** runner {caseId, token, viewedHead, event}: the answer carries the new head and seq, or a refusal. */
-    write: (caseId, token, viewedHead, event) => post({ call: "runner", caseId, token, viewedHead, event }),
-    /** runner-object {caseId, token, body}: the bytes in base64; the answer is the object's sha256 digest, or a refusal. */
-    object: (caseId, token, bytes) => post({ call: "runner-object", caseId, token, body: Buffer.from(bytes).toString("base64") })
+    token: (caseId, attemptId) => post("runner-token", caseId, null, { attemptId }),
+    write: (caseId, token, viewedHead, event) => post("runner", caseId, token, { token, viewedHead, event }),
+    object: (caseId, token, bytes) => post("runner-object", caseId, token, bytes)
   };
 }
