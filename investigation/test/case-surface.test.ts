@@ -32,6 +32,7 @@ import * as importedCase from "../core/imported-case";
 import * as importedIds from "../core/imported-ids";
 import * as liveAttempt from "../core/live-attempt";
 import * as purge from "../core/purge";
+import * as purgeRecovery from "../core/purge-recovery";
 import * as readings from "../core/readings";
 import * as recorderShapes from "../core/recorder-shapes";
 import * as recorderShapes680 from "../core/recorder-shapes-6-8-0";
@@ -66,7 +67,7 @@ const EXPORTS: Readonly<Record<string, readonly string[]>> = {
   "attempt-plan.ts": ["attemptPlanBytes"],
   "aggregates.ts": ["SPLIT_KEYS", "aggregate", "aggregateRowsOf", "evidenceForAttempt", "limitsOfReading"],
   "canonical-json.ts": ["MAX_CANONICAL_DEPTH", "bytesEqual", "canonicalBytes", "hasExactly", "parseCanonical", "sha256Hex"],
-  "case-log.ts": ["GENESIS_HEAD", "MAX_ENTRY_BYTES", "MAX_EVIDENCE_BYTES", "MAX_HEAD_CHARS", "appendCommand", "checkFirstEntry", "createLog", "isCaseId", "isDigest", "openLog", "putEvidence", "readEvidence", "verifyAgainstSavedHead"],
+  "case-log.ts": ["GENESIS_HEAD", "MAX_ENTRY_BYTES", "MAX_EVIDENCE_BYTES", "MAX_HEAD_CHARS", "appendCommand", "checkFirstEntry", "createLog", "isCaseId", "isDigest", "openLog", "putEvidence", "readEvidence", "readPurgeHistory", "verifyAgainstSavedHead"],
   "case-events.ts": ["EVENT_TYPES", "MAX_LIST_ITEMS", "MAX_SLUG_CHARS", "MAX_TEXT_CHARS", "configurationKey", "decodeEvent", "digestsNamed", "isConfigurationIdentity", "isSlug"],
   "case-service.ts": ["CLAIM_EVENT_TYPES", "EVIDENCE_PAGE_BYTES", "OWNER_COMMAND_EVENT_TYPES", "caseCommandsOver", "caseRunnerOver", "caseServiceOver", "ownerFromAssertion"],
   "case-runner.ts": ["CLEANUP_EVENT_TYPES", "MAX_RUNNER_OBJECTS_PER_ATTEMPT", "MAX_RUNNER_OBJECT_BYTES_PER_ATTEMPT", "MAX_RUNNER_ROWS_PER_ATTEMPT", "RUNNER_EVENT_TYPES", "runnerCredentialsOver", "runnerObjectsOver", "tokenRefusalFor"],
@@ -84,6 +85,7 @@ const EXPORTS: Readonly<Record<string, readonly string[]>> = {
   "imported-ids.ts": ["importedAttemptId", "isImportedAttemptId", "runDigestOf"],
   "live-attempt.ts": ["CAPTURE_RECORD_FIELDS", "CAPTURE_RECORD_VERSION", "LIVE_INSTRUMENTS", "LIVE_ROW_LIMITS", "liveAttemptRows", "readCaptureRecord", "scriptLabelsInconsistent"],
   "purge.ts": ["purgeStep", "retentionTier"],
+  "purge-recovery.ts": ["parsePurgeReceipt", "recoverPurgeInventory"],
   "readings.ts": ["COMPLETENESS_LIMITS", "MAX_TIME_MS", "MAX_UNCERTAINTY_MS", "orderOf", "readExecutionJoin", "readObservation", "stackToScriptPosition"],
   "recorder-shapes.ts": ["END_REASONS", "NONSTANDARD_METHOD", "PROVENANCE_PATH", "RECORDER", "RECORDER_LIMITATIONS", "RECORDER_SHAPES", "checkEvidenceId", "decodeJson", "isCount", "isInsidePath", "isPlain", "isShapeRefusal", "mirroredFolder", "readCallRecord", "readInspectOutput", "readObserveOutput", "readProvenance", "readScriptManifest", "recorderIdentityOf", "shapeRefusal"],
   "recorder-shapes-6-8-0.ts": ["FAILURE_OUTCOMES", "PROVENANCE_PATH_6_8_0", "RECORDER_6_8_0", "RECORDER_LIMITATIONS_6_8_0", "readInspectOutput680", "readObserveOutput680", "readProvenance680", "readRecorderFailure", "recorderIdentity680"],
@@ -118,6 +120,7 @@ const MODULES: Readonly<Record<string, object>> = {
   "imported-ids.ts": importedIds,
   "live-attempt.ts": liveAttempt,
   "purge.ts": purge,
+  "purge-recovery.ts": purgeRecovery,
   "readings.ts": readings,
   "recorder-shapes.ts": recorderShapes,
   "recorder-shapes-6-8-0.ts": recorderShapes680,
@@ -684,10 +687,12 @@ const S5D_TESTS = ["live-attempt.test.ts"];
 /** S5e's, a case object starting and stopping its runner's container, and the handler its runner calls. */
 const S5E_TESTS = ["case-container-workerd.test.ts", "runner-handler.test.ts", "control-replay.ts", "disposable-purge.ts"];
 
-test("the lists of new test files are every test file W2, W3, F5, W4, S1, S2, S4, S5b, S5d and S5e added beside the ones before them", () => {
+const RECOVERY_TESTS = ["purge-rehearsal.ts", "purge-restart-child.ts", "workerd-purge-entry.ts"];
+
+test("the test file lists cover every investigation suite and fixture", () => {
   const earlier = ["access-token.test.ts", "actor.test.ts", "canonical-json.test.ts", "case-log-walk.test.ts", "case-log-workerd.test.ts", "case-log.test.ts", "deployment-config.test.ts", "fs-kill-child.ts", "fs-log-store-kill.test.ts", "fs-log-store.test.ts", "log-fixture.ts", "memory-log-store.ts", "token-fixture.ts", "workerd-case-log-entry.ts", "workspace-boundaries.test.ts", "workspace-config.test.ts", "workspace-gate.test.ts"];
   const present = readdirSync(path.join(ROOT, TEST)).filter((file) => file.endsWith(".ts")).sort();
-  assert.deepEqual(present, [...earlier, ...W2_TESTS, ...W3_TESTS, ...F5_TESTS, ...W4_TESTS, ...S1_TESTS, ...S2_TESTS, ...S4_TESTS, ...S5B_TESTS, ...S5D_TESTS, ...S5E_TESTS].sort());
+  assert.deepEqual(present, [...earlier, ...W2_TESTS, ...W3_TESTS, ...F5_TESTS, ...W4_TESTS, ...S1_TESTS, ...S2_TESTS, ...S4_TESTS, ...S5B_TESTS, ...S5D_TESTS, ...S5E_TESTS, ...RECOVERY_TESTS].sort());
   // And the local folder holds the log's store and W4's reader; the site-strings check reads both, and any file added beside them.
   assert.deepEqual(readdirSync(path.join(ROOT, "investigation/local")).filter((file) => file.endsWith(".ts")).sort(), ["fs-log-store.ts", "recorded-folder.ts"]);
 });

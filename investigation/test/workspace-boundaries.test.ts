@@ -136,6 +136,7 @@ test("every core module is walked, including the summary tier the entry does not
     "investigation/core/evidence-model.ts",
     "investigation/core/ids.ts",
     "investigation/core/purge.ts",
+    "investigation/core/purge-recovery.ts",
     "investigation/core/readings.ts",
     "investigation/core/summary-tier.ts",
     "investigation/core/case-service.ts",
@@ -173,6 +174,7 @@ test("the Worker's entry reaches the viewer, the case host and through them the 
   }
   // A summary keeps a range's count of 0 as the capture gave it, which is no reading, so the viewer never reads one.
   assert.ok(!graph.has(`${CORE}/summary-tier.ts`));
+  assert.ok(!graph.has(`${CORE}/purge-recovery.ts`), "offline recovery stays out of the hosted workspace");
   for (const viewer of ["viewer-routes.ts", "viewer-pages.ts", "viewer-text.ts"]) assert.ok(!graphOf([`${CORE}/${viewer}`], readProject).has(`${CORE}/summary-tier.ts`), viewer);
 });
 

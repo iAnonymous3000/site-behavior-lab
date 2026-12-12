@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { serialize } from "node:v8";
 import ts from "@typescript/typescript6";
+import { spawnSyncBounded } from "../../lib/bounded-spawn";
 import { assertCaughtBy, holds, loadVariant, type SourceEdit } from "../../lib/finite-check";
 import type { OwnerActor } from "../core/actor";
 import { canonicalBytes, parseCanonical } from "../core/canonical-json";
@@ -17,7 +19,7 @@ import {
   driven, finishOf, frozen, IDENTITY_ALDER, logEvent, OWNER, planOf, RAW_OBJECTS, risingClock, runnerOf,
   runScript, startOf
 } from "./case-fixture";
-import { disposablePurgeCase, inspectPurgeInventory } from "./disposable-purge";
+import { disposablePurgeCase, inspectPurgeInventory, type PurgeSnapshot } from "./disposable-purge";
 import { CASE_A, CASE_B, encode, sha256OfBytes, sha256OfText, verifiedOwnerActor } from "./log-fixture";
 import { NOW_MS } from "./token-fixture";
 
@@ -391,7 +393,7 @@ test("exact inventory includes an unacknowledged upload, keeps owner objects and
   assert.deepEqual(evidence.objects, new Map(retained.map((key) => [digestOfRaw(key), encode(RAW_OBJECTS[key])])));
   for (const [path, bytes] of history) assert.deepEqual(entries.objects.get(path), bytes);
   const final = trial.checkpoint()!;
-  assert.deepEqual(final.state?.machine.purge, namedRaw.map((path) => ({ path, state: "absent" })));
+  assert.deepEqual(final.manifest, namedRaw.map((path) => ({ path, state: "absent" })));
   assert.deepEqual(await trial.purge(owner, purgeTime), result);
   assert.equal(trial.checkpoint()?.head, final.head, "a retry writes no repeated confirmation");
   assert.deepEqual(other.stores.evidence.objects, untouched);
@@ -423,7 +425,7 @@ test("a delete acknowledgement or a failed read cannot confirm absence", async (
   const remove = evidence.objects.delete.bind(evidence.objects);
   evidence.objects.delete = () => true;
   assert.deepEqual(await trial.purge(owner, purgeTime), { ok: false, tier: "RAW_HELD", reason: "object-remains" });
-  const manifest = () => trial.checkpoint()!.state!.machine.purge!;
+  const manifest = () => trial.checkpoint()!.manifest;
   assert.deepEqual(manifest()[0], { path: namedRaw[0], state: "remains" });
   evidence.objects.delete = remove;
   const read = evidence.read.bind(evidence);
@@ -434,7 +436,14 @@ test("a delete acknowledgement or a failed read cannot confirm absence", async (
   assert.equal((await trial.purge(owner, purgeTime)).tier, "SUMMARY_ONLY");
 });
 
-test("retry after losing each delete response rechecks absence and finishes in the same isolate", async () => {
+function snapshotOf(trial: ReturnType<typeof disposablePurgeCase>): PurgeSnapshot {
+  return {
+    receipt: trial.receipt()!, head: trial.stores.head.value,
+    entries: new Map(trial.stores.entries.objects), objects: new Map(trial.stores.evidence.objects)
+  };
+}
+
+test("each lost delete response recovers in a fresh process with only the anchored receipt and copied stores", async () => {
   const owner = await verifiedOwnerActor();
   const orphan = "arrived before a row";
   const paths = [sha256OfText(orphan), ...namedRaw];
@@ -462,11 +471,11 @@ test("retry after losing each delete response rechecks absence and finishes in t
     };
     await assert.rejects(trial.purge(owner, purgeTime), /delete acknowledgement lost/);
     assert.equal(objects.has(lost), false);
-    assert.equal(retentionOf(trial.checkpoint()!.state!.machine), "RAW_HELD");
+    assert.equal(retentionTier(trial.checkpoint()!.manifest), "RAW_HELD");
 
     // A fresh reader receives only receipt bytes, the independent anchor,
     // case ID and a complete snapshot. Even the last loss permits only a
-    // statement about these objects. Resuming the log still needs the writer.
+    // statement about these objects until the log is separately verified.
     const receipt = trial.receipt()!;
     const copy = structuredClone(new Map(objects));
     const cut = paths.indexOf(lost) + 1;
@@ -489,6 +498,11 @@ test("retry after losing each delete response rechecks absence and finishes in t
     copy.delete(plan);
     assert.deepEqual(inspectPurgeInventory(CASE_A, receipt, anchor, copy), { ok: false, reason: "retained-object-missing" });
 
+    const snapshot = snapshotOf(trial);
+    const child = spawnSyncBounded(process.execPath, [require.resolve("./purge-restart-child")], {
+      input: serialize({ snapshot, anchor, atMs: purgeTime }), encoding: "utf8"
+    });
+    assert.equal(child.status, 0, child.stderr);
     const head = trial.stores.head.value;
     assert.equal((await trial.purge(actorsFor(owner)("B1"), purgeTime)).ok, false);
     assert.deepEqual(await trial.purge(owner, purgeTime - 1), { ok: false, tier: "RAW_HELD", reason: "time-went-backward" });
@@ -496,6 +510,87 @@ test("retry after losing each delete response rechecks absence and finishes in t
     assert.equal((await trial.purge(owner, purgeTime)).tier, "SUMMARY_ONLY");
     assert.deepEqual(deleted, paths, "a retry only deletes objects it still finds");
     assert.deepEqual([...objects.keys()].sort(), retained.map(digestOfRaw).sort());
+    assert.deepEqual(JSON.parse(child.stdout), {
+      checkpoint: trial.checkpoint(), deleted: paths.slice(cut), remaining: [...objects.keys()].sort()
+    }, "recovery in another process must produce the same exact journal head");
   }
 });
 
+
+test("recovery checks the saved manifest, attribution, retained bytes and case history before touching another object", async () => {
+  const owner = await verifiedOwnerActor();
+  const trial = await closedFixture(owner);
+  const previousHead = trial.stores.head.value;
+  const objects = trial.stores.evidence.objects;
+  const original = objects.get(namedRaw[0])!;
+  let anchor = "";
+  const remove = objects.delete.bind(objects);
+  objects.delete = (path) => {
+    if (!anchor) anchor = sha256OfBytes(trial.receipt()!);
+    if (path === namedRaw[1]) throw new Error("interrupted");
+    return remove(path);
+  };
+  await assert.rejects(trial.purge(owner, purgeTime), /interrupted/);
+  const saved = snapshotOf(trial);
+  const receipt = JSON.parse(new TextDecoder().decode(saved.receipt));
+  const latest = JSON.parse(new TextDecoder().decode(saved.entries.get(saved.head!)!));
+
+  async function refuses(reason: string, changes: Partial<PurgeSnapshot>, digest = anchor) {
+    const snapshot = { ...saved, ...changes };
+    const next = disposablePurgeCase(CASE_A, { snapshot, anchor: digest });
+    assert.deepEqual(await next.purge(owner, purgeTime), { ok: false, tier: "RAW_HELD", reason });
+    assert.deepEqual(snapshotOf(next), snapshot, "a refused restart must preserve every byte and the head");
+  }
+
+  await refuses("receipt-changed", { receipt: encode("{}") });
+  await refuses("purge-manifest-missing", { head: previousHead });
+  await refuses("entry-edited", { entries: new Map(saved.entries).set(receipt.manifestHead, encode("{}")) });
+  await refuses("entry-missing", { entries: new Map() });
+  await refuses("object-reappeared", { objects: new Map(saved.objects).set(namedRaw[0], original) });
+  await refuses("unknown-object", { objects: new Map(saved.objects).set(sha256OfText("extra"), encode("extra")) });
+  await refuses("verification-failed", { objects: new Map(saved.objects).set(namedRaw[1], encode("damaged")) });
+  const missing = new Map(saved.objects);
+  missing.delete(digestOfRaw("raw-plan"));
+  await refuses("retained-object-missing", { objects: missing });
+
+  // Even a matching digest cannot make a differently classified inventory
+  // agree with the log, or make the actor of a later entry its owner.
+  const changed = canonicalBytes({ ...receipt, kept: [], orphans: receipt.kept })!;
+  await refuses("inventory-mismatch", { receipt: changed }, sha256OfBytes(changed));
+  for (const [reason, altered] of [
+    ["owner-mismatch", { ...latest, actor: { ...latest.actor, sub: "another-owner" } }],
+    ["unexpected-purge-history", { ...latest, events: [logEvent("case-cancelled", {})] }],
+    ["no-such-path", { ...latest, events: [logEvent("purge-path-absent", { path: PATH_ONE })] }]
+  ] as const) {
+    const bytes = canonicalBytes(altered)!;
+    const head = sha256OfBytes(bytes);
+    await refuses(reason, { head, entries: new Map(saved.entries).set(head, bytes) });
+  }
+});
+
+test("a restart after a committed status loses no progress or duplicates when the head acknowledgement is lost", async () => {
+  const owner = await verifiedOwnerActor();
+  const trial = await closedFixture(owner);
+  const { head } = trial.stores;
+  const commit = head.compareAndSwap.bind(head);
+  let anchor = "";
+  head.compareAndSwap = async (expected, next) => {
+    const updated = await commit(expected, next);
+    if (updated && trial.receipt()) throw new Error("commit acknowledgement lost");
+    return updated;
+  };
+  const objects = trial.stores.evidence.objects;
+  const remove = objects.delete.bind(objects);
+  objects.delete = (path) => {
+    anchor = sha256OfBytes(trial.receipt()!);
+    return remove(path);
+  };
+  await assert.rejects(trial.purge(owner, purgeTime), /commit acknowledgement lost/);
+  const snapshot = snapshotOf(trial);
+  assert.notEqual(snapshot.head, trial.checkpoint()?.head, "the cached status missed the commit");
+  const recovered = disposablePurgeCase(CASE_A, { snapshot, anchor });
+  assert.equal((await recovered.purge(owner, purgeTime)).tier, "SUMMARY_ONLY");
+  assert.equal(recovered.stores.entries.objects.size, snapshot.entries.size + namedRaw.length - 1);
+  assert.deepEqual(recovered.checkpoint()?.manifest, namedRaw.map((path) => ({ path, state: "absent" })));
+  assert.deepEqual(snapshotOf(trial), snapshot, "the restart mutates only its own disposable copies");
+});

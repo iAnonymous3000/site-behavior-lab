@@ -331,6 +331,31 @@ export async function openLog(stores: LogStores, caseId: string, seen: EvidenceS
   return walk;
 }
 
+/**
+ * After the first raw object is deleted, openLog correctly refuses the
+ * case. Supply the recovery fold with the hash-checked chain containing the
+ * saved manifest. This does not open a log or verify evidence.
+ * The caller must bind that point independently, fold every event and check
+ * the remaining objects against the inventory before taking any action.
+ */
+export async function readPurgeHistory(stores: LogStores, caseId: string, manifestHead: string) {
+  const walk = await walkChain(stores, caseId);
+  if (!walk.ok) return walk;
+  const { entries, head } = walk.log;
+  const manifest = entries.findIndex(({ digest }) => digest === manifestHead);
+  if (manifest < 0 || entries[manifest].entry.events[0].type !== "purge-manifest-recorded") {
+    return refuse("purge-manifest-missing");
+  }
+  // The original inventory must still describe this case. Even a valid
+  // unrelated command after it would need a separate recovery policy.
+  for (const { entry } of entries.slice(manifest + 1)) {
+    if (entry.events.length !== 1 || !["purge-path-absent", "purge-path-remains"].includes(entry.events[0].type)) {
+      return refuse("unexpected-purge-history");
+    }
+  }
+  return { ok: true, head, entries, manifestSeq: entries[manifest].entry.seq } as const;
+}
+
 /** Store one evidence object, ahead of the command that will name it. Unnamed, it changes nothing about any log. */
 export async function putEvidence(
   stores: LogStores,
