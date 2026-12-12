@@ -86,12 +86,15 @@ await main().catch((error) => fail(error instanceof Error ? error.message : "Too
 
 async function main() {
   const [command, ...argv] = process.argv.slice(2);
-  if (command === "capture") return capture(parseFlags(argv, new Set(["expected-build", "out", "confirm", "order", "base-url"])));
+  if (command === "capture" || command === "capture-v3") {
+    return capture(parseFlags(argv, new Set(["expected-build", "out", "confirm", "order", "base-url"])), command === "capture-v3");
+  }
+  if (command === "compare-v3") return compareOn(parseFlags(argv, COMPARE_FLAGS), false, "", true);
   if (command === "compare") return compareOn(parseFlags(argv, COMPARE_FLAGS), false, "");
   if (command === "replay") return replay(argv);
   if (command === "qualify") return qualify(parseFlags(argv, new Set(["expected-build", "confirm", "base-url"])));
   if (command === "verdict") return verdict(parseFlags(argv, new Set(["receipt", "panel-out"])));
-  throw new Error(`Usage: toolchain-canary.mjs capture --expected-build <sha> --out <file> --confirm ${CANARY_CONFIRMATION} --order forward|reverse | compare --baseline <file> --candidate <file> | replay --baseline <file> --candidate <file> | qualify --expected-build <sha> --confirm ${CANARY_CONFIRMATION} | verdict [--receipt <file>] [--panel-out <file>]`);
+  throw new Error(`Usage: toolchain-canary.mjs capture-v3 --expected-build <sha> --out <file> --confirm ${CANARY_CONFIRMATION} --order forward|reverse | compare-v3 --baseline <file> --candidate <file> | replay --baseline <file> --candidate <file> | qualify --expected-build <sha> --confirm ${CANARY_CONFIRMATION} | verdict [--receipt <file>] [--panel-out <file>]`);
 }
 
 // A comparison capture is whole or it is nothing. Its receipt file is opened,
@@ -100,7 +103,7 @@ async function main() {
 // end, and a capture that fails takes it away. A capture that is stopped from
 // outside cannot: it leaves the empty file, which is no receipt and which the
 // operator removes.
-async function capture(flags) {
+async function capture(flags, v3) {
   const baseUrl = requireCanaryOrigin(flags.get("base-url") ?? CANARY_ORIGIN);
   const expectedBuild = requireCommitSha(required(flags, "expected-build"));
   if (required(flags, "confirm") !== CANARY_CONFIRMATION) throw new Error(`--confirm must be exactly ${CANARY_CONFIRMATION}.`);
@@ -111,25 +114,16 @@ async function capture(flags) {
   if (isInside(await publicDirectory(), target.real)) throw new Error("Canary receipts must never be written under public/.");
   const { current } = await loadPanels();
   const panel = current.panel;
-  const validateReport = await reportValidator();
+  const v3Reader = v3 ? await import("./toolchain-canary-v3.mjs") : null;
+  const validateReport = v3 ? null : await reportValidator();
   const handle = await openCreateOnly(target, "receipt", 0o600);
   try {
-    await readHealth(baseUrl, token, expectedBuild);
-    const cases = order === "forward" ? panel.cases : [...panel.cases].reverse();
-    const runs = [];
-    let sequence = 0;
-    for (const panelCase of cases) {
-      for (let repetition = 1; repetition <= panel.repetitions; repetition += 1) {
-        sequence += 1;
-        console.log(`[${sequence}/${panel.cases.length * panel.repetitions}] ${panelCase.id} repetition ${repetition}`);
-        const saved = await captureOne({ baseUrl, token, expectedBuild, panelCase, sequence, repetition });
-        assertSchemaValid(validateReport, saved);
-        runs.push(extractCapturedRun(saved.report, { reportId: saved.reportId, expectedBuild, order, panelCase, sequence, repetition, reportWireSha256: sha256(saved.wire) }));
-      }
-    }
-    await readHealth(baseUrl, token, expectedBuild);
-    const receipt = buildReceipt({ createdAt: new Date().toISOString(), expectedBuild, order, panel, panelDigest: current.digest, runs });
-    await writeOnce(handle, `${JSON.stringify(receipt, null, 2)}\n`);
+    const receipt = v3
+      ? await v3Reader.captureV3({ token, expectedBuild, order, panel })
+      : await captureV2({ baseUrl, token, expectedBuild, order, panel, validateReport });
+    const text = `${JSON.stringify(receipt, null, 2)}\n`;
+    if (v3 && text.includes(token)) throw new Error("Refusing to retain an echoed staging credential.");
+    await writeOnce(handle, text);
   } catch (error) {
     await handle.close();
     await rm(target.real, { force: true });
@@ -137,6 +131,24 @@ async function capture(flags) {
   }
   await handle.close();
   console.log(`PASS wrote create-only local receipt ${target.given}`);
+}
+
+async function captureV2({ baseUrl, token, expectedBuild, order, panel, validateReport }) {
+  await readHealth(baseUrl, token, expectedBuild);
+  const cases = order === "forward" ? panel.cases : [...panel.cases].reverse();
+  const runs = [];
+  let sequence = 0;
+  for (const panelCase of cases) {
+    for (let repetition = 1; repetition <= panel.repetitions; repetition += 1) {
+      sequence += 1;
+      console.log(`[${sequence}/${panel.cases.length * panel.repetitions}] ${panelCase.id} repetition ${repetition}`);
+      const saved = await captureOne({ baseUrl, token, expectedBuild, panelCase, sequence, repetition });
+      assertSchemaValid(validateReport, saved);
+      runs.push(extractCapturedRun(saved.report, { reportId: saved.reportId, expectedBuild, order, panelCase, sequence, repetition, reportWireSha256: sha256(saved.wire) }));
+    }
+  }
+  await readHealth(baseUrl, token, expectedBuild);
+  return buildReceipt({ createdAt: new Date().toISOString(), expectedBuild, order, panel, panelDigest: panelDigest(panel), runs });
 }
 
 // The compare command is the release comparison: it runs on the current panel
@@ -155,16 +167,20 @@ async function replay(argv) {
   }
 }
 
-async function compareOn(flags, replay, mark) {
+async function compareOn(flags, replay, mark, v3 = false) {
   const out = (line) => console.log(`${mark}${line}`);
   const err = (line) => console.error(`${mark}${line}`);
   const { current, committed } = await loadPanels();
-  const baseline = await readLocalJson(required(flags, "baseline"));
-  const candidate = await readLocalJson(required(flags, "candidate"));
+  const v3Reader = v3 ? await import("./toolchain-canary-v3.mjs") : null;
+  const read = v3Reader?.readReceiptV3 ?? readLocalJson;
+  const baseline = await read(required(flags, "baseline"));
+  const candidate = await read(required(flags, "candidate"));
   const selection = selectComparisonPanel({ replay, baseline, candidate, current, committed });
   // The notice starts with the mark itself.
   if (replay) console.log(replayNotice(selection, current));
-  const result = compareReceipts(baseline, candidate, selection.panel, selection.digest);
+  const result = v3
+    ? v3Reader.compareV3(baseline, candidate, selection.panel)
+    : compareReceipts(baseline, candidate, selection.panel, selection.digest);
   const builds = `${result.baselineBuild} -> ${result.candidateBuild}`;
   // A comparison that reaches the medians names its rule first, so a verdict
   // on a median cannot be read as a result of the earlier rule, whose output

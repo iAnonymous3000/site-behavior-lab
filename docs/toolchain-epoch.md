@@ -161,6 +161,11 @@ Proceed only when the report sets are identical and there are zero overall-mode,
 
 ## 3. Exact-build staging A/B
 
+Use `capture-v3` and `compare-v3` for both builds. The older `capture` and
+`qualify` commands require the retired queued v2 scanner. The retained
+`compare` and `replay` commands read the historical receipts. A v2 receipt
+cannot stand in for a fresh v3 measurement.
+
 Provision the isolated staging Worker, container, secrets, and staging-only R2 bucket exactly as described in [the public-scanner go-live runbook](./go-live-public-scanner.md). The canary command accepts only `https://scan-staging.sitebehavior.org`, requires the whole-origin access token, verifies the authenticated health document against the expected commit before and after capture, and refuses production or arbitrary origins.
 
 Export the token only in the operator shell; never put it in arguments, receipts, logs, or URLs:
@@ -178,7 +183,7 @@ npm run cf:container:staging:deploy
 From the candidate checkout, capture the baseline in forward order. Replace the placeholder with the exact deployed baseline commit:
 
 ```sh
-npm run toolchain:canary -- capture \
+npm run toolchain:canary -- capture-v3 \
   --expected-build <baseline-40-character-sha> \
   --order forward \
   --out "$EPOCH_EVIDENCE/toolchain-baseline-receipt.json" \
@@ -189,7 +194,7 @@ Deploy the clean candidate checkout to the same isolated staging origin, then ca
 
 ```sh
 npm run cf:container:staging:deploy
-npm run toolchain:canary -- capture \
+npm run toolchain:canary -- capture-v3 \
   --expected-build <candidate-40-character-sha> \
   --order reverse \
   --out "$EPOCH_EVIDENCE/toolchain-candidate-receipt.json" \
@@ -199,10 +204,49 @@ npm run toolchain:canary -- capture \
 Compare the two local, create-only receipts:
 
 ```sh
-npm run toolchain:canary -- compare \
+npm run toolchain:canary -- compare-v3 \
   --baseline "$EPOCH_EVIDENCE/toolchain-baseline-receipt.json" \
   --candidate "$EPOCH_EVIDENCE/toolchain-candidate-receipt.json"
 ```
+
+### What v3 measures
+
+Each capture submits 15 sequential, unlisted `POST /api/v3/scan` visits.
+The panel fixes desktop, GPC on and consent observation. Shields enforcement
+is off. Scrolling, the input test and the policy check are on. Each accepted
+visit must return a synchronous report. Its persisted JSON must match the
+response and validate against the v3 schema. A failed request stops the
+capture without retrying the visit. The deadlines are 180 seconds for a scan
+and 30 seconds for health and readback, including the response body.
+
+The same authenticated health checks apply before and after the panel.
+A v3 capture also requires fresh health and a healthy v3 R2 store with a ready
+index. Staging still uses the whole-origin gate. No scan uses the old queue
+or asks for a fault. Run the command from the candidate checkout for both
+builds. Keep its locked dependencies and the panel fixed between captures.
+
+The receipt records report IDs, wire digests, observed origins, final URL
+digests, conditions, provenance, coverage and counts. Keep it outside the
+checkout. These local observations have no signature. Retain the separate
+deployment and image evidence, including the tldts pin from each source
+lockfile. A v3 report names its browser, Playwright, adblock version, lists
+and entity catalog, but carries no tldts version. The scanner version,
+list and catalog digests, egress region, locale and timezone must match
+between builds.
+
+The v3 mapping `v3-single-visit-counts-v1` uses the panel's nine tolerances
+and its existing spread rule. Request counts and third-party domains come
+from the v3 contacted-network summary. The tracker metric uses
+`trackingRequests`. The Shields metric counts requests the Standard rules
+would block, since this visit observes them with enforcement off. The other
+metrics count cookies, third-party cookies, storage entries and the sum of
+recorded fingerprint signal counts. The last count includes telemetry and
+does not measure the number of distinct elevated signal kinds. Compare only
+within this mapping. Record any v3 coverage exclusions and inconclusive
+metrics alongside the result. The historical panel qualification did not
+test the stability of these new measurements.
+
+### Historical v2 transport and shared comparison rule
 
 The compare command is the release comparison, and it runs on the current panel (`scripts/fixtures/toolchain-canary-panel.json`) only. It refuses a receipt that was captured on an earlier panel and names the replay command, which reads such receipts and is never a release comparison. See [Changing the panel](#changing-the-panel).
 

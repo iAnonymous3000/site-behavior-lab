@@ -35,6 +35,11 @@
       "tagCommit": "98a2592026af8d673b9fa83b626ac68bdf4ae78a",
       "committedAt": "2026-11-11T21:11:54Z",
       "bundledBy": "Playwright 1.65.1"
+    },
+    "160.0.8195.19": {
+      "tagCommit": "5a8465c2f0d8a642643ed08b19b7070c354b5cad",
+      "committedAt": "2026-12-08T21:16:30Z",
+      "bundledBy": "Playwright 1.66.0"
     }
   }
 }

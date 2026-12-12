@@ -39,7 +39,8 @@ type ToolchainDriftHelpers = {
       actionable: boolean;
       action: string;
     }>,
-    checkedAt: string
+    checkedAt: string,
+    preload?: { message: string }
   ): string;
   resolvedLockedDependency(packageLock: unknown, name: string): string;
 };
@@ -78,7 +79,10 @@ const reviewedSeccompDigests: Readonly<Record<string, string>> = {
   // v1.65.1 likewise: utils/docker/seccomp_profile.json at the v1.65.1 tag
   // (commit bbd948344ea9a60bf1e6f125c02ca99b2b51593b) was fetched and is
   // byte-identical to the committed profile. Reviewed, not skipped.
-  "1.65.1": "cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849"
+  "1.65.1": "cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849",
+  // Reviewed at v1.66.0 (3c14ce782706e0a5c474a7034e5eafbd4fe0b7a4).
+  // The candidate's profile matches v1.65.1 byte for byte.
+  "1.66.0": "cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849"
 };
 
 test("promotion CI pins the reviewed seccomp bytes to the exact Playwright version", () => {
@@ -198,6 +202,17 @@ test("supported package upgrades remain actionable", async () => {
       ["undici", true]
     ]
   );
+});
+
+test("the maintenance report distinguishes same-major browser builds and names the estimated cutoff", async () => {
+  const { markdownReport } = await helpers;
+  const report = markdownReport([{
+    component: "Bundled Chromium / Chrome Stable (Linux)",
+    pinned: "159.0.8154.6", upstream: "159.0.8154.58", drift: false, actionable: false, action: ""
+  }], "2026-12-12T00:00:00Z", { message: "Estimated cutoff 2027-01-20." });
+  assert.match(report, /same major/);
+  assert.match(report, /Estimated cutoff 2027-01-20/);
+  assert.match(report, /toolchain-epoch\.md/);
 });
 
 test("pdf.js and undici drift at the version the lock resolves and move only through their detector guard", async () => {

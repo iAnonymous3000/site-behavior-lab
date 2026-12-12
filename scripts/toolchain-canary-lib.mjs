@@ -667,6 +667,13 @@ export function compareReceipts(baselineInput, candidateInput, expectedPanel, pa
       `Conditions or provenance changed outside Playwright, browser, adblock engine, tldts, and build for ${key}.`
     );
   }
+  return compareValidatedPanel(baseline, candidate, expectedPanel);
+}
+
+// Both report generations use the same panel, loss rules and statistical
+// decision. Each reader verifies its own receipt, visit identities and counts
+// before reaching this step. No v3 visit is represented as a v2 report.
+export function compareValidatedPanel(baseline, candidate, expectedPanel) {
   // Capture loss in a family that feeds a canary metric is compared like with
   // like: every run of a site in both receipts must record the same
   // family/kind/detail signatures in those families, or the loss is itself a
