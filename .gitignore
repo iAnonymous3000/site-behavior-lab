@@ -21,6 +21,9 @@ junit.xml
 
 # Local scan/report artifacts
 .site-behavior-lab/
+.sbl-v3-data/
+/sbl-results.sarif
+/sbl-report.v3.json
 *.har
 *.trace.zip
 

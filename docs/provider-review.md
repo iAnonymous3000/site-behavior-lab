@@ -1,0 +1,93 @@
+# Public scanner controls
+
+These observations describe the reference deployment. A checkout can show
+what the application enforces. It cannot establish the current settings of
+the hosting account. Keep a dated readback when those settings change.
+
+## What was checked
+
+On **December 12, 2026**, [Pages](https://sitebehavior.org/deployment.json)
+and [scanner health](https://scan.sitebehavior.org/api/health) both reported
+the [v1.0.0 source](https://github.com/iAnonymous3000/site-behavior-lab/tree/v1.0.0).
+The scanner reported an available public service with Turnstile, R2 object
+storage and a ready SQLite index. The deployment records cover
+[Pages](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/48973696201)
+and the [container](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/48973696199).
+None of these endpoints reads back the zone rules, bucket policy or log settings.
+
+The dashboard readback on **December 12, 2026, 06:02–06:05 Pacific** showed
+Pages tracking `production` with automatic production and preview builds
+disabled. Existing previews required Access. The scanner Worker had no Git
+repository connected and no cron triggers. This check did not change any
+provider setting or submit a scan. See the
+[deployment checks](operations.md#production-deployment) before a push.
+
+### Scan admission
+
+The active zone rule `scan-api-rate-limit` covered both
+`POST /api/v3/scan` and `POST /api/v3/scan/` on `scan.sitebehavior.org`
+and the retired routes. They shared a per-IP counter of ten requests in
+ten seconds, with a ten-second block. The [Worker](../cloudflare/container-worker.ts) separately
+charges for the number of requested visits and checks Turnstile.
+
+On December 11 at 15:46–15:47 Pacific, after the rule was extended to v3,
+ten empty submissions with an unsupported media
+type returned 415. The eleventh returned 429 with `Retry-After: 10` and a
+matching block event. Preflight and health still returned 204 and 200.
+After 13.4 seconds the same invalid request again returned 415. No scan ran.
+This sample covers one client and location. [Counters can lag](https://developers.cloudflare.com/waf/rate-limiting-rules/).
+The block response lacked an allowed origin, so a browser on the site
+could report a connection failure without showing the retry interval.
+
+### Report expiry
+
+The [application](../lib/v3/storage/blob-store.ts) gives unlisted v3 shares
+seven days. The bucket showed enabled eight-day deletion rules on
+`reports/`, `v3/reports/` and `v3/pdfs/`. The public development URL and
+data access logs were disabled. No custom domain or bucket CORS policy
+was configured. [R2 lifecycle deletion is asynchronous](https://developers.cloudflare.com/r2/buckets/object-lifecycles/).
+Each object has its own creation time. A PDF can be created later than the
+JSON. A failed read after expiry cannot establish when either was erased.
+
+Check [cleanup and recovery](../lib/v3/storage/report-index.ts) separately,
+including expiry bookkeeping under `v3/retention/expiring/`. The observed
+rules do not establish retention for that prefix. The
+[published sample](../public/v3/manifest.json) has a separate publication
+and removal process.
+
+### Logging
+
+The deployed scanner had invocation logging and dashboard persistence on,
+with 100% sampling. Traces and Logpush were off. The Worker showed no
+export destinations. The active plan listed seven days for Observability,
+consistent with the [Workers Logs retention limit](https://developers.cloudflare.com/workers/observability/logs/workers-logs/).
+This is a plan window. The review did not measure deletion times, inspect
+user traffic or verify account-wide access and downstream copies.
+
+[Invocation logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/#invocation-logs)
+can include the client address and requested path even when a report omits
+them. The [scanner configuration](../wrangler.container.jsonc) on `main`
+disables automatic invocation logs while keeping application diagnostics.
+This change needs deployment. After promotion, check the effective settings
+and use a synthetic request to verify the result. It does not remove existing
+records or disable separate container, network or security logs.
+
+## Recheck after a provider change
+
+1. Compare the effective zone expression, host, methods, normalized paths,
+   counter scope, action and duration with the live route. Preserve a private
+   readback. Review event evidence before considering any new traffic test.
+2. Compare the bucket bound to the running scanner with the enabled
+   lifecycle prefixes and public access settings. Use a disposable canary
+   to check expiry and eventual removal of JSON and PDF objects separately.
+   A general delete canary tests permission to delete, not lifecycle timing.
+3. Inspect Worker invocation logs, application and container logs, security
+   events and any exports separately. Record who can read them, where copies
+   go and when they expire. Use a controlled test request to check for IPs,
+   URL paths, report identifiers, tokens and request bodies. Keep the sample
+   private. Resolve unexpected collection or retention before making a claim
+   in the [privacy notice](../app/privacy/page.tsx).
+4. Record the observation time, revision, controls checked and outstanding
+   limits here. Keep account identifiers, event IDs and raw logs outside
+   this repository. Follow the [deployment checks](operations.md) for any
+   change to the running service.

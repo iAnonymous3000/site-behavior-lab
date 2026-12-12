@@ -95,6 +95,8 @@ test("the production config closes the same second ingress both staging configs 
   assert.equal(config.name, "site-behavior-lab-scanner");
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
+  assert.equal(config.observability.logs.enabled, true);
+  assert.equal(config.observability.logs.invocation_logs, false);
 });
 
 test("staging config is isolated, gated, and pinned to its exact coordinator origin", () => {
@@ -250,6 +252,22 @@ test("container images exclude transient configs, local secrets, and Rust build 
   assert.match(dockerignore, /^\.dev\.vars$/m);
   assert.match(dockerignore, /^\.dev\.vars\.\*$/m);
   assert.match(dockerignore, /^tools\/adblock-wasm\/target$/m);
+  assert.match(dockerignore, /^tools\/trust-kernel\/target$/m);
   assert.match(gitignore, /^\.dev\.vars$/m);
   assert.match(gitignore, /^\.dev\.vars\.\*$/m);
+});
+
+test("local reports and the default scan outputs stay out of Git and Docker", () => {
+  const git = readFileSync(path.join(ROOT, ".gitignore"), "utf8").split(/\r?\n/);
+  const docker = readFileSync(path.join(ROOT, ".dockerignore"), "utf8").split(/\r?\n/);
+  assert.ok(git.includes(".sbl-v3-data/"));
+  assert.ok(docker.includes(".sbl-v3-data"));
+  const action = readFileSync(path.join(ROOT, "action.yml"), "utf8");
+  for (const input of ["report-output", "sarif-output"]) {
+    const block = action.split(`\n  ${input}:\n`)[1]?.split(/\n  \S/)[0];
+    const file = block?.match(/^    default: "([^"]+)"$/m)?.[1];
+    assert.ok(file, input);
+    assert.ok(git.includes(`/${file}`), file);
+    assert.ok(docker.includes(file), file);
+  }
 });

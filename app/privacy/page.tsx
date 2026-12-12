@@ -214,6 +214,15 @@ export default function PrivacyPage() {
             copies for Cloudflare&rsquo;s backup-retention window.
           </li>
           <li>
+            <strong>Service logs.</strong> When you use the scanner or open a report, Cloudflare can record your
+            IP address and the path you requested. That path can contain an unlisted report ID. These records
+            are separate from the saved report. Cloudflare keeps{" "}
+            <a href="https://developers.cloudflare.com/workers/observability/logs/workers-logs/" rel="noreferrer">
+              Workers Logs
+            </a>{" "}
+            for up to seven days. Other network and security records can have different retention periods.
+          </li>
+          <li>
             <strong>The site you scan</strong> receives the automated visit and may log it like any other request,
             but it receives the scanner&rsquo;s request, not your browser session or IP.
           </li>

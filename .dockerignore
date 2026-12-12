@@ -6,6 +6,11 @@ dist
 build
 .vercel
 .site-behavior-lab
+.sbl-v3-data
+sbl-results.sarif
+sbl-report.v3.json
+*.har
+*.trace.zip
 .unit-test-dist
 .investigation-test-dist
 .readiness-schema-*
@@ -54,3 +59,4 @@ CODEX.md
 .cursorrules
 .cursorignore
 tools/adblock-wasm/target
+tools/trust-kernel/target
