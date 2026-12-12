@@ -155,6 +155,13 @@ advertise this health extension:
 }
 ```
 
+### Isolated scanner staging
+
+For [v3 toolchain comparisons](toolchain-epoch.md#3-exact-build-staging-ab),
+check [cleanup and signing access](operator-evidence-capture.md#toolchain-comparisons)
+before creating anything. Provision the scanner once for both exact builds.
+Leave the watch resources and runner absent.
+
 The repository's staging scaffold is
 [`wrangler.container.staging.jsonc`](../wrangler.container.staging.jsonc). It is
 fail-closed and deliberately separate from production:
@@ -229,13 +236,23 @@ search the complete account-wide application list and confirm that
 `site-behavior-lab-scanner-staging-container` is absent. Capture that full-list
 receipt; a page-one CLI result is not an absence proof.
 
-Provision the bucket, immediately add a one-day whole-bucket lifecycle as an
-interrupted-cleanup backstop, then set every required staging secret. Create a
-dedicated R2 API token with object read/write access to only this bucket in the
-Cloudflare dashboard; record its token ID (not its value) in the activation
-receipt so that exact credential can be revoked later. The R2 access key and
-secret must come from that token and must not reuse production credentials. The
-internal, scan, and fault tokens must each be 32-4096
+Before provisioning, verify that the zone supports a dedicated Advanced
+Certificate pack for `scan-staging.sitebehavior.org` and that the teardown
+operator can inventory and delete it. Check that the scanner writer name
+below is unused. Budget for the entire session, including both builds and
+all retained objects. The sealed manifest allows at most 180 R2 keys and
+20 DNS records across both staging names and must fit in 48 KiB.
+
+Provision the bucket and immediately add a one-day whole-bucket lifecycle.
+Create a dedicated R2 **account** token named
+`durable-replay-staging-only-authority`. Verify its single allow policy grants
+only **Workers R2 Storage Bucket Item Write**
+(`2efd5506f9c8494dacb1fa10a3e7d5b6`) on the default-jurisdiction bucket
+`site-behavior-lab-reports-staging`. Record only its token ID in the
+activation receipt. Use that token's access key and secret for the staging
+Worker. Never reuse production credentials.
+
+The internal, scan, and fault tokens must each be 32-4096
 characters, distinct from their production counterparts, and distinct from one
 another; generate the durable encryption key in the exact 32-byte base64url
 format shown above. The account-scoped R2 endpoint is configuration rather than
@@ -298,13 +315,20 @@ npm run cf:container:staging:verify
 npm run cf:container:staging:deploy
 ```
 
+Once the custom domain is active, verify the dedicated pack and every child
+certificate cover only `scan-staging.sitebehavior.org`. Record the pack ID
+and verify exactly one child matches the domain's `cert_id`. A shared or
+missing pack blocks the automated teardown. Stop before scanning if this
+check fails.
+
+For v3, return to [the two captures](toolchain-epoch.md#3-exact-build-staging-ab)
+and [same-session cleanup](operator-evidence-capture.md#toolchain-comparisons).
+The following health and fault checks apply only to durable replay.
+
 Wait until authenticated staging health reports that exact 40-character SHA in
 `deployment`, with `status: "ok"`, no warnings, ready durable jobs, the exact
 staging coordinator origin, and the fault-injection block above. The canary also
-requires `DURABLE_REPLAY_EXPECTED_SHA` and refuses stale staging code. After the
-custom domain becomes active, record the ID and exact hostname set of any
-dedicated Advanced Certificate pack created only for this staging hostname; the
-teardown must use that ID, never a shared certificate.
+requires `DURABLE_REPLAY_EXPECTED_SHA` and refuses stale staging code.
 
 The canary reads the header names and minimum timing from authenticated health;
 the committed hook currently advertises the values shown above. The general

@@ -456,6 +456,10 @@ at least one named user as reviewer. Both workflows check that a listed user
 approved this run for this environment. A bypass, a team alone or an
 automatically created environment is insufficient. If the reviewer must
 be someone other than the dispatcher, enable **Prevent self-review**.
+Verify the scoped [provider permissions](#configure-the-protected-hosted-adapter),
+including Super Slurper inventory and dedicated certificate removal, before
+creating the scanner. Keep the capture workflow and its producer files,
+including both package manifests, unchanged on main through archive verification.
 
 1. Finish the [two staging captures](toolchain-epoch.md#3-exact-build-staging-ab)
    and stop new writes. Even if a capture fails, clean up in this session.
@@ -892,19 +896,19 @@ state, and it does not expose an exhaustive account inventory of user-owned R2
 credentials, dashboard-created S3 credentials, derived temporary credentials,
 or credentials already handed to an external process.
 
-Therefore the protected-environment reviewer must record an independent
-operator assertion in the private ceremony log before dispatch: both named
-buckets were created as isolated staging-only resources for this same ceremony
-and were never shared; no client used multipart upload and no incomplete upload
-is outstanding (otherwise stop until an exact one-day abort-incomplete-multipart
-lifecycle has been verified and its full interval has elapsed); both buckets
-use only the provider's default encryption and have no S3-only or SSE-C state;
-the five teardown tokens were provisioned for this same ceremony and are not
-shared; all staging writers have been stopped; and no unenumerable user-owned,
-temporary, or externally held credential can write either bucket during the
-complete before/mutation/after session. These are residual human boundaries,
-not facts the sanitized receipt can establish. Missing or uncertain
-confirmation blocks the teardown.
+Before dispatch, the protected-environment reviewer must record independent
+operator confirmation in the private log for both bucket names. For a
+scanner-only comparison, verify the watch bucket stayed absent. Confirm each
+provisioned bucket was created exclusively for this session, was never shared
+and used only default encryption, with no S3-only or SSE-C state. Confirm no
+client used multipart upload and none remains outstanding. Otherwise stop
+until an exact one-day abort-incomplete-multipart lifecycle has been verified
+and its full interval has elapsed.
+
+Confirm the five teardown tokens are exclusive to this session, all writers
+have stopped and no unenumerable user-owned, temporary or externally held
+credential can write either bucket throughout teardown. The sanitized receipt
+cannot establish these facts. Missing or uncertain confirmation blocks teardown.
 
 Worker deletion never uses `force=true`. Immediately before each non-force
 DELETE, the adapter rechecks the reviewed immutable Worker id against its
@@ -946,13 +950,22 @@ remains exactly recoverable. A container may be treated as a cascade only
 after deletion of its specifically mapped Worker; every explicit container
 DELETE must converge to an exact-id 404.
 
-Zero live placements is necessary but does not authenticate the application's
-Durable Object job ledger. Before dispatch, record a separate authenticated
-staging readback proving both replay jobs completed and that neither application
-has queued, running, publishing, retryable, or restart-scheduled work. Stop all
-canary/scheduler writers and wait through the configured 15-minute container
-sleep interval before sealing the target. Missing ledger/drain evidence blocks
-teardown; the sanitized provider receipt cannot infer it from the instance API.
+Zero live placements alone cannot prove that staging has drained. Record
+authenticated evidence for the workload that ran.
+
+- **Durable replay** requires a separate staging ledger readback proving
+  both replay jobs completed and neither application has queued, running,
+  publishing, retryable or restart-scheduled work.
+- **Synchronous v3** does not create replay jobs. Retain the `capture-v3`
+  receipts for completed panels. Each visit records the report ID and
+  `reportWireSha256` after the authenticated persisted report matches the
+  synchronous response. For an interrupted capture, preserve partial evidence
+  and reconcile every submitted request against authenticated staging records.
+  A timeout alone cannot establish completion.
+
+Stop all canary and scheduler writes. Verify no work remains in flight and
+wait through the configured 15-minute container sleep interval before sealing
+the target. Require zero live placements. Missing drain evidence blocks teardown.
 
 ### Generate and seal the exact target manifest
 
