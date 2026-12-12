@@ -301,7 +301,31 @@ request and cookie counts stay the same. Check total requests and direct
 blocks separately. A direct block can also prevent later requests, so the
 difference in totals need not equal the count of blocked requests.
 
-The simulation uses Brave's own ad-block engine (the open-source [`adblock`](https://github.com/brave/adblock-rust) Rust crate, compiled to WASM) with the `default_enabled` lists from Brave's filter-list catalog. Under the Node scanner's `shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2` base methodology (historical r2 reports record the full extended identity, this base plus the phase-kernel, boundary-state, consent, resource-budget, proxy-traffic, service-worker-block, detector-accountability, ServiceRole-taxonomy, GPC worker-application, active-probe, auxiliary-context-block, and worker-fingerprint suffixes, in `provenance.methodologyVersion`), each route-evaluated request is matched with its actual HTTP method against the document that initiated it: an ordinary subresource uses its requesting frame, a subframe navigation uses the parent document, and a non-HTTP inherited frame such as `about:blank` walks to its nearest HTTP(S) ancestor. Main-frame navigations are deliberately neither blocked nor counted as matches, and redirect follow-up URLs that Playwright does not re-route are not independently evaluated. The source URL is used transiently by the engine and never added to the public v1 report. It matches network requests only: it does not apply cosmetic/element-hiding rules (CNAME cloaking is handled by the separate DNS step described above, not the block simulation), and the lists are a pinned snapshot, so blocked counts describe only this engine/list snapshot in the scanner. They do not establish real Brave behavior or a lower bound on its blocking; independently paired browser measurements would be needed to assess that relationship.
+The historical scanner used Brave's open-source
+[`adblock` Rust crate](https://github.com/brave/adblock-rust), compiled to WASM,
+with a snapshot of the `default_enabled` lists from Brave's filter catalog.
+Use the report's own engine, Playwright and list versions when interpreting
+a match. The Node compatibility code in this checkout uses the base
+`shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`.
+The r2 producer adds the phase-kernel, boundary-state, consent,
+resource-budget, proxy-traffic, service-worker-block,
+detector-accountability, ServiceRole-taxonomy, GPC worker-application,
+active-probe, auxiliary-context-block and worker-fingerprint suffixes in
+`provenance.methodologyVersion`.
+
+With request-context v2 and request-method v1, the historical scanner
+matched each routed request using its HTTP method and initiating document.
+An ordinary subresource used its requesting frame. A subframe navigation
+used the parent document, and a non-HTTP inherited frame such as `about:blank`
+used its nearest HTTP(S) ancestor. Main-frame navigations were excluded
+from blocking and match counts. Playwright could leave redirect follow-ups
+outside the route handler. The engine used the source URL transiently and
+omitted it from the public v1 report.
+
+The simulation covers network rules only. It omits cosmetic rules and
+handles CNAME cloaking in a separate DNS step. Counts describe this
+combination of engine and filter lists. Establishing a relationship with
+Brave's actual blocking would require paired browser measurements.
 
 It is Site Behavior Lab's list-based simulation, and on a page's requests to its own site it can differ from Brave Standard. The simulation applies every list to every request. Brave's default Standard setting drops the matches of its two large default lists (Brave Default Adblock Filters and Brave Default Privacy Filters) for a request that is same-site with the document that made it, and keeps three small lists on for such requests (Brave First Party Adblock Filters, the cookie notice blocker and the mobile app promo blocker), per brave-core at `c664e847` (`components/brave_shields/content/browser/ad_block_engine_wrapper.cc`, with the `kBraveAdblockDefault1pBlocking` feature disabled by default). Brave's published policy says Standard applies no network-level list blocking to first-party requests at all; its Aggressive setting applies the lists to them. In the last 300 committed reports by name (2026-09-07 to 2026-10-19), 1,205 of 13,874 matched requests (8.7%, in 168 reports) were to the page's own site, and in 39 reports they were the only matches. On everydayhealth.com on 2026-10-25, Brave Stable 1.98.60 in Standard mode loaded the site's own `gtm.js`, `gtag/js` and five GA4 beacons, all of which the simulation's engine would block. Report counts are not adjusted for this difference. The snapshot also includes "Brave IOS-Specific Filters", a default-enabled list that Brave loads only on iOS and never on desktop; none of 22,298 matches in local measurements depended on it.
 

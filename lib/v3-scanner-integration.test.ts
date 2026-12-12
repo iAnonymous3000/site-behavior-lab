@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
+import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { validateScanReportV3 } from "./v3/schema";
 
@@ -149,6 +151,16 @@ test("v3 CDP-native scanner executes concurrent multi-arm scans against a live f
   assert.equal(report.schemaVersion, 3);
   assert.equal(report.comparisonArms.length, 2);
   assert.equal(report.comparisons.length, 2);
+
+  // Check the actual scan against the installed browser and the bundled lists.
+  // Schema validation alone also accepts reports from older toolchains.
+  const engines = report.provenance.engineVersions;
+  const browsers = JSON.parse(readFileSync("node_modules/playwright-core/browsers.json", "utf8")).browsers;
+  const shell = browsers.find((entry: { name: string }) => entry.name === "chromium-headless-shell");
+  assert.equal(engines.chromium, shell.browserVersion);
+  assert.equal(engines.playwright, JSON.parse(readFileSync("node_modules/playwright/package.json", "utf8")).version);
+  assert.equal(engines.adblockRust, NODE_ADBLOCK_ENGINE_VERSION);
+  assert.equal(engines.filterListsDigest, JSON.parse(readFileSync("lib/adblock-wasm/brave-default-filters.meta.json", "utf8")).manifestDigest);
 
   // 2. Persisted phases completed
   const lead = report.leadArm;

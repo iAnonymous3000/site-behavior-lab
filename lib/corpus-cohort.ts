@@ -238,7 +238,11 @@ export const REVIEWED_MEASUREMENT_LINES: readonly string[] = Object.freeze([
   // Chromium 159.0.8154.6 applies the HSTS preload list until an estimated
   // 2027-01-20 21:11 UTC (the version tag's commit time plus 70 days). No
   // committed report was on the line it retires when this was recorded.
-  "shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2"
+  "shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2",
+  // The 2027-02 toolchain epoch changes the ad-block engine and retains
+  // Chromium 159. Keep the preceding line for the 169 archived reports
+  // carrying its methodology at 4dc3831c.
+  "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2"
 ]);
 
 /** The current line: the newest entry of {@link REVIEWED_MEASUREMENT_LINES}. */

@@ -32,7 +32,9 @@ const reviewedPolicyPdfLibraries: Readonly<Record<string, { "pdfjs-dist": string
   // node-detectors-v27 moved pdf.js to 6.5.438 (its optional native canvas
   // package to 1.1.1) and undici to 8.12.4 together, in the catch-up refresh,
   // and changed nothing else the detector does.
-  "policy-text-cross-check@14": { "pdfjs-dist": "6.5.438", undici: "8.12.4" }
+  "policy-text-cross-check@14": { "pdfjs-dist": "6.5.438", undici: "8.12.4" },
+  // node-detectors-v28 updates the policy PDF transport and keeps the same reader.
+  "policy-text-cross-check@15": { "pdfjs-dist": "6.5.438", undici: "8.14.1" }
 };
 
 test("pdf.js and undici move only with the privacy-policy detector's version", () => {

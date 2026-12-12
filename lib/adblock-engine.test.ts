@@ -31,12 +31,12 @@ function vendoredMetadata(): VendoredMetadata {
  * be checked against the engine that actually answers in production without
  * depending on which rules this week's Brave snapshot happens to carry.
  */
-function syntheticEngine(rules: string): { check(url: string, sourceUrl: string, requestType: string): boolean } {
+function syntheticEngine(rules: string, { debug = false } = {}) {
   const vendorRequire = createRequire(__filename);
-  const glue = vendorRequire(path.join(process.cwd(), "lib", "adblock-wasm", "sbl_adblock_wasm.js")) as {
-    AdblockEngine: new (rules: string) => { check(url: string, sourceUrl: string, requestType: string): boolean };
-  };
-  return new glue.AdblockEngine(rules);
+  const glue = vendorRequire(
+    path.join(process.cwd(), "lib", "adblock-wasm", "sbl_adblock_wasm.js")
+  ) as typeof import("./adblock-wasm/sbl_adblock_wasm");
+  return debug ? glue.AdblockEngine.newWithDebug(rules) : new glue.AdblockEngine(rules);
 }
 
 /** The exact set of resource types the pinned playwright-core can report. */
@@ -147,19 +147,24 @@ test("adblockEngineStatus pairs the loaded engine version with the list manifest
   assert.equal(status.lists, vendored.sourceCount);
 });
 
-test("detailed adblock engine exposes matched rule, originating list, exceptions, removeparam, and Standard vs Aggressive verdicts", async () => {
-  const vendorRequire = createRequire(__filename);
-  const glue = vendorRequire(path.join(process.cwd(), "lib", "adblock-wasm", "sbl_adblock_wasm.js")) as {
-    AdblockEngine: {
-      newWithDebug: (rules: string) => {
-        check(url: string, sourceUrl: string, requestType: string): boolean;
-        checkWithMethod(url: string, sourceUrl: string, requestType: string, method: string): boolean;
-        checkDetailed(url: string, sourceUrl: string, requestType: string, method: string): string;
-        sourceCount(): number;
-      };
-    };
-  };
+test("$to= restricts a script rule to the destination domain and honors excluded subdomains", () => {
+  const rule = "/probe.js|$script,to=example.org|~assets.example.org";
+  const engine = syntheticEngine(rule, { debug: true });
+  const check = (host: string) =>
+    checkAdblockDetailed(engine, `https://${host}/probe.js`, "https://example.com/", "script");
+  const blocked = check("cdn.example.org");
+  assert.equal(blocked.shouldBlockStandard, true);
+  assert.equal(blocked.shouldBlockAggressive, true);
+  assert.equal(blocked.filter, rule);
+  for (const host of ["assets.example.org", "cdn.assets.example.org", "other.example.net"]) {
+    const allowed = check(host);
+    assert.equal(allowed.matched, false, host);
+    assert.equal(allowed.shouldBlockStandard, false, host);
+    assert.equal(allowed.shouldBlockAggressive, false, host);
+  }
+});
 
+test("detailed adblock engine exposes matched rule, originating list, exceptions, removeparam, and Standard vs Aggressive verdicts", async () => {
   const rules = [
     "! ===== source: https://easylist.to/easylist/easyprivacy.txt =====",
     "||tracker.example^",
@@ -171,7 +176,7 @@ test("detailed adblock engine exposes matched rule, originating list, exceptions
     "||metrics.site.example^"
   ].join("\n");
 
-  const engine = glue.AdblockEngine.newWithDebug(rules);
+  const engine = syntheticEngine(rules, { debug: true });
   assert.equal(engine.sourceCount(), 2);
 
   // Third-party tracker blocked in both Standard and Aggressive with rule + list attribution

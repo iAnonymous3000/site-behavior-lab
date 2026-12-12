@@ -155,14 +155,14 @@
     "playwright": "1.65.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tldts": "7.5.4",
-    "undici": "8.12.4"
+    "tldts": "7.6.8",
+    "undici": "8.14.1"
   },
   "overrides": {
     "brace-expansion": "5.1.2",
     "glob": "15.0.0",
     "minimatch": "11.0.10",
-    "undici": "8.12.4",
+    "undici": "8.14.1",
     "postcss": "8.5.34",
     "sharp": "0.35.6",
     "nanoid": "3.3.20",

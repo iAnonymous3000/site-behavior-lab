@@ -802,19 +802,29 @@ test("the private start binds the supplied plan to its supervisor, slot, image a
 
 test("the private scanner uses the repository browser, revision and exact locked packages", () => {
   const dockerfile = read(`${S5}/Dockerfile`);
-  const base = /^FROM (\S+\/playwright:v[\d.]+-noble@sha256:[a-f0-9]{64}) AS playwright-base$/m.exec(read("Dockerfile"));
+  const publicBuild = read("Dockerfile");
+  const base = /^FROM (\S+\/playwright:v[\d.]+-noble@sha256:[a-f0-9]{64}) AS playwright-base$/m.exec(publicBuild);
   assert.ok(base);
   assert.ok(dockerfile.includes(`FROM ${base[1]} AS scanner\n`));
+  assert.ok(dockerfile.includes('"/usr/bin/node", "/opt/s5/fixture/entry-fixture.mjs"'));
   const shell = /^ENV SBL_CHROMIUM=(\/ms-playwright\/chromium_headless_shell-\d+)\/chrome-headless-shell-linux-arm64\/chrome-headless-shell$/m.exec(dockerfile);
   assert.ok(shell);
-  assert.ok(read("Dockerfile").includes(shell[1] + "/*/chrome-headless-shell"));
+  assert.ok(publicBuild.includes(shell[1] + "/*/chrome-headless-shell"));
   for (const entry of ["entry-production.mjs", "fixture/entry-fixture.mjs"]) {
     assert.ok(read(`${S5}/${entry}`).includes(`const BROWSER = "${shell[0].split("=")[1]}";`), entry);
   }
   const root = JSON.parse(read("package-lock.json")).packages;
-  const filename = `package-lock-${root["node_modules/playwright"].version}.json`;
+  const version = root["node_modules/playwright"].version;
+  const filename = `package-lock-${version}.json`;
+  assert.ok(dockerfile.includes(`COPY steps/package-${version}.json ./package.json`));
   assert.ok(dockerfile.includes(`COPY steps/${filename} ./package-lock.json`));
   const lock = JSON.parse(read(`${S5}/steps/${filename}`)).packages;
+  const manifest = JSON.parse(read(`${S5}/steps/package-${version}.json`));
+  assert.deepEqual(manifest.dependencies, lock[""].dependencies);
+  assert.deepEqual(manifest.devDependencies, lock[""].devDependencies);
+  for (const [name, expected] of Object.entries({ ...manifest.dependencies, ...manifest.devDependencies })) {
+    assert.equal(lock[`node_modules/${name}`].version, expected, name);
+  }
   const names = ["playwright", "playwright-core", "tldts", "tldts-core", "typescript", "undici"];
   assert.deepEqual(Object.keys(lock).filter(Boolean).sort(), names.map((name) => `node_modules/${name}`));
   for (const name of names) {

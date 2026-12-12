@@ -97,6 +97,41 @@ export const SUPERSEDED_R2_NORMALIZATIONS: Readonly<
   Record<ObserverKind, readonly string[]>
 > = Object.freeze({
   "node-playwright": Object.freeze([
+    // The 2027-02 epoch retires tldts@7.5.4. The v1/v2 public writer was
+    // retired in ac24536e. Production ran 3bcce3fb with that change by
+    // 2026-12-03 23:48 UTC (deployment 47229516974, health 47230732489).
+    // Its application TTL caps shares at seven days, so shares from the
+    // retired writer had passed their serving window by December 11.
+    // This is a bound on serving time. No live objects were inspected
+    // and physical deletion is unverified.
+    //
+    // Archive proof at 4dc3831c: with 7.5.4 and 7.6.8, across all 2,114
+    // public text files and the reviewed allowlists and catalogs, every
+    // DNS host retained its registrable domain, public suffix and ICANN
+    // and private flags. No published host or URL redaction changed. The
+    // parser also changed how it treats tokens ending in numbers (e.g.
+    // version strings). None of the differing tokens had a recognized
+    // suffix under either engine.
+    //
+    // No exception to orphan shares is granted. Any deployment still
+    // serving legacy shares must check and remediate them first. The raw
+    // trie adds 173 rules, including 13 wildcards, and removes nine.
+    // The current sanitizer still checks every redaction-v4 report.
+    // A stored request, frame, cookie or script host can fail closed:
+    // - an added suffix itself (me.bw, usercontent.me), or a direct
+    //   child of a new wildcard (api.hercules.cloud), loses its boundary;
+    // - every host under the removed xihuan TLD loses its boundary;
+    // - a tenant under a removed private suffix (alice.leapcell.app)
+    //   can now be generalized unless its label is allowlisted.
+    // The requested and observed subjects also store the old registrable
+    // domain. They can fail when that domain becomes a suffix or gets
+    // generalized, even if the origin still reads. A request or CNAME
+    // Shields tracker requires its domain and entity to match the domain
+    // recomputed from the stored host, even for allowlisted labels.
+    // In 1,917 synthetic probes across changed rules and their parents,
+    // the reader and planner rejected 263/1,917 prior request fixed points,
+    // 1,627/1,846 subjects and 1,690/1,857 trackers in each position.
+    "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.5.4+node-evidence-policy-v1+r2-http-status-compat-v1",
     // Retired by the 2027-01 toolchain epoch, which moved the public-suffix
     // engine to tldts@7.5.4 under the same policy digest. This is the
     // recorded owner exception in the docblock above, not a widening: it
@@ -597,6 +632,9 @@ export const SUPERSEDED_R2_NORMALIZATIONS: Readonly<
     "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v3:6c78c05523e1f16c88264d0144af33587bd6dc11e04d337a6af2d58190639266+tldts@7.4.9+node-evidence-policy-v1+r2-http-status-compat-v1"
   ]),
   "pagegraph-import": Object.freeze([
+    // The 2027-02 epoch retires the same archived engine as the Node row
+    // above. PageGraph stores hosts and subjects without Shields matches.
+    "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.5.4+pagegraph-request-evidence-v1+r2-http-status-compat-v1",
     // Retired by the 2027-01 toolchain epoch's move to tldts@7.5.4; see the
     // node-playwright entry. A PageGraph import records requests and a
     // subject and no Shields-list match (its rows carry no ad-block

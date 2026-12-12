@@ -10,7 +10,7 @@ import {
   WORKER_READING_SURFACE,
   fingerprintWorkerScope
 } from "./fingerprint-worker-scope";
-import { NODE_SCANNER_METHODOLOGY_VERSION } from "./legacy-methodology";
+import { NODE_PLAYWRIGHT_VERSION, NODE_SCANNER_METHODOLOGY_VERSION } from "./legacy-methodology";
 import { DETECTOR_VERSIONS } from "./measurement-kernel";
 import type { DetectorLedgerView } from "./scan-report-views";
 
@@ -102,8 +102,9 @@ test("an unreviewed token fails closed", () => {
   for (const token of [
     `${current}+x`,
     current.replace(`+${WORKER_READING_SURFACE}`, "+fingerprint-surface-v20"),
-    current.replace("1.65.1", "1.99.0")
+    current.replace(`playwright-${NODE_PLAYWRIGHT_VERSION}`, "playwright-1.99.0")
   ]) {
+    assert.notEqual(token, current, "the mutation must change the reviewed methodology");
     assert.equal(fingerprintWorkerScope(v1Run(withToken(token))), "unknown", `unreviewed token ${token}: unknown`);
   }
 });

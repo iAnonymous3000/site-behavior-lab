@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { AdblockEngineStatus } from "./adblock-engine";
+import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
 import {
   parseNativeShieldsCliArgs,
   prepareDedicatedProfileDirectory
@@ -28,8 +29,8 @@ const COMMIT = "b".repeat(40);
 const ACTIVE_ENGINE: AdblockEngineStatus = {
   active: true,
   engine: "loaded",
-  version: "adblock-rust-0.13.5",
-  engineVersion: "adblock-rust-0.13.5",
+  version: NODE_ADBLOCK_ENGINE_VERSION,
+  engineVersion: NODE_ADBLOCK_ENGINE_VERSION,
   source: "Brave default ad-block lists",
   lists: 31,
   fetchedAt: NOW,

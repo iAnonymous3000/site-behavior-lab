@@ -16,21 +16,19 @@ type Pins = {
   rust: { channel: string; rustcCommit: string; target: string; components: Record<string, Record<string, string> | string> };
   wasmBindgenCli: { version: string; walrus: string; crate: { url: string; sha256: string; directory: string }; arguments: string[] };
   binaryen: { version: string; reports: string; arguments: string[]; assets: Record<string, { url: string; directory: string; files: Record<string, string> }> };
-  recordedForm: { recordingHost: string; cargoHome: { bytes: number; sha256: string }; targetCrateMetadata: Record<string, string> };
+  recordedForm: { recordingHost: string; cargoHome: { name: string }; targetCrateMetadata: Record<string, string> };
 };
 
 type Helpers = {
-  PINS_PATH: string;
   OUTPUT_FILES: string[];
   readPins(root?: string): Pins;
-  recordedCargoHome(module: Buffer, pin: { bytes: number; sha256: string }): string;
-  cargoHomeName(pin: { bytes?: number; sha256?: string; name?: unknown }, readModule: () => Buffer): string;
+  cargoHomeName(pin: { name?: unknown }): string;
   wrapperScript(pins: Pins, log: string, options?: { record?: boolean }): string;
   assertWrapperLog(lines: string[], pins: Pins, host: string): void;
   archiveHash(manifest: string, component: string, platform: string): string | null;
   assertArchives(pins: Pins, manifest: string, host: string, whose: string): void;
   assertArchiveEntries(entries: string[], directory: string): void;
-  assertNoHostPath(name: string, bytes: Buffer, hostPaths: string[], recordedHome: string): void;
+  assertNoHostPath(name: string, bytes: Buffer, hostPaths: string[]): void;
 };
 
 const root = process.cwd();
@@ -67,7 +65,7 @@ test("the build pins restate the toolchain the contract and the lock file record
   assert.equal(pins.wasmBindgenCli.version, contract.requiredBuild.wasmBindgenCli);
   assert.equal(pins.wasmBindgenCli.walrus, contract.requiredBuild.walrus);
   assert.equal(pins.binaryen.version, contract.requiredBuild.wasmOpt);
-  assert.deepEqual(pins.wasmBindgenCli.arguments, ["--typescript", "--target", contract.requiredBuild.wasmPackTarget]);
+  assert.deepEqual(pins.wasmBindgenCli.arguments, ["--typescript", "--target", contract.requiredBuild.wasmBindgenTarget]);
   assert.deepEqual(
     OUTPUT_FILES.map((name) => `lib/adblock-wasm/${name}`).sort(),
     contract.outputs.map((entry) => entry.path).sort()
@@ -88,38 +86,13 @@ test("the build pins restate the toolchain the contract and the lock file record
   assert.ok(Object.hasOwn(pins.rust.components, pins.recordedForm.recordingHost));
 });
 
-test("the pins do not spell the cargo home, and the vendored module names exactly the recorded one", async () => {
-  const { readPins, recordedCargoHome, PINS_PATH } = await helpers;
-  const pins = readPins();
-  const home = recordedCargoHome(vendoredModule(), pins.recordedForm.cargoHome);
-  assert.equal(Buffer.byteLength(home), pins.recordedForm.cargoHome.bytes);
-  assert.equal(createHash("sha256").update(home).digest("hex"), pins.recordedForm.cargoHome.sha256);
-  // The name holds a user name. It is in the module's bytes and nowhere in
-  // the text of the pins or of the script.
-  assert.equal(source(PINS_PATH).includes(home), false);
-  assert.equal(source("scripts/adblock-wasm-build.mjs").includes(home), false);
-
-  // Another home of the same length is not the recorded one.
-  const other = Buffer.from(vendoredModule().toString("latin1").split(home).join(`${home.slice(0, -8)}X/.cargo`), "latin1");
-  assert.throws(() => recordedCargoHome(other, pins.recordedForm.cargoHome), /not the one the pins record/);
-  // Two homes in one module cannot both be remapped to.
-  const two = Buffer.concat([vendoredModule(), Buffer.from("/home/someone/.cargo/registry/src/x", "latin1")]);
-  assert.throws(() => recordedCargoHome(two, pins.recordedForm.cargoHome), /must name one cargo home; it names 2/);
-  assert.throws(() => recordedCargoHome(Buffer.from("no path here"), pins.recordedForm.cargoHome), /it names 0/);
-});
-
-test("a cargo home written in the pins must be a name under /sbl/, never a home", async () => {
-  const { readPins, cargoHomeName, recordedCargoHome } = await helpers;
-  const pin = readPins().recordedForm.cargoHome;
-  // Today the pins write no name, so it comes from the module.
-  assert.equal(Object.hasOwn(pin, "name"), false);
-  assert.equal(cargoHomeName(pin, vendoredModule), recordedCargoHome(vendoredModule(), pin));
-  const unread = (): Buffer => {
-    throw new Error("a written name must not need the module");
-  };
-  assert.equal(cargoHomeName({ name: "/sbl/cargo-home" }, unread), "/sbl/cargo-home");
-  for (const name of ["/Users/someone/.cargo", "/home/someone/.cargo", "/sbl/", "/sbl/a/b", "sbl/cargo-home", "", null, 7]) {
-    assert.throws(() => cargoHomeName({ name }, unread), /must be \/sbl\/<name>/, String(name));
+test("the build requires a neutral Cargo home and the vendored module uses it", async () => {
+  const { readPins, cargoHomeName } = await helpers;
+  const home = cargoHomeName(readPins().recordedForm.cargoHome);
+  assert.equal(home, "/sbl/cargo-home");
+  assert.ok(vendoredModule().includes(`${home}/registry/`));
+  for (const name of [undefined, "/Users/someone/.cargo", "/home/someone/.cargo", "/sbl/", "/sbl/a/b", "sbl/cargo-home", "", null, 7]) {
+    assert.throws(() => cargoHomeName({ name }), /must be \/sbl\/cargo-home/, String(name));
   }
 });
 
@@ -214,26 +187,23 @@ test("the wrapper log must show every recorded crate once, and cargo's own value
   assert.throws(() => assertWrapperLog([`${crates[0]} abc 2`, ...own.slice(1)], pins, elsewhere), /exactly once/);
 });
 
-test("an output may name the recorded cargo home and no other path of a host", async () => {
+test("an output may name the neutral Cargo prefix and no host paths", async () => {
   const { assertNoHostPath } = await helpers;
-  const recorded = "/Users/first/.cargo";
   const module = (text: string): Buffer => Buffer.from(`\0asm${text}\0`, "latin1");
   const hostPaths = ["/work/checkout/tools/adblock-wasm", "/opt/cargo home", "/opt/rustup/toolchains/x"];
 
-  assertNoHostPath("m", module(`${recorded}/registry/src/index/a-1.0/src/lib.rs\0/rustc/abc/library/core/src/fmt.rs`), hostPaths, recorded);
-  assert.throws(() => assertNoHostPath("m", module("/opt/cargo home/registry/src/a/lib.rs"), hostPaths, recorded), /m names a host path: \/opt\/cargo home/);
-  assert.throws(() => assertNoHostPath("m", module("/Users/second/.cargo/registry/src/a/lib.rs"), hostPaths, recorded), /looks like a host's/);
-  assert.throws(() => assertNoHostPath("m", module("/Users/first/project/src/lib.rs"), hostPaths, recorded), /looks like a host's/);
-  assert.throws(() => assertNoHostPath("m", module("/home/runner/work/x"), hostPaths, recorded), /looks like a host's/);
-  // The recorded home's owner is itself a host path where it is this host's.
-  assert.throws(() => assertNoHostPath("m", module("/Users/first/elsewhere"), ["/Users/first"], recorded), /names a host path: \/Users\/first/);
+  assertNoHostPath("m", module(`/sbl/cargo-home/registry/src/index/a-1.0/src/lib.rs\0/rustc/abc/library/core/src/fmt.rs`), hostPaths);
+  assert.throws(() => assertNoHostPath("m", module("/opt/cargo home/registry/src/a/lib.rs"), hostPaths), /m names a host path: \/opt\/cargo home/);
+  assert.throws(() => assertNoHostPath("m", module("/Users/second/.cargo/registry/src/a/lib.rs"), hostPaths), /looks like a host's/);
+  assert.throws(() => assertNoHostPath("m", module("/Users/first/project/src/lib.rs"), hostPaths), /looks like a host's/);
+  assert.throws(() => assertNoHostPath("m", module("/home/runner/work/x"), hostPaths), /looks like a host's/);
+  assert.throws(() => assertNoHostPath("m", module("/Users/first/elsewhere"), ["/Users/first"]), /names a host path: \/Users\/first/);
 });
 
 test("the vendored files pass the same path check the rebuilt ones must", async () => {
-  const { readPins, recordedCargoHome, assertNoHostPath, OUTPUT_FILES } = await helpers;
-  const home = recordedCargoHome(vendoredModule(), readPins().recordedForm.cargoHome);
+  const { assertNoHostPath, OUTPUT_FILES } = await helpers;
   for (const name of OUTPUT_FILES) {
-    assertNoHostPath(name, readFileSync(path.join(root, "lib/adblock-wasm", name)), [], home);
+    assertNoHostPath(name, readFileSync(path.join(root, "lib/adblock-wasm", name)), []);
   }
 });
 

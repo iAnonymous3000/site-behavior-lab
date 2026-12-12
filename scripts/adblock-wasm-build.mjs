@@ -36,13 +36,8 @@
 // What keeps the bytes fixed:
 // - cargo runs with --locked, so every crate is the one Cargo.lock names,
 //   and cargo itself checks each download against the lock's checksum;
-// - the cargo home is remapped to the one name the vendored module already
-//   carries, which is the cargo home of the host that built it first. The
-//   pins give that name by length and sha256 only, and the build reads the
-//   text from the vendored module (see `recordedCargoHome`). The module
-//   therefore still names that directory, on every host;
-// - the crate directory and the rustup toolchain are remapped to fixed
-//   names. Neither was seen in the output; the flags keep it so;
+// - the workspace, Cargo home and compiler sysroot are remapped to
+//   fixed paths under /sbl/. No path comes from the vendored bytes.
 // - every crate compiled for the target gets the `-C metadata` cargo gave it
 //   on the host that built the module first, from the pins, in place of the
 //   value cargo computes, which differs between host platforms (see
@@ -105,41 +100,10 @@ export function readPins(root = ROOT) {
   return JSON.parse(readFileSync(path.join(root, PINS_PATH), "utf8"));
 }
 
-/**
- * The cargo home the vendored module names, read from the module.
- *
- * The module carries the source paths of the crates it was built from, and
- * those begin with the cargo home of the host that built it first. A build
- * on another host gives the same bytes only when its own cargo home is
- * remapped to that name. The name holds a user name, so the pins do not
- * spell it: they give its length and sha256, and the text comes from here.
- * The module must name exactly one such directory, and it must be the
- * pinned one.
- */
-export function recordedCargoHome(module, pin) {
-  const found = new Set(module.toString("latin1").match(/\/(?:Users|home)\/[^/\0]+\/\.cargo(?=\/registry\/)/g) ?? []);
-  if (found.size !== 1) {
-    throw new Error(`the vendored module must name one cargo home; it names ${found.size}`);
-  }
-  const [name] = found;
-  if (Buffer.byteLength(name) !== pin.bytes || sha256(name) !== pin.sha256) {
-    throw new Error("the cargo home the vendored module names is not the one the pins record");
-  }
-  return name;
-}
-
-/**
- * The name every build remaps its cargo home to. While the vendored module
- * is the one built before this script existed, that is the name the module
- * carries (`recordedCargoHome`). A toolchain epoch that rebuilds the module
- * with this script can choose a name that belongs to no host and write it in
- * the pins as `name`; it must sit under /sbl/, like the other remapped
- * names, so that the pins never spell a real home.
- */
-export function cargoHomeName(pin, readModule) {
-  if (pin.name === undefined) return recordedCargoHome(readModule(), pin);
-  if (typeof pin.name !== "string" || !/^\/sbl\/[a-z0-9-]+$/.test(pin.name)) {
-    throw new Error("a cargo home name written in the pins must be /sbl/<name>");
+/** Keep the Cargo path independent of the host and of any prior WASM. */
+export function cargoHomeName(pin) {
+  if (pin?.name !== "/sbl/cargo-home") {
+    throw new Error("the pinned Cargo home must be /sbl/cargo-home");
   }
   return pin.name;
 }
@@ -437,16 +401,16 @@ function installTools(pins, into) {
  * One clean build: cargo, wasm-bindgen, wasm-opt. `cargoHome`, when given,
  * is the cargo home for this build; otherwise it is the machine's.
  */
-function cleanBuild(pins, { workspace, targetDirectory, cargoHome, toolsDirectory, recordedHome }) {
+function cleanBuild(pins, { workspace, targetDirectory, cargoHome, toolsDirectory }) {
   const tools = toolchain(pins);
   const programs = checkTools(pins, toolsDirectory, tools.host);
-  const { cargoHomeReal, wrapperLog } = compile(pins, tools, { workspace, targetDirectory, cargoHome, recordedHome });
+  const { cargoHomeReal, wrapperLog } = compile(pins, tools, { workspace, targetDirectory, cargoHome });
   assertWrapperLog(readFileSync(wrapperLog, "utf8").split("\n").filter(Boolean), pins, tools.host);
   return pack(pins, tools, programs, { workspace, targetDirectory, cargoHomeReal });
 }
 
 /** The cargo step of a build. With `record`, cargo's own `-C metadata` is kept and logged. */
-function compile(pins, tools, { workspace, targetDirectory, cargoHome, recordedHome, record = false }) {
+function compile(pins, tools, { workspace, targetDirectory, cargoHome, record = false }) {
   // cargo creates its home on first use; make it now so its real path can
   // be remapped even on a machine that has never run cargo.
   const cargoHomeGiven = cargoHome ?? process.env.CARGO_HOME ?? path.join(os.homedir(), ".cargo");
@@ -456,7 +420,7 @@ function compile(pins, tools, { workspace, targetDirectory, cargoHome, recordedH
   // last: if one of these ever sat inside another, the inner one would win.
   const remaps = [
     [realpathSync(workspace), "/sbl/adblock-wasm"],
-    [cargoHomeReal, recordedHome],
+    [cargoHomeReal, cargoHomeName(pins.recordedForm.cargoHome)],
     [realpathSync(tools.sysroot), "/sbl/rust-sysroot"]
   ].sort((a, b) => a[0].length - b[0].length);
   const wrapperDirectory = `${targetDirectory}-rustc-wrapper`;
@@ -505,13 +469,9 @@ function pack(pins, tools, programs, { workspace, targetDirectory, cargoHomeReal
   };
 }
 
-/**
- * A trace of the building machine in an output file is a failure. The one
- * directory the output is allowed to name is the recorded cargo home, which
- * every host's own is remapped to; it is taken out before looking.
- */
-export function assertNoHostPath(name, bytes, hostPaths, recordedHome) {
-  const text = bytes.toString("latin1").split(recordedHome).join("");
+/** Reject both actual build paths and conventional paths to other hosts' files. */
+export function assertNoHostPath(name, bytes, hostPaths) {
+  const text = bytes.toString("latin1");
   for (const hostPath of hostPaths) {
     if (text.includes(hostPath)) throw new Error(`${name} names a host path: ${hostPath}`);
   }
@@ -519,8 +479,8 @@ export function assertNoHostPath(name, bytes, hostPaths, recordedHome) {
   if (leak) throw new Error(`${name} names a path that looks like a host's: ${leak[0]}`);
 }
 
-function assertBuildNamesNoHost(built, recordedHome) {
-  for (const [name, bytes] of built.files) assertNoHostPath(name, bytes, built.hostPaths, recordedHome);
+function assertBuildNamesNoHost(built) {
+  for (const [name, bytes] of built.files) assertNoHostPath(name, bytes, built.hostPaths);
 }
 
 function copyWorkspace(into) {
@@ -536,27 +496,23 @@ function keep(built, directory) {
 
 function verify(pins, toolsDirectory, keepAt) {
   const vendored = new Map(OUTPUT_FILES.map((name) => [name, readFileSync(path.join(VENDORED, name))]));
-  const recordedHome = cargoHomeName(pins.recordedForm.cargoHome, () => vendored.get(MODULE_FILE));
   const contract = JSON.parse(readFileSync(path.join(ROOT, CONTRACT_PATH), "utf8"));
   return withScratch((scratch) => {
     const started = Date.now();
-    const first = cleanBuild(pins, { workspace: WORKSPACE, targetDirectory: path.join(scratch, "first-target"), toolsDirectory, recordedHome });
+    const first = cleanBuild(pins, { workspace: WORKSPACE, targetDirectory: path.join(scratch, "first-target"), toolsDirectory });
     const firstSeconds = (Date.now() - started) / 1000;
     // The second build sees a different crate path, deeper and with a space
     // in it, a different target directory, and a cargo home that is new and
-    // empty, so cargo fetches every crate again and the remap of the cargo
-    // home is exercised even on the host whose own cargo home is the
-    // recorded one.
+    // empty, so cargo fetches every crate again under a different path.
     const second = cleanBuild(pins, {
       workspace: copyWorkspace(path.join(scratch, "a second place", "nested", "adblock-wasm-copy")),
       targetDirectory: path.join(scratch, "second-target"),
       cargoHome: path.join(scratch, "a second cargo home"),
-      toolsDirectory,
-      recordedHome
+      toolsDirectory
     });
     const seconds = (Date.now() - started) / 1000;
-    assertBuildNamesNoHost(first, recordedHome);
-    assertBuildNamesNoHost(second, recordedHome);
+    assertBuildNamesNoHost(first);
+    assertBuildNamesNoHost(second);
     if (keepAt) keep(first, path.resolve(keepAt));
     const lines = [];
     for (const name of OUTPUT_FILES) {
@@ -579,10 +535,9 @@ function verify(pins, toolsDirectory, keepAt) {
 }
 
 function buildOnce(pins, toolsDirectory, out) {
-  const recordedHome = cargoHomeName(pins.recordedForm.cargoHome, () => readFileSync(path.join(VENDORED, MODULE_FILE)));
   return withScratch((scratch) => {
-    const built = cleanBuild(pins, { workspace: WORKSPACE, targetDirectory: path.join(scratch, "target"), toolsDirectory, recordedHome });
-    assertBuildNamesNoHost(built, recordedHome);
+    const built = cleanBuild(pins, { workspace: WORKSPACE, targetDirectory: path.join(scratch, "target"), toolsDirectory });
+    assertBuildNamesNoHost(built);
     keep(built, path.resolve(out));
     for (const [name, bytes] of built.files) console.log(`${sha256(bytes)}  ${path.join(out, name)} (${bytes.length} bytes, ${built.tools.host})`);
   });
@@ -599,7 +554,6 @@ function printMetadata(pins) {
     const { wrapperLog } = compile(pins, tools, {
       workspace: WORKSPACE,
       targetDirectory: path.join(scratch, "target"),
-      recordedHome: "/sbl/cargo-home",
       record: true
     });
     const table = {};

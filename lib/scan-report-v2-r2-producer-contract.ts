@@ -542,14 +542,16 @@ const HISTORICAL_NODE_V20_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04
 const HISTORICAL_NODE_V26_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.4.16+node-evidence-policy-v1+r2-http-status-compat-v1";
 // Exact methodology and normalization of the 2027-01 toolchain producer
 // (adblock-rust 0.13.5, Playwright 1.65.1; the 3a2328d7 policy digest under
-// tldts 7.5.4), taken from the tables at 5dd5ff23 by executing them. Both
-// closed v35 list rows retain these values when a later epoch moves either.
+// tldts 7.5.4), taken from the tables at 5dd5ff23 by executing them. All
+// three v35 list rows and the no-list row retain these values.
 const HISTORICAL_NODE_V35_METHODOLOGY = "shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2+phase-kernel-v2+boundary-state-v1+consent-r2-v5+resource-budget-v2+proxy-traffic-v1+service-worker-block-v1+detector-accountability-v1+service-role-taxonomy-v1+gpc-worker-application-v3+active-probe-v3+auxiliary-context-block-v1+worker-fingerprint-v1";
 const HISTORICAL_NODE_V35_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.5.4+node-evidence-policy-v1+r2-http-status-compat-v1";
 
 export const HISTORICAL_NODE_R2_V4_METHODOLOGIES_BY_NORMALIZATION: Readonly<
   Record<string, readonly string[]>
 > = Object.freeze({
+  // Only v35 paired the 3a2328d7 policy with tldts@7.5.4.
+  [HISTORICAL_NODE_V35_NORMALIZATION]: Object.freeze([HISTORICAL_NODE_V35_METHODOLOGY]),
   // The 3a2328d7 identity under tldts@7.4.16 closed when the 2027-01 toolchain
   // epoch moved the public-suffix engine to tldts@7.5.4. It ran under three
   // methodologies: the v15 methodology (the node-detectors-v21 to v23 rows),
@@ -841,6 +843,15 @@ export const HISTORICAL_R2_LISTS_2026_11_23_ADBLOCK_0_13_5_IDENTITY = Object.fre
   lists: 31,
   fetchedAt: "2026-11-23T17:02:57.016Z",
   manifestDigest: "449e805ffa2c5f7dcf3d29c1a2d0a3639745ac3e53ab81235f53bd2d160a6038",
+  engineVersion: "adblock-rust-0.13.5"
+} satisfies NonNullable<Toolchain["adblock"]>);
+
+/** The v35 snapshot at 4dc3831c. The same lists run under a different engine in v36. */
+export const HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_5_IDENTITY = Object.freeze({
+  source: "Brave default ad-block lists",
+  lists: 31,
+  fetchedAt: "2026-12-12T10:51:01.393Z",
+  manifestDigest: "4ed57f0a7ff1c31d7c276cab1d888f30388a87a8e9eb893a28288ddced6199d5",
   engineVersion: "adblock-rust-0.13.5"
 } satisfies NonNullable<Toolchain["adblock"]>);
 
@@ -2125,9 +2136,8 @@ const HISTORICAL_NODE_V26_FIELDS: NodeTupleFields = Object.freeze({
 
 // Exact node-detectors-v27 producer fields (policy-text-cross-check@14),
 // frozen when the 2027-01 toolchain epoch closed the two v34 rows, taken from
-// the tables at 6d9ec912 by executing them. No detector moved in that epoch,
-// so the active fields still equal these today; the closed rows must not
-// follow them when a later detector epoch moves.
+// the tables at 6d9ec912 by executing them. The v35 rows kept these fields
+// until the 2027-02 epoch moved the policy detector to @15.
 const HISTORICAL_NODE_V27_FIELDS: NodeTupleFields = Object.freeze({
   detectorRegistry: Object.freeze({
     "version": "node-detectors-v27",
@@ -2212,31 +2222,24 @@ function nodeTuple(
   });
 }
 
-// Closed rows retain their exact literals; the 2027-01 toolchain epoch defines
-// v35. It moves the methodology's Playwright component (1.65.0 to 1.65.1, with
-// bundled Chromium 158.0.8127.18 to 159.0.8154.6) and the normalization's
-// public-suffix engine (tldts@7.4.16 to tldts@7.5.4, under the same 3a2328d7
-// policy digest). The detectors, registry, obligations, lists, catalog and
-// every other field are unchanged from v34, whose two live rows, the November
-// 16 list row and the no-list row, are closed below in NODE_R2_PRODUCER_TUPLES.
-// The November 16 and November 23 v35 list rows are closed below. The live
-// list row carries the December 12 lists, and the no-list row is unchanged.
+// The 2027-02 toolchain moves adblock-rust, tldts and the policy detector
+// together. Playwright 1.65.1 and the December 12 list bytes stay fixed.
 const ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT =
-  String(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION) !== HISTORICAL_NODE_V31_METHODOLOGY ||
-  String(NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION) !== HISTORICAL_NODE_V26_NORMALIZATION ||
+  String(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION) !== HISTORICAL_NODE_V35_METHODOLOGY ||
+  String(NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION) !== HISTORICAL_NODE_V35_NORMALIZATION ||
   canonicalJson(ACTIVE_NODE_FIELDS) !== canonicalJson(HISTORICAL_NODE_V27_FIELDS);
 
 const ACTIVE_NODE_TUPLES: readonly NodeR2ProducerTuple[] = ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT
   ? Object.freeze([
       nodeTuple(
-        "node-v35-toolchain-2027-01-active-lists-2026-12-12",
+        "node-v36-toolchain-2027-02-active-lists-2026-12-12",
         NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
         NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
         ACTIVE_NODE_FIELDS,
         NODE_R2_CURRENT_ADBLOCK_IDENTITY
       ),
       nodeTuple(
-        "node-v35-toolchain-2027-01-active-no-adblock",
+        "node-v36-toolchain-2027-02-active-no-adblock",
         NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
         NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
         ACTIVE_NODE_FIELDS,
@@ -2913,12 +2916,8 @@ export const NODE_R2_PRODUCER_TUPLES: readonly NodeR2ProducerTuple[] = Object.fr
     HISTORICAL_NODE_V26_NORMALIZATION, HISTORICAL_NODE_V31_METHODOLOGY,
     HISTORICAL_NODE_V27_FIELDS, null
   ),
-  // The 2027-01 toolchain list row with the November 16 lists, closed to its
-  // exact source identity by the November 23 list adoption: the v35
-  // methodology (adblock-rust 0.13.5, Playwright 1.65.1), the 3a2328d7 policy
-  // digest under tldts 7.5.4, node-detectors-v27 (policy-text-cross-check@14),
-  // whose fields the live ones still equal, and the frozen November 16 lists
-  // under adblock-rust 0.13.5. The v35 no-list row stays live.
+  // v35 used three list snapshots. The 2027-02 toolchain retires the
+  // December 12 and no-list rows together, preserving all four identities.
   nodeTuple("node-v35-toolchain-2027-01-active-lists-2026-11-16",
     HISTORICAL_NODE_V35_NORMALIZATION, HISTORICAL_NODE_V35_METHODOLOGY,
     HISTORICAL_NODE_V27_FIELDS, HISTORICAL_R2_LISTS_2026_11_16_ADBLOCK_0_13_5_IDENTITY
@@ -2926,6 +2925,14 @@ export const NODE_R2_PRODUCER_TUPLES: readonly NodeR2ProducerTuple[] = Object.fr
   nodeTuple("node-v35-toolchain-2027-01-active-lists-2026-11-23",
     HISTORICAL_NODE_V35_NORMALIZATION, HISTORICAL_NODE_V35_METHODOLOGY,
     HISTORICAL_NODE_V27_FIELDS, HISTORICAL_R2_LISTS_2026_11_23_ADBLOCK_0_13_5_IDENTITY
+  ),
+  nodeTuple("node-v35-toolchain-2027-01-active-lists-2026-12-12",
+    HISTORICAL_NODE_V35_NORMALIZATION, HISTORICAL_NODE_V35_METHODOLOGY,
+    HISTORICAL_NODE_V27_FIELDS, HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_5_IDENTITY
+  ),
+  nodeTuple("node-v35-toolchain-2027-01-active-no-adblock",
+    HISTORICAL_NODE_V35_NORMALIZATION, HISTORICAL_NODE_V35_METHODOLOGY,
+    HISTORICAL_NODE_V27_FIELDS, null
   ),
   ...ACTIVE_NODE_TUPLES
 ]);
@@ -3062,7 +3069,12 @@ export const PAGEGRAPH_R2_PRODUCER_TUPLES: readonly PageGraphR2ProducerTuple[] =
     "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.4.16+pagegraph-request-evidence-v1+r2-http-status-compat-v1",
     HISTORICAL_R2_2026_08_TRACKER_CATALOG
   ),
-  pageGraphTuple("pagegraph-v4-tldts754-active", PAGEGRAPH_R2_NORMALIZATION_VERSION, ACTIVE_TRACKER_CATALOG, {
+  // The 2027-02 toolchain changed the public-suffix engine for both observers.
+  pageGraphTuple("pagegraph-v4-tldts754-active",
+    "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.5.4+pagegraph-request-evidence-v1+r2-http-status-compat-v1",
+    HISTORICAL_R2_2026_08_TRACKER_CATALOG
+  ),
+  pageGraphTuple("pagegraph-v4-tldts768-active", PAGEGRAPH_R2_NORMALIZATION_VERSION, ACTIVE_TRACKER_CATALOG, {
     methodologyVersion: PAGEGRAPH_R2_METHODOLOGY_VERSION,
     publicLimits: PAGEGRAPH_R2_PUBLIC_LIMITS,
     detectorRegistry: PAGEGRAPH_REGISTRY,

@@ -1078,18 +1078,120 @@ test("the planner and reader refuse a stored report holding a host the tldts@7.5
   // one under 7.5.4, so the remediation Worker's dry run (which runs this
   // planner) must count each as an issue, and the reader must refuse it. The
   // controls read under both engines.
+  checkStoredSuffixReports({
+    version: "7.4.16",
+    producer: "node-v34-detectors-v27-active-no-adblock",
+    listsProducer: "node-v34-detectors-v27-active-lists-2026-11-16",
+    requests: [
+      // A host equal to an added exact rule, ICANN or private, is now a suffix.
+      ["kawasaki.jp", false],
+      ["abyme.dev", false],
+      // Under an added wildcard the apex and every direct child are suffixes,
+      // whether the child's label was allowlisted or generalized.
+      ["apps.grok.bot", false],
+      ["api.apps.grok.bot", false],
+      ["{label}.apps.grok.bot", false],
+      // Under a removed ICANN TLD no host has a public boundary left.
+      ["api.helsinki", false],
+      // Under a removed private rule a label the older engine kept whole as
+      // part of the registrable domain is now generalized.
+      ["city.aliases121.com", false],
+      ["myapp.aliases121.com", false],
+      // Controls: as REQUEST hosts, a host below an added exact rule (its
+      // stored registrable domain still fails: subject and tracker rows below),
+      // a grandchild of an added wildcard, an allowlisted label under a removed
+      // rule, and a host beside a new exact rule that sits under its
+      // exception, are unchanged.
+      ["api.abyme.dev", true],
+      ["{label}.abyme.dev", true],
+      ["{label}.{label}.apps.grok.bot", true],
+      ["api.aliases121.com", true],
+      ["www.ck", true],
+      ["cdn.tracker-example.com", true]
+    ],
+    subjects: [
+      ["https://kawasaki.jp", "kawasaki.jp", false],
+      ["https://api.abyme.dev", "abyme.dev", false],
+      ["https://{label}.abyme.dev", "abyme.dev", false],
+      ["https://api.helsinki", "api.helsinki", false],
+      ["https://myapp.aliases121.com", "myapp.aliases121.com", false],
+      // Controls: an allowlisted site under a removed rule keeps its stored
+      // key, a site deeper than a direct child of an added wildcard keeps the
+      // registrable domain it stored, and an unchanged site reads.
+      ["https://api.aliases121.com", "api.aliases121.com", true],
+      ["https://{label}.{label}.apps.grok.bot", "grok.bot", true],
+      ["https://{label}.contoso-apps.com", "contoso-apps.com", true]
+    ],
+    trackers: [
+      ["api.abyme.dev", "abyme.dev", false],
+      ["{label}.abyme.dev", "abyme.dev", false],
+      ["api.aliases121.com", "api.aliases121.com", false],
+      ["{label}.{label}.apps.grok.bot", "grok.bot", false],
+      ["api.helsinki", "api.helsinki", false],
+      // Control: an unchanged tracker host keeps its stored domain.
+      ["cdn.tracker-example.com", "tracker-example.com", true]
+    ]
+  });
+});
+
+test("stored tldts@7.5.4 hosts and domain keys are checked independently after the 7.6.8 refresh", () => {
+  // Stored bytes from the differential pass recorded in SUPERSEDED_R2_NORMALIZATIONS.
+  // An allowlisted tenant under a removed private rule can survive as a
+  // request host and a subject, yet lose its Shields match in either position.
+  checkStoredSuffixReports({
+    version: "7.5.4",
+    producer: "node-v35-toolchain-2027-01-active-no-adblock",
+    listsProducer: "node-v35-toolchain-2027-01-active-lists-2026-12-12",
+    requests: [
+      ["me.bw", false],
+      ["usercontent.me", false],
+      ["api.usercontent.me", true],
+      ["api.hercules.cloud", false],
+      ["{label}.{label}.hercules.cloud", true],
+      ["api.xihuan", false],
+      ["alice.leapcell.app", false],
+      ["api.leapcell.app", true],
+      ["cdn.tracker-example.com", true]
+    ],
+    subjects: [
+      ["https://me.bw", "me.bw", false],
+      ["https://api.usercontent.me", "usercontent.me", false],
+      ["https://{label}.{label}.hercules.cloud", "hercules.cloud", false],
+      ["https://api.xihuan", "api.xihuan", false],
+      ["https://alice.leapcell.app", "alice.leapcell.app", false],
+      ["https://api.leapcell.app", "api.leapcell.app", true],
+      ["https://cdn.tracker-example.com", "tracker-example.com", true]
+    ],
+    trackers: [
+      ["api.usercontent.me", "usercontent.me", false],
+      ["{label}.{label}.hercules.cloud", "hercules.cloud", false],
+      ["api.xihuan", "api.xihuan", false],
+      ["api.leapcell.app", "api.leapcell.app", false],
+      ["cdn.tracker-example.com", "tracker-example.com", true]
+    ]
+  });
+});
+
+function checkStoredSuffixReports(cases: {
+  version: string;
+  producer: string;
+  listsProducer: string;
+  requests: Array<[host: string, readable: boolean]>;
+  subjects: Array<[origin: string, domain: string, readable: boolean]>;
+  trackers: Array<[host: string, domain: string, readable: boolean]>;
+}) {
   const retired = SUPERSEDED_R2_NORMALIZATIONS["node-playwright"].find((normalization) =>
     normalization.includes(
-      "public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.4.16+"
+      `public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@${cases.version}+`
     )
   );
   assert.notEqual(retired, undefined);
   const tuple = NODE_R2_PRODUCER_TUPLES.find(
-    (candidate) => candidate.id === "node-v34-detectors-v27-active-no-adblock"
+    (candidate) => candidate.id === cases.producer
   );
   assert.equal(tuple?.normalizationVersion, retired);
   const listsTuple = NODE_R2_PRODUCER_TUPLES.find(
-    (candidate) => candidate.id === "node-v34-detectors-v27-active-lists-2026-11-16"
+    (candidate) => candidate.id === cases.listsProducer
   );
   assert.equal(listsTuple?.normalizationVersion, retired);
 
@@ -1129,7 +1231,7 @@ test("the planner and reader refuse a stored report holding a host the tldts@7.5
       detectors: run.detectors
     });
     // Sanitize under the current engine first, then substitute the bytes the
-    // 7.4.16 engine published, so the substituted field is the only difference.
+    // retired engine published, so the substituted field is the only difference.
     const stored = redactPublicScanReportV2R2(report);
     if (stored.reportType !== "single") throw new Error("fixture invariant");
     substitute(stored.run);
@@ -1143,33 +1245,7 @@ test("the planner and reader refuse a stored report holding a host the tldts@7.5
     return { reportContents: JSON.stringify(stored), sidecarContents: JSON.stringify(sidecar) };
   }
 
-  for (const [domain, readable] of [
-    // A host equal to an added exact rule, ICANN or private, is now a suffix.
-    ["kawasaki.jp", false],
-    ["abyme.dev", false],
-    // Under an added wildcard the apex and every direct child are suffixes,
-    // whether the child's label was allowlisted or generalized.
-    ["apps.grok.bot", false],
-    ["api.apps.grok.bot", false],
-    ["{label}.apps.grok.bot", false],
-    // Under a removed ICANN TLD no host has a public boundary left.
-    ["api.helsinki", false],
-    // Under a removed private rule a label the older engine kept whole as
-    // part of the registrable domain is now generalized.
-    ["city.aliases121.com", false],
-    ["myapp.aliases121.com", false],
-    // Controls: as REQUEST hosts, a host below an added exact rule (its
-    // stored registrable domain still fails: subject and tracker rows below),
-    // a grandchild of an added wildcard, an allowlisted label under a removed
-    // rule, and a host beside a new exact rule that sits under its
-    // exception, are unchanged.
-    ["api.abyme.dev", true],
-    ["{label}.abyme.dev", true],
-    ["{label}.{label}.apps.grok.bot", true],
-    ["api.aliases121.com", true],
-    ["www.ck", true],
-    ["cdn.tracker-example.com", true]
-  ] as const) {
+  for (const [domain, readable] of cases.requests) {
     const { reportContents, sidecarContents } = storedWith((run) => {
       const request = run.evidence.requests.find((entry) => entry.id === 2);
       if (!request) throw new Error("fixture invariant");
@@ -1187,19 +1263,7 @@ test("the planner and reader refuse a stored report holding a host the tldts@7.5
   // TLD has no public boundary left. The sanitizer throws
   // unsafe-subject-identity: the reader reports that as
   // redaction-not-idempotent and the planner as unsupported-report-schema.
-  for (const [origin, registrableDomain, readable] of [
-    ["https://kawasaki.jp", "kawasaki.jp", false],
-    ["https://api.abyme.dev", "abyme.dev", false],
-    ["https://{label}.abyme.dev", "abyme.dev", false],
-    ["https://api.helsinki", "api.helsinki", false],
-    ["https://myapp.aliases121.com", "myapp.aliases121.com", false],
-    // Controls: an allowlisted site under a removed rule keeps its stored
-    // key, a site deeper than a direct child of an added wildcard keeps the
-    // registrable domain it stored, and an unchanged site reads.
-    ["https://api.aliases121.com", "api.aliases121.com", true],
-    ["https://{label}.{label}.apps.grok.bot", "grok.bot", true],
-    ["https://{label}.contoso-apps.com", "contoso-apps.com", true]
-  ] as const) {
+  for (const [origin, registrableDomain, readable] of cases.subjects) {
     const { reportContents, sidecarContents } = storedWith((run) => {
       run.subject.requested = { ...run.subject.requested, origin, registrableDomain };
       run.subject.observed = { ...run.subject.observed, origin, registrableDomain };
@@ -1212,7 +1276,7 @@ test("the planner and reader refuse a stored report holding a host the tldts@7.5
 
   // The domain and entity of a Shields-list match are recomputed on read from
   // the stored host it was matched on, in both positions that store one. These
-  // are the bytes 7.4.16 published for each; under 7.5.4 the recomputed
+  // are the bytes the retired engine published. When the recomputed
   // registrable domain differs, so a request's match publishes as null (the
   // reader and the planner report redaction-not-idempotent) and a cloak's
   // match throws (the planner reports unsupported-report-schema,
@@ -1224,15 +1288,7 @@ test("the planner and reader refuse a stored report holding a host the tldts@7.5
     category: "tracking (Brave Shields list)",
     confidence: "shields-list" as const
   });
-  for (const [host, trackerDomain, readable] of [
-    ["api.abyme.dev", "abyme.dev", false],
-    ["{label}.abyme.dev", "abyme.dev", false],
-    ["api.aliases121.com", "api.aliases121.com", false],
-    ["{label}.{label}.apps.grok.bot", "grok.bot", false],
-    ["api.helsinki", "api.helsinki", false],
-    // Control: an unchanged tracker host keeps its stored domain.
-    ["cdn.tracker-example.com", "tracker-example.com", true]
-  ] as const) {
+  for (const [host, trackerDomain, readable] of cases.trackers) {
     const request = storedWith(
       (run) => {
         const entry = run.evidence.requests.find((candidate) => candidate.id === 2);
@@ -1313,7 +1369,7 @@ test("the planner and reader refuse a stored report holding a host the tldts@7.5
       );
     }
   }
-});
+}
 
 test("a stored share under the identity public-string-policy-v4 retired reads unless it holds a string v4 removes", () => {
   // public-string-policy-v4 is a reviewed narrowing: the retired identity stays

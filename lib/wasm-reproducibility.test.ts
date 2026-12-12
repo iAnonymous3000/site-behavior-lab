@@ -17,6 +17,7 @@ type WasmContract = {
     rustcCommit: boolean;
     wasmBindgenProducerVersion: boolean;
     walrusProducerVersion: boolean;
+    remappedCargoRegistryPath: boolean;
     hostCargoRegistryPath: boolean;
   };
   inputs: FileRecord[];
@@ -49,26 +50,24 @@ test("vendored WASM source and output bytes stay bound to an explicitly blocked 
   assert.deepEqual(contract.requiredBuild, {
     cargoLocked: true,
     target: "wasm32-unknown-unknown",
-    wasmPackTarget: "nodejs",
+    wasmBindgenTarget: "nodejs",
     profile: "release",
     rustc: "1.96.1",
     rustcCommit: "31fca3adb283cc9dfd56b49cdee9a96eb9c96ffd",
     cargo: "1.96.1",
-    wasmPack: "0.14.0",
     wasmBindgenCli: "0.2.130",
     walrus: "0.27.3",
     wasmOpt: "117",
-    pathRemapping: "required-before-activation"
+    pathRemapping: "/sbl/cargo-home"
   });
   assert.deepEqual(contract.activationCriteria, [
-    "pin-and-install-the-declared-rustc-wasm-pack-wasm-bindgen-cli-and-wasm-opt-versions-from-reviewed-sources",
+    "pin-and-install-the-declared-rustc-cargo-wasm-bindgen-cli-and-wasm-opt-versions-from-reviewed-sources",
     "rebuild-with-a-fixed-remapped-source-prefix-and-cargo-locked",
     "prove-two-clean-builds-and-all-four-vendored-output-files-are-byte-identical",
     "replace-this-blocked-contract-with-reviewed-build-provenance-and-enforce-the-rebuild-in-ci"
   ]);
   assert.deepEqual(contract.blockers, [
     "the-rebuild-workflow-is-not-a-required-check",
-    "the-vendored-wasm-names-the-cargo-home-of-the-host-that-built-it-first",
     "the-approved-disclosure-in-release-readiness-is-integrity-only"
   ]);
   // The last blocker names a recorded decision; it must be the one on file.
@@ -87,18 +86,14 @@ test("vendored WASM source and output bytes stay bound to an explicitly blocked 
     rustcCommit: true,
     wasmBindgenProducerVersion: true,
     walrusProducerVersion: true,
-    hostCargoRegistryPath: true
+    remappedCargoRegistryPath: true,
+    hostCargoRegistryPath: false
   });
 });
 
-test("verification refuses a binary that records another walrus, even under a regenerated contract", async (t) => {
-  // The CLI is installed unlocked, so the walrus it links can move with no
-  // checked-in file moving. The hashes follow any rebuilt byte once the
-  // contract is regenerated, and --print regenerates it without checking the
-  // markers, so only the marker stands between a silently different walrus
-  // and a passing verification. Here the vendored binary is copied with its
-  // recorded walrus changed in place, and the contract is regenerated for the
-  // copy, exactly as --print would write it.
+test("regenerating the contract cannot excuse host paths or another walrus version", async (t) => {
+  // --print hashes whatever is present. Verify the independent binary markers
+  // after regenerating the contract for each modified copy.
   const { buildObservedWasmContract, verifyWasmContract, producersProcessedBy } = await helpers;
   const root = mkdtempSync(path.join(tmpdir(), "wasm-walrus-marker-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -110,12 +105,29 @@ test("verification refuses a binary that records another walrus, even under a re
   const contractPath = path.join(root, "tools/adblock-wasm/reproducibility-contract.json");
   const regenerate = (): void => writeFileSync(contractPath, `${JSON.stringify(buildObservedWasmContract(root), null, 2)}\n`);
 
-  // The unchanged copy verifies, so a refusal below is the walrus's alone.
+  // Verify the unchanged copy before modifying one marker at a time.
   regenerate();
   assert.equal(verifyWasmContract(root).observedBinaryMarkers.walrusProducerVersion, true);
 
   const wasmPath = path.join(root, "lib/adblock-wasm/sbl_adblock_wasm_bg.wasm");
   const wasm = readFileSync(wasmPath);
+  const registry = "/sbl/cargo-home/registry/";
+  assert.ok(wasm.includes(registry));
+  const replaceRegistry = (prefix: string) => {
+    assert.equal(prefix.length, registry.length);
+    writeFileSync(wasmPath, Buffer.from(wasm.toString("latin1").replaceAll(registry, prefix), "latin1"));
+    regenerate();
+  };
+  replaceRegistry("/sbl/wrong-home/registry/");
+  assert.throws(() => verifyWasmContract(root), /lost its neutral Cargo registry path/);
+
+  // Leave the neutral prefix present as well to test the negative check.
+  const withHost = Buffer.from(wasm);
+  withHost.write("/home/a/.cargo/registry/", wasm.indexOf(registry), "latin1");
+  writeFileSync(wasmPath, withHost);
+  regenerate();
+  assert.throws(() => verifyWasmContract(root), /contains a host Cargo registry path/);
+
   const recorded = Buffer.concat([Buffer.from([6]), Buffer.from("walrus"), Buffer.from([6]), Buffer.from("0.27.3")]);
   const at = wasm.indexOf(recorded);
   assert.ok(at > 0, "the vendored binary's producers section must record walrus 0.27.3");

@@ -163,6 +163,10 @@ test("the obligation contract keeps every accountability registry epoch active",
     {
       detectorRegistryVersion: "node-detectors-v27",
       detectorRegistryDigest: "2ac1c5c3eefb8acdbb28e13f1142b39d6f2518011c9f72cdde081859aa5d44e0"
+    },
+    {
+      detectorRegistryVersion: "node-detectors-v28",
+      detectorRegistryDigest: "67e4acc9b9b0d7959ee2307ae9a2e031124f37c812ae35912da62ece4fe7f0a4"
     }
   ]);
   assert.equal(
@@ -177,7 +181,7 @@ test("the obligation contract keeps every accountability registry epoch active",
     DETECTOR_OBLIGATION_TARGET_REGISTRIES[2],
     HISTORICAL_WRAPPED_VISIT_DETECTOR_OBLIGATION_TARGET_REGISTRY
   );
-  assert.equal(DETECTOR_OBLIGATION_TARGET_REGISTRIES[24], DETECTOR_OBLIGATION_TARGET_REGISTRY);
+  assert.equal(DETECTOR_OBLIGATION_TARGET_REGISTRIES.at(-1), DETECTOR_OBLIGATION_TARGET_REGISTRY);
   assert.equal(Object.isFrozen(DETECTOR_OBLIGATION_TARGET_REGISTRIES), true);
 });
 
@@ -375,7 +379,7 @@ test("each accountability epoch is held to the obligation contract its registry 
   });
   assert.deepEqual([after.detector, after.status, after.reason], ["fingerprint-heuristics", "partial", "scan-failed"]);
   // Every closed epoch before node-detectors-v12 keeps v1; v12 through v20
-  // are held to v2, and v21 to v3.
+  // are held to v2, and v21 onward to v3.
   assert.deepEqual(
     DETECTOR_OBLIGATION_TARGET_REGISTRIES.map((epoch) => [epoch.detectorRegistryVersion, detectorObligationContractVersion(epoch)]),
     [
@@ -403,7 +407,8 @@ test("each accountability epoch is held to the obligation contract its registry 
       ["node-detectors-v24", "detector-obligations-v3"],
       ["node-detectors-v25", "detector-obligations-v3"],
       ["node-detectors-v26", "detector-obligations-v3"],
-      ["node-detectors-v27", "detector-obligations-v3"]
+      ["node-detectors-v27", "detector-obligations-v3"],
+      ["node-detectors-v28", "detector-obligations-v3"]
     ]
   );
   assert.equal(detectorObligationContractVersion(NODE_V12_EPOCH), "detector-obligations-v2");

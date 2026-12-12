@@ -291,13 +291,13 @@ three checked Rust inputs, the pins of the rebuild described below, and all
 four runtime WASM/JavaScript outputs by byte count and SHA-256. `npm run wasm:verify-reproducibility` fails when any bound
 file or any blocker policy changes without a reviewed contract update.
 
-That check is an integrity contract, not a reproducible-build receipt. The
-current binary identifies rustc 1.96.1 commit
-`31fca3adb283cc9dfd56b49cdee9a96eb9c96ffd` and, in its `producers` section,
-the wasm-bindgen 0.2.130 CLI that processed it (since 0.2.129 the binary no
-longer embeds the wasm-bindgen crate's own source path, which the 0.2.126
-binary carried), but it also embeds Cargo registry paths under the cargo home
-of the host that built the module first.
+The check verifies file integrity. The current binary identifies rustc
+1.96.1 commit `31fca3adb283cc9dfd56b49cdee9a96eb9c96ffd` and names
+wasm-bindgen 0.2.130 and walrus 0.27.3 in its `producers` section. The
+December 12 rebuild of adblock-rust 0.13.7 maps Cargo registry paths to
+`/sbl/cargo-home/registry/`. Verification requires that prefix and rejects
+the host-specific registry paths found in earlier builds.
+
 The vendored files have come from more than one kind of build. The
 wasm-bindgen 0.2.130 rebuild of adblock-rust 0.13.5 (2026-11-10) was made
 with wasm-pack on macOS arm64. It recorded its wasm-pack command and generator
@@ -307,16 +307,14 @@ when `checkDetailed`, `newWithDebug` and `sourceCount` were added; that commit
 does not say how they were built. On 2026-12-07, when `serde_json` moved to
 1.0.157, the module was replaced and the other three files did not change. Its
 commit records that the module came from the pinned rebuild described below,
-and the hosted rebuild gives the same bytes. When wasm-pack builds, it installs the wasm-bindgen CLI with an
-unlocked `cargo install`, so the walrus it links is resolved on the day of the
-install and pinned by nothing checked in. The
-contract declares the walrus the current binary records in its `producers`
-section (0.27.3), and verification fails for a binary that records another.
-Those bytes also depend on wasm-opt. wasm-pack 0.14.0
-downloads binaryen `version_117` from the upstream GitHub release into its
-local tool cache and verifies no checksum; with no cached copy and
-`--mode no-install` it skips wasm-opt and writes different bytes. The cached
-copy on the host that built the 2026-11-10 set (arm64-macos), with which a
+and the hosted rebuild gave the same bytes. On December 12, 2026 the
+pinned rebuild replaced the module with adblock-rust 0.13.7 and `psl`
+2.1.277. The JavaScript and declaration files stayed byte-identical.
+
+Earlier wasm-pack builds could resolve a different walrus when installing
+wasm-bindgen, and could skip wasm-opt when its cache was empty. The pinned
+build checks the CLI build lock and invokes the verified wasm-opt directly.
+The cached copy on the host that built the 2026-11-10 set (arm64-macos), with which a
 rebuild reproduced all four files of that set, has `bin/wasm-opt` SHA-256
 `e541f303219f9b6caa1661daea44510249da278736b7f2e320910051e7bbd4cd` and
 `lib/libbinaryen.dylib` SHA-256
@@ -324,10 +322,9 @@ rebuild reproduced all four files of that set, has `bin/wasm-opt` SHA-256
 checked against the upstream release on 2026-11-12: they are the files inside
 `binaryen-version_117-arm64-macos.tar.gz`, whose SHA-256
 `f2d962ff294b38ea3cfbbae8f6c728089d9375a57bac9a1880eb86779d6d3a84` is the one
-the release page publishes beside it. The contract declares `wasmOpt` 117,
-but the WASM records no wasm-opt marker, so that entry binds the documented
-toolchain, not observed bytes. The toolchain epoch playbook records the
-version and hashes and requires the build log to show wasm-opt ran.
+the release page publishes beside it. The contract declares `wasmOpt` 117.
+The WASM records no wasm-opt marker. Each build checks the executable's
+digest and version before it runs the optimizer.
 
 ### The pinned rebuild
 
@@ -348,16 +345,11 @@ result with the vendored files byte for byte. Its pins are in
   described above. Both name walrus 0.27.3. The prebuilt wasm-bindgen from the project's release page
   is not used: it writes its git commit into the `producers` section, so its
   output differs from the vendored module in that string.
-- Two values taken from the host that built the vendored module first (macOS
-  arm64), without which another host gives other bytes. The first is the
-  name of that host's cargo home, which the module carries in the source
-  paths of its crates: every build remaps its own cargo home to that name.
-  The pins give the name by length and SHA-256 only, and the script reads the
-  text from the vendored module. The second is the `-C metadata` value Cargo
-  gave each of the 49 crates compiled for the target: Cargo computes it from
-  the compiler's host platform among other things, and with Cargo's own
-  values the compiler output on Linux x86-64 differed from the one on macOS
-  arm64.
+- A neutral Cargo home under `/sbl/` and the `-C metadata` values Cargo
+  assigned to the 49 target crates on macOS arm64. Cargo's values depend
+  on the compiler host. Every build applies the recorded table and remaps
+  the workspace, Cargo home and Rust sysroot to fixed paths. Generating
+  new output no longer reads a path from the previous binary.
 
   `node scripts/adblock-wasm-build.mjs metadata` prints the table for the
   host it runs on; on macOS arm64 it prints the pinned one, and every build
@@ -375,6 +367,7 @@ What was observed, and no more:
 | 2026-11-12 | `aarch64-apple-darwin` | macOS 27.2 on Apple silicon, native; rustup 1.29.3 | two clean builds equal the four vendored files of that day |
 | 2026-11-12 | `x86_64-unknown-linux-gnu` | Ubuntu 24.04.5 container, linux/amd64, run by Docker Desktop on an arm64 Mac, so emulated; gcc 13.3.0; rustup 1.29.3; not a GitHub-hosted runner | two clean builds equal the four vendored files of that day |
 | 2026-11-13 to 2026-12-07 (UTC) | `x86_64-unknown-linux-gnu` | GitHub-hosted `ubuntu-24.04` runner, in the `Ad-block Module Rebuild` workflow | each of its four runs on `main` passed: two clean builds equal the four vendored files of that commit |
+| 2026-12-12 | `aarch64-apple-darwin` | macOS arm64, pinned Rust toolchain and freshly compiled wasm-bindgen CLI | two clean builds equal all four vendored files with the neutral Cargo path |
 
 The four files of 2026-11-12 were `sbl_adblock_wasm_bg.wasm`
 `e24f44849c65b429f63a88de371505d8a188fbc27230ace3b093caa0be3d3911`,
@@ -384,12 +377,11 @@ The four files of 2026-11-12 were `sbl_adblock_wasm_bg.wasm`
 `919759b3a73fc490df296a07b1685273e5c2d298c315ab6996480007de246885` and
 `sbl_adblock_wasm_bg.wasm.d.ts`
 `23b08c5df2ecd378a3dae7890f31de2ae90e3db271c3e7653b280a3123bd26b1`. The
-files have been replaced twice since (2026-11-25 and 2026-12-07, above), and
-the contract binds the current four; this page does not repeat their digests.
-The hosted runs on `main` covered each set (run dates in UTC): the 2026-11-12
-set on 2026-11-13, the 2026-11-25 set on 2026-11-26 and 2026-12-04, and the
-2026-12-07 set on 2026-12-07. On 2026-12-07, `metadata` on macOS arm64 printed the pinned
-table. No other host platform has been tried.
+contract records the current four digests. The November and December
+rebuilds described above each apply to their own source revision.
+The hosted runs on `main` through December 7 covered the 2026-11-12 set
+on 2026-11-13, the 2026-11-25 set on 2026-11-26 and 2026-12-04, and the
+2026-12-07 set on 2026-12-07 (UTC).
 
 The `Ad-block Module Rebuild` workflow runs the same three commands on a
 GitHub-hosted runner when a file the build reads changes. Nothing reads that
@@ -397,39 +389,16 @@ workflow's conclusion (it is not a required check, for the reason its file
 gives), so it shows whether the vendored files can be rebuilt and does not
 enforce it.
 
-What the rebuild does not change:
+The contract remains `blocked` with the claim
+`integrity-only-not-reproducible-build`. Two blockers remain. The rebuild
+workflow is optional and the approved `wasmReproducibility` decision in
+`RELEASE_READINESS.json` covers file integrity only. Changing the claim
+requires reviewed provenance, enforcement of the clean rebuild and byte
+comparison in CI, and an owner decision.
 
-- The contract still reads `blocked` with the claim
-  `integrity-only-not-reproducible-build`. That disclosure is an approved
-  decision in `RELEASE_READINESS.json` (`wasmReproducibility`), and moving it
-  is the owner's decision, not a consequence of a build passing. Its
-  `blockers` name three items: the workflow is not a required check, the
-  module names the first build host's cargo home, and the approved disclosure
-  is integrity-only.
-- The module still names the cargo home of the host that built it first, and
-  now every rebuild writes that name on purpose. Removing it changes the
-  vendored bytes, which is a toolchain epoch.
-- The wasm-bindgen program itself is not compared with anything; it differs
-  by host. Its source archive and lock file are pinned, and its output is
-  compared.
-
-Before the contract leaves `blocked`, the list this section has carried still
-applies. Where each item stands:
-
-1. Pins rustc 1.96.1, Cargo 1.96.1, wasm-bindgen CLI 0.2.130, wasm-opt
-   (binaryen `version_117`), and the `wasm32-unknown-unknown` target from
-   independently reviewed sources. The rebuild pins all of them. wasm-pack
-   0.14.0 is not pinned because the rebuild does not run it.
-2. Builds with `Cargo.lock` and fixed path-prefix remapping so host paths
-   cannot enter the output. The rebuild does, to the one recorded name. No
-   source-date policy was needed: builds on different days gave the same
-   bytes.
-3. Produces identical bytes in two clean isolated builds. Observed on the
-   hosts above. On 2026-11-12 the bytes were the vendored ones, so nothing
-   was replaced, and the hosted runs have matched each vendored set since.
-4. Makes CI perform the clean rebuild and byte comparison before the static
-   integrity contract can change from `blocked`. The workflow exists and
-   hosted runners have run it since 2026-11-13; it is not a required check.
+The locally compiled wasm-bindgen executable can differ between hosts.
+The receipt binds the executable used on one host to the checked source
+archive and reviewed build lock. The rebuild compares the four final files.
 
 Legal review is separate, and none has been performed: byte reproducibility does not establish that the
 bundled engine or filter-list corpus satisfies every notice or redistribution

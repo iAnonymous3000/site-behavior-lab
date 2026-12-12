@@ -296,9 +296,8 @@ export function driftRows(pinned, upstream) {
       pinned: pinned.chromium.version,
       upstream: upstream.chromeStable,
       drift: major(pinned.chromium.version) !== major(upstream.chromeStable),
-      // Chrome Stable often moves before a stable Playwright release bundles
-      // the same major. Keep that lag visible without proposing an unpinned
-      // system browser or opening an issue that cannot yet be resolved.
+      // Stable Playwright may ship Chromium ahead of or behind Chrome Stable.
+      // A browser-channel difference by itself never requests a pin change.
       actionable: false,
       action: "Upgrade through a stable Playwright release; do not substitute an unpinned system Chrome binary."
     },
@@ -338,24 +337,25 @@ export function assertPinnedSeccompProfile(playwrightVersion, localProfile, tagg
   }
 }
 
+function rowStatus(row) {
+  if (row.actionable) return "upgrade available";
+  if (!row.component.startsWith("Bundled Chromium")) return "current";
+  if (!row.drift) return "same major";
+  return major(row.pinned) > major(row.upstream) ? "ahead of Chrome Stable" : "waiting on stable Playwright";
+}
+
 export function markdownReport(rows, checkedAt, preload = null) {
   const drifted = rows.filter((row) => row.drift);
   const actionable = rows.filter((row) => row.actionable);
   const table = rows
-    .map(
-      (row) =>
-        `| ${row.component} | \`${row.pinned}\` | \`${row.upstream}\` | ${
-          row.actionable ? "upgrade available" : row.drift ? "waiting on stable Playwright" :
-            row.component.startsWith("Bundled Chromium") ? "same major" : "current"
-        } |`
-    )
+    .map((row) => `| ${row.component} | \`${row.pinned}\` | \`${row.upstream}\` | ${rowStatus(row)} |`)
     .join("\n");
   const actions =
     actionable.length > 0
       ? actionable.map((row) => `- **${row.component}.** ${row.action}`).join("\n")
       : drifted.length === 0
       ? "The package pins match upstream stable releases and the browser matches Chrome Stable by major version."
-      : "All monitored pins match the latest versions available through their supported upgrade paths. The bundled Chromium release may trail Chrome Stable until a newer stable Playwright release is available.";
+      : "All monitored pins match the latest versions available through their supported upgrade paths. Playwright and Chrome Stable ship different Chromium majors.";
 
   return `<!-- site-behavior-lab:measurement-toolchain-drift -->
 # Measurement toolchain drift
@@ -370,7 +370,7 @@ ${preload ? `**Chromium HSTS preload window.** ${preload.message}\n\n` : ""}${ac
 
 The adblock version comes from the exact resolved package in \`tools/adblock-wasm/Cargo.lock\`. The Playwright and tldts npm pins must match exactly across \`package.json\`, \`package-lock.json\`, and the resolved lockfile packages. pdfjs-dist and undici, which read and fetch the policy PDFs the privacy-policy detector cross-checks, are compared at the version \`package-lock.json\` resolves, since \`package.json\` declares pdfjs-dist as a range. The bundled browser comes from the integrity-checked Playwright package and must match \`playwright-core/browsers.json\` at the exact pinned Playwright Git tag. The Docker seccomp profile must likewise match \`utils/docker/seccomp_profile.json\` at that tag. Chrome Stable is the Linux consumer stable channel from Google's VersionHistory API and is compared by major version only.
 
-Only rows marked \`upgrade available\` open or reopen the maintenance issue. Browser-channel lag remains visible here, but is informational until a newer stable Playwright release provides the supported upgrade path.
+Only rows marked \`upgrade available\` open or reopen the maintenance issue. The browser comparison is informational. The scanner takes Chromium upgrades through stable Playwright releases.
 
 Follow the [toolchain epoch playbook](https://github.com/iAnonymous3000/site-behavior-lab/blob/main/docs/toolchain-epoch.md) for the identity review, corpus checks and paired v3 staging visits. This report does not authorize automatic changes.
 `;

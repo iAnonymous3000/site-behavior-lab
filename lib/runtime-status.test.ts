@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
 import { R2_LIST_MAX_HEAD_CANDIDATES } from "./report-store-r2";
 import { runtimeStatus } from "./runtime-status";
 import { isScanRuntimeHealth, shareReportMaxAgeDays, type ScanRuntimeHealth } from "./scan-runtime-health";
@@ -168,16 +169,7 @@ test("runtimeStatus reports degraded status for open local defaults", async () =
       script,
       [
         `const { runtimeStatus } = require(${JSON.stringify(path.join(__dirname, "runtime-status.js"))});`,
-        "runtimeStatus(async () => ({",
-        '  active: true,',
-        '  engine: "loaded",',
-        '  version: "adblock-rust-0.13.5",',
-        '  engineVersion: "adblock-rust-0.13.5",',
-        '  source: "Brave default ad-block lists",',
-        "  lists: 31,",
-        "  fetchedAt: new Date(0).toISOString(),",
-        '  manifestDigest: "a".repeat(64)',
-        "})).then(",
+        `runtimeStatus(async () => (${JSON.stringify(await loadedAdblock())})).then(`,
         "  (status) => process.stdout.write(JSON.stringify(status)),",
         "  (error) => {",
         "    console.error(error);",
@@ -200,8 +192,8 @@ test("runtimeStatus reports degraded status for open local defaults", async () =
     assert.deepEqual(status.checks.adblock, {
       active: true,
       engine: "loaded",
-      version: "adblock-rust-0.13.5",
-      engineVersion: "adblock-rust-0.13.5",
+      version: NODE_ADBLOCK_ENGINE_VERSION,
+      engineVersion: NODE_ADBLOCK_ENGINE_VERSION,
       source: "Brave default ad-block lists",
       lists: 31,
       fetchedAt: new Date(0).toISOString(),
@@ -1157,13 +1149,13 @@ function withoutScannerEnv(): NodeJS.ProcessEnv {
 
 async function loadedAdblock() {
   return {
-    active: true as const,
-    engine: "loaded" as const,
-    version: "adblock-rust-0.13.5" as const,
-    engineVersion: "adblock-rust-0.13.5" as const,
+    active: true,
+    engine: "loaded",
+    version: NODE_ADBLOCK_ENGINE_VERSION,
+    engineVersion: NODE_ADBLOCK_ENGINE_VERSION,
     source: "Brave default ad-block lists",
     lists: 31,
     fetchedAt: new Date(0).toISOString(),
     manifestDigest: "a".repeat(64)
-  };
+  } as const;
 }

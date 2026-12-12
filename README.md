@@ -452,14 +452,17 @@ A v3 report, which is what a live scan produces, records its instrument in
 Chromium and Playwright versions, the `adblock` engine version, the digest of
 the filter-list snapshot (`filterListsDigest`) and the digest of the v3 entity
 catalog in `lib/v3/entity-catalog.ts` (`entityCatalogDigest`), with the egress
-region, locale and timezone of the visit.
+region, locale and timezone of the visit. This checkout pins Playwright
+1.65.1 with Chromium 159.0.8154.6 and Brave's `adblock` 0.13.7. Use the
+versions in each report when comparing visits across builds.
 
 <details>
 <summary>Historical v1/v2 methodology</summary>
 
-Each r2 report records its instrument. The base Node methodology is
-`shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`,
-and the historical Node r2 producer extends it with the phase-kernel, boundary-state,
+Each r2 report records its own instrument. The Node compatibility code in this
+checkout uses the base methodology
+`shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`.
+The r2 producer extends the base with the phase-kernel, boundary-state,
 consent, resource-budget, proxy-traffic, service-worker-block,
 detector-accountability, service-role-taxonomy, GPC worker-application,
 active-probe, auxiliary-context-block, and worker-fingerprint components,

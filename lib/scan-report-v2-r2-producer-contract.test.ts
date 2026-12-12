@@ -67,6 +67,7 @@ import {
   HISTORICAL_R2_LISTS_2026_10_19_ADBLOCK_0_13_5_IDENTITY,
   HISTORICAL_R2_LISTS_2026_11_16_ADBLOCK_0_13_5_IDENTITY,
   HISTORICAL_R2_LISTS_2026_11_23_ADBLOCK_0_13_5_IDENTITY,
+  HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_5_IDENTITY,
   NODE_R2_CURRENT_ADBLOCK_IDENTITY,
   NODE_R2_PRODUCER_TUPLES,
   NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
@@ -89,7 +90,10 @@ import {
 } from "./service-role";
 import type { ScanRunV2R2 } from "./scan-report-v2-r2";
 
-const CURRENT_NODE_LIST_ROW = "node-v35-toolchain-2027-01-active-lists-2026-12-12";
+const V35_DECEMBER_LIST_ROW = "node-v35-toolchain-2027-01-active-lists-2026-12-12";
+const CURRENT_NODE_LIST_ROW = "node-v36-toolchain-2027-02-active-lists-2026-12-12";
+const CURRENT_NODE_BARE_ROW = "node-v36-toolchain-2027-02-active-no-adblock";
+const CURRENT_PAGEGRAPH_ROW = "pagegraph-v4-tldts768-active";
 const V4_PREFIX =
   "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v3:";
 const NODE_SUFFIX = "+tldts@7.4.9+node-evidence-policy-v1+r2-http-status-compat-v1";
@@ -267,7 +271,9 @@ test("Node producer rows are complete, immutable, and individually replayable", 
       "node-v35-toolchain-2027-01-active-lists-2026-11-16",
       "node-v35-toolchain-2027-01-active-lists-2026-11-23",
       "node-v35-toolchain-2027-01-active-lists-2026-12-12",
-      "node-v35-toolchain-2027-01-active-no-adblock"
+      "node-v35-toolchain-2027-01-active-no-adblock",
+      "node-v36-toolchain-2027-02-active-lists-2026-12-12",
+      "node-v36-toolchain-2027-02-active-no-adblock"
   ];
   assert.deepEqual(NODE_R2_PRODUCER_TUPLES.map((tuple) => tuple.id), expectedTupleIds);
   assert.equal(Object.isFrozen(NODE_R2_PRODUCER_TUPLES), true);
@@ -834,6 +840,12 @@ test("every exact PageGraph normalization row replays and mixed tracker identiti
     catalog: serviceRoleTracker,
     mixedVersion: "hand-curated-2026.07"
   });
+  // The public-suffix move to tldts 7.6.8 retires the 7.5.4 row.
+  oracle.push({
+    normalizationVersion: RETIRED_V35_PAGEGRAPH_NORMALIZATION,
+    catalog: serviceRoleTracker,
+    mixedVersion: "hand-curated-2026.07"
+  });
   assert.equal(PAGEGRAPH_R2_PRODUCER_TUPLES.length, oracle.length + 1);
   assert.equal(Object.isFrozen(PAGEGRAPH_R2_PRODUCER_TUPLES), true);
   const activeMethodologySuffix = active.provenance.methodologyVersion.slice(
@@ -867,7 +879,7 @@ test("every exact PageGraph normalization row replays and mixed tracker identiti
 
 test("closed PageGraph epochs are pinned literals that still match the live identity today", () => {
   const closedIds = PAGEGRAPH_R2_PRODUCER_TUPLES.filter(
-    (tuple) => tuple.id !== "pagegraph-v4-tldts754-active"
+    (tuple) => tuple.id !== CURRENT_PAGEGRAPH_ROW
   ).map((tuple) => tuple.id);
   assert.equal(closedIds.length > 0, true);
   // (a) The frozen registry digest is this exact hex, and it is the sha256 of
@@ -919,7 +931,7 @@ test("closed PageGraph epochs are pinned literals that still match the live iden
   );
   // Every closed row names the frozen identity, never the live constants.
   for (const tuple of PAGEGRAPH_R2_PRODUCER_TUPLES) {
-    if (tuple.id === "pagegraph-v4-tldts754-active") continue;
+    if (tuple.id === CURRENT_PAGEGRAPH_ROW) continue;
     assert.deepEqual(
       tuple.detectorRegistry,
       {
@@ -1515,6 +1527,12 @@ const RETIRED_V26_NODE_NORMALIZATION =
 const RETIRED_V26_PAGEGRAPH_NORMALIZATION =
   "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.4.16+pagegraph-request-evidence-v1+r2-http-status-compat-v1";
 
+// The v35 producer only changed the Playwright and suffix versions from v34.
+const RETIRED_V35_NODE_METHODOLOGY = RETIRED_V31_NODE_METHODOLOGY.replace("-playwright-1.65.0+", "-playwright-1.65.1+");
+const RETIRED_V35_NODE_SCANNER_METHODOLOGY = RETIRED_V31_NODE_SCANNER_METHODOLOGY.replace("-playwright-1.65.0+", "-playwright-1.65.1+");
+const RETIRED_V35_NODE_NORMALIZATION = RETIRED_V26_NODE_NORMALIZATION.replace("+tldts@7.4.16+", "+tldts@7.5.4+");
+const RETIRED_V35_PAGEGRAPH_NORMALIZATION = RETIRED_V26_PAGEGRAPH_NORMALIZATION.replace("+tldts@7.4.16+", "+tldts@7.5.4+");
+
 test("closed v14 reports keep their exact identity when v15 moves the methodology, the fingerprint observer and the policy digest", () => {
   const closedLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v14-public-string-policy-v4-active-lists-2026-09-21");
   const closedBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v14-public-string-policy-v4-active-no-adblock");
@@ -1658,7 +1676,7 @@ test("closed v14 reports keep their exact identity when v15 moves the methodolog
   // literal and a catalog copy, never the live one.
   const closedPageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-public-string-policy-v4-active");
   const currentPageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-convert-to-blob-active");
-  const livePageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-tldts754-active");
+  const livePageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_PAGEGRAPH_ROW);
   assert.ok(closedPageGraphRow && currentPageGraphRow && livePageGraphRow);
   assert.equal(closedPageGraphRow.normalizationVersion, retiredPageGraph);
   assert.equal(currentPageGraphRow.normalizationVersion, RETIRED_V15_PAGEGRAPH_NORMALIZATION);
@@ -1903,7 +1921,7 @@ test("closed v15 reports keep their exact identity when v16 moves four detectors
   // constants.
   const closedPageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-convert-to-blob-active");
   const currentPageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-storage-snapshot-active");
-  const livePageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-tldts754-active");
+  const livePageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_PAGEGRAPH_ROW);
   assert.ok(closedPageGraphRow && currentPageGraphRow && livePageGraphRow);
   assert.equal(closedPageGraphRow.normalizationVersion, RETIRED_V15_PAGEGRAPH_NORMALIZATION);
   assert.equal(currentPageGraphRow.normalizationVersion, RETIRED_V16_PAGEGRAPH_NORMALIZATION);
@@ -2082,7 +2100,7 @@ test("closed v16 reports keep their exact identity when v17 moves only the publi
   // the active row follows the live constants.
   const closedPageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-storage-snapshot-active");
   const currentPageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-tldts7416-active");
-  const livePageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-tldts754-active");
+  const livePageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_PAGEGRAPH_ROW);
   assert.ok(closedPageGraphRow && currentPageGraphRow && livePageGraphRow);
   assert.equal(closedPageGraphRow.normalizationVersion, RETIRED_V16_PAGEGRAPH_NORMALIZATION);
   assert.equal(currentPageGraphRow.normalizationVersion, RETIRED_V17_PAGEGRAPH_NORMALIZATION);
@@ -2579,7 +2597,7 @@ test("closed producer rows name frozen literals, never the live identity constan
   assert.ok(nodeStart > 0 && nodeEnd > nodeStart);
   assertNamesNoLiveConstant("the closed Node rows", source.slice(nodeStart, nodeEnd));
   const pageGraphStart = source.indexOf("export const PAGEGRAPH_R2_PRODUCER_TUPLES");
-  const pageGraphEnd = source.indexOf('pageGraphTuple("pagegraph-v4-tldts754-active"', pageGraphStart);
+  const pageGraphEnd = source.indexOf(`pageGraphTuple("${CURRENT_PAGEGRAPH_ROW}"`, pageGraphStart);
   assert.ok(pageGraphStart > 0 && pageGraphEnd > pageGraphStart);
   assertNamesNoLiveConstant("the closed PageGraph rows", source.slice(pageGraphStart, pageGraphEnd));
   // The closed rows reach their identities through these declarations, so each
@@ -3028,7 +3046,7 @@ test("closed v25 reports keep their exact identity when v26 moves the fingerprin
     "5c649d2753113ca76e8f54a683d665b948b4e888d6ce2751a94a58dbc04d6ce4"
   );
   const closedPageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-canvas-evidence-active");
-  const livePageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-tldts754-active");
+  const livePageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_PAGEGRAPH_ROW);
   assert.ok(closedPageGraphRow && livePageGraphRow);
   assert.equal(
     sha256Hex(canonicalJson(closedPageGraphRow)),
@@ -3663,9 +3681,9 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
   const liveLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v31-toolchain-2026-12-active-lists-2026-10-19");
   const liveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v31-toolchain-2026-12-active-no-adblock");
   // node-detectors-v25 has since closed the two v31 rows, so each names its
-  // literals, and the live rows are now v34.
+  // literals independently of the live rows.
   const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
-  const nowLiveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-no-adblock");
+  const nowLiveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_BARE_ROW);
   assert.ok(closedLists && closedBare && liveLists && liveBare && nowLive && nowLiveBare);
   assert.equal(
     sha256Hex(canonicalJson([closedLists, closedBare])),
@@ -3679,7 +3697,7 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
   // obligation, list snapshot or normalization moves.
   // The 2027-01 toolchain epoch has since moved Playwright on to 1.65.1, so
   // the v31 side is named by its literal.
-  assert.equal(NODE_ADBLOCK_ENGINE_VERSION, "adblock-rust-0.13.5");
+  assert.notEqual(NODE_ADBLOCK_ENGINE_VERSION, "adblock-rust-0.13.5");
   assert.notEqual(NODE_PLAYWRIGHT_VERSION, "1.65.0");
   for (const [closed, live] of [[closedLists, liveLists], [closedBare, liveBare]] as const) {
     assert.equal(closed.methodologyVersion, RETIRED_V29_NODE_METHODOLOGY, closed.id);
@@ -3719,11 +3737,11 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
   // them moved. The closed row names the frozen copy with its engine as a
   // literal. node-detectors-v25 has since closed the v31 list row to its own
   // frozen copy under adblock-rust 0.13.5, and the November 16 list adoption
-  // has since moved the live constant's lists past it, under the same engine.
+  // moved the live lists past it. The 2027-02 epoch also changed the engine.
   assert.equal(closedLists.adblockIdentity, HISTORICAL_R2_LISTS_2026_10_19_ADBLOCK_0_13_3_IDENTITY);
   assert.equal(liveLists.adblockIdentity, HISTORICAL_R2_LISTS_2026_10_19_ADBLOCK_0_13_5_IDENTITY);
   assert.notDeepEqual({ ...liveLists.adblockIdentity }, { ...NODE_R2_CURRENT_ADBLOCK_IDENTITY });
-  assert.equal(liveLists.adblockIdentity?.engineVersion, NODE_R2_CURRENT_ADBLOCK_IDENTITY.engineVersion);
+  assert.notEqual(liveLists.adblockIdentity?.engineVersion, NODE_R2_CURRENT_ADBLOCK_IDENTITY.engineVersion);
   assert.equal(closedLists.adblockIdentity?.engineVersion, "adblock-rust-0.13.3");
   assert.equal(liveLists.adblockIdentity?.engineVersion, "adblock-rust-0.13.5");
   assert.deepEqual(
@@ -3738,8 +3756,8 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
   // node-detectors-v25, v26 and v27 kept it, so do the two v32 rows, the three
   // v33 rows (one closed by the November 16 list adoption, two by
   // node-detectors-v27) and the two v34 rows, which the 2027-01 toolchain
-  // epoch closed when it moved the methodology on. Both closed v35 list
-  // rows and the two live v35 rows name the current methodology.
+  // epoch closed when it moved the methodology on. Only the new rows name
+  // the current methodology.
   const rowsNaming = (methodology: string): string[] =>
     NODE_R2_PRODUCER_TUPLES.filter((tuple) => tuple.methodologyVersion === methodology).map((tuple) => tuple.id);
   assert.deepEqual(rowsNaming(RETIRED_V29_NODE_METHODOLOGY), [
@@ -3760,8 +3778,6 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
     "node-v34-detectors-v27-active-no-adblock"
   ]);
   assert.deepEqual(rowsNaming(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION), [
-    "node-v35-toolchain-2027-01-active-lists-2026-11-16",
-    "node-v35-toolchain-2027-01-active-lists-2026-11-23",
     nowLive.id,
     nowLiveBare.id
   ]);
@@ -3844,9 +3860,9 @@ test("closed v31 reports keep their exact identity when v32 moves the fingerprin
   const liveLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v32-detectors-v25-active-lists-2026-10-19");
   const liveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v32-detectors-v25-active-no-adblock");
   // node-detectors-v26 has since closed the two v32 rows, so each names its
-  // literals, and the live rows are now v34.
+  // literals independently of the live rows.
   const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
-  const nowLiveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-no-adblock");
+  const nowLiveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_BARE_ROW);
   assert.ok(closedLists && closedBare && liveLists && liveBare && nowLive && nowLiveBare);
   assert.equal(
     sha256Hex(canonicalJson([closedLists, closedBare])),
@@ -3890,11 +3906,7 @@ test("closed v31 reports keep their exact identity when v32 moves the fingerprin
     assert.doesNotThrow(() => assertR2ProducerContract(runForTuple(closed)), closed.id);
     assert.doesNotThrow(() => assertR2ProducerContract(runForTuple(live)), live.id);
   }
-  // Both list rows run the October 19 lists under adblock-rust 0.13.5: the
-  // closed row names the frozen copy, with its engine as a literal, and so,
-  // since node-detectors-v26 closed it, does the v32 row; the live v34 list
-  // row follows the live constant, which the November 16 list adoption moved
-  // past the October 19 lists.
+  // Both rows preserve the October 19 lists under adblock-rust 0.13.5.
   assert.equal(closedLists.adblockIdentity, HISTORICAL_R2_LISTS_2026_10_19_ADBLOCK_0_13_5_IDENTITY);
   assert.equal(closedLists.adblockIdentity?.engineVersion, "adblock-rust-0.13.5");
   assert.equal(liveLists.adblockIdentity, HISTORICAL_R2_LISTS_2026_10_19_ADBLOCK_0_13_5_IDENTITY);
@@ -3906,7 +3918,7 @@ test("closed v31 reports keep their exact identity when v32 moves the fingerprin
   // The methodology did not move in this epoch: the closed rows name it by a
   // literal, and these four rows, the three closed v33 rows and the two v34
   // rows are the ones that name it. The 2027-01 toolchain epoch has since
-  // moved the live constant on, so the live v35 rows name another.
+  // moved the live constant on.
   assert.equal(closedLists.methodologyVersion, RETIRED_V31_NODE_METHODOLOGY);
   assert.deepEqual(
     NODE_R2_PRODUCER_TUPLES.filter((tuple) => tuple.methodologyVersion === RETIRED_V31_NODE_METHODOLOGY).map((tuple) => tuple.id),
@@ -4237,7 +4249,7 @@ test("closed v34 reports keep their exact identity when v35 moves the Playwright
   const closedBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v34-detectors-v27-active-no-adblock");
   const liveLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-16");
   const liveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-no-adblock");
-  // Both November v35 rows now use frozen literals.
+  // All v35 rows now use frozen literals.
   const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(closedLists && closedBare && liveLists && liveBare && nowLive);
   assert.equal(
@@ -4250,17 +4262,17 @@ test("closed v34 reports keep their exact identity when v35 moves the Playwright
   // normalization in its public-suffix engine; no detector, registry,
   // obligation, list snapshot or catalog moves.
   assert.equal(NODE_PLAYWRIGHT_VERSION, "1.65.1");
-  assert.equal(PUBLIC_SUFFIX_ENGINE_VERSION, "tldts@7.5.4");
+  assert.notEqual(PUBLIC_SUFFIX_ENGINE_VERSION, "tldts@7.5.4");
   for (const [closed, live] of [[closedLists, liveLists], [closedBare, liveBare]] as const) {
     assert.equal(closed.methodologyVersion, RETIRED_V31_NODE_METHODOLOGY, closed.id);
     assert.equal(closed.normalizationVersion, RETIRED_V26_NODE_NORMALIZATION, closed.id);
-    assert.equal(live.methodologyVersion, NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION, live.id);
-    assert.equal(live.normalizationVersion, NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION, live.id);
+    assert.equal(live.methodologyVersion, RETIRED_V35_NODE_METHODOLOGY, live.id);
+    assert.equal(live.normalizationVersion, RETIRED_V35_NODE_NORMALIZATION, live.id);
     assert.equal(closed.methodologyVersion.replace("-playwright-1.65.0+", "-playwright-1.65.1+"), live.methodologyVersion);
     assert.equal(closed.normalizationVersion.replace("+tldts@7.4.16+", "+tldts@7.5.4+"), live.normalizationVersion);
     assert.notEqual(closed.methodologyVersion, live.methodologyVersion);
     assert.notEqual(closed.normalizationVersion, live.normalizationVersion);
-    assert.equal(live.methodologyVersion.startsWith(`${NODE_SCANNER_METHODOLOGY_VERSION}+`), true);
+    assert.equal(live.methodologyVersion.startsWith(`${RETIRED_V35_NODE_SCANNER_METHODOLOGY}+`), true);
     assert.equal(closed.methodologyVersion.startsWith(`${RETIRED_V31_NODE_SCANNER_METHODOLOGY}+`), true);
     for (const field of ["detectorRegistry", "detectorVersions", "detectorStatusContractVersion", "detectorObligations",
       "serviceRoleTaxonomy", "trackerCatalog", "adblockIdentity", "publicLimits", "phaseOmissionContractVersion",
@@ -4271,15 +4283,11 @@ test("closed v34 reports keep their exact identity when v35 moves the Playwright
       version: "node-detectors-v27", digest: "2ac1c5c3eefb8acdbb28e13f1142b39d6f2518011c9f72cdde081859aa5d44e0"
     });
     assert.equal(closed.detectorVersions["privacy-policy"], "policy-text-cross-check@14");
-    // The closed rows hold their own frozen copies, never the live objects.
-    // They equal the live ones in value today, so only these identity checks
-    // tell a closed row that follows the live objects from one that does not.
-    // The closed v35 list row names the same frozen copies as the closed v34
-    // rows, so the closed rows are checked against the live list row.
-    const liveObjects = live === liveLists ? nowLive : live;
+    // Both generations now share the frozen v27 fields.
     for (const field of ["detectorRegistry", "detectorVersions", "detectorObligations", "serviceRoleTaxonomy",
       "trackerCatalog", "publicLimits"] as const) {
-      assert.notEqual(closed[field], liveObjects[field], `${closed.id} ${field} aliases the live object`);
+      assert.notEqual(closed[field], nowLive[field], `${closed.id} ${field} aliases the live object`);
+      assert.notEqual(live[field], nowLive[field], `${live.id} ${field} aliases the live object`);
     }
     assert.doesNotThrow(() => assertR2ProducerContract(runForTuple(closed)), closed.id);
     assert.doesNotThrow(() => assertR2ProducerContract(runForTuple(live)), live.id);
@@ -4293,14 +4301,12 @@ test("closed v34 reports keep their exact identity when v35 moves the Playwright
   assert.notDeepEqual({ ...closedLists.adblockIdentity }, { ...NODE_R2_CURRENT_ADBLOCK_IDENTITY });
   assert.equal(closedBare.adblockIdentity, null);
   assert.equal(liveBare.adblockIdentity, null);
-  // The retired methodology is named by the v31 to v34 rows and by no other,
-  // and the live one by the v35 rows alone. The retired normalization is named
-  // by the v26 to v34 rows and the live one by the same four v35 rows.
+  // The four v35 rows alone used this methodology and normalization.
   const ids = (predicate: (tuple: NodeR2ProducerTuple) => boolean): string[] =>
     NODE_R2_PRODUCER_TUPLES.filter(predicate).map((tuple) => tuple.id);
-  const v35Ids = [liveLists.id, "node-v35-toolchain-2027-01-active-lists-2026-11-23", nowLive.id, liveBare.id];
-  assert.deepEqual(ids((tuple) => tuple.methodologyVersion === NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION), v35Ids);
-  assert.deepEqual(ids((tuple) => tuple.normalizationVersion === NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION), v35Ids);
+  const v35Ids = [liveLists.id, "node-v35-toolchain-2027-01-active-lists-2026-11-23", V35_DECEMBER_LIST_ROW, liveBare.id];
+  assert.deepEqual(ids((tuple) => tuple.methodologyVersion === RETIRED_V35_NODE_METHODOLOGY), v35Ids);
+  assert.deepEqual(ids((tuple) => tuple.normalizationVersion === RETIRED_V35_NODE_NORMALIZATION), v35Ids);
   assert.equal(ids((tuple) => tuple.methodologyVersion === RETIRED_V31_NODE_METHODOLOGY).at(-1), closedBare.id);
   assert.equal(ids((tuple) => tuple.normalizationVersion === RETIRED_V26_NODE_NORMALIZATION).length, 19);
   // The outgoing normalization stays accepted for both observers as the
@@ -4312,12 +4318,13 @@ test("closed v34 reports keep their exact identity when v35 moves the Playwright
     RETIRED_V29_NODE_METHODOLOGY,
     RETIRED_V31_NODE_METHODOLOGY
   ]);
-  // The PageGraph row frozen by this epoch hashes as it did live at 6d9ec912,
-  // names its normalization by a literal and a catalog copy, never the live
-  // catalog object; the new live row follows the live constants.
+  // Both PageGraph generations now use the frozen catalog.
   const frozenPageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-shared-worker-ended-active");
-  const livePageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-tldts754-active");
-  assert.ok(frozenPageGraphRow && livePageGraphRow);
+  const v35PageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "pagegraph-v4-tldts754-active");
+  const livePageGraphRow = PAGEGRAPH_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_PAGEGRAPH_ROW);
+  assert.ok(frozenPageGraphRow && v35PageGraphRow && livePageGraphRow);
+  assert.equal(v35PageGraphRow.normalizationVersion, RETIRED_V35_PAGEGRAPH_NORMALIZATION);
+  assert.equal(frozenPageGraphRow.trackerCatalog, v35PageGraphRow.trackerCatalog);
   assert.equal(sha256Hex(canonicalJson(frozenPageGraphRow)), "d4c563e362f8c7aeef7d84dde107505c51178c8ae6139874c563686f8f7ae8e9");
   assert.equal(frozenPageGraphRow.normalizationVersion, RETIRED_V26_PAGEGRAPH_NORMALIZATION);
   assert.equal(livePageGraphRow.normalizationVersion, PAGEGRAPH_R2_NORMALIZATION_VERSION);
@@ -4370,11 +4377,13 @@ test("closed v34 reports keep their exact identity when v35 moves the Playwright
 // Computed from the complete tables at 6f6cf958, before the December 12
 // adoption. Removing the one new row must recover both tables in order.
 test("the December 12 adoption preserves all 107 prior Node rows and all 23 PageGraph rows", () => {
-  const previous = NODE_R2_PRODUCER_TUPLES.filter((tuple) => tuple.id !== CURRENT_NODE_LIST_ROW);
+  const previous = NODE_R2_PRODUCER_TUPLES.slice(0, 108).filter((tuple) => tuple.id !== V35_DECEMBER_LIST_ROW);
   assert.equal(previous.length, 107);
   assert.equal(sha256Hex(canonicalJson(previous)), "b14a4c7f75eda53fb613358186c33c1e5c54078bea23f161a9551fcc5505121f");
-  assert.equal(PAGEGRAPH_R2_PRODUCER_TUPLES.length, 23);
-  assert.equal(sha256Hex(canonicalJson(PAGEGRAPH_R2_PRODUCER_TUPLES)), "f1dab18b9be7757b66e5e7cc40dc636653d4b537e386b4a0d86711b5c07f1a7a");
+  assert.equal(
+    sha256Hex(canonicalJson(PAGEGRAPH_R2_PRODUCER_TUPLES.slice(0, 23))),
+    "f1dab18b9be7757b66e5e7cc40dc636653d4b537e386b4a0d86711b5c07f1a7a"
+  );
 });
 
 // The November 16 and no-list pins come from 5dd5ff23. The November 23
@@ -4382,9 +4391,10 @@ test("the December 12 adoption preserves all 107 prior Node rows and all 23 Page
 test("v35 reads both November snapshots after the December 12 list adoption", () => {
   const november16 = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-16");
   const november23 = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
-  const adopted = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
+  const adopted = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === V35_DECEMBER_LIST_ROW);
   const bare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-no-adblock");
-  assert.ok(november16 && november23 && adopted && bare);
+  const current = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
+  assert.ok(november16 && november23 && adopted && bare && current);
   assert.equal(sha256Hex(canonicalJson(november16)), "56671383834b8e5693d650c87fd8f40c2c562757b40d2c86a5edd3c9a420a97c");
   assert.equal(sha256Hex(canonicalJson(november23)), "8ee04a5a45828abe8c79c080b24f48566ce6131bbe6b1d70f6970bf397f47da4");
   assert.equal(sha256Hex(canonicalJson(bare)), "0f3fee5155b637c2833bff4377b8616e27c671c54bf8e7979799490938b16b02");
@@ -4399,7 +4409,7 @@ test("v35 reads both November snapshots after the December 12 list adoption", ()
   assert.equal(november16.adblockIdentity, HISTORICAL_R2_LISTS_2026_11_16_ADBLOCK_0_13_5_IDENTITY);
   assert.equal(november23.adblockIdentity, HISTORICAL_R2_LISTS_2026_11_23_ADBLOCK_0_13_5_IDENTITY);
   assert.ok(adopted.adblockIdentity);
-  assert.equal(adopted.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
+  assert.equal(adopted.adblockIdentity, HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_5_IDENTITY);
   assert.equal(adopted.adblockIdentity.fetchedAt, "2026-12-12T10:51:01.393Z");
   assert.equal(adopted.adblockIdentity.manifestDigest, "4ed57f0a7ff1c31d7c276cab1d888f30388a87a8e9eb893a28288ddced6199d5");
   assert.equal(bare.adblockIdentity, null);
@@ -4408,18 +4418,110 @@ test("v35 reads both November snapshots after the December 12 list adoption", ()
     assert.deepEqual(withoutLists(closed), withoutLists(adopted));
     assert.notEqual(adopted.adblockIdentity.manifestDigest, closed.adblockIdentity.manifestDigest);
     assert.equal(adopted.adblockIdentity.engineVersion, closed.adblockIdentity.engineVersion);
-    for (const field of ["detectorRegistry", "detectorVersions", "detectorObligations", "serviceRoleTaxonomy",
-      "trackerCatalog", "publicLimits"] as const) {
-      assert.notEqual(closed[field], adopted[field], `${closed.id} ${field} aliases the live object`);
-    }
     const measuredBefore = runForTuple(adopted);
     measuredBefore.toolchain.adblock = { ...closed.adblockIdentity };
     assert.doesNotThrow(() => assertR2ProducerContract(measuredBefore));
   }
   for (const tuple of [november16, november23, adopted, bare]) {
+    for (const field of ["detectorRegistry", "detectorVersions", "detectorObligations", "serviceRoleTaxonomy",
+      "trackerCatalog", "publicLimits"] as const) {
+      assert.notEqual(tuple[field], current[field], `${tuple.id} ${field} aliases the live object`);
+    }
     assert.doesNotThrow(() => assertR2ProducerContract(runForTuple(tuple)), tuple.id);
   }
   const unknownLists = runForTuple(adopted);
-  unknownLists.toolchain.adblock = { ...NODE_R2_CURRENT_ADBLOCK_IDENTITY, manifestDigest: "0".repeat(64) };
+  unknownLists.toolchain.adblock = { ...adopted.adblockIdentity, manifestDigest: "0".repeat(64) };
   assert.throws(() => assertR2ProducerContract(unknownLists), R2ProducerContractError);
+});
+
+// Full-table hashes from 4dc3831c. The previous list and no-list rows and the
+// PageGraph producer retain the exact wire identities they published.
+test("the 2027-02 toolchain appends two Node producers and one PageGraph producer without rewriting history", () => {
+  const priorNode = NODE_R2_PRODUCER_TUPLES.slice(0, -2);
+  const priorPageGraph = PAGEGRAPH_R2_PRODUCER_TUPLES.slice(0, -1);
+  assert.equal(priorNode.length, 108);
+  assert.equal(priorPageGraph.length, 23);
+  assert.equal(sha256Hex(canonicalJson(priorNode)), "834d0913d032c41b0fb2c6bdaed0e332dde0dc37d1ec44ac3631606f94d6ae39");
+  assert.equal(sha256Hex(canonicalJson(priorPageGraph)), "f1dab18b9be7757b66e5e7cc40dc636653d4b537e386b4a0d86711b5c07f1a7a");
+  assert.deepEqual(HISTORICAL_NODE_R2_V4_METHODOLOGIES_BY_NORMALIZATION[RETIRED_V35_NODE_NORMALIZATION], [
+    RETIRED_V35_NODE_METHODOLOGY
+  ]);
+  assert.ok(SUPERSEDED_R2_NORMALIZATIONS["node-playwright"].includes(RETIRED_V35_NODE_NORMALIZATION));
+  assert.ok(SUPERSEDED_R2_NORMALIZATIONS["pagegraph-import"].includes(RETIRED_V35_PAGEGRAPH_NORMALIZATION));
+
+  const previous = priorPageGraph.at(-1);
+  const current = PAGEGRAPH_R2_PRODUCER_TUPLES.at(-1);
+  assert.ok(previous && current);
+  assert.equal(previous.id, "pagegraph-v4-tldts754-active");
+  assert.equal(previous.normalizationVersion, RETIRED_V35_PAGEGRAPH_NORMALIZATION);
+  assert.deepEqual(current, {
+    ...previous,
+    id: CURRENT_PAGEGRAPH_ROW,
+    normalizationVersion: previous.normalizationVersion.replace("+tldts@7.5.4+", "+tldts@7.6.8+")
+  });
+  assert.notEqual(previous.trackerCatalog, current.trackerCatalog);
+});
+
+test("v36 accepts the complete measurement stack and rejects mixed v35 identities", () => {
+  const [oldLists, oldBare, newLists, newBare] = NODE_R2_PRODUCER_TUPLES.slice(-4);
+  assert.equal(oldLists.id, V35_DECEMBER_LIST_ROW);
+  assert.equal(oldBare.id, "node-v35-toolchain-2027-01-active-no-adblock");
+  assert.equal(newLists.id, CURRENT_NODE_LIST_ROW);
+  assert.equal(newBare.id, CURRENT_NODE_BARE_ROW);
+  assert.equal(NODE_PLAYWRIGHT_VERSION, "1.65.1");
+  assert.equal(NODE_ADBLOCK_ENGINE_VERSION, "adblock-rust-0.13.7");
+  assert.equal(PUBLIC_SUFFIX_ENGINE_VERSION, "tldts@7.6.8");
+  assert.equal(newLists.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
+  assert.equal(newBare.adblockIdentity, null);
+  for (const [before, after] of [[oldLists, newLists], [oldBare, newBare]] as const) {
+    assert.deepEqual(after, {
+      ...before,
+      id: after.id,
+      methodologyVersion: before.methodologyVersion.replace("-adblock-rust-0.13.5-", "-adblock-rust-0.13.7-"),
+      normalizationVersion: before.normalizationVersion.replace("+tldts@7.5.4+", "+tldts@7.6.8+"),
+      detectorRegistry: {
+        version: "node-detectors-v28",
+        digest: "67e4acc9b9b0d7959ee2307ae9a2e031124f37c812ae35912da62ece4fe7f0a4"
+      },
+      detectorVersions: { ...before.detectorVersions, "privacy-policy": "policy-text-cross-check@15" },
+      adblockIdentity: before.adblockIdentity && { ...before.adblockIdentity, engineVersion: "adblock-rust-0.13.7" }
+    });
+    assert.ok(after.methodologyVersion.startsWith(`${NODE_SCANNER_METHODOLOGY_VERSION}+`));
+    const unqualified = runForTuple(after);
+    unqualified.provenance.methodologyVersion = after.methodologyVersion.replace("-playwright-1.65.1+", "-playwright-1.66.0+");
+    assert.throws(() => assertR2ProducerContract(unqualified), R2ProducerContractError, `Playwright 1.66.0 on ${after.id}`);
+    const skipped = runForTuple(after);
+    skipped.provenance.methodologyVersion = after.methodologyVersion.replace("adblock-rust-0.13.7", "adblock-rust-0.13.6");
+    if (skipped.toolchain.adblock) skipped.toolchain.adblock.engineVersion = "adblock-rust-0.13.6";
+    assert.throws(() => assertR2ProducerContract(skipped), R2ProducerContractError, `adblock-rust 0.13.6 on ${after.id}`);
+    // Select each changed component independently. Only the two complete sets
+    // may pass, including when both reports ran without any lists.
+    const swaps: Array<(run: ScanRunV2R2) => void> = [
+      (run) => { run.provenance.methodologyVersion = after.methodologyVersion; },
+      (run) => { run.toolchain.normalizationVersion = after.normalizationVersion; },
+      (run) => { run.provenance.detectorRegistry = { ...after.detectorRegistry }; },
+      (run) => { run.detectors["privacy-policy"].version = after.detectorVersions["privacy-policy"]; }
+    ];
+    const lists = after.adblockIdentity;
+    if (lists) swaps.push((run) => { run.toolchain.adblock = { ...lists }; });
+    const all = (1 << swaps.length) - 1;
+    for (let mask = 0; mask <= all; mask++) {
+      const run = runForTuple(before);
+      swaps.forEach((swap, i) => { if (mask & (1 << i)) swap(run); });
+      if (mask === 0 || mask === all) assert.doesNotThrow(() => assertR2ProducerContract(run));
+      else assert.throws(() => assertR2ProducerContract(run), R2ProducerContractError, `${before.id} mixed fields ${mask}`);
+    }
+  }
+
+  const earlier = runForTuple(oldLists);
+  earlier.runId = "toolchain-v35";
+  earlier.startedAt = "2026-12-12T11:00:00.000Z";
+  const later = runForTuple(newLists);
+  later.runId = "toolchain-v36";
+  later.startedAt = "2026-12-12T12:00:00.000Z";
+  const mixed = evaluateComparabilityR2({ kind: "temporal", pairId: "toolchain-2027-02" }, earlier, later);
+  for (const [family, verdict] of Object.entries(mixed.perMetric)) {
+    assert.equal(verdict.eligible, false, family);
+    assert.ok(verdict.reasons.includes("dependency-version-mismatch:environment"), family);
+  }
 });

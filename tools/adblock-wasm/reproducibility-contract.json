@@ -5,24 +5,22 @@
   "requiredBuild": {
     "cargoLocked": true,
     "target": "wasm32-unknown-unknown",
-    "wasmPackTarget": "nodejs",
+    "wasmBindgenTarget": "nodejs",
     "profile": "release",
     "rustc": "1.96.1",
     "rustcCommit": "31fca3adb283cc9dfd56b49cdee9a96eb9c96ffd",
     "cargo": "1.96.1",
-    "wasmPack": "0.14.0",
     "wasmBindgenCli": "0.2.130",
     "walrus": "0.27.3",
     "wasmOpt": "117",
-    "pathRemapping": "required-before-activation"
+    "pathRemapping": "/sbl/cargo-home"
   },
   "blockers": [
     "the-rebuild-workflow-is-not-a-required-check",
-    "the-vendored-wasm-names-the-cargo-home-of-the-host-that-built-it-first",
     "the-approved-disclosure-in-release-readiness-is-integrity-only"
   ],
   "activationCriteria": [
-    "pin-and-install-the-declared-rustc-wasm-pack-wasm-bindgen-cli-and-wasm-opt-versions-from-reviewed-sources",
+    "pin-and-install-the-declared-rustc-cargo-wasm-bindgen-cli-and-wasm-opt-versions-from-reviewed-sources",
     "rebuild-with-a-fixed-remapped-source-prefix-and-cargo-locked",
     "prove-two-clean-builds-and-all-four-vendored-output-files-are-byte-identical",
     "replace-this-blocked-contract-with-reviewed-build-provenance-and-enforce-the-rebuild-in-ci"
@@ -31,7 +29,8 @@
     "rustcCommit": true,
     "wasmBindgenProducerVersion": true,
     "walrusProducerVersion": true,
-    "hostCargoRegistryPath": true
+    "remappedCargoRegistryPath": true,
+    "hostCargoRegistryPath": false
   },
   "inputs": [
     {
@@ -41,8 +40,8 @@
     },
     {
       "path": "tools/adblock-wasm/Cargo.lock",
-      "bytes": 15594,
-      "sha256": "d19efcdbe57eda8eee51b66344f78a3423892d5ee91a4bbe9ba5d9ce817dcec3"
+      "bytes": 15592,
+      "sha256": "fe2ec1f3308806ee7cc8154147d495abf9578675c34b4850de14eeb3e184b88a"
     },
     {
       "path": "tools/adblock-wasm/src/lib.rs",
@@ -51,8 +50,8 @@
     },
     {
       "path": "tools/adblock-wasm/build-pins.json",
-      "bytes": 7076,
-      "sha256": "5f5771dbfa306a823503ac2024d584a5858cc55af94586fcd7aefeb3f7eda8b6"
+      "bytes": 6739,
+      "sha256": "9e23b349a6e759fe6f038e98b8cd617e6c44d0947d70f853d65ad443debdadcf"
     }
   ],
   "outputs": [
@@ -68,8 +67,8 @@
     },
     {
       "path": "lib/adblock-wasm/sbl_adblock_wasm_bg.wasm",
-      "bytes": 2014955,
-      "sha256": "3991bc4b732f6b4b8da6f9e596d85d76b98413781b8f3b1a220ea34f2901a6fa"
+      "bytes": 2082956,
+      "sha256": "da6acfb653927330d8eef413f74f4fa3b79bdeceb6e8dcfa040a118e55a73156"
     },
     {
       "path": "lib/adblock-wasm/sbl_adblock_wasm_bg.wasm.d.ts",

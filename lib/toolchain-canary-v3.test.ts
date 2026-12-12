@@ -77,9 +77,10 @@ function staging(order: "forward" | "reverse", edits: Edits = {}) {
       saved.leadArm.conditions.gpcEnabled = true;
       saved.provenance.buildCommit = expectedBuild;
       saved.provenance.engineVersions = {
-        chromium: order === "forward" ? "150.0.0.0" : "151.0.0.0",
-        playwright: order === "forward" ? "1.62.0" : "1.62.1",
-        adblockRust: "adblock-rust-0.13.5", filterListsDigest: "d".repeat(64), entityCatalogDigest: "c".repeat(64)
+        chromium: "159.0.8154.6",
+        playwright: "1.65.1",
+        adblockRust: order === "forward" ? "adblock-rust-0.13.5" : "adblock-rust-0.13.7",
+        filterListsDigest: "d".repeat(64), entityCatalogDigest: "c".repeat(64)
       };
       edits.visit?.(saved, urls.length);
       return Response.json({

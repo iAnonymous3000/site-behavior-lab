@@ -34,6 +34,21 @@ API, and a release tag never declares one.
 - The offline investigation preflight flags the historical recorder's
   [dependency advisories](docs/supply-chain-assurance.md#offline-investigation-fixtures).
 
+### Changed
+
+- Updated the measurement engine to adblock-rust 0.13.7 with destination
+  filtering (`$to=`) and embedded suffix data from psl 2.1.277. The
+  rebuilt WebAssembly uses a fixed Cargo path. The 31 filter lists are
+  unchanged.
+- Updated tldts to 7.6.8 in the scanner and offline investigation
+  environment. Historical reports retain their original identities.
+  [Worker timing tests](docs/toolchain-epoch.md#browser-qualification)
+  ruled out Playwright 1.66.0. The scanner retains Playwright 1.65.1
+  with Chromium 159.0.8154.6.
+- Updated undici to 8.14.1 for policy PDF requests. The Node calibration
+  scanner records `policy-text-cross-check@15` and `node-detectors-v28`.
+  The public v3 scanner uses its own policy detector.
+
 ### Fixed
 
 - Narrowed the Brave-list comparison wording on 254 of 1,029 historical

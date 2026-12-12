@@ -374,6 +374,21 @@ test("a reviewed superseded methodology survives the toolchain move that retired
   report.conditions.scannerDisclosure = current.replace(NODE_SCANNER_METHODOLOGY_VERSION, toolchain202701Methodology);
   assert.match(redactScanResultV1(report).report.conditions.scannerDisclosure, /invalid and was removed/);
 
+  // Both engines used Playwright 1.65.1. Only the reviewed combinations survive.
+  const archivedMethodology =
+    "shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2";
+  const archived = current.replace(NODE_SCANNER_METHODOLOGY_VERSION, archivedMethodology);
+  assert.notEqual(archived, current);
+  report.conditions.scannerDisclosure = archived;
+  assert.equal(redactScanResultV1(report).report.conditions.scannerDisclosure, archived);
+  for (const mixed of [
+    archived.replace("Playwright 1.65.1", "Playwright 1.66.0"),
+    archived.replace("adblock-rust-0.13.5", "adblock-rust-0.13.6")
+  ]) {
+    report.conditions.scannerDisclosure = mixed;
+    assert.match(redactScanResultV1(report).report.conditions.scannerDisclosure, /invalid and was removed/);
+  }
+
   // An unreviewed extended identity is still refused: the reviewed list is
   // exact, so a report cannot mint its own methodology tail and publish it.
   report.conditions.scannerDisclosure = current

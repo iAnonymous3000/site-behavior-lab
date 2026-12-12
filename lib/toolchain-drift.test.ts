@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { NODE_ADBLOCK_ENGINE_VERSION, NODE_PLAYWRIGHT_VERSION } from "./legacy-methodology";
 
 type ToolchainDriftHelpers = {
   assertPinnedSeccompProfile(playwrightVersion: string, localProfile: unknown, taggedProfile: unknown): void;
@@ -26,6 +27,8 @@ type ToolchainDriftHelpers = {
     }
   ): Array<{
     component: string;
+    pinned: string;
+    upstream: string;
     drift: boolean;
     actionable: boolean;
     action: string;
@@ -51,6 +54,20 @@ const nativeImport = new Function("specifier", "return import(specifier)") as (
 const helpers = nativeImport(
   pathToFileURL(path.join(process.cwd(), "scripts", "check-toolchain-drift.mjs")).href
 );
+
+test("the README names the measurement versions used for new v3 reports", () => {
+  const readme = readFileSync("README.md", "utf8");
+  const v3 = readme.split("## Measurement identity")[1]?.split("<details>")[0] ?? "";
+  const { browsers } = JSON.parse(readFileSync("node_modules/playwright-core/browsers.json", "utf8")) as {
+    browsers: Array<{ name: string; browserVersion?: string }>;
+  };
+  const chromium = browsers.find((browser) => browser.name === "chromium-headless-shell")?.browserVersion;
+  assert.ok(chromium);
+  const documented = new Set(v3.match(/\b\d+(?:\.\d+){2,}\b/g));
+  for (const version of [NODE_PLAYWRIGHT_VERSION, chromium, NODE_ADBLOCK_ENGINE_VERSION.replace("adblock-rust-", "")]) {
+    assert.ok(documented.has(version), `the v3 measurement description must name ${version}`);
+  }
+});
 
 const reviewedSeccompDigests: Readonly<Record<string, string>> = {
   // microsoft/playwright v1.61.1 utils/docker/seccomp_profile.json
@@ -81,7 +98,7 @@ const reviewedSeccompDigests: Readonly<Record<string, string>> = {
   // byte-identical to the committed profile. Reviewed, not skipped.
   "1.65.1": "cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849",
   // Reviewed at v1.66.0 (3c14ce782706e0a5c474a7034e5eafbd4fe0b7a4).
-  // The candidate's profile matches v1.65.1 byte for byte.
+  // The profile matches v1.65.1 byte for byte.
   "1.66.0": "cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849"
 };
 
@@ -118,56 +135,33 @@ test("Playwright's seccomp profile stays locked to the exact package tag", async
   );
 });
 
-test("browser-channel lag stays visible without opening an unactionable maintenance issue", async () => {
+test("a browser major ahead of or behind Chrome Stable is informational", async () => {
   const { driftRows, markdownReport } = await helpers;
-  const rows = driftRows(
-    {
-      adblock: "0.13.2",
-      playwright: "1.61.1",
-      chromium: { version: "149.0.7827.55" },
-      tldts: "7.4.9",
-      pdfjs: "6.3.289",
-      undici: "8.11.2"
-    },
-    {
-      adblock: "0.13.2",
-      playwright: "1.61.1",
-      chromeStable: "150.0.7871.128",
-      tldts: "7.4.9",
-      pdfjs: "6.3.289",
-      undici: "8.11.2"
-    }
-  );
+  const versions = {
+    adblock: "0.13.7",
+    playwright: "1.66.0",
+    tldts: "7.6.8",
+    pdfjs: "6.5.438",
+    undici: "8.14.1"
+  };
+  for (const [chromeStable, expected, excluded] of [
+    ["159.0.8154.58", "ahead of Chrome Stable", "waiting on stable Playwright"],
+    ["161.0.0.0", "waiting on stable Playwright", "ahead of Chrome Stable"]
+  ]) {
+    const rows = driftRows(
+      { ...versions, chromium: { version: "160.0.8195.19" } },
+      { ...versions, chromeStable }
+    );
+    const chromium = rows.find((row) => row.component.startsWith("Bundled Chromium"));
+    assert.equal(chromium?.drift, true);
+    assert.equal(rows.some((row) => row.actionable), false);
 
-  const chromium = rows.find((row) => row.component.startsWith("Bundled Chromium"));
-  assert.deepEqual(chromium && { drift: chromium.drift, actionable: chromium.actionable }, {
-    drift: true,
-    actionable: false
-  });
-  assert.equal(rows.some((row) => row.actionable), false);
-
-  const reportRows = driftRows(
-    {
-      adblock: "0.13.2",
-      playwright: "1.61.1",
-      chromium: { version: "149.0.7827.55" },
-      tldts: "7.4.9",
-      pdfjs: "6.3.289",
-      undici: "8.11.2"
-    },
-    {
-      adblock: "0.13.2",
-      playwright: "1.61.1",
-      chromeStable: "150.0.7871.128",
-      tldts: "7.4.9",
-      pdfjs: "6.3.289",
-      undici: "8.11.2"
-    }
-  ).map((row) => ({ ...row, pinned: "pinned", upstream: "upstream", action: "upgrade" }));
-  const report = markdownReport(reportRows, "2026-07-21T00:00:00.000Z");
-  assert.match(report, /waiting on stable Playwright/);
-  assert.match(report, /supported upgrade paths/);
-  assert.doesNotMatch(report, /\*\*Bundled Chromium/);
+    const report = markdownReport(rows, "2026-12-12T00:00:00.000Z");
+    assert.ok(report.includes(`| ${expected} |`));
+    assert.ok(!report.includes(excluded));
+    assert.match(report, /supported upgrade paths/);
+    assert.doesNotMatch(report, /\*\*Bundled Chromium/);
+  }
 });
 
 test("supported package upgrades remain actionable", async () => {

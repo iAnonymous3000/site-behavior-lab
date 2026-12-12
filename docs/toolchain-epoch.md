@@ -43,81 +43,89 @@ npm run build:pages
 npm run test:smoke:static
 ```
 
-Record the Rust-side generator versions in the release record, rebuild from a clean Cargo target with the locked Cargo graph, copy the complete generated `sbl_adblock_wasm*` set, regenerate the WASM integrity contract, and commit them together. Then prove the committed copies are reproducible with a second build from a clean target, compared against them before anything is copied. A `cmp` run after `cp` compares a file with itself and always passes, and a rebuild over a warm `tools/adblock-wasm/target` reuses the first compile instead of repeating it.
+### Browser qualification
 
-The generators include wasm-opt, and the vendored bytes depend on it. wasm-pack 0.14.0 runs a `wasm-opt` from `PATH` first, and otherwise the binaryen `version_117` build it downloaded into its tool cache (`$WASM_PACK_CACHE`, by default `~/Library/Caches/.wasm-pack` on macOS and `~/.cache/.wasm-pack` on Linux). `--mode no-install` never downloads: with no cached copy the build logs "Skipping wasm-opt", exits 0, and writes a different, larger `sbl_adblock_wasm_bg.wasm`. So require that no `wasm-opt` is on `PATH` and exactly one cached copy exists, record its version and SHA-256 (on macOS also the `libbinaryen.dylib` it loads), and require the build log to show wasm-opt ran from the cache. wasm-pack chooses wasm-bindgen the same way: a copy on `PATH` only when its version equals the `wasm-bindgen` pin in `tools/adblock-wasm/Cargo.lock`, and otherwise a cached copy, logging "Installing wasm-bindgen...". A `wasm-bindgen --version` on `PATH` is therefore not evidence of the binary the build ran, so require none on `PATH` and record the cached copy. On Apple Silicon macOS, where wasm-pack has no prebuilt wasm-bindgen, that copy is `wasm-bindgen-cargo-install-<version>`; on Intel macOS and Linux wasm-pack tries a prebuilt copy in a hashed `wasm-bindgen-<hash>` directory first, so record that one instead and require exactly one cached wasm-bindgen for the locked version. The commands below are for an Apple Silicon macOS build host; on Linux, also point the cache path at the Linux default and hash only `bin/wasm-opt`.
+Playwright 1.66.0 with Chromium 160.0.8195.19 failed three real worker
+tests on macOS and Linux arm64 on December 12, 2026. A worker blocked
+in `Atomics.wait` exceeded the 500 ms readout bound. Both shared-worker
+cases reported the debugger check only after the main script finished.
+Changing only the browser back to Chromium 159.0.8154.6 restored all three
+checks. Keep Playwright 1.65.1 and its matching base together for now.
 
-The cache holds a wasm-bindgen only for the versions it has already installed. When the epoch moves the `wasm-bindgen` pin in `tools/adblock-wasm/Cargo.lock` (`cargo update -p wasm-bindgen --precise <version>` in `tools/adblock-wasm`), populate the cache before the checks below, or the cached-copy `--version` step fails with no such file. wasm-pack installs the CLI itself, and only in its default mode: one build without `--mode no-install` runs `cargo install wasm-bindgen-cli` at exactly the locked version into `wasm-bindgen-cargo-install-<version>`. That install is unlocked (its log reads "Locking N packages to latest compatible versions"), so the walrus the CLI links, and with it the bytes the CLI emits, are resolved on the day of the install and pinned by nothing checked in; that is why the reproducibility contract proves the CLI and its walrus from the vendored binary's `producers` section. Run that build once from a clean target, keep its log, record the cached binary's SHA-256 and the versions in the `producers` section of the binary it wrote, and discard its output: the copied build is a later `--mode no-install` run from a clean target, checked exactly as below. The 2026-10 epoch populated 0.2.129 this way (walrus 0.27.2), and the 2026-12 epoch 0.2.130 (walrus 0.27.3). When the walrus it prints differs from `WALRUS_VERSION` in `scripts/verify-wasm-reproducibility.mjs`, move that constant and its assertions in `lib/wasm-reproducibility.test.ts` in the same change: verification refuses a binary that records another walrus.
+[Chromium 160](https://github.com/chromium/chromium/blob/160.0.8195.19/third_party/blink/renderer/core/inspector/devtools_session.cc#L47-L72)
+limits which commands can interrupt a running worker. The list omits
+`Runtime.getIsolateId`, `Debugger.enable` and `Debugger.disable`.
+The scanner relies on the order of worker messages and command replies.
+A delayed reply cannot establish when the debugger was disabled.
+
+Before adopting another browser, run the full
+`lib/worker-fingerprint-realm.test.ts` suite on the target platforms.
+Verify both the ordering of queued emissions and the readout of a blocked
+worker, plus the debugger bounds for ordinary and self-named shared
+workers. Keep the drift check reporting newer Playwright releases.
+
+### Rebuild the ad-block engine
+
+Use the [pinned rebuild](./supply-chain-assurance.md#the-pinned-rebuild)
+for both generating and verifying the vendored files. Keep the Brave list
+snapshot fixed. The Rust engine embeds its own public suffix list through
+`addr` and `psl`. Review the `psl` pin together with `tldts` and record each
+version separately. They use different datasets.
+
+Review the changes to `tools/adblock-wasm/Cargo.lock` and
+`tools/adblock-wasm/build-pins.json` before running the build.
+
+- The Rust release, commit, channel manifest and component archive hashes
+  must agree. Obtain the manifest from the pinned upstream URL. rustup
+  rewrites its local copy.
+- The wasm-bindgen CLI must match the library in the lock. Check the crate
+  archive, the original and reviewed build lock hashes, and the walrus
+  version in that lock. Review the Binaryen archive and file digests for
+  each supported platform.
+- Keep the Cargo home mapped to `/sbl/cargo-home` on every host. This keeps
+  user and build directory names out of the module.
+- If the generator versions change, update the corresponding assertions in
+  `scripts/verify-wasm-reproducibility.mjs`,
+  `lib/wasm-reproducibility.test.ts` and `lib/adblock-wasm-build.test.ts`.
+  The binary's `producers` section records wasm-bindgen and walrus. The
+  build checks wasm-opt against the pinned Binaryen release.
+
+Run the following commands from the repository root on the recording host
+named in the pins. Use a fresh directory for the tools and outputs.
 
 ```sh
-test -z "$(command -v wasm-opt)"
-test -z "$(command -v wasm-bindgen)"
-WASM_PACK_CACHE_DIR="${WASM_PACK_CACHE:-$HOME/Library/Caches/.wasm-pack}"
-WASM_BINDGEN_LOCKED="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,"",$3); print $3}' tools/adblock-wasm/Cargo.lock)"
-test ! -e "$WASM_PACK_CACHE_DIR/wasm-bindgen-cargo-install-$WASM_BINDGEN_LOCKED"
-rm -rf tools/adblock-wasm/pkg tools/adblock-wasm/target
-wasm-pack build tools/adblock-wasm --target nodejs --release -- --locked 2> "$EPOCH_EVIDENCE/toolchain-wasm-install.log"
-grep -F 'Installing wasm-bindgen...' "$EPOCH_EVIDENCE/toolchain-wasm-install.log"
-grep -F "Installing wasm-bindgen-cli v$WASM_BINDGEN_LOCKED" "$EPOCH_EVIDENCE/toolchain-wasm-install.log"
-grep -F 'Locking ' "$EPOCH_EVIDENCE/toolchain-wasm-install.log"
-grep -F 'Optimizing wasm binaries with `wasm-opt`' "$EPOCH_EVIDENCE/toolchain-wasm-install.log"
-! grep -F 'found wasm-opt at' "$EPOCH_EVIDENCE/toolchain-wasm-install.log"
-shasum -a 256 "$WASM_PACK_CACHE_DIR/wasm-bindgen-cargo-install-$WASM_BINDGEN_LOCKED/wasm-bindgen"
-node -e 'import("./scripts/verify-wasm-reproducibility.mjs").then((m) => console.log(m.producersProcessedBy(require("node:fs").readFileSync("tools/adblock-wasm/pkg/sbl_adblock_wasm_bg.wasm"))))'
-rm -rf tools/adblock-wasm/pkg tools/adblock-wasm/target
+set -eu
+wasm="$EPOCH_EVIDENCE/wasm"
+mkdir "$wasm"
+node scripts/adblock-wasm-build.mjs toolchain > "$wasm/toolchain.log" 2>&1
+node scripts/adblock-wasm-build.mjs tools --into "$wasm/tools" > "$wasm/tools.log" 2>&1
+node scripts/adblock-wasm-build.mjs metadata > "$wasm/metadata.json" 2> "$wasm/metadata.log"
 ```
 
-The contract binds the SHA-256 of the Cargo inputs and all four outputs, so it moves with any rebuilt byte. `--print` regenerates it from the verifier's constants without checking the binary markers, so if the epoch moves rustc and cargo, wasm-pack, wasm-bindgen or wasm-opt (a wasm-pack move can move wasm-opt, whose binaryen version wasm-pack hardcodes), first update `RUSTC_COMMIT`, `WASM_BINDGEN_VERSION`, `WALRUS_VERSION`, `WASM_OPT_VERSION` and every `requiredBuild` pin in `scripts/verify-wasm-reproducibility.mjs`, including `wasmPack`, `rustc` and `cargo`, together with their assertions in `lib/wasm-reproducibility.test.ts`. Then run:
+Compare `host` with `recordedForm.recordingHost` and copy the entire
+`targetCrateMetadata` table into `recordedForm.targetCrateMetadata` in
+`build-pins.json`. Review the diff. The build checks the table against
+Cargo on the recording host and applies those values on other hosts.
 
 ```sh
-wasm-pack --version
-test -z "$(command -v wasm-opt)"
-test -z "$(command -v wasm-bindgen)"
-WASM_PACK_CACHE_DIR="${WASM_PACK_CACHE:-$HOME/Library/Caches/.wasm-pack}"
-WASM_OPT="$(find "$WASM_PACK_CACHE_DIR" -path '*/wasm-opt-*/bin/wasm-opt' -type f)"
-"$WASM_OPT" --version
-shasum -a 256 "$WASM_OPT" "$(dirname "$WASM_OPT")/../lib/libbinaryen.dylib"
-WASM_BINDGEN_LOCKED="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,"",$3); print $3}' tools/adblock-wasm/Cargo.lock)"
-"$WASM_PACK_CACHE_DIR/wasm-bindgen-cargo-install-$WASM_BINDGEN_LOCKED/wasm-bindgen" --version
-rm -rf tools/adblock-wasm/pkg tools/adblock-wasm/target
-wasm-pack build tools/adblock-wasm --mode no-install --target nodejs --release -- --locked 2> "$EPOCH_EVIDENCE/toolchain-wasm-build.log"
-grep -F 'Compiling sbl-adblock-wasm' "$EPOCH_EVIDENCE/toolchain-wasm-build.log"
-grep -F 'Installing wasm-bindgen...' "$EPOCH_EVIDENCE/toolchain-wasm-build.log"
-grep -F 'Optimizing wasm binaries with `wasm-opt`' "$EPOCH_EVIDENCE/toolchain-wasm-build.log"
-! grep -F 'found wasm-opt at' "$EPOCH_EVIDENCE/toolchain-wasm-build.log"
-cp tools/adblock-wasm/pkg/sbl_adblock_wasm* lib/adblock-wasm/
-node scripts/verify-wasm-reproducibility.mjs --print > tools/adblock-wasm/reproducibility-contract.json
-npm run lists:verify
-```
-
-Review the contract diff and commit the vendored set and the contract together. Then prove them from a clean target without copying:
-
-```sh
-test -z "$(command -v wasm-opt)"
-test -z "$(command -v wasm-bindgen)"
-rm -rf tools/adblock-wasm/pkg tools/adblock-wasm/target
-wasm-pack build tools/adblock-wasm --mode no-install --target nodejs --release -- --locked 2> "$EPOCH_EVIDENCE/toolchain-wasm-rebuild.log"
-grep -F 'Compiling sbl-adblock-wasm' "$EPOCH_EVIDENCE/toolchain-wasm-rebuild.log"
-grep -F 'Installing wasm-bindgen...' "$EPOCH_EVIDENCE/toolchain-wasm-rebuild.log"
-grep -F 'Optimizing wasm binaries with `wasm-opt`' "$EPOCH_EVIDENCE/toolchain-wasm-rebuild.log"
-! grep -F 'found wasm-opt at' "$EPOCH_EVIDENCE/toolchain-wasm-rebuild.log"
-cmp tools/adblock-wasm/pkg/sbl_adblock_wasm.js lib/adblock-wasm/sbl_adblock_wasm.js
-cmp tools/adblock-wasm/pkg/sbl_adblock_wasm.d.ts lib/adblock-wasm/sbl_adblock_wasm.d.ts
-cmp tools/adblock-wasm/pkg/sbl_adblock_wasm_bg.wasm lib/adblock-wasm/sbl_adblock_wasm_bg.wasm
-cmp tools/adblock-wasm/pkg/sbl_adblock_wasm_bg.wasm.d.ts lib/adblock-wasm/sbl_adblock_wasm_bg.wasm.d.ts
-git diff --exit-code HEAD -- lib/adblock-wasm tools/adblock-wasm/reproducibility-contract.json
+node scripts/adblock-wasm-build.mjs build --tools "$wasm/tools" --out "$wasm/output" > "$wasm/build.log" 2>&1
+cp "$wasm"/output/sbl_adblock_wasm* lib/adblock-wasm/
+node scripts/verify-wasm-reproducibility.mjs --print > "$wasm/contract.json"
+cp "$wasm/contract.json" tools/adblock-wasm/reproducibility-contract.json
 npm run wasm:verify-reproducibility
+npm run lists:verify
+node scripts/adblock-wasm-build.mjs verify --tools "$wasm/tools" > "$wasm/verify.log" 2>&1
 ```
 
-The pinned rebuild (`scripts/adblock-wasm-build.mjs`, described under "The pinned rebuild" in [supply-chain assurance](./supply-chain-assurance.md)) is held to the vendored set and to this toolchain, so an epoch that moves either moves `tools/adblock-wasm/build-pins.json` in the same change, or the `Ad-block Module Rebuild` workflow and `lib/adblock-wasm-build.test.ts` fail:
-
-- `rust`: the release, its commit, the channel manifest's size and SHA-256 as `static.rust-lang.org` serves it (rustup's own copy inside the toolchain is rewritten and has another digest), and the archive hashes that manifest lists.
-- `wasmBindgenCli`: the version, the crate archive's size and SHA-256, the SHA-256 of the `Cargo.lock` inside it and the walrus that lock names. Where that walrus differs from the one wasm-pack's unlocked install resolved, the two tools can write different bytes; the rebuild then decides which the epoch vendors.
-- `binaryen`: only when wasm-pack's hardcoded binaryen version moved.
-- `recordedForm.targetCrateMetadata`: `node scripts/adblock-wasm-build.mjs metadata` on the host that builds the vendored set prints the new table.
-- `recordedForm.cargoHome`: the vendored module names the cargo home of the host that built it, and the pins carry that name by length and SHA-256 only. An epoch that takes the vendored set from `node scripts/adblock-wasm-build.mjs build` instead of wasm-pack can write a `name` under `/sbl/` there, and the module then names no host at all. That changes how the vendored set is produced, so it is a decision for the epoch record, not a side effect.
-
-The contract binds `build-pins.json` as an input, so regenerate the contract (`--print`, as above) after the pins move. Then `node scripts/adblock-wasm-build.mjs tools --into <dir>` and `verify --tools <dir>` must pass on the build host before the epoch is proposed.
+The last command builds twice from clean targets. The second build also
+uses another source path and an empty Cargo home. Both builds must match
+all four vendored files and the contract without copying any bytes back.
+Keep the logs and tool receipt with the epoch evidence. After updating both
+Cargo and npm inputs, regenerate the inventory with
+`node scripts/third-party-inventory.mjs` and run
+the build and static gates on the complete candidate. Commit the pins,
+lockfiles, disclosed versions, vendored set, inventory and integrity
+contract together.
 
 Treat any generated artifact, lockfile, disclosed version, Docker pin, or methodology guard that does not move together as a failed epoch.
 
