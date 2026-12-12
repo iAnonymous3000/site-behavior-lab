@@ -7,7 +7,7 @@
     "sha256": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
   },
   "artifacts": {
-    "specs/case-machine/conformance.json": "600178ea594f5a21301c097b79f4a86db8eb85c015c8cee46b3cfe9e4d5e9eef",
-    "specs/worker-hold/conformance.json": "3056b336e390ac04d70516ebf39ad784be8a2d1f7cb57ec7fbf014847fce944e"
+    "specs/case-machine/conformance.json": "c3509bf404fa55ae1d0a31e1a9566122b8d7ce091ec6006ef0d73e7bd64bab14",
+    "specs/worker-hold/conformance.json": "bb238a10faa35962b45f870d7785d409b4578e30e88e7846e2f0b15d37c6e318"
   }
 }

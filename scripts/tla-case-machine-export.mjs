@@ -17,13 +17,12 @@
 // The file names what wrote it: the SHA-256 of this script and of the two modules it imports, of
 // each specification file, of each committed configuration and of the jar. The suite fails when
 // any of those files no longer has the digest the export records, so an edit here needs a new
-// export. The workflow tla-checks.yml runs this script with --check, by schedule and by hand and
-// not on every push; in the unit tests TLC's side is the committed file.
+// export. Run --check locally to reproduce it. The unit tests use the committed file.
 //
 // While it has TLC's lines in hand it also holds the real machine to each of them, state
 // by state: the real step's answer to every event of the alphabet, and the real views, on
 // every state TLC reached. That comparison needs the compiled workspace:
-//   npx tsc -p tsconfig.investigation-test.json
+//   node node_modules/typescript/bin/tsc -p tsconfig.investigation-test.json
 //
 // Usage:
 //   node scripts/tla-case-machine-export.mjs --jar <tla2tools.jar> [--java <java>] [--check [--candidate <file>]] [--plans a,b] [--workers n] [--heap 3g]
@@ -273,7 +272,7 @@ async function main() {
 
   const require = createRequire(join(ROOT, "package.json"));
   const dist = join(ROOT, ".investigation-test-dist", "investigation");
-  if (!existsSync(join(dist, "core", "case-machine.js"))) throw new Error("Compile the workspace first: npx tsc -p tsconfig.investigation-test.json");
+  if (!existsSync(join(dist, "core", "case-machine.js"))) throw new Error("Compile the workspace first: node node_modules/typescript/bin/tsc -p tsconfig.investigation-test.json");
   const machine = require(join(dist, "core", "case-machine.js"));
   const fixture = require(join(dist, "test", "case-fixture.js"));
 

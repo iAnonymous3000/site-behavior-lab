@@ -535,10 +535,9 @@ test("every TypeScript compile runs the TypeScript 7 compiler by path, never the
   const binLink = /\.bin["'`]?\s*,\s*["'`](?:tsc|tsc\.cmd)["'`]|\.bin\/tsc\b/;
   // In code, the shortcut is a child process that starts it: a command string
   // that begins with it, or a package runner given it as an argument, even
-  // when the argument list spans lines. A message that tells a reader to run
-  // `npx tsc` starts nothing, so these never read the text of a message, and
-  // `bare` is not applied to code: it would flag the right compiler, whose
-  // path ends in "bin", "tsc".
+  // when the argument list spans lines. Applying `bare` to code would flag
+  // the right compiler, whose path ends in "bin", "tsc". Check the commands
+  // we print for operators separately below.
   const spawnsShortcut = [
     /\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync)\(\s*["'`](?:(?:npx|npm\s+exec|pnpm\s+exec|yarn)\s+(?:-\S+\s+)*)?tsc(?:\.cmd)?(?=["'`\s])/g,
     /\b(?:execFile|execFileSync|spawn|spawnSync)\(\s*["'`](?:npx|npm|pnpm|yarn)(?:\.cmd)?["'`]\s*,\s*\[[^\]]*?["'`]tsc(?:\.cmd)?["'`]/g
@@ -582,4 +581,16 @@ test("every TypeScript compile runs the TypeScript 7 compiler by path, never the
   }
 
   assert.deepEqual(offenders, [], "a compile reaches the tsc shortcut, which is TypeScript 6");
+});
+
+test("compile hints in the scripts and TLA+ instructions avoid the TypeScript 6 shortcut", () => {
+  const scripts = readdirSync(path.join(process.cwd(), "scripts"))
+    .filter((file) => /\.[cm]?js$/.test(file))
+    .map((file) => `scripts/${file}`);
+  // Include test launchers, comments and diagnostics. A user copying a hint
+  // must run the same compiler as CI, even if no process executes it here.
+  for (const file of [...scripts, "specs/README.md"]) {
+    const text = readFileSync(path.join(process.cwd(), file), "utf8");
+    assert.doesNotMatch(text, /\b(?:npx|npm\s+exec)\s+(?:--\s+)?tsc\b|\.bin\/tsc\s+(?:-p|--project)\b/, file);
+  }
 });
