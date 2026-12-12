@@ -125,17 +125,21 @@ test("the sealer rejects duplicate-key drafts and leaves no output", () => {
   }
 });
 
-test("hosted environment independently binds canonical manifest, account, and zone", () => {
-  const manifest = stagingTeardownTargetManifestTemplate({
-    stagingSourceCommit: COMMIT,
-    accountId: ACCOUNT,
-    zoneId: ZONE
-  });
+function hostedEnvironment(manifest) {
   const targetJson = serializeCanonicalEvidence(manifest);
-  const env = {
+  return {
     GITHUB_SHA: COMMIT,
     GITHUB_REPOSITORY: "iAnonymous3000/site-behavior-lab",
     GITHUB_REF: "refs/heads/main",
+    GITHUB_REF_PROTECTED: "true",
+    GITHUB_WORKFLOW_REF: "iAnonymous3000/site-behavior-lab/.github/workflows/staging-teardown-evidence.yml@refs/heads/main",
+    GITHUB_WORKFLOW_SHA: COMMIT,
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_RUN_ID: "4831",
+    GITHUB_RUN_ATTEMPT: "1",
+    STAGING_TEARDOWN_APPROVED_RUN_ID: "4831",
+    STAGING_TEARDOWN_WORKFLOW_COMMIT: COMMIT,
+    STAGING_TEARDOWN_SOURCE_COMMIT: manifest.stagingSourceCommit,
     STAGING_TEARDOWN_PROVIDER_KIND: "cloudflare-github-exact-v1",
     STAGING_TEARDOWN_TARGETS_JSON: targetJson,
     STAGING_TEARDOWN_TARGETS_SHA256: sha256Bytes(targetJson),
@@ -149,7 +153,17 @@ test("hosted environment independently binds canonical manifest, account, and zo
     STAGING_TEARDOWN_RUNNER_APP_CLIENT_ID: "Iv1.stagingteardownclient",
     STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY: "test-private-key-parsed-by-the-token-provider"
   };
+}
+
+test("hosted environment independently binds canonical manifest, account, and zone", () => {
+  const env = hostedEnvironment(stagingTeardownTargetManifestTemplate({
+    stagingSourceCommit: COMMIT,
+    accountId: ACCOUNT,
+    zoneId: ZONE
+  }));
   const parsed = requiredHostedStagingTeardownEnvironment(env);
+  assert.equal(parsed.githubSha, COMMIT);
+  assert.equal(parsed.stagingSourceCommit, COMMIT);
   assert.equal(parsed.cloudflareAccountId, ACCOUNT);
   assert.equal(parsed.cloudflareZoneId, ZONE);
   assert.equal(parsed.targetManifestSha256, env.STAGING_TEARDOWN_TARGETS_SHA256);
@@ -171,6 +185,93 @@ test("hosted environment independently binds canonical manifest, account, and zo
     () => requiredHostedStagingTeardownEnvironment(legacy),
     /STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY is required/
   );
+});
+
+test("an unpushed staging source binds to one approved run of the protected main workflow", () => {
+  const staged = "d".repeat(40);
+  const env = hostedEnvironment(stagingTeardownTargetManifestTemplate({
+    stagingSourceCommit: staged,
+    accountId: ACCOUNT,
+    zoneId: ZONE
+  }));
+  const parsed = requiredHostedStagingTeardownEnvironment(env);
+  assert.equal(parsed.githubSha, COMMIT);
+  assert.equal(parsed.stagingSourceCommit, staged);
+  assert.equal(parsed.targetManifest.stagingSourceCommit, staged);
+  for (const override of [
+    { GITHUB_EVENT_NAME: "pull_request" },
+    { GITHUB_REF: "refs/heads/other" },
+    { GITHUB_REF_PROTECTED: "false" },
+    { GITHUB_REPOSITORY: "fork/site-behavior-lab" },
+    { GITHUB_WORKFLOW_REF: env.GITHUB_WORKFLOW_REF.replace("teardown-evidence", "other") },
+    { GITHUB_WORKFLOW_SHA: staged },
+    { GITHUB_RUN_ID: "4832" },
+    { GITHUB_RUN_ATTEMPT: "2" },
+    { STAGING_TEARDOWN_APPROVED_RUN_ID: "" },
+    { STAGING_TEARDOWN_WORKFLOW_COMMIT: staged },
+    { STAGING_TEARDOWN_SOURCE_COMMIT: "" },
+    { STAGING_TEARDOWN_SOURCE_COMMIT: "0".repeat(40) },
+    { STAGING_TEARDOWN_SOURCE_COMMIT: COMMIT },
+    { STAGING_TEARDOWN_TARGETS_JSON: env.STAGING_TEARDOWN_TARGETS_JSON.replace(staged, COMMIT) }
+  ]) {
+    assert.throws(() => requiredHostedStagingTeardownEnvironment({ ...env, ...override }),
+      undefined, Object.keys(override)[0]);
+  }
+});
+
+test("a refused hosted capture discloses no private input and creates no artifacts", () => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "staging-hosted-failure-")));
+  const env = hostedEnvironment(stagingTeardownTargetManifestTemplate({
+    stagingSourceCommit: "d".repeat(40), accountId: ACCOUNT, zoneId: ZONE
+  }));
+  try {
+    const result = spawnSync(process.execPath, [
+      "--no-warnings", "scripts/staging-teardown-hosted-capture.mjs", "--capture",
+      "--candidate-commit", COMMIT, "--output-dir", path.join(root, "safe"),
+      "--private-dir", path.join(root, "raw")
+    ], {
+      encoding: "utf8",
+      env: { ...env, RUNNER_TEMP: root, STAGING_TEARDOWN_TARGETS_JSON: "private-invalid-json" }
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, "Staging teardown failed. Check the private inventory before a new dispatch.\n");
+    assert.equal(existsSync(path.join(root, "safe")), false);
+    assert.equal(existsSync(path.join(root, "raw")), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a measurement source may only target scanner staging, never a runner or watches", () => {
+  const manifest = stagingTeardownTargetManifestTemplate({
+    stagingSourceCommit: COMMIT,
+    accountId: ACCOUNT,
+    zoneId: ZONE
+  });
+  for (const family of ["runner", "watch"]) {
+    const target = structuredClone(manifest);
+    if (family === "runner") {
+      Object.assign(target.github.runner, { id: 123, expectedPresent: true });
+    } else {
+      const writer = target.cloudflare.credentialSets[1];
+      const policy = [{
+        effect: "allow",
+        permission_groups: [{ id: "2efd5506f9c8494dacb1fa10a3e7d5b6", name: "Workers R2 Storage Bucket Item Write" }],
+        resources: { [`com.cloudflare.edge.r2.bucket.${ACCOUNT}_default_${writer.allowedBucketName}`]: "*" }
+      }];
+      Object.assign(writer, {
+        expectedPresent: true,
+        tokenId: "1".repeat(32),
+        expectedPolicies: policy,
+        expectedPolicySha256: sha256Bytes(serializeCanonicalEvidence(policy))
+      });
+    }
+    assert.doesNotThrow(() => requiredHostedStagingTeardownEnvironment(hostedEnvironment(target)));
+    target.stagingSourceCommit = "d".repeat(40);
+    assert.throws(() => requiredHostedStagingTeardownEnvironment(hostedEnvironment(target)),
+      /cannot remove watch resources or a staging runner/);
+  }
 });
 
 test("capture raw bytes are strict-indexed 0600 files destroyed before target output", async () => {

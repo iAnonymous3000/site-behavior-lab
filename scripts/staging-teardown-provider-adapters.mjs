@@ -514,7 +514,7 @@ export function validateStagingTeardownTargetManifest(value, trustedCommit) {
   requireValue(
     typeof trustedCommit === "string" && FULL_SHA.test(trustedCommit) &&
       value.stagingSourceCommit === trustedCommit,
-    "staging teardown target manifest must bind the exact trusted workflow commit"
+    "staging teardown target manifest must bind the exact approved staging source commit"
   );
 
   const cloudflare = value.cloudflare;

@@ -206,6 +206,13 @@ Proceed only when the report sets are identical and there are zero overall-mode,
 
 ## 3. Exact-build staging A/B
 
+**Before provisioning**, verify both hosted workflows on protected main,
+the required individual reviewer, scoped staging access and the full
+[cleanup and signing procedure](operator-evidence-capture.md#toolchain-comparisons).
+Keep staging unprovisioned and the candidate local if any part is unavailable.
+Clean up in the same session even after a failed comparison. Preserve the
+verified signed archive alongside both staging receipts.
+
 Use `capture-v3` and `compare-v3` for both builds. The older `capture` and
 `qualify` commands require the retired queued v2 scanner. The retained
 `compare` and `replay` commands read the historical receipts. A v2 receipt

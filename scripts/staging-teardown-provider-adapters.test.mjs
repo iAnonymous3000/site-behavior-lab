@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   createCloudflareStagingTeardownAdapter,
@@ -6,15 +8,18 @@ import {
   createGithubStagingTeardownAdapter,
   encodeCloudflareR2ObjectKeyPath,
   parseStagingTeardownTargetManifest,
+  stagingTeardownTargetManifestTemplate,
   STAGING_TEARDOWN_COMPOSITE_ADAPTER_KIND,
   STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF,
   STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF,
   STAGING_TEARDOWN_PROVIDER_WORST_CASE_MILLISECONDS,
+  STAGING_TEARDOWN_WORKFLOW_NON_PROVIDER_RESERVE_MILLISECONDS,
   STAGING_TEARDOWN_REMOVAL_ORDER,
   STAGING_TEARDOWN_TARGET_MANIFEST_KIND,
   validateStagingTeardownTargetManifest
 } from "./staging-teardown-provider-adapters.mjs";
 import { runStagingTeardown } from "./staging-teardown-provider-adapter.mjs";
+import { captureHostedStagingTeardownEvidence } from "./staging-teardown-hosted-capture-lib.mjs";
 import {
   buildStagingTeardownEvidence,
   STAGING_RESOURCE_CONTRACT
@@ -1812,7 +1817,14 @@ test("every provider authority reserves enough requests for its worst-case post-
     apiBaseUrl: "https://api.github.test"
   });
   assert.equal(github.requestBudgetSnapshot().requestLimit, 31);
-  // The staging-teardown-evidence.yml workflow was removed in 2bffb6d1; its contract assertions went with it.
+  const workflow = readFileSync(".github/workflows/staging-teardown-evidence.yml", "utf8");
+  const timeoutMinutes = Number(workflow.match(/timeout-minutes:\s*(\d+)/)?.[1]);
+  assert.ok(
+    timeoutMinutes * 60_000 >=
+      STAGING_TEARDOWN_PROVIDER_WORST_CASE_MILLISECONDS +
+        STAGING_TEARDOWN_WORKFLOW_NON_PROVIDER_RESERVE_MILLISECONDS,
+    "hosted timeout must cover every provider timeout plus bootstrap and finalization reserve"
+  );
   assert.ok(
     STAGING_TEARDOWN_GITHUB_APP_TOKEN_REFRESH_MAX_COUNT *
       (STAGING_TEARDOWN_GITHUB_APP_TOKEN_MINIMUM_LIFETIME_MS -
@@ -4260,6 +4272,100 @@ test("a scriptless Durable Object namespace is ambiguous and refuses absent-Work
     /ambiguous ownership because its script identity is absent/
   );
   assert.equal(provider.calls.some((call) => call.method === "DELETE"), false);
+});
+
+async function checkHostedCapture({ githubSha, runnerPresent, registration, expectedTokenScope }) {
+  const target = targetManifest();
+  const absent = stagingTeardownTargetManifestTemplate({
+    stagingSourceCommit: COMMIT, accountId: ACCOUNT, zoneId: ZONE
+  });
+  for (const family of ["workers", "dns", "containers", "buckets", "credentialSets"]) {
+    target.cloudflare[family][1] = absent.cloudflare[family][1];
+  }
+  if (!runnerPresent) target.github = absent.github;
+  const provider = fixtureProvider(target);
+  const credentials = exactCredentials();
+  delete credentials.githubRunnerAdminToken;
+  const targetManifestSha256 = sha256Bytes(serializeCanonicalEvidence(target));
+  const start = Date.parse("2026-08-01T12:00:00.000Z");
+  let tick = 0;
+  let revoked = false;
+  const { receipt, manifest } = await captureHostedStagingTeardownEvidence({
+    environment: {
+      githubSha,
+      stagingSourceCommit: COMMIT,
+      providerKind: STAGING_TEARDOWN_COMPOSITE_ADAPTER_KIND,
+      targetManifest: target,
+      targetManifestSha256,
+      cloudflareAccountId: ACCOUNT,
+      cloudflareZoneId: ZONE,
+      credentials,
+      githubApp: {
+        clientId: "Iv1.stagingteardownclient",
+        privateKey: generateKeyPairSync("rsa", { modulusLength: 2048 })
+          .privateKey.export({ format: "pem", type: "pkcs8" })
+      }
+    },
+    persistRaw: async () => {},
+    randomUUID: () => SESSION_ID,
+    now: () => new Date(start + tick++),
+    fetchImpl: async (input, init) => {
+      const url = new URL(input);
+      if (url.host === "api.github.com") {
+        const owner = { login: "iAnonymous3000" };
+        if (url.pathname === "/repos/iAnonymous3000/site-behavior-lab/installation") {
+          return Response.json({
+            id: 7, account: owner, repository_selection: "selected",
+            permissions: { administration: registration }, suspended_at: null
+          });
+        }
+        if (url.pathname === "/app/installations/7/access_tokens") {
+          assert.deepEqual(JSON.parse(init.body), {
+            repositories: ["site-behavior-lab"], permissions: { administration: expectedTokenScope }
+          });
+          return Response.json({
+            token: TOKENS.github, repository_selection: "selected",
+            permissions: { administration: expectedTokenScope },
+            expires_at: new Date(start + 3_600_000).toISOString(),
+            repositories: [{ id: 42, name: "site-behavior-lab", full_name: target.github.repository, owner }]
+          }, { status: 201 });
+        }
+        if (url.pathname === "/installation/token" && init.method === "DELETE") {
+          revoked = true;
+          return new Response(null, { status: 204 });
+        }
+        if (!runnerPresent) assert.equal(init.method, "GET");
+      }
+      url.hostname = url.hostname.replace(/\.com$/, ".test");
+      return provider.fetch(url, init);
+    }
+  });
+  assert.ok(revoked);
+  assert.equal(provider.state.runner, null);
+  assert.equal(receipt.stagingSourceCommit, COMMIT);
+  assert.equal(manifest.stagingSourceCommit, COMMIT);
+  assert.equal(manifest.targetManifestSha256, targetManifestSha256);
+  assert.equal(receipt.inventory.before.filter(entry => entry.state === "present").length, runnerPresent ? 7 : 6);
+  assert.equal(receipt.inventory.after.length, 12);
+  assert.ok(receipt.inventory.after.every(entry => entry.state === "absent"));
+}
+
+test("a separate scanner build inventories the absent runner with a read-only App", async () => {
+  await checkHostedCapture({
+    githubSha: "e".repeat(40), runnerPresent: false, registration: "read", expectedTokenScope: "read"
+  });
+});
+
+test("same-commit inventory downscopes a write-capable App when no runner is approved", async () => {
+  await checkHostedCapture({
+    githubSha: COMMIT, runnerPresent: false, registration: "write", expectedTokenScope: "read"
+  });
+});
+
+test("same-commit capture may remove the exact approved runner with a write token", async () => {
+  await checkHostedCapture({
+    githubSha: COMMIT, runnerPresent: true, registration: "write", expectedTokenScope: "write"
+  });
 });
 
 test("the exact composite adapter tears down all twelve resources with bounded pagination", async () => {

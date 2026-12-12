@@ -14,11 +14,14 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
   createHostedEvidenceDirectory,
+  extractHostedEvidenceArtifactZipMembers,
+  HOSTED_EVIDENCE_ARCHIVER_WORKFLOW,
   HOSTED_EVIDENCE_BUNDLE_FILE,
   HOSTED_EVIDENCE_CONTEXT_FILE,
   hostedEvidenceArchiveRelativePath,
   hostedEvidenceCollectionContract,
   sha256HostedEvidence,
+  STAGING_TEARDOWN_EPOCH_PROFILE,
   verifyHostedEvidenceDirectory
 } from "./hosted-evidence-provenance-lib.mjs";
 
@@ -239,6 +242,9 @@ export function hostedEvidenceVerifyInput(args) {
 }
 
 export async function main(args = process.argv.slice(2)) {
+  if (args[0] === "--collect-staging-epoch" || args[0] === "--verify-staging-epoch") {
+    return stagingEpoch(args);
+  }
   if (args[0] === "--verify") {
     const result = verifyHostedEvidenceDirectory(hostedEvidenceVerifyInput(args));
     if (!result.ok) throw new Error(result.issues.join("; "));
@@ -257,6 +263,71 @@ export async function main(args = process.argv.slice(2)) {
   await collect(parseOptions(args));
 }
 
+// This workflow archives an Actions artifact before the staged revision has
+// a Git carrier. Neither the workflow path nor the member names are inputs.
+async function stagingEpoch(args) {
+  const profile = STAGING_TEARDOWN_EPOCH_PROFILE;
+  const env = process.env;
+  const digestInput = (name) => {
+    const value = digest(env[name], name);
+    if (value !== env[name]) throw new Error(`${name} requires bare lowercase hex`);
+    return value;
+  };
+  const stagingSourceCommit = fullSha(env.STAGING_SOURCE_COMMIT, "STAGING_SOURCE_COMMIT");
+  const targetManifestSha256 = digestInput("TARGET_MANIFEST_SHA256");
+  const receiptSha256 = digestInput("RECEIPT_SHA256");
+  const source = {
+    role: "provider-capture",
+    workflowPath: ".github/workflows/staging-teardown-evidence.yml",
+    runId: positiveInteger(env.CAPTURE_RUN_ID, "CAPTURE_RUN_ID"),
+    runAttempt: positiveInteger(env.CAPTURE_RUN_ATTEMPT, "CAPTURE_RUN_ATTEMPT", 1),
+    headSha: fullSha(env.CAPTURE_SHA, "CAPTURE_SHA"),
+    artifact: { id: positiveInteger(env.ARTIFACT_ID, "ARTIFACT_ID") }
+  };
+  if (args[0] === "--collect-staging-epoch") {
+    if (
+      args.length !== 1 ||
+      env.GITHUB_EVENT_NAME !== "workflow_dispatch" ||
+      env.GITHUB_RUN_ATTEMPT !== "1" ||
+      env.GITHUB_REF !== "refs/heads/main" ||
+      env.GITHUB_REF_PROTECTED !== "true" ||
+      env.GITHUB_WORKFLOW_REF !== HOSTED_EVIDENCE_ARCHIVER_WORKFLOW
+    ) {
+      throw new Error("epoch collection requires the protected main archive workflow");
+    }
+    const outputRoot = path.join(absolute(requiredEnvironment("RUNNER_TEMP"), "RUNNER_TEMP"), "staging-epoch");
+    mkdirSync(outputRoot, { mode: 0o700 });
+    return collect({
+      profile,
+      outputRoot,
+      epoch: { source, receiptSha256, stagingSourceCommit, targetManifestSha256 }
+    });
+  }
+  const values = pairs(args.slice(1));
+  exactOptionSet(values, ["--root", "--archiver-commit"]);
+  const rootDir = absolute(values.get("--root"), "--root");
+  const archiveRunId = positiveInteger(env.ARCHIVE_RUN_ID, "ARCHIVE_RUN_ID");
+  const result = verifyHostedEvidenceDirectory({
+    rootDir,
+    toolingRoot: process.cwd(),
+    directory: path.join(rootDir, hostedEvidenceArchiveRelativePath(profile, receiptSha256)),
+    expectedProfile: profile,
+    expectedSubjectSha256: receiptSha256,
+    expectedArchiverCommit: fullSha(values.get("--archiver-commit"), "--archiver-commit"),
+    expectedArchiverRunId: archiveRunId,
+    expectedSources: [{ ...source, artifactId: source.artifact.id }]
+  });
+  if (!result.ok) throw new Error(result.issues.join("; "));
+  if (result.subject.stagingSourceCommit !== stagingSourceCommit ||
+      result.subject.targetManifestSha256 !== targetManifestSha256) {
+    throw new Error("staging epoch receipt does not bind the reviewed source and targets");
+  }
+  process.stdout.write(`${JSON.stringify({
+    ok: true, profile, archiveRunId, stagingSourceCommit, targetManifestSha256, receiptSha256,
+    contextSha256: result.contextSha256, bundleSha256: result.bundleSha256
+  })}\n`);
+}
+
 async function collect(input) {
   const token = requiredEnvironment("GH_TOKEN");
   const runnerEnvironment = requiredEnvironment("RUNNER_ENVIRONMENT");
@@ -272,7 +343,7 @@ async function collect(input) {
     );
   }
   const contract = hostedEvidenceCollectionContract(input.profile);
-  const rawPlan = parseJsonObject(
+  const rawPlan = input.epoch ? { sources: [input.epoch.source] } : parseJsonObject(
     fatalUtf8(
       readBoundedNoFollow(
         input.sourcesPath,
@@ -312,6 +383,7 @@ async function collect(input) {
         index,
         expectedRole: contract.exactRoles[index],
         sourceContract: contract.sources[contract.exactRoles[index]],
+        epoch: input.epoch,
         scratch,
         repository,
         token,
@@ -322,11 +394,25 @@ async function collect(input) {
   );
   collectionControl.assertActive("source collection handoff");
 
-  const subjectBytes = readBoundedNoFollow(
-    input.subjectFile,
-    SUBJECT_LIMIT,
-    "hosted evidence subject"
-  );
+  let subjectBytes;
+  let subject;
+  if (input.epoch) {
+    const { stagingSourceCommit, targetManifestSha256, receiptSha256 } = input.epoch;
+    const archive = readBoundedNoFollow(sources[0].artifactArchivePath, ARCHIVE_LIMIT, "staging epoch archive");
+    const members = extractHostedEvidenceArtifactZipMembers(
+      archive, sources[0].artifact.members, "exact"
+    );
+    subjectBytes = members.find((entry) => entry.path === "receipt.json").bytes;
+    if (sha256HostedEvidence(subjectBytes) !== receiptSha256) {
+      throw new Error("staging epoch receipt does not match its reviewed digest");
+    }
+    const filePath = path.join(scratch, "receipt.json");
+    writeExclusive(filePath, subjectBytes);
+    subject = { filePath, stagingSourceCommit, targetManifestSha256 };
+  } else {
+    subjectBytes = readBoundedNoFollow(input.subjectFile, SUBJECT_LIMIT, "hosted evidence subject");
+    subject = { repositoryPath: input.subjectPath, commit: input.subjectCommit, filePath: input.subjectFile };
+  }
   const subjectSha256 = sha256HostedEvidence(subjectBytes);
   const relativePath = hostedEvidenceArchiveRelativePath(
     input.profile,
@@ -352,11 +438,7 @@ async function collect(input) {
       sourceCommit: requiredEnvironment("GITHUB_SHA"),
       runnerEnvironment
     },
-    subject: {
-      repositoryPath: input.subjectPath,
-      commit: input.subjectCommit,
-      filePath: input.subjectFile
-    },
+    subject,
     sources,
     outputDirectory,
     repositoryRoot: process.cwd()
@@ -406,6 +488,7 @@ async function collect(input) {
 
 async function collectSource({
   planned,
+  epoch,
   index,
   expectedRole,
   sourceContract,
@@ -475,6 +558,20 @@ async function collectSource({
       requestPolicy
     )
   );
+  // Refuse unrelated runs before requesting any artifacts. The archive
+  // verifier independently checks the retained raw metadata on every replay.
+  if (epoch) {
+    const run = parseJsonObject(
+      fatalUtf8(readBoundedNoFollow(runPath, JSON_LIMIT, "capture run"), "capture run"),
+      "capture run"
+    );
+    if (run.repository?.full_name !== repository || run.path !== workflowPath ||
+        run.id !== runId || run.run_attempt !== runAttempt || run.head_sha !== headSha ||
+        run.head_branch !== "main" || run.event !== "workflow_dispatch" ||
+        run.status !== "completed" || run.conclusion !== "success") {
+      throw new Error("refusing to collect outside the reviewed staging capture");
+    }
+  }
   const jobsPagePaths = await collectPages({
     endpoint: `/repos/${repository}/actions/runs/${runId}/jobs`,
     collectionKey: "jobs",
@@ -515,6 +612,13 @@ async function collectSource({
       fatalUtf8(artifactMetadataBytes, `${role} artifact metadata`),
       `${role} artifact metadata`
     );
+    if (epoch && (
+      metadata.id !== artifactId || metadata.expired !== false ||
+      metadata.name !== `site-behavior-staging-teardown-evidence-${runId}-${runAttempt}` ||
+      metadata.workflow_run?.id !== runId || metadata.workflow_run?.head_sha !== headSha
+    )) {
+      throw new Error("refusing to download an artifact outside the reviewed staging capture");
+    }
     artifactArchivePath = path.join(prefix, "artifact.zip");
     const archiveBytes = await githubApi(
       `/repos/${repository}/actions/artifacts/${artifactId}/zip`,
@@ -905,6 +1009,9 @@ function parseOptions(args) {
     "--output-root"
   ];
   exactOptionSet(values, required);
+  if (values.get("--profile") === STAGING_TEARDOWN_EPOCH_PROFILE) {
+    throw new Error("staging epoch requires --collect-staging-epoch");
+  }
   return {
     mode: "collect",
     profile: boundedToken(values.get("--profile"), "--profile"),
@@ -953,6 +1060,8 @@ function exactOptionSet(values, expected) {
 function usage() {
   return [
     "Usage:",
+    "  archive-hosted-evidence.mjs --collect-staging-epoch",
+    "  archive-hosted-evidence.mjs --verify-staging-epoch --root ABS --archiver-commit SHA",
     "  archive-hosted-evidence.mjs --collect --profile PROFILE --subject-file ABS --subject-path PATH --subject-commit SHA --sources ABS --output-root ABS",
     "  archive-hosted-evidence.mjs --verify --root ABS [--tooling-root ABS] --directory ABS --profile PROFILE --subject-path PATH --subject-sha256 SHA256 --subject-commit SHA --archiver-commit SHA"
   ].join("\n");

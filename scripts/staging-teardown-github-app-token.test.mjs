@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, verify } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { serializeCanonicalEvidence } from "./operator-evidence-common.mjs";
 import {
@@ -68,6 +69,7 @@ function decodeJwt(jwt) {
 }
 
 function fixture({
+  administration = "write",
   mutateInstallation,
   mutateToken,
   revokeStatus = 204,
@@ -115,6 +117,7 @@ function fixture({
   const provider = createStagingTeardownGitHubAppTokenProvider({
     clientId: CLIENT_ID,
     privateKey: keys.privateKey,
+    administration,
     fetchImpl,
     now: () => new Date(clock),
     persistRaw: async (name, bytes) => {
@@ -351,6 +354,18 @@ test("concurrent callers collapse to one bounded two-request mint", async () => 
 test("installation and minted-token scope mismatches fail closed", async () => {
   for (const [options, pattern] of [
     [
+      { mutateInstallation: (value) => { value.permissions.administration = "read"; } },
+      /installation permissions must be exactly Administration write/
+    ],
+    [
+      { administration: "read", mutateInstallation: (value) => { value.permissions.actions = "read"; } },
+      /installation permissions must be exactly Administration write/
+    ],
+    [
+      { administration: "read" },
+      /permissions must be exactly Administration read/
+    ],
+    [
       { mutateInstallation: (value) => { value.repository_selection = "all"; } },
       /selected-repository access/
     ],
@@ -395,6 +410,7 @@ test("short-lived tokens, backward clocks, and excess refreshes are refused", as
   const oneRefresh = createStagingTeardownGitHubAppTokenProvider({
     clientId: CLIENT_ID,
     privateKey: keys.privateKey,
+    administration: "write",
     refreshMaxCount: 1,
     now: () => new Date(clock),
     fetchImpl: async (url) => {
@@ -433,4 +449,40 @@ test("invalid keys and noncanonical repositories are rejected before HTTP", () =
   );
 });
 
-// The staging-teardown-evidence.yml workflow was removed in 2bffb6d1; its contract assertions went with it.
+test("only the approved main checkout can use provider secrets and upload two safe files", () => {
+  const workflow = readFileSync(".github/workflows/staging-teardown-evidence.yml", "utf8");
+  assert.match(workflow, /^on:\n  workflow_dispatch:\n\npermissions:\n  actions: read\n  contents: read\n\n/m);
+  assert.match(workflow, /github\.repository == 'iAnonymous3000\/site-behavior-lab' &&/);
+  assert.match(workflow, /github\.ref == 'refs\/heads\/main' && github\.ref_protected &&/);
+  assert.match(workflow, /github\.run_attempt == '1'/);
+  assert.match(workflow, /environment: release-evidence/);
+  assert.match(workflow, /test "\$RUNNER_ENVIRONMENT" = "github-hosted"/);
+  assert.deepEqual([...workflow.matchAll(/^\s*uses: (\S+)@[0-9a-f]{40}\b/gm)].map(m => m[1]), [
+    "actions/checkout", "actions/setup-node", "actions/upload-artifact"
+  ]);
+  assert.ok(workflow.includes("ref: ${{ github.sha }}\n          persist-credentials: false"));
+  assert.match(workflow, /npm ci --ignore-scripts/);
+  assert.ok(workflow.includes('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'));
+  assert.ok(workflow.includes('repos/$GITHUB_REPOSITORY/git/ref/heads/main'));
+  assert.doesNotMatch(workflow, /inputs\.|STAGING_TEARDOWN_GITHUB_RUNNER_ADMIN_TOKEN|actions\/create-github-app-token/);
+  const [before, rest] = workflow.split("      - name: Capture, sanitize, and destroy private provider responses");
+  const [capture, after] = rest.split("      - name: Verify sanitized files");
+  assert.doesNotMatch(before + after, /secrets\./);
+  assert.match(before, /environments\/release-evidence/);
+  assert.match(before, /\.type == "required_reviewers"/);
+  assert.match(before, /actions\/runs\/\$GITHUB_RUN_ID\/approvals/);
+  assert.match(before, /\.state == "approved"/);
+  assert.match(before, /\$gate\.reviewers \| index\(\$reviewer\) != null/);
+  assert.match(before, /\.id == \$gate\.id and \.name == "release-evidence"/);
+  for (const key of ["WORKFLOW_COMMIT", "SOURCE_COMMIT", "APPROVED_RUN_ID", "RUNNER_APP_CLIENT_ID"]) {
+    const name = "STAGING_TEARDOWN_" + key;
+    assert.ok(capture.includes(name + ": ${{ vars." + name + " }}"));
+  }
+  assert.ok(capture.includes("STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY: ${{ secrets.STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY }}"));
+  assert.ok(capture.includes('--candidate-commit "$GITHUB_SHA"'));
+  assert.ok(after.includes('test ! -e "$RUNNER_TEMP/staging-teardown-private"'));
+  assert.deepEqual(after.split("          path: |\n")[1].split("          if-no-files-found: error")[0].trim().split(/\s*\n\s*/), [
+    "${{ runner.temp }}/staging-teardown-safe/receipt.json",
+    "${{ runner.temp }}/staging-teardown-safe/sanitized-provider-manifest.json"
+  ]);
+});

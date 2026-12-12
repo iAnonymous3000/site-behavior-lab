@@ -1,6 +1,6 @@
 # Go live: opening the public Shields scanner
 
-> **Removed workflows.** `archive-hosted-evidence.yml`, `durable-soak-exercises.yml` and `durable-soak-monitor.yml` were deleted in commit `2bffb6d1`. The durable soak and archive steps below that dispatch them cannot run until they are restored.
+> **Workflow scope.** The [staging archive](operator-evidence-capture.md#toolchain-comparisons) covers toolchain comparisons only. Durable archive profiles are unavailable. The durable workflows `durable-soak-exercises.yml` and `durable-soak-monitor.yml` were removed in commit `2bffb6d1`.
 
 > **Status: LIVE on r2 (2026-07-13).** The original public go-live completed on
 > 2026-06-22. The full Containers scanner at `scan.sitebehavior.org` now returns
@@ -501,8 +501,9 @@ Use the `cloudflare-github-exact-v1` hosted adapter described in
    present and removed in the successful ceremony. An all-absent rerun is
    intentionally not teardown evidence.
 4. Set the sealed file and its canonical SHA in the protected
-   `release-evidence` environment, obtain the required reviewer approval, and
-   dispatch `Staging Teardown Evidence` at that exact `main` SHA.
+   `release-evidence` environment. For this durable procedure, set both
+   commit variables to the same reviewed main SHA. Dispatch `Staging Teardown
+   Evidence`, then [bind the pending run and review it](operator-evidence-capture.md#toolchain-comparisons).
 5. Archive only `receipt.json` and
    `sanitized-provider-manifest.json`. Never download, copy, or publish the
    private provider-response directory; the job must destroy it before
@@ -589,8 +590,8 @@ follow **Preserve the hosted receipt and archive it after `C`** in
 `docs/operator-evidence-capture.md`: authenticate and digest-verify the exact
 safe artifact, copy its `receipt.json` bytes unchanged to
 `research/ops-evidence/staging-teardown.json`, verify the copied digest, and
-commit that subject through normal review. Only after `C` is selected, dispatch
-`archive-hosted-evidence.yml` (removed in commit `2bffb6d1`) with profile `staging-teardown` and exactly one
+commit that subject through normal review. After selecting `C`, stop until the durable
+`staging-teardown` profile is restored. It requires exactly one
 `provider-capture` source naming the original run and artifact. Merge only the
 generated append-only archive proposal, and digest-enumerate every archive byte
 in the measurement-candidate binding. The sanitized manifest stays inside the
@@ -686,9 +687,8 @@ At soak end, dispatch `durable-soak-monitor.yml` (removed in commit
 restart artifact. The durable-soak attestation must bind its recomputed
 `ledgerSha256` and exactly three
 `github-actions-run:<id>:artifact-sha256:<digest>` references in this order:
-monitor, restart, exercises. Archive that subject with the same three ordered
-source roles through `archive-hosted-evidence.yml` (removed in commit
-`2bffb6d1`). Candidate and release
+monitor, restart, exercises. Archiving that subject with the same three ordered
+source roles remains blocked until the durable profile is restored. Candidate and release
 verification reject an absent/extra role, an expired or unauthenticated
 artifact, a source commit other than the durable deployment, an exercise
 session outside the ledger window or Actions job, any changed deployment/config

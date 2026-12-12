@@ -215,6 +215,25 @@ test("staging teardown docs preserve the exact hosted subject and post-candidate
   assert.match(goLive, /do \*\*not\*\* merge a receipt carrier[\s\S]{0,160}flag-only child `F`/i);
 });
 
+test("toolchain cleanup and replay use the reviewed identities without dispatching a durable archive", () => {
+  const operator = source("docs/operator-evidence-capture.md");
+  const workflow = source(".github/workflows/archive-hosted-evidence.yml");
+  const dispatch = operator.match(/gh workflow run archive-hosted-evidence\.yml[^\n]*(?:\n  -f [^\n]+)*/g);
+  assert.equal(dispatch?.length, 1);
+  const inputs = [...workflow.split("\npermissions:")[0].matchAll(/^      ([a-z_0-9]+):$/gm)].map(m => m[1]);
+  const supplied = [...dispatch![0].matchAll(/-f ([a-z_0-9]+)=/g)].map(m => m[1]);
+  assert.ok(inputs.length > 0);
+  assert.deepEqual(supplied.sort(), inputs.sort());
+  assert.doesNotMatch(dispatch![0], /profile=|subject_path=|sources_json=/);
+  assert.match(operator, /ARCHIVE_RUN_ID="\$ARCHIVE_RUN_ID"/);
+  assert.match(operator, /jq -er \.stagingSourceCommit\)" = "\$STAGING_SOURCE_COMMIT"/);
+  assert.match(operator, /jq -er \.targetManifestSha256\)" = "\$STAGING_TEARDOWN_TARGETS_SHA256"/);
+  const retired = operator.match(/teardown_variable_names=\(\n([^)]+)\)/)?.[1].trim().split(/\s+/);
+  for (const name of ["WORKFLOW_COMMIT", "APPROVED_RUN_ID", "SOURCE_COMMIT"]) {
+    assert.ok(retired?.includes(`STAGING_TEARDOWN_${name}`), `Retire the ${name} binding after verification`);
+  }
+});
+
 test("operator docs distinguish landed code from remaining configuration work", () => {
   const hosted = source("docs/hosted-evidence-provenance.md");
   const calibrationChecklist = source(

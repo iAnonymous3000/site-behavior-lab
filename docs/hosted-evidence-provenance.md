@@ -216,6 +216,13 @@ Keep the exact production account id in the environment variable
 or user permissions: this token lists the fixed application and its instances
 and cannot initiate the restart.
 
+The [toolchain comparison archive](operator-evidence-capture.md#toolchain-comparisons)
+uses a separate `staging-teardown-epoch` profile. Its staged revision may
+still be local. Only the trusted capture and archiver revisions on main run
+code. The signed context binds the staged revision, target digest and exact
+hosted receipt. Retain it with the comparison. It provides no durable
+release evidence. The current archive workflow supports only this profile.
+
 The staging teardown adapter `cloudflare-github-exact-v1` is implemented and
 source-closed. Its workflow still fails closed unless the protected
 `release-evidence` environment supplies the reviewed exact target manifest,

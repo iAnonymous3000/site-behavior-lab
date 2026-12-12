@@ -28,7 +28,6 @@ const REMOVED_WORKFLOWS: Readonly<Record<string, string>> = {
   "anchor-transparency-log.yml": "2bffb6d1",
   "archive-aa-study.yml": "2bffb6d1",
   "archive-deployment-records.yml": "2bffb6d1",
-  "archive-hosted-evidence.yml": "2bffb6d1",
   "calibration-label-batch.yml": "2bffb6d1",
   "calibration-label-roster.yml": "2bffb6d1",
   "calibration-study.yml": "2bffb6d1",
@@ -42,7 +41,6 @@ const REMOVED_WORKFLOWS: Readonly<Record<string, string>> = {
   "scan-featured.yml": "90e4556b",
   "scan.yml": "2bffb6d1",
   "scanner-fidelity.yml": "2bffb6d1",
-  "staging-teardown-evidence.yml": "2bffb6d1",
   "tla-checks.yml": "2bffb6d1",
   "waf-ceiling-evidence.yml": "2bffb6d1"
 };

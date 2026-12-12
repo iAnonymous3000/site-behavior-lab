@@ -167,6 +167,10 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
+  // Provider errors can include private inventory or reflected response
+  // text. Only the offline verifier handles a public-safe recording.
+  console.error(process.argv[2] === "--capture"
+    ? "Staging teardown failed. Check the private inventory before a new dispatch."
+    : error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });

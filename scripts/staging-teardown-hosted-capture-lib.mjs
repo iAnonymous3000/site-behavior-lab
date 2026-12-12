@@ -98,14 +98,37 @@ export function requiredHostedStagingTeardownEnvironment(env) {
     "staging teardown hosted environment must be an object"
   );
   const githubSha = required(env, "GITHUB_SHA");
-  requireValue(/^[0-9a-f]{40}$/.test(githubSha), "GITHUB_SHA must be a full lowercase commit");
+  requireValue(
+    /^(?!0{40}$)[0-9a-f]{40}$/.test(githubSha) &&
+      githubSha === required(env, "STAGING_TEARDOWN_WORKFLOW_COMMIT"),
+    "The approved teardown workflow commit must match GITHUB_SHA"
+  );
   requireValue(
     required(env, "GITHUB_REPOSITORY") === "iAnonymous3000/site-behavior-lab",
     "GITHUB_REPOSITORY must be the canonical repository"
   );
   requireValue(
-    required(env, "GITHUB_REF") === "refs/heads/main",
-    "staging teardown capture may run only from refs/heads/main"
+    required(env, "GITHUB_REF") === "refs/heads/main" &&
+      required(env, "GITHUB_REF_PROTECTED") === "true" &&
+      required(env, "GITHUB_WORKFLOW_REF") ===
+        "iAnonymous3000/site-behavior-lab/.github/workflows/staging-teardown-evidence.yml@refs/heads/main" &&
+      required(env, "GITHUB_WORKFLOW_SHA") === githubSha,
+    "Teardown must run from the approved workflow on protected main"
+  );
+  const runId = required(env, "GITHUB_RUN_ID");
+  requireValue(
+    required(env, "GITHUB_EVENT_NAME") === "workflow_dispatch" &&
+      required(env, "GITHUB_RUN_ATTEMPT") === "1" &&
+      /^[1-9][0-9]{0,19}$/.test(runId) &&
+      runId === required(env, "STAGING_TEARDOWN_APPROVED_RUN_ID"),
+    "Teardown requires a fresh dispatch and approval for this run"
+  );
+  // The staged build can be a local measurement candidate. Treat its SHA
+  // only as data. All code, including the evidence producer, comes from main.
+  const stagingSourceCommit = required(env, "STAGING_TEARDOWN_SOURCE_COMMIT");
+  requireValue(
+    /^(?!0{40}$)[0-9a-f]{40}$/.test(stagingSourceCommit),
+    "STAGING_TEARDOWN_SOURCE_COMMIT must be a full lowercase commit"
   );
   const providerKind = required(env, "STAGING_TEARDOWN_PROVIDER_KIND");
   requireValue(
@@ -114,7 +137,19 @@ export function requiredHostedStagingTeardownEnvironment(env) {
   );
   const targetJson = required(env, "STAGING_TEARDOWN_TARGETS_JSON");
   const targetSha256 = required(env, "STAGING_TEARDOWN_TARGETS_SHA256");
-  const targetManifest = parseStagingTeardownTargetManifest(targetJson, githubSha);
+  const targetManifest = parseStagingTeardownTargetManifest(targetJson, stagingSourceCommit);
+  if (stagingSourceCommit !== githubSha) {
+    // A measurement run uses the scanner half only. The manifest validator
+    // fixes the order of both halves. Still inventory the other resources
+    // and fail on a collision, without granting permission to remove them.
+    const cf = targetManifest.cloudflare;
+    requireValue(
+      !targetManifest.github.runner.expectedPresent &&
+        [cf.workers, cf.dns, cf.containers, cf.buckets, cf.credentialSets]
+          .every((pair) => pair[1].expectedPresent === false),
+      "A separate staged build cannot remove watch resources or a staging runner"
+    );
+  }
   requireValue(
     /^[0-9a-f]{64}$/.test(targetSha256) &&
       sha256Bytes(serializeCanonicalEvidence(targetManifest)) === targetSha256,
@@ -134,6 +169,7 @@ export function requiredHostedStagingTeardownEnvironment(env) {
   );
   return {
     githubSha,
+    stagingSourceCommit,
     providerKind,
     targetManifest,
     targetManifestSha256: targetSha256,
@@ -208,18 +244,23 @@ export async function captureHostedStagingTeardownEvidence({
     environment.targetManifestSha256 === targetManifestSha256,
     "staging teardown target manifest changed after environment validation"
   );
+  // Refuse an incomplete producer checkout before contacting any provider.
+  const producerClosure = stagingTeardownHostedProducerClosureFromDirectory();
+  const removeRunner = environment.githubSha === environment.stagingSourceCommit &&
+    environment.targetManifest.github.runner.expectedPresent === true;
   const githubTokenProvider =
     createStagingTeardownGitHubAppTokenProvider({
       clientId: environment.githubApp.clientId,
       privateKey: environment.githubApp.privateKey,
       repository: environment.targetManifest.github.repository,
+      administration: removeRunner ? "write" : "read",
       fetchImpl,
       persistRaw,
       now
     });
   const adapter = resolveStagingTeardownProviderAdapter(environment.providerKind, {
     targetManifest: environment.targetManifest,
-    trustedCommit: environment.githubSha,
+    trustedCommit: environment.stagingSourceCommit,
     trustedCloudflareAccountId: environment.cloudflareAccountId,
     trustedCloudflareZoneId: environment.cloudflareZoneId,
     credentials: {
@@ -236,7 +277,7 @@ export async function captureHostedStagingTeardownEvidence({
       adapter,
       resources: STAGING_RESOURCE_CONTRACT,
       session: { id: sessionId },
-      stagingSourceCommit: environment.githubSha,
+      stagingSourceCommit: environment.stagingSourceCommit,
       now
     })
   );
@@ -254,7 +295,6 @@ export async function captureHostedStagingTeardownEvidence({
   } finally {
     transcriptBytes.fill(0);
   }
-  const producerClosure = stagingTeardownHostedProducerClosureFromDirectory();
   return {
     receipt,
     manifest: buildStagingTeardownHostedManifest(receipt, producerClosure)

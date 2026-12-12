@@ -90,6 +90,37 @@ const ZIP_UNIX_HOST = 3;
 const ZIP_UNIX_FILE_TYPE_MASK = 0xf000;
 const ZIP_UNIX_REGULAR_FILE = 0x8000;
 
+export const STAGING_TEARDOWN_EPOCH_PROFILE = "staging-teardown-epoch";
+const STAGING_TEARDOWN_RULE = Object.freeze({
+  exactRoles: Object.freeze(["provider-capture"]),
+  sources: Object.freeze({
+    "provider-capture": Object.freeze({
+      workflows: Object.freeze([
+        ".github/workflows/staging-teardown-evidence.yml"
+      ]),
+      trustedSourcePaths: Object.freeze(
+        STAGING_TEARDOWN_HOSTED_PRODUCER_CLOSURE_PATHS.filter(
+          (repositoryPath) =>
+            repositoryPath !==
+            ".github/workflows/staging-teardown-evidence.yml"
+        )
+      ),
+      events: Object.freeze(["workflow_dispatch"]),
+      requiredJobNames: Object.freeze([
+        "Capture sanitized staging teardown evidence"
+      ]),
+      artifactRequired: true,
+      archivePolicy: "exact",
+      requiredArtifactMembers: Object.freeze([
+        "receipt.json",
+        "sanitized-provider-manifest.json"
+      ]),
+      artifactName: ({ runId, runAttempt }) =>
+        `site-behavior-staging-teardown-evidence-${runId}-${runAttempt}`
+    })
+  })
+});
+
 const PROFILE_RULES = Object.freeze({
   "controlled-publication": Object.freeze({
     exactRoles: Object.freeze(["publisher"]),
@@ -329,35 +360,8 @@ const PROFILE_RULES = Object.freeze({
       "production-health": productionHealthRule()
     })
   }),
-  "staging-teardown": Object.freeze({
-    exactRoles: Object.freeze(["provider-capture"]),
-    sources: Object.freeze({
-      "provider-capture": Object.freeze({
-        workflows: Object.freeze([
-          ".github/workflows/staging-teardown-evidence.yml"
-        ]),
-        trustedSourcePaths: Object.freeze(
-          STAGING_TEARDOWN_HOSTED_PRODUCER_CLOSURE_PATHS.filter(
-            (repositoryPath) =>
-              repositoryPath !==
-              ".github/workflows/staging-teardown-evidence.yml"
-          )
-        ),
-        events: Object.freeze(["workflow_dispatch"]),
-        requiredJobNames: Object.freeze([
-          "Capture sanitized staging teardown evidence"
-        ]),
-        artifactRequired: true,
-        archivePolicy: "exact",
-        requiredArtifactMembers: Object.freeze([
-          "receipt.json",
-          "sanitized-provider-manifest.json"
-        ]),
-        artifactName: ({ runId, runAttempt }) =>
-          `site-behavior-staging-teardown-evidence-${runId}-${runAttempt}`
-      })
-    })
-  }),
+  "staging-teardown": STAGING_TEARDOWN_RULE,
+  [STAGING_TEARDOWN_EPOCH_PROFILE]: STAGING_TEARDOWN_RULE,
   "waf-ceilings": Object.freeze({
     exactRoles: Object.freeze(["provider-capture"]),
     sources: Object.freeze({
@@ -1997,6 +2001,33 @@ function validateStagingTeardownSubject(
     gitRoot === sourceRoot,
     "staging teardown producer closure requires the exact repository root"
   );
+  if (context.profile === STAGING_TEARDOWN_EPOCH_PROFILE) {
+    // The staged revision may still be local. Only the trusted capture and
+    // archiver commits are Git inputs. The receipt must identify that separate
+    // revision and the exact approved targets, without claiming a Git carrier.
+    requireValue(
+      capture.context.runAttempt === 1 &&
+        capture.context.event === "workflow_dispatch" &&
+        capture.context.headBranch === "main" &&
+        capture.context.conclusion === "success" &&
+        context.subject.stagingSourceCommit === subject.stagingSourceCommit &&
+        context.subject.targetManifestSha256 === subject.targetManifestSha256 &&
+        Buffer.from(`${canonicalHostedEvidenceJson(subject)}\n`).equals(subjectBytes),
+      "staging epoch must bind the original capture, canonical receipt and approved targets"
+    );
+    const producer = fullSha(capture.context.headSha, "staging epoch capture commit");
+    const archiver = fullSha(context.archiver.sourceCommit, "staging epoch archiver commit");
+    const options = { cwd: sourceRoot, stdio: "ignore", timeout: 10_000 };
+    try {
+      nodeExecFileSync("git", ["merge-base", "--is-ancestor", producer, archiver], options);
+      nodeExecFileSync("git", [
+        "diff", "--quiet", "--no-ext-diff", producer, archiver, "--",
+        ...STAGING_TEARDOWN_HOSTED_PRODUCER_CLOSURE_PATHS
+      ], options);
+    } catch {
+      throw new Error("staging epoch capture must be an ancestor with the archiver-approved producer closure");
+    }
+  }
   const producerClosure =
     buildStagingTeardownHostedProducerClosure(
       (repositoryPath) =>
@@ -2143,7 +2174,7 @@ function validateSubjectSemantics(
     validateDurableSoakSubject(subject, context, evidence);
   } else if (profile === "lifecycle") {
     validateLifecycleSubject(subject, subjectBytes, context, evidence);
-  } else if (profile === "staging-teardown") {
+  } else if (profile === "staging-teardown" || profile === STAGING_TEARDOWN_EPOCH_PROFILE) {
     validateStagingTeardownSubject(
       subject,
       subjectBytes,
@@ -2266,14 +2297,16 @@ export function createHostedEvidenceDirectory(input) {
   );
   mkdirSync(outputDirectory, { recursive: false, mode: 0o700 });
 
-  const subjectPath = repositoryPath(
-    input.subject?.repositoryPath,
-    "hosted evidence subject repository path"
-  );
-  const subjectCommit = fullSha(
-    input.subject?.commit,
-    "hosted evidence subject commit"
-  );
+  const subjectIdentity = profile === STAGING_TEARDOWN_EPOCH_PROFILE
+    ? {
+        artifactMember: "receipt.json",
+        stagingSourceCommit: fullSha(input.subject?.stagingSourceCommit, "staged source commit"),
+        targetManifestSha256: digest(input.subject?.targetManifestSha256, "staging target digest")
+      }
+    : {
+        repositoryPath: repositoryPath(input.subject?.repositoryPath, "hosted evidence subject repository path"),
+        commit: fullSha(input.subject?.commit, "hosted evidence subject commit")
+      };
   const subjectBytes = readRegularNoFollow(
     input.subject?.filePath,
     MAX_SUBJECT_BYTES,
@@ -2509,8 +2542,7 @@ export function createHostedEvidenceDirectory(input) {
     recordedAt: canonicalInstant(input.recordedAt, "hosted evidence recordedAt"),
     archiver,
     subject: {
-      repositoryPath: subjectPath,
-      commit: subjectCommit,
+      ...subjectIdentity,
       sha256: subjectSha256,
       sizeBytes: subjectBytes.byteLength,
       file: HOSTED_EVIDENCE_SUBJECT_FILE
@@ -2611,16 +2643,24 @@ function parseContext(text) {
   positiveInteger(context.archiver.runId, "archiver run id");
   positiveInteger(context.archiver.runAttempt, "archiver run attempt", 100);
   fullSha(context.archiver.sourceCommit, "archiver source commit");
-  exactKeys(
-    context.subject,
-    ["repositoryPath", "commit", "sha256", "sizeBytes", "file"],
-    "hosted evidence subject"
-  );
-  repositoryPath(
-    context.subject.repositoryPath,
-    "hosted evidence subject repository path"
-  );
-  fullSha(context.subject.commit, "hosted evidence subject commit");
+  if (context.profile === STAGING_TEARDOWN_EPOCH_PROFILE) {
+    exactKeys(
+      context.subject,
+      ["artifactMember", "stagingSourceCommit", "targetManifestSha256", "sha256", "sizeBytes", "file"],
+      "staging epoch subject"
+    );
+    requireValue(context.subject.artifactMember === "receipt.json", "invalid staging epoch artifact member");
+    fullSha(context.subject.stagingSourceCommit, "staged source commit");
+    digest(context.subject.targetManifestSha256, "staging target digest");
+  } else {
+    exactKeys(
+      context.subject,
+      ["repositoryPath", "commit", "sha256", "sizeBytes", "file"],
+      "hosted evidence subject"
+    );
+    repositoryPath(context.subject.repositoryPath, "hosted evidence subject repository path");
+    fullSha(context.subject.commit, "hosted evidence subject commit");
+  }
   digest(context.subject.sha256, "hosted evidence subject digest");
   positiveInteger(context.subject.sizeBytes, "hosted evidence subject size");
   requireValue(
@@ -3071,6 +3111,18 @@ export function verifyHostedEvidenceAttestation(request) {
     Array.isArray(verified) && verified.length > 0,
     "hosted evidence attestation verifier returned no verified result"
   );
+  if (request.stagingEpoch) {
+    const { runId, contextSha256 } = request.stagingEpoch;
+    const invocation = `https://github.com/${HOSTED_EVIDENCE_REPOSITORY}/actions/runs/${runId}/attempts/1`;
+    // Both facts must be in the same verified statement. A second run at
+    // the same main commit has the same signer and source digests.
+    requireValue(verified.some((entry) => {
+      const statement = entry?.verificationResult?.statement;
+      return statement?.predicate?.runDetails?.metadata?.invocationId === invocation &&
+        Array.isArray(statement.subject) &&
+        statement.subject.some((subject) => subject?.digest?.sha256 === contextSha256);
+    }), "staging epoch signature must bind the selected archive run, attempt 1 and exact context digest");
+  }
   return { status: "verified-by-gh-attestation", results: verified.length };
 }
 
@@ -3098,6 +3150,15 @@ export function verifyHostedEvidenceDirectory(input) {
     const parsed = parseAndVerifyHostedEvidenceContext(contextText, input);
     requireValue(parsed.ok, parsed.issues.join("; "));
     const context = parsed.context;
+    const contextSha256 = sha256HostedEvidence(contextBytes);
+    const epoch = context.profile === STAGING_TEARDOWN_EPOCH_PROFILE;
+    if (epoch) {
+      requireValue(
+        context.archiver.runId === positiveInteger(input.expectedArchiverRunId, "expected archive run id") &&
+          context.archiver.runAttempt === 1,
+        "staging epoch context must identify the selected archive run and attempt 1"
+      );
+    }
     const expectedDirectory = path.join(
       root,
       ...hostedEvidenceArchiveRelativePath(
@@ -3125,14 +3186,15 @@ export function verifyHostedEvidenceDirectory(input) {
       context.archiver.sourceCommit === input.expectedArchiverCommit,
       "hosted evidence archiver commit does not match the release expectation"
     );
-    const verifier =
-      input.attestationVerifier ??
-      ((request) => verifyHostedEvidenceAttestation(request));
+    const verifier = epoch
+      ? verifyHostedEvidenceAttestation
+      : input.attestationVerifier ?? verifyHostedEvidenceAttestation;
     const attestation = verifier({
       rootDir: toolingRoot,
       contextPath: path.join(resolved, HOSTED_EVIDENCE_CONTEXT_FILE),
       bundlePath: path.join(resolved, HOSTED_EVIDENCE_BUNDLE_FILE),
-      expectedArchiverCommit: input.expectedArchiverCommit
+      expectedArchiverCommit: input.expectedArchiverCommit,
+      ...(epoch ? { stagingEpoch: { runId: context.archiver.runId, contextSha256 } } : {})
     });
     requireValue(
       isRecord(attestation) &&
@@ -3144,7 +3206,7 @@ export function verifyHostedEvidenceDirectory(input) {
       issues: [],
       profile: context.profile,
       context,
-      contextSha256: sha256HostedEvidence(contextBytes),
+      contextSha256,
       contextDigest: context.contextDigest,
       subject: JSON.parse(raw.subjectBytes.toString("utf8")),
       subjectSha256: context.subject.sha256,

@@ -81,22 +81,22 @@ function createAppJwt(clientId, privateKey, nowMilliseconds) {
   return `${signingInput}.${signature}`;
 }
 
-function exactAdministrationPermissions(value, label) {
+function exactAdministrationPermissions(value, label, administration) {
   requireValue(isRecord(value), `${label} permissions must be an object`);
   const entries = Object.entries(value).sort(([left], [right]) =>
     left < right ? -1 : left > right ? 1 : 0
   );
   const allowed = [
-    [["administration", "write"]],
-    [["administration", "write"], ["metadata", "read"]]
+    [["administration", administration]],
+    [["administration", administration], ["metadata", "read"]]
   ];
   requireValue(
     allowed.some((candidate) => JSON.stringify(entries) === JSON.stringify(candidate)),
-    `${label} permissions must be exactly Administration write plus optional implicit Metadata read`
+    `${label} permissions must be exactly Administration ${administration} plus optional implicit Metadata read`
   );
 }
 
-function validateInstallation(value, owner) {
+function validateInstallation(value, owner, administration) {
   requireValue(isRecord(value), "GitHub App repository installation must be an object");
   requireValue(
     Number.isSafeInteger(value.id) && value.id >= 1,
@@ -114,11 +114,15 @@ function validateInstallation(value, owner) {
     value.suspended_at === null,
     "GitHub App installation is suspended"
   );
-  exactAdministrationPermissions(value.permissions, "GitHub App installation");
+  // A write-capable installation may issue a read-only inventory token.
+  // The minted token itself must match the requested scope exactly.
+  const registration = administration === "read" && value.permissions?.administration === "write"
+    ? "write" : administration;
+  exactAdministrationPermissions(value.permissions, "GitHub App installation", registration);
   return value.id;
 }
 
-function validateInstallationToken(value, repository, nowMilliseconds) {
+function validateInstallationToken(value, repository, nowMilliseconds, administration) {
   requireValue(isRecord(value), "GitHub App installation-token response must be an object");
   requireValue(
     typeof value.token === "string" && INSTALLATION_TOKEN.test(value.token),
@@ -128,7 +132,7 @@ function validateInstallationToken(value, repository, nowMilliseconds) {
     value.repository_selection === "selected",
     "GitHub App installation token must use selected-repository access"
   );
-  exactAdministrationPermissions(value.permissions, "GitHub App installation token");
+  exactAdministrationPermissions(value.permissions, "GitHub App installation token", administration);
   const [owner, name] = repository.split("/");
   requireValue(
     Array.isArray(value.repositories) && value.repositories.length === 1,
@@ -168,6 +172,7 @@ export function createStagingTeardownGitHubAppTokenProvider({
   clientId,
   privateKey,
   repository = STAGING_TEARDOWN_GITHUB_REPOSITORY,
+  administration = "read",
   fetchImpl = globalThis.fetch,
   persistRaw = async () => undefined,
   now = () => new Date(),
@@ -183,6 +188,10 @@ export function createStagingTeardownGitHubAppTokenProvider({
   requireValue(
     repository === STAGING_TEARDOWN_GITHUB_REPOSITORY,
     `GitHub App token repository must be exactly ${STAGING_TEARDOWN_GITHUB_REPOSITORY}`
+  );
+  requireValue(
+    administration === "read" || administration === "write",
+    "GitHub App token must request Administration read or write"
   );
   requireValue(typeof fetchImpl === "function", "GitHub App token provider requires fetch");
   requireValue(typeof persistRaw === "function", "GitHub App token provider requires a private raw sink");
@@ -247,7 +256,7 @@ export function createStagingTeardownGitHubAppTokenProvider({
       label: "GitHub App canonical repository installation lookup",
       rawName: `github-app-installation-${refreshCount}.json`
     });
-    const installationId = validateInstallation(installation.value, owner);
+    const installationId = validateInstallation(installation.value, owner, administration);
     const minted = await client.request({
       method: "POST",
       path: `/app/installations/${installationId}/access_tokens`,
@@ -256,7 +265,7 @@ export function createStagingTeardownGitHubAppTokenProvider({
       acceptedStatuses: [201],
       jsonBody: {
         repositories: [name],
-        permissions: { administration: "write" }
+        permissions: { administration }
       },
       // A 201 response creates a live credential before the private sink runs.
       // Register it synchronously so a subsequent persistence failure still
@@ -268,7 +277,8 @@ export function createStagingTeardownGitHubAppTokenProvider({
     const validated = validateInstallationToken(
       minted.value,
       repository,
-      nowMilliseconds
+      nowMilliseconds,
+      administration
     );
     const record = { ...validated, ordinal: refreshCount };
     issuedTokens.set(record.ordinal, record);

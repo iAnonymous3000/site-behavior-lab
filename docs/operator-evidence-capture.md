@@ -1,6 +1,6 @@
 # Canonical operator evidence
 
-> **Removed workflows.** `.github/workflows/waf-ceiling-evidence.yml`, `.github/workflows/staging-teardown-evidence.yml` and `archive-hosted-evidence.yml` were deleted in commit `2bffb6d1`. The capture and archive steps below that dispatch them cannot run until they are restored.
+> **Workflow scope.** The staging capture and archive support the [toolchain comparison](#toolchain-comparisons). The durable release archive profile remains unavailable. The WAF workflow `waf-ceiling-evidence.yml` was removed in commit `2bffb6d1`.
 
 Release attestations state what a named operator reviewed. They do not get to
 invent their own subject digests. The producer tools in this document create
@@ -446,31 +446,101 @@ digest-addressed archive is introduced afterward through the append-only
 evidence carrier, whose enumerated bytes and authenticated archiver/source
 history are verified against `C`.
 
-### Preserve the hosted receipt and archive it after `C`
+### Toolchain comparisons
 
-The release subject is the exact `receipt.json` uploaded by the successful
-hosted teardown run. Do not regenerate it from the sanitized manifest or a
-caller-authored transcript. At teardown time, record the exact successful run
-id, run attempt, workflow head SHA, and immutable artifact id in the private
-ceremony log. Do not merge an evidence commit while `P` is waiting for its
-flag-only child `F`, or while `F` is frozen for the durable soak.
+Before provisioning, verify both workflows are enabled on protected
+`main`, the [protected adapter](#configure-the-protected-hosted-adapter)
+is available and the complete inventory and removal plan has been reviewed.
+Restrict the `release-evidence` environment to the `main` branch and require
+at least one named user as reviewer. Both workflows check that a listed user
+approved this run for this environment. A bypass, a team alone or an
+automatically created environment is insufficient. If the reviewer must
+be someone other than the dispatcher, enable **Prevent self-review**.
 
-After the `P` to `F` transition and soak are complete, but before selecting
-candidate `C`, copy the hosted receipt byte-for-byte into the repository. The
-following handoff authenticates the recorded run and artifact, verifies the
-downloaded ZIP against GitHub's artifact digest, refuses any member other than
-the two privacy-safe files, and compares the receipt digest before and after
-the create-only copy:
+1. Finish the [two staging captures](toolchain-epoch.md#3-exact-build-staging-ab)
+   and stop new writes. Even if a capture fails, clean up in this session.
+   Use the trusted checkout to capture and seal the actual remaining targets
+   as described below. Set `TEARDOWN_CANDIDATE_COMMIT` to the exact build
+   serving staging. Record its SHA and the independently verified manifest
+   digest. A separate build may use only the scanner. All watch resources
+   and the staging runner must already be absent.
+2. In `release-evidence`, set `STAGING_TEARDOWN_WORKFLOW_COMMIT` to the
+   full current protected main SHA and `STAGING_TEARDOWN_SOURCE_COMMIT` to
+   the full staged SHA in that manifest. The hosted job executes only main.
+   Dispatch `gh workflow run staging-teardown-evidence.yml --ref main`.
+   While the run awaits review, check the workflow, SHA, exact inventory,
+   account, zone and target digest. Set `STAGING_TEARDOWN_APPROVED_RUN_ID`
+   in the environment to that pending run ID before approving it.
+   Only the first attempt is eligible. On failure, reconcile actual state
+   before a fresh capture and approval. Preserve all partial evidence.
+3. Require a successful run and absence of all twelve resources. Record the
+   run ID, workflow SHA and immutable artifact ID. Use the [receipt
+   verification](#verify-the-original-capture) below in the exact capture
+   checkout. Stop before the durable-only copy. Keep the original receipt
+   digest and sealed target digest in the private session log. Retire the
+   session credentials, target secret and approval variables. Keep the
+   environment and reviewer protection for signing.
+4. From protected main, submit those reviewed identities for a separate
+   archive. Check the inputs and the new run ID before approving signing.
 
 ```bash
-# staging-teardown-evidence.yml, the workflow this block checks the run of,
-# was removed in commit 2bffb6d1; the block is kept as the record.
+gh workflow run archive-hosted-evidence.yml --ref main \
+  -f capture_run_id="$TEARDOWN_RUN_ID" -f capture_run_attempt=1 \
+  -f capture_sha="$TEARDOWN_HEAD_SHA" -f artifact_id="$TEARDOWN_ARTIFACT_ID" \
+  -f staging_source_commit="$STAGING_SOURCE_COMMIT" \
+  -f receipt_sha256="$TEARDOWN_RECEIPT_SHA256" \
+  -f target_manifest_sha256="$STAGING_TEARDOWN_TARGETS_SHA256"
+```
+
+Download the verified `staging-teardown-epoch-<archive-run-id>-1` artifact
+into a new private directory outside the repository. Retain it before the
+90-day expiry. In a full checkout of the verified archive workflow commit
+with the pinned toolchain, replay the downloaded tree. Use the absolute
+download root containing `research/` and the archive run's exact head SHA.
+
+```bash
+ARCHIVE_RUN_ID='<reviewed-archive-run-id>'
+ARCHIVER_COMMIT='<40-hex-archive-workflow-head-sha>'
+ABS_DOWNLOAD_DIR='<absolute-path-to-downloaded-archive-root>'
+test "$(git rev-parse HEAD)" = "$ARCHIVER_COMMIT"
+npm ci --ignore-scripts
+node node_modules/typescript/bin/tsc -p tsconfig.schema.json
+ARCHIVE_RUN_ID="$ARCHIVE_RUN_ID" \
+  CAPTURE_RUN_ID="$TEARDOWN_RUN_ID" CAPTURE_RUN_ATTEMPT=1 \
+  CAPTURE_SHA="$TEARDOWN_HEAD_SHA" ARTIFACT_ID="$TEARDOWN_ARTIFACT_ID" \
+  STAGING_SOURCE_COMMIT="$STAGING_SOURCE_COMMIT" \
+  RECEIPT_SHA256="$TEARDOWN_RECEIPT_SHA256" \
+  TARGET_MANIFEST_SHA256="$STAGING_TEARDOWN_TARGETS_SHA256" \
+  node scripts/archive-hosted-evidence.mjs --verify-staging-epoch \
+    --root "$ABS_DOWNLOAD_DIR" --archiver-commit "$ARCHIVER_COMMIT"
+```
+
+The signed archive stays with the comparison receipts. This workflow cannot
+publish a ref, open a carrier proposal or fulfill a durable release gate.
+
+### Verify the original capture
+
+Authenticate the successful capture run and the artifact digest before
+reading the two sanitized files. Record the exact uploaded receipt bytes.
+The workflow accepts only attempt 1. Before retiring any variables, record
+the approved build and manifest digest from the independent review. Check
+both protected values against that record and the downloaded receipt.
+Keep these nonsecret shell variables for the archive dispatch and replay.
+
+```bash
 set -euo pipefail
 umask 077
 TEARDOWN_RUN_ID='<successful-run-id>'
-TEARDOWN_RUN_ATTEMPT='<successful-run-attempt>'
+TEARDOWN_RUN_ATTEMPT=1
 TEARDOWN_HEAD_SHA='<40-character-workflow-head-sha>'
 TEARDOWN_ARTIFACT_ID='<immutable-artifact-id>'
+STAGING_SOURCE_COMMIT='<reviewed-40-hex-staged-build>'
+STAGING_TEARDOWN_TARGETS_SHA256='<reviewed-64-hex-sealed-target-digest>'
+test "$(gh variable get STAGING_TEARDOWN_SOURCE_COMMIT --env release-evidence)" = "$STAGING_SOURCE_COMMIT"
+test "$(gh variable get STAGING_TEARDOWN_TARGETS_SHA256 --env release-evidence)" = "$STAGING_TEARDOWN_TARGETS_SHA256"
+test "$(gh variable get STAGING_TEARDOWN_APPROVED_RUN_ID --env release-evidence)" = "$TEARDOWN_RUN_ID"
+test "$(gh variable get STAGING_TEARDOWN_WORKFLOW_COMMIT --env release-evidence)" = "$TEARDOWN_HEAD_SHA"
+test "$(git rev-parse HEAD)" = "$TEARDOWN_HEAD_SHA"
 TEARDOWN_ARTIFACT_NAME="site-behavior-staging-teardown-evidence-${TEARDOWN_RUN_ID}-${TEARDOWN_RUN_ATTEMPT}"
 TEARDOWN_SUBJECT_PATH='research/ops-evidence/staging-teardown.json'
 TEARDOWN_HANDOFF_DIR="$(mktemp -d "${TMPDIR:-/tmp}/site-behavior-staging-teardown-handoff.XXXXXX")"
@@ -527,11 +597,25 @@ npm ci --ignore-scripts
 npm run build:schema
 TEARDOWN_VERIFY_JSON="$(node scripts/staging-teardown-hosted-capture.mjs \
   --verify --directory "$TEARDOWN_HANDOFF_DIR/safe")"
+test "$(printf '%s' "$TEARDOWN_VERIFY_JSON" | jq -er .stagingSourceCommit)" = "$STAGING_SOURCE_COMMIT"
+test "$(printf '%s' "$TEARDOWN_VERIFY_JSON" | jq -er .targetManifestSha256)" = "$STAGING_TEARDOWN_TARGETS_SHA256"
 TEARDOWN_RECEIPT_SHA256="$(shasum -a 256 \
   "$TEARDOWN_HANDOFF_DIR/safe/receipt.json" | awk '{print $1}')"
 test "$(printf '%s' "$TEARDOWN_VERIFY_JSON" | jq -r .receiptSha256)" \
   = "$TEARDOWN_RECEIPT_SHA256"
 
+```
+
+### Preserve the hosted receipt and archive it after `C`
+
+**Durable releases only.** The durable archive profile is unavailable.
+Keep the following procedure for review. Toolchain comparisons stop before
+this copy. A durable handoff may introduce the receipt only after the
+`P` to `F` transition and soak and before selecting candidate `C`.
+Copy the hosted receipt byte-for-byte. Continue in the same shell after
+verification.
+
+```bash
 test ! -e "$TEARDOWN_SUBJECT_PATH"
 install -m 0600 "$TEARDOWN_HANDOFF_DIR/safe/receipt.json" \
   "$TEARDOWN_SUBJECT_PATH"
@@ -571,7 +655,9 @@ resource absent, retire the ceremony's authority before doing unrelated work:
 2. Delete every teardown secret from the protected `release-evidence`
    environment: the sealed target JSON, all five Cloudflare tokens, and
    `STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY`. Delete the teardown-only
-   variables `STAGING_TEARDOWN_PROVIDER_KIND`,
+   variables `STAGING_TEARDOWN_APPROVED_RUN_ID`,
+   `STAGING_TEARDOWN_WORKFLOW_COMMIT`, `STAGING_TEARDOWN_SOURCE_COMMIT`,
+   `STAGING_TEARDOWN_PROVIDER_KIND`,
    `STAGING_TEARDOWN_TARGETS_SHA256`, `STAGING_TEARDOWN_CF_ZONE_ID`, and
    `STAGING_TEARDOWN_RUNNER_APP_CLIENT_ID`. Keep the shared
    `CLOUDFLARE_ACCOUNT_ID` variable because the lifecycle and durable-restart
@@ -597,6 +683,9 @@ teardown_secret_names=(
   STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY
 )
 teardown_variable_names=(
+  STAGING_TEARDOWN_APPROVED_RUN_ID
+  STAGING_TEARDOWN_WORKFLOW_COMMIT
+  STAGING_TEARDOWN_SOURCE_COMMIT
   STAGING_TEARDOWN_PROVIDER_KIND
   STAGING_TEARDOWN_TARGETS_SHA256
   STAGING_TEARDOWN_CF_ZONE_ID
@@ -652,52 +741,11 @@ archive; do not commit a second loose copy. The private provider-response
 directory was destroyed before the safe artifact existed and must never be
 downloaded, reconstructed, or placed in the repository.
 
-After selecting `C`, dispatch the `staging-teardown` profile from protected
-`main` with exactly one `provider-capture` source. The source must name the
-original teardown run, not the later subject commit or an all-absent rerun:
-
-```bash
-# staging-teardown-evidence.yml and archive-hosted-evidence.yml were both
-# removed in commit 2bffb6d1, so this dispatch no longer runs; it is kept as
-# the record of the procedure.
-(
-set -euo pipefail
-: "${TEARDOWN_SUBJECT_COMMIT:?record the protected-main subject introduction first}"
-: "${TEARDOWN_RUN_ID:?record the original teardown run id first}"
-: "${TEARDOWN_RUN_ATTEMPT:?record the original run attempt first}"
-: "${TEARDOWN_HEAD_SHA:?record the original workflow head SHA first}"
-: "${TEARDOWN_ARTIFACT_ID:?record the immutable artifact id first}"
-CANDIDATE_COMMIT='<40-character-measurement-candidate-sha>'
-git merge-base --is-ancestor "$TEARDOWN_SUBJECT_COMMIT" "$CANDIDATE_COMMIT"
-TEARDOWN_SOURCES_JSON="$(jq -cn \
-  --argjson runId "$TEARDOWN_RUN_ID" \
-  --argjson runAttempt "$TEARDOWN_RUN_ATTEMPT" \
-  --arg headSha "$TEARDOWN_HEAD_SHA" \
-  --argjson artifactId "$TEARDOWN_ARTIFACT_ID" \
-  '{sources:[{
-    role:"provider-capture",
-    workflowPath:".github/workflows/staging-teardown-evidence.yml",
-    runId:$runId,
-    runAttempt:$runAttempt,
-    headSha:$headSha,
-    artifact:{id:$artifactId}
-  }]}')"
-gh workflow run archive-hosted-evidence.yml --ref main \
-  -f profile=staging-teardown \
-  -f subject_path=research/ops-evidence/staging-teardown.json \
-  -f subject_commit="$TEARDOWN_SUBJECT_COMMIT" \
-  -f sources_json="$TEARDOWN_SOURCES_JSON"
-)
-```
-
-The workflow must succeed and open its generated
-`automation/hosted-evidence-staging-teardown-*` proposal. Review that proposal
-as an append-only carrier: it may add only
-`research/hosted-evidence/staging-teardown/<receipt-sha256>/`, and every file in
-that directory must remain byte-for-byte as generated. Approve the proposal's
-parked push-event CI run, require the normal checks, and merge it without hand
-editing, transplanting, or combining it with unrelated changes. If it conflicts
-with another evidence proposal, close it and rerun the archiver.
+After selecting `C`, the durable `staging-teardown` profile requires exactly one
+`provider-capture` source, its original immutable artifact and an append-only
+proposal under `research/hosted-evidence/staging-teardown/<receipt-sha256>/`.
+Keep this gate closed until the durable profile and its proposal workflow
+are available. An all-absent rerun cannot replace the original capture.
 
 Before the final carrier can verify, every generated archive file must appear
 exactly once in `research/measurement-candidate-binding.json` as
@@ -711,7 +759,8 @@ substitute for that carrier.
 
 Do not provision these authorities until the teardown blast radius is approved.
 The `release-evidence` environment must require reviewers, and its App must be
-installed only on `iAnonymous3000/site-behavior-lab`. Configure these protected
+installed only on `iAnonymous3000/site-behavior-lab`. In addition to the
+[run and commit bindings](#toolchain-comparisons), configure these protected
 environment variables:
 
 - `STAGING_TEARDOWN_PROVIDER_KIND=cloudflare-github-exact-v1`;
@@ -762,12 +811,14 @@ Configure these protected environment secrets:
   read is necessary because a route or Email Routing rule in any of the
   account's zones can still target a Worker being deleted; do not restrict this
   token to only `STAGING_TEARDOWN_CF_ZONE_ID`; and
-- `STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY`, for an App granted repository
-  **Administration write**. GitHub exposes runner unregistration only through
-  that broader repository permission. The capture process signs a GitHub App
-  JWT from the protected client id and private key, resolves the installation
-  through the canonical repository endpoint, and requests
-  `Administration: write` for `site-behavior-lab` explicitly. It refuses an
+- `STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY`, for a repository-only App.
+  Use **Administration read** for scanner comparisons. Inventory requires
+  only a read token, even if the installation can grant more. Only a
+  same-commit teardown with a reviewed runner to unregister requires
+  **Administration write**. The capture process signs a GitHub App JWT
+  from the protected client ID and private key, resolves the installation
+  through the canonical repository endpoint and requests the exact
+  permission for `site-behavior-lab`. It refuses an
   all-repositories installation, any extra effective token permission other
   than GitHub's implicit Metadata read, or any mint response that does not name
   exactly `iAnonymous3000/site-behavior-lab`. The approximately one-hour token
@@ -815,9 +866,8 @@ aggregate request-duration ceiling, and non-provider reserve are
 `STAGING_TEARDOWN_WORKFLOW_NON_PROVIDER_RESERVE_MILLISECONDS` in
 `scripts/staging-teardown-provider-adapters.mjs`. The committed
 `timeout-minutes` in `.github/workflows/staging-teardown-evidence.yml`
-(removed in commit `2bffb6d1`) had to
-cover their checked sum. A durable-producer test reads that workflow file to
-check it, so the test cannot pass while the workflow is absent.
+must cover their checked sum. A durable-producer test checks the workflow
+against this bound.
 No copied timeout or request total in this runbook overrides those source
 constants. An object key with a
 `.` or `..` path segment is refused before inventory; other reserved and
@@ -1119,10 +1169,10 @@ The block sets `STAGING_TEARDOWN_TARGETS_JSON` from the sealed file and
 `STAGING_TEARDOWN_TARGETS_SHA256` from only the verified `sha256` field. At
 dispatch, the strict canonical bytes of the target secret must hash to that
 protected variable before any provider client is created. The manifest commit
-must equal trusted `GITHUB_SHA`, the workflow must be the protected `main` ref
-on the canonical repository, and the protected account and zone values must
-equal the manifest. Any state or identity drift aborts; no caller-authored
-transcript or digest is accepted.
+must equal `STAGING_TEARDOWN_SOURCE_COMMIT`. The workflow and trusted
+`GITHUB_SHA` must match the separately approved protected main commit in
+the canonical repository. The protected account and zone values must match
+the manifest. Any state or identity drift aborts the run.
 
 The raw provider directory is already absent before `captured.json` exists;
 the `EXIT` trap removes the captured and sealed target files on every exit.

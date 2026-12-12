@@ -1,0 +1,138 @@
+name: Staging Teardown Evidence
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: staging-teardown-evidence
+  cancel-in-progress: false
+
+jobs:
+  capture:
+    name: Capture sanitized staging teardown evidence
+    if: >-
+      github.repository == 'iAnonymous3000/site-behavior-lab' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    environment: release-evidence
+    # The adapter exports and tests its conservative request-count and
+    # worst-case duration proof. This six-hour envelope must cover that checked
+    # provider bound plus the exported 30-minute checkout, install, compile,
+    # verification, and upload reserve; copied request totals here are not a
+    # second source of truth.
+    timeout-minutes: 360
+    steps:
+      - name: Require an isolated GitHub-hosted runner
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = "github-hosted"
+
+      - name: Check out the trusted main revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up the exact Node toolchain
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+
+      - name: Verify the exact runtime
+        run: |
+          set -euo pipefail
+          test "$(node --version)" = "v26.15.0"
+          test "$(npm --version)" = "11.21.3"
+
+      - name: Install the lockfile dependency graph
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Compile the shared canonical evidence serializer
+        run: node node_modules/typescript/bin/tsc -p tsconfig.schema.json
+
+      # A newly created environment has no reviewers. Require an actual
+      # review by a configured individual for this exact run and environment.
+      - name: Require configured reviewers and approval for this environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          gate=$(gh api "repos/$GITHUB_REPOSITORY/environments/release-evidence" |
+            jq -ce 'select(.name == "release-evidence" and (.id | type == "number" and . > 0)) |
+              {id, reviewers: [.protection_rules[] | select(.type == "required_reviewers") |
+                .reviewers[] | select(.type == "User") | .reviewer.id |
+                select(type == "number" and . > 0)]} | select(.reviewers | length > 0)')
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e --argjson gate "$gate" 'any(.[]; .user.id as $reviewer |
+              .state == "approved" and .user.type == "User" and
+              ($gate.reviewers | index($reviewer) != null) and
+              any(.environments[]; .id == $gate.id and .name == "release-evidence"))' >/dev/null
+
+      - name: Require the reviewed main checkout immediately before capture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          status=$(git status --porcelain --untracked-files=all)
+          test -z "$status"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+
+      # The reviewer binds this specific pending run, the trusted checkout
+      # and the staged build separately. No candidate source is executed.
+      - name: Capture, sanitize, and destroy private provider responses
+        env:
+          STAGING_TEARDOWN_APPROVED_RUN_ID: ${{ vars.STAGING_TEARDOWN_APPROVED_RUN_ID }}
+          STAGING_TEARDOWN_WORKFLOW_COMMIT: ${{ vars.STAGING_TEARDOWN_WORKFLOW_COMMIT }}
+          STAGING_TEARDOWN_SOURCE_COMMIT: ${{ vars.STAGING_TEARDOWN_SOURCE_COMMIT }}
+          STAGING_TEARDOWN_PROVIDER_KIND: ${{ vars.STAGING_TEARDOWN_PROVIDER_KIND }}
+          STAGING_TEARDOWN_TARGETS_JSON: ${{ secrets.STAGING_TEARDOWN_TARGETS_JSON }}
+          STAGING_TEARDOWN_TARGETS_SHA256: ${{ vars.STAGING_TEARDOWN_TARGETS_SHA256 }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          STAGING_TEARDOWN_CF_ZONE_ID: ${{ vars.STAGING_TEARDOWN_CF_ZONE_ID }}
+          STAGING_TEARDOWN_CF_COMPUTE_TOKEN: ${{ secrets.STAGING_TEARDOWN_CF_COMPUTE_TOKEN }}
+          STAGING_TEARDOWN_CF_DNS_TOKEN: ${{ secrets.STAGING_TEARDOWN_CF_DNS_TOKEN }}
+          STAGING_TEARDOWN_CF_R2_TOKEN: ${{ secrets.STAGING_TEARDOWN_CF_R2_TOKEN }}
+          STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN: ${{ secrets.STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN }}
+          STAGING_TEARDOWN_CF_OBSERVATION_TOKEN: ${{ secrets.STAGING_TEARDOWN_CF_OBSERVATION_TOKEN }}
+          # The capture code signs a bounded App JWT and refreshes the exact
+          # repository-only installation token before expiry. Only a sealed
+          # same-commit runner deletion requires Administration write.
+          STAGING_TEARDOWN_RUNNER_APP_CLIENT_ID: ${{ vars.STAGING_TEARDOWN_RUNNER_APP_CLIENT_ID }}
+          STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY: ${{ secrets.STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          node scripts/staging-teardown-hosted-capture.mjs \
+            --capture \
+            --candidate-commit "$GITHUB_SHA" \
+            --output-dir "$RUNNER_TEMP/staging-teardown-safe" \
+            --private-dir "$RUNNER_TEMP/staging-teardown-private"
+
+      - name: Verify sanitized files after removing provider credentials
+        run: |
+          set -euo pipefail
+          test ! -e "$RUNNER_TEMP/staging-teardown-private"
+          node scripts/staging-teardown-hosted-capture.mjs \
+            --verify \
+            --directory "$RUNNER_TEMP/staging-teardown-safe"
+
+      - name: Upload only the privacy-safe receipt and manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-behavior-staging-teardown-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/staging-teardown-safe/receipt.json
+            ${{ runner.temp }}/staging-teardown-safe/sanitized-provider-manifest.json
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 90
+          compression-level: 0
