@@ -12,7 +12,7 @@ The project release and the report format have separate versions. Release
 
 | Collection | What to check | How to verify it |
 |---|---|---|
-| Live v3 share | Visit conditions, outcome and coverage. Anyone with the link can read it for seven days. | Save the JSON while it is available. [Verify it locally](../README.md#verify-a-report) and compare with a trusted digest if available. |
+| Live v3 share | Visit conditions, outcome, coverage and the [expiry time](v3-share-retention.md) shown on the report. Anyone with the link can read it until then. | Save the JSON before expiry. [Verify it locally](../README.md#verify-a-report) and compare with a trusted digest if available. |
 | Published v3 example | Report ID and snapshot revision. Examples can rotate. | Use the [manifest](../public/v3/manifest.json) from the same revision as the report. |
 | Historical v1/v2 directory | The measurement identity recorded at the time, including missing fields. | Check the [index, provenance and transparency log](verify-a-report.md) and the [corrections ledger](corrections-ledger.md). |
 

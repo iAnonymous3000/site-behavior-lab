@@ -89,8 +89,10 @@ distinguishes a failed load from a measurement that did not run.
   `Sec-GPC` header and attempts to expose `navigator.globalPrivacyControl`
   to page scripts. A requested signal cannot show how a server interpreted
   it or establish its availability to every worker.
-- **Sharing.** Unlisted v3 links expire seven days after the scan, with no
-  share-count cap. Stored copies and cached PDFs can persist longer.
+- **Sharing.** The public scanner expires unlisted v3 links seven days after
+  saving the report and has no share-count cap. [Self-hosted scanners](v3-share-retention.md)
+  can shorten the window or refuse new saves at a limit. Check the expiry
+  time on the report. Stored copies and cached PDFs can persist longer.
   [Redaction](../lib/v3/redaction.ts) can miss sensitive information in
   hostnames, paths, names of cookies or storage keys and policy excerpts.
   Check the JSON before sharing. Keep unlisted IDs and links private.

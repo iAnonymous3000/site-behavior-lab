@@ -40,8 +40,9 @@ Read the [measurement limits](limitations.md) before using the results.
 ### Inspect and keep the evidence
 
 Use [the API](../README.md#api) for JSON or a rendered PDF. Anyone with
-the link can read an unlisted report for seven days. Keep the original
-JSON if you need it later and [verify it offline](verify-a-report.md).
+the link can read an unlisted report until the [expiry time](v3-share-retention.md)
+shown on the report. Keep the original JSON if you need it later and
+[verify it offline](verify-a-report.md).
 The [published sample](../public/v3/manifest.json) has a separate manifest.
 
 The [CLI](../README.md#the-command-line) and [GitHub Action](../README.md#use-it-in-ci)

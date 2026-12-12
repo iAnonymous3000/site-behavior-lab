@@ -27,10 +27,12 @@ digests and how to check a file against the attested static build.
 
 ### Before a share expires
 
-Unlisted v3 shares expire seven days after the scan. There is no share-count
-cap. Cleanup of stored objects and cached PDFs can take longer. A live
-share does not enter the historical transparency log or carry an individual
-build attestation. Save the evidence while the link works.
+Save the evidence before the UTC deadline shown on the report. The public
+scanner gives you seven days from the time it saves the report.
+[Self-hosted scanners](v3-share-retention.md) can use a shorter window.
+Cleanup of stored objects and cached PDFs can take longer. A live share
+does not enter the historical transparency log or carry an individual
+build attestation.
 
 ## Historical v1/v2 reports
 

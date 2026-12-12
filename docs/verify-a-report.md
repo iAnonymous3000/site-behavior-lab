@@ -15,9 +15,10 @@ cannot reproduce its digest.
 ## Live or local v3
 
 For a live share, save the report JSON from `GET /api/v3/reports/:id`
-on the scanner while the link is active. Unlisted links expire seven days
-after the scan. Keep the link and report ID private. For a CLI scan, use
-the file written by `--save-report`.
+before the deadline shown on the report. Public scanner links expire
+seven days after the report is saved. [Self-hosted scanners](v3-share-retention.md)
+can set a shorter lifetime. Keep the link and report ID private.
+For a CLI scan, use the file written by `--save-report`.
 
 ```sh
 node bin/sbl.mjs verify sbl-report.v3.json

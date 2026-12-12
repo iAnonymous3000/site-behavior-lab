@@ -41,6 +41,15 @@ test("live share expiry and historical correction pins have distinct scopes", ()
   says(readme, "README.md", /legacy v1\/v2 share store keeps the newest/);
 });
 
+test("reader guides point to the live share policy and do not start expiry at scan time", () => {
+  for (const guide of ["README", "capabilities", "evidence-custody", "limitations", "verify-a-report"]) {
+    const file = `docs/${guide}.md`;
+    const text = readNormalized(file);
+    says(text, file, /\]\(v3-share-retention\.md(?:#[^)]+)?\)/);
+    doesNotSay(text, file, /(?:seven|7) days after (?:the )?scan\b/i);
+  }
+});
+
 // Booleans, not assert.match on the whole page: a failing match on a large
 // actual can garble the runner's output while it builds the message.
 function says(page: string, file: string, statement: RegExp): void {
