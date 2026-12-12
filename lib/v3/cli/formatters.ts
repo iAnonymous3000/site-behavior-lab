@@ -4,6 +4,7 @@
  */
 
 import { sha256Hex } from "../../sha256";
+import { describeVisitComparisonsV3 } from "../comparison-presentation";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
 import { toPublicScanReportV3 } from "../public-report";
 import {
@@ -18,8 +19,6 @@ import {
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
   formatDeltaV3,
-  isPartialNetworkCoverageV3,
-  isVisitMeasuredV3,
   resolveArmComparisonsV3
 } from "../scanner/summary";
 import {
@@ -334,8 +333,8 @@ export function formatReportMarkdownV3(
   const report = toPublicScanReportV3(rawReport);
   const arm = report.leadArm;
   const s = arm.summary;
-  const measured = isVisitMeasuredV3(arm);
-  const partialNetwork = isPartialNetworkCoverageV3(arm);
+  const comparison = describeVisitComparisonsV3(report);
+  const partialNetwork = comparison.baseline.partial || arm.loadOutcome === "timeout";
   const partialCookies = arm.probes.cookies.status === "partial" || arm.loadOutcome === "timeout";
   const lines: string[] = [];
 
@@ -345,20 +344,21 @@ export function formatReportMarkdownV3(
     `- **URL:** \`${report.finalUrl}\` · **Outcome:** ${formatLoadOutcomeV3(arm.loadOutcome)} · **Region:** \`${report.provenance.egressRegion}\` · **Device:** \`${arm.conditions.device}\``
   );
   lines.push(`- **Report ID:** \`${report.reportId}\` · **SHA-256:** \`${reportV3Digest(rawReport).slice(0, 16)}...\``);
+  lines.push(`- **${comparison.rows.length ? "Baseline visit" : comparison.summary}** · ${comparison.baseline.description}`);
   lines.push("");
   lines.push("| Metric | Observed |");
   lines.push("| --- | ---: |");
   const domainsCell =
     arm.probes.network.status === "unavailable"
       ? "Unavailable"
-      : !measured && arm.loadOutcome !== "timeout"
+      : !comparison.baseline.showCounts
         ? "Not measured"
         : `**${formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork)}** (${formatCountWithCoverageV3(s.distinctEntities, partialNetwork)} entities / ${formatCountWithCoverageV3(s.distinctParentOrgs, partialNetwork)} parent orgs)`;
   const adblockUnavailable = isAdblockListsUnavailableV3(arm);
   const requestsCell =
     arm.probes.network.status === "unavailable"
       ? "Unavailable"
-      : !measured && arm.loadOutcome !== "timeout"
+      : !comparison.baseline.showCounts
         ? "Not measured"
         : adblockUnavailable
           ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`
@@ -366,20 +366,20 @@ export function formatReportMarkdownV3(
   const cookiesCell =
     arm.probes.cookies.status === "unavailable"
       ? "Unavailable"
-      : !measured && arm.loadOutcome !== "timeout"
+      : !comparison.baseline.showCounts || arm.probes.cookies.status === "skipped"
         ? "Not measured"
-        : `${formatCountWithCoverageV3(s.cookiesTotal, partialCookies)} (${s.longLivedCookies} / ${s.partitionedCookies})`;
+        : `${formatCountWithCoverageV3(s.cookiesTotal, partialCookies)} (${formatCountWithCoverageV3(s.longLivedCookies, partialCookies)} / ${formatCountWithCoverageV3(s.partitionedCookies, partialCookies)})`;
   const shieldsCell =
     arm.probes.network.status === "unavailable" || adblockUnavailable
       ? "Unavailable"
-      : !measured && arm.loadOutcome !== "timeout"
+      : !comparison.baseline.showCounts
         ? "Not measured"
         : `${formatCountWithCoverageV3(s.shieldsBlockedStandard, partialNetwork)} / ${formatCountWithCoverageV3(s.shieldsBlockedAggressive, partialNetwork)}`;
   const sgtmEndpoints = arm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
   const beaconsCell =
     arm.probes.beacons.status === "unavailable" || arm.probes.network.status === "unavailable"
       ? "Unavailable"
-      : !measured && arm.loadOutcome !== "timeout"
+      : !comparison.baseline.showCounts
         ? "Not measured"
         : `${formatArmProbeCountV3(arm, "beacons", s.beaconPlatforms)} (${formatArmProbeCountV3(arm, "beacons", sgtmEndpoints)})`;
   lines.push(`| Third-party domains | ${domainsCell} |`);
@@ -412,7 +412,7 @@ export function formatReportMarkdownV3(
     ? "Withheld (older or unrecognized scanner version)"
     : arm.probes.keystrokes.status === "unavailable" || arm.probes.network.status === "unavailable"
       ? "Unavailable"
-      : !measured && arm.loadOutcome !== "timeout"
+      : !comparison.baseline.showCounts
         ? "Not measured"
         : report.leadArm.keystrokes.fieldsTyped === 0
           ? "not tested (0 fields)"
@@ -447,15 +447,23 @@ export function formatReportMarkdownV3(
     }
   }
 
-  if (report.comparisons.length > 0) {
+  if (comparison.rows.length > 0) {
     lines.push("");
-    lines.push("### Concurrent Intervention Comparisons (vs. Baseline)");
-    lines.push("| Intervention | Requests Δ | 3P Domains Δ | Cookies Δ | Shields Blocked |");
-    lines.push("| --- | ---: | ---: | ---: | ---: |");
-    for (const c of report.comparisons) {
-      lines.push(
-        `| ${c.axis} | ${formatDeltaV3(c.requestsDelta)} | ${formatDeltaV3(c.thirdPartyDomainsDelta)} | ${formatDeltaV3(c.cookiesDelta)} | ${c.shieldsBlockedCount} |`
-      );
+    lines.push("### Visit comparisons", "", `**${comparison.summary}** ${comparison.limits}`, "");
+    lines.push(`- **Baseline** · ${comparison.baseline.description}`);
+    for (const { heading, visit, note } of comparison.rows) {
+      lines.push(`- **${heading}** · ${visit.description}${note ? `. ${note}` : ""}`);
+    }
+    if (comparison.available) {
+      lines.push("", "Differences from baseline and requests blocked by Shields during each comparison visit", "");
+      lines.push("| Setting | Requests Δ | Third-party domains Δ | Cookies Δ | Shields blocked |");
+      lines.push("| --- | ---: | ---: | ---: | ---: |");
+      for (const { delta: c } of comparison.rows) {
+        if (!c) continue;
+        lines.push(
+          `| ${c.axis} | ${formatDeltaV3(c.requestsDelta)} | ${formatDeltaV3(c.thirdPartyDomainsDelta)} | ${formatDeltaV3(c.cookiesDelta)} | ${c.shieldsBlockedCount} |`
+        );
+      }
     }
   }
 

@@ -10,14 +10,10 @@
  *     object reads.
  */
 
+import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
 import { toPublicScanReportV3 } from "../public-report";
 import { reportV3Digest } from "../redaction";
-import {
-  formatCountWithCoverageV3,
-  formatDeltaV3,
-  isPartialNetworkCoverageV3,
-  isVisitMeasuredV3
-} from "../scanner/summary";
+import { formatCountWithCoverageV3 } from "../scanner/summary";
 import {
   beaconEndpointModeLabelV3,
   formatLoadOutcomeV3,
@@ -66,8 +62,8 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   const s = arm.summary;
   const digest = reportV3Digest(rawReport);
   const computedHighlights = report.highlights;
-  const measured = isVisitMeasuredV3(arm);
-  const partialNetwork = isPartialNetworkCoverageV3(arm);
+  const comparison = describeVisitComparisonsV3(report);
+  const partialNetwork = comparison.baseline.partial || arm.loadOutcome === "timeout";
   const partialCookies = arm.probes.cookies.status === "partial" || arm.loadOutcome === "timeout";
 
   const highlightRows = computedHighlights
@@ -90,13 +86,6 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
       const endpointMode = beaconEndpointModeLabelV3(b);
       return `<tr><td>${esc(b.platform)}</td><td>${esc(b.endpointHost)}</td><td>${endpointMode}</td><td>${esc(b.events.join(", "))}</td><td>${esc(contactIds.join(", ") || "none")}</td></tr>`;
     })
-    .join("");
-
-  const comparisonRows = report.comparisons
-    .map(
-      (c) =>
-        `<tr><td>${esc(c.axis)}</td><td class="num">${formatDeltaV3(c.requestsDelta)}</td><td class="num">${formatDeltaV3(c.thirdPartyDomainsDelta)}</td><td class="num">${formatDeltaV3(c.cookiesDelta)}</td><td class="num">${c.shieldsBlockedCount}</td></tr>`
-    )
     .join("");
 
   const banner = report.leadArm.consent.banner;
@@ -154,13 +143,13 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   const thirdPartyDomainsLabel =
     arm.probes.network.status === "unavailable"
       ? "Unavailable"
-      : !measured && arm.loadOutcome !== "timeout"
+      : !comparison.baseline.showCounts
         ? "Not measured"
         : formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork);
   const requestsLabel =
     arm.probes.network.status === "unavailable"
       ? "Unavailable"
-      : !measured && arm.loadOutcome !== "timeout"
+      : !comparison.baseline.showCounts
         ? "Not measured"
         : adblockUnavailable
           ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`
@@ -168,7 +157,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   const cookiesLabel =
     arm.probes.cookies.status === "unavailable"
       ? "Unavailable"
-      : !measured && arm.loadOutcome !== "timeout"
+      : !comparison.baseline.showCounts || arm.probes.cookies.status === "skipped"
         ? "Not measured"
         : `${formatCountWithCoverageV3(s.cookiesTotal, partialCookies)} (${formatCountWithCoverageV3(s.longLivedCookies, partialCookies)} >30d)`;
 
@@ -198,6 +187,9 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   th, td { border-bottom: 1px solid #e5e7eb; padding: 4px 6px; text-align: left; }
   th { background: #f3f4f6; font-weight: 600; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .comparisons { break-inside: avoid; }
+  .comparisons li { margin-bottom: 4px; }
+  caption { text-align: left; margin-bottom: 4px; }
   footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #d1d5db; font-size: 9px; color: #6b7280; }
 </style>
 </head>
@@ -208,6 +200,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
       Report ID: ${esc(report.reportId)} · Scanned: ${esc(report.scannedAt)} · Region: ${esc(report.provenance.egressRegion)} · Device: ${esc(report.leadArm.conditions.device)}
     </div>
     <div class="meta">Final URL: ${esc(report.finalUrl)} · Outcome: ${esc(formatLoadOutcomeV3(report.leadArm.loadOutcome))} (HTTP ${report.leadArm.httpStatus ?? "n/a"})</div>
+    <div class="meta">${comparison.rows.length ? "Baseline visit" : esc(comparison.summary)} · ${esc(comparison.baseline.description)}</div>
   </header>
 
   <section class="grid">
@@ -234,14 +227,9 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
       : ""
   }
 
-  ${
-    comparisonRows
-      ? `<h2>Intervention Comparisons (vs. Baseline)</h2>
-  <table><thead><tr><th>Intervention</th><th class="num">Requests Δ</th><th class="num">3P Domains Δ</th><th class="num">Cookies Δ</th><th class="num">Shields Blocked</th></tr></thead><tbody>${comparisonRows}</tbody></table>`
-      : ""
-  }
+  ${renderVisitComparisonsHtmlV3(comparison, esc)}
 
-  <h2>Check Coverage &amp; Measurement Scope</h2>
+  <h2>${comparison.rows.length ? "Baseline " : ""}Check Coverage &amp; Measurement Scope</h2>
   <p>${esc(consentControlsLine)}</p>
   <p>${esc(keystrokeCoverageLine)}</p>
   ${
@@ -253,7 +241,7 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
   <footer>
     Site Behavior Lab v3 (${esc(report.provenance.scannerVersion)}, commit ${esc(report.provenance.buildCommit)}).
     Canonical SHA-256: ${esc(digest)}.
-    Evidence reflects one controlled visit; cookie values, storage values, and query strings are never persisted.
+    The report omits cookie values, storage values and URL query strings.
   </footer>
 </body>
 </html>`;

@@ -3,6 +3,8 @@
 import { useMemo, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
+import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
+import { redactUrlV3 } from "@/lib/v3/redaction";
 import {
   resolveV3ApiUrl,
   resolveV3DynamicPageUrl,
@@ -24,8 +26,7 @@ import {
   formatCountWithCoverageV3,
   formatDeltaV3,
   isPartialNetworkCoverageV3,
-  isVisitMeasuredV3,
-  resolveArmComparisonsV3
+  isVisitMeasuredV3
 } from "@/lib/v3/scanner/summary";
 import {
   beaconEndpointModeLabelV3,
@@ -73,7 +74,7 @@ export function ReportViewV3({
   // locally opened files and committed seeds) render consistent derived
   // ownership counts, coverage-gated comparison deltas, and highlights.
   const report = useMemo(() => toPublicScanReportV3(rawReport), [rawReport]);
-  const comparisons = useMemo(() => resolveArmComparisonsV3(report), [report]);
+  const comparison = useMemo(() => describeVisitComparisonsV3(report), [report]);
   const allArms = useMemo(
     () => [report.leadArm, ...report.comparisonArms],
     [report]
@@ -97,9 +98,11 @@ export function ReportViewV3({
   const activeArmIndex = selectedArmIndex < allArms.length ? selectedArmIndex : 0;
   const activeArm = allArms[activeArmIndex];
   const s = activeArm.summary;
-  const activeMeasured = isVisitMeasuredV3(activeArm);
-  const activePartialNet = isPartialNetworkCoverageV3(activeArm);
+  const activeVisit = activeArmIndex === 0 ? comparison.baseline : comparison.rows[activeArmIndex - 1].visit;
+  const activePartialNet = activeVisit.partial || activeArm.loadOutcome === "timeout";
   const activeAdblockUnavailable = isAdblockListsUnavailableV3(activeArm);
+  const showCookieCounts = activeVisit.showCounts &&
+    (activeArm.probes.cookies.status === "complete" || activeArm.probes.cookies.status === "partial");
   const activePartialCookies = activeArm.probes.cookies.status === "partial" || activeArm.loadOutcome === "timeout";
   const activePartialStorage = activeArm.probes.storage.status === "partial" || activeArm.loadOutcome === "timeout";
   const activeConsentComplete =
@@ -119,8 +122,7 @@ export function ReportViewV3({
     : activeArm.probes.consent.status === "partial"
       ? "Check did not finish"
       : "Check did not run";
-  const leadMeasured = isVisitMeasuredV3(report.leadArm);
-  const leadPartialNet = isPartialNetworkCoverageV3(report.leadArm);
+  const leadPartialNet = comparison.baseline.partial || report.leadArm.loadOutcome === "timeout";
   const leadPartialCookies =
     report.leadArm.probes.cookies.status === "partial" || report.leadArm.loadOutcome === "timeout";
 
@@ -232,14 +234,14 @@ export function ReportViewV3({
       <section className={styles.panel} data-report-v3="true">
         <div className={styles.heroHeader}>
           <div>
-            <p className={styles.eyebrow}>Multi-arm behavior report</p>
+            <p className={styles.eyebrow}>Site behavior report · {comparison.summary}</p>
             {embedded ? (
               <h2 className={styles.sectionTitle}>{report.canonicalDomain}</h2>
             ) : (
               <h1 className={styles.title}>{report.canonicalDomain}</h1>
             )}
             <p className={styles.subtitle}>
-              <span className={styles.mono}>{report.finalUrl}</span> · Scanned{" "}
+              <span className={styles.mono}>{redactUrlV3(activeArm.finalUrl)}</span> · Scanned{" "}
               {formatUtcTimestamp(report.scannedAt)} · HTTP {activeArm.httpStatus ?? "n/a"} (
               {formatLoadOutcomeV3(activeArm.loadOutcome)})
             </p>
@@ -378,8 +380,8 @@ export function ReportViewV3({
             <div>
               <strong>Measurement Boundaries</strong>
               <p style={{ margin: "6px 0 0", color: "var(--a-slate)" }}>
-                Observations reflect one controlled unauthenticated visit per arm. Cookie values, storage values, query
-                strings, and typing test values are stripped at the persistence boundary and never stored.
+                {activeVisit.description}.
+                {" "}The report omits cookie values, storage values, URL query strings and typing test values.
               </p>
             </div>
           </div>
@@ -392,13 +394,13 @@ export function ReportViewV3({
           <div className={styles.kpiValue}>
             {activeArm.probes.network.status === "unavailable"
               ? "Unavailable"
-              : !activeMeasured && activeArm.loadOutcome !== "timeout"
+              : !activeVisit.showCounts
                 ? "Not measured"
                 : formatCountWithCoverageV3(s.thirdPartyDomains, activePartialNet)}
           </div>
           <div className={styles.kpiLabel}>Third-Party Domains</div>
           <div className={styles.kpiSub}>
-            {activeMeasured || activeArm.loadOutcome === "timeout"
+            {activeVisit.showCounts
               ? `${formatCountWithCoverageV3(s.distinctEntities, activePartialNet)} entities · ${formatCountWithCoverageV3(s.distinctParentOrgs, activePartialNet)} parent orgs`
               : `Outcome: ${formatLoadOutcomeV3(activeArm.loadOutcome)}`}
           </div>
@@ -407,7 +409,7 @@ export function ReportViewV3({
           <div className={styles.kpiValue}>
             {activeArm.probes.network.status === "unavailable"
               ? "Unavailable"
-              : !activeMeasured && activeArm.loadOutcome !== "timeout"
+              : !activeVisit.showCounts
                 ? "Not measured"
                 : activeAdblockUnavailable
                   ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`
@@ -419,7 +421,7 @@ export function ReportViewV3({
               ? "Shields matching unavailable"
               : activeAdblockUnavailable
                 ? "Shields filter lists unavailable"
-                : !activeMeasured && activeArm.loadOutcome !== "timeout"
+                : !activeVisit.showCounts
                   ? "Not measured"
                   : `Shields matched: ${formatCountWithCoverageV3(s.shieldsBlockedStandard, activePartialNet)} std / ${formatCountWithCoverageV3(s.shieldsBlockedAggressive, activePartialNet)} agg`}
           </div>
@@ -428,20 +430,20 @@ export function ReportViewV3({
           <div className={styles.kpiValue}>
             {activeArm.probes.cookies.status === "unavailable"
               ? "Unavailable"
-              : !activeMeasured && activeArm.loadOutcome !== "timeout"
+              : !showCookieCounts
                 ? "Not measured"
                 : formatCountWithCoverageV3(s.cookiesTotal, activePartialCookies)}
           </div>
           <div className={styles.kpiLabel}>
             Cookies
-            {activeMeasured || activeArm.loadOutcome === "timeout"
+            {showCookieCounts
               ? ` (${formatCountWithCoverageV3(s.longLivedCookies, activePartialCookies)} >30d)`
               : ""}
           </div>
           <div className={styles.kpiSub}>
             {activeArm.probes.cookies.status === "unavailable"
               ? "Cookie capture unavailable"
-              : !activeMeasured && activeArm.loadOutcome !== "timeout"
+              : !showCookieCounts
                 ? "Not measured"
                 : `${formatCountWithCoverageV3(s.thirdPartyCookies, activePartialCookies)} 3P · ${formatCountWithCoverageV3(s.partitionedCookies, activePartialCookies)} CHIPS · ${formatCountWithCoverageV3(s.storageKeysTotal, activePartialStorage)} storage keys`}
           </div>
@@ -454,7 +456,7 @@ export function ReportViewV3({
           <div className={styles.kpiSub}>
             {activeArm.probes.beacons.status === "unavailable" || activeArm.probes.network.status === "unavailable"
               ? "Beacon check unavailable"
-              : !activeMeasured && activeArm.loadOutcome !== "timeout"
+              : !activeVisit.showCounts
                 ? "Not measured"
                 : `${formatArmProbeCountV3(activeArm, "beacons", s.serverSideTaggingEndpoints)} first-party sGTM / CAPI`}
           </div>
@@ -500,10 +502,14 @@ export function ReportViewV3({
         </div>
       </section>
 
-      {/* Intervention Strip (Concurrent Arms) */}
+      {/* Visit comparisons */}
       {allArms.length > 1 && (
         <section className={styles.panel}>
-          <h2 className={styles.sectionTitle}>Intervention Strip (Concurrent Arm Comparison)</h2>
+          <h2 className={styles.sectionTitle}>Visit comparisons</h2>
+          <p className={styles.subtitle}>
+            {comparison.summary} {comparison.limits}
+            {comparison.available > 0 ? " Differences are relative to the baseline. Blocked counts are totals for each visit." : ""}
+          </p>
           <div className={styles.interventionGrid}>
             <button
               type="button"
@@ -515,10 +521,11 @@ export function ReportViewV3({
               }}
             >
               <strong>{report.leadArm.label}</strong>
+              <div className={styles.highlightDetail}>Baseline · {comparison.baseline.description}</div>
               <div className={styles.deltaRow}>
                 {report.leadArm.probes.network.status === "unavailable" ? (
                   <span>Capture unavailable</span>
-                ) : !leadMeasured && report.leadArm.loadOutcome !== "timeout" ? (
+                ) : !comparison.baseline.showCounts ? (
                   <span>Not measured</span>
                 ) : (
                   <>
@@ -529,13 +536,15 @@ export function ReportViewV3({
                     <span>
                       {report.leadArm.probes.cookies.status === "unavailable"
                         ? "Cookies unavailable"
-                        : `${formatCountWithCoverageV3(report.leadArm.summary.cookiesTotal, leadPartialCookies)} cookies`}
+                        : report.leadArm.probes.cookies.status === "skipped"
+                          ? "Cookies not checked"
+                          : `${formatCountWithCoverageV3(report.leadArm.summary.cookiesTotal, leadPartialCookies)} cookies`}
                     </span>
                   </>
                 )}
               </div>
             </button>
-            {comparisons.map(({ arm, delta, reason }, index) => (
+            {comparison.rows.map(({ arm, delta, visit, note }, index) => (
               <button
                 key={index}
                 type="button"
@@ -547,16 +556,18 @@ export function ReportViewV3({
                 }}
               >
                 <strong>{arm.label}</strong>
+                <div className={styles.highlightDetail}>Visit {index + 2} · {visit.description}</div>
                 {delta ? (
                   <div className={styles.deltaRow}>
                     <span>Req: {formatDeltaV3(delta.requestsDelta)}</span>
                     <span>3P: {formatDeltaV3(delta.thirdPartyDomainsDelta)}</span>
                     <span>Cookies: {formatDeltaV3(delta.cookiesDelta)}</span>
                     {delta.shieldsBlockedCount > 0 && <span>Blocked {delta.shieldsBlockedCount}</span>}
+                    {note && <span>{note}</span>}
                   </div>
                 ) : (
                   <div className={styles.deltaRow}>
-                    <span>Not compared ({reason})</span>
+                    <span>{note}</span>
                   </div>
                 )}
               </button>
@@ -590,7 +601,7 @@ export function ReportViewV3({
         <div className={styles.waterfallList}>
           {phaseTimeline.map((row) => {
             const netUnavailable = activeArm.probes.network.status === "unavailable";
-            const visitUnmeasured = !activeMeasured && activeArm.loadOutcome !== "timeout";
+            const visitUnmeasured = !activeVisit.showCounts;
             const trackUnavailable = activeAdblockUnavailable || row.trackingUnavailable === true;
             const trackCount =
               netUnavailable || visitUnmeasured || trackUnavailable
@@ -1523,6 +1534,7 @@ export function renderLocalSummaryHtmlV3(
   arm: ScanArmV3,
   highlights: readonly { title: string; detail: string }[]
 ): string {
+  const comparison = describeVisitComparisonsV3(toPublicScanReportV3(report));
   const thirdPartyDomainsText = formatArmProbeCountV3(arm, "network", arm.summary.thirdPartyDomains);
   const totalRequestsText = formatArmProbeCountV3(arm, "network", arm.summary.totalRequests);
   const cookiesText = formatArmProbeCountV3(arm, "cookies", arm.summary.cookiesTotal);
@@ -1550,11 +1562,17 @@ export function renderLocalSummaryHtmlV3(
     .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
     .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; }
     .card strong { display: block; font-size: 18px; }
+    .comparisons { break-inside: avoid; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    caption, th, td { text-align: left; padding: 6px; }
+    th, td { border-bottom: 1px solid #cbd5e1; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
   </style>
 </head>
 <body>
   <h1>${escapeLocalHtml(report.canonicalDomain)} — ${escapeLocalHtml(arm.label)}</h1>
-  <p class="meta">${escapeLocalHtml(report.finalUrl)} · Scanned ${escapeLocalHtml(formatUtcTimestamp(report.scannedAt))} · Report ${escapeLocalHtml(report.reportId)} · HTTP ${escapeLocalHtml(String(arm.httpStatus ?? "n/a"))} (${escapeLocalHtml(formatLoadOutcomeV3(arm.loadOutcome))})</p>
+  ${comparison.rows.length ? "" : `<p class="meta">${escapeLocalHtml(comparison.summary)} ${escapeLocalHtml(comparison.baseline.description)}</p>`}
+  <p class="meta">${escapeLocalHtml(redactUrlV3(arm.finalUrl))} · Scanned ${escapeLocalHtml(formatUtcTimestamp(report.scannedAt))} · Report ${escapeLocalHtml(report.reportId)} · HTTP ${escapeLocalHtml(String(arm.httpStatus ?? "n/a"))} (${escapeLocalHtml(formatLoadOutcomeV3(arm.loadOutcome))})</p>
   <div class="grid">
     <div class="card"><span>3P Domains</span><strong>${escapeLocalHtml(thirdPartyDomainsText)}</strong></div>
     <div class="card"><span>Total Requests</span><strong>${escapeLocalHtml(totalRequestsText)}</strong></div>
@@ -1563,6 +1581,7 @@ export function renderLocalSummaryHtmlV3(
   </div>
   <h2>Key Observed Behaviors</h2>
   <ul>${highlightItems}</ul>
+  ${renderVisitComparisonsHtmlV3(comparison, escapeLocalHtml)}
 </body>
 </html>`;
 }

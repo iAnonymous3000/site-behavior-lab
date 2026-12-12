@@ -2946,6 +2946,57 @@ test("reader text replaces leftover keystroke, probe, Root Cause, n/t, and basel
   assertPageMatchV3(viewHtml, /Fingerprinting check partial/);
 });
 
+test("every report view explains an unavailable comparison even when neither visit was measured", () => {
+  const { renderLocalSummaryHtmlV3 } = loadTsxModule<{
+    renderLocalSummaryHtmlV3: (report: ScanReportV3, arm: ScanArmV3, highlights: []) => string;
+  }>("app/_components/v3/ReportViewV3.tsx");
+  const report = makeLegacyStoredReportV3();
+  report.leadArm.loadOutcome = "navigation-error";
+  report.comparisonArms[0].loadOutcome = "timeout";
+  const original = JSON.stringify(report);
+  for (const output of [
+    renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report }),
+    renderLocalSummaryHtmlV3(report, report.leadArm, []),
+    renderReportV3PrintHtml(report),
+    formatReportMarkdownV3(report)
+  ]) {
+    assertPageMatchV3(output, /0 of 2 visits measured\. 0 of 1 comparison available\./);
+    assertPageMatchV3(output, /page failed to load/);
+    assertPageMatchV3(output, /Not compared \(visit timed out before finishing\)/);
+    assertPageMatchV3(output, /cannot establish cause and effect/);
+    assertPageNoMatchV3(output, /Evidence reflects one controlled visit|Requests Δ|Req: no change/);
+  }
+  assert.equal(JSON.stringify(report), original);
+});
+
+test("selecting a visit shows its redacted URL and hides unsupported cookie totals", () => {
+  const report = makeLegacyStoredReportV3();
+  const [visit] = report.comparisonArms;
+  visit.finalUrl = "https://news.example/redirect?version=secret-value#fragment";
+  for (const status of ["unavailable", "skipped"] as const) {
+    visit.probes.cookies = { status, reason: status === "skipped" ? "probe-disabled" : "cookie-read-failed" };
+    const view = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+      report, initialArmId: visit.armId
+    });
+    assertPageMatchV3(view, /https:\/\/news\.example\/redirect<\/span>/);
+    assertPageNoMatchV3(view, /secret-value|#fragment|Cookies \(\d+ &gt;30d\)/);
+    assertPageMatchV3(view, /Cookies: Not comparable/);
+    assertPageMatchV3(view, /Cookie difference withheld because/);
+  }
+});
+
+test("partial network capture counts as a measurement but cannot support a comparison", () => {
+  const report = makeLegacyStoredReportV3();
+  report.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 4 };
+  for (const output of [renderReportV3PrintHtml(report), formatReportMarkdownV3(report)]) {
+    assertPageMatchV3(output, /2 of 2 visits measured, including 1 with partial network capture/);
+    assertPageMatchV3(output, /0 of 1 comparison available/);
+    assertPageMatchV3(output, /the per-visit request recording limit was reached/);
+    assertPageMatchV3(output, /Not compared \(incomplete capture\)/);
+    assertPageNoMatchV3(output, /Requests Δ/);
+  }
+});
+
 test("PDF renderer HTML drift guard fails if print HTML changes without bumping PDF_RENDERER_VERSION_V3", () => {
   const fixtureAt = (reportId: string, scannerVersion: string) =>
     makeSyntheticReportV3({
@@ -2984,6 +3035,12 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   partialTypingFixture.leadArm.keystrokes.fieldsTyped = 0;
   partialTypingFixture.leadArm.probes.keystrokes = { status: "partial", reason: "input-frame-unchecked" };
   const partialTypingHtml = renderReportV3PrintHtml(partialTypingFixture);
+  const multiVisitFixture = makeLegacyStoredReportV3();
+  multiVisitFixture.provenance.scannerVersion = "sbl-v3.4.0";
+  multiVisitFixture.comparisonArms[0].probes.cookies = { status: "unavailable", reason: "cookie-read-failed" };
+  const multiVisitHtml = renderReportV3PrintHtml(multiVisitFixture);
+  assertPageMatchV3(multiVisitHtml, /2 of 2 visits measured\. 1 of 1 comparison available\./);
+  assertPageMatchV3(multiVisitHtml, /Cookie difference withheld because the browser cookie jar could not be read/);
   const olderNotice = /recorded by an older or unrecognized scanner version/;
   assertPageMatchV3(olderHtml, olderNotice, "the older-report fixture must reach the older-report branch");
   assertPageNoMatchV3(currentHtml, olderNotice, "the current fixture must not reach the older-report branch");
@@ -3002,23 +3059,30 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // fields" when the typing test had an unchecked frame.
   // v7 stepped the PDF cache key after F03 excluded filter-list-only domains
   // from corporate group counts and F06 projected non-comparable deltas to null.
+  // v8 includes measurement counts, unavailable visits, reasons and comparison limits.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
     v4: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
     v5: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
     v6: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
-    v7: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef"
+    v7: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
+    v8: "27bc630a8e465a432a79bdf03b1eb3be3bb41532403f969442508c401a64f201"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
     v5: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
     v6: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
-    v7: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba"
+    v7: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
+    v8: "2681516ce710dcfc87f19ab150401245daa8770d280f4c1d7c62f2dbb67f27e9"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
-    v7: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a"
+    v7: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
+    v8: "48d80e57d716163433ea7cfef44207352b710492c2c91682dfe702c408777fc2"
+  };
+  const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
+    v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.
@@ -3040,6 +3104,11 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     sha256(partialTypingHtml),
     PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION[PDF_RENDERER_VERSION_V3],
     `Partial-typing PDF HTML changed while PDF_RENDERER_VERSION_V3 stayed ${PDF_RENDERER_VERSION_V3}; bump PDF_RENDERER_VERSION_V3 and update the pin`
+  );
+  assert.equal(
+    sha256(multiVisitHtml),
+    PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION[PDF_RENDERER_VERSION_V3],
+    `Multi-visit PDF HTML changed while PDF_RENDERER_VERSION_V3 stayed ${PDF_RENDERER_VERSION_V3}; bump PDF_RENDERER_VERSION_V3 and update the pin`
   );
 });
 

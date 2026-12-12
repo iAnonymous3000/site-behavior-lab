@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { chromium } from "playwright";
+
+const require = createRequire(import.meta.url);
+const secret = "v3-query-canary";
+
+// Use a real scanner and independent HTTP receipts. Only the baseline receives
+// the two optional scripts. Without a blocker there must be no third visit.
+async function capture({ scanSiteV3, closeSharedBrowserV3 }) {
+  const receipts = [];
+  const server = createServer((req, res) => {
+    const gpc = req.headers["sec-gpc"] === "1";
+    receipts.push([gpc, req.url]);
+    res.setHeader("Cache-Control", "no-store");
+    if (req.url.startsWith("/?")) {
+      res.setHeader("Content-Type", "text/html");
+      res.end(`<!doctype html><link rel="icon" href="data:,"><title>Store</title><h1>Store</h1>
+        <script src="/control.js"></script>
+        ${gpc ? "" : `<script src="/extra.js"></script><script src="http://a.localhost:${server.address().port}/third.js"></script>`}`);
+    } else {
+      res.setHeader("Content-Type", "application/javascript");
+      res.end("/* served */");
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const target = `/?token=${secret}`;
+    const report = await scanSiteV3({
+      url: `http://127.0.0.1:${server.address().port}${target}`,
+      comparisons: ["gpc", "shields-standard"], scrollCheck: false, activeInputProbe: false, policyCheck: false
+    }, {
+      allowLoopbackFixture: true, adblockEngine: null,
+      resolveCnameChain: async () => ({ chain: [], terminated: true }), passiveDwellMs: 350
+    });
+    const requests = (enabled) => receipts.filter(([gpc]) => gpc === enabled).map(([, url]) => url).sort();
+    assert.deepEqual(requests(false), [target, "/control.js", "/extra.js", "/third.js"]);
+    assert.deepEqual(requests(true), [target, "/control.js"]);
+    assert.ok(!JSON.stringify(report).includes(secret), "the scanner retained a query value");
+    return report;
+  } finally {
+    await Promise.all([closeSharedBrowserV3(), new Promise((resolve) => server.close(resolve))]);
+  }
+}
+
+export async function pdfText(bytes) {
+  const task = getDocument({ data: new Uint8Array(bytes), useSystemFonts: false, useWasm: false });
+  try {
+    const pdf = await task.promise;
+    const lines = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const content = await page.getTextContent();
+      lines.push(content.items.map((item) => item.str ?? "").join(" "));
+    }
+    return lines.join("\n");
+  } finally {
+    await task.destroy();
+  }
+}
+
+// The oracle is the server plan above, never another rendering of the report.
+// Chromium may split one word or an identifier across multiple PDF text runs.
+function checkMeaning(text, id, surface) {
+  const compact = text.replace(/[\s*|`]/g, "");
+  for (const phrase of [
+    id, "2 of 3 visits measured", "1 of 2 comparisons available", "cannot establish cause and effect",
+    "GPC off, Shields off", "GPC on, Shields off", "GPC off, Shields standard",
+    "Cookie difference withheld", "cookie recording limit", "Not compared (visit did not run"
+  ]) {
+    assert.ok(compact.includes(phrase.replace(/\s/g, "")), `${surface} missing ${phrase}`);
+  }
+  assert.ok(!compact.includes(secret), `${surface} leaked a query value`);
+  if (surface !== "browser") {
+    assert.match(compact, /gpc-2-1Notcomparable0/, `${surface} comparison table`);
+    assert.doesNotMatch(compact, /shields-standard(?:[+-]?\d|nochange)/i, `${surface} invented a Shields result`);
+  }
+}
+
+async function openReport(page, baseUrl, file, id) {
+  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await page.getByText("Open report files, PageGraph captures, or comparison tools", { exact: true }).click();
+  await page.locator("label.file-button", { hasText: "Open report file" }).first()
+    .locator('input[type="file"]').setInputFiles(file);
+  await page.getByRole("button", { name: "Visit Scope & Provenance" }).click();
+  const report = page.locator("#report");
+  await report.getByText(`Report ID: ${id}`, { exact: false }).first().waitFor();
+  checkMeaning(await report.innerText(), id, "browser");
+  const gpc = report.getByRole("button", { name: /GPC on, Shields off/ });
+  assert.match(await gpc.innerText(), /Req: -2\s*3P: -1\s*Cookies: Not comparable/);
+  const unavailable = report.getByRole("button", { name: /GPC off, Shields standard/ });
+  assert.match(await unavailable.innerText(), /Not compared/);
+  assert.doesNotMatch(await unavailable.innerText(), /Req:|3P:|Cookies:/);
+}
+
+async function cli(runSblCli, args, expectedCode = 0) {
+  let output = "", errors = "";
+  const code = await runSblCli(args, { stdout: (s) => { output += s; }, stderr: (s) => { errors += s; } });
+  assert.equal(code, expectedCode, errors || output);
+  return output;
+}
+
+export async function assertV3ReportAcceptance(browser, baseUrl) {
+  // The Chromium CI job has no unit build. Keep the compile private to this
+  // run, next to node_modules for resolution, even alongside npm run check.
+  const root = path.resolve(import.meta.dirname, "..");
+  await mkdir(path.join(root, "test-results"), { recursive: true });
+  const dir = await mkdtemp(path.join(root, "test-results", "v3-roundtrip-"));
+  let context;
+  try {
+    execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", "tsconfig.test.json", "--outDir", dir],
+      { cwd: root, stdio: "inherit" });
+    const load = (name) => require(path.join(dir, "lib/v3", name));
+    const report = await capture(load("scanner"));
+    const id = report.reportId;
+    const [gpc, unavailable] = report.comparisonArms;
+    assert.equal(unavailable.probes.network.reason, "adblock-engine-unavailable");
+    assert.deepEqual(report.comparisons.map((row) => [row.axis, row.requestsDelta, row.thirdPartyDomainsDelta, row.cookiesDelta]),
+      [["gpc", -2, -1, 0]]);
+
+    // Inject a cookie coverage loss into the real pair. The earlier zero must
+    // disappear without discarding the independently observed request change.
+    gpc.probes.cookies = { status: "partial", reason: "cookie-cap-reached", omittedCount: 1 };
+    const { reportV3Digest, serializePublicSeedReportV3 } = load("redaction");
+    const { report: projected } = serializePublicSeedReportV3(report);
+    assert.equal(projected.comparisons[0].cookiesDelta, null);
+    const unsupported = path.join(dir, "unsupported.json");
+    await writeFile(unsupported, JSON.stringify(report));
+    context = await browser.newContext({ acceptDownloads: true });
+    const page = await context.newPage();
+    await openReport(page, baseUrl, unsupported, id);
+    const pending = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download JSON", exact: true }).click();
+    const file = await (await pending).path();
+    const reopened = JSON.parse(await readFile(file, "utf8"));
+    assert.deepEqual(reopened, projected, "download changed public report evidence");
+    await openReport(page, baseUrl, file, id);
+
+    const popup = context.waitForEvent("page");
+    await page.getByRole("button", { name: "Print HTML", exact: true }).click();
+    const print = await popup;
+    await print.getByRole("heading", { name: "Visit comparisons" }).waitFor();
+    checkMeaning(await pdfText(await print.pdf({ format: "A4" })), id, "browser print");
+    const serverPrint = await browser.newPage({ javaScriptEnabled: false, offline: true });
+    try {
+      await serverPrint.setContent(load("pdf/browser-rendering-pdf").renderReportV3PrintHtml(reopened));
+      checkMeaning(await pdfText(await serverPrint.pdf({ format: "A4" })), id, "server PDF template");
+    } finally {
+      await serverPrint.close();
+    }
+
+    const { runSblCli } = load("cli");
+    const verified = JSON.parse(await cli(runSblCli, ["verify", file, "--expected-sha256", reportV3Digest(projected), "--json"]));
+    assert.equal(verified.reportId, id);
+    assert.equal(verified.digestMatched, true);
+    checkMeaning(await cli(runSblCli, ["summary", file]), id, "CLI");
+
+    // The input before projection still claims a measured zero. Verify that
+    // the offline verifier rejects this specific claim without a digest hint.
+    const rejected = JSON.parse(await cli(runSblCli, ["verify", unsupported, "--json"], 2));
+    assert.ok(rejected.issues.some((issue) => issue.includes("cookiesDelta")));
+  } finally {
+    await Promise.all([context?.close(), rm(dir, { recursive: true, force: true })]);
+  }
+}
+
+// Also runnable against an already built local app without the external
+// example.com visits made by the rest of scripts/smoke-test.mjs.
+if (import.meta.main) {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await assertV3ReportAcceptance(browser, process.env.BASE_URL || "http://127.0.0.1:3000");
+    console.log("PASS controlled v3 comparison through browser, JSON, print, PDF and CLI");
+  } finally {
+    await browser.close();
+  }
+}

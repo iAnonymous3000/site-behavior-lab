@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
 import playwrightPackage from "playwright/package.json" with { type: "json" };
 import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
+import { assertV3ReportAcceptance, pdfText } from "./v3-report-acceptance.mjs";
 import {
   readResponseBytesWithinLimit,
   readResponseJsonWithinLimit,
@@ -212,9 +214,8 @@ async function apiChecks() {
     {},
     comparison.apiPath
   );
-  if (savedComparison.reportId !== comparison.reportId || savedComparison.comparisonArms?.length !== 1) {
-    fail("saved v3 comparison JSON did not round-trip comparison arms");
-  }
+  assert.equal(savedComparison.reportId, comparison.reportId);
+  assert.deepEqual(savedComparison, compReport, "the saved comparison must preserve the public scan result");
   pass("API runs a v3 GPC comparison");
 
   const privateTarget = await postScan({
@@ -342,6 +343,8 @@ async function uiChecks() {
   const page = await context.newPage();
 
   try {
+    await assertV3ReportAcceptance(browser, baseUrl);
+    pass("controlled v3 observations survive JSON download and reopen, print, PDF and offline CLI verification");
     await modeLinkChecks(browser);
     await page.goto(baseUrl, { waitUntil: "networkidle" });
     await expectText(page.locator("h1"), "See what a site does, not just what it says.");
@@ -379,7 +382,7 @@ async function uiChecks() {
     await page.getByRole("button", { name: "GPC diff" }).click();
     await page.getByRole("button", { name: "Compare" }).click();
     await waitForV3ReportOrError(page, 90_000);
-    await expectText(page.locator("#report"), "Intervention Strip (Concurrent Arm Comparison)");
+    await expectText(page.locator("#report"), "Visit comparisons");
     await expectText(page.locator("#report"), "Global Privacy Control (Sec-GPC: 1)");
     pass("desktop UI renders v3 GPC comparison");
 
@@ -433,7 +436,12 @@ async function uiChecks() {
     if (!pdfRes.ok || !pdfBuf.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
       fail(`v3 PDF export failed (${pdfRes.status})`);
     }
-    pass("v3 saved report JSON and PDF readback succeed");
+    const printed = (await pdfText(pdfBuf)).replace(/\s/g, "");
+    assert.ok(printed.includes(reportId), "the PDF belongs to a different report");
+    assert.match(printed, /GPCoff/);
+    assert.match(printed, /GPCon/);
+    assert.ok(printed.includes(`${savedV3Json.comparisons.length}of1comparisonavailable`), "PDF and JSON disagree on coverage");
+    pass("v3 saved report JSON and PDF agree on identity, GPC conditions and comparison availability");
 
     // Return to the homepage to verify private-target refusal UX.
     await page.goto(baseUrl, { waitUntil: "networkidle" });
