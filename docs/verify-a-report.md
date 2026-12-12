@@ -1,41 +1,95 @@
-# Verify a committed report independently
+# Verify a report
 
-This walks a third party, with no trust in the operator, from a committed
-report's bytes back to a Sigstore-attested CI run at an exact git SHA. It
-documents the chain that already exists; it does not add one. Read the
-boundaries section first so you know what the chain does and does not prove.
+Identify the report format before choosing a command. Work from the
+repository root after [installing the pinned dependencies](../CONTRIBUTING.md#development).
+Save the original JSON without reformatting it. A PDF or screenshot alone
+cannot reproduce its digest.
 
-## Start here: one command
+| Report | What you can check |
+|---|---|
+| [Live or local v3](#live-or-local-v3) | Internal consistency and, if you have an independent reference, a digest match |
+| [Published v3 sample](#published-v3-sample) | A specific report against the matching sample manifest |
+| [Historical v1/v2 reports](#historical-v1v2-reports) | Report bytes, provenance sidecar, index and local transparency log |
+| [Files in a static build](#what-is-covered) | The exact file path and SHA-256 against a CI manifest attested for a specific commit |
 
-Most of what follows is automated. From a clone of this repository:
+## Live or local v3
+
+For a live share, save the report JSON from `GET /api/v3/reports/:id`
+on the scanner while the link is active. Unlisted links expire seven days
+after the scan. Keep the link and report ID private. For a CLI scan, use
+the file written by `--save-report`.
+
+```sh
+node bin/sbl.mjs verify sbl-report.v3.json
+```
+
+The [verifier](../lib/v3/cli/formatters.ts) checks the schema and comparison
+claims against the recorded visits. It reapplies redaction and checks that
+the canonical digest remains unchanged. This cannot rule out sensitive
+data the redactor misses.
+
+- **Raw SHA-256** covers the saved UTF-8 JSON. Whitespace matters.
+- **Canonical SHA-256** covers a deterministic serialization of the parsed
+  report. Different files can represent the same data.
+
+Add `--expected-sha256` with an independently obtained digest. The verifier
+accepts a match against **either** hash. For exact file identity compare
+the raw digest specifically, using `shasum -a 256 sbl-report.v3.json`.
+
+Exit `0` means the requested checks passed. Exit `2` means the report or a
+reference failed verification. Exit `1` indicates a command or read error.
+Without a trusted reference, a successful check establishes internal
+consistency only. Live shares have no per-scan CI attestation.
+
+## Published v3 sample
+
+To check the first report in the [sample manifest](../public/v3/manifest.json)
+without contacting the scanned website, run the following.
+
+```sh
+report=$(node -p "'public/v3/' + require('./public/v3/manifest.json').reports[0].file")
+node bin/sbl.mjs verify "$report" --manifest public/v3/manifest.json
+```
+
+The manifest must contain exactly one entry for this report ID. Its
+`sha256` must match the raw file. The verifier also checks the supplied
+`reportDigest` against the canonical digest and compares the sample's
+domain, scan time, filename and byte count. Use files from the same
+snapshot. Reformatting a report can break a raw match without changing
+its canonical digest.
+
+A report and manifest from one source can be changed together. To
+authenticate the exact files, check each against the
+[attested static build](#what-is-covered). The historical transparency
+log and provenance sidecars below do not cover the v3 sample.
+
+## Historical v1/v2 reports
+
+This command is for [historical reports](../public/reports/) only.
+The example fetches a published report from the static site.
 
 ```bash
 npm run verify:report -- 20260803-8850a5695425835ae562ece2431a2de6
 ```
 
-It fetches the report and its provenance sidecar from the live site, checks the
-bytes against the digest published in `reports/index.json`, recomputes the
-canonical digest and compares it with the sidecar, and runs the same managed
-reader the site itself uses. It prints what it did not prove.
+The verifier checks the raw digest against `reports/index.json` and the
+canonical digest against the provenance sidecar. It runs the site's managed
+reader. All three files come from the same origin.
 
-Those checks all read from one origin, so on their own they prove consistency
-rather than provenance. The command therefore adds one check that does not:
-it cross-checks the report's wire digest against the transparency log
-committed in your clone (`public/transparency-log.json` in the working
-directory), recomputing that chain from the log file alone and opening every
-anchor's proof to confirm it commits to the head the anchor names.
+It also compares the report's raw digest with the transparency log in your
+clone (`public/transparency-log.json`). It recomputes the chain and checks
+that each stored anchor proof commits to the head it names.
 
-The verdict and the exit status say how far that got. A script must read the
-status:
+Use the exit status to distinguish the three outcomes.
 
 | Verdict | Exit status | Meaning |
 | --- | --- | --- |
-| `Verified` | 0 | Every check passed, and the log in your clone records these exact bytes for this id. |
+| `Verified` | 0 | The checks passed and the local log records these bytes for this ID. |
 | `NOT VERIFIED` | 1 | A check failed. For example, the bytes differ from the index, the sidecar or the log, a present index does not list the id, the report is not readable as published, or the log cannot be used. A usage or read error also exits 1. |
-| `Consistent` | 2 | The bytes agree with their own sidecar and index, and there was no log entry to cross-check: the working directory has no log, or the log does not list this id. Provenance is not established. An altered report with a recomputed sidecar is consistent, so do not treat this status as a pass. |
+| `Consistent` | 2 | The bytes agree with the sidecar and any supplied index. No log entry was available to cross-check because the working directory has no log, or the log does not list this id. Provenance is not established. An altered report with a recomputed sidecar is consistent, so do not treat this status as a pass. |
 
-Exit 0 never means an anchor was checked. Under `Verified` the output says
-what the log's anchor rows claim about the report's entry, and no more:
+Exit `0` does not verify a timestamp against an external witness. Read
+the anchor message separately.
 
 - `Anchor named, not checked: anchors[i] in this log names the head at K
   entries, and entry N is beneath it.` The log holds an anchor row over the
@@ -58,128 +112,140 @@ history, and on replaying an anchor's proof with `ots`. It refuses a log in
 which an anchor's proof does not commit to the head the anchor names, which
 catches a careless rewrite and not a careful one.
 
-Pass a full report URL instead of an id if that is what you have; only the id
-is taken from it. Add `--from <dir>` to verify local files, or `--origin <url>`
-to verify another deployment. The first line of the output names the place the
-bytes were read from.
+You can pass a full historical report URL. The verifier extracts only the ID. Add `--from <dir>` to verify local files, or `--origin <url>`
+to verify another deployment. In local mode, save the JSON and provenance
+sidecar in the same directory. A missing local `index.json` skips the index
+check. See [keeping the evidence](evidence-custody.md).
 
-That command covers step 1 below, plus the transparency-log cross-check, and
-adds the schema and redaction checks. It does **not** cover steps 2 to 4: it
-never downloads or reads the CI evidence manifest, and it says so in its own
-closing output. Those steps need the `gh` CLI and verify a different thing:
-not that the bytes are self-consistent, but that a specific CI run at a
-specific commit produced them.
+The command checks the historical report and publication log. To verify
+the build separately, follow the steps below with the report path and,
+if needed, repeat the file check for its sidecar.
 
 ## What is covered
 
-Committed corpus reports: every `<id>.json` and `<id>.provenance.json` under
-[`public/reports/`](../public/reports). These are the reports the gallery,
-directory, and corpus statistics are built from. Each is copied byte-identically
-into the static export, and the `Record exact-SHA static build evidence` step
-(inside the `Build and Static Export` CI job; the `Typecheck, Unit Tests,
-Build` check is a join that fails unless that job succeeds)
-hashes every file of that export into a single evidence manifest
-(`site-behavior-lab-static-release-evidence.json`). A separate CI job
-(`Attest exact-SHA evidence manifests`) that never checks out or executes
-candidate code then creates a GitHub artifact attestation (Sigstore) whose
-subject is that manifest, per main-branch SHA.
+The [CI workflow](../.github/workflows/ci.yml) hashes the static export in
+`Build and Static Export`. A separate job, `Attest exact-SHA evidence manifests`,
+runs on main without checking out candidate code. Its Sigstore attestation
+covers the evidence manifest. That manifest lists files by path and digest
+under the `static-pages` artifact.
 
-So the chain is:
-
-```
-report bytes -> sha256 in the evidence manifest -> manifest attested (Sigstore)
-            -> attestation names the exact repo, workflow, and git SHA
-```
+The same chain can cover a published v3 sample, its manifest, a historical
+report or a historical sidecar **if the file appears in that build**.
+An unlisted live scan falls outside this chain. A report's scanner build may differ
+from the commit that published its bytes.
 
 ## Steps
 
-1. Fetch the report bytes and compute their digest. Either from the live site
-   or from the repo at the SHA you are verifying:
+1. Select the published file at the revision being checked. This example
+   uses the first v3 sample in your checkout. For the sample manifest use
+   `report=public/v3/manifest.json`. For historical files, select a path
+   under `public/reports/`. Keep the shell variables across steps.
 
 ```bash
-curl -sO https://sitebehavior.org/reports/<id>.json
-shasum -a 256 <id>.json
+export sha=$(git rev-parse HEAD)
+export report=$(node -p "'public/v3/' + require('./public/v3/manifest.json').reports[0].file")
+shasum -a 256 "$report"
 ```
 
-2. Download the evidence manifest for the SHA. CI uploads it as the artifact
-   `exact-sha-static-evidence-<sha>` (90-day retention; for tagged releases the
-   receipt is archived permanently under `docs/release-receipts/<version>/`):
+2. Use an authenticated GitHub CLI to find a successful main CI run for
+   that full commit. Choose a push or manual dispatch. Set `run_id` to the
+   matching ID and download its manifest into an empty temporary directory.
 
 ```bash
-gh api "repos/iAnonymous3000/site-behavior-lab/actions/workflows/ci.yml/runs?head_sha=<sha>&branch=main" --jq '.workflow_runs[].id'
-gh run download <run-id> --repo iAnonymous3000/site-behavior-lab \
-  --name exact-sha-static-evidence-<sha>
+repo=iAnonymous3000/site-behavior-lab
+gh api "repos/$repo/actions/workflows/ci.yml/runs?head_sha=$sha&branch=main" \
+  --jq '.workflow_runs[] | [.id, .head_sha, .event, .conclusion] | @tsv'
 ```
-
-3. Verify the manifest's attestation. This checks the Sigstore signature
-   against GitHub's transparency infrastructure and prints the repository,
-   workflow path, and commit that produced it:
 
 ```bash
-gh attestation verify site-behavior-lab-static-release-evidence.json \
-  --repo iAnonymous3000/site-behavior-lab
+export evidence_dir=$(mktemp -d)
+gh run download "${run_id:?Set run_id to the selected CI run ID}" --repo "$repo" --dir "$evidence_dir" \
+  --name "exact-sha-static-evidence-$sha"
 ```
 
-4. Confirm your report's digest appears in the manifest at its path:
+   The workflow requests 90 days of artifact retention. If the manifest is
+   no longer available, record the gap. For tagged releases you can also
+   compare file digests with the [archived receipt](release-receipts/).
+   A local receipt alone cannot replace the attestation check.
+
+3. Verify the signature against the expected repository, workflow, branch
+   and commit. These are the [production verifier's constraints](../scripts/production-ci-lib.mjs).
+   Stop if verification fails.
+
+```bash
+gh attestation verify "$evidence_dir/site-behavior-lab-static-release-evidence.json" \
+  --repo "$repo" --signer-workflow "$repo/.github/workflows/ci.yml" \
+  --source-ref refs/heads/main --source-digest "$sha" --signer-digest "$sha" \
+  --deny-self-hosted-runners
+```
+
+4. Require one exact path match and compare the file's SHA-256. Use the
+   manifest just verified.
 
 ```bash
 python3 - <<'EOF'
-import json
-m = json.load(open("site-behavior-lab-static-release-evidence.json"))
-want = "reports/<id>.json"
+import hashlib, json, os
+from pathlib import Path
+
+report = Path(os.environ["report"])
+want = report.relative_to("public").as_posix()
+manifest = Path(os.environ["evidence_dir"]) / "site-behavior-lab-static-release-evidence.json"
+m = json.loads(manifest.read_text())
+if m["source"]["commit"] != os.environ["sha"]:
+    raise SystemExit("Unexpected source commit")
+matches = []
 for artifact in m["artifacts"]:
-    for f in artifact["files"]:
-        if f["path"].endswith(want):
-            print(artifact["name"], f["path"], f["sha256"])
+    if artifact["name"] == "static-pages":
+        matches.extend(f for f in artifact["files"] if f["path"] == want)
+if len(matches) != 1:
+    raise SystemExit(f"Expected one entry for {want}, found {len(matches)}")
+digest = hashlib.sha256(report.read_bytes()).hexdigest()
+if matches[0]["sha256"] != digest:
+    raise SystemExit(f"Digest mismatch for {want}")
+print(want, digest)
 EOF
 ```
 
-The manifest holds one entry per built artifact, each with its own `files`
-list, so the lookup iterates `artifacts` rather than reading a top-level
-`files` key. Confirm the printed `sha256` equals the digest from step 1.
-
-If the digest from step 1 matches step 4 and step 3 verified, the report bytes
-are exactly what a green CI run at that public git SHA built, and the git
-history (protected by the active `Protect main history` ruleset) shows when
-they entered the corpus and every change since.
+A match after step 3 ties those file bytes to the selected static build.
+It cannot establish that a deployment served them or that the scanner
+captured every request.
 
 ## A printed copy
 
-Any report page prints. The print carries the evidence, the standing scope
+A v3 PDF is a rendering of the report. Retain the JSON separately.
+The following print behavior applies to the **historical v1/v2 viewer**.
+
+The print carries the evidence, the standing scope
 caveat, the approved use boundary, and a footer with the exact wire SHA-256 of
-the bytes it renders, plus the command above. It states in its own first
+the bytes it renders, plus the historical verification command. It states in its own first
 sentence that it is a rendering and that the JSON wire is canonical, because a
 printed page is where evidence most easily detaches from its provenance.
 
-On the static site, which is where committed reports are served, a printed copy
-does not carry: interactive controls, the request-log filters, and any evidence
-the reader never expanded. Disclosures that were
+On the static site, a print omits interactive controls, request-log filters
+and evidence the reader never expanded. Disclosures that were
 already rendered print open, but the interactive evidence explorer mounts on
 demand, so a print taken without opening it carries the summary and the receipt
 rather than the request rows. The page says so on the paper. For a printed
 comparison report, the arm shown is named explicitly, since the tables render
 one arm and paper cannot switch.
 
-The scanner container additionally serves a complete printable rendering at
+The scanner container additionally serves a printable rendering at
 `/reports/<id>/print`, linked from the report's evidence receipt as "Printable
-version". It server-renders every disclosure and raises the row caps, so the
-limitation above does not apply to it. That route is container-only and does not
-exist on the static site.
+version". It renders disclosures on the server and raises the row caps.
+This route exists only on the scanner.
 
-If you intend to keep a copy, read [evidence-custody.md](evidence-custody.md)
-first: the paper is a rendering, and the bytes are the artefact.
+## Verification limits
 
-## Boundaries: what this does NOT prove
+- **Live reports.** An operator can record a build commit in a report
+  without cryptographically binding that scan to a running image.
+  [Production monitoring](operations.md#health-checks-and-provider-controls)
+  samples deployment health. It cannot authenticate an individual visit.
+- **Static builds.** The attestation shows CI built these bytes at this SHA. It does not show that the same run performed the visit: for CI-lane scans an earlier run visited the site and proposed the report, and a later run on main built what is attested.
+  The visit time comes from the scanner's clock. Signing published bytes
+  cannot validate the time recorded inside them.
 
-State these honestly when citing a report; an opposing expert will otherwise
-state them for you.
+### Historical transparency log
 
-- **Ephemeral share reports are not covered.** A report saved from a live scan
-  (an R2 share link) carries a provenance sidecar and a public digest
-  internally, but no external anchor: it expires on its retention schedule and
-  nothing outside the operator's storage attests its bytes today. For anything
-  that matters, use or request a committed report, and save the bytes plus
-  their digest yourself the moment you rely on them.
 - **A log entry outlives the report it names.** The transparency log is
   append-only and report bundles are pruned on the corpus retention policy, so
   the log always holds some ids whose bundles are no longer published (eleven
@@ -192,10 +258,10 @@ jq -r '.entries[].reportId' public/transparency-log.json | while read -r id; do
 done
 ```
 
-  A logged id that returns 404 was pruned or removed for privacy, not
-  withdrawn; a withdrawal appears in `public/corrections.json` instead, and so
-  does a removal for privacy, as a `privacy-superseded` event naming the
-  redacted copy. Run on a saved copy of such a report with `--from <dir>`,
+  A 404 alone cannot establish why a report is missing. Check
+  `public/corrections.json` for withdrawals and `privacy-superseded` events.
+  For a privacy removal, the event names the redacted replacement. Given
+  a saved copy of a privacy-superseded report and `--from <dir>`,
   `verify:report` still checks the bytes against the log and the sidecar, says
   which event removed the report and names its copy, and does not count the
   index's silence or the current sanitizer changing the report as failures,
@@ -207,21 +273,11 @@ done
   anchors a later head and commits the result. The workflow that proposed an
   anchor every week, `.github/workflows/anchor-transparency-log.yml`, was
   removed in commit `2bffb6d1`, so anchoring happens only when a maintainer
-  runs `npm run transparency:log:anchor` by hand. CI holds the gap under a declared ceiling rather than assuming it
-  is zero.
-- **The chain proves the bytes, not the visit.** The attestation shows CI built these bytes at this SHA. It does not show that the same run performed the visit: for CI-lane scans an earlier run visited the site and proposed the report, and a later run on main built what is attested.
-  It does not independently prove
-  what the scanned site served, and cannot: the site's response to one visit is
-  not reproducible by anyone, including us.
-- **Timestamps inside a report are operator-clock claims.** A committed
-  report's `createdAt` is bounded above by its attestation's creation time (a
-  third-party clock) and by the git commit that introduced it, but the
-  recorded times inside the report come from the scanner's own clock.
-  Independently of both, the transparency log's chain heads are anchored
-  through OpenTimestamps: once an anchor carries its Bitcoin attestation,
-  every log entry beneath that head provably existed before the block that
-  confirms it, on a clock nobody involved controls. Extract and check an
-  anchor with the standard tooling:
+  runs `npm run transparency:log:anchor` by hand.
+- **Timestamp checks.** A verified OpenTimestamps proof with a Bitcoin
+  attestation can bound when a log head already existed. Check that
+  the selected anchor covers your report's entry. The example uses the
+  first anchor.
 
 ```bash
 jq -r '.anchors[0].proof' public/transparency-log.json | base64 -d > head.ots
@@ -236,13 +292,6 @@ ots verify -d "$(jq -r '.anchors[0].head' public/transparency-log.json)" head.ot
   Both commands were exercised against the committed anchors with the
   reference client (opentimestamps-client 0.7.2).
 
-  A fresh anchor is a calendar's signed promise until the aggregation window
-  closes (typically hours); `npm run transparency:log:anchor:status` reports
-  which state each committed anchor is in, and never claims more than the
-  proof carries.
-- **Production container scans are attested at build, not at scan time.** The
-  deployed scanner's image is built from the promoted SHA, and
-  production-health checks the live deployment's self-reported SHA hourly, but
-  no per-scan record binds an individual live scan to an attested image digest.
-  That binding is future evidence-package work (`docs/evidence-package.md`),
-  not something to assert today.
+  A fresh anchor can still be pending. Run
+  `npm run transparency:log:anchor:status` to inspect the state recorded
+  in each committed proof.

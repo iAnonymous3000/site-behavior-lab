@@ -1,9 +1,10 @@
 # What the post-RC checks establish
 
 These checks use [`v1.0.0-rc.1`](release-receipts/1.0.0-rc.1/release-receipt.json)
-as the baseline. Public 1.0 still needs the evidence specified by the
-[release contract](v1-release-qualification.md). Local checks cannot qualify
-a hosted workspace or supply the two deferred research results.
+as the baseline. The [v1.0.0 receipt](release-receipts/1.0.0/release-receipt.json)
+records the public release under the [qualification contract](v1-release-qualification.md).
+The local checks below cover specific cases. They cannot qualify a hosted
+workspace or establish detector accuracy and repeatability in the field.
 
 ## Reproduce the local measurements
 
@@ -159,15 +160,31 @@ the synthetic case's control writer records this result. It says nothing
 about a fresh control or a different build. The two-arm replay uses
 explicit exploratory exceptions.
 
-The deletion test uses a disposable evidence store. It loses each of eight
-delete responses in turn, covering seven named objects and one upload
-whose row never arrived. It verifies retained objects and checks a second
-case with overlapping digests. A separate reader compares a copied inventory
-against a receipt whose hash was saved before deletion. It can tell which
-objects remain. Retrying the writes still requires the original process.
-Ordinary case opening rejects a missing historical object. The test assumes
-a single writer, a complete listing and a durable record of each intended
-upload. The hosted store has yet to demonstrate these properties.
+The [deletion rehearsal](../investigation/test/purge.test.ts) loses each
+of eight delete responses in turn, covering seven named objects and one
+upload whose row never arrived. A fresh process verifies a new fixture
+owner token, the copied log and objects, and a receipt whose digest was
+saved separately before deletion. It retries only outstanding deletes and
+must reach the same log head as the original writer. Another test loses a
+status acknowledgement after the log head has advanced.
+
+[Recovery](../investigation/core/purge-recovery.ts) stops if a retained
+object is missing, a confirmed deletion reappears, or the history and
+inventory disagree. Ordinary case opening still rejects missing historical
+bytes.
+
+The [local workerd rehearsal](../investigation/test/case-log-workerd.test.ts)
+persists a SQLite journal head and simulated R2 bucket across three runtimes.
+The first stops after deleting an orphan upload and the first named object,
+before confirming the latter in the log. The second verifies the receipt,
+resumes deletion and records both outcomes. The third checks the unchanged
+head and lists and reads the bucket again. Each runtime rejects invalid
+owner assertions and preserves another case's copy of the orphan.
+
+Both rehearsals assume one writer, a complete listing, a trusted receipt
+digest and a durable record of each intended upload. They cannot demonstrate
+those properties on the hosted store or recover an interruption before the
+receipt was saved. The deletion routine exists only in the test harness.
 
 ### Before a private visit
 
@@ -195,8 +212,17 @@ upload. The hosted store has yet to demonstrate these properties.
 
 Health checks keep their existing deadlines. A read error identifies corpus
 statistics, corpus listing, report JSON or PDF, plus the elapsed time and
-phase. Use the next live occurrence to attribute a timeout. Historical errors
-without those fields cannot establish which read failed.
+phase. The [December 12 candidate run](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/48970281290/attempts/1)
+timed out waiting for corpus statistics headers after 10,004 ms. The
+[rerun](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/48970281290/attempts/2)
+passed. These observations identify the slow request, but they do not
+isolate its cause. Historical errors without the timing fields cannot
+establish which read failed.
+
+During the v1.0.0 rollout a separate observer timed out waiting for the
+same headers at 12:28 UTC after 10,003 ms. The next read took 1,617 ms.
+The [local comparison](corpus-startup.md) checks the cost of rebuilding a
+fresh SQLite index. Confirm first-request timing again after deployment.
 
 Measure how often the checks actually run. On December 11, 2026 Pacific
 time the workflow requested 96 checks. The Actions API returned three runs
@@ -215,7 +241,8 @@ gh api --paginate \
 ```
 
 Before depending on a fixed detection interval, verify delivery with an
-independent monitor that also detects missed checks. The existing
+[independent monitor](production-health-monitor.md) that also detects
+missed checks. The existing
 `production-health` repository dispatch event can request a fresh check.
 Keep its evidence distinct from scheduled observations.
 

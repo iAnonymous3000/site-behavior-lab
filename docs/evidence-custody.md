@@ -1,117 +1,103 @@
 # Keeping a report you intend to rely on
 
-Procedural guidance for a reader who has a Site Behavior Lab report and expects
-to still have it, provably unchanged, later. It says what to save and when. It
-is not legal advice, and it does not tell you what a report is good for: that
-is the [approved use boundary](#the-boundary-this-does-not-move), which every
-report page and every printed copy now carries.
+Save the original JSON, its SHA-256 and the retrieval time together. Record
+the source URL privately. Keep any printed copy or PDF alongside the JSON.
+A matching hash can show that your copy has stayed unchanged. Authenticating
+who published it requires separate evidence.
 
-## Save these four things, at the moment you decide to rely on the report
+## Live and published v3 reports
 
-1. **The report JSON.** From `/reports/<id>.json` on the static site, or
-   `/api/reports/<id>` on the scanner. The API returns the stored wire bytes
-   byte-for-byte and never re-serialises them, so the digest you compute is the
-   digest the project published.
-2. **Its SHA-256.** `shasum -a 256 <id>.json`. This is the number printed in the
-   footer of any paper copy, and the number `reports/index.json` publishes for
-   committed reports.
-3. **The provenance sidecar**, `/reports/<id>.provenance.json`, for committed
-   reports. It carries the canonical digest, which is a different number over a
-   different serialisation and answers a different question. The digest in
-   item 2 covers the report JSON only. The transparency log binds the report
-   bytes and the canonical digest, not the sidecar's own `createdAt` and
-   `writtenAt`, so the one-command check below cannot tell a rewritten
-   publication date from the original; the sidecar bytes are authenticated
-   only through the CI evidence manifest, steps 2 to 4 of
-   [verify-a-report.md](./verify-a-report.md).
-4. **Where and when you fetched them.** The URL and the retrieval time, in your
-   own records. Nothing in the report can establish this for you.
+- **Live share.** Save the JSON from `GET /api/v3/reports/:id` on the
+  scanner before the link expires. Keep the unlisted ID and URL private.
+  A CLI scan can save the file directly with `--save-report sbl-report.v3.json`.
+- **Published sample.** Save the original file under `public/v3/reports/`
+  and the matching `public/v3/manifest.json`. Record the exact Git commit
+  or release. A later snapshot can contain different reports.
 
-Then confirm the bytes are what the project published, offline, against the copy
-you just saved:
+For a file saved as `sbl-report.v3.json`, keep the output of both commands.
 
-```bash
-npm run verify:report -- <id> --from <your-directory>
+```sh
+shasum -a 256 sbl-report.v3.json
+node bin/sbl.mjs verify sbl-report.v3.json
 ```
 
-`--from` matters. Without it the command fetches from the live site, which
-checks the project's current bytes rather than yours.
+For a published sample, add `--manifest` with the saved manifest path.
+The [verification guide](verify-a-report.md) explains the raw and canonical
+digests and how to check a file against the attested static build.
 
-## Time-limited shares expire, and nothing outside the operator holds them
+### Before a share expires
 
-A report saved from a live scan is a share link. It carries a provenance sidecar
-and a digest, but it joins no transparency log, no external anchor covers it,
-and it is deleted on its retention schedule with no exemption path: the storage
-bucket removes the whole prefix on its own timer regardless of any application
-setting. There is no hold mechanism, and asking for one does not create one.
+Unlisted v3 shares expire seven days after the scan. There is no share-count
+cap. Cleanup of stored objects and cached PDFs can take longer. A live
+share does not enter the historical transparency log or carry an individual
+build attestation. Save the evidence while the link works.
 
-So for a share, step 1 is not optional and it is not deferrable. After expiry the
-digest on your paper copy is the only way to authenticate a copy you kept, and
-only against a copy you kept.
+## Historical v1/v2 reports
 
-If the matter is adversarial, prefer a committed corpus report, or request one.
+The four-item procedure below applies to reports from the
+[historical directory](https://sitebehavior.org/directory/). V3 uses the
+procedure above.
 
-## A PDF is a rendering, and it does not replace step 1
+### What to save
 
-The scanner offers each report as a PDF, from the "Download PDF" link on the
-report page or from `/api/reports/<id>/pdf`. It is the same page a browser print
-produces, made by the scanner rendering that page itself, and it carries the
-footer with the wire digest.
+1. **The file** at `/reports/<id>.json` on the static site. Preserve the
+   downloaded bytes, including whitespace.
+2. **Its raw SHA-256**, computed with `shasum -a 256` and the filename.
+   The historical `reports/index.json` records this digest.
+3. **The sidecar** at `/reports/<id>.provenance.json`. Save it beside the
+   report under its original filename. It carries the canonical digest.
+   The transparency log binds the report bytes and canonical digest.
+   Check the sidecar itself against the
+   [attested static build](verify-a-report.md#steps) if its timestamps matter.
+4. **The source URL and retrieval time** from your own records. Include the
+   publication revision when known.
 
-It is not the evidence, and saving it is not saving the report. The digest in
-its footer is a digest of the JSON, not of the PDF: it lets you authenticate
-bytes you kept, and there is nothing to check it against if you kept only the
-PDF. Save the four things above regardless of how many copies you print.
+To check those files offline, set `id` to the report ID and `dir` to the
+directory containing the saved files.
 
-The PDF exists only on the scanner, which is the only deployment that has a
-browser to render it with. Committed reports served from the static site link to
-neither the PDF nor the printable page; use your own browser's print there.
+```bash
+npm run verify:report -- "$id" --from "$dir"
+```
 
-## Committed reports have a chain, and it has edges
+If you saved the matching `index.json`, keep it in that directory too.
+Without a local index the verifier skips the index comparison. Without
+`--from` it fetches the report from the site instead of checking your copy.
 
-A committed report's bytes hash into a per-commit evidence manifest that a
-separate CI job attests with Sigstore, and its publication is chained into
-`public/transparency-log.json`. [docs/verify-a-report.md](verify-a-report.md)
-walks that chain end to end and states plainly what it does not prove.
+### Checking a printed copy
 
-Two limits are worth carrying into your own records rather than discovering
-later:
+A historical report's print footer can carry a digest of the underlying
+JSON. Check the digest against the original JSON. If you need to track a
+PDF too, hash it separately. Interactive sections that were never opened
+can be missing from a browser print.
 
-- **A log entry outlives its report.** Entries are permanent; report bundles are
-  pruned on the corpus retention policy. A logged id that now returns 404 was
-  pruned, not withdrawn. A withdrawal appears in `public/corrections.json`.
-- **Anchors cover a prefix, not the whole log.** An OpenTimestamps anchor bounds
-  the entries beneath the head it names. Entries published after the newest
-  anchor carry no anchor in the published log until a maintainer anchors a
-  later head and commits the result, and a fresh anchor is a calendar's
-  promise until its Bitcoin attestation completes.
+### Publication history
 
-## Anchor it yourself if the matter is adversarial
+The [historical verification guide](verify-a-report.md#historical-v1v2-reports)
+explains the publication log and its limits.
 
-Everything above is the project attesting its own bytes. Independent of that,
-you can bound the time at which *you* held them, on a clock neither party
-controls, by timestamping your saved digest through your own notarisation or
-timestamping service. Do it when you save, not when you need it.
+- **Retention.** A log entry can outlive the report it names. A missing
+  file alone cannot explain why it disappeared. Check
+  [the corrections ledger](corrections-ledger.md) for withdrawals or
+  privacy replacements.
+- **Time bounds.** An OpenTimestamps anchor covers the entries beneath its
+  head. Later entries lack an anchor in the published log until a maintainer
+  anchors a later head and commits the result. A pending calendar promise
+  still needs an independently verified Bitcoin attestation.
 
-## Never rely on the live site staying available
+## Independent timestamps
 
-Not this project's site, and not the scanned site. A report describes one visit
-to a third party's website at one moment. The site can change or disappear, and
-so can the report. The bytes you saved are the durable artefact; everything else
-is convenience.
+An independent timestamping service can help establish when you already
+held a digest. Keep that receipt with the original file. A timestamp cannot
+validate a report's account of the visit.
 
-## The boundary this does not move
+## Keeping records
 
-Saving bytes carefully makes a report *authentic*. It does not make it say more
-than it says.
+Both the report and the scanned page can disappear or change. Retain the
+bytes you used and any later corrections as separate records. Protect
+unlisted links and sensitive material when sharing or archiving evidence.
 
-This page deliberately does not restate the approved use boundary. It is a
-signed decision in `RELEASE_READINESS.json`, rendered from that single source
-onto every report page, every printed copy, and the
-[methodology page](https://sitebehavior.org/methodology/#trust-boundaries).
-Read it there, where it cannot have drifted from the decision.
+## What a preserved copy can establish
 
-What custody discipline does not change is worth stating plainly: detector error
-rates are not published in this release, so a perfectly preserved report whose
-detector accuracy is unquantified is exactly as strong, and exactly as weak, as
-the boundary says it is.
+Preserving a report cannot establish detector accuracy, site intent or
+legal compliance. See the [measurement limits](limitations.md) and
+[approved use boundary](../RELEASE_READINESS.json).

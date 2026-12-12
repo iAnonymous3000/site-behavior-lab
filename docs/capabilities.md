@@ -1,59 +1,81 @@
 # Capabilities in detail
 
-The long-form capability list, moved out of the README on 2026-09-02 so the
-README can stay a short evaluator-facing document. Every sentence here is a
-published claim and is held to the same standard as the report copy.
-
-## Why It Is Different
-
-Site Behavior Lab is built for reproducible, inspectable evidence instead of opaque scoring. Each current Node report records the scan conditions that affect results, including exact Playwright and browser versions, viewport, timezone, locale, Global Privacy Control state, scanner egress, tracker catalog version, and scanner methodology provenance. Historical reports that predate an exact Playwright disclosure are shown as `not recorded`, never backfilled from the current deployment.
-
-The project is open source under the [AGPL-3.0-or-later](../LICENSE) so anyone can inspect the scanner, URL-safety checks, catalog labels, and report UI behind the results.
+[Run a scan](https://sitebehavior.org/) or
+[inspect a published example](https://sitebehavior.org/v3/). Both use the
+v3 report format. The [historical directory](https://sitebehavior.org/directory/)
+contains v1/v2 reports measured with different instruments.
 
 ## Current Capabilities
 
-- Next.js app with a server-side Playwright scanner.
-- Public URL input with desktop/mobile viewport selection.
-- Optional Global Privacy Control signal, plus off/on GPC, Shields, and consent (accept-all vs reject-all) comparison modes in the Node scanner.
-- SSRF guard that blocks localhost, private networks, link-local addresses, and reserved test ranges, with the Node scanner routing Chromium through a connect-time public-address proxy.
-- Basic server-side guardrails: request body limit, per-client scan, report-JSON and PDF-render limits, atomic edge quotas for runtime report pages/social cards, for the report JSON and for the PDF export, scan concurrency cap, scan duration cap, per-scan request cap, and shared Chromium reuse.
-- Optional scan access key enforcement for public or gated deployments.
-- Report URLs omit credentials and fragments. First-party URLs omit query strings; third-party request logs keep only reviewed, exact query-key literals and always discard values. Unknown keys, path segments, subdomain labels, cookie names, and storage keys are generalized before a report crosses a public or persistent boundary.
-- Stable report permalinks (date-prefixed random IDs) and JSON endpoints under `/reports/:id` and `/api/reports/:id`. Runtime-saved reports are retained for a configurable window (7 days / 500 reports by default, then pruned). Versioned reports under `public/reports/` form the currently retained research corpus and follow separate age, count, and cohort pruning rules; reports cited by the corrections ledger are retention-pinned.
-- Runtime health/readiness metadata under `/api/health`.
-- Static export (deployed on Cloudflare Pages) for the report viewer, generated report gallery, saved-report comparisons, and committed report JSON under `public/reports/`.
-- Plain-language headline at the top of every report, plus per-report Open Graph / X (`summary_large_image`) share cards and link metadata generated from that headline, so a shared report link unfurls with the site name, the lead finding, and key counts in both the Node app and the static export.
-- Curated "Start here" gallery on the static site that groups pre-scanned popular sites by category (banking & money, health, dating, kids & education, news & media, shopping, search & social, and government) with plain-language headline cards, so a first-time visitor sees real evidence without running a scan. The curated list lives in `public/featured-sites.json`.
-- Discoverability and structured data: brand favicon, `robots.txt`, a `sitemap.xml` that lists committed report pages on the static export, sitewide `WebSite`/`SoftwareApplication` JSON-LD, and per-report schema.org `Dataset` JSON-LD (lead finding, scanned site, headline metrics, and a machine-readable download link).
-- Accessibility: the signal-colour ramp is tuned to WCAG AA contrast (>=4.5:1 as text, including on its tinted chip backgrounds), and severity is always paired with text and icons so it never relies on colour alone.
-- Corpus-relative severity: `public/corpus-stats.json` v4 keeps separate cohorts for each exact report schema/revision, methodology, tracker catalog, read-time ServiceRole taxonomy, metric contract, producer, and requested-GPC condition. Within each cohort, the newest eligible passive lead run per site contributes only to evidence-family distributions it measured completely; percentile wording activates when both the exact cohort and the named metric contain at least 50 sites. Failed/no-response, request-incomplete, and post-choice consent runs stay out of statistical distributions, while v1 and v2 remain eligible only inside their own identities. Request statistics distinguish all catalog-matched request rows (`cataloguedServiceRequests`) from the third-party tracking-role subset (`trackingServiceRequests`). A successful single run or primary comparison arm still counts its site toward successful-load corpus coverage even when the other primary arm failed or request recording was capped; each site counts once, and sites represented only by failed or block-page attempts stay outside coverage.
-- Server-rendered, indexable `/directory/` pages with one current profile per canonical site, backed by the reports currently retained in the versioned corpus; individual profiles expose that site's retained timeline and the sitemap provides crawlable internal linking.
-- Per-site history pages under `/sites/<registrable-domain>/` for every corpus site: the latest controlled visit, observed differences across comparable visits (only within the same versioned measurement/condition cohort; capped or failed visits never pair), a history sparkline over the timeline's own numbers, and the full retained evidence timeline, linked from the directory rows. Each site also publishes an Atom feed at `/sites/<registrable-domain>/feed.xml` (autodiscoverable from the history page) so new corpus reports for a site can be watched from any feed reader.
-- On-site `/methodology/` page describing the measurement in plain language: what the automated visit does, the two bounded interactions, how comparisons are paired and gated, what the Brave-list blocking simulation means, redaction at publication, and how the corpus percentiles are built.
-- Transparency-index hero that leads the static homepage with measured corpus highlights (how many real sites have been scanned and the median catalogued tracker-request count per site for the top categories), linking straight into `/directory/` and the report library, so the landing view is evidence rather than a pitch.
-- Paired GraphML + sidecar [PageGraph r2 importer](pagegraph-adapter.md) with strict request-only provenance, explicit unsupported-family availability, and a sanitized real Brave Nightly fixture; tolerant v1 adapter helpers remain legacy/internal compatibility utilities.
-- Browser evidence imports fail closed above 8 MiB for public report JSON, 16 MiB for GraphML, or 256 KiB for its metadata sidecar; the separate 32 MiB server/history ceiling remains available only to managed storage and remediation paths.
-- PageGraph corpus Phase 0 (`npm run corpus:pagegraph`): GraphML in, DuckDB-queryable fact tables out, with a filter-rule impact simulator that computes downstream removal as a transitive closure over the causal graph. See the [proposal](pagegraph-corpus-db-proposal.md) and the [Phase 0 spike](pagegraph-corpus-phase0.md).
-- Research-only native Brave Shields differential (`npm run shields:native-diff`): launches a pinned local Brave executable behind the same connect-time public-address proxy, correlates Brave's sparse `Network.requestAdblockInfoReceived` events by CDP request id, compares them with the vendored adblock-rust boolean decision, and writes a bounded redacted companion receipt. It does not produce or modify a public ScanReport. See [the native differential contract](native-shields-differential.md).
-- Evidence report with:
-  - plain-language findings board that translates the evidence into severity-ranked cards
-  - summary metrics
-  - request composition bar and request timeline
-  - filterable request log (signal, status, and resource-type filters)
-  - domain summary
-  - script-to-request map, when provenance is present. A live Node scan fills it with the initiator URL Chromium reported for each request, which is **attribution, not causation**: an initiator may itself have been told what to fetch, a parser-initiated request names the document rather than the markup, a script that wraps fetch or XMLHttpRequest is credited with every request it relays, and a script can give itself any name with a sourceURL comment. Requests made by dedicated workers are recorded and counted, but the browser reports no initiator for them, so they are not attributed. Three kinds of row carry no attribution and are not distinguished from each other (no usable initiator reported, one URL fetched from several initiators in the same visit, and one URL requested more times than the scan received an initiator for it, as when a dedicated worker requests it too). Reports adapted from Brave PageGraph carry an instrumented causal graph instead, and say so
-  - Retired legacy controls (`POST /api/scan`, HTTP 410): the on-demand "Inspect this connection" and "Check after scrolling" follow-up visits belonged to the retired v1/v2 scan endpoint and are no longer offered on live v3 results. Live v3 visits run scroll interaction natively inside each scan arm and record call-stack initiator attribution directly in the report.
-  - Curated tracker/service labels
-  - cookies
-  - local/session storage keys with values redacted
-  - canvas, canvas-font, WebGL, audio, WebRTC, third-party session-recording, and input-monitoring signals
-  - active keystroke/input-exfiltration check: a synthetic sentinel is typed into form fields (never submitted) and flagged if it is sent to a third party, in plain, base64, hex, or hashed form
-  - CNAME-uncloaked trackers: first-party subdomains whose DNS CNAME chain resolves to a known tracking service, which request-URL matching alone would miss
-  - consent-tooling (CMP) detection that surfaces catalogued tracking-related service domains requested before the scanner made any consent choice; a domain match does not prove request purpose, and a CMP loader does not prove a banner was shown or establish consent requirements or legal compliance
-  - consent comparison (Node scanner): two paired visits, one clicking the banner's "Accept all" and one clicking "Reject all" (known CMP controls first, then a conservative whole-label text match; first banner layer only), diffed to show what differed between the two visits and which catalogued tracking-related service domains still appeared in the Reject-all visit. Legacy v1 reports record a click, never its registration: older ones record that a click was dispatched, later ones that the clicked control visibly reacted, and no v1 report says which; r2 reports also record bounded TCF/OneTrust readbacks and state whether registration was verified or contradicted, only a weak banner-transition signal was seen, or verification was unavailable or failed. Even verified r2 request evidence spans before and after the click, so traffic can be pre-choice, strictly necessary, or processing claimed under legitimate interest. When no control can be clicked, the run is disclosed as pre-consent and no claim is made
-  - advertising-pixel event decoding for Meta, TikTok, and X: the events each pixel fired (PageView, Purchase, ...; standard vocabulary names are stored verbatim, site-defined names are generalized to "custom event") and whether its advanced-matching identifier fields were populated, detected by checking that a known identifier parameter carries a non-empty value, so the identifier category is reported while the value itself is inspected only transiently in memory and never persisted, exposed, semantically interpreted, or hash-validated (the platforms document the values as hashed; that is not verified). On Shields comparison reports the diff also names which pixel events blocking removed
-  - privacy-policy cross-check (Node scanner): the scanner discovers the site's privacy-policy link, reads HTML or a direct PDF through the scanner's connect-time SSRF guard, and compares its text against the visit's evidence. It flags contradictions of checkable statements (a "we do not use third-party cookies" claim against observed third-party cookies, a blanket "we do not use cookies" claim against observed cookies, a "we do not sell personal information" claim against advertising pixels that carried personal-identifier fields; Global Privacy Control claims are never judged from request counts, which cannot show whether data sales stopped) and lists observed tracking companies the policy never names. Every match quotes the policy sentence so it can be verified in context; it is an automated text match, not a legal reading
-  - ephemeral screenshot in the immediate result (never persisted in saved/shared report JSON)
-  - methodology disclosure
-  - sanitized JSON export and request-log CSV export
+The [scanner](../lib/v3/scanner/index.ts) visits a public page in headless
+Chromium. A report contains the lead visit (`leadArm`), any additional
+visits (`comparisonArms`) and their comparisons. Each visit records its own
+conditions, load outcome, phases and coverage. A page can load successfully
+even when individual checks fail.
 
+| Question | Where to look in a v3 visit |
+|---|---|
+| What loaded? | `finalUrl`, `httpStatus` and `loadOutcome`. Check for a challenge, refusal or redirect before comparing sites. |
+| What ran? | `conditions` records the requested settings. `phases` records what ran and when. `probes` tells you which observations are partial, skipped or unavailable. |
+| Which sites received requests? | `network` records requests, including their phase and available initiator information. Check whether the request was blocked or answered. An initiator can be a wrapper acting for other code. |
+| What else communicated? | `websockets` records connection and frame metadata. `serviceWorkers` helps explain gaps in request coverage. |
+| Which services were involved? | `beacons`, `cnameCloaks` and the [entity catalog](../lib/v3/entity-catalog.ts) can identify known request patterns or destinations. A match alone cannot establish purpose. |
+| What did the browser store? | `cookies` and `storage` describe cookie metadata, storage keys, IndexedDB database names and Cache Storage names. Stored values are omitted. |
+| What happened during interaction? | `consent` distinguishes the control clicked from verification of the choice. `keystrokes` records matches for a synthetic test value. |
+| What other evidence is available? | `fingerprinting` records observed browser API activity. `policy` can quote text from a linked privacy policy on the lead visit. Both require interpretation. |
+
+### Compare visits
+
+Choose desktop or mobile conditions. A comparison changes Global Privacy
+Control, simulated Brave Shields blocking or a consent choice. The homepage
+offers one comparison. The public API accepts up to two. Each visit uses a
+fresh browser context. Check each visit's outcome and coverage before
+attributing a difference to the setting.
+
+The [visit implementation](../lib/v3/scanner/run-arm.ts) can click a
+consent control, scroll, type synthetic text and open a policy page.
+These interactions can generate traffic even if no form is submitted.
+Read the [measurement limits](limitations.md) before using the results.
+
+### Inspect and keep the evidence
+
+Use [the API](../README.md#api) for JSON or a rendered PDF. Anyone with
+the link can read an unlisted report for seven days. Keep the original
+JSON if you need it later and [verify it offline](verify-a-report.md).
+The [published sample](../public/v3/manifest.json) has a separate manifest.
+
+The [CLI](../README.md#the-command-line) and [GitHub Action](../README.md#use-it-in-ci)
+can run scans locally or in CI. Use the [deployment guide](operations.md)
+for access control, network isolation, storage and resource limits.
+The [source license](../LICENSE) is AGPL-3.0-or-later.
+
+## Historical v1/v2 reports
+
+The [retained reports](../public/reports/) power the historical gallery,
+directory, site histories and cohort statistics. A report's own methodology
+and detector versions determine which checks it supports. Older reports
+without an exact Playwright version keep that value unrecorded.
+
+- **Request attribution.** The historical Node report viewer groups requests
+  by the initiator Chromium reported. Several initiators for the same URL
+  can leave rows unattributed. Requests made by dedicated workers are recorded and counted, but the browser reports no initiator for them, so they are not attributed.
+- **Consent.** Legacy v1 reports record a click, never its registration: older ones record that a click was dispatched, later ones that the clicked control visibly reacted, and no v1 report says which; v2/r2 also records bounded TCF or OneTrust readbacks where available.
+  Requests can precede a click even in a visit with verified consent.
+- **Coverage.** Historical Node visits blocked Service Workers, captured no
+  WebSocket activity and read storage keys only in the top frame. Earlier
+  optional follow-up visits used the retired `POST /api/scan` route.
+- **Statistics.** The [cohort rules](operations.md#corpus-percentiles-and-directory)
+  keep versions, measurement methods and conditions separate. A historical
+  percentile does not rank a new v3 scan.
+- **Verification.** The [archive procedure](verify-a-report.md#historical-v1v2-reports)
+  checks the report, provenance sidecar, index and transparency log.
+
+## Research tools
+
+- The [PageGraph importer](pagegraph-adapter.md) reads a paired GraphML file
+  and sidecar for request evidence. Missing evidence families stay unavailable.
+- The [PageGraph prototype](pagegraph-corpus-phase0.md) builds fact tables
+  for DuckDB and models the downstream effects of filter rules.
+- The [native Shields differential](native-shields-differential.md) compares
+  selected Brave events with the vendored engine's decisions. It produces a
+  separate research record and leaves the public report untouched.

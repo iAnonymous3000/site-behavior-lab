@@ -1,5 +1,5 @@
 name: "Site Behavior Lab v3 Privacy Gate"
-description: "Run an automated Site Behavior Lab v3 privacy & behavior scan in CI, emit Markdown/SARIF 2.1.0 evidence, diff against a baseline, and enforce privacy regression gates."
+description: "Scan a public page in Chromium, compare the results with a baseline and report privacy regressions in Markdown and SARIF."
 branding:
   icon: "shield"
   color: "teal"

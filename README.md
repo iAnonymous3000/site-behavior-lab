@@ -3,207 +3,166 @@
 [![CI](https://github.com/iAnonymous3000/site-behavior-lab/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/iAnonymous3000/site-behavior-lab/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 
-**Turn a website visit into evidence you can inspect.**
+**Inspect what a website sends and stores during a visit.**
 
-Site Behavior Lab visits a public website in headless Chromium and records its
-requests, cookies, storage keys, browser signals, and consent behavior. Each
-report ties plain-language findings to that evidence. It keeps the scan
-conditions and missing coverage visible. A report describes a visit or a
-comparison of visits. It gives no privacy score or legal verdict.
+Site Behavior Lab visits a public page in headless Chromium. You can trace
+a finding to the requests, browser activity and conditions that produced it.
+Compare visits to see what changed when the browser sent Global Privacy
+Control, blocked requests with Brave rules or tried a consent choice.
 
-[**Scan a website**](https://sitebehavior.org) ·
-[Browse reports](https://sitebehavior.org/directory/) ·
-[Read the methodology](https://sitebehavior.org/methodology/) ·
-[See measurement limits](https://sitebehavior.org/catalog/)
+Our aim is to make claims about website behavior easy to check and correct.
+That includes showing where the evidence ends. A typing test that found no
+eligible fields, for example, tells us nothing about whether the site
+transmits text before submission.
 
-[![A wikipedia.org report page, with its reviewed clarification, plain-language headline, and the visit that ran first](docs/images/report-overview.jpg)](https://sitebehavior.org/reports/20260814-31e105d7971825fbd0f3fffa099188fe/)
+[**Scan a website**](https://sitebehavior.org/) ·
+[Explore v3 reports](https://sitebehavior.org/v3/) ·
+[Methodology](https://sitebehavior.org/methodology/) ·
+[Documentation](docs/README.md) ·
+[Service status](https://sitebehavior.org/status/) ·
+[Contribute](CONTRIBUTING.md)
 
-*The report page as built from the released commit `73c71cc6`, captured
-November 16, 2026. This historical GPC comparison records August 14 visits
-and carries a reviewed clarification; it does not describe Wikipedia's
-current behavior.*
+[**Release v1.0.0**](https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v1.0.0)
+shipped on December 12, 2026. The [signed receipt](docs/release-receipts/1.0.0/release-receipt.json)
+records the tested source and published file hashes. This guide tracks
+`main`, which can be ahead of production. See the [changelog](CHANGELOG.md)
+and [release policy](RELEASE.md#current-release-state).
 
 ## Quick start
 
-**In the browser.** Open [sitebehavior.org](https://sitebehavior.org), paste a
-public URL, and read the report.
+**In the browser**, open [sitebehavior.org](https://sitebehavior.org/) and
+enter a public URL you have permission to test. The site receives a real
+visit. Avoid sensitive URLs. Anyone with a live report link can read it for
+seven days. [How scans are handled](https://sitebehavior.org/privacy/)
 
-**From a clone.** With Node.js 26.14.0 and npm 11.21.3:
+**From a clone**, use Node.js 26.14.0 and npm 11.21.3. Start with a published
+example. These commands install dependencies, verify a report against the
+manifest and print a summary without visiting the target.
 
 ```sh
 npm ci
-npx playwright install chromium
-node bin/sbl.mjs scan https://example.org
+report=$(node -p "'public/v3/' + require('./public/v3/manifest.json').reports[0].file")
+node bin/sbl.mjs verify "$report" --manifest public/v3/manifest.json
+node bin/sbl.mjs summary "$report"
 ```
 
-That prints a Markdown summary of one visit. [The command line](#the-command-line)
-and [Use it in CI](#use-it-in-ci) list the options, and
-[Run it locally](#run-it-locally) starts the web app.
+To make a new visit, install Chromium and scan from your machine.
 
-## What a report shows, and what it does not
+```sh
+npx playwright install chromium
+node bin/sbl.mjs scan https://example.org --compare gpc --save-report sbl-report.v3.json
+```
 
-- **Each visit is a sample.** Reports describe what the configured scanner
-  observed in Chromium. Sites vary by region, browser, IP
-  reputation, login and consent state, bot detection, and time.
-- **Counts describe the instrumented visit.** Request counts can be lower
-  bounds when capture is incomplete. Cookie and storage snapshots can change
-  either way. None estimates an ordinary browser visit.
-- **Some traffic and storage is not recorded.** A live v3 visit lets Service
-  Workers run, and when a Service Worker or a shared worker ran it marks its
-  request evidence partial, because some of their traffic may not have been
-  seen. It records WebSocket connections and how many frames and bytes went
-  each way, never frame contents, and storage keys and the names of IndexedDB
-  databases and Cache Storage caches, never stored values. Historical v1/v2
-  reports blocked Service Workers, recorded no WebSocket traffic, read storage
-  keys in the top frame only, and their typing test did not reach offscreen
-  fields. The service catalog is a curated, US-biased list, not an inventory.
-- **A live scan's default visit scrolls once, in three steps.** Live scans on
-  `main` default to ScanReport v3 (`POST /api/v3/scan`). Unless the request
-  sets `scrollCheck` to `false`, each arm whose page loaded scrolls by script
-  to 35, 70 and 100 percent of the page height, after the passive load and any
-  consent click, and records the traffic that follows under its own
-  `scroll-interaction` phase. Historical v1/v2
-  reports under `public/reports/` never scrolled, and the legacy
-  `POST /api/scan` route, with its separate after-scrolling check and
-  connection-inspection visit, has been retired (`410 Gone`).
-- **A failed or challenged load is not a clean result.** A challenge or
-  bot-wall page the scanner recognizes is reported as one; a refusal it does
-  not recognize can appear as an HTTP error or as an ordinary page. A refusal
-  is never evaded.
-- **No detector accuracy is published.** No claim-bearing detector has an
-  eligible calibration study yet, so there are no precision or recall
-  figures. Findings are observations to verify.
-- **Investigative evidence, not a verdict.** Findings require independent
-  corroboration. Standalone legal determinations and use as a sole court
-  exhibit are excluded, as recorded in `RELEASE_READINESS.json`.
-- **Attribution is not causation.** The script-to-request map records the
-  initiator Chromium reported. That initiator may itself have been told what
-  to fetch, may be a fetch or XHR wrapper credited with another script's
-  request, and may be a name the script gave itself. Requests whose Chromium
-  initiator is `"other"` without a source script or stack stay explicitly
-  labeled unknown rather than being attributed to the HTML parser. In a
-  historical v1/v2 report a request made by a dedicated worker is recorded but
-  its initiator is not observed, so a URL a worker requests carries no
-  attribution on any row; a v3 report records the initiator Chromium reported
-  for a worker's request and marks that a worker made it.
-- **Consent evidence spans the click.** Even a verified reject-all visit
-  records traffic from before and after the choice. So a tracker seen there
-  may be pre-choice, strictly necessary, or claimed under legitimate interest.
-- **Percentiles need a cohort.** Corpus-relative severity applies only when
-  the report's exact measurement cohort and the metric both hold at least 50
-  sites. Otherwise fixed thresholds apply, and the report says so.
+The summary compares a baseline with a separate visit that sends Global
+Privacy Control (GPC). Start by checking the outcome and network coverage
+of **both** visits. If either is incomplete, a lower count may reflect
+missing traffic.
 
-The per-detector coverage boundary is on the
-[catalog page](https://sitebehavior.org/catalog/); each entry states
-whether a test enforces it against the scanner source or it rests on review.
-
-## Start here
-
-| Start here | |
-|---|---|
-| **Understand a visit** | Follow findings into the request log, browser signals, and coverage details. Export JSON, an evidence bundle with CSV, or a printable PDF. |
-| **Compare conditions** | Paired GPC, consent-choice, or Brave Shields simulation visits, with the intervention and visit order disclosed. |
-| **Automate it** | [Command line](#the-command-line) · [GitHub Action](#use-it-in-ci) |
-| **Run your own instance** | [Local setup](#run-it-locally) · [Self-hosting](#self-host) |
-| **Check or contribute** | [Verify a report](#verify-a-report) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) |
-
-**Version.** [`v1.0.0`](https://github.com/iAnonymous3000/site-behavior-lab/tree/v1.0.0) is the
-current public release. Its [receipt](docs/release-receipts/1.0.0/release-receipt.json)
-identifies the tested revision and the published file hashes.
-
-The earlier [`v1.0.0-rc.1`](https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v1.0.0-rc.1)
-[release receipt](docs/release-receipts/1.0.0-rc.1/release-receipt.json)
-identifies its tested source and the hashes of its deployed static files.
-
-This README describes `main`. The public deployment can lag behind it.
-ScanReport v3 (`POST /api/v3/scan`, `/v3/reports/:id`) is
-now the default live scan path while legacy `POST /api/scan` is retired
-(`410 Gone`). For the tag, read the README at the tag. Product versions are
-independent of the historical report contracts: v1 is frozen, and v2/r1 and
-v2/r2 are byte-immutable. See the [changelog](CHANGELOG.md) and
-[release status](RELEASE.md#current-release-state).
+[CLI options](#the-command-line) · [GitHub Action](#use-it-in-ci) ·
+[Local web app](#run-it-locally) · [Self-hosting](#self-host) ·
+[API](#api) · [Verification](#verify-a-report)
 
 ## What it does
 
-A single scan requests one automated visit. Each comparison adds a visit in
-an isolated browser context. The homepage offers one comparison at a time.
-The public API allows two, for up to three visits per attempt.
+A scan starts with one visit. Each comparison adds a fresh browser context.
+The homepage offers one comparison at a time. The public API allows two,
+for up to three visits per attempt.
 
-- The scanner loads the page through a per-scan proxy that pins connections
-  to verified public IP addresses, including after redirects.
-- It records requests (up to a cap), third-party domains, curated service and
-  tracker labels, cookies (names and flags, never values), storage keys (never
-  values), and the scan conditions and provenance (device, Global Privacy
-  Control, Shields and consent settings, scanner version, Chromium and
-  Playwright versions, locale, timezone, egress region, and catalog and
-  filter-list digests).
-- It records when calls to fingerprinting-prone browser APIs, such as canvas
-  readback, WebGL, audio and high-entropy client hints, or page-wide DOM
-  observation of the kind session-recording scripts use, meet a documented
-  detection rule.
-- The typing test tries to enter a random synthetic value into eligible text,
-  email, telephone, URL and multi-line fields across the page, its frames and
-  open shadow roots. In each frame it tries only as many fields as are still
-  needed to reach six confirmed entries. A frame may time out before the
-  scanner can confirm a value. It looks for the value in plain, encoded or
-  hashed form in traffic to a third party or a first-party host that aliases
-  to a tracker. The scanner submits no form, though the input, key, and
-  change events it fires can make the page send requests, and teardown-only
-  sends are not measured. A visit where at least one field accepted the value
-  says how many did. Where no field accepted it, a historical v1/v2 report
-  carries no such statement. For v3, check the recorded coverage. A missing,
-  partial or skipped test cannot rule out a transmission.
-- The scanner resolves first-party subdomains' CNAME chains to catch trackers
-  hidden behind the site's own hostname.
-- It decodes the events of eighteen recognized analytics and advertising
-  protocols, from seventeen services, and records whether an identifier field such as email or phone
-  carried a value (the value is never stored).
-- It looks for consent banners. In an accept-all or reject-all visit, it
-  tries to click the requested control. For rejection, it may also try a
-  settings layer. It checks the consent state the page exposes.
-- It tries to read one linked privacy policy on the lead visit only, through the
-  same network guard. Its traffic is excluded from the main request counts.
-  The link or text may be unavailable. The check can quote recognized claims
-  and flag observed tracking companies missing from the text it read.
-  A truncated read cannot establish omission from the full policy.
-- Comparison visits can turn on Global Privacy Control, use Brave Shields
-  Standard or Aggressive blocking, or try an accept-all or reject-all click.
-  Blocking uses Brave's ad-block engine with a pinned snapshot of its default
-  lists in Chromium.
+| Question | Evidence to inspect | Limit |
+|---|---|---|
+| Who received traffic? | Request log, domains, CNAME chains and service labels | Catalog matches identify known services. A domain can serve several purposes. |
+| What did the page store? | Cookie names and flags, storage keys, IndexedDB and Cache Storage names | Reports omit stored values. A snapshot can miss earlier writes or deletions. |
+| Which browser features did it use? | Recorded calls involving canvas, WebGL, audio and client hints | Calling an API alone cannot establish intent. |
+| Was text transmitted before submission? | Matches for a synthetic value in observed traffic, including some encodings and hashes | The page can transmit the value in response to typing. The scanner never submits the form. |
+| What changed between visits? | Separate GPC, simulated Brave Shields or consent conditions and eligible differences | Content, timing, experiments and bot detection can vary independently. |
+| What did the policy say? | Short quotes from one linked policy on the lead visit | A missing or truncated policy cannot establish what the full policy omits. |
 
-If shared Chromium disconnects and the scan still has time, the scanner may
-retry all visits once, including any that already finished. The site can see
-both attempts. Only the final attempt supplies the report’s visit records.
-The scan deadline and proxy budgets apply across both attempts. A lost
-response may follow a visit. Resubmitting starts a new scan.
+**How comparisons work.** Shields Standard and Aggressive use Brave's ad-block
+engine with a pinned filter snapshot in Chromium. This simulates blocking
+without running the Brave browser. The homepage consent comparison tries
+“Accept all” in one visit and “Reject all” in another. Check whether the
+choice succeeded and whether a request happened before or after the click.
+Even a verified rejection cannot tell you why a site sent a request.
 
-Each saved v3 scan has a shareable report page (`/v3/reports/:id`), JSON
-(`/api/v3/reports/:id`), and printable PDF (`/api/v3/reports/:id/pdf`), kept on
-the public instance for a bounded window. A workflow,
-`.github/workflows/seed-v3-corpus.yml`, scans the seed sites weekly or when a
-maintainer starts it. Maintainers can review the validated artifact alone
-or accept a proposal to update the redacted v3 snapshot under `public/v3/`.
-The [status page](https://sitebehavior.org/status/) dates the newest v3
-measurement for each site separately from the Brave list fetch and the
-historical benchmark. These curated examples do not estimate prevalence.
+**Retries.** If shared Chromium disconnects and time remains, the scanner may
+retry all visits once. The site can see both attempts. Only the final attempt
+supplies the report's visit records. The deadline and proxy budgets span both
+attempts. A lost response can follow a completed visit. Resubmitting starts
+a new scan.
 
-The committed historical corpus under
-`public/reports/` stays read-only and continues to drive `/reports/:id/`, the
-directory, per-site history, category pages, and corpus percentiles. Each
-committed historical publication is appended to a transparency log. No
-workflow anchors it now: the workflow that proposed an OpenTimestamps anchor
-every week was removed in commit `2bffb6d1`. A maintainer can anchor the
-current head by hand (`npm run transparency:log:anchor`) and commit the
-result, and until then the newest entries carry no anchor.
+## What a report shows, and what it does not
+
+1. **Check what loaded.** A challenge, refusal or alternate page can produce
+   a different result from an ordinary visit. Even HTTP 200 can be a bot
+   challenge. The scanner does not try to evade refusals.
+2. **Check each measurement separately.** Incomplete network counts can be
+   lower bounds. A missing cookie snapshot leaves the count unknown. A
+   complete network capture says nothing about whether the typing test ran.
+3. **Check the conditions.** Compare dates, browser and scanner versions,
+   region, device, GPC, blocking lists and consent state before interpreting
+   a difference. A script initiator identifies what Chromium reported and
+   can be a wrapper acting on behalf of other code.
+4. **Corroborate findings.** Reports support investigation. They provide no
+   privacy score, legal determination or standalone court exhibit. Detector
+   error rates and field repeatability remain unmeasured. See the
+   [local controls and public sample](docs/post-rc1-checks.md) and
+   [v3 study planning](research/v3-fieldwork/README.md).
+
+For each limit, the [catalog page](https://sitebehavior.org/catalog/) says
+whether a test enforces it against the scanner source or it rests on review.
+
+<details>
+<summary>What the scanner can do during a visit</summary>
+
+- After the passive load and any consent click, a loaded page normally
+  scrolls to 35, 70 and 100 percent of its height. The
+  `scroll-interaction` phase identifies the resulting traffic.
+- The typing test tries eligible fields in the page, frames and open shadow
+  roots, stopping at six confirmed entries. Page scripts can react to input,
+  key or change events. A visit where at least one field accepted the value
+  records how many did. If no field accepted it, a historical v1/v2 report
+  carries no typed-field count. Check v3 coverage for skipped or partial
+  tests. Transmissions that occur only at teardown can escape observation.
+- Live v3 allows Service Workers. When a Service Worker or shared worker runs,
+  the scanner marks network capture partial. It records WebSocket connections,
+  frame counts and bytes in each direction, without retaining frame contents.
+- Policy checks use a separate tab under the same network guard. Those
+  requests are excluded from the main counts.
+
+</details>
+
+<details>
+<summary>Reading the historical v1/v2 directory</summary>
+
+[![Historical Wikipedia report with a reviewed clarification and the visit that ran first](docs/images/report-overview.jpg)](https://sitebehavior.org/reports/20260814-31e105d7971825fbd0f3fffa099188fe/)
+
+This GPC comparison records visits on August 14, 2026. The screenshot shows
+the report as built from `73c71cc6` on November 16. The clarification stays
+with the evidence. The report cannot describe Wikipedia's current behavior.
+
+The [historical directory](https://sitebehavior.org/directory/) reads
+`public/reports/`. Those visits blocked Service Workers, omitted WebSocket
+traffic, read storage keys in the top frame only and did not scroll.
+The historical typing test missed offscreen fields. A dedicated worker's
+requests could be recorded without observing the initiator. The service
+catalog is curated and US-biased.
+
+Percentiles require at least 50 sites in both the exact measurement cohort
+and the metric distribution. Otherwise the report uses fixed thresholds.
+The [operations guide](docs/operations.md#corpus-percentiles-and-directory)
+explains inclusion rules.
+
+</details>
 
 ## Limits you should know before depending on it
 
-Hard bounds in the Node scanner (`lib/v3/scanner/index.ts`, `lib/scanner.ts`,
-`lib/scan-runtime.ts`, `lib/public-scan-proxy.ts`, `lib/scan-limits.ts`):
+The [v3 scanner](lib/v3/scanner/index.ts), [network proxy](lib/public-scan-proxy.ts)
+and [admission controls](lib/scan-limits.ts) enforce separate budgets.
 
 | Bound | Value |
 |---|---|
 | Scan duration, per visit | 45 s (navigation 20 s in a v3 visit, 30 s in the historical v1/v2 scanner) |
+| Whole v3 scan, including any browser retry | 170 s without comparisons, 290 s with comparisons |
 | Recorded requests, per visit | 1,000 in the historical v1/v2 scanner; 1,500 in a v3 visit |
 | Proxy transactions / unique targets, per v3 scan (per visit in the historical v1/v2 scanner) | 2,000 / 256 |
 | Response bytes / upload bytes through the proxy, per v3 scan (per visit in the historical v1/v2 scanner) | 64 MiB / 16 MiB |
@@ -226,15 +185,11 @@ that route, so neither runs. Container sharding routed only those jobs, so it
 has nothing to route. The reference deployment keeps their flags committed at
 `0`. A scan interrupted by a container restart is lost and must be re-run.
 
-**Road to 1.0.** The [investigative-v1 qualification contract](docs/v1-release-qualification.md)
-requires a release candidate bound to its source, with signed build and
-formal verification evidence, plus release-authority evidence.
-Run `npm run release:rehearse` for controlled Chromium observations and
-release workflow tests. Run `npm run release:readiness` for the nine evidence
-controls. Qualification also requires successful CI, matching production
-deployments, completed live checks and approval. Controlled cases do not
-establish error rates on arbitrary sites. There is no stable public API
-and no npm package.
+**Release evidence.** The [qualification contract](docs/v1-release-qualification.md)
+binds the source, signed builds, formal verification and release authority to
+a specific revision. A later checkout of `main` can report
+[`NOT READY` by design](RELEASE.md#after-a-successful-tag). The release
+does not promise a stable public API. No npm package is published.
 
 **Retention and corrections.** The [corrections page](https://sitebehavior.org/corrections/)
 explains how to raise an issue for each collection.
@@ -255,7 +210,7 @@ explains how to raise an issue for each collection.
   reference default. Operators may set a limit up to 936 reports and an age
   up to seven days.
 
-**Network boundary.** The scanner refuses loopback, private, link-local,
+**Network boundary.** The public scanner refuses loopback, private, link-local,
 carrier-grade NAT, multicast, and reserved addresses in both IP families. It
 allows standard ports only and re-checks every address at connect time. On
 the reference deployment that proxy is the only egress control. No
@@ -269,91 +224,63 @@ Host names, ordinary paths, cookie and storage names and short policy quotes
 may remain visible. The reports omit cookie and storage values. Review a
 report before sharing it.
 
-**Historical v2/r2 data.** Cookie and storage values, credentials, URL fragments,
+<details>
+<summary>Historical v2/r2 redaction rules</summary>
+
+Cookie and storage values, credentials, URL fragments,
 query values, and screenshots never enter a saved report. Query keys outside a
 reviewed allow-list, path segments, subdomain labels, cookie names, storage
 keys, and a hosting tenant name under a shared provider suffix (such as
 `akamaihd.net`) shaped like an address, timestamp, or token are generalized.
-Policy quotes are a documented exception, capped in length. In a quote, emails, handles, URLs, `www.` hosts, hosts with a path,
-and phone-shaped numbers are replaced by `[redacted]`; such a quote is marked
-incomplete and never checked. The public-string policy in each r2 report's
+Policy quotes have a length cap. In a quote, emails, handles, URLs, `www.`
+hosts, hosts with a path and phone-shaped numbers are replaced by
+`[redacted]`. Such a quote is marked incomplete and never checked. The public-string policy in each r2 report's
 normalization identity names these rules (currently
 `public-string-policy-v4`). A saved r2 report holding a string a later rule
 removes is no longer served, and a committed report is replaced for privacy.
 Git history and earlier release archives keep the original bytes.
 
+</details>
+
 ## Run it locally
 
-1. Use Node.js 26.14.0 and npm 11.21.3. `.nvmrc`, `package.json`, and CI pin
-   these versions.
-2. Install the dependencies:
+Use Node.js 26.14.0 and npm 11.21.3. After the [quick start](#quick-start),
+set `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` in your environment to a private
+access key and run `npm run dev`. Open <http://127.0.0.1:3000> and enter the
+key when prompted. With no key and the default cross-origin settings, other
+pages open in your browser can use the local scanner. See [Security](SECURITY.md).
 
-   ```bash
-   npm ci
-   ```
+Local scans use the same v3 scanner and network proxy. By default the app
+stores reports and the index in `.sbl-v3-data/` and serves reports at
+`/v3/reports/:id`.
 
-3. Install the browser:
+Run the type checks, unit tests and production build with a public origin
+set for the build.
 
-   ```bash
-   npx playwright install chromium
-   ```
-
-4. Start the development server:
-
-   ```bash
-   npm run dev
-   ```
-
-5. Open `http://127.0.0.1:3000`. Development needs no environment variables.
-
-A local scan uses the production v3 scanner, SSRF-pinned proxy, and limits,
-storing reports locally under `.sbl-v3-data/` and serving them at
-`/v3/reports/:id`. The committed historical archive under `public/reports/`
-remains readable at `/reports/:id/`.
-
-To run anything that runs `next build`, set the public origin. The build
-refuses to guess one:
-
-```bash
+```sh
 NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL=https://example.org npm run check
 ```
 
-- `npm run check` runs the TypeScript and Cloudflare type checks, the unit
-  suite, and the production build.
-- `npm run test:unit` recreates `.unit-test-dist/` on every run. Do not run
-  two at once in one checkout.
-- To build the static export and run its smoke test, run
-  `npm run build:pages`, then `npm run test:smoke:static`.
+See [Contributing](CONTRIBUTING.md) for the static export and smoke tests.
 
 ## Self-host
 
-The supported scanner is the Node/Playwright container built from the
-`Dockerfile`. The legacy Browser Run worker was deleted rather than gated,
-because its DNS preflight could not pin the browser's eventual connection.
+The supported scanner is the Node/Playwright container. Choose a
+[single node](docs/deploy-node-container.md) or
+[Cloudflare Containers](docs/deploy-cloudflare-containers.md).
+Set your own origins and public Turnstile site key at build time.
+The defaults in the [Dockerfile](Dockerfile) belong to this project.
+See the [build and storage instructions](docs/operations.md#single-node-deployment).
 
-1. Build the image:
+For a private scanner set `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` at runtime.
+The scan endpoint accepts `Authorization: Bearer <token>`,
+`x-site-behavior-lab-access-token` or the legacy `x-sbl-scan-token`.
+Restrict the allowed origin, protect the report store and configure
+independent network controls. See [configuration](docs/configuration.md)
+and the [example environment](.env.example).
 
-   ```bash
-   docker build \
-     --build-arg SITE_BEHAVIOR_LAB_BUILD_COMMIT="$(git rev-parse HEAD)" \
-     --build-arg NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL=https://scan.example.org \
-     --build-arg NEXT_PUBLIC_SITE_BEHAVIOR_LAB_LIBRARY_ORIGIN=https://example.org \
-     -t site-behavior-lab .
-   ```
-
-2. Set the access token (see the table below).
-3. Read the runbook for your platform (listed after the table).
-
-The build arguments are baked into the client bundle: the exact commit the
-container reports in `/api/health`, the scanner's origin, and the origin of
-its static site. If you leave out the last two, the image keeps this
-project's own origins, which the `Dockerfile` defaults them to. The image
-also defaults the public Turnstile site key
-(`NEXT_PUBLIC_SITE_BEHAVIOR_LAB_TURNSTILE_SITE_KEY`) to this project's own
-key. On another domain, set your own. The container runs as a non-root user
-and launches Chromium with an explicit environment allow-list. It removes
-npm, npx, Corepack and Yarn from the runtime image. The system's apt and dpkg
-remain; they need root, which the container's user does not have.
+<details>
+<summary>Browser lifetime and release builds</summary>
 
 Build a tagged release from source only during the life of its browser. A
 plain image build runs the unit suite, and one test in it
@@ -369,93 +296,66 @@ only if every one of those jobs passed. To see the estimated date for your
 checkout, run `npm ci` and then `node scripts/chromium-hsts-preload-cutoff.mjs`.
 `RELEASE.md` ("What a release tag claims") states the rule.
 
-| Variable | Default | What it decides |
-|---|---|---|
-| `SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN` | unset | When set, `/api/v3/scan` requires it as `Authorization: Bearer`, `x-site-behavior-lab-access-token`, or the legacy `x-sbl-scan-token`. Leave it unset only for trusted local use or a deliberately open deployment with other abuse controls. Unset, with the default allowed origin below, any web page open in a browser that can reach the scanner can start scans from the scanner's address and read their results (see `SECURITY.md`). |
-
-`docs/configuration.md` is the reference for every variable the application
-code reads. It covers the public r2 format and its consent verification, the
-report store and retention, proxy trust, and the allowed origin.
-It also covers the Chromium sandbox, the egress label and region, and the
-Cloudflare-only quota, Turnstile, durable-job, sharding, and watch settings. `.env.example` is a starting point. The
-reference does not list the variables only the scripts and workflows read.
-Runbooks:
-
-- `docs/deploy-cloudflare-containers.md`: Cloudflare Containers.
-- `docs/deploy-node-container.md`: a generic single node.
-- `docs/deployment-topology.md`: the topology decision.
+</details>
 
 ## The public deployment
 
-[sitebehavior.org](https://sitebehavior.org) is a static Cloudflare Pages
-export of this repository. [scan.sitebehavior.org](https://scan.sitebehavior.org)
-runs the container scanner on Cloudflare Containers behind a front Worker
-that enforces Turnstile and an atomic per-client quota on `POST /api/v3/scan`,
-stores live v3 reports in R2/D1, and returns `410 Gone` for the retired legacy
-`POST /api/scan` route. Both track the `production` branch, which CI fast-forwards to
-the exact SHA it tested only after five gates pass: supply-chain security,
-typecheck and unit tests and build, Chromium smoke, Docker runtime and public
-R2 smoke, and exact-SHA evidence attestation. The production workflows deploy
-the artifacts main CI built after verifying their exact-source attestations.
-Each surface publishes the revision it serves at
-[`/api/health`](https://scan.sitebehavior.org/api/health) and
-[`/deployment.json`](https://sitebehavior.org/deployment.json).
+[sitebehavior.org](https://sitebehavior.org/) serves the static Cloudflare
+Pages export. [scan.sitebehavior.org](https://scan.sitebehavior.org/) runs
+the container scanner behind a Worker that enforces Turnstile and per-client
+quotas. R2 stores live reports.
+
+Both track `production`. CI tests the exact revision, signs its artifact
+manifests and gates promotion. The deployment workflows verify those
+attestations before publishing the tested artifacts. Compare the
+[Pages revision](https://sitebehavior.org/deployment.json) and
+[scanner health](https://scan.sitebehavior.org/api/health) to see what
+each surface serves.
 
 No scheduled workflow pushes to `main`.
 [`docs/operations.md`](docs/operations.md) records the rest of the operating
-state: preview and non-production builds, the production health checks, the
-synthetic and the R2 delete canary, the WAF receipt, the release gates
-removed on 2026-11-11, the scheduled workflows, and the Brave list refresh.
+state: preview and non-production builds, health checks, the R2 delete
+canary, historical WAF evidence, release gates removed on 2026-11-11
+and the process for refreshing reports and Brave lists.
+See the [dated provider review](docs/provider-review.md) for rate limits,
+log handling and deletion rules.
 
 ## API
 
-Send a live v3 scan:
+Send JSON to `POST /api/v3/scan` on your own scanner. This example uses a
+local server with a configured access key. The hosted service also requires
+a visitor challenge. Use the website for public scans.
 
-- `POST /api/v3/scan` with a JSON body of `url`, `device` (`desktop` or
-  `mobile`), optional `gpcEnabled`, `shieldsMode` (`off`, `standard`,
-  `aggressive`), `consentMode` (`observe`, `accept-all`, `reject-all`),
-  optional `scrollCheck`, `activeInputProbe` and `policyCheck` (enabled by
-  default, with policy checks limited to the lead visit), and optional `comparisons` (`shields-standard`,
-  `shields-aggressive`, `gpc`, `consent-accept`, `consent-reject`).
-- Returns synchronous JSON with `reportId`, `sharePath` (`/v3/reports/:id`),
-  `apiPath` (`/api/v3/reports/:id`), `pdfPath` (`/api/v3/reports/:id/pdf`), and
-  the redacted `report`.
-- The legacy `POST /api/scan` route is retired and returns HTTP `410 Gone` JSON
-  pointing callers to `POST /api/v3/scan`. `/api/scans/:id`, connection
-  inspection, and after-scrolling checks have been removed.
+```sh
+curl --fail-with-body http://127.0.0.1:3000/api/v3/scan \
+  -H "Authorization: Bearer $SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  --data '{"url":"https://example.org","comparisons":["gpc"]}'
+```
 
-Refusals:
-
-| Status | Cause |
+| Field | Choices |
 |---|---|
-| `400` | An invalid or non-public target. |
-| `401` | A missing token. |
-| `410` | Calling the retired legacy `POST /api/scan` route. |
-| `413` | An oversize body. |
-| `415` | The request is missing a JSON content type. |
-| `429` | The per-client limit. |
-| `503` | The scanner is busy, a producer is misconfigured or cannot carry what was asked for, or public-host verification could not complete. |
+| `url` | A public HTTP or HTTPS URL, required. Remove sensitive data before sending. |
+| `device` | `desktop` (default) or `mobile` |
+| `gpcEnabled` | Boolean, off by default |
+| `shieldsMode` | `off` (default), `standard` or `aggressive` |
+| `consentMode` | `observe` (default), `accept-all` or `reject-all` |
+| `scrollCheck`, `activeInputProbe`, `policyCheck` | Booleans, on by default. Only the lead visit checks the policy. |
+| `comparisons` | Array of `shields-standard`, `shields-aggressive`, `gpc`, `consent-accept` or `consent-reject` |
 
-If the scanner returns an error instead of a report, the response may carry
-one of the following statuses. A v3 report can itself describe a failed or
-partial visit. Check each visit’s outcome and coverage before using counts.
+The [handler](app/api/v3/scan/route.ts) returns the redacted `report`,
+`reportId`, `sharePath`, `apiPath` and `pdfPath` in one response. Check each
+visit's outcome and coverage even on HTTP 200. A busy scanner can return
+503 and a quota refusal returns 429. Respect `Retry-After` when present.
+The retired `POST /api/scan` returns `410 Gone`.
 
-| Status | Cause |
+| GET route | Response |
 |---|---|
-| `422` | The address is a file to download. |
-| `502` | The page could not be loaded. |
-| `504` | The visit ran out of time. |
-| `503` | The page's browser process crashed, the browser runtime could not start in time, or the scanner's own browser setup took the time, so the page did not get its full navigation window. |
-
-Other routes:
-
-- `GET /api/v3/reports/:id` returns a stored v3 report JSON.
-- `GET /api/v3/reports/:id/pdf` renders a v3 report PDF.
-- `GET /api/v3/corpus` queries the v3 index, and with `?domain=` returns a site's history.
-- `GET /api/v3/watches/diff?previous=<id>&current=<id>` returns the regression diff of two stored reports.
-- `GET /api/reports/:id` and `GET /api/reports/:id/pdf` serve and render preserved historical v1/v2 reports.
-- `GET /api/health` reports readiness, the build commit, and the effective
-  state of every producer flag.
+| `/api/v3/reports/:id` and `/api/v3/reports/:id/pdf` | Report JSON and printable PDF |
+| `/api/v3/corpus` | Published reports. Add `?domain=example.org` for site history or `?view=stats` for totals. |
+| `/api/v3/watches/diff?previous=<id>&current=<id>` | Differences between two saved reports |
+| `/api/reports/:id` and `/api/reports/:id/pdf` | Historical v1/v2 report JSON and PDF |
+| `/api/health` | Scanner readiness and build revision |
 
 ## The command line
 
@@ -471,75 +371,77 @@ in one checkout.
 | `node bin/sbl.mjs verify <report.json>` | Validates a saved report and prints its SHA-256, optionally against `--expected-sha256` or `--manifest`. |
 | `node bin/sbl.mjs catalog [query]` | Searches the v3 entity catalog. |
 
-`--fail-on` turns a scan into a gate. It takes a comma-separated list from
-`keystrokes`, `cname`, `sgtm`, `fingerprinting`, `beacon-pii`,
-`third-parties>N` (for example `third-parties>20`), `new-entities` and
-`regressions`; the last two need `--diff <baseline.json>`. In V1, the
-`regressions` typing-test check compares total pre-submission transmission
-counts (count-only); pair it with `keystrokes` to fail on any pre-submission
-transmission regardless of baseline count. Exit code 0 is a
-pass, 1 an invocation, configuration (including an unknown, retired, or
-malformed `--fail-on` rule), or runtime error, 2 a failed gate or a confirmed
-regression, and 3 a check that lacked the evidence to decide. `node bin/sbl.mjs --help` lists every option.
-Like the hosted scanner, the CLI refuses local and private network targets;
-`--allow-loopback` permits only the loopback host and port the scanned address
-names (`localhost`, `::1` or an address in `127.0.0.0/8`), through the same
-proxy, so every other local or private address stays refused.
+Use `--fail-on` with comma-separated checks from `keystrokes`, `cname`, `sgtm`,
+`fingerprinting`, `beacon-pii`, `third-parties>N`, `new-entities` and
+`regressions`. Quote rules containing `>` in your shell. The last two need
+`--diff <baseline.json>`. The typing regression check compares transmission
+counts. Pair it with `keystrokes` to fail on any detected transmission.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Passed the requested checks |
+| 1 | Invocation, configuration or runtime error |
+| 2 | Policy violation or confirmed regression |
+| 3 | Insufficient evidence for a requested check |
+
+Run `node bin/sbl.mjs --help` for all options. For a local fixture,
+`--allow-loopback` permits only the target's loopback host and port through
+the proxy. Other private addresses remain out of scope.
 
 ## Use it in CI
 
-`action.yml` wraps the CLI as a composite GitHub Action. It installs the
-pinned Node runtime and Chromium, scans one URL, writes SARIF and the redacted
-report, and fails the job when a `fail-on` gate fires, when a check lacks the
-evidence to decide, or on an error.
+The [composite GitHub Action](action.yml) installs the pinned Node runtime
+and Chromium, scans one URL and writes a redacted report and SARIF. This
+example pins the [v1.0.0 source](https://github.com/iAnonymous3000/site-behavior-lab/tree/v1.0.0).
+Replace the example URL with an authorized public test page.
 
 ```yaml
-- uses: iAnonymous3000/site-behavior-lab@<full commit SHA>
-  with:
-    url: https://staging.example.org
-    compare: shields-standard,gpc
-    fail-on: keystrokes,cname
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Allow the Chromium sandbox on this GitHub-hosted runner
+        if: runner.environment == 'github-hosted'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: iAnonymous3000/site-behavior-lab@fe96bddedab55d2685b00594a95305217585defa # v1.0.0
+        with:
+          url: https://staging.example.org
+          compare: shields-standard,gpc
+          fail-on: keystrokes,cname
 ```
 
-Inputs: `url` (required), `device`, `region`, `compare`, `baseline`,
-`fail-on`, `fail-on-insufficient-evidence`, `sarif-output`, `report-output`
-and `allow-loopback`. Outputs: `report-path`, `sarif-path` (both populated only
-when generated by the current run, including policy exits `2` and `3`, and empty
-on operational failure), `baseline-comparability` and `outcome` (`pass`,
-`policy-violation`, `insufficient-evidence` or `error`). No release tag contains
-the Action yet, so pin a commit SHA from `main`; its inputs may change before a
-tagged release.
+The Action enables the Chromium sandbox. The setup step changes a host-wide
+setting on this disposable runner. On persistent hosts, configure sandbox
+support through the host's policy.
 
-The Action runs Chromium with its OS sandbox enabled
-(`SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX=1`). On GitHub-hosted `ubuntu-24.04`
-runners, AppArmor restricts unprivileged user namespaces by default; allow
-Chromium's sandbox in a prior step:
-
-```yaml
-- name: Enable Chromium user namespaces on Ubuntu 24.04
-  run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-```
+Use `baseline` to compare with a checked-out v3 JSON report. By default,
+insufficient baseline evidence fails the job. Inspect `outcome` and
+`baseline-comparability` alongside `report-path` and `sarif-path`.
+Generated paths are available on policy exits 2 and 3 and empty on
+operational failure. Review reports before uploading artifacts.
 
 ## Verify a report
 
-1. Run the verifier with the report ID:
+**Live or published v3.** Run `node bin/sbl.mjs verify sbl-report.v3.json`
+on the saved report JSON. The verifier checks the schema, compares reported
+differences with the visits and checks that repeating redaction leaves the
+canonical digest unchanged. Use `--expected-sha256` with an independently
+trusted hash, or `--manifest` with the matching published snapshot as in
+the [quick start](#quick-start). A matching digest establishes consistency
+with the supplied reference. It cannot authenticate an untrusted reference
+or prove what the site did.
 
-   ```bash
-   npm run verify:report -- <report-id>
-   ```
+**Historical v1/v2 directory.** Run `npm run verify:report -- <report-id>`
+to fetch the report, provenance sidecar and report index from sitebehavior.org.
+The verifier checks the digest chain against the transparency log in your
+clone. Add `--from <dir>` for local files only.
 
-   It downloads the report, its provenance sidecar and the report index from
-   sitebehavior.org. Then it replays the digest chain from those bytes to the
-   transparency log in your clone.
-2. To check bytes you saved yourself, add `--from <dir>`. With `--from`,
-   nothing is downloaded.
-3. Read `docs/verify-a-report.md` and `docs/evidence-custody.md` before you
-   rely on a report.
-
-Anchors cover a prefix of the log. Entries published since the most recently
-anchored head carry no anchor in the published log until a maintainer
-anchors a later head and commits the result. A printed copy is a rendering whose footer
-carries the wire digest, not the evidence.
+Anchors cover a prefix of the log. Newer entries have no external time
+bound until a maintainer anchors a later head and commits the result.
+See the [verification guide](docs/verify-a-report.md) and
+[evidence custody](docs/evidence-custody.md).
 
 ## Measurement identity
 
@@ -550,11 +452,12 @@ the filter-list snapshot (`filterListsDigest`) and the digest of the v3 entity
 catalog in `lib/v3/entity-catalog.ts` (`entityCatalogDigest`), with the egress
 region, locale and timezone of the visit.
 
-The rest of this section describes the historical v1/v2 corpus. Every r2
-report records the exact instrument it was measured with. The base Node
-methodology is
+<details>
+<summary>Historical v1/v2 methodology</summary>
+
+Each r2 report records its instrument. The base Node methodology is
 `shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2`,
-and production r2 reports extend it with the phase-kernel, boundary-state,
+and the historical Node r2 producer extends it with the phase-kernel, boundary-state,
 consent, resource-budget, proxy-traffic, service-worker-block,
 detector-accountability, service-role-taxonomy, GPC worker-application,
 active-probe, auxiliary-context-block, and worker-fingerprint components,
@@ -567,43 +470,24 @@ identity. The curated service catalog for those reports is
 separate cohort for every exact combination of schema, methodology, catalog,
 taxonomy, metric contract, producer, and requested GPC state, so a value is
 never compared across instruments. Changing any of these is a measurement
-identity change and follows `RELEASE.md`, not a routine edit.
+identity change. Follow [release integrity](RELEASE.md).
+
+</details>
 
 ## Where the details live
 
-- `docs/capabilities.md`: the long-form capability list.
-- `docs/runtime-boundaries.md`, `docs/scan-job-model.md`: what runs where,
-  and the job lifecycle.
-- `docs/scan-report-v2-rfc.md`, `docs/compatibility-promise.md`: the report
-  contract and what may change in a committed report.
-- `docs/limitations.md`: acceptable use, data attribution, and each
-  measurement's limits in detail.
-- `docs/operations.md`: what is deployed and how it is promoted, and the
-  point-in-time operational receipts.
-- `docs/research-evidence-model.md`, `docs/calibration-study-operations.md`,
-  `docs/calibration-findings.md`: the evidence model and the calibration
-  program that gates published detector accuracy.
-- `docs/supply-chain-assurance.md`, `THIRD_PARTY_INVENTORY.json`: dependency
-  and filter-list provenance.
-- `RELEASE.md`, `release-policy.json`, `RELEASE_READINESS.json`,
-  `CHANGELOG.md`: what a tag claims and what still blocks 1.0.
-- `docs/formal-verification.md`: the claims register. Each row states what
-  one bounded check, one model-checked TLA+ specification (`specs/`), or one
-  machine-checked argument about a Rust function (`tools/trust-kernel/`)
-  holds, over which domain, and what it does not claim. No row is a statement
-  about the scanner as a whole.
-- `docs/pagegraph-adapter.md`, `docs/native-shields-differential.md`:
-  research-only importers and comparisons that never write public reports.
-- `docs/audit-2026-10-17.md`: the most recent audit, with what changed, how
-  it was verified, and what stays open. `docs/comprehensive-review-2026-09-22.md`
-  and `docs/critical-use-audit-2026-09-01.md` came before it.
+| Topic | References |
+|---|---|
+| Interpreting results | [Measurement limits](docs/limitations.md), [evidence model](docs/research-evidence-model.md), [calibration](docs/calibration-findings.md) |
+| Change control | [Compatibility](docs/compatibility-promise.md), [release integrity](RELEASE.md), [archived receipts](docs/release-receipts/) |
+| Verification | [Formal claims and limits](docs/formal-verification.md), [supply chain](docs/supply-chain-assurance.md), [third-party inventory](THIRD_PARTY_INVENTORY.json) |
+| Research tools | [PageGraph import](docs/pagegraph-adapter.md), [native Shields comparison](docs/native-shields-differential.md) |
 
 ## Contributing, security, license
 
-Read `CONTRIBUTING.md` before you open a change. The rule that matters most is
-that a published claim never outruns the recorded evidence. Report
-vulnerabilities through the private advisory channel described in
-`SECURITY.md`, never in a public issue. The scanner is for inspecting publicly
-reachable websites where that is allowed, not for attacking or probing systems
-you do not own. The code is licensed under AGPL-3.0-or-later (`LICENSE`). The
-curated catalog ships with it and bundles no third-party dataset.
+[Contributions](CONTRIBUTING.md) should make a result easier to inspect,
+reproduce or correct. Use the [corrections process](https://sitebehavior.org/corrections/)
+for disputed findings and the [private reporting channel](SECURITY.md)
+for vulnerabilities or sensitive data. Keep unlisted report links private.
+
+Site Behavior Lab is licensed under [AGPL-3.0-or-later](LICENSE).

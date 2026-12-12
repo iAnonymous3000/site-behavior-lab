@@ -1,7 +1,7 @@
 {
   "name": "site-behavior-lab",
   "version": "1.0.0",
-  "description": "Evidence-first, reproducible web behavior scans with privacy-reduced reports.",
+  "description": "Inspect requests, cookies and storage in Chromium and compare website behavior across privacy settings.",
   "homepage": "https://sitebehavior.org",
   "repository": {
     "type": "git",

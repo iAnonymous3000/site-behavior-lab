@@ -1,64 +1,80 @@
 # Contributing to Site Behavior Lab
 
-Thank you for improving the project. Changes should preserve the project's
-core promise: evidence must stay reproducible, privacy-reduced, and no stronger
-than the controlled visit supports.
+A reader should be able to follow a finding back to a recorded visit, see
+what the scanner missed and challenge the interpretation. A useful change
+can be as small as correcting an ambiguous label or adding a test for an
+incomplete recording.
 
-## Before opening a change
+## Report a problem
 
-- Search existing issues and pull requests for related work.
-- Use a public issue for bugs, usability problems, and evidence disputes.
-- Use GitHub private vulnerability reporting for security issues, personal
-  data, tokens, or sensitive unredacted URLs.
-- Keep generated report artifacts, source logic, and documentation in the same
-  change when their contracts move together.
+Search [existing issues](https://github.com/iAnonymous3000/site-behavior-lab/issues)
+and [pull requests](https://github.com/iAnonymous3000/site-behavior-lab/pulls)
+first. Choose the channel that protects the people and data involved.
+
+| Report | What to include |
+|---|---|
+| [Bug or usability problem](https://github.com/iAnonymous3000/site-behavior-lab/issues/new/choose) | Steps, expected and observed behavior, version or commit, and a minimal example using public or synthetic data. |
+| [Disputed finding](https://sitebehavior.org/corrections/) | The published report, scan date, exact claim or JSON field, proposed correction and supporting evidence. Keep unlisted report links and IDs out of public issues. |
+| [Private security report](https://github.com/iAnonymous3000/site-behavior-lab/security/advisories/new) | Vulnerabilities, exposed personal data, secrets or sensitive URLs. Follow [SECURITY.md](SECURITY.md). |
+
+If a second visit produced a different result, include the changed conditions
+or coverage. The difference can help explain a finding even when both
+recordings are accurate.
 
 ## Development
 
-Use Node.js 26.14.0 with npm 11.21.3 (`.nvmrc`, `package.json`, and CI pin the
-same versions).
+Use Node.js 26.14.0 and npm 11.21.3 as pinned in [package.json](package.json).
+Install dependencies with `npm ci` and the browser with
+`npx playwright install chromium`. Do not use `npm install` or `npm audit fix`
+for setup. They can rewrite the pinned package-manager field in the lockfile
+and invalidate the dependency inventory.
 
-1. Install dependencies with `npm ci`, then the pinned browser with
-   `npx playwright install chromium`. Do not use `npm install` or
-   `npm audit fix` for setup: with npm 11.21.3 both rewrite
-   `package-lock.json` and drop its root `packageManager` field, which the
-   release-evidence and toolchain-provenance tests pin, and
-   `npm run supply-chain:third-party:check` then reports the inventory stale,
-   so the checks fail on an otherwise clean tree.
-2. Run `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL=https://example.org npm run check`
-   for TypeScript, Cloudflare types, unit tests, and the production build. The
-   build refuses to guess the public origin, so the variable is required.
-3. When static publication behavior changes, also run `npm run build:pages`
-   and `npm run test:smoke:static` with the same variable set.
-4. Add focused tests for every bug fix and for fail-closed integrity,
-   redaction, or eligibility behavior.
+For the web app, follow the [local setup](README.md#run-it-locally).
+To verify a change, start with a focused regression test. Include the case
+where evidence is missing or ambiguous. Use synthetic fixtures where possible
+so another contributor can reproduce the result without external traffic.
 
-The static Pages build requires an exact clean Git revision before it can emit
-deployment provenance. Commit the reviewed inputs before running
-`npm run build:pages`; ordinary `npm run build` remains available while
-developing.
+```sh
+export NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL=https://example.org
+npm run check
+```
 
-## Evidence and product language
+This checks TypeScript, Cloudflare types, the unit suite and the production
+build. The build requires a public origin. The unit suite recreates
+`.unit-test-dist/`, so run it separately from the CLI or another test build
+in the same checkout.
 
-- Describe one automated visit as an observation, never a universal claim,
-  privacy grade, legal conclusion, or causal verdict.
-- Keep failed loads, bot walls, incomplete recordings, and unsupported
-  evidence families explicit.
-- Do not silently rewrite a published report. Follow the public corrections
-  policy and append-only ledger.
-- Never add raw secrets, cookie or storage values, personal data, sensitive URL
-  parameters, or screenshots to a committed report.
-- Cite tracker/service catalog additions and document confidence, ownership,
-  license, and review date.
+For changes to static publication, run the following in the same environment
+after committing the reviewed inputs. The export requires a clean Git
+revision to identify the exact source.
+
+```sh
+npm run build:pages
+npm run test:smoke:static
+```
+
+## Changes to measurements
+
+- Keep failed loads, challenges, skipped probes and partial coverage visible.
+  Record how a change affects comparisons across scanner versions.
+- Describe the observed visit. Leave intent, causation and legal conclusions
+  to separate investigation.
+- Use synthetic data in tests. Exclude secrets, cookie and storage values,
+  personal data, sensitive URLs and screenshots from committed reports.
+- Preserve published evidence. Follow the [corrections process](https://sitebehavior.org/corrections/)
+  for the affected collection. The [append-only ledger](docs/corrections-ledger.md)
+  covers the historical v1/v2 directory.
+- For catalog entries, cite the sources for the mapping and document
+  ownership, confidence, license and review date.
+- Keep code, tests, documentation and any affected generated artifacts in
+  sync. Check the [compatibility promise](docs/compatibility-promise.md)
+  before changing report formats.
 
 ## Pull requests
 
-Keep pull requests focused and explain:
+Explain the problem, the affected claims and how a reviewer can verify the
+change. Include the checks you ran, their results and any untested behavior.
+Flag changes to privacy, storage, migration or deployment. Keep unrelated
+changes separate. The [release process](RELEASE.md) governs publication.
 
-- what user or evidence problem the change solves;
-- which public claims or data contracts change;
-- how the change was tested;
-- any migration, deployment, privacy, security, or rollback consideration.
-
-By contributing, you agree that your contribution is provided under the
-repository's AGPL-3.0-or-later license.
+Contributions are licensed under [AGPL-3.0-or-later](LICENSE).

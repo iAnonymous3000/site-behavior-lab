@@ -1,144 +1,180 @@
 # Limitations and acceptable use in detail
 
-The long-form boundary statements, moved out of the README on 2026-09-02. The
-README carries the condensed version, so change both together. Only a few
-passages here are checked by a test. `lib/readme-truth-contract.test.ts`
-checks the methodology components listed under "The Brave Shields block
-simulation", the transparency-log anchoring sentence and the public-string
-policy name. `lib/detector-coverage-boundary.test.ts` checks the shared-worker
-sentences. `lib/operational-docs-contract.test.ts` checks the license counts
-under "Data Attribution". No other sentence in this file is test-pinned, so
-review the rest by hand when the code or the README changes.
+A report describes what the scanner observed during a particular visit.
+Start with the [v3 checks](#important-limitations) for new scans and the
+[published sample](../public/v3/manifest.json). The
+[historical notes](#historical-v1v2-measurements) describe reports in
+`public/reports/` and the instruments that produced them.
 
 ## Acceptable Use
 
-Use Site Behavior Lab for transparency research, journalism, compliance review, debugging your own sites, or inspecting public websites where that activity is allowed. Do not use it for attacking, brute-forcing, crawling at abusive rates, bypassing access controls, or scanning systems you do not own or do not have permission to test.
+Scan public pages you own or have permission to test. Respect challenges
+and access restrictions. Do not use the scanner for abusive crawling,
+brute force or unauthorized access. Never submit a sensitive URL. Anyone
+with an unlisted report link can read the result. Use the
+[private reporting channel](../SECURITY.md) for security issues.
 
-The visit is passive except for two bounded interactions. First, an **active input probe**: the Node/Playwright scanner types a synthetic, non-PII test value into up to a handful of supported form fields already in the viewport to test for keystroke/input capture. Native form submission is blocked, but focus, input and blur handlers can run and send requests. Unsupported, offscreen and failed attempts count as omitted coverage; hidden and zero-size fields are neither tested nor counted. It never presses Enter or enters real data; the typed value is synthetic and is not stored, and every report of a visit where at least one field accepted the value discloses how many fields were typed into. A visit where no field accepted it carries no such statement, even when keystrokes were dispatched into fields that refused them. Second, in **consent comparison mode only**, the scanner clicks a single accept-all or reject-all control on the page's cookie/consent banner (first layer only, recognized CMP controls or an exact accept/reject label), and every such run discloses exactly what was clicked or that nothing was. Both interactions' requests still pass through the scanner's SSRF/public-address guard. Operators running an open deployment should be aware their scanner performs these bounded interactions on scanned sites at a visitor's request.
+**Expect real interaction.** The default [v3 visit](../lib/v3/scanner/run-arm.ts)
+loads the page, observes the consent banner, scrolls, tries a typing test
+and may open a policy page. A requested consent action can click an
+accept or reject control. Page scripts can transmit data in response to
+typing, scrolling or a consent choice. The scanner uses synthetic input
+and does not submit the form.
 
-Optional durable execution belonged to the retired `POST /api/scan` route and its private Node routes, so no visit is retried that way now. Where it was enabled, an attempt whose execution, publication, or status coordination was lost could be abandoned and retried once under a fenced two-attempt lease, so the target could receive an extra automated visit that was partial or that completed before its result was lost. A report still contains one completed attempt per condition and never merges evidence from separate attempts; where a complete R2 report already existed, recovery reconciled that exact stored report instead of visiting again.
-
-Operators of public deployments are still responsible for abuse prevention and local legal compliance. For security-sensitive reports, follow [SECURITY.md](../SECURITY.md).
+Comparisons add visits. A browser disconnect can trigger one retry of
+the entire scan within its deadline. The site can see both attempts,
+while the report contains evidence from the final attempt only.
+Resubmitting after an interrupted response starts a new scan.
 
 ### What this is ready for
 
-Site Behavior Lab produces **reproducible investigative evidence**: a recorded,
-versioned account of what one automated Chromium visit observed, with its
-measurement boundaries stated in the report itself. That is a sound basis for
-research, journalism, debugging your own properties, and building a documented
-case to investigate further.
+Use the report to investigate a specific observation and decide what to
+check next. For example, a request that carried the typing test value before
+submission is worth investigating. Preserve the request phase, destination,
+coverage and visit conditions. Repeat the measurement independently before
+drawing a broader conclusion.
 
-It is **not** a calibrated detector suite or a compliance oracle, and the
-repository says so in machine-readable form rather than in marketing prose. Run
-the gate yourself before relying on it:
-
-```bash
-npm run release:readiness
-```
-
-To verify a published report's exact bytes against what this project
-published, one command replays the digest chain:
-
-```bash
-npm run verify:report -- <report-id>
-```
-
-Add `--from <dir>` to check bytes you saved yourself rather than the bytes this
-site serves today; if you intend to rely on a report, read
-[docs/evidence-custody.md](evidence-custody.md) first, and note that a
-printed copy is a rendering whose footer carries the wire digest, not the
-evidence.
-
-Every publication is also chained into the append-only
-[transparency log](https://sitebehavior.org/transparency-log.json), whose most
-recently anchored head carries OpenTimestamps anchors covering the entries
-beneath it; anchors cover a prefix, so entries published since that anchor
-carry no anchor in the published log until a maintainer anchors a later
-head and commits the result. The weekly workflow that proposed anchors was
-removed in commit `2bffb6d1`, so anchoring happens only when a maintainer runs
-`npm run transparency:log:anchor` by hand. The detectors'
-enumerated blind spots are published on the
-[catalog page](https://sitebehavior.org/catalog/), where each entry states
-whether a test enforces it against the scanner source or it rests on review.
-
-Two limits matter most for serious work, and both are deliberate:
-
-- **No published detector accuracy.** No claim-bearing detector
-  (keystroke-exfiltration, pixel-events, consent-banner, fingerprint-heuristics,
-  cname-uncloaking, privacy-policy) has an eligible calibration study yet, so
-  there are no precision/recall numbers to quote. Findings are observations to
-  verify, not measurements with known error rates. Any future published rate
-  must use the v3 study schema and is conditional on its exact structured
-  measurement arm; in particular, pixel-event sensitivity is measured only in
-  the desktop, GPC-disabled arm where accept-all registration was verified
-  again after reload, never from a requested click alone and never generalized
-  to all visits. The release-grade, role-separated producer and operator sequence are documented in
-  [docs/calibration-study-operations.md](calibration-study-operations.md).
-- **The claim boundary is investigative evidence requiring independent
-  corroboration.** Standalone legal determinations and sole-court-exhibit use
-  are explicitly excluded; that decision is approved and recorded in
-  [`RELEASE_READINESS.json`](../RELEASE_READINESS.json).
-
-Three practical consequences when interpreting a report:
-
-- A **failed or challenged load is not an absence of trackers.** Sites refuse
-  undisguised automated browsers, and the scanner reports that honestly instead
-  of evading it. Check the report's quality and bot-wall disclosures before
-  reading a low count as a clean result. The recorded HTTP status is the
-  measured page's own document: after a script redirect, the newest main-frame
-  document on the measured page's origin, not the first response.
-- **Counts describe the instrumented visit, not an ordinary browser visit.**
-  Capture loss can make retained request counts lower bounds for that same
-  visit. Cookie and storage snapshots can change in either direction. A live v3
-  visit lets Service Workers run, and when a Service Worker or a shared worker
-  ran it marks its request evidence partial because some of their traffic may
-  not have been seen; it records WebSocket connections and frame/byte counts
-  (never frame contents), and records local/session storage keys plus IndexedDB
-  database names and Cache Storage names across frames (never stored values).
-  Historical v1/v2 reports blocked Service Workers by design, where
-  SharedWorker traffic and WebSocket activity are not recorded, and read
-  local/session storage keys in the top frame only.
-- **Severity may not be corpus-ranked.** Percentile severity needs a
-  current-method cohort of at least 50 sites. Where none exists the report falls
-  back to fixed thresholds, and `public/corpus-stats.json` shows each cohort's
-  real size.
-
-If you self-host for serious use, read the Docker build-argument note in the
-README's Self-host section (the image bakes in public URLs at build time), and
-treat an independent egress backstop as a prerequisite rather than an option:
-it is not part of the committed production configuration. Durable jobs, once
-tracked as a release gate, belonged to the retired `POST /api/scan` route and
-its private Node routes and no longer run. Release 1.0 does not verify an independent
-egress backstop and does not re-verify log retention: both release gates were
-removed on 2026-11-11 because neither could pass as written, so the
-application's own egress guard and the configured
-log-retention window are what exist.
-
-## Data Attribution
-
-The tracker/service catalog is a US-biased, hand-curated, in-repo list of high-prevalence third-party services in [lib/tracker-catalog.ts](../lib/tracker-catalog.ts), licensed with this repository under AGPL-3.0-or-later. It deliberately bundles no third-party dataset, so there is no separate NonCommercial term to clear before commercial use.
-
-Coverage is intentionally a lower bound: the curated list names recognizable services rather than every tracker. The Shields filter-list-match and block-simulation signals are computed separately, with Brave's own ad-block engine (the [`adblock`](https://github.com/brave/adblock-rust) Rust crate compiled to WASM, built from `tools/adblock-wasm/`) over Brave's default filter lists, vendored as a pinned snapshot; those lists do not assign the service/entity labels shown by the curated catalog.
-
-[`THIRD_PARTY_INVENTORY.json`](../THIRD_PARTY_INVENTORY.json) is the deterministic dependency and filter-source evidence inventory. It is not a complete notice set: the checked lockfiles do not establish licenses for 79 third-party Cargo packages or any of the 31 filter-list sources. No human license review has been performed, release 1.0 does not require one, and a declared license in the inventory is evidence, not a legal conclusion. The automated dependency/CVE checks, WASM reproducibility boundary, and artifact-attestation gate are documented in [`docs/supply-chain-assurance.md`](supply-chain-assurance.md).
-
+- **Accuracy.** The [local controls](post-rc1-checks.md) exercise known
+  cases. They do not estimate field error rates or repeatability. The
+  [v3 study plan](../research/v3-fieldwork/README.md) describes what
+  remains to be measured.
+- **Use in decisions.** Findings need independent corroboration.
+  [Release policy](../RELEASE_READINESS.json) excludes standalone legal
+  determinations and sole use as a court exhibit.
+- **Verification.** [Verify the JSON](verify-a-report.md) and record
+  where and when you obtained it. A matching hash can show that two
+  copies agree. It cannot establish what the website served.
 
 ## Important Limitations
 
+### Reading a v3 visit
+
+Read `leadArm` and each entry in `comparisonArms` separately. The [schema](../lib/v3/schema.ts)
+distinguishes a failed load from a measurement that did not run.
+
+1. **Check the page.** Compare `finalUrl`, `httpStatus` and `loadOutcome`.
+   Even a successful HTTP response can contain a challenge or consent wall.
+2. **Check each probe.** A probe can be `complete`, `partial`, `skipped` or
+   `unavailable`. Read the reason and any omitted count. A skipped typing
+   test with `no-eligible-input-fields` says nothing about what the site
+   would send if a visitor typed.
+3. **Check the phase.** A request during the initial load can precede a
+   consent choice. Check `consent.interaction` and `consent.verification`
+   separately. A recorded click alone cannot establish registration.
+4. **Check the comparison.** Look for changes in the browser, scanner,
+   catalogs, filter lists, region, device and visit conditions. A fresh
+   browser context cannot control timing, site experiments or bot detection.
+   List-based Shields simulation in Chromium can differ from native Brave.
+
+### Gaps in a v3 recording
+
+- **Network.** A visit records up to 1,500 requests. The visits share
+  [proxy and time budgets](../README.md#limits-you-should-know-before-depending-on-it).
+  Service Workers may register. If a Service Worker or shared worker runs,
+  network coverage is partial because some requests may be missing.
+  WebSocket observations include frame counts and bytes in each direction
+  without message contents. A request row alone does not show delivery.
+- **Browser state.** Cookies and storage are snapshots. Values can appear
+  and disappear between reads. The report includes storage keys, IndexedDB
+  database names and Cache Storage names across frames, omitting values.
+  Browser API calls alone cannot establish an intent to fingerprint.
+- **Interaction.** A loaded page normally scrolls to 35, 70 and 100 percent.
+  The typing test stops after six confirmed entries. Fields that could
+  not be exercised and transmissions outside the recording window can
+  leave gaps, including sends during page teardown.
+- **Policy.** Only the lead visit attempts a separate read of a linked
+  policy page. Those requests are outside the main counts. Missing links,
+  incomplete text and context outside a quoted passage limit the result.
+- **Global Privacy Control.** When requested, the scanner sets the
+  `Sec-GPC` header and attempts to expose `navigator.globalPrivacyControl`
+  to page scripts. A requested signal cannot show how a server interpreted
+  it or establish its availability to every worker.
+- **Sharing.** Unlisted v3 links expire seven days after the scan, with no
+  share-count cap. Stored copies and cached PDFs can persist longer.
+  [Redaction](../lib/v3/redaction.ts) can miss sensitive information in
+  hostnames, paths, names of cookies or storage keys and policy excerpts.
+  Check the JSON before sharing. Keep unlisted IDs and links private.
+
+### The scan browser's HSTS preload list
+
+Chromium stops applying its built-in HSTS preload list 70 days after the
+browser build. This can change whether a request starts on HTTP or HTTPS
+and which redirects appear. Check the report's Chromium version and the
+[toolchain record](toolchain-epoch.md). For the version in your checkout,
+run `node scripts/chromium-hsts-preload-cutoff.mjs` after `npm ci`.
+Its estimate uses the browser version tag's commit time. The
+[preload test](../lib/scan-browser-hsts-preload.test.ts) checks behavior.
+
+The [September 2026 comparison](toolchain-epoch-2026-09.md) included a
+browser whose preload window had ended. The
+[November](toolchain-epoch-2026-11.md),
+[December](toolchain-epoch-2026-12.md) and
+[January](toolchain-epoch-2027-01.md) records document the estimates
+for later versions. A cutoff estimate alone cannot tell you which build
+served a particular visit.
+
+### Hosting and release boundaries
+
+Follow the [self-hosting guide](../README.md#self-host). Restrict inbound
+access and add independent outbound controls where the host supports them.
+Release 1.0 does not verify an independent egress backstop and does not
+re-verify log retention. Both gates were removed on 2026-11-11.
+Review the [provider controls](operations.md#health-checks-and-provider-controls)
+separately.
+
+## Data Attribution
+
+The [v3 entity catalog](../lib/v3/entity-catalog.ts) maps known domains
+to services and organizations. Reports record its digest in
+`provenance.engineVersions.entityCatalogDigest`. The historical
+[tracker and service catalog](../lib/tracker-catalog.ts) is a separate,
+US-biased list maintained in this repository under AGPL-3.0-or-later.
+Neither catalog covers every service. A match cannot establish why a
+particular request was sent.
+
+Shields decisions use the [adblock engine](https://github.com/brave/adblock-rust)
+compiled to WebAssembly and a pinned snapshot of Brave's default filter
+lists. A filter match and a catalog label are independent observations.
+
+The [dependency inventory](../THIRD_PARTY_INVENTORY.json) records license
+evidence. The checked lockfiles do not establish licenses for 79 third-party Cargo packages or any of the 31 filter-list sources.
+Release 1.0 requires no human license review. See
+[supply-chain assurance](supply-chain-assurance.md) for the scope of
+dependency checks, reproducible builds and artifact attestations.
+
+## Historical v1/v2 measurements
+
+The rest of this document describes the **historical Node scanner and its
+report formats**. Its worker instrumentation, visit order, two interactions,
+PDF policy reader, percentile rules, storage limits and sanitizer apply to
+those reports. Use the [v3 limits](#important-limitations) for live scans.
+
+[Historical verification](verify-a-report.md#historical-v1v2-reports)
+checks the report, sidecar, index and local transparency log.
+OpenTimestamps anchors cover only the entries beneath the head they name.
+Later entries have no anchor in the published log until a maintainer
+anchors a later head and commits the result. The weekly workflow was removed
+in `2bffb6d1`. The [catalog](https://sitebehavior.org/catalog/) describes
+test coverage and the [original calibration protocol](calibration-study-operations.md)
+records its study conditions.
+
+Durable jobs, once tracked as a release gate, belonged to the retired
+`POST /api/scan` route and its private Node routes, so no visit is retried that way now.
+The browser retry described above is independent of that queue.
+
+<details>
+<summary>Historical worker coverage, measurements and report storage</summary>
+
 ### Which workers run, and how the GPC signal reaches them
 
-A live v3 visit allows Service Workers to register (`serviceWorkers: "allow"`)
-and marks network evidence partial when a Service Worker or shared worker ran,
-because some of their fetches may not be observed. Dedicated Web Worker
-requests and WebSocket connection metadata (hosts, frame counts, byte totals)
-are recorded; frame contents are never stored. Historical v1/v2 Node visits
-blocked Service Worker registration, recorded no WebSocket activity, and
-observed only dedicated Web Worker requests (not SharedWorker traffic beyond
-the entry script).
+Historical v1/v2 Node visits blocked Service Worker registration and
+observed dedicated Web Worker requests. In these reports SharedWorker
+traffic and WebSocket activity are not recorded. The shared worker's
+entry script can still appear in the page's request log.
 
-A **GPC-enabled visit runs every worker the site asks for**, any script URL
-(`http(s):`, `blob:`, and `data:` alike), and delivers the signal into each
-dedicated worker's own realm rather than rewriting or refusing the worker. The
+The historical GPC implementation permits worker scripts from several URL schemes
+(`http(s):`, `blob:` and `data:`) and attempts to deliver the signal into each
+dedicated worker's own realm. The
 scanner attaches a DevTools session to the measured page only, pauses each
 dedicated worker (including workers spawned by other workers) before its first
 statement, installs `navigator.globalPrivacyControl` inside the worker realm,
@@ -231,10 +267,6 @@ Two properties of the browser automation layer shape the request log as well. Wh
 
 A request the scanner's own route guard refuses is not sent and has no row in the request log. The guard refuses a host it cannot verify as public, a port other than the scheme's default, a URL longer than 16,384 characters, and a scheme other than HTTP or HTTPS. What a report records in its place is a line that begins "Blocked a request" or "Blocked a non-HTTP(S) request" and gives the address as reports publish addresses, for the first five distinct addresses of each kind, and then one line saying that more were blocked.
 
-### The scan browser's HSTS preload list
-
-Whether the scan browser applies Chromium's built-in HSTS preload list depends on the age of its build: Chromium stops applying the list 70 days after the build. Once the 2026-11 toolchain epoch (Playwright 1.64.1) is deployed, the scan browser is Chromium 156.0.8078.4, which applies the list until about 2026-12-08 23:57 UTC. Once the 2026-12 toolchain epoch (Playwright 1.65.0) is deployed in its place, the scan browser is Chromium 158.0.8127.18, which applies the list until about 2027-01-13 01:08 UTC; if that deployment comes after about 2026-12-08 23:57 UTC, the scan browser does not apply the list from then until the deployment. Once the 2027-01 toolchain epoch (Playwright 1.65.1) is deployed in its place, the scan browser is Chromium 159.0.8154.6, which applies the list until about 2027-01-20 21:11 UTC; if that deployment comes after about 2027-01-13 01:08 UTC, the scan browser does not apply the list from then until the deployment. Before the 2026-11 epoch, the scan browser did not apply the list from about 2026-11-03 20:20 UTC until that epoch was deployed, and in an earlier lapse from about 2026-09-23 03:34 UTC until the next browser was deployed at 2026-09-24 00:44 UTC. Each approximate time is estimated from the browser's build date, taken as its version tag's commit time; one lapse has confirmed that so far. Without the list, a page's `http://` request to a preloaded host is sent as http, so a report can show that request, and any redirect the site answers with, where a current Chrome would have sent https.
-
 ### The two bounded interactions
 
 Each visit is otherwise passive (no scrolling or clicking) except for the consent-banner click and active input probe; an after-scrolling check, described below, scrolls its page only once its own report is built. The probe types a synthetic, non-personal sentinel into supported fields already in the viewport, blocks native form submission and every navigation started while it runs, whether or not the probe caused it, and watches retained requests for that value leaving the site. A blocked navigation never loads: it is left out of the request log and names no recipient, and r2 reports record it as lost request coverage, so the visit's request evidence reads as incomplete. In a Brave Shields block simulation, a request carrying the value that the engine stopped never left the browser and names no recipient either, from synthetic-sentinel@6 (earlier versions named it). A request the scanner's own guard refused, to an address that is not public or could not be verified, at a URL that is not HTTP, or past the visit's request budget, still names its recipient: the page sent the value, and the refusal is the scanner's, not the site's. One that would have carried the value to a third party, a request whose URL or body the probe could not read in full (including one past its capture bounds), a field it could not test or that refused the value, a probe that had no time to start or whose own work failed, and a page that left the recorded site before or during the probe each leave the input check incomplete rather than reporting that the value stayed. A page that leaves the recorded site keeps only the evidence from before it left: when it leaves before the scanner has read its state, the request, cookie, storage and fingerprinting evidence reads as incomplete, and when it leaves while the probe runs, the request and fingerprinting evidence does. v1 reports, which have neither a quality block nor detector status, record each of these with fixed warnings (for the input check after a page left the site, the warning that already said so). v1 reports measured before the newer warnings existed, which include every committed v1 report, carry none, so their evidence and input check can read as complete where a blocked navigation or auxiliary page, a page that left the site, or an incomplete check lost them. Focus, input and blur handlers can run and send requests. Offscreen fields, constrained number/date fields and failed attempts count as omitted coverage, not site prevention. A field the page hides or renders at zero size is never a candidate: it is neither typed into nor counted as omitted, so a page whose only fields are hidden finishes the input check as complete. Auxiliary pages (a popup, or a link or form that opens a new window or tab) are blocked and their requests left out of the request log; r2 reports record that as lost request coverage and newer v1 reports carry a fixed warning, so the visit's request evidence reads as incomplete. The scanner does not navigate away to flush recorders: teardown-only transmissions are not measured. These observations are lower bounds and do not cover login flows, later steps, untested fields or other frames.
@@ -261,7 +293,7 @@ Consent comparison mode runs one visit that clicks the banner's accept-all choic
 
 ### The Brave Shields block simulation
 
-The simulation uses Brave's own ad-block engine (the open-source [`adblock`](https://github.com/brave/adblock-rust) Rust crate, compiled to WASM) with the `default_enabled` lists from Brave's filter-list catalog. Under the Node scanner's `shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2` base methodology (production r2 reports record the full extended identity, this base plus the phase-kernel, boundary-state, consent, resource-budget, proxy-traffic, service-worker-block, detector-accountability, ServiceRole-taxonomy, GPC worker-application, active-probe, auxiliary-context-block, and worker-fingerprint suffixes, in `provenance.methodologyVersion`), each route-evaluated request is matched with its actual HTTP method against the document that initiated it: an ordinary subresource uses its requesting frame, a subframe navigation uses the parent document, and a non-HTTP inherited frame such as `about:blank` walks to its nearest HTTP(S) ancestor. Main-frame navigations are deliberately neither blocked nor counted as matches, and redirect follow-up URLs that Playwright does not re-route are not independently evaluated. The source URL is used transiently by the engine and never added to the public v1 report. It matches network requests only: it does not apply cosmetic/element-hiding rules (CNAME cloaking is handled by the separate DNS step described above, not the block simulation), and the lists are a pinned snapshot, so blocked counts describe only this engine/list snapshot in the scanner. They do not establish real Brave behavior or a lower bound on its blocking; independently paired browser measurements would be needed to assess that relationship.
+The simulation uses Brave's own ad-block engine (the open-source [`adblock`](https://github.com/brave/adblock-rust) Rust crate, compiled to WASM) with the `default_enabled` lists from Brave's filter-list catalog. Under the Node scanner's `shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2` base methodology (historical r2 reports record the full extended identity, this base plus the phase-kernel, boundary-state, consent, resource-budget, proxy-traffic, service-worker-block, detector-accountability, ServiceRole-taxonomy, GPC worker-application, active-probe, auxiliary-context-block, and worker-fingerprint suffixes, in `provenance.methodologyVersion`), each route-evaluated request is matched with its actual HTTP method against the document that initiated it: an ordinary subresource uses its requesting frame, a subframe navigation uses the parent document, and a non-HTTP inherited frame such as `about:blank` walks to its nearest HTTP(S) ancestor. Main-frame navigations are deliberately neither blocked nor counted as matches, and redirect follow-up URLs that Playwright does not re-route are not independently evaluated. The source URL is used transiently by the engine and never added to the public v1 report. It matches network requests only: it does not apply cosmetic/element-hiding rules (CNAME cloaking is handled by the separate DNS step described above, not the block simulation), and the lists are a pinned snapshot, so blocked counts describe only this engine/list snapshot in the scanner. They do not establish real Brave behavior or a lower bound on its blocking; independently paired browser measurements would be needed to assess that relationship.
 
 It is Site Behavior Lab's list-based simulation, and on a page's requests to its own site it can differ from Brave Standard. The simulation applies every list to every request. Brave's default Standard setting drops the matches of its two large default lists (Brave Default Adblock Filters and Brave Default Privacy Filters) for a request that is same-site with the document that made it, and keeps three small lists on for such requests (Brave First Party Adblock Filters, the cookie notice blocker and the mobile app promo blocker), per brave-core at `c664e847` (`components/brave_shields/content/browser/ad_block_engine_wrapper.cc`, with the `kBraveAdblockDefault1pBlocking` feature disabled by default). Brave's published policy says Standard applies no network-level list blocking to first-party requests at all; its Aggressive setting applies the lists to them. In the last 300 committed reports by name (2026-09-07 to 2026-10-19), 1,205 of 13,874 matched requests (8.7%, in 168 reports) were to the page's own site, and in 39 reports they were the only matches. On everydayhealth.com on 2026-10-25, Brave Stable 1.98.60 in Standard mode loaded the site's own `gtm.js`, `gtag/js` and five GA4 beacons, all of which the simulation's engine would block. Report counts are not adjusted for this difference. The snapshot also includes "Brave IOS-Specific Filters", a default-enabled list that Brave loads only on iOS and never on desktop; none of 22,298 matches in local measurements depended on it.
 
@@ -275,13 +307,13 @@ A cohort's percentile marks are computed from one visit per site, and a visit wh
 
 ### Where reports are stored, and for how long
 
-Shareable reports are stored on the configured report store (filesystem or Cloudflare R2) with 128-bit random IDs behind a date prefix. The JSON endpoint and the PDF export have the Node per-client limits (120 reads and 10 PDF renders a minute). On the Cloudflare Containers topology, `GET`/`HEAD` requests for runtime report HTML/RSC, the printable rendering, and both generated social cards share an additional atomic Durable Object quota of 120 requests per client and 1,200 globally per fixed minute. The JSON endpoint (`/api/reports/:id`) and the PDF export (`/api/reports/:id/pdf`) have quotas of the same kind: 120 per client for the JSON, 10 per client for the PDF, and 1,200 globally for the two together, apart from the pages' 1,200. The PDF's per-client figure counts requests, where the Node limit counts renders, so a PDF request that ends without a render still spends one. The PDF has no global figure of its own: how many PDFs render is bounded by the container's single render slot, not at the edge. A global bucket is one allowance for everyone, so about ten addresses at their own caps (an IPv6 /64 counts as one address), or a hundred at twelve requests a minute each, can use up the API routes' bucket, and every other reader then gets 429 on the evidence JSON and the PDF until the minute turns. The page routes have had the same property since their global cap was added. Before the JSON had an edge quota, no number of addresses could do that to it, and the price was that nothing bounded what the world could make the container read; the bound is the trade that was chosen. Refusals are fail-closed and `no-store`, and any other method on `/reports/*` or `/api/reports/*` is answered at the edge without reaching the container (405, or the CORS preflight for `OPTIONS` on the API routes). Those runtime routes are request-rendered and re-check store expiry every time, so Next's Full Route Cache cannot retain an expired report. Old/excess stored reports are pruned by age and count. Persisted reports omit inline screenshots to keep stored JSON and permalink responses smaller; the immediate in-browser scan result can still show the viewport screenshot. A persistent filesystem volume is suitable for single-node deployments; public or horizontally scaled deployments should use durable shared storage.
+The historical scanner stored shareable reports on the configured report store (filesystem or Cloudflare R2) with 128-bit random IDs behind a date prefix. The JSON endpoint and the PDF export have the Node per-client limits (120 reads and 10 PDF renders a minute). On the Cloudflare Containers topology, `GET`/`HEAD` requests for runtime report HTML/RSC, the printable rendering, and both generated social cards share an additional atomic Durable Object quota of 120 requests per client and 1,200 globally per fixed minute. The JSON endpoint (`/api/reports/:id`) and the PDF export (`/api/reports/:id/pdf`) have quotas of the same kind: 120 per client for the JSON, 10 per client for the PDF, and 1,200 globally for the two together, apart from the pages' 1,200. The PDF's per-client figure counts requests, where the Node limit counts renders, so a PDF request that ends without a render still spends one. The PDF has no global figure of its own: how many PDFs render is bounded by the container's single render slot, not at the edge. A global bucket is one allowance for everyone, so about ten addresses at their own caps (an IPv6 /64 counts as one address), or a hundred at twelve requests a minute each, can use up the API routes' bucket, and every other reader then gets 429 on the evidence JSON and the PDF until the minute turns. The page routes have had the same property since their global cap was added. Before the JSON had an edge quota, no number of addresses could do that to it, and the price was that nothing bounded what the world could make the container read; the bound is the trade that was chosen. Refusals are fail-closed and `no-store`, and any other method on `/reports/*` or `/api/reports/*` is answered at the edge without reaching the container (405, or the CORS preflight for `OPTIONS` on the API routes). Those runtime routes are request-rendered and re-check store expiry every time, so Next's Full Route Cache cannot retain an expired report. The historical store pruned reports by age and count and omitted inline screenshots. The immediate result could show a screenshot. For live v3 storage see [configuration](configuration.md).
 
 An "Inspect this connection" visit's immediate result also carries what that visit recorded about the call stacks of its requests to one address: counts, hosts and published addresses, never function names, positions, ids, queries or raw URLs. It travels in the result's ephemeral block beside the screenshot and is dropped the same way, so no saved report, permalink, export, printable page or PDF holds it, and the saved report is an ordinary single scan's. This departs from the RFC's section 15.2 (`docs/scan-report-v2-rfc.md`), which calls its r2 wire-type graph complete and gives a single report's ephemeral block only `screenshot`: the Node scanner's single-report shell also takes an optional `inspection` key, closed and validated like the rest of the block, carried only by an inspection visit's result. The RFC text is unchanged, a comparison shell takes no such key, and the published r2 schema, which describes saved reports only, names neither. A scanner that writes version 1 reports refuses an inspection, since its result has no such block.
 
 A "Check after scrolling" visit saves nothing at all: no share, export, printable page or PDF exists for it, and no shadow copy is written. It runs an ordinary single scan, builds that scan's whole result, and only then lets the same page settle, watches it for about 10 seconds with no input and scrolls it by script for about 10 more; its immediate result carries the ordinary report, which covers the visit before the check began, and the check's own evidence: how the check ended, how many screens it scrolled, and the third-party hosts the page first contacted in each window, as the report publishes hosts, with counts and nothing else. That evidence travels in the same ephemeral block as an inspection's, under its own optional `scrollCheck` key, closed and validated like the rest of the block, never beside an inspection and never on a comparison shell. The block can also carry call-stack hosts: for each host the scroll window lists, which scripts were on the call stack of the requests the check counted for it, under the inspection's rules, as at most three stacks of at most four hosts each, with counts, and never a script address, function name, position or id. It can also carry, in its optional `events` field, the GA4 and Adobe Analytics events the page sent in each window, the site's own collection addresses included: for each destination, its format, its host as the report publishes hosts, whether it is on the visited site, and its events named only in Google's documented GA4 vocabulary, Adobe's link types or the scanner's own words for a scroll depth, with counts, and never a site's own event name, a parameter, an identifier or any other value. The check reads a request body for that alone, only for a request in one of those two formats, in memory, and keeps nothing of it. It recognizes the two formats by their collection paths and format parameters, never by host, so it misses a collection endpoint a site has renamed and Adobe's newer Web SDK, whose `/ee/` calls carry JSON, and it reads no other analytics tool. Every count and list in the block holds requests whose hosts answered them, with a response at any status: each window can carry an optional `unanswered` count, only when above 0, of the requests it would otherwise have counted that got no answer before the check built its evidence, and names none of them. Beside a host a window lists or an event destination, the block can also carry the same visit's list labels: an optional `filterLists`, "compared" or "unavailable" when the scanner's list engine was not loaded; with "compared", each window's `matchedHosts` and `uncomparedHosts`, the listed hosts whose counted requests matched the default filter lists of Brave Shields or were never compared with them, and each destination's `lists`, one of "matched", "no-match" or "not-compared". They are read from the decisions the scanner's page route already made for each request, never from a new run of the engine, and a match is computed while the page loads normally, not a measured block. This is a second departure from the RFC's section 15.2, recorded here beside the first; the RFC text is unchanged and the published r2 schema names neither key. A scanner that writes version 1 reports refuses a check, since its result has no such block, and so does one already running a check, since at most one runs at a time.
 
-When the optional durable queue is enabled, its active payload is a separate application-encrypted Durable Object record containing only scheme + host + path and scan options. It excludes IP/client hash, Turnstile and access tokens, headers, cookies, screenshots, evidence, and results. An inspection is refused while the durable queue admits scans, so no durable payload names one, and so is an after-scrolling check. Non-content scheduling metadata is unencrypted but contains no target or client identity. The active ciphertext is deleted on every terminal outcome and hard-bounded to 75 minutes; Cloudflare platform recovery snapshots may retain application-encrypted copies until their own retention window expires.
+The retired optional durable queue kept its active payload in a separate application-encrypted Durable Object record containing only scheme + host + path and scan options. It excludes IP/client hash, Turnstile and access tokens, headers, cookies, screenshots, evidence, and results. An inspection is refused while the durable queue admits scans, so no durable payload names one, and so is an after-scrolling check. Non-content scheduling metadata is unencrypted but contains no target or client identity. The active ciphertext is deleted on every terminal outcome and hard-bounded to 75 minutes; Cloudflare platform recovery snapshots may retain application-encrypted copies until their own retention window expires.
 
 Static reports under `public/reports/` are different from filesystem share reports: they are committed, public, and retained until removed from git. They are useful for reproducible public evidence and gallery pages, not private or temporary scan results.
 
@@ -298,3 +330,5 @@ A page's scripts can tell the observer is there. It runs in each frame beside th
 The same fixture measured a frame that a page creates. A script appended an `<iframe>` and, before that task ended, took canvas `toDataURL` and `getImageData` from the new frame's window and applied them to a canvas of the top document, on which the top document had drawn text. The observer was already in the new frame when the script first reached its window, so both reads were counted, and the new frame was read with the page's own (two frames of two). The canvas heuristic did not match. The same drawing and reads matched it when all of them were made in the top document, and when all of them were made inside the new frame. Each frame's observer keeps its own record of a canvas, and the heuristic needs the drawn text and the read in one record; here the top document's observer recorded the text and the new frame's observer recorded the reads. That visit's report showed the two reads among its API counts, no canvas finding, and nothing marked incomplete. So canvas work that a page splits between two frames in this way is counted as calls and is not flagged by the canvas heuristic.
 
 Not tested: whether any real site does either of these things; the font, WebGL, audio and WebRTC evidence split between frames in the same way; other ways for a script to reach a window (a popup, a `srcdoc` frame, a frame of another origin); whether a page can make the scanner read a count other than the observer's own (the scanner reads each frame's count by calling the function under that fixed name); and any browser build other than the one named. The fixture test `lib/fingerprint-observer-visibility-fixture.test.ts` repeats both measurements with each build's browser and fails if either result changes.
+
+</details>

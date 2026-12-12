@@ -7,6 +7,31 @@ API, and a release tag never declares one.
 
 ## Unreleased
 
+### Fixed
+
+- The [first corpus request](docs/corpus-startup.md) rebuilds the SQLite
+  index in bounded batches. An incomplete load returns 503 and can recover
+  on a later request without publishing partial totals.
+- Evidence review links omit unlisted report details. Local web data and
+  the example CLI report stay out of Git and container build contexts.
+- The scanner configuration disables automatic Worker invocation logs while
+  keeping application diagnostics. The [provider review](docs/provider-review.md)
+  records the deployed settings and the checks needed after promotion.
+- The offline investigation runner can resume interrupted evidence deletion
+  after checking the case owner and the recorded evidence digests.
+
+### Added
+
+- An optional [scheduled observer](docs/production-health-monitor.md) can
+  detect missed GitHub checks. It requires separate setup and alert testing.
+- Release and archive checks support stable 1.0.x patches and require
+  qualification for the selected patch.
+- A [staging comparison](docs/toolchain-epoch.md) exercises the v3 scan API.
+  The toolchain report includes the estimated Chromium preload deadline.
+- A [field study preflight](research/v3-fieldwork/README.md) checks which
+  published visits could support calibration. The repeatability check
+  accounts for failed and missing visits against a fixed plan.
+
 ## [1.0.0] - 2026-12-12
 
 The date above records the declaration. The release workflow created
