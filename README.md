@@ -107,7 +107,10 @@ whether a test enforces it against the scanner source or it rests on review.
 | **Run your own instance** | [Local setup](#run-it-locally) · [Self-hosting](#self-host) |
 | **Check or contribute** | [Verify a report](#verify-a-report) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) |
 
-**Version.** The public 1.0.0 release is pending qualification and tagging.
+**Version.** [`v1.0.0`](https://github.com/iAnonymous3000/site-behavior-lab/tree/v1.0.0) is the
+current public release. Its [receipt](docs/release-receipts/1.0.0/release-receipt.json)
+identifies the tested revision and the published file hashes.
+
 The earlier [`v1.0.0-rc.1`](https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v1.0.0-rc.1)
 [release receipt](docs/release-receipts/1.0.0-rc.1/release-receipt.json)
 identifies its tested source and the hashes of its deployed static files.

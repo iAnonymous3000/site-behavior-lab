@@ -9,8 +9,10 @@ API, and a release tag never declares one.
 
 ## [1.0.0] - 2026-12-12
 
-This date records the declaration. The protected tag and release receipt
-are pending. See [release status](RELEASE.md#current-release-state).
+The date above records the declaration. The release workflow created
+the protected tag `v1.0.0` on 2026-12-12 UTC. See the
+[archived receipt](docs/release-receipts/1.0.0/release-receipt.json)
+and [release status](RELEASE.md#current-release-state).
 
 ### Fixed
 

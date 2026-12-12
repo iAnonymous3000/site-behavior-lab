@@ -31,9 +31,9 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      # The proposal's push-event CI run is parked for manual approval. This
-      # permission starts separate non-promoting branch validation; that
-      # workflow_dispatch run does not satisfy the PR's required checks.
+      # GitHub can require approval for the proposal's pull_request CI run.
+      # This permission starts separate non-promoting branch validation.
+      # Required checks still run on the pull request.
       actions: write
     steps:
       - name: Checkout
@@ -120,8 +120,8 @@ jobs:
             "- Receipt sha256: \`${RECEIPT_DIGEST}\`" \
             "- Verify against the digest embedded in the annotated \`v${RECEIPT_VERSION}\` tag message before merging." \
             '- The Actions artifact expires after 90 days; this copy is the durable one.' \
-            "- Before merge, manually approve this automation proposal's parked push-event CI run; the pull request's required checks remain expected until that run executes." \
-            "- The separate non-promoting \`workflow_dispatch\` CI run validates this proposal branch but does not satisfy the pull request's required checks; trusted \`main\` CI runs only after merge." \
+            "- If CI needs approval, verify the proposal and approve its \`pull_request\` run. Check the final PR revision before merging." \
+            "- The separate \`workflow_dispatch\` run checks the branch independently. Trusted \`main\` CI runs after merge." \
             > "$proposal_body"
 
           pr_error="$RUNNER_TEMP/receipt-pr-error.txt"
