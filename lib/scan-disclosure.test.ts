@@ -16,10 +16,12 @@ const source = (file: string) => readFileSync(path.join(process.cwd(), file), "u
 
 test("the disclosure describes the v3 Chromium visit, scroll check, typing test, and privacy-policy read", () => {
   assert.equal(SCAN_DISCLOSURE[0], `${SCAN_DISCLOSURE_VISIT} ${SCAN_DISCLOSURE_VISIT_REST}`);
-  assert.match(text, /^A single scan is one automated, headless Chromium visit/);
+  assert.match(text, /^Single mode requests one automated, headless Chromium visit/);
   assert.match(text, /scrolls to observe lazy-loaded traffic/);
-  assert.match(text, /types a made-up test value into visible form fields, never submitting the form/);
-  assert.match(text, /reads the site's privacy policy when it finds one/);
+  assert.match(text, /may type a made-up value into eligible fields, never submitting the form/);
+  assert.match(text, /The page can send that value\./);
+  assert.match(text, /Only the lead visit checks for a linked privacy policy\./);
+  assert.match(text, /If Chromium disconnects, the scanner may repeat all visits once\./);
   assert.doesNotMatch(text, /submits nothing|sends nothing|nothing is sent/i);
   assert.doesNotMatch(text, /\b(?:each|every) scan is one\b/i);
 });
@@ -29,7 +31,7 @@ test("the disclosure names the two-visit comparison modes and consent attempts",
   for (const mode of ["gpc", "shields", "consent"] as const) {
     assert.match(RUN_MODE_TITLES[mode], /^(?:Experimental\. )?Two visits/, `${mode} is a two-visit mode`);
   }
-  assert.match(text, /consent mode tries to click Accept all in one and Reject all in the other/);
+  assert.match(text, /Consent mode tries to click Accept all in one and Reject all in the other/);
 });
 
 test("the disclosure reads plainly", () => {

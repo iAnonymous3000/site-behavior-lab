@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { publicPageMetadata } from "@/lib/seo-metadata";
 import { DEFAULT_REPORT_MAX_AGE_DAYS, DEFAULT_REPORT_MAX_COUNT, REFERENCE_REPORT_MIN_SURVIVAL_MINUTES } from "@/lib/report-share-retention";
 import { SiteChrome } from "../_components/site-chrome";
@@ -20,28 +21,28 @@ export default function PrivacyPage() {
         <p className="eyebrow">Privacy &amp; data handling</p>
         <h1>How your scans are handled</h1>
         <p>
-          Site Behavior Lab inspects how a website behaves, so it would be a poor tool if it were careless with your
-          own data. A URL can itself be sensitive (query strings often carry tracking ids, tokens, or email
-          addresses), so here is exactly what happens to the address you type, in plain terms.
+          Scan public pages only. Anyone with a live report link can read it. Avoid private links and addresses
+          that identify you, even if the sensitive detail is in the host name or path.
         </p>
       </header>
 
       <section className="legal-section">
         <h2>What leaves your browser when you scan</h2>
-        <p>Submitting a scan sends the following to the scanner:</p>
+        <p>
+          These rules describe submissions through the website. If you use the API directly, remove sensitive
+          details before sending the address.
+        </p>
         <ul>
           <li>
-            <strong>The address: reduced to origin and path first.</strong> Before the request leaves your
+            <strong>The website sends the origin and path.</strong> Before the request leaves your
             browser, the query string (everything after <code>?</code>) and fragment (after <code>#</code>) are
             stripped. <code>example.com/account?user=you&amp;token=abc</code> becomes{" "}
-            <code>example.com/account</code>. The page in the box is updated so you can see exactly what will be
-            scanned.
+            <code>example.com/account</code>. The form refuses addresses containing a username or password.
           </li>
           <li>
-            <strong>Your scan options:</strong> the device profile (desktop or mobile), whether to send a Global
-            Privacy Control signal, and which run mode: Single (one visit), or a GPC diff, Blocker, or Consent
-            comparison. Each comparison adds one visit for its compared condition, and the public scanner accepts at
-            most two comparisons in one scan, so a scan visits the page at most three times.
+            <strong>Your scan options</strong> include a device profile, region, Global Privacy Control (GPC)
+            setting and any requested comparisons. The homepage offers one comparison at a time. The public
+            scanner accepts up to two.
           </li>
           <li>
             <strong>A Cloudflare Turnstile token</strong>, used to confirm the request is not automated abuse (see
@@ -74,61 +75,61 @@ export default function PrivacyPage() {
       <section className="legal-section">
         <h2>What the scan itself does</h2>
         <p>
-          In Single mode the report contains <strong>one measured browser run</strong>; each comparison adds one run
-          for its compared condition, up to <strong>three runs</strong> on the public scanner. Each run records what
-          the page did: the network requests it made, the cookies and storage it set, and fingerprinting-style API
-          calls. The scanned site sees traffic from the scanner&rsquo;s infrastructure, not from your IP address.
+          Single mode requests one visit. Each comparison adds a separate visit, for up to three visits per
+          attempt on the public scanner. The site sees traffic from the scanner. Each visit can record network
+          requests, cookie names, storage keys and browser API calls.
         </p>
         <p>
-          A run can make one additional bounded navigation: policy analysis may open the site&rsquo;s disclosed
-          privacy-policy page through the same SSRF guard after the main request log is frozen. Policy-phase requests
-          are excluded from the main counts. The typing test never navigates away from the measured page, so a
-          transmission the page would send only while being torn down is not measured.
+          If the shared Chromium browser disconnects and time remains, the scanner may retry the whole set of
+          visits once. The site may see traffic from both attempts, even for a visit that already finished. The
+          report uses visit records from the final attempt. If you lose the response, a visit may already have
+          happened and the scanner may have saved a report. Submitting again starts a new scan.
         </p>
-        <p>
-          Restart-safe execution belonged to the retired <code>POST /api/scan</code> route, so it no longer runs.
-          Where it was enabled, a scanner or coordinator failure could abandon an attempt and retry it once. The
-          scanned site could therefore see an extra automated visit: it might have loaded only partly, or it might
-          have completed before publication or status was lost. A finished report still uses exactly one completed
-          attempt per condition; evidence from an abandoned attempt is never merged into the report.
-        </p>
-        <p>
-          Two parts of a visit are active rather than passive, and neither involves your data: the scanner types a
-          <strong> synthetic, throwaway string</strong> into a few visible form fields to test whether keystrokes are
-          captured and sent off the page (it never types anything about you), and in Consent mode it clicks the
-          cookie banner&rsquo;s &ldquo;Accept all&rdquo; or &ldquo;Reject all&rdquo; control. If no banner control is
-          found, nothing is clicked and the report says so.
-        </p>
+        <ul>
+          <li>
+            <strong>Consent.</strong> The homepage consent comparison tries to click “Accept all” in one visit and
+            “Reject all” in another. A control may be missing or the click may fail.
+          </li>
+          <li>
+            <strong>Typing.</strong> Each visit may try a random, synthetic value in eligible form fields. The
+            scanner does not submit the form, but page scripts can send the value as soon as it is entered.
+            The typing test never navigates away to trigger transmissions that occur only when the page closes.
+            A skipped or incomplete check cannot rule out a transmission.
+          </li>
+          <li>
+            <strong>Policy.</strong> Only the lead visit may open a linked privacy policy in a separate tab through
+            the same network guard. Those requests fall outside the main counts. The link may be missing, the
+            page unreadable or its text cut short. The report can include short, redacted quotes.
+          </li>
+        </ul>
       </section>
 
       <section className="legal-section">
         <h2>What is stored, and for how long</h2>
         <ul>
           <li>
-            A live scan you request is saved as a report with its own link, so the link can be shared. A report saved
-            by the public scanner is not listed in the public directory; anyone who has its link can open it. Before
-            the report is saved, every address it records loses any user name and password, its query string and its
-            fragment, and each part of its path that looks like an email address, a token or a typing test value is
-            replaced with a placeholder. The rest of the address is kept: the full host name, including subdomains,
-            and the other parts of the path. The report lists the names of the cookies and storage entries the page
-            set, and replaces a name that looks like a token; it never records their values. The scanner visits
-            the exact address you submitted, and the saved report records that address in the reduced form described
-            above.
+            The public scanner saves live reports as unlisted shares. It removes usernames, passwords, queries
+            and fragments from report URLs. The scanner replaces path segments it recognizes as email addresses, tokens or typing test
+            values. The full host name, including subdomains, and ordinary path segments can remain visible.
+            Long paths may be shortened. Reports can include cookie and storage names, with recognized tokens
+            masked. They omit cookie and storage values. The scanner requests the address sent by the form and
+            saves a reduced version. Check the report before sharing it. Redaction can miss sensitive details.
           </li>
           <li>
             Live v3 share reports <strong>expire after {DEFAULT_REPORT_MAX_AGE_DAYS} days</strong> (fixed in the v3
-            store, with no share-count cap). An expired report&apos;s link stops working immediately and its stored
-            copy and cached PDFs are removed during routine expiry cleanup. The legacy report store (used only for
-            archived v1/v2 shares) also supports an operator-configurable age and keeps only the newest{" "}
+            store, with no share-count cap). After expiry the scanner stops serving the report. Cleanup of stored
+            copies and cached PDFs can happen later. Copies others saved can outlast the link.
+            The legacy report store for archived v1/v2 shares has an operator-configurable age. By default it
+            keeps only the newest{" "}
             {DEFAULT_REPORT_MAX_COUNT} shares, never pruning a share less than{" "}
             {REFERENCE_REPORT_MIN_SURVIVAL_MINUTES} minutes old so a burst of saves can briefly hold more than{" "}
             {DEFAULT_REPORT_MAX_COUNT}.
           </li>
           <li>
-            A separate, deliberately published research corpus appears in the public directory. Those curated
-            reports are versioned files with provenance sidecars and do not use the live-share expiry policy. The
-            public directory describes the corpus currently retained under its own age, count, and cohort rules;
-            reports cited by the corrections ledger are pinned against that automated pruning.
+            The historical v1/v2 directory and the separately published v3 seed reports are public research
+            collections. Neither follows the live-share expiry policy. The historical directory has its own
+            retention rules. Historical reports cited by the corrections ledger are pinned against automated
+            pruning. See <Link href="/corrections/">how to report a problem</Link> without exposing a private link.
           </li>
           <li>
             <strong>A live scan writes no recovery record in this tab.</strong> A live scan now finishes in a single
@@ -137,6 +138,18 @@ export default function PrivacyPage() {
             route. It never contained the scanned address, options, access key, Turnstile token, report, screenshot,
             or page evidence, and it was valid for at most 75 minutes.
           </li>
+          <li>Reports do not include your client IP address or an account ID.</li>
+        </ul>
+      </section>
+
+      <section className="legal-section">
+        <h2>Retired scan features</h2>
+        <p>
+          Restart-safe execution belonged to the retired <code>POST /api/scan</code> route, so it no longer runs.
+          Its queue could retry an interrupted job once. The live browser retry described above operates only
+          within the current request.
+        </p>
+        <ul>
           <li>
             <strong>Restart-safe queue state was separate from a report.</strong> This mode belonged to the retired{" "}
             <code>POST /api/scan</code> route, so it no longer runs and no new queue record can be created. It ran only
@@ -170,7 +183,6 @@ export default function PrivacyPage() {
             token. A stored watch&rsquo;s metadata can still be read, and the watch deleted, with its control
             capability while the feature is off.
           </li>
-          <li>No report is linked to your identity, and reports do not record your IP address.</li>
         </ul>
       </section>
 

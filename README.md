@@ -8,8 +8,8 @@
 Site Behavior Lab visits a public website in headless Chromium and records its
 requests, cookies, storage keys, browser signals, and consent behavior. Each
 report ties plain-language findings to that evidence. It keeps the scan
-conditions, missing coverage, and later corrections visible. A report
-describes one measured visit, not a privacy score or a legal verdict.
+conditions and missing coverage visible. A report describes a visit or a
+comparison of visits. It gives no privacy score or legal verdict.
 
 [**Scan a website**](https://sitebehavior.org) ·
 [Browse reports](https://sitebehavior.org/directory/) ·
@@ -42,8 +42,8 @@ and [Use it in CI](#use-it-in-ci) list the options, and
 
 ## What a report shows, and what it does not
 
-- **One visit, not the site.** A report is what one automated Chromium visit
-  from the configured scanner saw. Sites vary by region, browser, IP
+- **Each visit is a sample.** Reports describe what the configured scanner
+  observed in Chromium. Sites vary by region, browser, IP
   reputation, login and consent state, bot detection, and time.
 - **Counts describe the instrumented visit.** Request counts can be lower
   bounds when capture is incomplete. Cookie and storage snapshots can change
@@ -111,8 +111,8 @@ whether a test enforces it against the scanner source or it rests on review.
 [`v0.6.0`](https://github.com/iAnonymous3000/site-behavior-lab/tree/v0.6.0).
 `package.json` and `release-policy.json` already declare `1.0.0-rc.1`, a
 release candidate that is not yet tagged.
-This README describes `main`, which the public instance follows. `main` is
-ahead of that tag: ScanReport v3 (`POST /api/v3/scan`, `/v3/reports/:id`) is
+This README describes `main`. The public deployment can lag behind it.
+ScanReport v3 (`POST /api/v3/scan`, `/v3/reports/:id`) is
 now the default live scan path while legacy `POST /api/scan` is retired
 (`410 Gone`). For the tag, read the README at the tag. Product versions are
 independent of the historical report contracts: v1 is frozen, and v2/r1 and
@@ -121,51 +121,59 @@ v2/r2 are byte-immutable. See the [changelog](CHANGELOG.md) and
 
 ## What it does
 
-One scan is one automated visit from one place at one time. The scanner:
+A single scan requests one automated visit. Each comparison adds a visit in
+an isolated browser context. The homepage offers one comparison at a time.
+The public API allows two, for up to three visits per attempt.
 
-- loads the page through a per-scan proxy that pins every connection to a
-  verified public IP address at connect time, so redirects and DNS rebinding
-  cannot reach a private network;
-- records requests (up to a cap), third-party domains, curated service and
+- The scanner loads the page through a per-scan proxy that pins connections
+  to verified public IP addresses, including after redirects.
+- It records requests (up to a cap), third-party domains, curated service and
   tracker labels, cookies (names and flags, never values), storage keys (never
   values), and the scan conditions and provenance (device, Global Privacy
   Control, Shields and consent settings, scanner version, Chromium and
   Playwright versions, locale, timezone, egress region, and catalog and
-  filter-list digests);
-- records when calls to fingerprinting-prone browser APIs, such as canvas
+  filter-list digests).
+- It records when calls to fingerprinting-prone browser APIs, such as canvas
   readback, WebGL, audio and high-entropy client hints, or page-wide DOM
   observation of the kind session-recording scripts use, meet a documented
-  detection rule;
-- runs the typing test: it types a random synthetic value into visible text,
+  detection rule.
+- The typing test tries to enter a random synthetic value into eligible text,
   email, telephone, URL and multi-line fields across the page, its frames and
   open shadow roots. In each frame it tries only as many fields as are still
-  needed to reach six that accepted it, so at most six fields accept it. It
-  watches whether the value leaves to a third party or to a first-party host
-  that aliases to a tracker, in plain, encoded, or hashed form. The scanner submits no form, though the input, key, and
+  needed to reach six confirmed entries. A frame may time out before the
+  scanner can confirm a value. It looks for the value in plain, encoded or
+  hashed form in traffic to a third party or a first-party host that aliases
+  to a tracker. The scanner submits no form, though the input, key, and
   change events it fires can make the page send requests, and teardown-only
   sends are not measured. A visit where at least one field accepted the value
   says how many did. Where no field accepted it, a historical v1/v2 report
-  carries no such statement and a v3 report says the typing test did not run;
-- resolves first-party subdomains' CNAME chains to catch trackers hidden
-  behind the site's own hostname;
-- decodes the events of eighteen recognized analytics and advertising
+  carries no such statement. For v3, check the recorded coverage. A missing,
+  partial or skipped test cannot rule out a transmission.
+- The scanner resolves first-party subdomains' CNAME chains to catch trackers
+  hidden behind the site's own hostname.
+- It decodes the events of eighteen recognized analytics and advertising
   protocols, from seventeen services, and records whether an identifier field such as email or phone
-  carried a value (the value is never stored);
-- detects consent banners and, in an accept-all or reject-all visit only,
-  clicks one accept or reject control; for reject-all, when the first layer
-  offers no reject control, it opens the settings layer and clicks a reject
-  control there. It then reads back the consent state the page exposes;
-- reads the text of the privacy-policy page the site links to, through the
-  same network guard, quotes sentences that make one of four recognizable
-  claims, and lists observed tracking companies the policy does not appear to
-  name;
-- can add comparison visits, each changing one setting of the lead visit and
-  skipping the policy check: Global Privacy Control on, Brave Shields Standard or Aggressive
-  blocking (Brave's ad-block engine over a pinned snapshot of its default
-  lists, not a live Brave browser), or an accept-all or reject-all consent
-  click.
+  carried a value (the value is never stored).
+- It looks for consent banners. In an accept-all or reject-all visit, it
+  tries to click the requested control. For rejection, it may also try a
+  settings layer. It checks the consent state the page exposes.
+- It tries to read one linked privacy policy on the lead visit only, through the
+  same network guard. Its traffic is excluded from the main request counts.
+  The link or text may be unavailable. The check can quote recognized claims
+  and flag observed tracking companies missing from the text it read.
+  A truncated read cannot establish omission from the full policy.
+- Comparison visits can turn on Global Privacy Control, use Brave Shields
+  Standard or Aggressive blocking, or try an accept-all or reject-all click.
+  Blocking uses Brave's ad-block engine with a pinned snapshot of its default
+  lists in Chromium.
 
-Each live v3 scan produces a shareable report page (`/v3/reports/:id`), JSON
+If shared Chromium disconnects and the scan still has time, the scanner may
+retry all visits once, including any that already finished. The site can see
+both attempts. Only the final attempt supplies the report’s visit records.
+The scan deadline and proxy budgets apply across both attempts. A lost
+response may follow a visit. Resubmitting starts a new scan.
+
+Each saved v3 scan has a shareable report page (`/v3/reports/:id`), JSON
 (`/api/v3/reports/:id`), and printable PDF (`/api/v3/reports/:id/pdf`), kept on
 the public instance for a bounded window. A workflow,
 `.github/workflows/seed-v3-corpus.yml`, scans the seed sites weekly or when a
@@ -192,10 +200,10 @@ Hard bounds in the Node scanner (`lib/v3/scanner/index.ts`, `lib/scanner.ts`,
 | Response bytes / upload bytes through the proxy, per v3 scan (per visit in the historical v1/v2 scanner) | 64 MiB / 16 MiB |
 | Concurrent scans per Node process, queued waiters, queue wait | 2, 8, 15 s |
 | Scan request body | 4 KiB |
-| Scan tokens, per client per minute | 20; a comparison costs two |
+| Scan tokens, per client per minute | 20; one token for the lead visit plus one per distinct comparison, capped at three tokens per scan |
 | Report JSON reads, PDF renders, per client per minute | 120, 10 (one render slot) |
 | Privacy-policy PDF, historical v1/v2 scanner only (a v3 visit reads the policy page's text) | 8 MiB, 64 pages |
-| Public instance, per client (edge quota) | 6 scan tokens per minute, 120 per day; a comparison costs two |
+| Public instance, per client (edge quota) | 6 scan tokens per minute, 120 per day; the same cost per requested visit |
 
 "Per client" in the Node scanner means one bucket shared by every caller
 unless `SITE_BEHAVIOR_LAB_TRUST_PROXY_HEADERS=1`. Without that setting, the
@@ -217,14 +225,24 @@ is not qualification. No person has reviewed scan outcomes against
 independent references, and 1.0 does not require it. There is no stable
 public API and no npm package.
 
-**Retention.** The public instance keeps a saved report's link for seven days,
-and keeps the newest 500 reports, though a report less than 75 minutes old is
-never pruned to make room. Operators may allow up to 936 reports, never
-more than seven days. The committed corpus under `public/reports/` is the
-currently retained research corpus, with its own rules, and reports cited by the corrections ledger are retention-pinned. Published reports are never
-rewritten in place. Corrections go through the append-only
-`docs/corrections-ledger.md`. A cited report is removed only when a privacy
-replacement publishes a redacted copy under a new report ID.
+**Retention and corrections.** The [corrections page](https://sitebehavior.org/corrections/)
+explains how to raise an issue for each collection.
+
+- Live v3 shares are unlisted. Anyone with the link can read one for seven
+  days, with no share-count cap. Stored copies and cached PDFs can be cleaned
+  up later. Keep unlisted links and IDs out of public issues.
+- Published v3 seed reports under `public/v3/` have their own manifest.
+  They are public and do not use the live-share expiry period. Replacing a
+  snapshot requires a new report ID, even after removal. Neither live
+  shares nor v3 seeds belong to the historical corrections ledger.
+- The historical directory under `public/reports/` has its own retention
+  rules. Historical reports cited by the corrections ledger are retention-pinned.
+  The [append-only ledger](docs/corrections-ledger.md) records a new ID when
+  a redacted replacement takes the place of a privacy-sensitive original.
+- The legacy v1/v2 share store keeps the newest 500 reports, though a report
+  less than 75 minutes old is never pruned to make room. This count is the
+  reference default. Operators may set a limit up to 936 reports and an age
+  up to seven days.
 
 **Network boundary.** The scanner refuses loopback, private, link-local,
 carrier-grade NAT, multicast, and reserved addresses in both IP families. It
@@ -233,7 +251,14 @@ the reference deployment that proxy is the only egress control. No
 platform-level backstop exists and no release gate asks for one (see
 `SECURITY.md`).
 
-**Published data.** Cookie and storage values, credentials, URL fragments,
+**Live v3 data.** Website scan forms remove URL queries and fragments before
+submission. Avoid sensitive addresses in all clients. Saved v3 reports drop
+URL credentials, queries and fragments and mask recognized sensitive strings.
+Host names, ordinary paths, cookie and storage names and short policy quotes
+may remain visible. The reports omit cookie and storage values. Review a
+report before sharing it.
+
+**Historical v2/r2 data.** Cookie and storage values, credentials, URL fragments,
 query values, and screenshots never enter a saved report. Query keys outside a
 reviewed allow-list, path segments, subdomain labels, cookie names, storage
 keys, and a hosting tenant name under a shared provider suffix (such as
@@ -378,8 +403,8 @@ Send a live v3 scan:
 - `POST /api/v3/scan` with a JSON body of `url`, `device` (`desktop` or
   `mobile`), optional `gpcEnabled`, `shieldsMode` (`off`, `standard`,
   `aggressive`), `consentMode` (`observe`, `accept-all`, `reject-all`),
-  optional `scrollCheck`, `activeInputProbe` and `policyCheck` (each runs
-  unless set to `false`), and optional `comparisons` (`shields-standard`,
+  optional `scrollCheck`, `activeInputProbe` and `policyCheck` (enabled by
+  default, with policy checks limited to the lead visit), and optional `comparisons` (`shields-standard`,
   `shields-aggressive`, `gpc`, `consent-accept`, `consent-reject`).
 - Returns synchronous JSON with `reportId`, `sharePath` (`/v3/reports/:id`),
   `apiPath` (`/api/v3/reports/:id`), `pdfPath` (`/api/v3/reports/:id/pdf`), and
@@ -396,10 +421,13 @@ Refusals:
 | `401` | A missing token. |
 | `410` | Calling the retired legacy `POST /api/scan` route. |
 | `413` | An oversize body. |
+| `415` | The request is missing a JSON content type. |
 | `429` | The per-client limit. |
 | `503` | The scanner is busy, a producer is misconfigured or cannot carry what was asked for, or public-host verification could not complete. |
 
-Failures, after a scan started (none of these makes a report):
+If the scanner returns an error instead of a report, the response may carry
+one of the following statuses. A v3 report can itself describe a failed or
+partial visit. Check each visit’s outcome and coverage before using counts.
 
 | Status | Cause |
 |---|---|

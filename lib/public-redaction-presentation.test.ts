@@ -60,11 +60,11 @@ test("reader privacy copy states what a saved live report keeps, as the v3 redac
   // Booleans, not assert.match on the whole page: a failing match on a large
   // actual can stall the runner while it builds the message.
   assert.ok(
-    /The rest of the address is kept: the full host name, including subdomains, and the other parts of the path\./.test(privacy),
+    /The full host name, including subdomains, and ordinary path segments can remain visible\. Long paths may be shortened\./.test(privacy),
     "the privacy page says what a saved address keeps"
   );
   assert.ok(
-    /lists the names of the cookies and storage entries the page set, and replaces a name that looks like a token; it never records their values\./.test(privacy),
+    /Reports can include cookie and storage names, with recognized tokens masked\. They omit cookie and storage values\./.test(privacy),
     "the privacy page says cookie and storage names are kept and values never recorded"
   );
   assert.ok(
@@ -73,7 +73,7 @@ test("reader privacy copy states what a saved live report keeps, as the v3 redac
   );
   assert.ok(!/\{(?:label|seg|n)\}/.test(privacy), "the privacy page exposes no wire syntax");
   assert.ok(
-    /The scanner visits the exact address you submitted, and the saved report records that address in the reduced form described above\./.test(privacy),
+    /The scanner requests the address sent by the form and saves a reduced version\./.test(privacy),
     "the privacy page says the saved report keeps the submitted address in its reduced form"
   );
   assert.ok(

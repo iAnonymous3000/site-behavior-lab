@@ -2,11 +2,44 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { DEFAULT_REPORT_MAX_AGE_DAYS } from "./report-share-retention";
+import { V3_REPORT_RETENTION_MS } from "./v3/storage/blob-store";
+import { V3_PUBLIC_MAX_COMPARISONS } from "./v3/comparison-limits";
+import { scanTokenCost } from "./edge-scan-gate";
 
 // JSX spacing ({" "}) and line breaks read as one space, as a reader sees them.
 function readNormalized(relativePath: string): string {
   return readFileSync(path.join(process.cwd(), relativePath), "utf8").replace(/\{" "\}/g, " ").replace(/\s+/g, " ");
 }
+
+test("the public visit limit is per attempt and leaves room for one browser retry", () => {
+  const file = "app/privacy/page.tsx";
+  const privacy = readNormalized(file);
+  const readme = readNormalized("README.md");
+  assert.equal(V3_PUBLIC_MAX_COMPARISONS, 2);
+  assert.equal(scanTokenCost({ comparisons: ["gpc", "gpc", "consent-accept"] }), 3);
+  for (const [page, name] of [[privacy, file], [readme, "README.md"]] as const) {
+    says(page, name, /up to three visits per attempt/);
+    says(page, name, /Chromium(?: browser)? disconnects.*?retry (?:the whole set of |all )visits once/);
+    doesNotSay(page, name, /a scan visits the page at most three times/);
+  }
+  says(privacy, file, /uses visit records from the final attempt/);
+  says(privacy, file, /Only the lead visit may open a linked privacy policy/);
+  says(privacy, file, /page scripts can send the value/);
+});
+
+test("live share expiry and historical correction pins have distinct scopes", () => {
+  assert.equal(DEFAULT_REPORT_MAX_AGE_DAYS * 86_400_000, V3_REPORT_RETENTION_MS);
+  const file = "app/corrections/page.tsx";
+  const corrections = readNormalized(file);
+  says(corrections, file, /ledger below covers the historical v1\/v2 directory only/);
+  says(corrections, file, /corrected snapshot needs a new report ID/);
+  says(corrections, file, /without posting the link or ID/);
+  says(corrections, file, /does not extend a share’s lifetime/);
+  const readme = readNormalized("README.md");
+  says(readme, "README.md", /Live v3 shares are unlisted.*?seven days, with no share-count cap/);
+  says(readme, "README.md", /legacy v1\/v2 share store keeps the newest/);
+});
 
 // Booleans, not assert.match on the whole page: a failing match on a large
 // actual can garble the runner's output while it builds the message.

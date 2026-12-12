@@ -789,7 +789,7 @@ test("the share retention a reader is told comes from the store's own defaults",
       "app/privacy/page.tsx",
       [
         /Live v3 share reports <strong>expire after \{DEFAULT_REPORT_MAX_AGE_DAYS\} days<\/strong> \(fixed in the v3\s+store, with no share-count cap\)\./,
-        /An expired report&apos;s link stops working immediately and its stored\s+copy and cached PDFs are removed during routine expiry cleanup\./,
+        /After expiry the scanner stops serving the report\. Cleanup of stored\s+copies and cached PDFs can happen later\./,
         /keeps only the newest\{" "\}\s+\{DEFAULT_REPORT_MAX_COUNT\} shares, never pruning a share less than\{" "\}\s+\{REFERENCE_REPORT_MIN_SURVIVAL_MINUTES\} minutes old so a burst of saves can briefly hold more than\{" "\}\s+\{DEFAULT_REPORT_MAX_COUNT\}\./
       ]
     ]

@@ -33,9 +33,8 @@ export default function CorrectionsPage() {
         <p className="eyebrow">Corrections</p>
         <h1>Challenge the evidence, with a public record</h1>
         <p>
-          A report is one controlled observation, not a verdict. If its artifact, label, explanation, or methodology
-          disclosure is wrong, report the exact problem. Confirmed corrections are appended to a public ledger; the
-          original artifact is not silently rewritten.
+          Tell us which observation, label or explanation looks wrong and why. Include the scan date and the
+          disputed field. The public ledger below covers the historical v1/v2 directory only.
         </p>
         <p className="status-actions">
           <a className="primary-button" href={EVIDENCE_ISSUE_URL}>Report an evidence problem</a>
@@ -44,13 +43,34 @@ export default function CorrectionsPage() {
       </header>
 
       <section className="legal-section">
-        <h2>What happens after a report</h2>
+        <h2>Which report do you have?</h2>
+        <ul>
+          <li>
+            <strong>Historical v1/v2 directory report.</strong> Include the public report ID in the evidence issue.
+            The review and retention rules below apply to these reports.
+          </li>
+          <li>
+            <strong>Published v3 seed report.</strong> Cite the public snapshot ID and the version you read.
+            Maintainers can review the snapshot and its manifest in the repository. A corrected snapshot
+            needs a new report ID.
+          </li>
+          <li>
+            <strong>Live v3 share.</strong> A public issue can expose an unlisted report. Enter “unlisted v3” in
+            the report field without posting the link or ID. Use the <a href={PRIVATE_REPORT_URL}>private security reporting
+            channel</a> for sensitive evidence. Reporting a problem does not extend a share’s lifetime.
+          </li>
+        </ul>
+        <p>Neither kind of v3 report gets a ledger entry or a retention pin through this process.</p>
+      </section>
+
+      <section className="legal-section">
+        <h2>How we review historical reports</h2>
         <ol>
           <li>We pin the questioned report against automated retention and identify its report ID, source revision, scan time, and methodology.</li>
           <li>We reproduce the claim from the stored evidence and separate an artifact defect from ordinary visit-to-visit variation.</li>
           <li>We publish the result as active, corrected, superseded, withdrawn, or replaced for privacy, with a plain-language reason and supporting link.</li>
           <li>Any replacement report receives a new identity and is pinned too; publication requires every referenced static report and provenance receipt to remain available, except an original replaced for privacy, which is removed.</li>
-          <li>A report that published data redaction should have removed is replaced for privacy: a redacted copy is published under a new identity, the original is removed, and the ledger names both.</li>
+          <li>For a privacy replacement, the ledger names both IDs. Earlier downloads, Git history and release archives may still contain the original.</li>
         </ol>
       </section>
 
