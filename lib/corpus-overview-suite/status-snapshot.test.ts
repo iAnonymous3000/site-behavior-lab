@@ -142,7 +142,12 @@ test("an unverified v3 report invalidates the population instead of silently shr
     publish([first, { ...other, ...change }]);
     assert.equal(await loadV3CorpusStatus(root), null);
   }
-  const duplicate = Buffer.from(readFileSync(path.join("public/v3", other.file), "utf8").replace("{", '{"scannedAt":"bogus",'));
+  // Insert one duplicate at the root. A last-key-wins parser would still
+  // see the manifest's date, so only strict duplicate detection can reject it.
+  const original = readFileSync(path.join("public/v3", other.file), "utf8").trimStart();
+  assert.equal(original[0], "{");
+  const duplicate = Buffer.from('{"scannedAt":"bogus",' + original.slice(1));
+  assert.equal(JSON.parse(duplicate.toString("utf8")).scannedAt, other.scannedAt);
   writeFileSync(path.join(root, other.file), duplicate);
   publish([first, { ...other, sha256: digest(duplicate), bytes: duplicate.byteLength }]);
   assert.equal(await loadV3CorpusStatus(root), null);

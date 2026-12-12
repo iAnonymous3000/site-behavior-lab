@@ -110,8 +110,13 @@ test("v3 staging verifies both builds and each unlisted readback, then compares 
   assert.equal(verdict.outcome, "pass");
   assert.equal(verdict.results.length, 45);
   assert.equal(verdict.rule, "v3-single-visit-counts-v1/median-with-within-arm-spread-v2");
-  assert.ok(!JSON.stringify(left).includes(token));
-  assert.ok(!JSON.stringify(left).includes("google-analytics.com"));
+  // Receipts must omit the token and the synthetic third-party request,
+  // even when the domain is embedded in a URL or in a filter rule.
+  for (const receipt of [left, right]) {
+    const serialized = JSON.stringify(receipt);
+    assert.ok(!serialized.includes(token));
+    assert.doesNotMatch(serialized, /google-analytics\.com/i);
+  }
   assert.throws(() => compareV3(right, left, panel), /Invalid v3 receipt/);
   assert.throws(() => compareV3(left, { ...right, kind: "site-behavior-toolchain-canary-capture" }, panel), /Invalid v3 receipt/);
   assert.throws(() => compareV3(left, { ...right, runs: right.runs.slice(1) }, panel), /incomplete panel/);
