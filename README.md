@@ -107,10 +107,10 @@ whether a test enforces it against the scanner source or it rests on review.
 | **Run your own instance** | [Local setup](#run-it-locally) · [Self-hosting](#self-host) |
 | **Check or contribute** | [Verify a report](#verify-a-report) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) |
 
-**Version.** [`v1.0.0-rc.1`](https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v1.0.0-rc.1)
-is the current release candidate for 1.0.0. The
+**Version.** The public 1.0.0 release is pending qualification and tagging.
+The earlier [`v1.0.0-rc.1`](https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v1.0.0-rc.1)
 [release receipt](docs/release-receipts/1.0.0-rc.1/release-receipt.json)
-identifies the tested source and lists the hashes of the deployed static files.
+identifies its tested source and the hashes of its deployed static files.
 
 This README describes `main`. The public deployment can lag behind it.
 ScanReport v3 (`POST /api/v3/scan`, `/v3/reports/:id`) is

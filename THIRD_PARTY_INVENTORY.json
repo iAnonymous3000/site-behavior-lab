@@ -7,7 +7,7 @@
   "inputs": {
     "packageLock": {
       "path": "package-lock.json",
-      "sha256": "26531fd3b90c7ab342730206645f5c7f20e8f70a285314093fe8fa20cb50effd"
+      "sha256": "d9d4bbd25b1b5619453504772ff02d8eae734dcf944bed4a97f6cc2d3c60d4dd"
     },
     "cargoLock": {
       "path": "tools/adblock-wasm/Cargo.lock",

@@ -87,6 +87,36 @@ and the [uncollected successor study](../research/repeatability-2/PREREGISTRATIO
 separate. Before collecting field data, fix the sample, instrument, allowed
 targets, exclusion rules and analysis in advance.
 
+## Public examples
+
+The [December 12 capture](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/48966130749)
+used [source 280c2305](https://github.com/iAnonymous3000/site-behavior-lab/commit/280c2305f3b5088346819dc048a1aa7027f77dda),
+scanner `sbl-v3.5.0` and Brave list manifest
+`4ed57f0a7ff1c31d7c276cab1d888f30388a87a8e9eb893a28288ddced6199d5`.
+The Ubuntu runner attempted desktop scans of 28 homepages. Each saved scan
+records three visits, one baseline and one each for Shields Standard and GPC.
+[The scan log](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/48966130749/job/150606254632)
+shows that The New York Times returned
+HTTP 403 and was omitted. The other 27 include all 18 domains in the
+[RC snapshot](https://github.com/iAnonymous3000/site-behavior-lab/tree/v1.0.0-rc.1/public/v3).
+Use that archive to retrieve earlier report IDs after a rotation.
+
+| Evidence in the 27 reports | Complete | Partial | Skipped |
+| --- | ---: | ---: | ---: |
+| Baseline network requests | 20 | 7 | 0 |
+| Baseline typing test | 4 | 4 | 19 |
+
+Nineteen reports contain both comparison rows, one contains one row and
+seven contain neither. A missing comparison gives no estimate of the effect.
+Complete network coverage describes what the scanner could observe. It
+cannot establish that a visitor received ordinary page content. For example,
+each CNN visit recorded a single HTTP 200 document of 647 or 648 encoded
+bytes and no subresources. The reason is unknown.
+
+These curated examples cannot establish prevalence, field accuracy or
+repeatability. They predate final qualification and describe the build
+recorded in each report. Later public snapshots can change independently.
+
 ## Owner-only workspace
 
 Run `npm run test:investigation:all`. The case replay uses copies of recorded

@@ -28,21 +28,27 @@ default to ScanReport v3 (`POST /api/v3/scan`); legacy `POST /api/scan` is
 retired (`410 Gone`), while the historical `public/reports/` corpus remains
 preserved read-only under its existing retention and corrections policy.
 
-The current release is `v1.0.0-rc.1`, a release candidate for 1.0.0.
+The project declared `1.0.0` on 2026-12-12 UTC. The protected tag and
+release receipt are pending. The policy records this interval in
+`tagPending`. The declaration grants no deployment or publication approval.
+
+The current release is `v0.6.0` for citation purposes. While the new
+declaration awaits its receipt, `CITATION.cff` follows the latest archived
+non-prerelease. The project declared `0.6.0` on 2026-09-06 and tagged it
+on 2026-09-24 at `ee525b5fabc5ba4cc23dad4b9a7ea53f595d6217` in Cut Release Tag run
+[`36047081291`](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/36047081291).
+Its [archived receipt](docs/release-receipts/0.6.0/release-receipt.json)
+records the date used in the citation.
+
+The release candidate `v1.0.0-rc.1` remains independently verifiable.
 It was declared on 2026-11-24 and tagged on 2026-12-12 UTC at
 `4ce2def28cd28ce65069dc4c229e75561ac6045c` by Cut Release Tag run
 [`48934646656`](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/48934646656).
-`CITATION.cff` cites `1.0.0-rc.1` using the release date in the
-[archived receipt](docs/release-receipts/1.0.0-rc.1/release-receipt.json).
 The [release attestation](https://github.com/iAnonymous3000/site-behavior-lab/attestations/80172414)
-covers that receipt. The [source binding](https://github.com/iAnonymous3000/site-behavior-lab/blob/v1.0.0-rc.1/research/v1-release-binding.json)
+covers its [archived receipt](docs/release-receipts/1.0.0-rc.1/release-receipt.json).
+The [source binding](https://github.com/iAnonymous3000/site-behavior-lab/blob/v1.0.0-rc.1/research/v1-release-binding.json)
 links the candidate to its signed evidence and governance record.
 
-The previous release, `v0.6.0`, was declared on 2026-09-06 and tagged on
-2026-09-24 at `ee525b5fabc5ba4cc23dad4b9a7ea53f595d6217` by Cut Release Tag run
-[`36047081291`](https://github.com/iAnonymous3000/site-behavior-lab/actions/runs/36047081291),
-with its receipt durably archived at
-[`docs/release-receipts/0.6.0/release-receipt.json`](docs/release-receipts/0.6.0/release-receipt.json).
 The earlier `0.5.0` declaration was never tagged; its dated milestone remains in
 the changelog.
 

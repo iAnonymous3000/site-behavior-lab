@@ -3,13 +3,25 @@
 All notable changes to Site Behavior Lab are documented here.
 
 The format is based on Keep a Changelog. The project declares no stable public
-API, and a release tag never declares one. `1.0.0-rc.1` is a release candidate
-for 1.0.0; no 1.0.0 release has been declared.
+API, and a release tag never declares one.
 
 ## Unreleased
 
+## [1.0.0] - 2026-12-12
+
+This date records the declaration. The protected tag and release receipt
+are pending. See [release status](RELEASE.md#current-release-state).
+
 ### Fixed
 
+- The [status page](https://sitebehavior.org/status/) separates published v3
+  scans from the historical v1/v2 benchmark. The browser checks the Pages
+  revision and v3 manifest. Every site must have a recent measurement for
+  the whole sample to show as current.
+- The December 12 Brave filter snapshot updates 24 of 31 source lists.
+  Earlier measurements retain their original identities and rule digests.
+- Historical site profiles now link to the latest v3 example when the
+  scanner records a www alias such as `www.gov.uk`.
 - The typing test recognizes percent-escaped test values and values inside
   complete Base64 messages. It separates Chromium's binary WebSocket transport
   encoding from the bytes sent by the page. The advertising event decoder
@@ -25,6 +37,17 @@ for 1.0.0; no 1.0.0 release has been declared.
 
 ### Added
 
+- The [December 12 v3 sample](docs/post-rc1-checks.md#public-examples)
+  covers 27 of 28 attempted homepages with `sbl-v3.5.0`. Twenty baseline
+  visits had complete network coverage. Seven were partial.
+- The [offline investigation rehearsal](docs/post-rc1-checks.md#what-the-offline-rehearsal-checks)
+  checks the frozen visit plan, replays recorded evidence and tests recovery
+  from lost deletion responses in a disposable store. The fixture preflight
+  checks local image digests and package bytes before a run.
+- An independent [production health check](scripts/check-production-health.mjs)
+  compares public revisions with the production branch, checks scanner and
+  corpus health, and reports gaps in scheduled checks. It submits no scan
+  and distinguishes failures from observations it could not verify.
 - [Local v3 detector and repeatability checks](docs/post-rc1-checks.md) cover
   known messages, fresh browser visits, deliberately changing responses and
   missing evidence. Field accuracy and repeatability remain unmeasured.

@@ -46,6 +46,7 @@ import {
 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import { makeIndexedRowV3, makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { indexSeededV3Profiles } from "./v3/public-seed-snapshot";
 import { renderTsxComponent } from "./v3-test-render";
 
 test("stored v3 reports with legacy dark-pattern scores and highlights render factual consent controls without scores, flags, or stored titles", async () => {
@@ -4989,6 +4990,21 @@ test("F06: incomplete or skipped detectors produce null comparison deltas instea
   assert.equal(missingArmReport.comparisons[0].requestsDelta, -10);
   assert.doesNotMatch(renderReportV3PrintHtml(missingArmReport), /shields-standard/);
   assert.doesNotMatch(formatReportMarkdownV3(missingArmReport, null), /shields-standard/);
+});
+
+test("v3 profile aliases link to the latest original history route without merging unrelated sites", () => {
+  const alias = makeIndexedRowV3({ canonicalDomain: "www.gov.uk" });
+  const older = makeIndexedRowV3({ canonicalDomain: "gov.uk", scannedAt: "2026-11-25T11:00:00.000Z",
+    reportId: "20261125-00000000000000000000000000000001" });
+  const separate = makeIndexedRowV3({ canonicalDomain: "agency.gov.uk",
+    reportId: "20261126-00000000000000000000000000000002" });
+  for (const items of [[older, alias, separate], [alias, separate, older]]) {
+    const index = indexSeededV3Profiles(items);
+    assert.equal(index.size, 2);
+    assert.equal(index.get("gov.uk"), alias);
+    assert.equal(index.get("gov.uk")?.canonicalDomain, "www.gov.uk");
+    assert.equal(index.get("agency.gov.uk"), separate);
+  }
 });
 
 test("F07: identical pre-v3.4 requests across a redirect counting change never fire a +25 regression", () => {
