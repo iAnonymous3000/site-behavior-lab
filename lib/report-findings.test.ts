@@ -2293,6 +2293,19 @@ test("a Shields comparison keeps the fingerprinting card alongside session-recor
   assert.equal(ids[1], "shields-comparison");
 });
 
+test("a flat Shields result applies only to the selected metrics even when totals differ and requests were blocked", () => {
+  const baseline = makeResult({ totalRequests: 55, thirdPartyRequests: 3 });
+  const variant = makeResult({ totalRequests: 43, thirdPartyRequests: 3 });
+  variant.summary = { ...variant.summary, shieldsBlockedRequests: 13 };
+
+  const card = byId(buildFindings(viewFromV1Report(shieldsPair(baseline, variant)), null), "shields-comparison");
+  assert.equal(card.title, "No change observed in the selected metrics for Brave-list blocking");
+  assert.match(card.lead, /Total requests and direct blocks are separate measures\./);
+  assert.match(card.lead, /matching counts for third-party requests, third-party cookies and tracking-related service requests\./);
+  assert.match(card.detail, /directly blocked 13 requests\./);
+  assertWholeLimit(card, WHOLE_FINDING_LIMITS.shieldsComparisonNoChange);
+});
+
 test("the Shields card names no remaining difference when direct blocks exceed the reduction", () => {
   // 30 to 23 third-party requests is a reduction of 7 with 24 direct blocks:
   // "the remaining difference" would be negative. 69 committed reports have
@@ -2314,6 +2327,9 @@ test("the Shields card names no remaining difference when direct blocks exceed t
     adblock: { active: true, source: "brave-default", lists: 5, fetchedAt: new Date(0).toISOString() }
   };
   const card = byId(buildFindings(viewFromV1Report(shieldsPair(baseline, variant)), null), "shields-comparison");
+  assert.match(card.title, /Lower values observed across comparable metrics/);
+  assert.match(card.lead, /7 fewer third-party requests/);
+  assertWholeLimit(card, WHOLE_FINDING_LIMITS.shieldsComparisonChanged);
   assert.match(card.detail, /directly blocked 24 requests\./);
   assert.doesNotMatch(card.detail, /the remaining difference/);
   assert.match(card.detail, /can offset or outweigh what blocking removed/);

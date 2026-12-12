@@ -2282,13 +2282,13 @@ export function buildFindings(
                 ? "Higher values observed across comparable metrics in the Brave-list blocking attempt"
                 : direction === "mixed"
                   ? "Mixed changes observed in the Brave-list blocking attempt"
-                  : "No change observed in the Brave-list blocking attempt",
+                  : "No change observed in the selected metrics for Brave-list blocking",
           lead:
             direction === "flat"
-              ? `${simulationNote} Compared with the unblocked visit, it showed no change in the comparable metrics (${humanList(
+              ? `${simulationNote} Total requests and direct blocks are separate measures. The two visits had matching counts for ${humanList(
                   signedDeltas.map((delta) => delta.label),
                   4
-                )}).`
+                )}.`
               : `${simulationNote} Compared with the unblocked visit, it showed ${humanList(changedParts, 4)}.`,
           detail: `${
             removedEntityNames.length > 0 ? `Services only seen in the unblocked visit: ${humanList(removedEntityNames)}. ` : ""
