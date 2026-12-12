@@ -4,12 +4,14 @@ import { isDeepStrictEqual } from "node:util";
 import { assertCaughtBy, holds, loadVariant } from "./finite-check";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { verifyReportV3Json } from "./v3/cli/formatters";
-import { toPublicScanReportV3 } from "./v3/public-report";
-import { buildComparisonDeltaV3 } from "./v3/scanner/summary";
+import type { RequestableComparisonAxisV3 } from "./v3/comparison-limits";
+import { serializeV3ReportForDownload, toPublicScanReportV3 } from "./v3/public-report";
+import { redactScanReportV3 } from "./v3/redaction";
+import { buildComparisonDeltaV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ComparisonDeltaV3, type ScanArmV3, type ScanReportV3 } from "./v3/schema";
 
 /**
- * V3C. Four bounded slices of comparisons within one report. The oracle reads
+ * V3C. Bounded slices of comparisons within one report. The oracle reads
  * the input plans directly, never the generated summaries or comparison gates.
  * These visits have one entity per contacted third-party host and no redirects,
  * service workers or CNAMEs. This tests recorded claims, not browser capture.
@@ -97,6 +99,7 @@ function checkProjection(report: ScanReportV3, rows: ComparisonDeltaV3[], input:
   holds("supported-public-claims", isDeepStrictEqual(projected.comparisons, rows),
     () => ({ input, expected: rows, actual: projected.comparisons }));
   holds("stable-public-claims", isDeepStrictEqual(project(projected).comparisons, rows), () => input);
+  return projected;
 }
 
 function checkOffline(report: ScanReportV3, valid: boolean, input: unknown, verify = verifyReportV3Json) {
@@ -252,6 +255,161 @@ test("V3C: historical withholding preserves supported measurements", () => {
   }
 });
 
+// A shared control and two visits, within the public scan limit. Each named
+// intervention appears in both positions. Opaque visit IDs and reverse row
+// order force readers to associate evidence by ID, independently of the axis.
+const plans = {
+  gpc: "single", "shields-standard": "repeat", "shields-aggressive": "mixed",
+  "consent-accept": "quiet", "consent-reject": "single"
+} as const satisfies Record<RequestableComparisonAxisV3, Visit>;
+const axes = Object.keys(plans) as RequestableComparisonAxisV3[];
+
+function sharedControl(axis: RequestableComparisonAxisV3) {
+  const leadArm = arm("single", false);
+  leadArm.conditions.shieldsMode = "off";
+  const selected = [axis, axes[(axes.indexOf(axis) + 1) % axes.length]];
+  const rows = selected.map((axis, i) => ({
+    ...expected("single", plans[axis]), axis, variantArmId: "visit-" + i
+  }));
+  const comparisonArms = rows.map(({ axis, variantArmId }) => {
+    const visit = arm(plans[axis], false);
+    visit.armId = variantArmId;
+    visit.conditions.policyCheck = false;
+    visit.conditions.gpcEnabled = axis === "gpc";
+    visit.conditions.shieldsMode = axis === "shields-standard" ? "standard" :
+      axis === "shields-aggressive" ? "aggressive" : "off";
+    visit.probes.adblockLists = { status: "complete" };
+    if (axis === "consent-accept" || axis === "consent-reject") {
+      visit.conditions.consentMode = visit.consent.mode = axis === "consent-accept" ? "accept-all" : "reject-all";
+      visit.consent.interaction = { attempted: true, clicked: true, layer: axis === "consent-accept" ? 1 : 2 };
+    }
+    return visit;
+  });
+  const report = makeSyntheticReportV3({ leadArm, comparisonArms, comparisons: structuredClone(rows).reverse() });
+  return { report, rows };
+}
+
+function interventions(resolve = resolveArmComparisonsV3) {
+  let cases = 0;
+  for (const axis of axes) {
+    function check(name: string, change: (visit: ScanArmV3, row: ComparisonDeltaV3) => void, valid = false) {
+      const { report, rows: [first, second] } = sharedControl(axis);
+      change(report.comparisonArms[0], report.comparisons[1]);
+      const actual = resolve(report).map(({ delta }) => delta);
+      const input = { axis, name };
+      holds("isolated-intervention", isDeepStrictEqual(actual, [valid ? first : null, second]),
+        () => ({ input, actual }));
+      checkProjection(report, valid ? [second, first] : [second], input);
+      checkOffline(report, valid, input);
+      cases++;
+    }
+    for (const label of axes) check(label, (_, row) => { row.axis = label; }, label === axis);
+    check("device", (v) => { v.conditions.device = "mobile"; });
+    check("scroll", (v) => { v.conditions.scrollCheck = false; });
+    check("second intervention", (v) => {
+      if (axis === "gpc") v.conditions.shieldsMode = "aggressive";
+      else v.conditions.gpcEnabled = true;
+    });
+    check("inconsistent attempt", (v) => { v.consent.interaction.attempted = !v.consent.interaction.attempted; });
+    check("unchanged", (v) => {
+      v.conditions.gpcEnabled = false;
+      v.conditions.shieldsMode = "off";
+      v.conditions.consentMode = v.consent.mode = "observe";
+      v.consent.interaction = { attempted: false, clicked: false, layer: null };
+    });
+  }
+  return cases;
+}
+
+test("V3C: named interventions reject a wrong label or mixed conditions only on the affected visit", () => {
+  assert.equal(interventions(), 50);
+});
+
+// Every subset of four optional families on the lead and first visit.
+// The second visit loses the complementary subset, under different statuses.
+function sharedCoverage(project = toPublicScanReportV3) {
+  let cases = 0;
+  for (const axis of axes) for (let lead = 0; lead < 16; lead++) for (let first = 0; first < 16; first++) {
+    const { report, rows } = sharedControl(axis);
+    const masks = [first, first ^ 15];
+    const input = { axis, lead, first };
+    families.forEach(([probe, field], index) => {
+      const bit = 1 << index;
+      if (lead & bit) report.leadArm.probes[probe] = { status: "partial" };
+      report.comparisonArms.forEach((visit, i) => {
+        if (masks[i] & bit) visit.probes[probe] = i ? { status: "unavailable" } : { status: "complete", omittedCount: 1 };
+        if ((lead | masks[i]) & bit) rows[i][field] = null;
+      });
+    });
+    const actual = report.comparisonArms.map((visit, i) =>
+      buildComparisonDeltaV3(report.leadArm, visit, rows[i].axis, report.canonicalDomain));
+    holds("shared-family-eligibility", isDeepStrictEqual(actual, rows), () => ({ input, actual, rows }));
+    const projected = checkProjection(report, [rows[1], rows[0]], input, project);
+    // Complementary losses leave at least one stale number in every input.
+    checkOffline(report, false, input);
+    checkOffline(projected, true, input);
+    cases++;
+  }
+  return cases;
+}
+
+test("V3C: shared and visit-specific family losses preserve each sibling's measured zeros", () => {
+  assert.equal(sharedCoverage(), 1280);
+});
+
+function roundTrips(serialize = serializeV3ReportForDownload) {
+  let cases = 0;
+  for (const axis of axes) {
+    function check(name: string, change: (report: ScanReportV3, rows: ComparisonDeltaV3[]) => void, valid = false) {
+      const { report, rows } = sharedControl(axis);
+      change(report, rows);
+      const input = { axis, name };
+      const marker = "synthetic-cookie-marker";
+      report.leadArm.cookies[0].name = marker;
+      const stored = redactScanReportV3(report, [marker]);
+      checkOffline(stored, valid, input);
+      const projected = toPublicScanReportV3(stored);
+      const bytes = serialize(projected);
+      const reopened: ScanReportV3 = JSON.parse(bytes);
+      const expected = rows.reverse();
+      holds("downloaded-comparisons", !bytes.includes(marker) &&
+        isDeepStrictEqual(projected.comparisons, expected) && isDeepStrictEqual(reopened.comparisons, expected),
+        () => ({ input, expected, actual: reopened.comparisons }));
+      const verified = verifyReportV3Json(bytes);
+      holds("reopened-comparisons", verified.ok && verified.redactionIdempotent &&
+        isDeepStrictEqual(toPublicScanReportV3(reopened).comparisons, expected), () => ({ input, issues: verified.issues }));
+      cases++;
+    }
+    check("complete", () => {}, true);
+    check("withheld", (r, rows) => { r.comparisons[1].cookiesDelta = rows[0].cookiesDelta = null; }, true);
+    check("omitted", (r, rows) => { r.comparisons.pop(); rows.shift(); }, true);
+    check("duplicate visit", (r, rows) => { r.comparisonArms.push(structuredClone(r.comparisonArms[0])); rows.shift(); });
+    check("duplicate row", (r, rows) => { r.comparisons.push({ ...r.comparisons[1] }); rows.shift(); });
+    check("wrong baseline", (r, rows) => { r.comparisons[1].baselineArmId = r.comparisonArms[1].armId; rows.shift(); });
+    check("wrong total", (r, rows) => { r.comparisons[1].requestsDelta++; rows.shift(); });
+    check("incomplete comparison", (r, rows) => {
+      const [visit] = r.comparisonArms;
+      if (axis === "gpc") visit.loadOutcome = "timeout";
+      else if (axis === "shields-standard" || axis === "shields-aggressive") visit.probes.adblockLists = { status: "unavailable" };
+      else visit.consent.interaction = { attempted: true, clicked: false, layer: null };
+      rows.shift();
+    });
+    check("shared network loss", (r, rows) => { r.leadArm.probes.network = { status: "partial" }; rows.length = 0; });
+    check("combined losses", (r, rows) => {
+      r.leadArm.probes.cookies = { status: "unavailable" };
+      r.comparisonArms[0].probes.network = { status: "complete", omittedCount: 1 };
+      r.comparisonArms[1].keystrokes.fieldsTyped = 0;
+      rows.shift();
+      rows[0].cookiesDelta = rows[0].keystrokeLeaksDelta = null;
+    });
+  }
+  return cases;
+}
+
+test("V3C: redacted multi-visit downloads reopen with exactly the supported comparisons", () => {
+  assert.equal(roundTrips(), 50);
+});
+
 function producer(find: string, replace: string) {
   return loadVariant<typeof import("./v3/scanner/summary")>(require.resolve("./v3/scanner/summary"), [
     { find, replace }
@@ -296,4 +454,29 @@ test("V3C catches a variant: accepts contradictory rows offline", async () => {
     { find: "issues.push(...comparisonIssues(parsed));", replace: "" }
   ]);
   await assertCaughtBy("accepts contradictory rows offline", "offline-comparison-verdict", () => mutations(undefined, verify));
+});
+
+test("V3C catches a variant: accepts a device change as part of an intervention", async () => {
+  const { resolveArmComparisonsV3: resolve } = loadVariant<typeof import("./v3/scanner/summary")>(
+    require.resolve("./v3/scanner/summary"), [{ find: "from.device !== to.device ||", replace: "" }]);
+  await assertCaughtBy("ignores device changes", "isolated-intervention", () => interventions(resolve));
+});
+
+test("V3C catches a variant: reorders rows by visit", async () => {
+  const project = projection("comparisons: Array.from(eligible.values()),");
+  await assertCaughtBy("reorders rows by visit", "supported-public-claims", () => sharedCoverage(project));
+});
+
+test("V3C catches a variant: shares one visit's cookie claim with its sibling", async () => {
+  const project = projection("comparisons: comparisons.map(row => ({ ...row, cookiesDelta: comparisons[0].cookiesDelta })),");
+  await assertCaughtBy("shares cookies across visits", "supported-public-claims", () => sharedCoverage(project));
+});
+
+test("V3C catches a variant: exports a withheld measurement as zero", async () => {
+  const { serializeV3ReportForDownload: serialize } = loadVariant<typeof import("./v3/public-report")>(
+    require.resolve("./v3/public-report"), [{
+      find: "planV3ReportDownload(report, { maxBytes })",
+      replace: "planV3ReportDownload({ ...report, comparisons: report.comparisons.map(row => ({ ...row, cookiesDelta: row.cookiesDelta ?? 0 })) }, { maxBytes })"
+    }]);
+  await assertCaughtBy("exports withheld cookies as zero", "downloaded-comparisons", () => roundTrips(serialize));
 });
