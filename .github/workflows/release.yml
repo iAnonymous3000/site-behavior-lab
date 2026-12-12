@@ -703,7 +703,7 @@ jobs:
         with:
           node-version: 26.14.0
           package-manager-cache: false
-      - name: Verify exact Node and npm runtime
+      - name: Verify exact Node and npm versions
         run: |
           set -euo pipefail
           test "$(node --version)" = "v26.14.0"
