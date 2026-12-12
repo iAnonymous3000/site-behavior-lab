@@ -134,6 +134,11 @@ test("repository metadata truthfully describes the governed 0.x and exact 1.0 li
   const { RELEASE_VERSION_PATTERN } = await releaseEvidenceModule();
   assert.ok(RELEASE_VERSION_PATTERN instanceof RegExp, "the producer must export its version rule");
   assert.match(policy.version, RELEASE_VERSION_PATTERN);
+  if (policy.version.startsWith("1.")) {
+    const readiness = JSON.parse(await source("RELEASE_READINESS.json"));
+    assert.equal(readiness.releaseProfile, "investigative-v1");
+    assert.equal(readiness.targetRelease, policy.version.split("-")[0], "declare the exact patch in the readiness manifest");
+  }
   assert.equal(policy.stablePublicApi, false);
   assert.equal(policy.npmPublication, "disabled");
   if (policy.status === "released") {
@@ -176,7 +181,7 @@ test("repository metadata truthfully describes the governed 0.x and exact 1.0 li
   assert.equal(manifest.scripts["release:evidence"], "node scripts/release-evidence.mjs");
   assert.match(
     releaseGuide,
-    /governed 0\.x development line[\s\S]*exact 1\.0\.0 line/
+    /governed 0\.x development line[\s\S]*1\.0\.x patch line/
   );
   // The guide names the current release and its archived receipt, and keeps
   // the one recorded tag-ceremony failure WITH its completed recovery: the
@@ -775,6 +780,7 @@ async function makeFixture(
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, "scripts"), { recursive: true });
   await copyFile(RELEASE_SCRIPT, path.join(root, "scripts", "release-evidence.mjs"));
+  await copyFile(path.join(ROOT, "scripts", "release-versions.mjs"), path.join(root, "scripts", "release-versions.mjs"));
   await copyFile(PROVENANCE_SCRIPT, path.join(root, "scripts", "static-deployment-provenance.mjs"));
   await writeFile(path.join(root, ".gitignore"), "out/\nreceipts/\nlinked-out\n");
   await writeFile(
@@ -1484,9 +1490,8 @@ test("the released state is verified, not merely permitted", { skip: hostToolcha
   assert.equal(receipt.release.tagExists, false);
   assert.equal(receipt.release.evidencesReleaseCommit, false);
 
-  // The governed widening is deliberately narrow: exact 1.0.0 and numbered
-  // 1.0.0 release candidates use the same disabled API/npm claims.
-  for (const version of ["1.0.0-rc.1", "1.0.0"]) {
+  // Every governed 1.0 release keeps the same disabled API/npm claims.
+  for (const version of ["1.0.0-rc.1", "1.0.0", "1.0.1", "1.0.12"]) {
     const v1 = await makeFixture(t, {
       policy: releasedPolicy({ version, releaseTag: `v${version}` }),
       packageVersion: version,
@@ -1511,7 +1516,7 @@ test("the released state is verified, not merely permitted", { skip: hostToolcha
   for (const [overrides, pattern] of [
     [{ stablePublicApi: true }, /stable-API and npm-publication claims disabled/],
     [{ npmPublication: "enabled" }, /stable-API and npm-publication claims disabled/],
-    [{ version: "1.0.1", releaseTag: "v1.0.1" }, /supported 0\.x or exact 1\.0 semantic version/],
+    [{ version: "1.1.0", releaseTag: "v1.1.0" }, /supported 0\.x or exact 1\.0 semantic version/],
     [{ version: "1.0.0-rc.0", releaseTag: "v1.0.0-rc.0" }, /supported 0\.x or exact 1\.0 semantic version/],
     [{ releaseTag: "0.1.0" }, /must name the tag v<version>/],
     [{ releaseDate: "July 25 2026" }, /one YYYY-MM-DD release date/],
@@ -2052,6 +2057,39 @@ test("the isolated release validator accepts one honest receipt", { skip: hostTo
   assert.match(output, /^receipt_sha256=[0-9a-f]{64}$/m);
   assert.match(output, /^receipt_file=site-behavior-lab-release-9001-1\.json$/m);
   assert.match(output, /^attest_run_attempt=1$/m);
+});
+
+test("a patch cites the last receipt and passes the isolated validator and tag builder with its own pin", { skip: hostToolchainSkip }, async (t) => {
+  const workflow = await source(".github/workflows/release.yml");
+  const version = "1.0.1";
+  const context = await attestContext(t, {
+    releaseVersion: version,
+    fixture: {
+      policy: { ...RELEASED_POLICY, version, releaseTag: "v" + version },
+      packageVersion: version, receiptedVersion: "1.0.0",
+      citation: RELEASED_CITATION.replace("0.1.0", "1.0.0"),
+      changelog: RELEASED_CHANGELOG.replace("0.1.0", version)
+    }
+  });
+  const accepted = runValidator(releaseValidatorController(workflow), context);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  const tagBuilder = releaseControllers(workflow).filter(controller => controller.includes("Release tag is malformed."));
+  assert.equal(tagBuilder.length, 1);
+  const digest = "b".repeat(64);
+  const tag = (required: string, pin: string) => runValidator(tagBuilder[0], context, {
+    RECEIPT_SHA256: createHash("sha256").update(readFileSync(context.receiptPath)).digest("hex"),
+    RELEASE_MEASUREMENT_BINDING_REQUIRED: required,
+    RELEASE_MEASUREMENT_BINDING_SHA256: pin,
+    ATTESTATION_URL: "https://github.com/iAnonymous3000/site-behavior-lab/attestations/1234"
+  });
+  assert.equal(tag("false", "not-required").status, 1);
+  assert.equal(tag("true", "").status, 1);
+  const built = tag("true", digest);
+  assert.equal(built.status, 0, built.stderr);
+  const object = JSON.parse(await readFile(path.join(context.runnerTemp, "tag-object.json"), "utf8"));
+  assert.equal(object.tag, "v1.0.1");
+  assert.equal(object.object, context.env.RELEASE_SHA);
+  assert.ok(object.message.includes("Release measurement binding sha256: " + digest));
 });
 
 test("refuse a consistent release receipt when production used a different CI run or Pages export", { skip: hostToolchainSkip }, async (t) => {
@@ -2717,7 +2755,46 @@ test("release trust-root snapshot and version classifier fail closed", async (t)
   assert.match(await one.output, /^binding_required=true$/m);
   assert.match(await one.output, new RegExp(`^binding_sha256=${binding}$`, "m"));
   assert.equal(runClassify("1.0.0", "1.0.0-rc.1", binding).result.status, 1);
-  assert.equal(runClassify("1.0.1", "1.0.1", binding).result.status, 1);
+  const { RELEASE_VERSION_PATTERN } = await releaseEvidenceModule();
+  const { releaseRequiresMeasurementBinding } = await import(path.join(ROOT, "scripts", "release-readiness-lib.mjs"));
+  for (const version of ["1.0.0", "1.0.0-rc.12", "1.0.1", "1.0.12"]) {
+    assert.match(version, RELEASE_VERSION_PATTERN);
+    assert.equal(releaseRequiresMeasurementBinding(version), true);
+    assert.equal(runClassify(version, version, "").result.status, 1);
+    const classified = runClassify(version, version, binding);
+    assert.equal(classified.result.status, 0, classified.result.stderr);
+    assert.match(await classified.output, /^binding_required=true$/m);
+    assert.match(await classified.output, new RegExp(`^binding_sha256=${binding}$`, "m"));
+  }
+  for (const version of ["1.0.0-rc.0", "1.0.01", "1.0.1-rc.1", "1.0.1+build", "1.1.0", "2.0.0"]) {
+    assert.doesNotMatch(version, RELEASE_VERSION_PATTERN);
+    assert.equal(runClassify(version, version, binding).result.status, 1, version);
+  }
+  assert.equal(releaseRequiresMeasurementBinding("0.4.0"), false);
+});
+
+test("a patch dispatch selects only its own investigative binding and runs the readiness gate", async (t) => {
+  const workflow = await source(".github/workflows/release.yml");
+  const select = releaseWorkflowShellStep(workflow, "Select the release binding contract", "Verify the release policy names exactly this version");
+  const readiness = releaseWorkflowShellStep(workflow, "Require every governed release 1.0 readiness gate", "Install Chromium");
+  const root = await mkdtemp(path.join(os.tmpdir(), "sbl-patch-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const env = {
+    PATH: process.env.PATH, GITHUB_OUTPUT: path.join(root, "output"), RELEASE_VERSION: "1.0.1",
+    SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE_ARTIFACT_CONTEXT_SHA256: ""
+  };
+  const run = (script: string) => spawnSyncBounded("bash", ["-c", script], { cwd: root, encoding: "utf8", env });
+  const choose = async (targetRelease: string, releaseProfile?: string) => {
+    await writeFile(path.join(root, "RELEASE_READINESS.json"), JSON.stringify({ targetRelease, releaseProfile }));
+    return run(select);
+  };
+  assert.equal((await choose("1.0.0", "investigative-v1")).status, 1);
+  assert.equal((await choose("1.0.1")).status, 1);
+  assert.equal((await choose("1.0.1", "investigative-v1")).status, 0);
+  assert.equal((await readFile(env.GITHUB_OUTPUT, "utf8")).trim(), "path=research/v1-release-binding.json");
+  const refused = run('npm() { echo "$*"; return 53; }\n' + readiness);
+  assert.equal(refused.status, 53, refused.stderr);
+  assert.equal(refused.stdout.trim(), "run release:readiness:check");
 });
 
 test("pre-authority measurement trust root verifies ancestry, rejects skeletons and skips 0.x fetches", async (t) => {
@@ -2858,6 +2935,15 @@ esac
   const core = await run("1.0.0", "true", coreBytes, coreDigest, coreOptions);
   assert.equal(core.result.status, 0, core.result.stderr);
   assert.match(core.calls, /contents\/research\/v1-release-binding\.json/);
+  const patch = canonical({ ...coreBinding, targetRelease: "1.0.1" });
+  const patchDigest = createHash("sha256").update(patch).digest("hex");
+  const acceptedPatch = await run("1.0.1", "true", patch, patchDigest, coreOptions);
+  assert.equal(acceptedPatch.result.status, 0, acceptedPatch.result.stderr);
+  assert.equal((await run("1.0.1", "true", coreBytes, coreDigest, coreOptions)).result.status, 1);
+  assert.equal((await run("1.0.2", "true", patch, patchDigest, coreOptions)).result.status, 1);
+  assert.equal((await run("1.0.1", "false", "", "not-required", coreOptions)).result.status, 1);
+  const research = canonical({ ...fullBinding, targetRelease: "1.0.1" });
+  assert.equal((await run("1.0.1", "true", research, createHash("sha256").update(research).digest("hex"))).result.status, 1);
   const multi = await run("1.0.0", "true", coreBytes, coreDigest, {
     ...coreOptions,
     comparison: { ...comparison, ahead_by: 2, total_commits: 2, commits: [{ sha: "1".repeat(40) }] }

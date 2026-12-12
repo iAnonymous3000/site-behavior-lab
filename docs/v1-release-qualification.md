@@ -220,6 +220,10 @@ It is separate from the required v3 CI checks.
 ## Source and evidence sequence
 
 1. Finish source, release metadata, configuration and compatibility decisions.
+   Set `targetRelease` in `RELEASE_READINESS.json` to the exact declared
+   patch version. The original `1.0.0-rc.N` candidates target
+   `1.0.0`. Patches retain all nine gates, the two research deferrals and
+   the `investigative-v1` profile. No patch prereleases are supported.
    Select **C**, a commit on `main` with every required job successful. Keep
    durable jobs, sharding and watches disabled. With deployment approval,
    promote the exact commit using the promotion App. Check both deployments,
@@ -233,16 +237,15 @@ It is separate from the required v3 CI checks.
    separate from the binding.
 3. Add `research/v1-release-binding.json` in the final evidence carrier **S**.
    It has schema version 1, kind `site-behavior-v1-release-binding`, repository,
-   target release `1.0.0`, C's full `candidateCommit` and `candidateTree`, and an
-   `evidence` array of `{category, path, change, sha256}` entries. The verifier
+   the exact readiness target, C's full `candidateCommit` and `candidateTree`,
+   and an `evidence` array of `{category, path, change, sha256}` entries. The verifier
    restricts entries to the fixed evidence paths and checks every C..S commit.
    All evidence is introduced once, and no bound file may be modified after C.
    Code, configuration, existing reports, policies and workflows
    cannot change after C. A source fix requires a new candidate and recollection.
-   The same rule governs a second ceremony. After a `1.0.0-rc.N` carrier the
-   six fixed evidence files and the binding are in the tree, so the final
-   `1.0.0` candidate must first delete those seven files; `RELEASE.md` lists
-   them under "After a successful tag".
+   When a prior carrier exists, remove its six fixed evidence files and
+   binding by the new declaration commit. Keep earlier receipts, tags and
+   their history. See [Preparing another 1.0 release](../RELEASE.md#preparing-another-10-release).
 4. Require a successful main CI run for **S** and, with separate deployment
    approval, promote and verify S as well. Independently verify the binding,
    select its SHA-256 in `RELEASE_MEASUREMENT_BINDING_SHA256` and select the
@@ -284,15 +287,15 @@ research publication and durable activation retain their own qualification
 requirements. No additional report redaction or measurement schema revision is
 introduced here.
 
-## Remaining blockers
+## Evidence for the next patch
 
-The contract does not supply the missing source binding or external
-governance selection. Those are concrete steps of the release ceremony
-to take before v1, not reasons to restart the research calendar.
-The egress and log-retention gates are not among them: both were removed, as
-described above. The formal verification
-report is not a manual gap either: CI writes and signs one for each `main`
-commit, and it reaches its gate when the carrier binds the candidate's.
+The [1.0.0 archive](release-receipts/1.0.0/release-receipt.json) identifies
+the completed release. Each patch requires fresh CI evidence, a matching
+source binding and new external digest selections. For a `1.0.1` patch,
+the declaration, readiness target and binding must all name `1.0.1`.
+The release workflow rejects a `1.0.0` binding for that patch, even if its
+digest is pinned. CI signs a fresh formal report for the candidate. The
+carrier binds that report alongside the container evidence and inventory.
 
 ## Collect controlled reference cases (historical `v2/r2` pipeline)
 

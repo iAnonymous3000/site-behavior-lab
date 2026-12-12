@@ -61,7 +61,8 @@ function fixture(t: { after: (callback: () => void) => void }, atCandidate: Reco
   };
   const commit = (message: string) => { git("add", "."); git("commit", "-m", message); return git("rev-parse", "HEAD"); };
   git("init", "-b", "main"); git("config", "user.name", "Fixture Maintainer"); git("config", "user.email", "fixture@example.test");
-  write("RELEASE_READINESS.json", manifest());
+  write("RELEASE_READINESS.json", { ...manifest(), targetRelease: "1.0.0" });
+  write("release-policy.json", { status: "released", version: "1.0.0", releaseTag: "v1.0.0" });
   write("app.js", "source version one\n");
   write("research/ops-receipts/r2-lifecycle-readback.json", { historical: true });
   // A test may place a file in the candidate itself, to bind it later.
@@ -126,8 +127,12 @@ test("v1 scope cannot silently lose gates or claim the deferred capability", asy
   assert.ok(c.v1ProfileProblems(m).length);
   m.releaseProfile = "investigative-v1"; delete m.deferredGates["aa-repeatability"];
   assert.ok(c.v1ProfileProblems(m).length);
-  const future = manifest(); future.targetRelease = "1.1.0";
-  assert.ok(c.v1ProfileProblems(future).length);
+  for (const targetRelease of ["1.0.0", "1.0.1", "1.0.11"]) {
+    assert.deepEqual(c.v1ProfileProblems({ ...manifest(), targetRelease }), []);
+  }
+  for (const targetRelease of ["1.1.0", "1.0.0-rc.1", "1.0.01", "1.0.1-rc.1", "0.6.0", ["1.0.1"], null]) {
+    assert.ok(c.v1ProfileProblems({ ...manifest(), targetRelease }).length);
+  }
 });
 
 test("the live readiness CLI cannot qualify a shortened gate list as a historical manifest", async (t) => {
@@ -711,6 +716,14 @@ test("candidate-tree substitution fails before external authentication", async (
   assert.equal(f.calls.length, 0);
 });
 
+test("the verifier independently refuses an old target even when the binding and readiness manifest agree", async (t) => {
+  const c = await contract();
+  const f = fixture(t, { "release-policy.json": { status: "released", version: "1.0.1", releaseTag: "v1.0.1" } });
+  f.bind();
+  assert.throws(() => c.verifyV1ReleaseBinding(f.root, f.instruments, f.options), /must declare the exact investigative-v1 target/);
+  assert.equal(f.calls.length, 0);
+});
+
 test("preparation does not require its own final binding and archives use the released profile", async (t) => {
   const release = await nativeImport(pathToFileURL(path.join(process.cwd(), "scripts/release-readiness-lib.mjs")).href);
   const f = fixture(t);
@@ -726,6 +739,9 @@ test("preparation does not require its own final binding and archives use the re
   f.write("RELEASE_READINESS.json", historicalProfile); f.commit("Later profile");
   const old = release.archivedReleaseGovernanceProblems(f.root, released, "a".repeat(64));
   assert.ok(!old.some((p: string) => /binding\.json is unavailable/.test(p)), old.join("; "));
+  const wrongPatch = release.archivedReleaseGovernanceProblems(f.root, released, "a".repeat(64), { targetRelease: "1.0.1" });
+  assert.ok(wrongPatch.some((p: string) => /archived readiness manifest does not match/.test(p)));
+  assert.ok(wrongPatch.some((p: string) => /archived candidate binding does not match/.test(p)));
   f.write("RELEASE_READINESS.json", manifest());
   unlinkSync(path.join(f.root, "research/v1-release-binding.json")); f.commit("Missing current binding");
   const missing = release.archivedReleaseGovernanceProblems(f.root, f.git("rev-parse", "HEAD"), "a".repeat(64));

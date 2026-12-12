@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { v1ReleaseTarget } from "./release-versions.mjs";
 
 export const V1_PROFILE = "investigative-v1";
 export const V1_BINDING_PATH = "research/v1-release-binding.json";
@@ -101,7 +102,9 @@ export function v1ProfileProblems(manifest) {
   if (manifest.releaseProfile === undefined) return []; // Historical research contract.
   const problems = [];
   if (manifest.releaseProfile !== V1_PROFILE) return ["unknown releaseProfile"];
-  if (manifest.targetRelease !== "1.0.0") problems.push("investigative-v1 only qualifies target release 1.0.0");
+  if (!manifest.targetRelease || v1ReleaseTarget(manifest.targetRelease) !== manifest.targetRelease) {
+    problems.push("investigative-v1 requires an exact 1.0.x target release");
+  }
   const actual = Object.fromEntries(Object.entries(manifest.gates ?? {}).map(([id, gate]) => [id, gate?.kind]));
   if (!isDeepStrictEqual(actual, V1_GATES)) problems.push("investigative-v1 must retain its complete gate set and kinds");
   const required = manifest.gates?.["decisions-approved"]?.requiredDecisions;
@@ -243,6 +246,15 @@ export function parseV1CiInvocation(bundleBytes, { candidateCommit, artifactPath
   return { runId: match[1], runAttempt: match[2] };
 }
 
+// The readiness target is also part of the signed candidate's source tree.
+// A valid target for a different patch must never satisfy this declaration.
+export function requireV1Declaration(rootDir, targetRelease) {
+  const policy = json(rootDir, "release-policy.json");
+  requireValue(typeof targetRelease === "string" && policy?.status === "released" && policy.releaseTag === "v" + policy.version &&
+    v1ReleaseTarget(policy.version) === targetRelease,
+    "release-policy.json must declare the exact investigative-v1 target in RELEASE_READINESS.json");
+}
+
 /** Authenticate C and every C..S edit. Only evidence may be added after C;
  * existing reports, source, configuration, policies and workflows stay pinned.
  * Every bound file is added once; none may be modified after C.
@@ -253,9 +265,11 @@ export function verifyV1ReleaseBinding(rootDir, canonical, { attestationVerifier
   const binding = json(rootDir, V1_BINDING_PATH);
   requireValue(keys(binding, ["schemaVersion", "artifactKind", "repository", "targetRelease", "candidateCommit", "candidateTree", "evidence"]) &&
     binding.schemaVersion === 1 && binding.artifactKind === V1_BINDING_KIND && binding.repository === REPOSITORY &&
-    binding.targetRelease === "1.0.0" && SHA.test(binding.candidateCommit) && SHA.test(binding.candidateTree), "v1 release binding has an invalid identity or shape");
+    SHA.test(binding.candidateCommit) && SHA.test(binding.candidateTree), "v1 release binding has an invalid identity or shape");
   const manifest = json(rootDir, "RELEASE_READINESS.json");
   requireValue(manifest.releaseProfile === V1_PROFILE && v1ProfileProblems(manifest).length === 0, "v1 binding requires the complete approved investigative-v1 contract");
+  requireValue(binding.targetRelease === manifest.targetRelease, "v1 binding target differs from RELEASE_READINESS.json");
+  requireV1Declaration(rootDir, manifest.targetRelease);
   requireValue(git(rootDir, ["status", "--porcelain", "--untracked-files=normal"]) === "", "v1 binding verification requires a clean worktree");
   const carrierCommit = git(rootDir, ["rev-parse", "HEAD"]);
   requireValue(git(rootDir, ["rev-parse", `${binding.candidateCommit}^{tree}`]) === binding.candidateTree, "candidate tree differs from Git");

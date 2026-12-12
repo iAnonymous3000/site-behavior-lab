@@ -34,6 +34,7 @@ import {
   V1_FIXED_EVIDENCE,
   V1_PROFILE,
   V1_REPOSITORY,
+  requireV1Declaration,
   v1AllowedEvidence,
   v1EvidenceBytes,
   v1ProfileProblems
@@ -81,6 +82,7 @@ export function v1ReleaseBindingBytes(rootDir, { candidateCommit, receiptSha256,
   let manifest;
   try { manifest = JSON.parse(readFileSync(path.join(rootDir, "RELEASE_READINESS.json"), "utf8")); } catch { refuse("RELEASE_READINESS.json cannot be read"); }
   if (manifest?.releaseProfile !== V1_PROFILE || v1ProfileProblems(manifest).length > 0) refuse(`RELEASE_READINESS.json is not the complete ${V1_PROFILE} contract, which is the only one this binding serves`);
+  try { requireV1Declaration(rootDir, manifest.targetRelease); } catch (error) { refuse(error.message); }
 
   if (!gitSucceeds(rootDir, ["cat-file", "-e", `${candidateCommit}^{commit}`]) || git(rootDir, ["rev-parse", `${candidateCommit}^{commit}`]).trim() !== candidateCommit) {
     refuse(`candidate ${candidateCommit} is not a commit in this repository`);

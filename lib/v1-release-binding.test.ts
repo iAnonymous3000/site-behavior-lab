@@ -46,7 +46,8 @@ function fixture(t: { after: (callback: () => void) => void }, c: Any, atCandida
   const read = (relative: string) => readFileSync(path.join(root, relative));
   const commit = (message: string, ...paths: string[]) => { git("add", "--", ...(paths.length > 0 ? paths : ["."])); git("commit", "-q", "-m", message); return git("rev-parse", "HEAD"); };
   initFixtureRepo(root, { env: moment });
-  write("RELEASE_READINESS.json", manifest());
+  write("RELEASE_READINESS.json", { ...manifest(), targetRelease: "1.0.0" });
+  write("release-policy.json", { status: "released", version: "1.0.0", releaseTag: "v1.0.0" });
   write("app.js", "source version one\n");
   for (const [relative, value] of Object.entries(atCandidate)) write(relative, value);
   const candidate = commit("Candidate");
@@ -129,6 +130,25 @@ test("the binding the producer writes, committed as the carrier with its evidenc
   assert.equal(accepted.bindingSha256, written.sha256);
   assert.deepEqual(Object.keys(accepted.evidenceIntroducedAt).sort(), [...f.carrierFiles].sort());
   assert.equal(f.calls.length, 3);
+});
+
+test("each patch binds its exact declared version, with the original RC still targeting 1.0.0", async (t) => {
+  const c = await contract(); const p = await producer();
+  const declaration = (version: string) => ({ status: "released", version, releaseTag: "v" + version });
+  for (const [version, targetRelease] of [["1.0.1", "1.0.1"], ["1.0.0-rc.1", "1.0.0"]]) {
+    const f = fixture(t, c, { "RELEASE_READINESS.json": { ...manifest(), targetRelease }, "release-policy.json": declaration(version) });
+    const written = p.writeV1ReleaseBinding(f.root, f.args);
+    assert.equal(written.binding.targetRelease, targetRelease);
+    const carrier = f.commit("Retain fresh evidence");
+    assert.equal(c.verifyV1ReleaseBinding(f.root, f.instruments, f.options).carrierCommit, carrier);
+    assert.equal(f.calls.length, 3);
+    f.write(BINDING, { ...written.binding, targetRelease: "1.0.2" });
+    f.git("add", BINDING); f.git("commit", "--amend", "--no-edit");
+    assert.throws(() => c.verifyV1ReleaseBinding(f.root, f.instruments, f.options), /binding target differs/);
+    assert.equal(f.calls.length, 3, "the wrong patch is refused before checking signatures");
+  }
+  const stale = fixture(t, c, { "release-policy.json": declaration("1.0.1") });
+  refuses(p, stale, /must declare the exact investigative-v1 target/);
 });
 
 test("the producer accepts evidence that is staged, or committed after the candidate, and the contract accepts each carrier", async (t) => {

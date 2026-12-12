@@ -12,7 +12,7 @@ verification instructions still apply.
 ## Current release state
 
 Site Behavior Lab cuts curated milestones on its governed 0.x development line
-and, once every readiness gate passes, on the exact 1.0.0 line. It has no
+and, once every readiness gate passes, on the 1.0.x patch line. It has no
 blanket stable public API and no npm publication, and a tag never
 changes either: `release-policy.json` keeps `stablePublicApi` and
 `npmPublication` disabled in both the `development` and `released` states, and
@@ -134,6 +134,14 @@ created only after the revision it names is already promoted:
    entries into a `## [<version>] - <date>` section, leaving an empty
    `Unreleased` heading for the next line of work.
 
+   For a 1.0.x patch, set `targetRelease` in `RELEASE_READINESS.json` to
+   the exact version in that declaration. For a `1.0.1` release, the
+   declaration, binding and tag request must all name `1.0.1`. Keep the nine
+   gates and two research deferrals unchanged. Follow the
+   [next release procedure](#preparing-another-10-release) to retire the
+   prior binding and gather fresh evidence. The existing tag and its
+   archived receipt stay intact.
+
    Bumping the version rewrites `package-lock.json`, which is a pinned
    supply-chain input, so the same commit must regenerate the inventory or CI's
    required supply-chain gate fails on a stale digest:
@@ -162,7 +170,7 @@ created only after the revision it names is already promoted:
 4. Rehearse **Cut Release Tag** with the version, exact 40-character carrier
    SHA and `publish` left off. The workflow checks the declaration, existing
    tags, policy, required CI jobs and production. It runs
-   `release:readiness:check` for exact `1.0.0` and `1.0.0-rc.N`. It downloads
+   `release:readiness:check` for every `1.0.x` and `1.0.0-rc.N`. It downloads
    `tested-pages-<sha>` from the selected successful CI run, exercises that
    export again and generates the receipt. That export expires after one day.
    Do not substitute a rebuild for missing evidence.
@@ -311,7 +319,7 @@ created only after the revision it names is already promoted:
    `research/ops-receipts/release-tag-governance/<sha256>.json`; it will not
    overwrite an existing path. Review that receipt. For a governed `0.x`
    release, commit the new receipt as an add-only evidence carrier; the
-   measurement-candidate binding is explicitly not required. For exact `1.0.0`
+   measurement-candidate binding is explicitly not required. For any `1.0.x`
    or `1.0.0-rc.N`, capture only after candidate `C` is selected, add the
    receipt as category `release-tag-governance-receipt` with change `added`
    and the same path and digest in the release binding, and commit both
@@ -359,7 +367,7 @@ created only after the revision it names is already promoted:
    For a `0.x` release that report still scores the 1.0 gates, so its
    release-tag-governance gate reports the missing measurement-candidate
    binding. That is expected: Cut Release Tag runs the readiness check only for
-   `1.0.0` and `1.0.0-rc.N`, and a `0.x` dispatch carries the `not-required`
+   `1.0.x` and `1.0.0-rc.N`, and a `0.x` dispatch carries the `not-required`
    binding sentinel instead. For `0.x`, the selection check below is the gate.
 
    Before opening the workflow UI, verify the exact carrier selection locally:
@@ -458,8 +466,8 @@ created only after the revision it names is already promoted:
    match for all four rulesets under the restricted token, and the successful
    App-authenticated atomic tag creation.
 
-   For exact `1.0.0` and `1.0.0-rc.N`, the one day is spent on a chain of
-   steps, and each of them must end inside it. The clock starts at the
+   For every `1.0.x` or `1.0.0-rc.N` release, complete all of the following
+   steps within one day. The clock starts at the
    receipt's `capturedAt`. It is read twice: by `release:readiness:check` in
    the `prepare` job, and by the tag job after the `release-tag` environment
    is approved. In order:
@@ -500,7 +508,7 @@ created only after the revision it names is already promoted:
    So an expired receipt costs two more CI and promotion rounds. Start the
    chain only when steps 2 to 7 can follow without a pause.
 
-   Exact `1.0.0` and `1.0.0-rc.N` releases have one additional external trust
+   All `1.0.x` and `1.0.0-rc.N` releases have one additional external trust
    root: repository- or organization-scoped Actions variable
    `RELEASE_MEASUREMENT_BINDING_SHA256`. An authorized maintainer may set or
    rotate it **only after** independently verifying the complete raw bytes of
@@ -521,11 +529,11 @@ created only after the revision it names is already promoted:
 
    `prepare` reads that Actions variable exactly once in its first step, before
    checkout or package execution. After resolving the release version it
-   requires the snapshotted value to be one lowercase SHA-256 for exact 1.0,
-   while supported 0.x releases bind `bindingRequired=false` and the fixed
+   requires a lowercase SHA-256 for every 1.0 release, while supported 0.x
+   releases bind `bindingRequired=false` and the fixed
    `not-required` sentinel. The fresh tag runner performs no binding fetch for
-   0.x. For exact 1.0 it fetches the raw file with its native read-only token,
-   hashes and structurally validates those bytes, confirms the candidate
+   0.x. For every 1.0 release it fetches the raw file with its native
+   read-only token, checks the hash, structure and target version, confirms the candidate
    commit/tree and ancestry plus the add-only governance row, and does all of
    that before minting the release App token. The immutable annotated tag
    records both `bindingRequired` and the selected digest or sentinel. Any
@@ -579,7 +587,7 @@ leave the generated receipt bytes untouched. In the same PR, fold any
 changelog entries recorded under `Unreleased` between the declaration and the
 tag into the version's section, so `Unreleased` again holds only later work.
 
-After an exact `1.0.0` or `1.0.0-rc.N` release, `npm run release:readiness`
+After a `1.0.x` or `1.0.0-rc.N` release, `npm run release:readiness`
 on a later commit of `main` reports NOT READY. This is by design and is not a
 regression. The binding holds only at its carrier: `verifyV1ReleaseBinding`
 requires the binding to be added in the commit it is run at, and the archive
@@ -605,9 +613,11 @@ the final version only in that version's receipt-archive PR. The final tag is a
 separate immutable ceremony; it does not
 move or replace the RC tag.
 
-Closing a `1.0.0-rc.N` line takes one more edit, which the `0.4.0` close did
-not need. The rc's carrier put release evidence in the tree, at paths that do
-not change from one 1.0 ceremony to the next:
+## Preparing another 1.0 release
+
+A patch after `1.0.0` follows the same evidence sequence as the final release
+after `1.0.0-rc.N`. Each carrier adds seven files at fixed paths that remain
+in the prior tag's tree.
 
 - `research/measurement-candidate/site-behavior-lab-container-release-evidence.json`
 - `research/measurement-candidate/container-evidence-manifest.bundle.json`
@@ -620,35 +630,34 @@ not change from one 1.0 ceremony to the next:
 `verifyV1ReleaseBinding` in `scripts/v1-release-contract.mjs` reads every
 commit after candidate `C` up to carrier `S`. It accepts each bound file only
 as one addition in that range, and the binding only as one addition in `S`
-itself. So a final `1.0.0` whose tree still holds the rc's seven files has no
-carrier the verifier accepts:
+itself. Keeping the previous release's seven files in the new candidate
+prevents the next carrier from passing verification.
 
-- a carrier that rewrites the binding is refused
-  (`v1 binding must be added once in the final carrier commit`), and every
-  carrier writes a binding;
-- a carrier that rewrites one of the six evidence files is refused
-  (`post-candidate change is not single-introduction evidence`);
-- a deletion of the seven files after the final candidate is refused the same
-  way;
-- a binding that names the rc's candidate is refused, because the rc's carrier
-  lies in its range.
+- Rewriting a binding fails with
+  `v1 binding must be added once in the final carrier commit`.
+- Rewriting or deleting a fixed evidence file after the candidate fails with
+  `post-candidate change is not single-introduction evidence`.
+- Reusing the previous candidate puts the prior carrier in the verified
+  range and fails the single-addition check.
 
-To close the rc line:
+To prepare a new release, follow these steps.
 
-1. Delete the seven files in the commit that declares `1.0.0`, or in a commit
-   before it. A deletion after the final candidate is refused.
-2. Keep the rc's governance receipt. Its path is its digest, the final
-   binding does not name it, and no gate reads it.
-3. Let that candidate pass CI and reach `production`.
-4. Collect the six evidence files again, from the `main` CI run at the final
-   candidate. The verifier requires each Sigstore bundle to be signed at the
-   candidate commit, so the rc's files cannot serve.
+1. Delete the seven files in the declaration commit or before it. A deletion
+   after the candidate is refused.
+2. Keep all prior governance receipts and archived release receipts. Set the
+   new readiness target and leave the citation on the latest receipted
+   release when preparing a patch.
+3. Require successful candidate CI, approved promotion and live verification.
+4. Collect the six evidence files again from one successful `main` CI run and
+   attempt. The verifier requires each Sigstore bundle to be signed at the
+   candidate commit, so the previous release's files cannot serve.
 5. Capture a new governance receipt.
 6. Add the six files, the new receipt and the new binding in the final
-   carrier.
+   carrier. Repeat the CI, promotion, verification, independent digest
+   selection, rehearsal, authorization and archive steps for this release.
 
-The citation moves twice on the way. The rc's archive PR advances
-`CITATION.cff` to `1.0.0-rc.N`, because that version then has a receipt. The
+For an RC followed by a final release the citation moves twice. The RC's
+archive PR advances `CITATION.cff` to `1.0.0-rc.N` when it has a receipt. The
 commit that declares `1.0.0` must set `CITATION.cff` back to the newest
 stable receipted release, with that receipt's date: the declared version has
 no receipt yet, and `selectCitedReceiptedVersion` in
@@ -733,14 +742,14 @@ digest. The attestation subjects are the two receipt JSON files and the
 canonical container package inventory, not the raw Trivy reports, static tree,
 OCI image, registry image, or Cloudflare deployment they describe. The first
 live `main` CI attestation receipt and independent readback of all three
-subjects remain an external proof gate; a static workflow test cannot satisfy
-that requirement.
+subjects for each new candidate remain an external proof gate. A static
+workflow test cannot satisfy that requirement.
 
 The `formal-verification` job records `exact-sha-formal-verification-report-<sha>`, the
 execution report of the suite files the `formal-verification` gate requires.
 The attestation job signs it as a subject of its own and preserves its bundle
-as `exact-sha-formal-verification-attestation-<sha>`. Its first live signing
-and readback are likewise outstanding.
+as `exact-sha-formal-verification-attestation-<sha>`. Verify the signature
+and source again for each new candidate.
 
 ## Candidate gate
 
@@ -758,11 +767,10 @@ following refer to one reviewed commit:
    independent GitHub readback for that repository. See
    [`docs/supply-chain-assurance.md`](docs/supply-chain-assurance.md) for the
    exact claims and remaining external gates.
-3. The changelog describes the candidate without moving implemented work out
-   of `Unreleased`; the version remains synchronized across package, lockfile,
-   and release policy. The citation is not part of that set: it names the most
-   recent receipted release until this release's receipt is archived (see
-   "What a release tag claims").
+3. The changelog records the declared release in its dated section.
+   The package, lockfile and release policy agree on the version. Every 1.0
+   patch also has that exact readiness target. The citation names the most
+   recent receipted release until the new receipt is archived.
 4. Security review has no unresolved release-blocking finding. Any accepted
    risk has an owner, bounded scope, and expiry rather than a vague readiness
    claim.
@@ -1161,9 +1169,9 @@ tree and costs only machine time.
 `RELEASE_READINESS.json` is the single machine-readable source of the 1.0
 gates; `npm run release:readiness` reports them and
 `npm run release:readiness:check` fails unless every gate passes. The 1.0
-release workflow now runs that check as a required step for exact `1.0.0` and
-`1.0.0-rc.N`; a unit test pins the honest NOT READY state so the surface cannot
-drift. Governed `0.x` ceremonies do not run the 1.0 gate.
+release workflow requires that check for all `1.0.x` and `1.0.0-rc.N` releases.
+A later commit cannot inherit the carrier's verdict. Governed `0.x` ceremonies
+do not run the 1.0 gate.
 
 Three gate families, all fail-closed (the manifest, not this prose, is the
 authoritative gate list):
@@ -1359,17 +1367,17 @@ redacted requires a reviewed remediation, never a quiet edit.
 
 The evidence schema accepts `development` and `released`, and it verifies the
 released state rather than merely permitting it. Its version vocabulary is
-deliberately bounded to the existing `0.x` line plus exact `1.0.0` and numbered
-`1.0.0-rc.N` candidates; `1.0.1`, `1.1.0`, arbitrary 1.0 prereleases, a
-blanket stable-API claim, npm publication, and a tag that does not match
-`v<version>` remain refused.
+bounded to the existing `0.x` line, `1.0.0`, its numbered `1.0.0-rc.N`
+candidates and `1.0.x` patches with positive decimal patch numbers and no
+leading zero. The workflow refuses `1.1.0`, patch prereleases such as
+`1.0.1-rc.1`, build metadata, a blanket stable-API claim, npm publication
+and any tag that differs from `v<version>`.
 
 The mechanical 1.0 vocabulary does not make the release ready. The unprivileged
 prepare job runs the canonical `release:readiness:check` over every gate the
 manifest declares before any artifact handoff whenever the requested version is
-on the exact 1.0 line. Until every one of those gates passes, `1.0.0` and
-its release candidates remain mechanically unpublishable. No gate of the 1.0
-contract is a legal or license review. The detector-calibration and
+on the 1.0 line. Each patch must pass every gate with its own evidence.
+No gate of the 1.0 contract is a legal or license review. The detector-calibration and
 A/A-repeatability evidence programs are recorded in the manifest's
 `deferredGates` as gating the 1.1 calibrated-claims release; restoring them to
 the 1.0 set is a reviewed enforcement edit. Nothing else is deferred. The

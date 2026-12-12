@@ -20,16 +20,24 @@ test("read candidate CI only from the externally selected binding and its exact 
   mkdirSync(path.dirname(path.join(root, subject)), { recursive: true });
   writeFileSync(path.join(root, subject), "{}");
   const contents = { [subject]: "{}", [bundle]: v1CiBundleFixture(root, commit, subject) };
-  const binding = JSON.stringify({
-    repository: REPOSITORY, artifactKind: "site-behavior-v1-release-binding",
+  const makeBinding = targetRelease => JSON.stringify({
+    repository: REPOSITORY, artifactKind: "site-behavior-v1-release-binding", targetRelease,
     candidateCommit: commit, candidateTree: tree,
     evidence: Object.entries(contents).map(([path, value]) => ({ path, sha256: sha256(value) }))
   });
+  const binding = makeBinding("1.0.1");
   const read = file => file === V1_BINDING_PATH ? binding : contents[file];
-  const parse = () => candidateFromBinding(release, sha256(binding), read);
+  const parse = () => candidateFromBinding(release, sha256(binding), "1.0.1", read);
   assert.deepEqual(parse(), { commit, tree, runId: "12345", runAttempt: "2" });
-  assert.throws(() => candidateFromBinding(release, sha256(binding + " "), read), /Changed release binding/);
-  assert.throws(() => candidateFromBinding(commit, sha256(binding), read));
+  assert.throws(() => candidateFromBinding(release, sha256(binding + " "), "1.0.1", read), /Changed release binding/);
+  assert.throws(() => candidateFromBinding(commit, sha256(binding), "1.0.1", read));
+  assert.throws(() => candidateFromBinding(release, sha256(binding), "1.0.0", read), /different release/);
+  assert.throws(() => candidateFromBinding(release, sha256(binding), "1.1.0", read), /Unsupported/);
+  const initial = makeBinding("1.0.0");
+  for (const version of ["1.0.0", "1.0.0-rc.1"]) {
+    assert.deepEqual(candidateFromBinding(release, sha256(initial), version,
+      file => file === V1_BINDING_PATH ? initial : contents[file]), parse());
+  }
   for (const key of [subject, bundle]) {
     const original = contents[key];
     contents[key] += " ";

@@ -152,7 +152,7 @@ function runArchiveWorkflow(scenario: FixtureScenario) {
     ),
     SHIM_RECEIPT_BODY:
       scenario.receiptBody ??
-      `${JSON.stringify({ schemaVersion: 2, release: { version: "1.0.0-rc.1" } }, null, 2)}\n`
+      `${JSON.stringify({ schemaVersion: 2, release: { version: "1.0.0-rc.1", tag: "v1.0.0-rc.1" } }, null, 2)}\n`
   });
 
   const download = spawnSync("bash", ["-c", downloadScript], {
@@ -221,7 +221,7 @@ function runArchiveWorkflow(scenario: FixtureScenario) {
 }
 
 test("archive-release-receipt workflow validates, archives, and proposes a PR without pushing to main", () => {
-  const receiptBody = `${JSON.stringify({ schemaVersion: 2, release: { version: "1.0.0-rc.1" } }, null, 2)}\n`;
+  const receiptBody = `${JSON.stringify({ schemaVersion: 2, release: { version: "1.0.0-rc.1", tag: "v1.0.0-rc.1" } }, null, 2)}\n`;
   const expectedDigest = createHash("sha256").update(receiptBody).digest("hex");
 
   const result = runArchiveWorkflow({
@@ -255,6 +255,23 @@ test("archive-release-receipt workflow validates, archives, and proposes a PR wi
 
   assert.equal(result.secondPublish?.status, 0);
   assert.match(String(result.secondPublish?.stdout ?? ""), /Receipt already archived; nothing to propose\./);
+});
+
+test("a patch archive keeps the original bytes and refuses a different version or tag", () => {
+  const artifacts = [{ name: "site-behavior-lab-release-1.0.1" }];
+  const archive = (version: string, tag: string) => {
+    const receiptBody = JSON.stringify({ schemaVersion: 2, release: { version, tag } }, null, 2) + "\n";
+    const result = runArchiveWorkflow({ runId: "987654", artifacts, receiptBody });
+    return { ...result, receiptBody };
+  };
+  const patch = archive("1.0.1", "v1.0.1");
+  assert.equal(patch.download.status, 0, patch.download.stderr);
+  assert.equal(patch.outputs.version, "1.0.1");
+  assert.equal(patch.archivedBytes, patch.receiptBody);
+  for (const mismatched of [archive("1.0.0", "v1.0.1"), archive("1.0.1", "v1.0.0")]) {
+    assert.notEqual(mismatched.download.status, 0);
+    assert.equal(mismatched.archivedBytes, null);
+  }
 });
 
 test("archive-release-receipt refuses non-numeric run ids before calling gh", () => {

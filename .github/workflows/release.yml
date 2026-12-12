@@ -201,7 +201,7 @@ jobs:
             echo "::error title=Release refused::The independently classified dispatch version does not match the resolved release version."
             exit 1
           fi
-          if [[ "$requested_version" =~ ^1\.0\.0(-rc\.[1-9][0-9]*)?$ ]]; then
+          if [[ "$requested_version" =~ ^1\.0\.(0(-rc\.[1-9][0-9]*)?|[1-9][0-9]*)$ ]]; then
             if [[ ! "$SNAPSHOTTED_MEASUREMENT_BINDING_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
               echo "::error title=Release refused::Exact 1.0 releases require RELEASE_MEASUREMENT_BINDING_SHA256 to be one lowercase sha256 pinned after independent offline verification."
               exit 1
@@ -228,6 +228,12 @@ jobs:
           node <<'NODE' >> "$GITHUB_OUTPUT"
           const manifest = JSON.parse(require("node:fs").readFileSync("RELEASE_READINESS.json", "utf8"));
           if (manifest.releaseProfile !== undefined && manifest.releaseProfile !== "investigative-v1") throw new Error("Unknown release profile");
+          if (process.env.RELEASE_VERSION.startsWith("1.")) {
+            const target = process.env.RELEASE_VERSION.split("-")[0];
+            if (manifest.targetRelease !== target || (target !== "1.0.0" && manifest.releaseProfile !== "investigative-v1")) {
+              throw new Error("Release readiness target and profile must match the selected version");
+            }
+          }
           console.log(`path=${manifest.releaseProfile === "investigative-v1" ? "research/v1-release-binding.json" : "research/measurement-candidate-binding.json"}`);
           NODE
 
@@ -351,7 +357,7 @@ jobs:
           RELEASE_BINDING_PATH: ${{ steps.binding_path.outputs.path }}
         run: |
           set -euo pipefail
-          if [[ ! "$RELEASE_VERSION" =~ ^1\.0\.0(-rc\.[1-9][0-9]*)?$ ]]; then
+          if [[ ! "$RELEASE_VERSION" =~ ^1\.0\.(0(-rc\.[1-9][0-9]*)?|[1-9][0-9]*)$ ]]; then
             exit 0
           fi
           if [[ "$RELEASE_BINDING_PATH" == "research/v1-release-binding.json" ]]; then
@@ -613,7 +619,7 @@ jobs:
           RELEASE_TAG_GOVERNANCE_RECEIPT_SHA256: ${{ steps.governance_selector.outputs.receipt_sha256 }}
         run: |
           set -euo pipefail
-          if [[ "$RELEASE_VERSION" =~ ^1\.0\.0(-rc\.[1-9][0-9]*)?$ ]]; then
+          if [[ "$RELEASE_VERSION" =~ ^1\.0\.(0(-rc\.[1-9][0-9]*)?|[1-9][0-9]*)$ ]]; then
             if [[ -n "$SITE_BEHAVIOR_LAB_MEASUREMENT_FREEZE_ARTIFACT_CONTEXT_SHA256" ]]; then
               npm run release:readiness:check -- \
                 --live-artifact-context "$RUNNER_TEMP/measurement-freeze-artifact-context" \
@@ -897,7 +903,7 @@ jobs:
           if (!/^[0-9a-f]{40}$/.test(process.env.RELEASE_SHA) || requestedSha !== process.env.RELEASE_SHA) {
             fail("The resolved release SHA does not exactly match the dispatch input.");
           }
-          if (!/^(?:0\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|1\.0\.0(?:-rc\.[1-9]\d*)?)$/.test(process.env.RELEASE_VERSION)) {
+          if (!/^(?:0\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|1\.0\.(?:0(?:-rc\.[1-9]\d*)?|[1-9]\d*))$/.test(process.env.RELEASE_VERSION)) {
             fail("The release version is not one supported 0.x or exact 1.0 semantic version.");
           }
           if (process.env.RELEASE_TAG !== `v${process.env.RELEASE_VERSION}`) fail("The release tag is inconsistent.");
@@ -1427,7 +1433,7 @@ jobs:
             echo "0.x release: measurement binding is not required and was not fetched."
             exit 0
           fi
-          if [[ ! "$RELEASE_VERSION" =~ ^1\.0\.0(-rc\.[1-9][0-9]*)?$ ||
+          if [[ ! "$RELEASE_VERSION" =~ ^1\.0\.(0(-rc\.[1-9][0-9]*)?|[1-9][0-9]*)$ ||
                 "$RELEASE_MEASUREMENT_BINDING_REQUIRED" != "true" ||
                 ! "$RELEASE_MEASUREMENT_BINDING_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
             echo "::error title=Release refused::Exact 1.0 releases require bindingRequired=true and the pre-checkout maintainer-pinned measurement-binding sha256."
@@ -1492,6 +1498,7 @@ jobs:
             fail("The release measurement binding is not canonical JSON.");
           }
           const core = process.env.RELEASE_BINDING_PATH === "research/v1-release-binding.json";
+          const target = process.env.RELEASE_VERSION.split("-")[0];
           const topLevelKeys = core ? ["schemaVersion", "artifactKind", "repository", "targetRelease", "candidateCommit", "candidateTree", "evidence"] : [
             "schemaVersion",
             "artifactKind",
@@ -1514,7 +1521,8 @@ jobs:
             binding.artifactKind !== (core ? "site-behavior-v1-release-binding" :
               "site-behavior-measurement-candidate-binding") ||
             binding.repository !== process.env.GITHUB_REPOSITORY ||
-            binding.targetRelease !== "1.0.0" ||
+            binding.targetRelease !== target ||
+            (!core && target !== "1.0.0") ||
             !/^[0-9a-f]{40}$/.test(binding.candidateCommit ?? "") ||
             !/^[0-9a-f]{40}$/.test(binding.candidateTree ?? "") ||
             (!core && (!isRecord(binding.measurementInputs) ||
@@ -2362,7 +2370,7 @@ jobs:
             process.exit(1);
           };
           if (!/^[0-9a-f]{40}$/.test(process.env.RELEASE_SHA)) fail("Release SHA is malformed.");
-          if (!/^v(?:0\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|1\.0\.0(?:-rc\.[1-9]\d*)?)$/.test(process.env.RELEASE_TAG)) {
+          if (!/^v(?:0\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|1\.0\.(?:0(?:-rc\.[1-9]\d*)?|[1-9]\d*))$/.test(process.env.RELEASE_TAG)) {
             fail("Release tag is malformed.");
           }
           if (!/^[0-9a-f]{64}$/.test(process.env.RECEIPT_SHA256)) fail("Receipt digest is malformed.");
@@ -2370,7 +2378,7 @@ jobs:
             fail("Release governance receipt digest is malformed.");
           }
           const exactOneBindingRequired =
-            /^v1\.0\.0(?:-rc\.[1-9]\d*)?$/.test(process.env.RELEASE_TAG);
+            /^v1\.0\.(?:0(?:-rc\.[1-9]\d*)?|[1-9]\d*)$/.test(process.env.RELEASE_TAG);
           const snapshottedBindingRequired =
             process.env.RELEASE_MEASUREMENT_BINDING_REQUIRED === "true"
               ? true

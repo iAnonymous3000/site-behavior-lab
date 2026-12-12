@@ -81,7 +81,10 @@ jobs:
             const { readFileSync } = require("node:fs");
             const receipt = JSON.parse(readFileSync(process.argv[1], "utf8"));
             if (typeof receipt !== "object" || receipt === null) throw new Error("receipt is not an object");
-          ' "$receipt_file"
+            if (receipt.release?.version !== process.argv[2] || receipt.release?.tag !== "v" + process.argv[2]) {
+              throw new Error("receipt version and tag must match the release artifact");
+            }
+          ' "$receipt_file" "$version"
           digest=$(sha256sum "$receipt_file" | cut -d' ' -f1)
 
           mkdir -p "docs/release-receipts/${version}"

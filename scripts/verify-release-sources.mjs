@@ -7,6 +7,7 @@ import { REPOSITORY, run } from "./production-ci-lib.mjs";
 import { sha256 } from "./published-container-lib.mjs";
 import { STATIC_EVIDENCE } from "./published-pages-lib.mjs";
 import { readers, verifyReleaseProduction } from "./verify-release-production.mjs";
+import { v1ReleaseTarget } from "./release-versions.mjs";
 import { V1_BINDING_PATH, V1_FORMAL_VERIFICATION_REPORT_PATH, V1_FORMAL_VERIFICATION_BUNDLE_PATH,
   parseV1CiInvocation } from "./v1-release-contract.mjs";
 
@@ -27,13 +28,16 @@ export function requireSignedInvocation(results, id, attempt, hash) {
 // The detached, unprivileged readiness check also verifies all three signed
 // bundles. Here we select C independently from immutable, externally pinned
 // bytes and bind its CI success to the same formal report and invocation.
-export function candidateFromBinding(release, selection, read = file => git("show", `${release}:${file}`)) {
+export function candidateFromBinding(release, selection, version, read = file => git("show", `${release}:${file}`)) {
+  const target = v1ReleaseTarget(version);
+  assert.ok(target, "Unsupported investigative-v1 version");
   assert.match(selection, digest);
   const bytes = read(V1_BINDING_PATH);
   assert.equal(sha256(bytes), selection, "Changed release binding");
   const binding = JSON.parse(bytes);
   assert.equal(binding.repository, REPOSITORY);
   assert.equal(binding.artifactKind, "site-behavior-v1-release-binding");
+  assert.equal(binding.targetRelease, target, "Candidate binding targets a different release");
   assert.match(binding.candidateCommit, fullSha);
   assert.notEqual(release, binding.candidateCommit);
   assert.match(binding.candidateTree, fullSha);
@@ -90,9 +94,9 @@ function main(env) {
   assert.match(release, fullSha);
   assert.equal(env.REQUESTED_SHA, release);
   assert.match(runId, positive);
-  if (/^1\.0\.0(-rc\.[1-9]\d*)?$/.test(env.REQUESTED_VERSION)) {
+  if (v1ReleaseTarget(env.REQUESTED_VERSION)) {
     console.log("Checking the source selected by the external binding digest");
-    const candidate = candidateFromBinding(release, env.BINDING_DIGEST);
+    const candidate = candidateFromBinding(release, env.BINDING_DIGEST, env.REQUESTED_VERSION);
     git("merge-base", "--is-ancestor", candidate.commit, release);
     checkDeployment(candidate);
   } else {

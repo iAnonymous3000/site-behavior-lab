@@ -249,7 +249,7 @@ test("the deployment CLI refuses failed signatures and substituted artifacts bef
   await copyFile("lib/strict-json.ts", path.join(root, "lib/strict-json.ts"));
   await mkdir(path.join(root, "ignored"));
   for (const file of ["deploy-pages.mjs", "production-ci-lib.mjs", "verify-required-ci-jobs.mjs",
-    "published-pages-lib.mjs", "published-container-lib.mjs", "release-evidence.mjs",
+    "published-pages-lib.mjs", "published-container-lib.mjs", "release-evidence.mjs", "release-versions.mjs",
     "static-deployment-provenance.mjs", "http-response.mjs", "static-export-bounds.mjs"]) {
     await copyFile(path.join("scripts", file), path.join(root, "scripts", file));
   }

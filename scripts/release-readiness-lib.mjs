@@ -113,6 +113,7 @@ import {
   verifyHostedEvidenceDirectory
 } from "./hosted-evidence-provenance-lib.mjs";
 
+import { RELEASE_VERSION_PATTERN, v1ReleaseTarget } from "./release-versions.mjs";
 import {
   V1_PROFILE, V1_BINDING_PATH, v1ProfileProblems,
   verifyV1ReleaseBinding, publishedCorpusProblems,
@@ -3529,10 +3530,7 @@ function archivedReleaseReceiptProblems(receipt, directoryVersion, { rootDir, re
       "releaseTagGovernanceReceiptSha256 must be one lowercase sha256"
     );
   }
-  if (
-    legacySchema &&
-    /^1\.0\.0(?:-rc\.[1-9][0-9]*)?$/.test(directoryVersion)
-  ) {
+  if (legacySchema && releaseRequiresMeasurementBinding(directoryVersion)) {
     reasons.push(
       "release 1.0 archives require schemaVersion 2 with an explicit release governance receipt binding"
     );
@@ -3540,7 +3538,7 @@ function archivedReleaseReceiptProblems(receipt, directoryVersion, { rootDir, re
   if (receipt.evidenceKind !== "exact-source-and-tested-artifact-manifest") {
     reasons.push("evidenceKind must be exact-source-and-tested-artifact-manifest");
   }
-  if (!/^(?:0\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|1\.0\.0(?:-rc\.[1-9]\d*)?)$/.test(directoryVersion)) {
+  if (!RELEASE_VERSION_PATTERN.test(directoryVersion)) {
     reasons.push(`archive directory ${directoryVersion} must be a supported 0.x or exact 1.0 semantic version`);
   }
   if (!isRecord(receipt.release)) {
@@ -3793,7 +3791,10 @@ function archivedReleaseGitProblems(receipt, directoryVersion, { rootDir, receip
         rootDir,
         commit,
         receipt.releaseTagGovernanceReceiptSha256,
-        { requiresMeasurementBinding: releaseRequiresMeasurementBinding(directoryVersion) }
+        {
+          requiresMeasurementBinding: releaseRequiresMeasurementBinding(directoryVersion),
+          targetRelease: v1ReleaseTarget(directoryVersion)
+        }
       )
     );
   }
@@ -3843,20 +3844,18 @@ function archivedReleaseGitProblems(receipt, directoryVersion, { rootDir, receip
  *
  * The authority is .github/workflows/release.yml's prepare job, which refuses
  * an exact 1.0 release without RELEASE_MEASUREMENT_BINDING_SHA256 and records
- * binding_sha256=not-required for 0.x. This restates that rule so the
- * readiness evaluator can apply it too; releaseBindingPolicyDriftProblems ties
- * the two together, because one rule in two files is this repository's most
- * expensive defect class.
+ * binding_sha256=not-required for 0.x. The workflow tests exercise the same
+ * version cases against the independent shell classifier.
  */
 export function releaseRequiresMeasurementBinding(version) {
-  return /^1\.0\.0(-rc\.[1-9][0-9]*)?$/.test(String(version ?? ""));
+  return v1ReleaseTarget(version) !== null;
 }
 
 export function archivedReleaseGovernanceProblems(
   rootDir,
   sourceCommit,
   governanceDigest,
-  { requiresMeasurementBinding = true } = {}
+  { requiresMeasurementBinding = true, targetRelease } = {}
 ) {
   if (!FULL_GIT_SHA.test(sourceCommit ?? "")) {
     return ["archived release governance closure requires a full source commit"];
@@ -3910,7 +3909,12 @@ export function archivedReleaseGovernanceProblems(
   const archivedManifestBytes = gitRead(rootDir, ["show", `${sourceCommit}:RELEASE_READINESS.json`]);
   let bindingPath = MEASUREMENT_CANDIDATE_BINDING_PATH;
   try {
-    if (archivedManifestBytes && JSON.parse(archivedManifestBytes).releaseProfile === V1_PROFILE) bindingPath = V1_BINDING_PATH;
+    const manifest = archivedManifestBytes && JSON.parse(archivedManifestBytes);
+    if (manifest?.releaseProfile === V1_PROFILE) bindingPath = V1_BINDING_PATH;
+    if (targetRelease && (manifest?.targetRelease !== targetRelease ||
+        (targetRelease !== "1.0.0" && bindingPath !== V1_BINDING_PATH))) {
+      reasons.push("archived readiness manifest does not match the release target and profile");
+    }
   } catch { return [...reasons, "archived readiness manifest is invalid"]; }
   const bindingBytes = gitRead(rootDir, ["show", `${sourceCommit}:${bindingPath}`]);
   if (bindingBytes === null) {
@@ -3924,6 +3928,9 @@ export function archivedReleaseGovernanceProblems(
       bindingBytes
     );
     const binding = JSON.parse(bindingText);
+    if (targetRelease && binding?.targetRelease !== targetRelease) {
+      reasons.push("archived candidate binding does not match the release target");
+    }
     const selectedEntries = Array.isArray(binding?.evidence)
       ? binding.evidence.filter(
           (entry) =>

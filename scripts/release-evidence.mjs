@@ -6,6 +6,7 @@ import { constants, existsSync, readFileSync, readdirSync, realpathSync } from "
 import { lstat, open, readFile, readdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { RELEASE_VERSION_PATTERN } from "./release-versions.mjs";
 import {
   deploymentReceiptViolation,
   resolveExactStaticDeploymentCommit
@@ -20,13 +21,7 @@ const OCI_TITLE = "org.opencontainers.image.title";
 const OCI_LICENSES = "org.opencontainers.image.licenses";
 const RELEASE_POLICY_SCHEMA_VERSION = 2;
 const RELEASE_DATE_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
-// Exported so lib/release-evidence.test.ts admits exactly the versions this
-// producer admits. The test held its own 0.x-only copy once, which refused
-// the 1.0.0 line this rule and the release workflow already accepted.
-export const RELEASE_VERSION_PATTERN =
-  /^(?:0\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|1\.0\.0(?:-rc\.[1-9]\d*)?)$/;
-const RELEASE_TAG_PATTERN =
-  /^v(?:0\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?|1\.0\.0(?:-rc\.[1-9]\d*)?)$/;
+export { RELEASE_VERSION_PATTERN };
 const REQUIRED_NODE = "26.14.0";
 const REQUIRED_NPM = "11.21.3";
 const REQUIRED_PACKAGE_MANAGER = `npm@${REQUIRED_NPM}`;
@@ -63,9 +58,7 @@ export async function buildReleaseEvidence({
       throw new Error(`Development release policy conflicts with existing tag ${releaseTags[0]}`);
     }
   } else {
-    if (!RELEASE_TAG_PATTERN.test(release.tag)) {
-      throw new Error("A released policy must name a supported 0.x or 1.0 v<version> tag");
-    }
+    // releaseMetadata checked the version grammar and the exact v<version> tag.
     if (releaseTags.length > 1 || (releaseTags.length === 1 && releaseTags[0] !== release.tag)) {
       throw new Error(`Release tag set for ${release.version} must be exactly ${release.tag}`);
     }
