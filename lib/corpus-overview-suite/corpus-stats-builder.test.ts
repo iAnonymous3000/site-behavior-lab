@@ -641,7 +641,7 @@ test("the published artifact and the rendered aggregate name the same cohort", a
   );
 
   // The cohort the aggregates speak for must also be one a reader can date;
-  // the status page derives its freshness badge from exactly this cohort.
+  // the status page dates the archived benchmark from exactly this cohort.
   const primary = (stats.cohorts ?? []).find((cohort) => cohort.id === stats.primaryCohortId);
   assert.ok(primary, "the named primary cohort must be present among the published cohorts");
   assert.ok(

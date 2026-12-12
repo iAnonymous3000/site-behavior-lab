@@ -35,9 +35,8 @@ export async function loadV3CorpusStatus(directory = path.join(process.cwd(), "p
 export async function loadStatusSnapshot() {
   const overview = await loadCorpusOverview();
   // The card's own sentence reports `siteCount`, which counts only the
-  // aggregate cohort. Dating it from any eligible row would certify the
-  // freshness of the aggregates using a report those aggregates exclude, so
-  // the timestamp is scoped to the same cohort the number describes. That
+  // aggregate cohort. Dating it from any eligible row could include an
+  // excluded report, so the timestamp uses the same cohort as the count. That
   // scope is stated in the copy, and eligible evidence newer than this
   // cohort's is disclosed with its own derived date: without it, this card
   // and the directory can date the corpus three days apart on one build.

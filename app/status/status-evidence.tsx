@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { LatestClientOperation, fetchBytesResponseWithPolicy, fetchJsonWithPolicy } from "@/lib/client-fetch-policy";
 import { isRecord } from "@/lib/guards";
 import { PAGES_DEPLOYMENT_RECEIPT_MAX_BYTES } from "@/lib/live-deployment-status-client";
-import { corpusFreshnessCounts, readStatusSnapshot, verifyStatusSource, type StatusSnapshot } from "@/lib/status-snapshot";
+import { archiveStatus, corpusFreshnessCounts, readStatusSnapshot, verifyStatusSource, type StatusSnapshot } from "@/lib/status-snapshot";
 import {
   freshnessExpiryDelayMs,
   PUBLIC_STATUS_MAX_CORPUS_AGE_MS,
@@ -71,8 +71,7 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
   useEffect(() => {
     if (verifiedNow === null) return;
     let delay = freshnessExpiryDelayMs(snapshot.filterFetchedAt, PUBLIC_STATUS_MAX_FILTER_LIST_AGE_MS, verifiedNow);
-    const dates = [...(snapshot.v3Corpus?.siteDates ?? []), ...snapshot.aggregateSiteDates, snapshot.latestAggregateEvidence];
-    for (const date of dates) {
+    for (const date of snapshot.v3Corpus?.siteDates ?? []) {
       const next = freshnessExpiryDelayMs(date, PUBLIC_STATUS_MAX_CORPUS_AGE_MS, verifiedNow);
       if (next !== null && (delay === null || next < delay)) delay = next;
     }
@@ -84,7 +83,8 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
   const { v3Corpus, latestAggregateEvidence, latestEligibleEvidence, newerEligibleOutsideAggregate,
     mostPagesRankElsewhere, categoryCohortCount, scanRankingSentence } = snapshot;
   const v3Coverage = corpusFreshnessCounts(v3Corpus?.siteDates ?? [], verifiedNow);
-  const coverage = corpusFreshnessCounts(snapshot.aggregateSiteDates, verifiedNow);
+  const archiveDates = archiveStatus(snapshot, now);
+  const archive = verified ? archiveDates : "unknown";
   return <>
     <p className="status-note" aria-live="polite">{verified
       ? "Published evidence is checked every minute and when this tab becomes visible."
@@ -114,7 +114,7 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
           </p>
         </article>
 
-        <article className="status-card">
+        <article className="status-card" id="brave-lists-status">
           <div className="status-heading-row">
             <h3>Brave default-list snapshot</h3>
             <StatusFreshness timestamp={snapshot.filterFetchedAt} maxAgeMs={PUBLIC_STATUS_MAX_FILTER_LIST_AGE_MS} now={verifiedNow} />
@@ -132,27 +132,30 @@ export function StatusEvidence({ initial }: { initial: StatusSnapshot }) {
     <section className="legal-section" aria-labelledby="archive-heading">
       <p className="eyebrow">Archive</p>
       <h2 id="archive-heading">Historical v1/v2 aggregates</h2>
-      <p>The archive uses separate measurement and ranking rules. Its aggregates exclude v3 reports.</p>
-      <article className="status-card">
+      <p>
+        This benchmark has no refresh schedule. Its aggregates exclude v3 reports.
+        See <a href="#v3-corpus-status">Published v3 scans</a> for the active sample.
+      </p>
+      <article className="status-card" id="archive-status">
         <div className="status-heading-row">
-          <h3>Latest aggregate-cohort evidence</h3>
-          <StatusFreshness timestamp={latestAggregateEvidence} maxAgeMs={PUBLIC_STATUS_MAX_CORPUS_AGE_MS} now={verifiedNow} />
+          <h3>Newest eligible visit in this benchmark</h3>
+          <span className={`status-badge state-${archive}`}>{archive === "archived" ? "Archived" : "Unknown"}</span>
         </div>
-        <p className="status-value">{formatUtc(latestAggregateEvidence)}</p>
-        <p>
-          {snapshot.siteCount.toLocaleString()}{" "}distinct sites make up the measurement cohort this
-          page&apos;s aggregates describe, and the date above is the newest eligible evidence inside that same
-          cohort. Across all archived cohorts, {snapshot.coverageSiteCount.toLocaleString()} sites have at least one successful load.
-        </p>
-        <p>{coverage.current} current, {coverage.stale} stale, {coverage.unknown} unknown. Each site is dated by its newest eligible visit in this cohort.</p>
-        <p className="status-note">
-          {newerEligibleOutsideAggregate
-            ? `Eligible evidence as new as ${formatUtc(latestEligibleEvidence)} sits in cohorts this aggregate excludes. The date above covers the aggregate cohort only.`
-            : latestAggregateEvidence !== null
-              ? "The aggregate cohort also holds the newest eligible evidence in the archive."
-              : "No archived report is eligible for these aggregates."}
-          {" "}Current means the newest eligible visit is no more than eight days old. It does not mean every site was refreshed in that window.
-        </p>
+        {now !== null && archiveDates === "unknown" ? <p className="status-note">The archive dates could not be verified.</p> : <>
+          <p className="status-value">{formatUtc(latestAggregateEvidence)}</p>
+          <p>
+            {snapshot.siteCount.toLocaleString()}{" "}distinct sites make up the measurement cohort this
+            page&apos;s aggregates describe, and the date above is the newest eligible evidence inside that same
+            cohort. Across all archived cohorts, {snapshot.coverageSiteCount.toLocaleString()} sites have at least one successful load.
+          </p>
+          <p className="status-note">
+            {newerEligibleOutsideAggregate
+              ? `Eligible evidence as new as ${formatUtc(latestEligibleEvidence)} sits in cohorts this aggregate excludes. The date above covers the aggregate cohort only.`
+              : latestAggregateEvidence !== null
+                ? "The aggregate cohort also holds the newest eligible evidence in the archive."
+                : "No archived report is eligible for these aggregates."}
+          </p>
+        </>}
         <p className="status-note">
           Each archived report ranks against its own exact cohort{mostPagesRankElsewhere ? ", and most committed pages carry a different one than this" : ""}.
           A page compares only against scans that share its schema revision, methodology, tracker catalog, role taxonomy,

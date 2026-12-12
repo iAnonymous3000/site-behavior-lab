@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { loadStatusSnapshot, loadV3CorpusStatus } from "../status-snapshot-server";
-import { corpusFreshnessCounts, readStatusManifestV3, readStatusSnapshot, verifyStatusSource } from "../status-snapshot";
+import { archiveStatus, corpusFreshnessCounts, readStatusManifestV3, readStatusSnapshot, verifyStatusSource } from "../status-snapshot";
 import { PUBLIC_STATUS_MAX_CORPUS_AGE_MS } from "../public-status";
 import type { V3SeedManifestV3 } from "../v3/storage/blob-store";
 
@@ -31,6 +31,7 @@ test("published status derives its counts and installed inputs from committed ev
   const primaryCohort = stats.cohorts.find((cohort: { id: string }) => cohort.id === stats.primaryCohortId);
   assert.equal(snapshot.latestAggregateEvidence, primaryCohort?.latestRunAt ?? null);
   assert.equal(snapshot.aggregateSiteDates.length, snapshot.siteCount);
+  assert.equal(archiveStatus(snapshot, Date.parse(snapshot.latestEligibleEvidence!)), "archived");
   assert.ok(snapshot.v1ReportCount + snapshot.v2ReportCount > 0);
   const bySite = new Map<string, string>();
   for (const { file } of manifest.reports) {
@@ -75,6 +76,27 @@ test("published status derives its counts and installed inputs from committed ev
   verifyStatusSource(unavailable, sourceRevision);
   assert.equal(unavailable.v3Corpus, null);
   assert.equal(unavailable.latestAggregateEvidence, primaryCohort?.latestRunAt ?? null);
+});
+
+test("archive status checks the cohort dates without expiring historical visits", () => {
+  const older = "2026-02-14T10:00:00.000Z";
+  const newest = "2026-03-15T10:00:00.000Z";
+  const later = "2026-03-18T10:00:00.000Z";
+  const now = Date.parse(newest) + 100 * PUBLIC_STATUS_MAX_CORPUS_AGE_MS;
+  const cohort = {
+    siteCount: 2, aggregateSiteDates: [newest, older],
+    latestAggregateEvidence: newest, latestEligibleEvidence: newest, newerEligibleOutsideAggregate: false
+  };
+  assert.equal(archiveStatus(cohort, Date.parse(newest)), "archived");
+  assert.equal(archiveStatus(cohort, now), "archived");
+  assert.equal(archiveStatus({ ...cohort, latestEligibleEvidence: later, newerEligibleOutsideAggregate: true }, now), "archived");
+  for (const time of [null, NaN, Date.parse(older)]) assert.equal(archiveStatus(cohort, time), "unknown");
+  for (const change of [
+    { siteCount: 0, aggregateSiteDates: [] }, { siteCount: 1 },
+    { aggregateSiteDates: [newest, "2026-02-30T10:00:00.000Z"] }, { aggregateSiteDates: [later, older] },
+    { latestAggregateEvidence: null }, { latestEligibleEvidence: null }, { latestEligibleEvidence: older },
+    { latestEligibleEvidence: later }, { newerEligibleOutsideAggregate: true }
+  ]) assert.equal(archiveStatus({ ...cohort, ...change }, now), "unknown");
 });
 
 test("v3 counts repeat visits once per site and never substitutes the publication date", () => {

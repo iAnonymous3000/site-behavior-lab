@@ -9,6 +9,8 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- The status page marks the historical v1/v2 benchmark as archived. The
+  eight-day freshness checks still apply to v3 scans and Brave filter lists.
 - The [first corpus request](docs/corpus-startup.md) rebuilds the SQLite
   index in bounded batches. An incomplete load returns 503 and can recover
   on a later request without publishing partial totals.

@@ -375,7 +375,10 @@ reported date for each site comes from its newest published visit. A fresh
 build or a new report on one domain cannot refresh other domains. A failed
 or invalid read leaves freshness unverified.
 
-The historical v1/v2 benchmark has no refresh schedule. Track the v3
+The historical v1/v2 benchmark has no refresh schedule. Its badge reads
+`Archived` when the verified dates agree with the benchmark and `Unknown`
+otherwise. The displayed date is the newest eligible visit in that cohort.
+New v3 scans cannot change it. Track the v3
 publication dates, Brave list fetch and installed toolchain versions
 separately. A successful workflow can still omit blocked targets. Publication
 requires review and deployment before new data reaches the public site.

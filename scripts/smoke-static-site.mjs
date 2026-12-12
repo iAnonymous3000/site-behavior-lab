@@ -494,22 +494,48 @@ async function main() {
     const statusContext = await browser.newContext({ locale: "en-US" });
     await installScannerFixture(statusContext);
     const statusPage = await statusContext.newPage();
-    // One millisecond after the oldest site's eight-day window, the v3
-    // population must be stale even if every later scan remains current.
+    // Expire the oldest v3 observation even when later scans remain current.
     const cutoff = Date.parse(v3Status.oldestScannedAt);
-    const afterExpiry = cutoff + 8 * 24 * 60 * 60_000 + 1;
-    await statusPage.clock.setFixedTime(new Date(Math.max(afterExpiry, Date.parse(v3Status.latestScannedAt))));
+    const eightDays = 8 * 24 * 60 * 60_000;
+    const afterExpiry = Math.max(cutoff + eightDays + 1, Date.parse(v3Status.latestScannedAt));
+    await statusPage.clock.setFixedTime(new Date(afterExpiry));
     await statusPage.goto(`${baseUrl}/status/`, { waitUntil: "networkidle" });
     await expectText(statusPage.locator("main"), "Published evidence is checked every minute");
     const v3Card = statusPage.locator("#v3-corpus-status");
+    const listsCard = statusPage.locator("#brave-lists-status");
+    const archiveCard = statusPage.locator("#archive-status");
     await expectText(v3Card, `${v3Status.reportCount.toLocaleString("en-US")} reports across ${v3Status.siteCount.toLocaleString("en-US")} distinct sites`);
     await expectText(v3Card.locator(".status-badge"), "Stale");
     await expectText(v3Card, v3Status.manifestSha256.slice(0, 12));
+    // Expire Brave lists independently. Historical visits have no such deadline.
+    await statusPage.clock.setFixedTime(new Date(Math.max(afterExpiry, Date.parse(statusSnapshot.latestEligibleEvidence),
+      Date.parse(statusSnapshot.filterFetchedAt) + eightDays + 1)));
+    await statusPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await listsCard.locator(".state-stale").waitFor({ timeout: 10_000 });
+    await expectText(listsCard.locator(".status-badge"), "Stale");
     await expectText(statusPage.locator("#archive-heading"), "Historical v1/v2 aggregates");
+    await expectText(statusPage.locator('[aria-labelledby="archive-heading"]'), "This benchmark has no refresh schedule");
+    await expectText(statusPage.locator('a[href="#v3-corpus-status"]'), "Published v3 scans");
+    await expectText(archiveCard.locator(".state-archived"), "Archived");
+    const archiveDate = new Date(statusSnapshot.latestAggregateEvidence).toLocaleString("en-US", {
+      dateStyle: "medium", timeStyle: "short", timeZone: "UTC"
+    }) + " UTC";
+    await expectText(archiveCard.locator(".status-value"), archiveDate);
+    if (/\d+ current, \d+ stale/i.test(await archiveCard.innerText())) fail("archive was given active freshness counts");
+    await statusPage.route(statusSnapshotUrl, (route) => route.fulfill({ json: { ...statusSnapshot, latestAggregateEvidence: null } }));
+    await statusPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await archiveCard.locator(".state-unknown").waitFor({ timeout: 10_000 });
+    await expectText(archiveCard, "The archive dates could not be verified");
+    await expectText(v3Card.locator(".status-badge"), "Stale");
+    await statusPage.unroute(statusSnapshotUrl);
+    await statusPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await archiveCard.locator(".state-archived").waitFor({ timeout: 10_000 });
     const inconsistent = { ...statusSnapshot, v3Corpus: { ...v3Status, manifestSha256: "0".repeat(64) } };
     await statusPage.route(statusSnapshotUrl, (route) => route.fulfill({ json: inconsistent }));
     await statusPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await v3Card.locator(".state-unknown").waitFor({ timeout: 10_000 });
+    await expectText(archiveCard.locator(".status-badge"), "Unknown");
+    await expectText(archiveCard.locator(".status-value"), archiveDate);
     await expectText(v3Card, `0 current, 0 stale, ${v3Status.siteCount} unknown`);
     await expectText(v3Card, v3Status.manifestSha256.slice(0, 12));
     await statusPage.unroute(statusSnapshotUrl);
@@ -520,17 +546,18 @@ async function main() {
     await expectText(statusPage.locator("main"), "37 source files");
     await expectText(statusPage.locator("main"), "status-smoke-new-catalog");
     await expectText(v3Card.locator(".status-badge"), "Stale");
+    await expectText(archiveCard.locator(".status-badge"), "Archived");
     await statusPage.unroute(statusSnapshotUrl);
     await statusPage.route(statusSnapshotUrl, (route) => route.fulfill({ json: { schemaVersion: 99 } }));
     await statusPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await statusPage.locator(".status-card .state-unknown").nth(2).waitFor({ timeout: 10_000 });
+    for (const card of [v3Card, listsCard, archiveCard]) {
+      await card.locator(".state-unknown").waitFor({ timeout: 10_000 });
+    }
     await expectText(statusPage.locator("main"), "The latest published evidence has not been verified");
     await expectText(statusPage.locator("main"), "status-smoke-new-catalog");
-    await expectText(statusPage.locator(".status-card").first(), "Unknown");
-    await expectText(statusPage.locator(".status-card").last(), "Unknown");
     await statusPage.unroute(statusSnapshotUrl);
     await statusContext.close();
-    pass("status refresh binds v3 dates to the published manifest and discloses invalid refreshes");
+    pass("status refresh separates archived visits from active deadlines and discloses invalid refreshes");
 
     const { response: corpusJsonResponse, value: corpus } = await fetchJsonResource(
       `${baseUrl}/corpus.json`,

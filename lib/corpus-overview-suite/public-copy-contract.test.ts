@@ -341,15 +341,16 @@ test("the status card never claims one cohort backs every corpus aggregate while
   assert.doesNotMatch(status, /cohort the corpus aggregates use/);
   assert.doesNotMatch(status, /qualify for corpus aggregates/);
 
-  // The card's date is deliberately scoped to the aggregate cohort: an
-  // excluded cohort's refresh must not re-green the aggregates' freshness
-  // badge. That scope is a fact about the date, so it must be stated next to
+  // An excluded cohort's refresh cannot change the archive date.
+  // That scope is a fact about the date, so it must be stated next to
   // the value, and eligible evidence newer than the cohort's must be
   // disclosed from a derived date. An earlier rewrite deleted the one
   // sentence carrying the scope while /directory rendered rows three days
   // newer on the same build, so the disclosure is pinned to the derivation,
   // not just to wording.
-  assert.match(status, /<h3>Latest aggregate-cohort evidence<\/h3>/);
+  assert.match(status, /<h3>Newest eligible visit in this benchmark<\/h3>/);
+  assert.match(status, /This benchmark has no refresh schedule/);
+  assert.match(status, /href="#v3-corpus-status"/);
   assert.doesNotMatch(status, /Latest eligible corpus evidence/);
   assert.match(
     status,
@@ -365,7 +366,8 @@ test("the status card never claims one cohort backs every corpus aggregate while
     /\(entry\) => entryEligibleForCorpusRollups\(entry\) && Number\.isFinite\(Date\.parse\(entry\.scannedAt\)\)/
   );
   assert.match(status, /Date\.parse\(latestEligibleEvidence\) > Date\.parse\(latestAggregateEvidence\)/);
-  assert.match(status, /StatusFreshness timestamp=\{latestAggregateEvidence\}/);
+  assert.match(status, /archiveStatus\(snapshot, now\)/);
+  assert.doesNotMatch(status, /StatusFreshness timestamp=\{latestAggregateEvidence\}|corpusFreshnessCounts\(snapshot\.aggregateSiteDates/);
   assert.match(status, /className="status-value">\{formatUtc\(latestAggregateEvidence\)\}/);
   assert.match(status, /the date above is the newest eligible evidence inside that same\s+cohort/);
   assert.match(
@@ -411,7 +413,7 @@ test("the status card never claims one cohort backs every corpus aggregate while
   );
   assert.ok(
     eligibleEntries.length > 0,
-    "the committed corpus holds no eligible dated evidence; re-review the /status freshness copy before weakening this"
+    "the committed corpus holds no eligible dated evidence; re-review the /status archive copy before weakening this"
   );
   assert.ok(
     overview.aggregateCohort !== null,

@@ -289,11 +289,8 @@ function measurementLineIndex(identity: CorpusCohortIdentity, lines: readonly st
  *   deliberately ignored here: the tuple just changed, that is what an epoch
  *   move is, and population continuity is the one comparison that survives it.
  * - While the current line is empty or its cohorts fail that handoff, the
- *   incumbent keeps publishing and the freshness badge keeps saying STALE.
- *   That is the honest description of an incomplete migration, and it is
- *   temporary by construction: one composition-complete refresh on the
- *   current line clears both. A permanent cross-era veto would instead freeze
- *   the aggregate on a cohort that can never be rescanned.
+ *   incumbent retains the aggregate and its original observation date.
+ *   Newer visits outside that cohort cannot change the benchmark date.
  * - Retired lines in {@link REVIEWED_MEASUREMENT_LINES} keep their handoff
  *   when the line advances. The incumbent is chosen among cohorts on no
  *   reviewed line, then each reviewed line, oldest first, may take over only

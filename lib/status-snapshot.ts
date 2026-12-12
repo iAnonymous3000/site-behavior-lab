@@ -1,7 +1,7 @@
-import { freshnessState, PUBLIC_STATUS_MAX_CORPUS_AGE_MS } from "./public-status";
+import { freshnessState, PUBLIC_STATUS_MAX_CLOCK_SKEW_MS, PUBLIC_STATUS_MAX_CORPUS_AGE_MS } from "./public-status";
 import { sha256BytesHex } from "./sha256";
 import { parseStrictJson } from "./strict-json";
-import { statusMatchesManifestV3, summarizeStatusManifestV3, validV3Corpus, type V3CorpusStatus } from "./status-snapshot-v3";
+import { scanDate, statusMatchesManifestV3, summarizeStatusManifestV3, validV3Corpus, type V3CorpusStatus } from "./status-snapshot-v3";
 export type { V3CorpusStatus } from "./status-snapshot-v3";
 
 export function readStatusManifestV3(bytes: Uint8Array) {
@@ -70,6 +70,25 @@ export function verifyStatusSource(snapshot: StatusSnapshot, revision: unknown, 
   if (!statusMatchesManifestV3(actual, summary)) {
     throw new Error("Status dates disagree with the published v3 manifest");
   }
+}
+
+/** Historical dates must agree with the cohort, but never expire on a refresh timer. */
+export function archiveStatus(
+  snapshot: Pick<StatusSnapshot, "siteCount" | "aggregateSiteDates" | "latestAggregateEvidence" |
+    "latestEligibleEvidence" | "newerEligibleOutsideAggregate">,
+  verifiedNow: number | null
+): "archived" | "unknown" {
+  const { siteCount, aggregateSiteDates, latestAggregateEvidence, latestEligibleEvidence } = snapshot;
+  if (verifiedNow === null || !Number.isFinite(verifiedNow) || !siteCount || aggregateSiteDates.length !== siteCount ||
+      !scanDate(latestEligibleEvidence) || Date.parse(latestEligibleEvidence) > verifiedNow + PUBLIC_STATUS_MAX_CLOCK_SKEW_MS ||
+      !scanDate(latestAggregateEvidence) || latestAggregateEvidence > latestEligibleEvidence ||
+      snapshot.newerEligibleOutsideAggregate !== (latestEligibleEvidence > latestAggregateEvidence)) return "unknown";
+  let newest = "";
+  for (const date of aggregateSiteDates) {
+    if (!scanDate(date)) return "unknown";
+    if (date > newest) newest = date;
+  }
+  return newest === latestAggregateEvidence ? "archived" : "unknown";
 }
 
 /** One newest observation per distinct site in the named population. */
