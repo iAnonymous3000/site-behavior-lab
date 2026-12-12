@@ -11,6 +11,7 @@ const PLACEHOLDER = "__SITE_BEHAVIOR_LAB_BUILD_COMMIT__";
 const MEASUREMENT_PROOF_PLACEHOLDER =
   "__SITE_BEHAVIOR_LAB_VERIFIED_MEASUREMENT_CANDIDATE_PROOF__";
 const DEFAULT_CONFIG_FILENAME = "wrangler.container.jsonc";
+const SCANNER_STAGING_CONFIG = "wrangler.container.staging.jsonc";
 const SAFE_CONFIG_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,239}\.jsonc$/;
 const root = process.cwd();
 
@@ -19,9 +20,17 @@ function parseArgs(argv) {
   let configFilename = DEFAULT_CONFIG_FILENAME;
   let sawConfig = false;
   let publishedEvidence;
+  let secretsFile;
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg === "--secrets-file") {
+      if (secretsFile || !path.isAbsolute(argv[index + 1] ?? "")) {
+        throw new Error("--secrets-file requires one absolute path to a private staging JSON file.");
+      }
+      secretsFile = argv[++index];
+      continue;
+    }
     if (arg === "--published-evidence") {
       if (publishedEvidence || !argv[index + 1] || argv[index + 1].startsWith("--")) {
         throw new Error("--published-evidence requires exactly one receipt path");
@@ -51,7 +60,13 @@ function parseArgs(argv) {
   if (publishedEvidence && configFilename !== DEFAULT_CONFIG_FILENAME) {
     throw new Error("Published production image evidence cannot deploy a staging configuration");
   }
-  return { check, configFilename, publishedEvidence };
+  if (secretsFile && configFilename !== SCANNER_STAGING_CONFIG) {
+    throw new Error("Only the staging scanner accepts --secrets-file.");
+  }
+  if (!check && configFilename === SCANNER_STAGING_CONFIG && !secretsFile) {
+    throw new Error("The staging scanner requires --secrets-file on every deployment.");
+  }
+  return { check, configFilename, publishedEvidence, secretsFile };
 }
 
 function validateConfigFilename(filename) {
@@ -104,7 +119,7 @@ function resolveBuildCommit({ requireClean }) {
 }
 
 async function main() {
-  const { check, configFilename, publishedEvidence } = parseArgs(process.argv.slice(2));
+  const { check, configFilename, publishedEvidence, secretsFile } = parseArgs(process.argv.slice(2));
   const sourcePath = path.join(root, configFilename);
   const generatedPath = path.join(root, `wrangler.container.generated.${process.pid}.jsonc`);
   const sourceInfo = await lstat(sourcePath);
@@ -155,6 +170,7 @@ async function main() {
     );
   }
 
+  let created = false;
   try {
     let generatedSource = source.replace(PLACEHOLDER, commit)
       .replace(MEASUREMENT_PROOF_PLACEHOLDER, measurementCandidateProof);
@@ -170,11 +186,22 @@ async function main() {
       delete parsed.config.containers[0].image_vars;
       generatedSource = `${JSON.stringify(parsed.config, null, 2)}\n`;
     }
+    // Pin the receiving Worker and account before loading any staging secrets.
+    let staging;
+    if (secretsFile) {
+      const { parseConfigFileTextToJson } = await import("@typescript/typescript6");
+      const { prepareStagingScanner } = await import("./staging-scanner-secrets.mjs");
+      const parsed = parseConfigFileTextToJson(sourcePath, generatedSource);
+      if (parsed.error) throw new Error("Invalid scanner staging configuration.");
+      staging = await prepareStagingScanner(parsed.config, secretsFile);
+      generatedSource = JSON.stringify({ ...parsed.config, account_id: ACCOUNT_ID }, null, 2);
+    }
     await writeFile(
       generatedPath,
       generatedSource,
-      { encoding: "utf8", mode: 0o600 }
+      { encoding: "utf8", mode: 0o600, flag: "wx" }
     );
+    created = true;
     if (check) {
       const generated = await readFile(generatedPath, "utf8");
       if (publishedImage) {
@@ -204,7 +231,12 @@ async function main() {
         ? `Deploying container build for ${commit}.`
         : `Deploying ${configFilename} for container build ${commit}.`
     );
-    const result = spawnSync(process.execPath, [path.join(root, "node_modules", "wrangler", "bin", "wrangler.js"), "deploy", "-c", generatedPath], {
+    const wrangler = path.join(root, "node_modules", "wrangler", "bin", "wrangler.js");
+    if (staging) {
+      await staging.deployAndVerify(wrangler, generatedPath);
+      return;
+    }
+    const result = spawnSync(process.execPath, [wrangler, "deploy", "-c", generatedPath], {
       cwd: root,
       env: process.env,
       stdio: "inherit"
@@ -212,7 +244,7 @@ async function main() {
     if (result.error) throw result.error;
     if (result.status !== 0) process.exitCode = result.status ?? 1;
   } finally {
-    await rm(generatedPath, { force: true });
+    if (created) await rm(generatedPath, { force: true });
   }
 }
 

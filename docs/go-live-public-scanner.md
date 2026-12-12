@@ -178,8 +178,8 @@ fail-closed and deliberately separate from production:
   its SQLite state is separate from production.
 - The config selects the dedicated `site-behavior-lab-reports-staging` bucket,
   disables unauthenticated scans, and enables durable jobs plus the staging-only
-  replay hook. Do not deploy it until every isolated resource and secret below
-  exists.
+  replay hook. Prepare the isolated storage, DNS record and private secrets
+  file before deploying.
 
 Before the first Cloudflare mutation, pin the reviewed source revision, require
 a completely clean worktree (including staged and untracked files), and verify
@@ -255,7 +255,33 @@ in any account zone. Check that the scanner writer name below is unused.
 Budget for both builds and all retained objects. The sealed manifest allows
 at most 180 R2 keys and 20 DNS records across both staging names in 48 KiB.
 
-Provision the bucket and immediately add a one-day whole-bucket lifecycle.
+Create the bucket. Use the independent R2 reader to verify the account,
+name, default jurisdiction, creation time and empty object list against
+this session before replacing the new bucket's lifecycle rules. Stop if
+creation fails, the identity is uncertain or Wrangler warns about a Data Catalog.
+
+```bash
+set -euo pipefail
+npx wrangler r2 bucket create site-behavior-lab-reports-staging \
+  -c wrangler.container.staging.jsonc
+```
+
+Apply the [one-day whole-bucket policy](../scripts/staging-scanner-r2-lifecycle.json)
+immediately after confirming the new bucket. The teardown adapter requires
+exactly one rule with an explicit empty prefix.
+
+```bash
+npx wrangler r2 bucket lifecycle set site-behavior-lab-reports-staging \
+  --file scripts/staging-scanner-r2-lifecycle.json -c wrangler.container.staging.jsonc
+npx wrangler r2 bucket lifecycle list site-behavior-lab-reports-staging \
+  -c wrangler.container.staging.jsonc
+```
+
+Before issuing the writer credential, verify the provider's lifecycle GET
+response against the policy. Both object expiry and multipart abort must
+cover the whole bucket at 86,400 seconds. An omitted `storageClassTransitions`
+is equivalent to an empty array. Stop on any other difference.
+
 Create a dedicated R2 **account** token named
 `durable-replay-staging-only-authority`. Verify its single allow policy grants
 only **Workers R2 Storage Bucket Item Write**
@@ -264,57 +290,29 @@ only **Workers R2 Storage Bucket Item Write**
 activation receipt. Use that token's access key and secret for the staging
 Worker. Never reuse production credentials.
 
-The internal, scan, and fault tokens must each be 32-4096
-characters, distinct from their production counterparts, and distinct from one
-another; generate the durable encryption key in the exact 32-byte base64url
-format shown above. The account-scoped R2 endpoint is configuration rather than
-an isolation boundary and may be the same endpoint used by production:
+Prepare one private JSON file outside both checkouts. Set
+`STAGING_SECRETS_FILE` to its absolute path. Use a regular file you own,
+mode `0600`, with no links and a `.json` extension. Keep it under 32 KiB.
+Use exactly the seven string keys in
+[`secrets.required`](../wrangler.container.staging.jsonc).
 
-```bash
-npx wrangler r2 bucket create site-behavior-lab-reports-staging \
-  -c wrangler.container.staging.jsonc
-npx wrangler r2 bucket lifecycle add site-behavior-lab-reports-staging \
-  durable-replay-staging-cleanup --expire-days 1 --abort-multipart-days 1 \
-  --force -c wrangler.container.staging.jsonc
-npx wrangler r2 bucket lifecycle list site-behavior-lab-reports-staging \
-  -c wrangler.container.staging.jsonc
+- Generate fresh scan, internal and fault tokens of 32–4096 printable ASCII
+  characters each, without whitespace. Use independent random values for
+  all credentials. Generate the durable jobs key from 32 random bytes and
+  encode it as unpadded base64url.
+- Use `https://<account-id>.r2.cloudflarestorage.com` for the reviewed
+  account. Supply the 32-character access key ID and 64-character secret
+  access key from the isolated writer, both in lowercase hexadecimal.
 
-npx wrangler secret put SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN \
-  -c wrangler.container.staging.jsonc
-npx wrangler secret put SITE_BEHAVIOR_LAB_DURABLE_JOBS_KEY \
-  -c wrangler.container.staging.jsonc
-npx wrangler secret put SITE_BEHAVIOR_LAB_DURABLE_JOBS_INTERNAL_TOKEN \
-  -c wrangler.container.staging.jsonc
-npx wrangler secret put SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULT_TOKEN \
-  -c wrangler.container.staging.jsonc
-npx wrangler secret put SITE_BEHAVIOR_LAB_R2_ENDPOINT \
-  -c wrangler.container.staging.jsonc
-npx wrangler secret put SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID \
-  -c wrangler.container.staging.jsonc
-npx wrangler secret put SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY \
-  -c wrangler.container.staging.jsonc
-
-STAGING_SECRET_LIST="$(mktemp)"
-npx wrangler secret list --format json -c wrangler.container.staging.jsonc \
-  > "$STAGING_SECRET_LIST"
-jq -e \
-  '[.[].name] | sort == [
-    "SITE_BEHAVIOR_LAB_DURABLE_JOBS_INTERNAL_TOKEN",
-    "SITE_BEHAVIOR_LAB_DURABLE_JOBS_KEY",
-    "SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULT_TOKEN",
-    "SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID",
-    "SITE_BEHAVIOR_LAB_R2_ENDPOINT",
-    "SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY",
-    "SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN"
-  ]' "$STAGING_SECRET_LIST" > /dev/null
-```
-
-`wrangler.container.staging.jsonc` declares all seven names under
-`secrets.required` for tooling and local warnings. The explicit name-only
-remote readback above is the deployment gate: it catches a partial secret-put
-sequence without exposing values. Verify the
-lifecycle readback covers the whole bucket, expires objects after one day, and
-aborts incomplete multipart uploads after one day before submitting a scan.
+Do not run `wrangler secret put` against an absent scanner. It can create
+an empty Worker without the Durable Object namespace required for cleanup.
+The deployer passes the seven bindings together with the Worker code using
+[Wrangler’s deploy option](https://developers.cloudflare.com/workers/wrangler/commands/workers/#deploy).
+Use the same file for both builds. Store it only for this session and remove
+it when the comparison and cleanup are complete.
+Provide the scoped deployer token through `CLOUDFLARE_API_TOKEN` in the
+private operator process. The wrapper pins the account, ignores project
+dotenv files and excludes Worker name and API endpoint overrides.
 
 Immediately before the first deployment, repeat the collision checks for the
 hostname and routes. Create **one proxied AAAA** record for
@@ -333,11 +331,15 @@ deploy. Run this sequence once per clean checkout.
 ```bash
 test "$(git rev-parse HEAD)" = "$DURABLE_REPLAY_EXPECTED_SHA"
 test -z "$(git status --porcelain --untracked-files=all)"
-npm run cf:container:staging:verify
-npm run cf:container:staging:deploy
+npm run cf:container:staging:verify -- --secrets-file "${STAGING_SECRETS_FILE:?}"
+npm run cf:container:staging:deploy -- --secrets-file "$STAGING_SECRETS_FILE"
 ```
 
-After each deployment, complete these checks before submitting scans.
+The deployer reads back the binding names and types after each upload.
+Require exactly seven `secret_text` bindings. This check cannot confirm
+their values. On failure, reconcile provider state and begin same-session
+cleanup. After each successful deployment, complete these checks before
+submitting scans.
 
 1. Verify the single route, its zone, script and proxied DNS record again.
    Keep the route ID with the private activation record. Confirm there is no

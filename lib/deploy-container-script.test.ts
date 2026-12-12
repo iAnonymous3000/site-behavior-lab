@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import {
+  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -8,18 +10,22 @@ import { initFixtureRepo, runFixtureGit } from "./git-fixture";
 import ts from "@typescript/typescript6";
 
 const ROOT = process.cwd();
-const FIXTURE_ROOT = mkdtempSync(path.join(tmpdir(), "site-behavior-lab-container-deploy-"));
+const SANDBOX = mkdtempSync(path.join(tmpdir(), "site-behavior-lab-container-deploy-"));
+const FIXTURE_ROOT = path.join(SANDBOX, "checkout");
 const SCRIPT = path.join(FIXTURE_ROOT, "scripts/deploy-container.mjs");
 const MEASUREMENT_PROOF_SCRIPT = path.join(
   FIXTURE_ROOT,
   "scripts/measurement-candidate-build-proof.mjs"
 );
 
-after(() => rmSync(FIXTURE_ROOT, { recursive: true, force: true }));
+after(() => rmSync(SANDBOX, { recursive: true, force: true }));
 mkdirSync(path.dirname(SCRIPT), { recursive: true });
+mkdirSync(path.join(FIXTURE_ROOT, "lib"));
+copyFileSync(path.join(ROOT, "lib/strict-json.ts"), path.join(FIXTURE_ROOT, "lib/strict-json.ts"));
 copyFileSync(path.join(ROOT, "scripts/deploy-container.mjs"), SCRIPT);
-copyFileSync(path.join(ROOT, "scripts/published-container-lib.mjs"), path.join(FIXTURE_ROOT, "scripts/published-container-lib.mjs"));
-for (const file of ["production-ci-lib.mjs", "verify-required-ci-jobs.mjs"]) {
+for (const file of [
+  "published-container-lib.mjs", "production-ci-lib.mjs", "verify-required-ci-jobs.mjs", "staging-scanner-secrets.mjs"
+]) {
   copyFileSync(path.join(ROOT, "scripts", file), path.join(FIXTURE_ROOT, "scripts", file));
 }
 copyFileSync(
@@ -33,6 +39,41 @@ for (const config of [
 ]) {
   copyFileSync(path.join(ROOT, config), path.join(FIXTURE_ROOT, config));
 }
+copyFileSync(path.join(FIXTURE_ROOT, "wrangler.container.staging.jsonc"), path.join(FIXTURE_ROOT, "other.jsonc"));
+// Commit a fake client in the fixture so even the live deploy path stays offline.
+const fakeWrangler = path.join(FIXTURE_ROOT, "node_modules/wrangler/bin/wrangler.js");
+mkdirSync(path.dirname(fakeWrangler), { recursive: true });
+symlinkSync(path.join(ROOT, "node_modules/@typescript"), path.join(FIXTURE_ROOT, "node_modules/@typescript"), "dir");
+writeFileSync(fakeWrangler, `
+const fs = require("node:fs");
+const assert = require("node:assert/strict");
+const args = process.argv.slice(2);
+const option = (...names) => args[args.findIndex(arg => names.includes(arg)) + 1];
+const config = option("-c", "--config");
+fs.appendFileSync("../calls", JSON.stringify(args) + "\\n");
+const source = fs.readFileSync(config, "utf8");
+const secrets = JSON.parse(fs.readFileSync("../scanner.json", "utf8"));
+const { failure, bindings } = JSON.parse(fs.readFileSync("../response.json", "utf8"));
+assert.equal(JSON.parse(source).account_id, process.env.CLOUDFLARE_ACCOUNT_ID);
+assert.equal(fs.readFileSync(option("--env-file"), "utf8"), "");
+assert.equal(process.env.WRANGLER_CI_OVERRIDE_NAME, undefined);
+assert.equal(process.env.CLOUDFLARE_API_BASE_URL, undefined);
+assert.equal(process.env.STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN, undefined);
+assert.equal(secrets.SITE_BEHAVIOR_LAB_R2_ENDPOINT, "https://" + process.env.CLOUDFLARE_ACCOUNT_ID + ".r2.cloudflarestorage.com");
+for (const value of Object.values(secrets)) assert.ok(!source.includes(value));
+if (args[0] === failure) {
+  console.error(secrets.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN);
+  process.exit(1);
+}
+if (args[0] === "deploy") {
+  assert.equal(fs.statSync(option("--secrets-file")).mode & 0o777, 0o600);
+  assert.deepEqual(JSON.parse(fs.readFileSync(option("--secrets-file"), "utf8")), secrets);
+} else {
+  assert.deepEqual(args.slice(0, 2), ["secret", "list"]);
+  assert.equal(option("--format"), "json");
+  console.log(JSON.stringify(bindings));
+}
+`);
 initFixtureRepo(FIXTURE_ROOT, {
   name: "Container deploy test",
   email: "container-deploy-test@sitebehavior.invalid"
@@ -45,7 +86,11 @@ function run(args: string[]) {
   return spawnSync(process.execPath, [SCRIPT, ...args], {
     cwd: FIXTURE_ROOT,
     encoding: "utf8",
-    env: { ...process.env, WORKERS_CI_COMMIT_SHA: COMMIT }
+    env: {
+      ...process.env, WORKERS_CI_COMMIT_SHA: COMMIT, WRANGLER_CI_OVERRIDE_NAME: "wrong-worker",
+      CLOUDFLARE_API_TOKEN: "fixture-deployer", CLOUDFLARE_API_BASE_URL: "https://wrong.invalid",
+      STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN: "fixture"
+    }
   });
 }
 
@@ -69,6 +114,106 @@ test("container deploy check accepts a safe repo-root staging config", () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, new RegExp(`wrangler\\.container\\.staging\\.jsonc pins ${COMMIT}`));
   assert.deepEqual(generatedConfigs(), []);
+});
+
+const scanner = ["--config", "wrangler.container.staging.jsonc"];
+const privateFile = path.join(SANDBOX, "scanner.json");
+const secretArgs = ["--secrets-file", privateFile];
+const secrets = {
+  SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN: "scan".repeat(10),
+  SITE_BEHAVIOR_LAB_DURABLE_JOBS_KEY: Buffer.alloc(32, 7).toString("base64url"),
+  SITE_BEHAVIOR_LAB_DURABLE_JOBS_INTERNAL_TOKEN: "internal".repeat(5),
+  SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULT_TOKEN: "fault".repeat(8),
+  SITE_BEHAVIOR_LAB_R2_ENDPOINT: "https://dea2502fea1fef952043925374196ae9.r2.cloudflarestorage.com",
+  SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID: "ab".repeat(16),
+  SITE_BEHAVIOR_LAB_R2_SECRET_ACCESS_KEY: "cd".repeat(32)
+};
+const bindings = Object.keys(secrets).reverse().map(name => ({ name, type: "secret_text" }));
+const calls = path.join(SANDBOX, "calls");
+writeFileSync(privateFile, JSON.stringify(secrets), { mode: 0o600 });
+
+function runScanner(args: string[], success: boolean, response = { bindings, failure: "" }) {
+  writeFileSync(calls, "", { mode: 0o600 });
+  writeFileSync(path.join(SANDBOX, "response.json"), JSON.stringify(response));
+  const result = run(args);
+  const log = readFileSync(calls, "utf8");
+  for (const value of Object.values(secrets)) {
+    assert.ok(!(result.stdout + result.stderr + log).includes(value), "credential in output or arguments");
+  }
+  assert.equal(result.status === 0, success, result.stderr);
+  assert.deepEqual(generatedConfigs(), []);
+  const commands = log.trim() ? log.trim().split("\n").map(line => JSON.parse(line) as string[]) : [];
+  for (const command of commands) {
+    if (command.includes("--secrets-file")) {
+      const snapshot = command[command.indexOf("--secrets-file") + 1];
+      assert.notEqual(snapshot, privateFile);
+      assert.equal(existsSync(path.dirname(snapshot)), false, "private snapshot directory left behind");
+    }
+  }
+  return commands;
+}
+
+test("only scanner staging accepts a secrets file and its check never contacts Wrangler", () => {
+  assert.deepEqual(runScanner([...scanner, "--check", ...secretArgs], true), []);
+  for (const args of [
+    scanner, [...scanner, ...secretArgs, ...secretArgs], ["--check", ...secretArgs],
+    ["--config", "other.jsonc", "--check", ...secretArgs],
+    ["--config", "wrangler.container.watch-staging.jsonc", "--check", ...secretArgs]
+  ]) assert.deepEqual(runScanner(args, false), []);
+  const selected = path.join(FIXTURE_ROOT, scanner[1]);
+  const original = readFileSync(selected);
+  try {
+    copyFileSync(path.join(FIXTURE_ROOT, "wrangler.container.jsonc"), selected);
+    assert.deepEqual(runScanner([...scanner, "--check", ...secretArgs], false), []);
+  } finally {
+    writeFileSync(selected, original);
+  }
+});
+
+test("scanner refuses unsafe files and ambiguous or invalid secrets before deployment", () => {
+  const alias = path.join(SANDBOX, "alias.json");
+  symlinkSync(privateFile, alias);
+  const invalid = (file: string) => assert.deepEqual(runScanner([...scanner, "--check", "--secrets-file", file], false), []);
+  invalid(alias);
+  invalid(path.relative(FIXTURE_ROOT, privateFile));
+  chmodSync(privateFile, 0o644);
+  invalid(privateFile);
+  chmodSync(privateFile, 0o600);
+  const inside = path.join(FIXTURE_ROOT, "private.json");
+  copyFileSync(privateFile, inside);
+  try {
+    invalid(inside);
+    for (const data of [
+      JSON.stringify({ ...secrets, EXTRA: "unexpected" }),
+      JSON.stringify({ ...secrets, SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID: undefined }),
+      JSON.stringify({ ...secrets, SITE_BEHAVIOR_LAB_R2_ENDPOINT: "https://wrong.invalid" }),
+      JSON.stringify({ ...secrets, SITE_BEHAVIOR_LAB_DURABLE_JOBS_KEY: "not-base64url" }),
+      JSON.stringify({ ...secrets, SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN: secrets.SITE_BEHAVIOR_LAB_DURABLE_JOBS_INTERNAL_TOKEN }),
+      JSON.stringify({ ...secrets, SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN: "x".repeat(31) }),
+      '{"SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN":"ignored",' + JSON.stringify(secrets).slice(1)
+    ]) {
+      writeFileSync(privateFile, data);
+      invalid(privateFile);
+    }
+  } finally {
+    rmSync(inside);
+    writeFileSync(privateFile, JSON.stringify(secrets));
+  }
+});
+
+test("scanner deploys with all seven secrets and reads back the same generated configuration", () => {
+  const args = [...scanner, ...secretArgs];
+  const commands = runScanner(args, true);
+  assert.deepEqual(commands.map(command => command[0]), ["deploy", "secret"]);
+  const configs = commands.map(command => command.find(arg => arg.endsWith(".jsonc")));
+  assert.match(configs[0] ?? "", /wrangler\.container\.generated\.\d+\.jsonc$/);
+  assert.equal(configs[1], configs[0]);
+  assert.equal(runScanner(args, false, { bindings, failure: "deploy" }).length, 1);
+  assert.equal(runScanner(args, false, { bindings, failure: "secret" }).length, 2);
+  for (const bad of [
+    bindings.slice(1), [...bindings, bindings[0]], [...bindings, { name: "EXTRA", type: "secret_text" }],
+    [{ ...bindings[0], type: "plain_text" }, ...bindings.slice(1)]
+  ]) assert.equal(runScanner(args, false, { bindings: bad, failure: "" }).length, 2);
 });
 
 test("container deploy check accepts the isolated watch-staging config", () => {

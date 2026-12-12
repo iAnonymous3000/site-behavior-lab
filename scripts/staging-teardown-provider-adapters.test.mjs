@@ -1376,6 +1376,14 @@ test("target projection ordering uses deterministic code units for non-ASCII R2 
   );
 });
 
+test("the scanner provisioning policy installs the exact lifecycle required for teardown", () => {
+  const policy = JSON.parse(readFileSync("scripts/staging-scanner-r2-lifecycle.json", "utf8"));
+  assert.deepEqual(policy, { rules: stagingLifecycleRules() });
+  const target = targetManifest();
+  target.cloudflare.buckets[0].expectedLifecycleRules = policy.rules;
+  validateStagingTeardownTargetManifest(target, COMMIT);
+});
+
 test("target manifests reject duplicate keys, excessive depth, Unicode byte overflow, and production policy", () => {
   const valid = targetManifest();
   assert.equal(validateStagingTeardownTargetManifest(valid, COMMIT), valid);

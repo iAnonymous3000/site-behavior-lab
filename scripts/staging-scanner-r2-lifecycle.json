@@ -1,0 +1,16 @@
+{
+  "rules": [
+    {
+      "id": "durable-replay-staging-cleanup",
+      "conditions": { "prefix": "" },
+      "enabled": true,
+      "abortMultipartUploadsTransition": {
+        "condition": { "maxAge": 86400, "type": "Age" }
+      },
+      "deleteObjectsTransition": {
+        "condition": { "maxAge": 86400, "type": "Age" }
+      },
+      "storageClassTransitions": []
+    }
+  ]
+}
