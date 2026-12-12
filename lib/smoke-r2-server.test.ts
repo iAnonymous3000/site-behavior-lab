@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { createS3R2BlobStoreV3 } from "./v3/storage/blob-store";
 
 type SmokeR2Server = {
   host: string;
@@ -53,6 +54,41 @@ test("Docker smoke R2 endpoint supports conditional writes, list, metadata readb
 
     assert.equal((await fetch(objectUrl, { method: "DELETE" })).status, 204);
     assert.equal((await fetch(objectUrl)).status, 404);
+  } finally {
+    await server.close();
+  }
+});
+
+test("v3 R2 writes keep their byte length when a server route forwards the signed body as a stream", async () => {
+  const { startSmokeR2Server } = await helpers;
+  const server = await startSmokeR2Server({ bucket: "smoke-bucket" });
+  const endpoint = `http://${server.host}:${server.port}`;
+  // Next rebuilds Request inputs from their streams and explicit headers.
+  // A plain fetch of the original Request can infer a length and hide this bug.
+  const forward: typeof fetch = async (input, init) => {
+    assert.ok(input instanceof Request);
+    const { method, headers, body } = input;
+    const options = { method, headers, body, signal: init?.signal, duplex: "half" };
+    return fetch(input.url, options);
+  };
+  try {
+    const json = JSON.stringify({ title: "café 東京" });
+    const missing = new Request(`${endpoint}/smoke-bucket/missing.json`, { method: "PUT", body: json });
+    assert.equal((await forward(missing)).status, 411);
+    assert.deepEqual(server.snapshot(), []);
+
+    const store = createS3R2BlobStoreV3({
+      endpoint,
+      bucket: "smoke-bucket",
+      accessKeyId: "test",
+      secretAccessKey: "test",
+      fetchImpl: forward
+    });
+    await store.putJson("report.json", json);
+    assert.equal(await store.getJson("report.json"), json);
+    const pdf = new Uint8Array([0, 37, 80, 68, 70, 255, 0]).subarray(1, 6);
+    await store.putBinary("report.pdf", pdf, "application/pdf");
+    assert.deepEqual(await store.getBinary("report.pdf"), pdf);
   } finally {
     await server.close();
   }

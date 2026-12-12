@@ -84,6 +84,12 @@ async function handleRequest({ request, response, bucket, objects }) {
       return;
     }
     const body = await readBody(request);
+    // A buffered test server would otherwise accept chunked uploads that
+    // the production R2 endpoint can reject with Length Required.
+    if (request.headers["content-length"] !== String(body.byteLength)) {
+      writeXmlError(response, 411, "MissingContentLength");
+      return;
+    }
     const headers = {};
     for (const [name, value] of Object.entries(request.headers)) {
       if (name.startsWith("x-amz-meta-") && typeof value === "string") headers[name] = value;

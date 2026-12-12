@@ -370,6 +370,11 @@ export function createS3R2BlobStoreV3(config: {
     init: { method: string; headers?: Record<string, string>; body?: string | Uint8Array },
     successMaxBytes: number
   ): Promise<{ status: number; ok: boolean; bytes: Uint8Array }> {
+    // Next rebuilds signed Requests from body streams, losing the inferred
+    // length. R2 can reject those chunked PUTs with HTTP 411.
+    const headers = init.body === undefined
+      ? init.headers
+      : { ...init.headers, "content-length": String(Buffer.byteLength(init.body)) };
     let lastError: unknown = null;
     for (let attempt = 0; attempt <= R2_RETRY_DELAYS_MS.length; attempt += 1) {
       const controller = new AbortController();
@@ -377,7 +382,7 @@ export function createS3R2BlobStoreV3(config: {
       try {
         const reqInit: RequestInit = {
           method: init.method,
-          ...(init.headers ? { headers: init.headers } : {}),
+          headers,
           ...(init.body !== undefined ? { body: typeof init.body === "string" ? init.body : Buffer.from(init.body) } : {}),
           signal: controller.signal
         };
