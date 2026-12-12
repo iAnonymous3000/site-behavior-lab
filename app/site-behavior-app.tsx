@@ -470,6 +470,7 @@ export function SiteBehaviorApp({
               localOnly={!activeV3Permalink}
               originalFile={activeV3OriginalFile}
               report={activeV3Report}
+              expiresAt={liveV3Result?.expiresAt}
             />
           </Suspense>
         )}

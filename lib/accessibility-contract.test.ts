@@ -771,24 +771,27 @@ test("the share retention a reader is told comes from the store's own defaults",
     /import \{ DEFAULT_REPORT_MAX_AGE_DAYS, DEFAULT_REPORT_MAX_COUNT \} from "\.\/report-share-retention";/
   );
   assert.doesNotMatch(source("lib/report-store.ts"), /const DEFAULT_REPORT_MAX_(?:AGE_DAYS|COUNT)\b/);
-  // Both pages say "on the reference deployment", which holds only while its
-  // configuration leaves both defaults in force.
+  assert.match(source("lib/v3/share-retention.ts"), /^export const DEFAULT_V3_REPORT_MAX_AGE_DAYS = 7;$/m);
+  // The public scanner retains the defaults for both stores.
   assert.doesNotMatch(
     source("wrangler.container.jsonc"),
-    /SITE_BEHAVIOR_LAB_REPORT_MAX_(?:AGE_DAYS|COUNT)/,
+    /SITE_BEHAVIOR_LAB_(?:V3_)?REPORT_MAX_(?:AGE_DAYS|COUNT)/,
     "the reference deployment overrides a retention default the pages state"
   );
   for (const [file, sentences] of [
     [
       "app/not-found.tsx",
       [
-        /Shared links to live v3 scan reports expire after \{DEFAULT_REPORT_MAX_AGE_DAYS\} days on the reference\s+deployment \(with no share-count cap\); legacy v1\/v2 report shares could also be pruned once\{" "\}\s+\{DEFAULT_REPORT_MAX_COUNT\} newer shares were saved\./
+        /Shared links to live v3 scan reports expire after \{DEFAULT_V3_REPORT_MAX_AGE_DAYS\} days on the public\s+scanner\./,
+        /A self-hosted scanner can set a shorter lifetime\./,
+        /Legacy v1\/v2 report shares could also be pruned once\{" "\}\s+\{DEFAULT_REPORT_MAX_COUNT\} newer shares were saved\./
       ]
     ],
     [
       "app/privacy/page.tsx",
       [
-        /Live v3 share reports <strong>expire after \{DEFAULT_REPORT_MAX_AGE_DAYS\} days<\/strong> \(fixed in the v3\s+store, with no share-count cap\)\./,
+        /On the public scanner, live v3 share reports <strong>expire after \{DEFAULT_V3_REPORT_MAX_AGE_DAYS\} days<\/strong>\.\s+There is no share-count cap\./,
+        /refuse new saves\s+at a capacity limit\. Each link keeps its original deadline/,
         /After expiry the scanner stops serving the report\. Cleanup of stored\s+copies and cached PDFs can happen later\./,
         /keeps only the newest\{" "\}\s+\{DEFAULT_REPORT_MAX_COUNT\} shares, never pruning a share less than\{" "\}\s+\{REFERENCE_REPORT_MIN_SURVIVAL_MINUTES\} minutes old so a burst of saves can briefly hold more than\{" "\}\s+\{DEFAULT_REPORT_MAX_COUNT\}\./
       ]
@@ -797,9 +800,10 @@ test("the share retention a reader is told comes from the store's own defaults",
     const contents = source(file);
     assert.match(
       contents,
-      /import \{ DEFAULT_REPORT_MAX_AGE_DAYS, DEFAULT_REPORT_MAX_COUNT(?:, REFERENCE_REPORT_MIN_SURVIVAL_MINUTES)? \} from "@\/lib\/report-share-retention";/,
+      /import \{ DEFAULT_REPORT_MAX_COUNT(?:, REFERENCE_REPORT_MIN_SURVIVAL_MINUTES)? \} from "@\/lib\/report-share-retention";/,
       file
     );
+    assert.match(contents, /import \{ DEFAULT_V3_REPORT_MAX_AGE_DAYS \} from "@\/lib\/v3\/share-retention";/, file);
     for (const sentence of sentences) assert.match(contents, sentence, file);
     assert.doesNotMatch(contents, /expire after about (?:<[^>]+>)?\d+ days/, `${file} states the share retention by hand`);
     assert.doesNotMatch(contents, /newest \d[\d,]* shares|once \d[\d,]* newer shares/, `${file} states the share count by hand`);

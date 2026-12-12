@@ -322,15 +322,15 @@ const METHODOLOGY_FACTS: {
     { statement: /\bat most 220\s+characters\b/, file: "lib/v3/redaction.ts", text: "quote: redactProseString(c.quote, 220, sentinels)", label: "policy quote limit" },
     { statement: /\b128 random bits\b/, file: SCANNER_FILE, text: "const reportId = `${ymd}-${randomBytes(16).toString(\"hex\")}`;", label: "report id entropy" },
     {
-      statement: /\bexpires seven days after the scan\b/,
-      file: "lib/v3/storage/blob-store.ts",
-      text: "export const V3_REPORT_RETENTION_MS = 7 * 86_400_000;",
-      label: "report expiry period"
+      statement: /\bexpires seven days after the report is saved\b/,
+      file: "lib/v3/share-retention.ts",
+      text: "export const DEFAULT_V3_REPORT_MAX_AGE_DAYS = 7;",
+      label: "default report expiry period"
     },
     {
-      statement: /\bexpires seven days after the scan\b/,
+      statement: /\bexpires seven days after the report is saved\b/,
       file: "app/api/v3/scan/route.ts",
-      text: "new Date(Date.now() + V3_REPORT_RETENTION_MS).toISOString()",
+      text: "new Date(Date.now() + policy.maxAgeDays * 86_400_000).toISOString()",
       label: "report expiry the scan route sets"
     },
     { statement: /\bthree at a time\b/, file: SCANNER_FILE, text: "const MAX_CONCURRENT_ARMS_PER_SCAN = 3;", label: "visit concurrency" },

@@ -1,0 +1,331 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import test, { type TestContext } from "node:test";
+import type { ReactElement } from "react";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { loadTsxModule, renderTsxElement } from "./v3-test-render";
+import {
+  getV3RuntimeContext,
+  loadServableReportV3,
+  openLocalV3RuntimeContext,
+  persistFreshReportV3,
+  reportResponseCacheControlV3,
+  resetV3RuntimeContextForTests,
+  type V3RuntimeContext
+} from "./v3/runtime/store-context";
+import { resolveV3SharePolicy, V3ShareCapacityError } from "./v3/share-retention";
+import {
+  expiringRetentionBlobKeyV3,
+  legacyPdfBlobKeyV3,
+  reportBlobKeyV3,
+  reportPdfBlobKeyV3
+} from "./v3/storage/blob-store";
+import { D1ReportIndexStoreV3, type SqlExecutorV3 } from "./v3/storage/report-index";
+
+const age = "SITE_BEHAVIOR_LAB_V3_REPORT_MAX_AGE_DAYS";
+const count = "SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT";
+const start = Date.parse("2026-12-12T12:15:00.000Z");
+const day = 86_400_000;
+const deadline = new Date(start + day).toISOString();
+
+function report(n: number) {
+  return makeSyntheticReportV3({
+    reportId: `20261212-${n.toString(16).padStart(32, "0")}`,
+    scannedAt: new Date(start).toISOString()
+  });
+}
+
+async function tempEnv(t: TestContext): Promise<NodeJS.ProcessEnv> {
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const dir = await mkdtemp(path.join(tmpdir(), "v3-retention-"));
+  t.after(async () => {
+    await resetV3RuntimeContextForTests();
+    await rm(dir, { recursive: true, force: true });
+  });
+  return { SITE_BEHAVIOR_LAB_V3_DATA_DIR: dir, SITE_BEHAVIOR_LAB_V3_SEED_DIR: "none" };
+}
+
+test("v3 retention validates settings independently of the legacy policy and rejects a local cap over shared R2", () => {
+  assert.deepEqual(resolveV3SharePolicy({ SITE_BEHAVIOR_LAB_REPORT_MAX_AGE_DAYS: "2" }, "sqlite"),
+    { maxAgeDays: 7, maxCount: null });
+  for (const bad of ["0", "-1", "1.2", "1e2", "2days", "9007199254740992"]) {
+    assert.equal(resolveV3SharePolicy({ [age]: bad }, "sqlite"), null);
+    assert.equal(resolveV3SharePolicy({ [count]: bad }, "sqlite"), null);
+  }
+  assert.equal(resolveV3SharePolicy({ [age]: "8" }, "sqlite"), null);
+  for (const backend of ["r2", ""]) {
+    const r2 = { SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND: backend, SITE_BEHAVIOR_LAB_R2_ENDPOINT: "https://example.test" };
+    assert.deepEqual(resolveV3SharePolicy(r2, "sqlite"), { maxAgeDays: 7, maxCount: null });
+    assert.equal(resolveV3SharePolicy({ ...r2, [count]: "1" }, "sqlite"), null);
+    assert.deepEqual(resolveV3SharePolicy({ ...r2, [count]: "1", [age]: "1" }, "d1-http"), { maxAgeDays: 1, maxCount: 1 });
+  }
+});
+
+test("the scan route returns a durable deadline, refuses saves before another visit and honors existing links after restart", async (t) => {
+  const env = await tempEnv(t);
+  const ctx = await getV3RuntimeContext({ ...env, [age]: "1", [count]: "1" });
+  let visits = 0;
+  const route = loadTsxModule<{ POST(req: Request): Promise<Response> }>("app/api/v3/scan/route.ts", {
+    "@/lib/access-control": { assertScanAccess() {} },
+    "@/lib/scan-limits": {
+      MAX_BODY_BYTES: 1024,
+      clientKeyFromRequest: () => "test",
+      assertRateLimit() {},
+      acquireScanSlot: async () => () => {}
+    },
+    "@/lib/v3/runtime/worker-dispatch": {
+      dispatchScanV3: async () => ({ report: report(++visits), backend: "cloudflare-default" })
+    },
+    "@/lib/v3/runtime/store-context": {
+      getV3RuntimeContext: async () => ctx, maybePruneExpiredV3Reports() {}, persistFreshReportV3
+    }
+  });
+  const post = () => route.POST(new Request("https://example.test/api/v3/scan", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: "https://shop.example/" })
+  }));
+  const response = await post();
+  assert.equal(response.status, 200);
+  const saved = await response.json();
+  assert.equal(saved.expiresAt, deadline);
+  const full = await post();
+  assert.equal(full.status, 503);
+  assert.equal(full.headers.get("cache-control"), "no-store");
+  assert.match((await full.json()).error, /saved report limit/);
+  assert.equal(visits, 1);
+
+  await resetV3RuntimeContextForTests();
+  const reopened = await getV3RuntimeContext({ ...env, [age]: "7", [count]: "1" });
+  assert.equal(await reopened.reportIndex.hasShareCapacity(1), false);
+  assert.equal((await loadServableReportV3(reopened, saved.reportId))?.expiresAt, deadline);
+  const invalid = await getV3RuntimeContext({ ...env, [age]: "0" });
+  assert.equal(invalid.sharePolicy, null);
+  assert.equal((await loadServableReportV3(invalid, saved.reportId))?.expiresAt, deadline);
+  t.mock.timers.tick(day);
+  assert.equal(await loadServableReportV3(invalid, saved.reportId), null);
+  assert.equal(await invalid.reportIndex.hasShareCapacity(1), true, "capacity returns without waiting for deletion");
+});
+
+test("shortening the age does not truncate prior shares or relax a recorded deadline after index loss", async (t) => {
+  const env = await tempEnv(t);
+  const original = await getV3RuntimeContext(env);
+  const previous = report(1);
+  const oldExpiry = new Date(start + 7 * day).toISOString();
+  await persistFreshReportV3(original, previous, { visibility: "unlisted", expiresAt: oldExpiry });
+  const shorter = await getV3RuntimeContext({ ...env, [age]: "1" });
+  assert.equal(shorter.sharePolicy?.maxAgeDays, 1);
+  assert.equal((await loadServableReportV3(shorter, previous.reportId, start + 2 * day))?.expiresAt, oldExpiry);
+  await shorter.reportIndex.deleteReportRows(previous.reportId);
+  assert.ok(await loadServableReportV3(shorter, previous.reportId, start + 2 * day));
+  assert.equal(await loadServableReportV3(shorter, previous.reportId, start + 7 * day), null);
+  const leaseKey = expiringRetentionBlobKeyV3(previous.reportId);
+  for (const bad of ["{", "null", JSON.stringify({ reportId: report(2).reportId, expiresAt: oldExpiry })]) {
+    await shorter.blobStore.putJson(leaseKey, bad);
+    assert.equal(await loadServableReportV3(shorter, previous.reportId), null, "a damaged lease cannot extend a share");
+  }
+});
+
+test("losing both the index and lease cannot extend a short share or expose a capped save", async (t) => {
+  const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
+  t.after(ctx.close);
+  for (const maxCount of [null, 1]) {
+    const share = report(maxCount === null ? 1 : 2);
+    await persistFreshReportV3(ctx, share, { visibility: "unlisted", expiresAt: deadline, maxCount });
+    await ctx.reportIndex.deleteReportRows(share.reportId);
+    assert.equal(Boolean(await loadServableReportV3(ctx, share.reportId, start)), maxCount === null);
+    await ctx.blobStore.delete(expiringRetentionBlobKeyV3(share.reportId));
+    assert.ok(await ctx.blobStore.getJson(reportBlobKeyV3(share.reportId)));
+    assert.equal(await loadServableReportV3(ctx, share.reportId, start), null);
+    assert.equal(await loadServableReportV3(ctx, share.reportId, start + day), null);
+  }
+});
+
+test("simultaneous saves honor a shared cap without evicting corpus or permanent evidence", async (t) => {
+  const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
+  t.after(ctx.close);
+  for (const [id, visibility] of [[1, "corpus"], [2, "public"]] as const) {
+    await persistFreshReportV3(ctx, report(id), { visibility, expiresAt: null });
+  }
+  const results = await Promise.allSettled([3, 4, 5].map((id) => persistFreshReportV3(ctx, report(id), {
+    visibility: id === 3 ? "public" : "unlisted", expiresAt: deadline, maxCount: 1
+  })));
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
+  for (const result of results) {
+    if (result.status === "rejected") assert.ok(result.reason instanceof V3ShareCapacityError);
+  }
+  for (const [i, result] of results.entries()) {
+    const id = report(i + 3).reportId;
+    assert.equal(Boolean(await loadServableReportV3(ctx, id)), result.status === "fulfilled");
+    assert.equal(Boolean(await ctx.blobStore.getJson(reportBlobKeyV3(id))), result.status === "fulfilled");
+  }
+  assert.equal(await ctx.reportIndex.pruneExpiredReports(ctx.blobStore, deadline), 1);
+  for (const n of [1, 2]) assert.ok(await loadServableReportV3(ctx, report(n).reportId, start + 10 * day));
+});
+
+test("a transactionless D1 reservation counts between its guarded insert and digest commit", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const sql = new DatabaseSync(":memory:");
+  t.after(() => sql.close());
+  const held = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const db: SqlExecutorV3 = {
+    supportsTransactions: false,
+    exec(statement) { sql.exec(statement); },
+    async run(statement, args = []) {
+      const result = sql.prepare(statement).run(...args as SQLInputValue[]);
+      if (statement.startsWith("INSERT OR REPLACE INTO reports") && result.changes === 1) {
+        held.resolve();
+        await release.promise;
+      }
+      return { changes: Number(result.changes) };
+    },
+    all<T>(statement: string, args: readonly unknown[] = []) {
+      return sql.prepare(statement).all(...args as SQLInputValue[]) as T[];
+    },
+    first<T>(statement: string, args: readonly unknown[] = []) {
+      return (sql.prepare(statement).get(...args as SQLInputValue[]) ?? null) as T | null;
+    }
+  };
+  const writer = new D1ReportIndexStoreV3(db);
+  const peer = new D1ReportIndexStoreV3(db);
+  await writer.init();
+  const metadata = (n: number) => ({
+    visibility: "unlisted" as const, expiresAt: deadline, maxCount: 1, r2Key: reportBlobKeyV3(report(n).reportId)
+  });
+  const pending = writer.indexReport(report(1), metadata(1));
+  try {
+    await held.promise;
+    assert.equal(await peer.hasShareCapacity(1), false);
+    await assert.rejects(peer.indexReport(report(2), metadata(2)), V3ShareCapacityError);
+  } finally {
+    release.resolve();
+    await pending;
+  }
+  assert.equal(await peer.getReportMeta(report(2).reportId), null);
+  assert.ok(await peer.getReportMeta(report(1).reportId));
+});
+
+test("a failed rollback leaves a rejected save unreadable even when the cap is removed", async (t) => {
+  const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
+  t.after(ctx.close);
+  const accepted = report(1);
+  const rejected = report(2);
+  const meta = { visibility: "unlisted" as const, expiresAt: deadline, maxCount: 1 };
+  await persistFreshReportV3(ctx, accepted, meta);
+  const broken = { ...ctx.blobStore, delete: async () => { throw new Error("cleanup unavailable"); } };
+  await assert.rejects(persistFreshReportV3({ ...ctx, blobStore: broken }, rejected, meta), V3ShareCapacityError);
+  assert.ok(await ctx.blobStore.getJson(reportBlobKeyV3(rejected.reportId)));
+  assert.equal(await loadServableReportV3(ctx, rejected.reportId), null);
+  assert.ok(await loadServableReportV3(ctx, accepted.reportId));
+  await ctx.reportIndex.pruneExpiredReports(ctx.blobStore, deadline);
+  assert.equal(await ctx.blobStore.getJson(reportBlobKeyV3(rejected.reportId)), null);
+});
+
+type ReportParams = { params: Promise<{ id: string }> };
+type ReportRoute = { GET(req: Request, params: ReportParams): Promise<Response> };
+
+function readers(ctx: V3RuntimeContext, id: string) {
+  const overrides = {
+    "@/lib/scan-limits": { clientKeyFromRequest: () => "test", assertReportReadRateLimit() {}, assertReportPdfRateLimit() {} },
+    "@/lib/v3/runtime/store-context": {
+      getV3RuntimeContext: async () => ctx, loadServableReportV3, reportResponseCacheControlV3
+    }
+  };
+  const json = loadTsxModule<ReportRoute>("app/api/v3/reports/[id]/route.ts", overrides);
+  const pdf = loadTsxModule<ReportRoute>("app/api/v3/reports/[id]/pdf/route.ts", {
+    ...overrides,
+    "@/lib/v3/pdf/browser-rendering-pdf": {
+      renderReportV3PrintHtml: () => "<p>print</p>",
+      renderReportV3Pdf: async () => ({ pdf: Buffer.from("%PDF-rendered"), source: "local-fallback" })
+    }
+  });
+  const page = loadTsxModule<{ default(ctx: ReportParams): Promise<ReactElement> }>("app/v3/reports/[id]/page.tsx", overrides);
+  const params = { params: Promise.resolve({ id }) };
+  const url = `https://example.test/api/v3/reports/${id}`;
+  return {
+    json: () => json.GET(new Request(url), params),
+    pdf: () => pdf.GET(new Request(url + "/pdf"), params),
+    print: () => pdf.GET(new Request(url + "/pdf?format=html"), params),
+    page: () => page.default(params)
+  };
+}
+
+test("the saved JSON, page, print HTML and PDF expire together even when deletion fails and the index is lost", async (t) => {
+  const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
+  t.after(ctx.close);
+  const item = report(1);
+  const id = item.reportId;
+  const key = await persistFreshReportV3(ctx, item, { visibility: "unlisted", expiresAt: deadline });
+  const pdfKey = reportPdfBlobKeyV3(item);
+  const legacyKey = legacyPdfBlobKeyV3(id);
+  for (const pdf of [pdfKey, legacyKey]) await ctx.blobStore.putBinary(pdf, Buffer.from("%PDF-cached"), "application/pdf");
+  const read = readers(ctx, id);
+  t.mock.timers.tick(day - 1);
+  assert.equal((await read.json()).status, 200);
+  assert.equal((await read.print()).status, 200);
+  assert.equal(await (await read.pdf()).text(), "%PDF-rendered", "a transient share must bypass the persistent PDF cache");
+  const html = renderTsxElement(await read.page());
+  assert.ok(html.includes("Share link expires") && html.includes(deadline));
+
+  t.mock.timers.tick(1);
+  const broken = { ...ctx.blobStore, delete: async (key: string) => {
+    if (key === pdfKey) throw new Error("failed PDF cleanup");
+    await ctx.blobStore.delete(key);
+  } };
+  assert.equal(await ctx.reportIndex.pruneExpiredReports(broken, deadline), 0);
+  assert.ok(await ctx.blobStore.getBinary(pdfKey));
+  assert.ok(await ctx.blobStore.getJson(key));
+  assert.ok(await ctx.blobStore.getJson(expiringRetentionBlobKeyV3(id)));
+  for (const stage of ["with index", "without index"]) {
+    if (stage === "without index") await ctx.reportIndex.deleteReportRows(id);
+    for (const get of [read.json, read.print, read.pdf]) {
+      const response = await get();
+      assert.equal(response.status, 404, stage);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+    }
+    await assert.rejects(read.page(), /NEXT_NOT_FOUND/);
+  }
+  assert.equal(await ctx.reportIndex.pruneExpiredReports(ctx.blobStore, deadline), 1);
+  assert.equal(await ctx.blobStore.getJson(key), null);
+  assert.equal(await ctx.blobStore.getJson(expiringRetentionBlobKeyV3(id)), null);
+  for (const pdf of [pdfKey, legacyKey]) assert.equal(await ctx.blobStore.getBinary(pdf), null);
+});
+
+for (const side of ["previous", "current"] as const) {
+  test(`a watch diff cannot outlive the ${side} share while reading the other report`, async (t) => {
+    const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
+    t.after(ctx.close);
+    const share = report(1);
+    const permanent = report(2);
+    await persistFreshReportV3(ctx, share, { visibility: "unlisted", expiresAt: deadline });
+    const permanentKey = await persistFreshReportV3(ctx, permanent, { visibility: "corpus" });
+    const route = loadTsxModule<{ GET(req: Request): Promise<Response> }>("app/api/v3/watches/diff/route.ts", {
+      "@/lib/scan-limits": { clientKeyFromRequest: () => "test", assertReportReadRateLimit() {} },
+      "@/lib/v3/runtime/store-context": { getV3RuntimeContext: async () => ctx, loadServableReportV3 }
+    });
+    const params = new URLSearchParams({
+      previous: side === "previous" ? share.reportId : permanent.reportId,
+      current: side === "current" ? share.reportId : permanent.reportId
+    });
+    const read = () => route.GET(new Request(`https://example.test/api/v3/watches/diff?${params}`));
+
+    t.mock.timers.tick(day - 1);
+    const live = await read();
+    assert.equal(live.status, 200);
+    assert.equal(live.headers.get("cache-control"), "private, no-store");
+
+    const getJson = ctx.blobStore.getJson.bind(ctx.blobStore);
+    t.mock.method(ctx.blobStore, "getJson", async (key: string) => {
+      const body = await getJson(key);
+      if (key === permanentKey) t.mock.timers.tick(1);
+      return body;
+    });
+    const expired = await read();
+    assert.equal(Date.now(), Date.parse(deadline));
+    assert.equal(expired.status, 404);
+    assert.equal(expired.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await expired.json(), { ok: false, error: "One or both reports were not found." });
+  });
+}

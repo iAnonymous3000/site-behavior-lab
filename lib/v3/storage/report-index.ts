@@ -17,6 +17,7 @@ import {
   isKnownCuratedParentOrgV3
 } from "../entity-catalog";
 import { redactUrlV3, reportV3Digest, storedReportV3Digest } from "../redaction";
+import { V3ShareCapacityError } from "../share-retention";
 import {
   countIdentifiedParentOrgsV3,
   countThirdPartyTrackingRequestsV3,
@@ -360,9 +361,15 @@ type ReportIndexWriteV3 = {
   r2Key: string;
   visibility?: IndexedReportVisibilityV3;
   expiresAt?: string | null;
+  maxCount?: number | null;
   /** The verified seed is stored verbatim, including when its redaction rules predate this writer. */
   source?: "verified-seed";
 };
+
+// Include pending D1 writes until they finish or expire. Permanent evidence
+// has no deadline and neither it nor the corpus consumes a share slot.
+const LIVE_SHARE_COUNT_SQL = `SELECT COUNT(*) FROM reports
+  WHERE expires_at > ? AND visibility IN ('unlisted', 'public')`;
 
 export class D1ReportIndexStoreV3 {
   private readonly db: SqlExecutorV3;
@@ -440,6 +447,15 @@ export class D1ReportIndexStoreV3 {
     meta: ReportIndexWriteV3
   ): Promise<void> {
     await this.runSerializedWrite(() => this.writeReportRows(report, meta));
+  }
+
+  /** Avoid starting an expensive scan when full. The INSERT checks again atomically. */
+  async hasShareCapacity(maxCount: number): Promise<boolean> {
+    const row = await this.db.first<{ available: number }>(
+      `SELECT (${LIVE_SHARE_COUNT_SQL}) < ? AS available`,
+      [new Date().toISOString(), maxCount]
+    );
+    return row?.available === 1;
   }
 
   /**
@@ -950,7 +966,18 @@ export class D1ReportIndexStoreV3 {
     const pendingToken = transactionless ? `pending:${crypto.randomUUID()}` : null;
     const initialDigest = pendingToken ?? digest;
 
-    const inserted = manifestFenceIso
+    // On D1 the count and parent-row reservation must be one statement.
+    // A separate read followed by an unconditional INSERT can oversubscribe.
+    const maxCount = meta.visibility !== "corpus" && meta.expiresAt ? meta.maxCount : null;
+    const guard = manifestFenceIso
+      ? {
+          sql: "NOT EXISTS (SELECT 1 FROM index_meta WHERE key = 'seed_manifest_generated_at' AND value > ?)",
+          args: [manifestFenceIso]
+        }
+      : maxCount != null
+        ? { sql: `(${LIVE_SHARE_COUNT_SQL}) < ?`, args: [new Date().toISOString(), maxCount] }
+        : null;
+    const inserted = guard
       ? await this.db.run(
           `INSERT OR REPLACE INTO reports (
             report_id, canonical_domain, final_url, scanned_at, visibility, egress_region, device,
@@ -965,10 +992,8 @@ export class D1ReportIndexStoreV3 {
             r2_key, report_digest, expires_at
           )
           SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
-          WHERE NOT EXISTS (
-            SELECT 1 FROM index_meta WHERE key = 'seed_manifest_generated_at' AND value > ?
-          )`,
-          [...parentValues, initialDigest, meta.expiresAt ?? null, manifestFenceIso]
+          WHERE ${guard.sql}`,
+          [...parentValues, initialDigest, meta.expiresAt ?? null, ...guard.args]
         )
       : await this.db.run(
           `INSERT OR REPLACE INTO reports (
@@ -988,6 +1013,7 @@ export class D1ReportIndexStoreV3 {
     if (manifestFenceIso && inserted.changes < 1) {
       return false;
     }
+    if (maxCount != null && inserted.changes !== 1) throw new V3ShareCapacityError();
 
     if (pendingToken) {
       await this.db.run(
@@ -1702,13 +1728,12 @@ export class D1ReportIndexStoreV3 {
 
   /**
    * Delete expired report JSON + cached PDF blobs from `blobStore` and remove
-   * their index metadata rows so the 7-day retention window is enforced even
-   * when an R2 lifecycle rule has not yet been attached to the `v3/` prefix.
+   * their index metadata rows according to each recorded expiry.
    *
    * When `blobStore` exposes `listKeys` and `getJson` (e.g. shared R2 or local
    * filesystem behind an ephemeral container-local SQLite index), also sweep
-   * unindexed `v3/reports/<id>.json` objects whose own `scannedAt` is past
-   * `V3_REPORT_RETENTION_MS` (deleting their cached PDFs before the JSON so
+   * unindexed `v3/reports/<id>.json` objects with expired leases
+   * (deleting their cached PDFs before the JSON so
    * failed PDF deletions keep durable retry state).
    */
   async pruneExpiredReports(

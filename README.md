@@ -194,9 +194,11 @@ does not promise a stable public API. No npm package is published.
 **Retention and corrections.** The [corrections page](https://sitebehavior.org/corrections/)
 explains how to raise an issue for each collection.
 
-- Live v3 shares are unlisted. Anyone with the link can read one for seven
-  days, with no share-count cap. Stored copies and cached PDFs can be cleaned
-  up later. Keep unlisted links and IDs out of public issues.
+- Live v3 shares are unlisted. On the public scanner, anyone with the link
+  can read one for seven days, with no share-count cap. [Self-hosted
+  scanners](docs/v3-share-retention.md) can set a shorter lifetime or a
+  limit on saved shares. Stored copies and cached PDFs can be cleaned up
+  later. Keep unlisted links and IDs out of public issues.
 - Published v3 seed reports under `public/v3/` have their own manifest.
   They are public and do not use the live-share expiry period. Replacing a
   snapshot requires a new report ID, even after removal. Neither live

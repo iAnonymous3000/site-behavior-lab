@@ -59,9 +59,13 @@ function differenceFor(maxAgeDays: number | null): string {
 }
 
 test("the share retention is the scanner's own, and with no usable value no number is stated", async () => {
-  // Valid: health answered with a finite positive number.
-  const valid = policyFor({ ok: true, status: "ok", scansAvailable: true, checks: { reportStore: { maxAgeDays: 7 } } });
+  const store = { healthy: true, schemaReady: true, blobBackend: "filesystem", indexBackend: "sqlite" } as const;
+  const valid = policyFor({
+    ok: true, status: "ok", scansAvailable: true,
+    checks: { v3ReportStore: { ...store, maxAgeDays: 7 }, reportStore: { maxAgeDays: 2 } }
+  });
   assert.equal(valid.shareReportMaxAgeDays, 7);
+  assert.equal(policyFor({ ok: true, checks: { reportStore: { maxAgeDays: 7 } } }).shareReportMaxAgeDays, null);
   assert.match(differenceFor(valid.shareReportMaxAgeDays), /, kept for up to about 7 days\. /);
 
   // Pending: health has not answered.
@@ -82,7 +86,9 @@ test("the share retention is the scanner's own, and with no usable value no numb
   // Invalid: health answered, but its retention is unusable. The payload is
   // still healthy (scans stay available); only the number is withheld.
   const invalid: [string, string][] = [
-    ["0 (the producer's store-unavailable value)", '{"maxAgeDays":0}'],
+    ["zero", '{"maxAgeDays":0}'],
+    ["fractional", '{"maxAgeDays":0.5}'],
+    ["more than seven days", '{"maxAgeDays":8}'],
     ["negative", '{"maxAgeDays":-7}'],
     ["not finite (JSON reads 1e400 as Infinity)", '{"maxAgeDays":1e400}'],
     ["non-number", '{"maxAgeDays":"7"}'],
@@ -90,7 +96,10 @@ test("the share retention is the scanner's own, and with no usable value no numb
     ["missing value", "{}"]
   ];
   for (const [name, reportStore] of invalid) {
-    const payload: unknown = JSON.parse(`{"ok":true,"status":"ok","scansAvailable":true,"checks":{"reportStore":${reportStore}}}`);
+    const payload: unknown = {
+      ok: true, status: "ok", scansAvailable: true,
+      checks: { v3ReportStore: { ...store, ...JSON.parse(reportStore) } }
+    };
     assert.equal(isScanRuntimeHealth(payload), true, name);
     const policy = policyFor(payload as ScanRuntimeHealth);
     assert.equal(policy.scannerUnavailable, false, name);
@@ -98,7 +107,7 @@ test("the share retention is the scanner's own, and with no usable value no numb
     assert.equal(policy.shareReportMaxAgeDays, null, name);
   }
   // NaN cannot cross JSON, but a value read some other way must not pass either.
-  assert.equal(policyFor({ ok: true, checks: { reportStore: { maxAgeDays: Number.NaN } } }).shareReportMaxAgeDays, null);
+  assert.equal(policyFor({ ok: true, checks: { v3ReportStore: { ...store, maxAgeDays: Number.NaN } } }).shareReportMaxAgeDays, null);
   assert.equal(policyFor({ ok: true, checks: {} }).shareReportMaxAgeDays, null, "missing store");
   assert.equal(policyFor({ ok: true }).shareReportMaxAgeDays, null, "missing checks");
 

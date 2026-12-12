@@ -1472,10 +1472,11 @@ test("The scan POST returns the same public redacted report it persists for both
       },
       "@/lib/v3/runtime/worker-dispatch": { dispatchScanV3: async () => ({ report, backend }) },
       "@/lib/v3/runtime/store-context": {
-        getV3RuntimeContext: async () => ({ blobStore, reportIndex, regionalUpstreams: [] }),
+        getV3RuntimeContext: async () => ({
+          blobStore, reportIndex, regionalUpstreams: [], sharePolicy: { maxAgeDays: 7, maxCount: null }
+        }),
         maybePruneExpiredV3Reports() {},
-        persistFreshReportV3,
-        V3_REPORT_RETENTION_MS: 60_000
+        persistFreshReportV3
       }
     });
     const response = await route.POST(new Request("https://shop.example/api/v3/scan", {

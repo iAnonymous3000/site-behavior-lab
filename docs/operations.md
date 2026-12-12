@@ -81,6 +81,12 @@ steps during rollout. Inspect the individual steps before citing a successful
 run. Workflow alerting can report delivered failures, but it cannot detect a
 run that never arrived.
 
+During a promotion, check the creation time of the Pages **push** run
+for that exact production SHA. That starts the 45-minute rollout window.
+Time spent awaiting promotion is excluded. A retry cannot extend the
+window, and the monitor separately limits how long each live revision
+can lag. Require a completed health run against both updated services.
+
 Compare the [dated provider review](provider-review.md) with the
 [release checklist](v1-release-qualification.md#provider-settings-10-does-not-read-back)
 before relying on operational claims.
@@ -89,7 +95,9 @@ before relying on operational claims.
   `POST /api/v3/scan/`. Record host, path, method, action, threshold,
   time window and enabled status separately from application quotas.
 - Check R2 lifecycle rules against the actual expiring object prefixes.
-  Application expiry after seven days does not prove physical deletion.
+  Application expiry does not prove physical deletion. The public scanner
+  uses seven days. Check [self-hosted settings](v3-share-retention.md)
+  against the longest remaining lifetime of existing shares.
   Check cached PDFs separately from the report JSON and preserve the
   published sample.
 - Confirm the configured logging window and review a redacted sample.

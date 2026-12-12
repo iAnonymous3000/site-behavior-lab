@@ -15,9 +15,9 @@ import { redactScanReportV3 } from "@/lib/v3/redaction";
 import {
   getV3RuntimeContext,
   maybePruneExpiredV3Reports,
-  persistFreshReportV3,
-  V3_REPORT_RETENTION_MS
+  persistFreshReportV3
 } from "@/lib/v3/runtime/store-context";
+import { V3ShareCapacityError } from "@/lib/v3/share-retention";
 import { dispatchScanV3, type ScanRegionIdV3 } from "@/lib/v3/runtime/worker-dispatch";
 import { scanSiteV3, type ScanRequestV3 } from "@/lib/v3/scanner";
 import type { ConsentModeV3, ScanDeviceV3, ShieldsModeV3 } from "@/lib/v3/schema";
@@ -133,6 +133,13 @@ async function handleScanV3(request: Request): Promise<Response> {
 
     stage = "context";
     const ctx = await getV3RuntimeContext();
+    const policy = visibility === "corpus" ? null : ctx.sharePolicy;
+    if (visibility !== "corpus") {
+      if (!policy) throw new PublicScanError("Saving reports is unavailable. Contact the scanner operator.", 503);
+      if (policy.maxCount !== null && !(await ctx.reportIndex.hasShareCapacity(policy.maxCount))) {
+        throw new V3ShareCapacityError();
+      }
+    }
     stage = "scan";
     const { report: dispatchedReport, backend } = await dispatchScanV3(scanRequest, {
       region,
@@ -153,9 +160,8 @@ async function handleScanV3(request: Request): Promise<Response> {
     const report = redactScanReportV3(toPublicScanReportV3(identifiedReport));
 
     stage = "persist";
-    const expiresAt =
-      visibility === "corpus" ? null : new Date(Date.now() + V3_REPORT_RETENTION_MS).toISOString();
-    await persistFreshReportV3(ctx, report, { visibility, expiresAt });
+    const expiresAt = policy ? new Date(Date.now() + policy.maxAgeDays * 86_400_000).toISOString() : null;
+    await persistFreshReportV3(ctx, report, { visibility, expiresAt, maxCount: policy?.maxCount });
     void maybePruneExpiredV3Reports(ctx);
 
     return NextResponse.json(
@@ -163,6 +169,7 @@ async function handleScanV3(request: Request): Promise<Response> {
         ok: true,
         backend,
         reportId: report.reportId,
+        expiresAt,
         sharePath: `/v3/reports/${report.reportId}`,
         apiPath: `/api/v3/reports/${report.reportId}`,
         pdfPath: `/api/v3/reports/${report.reportId}/pdf`,
@@ -171,6 +178,7 @@ async function handleScanV3(request: Request): Promise<Response> {
       { headers: { "x-content-type-options": "nosniff" } }
     );
   } catch (error) {
+    if (error instanceof V3ShareCapacityError) error = new PublicScanError(error.message, 503);
     if (!(error instanceof PublicFacingError)) {
       const errObj = error instanceof Error ? error : null;
       const errCode =

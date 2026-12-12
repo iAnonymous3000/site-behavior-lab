@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { FileQuestion } from "lucide-react";
-import { DEFAULT_REPORT_MAX_AGE_DAYS, DEFAULT_REPORT_MAX_COUNT } from "@/lib/report-share-retention";
+import { DEFAULT_REPORT_MAX_COUNT } from "@/lib/report-share-retention";
+import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "@/lib/v3/share-retention";
 import { staticAssetPath } from "./client-runtime";
 import { SiteChrome } from "./_components/site-chrome";
 
@@ -41,8 +42,8 @@ export default function NotFound() {
           scanner or browse the currently retained public evidence library.
         </p>
         <p>
-          Shared links to live v3 scan reports expire after {DEFAULT_REPORT_MAX_AGE_DAYS} days on the reference
-          deployment (with no share-count cap); legacy v1/v2 report shares could also be pruned once{" "}
+          Shared links to live v3 scan reports expire after {DEFAULT_V3_REPORT_MAX_AGE_DAYS} days on the public
+          scanner. A self-hosted scanner can set a shorter lifetime. Legacy v1/v2 report shares could also be pruned once{" "}
           {DEFAULT_REPORT_MAX_COUNT} newer shares were saved.
         </p>
         <div className="route-state-actions">

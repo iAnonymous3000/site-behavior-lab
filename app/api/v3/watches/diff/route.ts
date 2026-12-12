@@ -14,7 +14,16 @@ export function OPTIONS(request: Request): Response {
 }
 
 export async function GET(request: Request): Promise<Response> {
-  return withScanCors(request, await handleDiffGet(request));
+  const response = await handleDiffGet(request);
+  response.headers.set("cache-control", response.ok ? "private, no-store" : "no-store");
+  return withScanCors(request, response);
+}
+
+function diffNotFound(): Response {
+  return NextResponse.json(
+    { ok: false, error: "One or both reports were not found." },
+    { status: 404, headers: { "x-content-type-options": "nosniff" } }
+  );
 }
 
 async function handleDiffGet(request: Request): Promise<Response> {
@@ -37,15 +46,10 @@ async function handleDiffGet(request: Request): Promise<Response> {
       loadServableReportV3(ctx, previousId, now),
       loadServableReportV3(ctx, currentId, now)
     ]);
-    if (!previous || !current) {
-      return NextResponse.json(
-        { ok: false, error: "One or both reports were not found." },
-        { status: 404, headers: { "x-content-type-options": "nosniff" } }
-      );
-    }
+    if (!previous || !current) return diffNotFound();
 
     const diff = diffScanReportsV3(previous.report, current.report);
-    return NextResponse.json(
+    const response = NextResponse.json(
       {
         ok: true,
         comparability: diff.comparability,
@@ -53,6 +57,12 @@ async function handleDiffGet(request: Request): Promise<Response> {
       },
       { headers: { "x-content-type-options": "nosniff" } }
     );
+    // Either share can expire while reading its peer or serializing the diff.
+    const responseNow = Date.now();
+    if ([previous, current].some(({ expiresAt }) => expiresAt !== null && !(Date.parse(expiresAt) > responseNow))) {
+      return diffNotFound();
+    }
+    return response;
   } catch (error) {
     const publicError = toPublicError(error);
     const headers: Record<string, string> = { "x-content-type-options": "nosniff" };

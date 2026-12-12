@@ -28,6 +28,8 @@ const SCANNER_EGRESS_REGION_ENV = "SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION";
 const ALLOW_UNAUTHENTICATED_SCANS_ENV = "SITE_BEHAVIOR_LAB_ALLOW_UNAUTHENTICATED_SCANS";
 const REPORT_STORE_BACKEND_ENV = "SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND";
 const REPORT_MAX_AGE_DAYS_ENV = "SITE_BEHAVIOR_LAB_REPORT_MAX_AGE_DAYS";
+const V3_AGE_ENV = "SITE_BEHAVIOR_LAB_V3_REPORT_MAX_AGE_DAYS";
+const V3_COUNT_ENV = "SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT";
 const REPORT_MIN_SURVIVAL_MS_ENV = "SITE_BEHAVIOR_LAB_REPORT_MIN_SURVIVAL_MS";
 const CHROMIUM_SANDBOX_ENV = "SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX";
 const BUILD_COMMIT_ENV = "SITE_BEHAVIOR_LAB_BUILD_COMMIT";
@@ -73,6 +75,8 @@ afterEach(async () => {
   delete process.env[ALLOW_UNAUTHENTICATED_SCANS_ENV];
   delete process.env[REPORT_STORE_BACKEND_ENV];
   delete process.env[REPORT_MAX_AGE_DAYS_ENV];
+  delete process.env[V3_AGE_ENV];
+  delete process.env[V3_COUNT_ENV];
   delete process.env[REPORT_MIN_SURVIVAL_MS_ENV];
   delete process.env[CHROMIUM_SANDBOX_ENV];
   delete process.env[BUILD_COMMIT_ENV];
@@ -130,9 +134,24 @@ test("the scan form reads the share retention this producer publishes, and no nu
   process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
   assert.equal(await read(), 7);
   process.env[REPORT_MAX_AGE_DAYS_ENV] = "3";
-  assert.equal(await read(), 3);
+  assert.equal(await read(), 7, "a legacy setting must never change the live v3 retention notice");
+  process.env[V3_AGE_ENV] = "2";
+  process.env[V3_COUNT_ENV] = "12";
+  assert.equal(await read(), 2);
+  const configured = await runtimeStatus(loadedAdblock);
+  assert.equal(configured.checks.reportStore.maxAgeDays, 3);
+  assert.equal(configured.checks.v3ReportStore.maxCount, 12);
+  process.env[V3_AGE_ENV] = "8";
+  const invalid = await runtimeStatus(loadedAdblock);
+  assert.equal(invalid.checks.v3ReportStore.reason, "share-policy-invalid");
+  assert.equal(invalid.checks.v3ReportStore.maxAgeDays, null);
+  assert.equal(invalid.capabilities.savedReports, false);
+  assert.equal(invalid.scansAvailable, false);
+  assert.equal(await read(), null);
+  delete process.env[V3_AGE_ENV];
+  delete process.env[V3_COUNT_ENV];
   delete process.env[REPORT_MAX_AGE_DAYS_ENV];
-  // A store that cannot be built reports 0 days: the form states no number.
+  // A store that cannot be built must state no number.
   process.env[REPORT_STORE_BACKEND_ENV] = "r2";
   assert.equal(await read(), null);
 });

@@ -50,6 +50,7 @@ import {
   resolveD1HttpConfigFromEnv,
   resolveV3DataDir
 } from "./v3/runtime/store-context";
+import { resolveV3SharePolicy } from "./v3/share-retention";
 import {
   createCloudflareD1HttpExecutorV3,
   findUnmigratableV3IndexSchemaItems,
@@ -119,6 +120,8 @@ export type RuntimeStatus = {
     reportStore: PublicReportStoreStatus;
     v3ReportStore: {
       healthy: boolean;
+      maxAgeDays: number | null;
+      maxCount: number | null;
       blobBackend: "filesystem" | "r2" | "unavailable";
       indexBackend: "sqlite" | "d1-http" | "unavailable";
       schemaReady: boolean;
@@ -178,6 +181,14 @@ export async function runtimeStatus(
   warnings.push(...encryptedWatches.warnings);
   const egressRegion = resolveScannerEgressRegion();
   const v3Store = await checkV3StoreHealth();
+  const sharePolicy = v3Store.indexBackend === "unavailable"
+    ? null
+    : resolveV3SharePolicy(process.env, v3Store.indexBackend);
+  if (v3Store.healthy && !sharePolicy) {
+    v3Store.healthy = false;
+    v3Store.reason = "share-policy-invalid";
+    v3Store.warning = "Invalid v3 share policy. Set an age of 1–7 days and an optional positive count. An R2 cap requires D1.";
+  }
   if (!v3Store.healthy && v3Store.warning) {
     warnings.push(v3Store.warning);
   }
@@ -255,6 +266,8 @@ export async function runtimeStatus(
       reportStore,
       v3ReportStore: {
         healthy: v3Store.healthy,
+        maxAgeDays: sharePolicy?.maxAgeDays ?? null,
+        maxCount: sharePolicy?.maxCount ?? null,
         blobBackend: v3Store.blobBackend,
         indexBackend: v3Store.indexBackend,
         schemaReady: v3Store.schemaReady,

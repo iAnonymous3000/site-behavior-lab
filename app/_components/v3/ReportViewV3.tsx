@@ -52,6 +52,7 @@ type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "pol
 
 export function ReportViewV3({
   report: rawReport,
+  expiresAt,
   embedded = false,
   localOnly = false,
   originalFile = null,
@@ -61,6 +62,7 @@ export function ReportViewV3({
   initialDevMode = false
 }: {
   report: ScanReportV3;
+  expiresAt?: string | null;
   embedded?: boolean;
   localOnly?: boolean;
   originalFile?: File | null;
@@ -245,6 +247,11 @@ export function ReportViewV3({
               {formatUtcTimestamp(report.scannedAt)} · HTTP {activeArm.httpStatus ?? "n/a"} (
               {formatLoadOutcomeV3(activeArm.loadOutcome)})
             </p>
+            {!localOnly && typeof expiresAt === "string" && Number.isFinite(Date.parse(expiresAt)) && (
+              <p className={styles.subtitle}>
+                Share link expires <time dateTime={expiresAt}>{formatUtcTimestamp(expiresAt)}</time>.
+              </p>
+            )}
             {isOriginalDownloadFallback ? (
               <p className={styles.subtitle} data-original-download-notice="true">
                 Projected JSON exceeds the 32 MiB reopen limit; Download original JSON preserves the unmodified opened

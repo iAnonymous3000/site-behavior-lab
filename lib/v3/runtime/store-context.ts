@@ -23,6 +23,7 @@ import path from "node:path";
 import type { CloudflareBrowserRenderingConfig } from "../pdf/browser-rendering-pdf";
 import { assertNoUnredactedSecretsV3, redactScanReportV3, storedReportV3Digest } from "../redaction";
 import { DERIVED_COUNTS_VERSION_V3, validateScanReportV3, type ScanReportV3 } from "../schema";
+import { resolveV3SharePolicy, type V3SharePolicy } from "../share-retention";
 import {
   createFsBlobStoreV3,
   createLayeredBlobStoreV3,
@@ -62,6 +63,8 @@ export type V3RuntimeContext = {
   blobStore: BlobStoreV3;
   reportIndex: D1ReportIndexStoreV3;
   indexBackend: "d1-http" | "sqlite";
+  /** Null disables new shares on invalid settings, while existing deadlines still apply. */
+  sharePolicy: V3SharePolicy | null;
   seedDir: string | null;
   /** Retry an incomplete boot on demand. Only corpus reads require all seeds. */
   ensureSeedCorpus?: () => Promise<{ retryAfterSeconds: number } | null>;
@@ -82,8 +85,7 @@ const EXPIRED_PRUNE_RETRY_AFTER_FAILURE_MS = 60_000;
 
 /**
  * Throttled, best-effort cleanup of expired non-corpus v3 reports (both blobs
- * and metadata rows) so the 7-day retention window holds even without a
- * dedicated R2 lifecycle rule on `v3/`.
+ * and metadata rows). Serving checks the deadline independently of cleanup.
  */
 export async function maybePruneExpiredV3Reports(ctx: V3RuntimeContext, nowMs = Date.now()): Promise<number> {
   // One pass at a time; a call while a pass runs starts nothing, unless that
@@ -117,7 +119,7 @@ export async function maybePruneExpiredV3Reports(ctx: V3RuntimeContext, nowMs = 
 export async function persistFreshReportV3(
   stores: Pick<V3RuntimeContext, "blobStore" | "reportIndex">,
   report: ScanReportV3,
-  meta: { visibility: IndexedReportVisibilityV3; expiresAt?: string | null }
+  meta: { visibility: IndexedReportVisibilityV3; expiresAt?: string | null; maxCount?: number | null }
 ): Promise<string> {
   const leaseKey = expiringRetentionBlobKeyV3(report.reportId);
   const targetKey = reportBlobKeyV3(report.reportId);
@@ -134,7 +136,13 @@ export async function persistFreshReportV3(
     if (hasFiniteExpiry) {
       await stores.blobStore.putJson(
         leaseKey,
-        JSON.stringify({ reportId: report.reportId, expiresAt: meta.expiresAt })
+        JSON.stringify({
+          reportId: report.reportId,
+          expiresAt: meta.expiresAt,
+          // A refused save must stay unreadable even if rollback fails and
+          // an operator subsequently removes the cap.
+          ...(meta.maxCount != null ? { requiresIndex: true } : {})
+        })
       );
       wroteLease = true;
     }
@@ -167,6 +175,11 @@ export async function persistFreshReportV3(
 }
 
 export { V3_REPORT_RETENTION_MS };
+
+// v1.0.0 already wrote an expiry lease for every live share. Only older
+// reports can legitimately need the unleased seven-day fallback. Without
+// this boundary an incomplete restore can resurrect a short or refused save.
+const LEASE_REQUIRED_FROM_UTC_DAY = "20261212";
 
 export type ServableReportV3 = {
   report: ScanReportV3;
@@ -206,7 +219,8 @@ export function reportResponseCacheControlV3(
  * disk keeps no row across containers; each new one indexes only the committed
  * seed reports, best effort): a committed seed report, read
  * from the seed files and checked against the manifest's digest, or else a
- * stored report whose own scan time is less than V3_REPORT_RETENTION_MS ago.
+ * stored report inside both its saved lease and the scan-time fallback window.
+ * Capped shares require a committed row for admission.
  * Anything else is not found. An index or storage read error rejects.
  */
 async function inspectLocalSeedManifestFreshnessV3(
@@ -309,7 +323,7 @@ async function loadIndexedPrimaryReportV3(
 }
 
 export async function loadServableReportV3(
-  ctx: Pick<V3RuntimeContext, "blobStore" | "reportIndex" | "seedDir">,
+  ctx: Pick<V3RuntimeContext, "blobStore" | "reportIndex" | "seedDir"> & Partial<Pick<V3RuntimeContext, "sharePolicy">>,
   reportId: string,
   nowMs = Date.now()
 ): Promise<ServableReportV3 | null> {
@@ -323,7 +337,7 @@ export async function loadServableReportV3(
 }
 
 async function loadVerifiedReportV3(
-  ctx: Pick<V3RuntimeContext, "blobStore" | "reportIndex" | "seedDir">,
+  ctx: Pick<V3RuntimeContext, "blobStore" | "reportIndex" | "seedDir"> & Partial<Pick<V3RuntimeContext, "sharePolicy">>,
   reportId: string,
   nowMs: number
 ): Promise<ServableReportV3 | null> {
@@ -435,9 +449,27 @@ async function loadVerifiedReportV3(
       if (seed) return { report: seed, visibility: "corpus", expiresAt: null };
     }
   }
+  // An unindexed share is outside the count and may be an unfinished save.
+  if (ctx.sharePolicy?.maxCount != null) return null;
+  // Cleanup removes JSON before its lease. Read the lease first so a
+  // concurrent cleanup cannot make a short-lived report look unleased.
+  let leaseExpiryMs = Infinity;
+  const rawLease = await ctx.blobStore.getJson(expiringRetentionBlobKeyV3(reportId));
+  if (rawLease === null && reportId.slice(0, 8) >= LEASE_REQUIRED_FROM_UTC_DAY) return null;
+  if (rawLease !== null) {
+    let lease: { reportId?: unknown; requiresIndex?: unknown; expiresAt?: unknown } | null;
+    try {
+      lease = JSON.parse(rawLease);
+    } catch {
+      return null;
+    }
+    if (lease?.reportId !== reportId || lease.requiresIndex !== undefined || typeof lease.expiresAt !== "string") return null;
+    leaseExpiryMs = Date.parse(lease.expiresAt);
+    if (!(leaseExpiryMs > nowMs)) return null;
+  }
   const stored = await loadReportV3(ctx.blobStore, reportId);
   if (!stored) return null;
-  const servedUntilMs = Date.parse(stored.scannedAt) + V3_REPORT_RETENTION_MS;
+  const servedUntilMs = Math.min(leaseExpiryMs, Date.parse(stored.scannedAt) + V3_REPORT_RETENTION_MS);
   if (!(servedUntilMs > nowMs)) return null;
   return { report: stored, visibility: null, expiresAt: new Date(servedUntilMs).toISOString() };
 }
@@ -1170,6 +1202,8 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
     dataDir,
     seedDir ?? "",
     env.SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND ?? "",
+    env.SITE_BEHAVIOR_LAB_V3_REPORT_MAX_AGE_DAYS ?? "",
+    env.SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT ?? "",
     env.SITE_BEHAVIOR_LAB_R2_ENDPOINT ?? "",
     env.SITE_BEHAVIOR_LAB_R2_BUCKET ?? "",
     env.SITE_BEHAVIOR_LAB_R2_ACCESS_KEY_ID ? "r2ak" : "",
@@ -1224,6 +1258,7 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
       blobStore,
       reportIndex,
       indexBackend,
+      sharePolicy: resolveV3SharePolicy(env, indexBackend),
       seedDir,
       ensureSeedCorpus,
       browserRendering: resolveBrowserRenderingFromEnv(env),
@@ -1262,6 +1297,7 @@ export async function openLocalV3RuntimeContext(
     blobStore,
     reportIndex,
     indexBackend: "sqlite",
+    sharePolicy: resolveV3SharePolicy({ ...env, SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND: "filesystem" }, "sqlite"),
     seedDir: null,
     regionalUpstreams: [],
     dataDir,

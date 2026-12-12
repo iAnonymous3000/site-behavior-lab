@@ -13,6 +13,7 @@
  */
 
 import { isRecord } from "./guards";
+import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "./v3/share-retention";
 
 export type ScanRuntimeStatus = "ok" | "degraded" | "error";
 
@@ -106,18 +107,15 @@ export type ScanRuntimeHealth = {
       status: "enabled" | "disabled" | "misconfigured";
       backend: "filesystem" | "r2" | "none";
     };
-    /**
-     * The share-report store's retention as the Node producer publishes it
-     * (lib/runtime-status.ts carries more; the browser reads only this).
-     * Read it through shareReportMaxAgeDays, never directly: the validator
-     * below does not check it, on purpose.
-     */
+    /** Historical v1/v2 shares only. */
     reportStore?: {
       maxAgeDays?: number;
     };
     /** Live v3 scan persistence posture (separate from the historical report store above). */
     v3ReportStore?: {
       healthy: boolean;
+      maxAgeDays?: number | null;
+      maxCount?: number | null;
       blobBackend: "filesystem" | "r2" | "unavailable";
       indexBackend: "sqlite" | "d1-http" | "unavailable";
       schemaReady: boolean;
@@ -161,19 +159,20 @@ export function isScanRuntimeHealth(value: unknown): value is ScanRuntimeHealth 
 
 /**
  * How many days the scanner keeps a live share report, from its own health
- * (`checks.reportStore.maxAgeDays`), or null when health has not answered,
- * failed, or carries no finite positive number. A caller with null states no
+ * (`checks.v3ReportStore.maxAgeDays`), or null when health has not answered,
+ * failed, or carries no valid v3 policy. A caller with null states no
  * number: falling back to the build's default would publish a retention this
  * scanner never reported.
  *
  * Validated here and not in isScanRuntimeHealth, because that validator gates
  * the whole payload for the browser and for the edge's health overlay. The
- * Node producer reports 0 when its store backend cannot be built, so refusing
- * the payload over this field would turn a degraded scanner into a dead one.
+ * policy may be missing on older scanners that still serve valid reports.
  */
 export function shareReportMaxAgeDays(health: ScanRuntimeHealth | null): number | null {
-  const value: unknown = health?.checks?.reportStore?.maxAgeDays;
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+  const store = health?.checks?.v3ReportStore;
+  const value = store?.maxAgeDays;
+  return store?.healthy && typeof value === "number" && Number.isInteger(value) &&
+    value >= 1 && value <= DEFAULT_V3_REPORT_MAX_AGE_DAYS ? value : null;
 }
 
 function isScanRuntimeStatus(value: unknown): value is ScanRuntimeStatus {

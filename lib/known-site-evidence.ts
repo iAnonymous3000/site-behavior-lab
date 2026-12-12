@@ -170,9 +170,8 @@ export function scanSubmitLabel(input: {
 
 /**
  * How long a new share report is kept, from the scanner's own retention
- * setting. "Up to": the store's count cap removes the oldest shares once each
- * has lasted its minimum survival time, so a share can go well before the
- * limit. With no number from the scanner, none is stated.
+ * setting. A full store can refuse a new save. Existing shares keep the
+ * original deadline. With no number from the scanner, none is stated.
  */
 export function shareRetentionClause(maxAgeDays: number | null): string {
   if (maxAgeDays === null) return "kept for a limited time";

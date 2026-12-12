@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { publicPageMetadata } from "@/lib/seo-metadata";
-import { DEFAULT_REPORT_MAX_AGE_DAYS, DEFAULT_REPORT_MAX_COUNT, REFERENCE_REPORT_MIN_SURVIVAL_MINUTES } from "@/lib/report-share-retention";
+import { DEFAULT_REPORT_MAX_COUNT, REFERENCE_REPORT_MIN_SURVIVAL_MINUTES } from "@/lib/report-share-retention";
+import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "@/lib/v3/share-retention";
 import { SiteChrome } from "../_components/site-chrome";
 import "@/app/_design/reading-imports";
 
@@ -116,8 +117,10 @@ export default function PrivacyPage() {
             saves a reduced version. Check the report before sharing it. Redaction can miss sensitive details.
           </li>
           <li>
-            Live v3 share reports <strong>expire after {DEFAULT_REPORT_MAX_AGE_DAYS} days</strong> (fixed in the v3
-            store, with no share-count cap). After expiry the scanner stops serving the report. Cleanup of stored
+            On the public scanner, live v3 share reports <strong>expire after {DEFAULT_V3_REPORT_MAX_AGE_DAYS} days</strong>.
+            There is no share-count cap. Self-hosted scanners can choose a shorter lifetime and refuse new saves
+            at a capacity limit. Each link keeps its original deadline, shown on the report.
+            After expiry the scanner stops serving the report. Cleanup of stored
             copies and cached PDFs can happen later. Copies others saved can outlast the link.
             The legacy report store for archived v1/v2 shares has an operator-configurable age. By default it
             keeps only the newest{" "}

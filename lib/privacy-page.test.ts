@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { DEFAULT_REPORT_MAX_AGE_DAYS } from "./report-share-retention";
+import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "./v3/share-retention";
 import { V3_REPORT_RETENTION_MS } from "./v3/storage/blob-store";
 import { V3_PUBLIC_MAX_COMPARISONS } from "./v3/comparison-limits";
 import { scanTokenCost } from "./edge-scan-gate";
@@ -29,7 +29,7 @@ test("the public visit limit is per attempt and leaves room for one browser retr
 });
 
 test("live share expiry and historical correction pins have distinct scopes", () => {
-  assert.equal(DEFAULT_REPORT_MAX_AGE_DAYS * 86_400_000, V3_REPORT_RETENTION_MS);
+  assert.equal(DEFAULT_V3_REPORT_MAX_AGE_DAYS * 86_400_000, V3_REPORT_RETENTION_MS);
   const file = "app/corrections/page.tsx";
   const corrections = readNormalized(file);
   says(corrections, file, /ledger below covers the historical v1\/v2 directory only/);

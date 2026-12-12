@@ -53,7 +53,7 @@ export function CorpusExplorerV3({
   const [comparisons, setComparisons] = useState<ComparisonAxisV3[]>(["shields-standard", "gpc"]);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
-  const [liveResult, setLiveResult] = useState<{ report: ScanReportV3; sharePath: string } | null>(null);
+  const [liveResult, setLiveResult] = useState<{ report: ScanReportV3; sharePath: string; expiresAt?: string } | null>(null);
 
   // Edge health, Cloudflare Turnstile & optional operator token state
   const [health, setHealth] = useState<V3ScannerHealthSummary | null>(null);
@@ -152,13 +152,18 @@ export function CorpusExplorerV3({
         error?: string;
         report?: ScanReportV3;
         sharePath?: string;
+        expiresAt?: string;
       };
       if (!resp.ok || !data.ok || !data.report) {
         setScanError(data.error ?? `Scan failed (HTTP ${resp.status})`);
         return;
       }
       // This form submits unlisted scans. They do not change public rows or statistics.
-      setLiveResult({ report: data.report, sharePath: data.sharePath ?? `/v3/reports/${data.report.reportId}` });
+      setLiveResult({
+        report: data.report,
+        sharePath: data.sharePath ?? `/v3/reports/${data.report.reportId}`,
+        expiresAt: data.expiresAt
+      });
     } catch (err) {
       setScanError(err instanceof Error ? err.message : "Network error submitting v3 scan");
     } finally {
@@ -346,7 +351,7 @@ export function CorpusExplorerV3({
               Open Permalink
             </a>
           </div>
-          <ReportViewV3 key={liveResult.report.reportId} embedded report={liveResult.report} />
+          <ReportViewV3 key={liveResult.report.reportId} embedded report={liveResult.report} expiresAt={liveResult.expiresAt} />
         </div>
       )}
 

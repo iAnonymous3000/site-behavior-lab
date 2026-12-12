@@ -44,8 +44,10 @@ and storage values. Hostnames, ordinary paths, names of cookies and storage
 keys, and short policy quotes may remain visible. Redaction can miss data.
 Never submit sensitive URLs.
 
-Anyone with an unlisted report link can read it. Live v3 shares expire
-after seven days with no share-count cap. Expiry stops access through the
+Anyone with an unlisted report link can read it. On the public scanner,
+live v3 shares expire after seven days with no share-count cap. Self-hosted
+operators can [shorten the lifetime or cap new saves](docs/v3-share-retention.md).
+Each share keeps its original deadline. Expiry stops access through the
 scanner. Storage and PDF cleanup can occur later, and downloaded copies can
 outlast the link. The public v3 sample and the historical v1/v2 directory
 have [separate retention rules](https://sitebehavior.org/privacy/).

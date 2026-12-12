@@ -23,14 +23,15 @@ const loadCachedReportV3 = cache(async (id: string) => {
   if (!V3_REPORT_ID_RE.test(id)) return null;
   const ctx = await getV3RuntimeContext();
   const servable = await loadServableReportV3(ctx, id);
-  return servable ? toPublicScanReportV3(servable.report) : null;
+  if (!servable || (servable.expiresAt != null && !(Date.parse(servable.expiresAt) > Date.now()))) return null;
+  return { report: toPublicScanReportV3(servable.report), expiresAt: servable.expiresAt };
 });
 
 export async function generateMetadata(context: {
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await context.params;
-  const report = await loadCachedReportV3(id);
+  const report = (await loadCachedReportV3(id))?.report;
   if (!report) {
     return { title: "Report not found", alternates: { canonical: null }, robots: { index: false, follow: false } };
   }
@@ -70,8 +71,9 @@ export default async function V3ReportPage(context: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await context.params;
-  const report = await loadCachedReportV3(id);
-  if (!report) notFound();
+  const saved = await loadCachedReportV3(id);
+  if (!saved || (saved.expiresAt != null && !(Date.parse(saved.expiresAt) > Date.now()))) notFound();
+  const { report, expiresAt } = saved;
 
   return (
     <SiteChrome activePath="/directory/" shellClassName="da">
@@ -85,7 +87,7 @@ export default async function V3ReportPage(context: {
             <li aria-current="page">{report.canonicalDomain}</li>
           </ol>
         </nav>
-        <ReportViewV3 report={report} />
+        <ReportViewV3 report={report} expiresAt={expiresAt} />
       </div>
     </SiteChrome>
   );

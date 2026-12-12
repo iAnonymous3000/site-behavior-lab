@@ -22,6 +22,7 @@ import type { ComparisonAxisV3, ConsentModeV3, ScanDeviceV3, ScanRegionIdV3, Sca
 export type V3LiveScanResult = {
   report: ScanReportV3;
   reportId: string;
+  expiresAt?: string;
   sharePath: string;
   apiPath: string;
   pdfPath: string;
@@ -179,5 +180,7 @@ export async function submitV3RuntimeScan(options: {
       ? payload.pdfPath
       : `/api/v3/reports/${reportId}/pdf`;
 
-  return { report, reportId, sharePath, apiPath, pdfPath };
+  const expiresAt = typeof payload.expiresAt === "string" && Number.isFinite(Date.parse(payload.expiresAt))
+    ? payload.expiresAt : undefined;
+  return { report, reportId, sharePath, apiPath, pdfPath, expiresAt };
 }

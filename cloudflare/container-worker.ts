@@ -309,6 +309,8 @@ type Env = {
   SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULT_TOKEN?: string;
   SITE_BEHAVIOR_LAB_REPORT_MIN_SURVIVAL_MS?: string;
   SITE_BEHAVIOR_LAB_REPORT_STORE_OPERATION_TIMEOUT_MS?: string;
+  SITE_BEHAVIOR_LAB_V3_REPORT_MAX_AGE_DAYS?: string;
+  SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT?: string;
   // "1" waives the Turnstile requirement for open access (atomic rate limit only).
   // Without it, open access with no TURNSTILE_SECRET_KEY fails closed.
   SITE_BEHAVIOR_LAB_ACCEPT_NO_TURNSTILE_RISK?: string;
@@ -527,6 +529,8 @@ export class ScannerContainer extends Container<Env> {
   // container process. Reports go to R2 because container disk is ephemeral.
   override envVars = {
     SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND: "r2",
+    SITE_BEHAVIOR_LAB_V3_REPORT_MAX_AGE_DAYS: this.env.SITE_BEHAVIOR_LAB_V3_REPORT_MAX_AGE_DAYS ?? "",
+    SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT: this.env.SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT ?? "",
     SITE_BEHAVIOR_LAB_R2_BUCKET: requireContainerR2Bucket(this.env.SITE_BEHAVIOR_LAB_R2_BUCKET),
     SITE_BEHAVIOR_LAB_R2_PREFIX: this.env.SITE_BEHAVIOR_LAB_R2_PREFIX ?? "reports/",
     SITE_BEHAVIOR_LAB_SCANNER_EGRESS: "cloudflare-containers",

@@ -21,6 +21,7 @@ import { SERVER_STORED_REPORT_JSON_MAX_BYTES } from "../../report-resource-limit
 import { assertNoUnredactedSecretsV3, redactScanReportV3, reportV3Digest } from "../redaction";
 import { PDF_RENDERER_VERSIONS_EVER_USED_V3, PDF_RENDERER_VERSION_V3 } from "../pdf-renderer-version";
 import { validateScanReportV3, type ScanReportV3 } from "../schema";
+import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "../share-retention";
 
 const R2_FETCH_TIMEOUT_MS = 10_000;
 const R2_CONTROL_RESPONSE_MAX_BYTES = 64 * 1024;
@@ -44,11 +45,10 @@ export type BlobStoreV3 = {
 };
 
 /**
- * How long a report outside the corpus is served: the scan route sets its
- * index row to expire this long after the save, and a report with no row is
- * served for this long after its own scan time.
+ * Default lifetime and upper bound for legacy reports with no index row.
+ * A shorter stored deadline always takes precedence.
  */
-export const V3_REPORT_RETENTION_MS = 7 * 86_400_000;
+export const V3_REPORT_RETENTION_MS = DEFAULT_V3_REPORT_MAX_AGE_DAYS * 86_400_000;
 
 export const V3_REPORT_ID_RE = /^\d{8}-[a-f0-9]{16,64}$/;
 export { PDF_RENDERER_VERSION_V3 };

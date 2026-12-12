@@ -16,8 +16,9 @@ guides for deployment, testing and release credentials.
   separately. R2 can store reports while the index stays in local SQLite.
   Preserve the SQLite volume if the index must survive a replacement.
   The alternative D1 index needs the host credentials below.
-- Unlisted v3 reports expire seven days after the scan. The legacy age and
-  count settings below do not change this window. Review
+- By default, unlisted v3 reports expire seven days after saving. See the
+  [self-hosted retention guide](v3-share-retention.md) for capacity limits,
+  storage requirements and how changes affect existing links. Review
   [provider controls](operations.md#health-checks-and-provider-controls)
   separately for physical deletion of objects.
 - Rows marked legacy describe earlier report formats or retired routes.
@@ -107,6 +108,8 @@ configuration. For the v3 storage and scan settings, use the
 | `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_KEY` | unset | Legacy Worker-only encryption key for scheduled rescans. Keep separate from all other credentials. |
 | `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_PREVIOUS_KEY` | unset | Legacy Worker-only decryption key for rotation. |
 | `SITE_BEHAVIOR_LAB_ENCRYPTED_WATCHES_ACCESS_TOKEN` | unset | Legacy second factor for staging watch creation. |
+| `SITE_BEHAVIOR_LAB_V3_REPORT_MAX_AGE_DAYS` | `7` | Lifetime of new unlisted v3 shares in whole days from 1 through 7. Existing deadlines stay fixed. |
+| `SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT` | unset | Optional positive integer limiting live and pending v3 shares. A full index refuses new saves. With R2, a cap requires a shared D1 index. |
 | `SITE_BEHAVIOR_LAB_REPORT_MAX_AGE_DAYS` | `7` | Legacy retention policy. The code caps the age at seven days to stay below the historical eight-day bucket rule for `reports/`. Inspect effective values in `/api/health` under `checks.reportStore`. This is also the unclamped fallback for static report pruning. |
 | `SITE_BEHAVIOR_LAB_REPORT_MAX_COUNT` | `500` | Legacy retention target. The listing ceiling reserves 64 of 1,000 slots for uncommitted objects, leaving a maximum of 936. This variable also supplies the fallback for static report pruning. |
 | `SITE_BEHAVIOR_LAB_REPORT_MIN_SURVIVAL_MS` | `60000` | Legacy protection against count pruning, capped at two hours. Age expiry still wins. Although the job routes are retired, a requested durable-jobs mode is still reported misconfigured in `/api/health` unless both survival and age limits allow at least 75 minutes. |
