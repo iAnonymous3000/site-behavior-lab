@@ -394,14 +394,10 @@ test("production health treats an in-flight rollout as pending, not as a product
   assert.match(workflow, /git merge-base --is-ancestor "\$scanner" HEAD/);
   assert.match(workflow, /git merge-base --is-ancestor "\$pages" HEAD/);
   assert.match(workflow, /\[\[ -n "\$scanner" && -n "\$pages" \]\]/);
-  assert.match(workflow, /\(\( age_minutes < ROLLOUT_BUDGET_MINUTES \)\)/);
+  assert.match(workflow, /\(\( age_minutes >= 0 && age_minutes < ROLLOUT_BUDGET_MINUTES \)\)/);
   assert.match(workflow, /ROLLOUT_BUDGET_MINUTES: \$\{\{ vars\.PRODUCTION_ROLLOUT_BUDGET_MINUTES \|\| '45' \}\}/);
-  // The budget is a DEPLOY budget, so it must run from the promotion, not from
-  // the committer date: CI promotes only after every test job passes, so the
-  // commit is already 8-12 minutes old when Cloudflare starts building and a
-  // quarter of the window was being spent before the rollout began.
-  assert.match(workflow, /actions\/workflows\/ci\.yml\/runs\?head_sha=\$\{EXPECTED_PRODUCTION_SHA\}/);
-  assert.match(workflow, /promoted_at=\$\(gh api/);
+  // Holds and reruns can move CI completion to either side of the actual push.
+  assert.doesNotMatch(workflow, /actions\/workflows\/ci\.yml\/runs/);
   assert.match(workflow, /promoted_at=\$\(git log -1 --format=%ct HEAD\)/);
   // A surface older than the pin also waits from the first promotion past its
   // own revision, read from the push-event deploy runs' created_at.
@@ -420,7 +416,7 @@ test("production health treats an in-flight rollout as pending, not as a product
 
 /**
  * PATH stand-ins for everything the rollout step reaches outside git: the two
- * live receipts, the promoting-run and promotion-record lookups and the
+ * live receipts, the promotion-record lookup and the
  * 15-second waits. jq is one
  * too, because the Docker build stage that also runs this suite installs none.
  * Each refuses any call the step does not make. The comma lists are split
@@ -441,26 +437,14 @@ const ROLLOUT_SHIMS: Readonly<Record<string, string>> = {
   ].join("\n"),
   jq: [
     `[[ "$#" == 3 && "$1" == -r && "$2" == '.deployment // empty' ]] || { echo "unexpected jq $*" >&2; exit 2; }`,
-    `sed -n 's/^{"deployment":"\\([0-9a-f]*\\)"}$/\\1/p' "$3"`
+    `sed -n 's/^{"deployment":"\\([^"]*\\)"}$/\\1/p' "$3"`
   ].join("\n"),
-  // The promoting CI run, as before, and the promotion records: the stub
-  // stands in for jq too, so it accepts only the exact field selections and
-  // answers a selection of updated_at or run_started_at with the times a
-  // rerun moved, which is what the real API would print for them.
+  // Return the unfiltered payload so the workflow itself verifies each run.
   gh: [
     '[[ "${SHIM_GH_FAIL:-}" != 1 ]] || { echo "gh: the API did not answer" >&2; exit 1; }',
-    'if [[ "$*" == *"actions/workflows/ci.yml/runs?head_sha=${EXPECTED_PRODUCTION_SHA}&status=success"* ]]; then',
-    '  echo "$SHIM_PROMOTED_AT"',
-    "  exit 0",
-    "fi",
     'records="repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-pages.yml/runs?branch=production&event=push&per_page=100"',
-    '[[ "$#" == 4 && "$1" == api && "$2" == "$records" && "$3" == --jq ]] || { echo "unexpected gh $*" >&2; exit 2; }',
-    'case "$4" in',
-    String.raw`  '.workflow_runs[] | "\(.head_sha) \(.created_at | fromdateiso8601)"') list="$SHIM_PROMOTIONS_CREATED" ;;`,
-    String.raw`  '.workflow_runs[] | "\(.head_sha) \(.updated_at | fromdateiso8601)"' | '.workflow_runs[] | "\(.head_sha) \(.run_started_at | fromdateiso8601)"') list="$SHIM_PROMOTIONS_UPDATED" ;;`,
-    '  *) echo "unexpected gh --jq $4" >&2; exit 2 ;;',
-    "esac",
-    'for record in ${list//,/ }; do echo "${record/:/ }"; done'
+    '[[ "$#" == 2 && "$1" == api && "$2" == "$records" ]] || { echo "unexpected gh $*" >&2; exit 2; }',
+    'cat "$SHIM_STATE/promotions.json"'
   ].join("\n"),
   sleep: "exit 0"
 };
@@ -470,15 +454,15 @@ type RolloutCase = {
   /** Live revision per poll, by commit label; the last repeats. "-" is an unreachable endpoint. */
   scanner: string;
   pages: string;
-  /** Minutes since the pinned revision was promoted, by the promoting CI run. */
+  /** Default age in minutes of the pinned revision's push. */
   age: number;
   /**
    * The push-event deploy-pages records, newest first: minutes since each was
    * created, and since a rerun last updated it. The default is A promoted
    * `age` minutes ago, Z 30 minutes before that, and B one minute ago when
-   * production holds B, so the new clock reads exactly what the CI clock does.
+   * production holds B.
    */
-  promotions?: ReadonlyArray<{ label: string; created: number; updated?: number }>;
+  promotions?: ReadonlyArray<{ label: string; created: number; updated?: number; overrides?: Record<string, unknown> }>;
   /** Every gh call fails, so both clocks fall back to committer dates. */
   apiDown?: boolean;
   /** A line the step must print, for the cases that pin its wording. */
@@ -499,7 +483,7 @@ const UNKNOWN_PROMOTION = "0123456789abcdef0123456789abcdef01234567";
  * A throwaway origin and two checkouts of its production branch, both pinned
  * at A, whose parent is Y, whose parent is Z: one cloned before B landed on
  * main and one after. F is a fork from Z that production never held. Z, Y and
- * A carry fixed committer dates (3 hours, 1 hour and 2 minutes ago), the only
+ * A carry fixed committer dates (3 hours, 2 hours and 1 hour ago), the only
  * clock left when the API does not answer. Built once; each case runs in its
  * own copy of a checkout, which still fetches from this origin.
  */
@@ -520,8 +504,8 @@ function rolloutFixture(dir: string) {
   };
   const shas: Record<string, string> = {};
   shas.Z = commit("Z", 180);
-  shas.Y = commit("Y", 60);
-  shas.A = commit("A", 2);
+  shas.Y = commit("Y", 120);
+  shas.A = commit("A", 60);
   runFixtureGit(origin, ["branch", "production", shas.A]);
   runFixtureGit(origin, ["checkout", "-q", "-b", "fork", shas.Z]);
   shas.F = commit("F");
@@ -561,7 +545,7 @@ function runRolloutStep(
   runFixtureGit(fixture.origin, ["branch", "-f", "production", shas[rolloutCase.production ?? "A"]]);
   const output = path.join(state, "github-output");
   writeFileSync(output, "");
-  const revisions = (labels: string) => labels.split(",").map((label) => (label === "-" ? "-" : shas[label])).join(",");
+  const revisions = (labels: string) => labels.split(",").map((label) => shas[label] ?? label).join(",");
   const now = Math.floor(Date.now() / 1000);
   const promotions =
     rolloutCase.promotions ??
@@ -570,14 +554,16 @@ function runRolloutStep(
       { label: "A", created: rolloutCase.age },
       { label: "Z", created: rolloutCase.age + 30 }
     ];
-  const records = (field: "created" | "updated") =>
-    promotions
-      .map((record) => {
-        const sha = record.label === "unknown" ? UNKNOWN_PROMOTION : shas[record.label];
-        const minutes = field === "updated" ? (record.updated ?? record.created) : record.created;
-        return `${sha}:${now - minutes * 60}`;
-      })
-      .join(",");
+  const at = (minutes: number) => new Date((now - minutes * 60) * 1000).toISOString().replace(".000Z", "Z");
+  const repository = { full_name: "fixture/site-behavior-lab" };
+  const runs = promotions.map(({ label, created, updated, overrides }) => ({
+    repository, head_repository: repository, head_branch: "production", event: "push",
+    path: ".github/workflows/deploy-pages.yml",
+    head_sha: label === "unknown" ? UNKNOWN_PROMOTION : shas[label],
+    created_at: at(created), updated_at: at(updated ?? created), run_started_at: at(updated ?? created),
+    ...overrides
+  }));
+  writeFileSync(path.join(state, "promotions.json"), JSON.stringify({ workflow_runs: runs }));
   const run = spawnSyncBounded("bash", ["--noprofile", "--norc", "-e", "-c", step], {
     cwd: runner,
     encoding: "utf8",
@@ -586,9 +572,6 @@ function runRolloutStep(
       SHIM_STATE: state,
       SHIM_SCANNER: revisions(rolloutCase.scanner),
       SHIM_PAGES: revisions(rolloutCase.pages),
-      SHIM_PROMOTED_AT: String(now - rolloutCase.age * 60),
-      SHIM_PROMOTIONS_CREATED: records("created"),
-      SHIM_PROMOTIONS_UPDATED: records("updated"),
       SHIM_GH_FAIL: rolloutCase.apiDown ? "1" : "",
       EXPECTED_PRODUCTION_SHA: shas.A,
       HEALTH_URL: "https://scan.sitebehavior.org/api/health",
@@ -600,7 +583,7 @@ function runRolloutStep(
       RUNNER_TEMP: state,
       GITHUB_RUN_ID: "1",
       GITHUB_RUN_ATTEMPT: "1",
-      GITHUB_REPOSITORY: "fixture/site-behavior-lab"
+      GITHUB_REPOSITORY: repository.full_name
     })
   });
   return {
@@ -691,11 +674,41 @@ test("production health defers to a production revision that advanced during its
       expected: stale
     },
     {
-      name: "a surface's own wait never shortens the pin's clock",
-      scanner: "Z", pages: "A", age: 60,
-      promotions: [{ label: "A", created: 3 }, { label: "Z", created: 33 }],
+      name: "a delayed promotion starts the clock at the exact push even when the commit predates the budget",
+      scanner: "Z", pages: "A", age: 3,
+      promotions: [{ label: "A", created: 3 }, { label: "Z", created: 180 }],
+      expected: { ...pending, title: "Production rollout in progress" },
+      prints: /was promoted 3m ago/
+    },
+    {
+      name: "rerunning the pin's deployment at the budget boundary cannot renew it",
+      scanner: "Z", pages: "A", age: 45,
+      promotions: [{ label: "A", created: 45, updated: 1 }, { label: "Z", created: 180 }],
       expected: stale
     },
+    {
+      name: "a newer push past the pin cannot stand in for a missing pin record",
+      scanner: "Z", pages: "B", bKnown: true, production: "B", age: 3,
+      promotions: [{ label: "B", created: 1 }, { label: "Z", created: 180 }],
+      expected: stale
+    },
+    {
+      name: "a future push timestamp cannot start a rollout",
+      scanner: "Z", pages: "A", age: -5, expected: stale
+    },
+    ...[
+      { repository: { full_name: "other/repo" } }, { head_repository: { full_name: "fork/repo" } },
+      { head_branch: "main" }, { event: "workflow_dispatch" }, { path: ".github/workflows/ci.yml" },
+      { head_sha: "HEAD" }, { created_at: "yesterday" }
+    ].map((overrides) => ({
+      name: `an unrelated or malformed push cannot start a rollout (${Object.keys(overrides)[0]})`,
+      scanner: "Z", pages: "A", age: 3,
+      promotions: [{ label: "A", created: 3, overrides }, { label: "Z", created: 180 }],
+      expected: stale
+    })),
+    { name: "a git expression in a scanner receipt", scanner: "HEAD~2", pages: "A", age: 3, expected: stale },
+    { name: "a local ref in a Pages receipt", scanner: "A", pages: "HEAD", age: 3, expected: stale },
+    { name: "a commit skipped by the promotion", scanner: "Y", pages: "A", age: 3, expected: stale },
     {
       name: "a surface on the pin's parent waits only since the pin's promotion",
       scanner: "Y", pages: "A", age: 3,

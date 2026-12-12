@@ -36,8 +36,7 @@ on:
 permissions:
   contents: read
   issues: write
-  # The rollout gate reads the promoting CI run's completion time so an
-  # in-flight deploy is measured from when production actually advanced.
+  # The rollout gate reads the deploy runs created by pushes to production.
   actions: read
 
 concurrency:
@@ -223,13 +222,26 @@ jobs:
           # and a rerun of that run moves its run_started_at and updated_at but
           # never its created_at, so created_at is the promotion record here.
           promotions="$RUNNER_TEMP/production-promotions.txt"
-          promotions_read=""
           read_promotions() {
-            [[ -n "$promotions_read" ]] && return 0
             if gh api \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-pages.yml/runs?branch=production&event=push&per_page=100" \
-              --jq '.workflow_runs[] | "\(.head_sha) \(.created_at | fromdateiso8601)"' > "$promotions" 2>/dev/null &&
-              [[ -s "$promotions" ]]; then
+              > "$promotions.json" 2>/dev/null; then
+              node - "$promotions.json" > "$promotions" <<'NODE'
+          const { workflow_runs } = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));
+          const records = [];
+          for (const run of workflow_runs) {
+            if (run.repository?.full_name !== process.env.GITHUB_REPOSITORY ||
+                run.head_repository?.full_name !== process.env.GITHUB_REPOSITORY ||
+                run.path !== ".github/workflows/deploy-pages.yml" ||
+                run.event !== "push" || run.head_branch !== "production" ||
+                typeof run.head_sha !== "string" || !/^[0-9a-f]{40}$/.test(run.head_sha)) continue;
+            const created = Date.parse(run.created_at);
+            if (!Number.isFinite(created) || created > Date.now() ||
+                new Date(created).toISOString().replace(".000Z", "Z") !== run.created_at) continue;
+            records.push({ sha: run.head_sha, time: Math.floor(created / 1000) });
+          }
+          for (const { sha, time } of records.sort((a, b) => b.time - a.time)) console.log(sha, time);
+          NODE
               promotions_read=yes
             else
               promotions_read=no
@@ -253,7 +265,7 @@ jobs:
                 git cat-file -e "${sha}^{commit}" 2>/dev/null || continue
                 if [[ "$sha" != "$surface" ]] && git merge-base --is-ancestor "$surface" "$sha" 2>/dev/null; then
                   first="$when"
-                else
+                elif [[ "$sha" == "$surface" ]]; then
                   boundary=yes
                   break
                 fi
@@ -281,8 +293,7 @@ jobs:
             printf -v "${name}_wait" '%s' "the pin or later"
             git merge-base --is-ancestor "$EXPECTED_PRODUCTION_SHA" "$surface" 2>/dev/null && return 0
             git merge-base --is-ancestor "$surface" "$EXPECTED_PRODUCTION_SHA" 2>/dev/null || return 1
-            (( age_minutes < ROLLOUT_BUDGET_MINUTES )) || return 1
-            read_promotions
+            (( age_minutes >= 0 && age_minutes < ROLLOUT_BUDGET_MINUTES )) || return 1
             surface_wait "$surface"
             printf -v "${name}_wait" '%s' "${wait_minutes}m"
             [[ "$wait_minutes" != stale ]] && (( wait_minutes < ROLLOUT_BUDGET_MINUTES ))
@@ -307,6 +318,10 @@ jobs:
               "$PAGES_DEPLOYMENT_URL?monitor=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${attempt}" > "$RUNNER_TEMP/production-pages-deployment.json"; then
               pages=$(jq -r '.deployment // empty' "$RUNNER_TEMP/production-pages-deployment.json" 2>/dev/null || true)
             fi
+            # Receipts are public input. Never interpret a ref, option or
+            # revision expression as a commit in the ancestry checks below.
+            [[ "$scanner" =~ ^[0-9a-f]{40}$ ]] || scanner=""
+            [[ "$pages" =~ ^[0-9a-f]{40}$ ]] || pages=""
             if [[ "$scanner" == "$EXPECTED_PRODUCTION_SHA" && "$pages" == "$EXPECTED_PRODUCTION_SHA" ]]; then
               break
             fi
@@ -317,23 +332,22 @@ jobs:
               # the promoted head or a proven ANCESTOR of it. An unknown,
               # forked, or hand-rolled-back revision is not an ancestor and
               # still fails immediately.
-              # Measure the rollout from when `production` was actually
-              # advanced, not from when the commit was authored. CI promotes
-              # only after every test job passes, so the committer date is
-              # older than the promotion by the whole CI wall clock (8-12
-              # minutes on recent runs) and silently spent a quarter of the
-              # budget before Cloudflare started building. The promoting CI
-              # run's completion is the closest recorded promotion instant;
-              # fall back to the committer date when the API cannot answer,
-              # which is strictly conservative.
-              promoted_at=$(gh api \
-                "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${EXPECTED_PRODUCTION_SHA}&status=success&per_page=1" \
-                --jq '[.workflow_runs[].updated_at] | map(fromdateiso8601) | max // empty' 2>/dev/null || true)
-              if [[ -z "$promoted_at" || ! "$promoted_at" =~ ^[0-9]+$ ]]; then
+              # A hold can separate CI completion from the actual push by
+              # hours. A later CI or deploy rerun can also finish long after
+              # that push. Use the earliest creation time for this exact pin
+              # in the same push history as the per-surface clock. A readable
+              # history without the pin cannot establish a rollout window.
+              read_promotions
+              if [[ "$promotions_read" == yes ]]; then
+                promoted_at=$(awk -v pin="$EXPECTED_PRODUCTION_SHA" '$1 == pin { time = $2 } END { print time }' "$promotions")
+              else
                 promoted_at=$(git log -1 --format=%ct HEAD)
-                echo "::notice title=Rollout clock fallback::Could not read the promoting CI run; measuring the rollout from the committer date instead."
               fi
-              age_minutes=$(( ( $(date +%s) - promoted_at ) / 60 ))
+              age_minutes=-1
+              now=$(date +%s)
+              if [[ "$promoted_at" =~ ^[0-9]+$ ]] && (( promoted_at <= now )); then
+                age_minutes=$(( (now - promoted_at) / 60 ))
+              fi
               if [[ -n "$scanner" && -n "$pages" ]] &&
                 git merge-base --is-ancestor "$scanner" HEAD 2>/dev/null &&
                 git merge-base --is-ancestor "$pages" HEAD 2>/dev/null &&
