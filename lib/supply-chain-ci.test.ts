@@ -512,6 +512,12 @@ test("exact-image OS licenses are normalized, review-bound, preserved, and indep
     dockerJob,
     /name: container-security-\$\{\{ github\.sha \}\}[\s\S]*trivy-container-image\.json[\s\S]*trivy-container-image-licenses\.json/
   );
+  const notices = dockerJob.slice(dockerJob.indexOf("- name: Record installed OS package notice hashes"), evidenceUpload);
+  assert.match(notices, /docker run --rm --pull never --network none --read-only --cap-drop ALL/);
+  assert.match(notices, /--security-opt no-new-privileges --user pwuser --entrypoint node -i "\$image_id"/);
+  assert.match(notices, /< scripts\/container-image-package-notices\.mjs > "\$notices"/);
+  assert.ok(notices.includes("identities == ($inventory[0] | identities)"));
+  assert.ok(dockerJob.slice(rawUpload, enforce).includes("/container-package-notices.json"));
   assert.match(dockerJob, /id: trivy_image_report_upload\n\s+if: always\(\)/);
   assert.match(
     dockerJob,

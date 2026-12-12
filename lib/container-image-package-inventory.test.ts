@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -102,6 +103,44 @@ function fixture(): any {
   };
   return { trivyReport, containerEvidence };
 }
+
+test("notice hashes preserve full versions, linked targets and gaps without copying text", async (t) => {
+  const { collectNotices } = await nativeImport(pathToFileURL(
+    path.resolve("scripts/container-image-package-notices.mjs")
+  ).href);
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "sbl-notices-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const docs = path.join(root, "usr/share/doc");
+  const common = path.join(root, "usr/share/common-licenses");
+  mkdirSync(common, { recursive: true });
+  mkdirSync(path.join(docs, "example"), { recursive: true });
+  const bytes = Buffer.from("notice text\r\n");
+  writeFileSync(path.join(docs, "example/copyright"), bytes);
+  symlinkSync("example", path.join(docs, "example-bin"));
+  writeFileSync(path.join(common, "GPL-3"), "shared text");
+  symlinkSync("GPL-3", path.join(common, "GPL"));
+  const row = "example-bin\t1:3.2-1ubuntu4\tamd64\texample\t1:3.2-1\tinstalled";
+  const missing = "other\t1.2\tall\tother\t1.2\tinstalled";
+  const data = collectNotices(root, [row, missing, row.replace("installed", "config-files")].join("\n"));
+  assert.equal(data.packages.length, 2);
+  assert.deepEqual(data.packages[0], {
+    name: "example-bin", architecture: "amd64", version: "1:3.2-1ubuntu4", sourceName: "example",
+    sourceVersion: "1:3.2-1", copyright: {
+      path: "/usr/share/doc/example-bin/copyright", resolved: "/usr/share/doc/example/copyright",
+      bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex")
+    }
+  });
+  assert.equal(data.packages[1].copyright, null);
+  assert.equal(data.commonLicenses[0].resolved, "/usr/share/common-licenses/GPL-3");
+  assert.equal(data.commonLicenses[0].sha256, data.commonLicenses[1].sha256);
+  assert.doesNotMatch(JSON.stringify(data), /notice text|shared text/);
+  assert.throws(() => collectNotices(root, row + "\n" + row), /repeated/);
+  assert.throws(() => collectNotices(root, row.replace("example-bin", "../bad")), /Invalid/);
+  assert.throws(() => collectNotices(root, "truncated"), /Malformed/);
+  mkdirSync(path.join(docs, "other"));
+  symlinkSync(path.join(common, "GPL-3"), path.join(docs, "other/copyright"));
+  assert.throws(() => collectNotices(root, missing), /Unexpected notice target/);
+});
 
 test("container inventory is deterministic and excludes raw Trivy scan noise", async () => {
   const { buildContainerImagePackageInventory, serializeContainerImagePackageInventory } =

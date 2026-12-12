@@ -1088,6 +1088,25 @@ jobs:
           npm run supply-chain:container-reviews:check --
           --inventory "$RUNNER_TEMP/site-behavior-lab-container-package-inventory.json"
 
+      # Keep the diagnostic separate from the canonical, signed inventory.
+      # Resolve the image once by ID so a retag cannot change the input.
+      - name: Record installed OS package notice hashes
+        if: steps.container_package_inventory.outcome == 'success'
+        run: |
+          set -euo pipefail
+          inventory="$RUNNER_TEMP/site-behavior-lab-container-package-inventory.json"
+          notices="$RUNNER_TEMP/container-package-notices.json"
+          image_id=$(jq -er '.image.id | select(test("^sha256:[a-f0-9]{64}$"))' "$inventory")
+          docker run --rm --pull never --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --user pwuser --entrypoint node -i "$image_id" \
+            --input-type=module - "$GITHUB_SHA" "$image_id" \
+            < scripts/container-image-package-notices.mjs > "$notices"
+          jq -e --slurpfile inventory "$inventory" '
+            def identities: [.packages[] | [.name, .architecture]] | sort;
+            .imageId == $inventory[0].image.id and .commit == $inventory[0].source.commit
+            and (identities == ($inventory[0] | identities))
+          ' "$notices"
+
       - name: Preserve exact-SHA container build evidence
         id: container_evidence_upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1109,6 +1128,7 @@ jobs:
           path: |
             ${{ runner.temp }}/trivy-container-image.json
             ${{ runner.temp }}/trivy-container-image-licenses.json
+            ${{ runner.temp }}/container-package-notices.json
           if-no-files-found: error
           retention-days: 90
 

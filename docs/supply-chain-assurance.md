@@ -169,6 +169,23 @@ name/version/architecture/source-package/license facts, a SHA-256 evidence
 digest per row, and a SHA-256 digest over the exact package array. Timestamp,
 tag, target, and scanner-report IDs are deliberately omitted.
 
+For a human review, download the `container-security-<commit>` artifact from
+the same CI attempt as the signed package inventory. Its
+[`container-package-notices.json`](../scripts/container-image-package-notices.mjs)
+records the full installed binary and source versions, including epochs and
+distribution revisions. CI runs the reader as the scanner user in the same
+image by ID with networking disabled and a read-only filesystem. It checks
+the commit, image ID and complete set of binary names and architectures
+against the inventory. The diagnostic file itself is unsigned.
+
+Start with packages that have no scanner detections. Match each package to
+the corresponding `dpkg` entry and read its `/usr/share/doc/<package>/copyright`
+file. Verify the resolved path, byte count and SHA-256, including any referenced
+texts under `/usr/share/common-licenses`. A missing file is recorded as
+`null`. Investigate missing or conflicting evidence against the exact source
+package. A shared source or identical notice can help group the work. Each
+binary still needs its own determination and evidence references.
+
 No human license review of these packages has been performed. The inventory
 records the licenses Trivy detected for each package, and that scanner output
 is evidence, not a legal conclusion. The inventory itself is checked by

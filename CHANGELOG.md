@@ -9,6 +9,10 @@ API, and a release tag never declares one.
 
 ### Added
 
+- The [health CLI](docs/production-health-monitor.md) shows gaps between
+  scheduled checks even after delivery resumes.
+- CI records [installed package versions and copyright file hashes](docs/supply-chain-assurance.md#exact-container-os-package-inventory)
+  for reviewers of the scanner image.
 - [Self-hosted scanners](docs/v3-share-retention.md) can limit new v3 shares
   to one through seven days and cap the number of live and pending shares.
   The public scanner keeps its seven-day window and no count cap.
