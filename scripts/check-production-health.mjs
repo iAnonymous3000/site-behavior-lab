@@ -4,17 +4,21 @@
 // 0 all checks passed, 1 observed failure, 2 pending or insufficient evidence.
 // GitHub metadata measures delivery and outcome, not execution of individual
 // probes. A green workflow may defer deep checks while production rolls out.
-import { createHash } from "node:crypto";
 import { statusMatchesManifestV3, summarizeStatusManifestV3 } from "../lib/status-snapshot-v3.ts";
 import { parseStrictJson } from "../lib/strict-json.ts";
 import { readResponseBytesWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
-import { REPOSITORY } from "./production-ci-lib.mjs";
-import {
-  DURABLE_SOAK_DEEP_RUN_NAME as DEEP,
-  DURABLE_SOAK_SHALLOW_RUN_NAME as SHALLOW,
-  DURABLE_SOAK_HEALTH_WORKFLOW as WORKFLOW,
-  DURABLE_SOAK_MAXIMUM_GAP_MINUTES as DEEP_MINUTES
-} from "./durable-soak-ledger-lib.mjs";
+
+// Keep the public observer usable in Web Workers without pulling in the
+// deployer's subprocess and filesystem imports. Assert parity with CI and
+// the soak ledger in production-health-independent.test.ts.
+export const healthTarget = Object.freeze({
+  REPOSITORY: "iAnonymous3000/site-behavior-lab",
+  DEEP: "production-health/deep-hourly-v1",
+  SHALLOW: "production-health/shallow-quarter-hour-v1",
+  WORKFLOW: ".github/workflows/production-health.yml",
+  DEEP_MINUTES: 90
+});
+const { REPOSITORY, DEEP, SHALLOW, WORKFLOW, DEEP_MINUTES } = healthTarget;
 
 const minute = 60_000;
 // Mirrors the public-status.ts corpus and filter-list windows. This CLI
@@ -44,10 +48,10 @@ async function read(fetcher, url, timeoutMs) {
   const start = performance.now();
   let phase = "headers";
   try {
-    return await withHttpOperationDeadline({ label: "production read", timeoutMs }, async signal => {
+    const result = await withHttpOperationDeadline({ label: "production read", timeoutMs }, async signal => {
       const response = await fetcher(url, {
         method: "GET", credentials: "omit", redirect: "manual", cache: "no-store", signal,
-        headers: { accept: "application/json" }
+        headers: { accept: "application/json", "user-agent": "Site-Behavior-Lab-Observer" }
       });
       if (response.status !== 200) {
         response.body?.cancel().catch(() => {});
@@ -61,9 +65,14 @@ async function read(fetcher, url, timeoutMs) {
       const maxBytes = url === snapshotUrl ? 64 * 1024 : metadata ? 1024 * 1024 : 128 * 1024;
       const bytes = await readResponseBytesWithinLimit(response, { label: "production read", maxBytes });
       const data = parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes), maxBytes);
-      const digest = url === manifestUrl ? createHash("sha256").update(bytes).digest("hex") : undefined;
-      return { data, digest, elapsedMs: Math.round(performance.now() - start) };
+      return { data, manifestBytes: url === manifestUrl ? bytes : undefined, elapsedMs: Math.round(performance.now() - start) };
     });
+    if (!result.manifestBytes) return result;
+    // Hash the exact bounded bytes after the network operation has completed.
+    // Web Crypto may dispatch to a separate thread even for a small manifest.
+    const hash = await crypto.subtle.digest("SHA-256", result.manifestBytes);
+    const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+    return { data: result.data, elapsedMs: result.elapsedMs, digest };
   } catch (error) {
     return {
       ...unverified(error?.name === "TimeoutError" ? "timeout" : phase === "body" ? "invalid-body" : "network"),
@@ -151,10 +160,10 @@ function v3Check(corpus, manifest, now) {
   }
 }
 
-function scheduled(data, now, deep) {
+function scheduled(data, now, deep, pageSize) {
   const items = data?.workflow_runs;
   if (!Array.isArray(items) || !Number.isSafeInteger(data.total_count) ||
-      items.length !== Math.min(data.total_count, 24)) return unverified("invalid-run-list");
+      items.length !== Math.min(data.total_count, pageSize)) return unverified("invalid-run-list");
   if (new Set(items.map(run => run?.id)).size !== items.length ||
       items.some(run => !id(run?.id) || !id(run.run_attempt) || run.repository?.full_name !== REPOSITORY ||
       run.path !== WORKFLOW || run.head_branch !== "main" || run.event !== "schedule" ||
@@ -194,19 +203,34 @@ function scheduled(data, now, deep) {
   return { ...(info.stale ? failure("stale") : { status: "pending" }), ...info };
 }
 
-export async function checkProductionHealth({ fetcher = fetch, clock = Date.now, timeoutMs = 10_000 } = {}) {
+export async function checkProductionHealth({
+  fetcher = fetch, clock = Date.now, timeoutMs = 10_000, runPageSize = 24
+} = {}) {
+  if (!Number.isSafeInteger(runPageSize) || runPageSize < 1 || runPageSize > 24) {
+    throw new RangeError("Invalid health check sample size");
+  }
   // Cache-bust the Pages receipt as the deployment workflow does. The
   // public-ingress route requires no query and consumes no visitor scan.
-  const results = await Promise.all([
+  const urls = [
     `https://sitebehavior.org/deployment.json?monitor=independent-${clock()}`,
     `${scanner}/api/health`,
     `${scanner}/api/health/public-ingress`,
     `${scanner}/api/v3/corpus?view=stats`,
     `${github}/git/ref/heads/production`,
     workflow,
-    `${workflow}/runs?event=schedule&branch=main&per_page=24`,
+    `${workflow}/runs?event=schedule&branch=main&per_page=${runPageSize}`,
     snapshotUrl, manifestUrl
-  ].map(url => read(fetcher, url, timeoutMs)));
+  ];
+  // Keep each read's deadline independent of waiting for a free connection.
+  // Workers can have six outgoing requests waiting for headers at once.
+  const results = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (next < urls.length) {
+      const index = next++;
+      results[index] = await read(fetcher, urls[index], timeoutMs);
+    }
+  }));
   const now = clock();
   const [pages, health, ingress, corpus, ref, monitor, runs, snapshot, manifest] = results;
   function evaluate(source, assess) {
@@ -230,8 +254,8 @@ export async function checkProductionHealth({ fetcher = fetch, clock = Date.now,
       return ["deleted", "disabled_fork", "disabled_inactivity", "disabled_manually"].includes(data.state)
         ? failure("not-active") : unverified("invalid-workflow-state");
     }),
-    scheduled: evaluate(runs, data => scheduled(data, now, false)),
-    hourly: evaluate(runs, data => scheduled(data, now, true))
+    scheduled: evaluate(runs, data => scheduled(data, now, false, runPageSize)),
+    hourly: evaluate(runs, data => scheduled(data, now, true, runPageSize))
   };
   const commits = [checks.pages.commit, checks.scanner.commit, checks.production.commit];
   checks.deployment = new Set(commits.filter(Boolean)).size > 1 ? failure("revision-mismatch")

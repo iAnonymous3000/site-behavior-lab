@@ -8,7 +8,18 @@ import {
   PUBLIC_STATUS_MAX_FILTER_LIST_AGE_MS
 } from "./public-status";
 
-const { checkProductionHealth } = require(path.resolve("scripts/check-production-health.mjs"));
+const { checkProductionHealth, healthTarget } = require(path.resolve("scripts/check-production-health.mjs"));
+test("the portable observer tracks the canonical repository, workflow and schedule", () => {
+  const { REPOSITORY } = require(path.resolve("scripts/production-ci-lib.mjs"));
+  const ledger = require(path.resolve("scripts/durable-soak-ledger-lib.mjs"));
+  assert.deepEqual(healthTarget, {
+    REPOSITORY,
+    DEEP: ledger.DURABLE_SOAK_DEEP_RUN_NAME,
+    SHALLOW: ledger.DURABLE_SOAK_SHALLOW_RUN_NAME,
+    WORKFLOW: ledger.DURABLE_SOAK_HEALTH_WORKFLOW,
+    DEEP_MINUTES: ledger.DURABLE_SOAK_MAXIMUM_GAP_MINUTES
+  });
+});
 test.beforeEach(t => {
   assert.ok("mock" in t);
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -109,7 +120,7 @@ function fixture() {
       assert.equal(init.credentials, "omit");
       assert.equal(init.cache, "no-store");
       assert.ok(init.signal instanceof AbortSignal);
-      assert.deepEqual(init.headers, { accept: "application/json" });
+      assert.deepEqual(init.headers, { accept: "application/json", "user-agent": "Site-Behavior-Lab-Observer" });
       assert.equal(init.body, undefined);
     }
     assert.equal(result.observedAt, ago(0));

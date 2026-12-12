@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "site-behavior-lab-production-observer",
+  "main": "cloudflare/production-health-worker.mjs",
+  "compatibility_date": "2026-07-21",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "triggers": { "crons": ["4,19,34,49 * * * *"] },
+  "secrets": {
+    "required": ["HC_SERVICE", "HC_PUBLICATION", "HC_SCHEDULE", "HC_HOURLY", "HC_OBSERVER"]
+  }
+}

@@ -1,0 +1,114 @@
+# Detect missed production checks
+
+The [observer](../cloudflare/production-health-worker.mjs) can report a gap in
+GitHub Actions even while the site is serving traffic. Its own heartbeat lets
+an external receiver detect when Cloudflare stops running it. The worker
+shares a hosting provider with the site. A missed heartbeat alone cannot
+establish whether the site was available.
+
+The [configuration](../wrangler.production-health.jsonc) defines a separate
+Worker with a UTC cron trigger at minutes 4, 19, 34 and 49. There is no HTTP
+handler, public route, preview URL, bucket, database, service binding or
+GitHub credential. The normal Pages and scanner deployments leave this
+Worker alone. This document describes setup. Check actual delivery before
+relying on coverage.
+
+## What the alerts mean
+
+Create five private checks with distinct UUIDs at [Healthchecks.io](https://healthchecks.io/docs/configuring_checks/).
+Use the same UTC cron expression `4,19,34,49 * * * *` on each. Allow seven minutes
+of grace on the observer and 20 minutes on the other checks. That gives a
+pending GitHub run a second opportunity to finish while a missed observer
+tick alerts in its own interval. Configure and test both failure and recovery
+notifications to the operator.
+
+| Worker secret | What must pass | First response |
+| --- | --- | --- |
+| `HC_SERVICE` | Pages receipt, scanner readiness, public ingress preflight and corpus statistics | Identify the failing read. Distinguish an HTTP failure from a timeout or malformed response. |
+| `HC_PUBLICATION` | Production, Pages and scanner agree on the revision. The status snapshot matches Pages and the v3 manifest. Brave inputs and every v3 site are current. | Check for a rollout in progress, then compare revisions and source dates. The retired benchmark has no freshness deadline. |
+| `HC_SCHEDULE` | Workflow active and the latest scheduled run successful within 45 minutes | Review [scheduled runs](https://github.com/iAnonymous3000/site-behavior-lab/actions/workflows/production-health.yml?query=event%3Aschedule). Manual runs cannot fill missed intervals. |
+| `HC_HOURLY` | Latest hourly run successful within 90 minutes | Check the specific run and which probes ran. A successful conclusion can include deferred probes. |
+| `HC_OBSERVER` | Cron arrived on time and the receiver acknowledged all four signals | Inspect Cloudflare cron event status, CPU limits, missing channels and receiver availability before drawing a conclusion about the site. |
+
+Each invocation runs the [same public checks as the CLI](../scripts/check-production-health.mjs).
+Nine anonymous GET requests have individual ten-second deadlines covering
+headers and bounded response bodies. The Worker uses a [public fetch path](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
+even in the site's own zone. It never submits a scan, triggers a workflow
+or consumes a scan token. It cannot replace the deployment-linked scan,
+report readback and deletion checks.
+
+The Worker requests eight scheduled runs to limit parsing work. The CLI
+requests 24. Both use creation times, so a retry cannot refresh an old run.
+If a burst fills the page with recent shallow runs, the hourly evidence may
+be inconclusive. A GitHub denial or truncated sample also leaves evidence
+unverified. Check the full history before interpreting a gap.
+
+The [receiver](https://healthchecks.io/docs/http_api/) gets up to five HTTPS
+POST requests per invocation. A failed or unverified check sends a failure
+signal with the affected checks, classifications and available timings. Only
+an all-clear sample sends a recovery signal. A pending run by itself sends a
+log event and keeps the incident state unchanged. A successful heartbeat
+means the observation was delivered, even if it recorded an incident.
+Unknown UUIDs and rate limits can return HTTP 200. The Worker also requires
+the exact acknowledgement body `OK`. Each acknowledgement has a five-second
+deadline. Events more than five minutes late are rejected, and retries are
+disabled.
+
+## Rehearse locally
+
+With the pinned Node version and installed dependencies, run from the repository root.
+
+```sh
+node node_modules/typescript/bin/tsc -p tsconfig.test.json
+node --test --test-concurrency=1 \
+  .unit-test-dist/lib/production-health-independent.test.js \
+  .unit-test-dist/lib/production-health-worker.test.js
+```
+
+The integration test builds the actual configuration with Wrangler's dry run,
+starts local workerd through Miniflare and intercepts all outbound requests.
+It uses temporary UUIDs. It exercises missing, pending, failed and recovered
+observations. Local execution cannot measure production CPU usage or prove
+that a notification reaches a person.
+
+For a one-time read of the real public endpoints, run
+`node scripts/check-production-health.mjs`. This command never contacts
+the alert receiver. Exit 0 means all checks passed, 1 means an observed
+failure and 2 means pending or incomplete evidence.
+
+## Activate and verify
+
+1. Confirm the account, scope, operator and external receiver before enabling
+   the schedule. The five UUIDs allow anyone holding them to forge signals.
+   Keep them in a dedicated secret manager. Never use a project management
+   key, full URL or an existing scanner secret. Healthchecks receives check
+   names, timestamps, classifications, timing and HTTP status where available.
+   The observer sends no source bodies, request headers or raw error messages.
+2. After deployment authorization, prepare a restricted JSON file outside the
+   checkout. Its only keys are the five secret names above. Values are the
+   lower-case UUIDs alone. Set `HC_SECRETS_PATH` to its absolute path. Confirm
+   the target has no other bindings or routes. Wrangler preserves previous
+   secret bindings on updates. Use the reviewed commit and the pinned Wrangler.
+
+   ```sh
+   node node_modules/wrangler/bin/wrangler.js deploy \
+     --config wrangler.production-health.jsonc \
+     --secrets-file "${HC_SECRETS_PATH:?Provide the private JSON file path}"
+   ```
+
+3. Remove the temporary secret file. Verify the deployed version, schedule,
+   disabled preview and public URLs, and binding names. Confirm two consecutive
+   [cron events](https://developers.cloudflare.com/workers/runtime-apis/handlers/scheduled/)
+   and compare the five received timestamps and outcomes with the CLI. Inspect
+   [Workers CPU usage and limits](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)
+   on real payloads. A Free plan allows 10 ms of CPU per cron invocation.
+   Do not assume a local test proves this budget.
+4. On isolated test checks, exercise explicit failure, a missed heartbeat and
+   recovery. Verify the operator actually receives each notification. Record
+   the version, timestamps and outcome without ping URLs or UUIDs. Keep the
+   existing monitors until this evidence is complete.
+
+To retire the observer, establish replacement coverage first. Remove the
+dedicated trigger, confirm the expected absence alert, then retire the
+receiver checks and revoke their secrets. Leave the production workflow and
+deployment settings intact.

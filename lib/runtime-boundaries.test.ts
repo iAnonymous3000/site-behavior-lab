@@ -43,6 +43,7 @@ test("Cloudflare Worker imports stay out of Node-only modules", async () => {
     name: "cloudflare-worker",
     entrypoints: [
       "cloudflare/container-worker.ts",
+      "cloudflare/production-health-worker.mjs",
       "cloudflare/r2-remediation-worker.ts",
       "cloudflare/r2-delete-canary-worker.ts",
       WORKSPACE_ENTRYPOINT,
