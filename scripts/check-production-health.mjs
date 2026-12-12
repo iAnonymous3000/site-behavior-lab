@@ -176,20 +176,42 @@ function scheduled(data, now, deep, pageSize) {
     .sort((a, b) => instant(b.created_at) - instant(a.created_at) || b.id - a.id);
   // Three quarter-hour ticks are a local alert threshold, not a delivery SLA.
   const maxAgeMinutes = deep ? DEEP_MINUTES : 45;
+  // A fresh delivery ends a gap without erasing it. Measure adjacent delivery
+  // times only within this validated page. The open interval to now belongs
+  // to the current freshness check below, not the historical gaps.
+  const deliveryHistory = {
+    sampledRuns: lanes.length, listingTruncated: data.total_count > items.length,
+    previousIntervalMs: null, gaps: []
+  };
+  for (let index = 1; index < lanes.length; index++) {
+    const earlier = lanes[index];
+    const later = lanes[index - 1];
+    const start = instant(earlier.created_at);
+    const end = instant(later.created_at);
+    const intervalMs = end - start;
+    if (index === 1) deliveryHistory.previousIntervalMs = intervalMs;
+    if (intervalMs > maxAgeMinutes * minute) {
+      deliveryHistory.gaps.push({
+        fromRunId: earlier.id, toRunId: later.id,
+        from: new Date(start).toISOString(), to: new Date(end).toISOString(), intervalMs
+      });
+    }
+  }
   if (!lanes.length) {
     // A burst of delayed shallow runs can push a recent hourly run off
     // this page. Only infer a gap if the sample reaches past the cutoff.
-    if (data.total_count > items.length) {
+    if (deliveryHistory.listingTruncated) {
       const coversWindow = items.some(run => now - instant(run.created_at) > maxAgeMinutes * minute);
-      return { ...(coversWindow ? failure("stale") : unverified("short-window")), maxAgeMinutes };
+      return { ...(coversWindow ? failure("stale") : unverified("short-window")), maxAgeMinutes, deliveryHistory };
     }
-    return { ...failure("absent"), maxAgeMinutes };
+    return { ...failure("absent"), maxAgeMinutes, deliveryHistory };
   }
   const run = lanes[0];
   const created = instant(run.created_at);
   const info = {
     runId: run.id, attempt: run.run_attempt, lane: run.display_title === DEEP ? "deep" : "shallow",
-    createdAt: new Date(created).toISOString(), maxAgeMinutes, stale: now - created > maxAgeMinutes * minute
+    createdAt: new Date(created).toISOString(), maxAgeMinutes, stale: now - created > maxAgeMinutes * minute,
+    deliveryHistory
   };
   if (run.status === "completed") {
     if (!["action_required", "cancelled", "failure", "neutral", "skipped", "stale", "success", "timed_out", "startup_failure"]

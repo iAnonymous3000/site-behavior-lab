@@ -43,6 +43,20 @@ If a burst fills the page with recent shallow runs, the hourly evidence may
 be inconclusive. A GitHub denial or truncated sample also leaves evidence
 unverified. Check the full history before interpreting a gap.
 
+The CLI keeps recent delivery gaps visible after a new run arrives.
+Inspect `checks.scheduled.deliveryHistory` for all scheduled runs and
+`checks.hourly.deliveryHistory` for deep runs only. `previousIntervalMs`
+measures the time between the two latest deliveries in that sample. It is
+`null` with fewer than two. `gaps` lists intervals longer than 45 or 90
+minutes respectively, newest first, with both run IDs and UTC timestamps.
+`sampledRuns` counts matching deliveries and `listingTruncated` indicates
+that the schedule query has older results beyond this page.
+
+A failed or pending run counts as a delivery. Its outcome still determines
+the current check along with its age. Historical gaps leave the exit code
+and alert payloads unchanged. They show when checks were missing, without
+establishing whether the site was available between observations.
+
 The [receiver](https://healthchecks.io/docs/http_api/) gets up to five HTTPS
 POST requests per invocation. A failed or unverified check sends a failure
 signal with the affected checks, classifications and available timings. Only

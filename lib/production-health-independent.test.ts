@@ -141,6 +141,70 @@ test("a complete public snapshot distinguishes the latest scheduled and hourly d
   assert.equal(report.checks.deployment.status, "ok");
 });
 
+test("fresh deliveries retain earlier schedule gaps without keeping a resolved incident open", async () => {
+  const f = fixture();
+  // Deliberately out of order. A retry of the oldest deep run updated it just now.
+  f.runs.workflow_runs = [
+    { ...delivery(6, 200, true), run_attempt: 2 }, delivery(9, 5), delivery(7, 140), delivery(8, 15, true)
+  ];
+  f.runs.total_count = 4;
+  const report = await f.check();
+  assert.equal(report.exitCode, 0);
+  assert.deepEqual(report.issues, []);
+  assert.deepEqual(report.checks.scheduled.deliveryHistory, {
+    sampledRuns: 4, listingTruncated: false, previousIntervalMs: 10 * 60_000,
+    gaps: [
+      { fromRunId: 7, toRunId: 8, from: ago(140), to: ago(15), intervalMs: 125 * 60_000 },
+      { fromRunId: 6, toRunId: 7, from: ago(200), to: ago(140), intervalMs: 60 * 60_000 }
+    ]
+  });
+  assert.deepEqual(report.checks.hourly.deliveryHistory, {
+    sampledRuns: 2, listingTruncated: false, previousIntervalMs: 185 * 60_000,
+    gaps: [{ fromRunId: 6, toRunId: 8, from: ago(200), to: ago(15), intervalMs: 185 * 60_000 }]
+  });
+});
+
+test("delivery intervals use the same strict thresholds as current freshness", async () => {
+  const f = fixture();
+  f.runs.workflow_runs = [delivery(3, 0, true), delivery(2, 45), delivery(1, 90, true)];
+  f.runs.total_count = 3;
+  const { checks } = await f.check();
+  assert.deepEqual(checks.scheduled.deliveryHistory.gaps, []);
+  assert.deepEqual(checks.hourly.deliveryHistory.gaps, []);
+  f.runs.workflow_runs[2].created_at = new Date(now - 90 * 60_000 - 1).toISOString();
+  const over = await f.check();
+  assert.equal(over.checks.scheduled.deliveryHistory.gaps[0].intervalMs, 45 * 60_000 + 1);
+  assert.equal(over.checks.hourly.deliveryHistory.gaps[0].intervalMs, 90 * 60_000 + 1);
+});
+
+test("a pending or failed delivery ends a delivery gap without proving a successful check", async () => {
+  const f = fixture();
+  f.runs.workflow_runs = [delivery(2, 1, true), delivery(1, 120, true)];
+  for (const [status, conclusion, expected, exit] of [
+    ["in_progress", null, "pending", 2], ["completed", "failure", "failed", 1]
+  ] as const) {
+    Object.assign(f.runs.workflow_runs[0], { status, conclusion });
+    const report = await f.check();
+    assert.equal(report.exitCode, exit);
+    for (const check of [report.checks.scheduled, report.checks.hourly]) {
+      assert.equal(check.status, expected);
+      assert.equal(check.deliveryHistory.previousIntervalMs, 119 * 60_000);
+      assert.equal(check.deliveryHistory.gaps.length, 1);
+    }
+  }
+});
+
+test("a manual run cannot contribute to either schedule history", async () => {
+  const f = fixture();
+  f.runs.workflow_runs[0].event = "workflow_dispatch";
+  const report = await f.check();
+  assert.equal(report.exitCode, 2);
+  for (const check of [report.checks.scheduled, report.checks.hourly]) {
+    assert.equal(check.reason, "invalid-run-identity");
+    assert.equal(check.deliveryHistory, undefined);
+  }
+});
+
 test("deployment drift is independent of availability and includes agreement on the wrong SHA", async () => {
   for (const source of ["ref", "pages", "scanner"]) {
     const f = fixture();
@@ -288,6 +352,10 @@ test("a newer shallow success cannot mask the latest deep failure or an old retr
   const result = await f.check();
   assert.equal(result.checks.hourly.reason, "stale");
   assert.equal(result.checks.scheduled.reason, "stale");
+  assert.deepEqual(result.checks.hourly.deliveryHistory, {
+    sampledRuns: 1, listingTruncated: false, previousIntervalMs: null, gaps: []
+  });
+  assert.deepEqual(result.checks.scheduled.deliveryHistory.gaps, []);
   assert.equal(result.exitCode, 1);
 });
 
@@ -328,6 +396,10 @@ test("a truncated burst of shallow deliveries cannot prove the hourly check is m
   assert.equal(result.exitCode, 2);
   assert.equal(result.checks.scheduled.status, "ok");
   assert.equal(result.checks.hourly.reason, "short-window");
+  assert.deepEqual(result.checks.hourly.deliveryHistory, {
+    sampledRuns: 0, listingTruncated: true, previousIntervalMs: null, gaps: []
+  });
+  assert.equal(result.checks.scheduled.deliveryHistory.sampledRuns, 24);
   f.runs.workflow_runs[23].created_at = ago(91);
   assert.equal((await f.check()).checks.hourly.reason, "stale");
 });
