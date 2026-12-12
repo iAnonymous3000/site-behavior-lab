@@ -8,7 +8,29 @@ for 1.0.0; no 1.0.0 release has been declared.
 
 ## Unreleased
 
-### Changed
+## [1.0.0-rc.1] - 2026-11-24
+
+This release candidate passed the nine required
+[`investigative-v1` checks](docs/v1-release-qualification.md). The date above
+records its declaration. The release workflow created the protected tag
+`v1.0.0-rc.1` on 2026-12-12 UTC.
+See the [archived receipt](docs/release-receipts/1.0.0-rc.1/release-receipt.json)
+and [release status](RELEASE.md#current-release-state).
+
+The owner-only investigation workspace remains a separate milestone before
+1.0.0. The public API remains provisional and npm publication stays disabled.
+Detector calibration and A/A repeatability are deferred to 1.1.0. This release
+makes no accuracy or detector error rate claims. The v1 report contract remains
+frozen, and v2/r1 and v2/r2 remain byte-immutable.
+
+### Landed after the declaration
+
+#### Fixed
+
+- R2 uploads now set the byte count before signing JSON and binary report
+  writes. This prevents HTTP 411 when Next.js streams a v3 report upload.
+
+#### Changed
 
 - Retried v3 visits start with fresh alias and policy lookups. Comparison reports distinguish measured zeros from missing coverage across the web, print, PDF and CLI. The public disclosure describes retries and v3 retention.
 - CI now compares controlled visits with server observations, checks previously published seed IDs and rehearses v1 qualification. The release workflow defaults to rehearsal and checks signed CI artifacts, production and health evidence before signing. Publishing still requires the protected tag job.
@@ -22,12 +44,12 @@ for 1.0.0; no 1.0.0 release has been declared.
 - **Public text no longer says retired job features run:** the privacy and methodology pages, the footer caveat on every page and the printed report, the README, `.env.example`, and documents under `docs/` (among them `limitations.md`, `deployment-topology.md`, `runtime-boundaries.md`, `encrypted-watches.md`, `scan-job-model.md`, `operations.md`, `configuration.md` and three deployment runbooks) described restart-safe jobs and their retries, encrypted scheduled rescans, container sharding, the async job queue and the tab recovery record as running, kept, or implemented behind flags. `ac24536e` retired `POST /api/scan`, `/api/scans` and the private Node routes that restart-safe jobs and scheduled rescans ran through, and `efbfcc14` removed the last code that wrote the tab recovery record. Each passage now says so and keeps its description in the past tense or as the design record. The privacy page also says the scanner access key goes only with the scan request, and still says a stored watch can be read or deleted with its capability. `docs/runtime-boundaries.md` no longer says the seam setting test runs in the unit tests. `lib/retired-scan-api.test.ts` now fails if any route, rewrite or middleware could answer the private Node paths, if restart-safe admission or a durable job commit is reached outside the known paths, if watch read or delete starts to check the feature flag, if the recovery record writers or the status and cancel senders gain a live caller, or if a live file builds an access key header by hand.
 - **Guards tightened:** `lib/docs-workflow-references.test.ts` checks every mention of a removed workflow, not one per file. `lib/v3-coverage-boundary-differences.test.ts` ties each number on the v3 methodology page to its noun, and each listed fingerprinting surface and beacon protocol to the code that handles it. `scripts/calibration-cname-reference-lib.test.mjs` runs in the tail of `npm run test:unit`.
 
-### Removed
+#### Removed
 
 - **Retired legacy v1/v2 live-scan producers and workflows:** `POST /api/scan` now returns HTTP `410 Gone` JSON pointing callers to `POST /api/v3/scan` at both the Cloudflare Worker edge and the Next.js route; removed `/api/scans/[id]`, internal `/api/internal/durable-scans/*` routes, `.github/workflows/scan-featured.yml`, legacy featured-scan scripts, dormant scheduled-rescan UI panels, `"Inspect this connection"`, `"Check after scrolling"`, and exclusively retired v1/v2 live-scan producer modules (`lib/scan-api.ts`, `lib/scan-jobs.ts`, `lib/scan-gate.ts`, `lib/durable-scan-job-node.ts`, `lib/encrypted-watch-client.ts`, `lib/scan-report-v2-emission.ts`, and obsolete tests). All historical committed reports under `public/reports/`, permalinks (`/reports/[id]/`), offline verification (`npm run verify:report`), transparency log, and corrections ledger remain intact.
 - **Dead "Maintainer scan" button:** the homepage linked to `actions/workflows/scan.yml`, which was deleted in `2bffb6d1` and answered 404. The button, `SCAN_WORKFLOW_URL`, and the `NEXT_PUBLIC_SITE_BEHAVIOR_LAB_GITHUB_REPOSITORY` build variable that only it read are gone.
 
-### Added
+#### Added
 
 - **Restored tested release-receipt archival workflow:** restored `.github/workflows/archive-release-receipt.yml` with behavioral test coverage (`lib/archive-release-receipt.test.ts`) verifying strict `release.yml` run validation, unambiguous version-named artifact matching, JSON/SHA-256 verification, and PR-only proposal onto `automation/release-receipt-<version>`.
 - **Site Behavior Lab v3 scanner and report schema (`ScanReportV3`):** concurrent CDP multi-arm browser scanning (`baseline`, `shields-standard`, `shields-aggressive`, `gpc`, `consent-reject`), detailed rule-attributed `adblock-wasm`, 187-entity global tracker catalog (`US`/`EU`/`UK`/`APAC`/`CN`/`RU`/`LATAM`), 18-protocol beacon and server-side tagging (`sGTM` / Meta CAPI / Google Consent Mode v2) decoder, parallel DNS CNAME uncloaking, 11-kind fingerprinting and DOM-replay probe, Shadow DOM / gzip / WebSocket keystroke exfiltration auditing, 2-layer CMP dark-pattern scoring, and multilingual privacy-policy disclosure matching.
@@ -38,28 +60,13 @@ for 1.0.0; no 1.0.0 release has been declared.
 - **Guard tying the published v3 description to the v3 scanner:** `lib/v3/coverage-boundary-differences.ts` records each coverage-boundary entry the v3 scanner differs on, with the scanner source text that makes its note true. `lib/v3-coverage-boundary-differences.test.ts` fails when a note cites text the scanner no longer contains, when the v3 scanner starts to instrument a surface the boundary lists as unmeasured without a note, and when a number the methodology page states for a v3 visit (viewports, default locale and timezone, time limits, scroll steps, field and recording caps, comparison limits) is no longer the scanner's.
 - **Guard for the toolchain versions the README states:** `lib/readme-truth-contract.test.ts` fails when a Node.js or npm version in the README is not the one `package.json` pins. Only `CONTRIBUTING.md` was held to the pin before.
 
-### Security & Infrastructure
+#### Security & Infrastructure
 
 - Replaced the unverified TypeScript CIDR blocklist with the live Verus-verified `trust-kernel` WASM IP safety check (79% smaller binary), fixed pre-Turnstile global DoS rate accounting and container shard capacity caps, separated `investigation/` tests into `.github/workflows/investigation.yml`, removed retired legacy ceremony workflows, and updated `actions/create-github-app-token` to `v3.4.0`.
 - Dependabot ignores `adblock` in `tools/adblock-wasm`. It is a measurement pin that moves only with a WASM rebuild, so a lockfile-only bump arrived red (#298) and closing a grouped pull request did not stop the proposal.
 - PageGraph import refuses a GraphML file whose XML comment is never closed or is nested inside another (`PAGEGRAPH_MALFORMED_COMMENT_REFUSAL`). One pass of comment removal turned `<!-<!-- x -->- <edge .../> -->` into a standing `<!-- <edge .../> -->`, and the element patterns read the edge inside it: the legacy reader returned six requests for a capture of five, against the parser's own rule that a comment can neither hide a record nor invent one. Removing until nothing changed would have hidden records instead, so the file is refused, as an XML parser refuses it (CodeQL `js/incomplete-multi-character-sanitization`, alert 45).
 - `scripts/calibration-cname-reference-lib.mjs` no longer backtracks exponentially on a long dotted tracker-source row that ends in a stray character: 28 labels took four seconds and each two further labels quadrupled it. The pattern is replaced by an equivalent one, so the rows it accepts are unchanged (CodeQL `js/redos`, alert 4).
 - `serde_json` in `tools/adblock-wasm/Cargo.lock` moves from 1.0.150 to 1.0.157, and the vendored WASM is rebuilt from the new lock (`sbl_adblock_wasm_bg.wasm` `d18598ff` to `3991bc4b`, 2,015,326 to 2,014,955 bytes; the other three vendored files are byte-identical to the outgoing ones). `cargo audit` in the supply-chain gate refused the outgoing lock on RUSTSEC-2026-0649 and RUSTSEC-2026-0650, both issued on 2026-12-07 and both patched in 1.0.157. Both describe `RawValue`, which `serde_json` compiles only under its `raw_value` feature, and this build enables only `default` and `std`: the bump clears the gate, and the code the advisories describe was not in the outgoing module. adblock-rust stays at 0.13.5 and the disclosed engine version does not move. The outgoing and the rebuilt module, loaded side by side with the committed list snapshot, gave the same answer to 4,710,969 questions; that is an old-versus-new differential, not a replay of recorded decisions. No staging A/B was run for this rebuild, and it is not part of a toolchain epoch.
-
-## [1.0.0-rc.1] - 2026-11-24
-
-Release candidate for 1.0.0 under the `investigative-v1` contract
-([docs/v1-release-qualification.md](docs/v1-release-qualification.md)). It
-runs the whole 1.0 ceremony once before the final release: the candidate, the
-evidence carrier, the readiness check and the governed tag. It is not the
-final source: the owner-only investigation workspace is not finished, and it
-lands before 1.0.0. It declares no stable public API and no npm publication.
-It claims no detector error rate and no accuracy for any mode; calibration and
-A/A repeatability are deferred to 1.1.0. The report contracts do not move: v1
-is frozen, and v2/r1 and v2/r2 are byte-immutable. The date above is the
-declaration date. The tag does not exist until the ceremony in
-[RELEASE.md](RELEASE.md) completes; see
-[release status](RELEASE.md#current-release-state).
 
 ### Added
 

@@ -107,10 +107,11 @@ whether a test enforces it against the scanner source or it rests on review.
 | **Run your own instance** | [Local setup](#run-it-locally) · [Self-hosting](#self-host) |
 | **Check or contribute** | [Verify a report](#verify-a-report) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) |
 
-**Version.** `0.6.0` is the current release, tagged
-[`v0.6.0`](https://github.com/iAnonymous3000/site-behavior-lab/tree/v0.6.0).
-`package.json` and `release-policy.json` already declare `1.0.0-rc.1`, a
-release candidate that is not yet tagged.
+**Version.** [`v1.0.0-rc.1`](https://github.com/iAnonymous3000/site-behavior-lab/releases/tag/v1.0.0-rc.1)
+is the current release candidate for 1.0.0. The
+[release receipt](docs/release-receipts/1.0.0-rc.1/release-receipt.json)
+identifies the tested source and lists the hashes of the deployed static files.
+
 This README describes `main`. The public deployment can lag behind it.
 ScanReport v3 (`POST /api/v3/scan`, `/v3/reports/:id`) is
 now the default live scan path while legacy `POST /api/scan` is retired
