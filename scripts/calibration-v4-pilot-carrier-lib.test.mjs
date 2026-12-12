@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -13,7 +13,7 @@ import {
   computeV4PilotSizingArtifact,
   sealV4LabelBatch
 } from "./calibration-v4-ceremony-lib.mjs";
-import { verifyPilotCarrier } from "./calibration-v4-pilot-carrier-lib.mjs";
+import { hasPilotFrame, verifyPilotCarrier } from "./calibration-v4-pilot-carrier-lib.mjs";
 import {
   CALIBRATION_CENSORING_POLICY_PATH,
   calibrationLabelCommitmentEnvelopeDigest,
@@ -267,8 +267,17 @@ test("the carrier check runs by EXECUTION and prints what it proved", () => {
   rmSync(world.root, { recursive: true, force: true });
 });
 
-test("the repository gate is keyed on the frame, so deleting the carrier file fails rather than skips", () => {
+test("pilot records in the checkout have their required frame and carrier files", () => {
+  for (const entry of readdirSync(path.join(repoRoot, "calibration"), { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const studyDir = `calibration/${entry.name}`;
+    assert.doesNotThrow(() => hasPilotFrame({ rootDir: repoRoot, studyDir }), studyDir);
+  }
+});
+
+test("the repository gate refuses incomplete freezes even if the frame and carrier are both deleted", (t) => {
   const world = carrierWorld({ cases: 2 });
+  t.after(() => rmSync(world.root, { recursive: true, force: true }));
   // The gate resolves its repository from its own location, so run the copy
   // that lives in the fixture tree: it then sees the fixture as the repo.
   const runGate = () =>
@@ -283,15 +292,16 @@ test("the repository gate is keyed on the frame, so deleting the carrier file fa
   // checked chain.
   assert.match(clean.stdout, /no chain artifacts committed yet/);
 
-  // Deleting the carrier file must FAIL: a gate keyed on that file would let
-  // one deletion disable the only check that can catch a wrong carrier.
-  rmSync(path.join(world.root, STUDY_DIR, "pilot-carrier.txt"));
-  const orphaned = runGate();
-  assert.notEqual(orphaned.status, 0);
-  assert.match(orphaned.stderr, /holds a committed frame with no pilot-carrier.txt/);
+  for (const name of ["pilot-carrier.txt", "pilot-set.json", "universe-provenance.json", "tasks"]) {
+    const original = path.join(world.root, STUDY_DIR, name);
+    renameSync(original, `${original}.aside`);
+    const orphaned = runGate();
+    assert.notEqual(orphaned.status, 0);
+    assert.ok(orphaned.stderr.includes(`holds a committed frame with no ${name}`), orphaned.stderr);
+    renameSync(`${original}.aside`, original);
+  }
 
   // A tampered frame fails the gate through the same re-derivation.
-  write(world.root, `${STUDY_DIR}/pilot-carrier.txt`, `${world.carrier}\n`);
   const framePath = path.join(world.root, STUDY_DIR, "frame-tasks.json");
   const frame = JSON.parse(readFileSync(framePath, "utf8"));
   frame.cases.reverse();
@@ -299,7 +309,23 @@ test("the repository gate is keyed on the frame, so deleting the carrier file fa
   const tampered = runGate();
   assert.notEqual(tampered.status, 0);
   assert.match(tampered.stderr, /::error::pilot carrier gate/);
-  rmSync(world.root, { recursive: true, force: true });
+
+  rmSync(framePath);
+  const missingFrame = runGate();
+  assert.notEqual(missingFrame.status, 0);
+  assert.match(missingFrame.stderr, /records a carrier but holds no frame-tasks\.json/);
+  rmSync(path.join(world.root, STUDY_DIR, "pilot-carrier.txt"));
+  for (const name of ["tasks", "pilot-labeling-authorization.json", "resolved-labels.json", "pilot-sizing.json"]) {
+    if (name !== "tasks") write(world.root, `${STUDY_DIR}/${name}`, "{}\n");
+    const leftover = runGate();
+    assert.notEqual(leftover.status, 0);
+    assert.ok(leftover.stderr.includes(`holds ${name} without frame-tasks.json`), leftover.stderr);
+    rmSync(path.join(world.root, STUDY_DIR, name), { recursive: true });
+  }
+  // The input carrier legitimately exists before the frame freeze.
+  const beforeFreeze = runGate();
+  assert.equal(beforeFreeze.status, 0, beforeFreeze.stderr);
+  assert.match(beforeFreeze.stdout, /no committed pilot frames/);
 });
 
 test("the gate passes trivially when no pilot frame is committed", () => {

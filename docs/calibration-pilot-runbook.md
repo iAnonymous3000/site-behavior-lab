@@ -157,9 +157,16 @@ for byte; it also requires K to carry no frame files, to have landed on
 `origin/main`, and the pilot set, provenance, and key to be unchanged
 since. Running the carrier's own producer, rather than reassembling its
 arguments in the checker, keeps the build recipe in one place and fixes
-which code the derivation claims: the code as it stood at K. CI runs the
-same gate on every PR, keyed on the frame's existence, so a committed frame
-with no carrier file fails rather than skipping the check.
+which code the derivation claims: the code as it stood at K.
+
+**Run the carrier check manually** with full history and a current
+`origin/main` before requesting review of F and again before dispatch.
+Commit `2bffb6d1` removed the full carrier check from CI. The calibration
+suite checks the checkout for missing frame and carrier files. It cannot
+establish that K landed or that K reproduces the committed frame. Run
+`npm run calibration:pilot-carrier-gate` to check all frozen pilots and
+their later artifacts. A result of `no committed pilot frames` means that
+no carrier was verified.
 
 **What the gate establishes, and what it does not.** It proves the frame
 derives from its carrier, and that each later artifact NAMES the one before
@@ -468,12 +475,12 @@ writes its artifact and then exits non-zero, so no later step runs on it.
 `--swept-eligible-pool` is required, because a run that recorded no
 determination would otherwise read exactly like a run that passed.
 
-**The pool is the one number nothing can check for you.** No committed
-artifact states it yet, so CI can only confirm that the feasibility verdict
-follows FROM the pool the artifact declares. A mistyped pool (10000 for
-1000) turns an infeasible pilot feasible and every check still passes. Quote
-it from the sweep's own receipt, read it back before you commit the
-artifact, and record in the sizing PR where you took it from. The
+**Check the eligible pool against the sweep receipt.** The sizing command
+uses the count you supply. The carrier gate checks which labels the sizing
+artifact names. It verifies neither the pool nor the arithmetic. Entering
+10,000 instead of 1,000 can make an infeasible pilot appear feasible.
+Read the count back against the receipt before committing the artifact
+and record its source in the sizing PR. The
 claimed-class floor is NOT typed here: it comes from the approved policy
 artifact's publication profile (100 for `two-class-accuracy`), and
 `--minimum-per-class` is accepted only when it agrees with that pin. A

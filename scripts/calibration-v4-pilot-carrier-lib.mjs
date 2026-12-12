@@ -50,6 +50,27 @@ function require_(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+// This check also runs in source archives without Git history. A pilot can
+// have its inputs before the freeze. Once tasks or later records exist,
+// deleting both the frame and its carrier must not make the study disappear.
+export function hasPilotFrame({ rootDir, studyDir }) {
+  const has = (name) => existsSync(path.join(rootDir, studyDir, name));
+  if (!has(PILOT_FRAME_FILE)) {
+    require_(!has(PILOT_CARRIER_FILE), `records a carrier but holds no ${PILOT_FRAME_FILE}`);
+    if (studyDir.endsWith("-prevalence-pilot")) {
+      for (const name of [PILOT_TASKS_DIR, PILOT_AUTHORIZATION_FILE, PILOT_RESOLVED_LABELS_FILE, PILOT_SIZING_FILE]) {
+        require_(!has(name), `holds ${name} without ${PILOT_FRAME_FILE}`);
+      }
+    }
+    return false;
+  }
+  require_(has(PILOT_CARRIER_FILE), `holds a committed frame with no ${PILOT_CARRIER_FILE}`);
+  for (const name of [PILOT_SET_FILE, PILOT_UNIVERSE_FILE, PILOT_TASKS_DIR]) {
+    require_(has(name), `holds a committed frame with no ${name}`);
+  }
+  return true;
+}
+
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

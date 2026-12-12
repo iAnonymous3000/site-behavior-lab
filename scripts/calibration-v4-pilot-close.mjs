@@ -4,8 +4,8 @@
  * instant into ONE repo-committable artifact, the pilot labeling
  * authorization. The reveal takes no free boundary and no free roster;
  * both come from this artifact, whose repository commit is the anchor,
- * exactly as the v3 custody trio is anchored. CI reads it: the pilot carrier
- * gate validates every committed authorization against the frame it names and
+ * exactly as the v3 custody trio is anchored. Run the pilot carrier gate
+ * manually to check the authorization against the frame it names. The gate
  * refuses one that binds a different frame, identity, or carrier.
  *
  * WHAT THIS STEP DOES AND DOES NOT ESTABLISH. It reads record files from a

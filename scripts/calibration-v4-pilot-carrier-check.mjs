@@ -7,10 +7,9 @@
  *     --study-dir calibration/cname-uncloaking-2026-10-prevalence-pilot \
  *     [--upstream-ref origin/main]
  *
- * Run it in the frame-freeze PR (CI runs it too) and again before dispatching
- * reviewers: it is the only thing that can catch a frame bound to a commit
- * that never landed, inputs edited after the carrier, or a frame built from a
- * tree other than the carrier's.
+ * Run it manually with full history in the frame-freeze PR and again before
+ * dispatching reviewers. The checkout layout test cannot establish that the
+ * carrier landed or that its inputs reproduce the frame.
  */
 
 import path from "node:path";
