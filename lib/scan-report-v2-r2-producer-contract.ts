@@ -542,9 +542,8 @@ const HISTORICAL_NODE_V20_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04
 const HISTORICAL_NODE_V26_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.4.16+node-evidence-policy-v1+r2-http-status-compat-v1";
 // Exact methodology and normalization of the 2027-01 toolchain producer
 // (adblock-rust 0.13.5, Playwright 1.65.1; the 3a2328d7 policy digest under
-// tldts 7.5.4), taken from the tables at 5dd5ff23 by executing them, so the
-// v35 list row the November 23 list adoption closed stays put when a later
-// epoch moves either. The live constants still equal both today.
+// tldts 7.5.4), taken from the tables at 5dd5ff23 by executing them. Both
+// closed v35 list rows retain these values when a later epoch moves either.
 const HISTORICAL_NODE_V35_METHODOLOGY = "shields-request-context-v2-adblock-rust-0.13.5-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2+phase-kernel-v2+boundary-state-v1+consent-r2-v5+resource-budget-v2+proxy-traffic-v1+service-worker-block-v1+detector-accountability-v1+service-role-taxonomy-v1+gpc-worker-application-v3+active-probe-v3+auxiliary-context-block-v1+worker-fingerprint-v1";
 const HISTORICAL_NODE_V35_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.5.4+node-evidence-policy-v1+r2-http-status-compat-v1";
 
@@ -699,8 +698,8 @@ export const HISTORICAL_NODE_R2_V4_ADBLOCK_IDENTITY = Object.freeze({
 export const NODE_R2_CURRENT_ADBLOCK_IDENTITY = Object.freeze({
   source: "Brave default ad-block lists",
   lists: 31,
-  fetchedAt: "2026-11-23T17:02:57.016Z",
-  manifestDigest: "449e805ffa2c5f7dcf3d29c1a2d0a3639745ac3e53ab81235f53bd2d160a6038",
+  fetchedAt: "2026-12-12T10:51:01.393Z",
+  manifestDigest: "4ed57f0a7ff1c31d7c276cab1d888f30388a87a8e9eb893a28288ddced6199d5",
   engineVersion: NODE_ADBLOCK_ENGINE_VERSION
 } satisfies NonNullable<Toolchain["adblock"]>);
 
@@ -833,6 +832,15 @@ export const HISTORICAL_R2_LISTS_2026_11_16_ADBLOCK_0_13_5_IDENTITY = Object.fre
   lists: 31,
   fetchedAt: "2026-11-16T15:57:59.448Z",
   manifestDigest: "b7bf174ee3b17c822dc7f6162cd9fbef6c0055dc702e067d2c2102bff1c475fd",
+  engineVersion: "adblock-rust-0.13.5"
+} satisfies NonNullable<Toolchain["adblock"]>);
+
+/** The v35 list identity at 6f6cf958, before the December 12 adoption. */
+export const HISTORICAL_R2_LISTS_2026_11_23_ADBLOCK_0_13_5_IDENTITY = Object.freeze({
+  source: "Brave default ad-block lists",
+  lists: 31,
+  fetchedAt: "2026-11-23T17:02:57.016Z",
+  manifestDigest: "449e805ffa2c5f7dcf3d29c1a2d0a3639745ac3e53ab81235f53bd2d160a6038",
   engineVersion: "adblock-rust-0.13.5"
 } satisfies NonNullable<Toolchain["adblock"]>);
 
@@ -2211,9 +2219,8 @@ function nodeTuple(
 // policy digest). The detectors, registry, obligations, lists, catalog and
 // every other field are unchanged from v34, whose two live rows, the November
 // 16 list row and the no-list row, are closed below in NODE_R2_PRODUCER_TUPLES.
-// The November 23 list adoption closed the v35 list row as it ran with the
-// November 16 lists; the live list row carries the November 23 lists, and the
-// no-list row is unchanged.
+// The November 16 and November 23 v35 list rows are closed below. The live
+// list row carries the December 12 lists, and the no-list row is unchanged.
 const ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT =
   String(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION) !== HISTORICAL_NODE_V31_METHODOLOGY ||
   String(NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION) !== HISTORICAL_NODE_V26_NORMALIZATION ||
@@ -2222,7 +2229,7 @@ const ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT =
 const ACTIVE_NODE_TUPLES: readonly NodeR2ProducerTuple[] = ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT
   ? Object.freeze([
       nodeTuple(
-        "node-v35-toolchain-2027-01-active-lists-2026-11-23",
+        "node-v35-toolchain-2027-01-active-lists-2026-12-12",
         NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
         NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
         ACTIVE_NODE_FIELDS,
@@ -2915,6 +2922,10 @@ export const NODE_R2_PRODUCER_TUPLES: readonly NodeR2ProducerTuple[] = Object.fr
   nodeTuple("node-v35-toolchain-2027-01-active-lists-2026-11-16",
     HISTORICAL_NODE_V35_NORMALIZATION, HISTORICAL_NODE_V35_METHODOLOGY,
     HISTORICAL_NODE_V27_FIELDS, HISTORICAL_R2_LISTS_2026_11_16_ADBLOCK_0_13_5_IDENTITY
+  ),
+  nodeTuple("node-v35-toolchain-2027-01-active-lists-2026-11-23",
+    HISTORICAL_NODE_V35_NORMALIZATION, HISTORICAL_NODE_V35_METHODOLOGY,
+    HISTORICAL_NODE_V27_FIELDS, HISTORICAL_R2_LISTS_2026_11_23_ADBLOCK_0_13_5_IDENTITY
   ),
   ...ACTIVE_NODE_TUPLES
 ]);

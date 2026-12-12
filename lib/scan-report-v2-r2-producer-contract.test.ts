@@ -66,6 +66,7 @@ import {
   HISTORICAL_R2_LISTS_2026_10_19_ADBLOCK_0_13_3_IDENTITY,
   HISTORICAL_R2_LISTS_2026_10_19_ADBLOCK_0_13_5_IDENTITY,
   HISTORICAL_R2_LISTS_2026_11_16_ADBLOCK_0_13_5_IDENTITY,
+  HISTORICAL_R2_LISTS_2026_11_23_ADBLOCK_0_13_5_IDENTITY,
   NODE_R2_CURRENT_ADBLOCK_IDENTITY,
   NODE_R2_PRODUCER_TUPLES,
   NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
@@ -88,6 +89,7 @@ import {
 } from "./service-role";
 import type { ScanRunV2R2 } from "./scan-report-v2-r2";
 
+const CURRENT_NODE_LIST_ROW = "node-v35-toolchain-2027-01-active-lists-2026-12-12";
 const V4_PREFIX =
   "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v3:";
 const NODE_SUFFIX = "+tldts@7.4.9+node-evidence-policy-v1+r2-http-status-compat-v1";
@@ -264,6 +266,7 @@ test("Node producer rows are complete, immutable, and individually replayable", 
       "node-v34-detectors-v27-active-no-adblock",
       "node-v35-toolchain-2027-01-active-lists-2026-11-16",
       "node-v35-toolchain-2027-01-active-lists-2026-11-23",
+      "node-v35-toolchain-2027-01-active-lists-2026-12-12",
       "node-v35-toolchain-2027-01-active-no-adblock"
   ];
   assert.deepEqual(NODE_R2_PRODUCER_TUPLES.map((tuple) => tuple.id), expectedTupleIds);
@@ -423,7 +426,7 @@ test("the detector-v6 identity preserves the v4 resource-budget rows and the clo
     (tuple) => tuple.id === "node-v6-6c78-tldts7410-lists-2026-08-15"
   );
   const active = NODE_R2_PRODUCER_TUPLES.find(
-    (tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23"
+    (tuple) => tuple.id === CURRENT_NODE_LIST_ROW
   );
   assert.equal(historical?.methodologyVersion, HISTORICAL_RESOURCE_BUDGET_V1_NODE_R2_METHODOLOGY_VERSION);
   assert.equal(
@@ -1149,7 +1152,7 @@ test("closed v11 reports keep their exact toolchain identity when v12 moves Play
   const closedBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v11-detectors-v9-active-no-adblock");
   const currentLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v12-toolchain-2026-09-active-lists-2026-09-21");
   const currentBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v12-toolchain-2026-09-active-no-adblock");
-  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(closedLists && closedBare && currentLists && currentBare && live);
   // No detector moved: every detector field is equal. The v12 rows were
   // closed by node-detectors-v10 onto the same frozen node-detectors-v9
@@ -1244,7 +1247,7 @@ test("closed v12 reports keep their exact identity when v13 moves the methodolog
   const closedBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v12-toolchain-2026-09-active-no-adblock");
   const currentLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v13-detectors-v10-active-lists-2026-09-21");
   const currentBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v13-detectors-v10-active-no-adblock");
-  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(closedLists && closedBare && currentLists && currentBare && live);
   // Detectors: only the keystroke detector and the registry moved.
   assert.deepEqual(closedLists.detectorRegistry, {
@@ -1351,7 +1354,7 @@ test("closed v13 reports keep their exact identity when v14 moves only the publi
   const closedBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v13-detectors-v10-active-no-adblock");
   const currentLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v14-public-string-policy-v4-active-lists-2026-09-21");
   const currentBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v14-public-string-policy-v4-active-no-adblock");
-  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(closedLists && closedBare && currentLists && currentBare && live);
   // Nothing but the normalization moved: every other field is equal...
   for (const field of ["methodologyVersion", "detectorRegistry", "detectorVersions", "detectorStatusContractVersion",
@@ -1520,7 +1523,7 @@ test("closed v14 reports keep their exact identity when v15 moves the methodolog
   // no-list row.
   const currentLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v15-detectors-v11-active-lists-2026-09-21");
   const currentBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v15-detectors-v11-active-no-adblock");
-  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(closedLists && closedBare && currentLists && currentBare && live);
   assert.equal(live.methodologyVersion, NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION);
   assert.equal(live.normalizationVersion, NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION);
@@ -1712,7 +1715,7 @@ test("closed v15 reports keep their September 21 lists when the September 28 lis
   // node-detectors-v12 has since closed both.
   const adopted = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v15-detectors-v11-active-lists-2026-09-28");
   const bare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v15-detectors-v11-active-no-adblock");
-  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(closed && adopted && bare && live);
   // Only the list snapshot moved. The closed row equals the adopted list row
   // in every other field, and the no-list row is that same producer, not
@@ -1781,7 +1784,7 @@ test("closed v15 reports keep their exact identity when v16 moves four detectors
   // epoch has since closed both, so each names its literals.
   const currentLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v16-detectors-v12-active-lists-2026-09-28");
   const currentBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v16-detectors-v12-active-no-adblock");
-  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(closedLists && closedBare && currentLists && currentBare && live);
   // node-detectors-v12 kept the methodology, which the live constant still
   // names, and ran the 344fdfdf normalization under tldts@7.4.13, which the
@@ -1971,7 +1974,7 @@ test("closed v16 reports keep their exact identity when v17 moves only the publi
   // now v19.
   const currentLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v17-toolchain-2026-10-active-lists-2026-09-28");
   const currentBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v17-toolchain-2026-10-active-no-adblock");
-  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(closedLists && closedBare && currentLists && currentBare && live);
   // The epoch moves tldts 7.4.13 to 7.4.16 and nothing else a report records.
   // The methodology keeps its adblock-rust 0.13.3 and Playwright 1.63.0
@@ -2627,7 +2630,7 @@ test("closed v22 list reports keep their September 28 lists when the October 18 
   assert.notEqual(adopted.adblockIdentity?.manifestDigest, closed.adblockIdentity?.manifestDigest);
   assert.equal(adopted.adblockIdentity?.engineVersion, closed.adblockIdentity?.engineVersion);
   // The three rows hold frozen copies, never the live objects.
-  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(live);
   for (const tuple of [closed, adopted, bare]) {
     for (const field of ["detectorRegistry", "detectorVersions", "detectorObligations", "serviceRoleTaxonomy",
@@ -2778,7 +2781,7 @@ test("closed v23 list reports keep their October 18 lists when the October 19 li
   assert.notEqual(adopted.adblockIdentity?.manifestDigest, closed.adblockIdentity?.manifestDigest);
   assert.equal(adopted.adblockIdentity?.engineVersion, closed.adblockIdentity?.engineVersion);
   // The three rows hold frozen copies, never the live objects.
-  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(live);
   for (const tuple of [closed, adopted, bare]) {
     for (const field of ["detectorRegistry", "detectorVersions", "detectorObligations", "serviceRoleTaxonomy",
@@ -3390,7 +3393,7 @@ test("closed v28 reports keep their exact identity when v29 moves only the Playw
   const closedBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v28-detectors-v23-active-no-adblock");
   const liveLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v29-toolchain-2026-11-active-lists-2026-10-19");
   const liveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v29-toolchain-2026-11-active-no-adblock");
-  const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(closedLists && closedBare && liveLists && liveBare && nowLive);
   assert.equal(
     sha256Hex(canonicalJson([closedLists, closedBare])),
@@ -3543,7 +3546,7 @@ test("closed v29 reports keep their exact identity when v30 moves the fingerprin
   const liveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v30-detectors-v24-active-no-adblock");
   // The 2026-12 toolchain epoch has since closed the two v30 rows, so each
   // names its literals, and the live rows are now v34.
-  const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(closedLists && closedBare && liveLists && liveBare && nowLive);
   assert.equal(
     sha256Hex(canonicalJson([closedLists, closedBare])),
@@ -3661,7 +3664,7 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
   const liveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v31-toolchain-2026-12-active-no-adblock");
   // node-detectors-v25 has since closed the two v31 rows, so each names its
   // literals, and the live rows are now v34.
-  const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   const nowLiveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-no-adblock");
   assert.ok(closedLists && closedBare && liveLists && liveBare && nowLive && nowLiveBare);
   assert.equal(
@@ -3735,9 +3738,8 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
   // node-detectors-v25, v26 and v27 kept it, so do the two v32 rows, the three
   // v33 rows (one closed by the November 16 list adoption, two by
   // node-detectors-v27) and the two v34 rows, which the 2027-01 toolchain
-  // epoch closed when it moved the methodology on; the v35 list row the
-  // November 23 list adoption closed and the two live v35 rows name the live
-  // one.
+  // epoch closed when it moved the methodology on. Both closed v35 list
+  // rows and the two live v35 rows name the current methodology.
   const rowsNaming = (methodology: string): string[] =>
     NODE_R2_PRODUCER_TUPLES.filter((tuple) => tuple.methodologyVersion === methodology).map((tuple) => tuple.id);
   assert.deepEqual(rowsNaming(RETIRED_V29_NODE_METHODOLOGY), [
@@ -3759,6 +3761,7 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
   ]);
   assert.deepEqual(rowsNaming(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION), [
     "node-v35-toolchain-2027-01-active-lists-2026-11-16",
+    "node-v35-toolchain-2027-01-active-lists-2026-11-23",
     nowLive.id,
     nowLiveBare.id
   ]);
@@ -3842,7 +3845,7 @@ test("closed v31 reports keep their exact identity when v32 moves the fingerprin
   const liveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v32-detectors-v25-active-no-adblock");
   // node-detectors-v26 has since closed the two v32 rows, so each names its
   // literals, and the live rows are now v34.
-  const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   const nowLiveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-no-adblock");
   assert.ok(closedLists && closedBare && liveLists && liveBare && nowLive && nowLiveBare);
   assert.equal(
@@ -4095,7 +4098,7 @@ test("closed v33 list reports keep their October 19 lists when the November 16 l
   assert.notEqual(adopted.adblockIdentity?.manifestDigest, closed.adblockIdentity?.manifestDigest);
   assert.equal(adopted.adblockIdentity?.engineVersion, closed.adblockIdentity?.engineVersion);
   // The three rows hold frozen copies, never the live objects.
-  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const live = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(live);
   for (const tuple of [closed, adopted, bare]) {
     for (const field of ["detectorRegistry", "detectorVersions", "detectorObligations", "serviceRoleTaxonomy",
@@ -4234,9 +4237,8 @@ test("closed v34 reports keep their exact identity when v35 moves the Playwright
   const closedBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v34-detectors-v27-active-no-adblock");
   const liveLists = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-16");
   const liveBare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-no-adblock");
-  // The November 23 list adoption has since closed the v35 list row to frozen
-  // literals; the live list row is now the November 23 one.
-  const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  // Both November v35 rows now use frozen literals.
+  const nowLive = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   assert.ok(closedLists && closedBare && liveLists && liveBare && nowLive);
   assert.equal(
     sha256Hex(canonicalJson([closedLists, closedBare])),
@@ -4292,15 +4294,13 @@ test("closed v34 reports keep their exact identity when v35 moves the Playwright
   assert.equal(closedBare.adblockIdentity, null);
   assert.equal(liveBare.adblockIdentity, null);
   // The retired methodology is named by the v31 to v34 rows and by no other,
-  // and the live one by the v35 rows alone: the list row the November 23 list
-  // adoption closed and the two live rows. The retired normalization is named
-  // by the v26 to v34 rows and the live one by the same three v35 rows.
+  // and the live one by the v35 rows alone. The retired normalization is named
+  // by the v26 to v34 rows and the live one by the same four v35 rows.
   const ids = (predicate: (tuple: NodeR2ProducerTuple) => boolean): string[] =>
     NODE_R2_PRODUCER_TUPLES.filter(predicate).map((tuple) => tuple.id);
-  assert.deepEqual(ids((tuple) => tuple.methodologyVersion === NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION),
-    [liveLists.id, nowLive.id, liveBare.id]);
-  assert.deepEqual(ids((tuple) => tuple.normalizationVersion === NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION),
-    [liveLists.id, nowLive.id, liveBare.id]);
+  const v35Ids = [liveLists.id, "node-v35-toolchain-2027-01-active-lists-2026-11-23", nowLive.id, liveBare.id];
+  assert.deepEqual(ids((tuple) => tuple.methodologyVersion === NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION), v35Ids);
+  assert.deepEqual(ids((tuple) => tuple.normalizationVersion === NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION), v35Ids);
   assert.equal(ids((tuple) => tuple.methodologyVersion === RETIRED_V31_NODE_METHODOLOGY).at(-1), closedBare.id);
   assert.equal(ids((tuple) => tuple.normalizationVersion === RETIRED_V26_NODE_NORMALIZATION).length, 19);
   // The outgoing normalization stays accepted for both observers as the
@@ -4367,17 +4367,26 @@ test("closed v34 reports keep their exact identity when v35 moves the Playwright
   }
 });
 
-// The November 23 list adoption closes the v35 list row to its exact literals.
-// Both pins are the hashes the live rows had at 5dd5ff23, computed by
-// executing the tables there: the closed list row is byte for byte what
-// production served with the November 16 lists, and the no-list row, which a
-// list-only adoption does not re-mint, does not move.
-test("closed v35 list reports keep their November 16 lists when the November 23 lists replace them", () => {
-  const closed = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-16");
-  const adopted = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+// Computed from the complete tables at 6f6cf958, before the December 12
+// adoption. Removing the one new row must recover both tables in order.
+test("the December 12 adoption preserves all 107 prior Node rows and all 23 PageGraph rows", () => {
+  const previous = NODE_R2_PRODUCER_TUPLES.filter((tuple) => tuple.id !== CURRENT_NODE_LIST_ROW);
+  assert.equal(previous.length, 107);
+  assert.equal(sha256Hex(canonicalJson(previous)), "b14a4c7f75eda53fb613358186c33c1e5c54078bea23f161a9551fcc5505121f");
+  assert.equal(PAGEGRAPH_R2_PRODUCER_TUPLES.length, 23);
+  assert.equal(sha256Hex(canonicalJson(PAGEGRAPH_R2_PRODUCER_TUPLES)), "f1dab18b9be7757b66e5e7cc40dc636653d4b537e386b4a0d86711b5c07f1a7a");
+});
+
+// The November 16 and no-list pins come from 5dd5ff23. The November 23
+// pin comes from 6f6cf958, where that row still followed the live objects.
+test("v35 reads both November snapshots after the December 12 list adoption", () => {
+  const november16 = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-16");
+  const november23 = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-lists-2026-11-23");
+  const adopted = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === CURRENT_NODE_LIST_ROW);
   const bare = NODE_R2_PRODUCER_TUPLES.find((tuple) => tuple.id === "node-v35-toolchain-2027-01-active-no-adblock");
-  assert.ok(closed && adopted && bare);
-  assert.equal(sha256Hex(canonicalJson(closed)), "56671383834b8e5693d650c87fd8f40c2c562757b40d2c86a5edd3c9a420a97c");
+  assert.ok(november16 && november23 && adopted && bare);
+  assert.equal(sha256Hex(canonicalJson(november16)), "56671383834b8e5693d650c87fd8f40c2c562757b40d2c86a5edd3c9a420a97c");
+  assert.equal(sha256Hex(canonicalJson(november23)), "8ee04a5a45828abe8c79c080b24f48566ce6131bbe6b1d70f6970bf397f47da4");
   assert.equal(sha256Hex(canonicalJson(bare)), "0f3fee5155b637c2833bff4377b8616e27c671c54bf8e7979799490938b16b02");
   // Only the list snapshot moved.
   const withoutLists = (tuple: NodeR2ProducerTuple): Record<string, unknown> => {
@@ -4386,27 +4395,30 @@ test("closed v35 list reports keep their November 16 lists when the November 23 
     delete copy.adblockIdentity;
     return copy;
   };
-  assert.deepEqual(withoutLists(closed), withoutLists(adopted));
   assert.deepEqual(withoutLists(bare), withoutLists(adopted));
-  assert.equal(closed.adblockIdentity, HISTORICAL_R2_LISTS_2026_11_16_ADBLOCK_0_13_5_IDENTITY);
+  assert.equal(november16.adblockIdentity, HISTORICAL_R2_LISTS_2026_11_16_ADBLOCK_0_13_5_IDENTITY);
+  assert.equal(november23.adblockIdentity, HISTORICAL_R2_LISTS_2026_11_23_ADBLOCK_0_13_5_IDENTITY);
+  assert.ok(adopted.adblockIdentity);
   assert.equal(adopted.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
+  assert.equal(adopted.adblockIdentity.fetchedAt, "2026-12-12T10:51:01.393Z");
+  assert.equal(adopted.adblockIdentity.manifestDigest, "4ed57f0a7ff1c31d7c276cab1d888f30388a87a8e9eb893a28288ddced6199d5");
   assert.equal(bare.adblockIdentity, null);
-  assert.notEqual(adopted.adblockIdentity?.manifestDigest, closed.adblockIdentity?.manifestDigest);
-  assert.equal(adopted.adblockIdentity?.engineVersion, closed.adblockIdentity?.engineVersion);
-  // The closed row holds frozen copies, never the live objects the adopted and
-  // no-list rows follow.
-  for (const field of ["detectorRegistry", "detectorVersions", "detectorObligations", "serviceRoleTaxonomy",
-    "trackerCatalog", "publicLimits"] as const) {
-    assert.notEqual(closed[field], adopted[field], `${closed.id} ${field} aliases the live object`);
+  for (const closed of [november16, november23]) {
+    assert.ok(closed.adblockIdentity);
+    assert.deepEqual(withoutLists(closed), withoutLists(adopted));
+    assert.notEqual(adopted.adblockIdentity.manifestDigest, closed.adblockIdentity.manifestDigest);
+    assert.equal(adopted.adblockIdentity.engineVersion, closed.adblockIdentity.engineVersion);
+    for (const field of ["detectorRegistry", "detectorVersions", "detectorObligations", "serviceRoleTaxonomy",
+      "trackerCatalog", "publicLimits"] as const) {
+      assert.notEqual(closed[field], adopted[field], `${closed.id} ${field} aliases the live object`);
+    }
+    const measuredBefore = runForTuple(adopted);
+    measuredBefore.toolchain.adblock = { ...closed.adblockIdentity };
+    assert.doesNotThrow(() => assertR2ProducerContract(measuredBefore));
   }
-  for (const tuple of [closed, adopted, bare]) {
+  for (const tuple of [november16, november23, adopted, bare]) {
     assert.doesNotThrow(() => assertR2ProducerContract(runForTuple(tuple)), tuple.id);
   }
-  // A report measured today with the November 16 lists still reads after the
-  // adoption deploys, and one claiming lists no row names reads nowhere.
-  const measuredBefore = runForTuple(adopted);
-  measuredBefore.toolchain.adblock = { ...HISTORICAL_R2_LISTS_2026_11_16_ADBLOCK_0_13_5_IDENTITY };
-  assert.doesNotThrow(() => assertR2ProducerContract(measuredBefore));
   const unknownLists = runForTuple(adopted);
   unknownLists.toolchain.adblock = { ...NODE_R2_CURRENT_ADBLOCK_IDENTITY, manifestDigest: "0".repeat(64) };
   assert.throws(() => assertR2ProducerContract(unknownLists), R2ProducerContractError);

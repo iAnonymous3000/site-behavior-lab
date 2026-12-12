@@ -4,7 +4,10 @@
 // 0 all checks passed, 1 observed failure, 2 pending or insufficient evidence.
 // GitHub metadata measures delivery and outcome, not execution of individual
 // probes. A green workflow may defer deep checks while production rolls out.
-import { readResponseJsonWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
+import { createHash } from "node:crypto";
+import { statusMatchesManifestV3, summarizeStatusManifestV3 } from "../lib/status-snapshot-v3.ts";
+import { parseStrictJson } from "../lib/strict-json.ts";
+import { readResponseBytesWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
 import { REPOSITORY } from "./production-ci-lib.mjs";
 import {
   DURABLE_SOAK_DEEP_RUN_NAME as DEEP,
@@ -14,9 +17,14 @@ import {
 } from "./durable-soak-ledger-lib.mjs";
 
 const minute = 60_000;
+// Mirrors the public-status.ts corpus and filter-list windows. This CLI
+// also runs from a minimal snapshot without the application module loader.
+const maxPublicationAge = 8 * 24 * 60 * minute;
 const github = `https://api.github.com/repos/${REPOSITORY}`;
 const workflow = `${github}/actions/workflows/production-health.yml`;
 const scanner = "https://scan.sitebehavior.org";
+const snapshotUrl = "https://sitebehavior.org/status/snapshot.json";
+const manifestUrl = "https://sitebehavior.org/v3/manifest.json";
 const sha = value => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 const id = value => Number.isSafeInteger(value) && value > 0;
 function instant(value) {
@@ -32,7 +40,7 @@ const ok = { status: "ok" };
 // Keep both wall time and decompressed response size bounded. Never forward
 // headers, raw error messages or response samples into the scheduler's log.
 async function read(fetcher, url, timeoutMs) {
-  const metadata = url.startsWith(github);
+  const metadata = url.startsWith(github) || url === manifestUrl || url === snapshotUrl;
   const start = performance.now();
   let phase = "headers";
   try {
@@ -50,10 +58,11 @@ async function read(fetcher, url, timeoutMs) {
         };
       }
       phase = "body";
-      const data = await readResponseJsonWithinLimit(response, {
-        label: "production read", maxBytes: metadata ? 1024 * 1024 : 128 * 1024
-      });
-      return { data, elapsedMs: Math.round(performance.now() - start) };
+      const maxBytes = url === snapshotUrl ? 64 * 1024 : metadata ? 1024 * 1024 : 128 * 1024;
+      const bytes = await readResponseBytesWithinLimit(response, { label: "production read", maxBytes });
+      const data = parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes), maxBytes);
+      const digest = url === manifestUrl ? createHash("sha256").update(bytes).digest("hex") : undefined;
+      return { data, digest, elapsedMs: Math.round(performance.now() - start) };
     });
   } catch (error) {
     return {
@@ -88,6 +97,58 @@ function ingressCheck(data) {
     c?.openAccess === true && c.turnstile?.configuration === "verified" && c.turnstile.challengeSolved === false &&
     c.quota?.readiness === "ready" && c.quota.consumed === false && c.monitorBypassUsed === false &&
     c.scanSubmitted === false ? ok : failure("not-ready");
+}
+
+function braveCheck(data, now) {
+  const fetched = instant(data.filterFetchedAt);
+  if (!Number.isFinite(fetched) || fetched > now + minute || !id(data.filterSourceCount) ||
+      typeof data.filterManifestDigest !== "string" || !/^[0-9a-f]{64}$/.test(data.filterManifestDigest)) {
+    return unverified("invalid-filter-evidence");
+  }
+  return {
+    ...(now - fetched > maxPublicationAge ? failure("stale") : ok),
+    fetchedAt: new Date(fetched).toISOString(), sources: data.filterSourceCount
+  };
+}
+
+function siteAges(sortedDates, now) {
+  const stale = sortedDates.filter(date => now - date > maxPublicationAge).length;
+  return {
+    sites: sortedDates.length, current: sortedDates.length - stale, stale,
+    oldestScannedAt: new Date(sortedDates[0]).toISOString(),
+    latestScannedAt: new Date(sortedDates.at(-1)).toISOString()
+  };
+}
+
+function historicalCheck(data, now) {
+  const dates = data.aggregateSiteDates;
+  const eligible = instant(data.latestEligibleEvidence);
+  const aggregate = instant(data.latestAggregateEvidence);
+  if (!id(data.siteCount) || !Array.isArray(dates) || dates.length !== data.siteCount ||
+      !Number.isFinite(eligible) || eligible > now + minute || eligible < aggregate) {
+    return unverified("invalid-historical-evidence");
+  }
+  const sorted = dates.map(instant).sort((a, b) => a - b);
+  if (!sorted.every(Number.isFinite) || aggregate !== sorted.at(-1)) return unverified("invalid-aggregate-dates");
+  // Retired cohorts disclose age but have no ongoing refresh requirement.
+  return { ...ok, ...siteAges(sorted, now), latestEligibleEvidence: new Date(eligible).toISOString() };
+}
+
+function v3Check(corpus, manifest, now) {
+  if (corpus == null) return unverified("missing-v3-evidence");
+  if (manifest.status) return manifest;
+  // A rebuild or a new visit to one domain cannot refresh other domains.
+  // Verify the published dates against the exact served manifest bytes.
+  // Report body verification belongs to the build and static smoke tests.
+  try {
+    const { summary } = summarizeStatusManifestV3(manifest.data, manifest.digest);
+    if (instant(summary.latestScannedAt) > now + minute) return unverified("invalid-manifest-entry");
+    if (!statusMatchesManifestV3(corpus, summary)) return unverified("manifest-mismatch");
+    const ages = siteAges(summary.siteDates.map(instant), now);
+    return { ...(ages.stale ? failure("stale") : ok), ...ages, reports: summary.reportCount };
+  } catch {
+    return unverified("invalid-manifest-entry");
+  }
 }
 
 function scheduled(data, now, deep) {
@@ -143,10 +204,11 @@ export async function checkProductionHealth({ fetcher = fetch, clock = Date.now,
     `${scanner}/api/v3/corpus?view=stats`,
     `${github}/git/ref/heads/production`,
     workflow,
-    `${workflow}/runs?event=schedule&branch=main&per_page=24`
+    `${workflow}/runs?event=schedule&branch=main&per_page=24`,
+    snapshotUrl, manifestUrl
   ].map(url => read(fetcher, url, timeoutMs)));
   const now = clock();
-  const [pages, health, ingress, corpus, ref, monitor, runs] = results;
+  const [pages, health, ingress, corpus, ref, monitor, runs, snapshot, manifest] = results;
   function evaluate(source, assess) {
     return source.status ? source : { ...assess(source.data), elapsedMs: source.elapsedMs };
   }
@@ -174,6 +236,17 @@ export async function checkProductionHealth({ fetcher = fetch, clock = Date.now,
   const commits = [checks.pages.commit, checks.scanner.commit, checks.production.commit];
   checks.deployment = new Set(commits.filter(Boolean)).size > 1 ? failure("revision-mismatch")
     : commits.every(Boolean) ? ok : unverified("missing-revision");
+  checks.publication = evaluate(snapshot, data => {
+    if (data?.schemaVersion !== 1 || !sha(data.sourceRevision)) return unverified("invalid-source");
+    if (!checks.pages.commit) return unverified("missing-revision");
+    if (data.sourceRevision !== checks.pages.commit) return unverified("revision-mismatch");
+    return { ...ok, sourceRevision: data.sourceRevision };
+  });
+  if (checks.publication.status === "ok") {
+    checks.brave = braveCheck(snapshot.data, now);
+    checks.historical = historicalCheck(snapshot.data, now);
+    checks.v3Corpus = v3Check(snapshot.data.v3Corpus, manifest, now);
+  }
   const issues = Object.keys(checks).filter(key => checks[key].status !== "ok");
   const exitCode = issues.some(key => checks[key].status === "failed") ? 1 : issues.length ? 2 : 0;
   return {

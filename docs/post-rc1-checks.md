@@ -1,9 +1,9 @@
 # What the post-RC checks establish
 
-The production reference is `v1.0.0-rc.1`. The changes below are for the next
-candidate. The [release contract](v1-release-qualification.md) still requires
-its existing evidence. These local checks cannot qualify a hosted workspace or
-supply the two deferred research results.
+These checks use [`v1.0.0-rc.1`](release-receipts/1.0.0-rc.1/release-receipt.json)
+as the baseline. Public 1.0 still needs the evidence specified by the
+[release contract](v1-release-qualification.md). Local checks cannot qualify
+a hosted workspace or supply the two deferred research results.
 
 ## Reproduce the local measurements
 
@@ -190,7 +190,7 @@ independent monitor that also detects missed checks. The existing
 Keep its evidence distinct from scheduled observations.
 
 Run `node scripts/check-production-health.mjs` from an independent observer.
-It uses seven unauthenticated GET requests, never submits a scan and writes
+It uses nine unauthenticated GET requests, never submits a scan and writes
 one JSON snapshot to standard output. Exit 0 means every sampled check
 passed, 1 means at least one failure was observed, and 2 means verification
 is incomplete or pending. Inspect the individual checks even on failure.
@@ -199,6 +199,11 @@ is incomplete or pending. Inspect the individual checks even on failure.
   rollout recheck a mismatch before treating it as persistent.
 - Check scanner freshness, public-ingress readiness and corpus statistics
   separately. A request that times out leaves that observation unknown.
+- Check the status snapshot against the Pages revision. Verify the v3
+  manifest digest and the newest scan date for each distinct site. A new
+  build cannot renew an old measurement. Track the Brave list fetch date
+  separately. Preserve dates and stale counts for the retired v1/v2
+  benchmark as historical context.
 - Track the latest scheduled delivery and the latest hourly run by creation
   time, ignoring retries as new deliveries. The alert thresholds are 45 and
   90 minutes respectively. A short, truncated page of shallow runs cannot
@@ -214,6 +219,7 @@ Separate checks still reject missing summaries, skipped tests, unexpected
 outcomes and missing counterexamples. Matching bounded model results say
 nothing about unmodeled browser or hosting behavior.
 
-Keep production on the release candidate until the private milestone is
-demonstrated. A later promotion still needs green checks on the exact
-source, its verified attestations, the promotion App and live verification.
+Qualify the public scanner and site independently of the private workspace.
+Keep hosted private capture disabled until its own milestone is demonstrated.
+Every public promotion still needs green checks on the exact source, verified
+attestations, the promotion App and live verification.

@@ -327,11 +327,24 @@ No scheduled workflow pushes to `main`. Three workflows run on a schedule:
 
 - `production-health.yml` requests four posture checks an hour. It pushes
   nothing; its only write permission is `issues: write`.
-- `seed-v3-corpus.yml` rescans the v3 seed catalog on Mondays and opens a
-  pull request a human must merge.
+- `seed-v3-corpus.yml` attempts 28 curated homepages each Monday. The
+  default list includes Debian, Python, EFF, Creative Commons, Project
+  Gutenberg, IETF, GOV.UK and xkcd from the historical catalog. Each
+  receives a fresh v3 scan. Failed or blocked visits can leave fewer
+  published reports. The workflow proposes a pull request for review
+  when the snapshot changes.
 - `update-brave-lists.yml` runs on Mondays (see below). It opens a list
   refresh pull request a human must merge and maintains the toolchain drift
   issue.
+
+For a manual refresh without a branch or pull request, select
+`artifact_only` in **Seed v3 Corpus**. It defaults to off. A manual
+run still visits the selected sites. Set `limit` to a smaller number
+to visit only the first entries. Wait for both jobs to pass before
+reviewing the seven-day `v3-corpus-seed-<run-id>-<scan-attempt>`
+artifact. Upload precedes offline publication checks, including a
+25 MiB limit on the combined reports and a 1 MiB limit on the snapshot.
+The artifact alone does not establish that validation passed.
 
 Three scheduled jobs this section used to describe were removed with their
 workflows in commits `2bffb6d1` and `90e4556b`: the weekly featured-site

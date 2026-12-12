@@ -178,8 +178,13 @@ Each saved v3 scan has a shareable report page (`/v3/reports/:id`), JSON
 (`/api/v3/reports/:id`), and printable PDF (`/api/v3/reports/:id/pdf`), kept on
 the public instance for a bounded window. A workflow,
 `.github/workflows/seed-v3-corpus.yml`, scans the seed sites weekly or when a
-maintainer starts it and proposes redacted v3 snapshots under `public/v3/`,
-which reach `main` when a maintainer accepts the proposal. The committed historical corpus under
+maintainer starts it. Maintainers can review the validated artifact alone
+or accept a proposal to update the redacted v3 snapshot under `public/v3/`.
+The [status page](https://sitebehavior.org/status/) dates the newest v3
+measurement for each site separately from the Brave list fetch and the
+historical benchmark. These curated examples do not estimate prevalence.
+
+The committed historical corpus under
 `public/reports/` stays read-only and continues to drive `/reports/:id/`, the
 directory, per-site history, category pages, and corpus percentiles. Each
 committed historical publication is appended to a transparency log. No

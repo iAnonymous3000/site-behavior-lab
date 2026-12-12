@@ -4601,29 +4601,28 @@ test("F03: ownership counts exclude filter-list and list-only CNAME domain place
   assert.equal(summary.distinctEntities, 3, "filter-list and list-only CNAME domains stay visible in entities");
   assert.equal(summary.distinctParentOrgs, 1, "only Alphabet is an identified corporate owner");
 
-  // Verify committed Guardian and WebMD seeds already match toPublicScanReportV3 (37 identified corporate groups)
-  // AND that a legacy pre-F03 stored clone carrying inflated domain placeholders still projects down to 37.
-  const manifest = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3/manifest.json"), "utf8")) as {
-    reports: Array<{ canonicalDomain: string; file: string }>;
-  };
-  const guardianEntry = manifest.reports.find((r) => r.canonicalDomain === "theguardian.com");
-  const webmdEntry = manifest.reports.find((r) => r.canonicalDomain === "webmd.com");
-  assert.ok(guardianEntry && webmdEntry);
-  const guardianSeed = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", guardianEntry.file), "utf8")) as ScanReportV3;
-  const webmdSeed = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", webmdEntry.file), "utf8")) as ScanReportV3;
-  const guardianProjected = toPublicScanReportV3(guardianSeed);
-  const webmdProjected = toPublicScanReportV3(webmdSeed);
-  assert.equal(guardianSeed.leadArm.summary.distinctParentOrgs, 37);
-  assert.equal(guardianProjected.leadArm.summary.distinctParentOrgs, 37);
-  assert.equal(webmdSeed.leadArm.summary.distinctParentOrgs, 37);
-  assert.equal(webmdProjected.leadArm.summary.distinctParentOrgs, 37);
-
-  const legacyGuardian = structuredClone(guardianSeed);
-  legacyGuardian.leadArm.summary.distinctParentOrgs = 51;
-  const legacyWebmd = structuredClone(webmdSeed);
-  legacyWebmd.leadArm.summary.distinctParentOrgs = 57;
-  assert.equal(toPublicScanReportV3(legacyGuardian).leadArm.summary.distinctParentOrgs, 37);
-  assert.equal(toPublicScanReportV3(legacyWebmd).leadArm.summary.distinctParentOrgs, 37);
+  // Reproduce the Guardian and WebMD miscounts independently of this week's
+  // sites. All 37 owners must count, including those outside the top 15.
+  for (const inflated of [51, 57]) {
+    const network = Array.from({ length: inflated }, (_, i): NetworkRequestV3 => {
+      const identified = i < 37;
+      const domain = `service-${i}.example`;
+      return {
+        ...report.leadArm.network[1], id: i + 1, domain, registrableDomain: domain, url: `https://${domain}/`,
+        entity: {
+          entity: domain, parentOrg: identified ? `Owner ${i}` : domain,
+          category: "other", region: "GLOBAL", matchedDomain: domain,
+          confidence: identified ? "curated" : "shields-list"
+        }
+      };
+    });
+    const stored = makeSyntheticReportV3({ leadArm: makeSyntheticArmV3({ network }) });
+    assert.equal(stored.leadArm.summary.distinctEntities, inflated);
+    assert.equal(stored.leadArm.summary.distinctParentOrgs, 37);
+    stored.leadArm.summary.distinctParentOrgs = inflated;
+    assert.equal(toPublicScanReportV3(stored).leadArm.summary.distinctParentOrgs, 37);
+    assert.equal(stored.leadArm.summary.distinctParentOrgs, inflated);
+  }
 });
 
 test("F04: unavailable or partial cookie reads never become exact zero in minimal-footprint highlights", () => {
@@ -4890,21 +4889,22 @@ test("F05: rejected Network.setCacheDisabled command downgrades network coverage
   );
 });
 
-test("F06: incomplete or skipped detectors produce null comparison deltas instead of misleading zeros or drops", () => {
-  // 1. Committed seed projection: every comparison where either arm skipped/failed typing projects keystrokeLeaksDelta=null.
+test("F03/F06: every published seed preserves its ownership count and withholds unsupported typing deltas", () => {
   const manifest = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3/manifest.json"), "utf8")) as {
     reports: Array<{ file: string; canonicalDomain: string }>;
   };
-  let skippedTypingComparisons = 0;
+  assert.ok(manifest.reports.length > 0);
   for (const entry of manifest.reports) {
     const raw = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", entry.file), "utf8")) as ScanReportV3;
     const pub = toPublicScanReportV3(raw);
+    assert.equal(pub.leadArm.summary.distinctParentOrgs, raw.leadArm.summary.distinctParentOrgs, entry.canonicalDomain);
+    assert.equal(pub.comparisons.length, raw.comparisons.length, entry.canonicalDomain);
     const armById = new Map([pub.leadArm, ...pub.comparisonArms].map((a) => [a.armId, a]));
     for (const delta of pub.comparisons) {
       const b = armById.get(delta.baselineArmId);
       const v = armById.get(delta.variantArmId);
-      if (b && v && (b.probes.keystrokes.status !== "complete" || v.probes.keystrokes.status !== "complete" || b.keystrokes.fieldsTyped === 0 || v.keystrokes.fieldsTyped === 0)) {
-        skippedTypingComparisons += 1;
+      assert.ok(b && v, `${entry.canonicalDomain} (${delta.axis}) must identify both visits`);
+      if ([b, v].some((arm) => arm.probes.keystrokes.status !== "complete" || arm.keystrokes.fieldsTyped === 0)) {
         assert.equal(
           delta.keystrokeLeaksDelta,
           null,
@@ -4913,7 +4913,31 @@ test("F06: incomplete or skipped detectors produce null comparison deltas instea
       }
     }
   }
-  assert.ok(skippedTypingComparisons >= 14, `expected at least 14 committed comparisons with skipped typing, saw ${skippedTypingComparisons}`);
+});
+
+test("F06: incomplete or skipped detectors produce null comparison deltas instead of misleading zeros or drops", () => {
+  // Keep both axes and both sides covered even if all refreshed visits type.
+  // Start with a supported zero and invalidate just the typing evidence.
+  for (const axis of ["shields-standard", "gpc"] as const) {
+    for (const side of ["baseline", "variant"] as const) {
+      for (const status of ["skipped", "partial", "unavailable", "complete"] as const) {
+        const lead = makeSyntheticArmV3();
+        const other = makeSyntheticArmV3({ armId: axis });
+        if (axis === "gpc") other.conditions.gpcEnabled = true;
+        else other.conditions.shieldsMode = "standard";
+        const pair = makeSyntheticReportV3({
+          leadArm: lead, comparisonArms: [other],
+          comparisons: [buildComparisonDeltaV3(lead, other, axis, "shop.example")]
+        });
+        const label = `${axis} ${side} ${status}`;
+        assert.equal(toPublicScanReportV3(pair).comparisons[0]?.keystrokeLeaksDelta, 0, label);
+        const arm = side === "baseline" ? lead : other;
+        arm.probes.keystrokes = { status };
+        if (status === "complete" || status === "skipped") arm.keystrokes.fieldsTyped = 0;
+        assert.equal(toPublicScanReportV3(pair).comparisons[0]?.keystrokeLeaksDelta, null, label);
+      }
+    }
+  }
 
   // 2. Direct buildComparisonDeltaV3: incomplete variant fingerprinting & keystrokes yield null, never -3 or -1.
   const baseline = makeSyntheticArmV3({ armId: "baseline" });
@@ -4967,20 +4991,27 @@ test("F06: incomplete or skipped detectors produce null comparison deltas instea
   assert.doesNotMatch(formatReportMarkdownV3(missingArmReport, null), /shields-standard/);
 });
 
-test("F07: replaying identical Guardian requests across old and new third-party-domain summaries never fires a +25 regression", () => {
-  const manifest = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3/manifest.json"), "utf8")) as {
-    reports: Array<{ file: string; canonicalDomain: string }>;
-  };
-  const guardianEntry = manifest.reports.find((r) => r.canonicalDomain === "theguardian.com");
-  assert.ok(guardianEntry);
-  const oldReport = JSON.parse(readFileSync(path.join(process.cwd(), "public/v3", guardianEntry.file), "utf8")) as ScanReportV3;
+test("F07: identical pre-v3.4 requests across a redirect counting change never fire a +25 regression", () => {
+  // Model the Guardian regression with 65 final domains and 25 additional
+  // redirect domains. Both builds precede the versioned v3.4 counting rule.
+  const [document, request] = makeSyntheticArmV3().network;
+  const network = Array.from({ length: 604 }, (_, i): NetworkRequestV3 => {
+    // Give the summary the first-party context needed to classify redirect hops.
+    if (i === 0) return document;
+    const domain = `final-${i % 65}.example`;
+    return {
+      ...request, id: i + 1, domain, registrableDomain: domain, url: `https://${domain}/`, entity: null,
+      redirectChain: i <= 25 ? [`https://hop-${i}.example/`] : []
+    };
+  });
+  const oldReport = makeSyntheticReportV3({ leadArm: makeSyntheticArmV3({ network }) });
+  oldReport.provenance.scannerVersion = "sbl-v3.3.0";
   const newReport = structuredClone(oldReport);
   newReport.reportId = "20261210-f0700000000000000000000000000002";
-  // Simulate old pre-93b3521d build summary (65) vs post-93b3521d build summary (90) on identical 604 network records.
   oldReport.provenance.buildCommit = "5cdb238f2b1b11e7c5449c6ab72b21d6c544d95b";
   newReport.provenance.buildCommit = "436212b9a84cfc34074140cd78ef72c2a2d1fb5c";
   oldReport.leadArm.summary.thirdPartyDomains = 65;
-  newReport.leadArm.summary.thirdPartyDomains = 90;
+  assert.equal(newReport.leadArm.summary.thirdPartyDomains, 90);
 
   const diff = diffScanReportsV3(oldReport, newReport);
   assert.equal(diff.metrics.thirdPartyDomainsDelta, 0, "identical stored observations must produce 0 third-party domain delta");
@@ -4993,8 +5024,6 @@ test("F07: replaying identical Guardian requests across old and new third-party-
   // When stored network records are omitted across different pre-v3.4 builds, network diff must withhold rather than claim +25.
   const strippedOld = structuredClone(oldReport);
   const strippedNew = structuredClone(newReport);
-  strippedOld.provenance.buildCommit = "5cdb238f2b1b11e7c5449c6ab72b21d6c544d95b";
-  strippedNew.provenance.buildCommit = "436212b9a84cfc34074140cd78ef72c2a2d1fb5c";
   strippedOld.leadArm.network = [];
   strippedNew.leadArm.network = [];
   const strippedDiff = diffScanReportsV3(strippedOld, strippedNew);
@@ -5005,8 +5034,6 @@ test("F07: replaying identical Guardian requests across old and new third-party-
   // identical observations must STILL recompute to 0 delta and never raise +25.
   const localOld = structuredClone(oldReport);
   const localNew = structuredClone(newReport);
-  localOld.provenance.scannerVersion = "sbl-v3.3.0";
-  localNew.provenance.scannerVersion = "sbl-v3.3.0";
   localOld.provenance.buildCommit = "local-dev";
   localNew.provenance.buildCommit = "local-dev";
   const localDevDiff = diffScanReportsV3(localOld, localNew);

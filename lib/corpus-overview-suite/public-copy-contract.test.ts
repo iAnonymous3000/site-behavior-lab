@@ -309,6 +309,13 @@ test("the status card never claims one cohort backs every corpus aggregate while
   const status = ["app/status/page.tsx", "lib/status-snapshot-server.ts", "app/status/status-evidence.tsx"].map(source).join("\n");
   const home = source("app/page.tsx");
 
+  assert.match(status, /<h3>Published v3 scans<\/h3>[\s\S]*?<h2 id="archive-heading">Historical v1\/v2 aggregates<\/h2>/);
+  assert.match(status, /Current means every site in the published v3 manifest has a scan no more than eight days old/);
+  assert.match(status, /Its aggregates exclude v3 reports/);
+  assert.match(status, /StatusFreshness timestamp=\{v3Corpus\?\.oldestScannedAt \?\? null\}/);
+  assert.match(status, /now=\{v3Coverage\.unknown \? null : verifiedNow\}/);
+  assert.match(status, /formatUtc\(v3Corpus\.oldestScannedAt\)\} to \{formatUtc\(v3Corpus\.latestScannedAt\)/);
+
   // Both surfaces must count published cohorts from the SAME category pages.
   // The homepage names them via a local; /status inlines the same expression.
   assert.match(home, /new Set\(categoryPages\.map\(\(category\) => category\.cohort\.id\)\)\.size/);
@@ -328,7 +335,7 @@ test("the status card never claims one cohort backs every corpus aggregate while
   // exact selection rule the selector's own docblock rejects.
   assert.doesNotMatch(status, /largest/i);
   assert.match(status, /make up the measurement cohort this\s+page&apos;s aggregates describe/);
-  assert.match(status, /This is not the cohort every report page uses/);
+  assert.match(status, /Each archived report ranks against its own exact cohort/);
   assert.doesNotMatch(status, /the corpus sample a report page/);
   assert.doesNotMatch(status, /the one measurement cohort behind that comparison/);
   assert.doesNotMatch(status, /cohort the corpus aggregates use/);
@@ -363,7 +370,7 @@ test("the status card never claims one cohort backs every corpus aggregate while
   assert.match(status, /the date above is the newest eligible evidence inside that same\s+cohort/);
   assert.match(
     status,
-    /\{newerEligibleOutsideAggregate \? `Eligible evidence as new as \$\{formatUtc\(latestEligibleEvidence\)\} sits in cohorts this aggregate excludes; the date above deliberately covers the aggregate cohort only\.` : latestAggregateEvidence !== null \? "Today the aggregate cohort also holds the newest eligible evidence in the committed corpus\." : "Today no committed report is eligible for these aggregates\."\}/
+    /\{newerEligibleOutsideAggregate\s+\? `Eligible evidence as new as \$\{formatUtc\(latestEligibleEvidence\)\} sits in cohorts this aggregate excludes\. The date above covers the aggregate cohort only\.`\s+: latestAggregateEvidence !== null\s+\? "The aggregate cohort also holds the newest eligible evidence in the archive\."\s+: "No archived report is eligible for these aggregates\."\}/
   );
 
   // Whether most committed pages carry a cohort other than the aggregate's is
@@ -380,7 +387,7 @@ test("the status card never claims one cohort backs every corpus aggregate while
     /cohort\{mostPagesRankElsewhere \? ", and most committed pages carry a different one than this" : ""\}/
   );
 
-  // What a scan run TODAY ranks against is a corpus-plus-epoch state, not a
+  // What a v2 report ranks against is a corpus-plus-epoch state, not a
   // timeless fact. The page once pinned "no cohort exists yet, so it is ranked
   // against fixed thresholds", which was true only in the gap after #158 moved
   // the methodology past the newest refresh; one matched-epoch refresh made
@@ -391,12 +398,12 @@ test("the status card never claims one cohort backs every corpus aggregate while
   assert.match(status, /currentScanRankingSentence\(/);
   assert.match(status, /\{scanRankingSentence\}/);
   assert.doesNotMatch(status, /no cohort exists yet/);
-  assert.doesNotMatch(status, /ranked against fixed thresholds and not against this number/);
+  assert.doesNotMatch(status, /These reports are ranked against fixed thresholds/);
   assert.doesNotMatch(status, /is ranked against its own committed/);
 
   const overview = await loadCorpusOverview();
   // Selected by property, with the empty state asserted rather than silently
-  // vacuous: the card's fallback sentence ("no committed report is eligible")
+  // vacuous: the card's fallback sentence ("no archived report is eligible")
   // renders only when no aggregate date exists, so eligible evidence must
   // imply a selected aggregate cohort or that fallback would be false.
   const eligibleEntries = overview.entries.filter(

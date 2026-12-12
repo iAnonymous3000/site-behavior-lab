@@ -74,6 +74,50 @@ test("automation logs do not print raw local input paths or filter rules", () =>
   assert.equal(pageGraph.includes("JSON.stringify(options.rule)"), false);
 });
 
+test("public v3 seeding defaults to 28 curated homepages and preserves explicit and runtime limits", async () => {
+  const { parseArgs, resolveTargets } = require(path.join(root, "scripts/seed-v3-corpus.mjs"));
+  const targets = (...args: string[]): Promise<string[]> => resolveTargets(parseArgs(args));
+  const curated = await targets("--public-seed");
+  assert.equal(curated.length, 28);
+  assert.equal(new Set(curated).size, 28);
+  const catalog: { sites: Array<{ domain: string; url: string }> } = JSON.parse(source("public/corpus-seed-sites.json"));
+  const historical = new Map(catalog.sites.map(site => [site.domain, site.url]));
+  assert.deepEqual(curated.slice(20), [
+    "debian.org", "python.org", "eff.org", "creativecommons.org", "gutenberg.org", "ietf.org", "gov.uk", "xkcd.com"
+  ].map(domain => historical.get(domain)));
+  assert.deepEqual(await targets("--public-seed", "--limit", "20"), curated.slice(0, 20));
+  assert.equal((await targets("--featured")).length, 20);
+  const urls = Array.from({ length: 51 }, (_, i) => "https://test-" + i + ".example/");
+  const custom = urls.flatMap(url => ["--url", url]);
+  assert.deepEqual(await targets("--public-seed", ...custom), urls.slice(0, 20));
+  assert.deepEqual(await targets("--public-seed", "--limit", "51", ...custom), urls.slice(0, 50));
+
+  const workflow = source(".github/workflows/seed-v3-corpus.yml");
+  assert.match(workflow, /limit:\n[^\n]+\n\s+required: false\n\s+default: "28"/);
+  assert.match(workflow, /SEED_LIMIT: \$\{\{ github\.event\.inputs\.limit \|\| '28' \}\}/);
+  assert.match(workflow, /node scripts\/seed-v3-corpus\.mjs --public-seed --limit "\$SEED_LIMIT"/);
+});
+
+test("artifact-only dispatch keeps offline v3 validation and skips the repository writes", () => {
+  const workflow = source(".github/workflows/seed-v3-corpus.yml");
+  assert.match(workflow, /artifact_only:\n[^\n]+\n\s+required: false\n\s+default: false\n\s+type: boolean/);
+  const publish = workflow.indexOf("      - name: Open pull request if public/v3 changed\n");
+  assert.ok(publish > 0);
+  const validation = workflow.slice(0, publish);
+  const writes = workflow.slice(publish);
+  assert.match(validation, /persist-credentials: \$\{\{ github\.event_name != 'workflow_dispatch' \|\| !inputs\.artifact_only \}\}/);
+  assert.doesNotMatch(validation, /if: .*artifact_only|git push|gh pr create/);
+  assert.match(validation, /node bin\/sbl\.mjs verify/);
+  assert.match(validation, /actions\/upload-artifact@/);
+  assert.match(validation, /validateScanReportV3\(report\)/);
+  assert.match(validation, /assertNoUnredactedSecretsV3\(report\)/);
+  assert.match(validation, /if \(totalBytes > 25 \* 1024 \* 1024\)/);
+  assert.match(validation, /if \(Buffer\.byteLength\(snapshotRaw, "utf8"\) > 1024 \* 1024\)/);
+  assert.match(writes, /^.*\n        if: github\.event_name != 'workflow_dispatch' \|\| !inputs\.artifact_only\n/);
+  assert.match(writes, /git push origin/);
+  assert.match(writes, /gh pr create/);
+});
+
 test("scheduled v3 corpus refresh isolates untrusted scanning, keeps the Chromium sandbox enabled, and proposes updates via PR", () => {
   const workflow = source(".github/workflows/seed-v3-corpus.yml");
   const scanStart = workflow.indexOf("\n  seed-v3-corpus:");

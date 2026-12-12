@@ -1,9 +1,20 @@
 import { freshnessState, PUBLIC_STATUS_MAX_CORPUS_AGE_MS } from "./public-status";
+import { sha256BytesHex } from "./sha256";
+import { parseStrictJson } from "./strict-json";
+import { statusMatchesManifestV3, summarizeStatusManifestV3, validV3Corpus, type V3CorpusStatus } from "./status-snapshot-v3";
+export type { V3CorpusStatus } from "./status-snapshot-v3";
+
+export function readStatusManifestV3(bytes: Uint8Array) {
+  const manifest = parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes), 1024 * 1024);
+  return summarizeStatusManifestV3(manifest, sha256BytesHex(bytes));
+}
 
 /** Public build evidence only; scan records and private operations never enter this response. */
 export type StatusSnapshot = {
   schemaVersion: 1;
   sourceRevision: string | null;
+  v3Corpus: V3CorpusStatus | null;
+  // These existing aggregate fields describe the archived v1/v2 report population only.
   aggregateCohortId: string | null;
   latestAggregateEvidence: string | null;
   latestEligibleEvidence: string | null;
@@ -33,6 +44,7 @@ export function readStatusSnapshot(value: unknown): StatusSnapshot {
   const textKeys = ["scanRankingSentence", "filterFetchedAt", "playwrightVersion", "adblockEngineVersion", "catalogVersion"];
   const nullableTextKeys = ["aggregateCohortId", "latestAggregateEvidence", "latestEligibleEvidence"];
   if (v.schemaVersion !== 1 ||
+      !(v.v3Corpus === null || validV3Corpus(v.v3Corpus)) ||
       !(v.sourceRevision === null || typeof v.sourceRevision === "string" && /^[a-f0-9]{40}$/.test(v.sourceRevision)) ||
       !countKeys.every((key) => Number.isSafeInteger(v[key]) && (v[key] as number) >= 0) ||
       !textKeys.every((key) => typeof v[key] === "string" && (v[key] as string).length > 0 && (v[key] as string).length <= 4096) ||
@@ -46,8 +58,23 @@ export function readStatusSnapshot(value: unknown): StatusSnapshot {
   return value as StatusSnapshot;
 }
 
-/** One newest eligible observation per distinct site in the named aggregate cohort. */
-export function corpusFreshnessCounts(dates: readonly string[], nowMs = Date.now()) {
+/** Bind a refresh to its publisher and the manifest actually served by that publisher. */
+export function verifyStatusSource(snapshot: StatusSnapshot, revision: unknown, manifestBytes?: Uint8Array): void {
+  if (!snapshot.sourceRevision || snapshot.sourceRevision === "0".repeat(40) || snapshot.sourceRevision !== revision) {
+    throw new Error("Status source mismatch");
+  }
+  const actual = snapshot.v3Corpus;
+  if (actual === null) return;
+  if (!manifestBytes) throw new Error("Missing v3 manifest");
+  const { summary } = readStatusManifestV3(manifestBytes);
+  if (!statusMatchesManifestV3(actual, summary)) {
+    throw new Error("Status dates disagree with the published v3 manifest");
+  }
+}
+
+/** One newest observation per distinct site in the named population. */
+export function corpusFreshnessCounts(dates: readonly string[], nowMs: number | null = Date.now()) {
+  if (nowMs === null) return { current: 0, stale: 0, unknown: dates.length };
   const counts = { current: 0, stale: 0, unknown: 0 };
   for (const date of dates) counts[freshnessState(date, PUBLIC_STATUS_MAX_CORPUS_AGE_MS, nowMs)]++;
   return counts;

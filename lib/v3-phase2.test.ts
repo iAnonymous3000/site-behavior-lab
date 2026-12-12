@@ -4751,12 +4751,21 @@ test("F20: generation-fenced hydration and shared storage watermarks prevent pau
   }
 });
 
-test("F03/F10: upgraded pre-fix index, fresh index, and corpus-snapshot agree on 10/18 CNAME and 37 orgs, and repeat hydration writes zero rows including historical NULL rows", async () => {
+test("F03/F10: upgraded and fresh indexes agree with every published seed, with zero repeat writes including historical NULL rows", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f03-f10-upgrade-"));
   const seedDir = path.join(process.cwd(), "public/v3");
   const snapshot = JSON.parse(
     await readFile(path.join(seedDir, "corpus-snapshot.json"), "utf8")
   ) as StaticCorpusSnapshotV3;
+  const { reports } = JSON.parse(await readFile(path.join(seedDir, "manifest.json"), "utf8")) as {
+    reports: Array<{ reportId: string }>;
+  };
+  assert.ok(reports.length > 0);
+  assert.deepEqual(snapshot.items.map((r) => r.reportId).sort(), reports.map((r) => r.reportId).sort());
+  const measuredCname = snapshot.items.filter((row) =>
+    row.loadOutcome === "ok" && row.networkProbeStatus === "complete" &&
+    row.cnameProbeStatus === "complete" && row.derivedCountsVersion === DERIVED_COUNTS_VERSION_V3
+  ).length;
 
   const fresh = await openNodeSqliteReportIndex(path.join(dir, "fresh.sqlite"));
   const upgPath = path.join(dir, "upgraded.sqlite");
@@ -4768,23 +4777,18 @@ test("F03/F10: upgraded pre-fix index, fresh index, and corpus-snapshot agree on
   try {
     // 1. Fresh hydration over committed seeds.
     const freshRes = await hydrateV3SeedCorpus(fresh.store, seedDir);
-    assert.equal(freshRes.hydrated, 18);
-    assert.equal(freshRes.rejected, 0);
+    assert.deepEqual(freshRes, { hydrated: reports.length, skipped: 0, rejected: 0 });
     const freshStats = await fresh.store.getCorpusOverviewStats();
-    const freshRows = await fresh.store.queryCorpus({ limit: 50, visibility: "all-public" });
-    const freshGuardian = freshRows.items.find((r) => r.canonicalDomain.includes("theguardian"));
-    const freshWebmd = freshRows.items.find((r) => r.canonicalDomain.includes("webmd"));
+    const freshRows = await fresh.store.queryCorpus({ limit: reports.length, visibility: "all-public" });
 
-    // 2. Simulate an existing pre-fix installation: populate all 18 seeds, then revert
-    //    to pre-fix state (cname_probe_status=NULL, derived_counts_version='v3.1',
-    //    inflated distinct_parent_orgs=51/57, no seed_derived_counts_version meta).
+    // 2. Simulate a pre-fix installation. Inflate the ownership count on
+    // every site so a partial update cannot pass after the corpus rotates.
     const pre = await openNodeSqliteReportIndex(upgPath);
-    await hydrateV3SeedCorpus(pre.store, seedDir);
+    assert.deepEqual(await hydrateV3SeedCorpus(pre.store, seedDir), freshRes);
     pre.close();
     const rawDb = new DatabaseSync(upgPath);
-    rawDb.exec(`UPDATE reports SET cname_probe_status = NULL, derived_counts_version = 'v3.1'`);
-    rawDb.exec(`UPDATE reports SET distinct_parent_orgs = 51 WHERE canonical_domain LIKE '%theguardian%'`);
-    rawDb.exec(`UPDATE reports SET distinct_parent_orgs = 57 WHERE canonical_domain LIKE '%webmd%'`);
+    rawDb.exec(`UPDATE reports SET cname_probe_status = NULL, derived_counts_version = 'v3.1',
+      distinct_parent_orgs = distinct_parent_orgs + 1`);
     rawDb.exec(`DELETE FROM index_meta WHERE key = 'seed_derived_counts_version'`);
     rawDb.close();
 
@@ -4812,96 +4816,46 @@ test("F03/F10: upgraded pre-fix index, fresh index, and corpus-snapshot agree on
     await countingStore.init();
     sqlWriteCount = 0;
 
-    // First hydration after upgrade refreshes all 18 rows cleanly.
+    // First hydration after upgrade refreshes every row.
     const upgRes1 = await hydrateV3SeedCorpus(countingStore, seedDir);
-    assert.deepEqual(upgRes1, { hydrated: 18, skipped: 0, rejected: 0 });
+    assert.deepEqual(upgRes1, freshRes);
     assert.ok(sqlWriteCount > 0, "first upgrade hydration must refresh stale rows");
 
     const upgStats = await countingStore.getCorpusOverviewStats();
-    const upgRows = await countingStore.queryCorpus({ limit: 50, visibility: "all-public" });
-    const upgGuardian = upgRows.items.find((r) => r.canonicalDomain.includes("theguardian"));
-    const upgWebmd = upgRows.items.find((r) => r.canonicalDomain.includes("webmd"));
-    const snapGuardian = snapshot.items.find((r) => r.canonicalDomain.includes("theguardian"));
-    const snapWebmd = snapshot.items.find((r) => r.canonicalDomain.includes("webmd"));
+    const upgRows = await countingStore.queryCorpus({ limit: reports.length, visibility: "all-public" });
 
-    // All three surfaces (fresh index, upgraded pre-fix index, public corpus-snapshot.json) agree.
-    assert.equal(freshStats.distinctSites, 18);
-    assert.equal(freshStats.measuredCnameSites, 10);
-    assert.equal(upgStats.measuredCnameSites, 10);
-    assert.equal(snapshot.stats.measuredCnameSites, 10);
-    assert.equal(freshGuardian?.distinctParentOrgs, 37);
-    assert.equal(upgGuardian?.distinctParentOrgs, 37);
-    assert.equal(snapGuardian?.distinctParentOrgs, 37);
-    assert.equal(freshWebmd?.distinctParentOrgs, 37);
-    assert.equal(upgWebmd?.distinctParentOrgs, 37);
-    assert.equal(snapWebmd?.distinctParentOrgs, 37);
+    assert.equal(snapshot.stats.distinctSites, reports.length);
+    assert.equal(snapshot.stats.measuredCnameSites, measuredCname);
+    assert.deepEqual(freshStats, snapshot.stats);
+    assert.deepEqual(upgStats, snapshot.stats);
+    assert.deepEqual(upgRows, freshRows);
+    assert.deepEqual(JSON.parse(JSON.stringify(freshRows.items)), snapshot.items);
 
     // F03: parent-organization rankings, filters, and static snapshot maps include ONLY
     // identified corporate owners (no raw domain placeholders like `google.com`), while
     // keeping `google.com` searchable as an entity across both SQL and static snapshot.
-    for (const [label, statsObj] of [
-      ["fresh", freshStats],
-      ["upgraded", upgStats],
-      ["snapshot", snapshot.stats]
-    ] as const) {
-      assert.equal(
-        statsObj.topParentOrgs.some((p) => p.parentOrg.toLowerCase() === "google.com"),
-        false,
-        `${label} topParentOrgs must not list raw domain placeholder google.com`
-      );
-      assert.equal(
-        statsObj.topParentOrgs.find((p) => p.parentOrg === "Alphabet")?.siteCount,
-        13,
-        `${label} topParentOrgs must retain Alphabet at 13 sites`
-      );
+    assert.equal(snapshot.stats.topParentOrgs.some((p) => p.parentOrg.toLowerCase() === "google.com"), false);
+    for (const { parentOrg, siteCount } of snapshot.stats.topParentOrgs) {
+      assert.equal(snapshot.parentOrgDomains?.[parentOrg]?.length, siteCount, parentOrg);
     }
-    assert.equal((await countingStore.queryCorpus({ parentOrg: "google.com", visibility: "all-public" })).total, 0);
-    assert.equal((await countingStore.queryCorpus({ entity: "google.com", visibility: "all-public" })).total, 7);
-    assert.equal((await countingStore.queryCorpus({ parentOrg: "Alphabet", visibility: "all-public" })).total, 13);
     assert.equal(snapshot.parentOrgDomains?.["google.com"], undefined);
     assert.equal(snapshot.parentOrgSiteStats?.["google.com"], undefined);
-    assert.equal(snapshot.entityDomains?.["google.com"]?.length, 7);
-    assert.equal(
-      filterStaticCorpusSnapshotV3(snapshot, {
-        q: "",
-        entity: "",
-        parentOrg: "google.com",
-        sort: "newest",
-        hasKeystrokes: false,
-        hasCname: false,
-        hasSgtm: false,
-        hasFp: false
-      }).length,
-      0
-    );
-    assert.equal(
-      filterStaticCorpusSnapshotV3(snapshot, {
-        q: "",
-        entity: "google.com",
-        parentOrg: "",
-        sort: "newest",
-        hasKeystrokes: false,
-        hasCname: false,
-        hasSgtm: false,
-        hasFp: false
-      }).length,
-      7
-    );
-
-    // F10: an older static snapshot lacking `measuredCnameSites` renders CNAME coverage as unknown.
-    const { buildCorpusSummaryCardsV3 } = loadTsxModule<{
-      buildCorpusSummaryCardsV3: (stats: CorpusOverviewStatsV3) => Array<{ value: string; label: string; sub: string }>;
-    }>("app/_components/v3/CorpusSummaryCardsV3.tsx");
-    const legacyStatsWithoutCname = { ...snapshot.stats };
-    delete legacyStatsWithoutCname.measuredCnameSites;
-    const legacyCards = buildCorpusSummaryCardsV3(legacyStatsWithoutCname);
-    assert.match(legacyCards[3].sub, /CNAME coverage unknown/i);
-    assert.doesNotMatch(legacyCards[3].sub, /CNAME-cloaked/i);
+    for (const [entity, parentOrg] of [["", "google.com"], ["google.com", ""], ["", "Alphabet"]]) {
+      const expected = (entity ? snapshot.entityDomains?.[entity] : snapshot.parentOrgDomains?.[parentOrg]) ?? [];
+      const result = await countingStore.queryCorpus({ entity, parentOrg, limit: reports.length });
+      const filtered = filterStaticCorpusSnapshotV3(snapshot, {
+        q: "", entity, parentOrg, sort: "newest",
+        hasKeystrokes: false, hasCname: false, hasSgtm: false, hasFp: false
+      });
+      assert.equal(result.total, expected.length);
+      assert.deepEqual(result.items.map((row) => row.canonicalDomain).sort(), [...expected].sort());
+      assert.deepEqual(filtered.map((row) => row.canonicalDomain).sort(), [...expected].sort());
+    }
 
     // Second hydration must perform literally zero SQL writes.
     sqlWriteCount = 0;
     const upgRes2 = await hydrateV3SeedCorpus(countingStore, seedDir);
-    assert.deepEqual(upgRes2, { hydrated: 0, skipped: 18, rejected: 0 });
+    assert.deepEqual(upgRes2, { hydrated: 0, skipped: reports.length, rejected: 0 });
     assert.equal(sqlWriteCount, 0, "second hydration must perform zero SQL writes");
 
     // 3. Historical sbl-v3.0.0 row where derived_counts_version = NULL is intentional:
@@ -5859,16 +5813,51 @@ test("F20: interrupted publication preserves previously published report on blob
   }
 });
 
-test("F03: pre-upgrade retained report outside the 18-seed manifest keeps filter-list domains searchable as entities while showing parent-org results only when ownership is supported", async () => {
+test("F03: retained pre-upgrade rows keep domain placeholders searchable as entities without attributing ownership", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-f03-retained-outside-seeds-"));
   const dbPath = path.join(dir, "v3-index.sqlite");
   const opened = await openNodeSqliteReportIndex(dbPath);
   const rawDb = new DatabaseSync(dbPath);
   try {
-    // 1. Hydrate the committed 18-seed manifest under current v3.3 rules.
-    await hydrateV3SeedCorpus(opened.store, path.join(process.cwd(), "public", "v3"));
+    // Preserve the original 18-site distribution independently of weekly
+    // rotation. Seven sites have both the placeholder and an identified owner.
+    for (let i = 0; i < 18; i++) {
+      const topEntities: ScanReportV3["leadArm"]["summary"]["topEntities"] = [];
+      if (i < 13) {
+        topEntities.push({ entity: "Google Analytics", parentOrg: "Alphabet", category: "analytics", requests: 3, domains: 1 });
+      }
+      if (i < 7) {
+        topEntities.push({ entity: "google.com", parentOrg: "google.com", category: "other", requests: 1, domains: 1 });
+      }
+      const seed = makeReport({
+        reportId: `20261210-${i.toString(16).padStart(32, "0")}`,
+        canonicalDomain: `seed-${i}.example`,
+        scannedAt: "2026-12-10T12:00:00.000Z",
+        topEntities
+      });
+      seed.provenance.scannerVersion = "sbl-v3.3.0";
+      seed.leadArm.summary.distinctParentOrgs = i < 13 ? 1 : 0;
+      if (i >= 10) seed.leadArm.probes.cname = { status: "partial", reason: "worker-requests-unobserved" };
+      await opened.store.indexReport(seed, { r2Key: reportBlobKeyV3(seed.reportId), visibility: "corpus" });
+    }
+    const initial = await opened.store.getCorpusOverviewStats();
+    assert.equal(initial.distinctSites, 18);
+    assert.equal(initial.measuredCnameSites, 10);
+    assert.equal(initial.topParentOrgs.find((p) => p.parentOrg === "Alphabet")?.siteCount, 13);
+    assert.equal((await opened.store.queryCorpus({ entity: "google.com" })).total, 7);
 
-    // 2. Insert a pre-upgrade retained report OUTSIDE the 18-seed manifest (derived_counts_version='v3.2')
+    // F10: an older snapshot lacks a CNAME denominator even when other
+    // probes are complete. Do not depend on refreshed sites loading cleanly.
+    const { buildCorpusSummaryCardsV3 } = loadTsxModule<{
+      buildCorpusSummaryCardsV3: (stats: CorpusOverviewStatsV3) => Array<{ value: string; label: string; sub: string }>;
+    }>("app/_components/v3/CorpusSummaryCardsV3.tsx");
+    const legacyStatsWithoutCname = { ...initial };
+    delete legacyStatsWithoutCname.measuredCnameSites;
+    const legacyCards = buildCorpusSummaryCardsV3(legacyStatsWithoutCname);
+    assert.match(legacyCards[3].sub, /CNAME coverage unknown/i);
+    assert.doesNotMatch(legacyCards[3].sub, /CNAME-cloaked/i);
+
+    // Insert an additional pre-upgrade retained report (derived_counts_version='v3.2')
     //    carrying:
     //    - unsupported filter-list domain `tracker-retained.example` (parent_org = entity)
     //    - unsupported filter-list domain `google.com` (parent_org = 'google.com')

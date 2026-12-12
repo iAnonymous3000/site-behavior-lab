@@ -51,14 +51,23 @@ const DEFAULT_PUBLIC_SEED_URLS = [
   "https://www.medicare.gov/",
   "https://www.target.com/",
   "https://www.khanacademy.org/",
-  "https://pbskids.org/"
+  "https://pbskids.org/",
+  // Homepages also represented in the historical corpus. Each gets a fresh v3 scan.
+  "https://www.debian.org/",
+  "https://www.python.org/",
+  "https://www.eff.org/",
+  "https://creativecommons.org/",
+  "https://www.gutenberg.org/",
+  "https://www.ietf.org/",
+  "https://www.gov.uk/",
+  "https://xkcd.com/"
 ];
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const urls = [];
   let featured = false;
   let publicSeed = false;
-  let limit = 20;
+  let limit;
   let region = "auto";
   let device = "desktop";
   let comparisons = ["shields-standard", "gpc"];
@@ -78,7 +87,7 @@ function parseArgs(argv) {
     } else if (arg === "--out-dir" && argv[i + 1]) {
       outDir = path.resolve(argv[++i]);
     } else if (arg === "--limit" && argv[i + 1]) {
-      limit = Math.max(1, Math.min(50, Number(argv[++i]) || 20));
+      limit = Number(argv[++i]);
     } else if (arg === "--region" && argv[i + 1]) {
       region = argv[++i];
     } else if (arg === "--device" && argv[i + 1]) {
@@ -87,10 +96,12 @@ function parseArgs(argv) {
       comparisons = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
     }
   }
+  const defaultLimit = publicSeed && urls.length === 0 ? DEFAULT_PUBLIC_SEED_URLS.length : 20;
+  limit = Math.max(1, Math.min(50, limit || defaultLimit));
   return { urls, featured, publicSeed, limit, region, device, comparisons, outDir, syncRuntime };
 }
 
-async function resolveTargets(opts) {
+export async function resolveTargets(opts) {
   const targets = [...opts.urls];
   if (targets.length > 0) return targets.slice(0, opts.limit);
   if (opts.publicSeed) return DEFAULT_PUBLIC_SEED_URLS.slice(0, opts.limit);
@@ -420,7 +431,7 @@ async function main() {
   if (succeeded === 0 && failed > 0) process.exit(1);
 }
 
-main().catch((err) => {
+if (import.meta.main) main().catch((err) => {
   console.error(err);
   process.exit(1);
 });

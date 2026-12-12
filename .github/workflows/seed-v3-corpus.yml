@@ -8,8 +8,13 @@ on:
       limit:
         description: Maximum curated public websites to scan into public/v3/
         required: false
-        default: "20"
+        default: "28"
         type: string
+      artifact_only:
+        description: Validate and retain the seed artifact without pushing a branch or opening a pull request
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -64,7 +69,7 @@ jobs:
 
       - name: Run curated v3 corpus seed
         env:
-          SEED_LIMIT: ${{ github.event.inputs.limit || '20' }}
+          SEED_LIMIT: ${{ github.event.inputs.limit || '28' }}
           SITE_BEHAVIOR_LAB_BUILD_COMMIT: ${{ github.sha }}
           SITE_BEHAVIOR_LAB_SCANNER_EGRESS_REGION: github-actions-ubuntu
           SITE_BEHAVIOR_LAB_CHROMIUM_SANDBOX: "1"
@@ -100,6 +105,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          persist-credentials: ${{ github.event_name != 'workflow_dispatch' || !inputs.artifact_only }}
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -207,6 +213,7 @@ jobs:
           NODE
 
       - name: Open pull request if public/v3 changed
+        if: github.event_name != 'workflow_dispatch' || !inputs.artifact_only
         env:
           GH_TOKEN: ${{ github.token }}
           PROPOSAL_BRANCH: automation/seed-v3-corpus-${{ github.run_id }}-${{ github.run_attempt }}

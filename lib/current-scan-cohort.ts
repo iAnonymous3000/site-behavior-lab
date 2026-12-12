@@ -23,24 +23,11 @@ import {
 import { trackerCatalogMetadata } from "./tracker-catalog";
 
 /**
- * Server-only: what a scan run TODAY is ranked against.
- *
- * The measurement cohort of a fresh production scan, and whether the committed
- * corpus artifact holds a usable cohort for it. /status uses this to say
- * truthfully how a visitor's own scan will be ranked; that sentence used to be
- * a verbatim claim ("no cohort exists yet ... fixed thresholds") that was true
- * only in the gap between a methodology bump and the next corpus refresh, and
- * one refresh would have made the page false with every guard green.
- *
- * This module deliberately aliases the ACTIVE producer constants, which is the
- * opposite choice from CURRENT_MEASUREMENT_LINE_METHODOLOGY's reviewed frozen
- * literal in corpus-cohort.ts. That literal decides which cohorts may take over
- * the PUBLISHED aggregate, so an epoch move must not silently restate it. This
- * module answers "what will a scan run right now record", so it must move with
- * the epoch, or it becomes the exact stale claim it exists to prevent. The
- * parity test in current-scan-cohort.test.ts binds these components to a report
- * built by the real Node producer, so a restatement here cannot drift from what
- * production actually emits.
+ * The v2 revision 2 producer tuple used to explain historical rankings.
+ * This follows the Node v2 builder and the current catalog and detector
+ * inputs, separately from the frozen published-aggregate selection rule
+ * in corpus-cohort.ts. The parity test checks the complete tuple against
+ * that builder. Public v3 scans do not use the v2 ranking system.
  */
 export function currentScanCohortComponents(gpc: boolean): CorpusCohortIdentityComponents {
   return {
@@ -64,13 +51,13 @@ export function currentScanCohortComponents(gpc: boolean): CorpusCohortIdentityC
   };
 }
 
-/** Public cohort key a fresh scan's report page looks up in corpus-stats.json. */
+/** Public cohort key a matching v2 report page looks up in corpus-stats.json. */
 export function currentScanCohortId(gpc: boolean): string {
   return corpusCohortIdForIdentity(currentScanCohortComponents(gpc));
 }
 
 /**
- * Sites in the committed cohort a fresh scan requesting this GPC state ranks
+ * Sites in the committed cohort a matching v2 report requesting this GPC state ranks
  * against, or null when that page would fall back to fixed thresholds. Mirrors
  * the report page's own lookup (report-findings.ts): exact-id cohort selection,
  * then the CORPUS_MIN_SAMPLE honesty gate. Per-metric denominators can still be
@@ -85,22 +72,20 @@ export function currentScanUsableCohortSampleSize(
 }
 
 /**
- * The /status sentence about how a scan run today is ranked, derived from the
+ * The /status sentence about how a matching v2 report is ranked, derived from the
  * committed corpus artifact instead of pinned as prose. Both requested-GPC
- * states are covered because the requested signal is part of the cohort key and
- * is the one tuple component a visitor's own choice changes.
+ * states are covered because the requested signal is part of the cohort key.
  *
  * `aggregateCohortId` is the cohort whose site count the surrounding paragraph
- * reports. When a fresh scan's usable cohort IS that cohort, saying "not
- * against this number" would be false, so that state gets its own wording.
+ * reports. Call out the case in which a matching report uses that cohort.
  */
 export function currentScanRankingSentence(
   corpus: CorpusStats | null,
   aggregateCohortId: string | null
 ): string {
   const arms = [
-    { gpc: false, phrase: "a visit that did not request GPC" },
-    { gpc: true, phrase: "a visit that requested GPC" }
+    { gpc: false, phrase: "A visit that did not request GPC" },
+    { gpc: true, phrase: "A visit that requested GPC" }
   ].map((arm) => ({
     ...arm,
     id: currentScanCohortId(arm.gpc),
@@ -109,9 +94,8 @@ export function currentScanRankingSentence(
   const floor = `${CORPUS_MIN_SAMPLE}-site floor`;
   if (arms.every((arm) => arm.sampleSize === null)) {
     return (
-      "A scan run today records the current methodology, and no committed cohort " +
-      `matching its exact tuple, under either requested-GPC state, has reached the ${floor}, ` +
-      "so it is ranked against fixed thresholds and not against this number."
+      "For reports matching the v2 revision 2 reference settings, neither GPC cohort " +
+      `has reached the ${floor}. These reports are ranked against fixed thresholds.`
     );
   }
   const clauses = arms.map((arm) => {
@@ -126,13 +110,11 @@ export function currentScanRankingSentence(
     }
     return (
       `${arm.phrase} is ranked against its own committed ` +
-      `${arm.sampleSize.toLocaleString("en-US")}-site cohort, not against this number`
+      `${arm.sampleSize.toLocaleString("en-US")}-site cohort`
     );
   });
-  return (
-    "A scan run today records the current methodology, and its ranking follows " +
-    `the same rule: ${clauses.join("; ")}.`
-  );
+  return "For reports matching the v2 revision 2 reference settings, rankings depend on the GPC request. " +
+    clauses.join(". ") + ".";
 }
 
 /**

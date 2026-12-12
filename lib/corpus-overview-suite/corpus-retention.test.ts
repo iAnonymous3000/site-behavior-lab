@@ -149,6 +149,7 @@ async function publishedAggregate(root: string, aggregate: Aggregate): Promise<P
       primaryCohort: stats.cohorts.find((cohort) => cohort.id === stats.primaryCohortId) ?? null
     }),
     snapshot: JSON.stringify({
+      v3Corpus: snapshot.v3Corpus,
       aggregateCohortId: snapshot.aggregateCohortId,
       latestAggregateEvidence: snapshot.latestAggregateEvidence,
       siteCount: snapshot.siteCount,
@@ -163,7 +164,7 @@ async function publishedAggregate(root: string, aggregate: Aggregate): Promise<P
 
 /** Every snapshot field is compared or named as cap-dependent, so a new field cannot slip past both. */
 function assertSnapshotFieldsAccounted(snapshot: Record<string, unknown>): void {
-  const compared = ["aggregateCohortId", "latestAggregateEvidence", "siteCount", "aggregateSiteDates"];
+  const compared = ["v3Corpus", "aggregateCohortId", "latestAggregateEvidence", "siteCount", "aggregateSiteDates"];
   const named = Object.keys(CAP_DEPENDENT_FIELDS).filter((key) => key.startsWith("snapshot ")).join(" ");
   for (const field of Object.keys(snapshot)) {
     if (compared.includes(field) || named.includes(field)) continue;

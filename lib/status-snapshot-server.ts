@@ -1,11 +1,36 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import adblockMetadata from "./adblock-wasm/brave-default-filters.meta.json";
 import { entryEligibleForCorpusRollups, loadCorpusOverview } from "./corpus-overview";
 import { currentScanRankingSentence, loadCommittedCorpusStats } from "./current-scan-cohort";
 import { buildCategoryEvidencePages } from "./directory-view";
 import { NODE_ADBLOCK_ENGINE_VERSION, NODE_PLAYWRIGHT_VERSION } from "./legacy-methodology";
+import { parseStrictJson } from "./strict-json";
 import { trackerCatalogMetadata } from "./tracker-catalog";
+import { storedReportV3Digest } from "./v3/redaction";
+import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
+import { readVerifiedSeedReportJsonV3 } from "./v3/storage/blob-store";
 
-import { readStatusSnapshot } from "./status-snapshot";
+import { readStatusManifestV3, readStatusSnapshot, type V3CorpusStatus } from "./status-snapshot";
+
+/** An unreadable row could be the oldest site's only visit. Never silently drop it. */
+export async function loadV3CorpusStatus(directory = path.join(process.cwd(), "public", "v3")): Promise<V3CorpusStatus | null> {
+  try {
+    const { reports, summary } = readStatusManifestV3(await readFile(path.join(directory, "manifest.json")));
+    for (const entry of reports) {
+      const raw = await readVerifiedSeedReportJsonV3(directory, entry);
+      if (!raw || Buffer.byteLength(raw) !== entry.bytes) return null;
+      const report = parseStrictJson(raw) as ScanReportV3;
+      if (validateScanReportV3(report).length || report.reportId !== entry.reportId ||
+          report.canonicalDomain !== entry.canonicalDomain || report.scannedAt !== entry.scannedAt ||
+          storedReportV3Digest(report) !== entry.reportDigest) return null;
+    }
+    return summary;
+  } catch {
+    // Missing or malformed seed evidence must not borrow a date from the archive.
+    return null;
+  }
+}
 
 export async function loadStatusSnapshot() {
   const overview = await loadCorpusOverview();
@@ -48,11 +73,8 @@ export async function loadStatusSnapshot() {
   const categoryCohortCount = new Set(
     buildCategoryEvidencePages(overview.entries).map((category) => category.cohort.id)
   ).size;
-  // What a scan run TODAY is ranked against depends on whether the committed
-  // artifact holds a usable cohort for the current production tuple, which
-  // changes both when the toolchain epoch moves and when the corpus refreshes.
-  // The sentence is derived per build; a fixed sentence here was true only in
-  // the gap between a methodology bump and the next refresh.
+  // The historical ranking rule depends on the v2 producer tuple and
+  // the committed cohorts. It does not describe public v3 scans.
   const scanRankingSentence = currentScanRankingSentence(
     await loadCommittedCorpusStats(),
     aggregateCohortId
@@ -67,6 +89,7 @@ export async function loadStatusSnapshot() {
   return readStatusSnapshot({
     schemaVersion: 1,
     sourceRevision: process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_BUILD_COMMIT || null,
+    v3Corpus: await loadV3CorpusStatus(),
     aggregateCohortId, latestAggregateEvidence, latestEligibleEvidence,
     newerEligibleOutsideAggregate, mostPagesRankElsewhere, categoryCohortCount,
     categoriesUseAggregateCohort: categoryCohortCount === 1 && buildCategoryEvidencePages(overview.entries).every((category) => category.cohort.id === aggregateCohortId),

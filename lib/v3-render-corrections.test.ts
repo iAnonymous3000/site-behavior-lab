@@ -6683,8 +6683,7 @@ for (const tab of ["requests", "beacons", "cookies", "privacy-signals", "policy"
   });
 }
 
-test("local print HTML export qualifies partial counts with at least on committed PBS Kids report and withholds failed/unavailable arms", async () => {
-  const { loadTsxModule } = await import("./v3-test-render");
+test("local print HTML export qualifies partial counts with at least and withholds failed/unavailable arms", () => {
   const { renderLocalSummaryHtmlV3 } = loadTsxModule<{
     renderLocalSummaryHtmlV3: (
       report: ScanReportV3,
@@ -6693,29 +6692,19 @@ test("local print HTML export qualifies partial counts with at least on committe
     ) => string;
   }>("app/_components/v3/ReportViewV3.tsx");
 
-  const seedDir = path.join(process.cwd(), "public", "v3");
-  const manifest = JSON.parse(await readFile(path.join(seedDir, "manifest.json"), "utf8")) as {
-    reports: Array<{ canonicalDomain: string; file: string }>;
-  };
-  const pbsEntry = manifest.reports.find((r) => r.canonicalDomain === "pbskids.org");
-  assert.ok(pbsEntry, "expected committed pbskids.org seed report");
-  const pbsReport = JSON.parse(await readFile(path.join(seedDir, pbsEntry.file), "utf8")) as ScanReportV3;
-  assert.equal(pbsReport.leadArm.probes.network.status, "partial", "PBS Kids seed report has partial network capture");
-  const pbsHtml = renderLocalSummaryHtmlV3(
-    pbsReport,
-    pbsReport.leadArm,
-    buildReportHighlightsV3(pbsReport.leadArm, pbsReport.canonicalDomain)
+  // Keep the original PBS Kids rendering case even when that site no longer
+  // has a partial visit in the current snapshot.
+  const partial = makeSyntheticReportV3();
+  partial.leadArm.probes.network = { status: "partial", reason: "worker-requests-unobserved" };
+  partial.leadArm.summary.thirdPartyDomains = 3;
+  partial.leadArm.summary.totalRequests = 199;
+  const partialHtml = renderLocalSummaryHtmlV3(
+    partial,
+    partial.leadArm,
+    buildReportHighlightsV3(partial.leadArm, partial.canonicalDomain)
   );
-  const expected3p = `at least ${pbsReport.leadArm.summary.thirdPartyDomains}`;
-  assertPageMatchV3(
-    pbsHtml,
-    new RegExp(`<span>3P Domains</span><strong>${expected3p}</strong>`),
-    `local print export must qualify PBS Kids partial 3P domains as "${expected3p}"`
-  );
-  assertPageMatchV3(
-    pbsHtml,
-    new RegExp(`<span>Total Requests</span><strong>at least ${pbsReport.leadArm.summary.totalRequests}</strong>`)
-  );
+  assertPageMatchV3(partialHtml, /<span>3P Domains<\/span><strong>at least 3<\/strong>/);
+  assertPageMatchV3(partialHtml, /<span>Total Requests<\/span><strong>at least 199<\/strong>/);
 
   // Failed visit arm must print Not measured, never bare numeric 0
   const failedReport = makeSyntheticReportV3();

@@ -148,7 +148,7 @@ function withoutCurrentCohorts(committed: CorpusStats): CorpusStats {
   } as CorpusStats;
 }
 
-test("the scan-run-today sentence follows the corpus state instead of pinning an epoch", async () => {
+test("archived v2 ranking follows the corpus state without claiming to describe new scans", async () => {
   const committed = await loadCommittedCorpusStats();
   assert.ok(committed, "public/corpus-stats.json must exist and parse; this guard is vacuous without it");
 
@@ -159,7 +159,9 @@ test("the scan-run-today sentence follows the corpus state instead of pinning an
   assert.equal(currentScanUsableCohortSampleSize(fixed, false), null);
   assert.equal(currentScanUsableCohortSampleSize(fixed, true), null);
   const fixedSentence = currentScanRankingSentence(fixed, null);
-  assert.match(fixedSentence, /ranked against\s+fixed thresholds and not against this number\.$/);
+  assert.match(fixedSentence, /reports matching the v2 revision 2 reference settings, neither GPC cohort/);
+  assert.doesNotMatch(fixedSentence, /today|v3/i);
+  assert.match(fixedSentence, /ranked against\s+fixed thresholds\.$/);
   assert.doesNotMatch(fixedSentence, /-site cohort/);
 
   // The floor is a real gate: one site short of CORPUS_MIN_SAMPLE stays fixed.
@@ -168,7 +170,7 @@ test("the scan-run-today sentence follows the corpus state instead of pinning an
     cohorts: [...(fixed.cohorts ?? []), usableCurrentCohort(false, CORPUS_MIN_SAMPLE - 1)]
   } as CorpusStats;
   assert.equal(currentScanUsableCohortSampleSize(underFloor, false), null);
-  assert.match(currentScanRankingSentence(underFloor, null), /fixed thresholds and not against this number\.$/);
+  assert.match(currentScanRankingSentence(underFloor, null), /fixed thresholds\.$/);
 
   // Branch 2: a usable committed cohort for one requested-GPC state. The
   // sample size is deliberately NOT the floor, so the cohort's rendered count
@@ -181,13 +183,14 @@ test("the scan-run-today sentence follows the corpus state instead of pinning an
   assert.equal(currentScanUsableCohortSampleSize(usable, false), offSample);
   assert.equal(currentScanUsableCohortSampleSize(usable, true), null);
   const usableSentence = currentScanRankingSentence(usable, null);
-  assert.match(usableSentence, /its ranking follows the same rule/);
+  assert.doesNotMatch(usableSentence, /today|v3/i);
+  assert.match(usableSentence, /reports matching the v2 revision 2 reference settings/);
   assert.match(
     usableSentence,
-    new RegExp(`did not request GPC is ranked against its own committed ${offSample}-site cohort, not against this number`)
+    new RegExp(`did not request GPC is ranked against its own committed ${offSample}-site cohort`)
   );
   assert.match(usableSentence, /requested GPC is ranked against fixed thresholds/);
-  assert.doesNotMatch(usableSentence, /under either requested-GPC state/);
+  assert.doesNotMatch(usableSentence, /neither GPC cohort/);
 
   // Both states usable renders both cohort clauses.
   const bothSample = CORPUS_MIN_SAMPLE + 11;
@@ -200,8 +203,7 @@ test("the scan-run-today sentence follows the corpus state instead of pinning an
   assert.match(bothSentence, new RegExp(`${bothSample}-site cohort`));
   assert.doesNotMatch(bothSentence, /fixed thresholds/);
 
-  // When the usable cohort IS the aggregate the paragraph counts, "not against
-  // this number" would be false, so that state says the opposite.
+  // Keep the special case where the usable cohort IS the aggregate.
   const aggregateMatch = currentScanRankingSentence(usable, currentScanCohortId(false));
   assert.match(aggregateMatch, /did not request GPC is ranked against this same cohort/);
   assert.doesNotMatch(aggregateMatch, /own committed \d+-site cohort/);
@@ -214,8 +216,8 @@ test("the scan-run-today sentence follows the corpus state instead of pinning an
     currentScanUsableCohortSampleSize(committed, false) !== null ||
     currentScanUsableCohortSampleSize(committed, true) !== null;
   if (liveUsable) {
-    assert.match(liveSentence, /its ranking follows the same rule/);
+    assert.match(liveSentence, /rankings depend on the GPC request/);
   } else {
-    assert.match(liveSentence, /fixed thresholds and not against this number\.$/);
+    assert.match(liveSentence, /fixed thresholds\.$/);
   }
 });

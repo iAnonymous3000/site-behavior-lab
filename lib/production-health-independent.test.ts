@@ -1,10 +1,23 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import test from "node:test";
+import {
+  PUBLIC_STATUS_MAX_CLOCK_SKEW_MS,
+  PUBLIC_STATUS_MAX_CORPUS_AGE_MS,
+  PUBLIC_STATUS_MAX_FILTER_LIST_AGE_MS
+} from "./public-status";
 
 const { checkProductionHealth } = require(path.resolve("scripts/check-production-health.mjs"));
+test.beforeEach(t => {
+  assert.ok("mock" in t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+});
 const now = Date.parse("2026-12-12T12:00:00Z");
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+const historical = ago(30 * 24 * 60);
+const corpusBoundary = new Date(now - PUBLIC_STATUS_MAX_CORPUS_AGE_MS).toISOString();
+const future = new Date(now + PUBLIC_STATUS_MAX_CLOCK_SKEW_MS + 1).toISOString();
 const commit = "1234567890abcdef1234567890abcdef12345678";
 const repo = "iAnonymous3000/site-behavior-lab";
 const workflow = ".github/workflows/production-health.yml";
@@ -17,7 +30,9 @@ const urls = [
   `${scanner}/api/v3/corpus?view=stats`,
   `${gh}/git/ref/heads/production`,
   `${gh}/actions/workflows/production-health.yml`,
-  `${gh}/actions/workflows/production-health.yml/runs?event=schedule&branch=main&per_page=24`
+  `${gh}/actions/workflows/production-health.yml/runs?event=schedule&branch=main&per_page=24`,
+  "https://sitebehavior.org/status/snapshot.json",
+  "https://sitebehavior.org/v3/manifest.json"
 ];
 const privateText = "private-fixture-content";
 
@@ -28,6 +43,14 @@ function delivery(id: number, age: number, deep = false) {
     // Scheduled Actions use main. It may legitimately differ from production.
     head_branch: "main", head_sha: "b".repeat(40), status: "completed", conclusion: "success",
     display_title: deep ? "production-health/deep-hourly-v1" : "production-health/shallow-quarter-hour-v1"
+  };
+}
+
+function visit(id: string, canonicalDomain: string, scannedAt: string) {
+  const reportId = `${scannedAt.slice(0, 10).replaceAll("-", "")}-${id.repeat(32)}`;
+  return {
+    reportId, canonicalDomain, scannedAt, file: `reports/${reportId}.json`,
+    bytes: 1024, sha256: id.repeat(64), reportDigest: "d".repeat(64)
   };
 }
 
@@ -48,7 +71,27 @@ function fixture() {
   const ref = { ref: "refs/heads/production", object: { type: "commit", sha: commit } };
   const monitor = { path: workflow, state: "active" };
   const runs = { total_count: 2, workflow_runs: [delivery(10, 65, true), delivery(11, 11)] };
-  const sources = [pages, health, ingress, corpus, ref, monitor, runs];
+  const manifest = {
+    schemaVersion: 1, generatedAt: ago(0), privateText,
+    reports: [
+      visit("a", "one.example", ago(10)),
+      visit("b", "two.example", corpusBoundary),
+      visit("c", "one.example", historical)
+    ]
+  };
+  const manifestSha256 = () => createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
+  const snapshot = {
+    schemaVersion: 1, sourceRevision: commit,
+    latestAggregateEvidence: historical, latestEligibleEvidence: ago(20 * 24 * 60),
+    siteCount: 2, aggregateSiteDates: [historical, ago(32 * 24 * 60)],
+    filterFetchedAt: new Date(now - PUBLIC_STATUS_MAX_FILTER_LIST_AGE_MS).toISOString(),
+    filterSourceCount: 31, filterManifestDigest: "a".repeat(64),
+    v3Corpus: {
+      siteCount: 2, reportCount: 3, siteDates: [corpusBoundary, ago(10)],
+      oldestScannedAt: corpusBoundary, latestScannedAt: ago(10), manifestSha256: manifestSha256()
+    }
+  };
+  const sources = [pages, health, ingress, corpus, ref, monitor, runs, snapshot, manifest];
   async function check(override?: { source: number; respond: () => Response | Promise<Response> }) {
     const requests: Array<{ url: string; init: RequestInit }> = [];
     const result = await checkProductionHealth({
@@ -73,7 +116,7 @@ function fixture() {
     assert.doesNotMatch(JSON.stringify(result), /private-fixture-content|https?:\/\//);
     return result;
   }
-  return { check, pages, health, ingress, corpus, ref, monitor, runs };
+  return { check, pages, health, ingress, corpus, ref, monitor, runs, snapshot, manifest, manifestSha256 };
 }
 
 test("a complete public snapshot distinguishes the latest scheduled and hourly deliveries", async () => {
@@ -92,11 +135,111 @@ test("deployment drift is independent of availability and includes agreement on 
     const f = fixture();
     const other = "f".repeat(40);
     if (source === "ref") f.ref.object.sha = other;
-    if (source === "pages") f.pages.deployment = other;
+    if (source === "pages") f.pages.deployment = f.snapshot.sourceRevision = other;
     if (source === "scanner") f.health.deployment = other;
     const report = await f.check();
     assert.deepEqual(report.issues, ["deployment"]);
     assert.equal(report.exitCode, 1);
+  }
+});
+
+test("historical age is disclosed separately from current Brave inputs and v3 publication", async () => {
+  const f = fixture();
+  const { checks, exitCode } = await f.check();
+  assert.equal(exitCode, 0);
+  assert.equal(checks.publication.sourceRevision, commit);
+  assert.equal(checks.historical.stale, 2);
+  assert.equal(checks.historical.latestScannedAt, historical);
+  assert.equal(checks.historical.latestEligibleEvidence, f.snapshot.latestEligibleEvidence);
+  assert.equal(checks.brave.fetchedAt, f.snapshot.filterFetchedAt);
+  assert.deepEqual(checks.v3Corpus, {
+    status: "ok", sites: 2, reports: 3, current: 2, stale: 0,
+    oldestScannedAt: corpusBoundary, latestScannedAt: ago(10)
+  });
+});
+
+test("a fresh rebuild, recent visit or healthy live scanner cannot refresh another site's stale publication", async () => {
+  const f = fixture();
+  const stale = new Date(now - PUBLIC_STATUS_MAX_CORPUS_AGE_MS - 1).toISOString();
+  f.manifest.reports[1].scannedAt = stale;
+  const v3 = f.snapshot.v3Corpus;
+  v3.siteDates[0] = v3.oldestScannedAt = stale;
+  v3.manifestSha256 = f.manifestSha256();
+  const result = await f.check();
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(result.issues, ["v3Corpus"]);
+  assert.equal(result.checks.v3Corpus.stale, 1);
+  assert.equal(result.checks.v3Corpus.current, 1);
+  assert.equal(result.checks.corpus.status, "ok");
+  f.snapshot.filterFetchedAt = new Date(now - PUBLIC_STATUS_MAX_FILTER_LIST_AGE_MS - 1).toISOString();
+  const both = await f.check();
+  assert.deepEqual(both.issues, ["brave", "v3Corpus"]);
+  assert.equal(both.checks.brave.reason, "stale");
+});
+
+test("malformed or mismatched publication sources cannot certify freshness", async () => {
+  for (const change of [{ sourceRevision: "f".repeat(40) }, { sourceRevision: null }, { schemaVersion: 2 }]) {
+    const f = fixture();
+    Object.assign(f.snapshot, change);
+    const result = await f.check();
+    assert.equal(result.exitCode, 2);
+    assert.deepEqual(result.issues, ["publication"]);
+    assert.equal(result.checks.brave, undefined);
+    assert.equal(result.checks.deployment.status, "ok");
+  }
+  for (const [source, issue] of [[7, "publication"], [8, "v3Corpus"]] as const) {
+    const result = await fixture().check({ source, respond: () => new Response(privateText, { status: 503 }) });
+    assert.equal(result.exitCode, 2);
+    assert.deepEqual(result.issues, [issue]);
+    assert.equal(result.checks[issue].httpStatus, 503);
+  }
+  const f = fixture();
+  const oversized = await f.check({
+    source: 7, respond: () => new Response(" ".repeat(64 * 1024) + JSON.stringify(f.snapshot))
+  });
+  assert.equal(oversized.checks.publication.reason, "invalid-body");
+});
+
+test("invalid or absent evidence is unverified per source, preserving independent findings", async () => {
+  for (const [change, issue] of [
+    [{ filterFetchedAt: future }, "brave"], [{ filterFetchedAt: null }, "brave"],
+    [{ filterSourceCount: 0 }, "brave"], [{ filterManifestDigest: privateText }, "brave"],
+    [{ latestEligibleEvidence: future }, "historical"], [{ latestAggregateEvidence: ago(0) }, "historical"],
+    [{ aggregateSiteDates: [historical, "2026-11-31T00:00:00Z"] }, "historical"],
+    [{ v3Corpus: undefined }, "v3Corpus"], [{ v3Corpus: null }, "v3Corpus"]
+  ] as const) {
+    const f = fixture();
+    Object.assign(f.snapshot, change);
+    const result = await f.check();
+    assert.equal(result.exitCode, 2);
+    assert.deepEqual(result.issues, [issue]);
+  }
+  const f = fixture();
+  f.snapshot.filterFetchedAt = historical;
+  const result = await f.check({ source: 8, respond: () => new Response(privateText) });
+  assert.equal(result.exitCode, 1);
+  assert.deepEqual(result.issues, ["brave", "v3Corpus"]);
+  assert.equal(result.checks.v3Corpus.status, "unverified");
+});
+
+test("the v3 snapshot must match exact manifest bytes and the latest observation per site", async () => {
+  for (const change of [
+    { manifestSha256: "b".repeat(64) }, { oldestScannedAt: ago(0) }, { latestScannedAt: ago(0) },
+    { siteCount: 3 }, { reportCount: 2 }, { siteDates: [ago(10), corpusBoundary] },
+    { siteDates: [historical, ago(10)], oldestScannedAt: historical }
+  ]) {
+    const f = fixture();
+    Object.assign(f.snapshot.v3Corpus, change);
+    assert.deepEqual((await f.check()).issues, ["v3Corpus"]);
+  }
+  const f = fixture();
+  const result = await f.check({ source: 8, respond: () => new Response(JSON.stringify(f.manifest) + "\n") });
+  assert.equal(result.checks.v3Corpus.reason, "manifest-mismatch");
+  for (const change of [{ scannedAt: future }, f.manifest.reports[1], { canonicalDomain: null }, { sha256: null }]) {
+    const bad = fixture();
+    Object.assign(bad.manifest.reports[0], change);
+    bad.snapshot.v3Corpus.manifestSha256 = bad.manifestSha256();
+    assert.equal((await bad.check()).checks.v3Corpus.reason, "invalid-manifest-entry");
   }
 });
 
@@ -234,21 +377,23 @@ test("HTTP and redirect failures stay distinct from transport and bounded-body u
 });
 
 test("headers and a stalled body both time out even if the transport ignores cancellation", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = fixture();
-  for (const phase of ["headers", "body"]) {
+  for (const [source, phase, issues] of [
+    [1, "headers", ["scanner", "deployment"]], [1, "body", ["scanner", "deployment"]],
+    [7, "headers", ["publication"]], [8, "body", ["v3Corpus"]]
+  ] as const) {
     const pending = f.check({
-      source: 1,
+      source,
       respond: () => phase === "headers" ? new Promise<Response>(() => {}) : new Response(new ReadableStream())
     });
-    // Drain the six normal responses before advancing just the fake clock.
+    // Drain the normal responses before advancing just the fake clock.
     await new Promise<void>(resolve => setImmediate(resolve));
     t.mock.timers.tick(10_000);
     const result = await pending;
-    assert.deepEqual(result.issues, ["scanner", "deployment"]);
-    assert.equal(result.checks.deployment.reason, "missing-revision");
+    assert.deepEqual(result.issues, issues);
+    if (source === 1) assert.equal(result.checks.deployment.reason, "missing-revision");
     assert.equal(result.exitCode, 2);
-    assert.equal(result.checks.scanner.phase, phase);
-    assert.equal(result.checks.scanner.reason, "timeout");
+    assert.equal(result.checks[issues[0]].phase, phase);
+    assert.equal(result.checks[issues[0]].reason, "timeout");
   }
 });

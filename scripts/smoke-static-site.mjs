@@ -482,31 +482,55 @@ async function main() {
     const { response: statusResponse, value: statusSnapshot } = await fetchJsonResource(
       statusSnapshotUrl, {}, "public status snapshot", 64 * 1024
     );
+    const v3Status = statusSnapshot.v3Corpus;
     if (!statusResponse.ok || statusSnapshot.schemaVersion !== 1 ||
         statusSnapshot.sourceRevision !== deployment.deployment ||
+        !v3Status || !sha256Pattern.test(v3Status.manifestSha256) ||
+        !Number.isFinite(Date.parse(v3Status.oldestScannedAt)) ||
         statusSnapshot.aggregateSiteDates.length !== statusSnapshot.siteCount) {
       fail("status snapshot does not describe this exact static artifact and its measured sites");
     }
-    const statusPage = await context.newPage();
+    // Playwright installs its clock for the entire context.
+    const statusContext = await browser.newContext({ locale: "en-US" });
+    await installScannerFixture(statusContext);
+    const statusPage = await statusContext.newPage();
+    // One millisecond after the oldest site's eight-day window, the v3
+    // population must be stale even if every later scan remains current.
+    const cutoff = Date.parse(v3Status.oldestScannedAt);
+    const afterExpiry = cutoff + 8 * 24 * 60 * 60_000 + 1;
+    await statusPage.clock.setFixedTime(new Date(Math.max(afterExpiry, Date.parse(v3Status.latestScannedAt))));
     await statusPage.goto(`${baseUrl}/status/`, { waitUntil: "networkidle" });
     await expectText(statusPage.locator("main"), "Published evidence is checked every minute");
+    const v3Card = statusPage.locator("#v3-corpus-status");
+    await expectText(v3Card, `${v3Status.reportCount.toLocaleString("en-US")} reports across ${v3Status.siteCount.toLocaleString("en-US")} distinct sites`);
+    await expectText(v3Card.locator(".status-badge"), "Stale");
+    await expectText(v3Card, v3Status.manifestSha256.slice(0, 12));
+    await expectText(statusPage.locator("#archive-heading"), "Historical v1/v2 aggregates");
+    const inconsistent = { ...statusSnapshot, v3Corpus: { ...v3Status, manifestSha256: "0".repeat(64) } };
+    await statusPage.route(statusSnapshotUrl, (route) => route.fulfill({ json: inconsistent }));
+    await statusPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await v3Card.locator(".state-unknown").waitFor({ timeout: 10_000 });
+    await expectText(v3Card, `0 current, 0 stale, ${v3Status.siteCount} unknown`);
+    await expectText(v3Card, v3Status.manifestSha256.slice(0, 12));
+    await statusPage.unroute(statusSnapshotUrl);
     const refreshedStatus = { ...statusSnapshot, filterSourceCount: 37, catalogVersion: "status-smoke-new-catalog" };
     await statusPage.route(statusSnapshotUrl, (route) => route.fulfill({ json: refreshedStatus }));
     await statusPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await statusPage.getByText("status-smoke-new-catalog", { exact: true }).waitFor({ timeout: 10_000 });
     await expectText(statusPage.locator("main"), "37 source files");
     await expectText(statusPage.locator("main"), "status-smoke-new-catalog");
+    await expectText(v3Card.locator(".status-badge"), "Stale");
     await statusPage.unroute(statusSnapshotUrl);
     await statusPage.route(statusSnapshotUrl, (route) => route.fulfill({ json: { schemaVersion: 99 } }));
     await statusPage.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await statusPage.locator(".status-card .state-unknown").nth(1).waitFor({ timeout: 10_000 });
+    await statusPage.locator(".status-card .state-unknown").nth(2).waitFor({ timeout: 10_000 });
     await expectText(statusPage.locator("main"), "The latest published evidence has not been verified");
     await expectText(statusPage.locator("main"), "status-smoke-new-catalog");
     await expectText(statusPage.locator(".status-card").first(), "Unknown");
     await expectText(statusPage.locator(".status-card").last(), "Unknown");
     await statusPage.unroute(statusSnapshotUrl);
-    await statusPage.close();
-    pass("status refresh updates published facts and discloses an invalid refresh");
+    await statusContext.close();
+    pass("status refresh binds v3 dates to the published manifest and discloses invalid refreshes");
 
     const { response: corpusJsonResponse, value: corpus } = await fetchJsonResource(
       `${baseUrl}/corpus.json`,
@@ -650,7 +674,7 @@ async function main() {
 
     const firstReport = manifest.reports[0];
     if (typeof firstReport.headline !== "string" || !firstReport.headline) fail("manifest report lacks its canonical headline");
-    await assertStaticSeoContract(manifest, firstReport, corrections, baseUrl);
+    await assertStaticSeoContract(manifest, firstReport, corrections, baseUrl, v3Status);
     pass("static canonicals, social URLs, 404 metadata, v3 manifest files, indexability, and sitemap dates satisfy the SEO contract");
     await page.getByLabel("Search reports").fill(firstReport.domain);
     const matchingDomainCount = manifest.reports.filter((report) => searchableReportText(report).includes(firstReport.domain.toLowerCase())).length;
@@ -1459,7 +1483,7 @@ async function assertStaticExportSize() {
   );
 }
 
-async function assertStaticSeoContract(manifest, firstReport, corrections, baseUrl) {
+async function assertStaticSeoContract(manifest, firstReport, corrections, baseUrl, v3Status) {
   const isSuppressed = id => reportCorrectionSuppressesIndexing(corrections, id);
   const configuredOrigin = process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL?.trim();
   if (!configuredOrigin) fail("static SEO contract requires NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL");
@@ -1583,7 +1607,7 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
 
   // Every v3 manifest entry served from static Pages must resolve with HTTP 200
   // and match its declared sha256 and byte length byte-for-byte.
-  const { response: v3ManifestResponse, value: v3Manifest } = await fetchJsonResource(
+  const { response: v3ManifestResponse, value: manifestBytes } = await fetchBytesResource(
     `${baseUrl}/v3/manifest.json`,
     undefined,
     "static /v3/manifest.json",
@@ -1592,9 +1616,12 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
   if (v3ManifestResponse.status !== 200) {
     fail(`/v3/manifest.json answered ${v3ManifestResponse.status}; expected 200`);
   }
+  const decode = (bytes) => JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  const v3Manifest = decode(manifestBytes);
   if (!Array.isArray(v3Manifest?.reports) || v3Manifest.reports.length === 0) {
     fail("/v3/manifest.json listed no reports");
   }
+  const newestBySite = new Map();
   for (const entry of v3Manifest.reports) {
     const { response: reportResponse, value: bytes } = await fetchBytesResource(
       `${baseUrl}/v3/${entry.file}`,
@@ -1609,6 +1636,19 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
     if (bytes.byteLength !== entry.bytes || sha !== entry.sha256) {
       fail(`/v3/${entry.file} bytes/sha256 mismatched manifest (${bytes.byteLength}/${sha} vs ${entry.bytes}/${entry.sha256})`);
     }
+    const report = decode(bytes);
+    if (entry.reportId !== report.reportId || entry.canonicalDomain !== report.canonicalDomain || entry.scannedAt !== report.scannedAt) {
+      fail(`/v3/${entry.file} identity or scan date disagrees with its manifest entry`);
+    }
+    const previous = newestBySite.get(report.canonicalDomain);
+    if (!previous || Date.parse(previous) < Date.parse(report.scannedAt)) newestBySite.set(report.canonicalDomain, report.scannedAt);
+  }
+  const dates = [...newestBySite.values()].sort();
+  if (v3Status.manifestSha256 !== createHash("sha256").update(manifestBytes).digest("hex") ||
+      v3Status.reportCount !== v3Manifest.reports.length || v3Status.siteCount !== dates.length ||
+      v3Status.oldestScannedAt !== dates[0] || v3Status.latestScannedAt !== dates.at(-1) ||
+      JSON.stringify(v3Status.siteDates) !== JSON.stringify(dates)) {
+    fail("the v3 status summary disagrees with the served manifest or the latest report for each site");
   }
 }
 
