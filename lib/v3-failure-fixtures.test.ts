@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import http from "node:http";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
 import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
+import * as armRunner from "./v3/scanner/run-arm";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import {
   applyArmDeadlineSweepV3,
@@ -15,6 +16,30 @@ import { buildReportHighlightsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type NetworkRequestV3 } from "./v3/schema";
 
 const NO_CNAME = async () => ({ chain: [], terminated: true });
+
+// Signal the real arm deadline handler from the phase under test. On emulated
+// Linux, navigation alone can consume a short arm timer. The stalled navigation
+// case below still exercises the timer itself.
+function armDeadlines(t: TestContext) {
+  const run = armRunner.runScanArmV3;
+  const controllers = new Map<string, AbortController>();
+  const key = (port: string, gpc: boolean) => port + (gpc ? "-gpc" : "-baseline");
+  t.mock.method(armRunner, "runScanArmV3", (options: armRunner.RunArmOptionsV3) => {
+    const id = key(new URL(options.targetUrl).port, options.conditions.gpcEnabled);
+    const controller = new AbortController();
+    controllers.set(id, controller);
+    return run({ ...options, armDeadlineSignal: controller.signal });
+  });
+  return {
+    expire(req: http.IncomingMessage) {
+      const id = key(String(req.socket.localPort), req.headers["sec-gpc"] === "1");
+      controllers.get(id)?.abort();
+    },
+    fired(port: number, gpc = false) {
+      return controllers.get(key(String(port), gpc))?.signal.aborted === true;
+    }
+  };
+}
 
 async function startFixtureServer(
   handler: http.RequestListener
@@ -508,7 +533,13 @@ test("v3 clean fixture: plain static page produces zero findings across highligh
 });
 
 test("v3 failure fixture: arm deadline firing after an HTTP 200 load records timeout, skips later phases, marks probes partial, and drops comparisons", async (t) => {
+  const deadline = armDeadlines(t);
   const fixture = await startFixtureServer((req, res) => {
+    if (req.url === "/scrolled") {
+      deadline.expire(req);
+      res.writeHead(204).end();
+      return;
+    }
     if (req.url === "/app.js") {
       res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
       res.end("document.cookie = 'sbl_post_load=1; path=/';");
@@ -521,6 +552,7 @@ test("v3 failure fixture: arm deadline firing after an HTTP 200 load records tim
     res.end(`<!doctype html><html lang="en"><head><title>Post-Load Deadline Fixture</title></head>
       <body style="min-height: 2400px;">
         <h1>Post-Load Deadline Fixture</h1>
+        <script>addEventListener("scroll", () => fetch("/scrolled").catch(() => {}), { once: true });</script>
         <form><input type="email" name="email" style="width:200px;height:30px;" /></form>
         <script src="/app.js"></script>
       </body></html>`);
@@ -531,7 +563,6 @@ test("v3 failure fixture: arm deadline firing after an HTTP 200 load records tim
     await fixture.close();
   });
 
-  // Page completes passive-load (HTTP 200) cleanly in ~500ms; armDeadlineMs fires mid-scroll during scrollDwellMs.
   const report = await scanSiteV3(
     {
       url: `http://127.0.0.1:${fixture.port}/`,
@@ -546,11 +577,13 @@ test("v3 failure fixture: arm deadline firing after an HTTP 200 load records tim
       passiveDwellMs: 250,
       scrollDwellMs: 1_500,
       inputDwellMs: 800,
-      armDeadlineMs: 1_500,
+      armDeadlineMs: 30_000,
       resolveCnameChain: NO_CNAME
     }
   );
 
+  assert.ok(deadline.fired(fixture.port), "baseline must reach the first scroll");
+  assert.ok(deadline.fired(fixture.port, true), "GPC must reach the first scroll");
   assert.deepEqual(validateScanReportV3(report), []);
   assert.equal(report.leadArm.httpStatus, 200, "page must have completed HTTP 200 navigation before deadline fired");
   const passivePhase = report.leadArm.phases.find((p) => p.name === "passive-load");
@@ -660,12 +693,19 @@ test("v3 failure fixture: HTTP 403 with a challenge body returns bot-wall rather
 });
 
 test("v3 failure fixture: arm deadline firing during the typing test attributes deadline to active-input, fingerprinting, and end-sweep probes", async (t) => {
-  const fixture = await startFixtureServer((_req, res) => {
+  const deadline = armDeadlines(t);
+  const fixture = await startFixtureServer((req, res) => {
+    if (req.url === "/typed") {
+      deadline.expire(req);
+      res.writeHead(204).end();
+      return;
+    }
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(`<!doctype html><html lang="en">
       <head><title>Typing Deadline Fixture</title></head>
       <body>
         <h1>Typing Deadline Fixture</h1>
+        <script>addEventListener("input", () => fetch("/typed").catch(() => {}), { once: true });</script>
         <form>
           <input type="email" name="email" style="width:220px;height:32px;" />
         </form>
@@ -679,8 +719,6 @@ test("v3 failure fixture: arm deadline firing during the typing test attributes 
     await fixture.close();
   });
 
-  // passive-load finishes in ~300ms; active-input types the field then waits inputDwellMs (2200ms)
-  // while armDeadlineMs (1200ms) fires during the typing test and closes the BrowserContext.
   const report = await scanSiteV3(
     {
       url: `http://127.0.0.1:${fixture.port}/`,
@@ -693,11 +731,12 @@ test("v3 failure fixture: arm deadline firing during the typing test attributes 
       navigationTimeoutMs: 5_000,
       passiveDwellMs: 150,
       inputDwellMs: 2_200,
-      armDeadlineMs: 1_200,
+      armDeadlineMs: 30_000,
       resolveCnameChain: NO_CNAME
     }
   );
 
+  assert.ok(deadline.fired(fixture.port), "the fixture must receive an input event");
   assert.deepEqual(validateScanReportV3(report), []);
   assert.equal(report.leadArm.httpStatus, 200);
   assert.equal(report.leadArm.loadOutcome, "timeout");
@@ -728,6 +767,7 @@ test("v3 failure fixture: arm deadline firing during the typing test attributes 
   const slowPolicyFixture = await startFixtureServer((req, res) => {
     if (req.url === "/privacy") {
       openPolicyResponses.push(res);
+      deadline.expire(req);
       return;
     }
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -753,10 +793,11 @@ test("v3 failure fixture: arm deadline firing during the typing test attributes 
       allowLoopbackFixture: true,
       navigationTimeoutMs: 5_000,
       passiveDwellMs: 100,
-      armDeadlineMs: 1_200,
+      armDeadlineMs: 30_000,
       resolveCnameChain: NO_CNAME
     }
   );
+  assert.ok(deadline.fired(slowPolicyFixture.port), "the fixture must receive the policy request");
   assert.deepEqual(validateScanReportV3(policyReport), []);
   assert.equal(policyReport.leadArm.loadOutcome, "timeout");
   assert.equal(
@@ -769,10 +810,12 @@ test("v3 failure fixture: arm deadline firing during the typing test attributes 
 });
 
 test("v3 failure fixture: late deadline preserves prior request-cap-reached, no-eligible-input-fields, and canvas-bound causes", async (t) => {
+  const deadline = new AbortController();
   const openPolicyResponses: http.ServerResponse[] = [];
   const fixture = await startFixtureServer((req, res) => {
     if (req.url === "/privacy") {
       openPolicyResponses.push(res);
+      deadline.abort();
       return;
     }
     if (req.url?.startsWith("/asset-")) {
@@ -833,11 +876,13 @@ test("v3 failure fixture: late deadline preserves prior request-cap-reached, no-
     allowLoopbackFixture: true,
     navigationTimeoutMs: 5_000,
     passiveDwellMs: 350,
-    armDeadlineMs: 1_500,
+    armDeadlineMs: 30_000,
+    armDeadlineSignal: deadline.signal,
     maxRequests: 2,
     resolveCnameChain: NO_CNAME
   });
 
+  assert.ok(deadline.signal.aborted);
   const arm = result.arm;
   assert.equal(arm.loadOutcome, "timeout");
   assert.equal(
