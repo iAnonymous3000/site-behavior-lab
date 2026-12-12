@@ -166,12 +166,12 @@ The repository's staging scaffold is
 [`wrangler.container.staging.jsonc`](../wrangler.container.staging.jsonc). It is
 fail-closed and deliberately separate from production:
 
-- Worker `site-behavior-lab-scanner-staging` serves only the exact custom-domain
-  route `https://scan-staging.sitebehavior.org`; `workers_dev`, version preview
-  URLs, and per-route previews are all disabled. While the hook is enabled, the
-  scan-access token gates the entire public origin—including health, reports,
-  and assets—before any request can touch the singleton Durable Object;
-  authenticated private coordinator callbacks remain separate.
+- Worker `site-behavior-lab-scanner-staging` serves one
+  [Worker route](https://developers.cloudflare.com/workers/configuration/routing/routes/),
+  `scan-staging.sitebehavior.org/*` in the `sitebehavior.org` zone.
+  Keep `workers_dev` and `preview_urls` disabled. The scan-access token gates
+  health, reports, assets and scan requests before they reach the Durable
+  Object. Private coordinator callbacks authenticate separately.
 - The staging container application has its own name and a one-instance ceiling.
   The source binding/class remain `SCANNER`/`ScannerContainer`, but Cloudflare
   keys that Durable Object namespace to the distinct staging Worker script, so
@@ -197,8 +197,8 @@ npm run cf:container:staging:verify
 Immediately before provisioning, run a same-session collision preflight. It
 must prove that the exact Worker returns Cloudflare's absent-script code 10007,
 the app and bucket names are absent, and DNS has no A, AAAA, or CNAME answer.
-Any network/API error other than that named absent-script result is a failed
-preflight, not evidence of absence:
+Require the two specific absence codes below. Stop on any other API error,
+DNS failure or incomplete inventory.
 
 ```bash
 set -euo pipefail
@@ -222,8 +222,9 @@ fi
 grep -q '10006' "$STAGING_PREFLIGHT_DIR/bucket.err"
 
 for record_type in A AAAA CNAME; do
-  dns_answers="$(dig +short scan-staging.sitebehavior.org "$record_type")"
-  test -z "$dns_answers"
+  dns_reply="$(dig +noall +comments scan-staging.sitebehavior.org "$record_type")"
+  grep -Eq 'status: (NOERROR|NXDOMAIN),' <<< "$dns_reply"
+  grep -Eq 'ANSWER: 0,' <<< "$dns_reply"
 done
 ```
 
@@ -236,12 +237,23 @@ search the complete account-wide application list and confirm that
 `site-behavior-lab-scanner-staging-container` is absent. Capture that full-list
 receipt; a page-one CLI result is not an absence proof.
 
-Before provisioning, verify that the zone supports a dedicated Advanced
-Certificate pack for `scan-staging.sitebehavior.org` and that the teardown
-operator can inventory and delete it. Check that the scanner writer name
-below is unused. Budget for the entire session, including both builds and
-all retained objects. The sealed manifest allows at most 180 R2 keys and
-20 DNS records across both staging names and must fit in 48 KiB.
+Before provisioning, verify that the reviewed account owns the active full
+`sitebehavior.org` zone. Match the zone ID and verify active Universal SSL
+coverage for `*.sitebehavior.org` and the
+[scoped cleanup permissions](operator-evidence-capture.md#configure-the-protected-hosted-adapter).
+The deployer needs **Zone Read** and **Workers Routes Write** on the exact
+zone for routing. Give the DNS provisioner **DNS Write** on that zone.
+Do not create a scanner custom domain or a dedicated certificate pack.
+Leave the shared wildcard certificate untouched.
+
+Read the complete zone DNS and Worker route inventories and all account
+Worker custom domains. Require no record at the staging name, no matching
+custom domain, no certificate listing the staging hostname explicitly,
+no overlapping route (including wildcards,
+path-specific routes and bypasses), and no other route to the staging Worker
+in any account zone. Check that the scanner writer name below is unused.
+Budget for both builds and all retained objects. The sealed manifest allows
+at most 180 R2 keys and 20 DNS records across both staging names in 48 KiB.
 
 Provision the bucket and immediately add a one-day whole-bucket lifecycle.
 Create a dedicated R2 **account** token named
@@ -304,9 +316,19 @@ sequence without exposing values. Verify the
 lifecycle readback covers the whole bucket, expires objects after one day, and
 aborts incomplete multipart uploads after one day before submitting a scan.
 
-The staging config commits the exact coordinator origin
-`https://scan-staging.sitebehavior.org`; there is no first-deploy placeholder to
-patch. Verify provenance injection before the real deployment:
+Immediately before the first deployment, repeat the collision checks for the
+hostname and routes. Create **one proxied AAAA** record for
+`scan-staging.sitebehavior.org` with content `100::` and automatic TTL
+(`ttl: 1`). This [discard address](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/)
+keeps traffic from falling through to a real origin if the route disappears.
+Verify the exact record through the provider API and keep its ID privately.
+Do not point it at production or at a workers.dev hostname.
+
+For a comparison, repeat the complete inventory before the second deployment. Require the
+same record and the first deployment's exact route ID, pattern and script,
+with no other matching route. Stop on drift. Set
+`DURABLE_REPLAY_EXPECTED_SHA` to the reviewed SHA for the build about to
+deploy. Run this sequence once per clean checkout.
 
 ```bash
 test "$(git rev-parse HEAD)" = "$DURABLE_REPLAY_EXPECTED_SHA"
@@ -315,11 +337,28 @@ npm run cf:container:staging:verify
 npm run cf:container:staging:deploy
 ```
 
-Once the custom domain is active, verify the dedicated pack and every child
-certificate cover only `scan-staging.sitebehavior.org`. Record the pack ID
-and verify exactly one child matches the domain's `cert_id`. A shared or
-missing pack blocks the automated teardown. Stop before scanning if this
-check fails.
+After each deployment, complete these checks before submitting scans.
+
+1. Verify the single route, its zone, script and proxied DNS record again.
+   Keep the route ID with the private activation record. Confirm there is no
+   scanner custom domain, certificate naming this host explicitly, workers.dev
+   or preview ingress.
+2. Connect directly to `https://scan-staging.sitebehavior.org` with TLS
+   verification on and redirects off. Without credentials, require HTTP 401
+   on `GET /api/health` and `GET /`. With the staging scan token in
+   `x-site-behavior-lab-access-token`, require `GET /api/health` to report
+   healthy status, the exact deployment SHA, `wholeOriginAccessGate: true`
+   and `coordinatorOrigin` equal to that HTTPS origin.
+3. Check the private callback boundary with an empty JSON object sent to
+   `POST /__site-behavior-lab/durable-scans/20000101-00000000000000000000000000000000/heartbeat`.
+   Expect HTTP 404 without credentials and with the staging scan token alone.
+   With only the staging internal token in
+   `x-site-behavior-lab-durable-job-internal-token`, expect HTTP 400 for
+   the missing lease owner before any job mutation. Keep credentials out of
+   command arguments and logs. This checks routing and authentication only.
+   A v3 comparison runs no durable jobs.
+
+Stop and begin same-session cleanup if any check fails.
 
 For v3, return to [the two captures](toolchain-epoch.md#3-exact-build-staging-ab)
 and [same-session cleanup](operator-evidence-capture.md#toolchain-comparisons).
@@ -488,15 +527,15 @@ Before changing the production flag to `1`, record evidence that:
 
 ### Tear down complete or partial staging through the hosted adapter
 
-Any failure after the first staging mutation—bucket/token creation, a secret
-put, deployment, runner registration, or either canary—starts teardown
-immediately. Keep the production durable-jobs flag at `0`; do not retry
-provisioning on top of the partial attempt.
+Begin teardown immediately on any failure after the first staging mutation.
+This includes bucket or token creation, a secret put, DNS or route creation,
+deployment, runner registration and both canaries. Keep the production
+durable-jobs flag at `0`. Do not retry provisioning over a partial attempt.
 
 Do not use Wrangler or dashboard clicks as the release teardown. Wrangler's
 container JSON path does not prove complete cursor pagination, manual R2
 commands cannot bind a complete object-key allowlist to the same session, and
-a custom-domain detach may legitimately cascade its DNS record. Those paths
+a watch custom-domain detach may legitimately cascade its DNS record. Those paths
 cannot produce the canonical twelve-resource receipt.
 
 Use the `cloudflare-github-exact-v1` hosted adapter described in
@@ -516,11 +555,11 @@ Use the `cloudflare-github-exact-v1` hosted adapter described in
    destroyed before the mode-0600 captured manifest exists, then seal and
    verify without hand editing.
 3. For a partial attempt, leave every never-created or wholly removed logical
-   resource explicitly `expectedPresent:false`; do not omit it. DNS is a
-   compound logical resource: independently retain any exact surviving custom
-   domain, DNS-record set, or dedicated certificate pack, and set its aggregate
-   `expectedPresent` to that component union. A surviving container retains its
-   independently pinned application and Durable Object namespace identity even
+   resource explicitly `expectedPresent:false`; do not omit it. Capture the
+   surviving scanner route and DNS record independently. For watch staging,
+   retain any surviving custom domain, DNS records or dedicated certificate
+   pack. Each DNS target is present if any component remains. A surviving
+   container retains its pinned application and Durable Object namespace identity even
    after its Worker is gone. At least one resource must still be observed
    present and removed in the successful ceremony. An all-absent rerun is
    intentionally not teardown evidence.
@@ -551,15 +590,17 @@ Use the `cloudflare-github-exact-v1` hosted adapter described in
 The target file always covers both staging halves and every exact fact required
 by the canonical target contract in `docs/operator-evidence-capture.md`:
 privacy-safe Worker code/settings/version/deployment/secret projections, the
-complete stopped Worker Builds history, the complete same-script Durable Object namespace set, full stable custom-domain,
-certificate, and DNS-record state, Worker-mapped container image/application/
-deployment/rollout/inactive-instance projections with `jobs: false` and zero
-live placement,
-full R2 bucket/object metadata and the exact
-one-day configuration, both staging-only credential policies, the replay fault
+complete stopped Worker Builds history, the complete same-script Durable
+Object namespace set, the scanner route, watch custom domain and certificate,
+DNS records, Worker-mapped container image/application/deployment/rollout/
+inactive-instance projections with `jobs: false` and zero live placement,
+full R2 bucket/object metadata and the exact one-day configuration,
+both staging-only credential policies, the replay fault
 hook, and only the exact offline staging runner registration. Do not reduce
 that contract to display names, id/content tuples, or object-key sets.
-If custom-domain deletion cascades a pinned DNS record, the adapter records
+The adapter rechecks and removes the exact scanner route, proves its absence,
+then rechecks and removes the pinned scanner record before Worker deletion.
+If watch custom-domain deletion cascades a pinned DNS record, the adapter records
 that exact absence and does not issue a blind second DELETE. If the record
 remains, its complete sealed stable-state projection must still match before
 deletion.
@@ -573,7 +614,7 @@ account custom domain whose service names the Worker, no classic route, cron
 schedule, Email Routing action, Worker Builds trigger/deploy hook, or
 Worker-build Event Subscription, and workers.dev/preview ingress disabled. It
 refuses any unreviewed provider-resource binding; it then
-proves the exact own Durable Object namespace absent. Advanced-certificate deletion rechecks the
+proves the exact own Durable Object namespace absent. Watch certificate deletion rechecks the
 custom-domain certificate linkage and converges only on 404 or the exact same
 pack in terminal `deleted` status. Explicit container deletion converges only
 when the exact application id returns 404.
@@ -583,12 +624,13 @@ Cloudflare API exposes no direct namespace DELETE: if the script is absent but
 its namespace survives, the hosted adapter fails closed and cannot finish that
 partial state. Do not invent an endpoint or let the ceremony deploy code. Re-cut
 and obtain separate approval for a manual deleted-export tombstone migration,
-then generate a new exact teardown target. DNS records/certificates and
-containers do not share this limitation and are independently resumable.
+then generate a new exact teardown target. Routes, DNS records, watch
+certificates and containers are independently resumable.
 
 The workflow refuses identity or policy drift, an unexpected R2 object, an
-online, busy, or extra-labelled runner, a shared certificate, an unreviewed account or
-zone, incomplete/repeated pagination, request-budget exhaustion, or any
+online, busy, or extra-labelled runner, any shared certificate deletion
+target, an unreviewed account or zone, incomplete/repeated pagination,
+request-budget exhaustion, or any
 surviving resource. If a provider failure occurs after a mutation, do not
 resume the same run or broaden a token. Re-inventory, generate a new exact
 target file for only the remaining surface, and run the protected ceremony

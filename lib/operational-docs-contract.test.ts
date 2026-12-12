@@ -215,6 +215,31 @@ test("staging teardown docs preserve the exact hosted subject and post-candidate
   assert.match(goLive, /do \*\*not\*\* merge a receipt carrier[\s\S]{0,160}flag-only child `F`/i);
 });
 
+test("scanner staging uses one routed hostname without granting certificate deletion", () => {
+  const goLive = source("docs/go-live-public-scanner.md");
+  const scanner = goLive.split("### Isolated scanner staging")[1].split("### ")[0];
+  const operator = source("docs/operator-evidence-capture.md");
+  const epoch = source("docs/toolchain-epoch.md");
+  for (const document of [scanner, operator, epoch]) {
+    assert.ok(document.includes("`scan-staging.sitebehavior.org/*`"));
+  }
+  assert.match(scanner, /one proxied AAAA[\s\S]{0,100}`100::`[\s\S]{0,50}`ttl: 1`/);
+  assert.match(scanner, /Universal SSL\s+coverage for `\*\.sitebehavior\.org`/);
+  assert.match(scanner, /no overlapping route/i);
+  assert.match(scanner, /HTTP 401[\s\S]{0,80}GET \/api\/health/);
+  assert.match(scanner, /\/heartbeat`[\s\S]{0,100}HTTP 404[\s\S]{0,200}HTTP 400/);
+  const writer = operator.split("- `STAGING_TEARDOWN_CF_DNS_TOKEN`")[1].split("\n- ")[0];
+  const reader = operator.split("- `STAGING_TEARDOWN_CAPTURE_CF_DNS_READ_TOKEN_FILE`")[1].split("\n- ")[0];
+  assert.match(writer, /DNS Write[\s\S]*Workers Routes Write/);
+  assert.match(writer, /Do not grant certificate writes for scanner staging/);
+  for (const permission of ["Zone Read", "DNS Read", "Workers Routes Read", "SSL and Certificates Read"]) {
+    assert.ok(reader.includes(`**${permission}**`), permission);
+  }
+  assert.doesNotMatch(reader, /\bWrite\b/);
+  assert.match(operator, /route-only and record-only\s+recovery/);
+  assert.match(epoch, /verify the original route ID,\s+script, pattern and proxied DNS record/i);
+});
+
 test("toolchain cleanup and replay use the reviewed identities without dispatching a durable archive", () => {
   const operator = source("docs/operator-evidence-capture.md");
   const workflow = source(".github/workflows/archive-hosted-evidence.yml");

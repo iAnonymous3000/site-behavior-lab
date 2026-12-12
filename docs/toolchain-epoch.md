@@ -218,23 +218,28 @@ Use `capture-v3` and `compare-v3` for both builds. The older `capture` and
 `compare` and `replay` commands read the historical receipts. A v2 receipt
 cannot stand in for a fresh v3 measurement.
 
-Provision the isolated staging Worker, container, secrets, and staging-only R2 bucket exactly as described in [the public-scanner go-live runbook](./go-live-public-scanner.md). The canary command accepts only `https://scan-staging.sitebehavior.org`, requires the whole-origin access token, verifies the authenticated health document against the expected commit before and after capture, and refuses production or arbitrary origins.
+Both clean revisions must declare the same `scan-staging.sitebehavior.org/*`
+Worker route. If either still declares a custom domain, select a new pair
+with the route change in their common history. Follow the
+[isolated staging runbook](./go-live-public-scanner.md#isolated-scanner-staging)
+for provisioning. Repeat the route, TLS, access and coordinator checks
+after each deployment and before each capture. The canary accepts only
+`https://scan-staging.sitebehavior.org` and verifies authenticated health
+against the expected commit before and after each panel.
 
-Export the token only in the operator shell; never put it in arguments, receipts, logs, or URLs:
+Run the deployment sequence in that runbook once for the clean baseline
+checkout. The staging deploy wrapper resolves the checkout's exact `HEAD`.
+Do not override that SHA.
 
-```sh
-export TOOLCHAIN_CANARY_ACCESS_TOKEN='<staging whole-origin token>'
-```
+After verifying baseline ingress, use the candidate checkout to capture the
+baseline in forward order. In a private Bash session with tracing disabled,
+read the staging scan token at the prompt. Keep it out of arguments, shell
+history, receipts, logs and URLs. Use the exact deployed baseline SHA.
 
-Deploy the clean baseline checkout with the staging deploy wrapper. It resolves the checkout's exact `HEAD`; do not override that SHA.
-
-```sh
-npm run cf:container:staging:deploy
-```
-
-From the candidate checkout, capture the baseline in forward order. Replace the placeholder with the exact deployed baseline commit:
-
-```sh
+```bash
+IFS= read -r -s -p 'Staging scan token: ' TOOLCHAIN_CANARY_ACCESS_TOKEN
+printf '\n' >&2
+export TOOLCHAIN_CANARY_ACCESS_TOKEN
 npm run toolchain:canary -- capture-v3 \
   --expected-build <baseline-40-character-sha> \
   --order forward \
@@ -242,10 +247,15 @@ npm run toolchain:canary -- capture-v3 \
   --confirm I_ACKNOWLEDGE_THIS_SUBMITS_LIVE_STAGING_SCANS
 ```
 
-Deploy the clean candidate checkout to the same isolated staging origin, then capture it in reverse site order:
+Before deploying the clean candidate checkout, verify the original route ID,
+script, pattern and proxied DNS record. Stop on any drift or new overlap.
+Run the same deployment sequence for the candidate SHA against the same
+isolated staging origin from a separate shell with deployment access.
+
+After verifying candidate ingress, run the reverse capture in the private
+operator shell. Close that shell after capture or on any failure.
 
 ```sh
-npm run cf:container:staging:deploy
 npm run toolchain:canary -- capture-v3 \
   --expected-build <candidate-40-character-sha> \
   --order reverse \

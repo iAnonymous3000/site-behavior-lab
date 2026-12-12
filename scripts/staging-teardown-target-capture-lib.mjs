@@ -14,9 +14,11 @@ import {
   validateStagingTeardownTargetManifest
 } from "./staging-teardown-provider-adapters.mjs";
 import {
+  assertStagingScannerZone,
   canonicalStagingTeardownProjection,
   boundedStagingTeardownProviderText,
   compareStagingTeardownCodeUnits,
+  isStagingScannerHost,
   normalizeStagingTeardownContainerApplication,
   normalizeStagingTeardownContainerCollection,
   normalizeStagingTeardownInactiveContainerDurableObject,
@@ -33,6 +35,10 @@ import {
   projectStagingTeardownWorkerDomain,
   projectStagingTeardownWorkerSecretName,
   projectStagingTeardownWorkerVersionListItem,
+  projectStagingScannerDnsRecord,
+  projectStagingWorkerRoutes,
+  selectStagingScannerRoute,
+  STAGING_SCANNER_HOST,
   stagingTeardownProjectionSha256,
   stagingTeardownProviderTimestamp
 } from "./staging-teardown-target-projections.mjs";
@@ -53,7 +59,6 @@ const CONTAINER_ROLLOUT_MAX_PAGES = 2;
 const CONTAINER_INSTANCE_MAX_PAGES = 2;
 const CERTIFICATE_PACK_MAX_COUNT = 200;
 const TARGET_COUNT = 2;
-const CERTIFICATE_PACK_PAGE_SIZE = 50;
 const DNS_RECORD_PAGE_SIZE = 100;
 const R2_BUCKET_LIST_MAX_PAGES = 4;
 const R2_OBJECT_LIST_MAX_PAGES = 2;
@@ -74,9 +79,10 @@ const CAPTURE_REQUEST_LIMITS = Object.freeze({
       CONTAINER_INSTANCE_MAX_PAGES
     )),
   cloudflareDns:
-    Math.ceil(CERTIFICATE_PACK_MAX_COUNT / CERTIFICATE_PACK_PAGE_SIZE) +
+    2 + // exact zone identity and complete classic route list
+    STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES + // all certificate packs
     TARGET_COUNT + // global ceiling 20 fits one 100-record page for each queried hostname
-    TARGET_COUNT, // at most one exact-host certificate detail per target
+    1, // only the watch custom domain can own a dedicated certificate
   cloudflareR2:
     (R2_JURISDICTIONS.length * R2_BUCKET_LIST_MAX_PAGES) +
     (TARGET_COUNT * (1 + 1 + 1 + R2_OBJECT_LIST_MAX_PAGES)),
@@ -179,6 +185,7 @@ async function listStrictNumberedPages({
   maxPages,
   maxItems,
   queryEntries = [],
+  firstResponse,
   allowOmittedTotalPages = false
 }) {
   requireValue(
@@ -195,7 +202,7 @@ async function listStrictNumberedPages({
   let totalCount;
   let totalPages;
   for (let page = 1; page <= maxPages; page += 1) {
-    const response = await client.request({
+    const response = page === 1 && firstResponse ? firstResponse : await client.request({
       path: queryPath(basePath, [
         ...queryEntries,
         ["per_page", String(perPage)],
@@ -775,8 +782,64 @@ async function captureWorkers({ clients, rawName, manifest }) {
   scanner.expectedPresent = faultHookPresent;
 }
 
+async function captureCertificatePacks(client, zoneId, rawName) {
+  const basePath = cloudflarePath("client", "v4", "zones", zoneId, "ssl", "certificate_packs");
+  const label = "complete certificate pack inventory";
+  const queryEntries = [["status", "all"]];
+  const name = (page) => rawName("cloudflare", "dns", `certificate-packs-${page}`);
+  // The SDK declares a SinglePage list with only status=all. Cloudflare's
+  // REST example also exposes numbered pages. Never treat a page requested
+  // with an explicit limit as the entire inventory when metadata is absent.
+  const firstResponse = await client.request({
+    path: queryPath(basePath, queryEntries), label, rawName: name(1)
+  });
+  function selectItems(response, pageLabel) {
+    const rows = selectedArray(response, pageLabel);
+    const info = response.value.result_info;
+    requireValue(
+      Object.keys(response.value).every((key) =>
+        ["result", "success", "errors", "messages", "result_info"].includes(key)
+      ) && (info === undefined || (isRecord(info) && Object.keys(info).every((key) =>
+        ["page", "per_page", "count", "total_count", "total_pages"].includes(key)
+      ))),
+      "certificate pack inventory has unexpected pagination fields"
+    );
+    return rows;
+  }
+  const rows = selectItems(firstResponse, label);
+  if (!Object.hasOwn(firstResponse.value, "result_info")) {
+    requireValue(rows.length <= CERTIFICATE_PACK_MAX_COUNT, "certificate pack inventory exceeds its limit");
+    const packs = rows.map((item, i) => projectStagingTeardownCertificatePack(item, `${label} item ${i}`));
+    requireValue(new Set(packs.map((pack) => pack.id)).size === packs.length,
+      "certificate pack inventory has duplicate identities");
+    return packs;
+  }
+  return listStrictNumberedPages({
+    client, basePath, label, queryEntries, firstResponse, selectItems, rawName: name,
+    perPage: firstResponse.value.result_info?.per_page,
+    maxPages: STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
+    maxItems: CERTIFICATE_PACK_MAX_COUNT,
+    parseItem: projectStagingTeardownCertificatePack,
+    identity: (pack) => pack.id
+  });
+}
+
 async function captureDns({ clients, rawName, manifest }) {
   const cf = manifest.cloudflare;
+  const zone = await clients.dns.request({
+    path: cloudflarePath("client", "v4", "zones", cf.zoneId),
+    label: "scanner route zone",
+    rawName: rawName("cloudflare", "dns", "zone")
+  });
+  assertStagingScannerZone(responseResult(zone, "scanner route zone"), cf);
+  const routeList = await clients.dns.request({
+    path: cloudflarePath("client", "v4", "zones", cf.zoneId, "workers", "routes"),
+    label: "complete staging zone Worker routes",
+    rawName: rawName("cloudflare", "dns", "routes")
+  });
+  const scannerRoute = selectStagingScannerRoute(projectStagingWorkerRoutes(
+    responseResult(routeList, "staging zone Worker routes"), routeList.value, "staging zone"
+  ));
   const domainsResponse = await clients.compute.request({
     path: cloudflarePath("client", "v4", "accounts", cf.accountId, "workers", "domains"),
     label: "complete Worker custom-domain inventory",
@@ -798,23 +861,27 @@ async function captureDns({ clients, rawName, manifest }) {
     return projected;
   });
 
-  const packs = await listStrictNumberedPages({
-    client: clients.dns,
-    basePath: cloudflarePath("client", "v4", "zones", cf.zoneId, "ssl", "certificate_packs"),
-    label: "complete Advanced Certificate pack inventory",
-    rawName: (page) => rawName("cloudflare", "dns", `certificate-packs-${page}`),
-    parseItem: projectStagingTeardownCertificatePack,
-    identity: (pack) => pack.id,
-    perPage: CERTIFICATE_PACK_PAGE_SIZE,
-    maxPages: Math.ceil(CERTIFICATE_PACK_MAX_COUNT / CERTIFICATE_PACK_PAGE_SIZE),
-    maxItems: CERTIFICATE_PACK_MAX_COUNT,
-    queryEntries: [["status", "all"]]
-  });
+  const packs = await captureCertificatePacks(clients.dns, cf.zoneId, rawName);
 
   let dnsRecordCount = 0;
   for (const target of cf.dns) {
     const logicalName = target.logicalName;
+    const scanner = target.hostname === STAGING_SCANNER_HOST;
     const domainMatches = projectedDomains.filter((domain) => domain.hostname === target.hostname);
+    if (scanner) {
+      requireValue(
+        !projectedDomains.some((domain) =>
+          isStagingScannerHost(domain.hostname) || domain.service === target.workerName
+        ) && !packs.some((pack) =>
+          pack.status !== "deleted" && (
+            pack.hosts.some(isStagingScannerHost) ||
+            pack.certificates.some((child) => child.hosts.some(isStagingScannerHost))
+          )
+        ),
+        "scanner route cannot adopt a Worker custom domain or hostname-specific certificate"
+      );
+      target.workerRoute = scannerRoute;
+    }
     requireValue(
       domainMatches.length <= 1,
       `${logicalName} matched more than one Worker custom domain`
@@ -845,7 +912,9 @@ async function captureDns({ clients, rawName, manifest }) {
           isRecord(item) && item.name === target.hostname,
           `${label} does not match the exact staging hostname`
         );
-        return projectStagingTeardownDnsRecord(item);
+        return scanner
+          ? projectStagingScannerDnsRecord(item, cf.zoneId)
+          : projectStagingTeardownDnsRecord(item);
       },
       identity: (record) => record.id,
       perPage: DNS_RECORD_PAGE_SIZE,
@@ -924,6 +993,7 @@ async function captureDns({ clients, rawName, manifest }) {
       `${logicalName} present Worker custom domain lacks its dedicated Advanced Certificate pack`
     );
     const expectedPresent =
+      (scanner && scannerRoute !== null) ||
       domainMatches.length === 1 || records.length > 0 || certificatePackId !== null;
     Object.assign(target, {
       expectedPresent,

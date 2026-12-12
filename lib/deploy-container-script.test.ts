@@ -109,11 +109,11 @@ test("staging config is isolated, gated, and pinned to its exact coordinator ori
   assert.equal(config.name, "site-behavior-lab-scanner-staging");
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
+  assert.equal(config.route, undefined);
   assert.deepEqual(config.routes, [
     {
-      pattern: "scan-staging.sitebehavior.org",
-      custom_domain: true,
-      previews_enabled: false
+      pattern: "scan-staging.sitebehavior.org/*",
+      zone_name: "sitebehavior.org"
     }
   ]);
   assert.equal(config.vars.SITE_BEHAVIOR_LAB_ALLOWED_ORIGIN, "https://sitebehavior.org");

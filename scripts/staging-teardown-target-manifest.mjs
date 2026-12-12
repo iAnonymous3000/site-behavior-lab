@@ -14,7 +14,9 @@ import {
   sha256Bytes
 } from "./operator-evidence-common.mjs";
 import {
+  STAGING_TEARDOWN_TARGET_MANIFEST_KIND,
   STAGING_TEARDOWN_TARGET_MANIFEST_MAX_BYTES,
+  STAGING_TEARDOWN_TARGET_MANIFEST_SCHEMA_VERSION,
   stagingTeardownTargetManifestTemplate,
   validateStagingTeardownTargetManifest
 } from "./staging-teardown-provider-adapters.mjs";
@@ -89,8 +91,8 @@ function normalizeDraft(value, candidateCommit, accountId, zoneId) {
   requireValue(isRecord(value), "target-manifest draft must be an object");
   assertStagingTeardownProjectionNfc(value, "staging teardown target-manifest draft");
   requireValue(isRecord(value.cloudflare), "target-manifest draft.cloudflare must be an object");
-  value.schemaVersion = 1;
-  value.artifactKind = "site-behavior-staging-teardown-exact-targets";
+  value.schemaVersion = STAGING_TEARDOWN_TARGET_MANIFEST_SCHEMA_VERSION;
+  value.artifactKind = STAGING_TEARDOWN_TARGET_MANIFEST_KIND;
   value.stagingSourceCommit = candidateCommit;
   value.cloudflare.accountId = accountId;
   value.cloudflare.zoneId = zoneId;

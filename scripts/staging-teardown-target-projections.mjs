@@ -140,7 +140,7 @@ export function stagingTeardownProjectionSha256(value) {
 
 export function projectStagingTeardownWorkerDomain(domain, label) {
   requireValue(isRecord(domain), `${label} must be an object`);
-  for (const field of ["id", "cert_id", "zone_id"]) {
+  for (const field of ["id", "zone_id"]) {
     requireValue(
       typeof domain[field] === "string" && PROVIDER_ID.test(domain[field]),
       `${label}.${field} must be one bounded provider identity`
@@ -150,6 +150,13 @@ export function projectStagingTeardownWorkerDomain(domain, label) {
     domain.hostname,
     253,
     `${label}.hostname`
+  );
+  // Only watch teardown can detach a custom domain. Its certificate binding
+  // is mandatory even if the provider omits cert_id for unrelated domains.
+  requireValue(
+    (domain.cert_id === undefined && hostname !== "scan-watch-staging.sitebehavior.org") ||
+      (typeof domain.cert_id === "string" && PROVIDER_ID.test(domain.cert_id)),
+    `${label}.cert_id must identify the domain certificate`
   );
   const service = boundedStagingTeardownProviderText(
     domain.service,
@@ -171,13 +178,118 @@ export function projectStagingTeardownWorkerDomain(domain, label) {
       );
   return canonicalStagingTeardownProjection({
     id: domain.id,
-    certId: domain.cert_id,
+    certId: domain.cert_id ?? null,
     hostname,
     service,
     zoneId: domain.zone_id,
     zoneName,
     environment
   }, `${label} projection`);
+}
+
+export const STAGING_SCANNER_HOST = "scan-staging.sitebehavior.org";
+export const STAGING_SCANNER_SCRIPT = "site-behavior-lab-scanner-staging";
+const SCANNER_ZONE = "sitebehavior.org";
+
+export function isStagingScannerHost(hostname) {
+  return typeof hostname === "string" &&
+    hostname.toLowerCase().replace(/\.$/, "") === STAGING_SCANNER_HOST;
+}
+
+export function assertStagingScannerZone(zone, { accountId, zoneId }) {
+  requireValue(
+    isRecord(zone) && zone.id === zoneId && zone.name === SCANNER_ZONE &&
+      zone.account?.id === accountId && zone.status === "active" && zone.type === "full",
+    "scanner route requires the exact active sitebehavior.org zone and account"
+  );
+}
+
+// The routes API returns a single page. Never infer absence from a truncated
+// result or silently collapse two entries with the same provider identity.
+export function projectStagingWorkerRoutes(routes, envelope, label) {
+  requireValue(
+    Array.isArray(routes) && routes.length <= 1_000 &&
+      !Object.hasOwn(envelope, "result_info") && !Object.hasOwn(envelope, "cursor"),
+    `${label} must be a complete single-page classic Worker route inventory`
+  );
+  const ids = new Set();
+  return routes.map((route) => {
+    requireValue(
+      isRecord(route) && typeof route.id === "string" && PROVIDER_ID.test(route.id) &&
+        !ids.has(route.id),
+      `${label} classic Worker route inventory contains an invalid or repeated identity`
+    );
+    ids.add(route.id);
+    boundedStagingTeardownProviderText(route.pattern, 1_024, `${label} route pattern`);
+    // An omitted script denotes a bypass rule. It can shadow the staging route.
+    requireValue(
+      route.script === undefined || route.script === null ||
+        (typeof route.script === "string" && PROVIDER_ID.test(route.script)),
+      `${label} classic Worker route script is invalid`
+    );
+    return route;
+  });
+}
+
+export function assertStagingScannerRoute(route) {
+  requireValue(
+    isRecord(route) && Object.keys(route).sort().join(",") === "id,pattern,script" &&
+      typeof route.id === "string" && /^[a-f0-9]{32}$/.test(route.id) &&
+      route.pattern === `${STAGING_SCANNER_HOST}/*` &&
+      route.script === STAGING_SCANNER_SCRIPT,
+    "scanner route must match the exact staging pattern, Worker and route id"
+  );
+}
+
+export function selectStagingScannerRoute(routes) {
+  let selected = null;
+  for (const route of routes) {
+    // Consider every scheme and path. A more specific path or a bypass rule
+    // can still intercept authenticated requests on this host.
+    const host = route.pattern.toLowerCase().replace(/^https?:\/\//, "")
+      .split("/", 1)[0].replace(/\.$/, "");
+    requireValue(/^\*?[a-z0-9.-]*$/.test(host) && host.length > 0,
+      "unrecognized classic Worker route host");
+    const overlaps = host.startsWith("*")
+      ? STAGING_SCANNER_HOST.endsWith(host.slice(1))
+      : host === STAGING_SCANNER_HOST;
+    if (!overlaps && route.script !== STAGING_SCANNER_SCRIPT) continue;
+    requireValue(overlaps && selected === null,
+      "scanner has an unexpected attached classic route or overlapping route");
+    assertStagingScannerRoute(route);
+    selected = route;
+  }
+  return selected;
+}
+
+// Some DNS responses omit zone metadata. Only the scanner's zone-scoped
+// endpoint, after its independent zone lookup, may supply those missing fields.
+export function projectStagingScannerDnsRecord(record, zoneId) {
+  requireValue(
+    isRecord(record) && record.name === STAGING_SCANNER_HOST &&
+      (record.zone_id === undefined || record.zone_id === zoneId) &&
+      (record.zone_name === undefined || record.zone_name === SCANNER_ZONE),
+    "scanner DNS record has an unexpected hostname or zone identity"
+  );
+  return projectStagingTeardownDnsRecord({
+    ...record, zone_id: zoneId, zone_name: SCANNER_ZONE
+  });
+}
+
+export function assertStagingScannerIngress(target) {
+  requireValue(
+    !target.workerDomainExpectedPresent && target.certificatePackId === null,
+    "scanner route must not adopt a Worker custom domain or certificate pack"
+  );
+  if (target.workerRoute !== null) assertStagingScannerRoute(target.workerRoute);
+  const records = target.dnsRecords;
+  requireValue(
+    records.length <= 1 && records.every((record) =>
+      record.type === "AAAA" && record.content === "100::" && record.ttl === 1 &&
+        record.proxied && record.proxiable && record.zoneName === SCANNER_ZONE
+    ),
+    "scanner DNS permits only one proxied AAAA discard record with automatic TTL"
+  );
 }
 
 export function projectStagingTeardownDnsRecord(record) {

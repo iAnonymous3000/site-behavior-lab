@@ -457,8 +457,10 @@ approved this run for this environment. A bypass, a team alone or an
 automatically created environment is insufficient. If the reviewer must
 be someone other than the dispatcher, enable **Prevent self-review**.
 Verify the scoped [provider permissions](#configure-the-protected-hosted-adapter),
-including Super Slurper inventory and dedicated certificate removal, before
-creating the scanner. Keep the capture workflow and its producer files,
+including Super Slurper inventory and exact route and DNS record removal,
+before creating the scanner. Confirm both builds use the
+[same isolated route](go-live-public-scanner.md#isolated-scanner-staging).
+Keep the capture workflow and its producer files,
 including both package manifests, unchanged on main through archive verification.
 
 1. Finish the [two staging captures](toolchain-epoch.md#3-exact-build-staging-ab)
@@ -636,9 +638,9 @@ partial attempt needs the same narrowly scoped authorities to inventory its
 survivors, seal a new exact target, and resume safely. Keep those authorities
 only for that bounded recovery window.
 
-Recovery is component-specific. A partially removed DNS logical resource is
-resumable: capture its exact surviving custom-domain, record, and certificate
-components, seal a new survivor manifest, and resume the bounded deletions. An
+Recovery is component-specific. Capture any surviving scanner route and
+record, plus the watch custom domain, records and dedicated certificate
+if applicable. Seal a new manifest before resuming bounded deletions. An
 absent Worker with its own Durable Object namespace still present is not
 resumable by this adapter. Preserve the authorities and escalate for the
 separately reviewed manual tombstone or tombstone-deployment path; do not mark
@@ -781,12 +783,14 @@ Configure these protected environment secrets:
 
 - `STAGING_TEARDOWN_TARGETS_JSON`, the sealed generator output;
 - `STAGING_TEARDOWN_CF_COMPUTE_TOKEN`, restricted to the exact account with
-  **Workers Scripts Write** and **Containers Write**. Worker custom-domain list
-  and detach also use this token because that API requires Workers Scripts
-  Write;
-- `STAGING_TEARDOWN_CF_DNS_TOKEN`, restricted to the exact zone with **DNS
-  Write**, plus **SSL and Certificates Write** only when the manifest names a
-  certificate pack dedicated to exactly one staging hostname;
+  **Workers Scripts Write** and **Containers Write**. This token also lists
+  custom domains and detaches a reviewed watch custom domain.
+- `STAGING_TEARDOWN_CF_DNS_TOKEN`, restricted to the `sitebehavior.org` zone
+  with **DNS Write** and **Workers Routes Write**. These permissions extend
+  across the zone. Review the exact route and record before granting them.
+  Do not grant certificate writes for scanner staging. Only a separate
+  durable run with a sealed dedicated watch pack requires
+  **SSL and Certificates Write**.
 - `STAGING_TEARDOWN_CF_R2_TOKEN`, restricted to the exact account with
   **Workers R2 Storage Write**. This authority performs only the reviewed
   bucket/object/configuration reads and exact object/bucket deletes. Cloudflare
@@ -934,6 +938,12 @@ mutation. Stop, re-cut the candidate, and obtain a separately reviewed manual
 tombstone or tombstone-deployment escalation, such as a deleted-export
 tombstone migration; this adapter never silently deploys one.
 
+Only the sealed route on the approved zone may target the scanner during
+initial inventory. Before deleting it, the adapter repeats the inventory and checks
+the route by ID against the sealed pattern and script. It proves the route
+absent before deleting the exact DNS record. Any conflicting route or route
+still attached at Worker deletion blocks cleanup.
+
 Each container target independently pins the application id/name, its
 `durable_objects.namespace_id`, resolved image and application state, complete
 deployments and rollouts, and a privacy-safe digest of every inactive Durable
@@ -969,6 +979,10 @@ the target. Require zero live placements. Missing drain evidence blocks teardown
 
 ### Generate and seal the exact target manifest
 
+The private target manifest uses schema version 2. Recapture old targets
+from the provider. The adapter kind, twelve logical resources and release
+receipt schema stay unchanged.
+
 Never author or hand-populate the destructive JSON shape. The primary path is
 `staging:teardown-targets --capture`: it generates the canonical all-absent
 shape for the exact replay source commit and account/zone identities, fills it
@@ -990,8 +1004,10 @@ mode-`0600` file:
   **Workers Scripts Read** and **Containers Read**, for Durable Object
   namespace, Worker-domain, container application, deployment, rollout, and
   instance inventories;
-- `STAGING_TEARDOWN_CAPTURE_CF_DNS_READ_TOKEN_FILE`: exact-zone **DNS Read**
-  and **SSL and Certificates Read**;
+- `STAGING_TEARDOWN_CAPTURE_CF_DNS_READ_TOKEN_FILE`: **Zone Read**,
+  **DNS Read**, **Workers Routes Read** and **SSL and Certificates Read**
+  for `sitebehavior.org` only. Verify zone ID, name and account ownership
+  independently of the fields returned on individual DNS records.
 - `STAGING_TEARDOWN_CAPTURE_CF_R2_READ_TOKEN_FILE`: exact-account **Workers
   R2 Storage Read**;
 - `STAGING_TEARDOWN_CAPTURE_CF_TOKEN_READ_TOKEN_FILE`: exact-account
@@ -1022,11 +1038,13 @@ A present target pins all of the following, not merely its display name:
   settings, script settings, deployments, each version's metadata, and each
   version's resources, plus the privacy-safe digest of the complete bounded
   stopped Worker Builds history;
-- each custom domain's id and `cert_id`; every matching DNS record's
-  id/type/name/content/proxied/TTL/priority/comment/tags/settings and creation
-  and modification instants; and the full dedicated Advanced Certificate pack
-  projection and matching SHA-256: pack id/type/status/one-host set plus every
-  nested certificate's id, exact host set, and status;
+- the scanner route ID, pattern and script in the verified zone, and each
+  matching DNS record's id/type/name/content/proxied/TTL/priority/comment/tags/settings
+  and creation and modification instants;
+- for watch staging only, the custom domain's id and `cert_id` and the
+  full dedicated Advanced Certificate pack projection and matching SHA-256,
+  including pack id/type/status/one-host set plus every nested certificate's id,
+  exact host set and status;
 - each container's application id, mapped Worker and namespace, resolved image
   digest, and canonical SHA-256 projections of the complete application,
   deployment set, fully paginated rollout set, and inactive Durable Object
@@ -1070,8 +1088,10 @@ or object state. A resource not provisioned remains explicitly
 Each target token policy must be one allow-only exact-bucket resource with only
 permission group id `2efd5506f9c8494dacb1fa10a3e7d5b6` / name `Workers R2
 Storage Bucket Item Write`; account and wildcard resource selectors are
-refused. Every present custom domain must pin its generated Advanced
-Certificate pack because detaching the domain does not remove that pack. A
+refused.
+
+Only the watch target can include a custom domain. It must pin its generated
+Advanced Certificate pack because detaching the domain leaves that pack. A
 certificate pack may be named only when it is type `advanced`, its exact host
 set is the single corresponding staging hostname, every nested certificate has
 that same exact host set, and its explicit projection hashes to
@@ -1092,13 +1112,20 @@ domain, Sippy, and Data Catalog attachments and compares the exact managed
 domain and lifecycle configuration. Do not add hand-authored fields to stand
 in for those live readbacks.
 
-The DNS logical resource is the union of three independently represented
-components: the Worker custom domain, exact DNS-record set, and dedicated
-certificate pack. After an interrupted attempt the fresh capture automatically
-sets `workerDomainExpectedPresent:false`, `workerDomainId:null`, and
-`workerDomainCertId:null` while retaining exact surviving records and/or the
-full certificate-pack projection; `expectedPresent` equals that component
-union. A pack already in `pending_deletion` remains a recoverable present
+Each DNS target has `expectedPresent:true` when any component survives.
+For the scanner, `workerRoute` is null or contains the provider ID, pattern
+`scan-staging.sitebehavior.org/*` and script `site-behavior-lab-scanner-staging`.
+The only permitted scanner record is a single proxied AAAA pointing to
+`100::` with automatic TTL. Fresh capture supports route-only and record-only
+recovery. Reject any scanner custom domain or live pack that names the
+scanner hostname explicitly. Shared wildcard certificates stay outside the
+deletion manifest.
+
+The watch target independently tracks the custom domain, exact DNS records
+and dedicated certificate pack. After a detach, fresh capture sets
+`workerDomainExpectedPresent:false`, `workerDomainId:null` and
+`workerDomainCertId:null` and retains any remaining records and pack.
+A pack already in `pending_deletion` remains a recoverable present
 component. The runtime verifies its captured projection and resumes bounded
 convergence without a second DELETE. A terminal `deleted` pack is absent from a
 new capture.

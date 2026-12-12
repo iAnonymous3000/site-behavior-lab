@@ -16,9 +16,13 @@ import {
   STAGING_TEARDOWN_GITHUB_APP_REQUEST_BUDGET
 } from "./staging-teardown-github-app-token.mjs";
 import {
+  assertStagingScannerIngress,
+  assertStagingScannerRoute,
+  assertStagingScannerZone,
   assertStagingTeardownProjectionNfc,
   canonicalStagingTeardownProjection as canonicalProjection,
   compareStagingTeardownCodeUnits,
+  isStagingScannerHost,
   normalizeStagingTeardownContainerApplication as normalizedContainerApplication,
   normalizeStagingTeardownContainerCollection as normalizedContainerCollection,
   normalizeStagingTeardownInactiveContainerDurableObject as normalizedInactiveContainerDurableObject,
@@ -36,6 +40,11 @@ import {
   projectStagingTeardownWorkerDomain as projectedWorkerDomain,
   projectStagingTeardownWorkerSecretName as parseWorkerSecret,
   projectStagingTeardownWorkerVersionListItem as parseWorkerVersionListItem,
+  projectStagingScannerDnsRecord,
+  projectStagingWorkerRoutes,
+  selectStagingScannerRoute,
+  STAGING_SCANNER_HOST,
+  STAGING_SCANNER_SCRIPT,
   stagingTeardownProjectionSha256 as projectionSha256,
   stagingTeardownProviderTimestamp as providerTimestamp
 } from "./staging-teardown-target-projections.mjs";
@@ -44,7 +53,7 @@ export const STAGING_TEARDOWN_COMPOSITE_ADAPTER_KIND =
   "cloudflare-github-exact-v1";
 export const STAGING_TEARDOWN_TARGET_MANIFEST_KIND =
   "site-behavior-staging-teardown-exact-targets";
-export const STAGING_TEARDOWN_TARGET_MANIFEST_SCHEMA_VERSION = 1;
+export const STAGING_TEARDOWN_TARGET_MANIFEST_SCHEMA_VERSION = 2;
 export const STAGING_TEARDOWN_TARGET_MANIFEST_MAX_BYTES = 48 * 1024;
 
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
@@ -88,7 +97,6 @@ const STAGING_TEARDOWN_EMAIL_ZONE_LIST_MAX_PAGES = 4;
 const STAGING_TEARDOWN_EMAIL_ZONE_MAX_COUNT = 10;
 const STAGING_TEARDOWN_EMAIL_RULE_LIST_MAX_PAGES = 2;
 const STAGING_TEARDOWN_EMAIL_RULE_MAX_COUNT_PER_ZONE = 100;
-const STAGING_TEARDOWN_WORKER_ROUTE_MAX_COUNT_PER_ZONE = 1_000;
 const STAGING_TEARDOWN_WORKER_BUILD_ATTACHMENT_MAX_COUNT = 200;
 const STAGING_TEARDOWN_WORKER_BUILD_LIST_MAX_PAGES = 2;
 const STAGING_TEARDOWN_WORKER_BUILD_MAX_COUNT = 400;
@@ -114,8 +122,9 @@ export const STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF = Object.freeze({
   cloudflareCompute: 202,
   // 22 before + 22 after + 22 fresh remove rebind + 20 post-domain
   // pages + 20 immediate per-id identity GETs + 20 DELETEs + 20 exact 404
-  // race proofs + 10 certificate calls.
-  cloudflareDns: 156,
+  // race proofs + 10 certificate calls. Reserve another two requests to
+  // rebind the exact scanner route by ID and delete it.
+  cloudflareDns: 158,
   // Target-scoped bucket/object reads and deletions. The six former four-page
   // default-jurisdiction account inventories are isolated below, leaving this
   // mutation-capable client under its local 250-request ceiling.
@@ -137,9 +146,9 @@ export const STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF = Object.freeze({
   // Two unpaginated Worker Builds inventories (triggers and deploy hooks), two
   // 200-item Worker Builds history pages both before and after the final sealed
   // projection, and two 100-item Event Subscriptions pages make each pass 52
-  // requests. A larger
-  // account inventory is refused before mutation.
-  cloudflareEmailAndRouteObservation: 208,
+  // requests. The scanner also needs one zone lookup and up to five route
+  // lists (before, rebind, post-delete, pre-DNS removal and after).
+  cloudflareEmailAndRouteObservation: 214,
   // Each of four present-Worker passes reads settings and immutable identity, the
   // complete script/settings/secrets/deployments projection, up to two version
   // pages, and at most twenty version details (28 requests per pass), plus
@@ -188,7 +197,7 @@ export const STAGING_TEARDOWN_WORKFLOW_NON_PROVIDER_RESERVE_MILLISECONDS =
   30 * 60_000;
 
 const WORKER_NAMES = Object.freeze([
-  "site-behavior-lab-scanner-staging",
+  STAGING_SCANNER_SCRIPT,
   "site-behavior-lab-watch-staging"
 ]);
 const EVENT_SUBSCRIPTION_SOURCE_TYPES = new Set([
@@ -210,9 +219,9 @@ const WORKER_DURABLE_OBJECT_BINDING_NAME = "SCANNER";
 const WORKER_DURABLE_OBJECT_CLASS_NAME = "ScannerContainer";
 const DNS_TARGETS = Object.freeze([
   Object.freeze({
-    logicalName: "scan-staging.sitebehavior.org",
-    hostname: "scan-staging.sitebehavior.org",
-    workerName: "site-behavior-lab-scanner-staging"
+    logicalName: STAGING_SCANNER_HOST,
+    hostname: STAGING_SCANNER_HOST,
+    workerName: STAGING_SCANNER_SCRIPT
   }),
   Object.freeze({
     logicalName: "scan-watch-staging.sitebehavior.org",
@@ -630,13 +639,15 @@ export function validateStagingTeardownTargetManifest(value, trustedCommit) {
     "Cloudflare DNS targets"
   );
   for (const [index, entry] of dns.entries()) {
+    const scanner = DNS_TARGETS[index].hostname === STAGING_SCANNER_HOST;
     exactKeys(
       entry,
       [
         "logicalName", "hostname", "workerName", "expectedPresent",
         "workerDomainExpectedPresent", "workerDomainId", "workerDomainCertId",
         "dnsRecords", "certificatePackId", "certificateHosts", "certificatePack",
-        "certificatePackSha256"
+        "certificatePackSha256",
+        ...(scanner ? ["workerRoute"] : [])
       ],
       `Cloudflare DNS target ${index}`
     );
@@ -709,6 +720,7 @@ export function validateStagingTeardownTargetManifest(value, trustedCommit) {
       recordIds.push(record.id);
     }
     sortedUniqueStrings(recordIds, `Cloudflare DNS target ${index}.dnsRecords ids`);
+    if (scanner) assertStagingScannerIngress(entry);
     if (entry.certificatePackId === null) {
       requireValue(
         Array.isArray(entry.certificateHosts) && entry.certificateHosts.length === 0 &&
@@ -766,11 +778,12 @@ export function validateStagingTeardownTargetManifest(value, trustedCommit) {
     );
     requireValue(
       present === (
+        (scanner && entry.workerRoute !== null) ||
         entry.workerDomainExpectedPresent ||
         entry.dnsRecords.length > 0 ||
         entry.certificatePackId !== null
       ),
-      `Cloudflare DNS target ${index}.expectedPresent must equal the union of its exact domain, DNS-record, and certificate-pack components`
+      `Cloudflare DNS target ${index}.expectedPresent must equal the union of its exact route, domain, DNS-record, and certificate-pack components`
     );
   }
   requireValue(
@@ -1446,21 +1459,6 @@ function parseAccountZone(zone, accountId, label) {
   return { id: zone.id, type: zone.type };
 }
 
-function parseClassicWorkerRoute(route, label) {
-  requireValue(isRecord(route), `${label} must be an object`);
-  requireValue(
-    typeof route.id === "string" && PROVIDER_ID.test(route.id),
-    `${label}.id must be a bounded provider identity`
-  );
-  boundedProviderText(route.pattern, 1_024, `${label}.pattern`);
-  requireValue(
-    route.script === null ||
-      (typeof route.script === "string" && PROVIDER_ID.test(route.script)),
-    `${label}.script must be null or one exact bounded Worker name`
-  );
-  return { id: route.id, script: route.script };
-}
-
 function parseWorkerBuildAttachment(item, identityField, label) {
   requireValue(isRecord(item), `${label} must be an object`);
   const id = item[identityField];
@@ -2054,6 +2052,31 @@ export function createCloudflareStagingTeardownAdapter({
     return normalized;
   }
 
+  async function zoneWorkerRoutes(zoneId, logicalName, suffix) {
+    const label = `${logicalName} classic Worker routes`;
+    const response = await clients.emailAndRouteObservation.request({
+      path: cloudflarePath("client", "v4", "zones", zoneId, "workers", "routes"),
+      label,
+      rawName: rawName("cloudflare", logicalName, suffix)
+    });
+    return projectStagingWorkerRoutes(responseResult(response, label), response.value, label);
+  }
+
+  function checkScannerRoute(routes, allowReviewed) {
+    const sealed = cf.dns[0].workerRoute;
+    const actual = selectStagingScannerRoute(routes);
+    if (allowReviewed && sealed !== null) {
+      // Selection has already proved the unique pattern and script.
+      exactIdentity(actual?.id, sealed.id, "reviewed scanner route id");
+    } else {
+      requireValue(
+        actual === null && routes.every((route) => route.id !== sealed?.id),
+        "scanner still has an attached classic route or its reviewed id was reused"
+      );
+    }
+    return actual;
+  }
+
   async function workerIngressObservation(target, logicalName, phase) {
     requireValue(
       target.workerId !== null,
@@ -2213,36 +2236,18 @@ export function createCloudflareStagingTeardownAdapter({
       );
       catchAllCount += 1;
 
-      const routesResponse = await clients.emailAndRouteObservation.request({
-        path: cloudflarePath("client", "v4", "zones", zone.id, "workers", "routes"),
-        label: `${logicalName} Zone ${zoneIndex} classic Worker routes`,
-        rawName: rawName("cloudflare", logicalName, `${phase}-routes-${zoneIndex}`)
-      });
-      const rawRoutes = selectedCloudflareArray(
-        routesResponse,
-        `${logicalName} Zone ${zoneIndex} classic Worker routes`
-      );
-      requireValue(
-        rawRoutes.length <= STAGING_TEARDOWN_WORKER_ROUTE_MAX_COUNT_PER_ZONE,
-        `${logicalName} classic Worker route inventory exceeds the bounded item limit`
-      );
-      const routeIds = new Set();
-      for (const [routeIndex, rawRoute] of rawRoutes.entries()) {
-        const route = parseClassicWorkerRoute(
-          rawRoute,
-          `${logicalName} Zone ${zoneIndex} classic Worker route ${routeIndex}`
-        );
+      const routes = await zoneWorkerRoutes(zone.id, logicalName, `${phase}-routes-${zoneIndex}`);
+      // Only the scanner's initial inventory can include its sealed route.
+      // Reinventory just before Worker deletion must find no attachment.
+      if (zone.id === cf.zoneId && target.scriptName === STAGING_SCANNER_SCRIPT) {
+        checkScannerRoute(routes, phase === "before");
+      } else {
         requireValue(
-          !routeIds.has(route.id),
-          `${logicalName} classic Worker route inventory contains a repeated identity`
-        );
-        routeIds.add(route.id);
-        requireValue(
-          route.script !== target.scriptName,
+          routes.every((route) => route.script !== target.scriptName),
           `${logicalName} still has an attached classic route`
         );
       }
-      classicRouteCount += rawRoutes.length;
+      classicRouteCount += routes.length;
     }
 
     return {
@@ -2609,7 +2614,29 @@ export function createCloudflareStagingTeardownAdapter({
     );
   }
 
+  let scannerZoneVerified = false;
+  async function verifyScannerZone() {
+    if (scannerZoneVerified) return;
+    const label = "scanner route zone";
+    const response = await clients.emailAndRouteObservation.request({
+      path: cloudflarePath("client", "v4", "zones", cf.zoneId),
+      label,
+      rawName: rawName("cloudflare", STAGING_SCANNER_HOST, "route-zone")
+    });
+    assertStagingScannerZone(responseResult(response, label), cf);
+    scannerZoneVerified = true;
+  }
+
+  function projectRecordFor(target, record) {
+    return target.hostname === STAGING_SCANNER_HOST
+      ? projectStagingScannerDnsRecord(record, cf.zoneId)
+      : dnsRecordProjection(record);
+  }
+
   async function dnsObservation(target, logicalName, phase) {
+    const scanner = target.hostname === STAGING_SCANNER_HOST;
+    if (scanner) await verifyScannerZone();
+    const requireReviewed = phase === "before" || (scanner && phase === "remove-check");
     const domainsPath = cloudflarePath("client", "v4", "accounts", cf.accountId, "workers", "domains");
     // Cloudflare documents this as a SinglePage endpoint. Request the complete
     // account result once without invented page/per_page parameters.
@@ -2626,6 +2653,12 @@ export function createCloudflareStagingTeardownAdapter({
       `${logicalName} Worker domain ${index}`
     ));
     const domainMatches = domains.filter((entry) => entry.hostname === target.hostname);
+    if (scanner) {
+      requireValue(
+        !domains.some((entry) => isStagingScannerHost(entry.hostname) || entry.service === target.workerName),
+        "scanner route cannot coexist with an attached Worker custom domain"
+      );
+    }
     requireValue(domainMatches.length <= 1, `${logicalName} matched more than one Worker custom domain`);
 
     const dnsBase = cloudflarePath("client", "v4", "zones", cf.zoneId, "dns_records");
@@ -2638,7 +2671,9 @@ export function createCloudflareStagingTeardownAdapter({
         return selectedCloudflareArray(response, label);
       }
     });
-    const recordMatches = dnsRecords.filter((entry) => isRecord(entry) && entry.name === target.hostname);
+    const recordMatches = dnsRecords.filter((entry) => isRecord(entry) &&
+      (scanner ? isStagingScannerHost(entry.name) : entry.name === target.hostname)
+    );
     const domainPresent = domainMatches.length === 1;
     if (domainPresent) {
       const domain = domainMatches[0];
@@ -2647,16 +2682,16 @@ export function createCloudflareStagingTeardownAdapter({
       exactIdentity(domain.zoneId, cf.zoneId, `${logicalName} Worker domain zone id`);
       exactIdentity(domain.service, target.workerName, `${logicalName} Worker domain service`);
     }
-    if (phase === "before") {
+    if (requireReviewed) {
       requireValue(
         domainPresent === target.workerDomainExpectedPresent,
         `${logicalName} Worker domain component does not match its reviewed presence`
       );
     }
-    const records = recordMatches.map(dnsRecordProjection).sort((left, right) =>
+    const records = recordMatches.map((record) => projectRecordFor(target, record)).sort((left, right) =>
       compareStagingTeardownCodeUnits(left.id, right.id)
     );
-    if (phase === "before") {
+    if (requireReviewed) {
       requireValue(
         serializeCanonicalEvidence(records) === serializeCanonicalEvidence(target.dnsRecords),
         `${logicalName} DNS records do not match the exact reviewed stable provider state`
@@ -2704,11 +2739,15 @@ export function createCloudflareStagingTeardownAdapter({
         );
       }
     }
-    const state = domainPresent || recordMatches.length > 0 || certificatePresent
+    const route = scanner
+      ? checkScannerRoute(await zoneWorkerRoutes(cf.zoneId, logicalName, `${phase}-routes`), requireReviewed)
+      : null;
+    const state = route !== null || domainPresent || recordMatches.length > 0 || certificatePresent
       ? "present"
       : "absent";
     assertExpected(target, state, logicalName, phase);
     const externalIds = [
+      ...(route !== null ? [`worker-route:${route.id}`] : []),
       ...(domainPresent
         ? [
             `worker-domain:${target.workerDomainId}`,
@@ -2724,13 +2763,15 @@ export function createCloudflareStagingTeardownAdapter({
       components: {
         certificatePresent,
         dnsRecords: records,
-        domainPresent
+        domainPresent,
+        route
       },
       evidence: evidence({
         kind: "provider-inventory-response", sessionId, provider: "cloudflare",
         logicalName, phase, state, externalIds,
         details: {
           certificateMatches: certificatePresent ? 1 : 0,
+          routeMatches: route !== null ? 1 : 0,
           domainMatches: domainMatches.length,
           dnsRecordMatches: recordMatches.length,
           paginationComplete: true
@@ -4254,6 +4295,37 @@ export function createCloudflareStagingTeardownAdapter({
       // The complete before inventory may be minutes old. Rebind every still-
       // expected component immediately before the first destructive request.
       const freshDns = await dnsObservation(target, logicalName, "remove-check");
+      const scanner = target.hostname === STAGING_SCANNER_HOST;
+      if (scanner) {
+        requireValue(
+          serializeCanonicalEvidence(freshDns.externalIds) === serializeCanonicalEvidence(externalIds),
+          "scanner ingress changed since the reviewed inventory"
+        );
+      }
+      if (freshDns.components.route !== null) {
+        // The read-only account inventory and the zone writer must agree.
+        // On an ambiguous response stop for a fresh capture, never retry a DELETE.
+        const path = cloudflarePath("client", "v4", "zones", cf.zoneId,
+          "workers", "routes", target.workerRoute.id);
+        const identity = await clients.dns.request({
+          path,
+          label: "scanner route immediate pre-delete identity",
+          rawName: rawName("cloudflare", logicalName, "remove-route-check")
+        });
+        const live = responseResult(identity, "scanner route pre-delete identity");
+        assertStagingScannerRoute(live);
+        exactIdentity(live.id, target.workerRoute.id, "scanner route pre-delete id");
+        const deletion = await clients.dns.request({
+          method: "DELETE",
+          path,
+          label: "scanner route deletion",
+          rawName: rawName("cloudflare", logicalName, "remove-route"),
+          acceptedStatuses: [200]
+        });
+        exactCloudflareDeleteId(deletion, target.workerRoute.id, "scanner route deletion");
+        deletionCount += 1;
+        checkScannerRoute(await zoneWorkerRoutes(cf.zoneId, logicalName, "remove-route-absence"), false);
+      }
       let domainRemovedByThisSession = false;
       if (freshDns.components.domainPresent) {
         const domainResponse = await clients.compute.request({
@@ -4294,13 +4366,14 @@ export function createCloudflareStagingTeardownAdapter({
         }
       });
       const remainingMatches = dnsRecords.filter(
-        (record) => isRecord(record) && record.name === target.hostname
+        (record) => isRecord(record) &&
+          (scanner ? isStagingScannerHost(record.name) : record.name === target.hostname)
       );
       const expectedById = new Map(target.dnsRecords.map((record) => [record.id, record]));
       requireValue(
         remainingMatches.every((record) =>
           expectedById.has(record.id) &&
-            serializeCanonicalEvidence(dnsRecordProjection(record)) ===
+            serializeCanonicalEvidence(projectRecordFor(target, record)) ===
               serializeCanonicalEvidence(expectedById.get(record.id))
         ),
         `${logicalName} acquired an unreviewed or changed DNS record before deletion`
@@ -4308,7 +4381,7 @@ export function createCloudflareStagingTeardownAdapter({
       if (!domainRemovedByThisSession) {
         requireValue(
           serializeCanonicalEvidence(
-            remainingMatches.map(dnsRecordProjection).sort((left, right) =>
+            remainingMatches.map((record) => projectRecordFor(target, record)).sort((left, right) =>
               compareStagingTeardownCodeUnits(left.id, right.id)
             )
           ) === serializeCanonicalEvidence(freshDns.components.dnsRecords),
@@ -4316,6 +4389,9 @@ export function createCloudflareStagingTeardownAdapter({
         );
       }
       for (const record of remainingMatches) {
+        if (scanner) {
+          checkScannerRoute(await zoneWorkerRoutes(cf.zoneId, logicalName, "pre-dns-routes"), false);
+        }
         const expectedRecord = expectedById.get(record.id);
         const recordPath = cloudflarePath(
           "client", "v4", "zones", cf.zoneId, "dns_records", record.id
@@ -4328,7 +4404,7 @@ export function createCloudflareStagingTeardownAdapter({
         });
         requireValue(
           exactRecordResponse.status === 200 &&
-            serializeCanonicalEvidence(dnsRecordProjection(responseResult(
+            serializeCanonicalEvidence(projectRecordFor(target, responseResult(
               exactRecordResponse,
               `${logicalName} DNS record immediate pre-delete identity`
             ))) === serializeCanonicalEvidence(expectedRecord),
@@ -4882,6 +4958,7 @@ export function stagingTeardownTargetManifestTemplate({
         hostname: target.hostname,
         workerName: target.workerName,
         expectedPresent: false,
+        ...(target.hostname === STAGING_SCANNER_HOST ? { workerRoute: null } : {}),
         workerDomainExpectedPresent: false,
         workerDomainId: null,
         workerDomainCertId: null,

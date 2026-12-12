@@ -1,8 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  // Temporary, token-gated staging scanner used only for the durable replay
-  // canaries in docs/go-live-public-scanner.md. It must never be opened to the
-  // public or pointed at production resources.
+  // Temporary, token-gated scanner for measurement comparisons and durable
+  // replay canaries. Keep public scans disabled and storage isolated.
   "name": "site-behavior-lab-scanner-staging",
   "main": "cloudflare/container-worker.ts",
   "compatibility_date": "2026-06-19",
@@ -26,16 +25,15 @@
     ]
   },
 
-  // Use one known custom-domain origin for both ingress and coordinator
-  // callbacks. A workers.dev alias would create bootstrap ambiguity and another
-  // path around the temporary staging controls.
+  // Use the zone's existing TLS coverage over one proxied staging DNS record.
+  // A custom domain would provision a certificate outside the route lifecycle.
+  // Keep ingress and coordinator callbacks on this hostname alone.
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
     {
-      "pattern": "scan-staging.sitebehavior.org",
-      "custom_domain": true,
-      "previews_enabled": false
+      "pattern": "scan-staging.sitebehavior.org/*",
+      "zone_name": "sitebehavior.org"
     }
   ],
 
@@ -54,10 +52,7 @@
     "SITE_BEHAVIOR_LAB_DEPLOYMENT_ENVIRONMENT": "staging",
     "SITE_BEHAVIOR_LAB_DURABLE_REPLAY_FAULTS": "1",
 
-    // Durable jobs are enabled here because this deployment exists solely to
-    // exercise lease-expiry and lost-resolve recovery. The callback origin is
-    // exact and known before first deploy because the custom-domain route is
-    // committed above.
+    // Durable job callbacks must reach the same route as incoming scans.
     "SITE_BEHAVIOR_LAB_DURABLE_JOBS": "1",
     "SITE_BEHAVIOR_LAB_DURABLE_JOBS_COORDINATOR_URL": "https://scan-staging.sitebehavior.org",
 

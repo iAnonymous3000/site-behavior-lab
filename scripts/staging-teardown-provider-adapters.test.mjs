@@ -187,10 +187,10 @@ function providerObject(object) {
   };
 }
 
-function stagingDnsRecord({ id, name, content, minute }) {
+function stagingDnsRecord({ id, name, content, minute, type = "CNAME" }) {
   return {
     id,
-    type: "CNAME",
+    type,
     name,
     content,
     proxied: true,
@@ -556,7 +556,7 @@ function targetManifest() {
     fixtureWorkerProjection(worker, index)
   ));
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     artifactKind: STAGING_TEARDOWN_TARGET_MANIFEST_KIND,
     stagingSourceCommit: COMMIT,
     cloudflare: {
@@ -569,27 +569,25 @@ function targetManifest() {
           hostname: "scan-staging.sitebehavior.org",
           workerName: "site-behavior-lab-scanner-staging",
           expectedPresent: true,
-          workerDomainExpectedPresent: true,
-          workerDomainId: "domain-scanner",
-          workerDomainCertId: "domain-cert-scanner",
+          workerRoute: {
+            id: "3".repeat(32),
+            pattern: "scan-staging.sitebehavior.org/*",
+            script: "site-behavior-lab-scanner-staging"
+          },
+          workerDomainExpectedPresent: false,
+          workerDomainId: null,
+          workerDomainCertId: null,
           dnsRecords: [stagingDnsRecord({
             id: "dns-scanner",
             name: "scan-staging.sitebehavior.org",
-            content: "site-behavior-lab-scanner-staging.workers.dev",
+            type: "AAAA",
+            content: "100::",
             minute: "00"
           })],
-          certificatePackId: "cert-pack-scanner",
-          certificateHosts: ["scan-staging.sitebehavior.org"],
-          certificatePack: projectStagingTeardownCertificatePack(certificatePackFixture({
-            id: "cert-pack-scanner",
-            hostname: "scan-staging.sitebehavior.org",
-            certificateId: "domain-cert-scanner"
-          }), "scanner fixture certificate pack"),
-          certificatePackSha256: certificatePackSha256(certificatePackFixture({
-            id: "cert-pack-scanner",
-            hostname: "scan-staging.sitebehavior.org",
-            certificateId: "domain-cert-scanner"
-          }))
+          certificatePackId: null,
+          certificateHosts: [],
+          certificatePack: null,
+          certificatePackSha256: null
         },
         {
           logicalName: "scan-watch-staging.sitebehavior.org",
@@ -758,7 +756,7 @@ async function captureFixtureTarget(target = targetManifest(), provider = fixtur
     accountId: ACCOUNT,
     zoneId: ZONE,
     credentials: exactCaptureCredentials(),
-    fetchImpl: provider.fetch,
+    fetchImpl: provider.captureFetch,
     persistRaw: async (name, bytes) => {
       assert.ok(bytes instanceof Uint8Array && bytes.byteLength >= 1);
       rawNames.push(name);
@@ -910,7 +908,7 @@ test("target capture inherits the bounded response ceiling and never follows wit
             }
           });
         }
-        return provider.fetch(input, init);
+        return provider.captureFetch(input, init);
       },
       persistRaw: async () => undefined,
       cloudflareApiBaseUrl: "https://api.cloudflare.test",
@@ -924,7 +922,7 @@ test("target capture inherits the bounded response ceiling and never follows wit
 test("target capture request ceilings exactly cover every bounded endpoint and fit one App-token hour", () => {
   assert.deepEqual(STAGING_TEARDOWN_TARGET_CAPTURE_REQUEST_LIMITS, {
     cloudflareCompute: 33,
-    cloudflareDns: 8,
+    cloudflareDns: 15,
     cloudflareR2: 22,
     cloudflareToken: 12,
     cloudflareObservation: 75,
@@ -932,7 +930,7 @@ test("target capture request ceilings exactly cover every bounded endpoint and f
   });
   assert.equal(
     STAGING_TEARDOWN_TARGET_CAPTURE_MAX_PROVIDER_MILLISECONDS,
-    160 * STAGING_TEARDOWN_PROVIDER_REQUEST_TIMEOUT_MS
+    167 * STAGING_TEARDOWN_PROVIDER_REQUEST_TIMEOUT_MS
   );
   assert.ok(STAGING_TEARDOWN_TARGET_CAPTURE_MAX_PROVIDER_MILLISECONDS < 60 * 60_000);
 });
@@ -940,13 +938,13 @@ test("target capture request ceilings exactly cover every bounded endpoint and f
 test("duplicate exact-host certificate packs refuse before any detail request", async () => {
   const target = targetManifest();
   const provider = fixtureProvider(target);
-  const dnsTarget = target.cloudflare.dns[0];
-  provider.state.certificates.set("duplicate-pack-scanner", {
-    id: "duplicate-pack-scanner",
+  const dnsTarget = target.cloudflare.dns[1];
+  provider.state.certificates.set("duplicate-pack-watch", {
+    id: "duplicate-pack-watch",
     type: "advanced",
     hosts: [dnsTarget.hostname],
     certificates: [{
-      id: "duplicate-cert-scanner",
+      id: "duplicate-cert-watch",
       hosts: [dnsTarget.hostname],
       status: "active"
     }],
@@ -966,13 +964,69 @@ test("duplicate exact-host certificate packs refuse before any detail request", 
   const listCall = provider.calls.find((call) =>
     new URL(call.url).pathname.endsWith("/certificate_packs")
   );
-  assert.equal(new URL(listCall.url).searchParams.get("per_page"), "50");
+  assert.equal(new URL(listCall.url).search, "?status=all");
+});
+
+test("certificate inventory supports complete single-page and numbered responses only", async () => {
+  for (const mode of ["single", "numbered", "duplicate", "cursor", "incomplete", "missing-next-info"]) {
+    const target = targetManifest();
+    const provider = fixtureProvider(target);
+    provider.state.certificates.set("shared-wildcard", {
+      ...certificatePackFixture({
+        id: "shared-wildcard", hostname: "*.sitebehavior.org", certificateId: "shared"
+      }),
+      type: "universal"
+    });
+    let requests = 0;
+    const capture = captureFixtureTarget(target, {
+      async captureFetch(input, init) {
+        const url = new URL(input);
+        if (!url.pathname.endsWith("/certificate_packs")) return provider.captureFetch(input, init);
+        const rows = [...provider.state.certificates.values()];
+        const page = ++requests;
+        assert.equal(init.method, "GET");
+        assert.equal(url.search, page === 1 ? "?status=all" : "?status=all&per_page=1&page=2");
+        const body = { success: true, result: rows };
+        if (mode === "duplicate") body.result.push(rows[0]);
+        if (mode === "cursor") body.next_page_token = "unconsumed";
+        if (["numbered", "incomplete", "missing-next-info"].includes(mode)) {
+          body.result = [rows[page - 1]];
+          body.result_info = { page, count: 1, per_page: 1, total_count: 2, total_pages: 2 };
+          if (mode === "incomplete") body.result_info.total_pages = 1;
+          if (mode === "missing-next-info" && page === 2) delete body.result_info;
+        }
+        return Response.json(body);
+      }
+    });
+    if (mode === "single" || mode === "numbered") {
+      assert.deepEqual((await capture).captured.manifest, target);
+      assert.equal(requests, mode === "single" ? 1 : 2);
+    } else {
+      await assert.rejects(capture, /certificate pack inventory/, mode);
+    }
+  }
+});
+
+test("unrelated domains may omit cert_id but a watch certificate is always bound", async () => {
+  const target = targetManifest();
+  const provider = fixtureProvider(target);
+  provider.state.domains.set("unrelated", {
+    id: "unrelated", hostname: "scan.sitebehavior.org", service: "site-behavior-lab-scanner",
+    zone_id: ZONE, zone_name: "sitebehavior.org"
+  });
+  assert.deepEqual((await captureFixtureTarget(target, provider)).captured.manifest, target);
+  const adapter = cloudflareFixtureAdapter(target, provider);
+  await adapter.observe(target.cloudflare.dns[0].hostname, { phase: "before" });
+  delete provider.state.domains.get(target.cloudflare.dns[1].workerDomainId).cert_id;
+  await assert.rejects(captureFixtureTarget(target, provider), /cert_id/);
+  await assert.rejects(adapter.observe(target.cloudflare.dns[1].hostname, { phase: "before" }), /cert_id/);
+  assert.ok(provider.calls.every(({ method }) => method === "GET"));
 });
 
 test("capture exposes the complete certificate pack and supports a domain-absent pending pack", async () => {
   {
     const target = targetManifest();
-    const dnsTarget = target.cloudflare.dns[0];
+    const dnsTarget = target.cloudflare.dns[1];
     const pendingPack = certificatePackFixture({
       id: dnsTarget.certificatePackId,
       hostname: dnsTarget.hostname,
@@ -994,12 +1048,12 @@ test("capture exposes the complete certificate pack and supports a domain-absent
     });
     const { captured } = await captureFixtureTarget(target, provider);
     assert.deepEqual(captured.manifest, target);
-    assert.equal(captured.manifest.cloudflare.dns[0].workerDomainCertId, null);
-    assert.deepEqual(captured.manifest.cloudflare.dns[0].certificatePack.certificates, []);
+    assert.equal(captured.manifest.cloudflare.dns[1].workerDomainCertId, null);
+    assert.deepEqual(captured.manifest.cloudflare.dns[1].certificatePack.certificates, []);
   }
   {
     const target = targetManifest();
-    const dnsTarget = target.cloudflare.dns[0];
+    const dnsTarget = target.cloudflare.dns[1];
     const completePack = certificatePackFixture({
       id: dnsTarget.certificatePackId,
       hostname: dnsTarget.hostname,
@@ -1021,11 +1075,11 @@ test("capture exposes the complete certificate pack and supports a domain-absent
     });
     const { captured } = await captureFixtureTarget(target, provider);
     assert.deepEqual(captured.manifest, target);
-    assert.equal(captured.manifest.cloudflare.dns[0].certificatePack.certificates.length, 2);
+    assert.equal(captured.manifest.cloudflare.dns[1].certificatePack.certificates.length, 2);
   }
   {
     const target = targetManifest();
-    const dnsTarget = target.cloudflare.dns[0];
+    const dnsTarget = target.cloudflare.dns[1];
     const provider = fixtureProvider(target);
     provider.state.certificates.get(dnsTarget.certificatePackId).certificates.push({
       id: "off-host-certificate",
@@ -1080,7 +1134,7 @@ test("capture accepts omitted R2 bucket defaults and refuses an undocumented obj
         credentials: exactCaptureCredentials(),
         fetchImpl: async (input, init) => {
           const url = input instanceof URL ? input : new URL(input);
-          const response = await provider.fetch(input, init);
+          const response = await provider.captureFetch(input, init);
           if (!/\/r2\/buckets\/[^/]+\/objects$/.test(url.pathname)) return response;
           const body = await fixtureResponseJson(response);
           body.result = { objects: body.result };
@@ -1109,7 +1163,7 @@ test("capture refuses incomplete container application and instance pagination",
         credentials: exactCaptureCredentials(),
         fetchImpl: async (input, init) => {
           const url = input instanceof URL ? input : new URL(input);
-          const response = await provider.fetch(input, init);
+          const response = await provider.captureFetch(input, init);
           if (!url.pathname.endsWith("/containers/dash/applications") ||
               url.searchParams.has("page_token")) return response;
           const body = await fixtureResponseJson(response);
@@ -1164,7 +1218,7 @@ test("capture derives account-token pages without total_pages and refuses malfor
         credentials: exactCaptureCredentials(),
         fetchImpl: async (input, init) => {
           const url = input instanceof URL ? input : new URL(input);
-          const response = await provider.fetch(input, init);
+          const response = await provider.captureFetch(input, init);
           if (!url.pathname.endsWith("/tokens")) return response;
           const body = await fixtureResponseJson(response);
           mutation(body);
@@ -1236,7 +1290,7 @@ test("capture refuses Worker Build drift and non-NFC nested provider metadata", 
               }]);
             }
           }
-          return provider.fetch(input, init);
+          return provider.captureFetch(input, init);
         },
         persistRaw: async () => undefined,
         cloudflareApiBaseUrl: "https://api.cloudflare.test",
@@ -1329,7 +1383,7 @@ test("target manifests reject duplicate keys, excessive depth, Unicode byte over
   const wire = JSON.stringify(valid);
   assert.throws(
     () => parseStagingTeardownTargetManifest(
-      wire.replace('{"schemaVersion":1', '{"schemaVersion":1,"schemaVersion":1'),
+      wire.replace('{"schemaVersion":2', '{"schemaVersion":2,"schemaVersion":2'),
       COMMIT
     ),
     /bounded strict JSON without duplicate keys/
@@ -1389,10 +1443,10 @@ test("target manifests reject duplicate keys, excessive depth, Unicode byte over
   );
 
   const missingGeneratedCertificate = targetManifest();
-  missingGeneratedCertificate.cloudflare.dns[0].certificatePackId = null;
-  missingGeneratedCertificate.cloudflare.dns[0].certificateHosts = [];
-  missingGeneratedCertificate.cloudflare.dns[0].certificatePack = null;
-  missingGeneratedCertificate.cloudflare.dns[0].certificatePackSha256 = null;
+  missingGeneratedCertificate.cloudflare.dns[1].certificatePackId = null;
+  missingGeneratedCertificate.cloudflare.dns[1].certificateHosts = [];
+  missingGeneratedCertificate.cloudflare.dns[1].certificatePack = null;
+  missingGeneratedCertificate.cloudflare.dns[1].certificatePackSha256 = null;
   assert.throws(
     () => validateStagingTeardownTargetManifest(missingGeneratedCertificate, COMMIT),
     /must pin the Advanced Certificate generated for every present Worker custom domain/
@@ -1735,15 +1789,14 @@ test("runner label expansion and an over-budget R2 allowlist are refused pre-mut
   );
 
   const tooManyDns = targetManifest();
-  tooManyDns.cloudflare.dns[0].dnsRecords = Array.from({ length: 21 }, (_, index) =>
+  tooManyDns.cloudflare.dns[1].dnsRecords = Array.from({ length: 20 }, (_, index) =>
     stagingDnsRecord({
       id: `dns-${String(index).padStart(2, "0")}`,
-      name: "scan-staging.sitebehavior.org",
-      content: "site-behavior-lab-scanner-staging.workers.dev",
+      name: "scan-watch-staging.sitebehavior.org",
+      content: "site-behavior-lab-watch-staging.workers.dev",
       minute: "00"
     })
   );
-  tooManyDns.cloudflare.dns[1].dnsRecords = [];
   assert.throws(
     () => validateStagingTeardownTargetManifest(tooManyDns, COMMIT),
     /may delete at most 20 exact records/
@@ -1753,12 +1806,12 @@ test("runner label expansion and an over-budget R2 allowlist are refused pre-mut
 test("every provider authority reserves enough requests for its worst-case post-mutation proof", () => {
   assert.deepEqual(STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF, {
     cloudflareCompute: 202,
-    cloudflareDns: 156,
+    cloudflareDns: 158,
     cloudflareR2: 224,
     cloudflareR2Inventory: 48,
     cloudflareR2Configuration: 61,
     cloudflareTokenAdmin: 99,
-    cloudflareEmailAndRouteObservation: 208,
+    cloudflareEmailAndRouteObservation: 214,
     cloudflareWorkerProjectionObservation: 118,
     cloudflareR2WriterWorkerObservation: 183,
     cloudflareR2WriterPipelineObservation: 30,
@@ -1771,10 +1824,10 @@ test("every provider authority reserves enough requests for its worst-case post-
   }
   assert.deepEqual(STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF, {
     cloudflareComputeToken: 202,
-    cloudflareDnsToken: 156,
+    cloudflareDnsToken: 158,
     cloudflareR2Token: 333,
     cloudflareTokenAdminToken: 99,
-    cloudflareObservationToken: 543,
+    cloudflareObservationToken: 549,
     githubAppCredential: 24,
     githubRunnerInstallationToken: 31
   });
@@ -1798,7 +1851,7 @@ test("every provider authority reserves enough requests for its worst-case post-
   const snapshots = cloudflare.requestBudgetSnapshot();
   assert.deepEqual(
     Object.fromEntries(Object.entries(snapshots).map(([name, snapshot]) => [name, snapshot.requestLimit])),
-    { compute: 202, dns: 156, r2: 333, tokenAdmin: 99, observation: 543 }
+    { compute: 202, dns: 158, r2: 333, tokenAdmin: 99, observation: 549 }
   );
   for (const snapshot of Object.values(snapshots)) {
     assert.equal(snapshot.requestCount, 0);
@@ -2242,6 +2295,7 @@ test("Worker deletion is non-force and refuses external dependents before mutati
     let before;
     if (timing === "pre-delete") {
       before = await adapter.observe(logicalName, { phase: "before" });
+      provider.state.classicWorkerRoutes = [];
     }
     provider.state.externalWorkerReferences.push({ service: "unreviewed-production-worker" });
     if (timing === "initial") {
@@ -2524,6 +2578,7 @@ test("the sealed Worker projection is compared again immediately before deletion
     });
     const worker = target.cloudflare.workers[0];
     const before = await adapter.observe(worker.logicalName, { phase: "before" });
+    provider.state.classicWorkerRoutes = [];
     mutate(provider.state, worker);
     await assert.rejects(adapter.remove(worker.logicalName, before.externalIds), pattern);
     assert.equal(
@@ -2617,6 +2672,7 @@ test("Email Routing rules and catch-alls are re-enumerated immediately before Wo
     });
     const worker = target.cloudflare.workers[0];
     const before = await adapter.observe(worker.logicalName, { phase: "before" });
+    provider.state.classicWorkerRoutes = [];
     mutate(provider.state, target);
     await assert.rejects(adapter.remove(worker.logicalName, before.externalIds), pattern);
     assert.equal(
@@ -2647,6 +2703,7 @@ test("Worker Builds triggers and deploy hooks refuse both initial and immediate 
       let before;
       if (timing === "pre-delete") {
         before = await adapter.observe(worker.logicalName, { phase: "before" });
+        provider.state.classicWorkerRoutes = [];
       }
       provider.state[stateKey].push({ [identityField]: `unexpected-${surface}` });
       if (timing === "initial") {
@@ -2668,6 +2725,7 @@ test("queued and running Worker Builds refuse initial and immediate pre-delete i
     let before;
     if (timing === "pre-delete") {
       before = await adapter.observe(worker.logicalName, { phase: "before" });
+      provider.state.classicWorkerRoutes = [];
     }
     provider.state.workerBuildExecutions.get(worker.workerId).push({
       build_uuid: timing === "initial"
@@ -2782,6 +2840,7 @@ test("Worker-build Event Subscriptions refuse initial and immediate pre-delete i
     let before;
     if (timing === "pre-delete") {
       before = await adapter.observe(worker.logicalName, { phase: "before" });
+      provider.state.classicWorkerRoutes = [];
     }
     provider.state.eventSubscriptions.push({
       id: timing === "initial" ? "protected-initial" : "protected-predelete",
@@ -2934,8 +2993,9 @@ test("Worker deletion refuses attached domains, queues, classic routes, cron, an
     [
       "route",
       (state, manifest) => state.classicWorkerRoutes.push({
-        id: "unexpected-route",
-        pattern: "unexpected.example/*",
+        id: "4".repeat(32),
+        zoneId: "d".repeat(32),
+        pattern: "unexpected.staging.internal/*",
         script: manifest.cloudflare.workers[0].scriptName
       }),
       /attached classic route/
@@ -2954,9 +3014,6 @@ test("Worker deletion refuses attached domains, queues, classic routes, cron, an
     const target = targetManifest();
     const provider = fixtureProvider(target);
     const worker = target.cloudflare.workers[0];
-    for (const [domainId, domain] of provider.state.domains) {
-      if (domain.service === worker.scriptName) provider.state.domains.delete(domainId);
-    }
     const adapter = createCloudflareStagingTeardownAdapter({
       manifest: target,
       credentials: exactCredentials(),
@@ -2966,6 +3023,7 @@ test("Worker deletion refuses attached domains, queues, classic routes, cron, an
       apiBaseUrl: "https://api.cloudflare.test"
     });
     const before = await adapter.observe(worker.logicalName, { phase: "before" });
+    provider.state.classicWorkerRoutes = [];
     mutate(provider.state, target);
     await assert.rejects(adapter.remove(worker.logicalName, before.externalIds), pattern);
     assert.equal(
@@ -3443,6 +3501,252 @@ test("documented omitted R2 defaults normalize exactly while null and missing id
   }
 });
 
+test("scanner DNS admits only a sealed classic route and its inert proxied record", () => {
+  for (const [name, mutate] of [
+    ["previous manifest", (dns, target) => { target.schemaVersion = 1; }],
+    ["missing field", (dns) => { delete dns.workerRoute; }],
+    ["unexpected field", (dns) => { dns.workerRoute.priority = 1; }],
+    ["route id", (dns) => { dns.workerRoute.id = "../unreviewed"; }],
+    ["pattern", (dns) => { dns.workerRoute.pattern = "*.sitebehavior.org/*"; }],
+    ["script", (dns) => { dns.workerRoute.script = "site-behavior-lab-scanner"; }],
+    ["watch route", (dns, target) => { target.cloudflare.dns[1].workerRoute = dns.workerRoute; }],
+    ["route presence", (dns) => { dns.expectedPresent = false; dns.dnsRecords = []; }],
+    ["origin address", (dns) => { dns.dnsRecords[0].content = "2001:db8::1"; }],
+    ["type", (dns) => { dns.dnsRecords[0].type = "CNAME"; }],
+    ["unproxied", (dns) => { dns.dnsRecords[0].proxied = false; }],
+    ["zone", (dns) => { dns.dnsRecords[0].zoneName = "example.org"; }],
+    ["ttl", (dns) => { dns.dnsRecords[0].ttl = 60; }],
+    ["extra record", (dns) => { dns.dnsRecords.push({ ...dns.dnsRecords[0], id: "second" }); }],
+    ["dedicated certificate", (dns) => {
+      const pack = certificatePackFixture({
+        id: "cert-pack-scanner", hostname: dns.hostname, certificateId: "cert-scanner"
+      });
+      dns.certificatePackId = pack.id;
+      dns.certificateHosts = [dns.hostname];
+      dns.certificatePack = projectStagingTeardownCertificatePack(pack, "scanner pack");
+      dns.certificatePackSha256 = certificatePackSha256(pack);
+    }]
+  ]) {
+    const target = targetManifest();
+    mutate(target.cloudflare.dns[0], target);
+    assert.throws(
+      () => validateStagingTeardownTargetManifest(target, COMMIT),
+      /target manifest has the wrong identity|DNS target|scanner route|scanner DNS/,
+      name
+    );
+  }
+});
+
+test("scanner capture binds the active zone and refuses conflicting DNS ownership or ingress", async () => {
+  for (const [name, mutate] of [
+    ["wrong account", (state) => { state.accountZones[0].account.id = "9".repeat(32); }],
+    ["wrong zone", (state) => { state.accountZones[0].name = "example.org"; }],
+    ["inactive zone", (state) => { state.accountZones[0].status = "pending"; }],
+    ["record zone", (state) => { state.dnsRecords.get("dns-scanner").zone_id = "9".repeat(32); }],
+    ["record origin", (state) => { state.dnsRecords.get("dns-scanner").content = "::1"; }],
+    ["custom domain", (state, dns) => {
+      state.domains.set("unexpected", {
+        id: "unexpected", hostname: dns.hostname, service: dns.workerName, cert_id: "unexpected-cert",
+        zone_id: ZONE, zone_name: "sitebehavior.org"
+      });
+    }],
+    ["dedicated certificate", (state, dns) => {
+      state.certificates.set("unexpected", certificatePackFixture({
+        id: "unexpected", hostname: dns.hostname, certificateId: "unexpected-cert"
+      }));
+    }],
+    ["hostname-specific child of a wildcard pack", (state, dns) => {
+      state.certificates.set("unexpected", certificatePackFixture({
+        id: "unexpected", hostname: "*.sitebehavior.org",
+        certificates: [{ id: "explicit-child", hosts: [dns.hostname], status: "active" }]
+      }));
+    }],
+    ["duplicate route", (state) => { state.classicWorkerRoutes.push({ ...state.classicWorkerRoutes[0] }); }],
+    ["extra attachment", (state) => {
+      state.classicWorkerRoutes.push({
+        ...state.classicWorkerRoutes[0], id: "5".repeat(32), pattern: "elsewhere.sitebehavior.org/*"
+      });
+    }],
+    ["wrong Worker", (state) => { state.classicWorkerRoutes[0].script = "unrelated-worker"; }]
+  ]) {
+    const target = targetManifest();
+    const provider = fixtureProvider(target);
+    mutate(provider.state, target.cloudflare.dns[0]);
+    await assert.rejects(captureFixtureTarget(target, provider), /zone|account|DNS|route|certificate|domain/i, name);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), name);
+  }
+});
+
+test("overlapping routes and exclusions block scanner capture and hosted mutation", async () => {
+  for (const pattern of [
+    "*.sitebehavior.org/*", "*sitebehavior.org/*", "https://scan-staging.sitebehavior.org/private/*",
+    "http://SCAN-STAGING.sitebehavior.org/*", "scan-staging.sitebehavior.org/health"
+  ]) {
+    const target = targetManifest();
+    const dns = target.cloudflare.dns[0];
+    const provider = fixtureProvider(target);
+    const adapter = cloudflareFixtureAdapter(target, provider);
+    const before = await adapter.observe(dns.logicalName, { phase: "before" });
+    provider.state.classicWorkerRoutes.push({
+      id: "4".repeat(32), zoneId: ZONE, pattern, script: pattern.includes("private") ? null : "other"
+    });
+    await assert.rejects(captureFixtureTarget(target, provider), /route/i, pattern);
+    await assert.rejects(adapter.remove(dns.logicalName, before.externalIds), /route/i, pattern);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), pattern);
+  }
+});
+
+test("a paginated response cannot prove that a staging route is absent", async () => {
+  const target = targetManifest();
+  const dns = target.cloudflare.dns[0];
+  dns.workerRoute = null;
+  const provider = fixtureProvider(target);
+  const truncated = (fetch) => async (input, init) => {
+    const response = await fetch(input, init);
+    if (!new URL(input).pathname.endsWith("/workers/routes")) return response;
+    return Response.json({
+      ...await fixtureResponseJson(response),
+      result_info: { page: 1, total_pages: 2 }
+    });
+  };
+  await assert.rejects(
+    captureFixtureTarget(target, { captureFetch: truncated(provider.captureFetch) }),
+    /single-page classic Worker route inventory/
+  );
+  const adapter = cloudflareFixtureAdapter(target, { fetch: truncated(provider.fetch) });
+  await assert.rejects(adapter.observe(dns.logicalName, { phase: "before" }), /single-page classic Worker route inventory/);
+  assert.ok(provider.calls.every(({ method }) => method === "GET"));
+});
+
+test("scanner route and DNS recovery removes only the sealed components in order and leaves TLS alone", async () => {
+  for (const remaining of ["both", "route", "record", "neither"]) {
+    const target = targetManifest();
+    const dns = target.cloudflare.dns[0];
+    if (remaining === "record" || remaining === "neither") dns.workerRoute = null;
+    if (remaining === "route" || remaining === "neither") dns.dnsRecords = [];
+    dns.expectedPresent = remaining !== "neither";
+    const provider = fixtureProvider(target);
+    const otherRoute = {
+      id: "4".repeat(32), zoneId: ZONE, pattern: "scan.sitebehavior.org/*", script: "production"
+    };
+    provider.state.classicWorkerRoutes.push(otherRoute);
+    const hosts = ["*.sitebehavior.org", "sitebehavior.org"];
+    provider.state.certificates.set("universal", {
+      id: "universal", type: "universal", hosts, status: "active",
+      certificates: [{ id: "shared", hosts, status: "active" }]
+    });
+    // Current DNS responses can omit zone metadata. Only the verified zone
+    // endpoint may supply it to the projection for both capture and cleanup.
+    const record = provider.state.dnsRecords.get("dns-scanner");
+    if (record) {
+      delete record.zone_id;
+      delete record.zone_name;
+    }
+    const { captured } = await captureFixtureTarget(target, provider);
+    assert.deepEqual(captured.manifest, target);
+    const adapter = cloudflareFixtureAdapter(target, provider);
+    const before = await adapter.observe(dns.logicalName, { phase: "before" });
+    const ids = [
+      ...dns.dnsRecords.map(({ id }) => `dns-record:${id}`),
+      ...(dns.workerRoute ? [`worker-route:${dns.workerRoute.id}`] : [])
+    ];
+    assert.deepEqual(before.externalIds, ids);
+    if (dns.expectedPresent) await adapter.remove(dns.logicalName, before.externalIds);
+    const after = await adapter.observe(dns.logicalName, { phase: "after" });
+    assert.equal(after.state, "absent");
+    assert.deepEqual(after.externalIds, []);
+    const zone = `/client/v4/zones/${ZONE}`;
+    const deleted = provider.calls.filter(({ method }) => method === "DELETE")
+      .map(({ url }) => new URL(url).pathname);
+    assert.deepEqual(deleted, [
+      ...(dns.workerRoute ? [`${zone}/workers/routes/${dns.workerRoute.id}`] : []),
+      ...dns.dnsRecords.map(({ id }) => `${zone}/dns_records/${id}`)
+    ]);
+    assert.deepEqual(provider.state.classicWorkerRoutes, [otherRoute]);
+    assert.equal(provider.state.certificates.get("universal").status, "active");
+  }
+});
+
+test("scanner cleanup refuses route and DNS drift before deleting either component", async () => {
+  for (const [name, mutate] of [
+    ["missing route", (state) => { state.classicWorkerRoutes = []; }],
+    ["route identity", (state) => { state.classicWorkerRoutes[0].id = "4".repeat(32); }],
+    ["route pattern", (state) => { state.classicWorkerRoutes[0].pattern = "other.sitebehavior.org/*"; }],
+    ["route script", (state) => { state.classicWorkerRoutes[0].script = "another-worker"; }],
+    ["missing DNS record", (state) => { state.dnsRecords.delete("dns-scanner"); }],
+    ["DNS data", (state) => { state.dnsRecords.get("dns-scanner").comment = "changed"; }]
+  ]) {
+    const target = targetManifest();
+    const dns = target.cloudflare.dns[0];
+    const provider = fixtureProvider(target);
+    const adapter = cloudflareFixtureAdapter(target, provider);
+    const before = await adapter.observe(dns.logicalName, { phase: "before" });
+    mutate(provider.state);
+    await assert.rejects(adapter.remove(dns.logicalName, before.externalIds), /route|DNS|component/i, name);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), name);
+  }
+});
+
+test("route deletion checks the immediate detail, response identity and fresh absence before DNS", async () => {
+  for (const fault of ["changed-detail", "wrong-return-id", "reappeared", "reused-id", "dns-changed"]) {
+    const target = targetManifest();
+    const dns = target.cloudflare.dns[0];
+    const provider = fixtureProvider(target);
+    const routePath = `/client/v4/zones/${ZONE}/workers/routes/${dns.workerRoute.id}`;
+    let exercised = false;
+    const adapter = cloudflareFixtureAdapter(target, {
+      fetch: async (input, init) => {
+        const response = await provider.fetch(input, init);
+        // Reuse the original ID for a different host after the first successful
+        // route absence check but before the final DNS identity check.
+        if (fault === "reused-id" && new URL(input).pathname.endsWith("/dns_records") &&
+            provider.state.classicWorkerRoutes.length === 0) {
+          exercised = true;
+          provider.state.classicWorkerRoutes.push({
+            id: dns.workerRoute.id, zoneId: ZONE, pattern: "scan.sitebehavior.org/*", script: "production"
+          });
+        }
+        if (new URL(input).pathname !== routePath) return response;
+        if (init.method === "GET" && fault === "changed-detail") {
+          exercised = true;
+          return Response.json({ success: true, errors: [], result: { ...dns.workerRoute, script: "other" } });
+        }
+        if (init.method === "DELETE") {
+          if (fault !== "reused-id") exercised = true;
+          if (fault === "wrong-return-id") {
+            return Response.json({ success: true, errors: [], result: { id: "4".repeat(32) } });
+          }
+          if (fault === "reappeared") {
+            provider.state.classicWorkerRoutes.push({ ...dns.workerRoute, zoneId: ZONE });
+          }
+          if (fault === "dns-changed") provider.state.dnsRecords.get("dns-scanner").tags.push("changed");
+        }
+        return response;
+      }
+    });
+    const before = await adapter.observe(dns.logicalName, { phase: "before" });
+    await assert.rejects(adapter.remove(dns.logicalName, before.externalIds), /route|DNS|identity/i, fault);
+    assert.ok(exercised, fault);
+    assert.deepEqual(
+      provider.calls.filter(({ method }) => method === "DELETE").map(({ url }) => new URL(url).pathname),
+      fault === "changed-detail" ? [] : [routePath]
+    );
+  }
+});
+
+test("a reviewed scanner route cannot return before Worker deletion or appear in another zone", async () => {
+  for (const zoneId of [ZONE, "d".repeat(32)]) {
+    const target = targetManifest();
+    const provider = fixtureProvider(target);
+    const adapter = cloudflareFixtureAdapter(target, provider);
+    const worker = target.cloudflare.workers[0];
+    const before = await adapter.observe(worker.logicalName, { phase: "before" });
+    provider.state.classicWorkerRoutes[0].zoneId = zoneId;
+    await assert.rejects(adapter.remove(worker.logicalName, before.externalIds), /route/i);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
+});
+
 test("custom-domain deletion accepts the exact pinned DNS record cascading absent", async () => {
   const target = targetManifest();
   const provider = fixtureProvider(target, { cascadeDns: true });
@@ -3454,7 +3758,7 @@ test("custom-domain deletion accepts the exact pinned DNS record cascading absen
     persistRaw: async () => undefined,
     apiBaseUrl: "https://api.cloudflare.test"
   });
-  const logicalName = "scan-staging.sitebehavior.org";
+  const logicalName = "scan-watch-staging.sitebehavior.org";
   const before = await adapter.observe(logicalName, { phase: "before" });
   assert.equal(before.state, "present");
   await adapter.remove(logicalName, before.externalIds);
@@ -3471,7 +3775,7 @@ test("custom-domain deletion accepts the exact pinned DNS record cascading absen
 
 test("Cloudflare mutation envelopes and returned identities are authoritative", async () => {
   const target = targetManifest();
-  const logicalName = target.cloudflare.dns[0].logicalName;
+  const logicalName = target.cloudflare.dns[1].logicalName;
   for (const mode of ["failure-envelope", "wrong-record-id"]) {
     const provider = fixtureProvider(target);
     const adapter = createCloudflareStagingTeardownAdapter({
@@ -3508,8 +3812,8 @@ test("Cloudflare mutation envelopes and returned identities are authoritative", 
 
 test("certificate deletion binds the Worker-domain cert to one advanced pack and converges", async () => {
   const target = targetManifest();
-  const dnsTarget = target.cloudflare.dns[0];
-  dnsTarget.certificatePackId = "cert-pack-scanner";
+  const dnsTarget = target.cloudflare.dns[1];
+  dnsTarget.certificatePackId = "cert-pack-watch";
   dnsTarget.certificateHosts = [dnsTarget.hostname];
   const provider = fixtureProvider(target, { certificatePollsBeforeDeleted: 1 });
   const adapter = createCloudflareStagingTeardownAdapter({
@@ -3546,7 +3850,7 @@ test("certificate deletion binds the Worker-domain cert to one advanced pack and
 test("the complete certificate pack and every child status are sealed before mutation", async () => {
   for (const drift of ["extra-child", "child-status"]) {
     const target = targetManifest();
-    const dnsTarget = target.cloudflare.dns[0];
+    const dnsTarget = target.cloudflare.dns[1];
     const provider = fixtureProvider(target);
     const pack = provider.state.certificates.get(dnsTarget.certificatePackId);
     if (drift === "extra-child") {
@@ -3604,12 +3908,12 @@ test("DNS provider metadata and modification timestamps are part of the exact de
 test("compound DNS teardown resumes from exact domain, record, and certificate cut points", async () => {
   for (const survivor of ["records-and-certificate", "certificate-only", "records-only"]) {
     const target = targetManifest();
-    const dnsTarget = target.cloudflare.dns[0];
+    const dnsTarget = target.cloudflare.dns[1];
     dnsTarget.workerDomainExpectedPresent = false;
     dnsTarget.workerDomainId = null;
     dnsTarget.workerDomainCertId = null;
     if (survivor !== "records-only") {
-      dnsTarget.certificatePackId = "cert-pack-scanner";
+      dnsTarget.certificatePackId = "cert-pack-watch";
       dnsTarget.certificateHosts = [dnsTarget.hostname];
       dnsTarget.certificatePack = projectStagingTeardownCertificatePack(certificatePackFixture({
         id: dnsTarget.certificatePackId,
@@ -3658,7 +3962,7 @@ test("compound DNS teardown resumes from exact domain, record, and certificate c
 test("DNS target drift is refused by the immediate pre-mutation component rebind", async () => {
   for (const drift of ["service", "zone", "record-metadata"]) {
     const target = targetManifest();
-    const dnsTarget = target.cloudflare.dns[0];
+    const dnsTarget = target.cloudflare.dns[1];
     const provider = fixtureProvider(target);
     const adapter = createCloudflareStagingTeardownAdapter({
       manifest: target,
@@ -3690,11 +3994,11 @@ test("DNS target drift is refused by the immediate pre-mutation component rebind
 
 test("each DNS record is rebound by id immediately before its own DELETE", async () => {
   const target = targetManifest();
-  const dnsTarget = target.cloudflare.dns[0];
+  const dnsTarget = target.cloudflare.dns[1];
   const second = stagingDnsRecord({
-    id: "dns-scanner-second",
+    id: "dns-watch-second",
     name: dnsTarget.hostname,
-    content: "site-behavior-lab-scanner-staging.workers.dev",
+    content: "site-behavior-lab-watch-staging.workers.dev",
     minute: "02"
   });
   dnsTarget.dnsRecords.push(second);
@@ -3914,7 +4218,7 @@ test("live container placements refuse initial inventory and the immediate pre-W
     const adapter = cloudflareFixtureAdapter(target, provider);
     if (phase === "pre-worker-delete") {
       const before = await adapter.observe(worker.logicalName, { phase: "before" });
-      provider.state.domains.clear();
+      provider.state.classicWorkerRoutes = [];
       provider.state.containerInstances.get(container.applicationId).instances.push({
         id: "late-running-placement"
       });
@@ -4156,7 +4460,7 @@ test("an omitted optional container durable_objects array canonicalizes to empty
 
 test("a pending exact certificate resumes convergence without a second DELETE", async () => {
   const target = targetManifest();
-  const dnsTarget = target.cloudflare.dns[0];
+  const dnsTarget = target.cloudflare.dns[1];
   dnsTarget.workerDomainExpectedPresent = false;
   dnsTarget.workerDomainId = null;
   dnsTarget.workerDomainCertId = null;
@@ -4348,6 +4652,13 @@ async function checkHostedCapture({ githubSha, runnerPresent, registration, expe
   assert.equal(receipt.inventory.before.filter(entry => entry.state === "present").length, runnerPresent ? 7 : 6);
   assert.equal(receipt.inventory.after.length, 12);
   assert.ok(receipt.inventory.after.every(entry => entry.state === "absent"));
+  assert.ok(provider.calls.every(({ url }) => !new URL(url).pathname.includes("/certificate_packs")));
+  const deletes = provider.calls.filter(({ method }) => method === "DELETE")
+    .map(({ url }) => new URL(url).pathname);
+  const route = deletes.indexOf(`/client/v4/zones/${ZONE}/workers/routes/${target.cloudflare.dns[0].workerRoute.id}`);
+  const dns = deletes.indexOf(`/client/v4/zones/${ZONE}/dns_records/dns-scanner`);
+  const worker = deletes.indexOf(`/client/v4/accounts/${ACCOUNT}/workers/scripts/${target.cloudflare.workers[0].scriptName}`);
+  assert.ok(route >= 0 && route < dns && dns < worker);
 }
 
 test("a separate scanner build inventories the absent runner with a read-only App", async () => {
@@ -4415,6 +4726,7 @@ test("the exact composite adapter tears down all twelve resources with bounded p
   assert.ok(rawNames.size > 60, "every paginated/read/delete provider response should reach the private sink");
   assert.equal(provider.state.workers.size, 0);
   assert.equal(provider.state.domains.size, 0);
+  assert.deepEqual(provider.state.classicWorkerRoutes, []);
   assert.equal(provider.state.dnsRecords.size, 0);
   assert.equal(provider.state.containers.size, 0);
   assert.equal(provider.state.buckets.size, 0);
@@ -4478,6 +4790,7 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
       id: target.cloudflare.zoneId,
       name: "sitebehavior.org",
       type: "full",
+      status: "active",
       account: { id: target.cloudflare.accountId, name: "fixture account" }
     },
     {
@@ -4556,7 +4869,9 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
         : []
     )),
     externalWorkerReferences: [],
-    classicWorkerRoutes: [],
+    classicWorkerRoutes: target.cloudflare.dns[0].workerRoute === null
+      ? []
+      : [{ ...target.cloudflare.dns[0].workerRoute, zoneId: target.cloudflare.zoneId }],
     accountZones,
     emailRulesByZone: new Map(accountZones.map((zone) => [zone.id, []])),
     emailCatchAllByZone: new Map(accountZones.map((zone, index) => [zone.id, {
@@ -4754,7 +5069,7 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
   function noContent() {
     return new Response(null, { status: 204 });
   }
-  function expectedToken(pathname, host, method) {
+  function expectedToken(pathname, host, method, capture) {
     if (host === "api.github.test") return TOKENS.github;
     if (
       pathname.endsWith("/workers/scripts") ||
@@ -4776,12 +5091,15 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     if (pathname.endsWith("/tokens/verify") || pathname.includes("/slurper/jobs")) {
       return TOKENS.r2;
     }
+    if (/^\/client\/v4\/zones\/[^/]+(?:\/workers\/routes)?$/.test(pathname)) {
+      return capture ? TOKENS.dns : TOKENS.observation;
+    }
+    if (/\/workers\/routes\/[^/]+$/.test(pathname)) return TOKENS.dns;
     if (
       pathname.includes("/r2-catalog") ||
       pathname === "/client/v4/zones" ||
       pathname.includes("/email/routing/") ||
       pathname.includes("/event_subscriptions/subscriptions") ||
-      /\/zones\/[^/]+\/workers\/routes$/.test(pathname) ||
       pathname.includes("/builds/workers/")
     ) {
       return TOKENS.observation;
@@ -4792,11 +5110,12 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     return TOKENS.compute;
   }
 
-  async function fetch(input, init) {
+  async function fetch(input, init, capture = false) {
     const url = input instanceof URL ? input : new URL(input);
     const method = init?.method ?? "GET";
     calls.push({ url: url.href, method, headers: { ...init.headers } });
-    assert.equal(init.headers.authorization, `Bearer ${expectedToken(url.pathname, url.host, method)}`);
+    if (capture) assert.equal(method, "GET");
+    assert.equal(init.headers.authorization, `Bearer ${expectedToken(url.pathname, url.host, method, capture)}`);
     if (url.pathname.includes("/r2/buckets")) {
       assert.ok(
         ["default", "eu", "fedramp"].includes(init.headers["cf-r2-jurisdiction"]),
@@ -4954,16 +5273,34 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
         total_pages: values.length === 0 ? 0 : Math.ceil(values.length / 50)
       });
     }
-    const zoneWorkerRoutes = pathname.match(/\/zones\/([^/]+)\/workers\/routes$/);
-    if (method === "GET" && zoneWorkerRoutes) {
+    if (method === "GET" && pathname === `/client/v4/zones/${ZONE}`) {
+      return cf(state.accountZones.find((zone) => zone.id === ZONE));
+    }
+    const zoneWorkerRoutes = pathname.match(/\/zones\/([^/]+)\/workers\/routes(?:\/([^/]+))?$/);
+    if (zoneWorkerRoutes) {
       const zoneId = decodeURIComponent(zoneWorkerRoutes[1]);
       assert.ok(
         state.accountZones.some((zone) => zone.id === zoneId),
         "classic Worker routes inventory requires a known account Zone"
       );
-      return cf(state.classicWorkerRoutes.filter((route) =>
-        route.zoneId === undefined || route.zoneId === zoneId
-      ));
+      assert.equal(url.search, "", "route inventory must use the single-page endpoint");
+      const routes = state.classicWorkerRoutes
+        .filter((route) => route.zoneId === zoneId)
+        .map(({ zoneId: _zone, ...route }) => route);
+      const routeId = zoneWorkerRoutes[2];
+      if (routeId === undefined) {
+        assert.equal(method, "GET");
+        return cf(routes);
+      }
+      assert.equal(zoneId, ZONE);
+      const route = routes.find((entry) => entry.id === routeId);
+      if (!route) return cf(null, undefined, 404);
+      if (method === "GET") return cf(route);
+      assert.equal(method, "DELETE");
+      state.classicWorkerRoutes = state.classicWorkerRoutes.filter((entry) =>
+        entry.zoneId !== zoneId || entry.id !== routeId
+      );
+      return cf({ id: routeId });
     }
     if (method === "GET" && pathname.endsWith("/workers/durable_objects/namespaces")) {
       const values = [...state.durableObjects.values()];
@@ -5162,8 +5499,8 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
       return cf({ id });
     }
     if (method === "GET" && pathname.endsWith("/certificate_packs")) {
-      const perPage = Number(url.searchParams.get("per_page"));
-      const page = Number(url.searchParams.get("page"));
+      const perPage = Number(url.searchParams.get("per_page") ?? "20");
+      const page = Number(url.searchParams.get("page") ?? "1");
       const values = [...state.certificates.values()];
       const pageValues = values.slice((page - 1) * perPage, page * perPage);
       return cf(structuredClone(pageValues), {
@@ -5408,5 +5745,5 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     throw new Error(`unexpected fixture provider request ${method} ${url.href}`);
   }
 
-  return { state, calls, fetch };
+  return { state, calls, fetch, captureFetch: (input, init) => fetch(input, init, true) };
 }

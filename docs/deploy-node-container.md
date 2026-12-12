@@ -234,9 +234,11 @@ and authoritative procedure is the isolated-staging gate in
    `reportId` after a true no-poll window with exactly two fenced claims. Lost
    resolve must reconcile the exact stored report bundle with one execution claim
    and no second site visit.
-5. Tear down the fault-enabled Worker, Durable Object namespace, container app,
-   bucket/lifecycle, dedicated R2 credential, staging DNS/certificate, and all
-   staging secrets. Capture exact absence receipts and verify canonical production
+5. Remove the staging Worker route and its proxied DNS record, leaving the
+   shared TLS certificate in place. Tear down the fault-enabled Worker,
+   Durable Object namespace, container app, bucket/lifecycle, dedicated R2
+   credential and all staging secrets through the hosted adapter. Capture
+   exact absence receipts and verify canonical production
    is still healthy with durable jobs disabled and no fault-injection surface.
 6. Only then prepare a **separate reviewed production change**: install newly
    generated production-only secrets, change the durable flag to `1` without any
