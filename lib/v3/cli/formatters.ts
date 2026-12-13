@@ -29,6 +29,7 @@ import {
   formatProbeNameV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
+  hasIncompleteScrollV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
@@ -158,6 +159,14 @@ export function evaluateFailOnRulesV3(
         rule,
         kind: "insufficient-evidence",
         message: `Insufficient evidence to evaluate ${rule}: ${formatLoadOutcomeV3(arm.loadOutcome)}.`
+      });
+      return true;
+    }
+    if (hasIncompleteScrollV3(arm)) {
+      violations.push({
+        rule,
+        kind: "insufficient-evidence",
+        message: `Insufficient evidence to evaluate ${rule} because the scroll check did not finish.`
       });
       return true;
     }
@@ -330,7 +339,7 @@ export function formatReportMarkdownV3(
   rawReport: ScanReportV3,
   diff?: TemporalReportDiffV3 | null
 ): string {
-  const report = toPublicScanReportV3(rawReport);
+  const report = toPublicScanReportV3(rawReport, "display");
   const arm = report.leadArm;
   const s = arm.summary;
   const comparison = describeVisitComparisonsV3(report);

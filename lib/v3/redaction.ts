@@ -606,7 +606,13 @@ export function storedReportV3Digest(stored: ScanReportV3): string {
 
 /** SHA-256 hex digest of a redacted ScanReportV3. */
 export function reportV3Digest(report: ScanReportV3): string {
-  return storedReportV3Digest(redactScanReportV3(report));
+  return snapshotRedactedReportV3(report).digest;
+}
+
+/** Keep the exact immutable JSON hashed for a report available across an async cache lookup. */
+export function snapshotRedactedReportV3(report: ScanReportV3): { canonical: string; digest: string } {
+  const canonical = canonicalJsonV3(redactScanReportV3(report));
+  return { canonical, digest: sha256Hex(canonical) };
 }
 
 /**

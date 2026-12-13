@@ -70,6 +70,11 @@ distinguishes a failed load from a measurement that did not run.
 
 - **Network.** A visit records up to 1,500 requests. The visits share
   [proxy and time budgets](../README.md#limits-you-should-know-before-depending-on-it).
+  Before `sbl-v3.6.0`, a single proxy refusal could contribute twice to
+  `probes.network.omittedCount` and appear in every visit. Ignore that
+  field and any corresponding loss count in older JSON highlights.
+  A partial visit still gives a lower bound. The original JSON remains
+  available for verification against its manifest.
   Service Workers may register. If a Service Worker or shared worker runs,
   network coverage is partial because some requests may be missing.
   WebSocket observations include frame counts and bytes in each direction
@@ -79,6 +84,9 @@ distinguishes a failed load from a measurement that did not run.
   database names and Cache Storage names across frames, omitting values.
   Browser API calls alone cannot establish an intent to fingerprint.
 - **Interaction.** A loaded page normally scrolls to 35, 70 and 100 percent.
+  A required scroll that did not finish rules out a comparison. Scanners
+  before `sbl-v3.6.0` could mark a timeout complete, so a completed phase
+  in an older report cannot establish that all three steps ran.
   The typing test stops after six confirmed entries. Fields that could
   not be exercised and transmissions outside the recording window can
   leave gaps, including sends during page teardown.

@@ -41,6 +41,20 @@ export async function POST(request: Request): Promise<Response> {
   return withScanCors(request, await handleScanV3(request));
 }
 
+// A request owns its slot and its wait, while other requests can still need
+// the shared runtime. Only use this for setup reads, never a save or rollback.
+async function waitForScanSetup<T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  const cancelled = Promise.withResolvers<never>();
+  const onAbort = () => cancelled.reject(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await Promise.race([start(), cancelled.promise]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 async function handleScanV3(request: Request): Promise<Response> {
   let releaseSlot: (() => void) | null = null;
   let stage: "parse" | "rate-limit" | "context" | "scan" | "persist" = "parse";
@@ -132,14 +146,16 @@ async function handleScanV3(request: Request): Promise<Response> {
     };
 
     stage = "context";
-    const ctx = await getV3RuntimeContext();
+    const ctx = await waitForScanSetup(request.signal, getV3RuntimeContext);
     const policy = visibility === "corpus" ? null : ctx.sharePolicy;
     if (visibility !== "corpus") {
       if (!policy) throw new PublicScanError("Saving reports is unavailable. Contact the scanner operator.", 503);
-      if (policy.maxCount !== null && !(await ctx.reportIndex.hasShareCapacity(policy.maxCount))) {
+      const { maxCount } = policy;
+      if (maxCount !== null && !(await waitForScanSetup(request.signal, () => ctx.reportIndex.hasShareCapacity(maxCount)))) {
         throw new V3ShareCapacityError();
       }
     }
+    request.signal.throwIfAborted();
     stage = "scan";
     const { report: dispatchedReport, backend } = await dispatchScanV3(scanRequest, {
       region,
@@ -147,6 +163,7 @@ async function handleScanV3(request: Request): Promise<Response> {
       signal: request.signal,
       defaultExecutor: (req) => scanSiteV3(req, { signal: request.signal })
     });
+    request.signal.throwIfAborted();
 
     // Always mint a coordinator-owned reportId for regional-worker results so a
     // remote worker can never overwrite an existing report in R2 or D1.
@@ -178,6 +195,9 @@ async function handleScanV3(request: Request): Promise<Response> {
       { headers: { "x-content-type-options": "nosniff" } }
     );
   } catch (error) {
+    if (stage !== "persist" && request.signal.aborted) {
+      error = new PublicScanError("The request ended before the scan finished.", 499);
+    }
     if (error instanceof V3ShareCapacityError) error = new PublicScanError(error.message, 503);
     if (!(error instanceof PublicFacingError)) {
       const errObj = error instanceof Error ? error : null;

@@ -262,11 +262,31 @@ test("a skipped filter engine or a different scanner version invalidates the liv
   const skipped = fixture();
   skipped.leadArm.probes.adblockLists = { status: "skipped", reason: "no-filter-lists" };
   assert.match((await evaluate(skipped)).evaluation.failures.join(), /filter list coverage/);
-  for (const version of ["sbl-v3.4.0", "sbl-v999.0.0"]) {
+  for (const version of ["sbl-v3.4.0", "sbl-v3.5.0", "sbl-v999.0.0"]) {
     const other = fixture();
     other.provenance.scannerVersion = version;
     assert.match((await evaluate(other)).evaluation.failures.join(), /provenance/, version);
   }
+});
+
+test("an interrupted scroll cannot qualify a repeat even with complete network capture", async () => {
+  for (const mode of ["single", "gpc", "shields", "consent"] as const) {
+    const report = fixture(mode);
+    const arm = report.comparisonArms[0] ?? report.leadArm;
+    Object.assign(arm.phases[2], { status: "partial", reason: "scroll-timeout" });
+    const projected = toPublicScanReportV3(report);
+    assert.deepEqual(projected.comparisons, []);
+    const { evaluation } = await evaluate(projected, { mode });
+    assert.deepEqual(evaluation.failures, [], mode);
+    assert.deepEqual(evaluation.censored, ["policy", "scroll"]);
+    assert.equal(evaluation.observation.requestComplete, false);
+  }
+});
+
+test("a shared proxy loss cannot support a visit-local omission count", async () => {
+  const report = fixture();
+  report.leadArm.probes.network = { status: "partial", reason: "proxy-capture-limit-reached", omittedCount: 2 };
+  assert.match((await evaluate(report)).evaluation.failures.join(), /network omission count/);
 });
 
 test("partial network capture bounds dependent probes, rendered counts and comparison eligibility", async () => {

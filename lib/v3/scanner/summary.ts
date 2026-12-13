@@ -22,6 +22,7 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   hasCurrentDerivedCountsV3,
+  hasIncompleteScrollV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
@@ -628,6 +629,7 @@ function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, olderSc
 
   const arms = [baseline, variant];
   const reasons: string[] = [];
+  if (arms.some(hasIncompleteScrollV3)) reasons.push("incomplete scroll check");
   if (arms.some(armHasCacheDisableFailureV3)) {
     reasons.push(formatProbeReasonV3("cache-disable-failed") ?? "cache settings unavailable");
   }
@@ -847,6 +849,16 @@ export function buildReportHighlightsV3(
     return highlights;
   }
 
+  const incompleteScroll = hasIncompleteScrollV3(leadArm);
+  if (incompleteScroll) {
+    highlights.push({
+      id: "incomplete-scroll",
+      severity: "info",
+      category: "third-parties",
+      title: "The scroll check did not finish",
+      detail: "The scanner could have missed requests that start farther down the page. This visit cannot support a comparison."
+    });
+  }
   const partialNetwork = netStatus === "partial";
   const adblockUnavailable = isAdblockListsUnavailableV3(leadArm);
   if (partialNetwork) {
@@ -1006,7 +1018,7 @@ export function buildReportHighlightsV3(
         ? `Recorded ${totalCount} total requests; Brave Shields filter-list matching was unavailable during this visit.`
         : `${trackingCount} of ${totalCount} contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${thirdPartyStandard} standard / ${thirdPartyAggressive} aggressive of the third-party requests).`
     });
-  } else if (netStatus === "complete") {
+  } else if (netStatus === "complete" && !incompleteScroll) {
     const cookieStatus = leadArm.probes.cookies.status;
     const cookieClause =
       cookieStatus === "complete"

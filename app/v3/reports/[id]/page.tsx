@@ -19,6 +19,42 @@ import "@/app/_design/pages.css";
 
 export const dynamic = "force-dynamic";
 
+// The permalink can show a readable report before its client chunks arrive.
+// Capture only this report's tab choices, ahead of React's document listener
+// (which can stop a discrete event during hydration). The tablist ref claims
+// the last choice at commit. Keep this script static and free of report data.
+const earlyEvidenceTabs = `(() => {
+  const page = document.currentScript.parentElement;
+  const events = new AbortController();
+  let choice;
+  page.takeEvidenceTab = () => {
+    events.abort();
+    delete page.takeEvidenceTab;
+    return choice;
+  };
+  function choose(event) {
+    if (!page.isConnected) return page.takeEvidenceTab();
+    const tab = event.target.closest?.('[data-evidence-tabs] > button[role="tab"]');
+    if (!tab || !page.contains(tab)) return;
+    let next = tab;
+    if (event.type === 'keydown') {
+      const tabs = Array.from(tab.parentElement.querySelectorAll('button[role="tab"]'));
+      const index = tabs.indexOf(tab);
+      if (event.key === 'Home') next = tabs[0];
+      else if (event.key === 'End') next = tabs.at(-1);
+      else if (event.key === 'ArrowRight') next = tabs[(index + 1) % tabs.length];
+      else if (event.key === 'ArrowLeft') next = tabs.at(index - 1);
+      else return;
+      event.preventDefault();
+    }
+    choice = next.value;
+    next.focus();
+  }
+  for (const type of ['click', 'keydown']) {
+    window.addEventListener(type, choose, { capture: true, signal: events.signal });
+  }
+})();`;
+
 const loadCachedReportV3 = cache(async (id: string) => {
   if (!V3_REPORT_ID_RE.test(id)) return null;
   const ctx = await getV3RuntimeContext();
@@ -77,7 +113,8 @@ export default async function V3ReportPage(context: {
 
   return (
     <SiteChrome activePath="/directory/" shellClassName="da">
-      <div className={styles.page}>
+      <div className={styles.page} data-v3-report-page>
+        <script dangerouslySetInnerHTML={{ __html: earlyEvidenceTabs }} />
         <nav className="page-breadcrumbs" aria-label="Breadcrumb">
           <ol>
             <li><a href={staticAssetPath("/")}>Home</a></li>

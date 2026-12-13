@@ -59,6 +59,12 @@ domain, scan time, filename and byte count. Use files from the same
 snapshot. Reformatting a report can break a raw match without changing
 its canonical digest.
 
+The PDF prints the canonical digest of the redacted source report.
+Current readers can withhold an unsupported claim without changing the
+downloaded sample. In particular, the network omission counts in older
+JSON files can include a shared proxy failure more than once. See
+[gaps in a v3 recording](limitations.md#gaps-in-a-v3-recording).
+
 A report and manifest from one source can be changed together. To
 authenticate the exact files, check each against the
 [attested static build](#what-is-covered). The historical transparency

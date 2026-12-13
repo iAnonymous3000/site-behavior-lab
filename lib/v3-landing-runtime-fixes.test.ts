@@ -12,6 +12,7 @@ import { chromium, type Browser, type BrowserContext } from "playwright";
 import { scanTokenCost, V3_SCAN_MAX_TOKEN_COST } from "./edge-scan-gate";
 import { toPublicError } from "./public-errors";
 import * as proxyModule from "./public-scan-proxy";
+import { peekRateLimit, RATE_LIMIT_MAX, resetScanLimitStateForTests, scanLimitStateForTests } from "./scan-limits";
 import * as urlSafety from "./url-safety";
 import type { DurableScanJobStoreSql } from "./durable-scan-job-store";
 import {
@@ -31,7 +32,8 @@ import { prepareV3FormScanUrl } from "./v3/client-urls";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
 import * as armRunner from "./v3/scanner/run-arm";
-import { makeSyntheticArmV3 } from "./v3-test-fixtures";
+import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { loadTsxModule } from "./v3-test-render";
 
 // Runtime and edge fixes made when Part 2 of the v3 work landed. Each test
 // here failed on the tree before its fix.
@@ -332,8 +334,137 @@ test("the production Worker refuses a scan with too many comparison arms before 
 });
 
 // ---------------------------------------------------------------------------
-// The whole-scan deadline reaches the client as a timeout
+// Admission, cancellation and whole-scan deadlines
 // ---------------------------------------------------------------------------
+
+function scanAdmissionFixture(t: TestContext, getV3RuntimeContext: () => Promise<unknown>, save = async () => {}) {
+  resetScanLimitStateForTests();
+  t.after(resetScanLimitStateForTests);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_750_000_000_000 });
+  const visits: string[] = [];
+  const route = loadTsxModule<{ POST(request: Request): Promise<Response> }>("app/api/v3/scan/route.ts", {
+    "@/lib/access-control": { assertScanAccess() {} },
+    "@/lib/v3/runtime/store-context": {
+      getV3RuntimeContext, persistFreshReportV3: save, maybePruneExpiredV3Reports() {}
+    },
+    "@/lib/v3/scanner": {
+      async scanSiteV3({ url }: { url: string }) {
+        visits.push(url);
+        return makeSyntheticReportV3();
+      }
+    }
+  });
+  const post = (path: string, signal?: AbortSignal) => route.POST(new Request("https://fixture.example/api/v3/scan", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ url: `https://shop.example/${path}` }),
+    signal
+  }));
+  return { post, visits };
+}
+
+test("queued and opening callers release only their own places while live callers share setup", async (t) => {
+  const ctx = { sharePolicy: { maxAgeDays: 7, maxCount: null }, regionalUpstreams: [] };
+  const opening = Promise.withResolvers<typeof ctx>();
+  let waiting = 0;
+  const { post, visits } = scanAdmissionFixture(t, () => {
+    waiting++;
+    return opening.promise;
+  });
+  const first = new AbortController();
+  const queued = new AbortController();
+  const a = post("opening", first.signal);
+  const b = post("live");
+  const c = post("queued", queued.signal);
+  const d = post("replacement");
+  await afterCurrentJob();
+  assert.equal(waiting, 2);
+  assert.equal(scanLimitStateForTests().queuedScans, 2);
+  queued.abort(new Error("private cancellation detail"));
+  await afterCurrentJob();
+  assert.equal(scanLimitStateForTests().queuedScans, 1);
+  first.abort(new Error("private cancellation detail"));
+  await afterCurrentJob();
+  assert.equal(waiting, 3, "the replacement joined initialization before it completed");
+  assert.equal(scanLimitStateForTests().queuedScans, 0);
+  assert.equal(scanLimitStateForTests().activeScans, 2);
+  assert.deepEqual(visits, []);
+  for (const response of await Promise.all([a, c])) {
+    assert.equal(response.status, 499);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(await response.json(), { ok: false, error: "The request ended before the scan finished." });
+  }
+  opening.resolve(ctx);
+  assert.deepEqual((await Promise.all([b, d])).map(r => r.status), [200, 200]);
+  assert.deepEqual(visits.sort(), ["https://shop.example/live", "https://shop.example/replacement"]);
+  assert.equal(scanLimitStateForTests().activeScans, 0);
+  // Each of the four attempts is still charged exactly once.
+  peekRateLimit("local", Date.now(), RATE_LIMIT_MAX - 4);
+  assert.throws(() => peekRateLimit("local", Date.now(), RATE_LIMIT_MAX - 3), /Too many scan requests/);
+});
+
+test("a cancelled capacity read releases its slot and observes a late rejection without dispatch", async (t) => {
+  const capacity = Promise.withResolvers<boolean>();
+  let checking = false;
+  const { post, visits } = scanAdmissionFixture(t, async () => ({
+    sharePolicy: { maxAgeDays: 7, maxCount: 1 },
+    reportIndex: { hasShareCapacity() { checking = true; return capacity.promise; } }
+  }));
+  const caller = new AbortController();
+  const pending = post("capacity", caller.signal);
+  await afterCurrentJob();
+  assert.ok(checking);
+  caller.abort();
+  await afterCurrentJob();
+  assert.equal(scanLimitStateForTests().activeScans, 0);
+  assert.equal((await pending).status, 499);
+  capacity.reject(new Error("late capacity read failure"));
+  await afterCurrentJob();
+  assert.deepEqual(visits, []);
+});
+
+test("cancelling during a save leaves the slot with persistence until the write completes", async (t) => {
+  const saving = Promise.withResolvers<void>();
+  let writes = 0;
+  const { post } = scanAdmissionFixture(t, async () => ({
+    sharePolicy: { maxAgeDays: 7, maxCount: null }, regionalUpstreams: []
+  }), async () => { writes++; await saving.promise; });
+  const caller = new AbortController();
+  const pending = post("persist", caller.signal);
+  await afterCurrentJob();
+  assert.equal(writes, 1);
+  caller.abort();
+  await afterCurrentJob();
+  assert.equal(scanLimitStateForTests().activeScans, 1);
+  saving.resolve();
+  assert.equal((await pending).status, 200);
+  assert.equal(scanLimitStateForTests().activeScans, 0);
+});
+
+test("preflight skips DNS after cancellation and interrupts an outstanding lookup on abort or deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const verify = urlSafety.assertPublicHttpUrl;
+  const dns = Promise.withResolvers<never>();
+  let lookups = 0;
+  t.mock.method(urlSafety, "assertPublicHttpUrl", (url: URL, options: urlSafety.PublicUrlVerificationOptions) =>
+    verify(url, { ...options, lookup: () => { lookups++; return dns.promise; } }));
+  const scan = (signal?: AbortSignal) => scanSiteV3({ url: "https://fixture.example/" }, { signal, scanDeadlineMs: 100 });
+  const caller = new AbortController();
+  const pending = assert.rejects(scan(caller.signal), /caller gone/);
+  await afterCurrentJob();
+  assert.equal(lookups, 1);
+  caller.abort(new Error("caller gone"));
+  await pending;
+  await assert.rejects(scan(caller.signal), /caller gone/);
+  assert.equal(lookups, 1);
+  const deadline = assert.rejects(scan(), error => toPublicError(error).status === 504);
+  await afterCurrentJob();
+  assert.equal(lookups, 2);
+  t.mock.timers.tick(100);
+  await deadline;
+  dns.reject(new Error("late resolver failure"));
+  await afterCurrentJob();
+});
 
 /**
  * A browser whose context creation fails some time later with the error

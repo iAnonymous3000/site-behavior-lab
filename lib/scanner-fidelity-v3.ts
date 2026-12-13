@@ -16,6 +16,7 @@ import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
 import { buildArmSummaryV3, buildComparisonDeltaV3, canCompareArmsV3 } from "./v3/scanner/summary";
 import {
   formatLoadOutcomeV3,
+  hasIncompleteScrollV3,
   inferFirstPartySiteDomainV3,
   type ArmConditionsV3,
   type ScanArmV3,
@@ -26,7 +27,7 @@ import { V3_REPORT_ID_RE } from "./v3/storage/blob-store";
 
 // A new scanner version must be checked against these invariants before its
 // answers can qualify. The positive tests use the actual producer version.
-const FIDELITY_SCANNER_VERSION = "sbl-v3.5.0";
+const FIDELITY_SCANNER_VERSION = "sbl-v3.6.0";
 const VISIT_PHASES = ["passive-load", "consent-choice", "scroll-interaction", "active-input", "policy-check"];
 
 type Options = {
@@ -63,6 +64,7 @@ function checkArm(arm: ScanArmV3, canonicalDomain: string, elapsed: number, fail
     passive?.name !== "passive-load" || passive.status !== "completed" || (arm.httpStatus !== null && arm.httpStatus >= 400)
   )) fail("successful load lacks a completed passive visit");
   if (arm.loadOutcome === "ok") {
+    if (hasIncompleteScrollV3(arm)) censored.add("scroll");
     if (!isDeepStrictEqual(arm.phases.map((phase) => phase.name), VISIT_PHASES)) fail("invalid visit phase sequence");
     const complete = new Set(arm.phases.filter((phase) => phase.status === "completed").map((phase) => phase.name));
     for (const [name, phase] of [["consent", "consent-choice"], ["keystrokes", "active-input"], ["policy", "policy-check"]] as const) {
@@ -84,6 +86,9 @@ function checkArm(arm: ScanArmV3, canonicalDomain: string, elapsed: number, fail
   }
   if (probes.network.reason === "request-cap-reached" && !probes.network.omittedCount) {
     fail("request cap reported without omitted requests");
+  }
+  if (probes.network.omittedCount && probes.network.reason !== "request-cap-reached") {
+    fail("network omission count lacks a visit-local request cap");
   }
   for (const [name, coverage] of Object.entries(probes)) {
     const { status, reason, omittedCount } = coverage;
@@ -176,7 +181,10 @@ function checkReport(report: ScanReportV3, options: Options, started: number) {
     observation: {
       reportId: report.reportId,
       producerDigest: publicReportDigest(provenance),
-      requestComplete: arms.every((arm) => arm.loadOutcome === "ok" && arm.probes.network.status === "complete")
+      // A repeatable visit requires the same opportunity to trigger requests.
+      requestComplete: arms.every((arm) =>
+        arm.loadOutcome === "ok" && arm.probes.network.status === "complete" && !hasIncompleteScrollV3(arm)
+      )
     }
   };
 }

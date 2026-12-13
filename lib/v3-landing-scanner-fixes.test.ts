@@ -928,8 +928,8 @@ function makeTypingRulesReportV3(scannerVersion: string, reportId: string): Scan
   return report;
 }
 
-test("sbl-v3.5.0 preserves v3.4 results and prevents comparisons across the detector changes", () => {
-  assert.equal(SCANNER_V3_VERSION, "sbl-v3.5.0");
+test("sbl-v3.6.0 preserves older results and separates measurements across the scroll and proxy changes", () => {
+  assert.equal(SCANNER_V3_VERSION, "sbl-v3.6.0");
   const older = makeTypingRulesReportV3("sbl-v3.4.0", "20261204-da0000000000000000000000000000a1");
   const current = makeTypingRulesReportV3(SCANNER_V3_VERSION, "20261204-da0000000000000000000000000000a2");
   const previous = toPublicScanReportV3(older);

@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { hasIncompleteScrollV3 } from "../lib/v3/schema.ts";
 
 const repetitions = 6;
 const dwell = { passiveDwellMs: 350, scrollDwellMs: 350 };
@@ -75,8 +76,7 @@ export function summarizeLocalVisits(plan, attempts, { validateScanReportV3, eva
     if (probe.status !== "complete" || probe.reason || probe.omittedCount) {
       return { ...evidence, excluded: "network-incomplete" };
     }
-    if (plan.conditions.scrollCheck &&
-        !arm.phases.some((phase) => phase.name === "scroll-interaction" && phase.status === "completed")) {
+    if (hasIncompleteScrollV3(arm)) {
       return { ...evidence, excluded: "scroll-incomplete" };
     }
     // Independent server requests include multiplicity. Compare them against

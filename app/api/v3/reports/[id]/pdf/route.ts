@@ -15,7 +15,7 @@ import {
   loadServableReportV3,
   reportResponseCacheControlV3
 } from "@/lib/v3/runtime/store-context";
-import { reportPdfBlobKeyV3, V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
+import { V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import { corsPreflight, withScanCors } from "../../../../cors";
 
 export const runtime = "nodejs";
@@ -89,36 +89,15 @@ async function handleReportPdfV3(
       });
     }
 
-    // Only charge the render budget when an uncached PDF render is needed.
-    const cachedPdf = canCachePdfPersistently
-      ? await ctx.blobStore.getBinary(reportPdfBlobKeyV3(report)).catch(() => null)
-      : null;
-    let pdf: Uint8Array;
-    let source: "r2-cache" | "cloudflare-browser-rendering" | "local-fallback";
-    if (
-      cachedPdf &&
-      cachedPdf.byteLength >= 5 &&
-      cachedPdf[0] === 0x25 &&
-      cachedPdf[1] === 0x50 &&
-      cachedPdf[2] === 0x44 &&
-      cachedPdf[3] === 0x46 &&
-      cachedPdf[4] === 0x2d
-    ) {
-      pdf = cachedPdf;
-      source = "r2-cache";
-    } else {
-      assertReportPdfRateLimit(clientKey);
-      const rendered = await renderReportV3Pdf(report, {
-        cacheStore: canCachePdfPersistently ? ctx.blobStore : undefined,
-        cloudflareBrowserRendering: ctx.browserRendering,
-        // The renderer gets the shared render's own deadline; this request's
-        // signal ends only this request's wait.
-        localHtmlToPdf: renderHtmlToPdfLocallyV3,
-        signal: request.signal
-      });
-      pdf = rendered.pdf;
-      source = rendered.source;
-    }
+    const { pdf, source } = await renderReportV3Pdf(report, {
+      cacheStore: canCachePdfPersistently ? ctx.blobStore : undefined,
+      onCacheMiss: () => assertReportPdfRateLimit(clientKey),
+      cloudflareBrowserRendering: ctx.browserRendering,
+      // The renderer gets the shared render's own deadline. This request's
+      // signal ends only this request's wait.
+      localHtmlToPdf: renderHtmlToPdfLocallyV3,
+      signal: request.signal
+    });
 
     const responseNowMs = Date.now();
     if (expiresAt !== null && !(Date.parse(expiresAt) > responseNowMs)) {

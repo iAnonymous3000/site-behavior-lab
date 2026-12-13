@@ -22,6 +22,7 @@ import {
   inferFirstPartySiteDomainV3,
   isPreV31ScannerVersionV3,
   isPreV32ScannerVersionV3,
+  isPreV36ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
   type ArmSummaryV3,
@@ -90,13 +91,10 @@ function sanitizeSummary(
 /** Arm ids whose label the scanner builds from the consent action (lib/v3/scanner/run-arm.ts). */
 const CONSENT_LABEL_ARM_IDS_V3: ReadonlySet<string> = new Set(["baseline", "consent-accept", "consent-reject"]);
 
-function sanitizeArm(
-  arm: ScanArmV3,
-  canonicalDomain: string,
-  olderScanner: boolean,
-  olderConsentVerification: boolean,
-  typingWithheld: boolean
-): ScanArmV3 {
+function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, scannerVersion: string, view: "json" | "display"): ScanArmV3 {
+  const olderScanner = isPreV31ScannerVersionV3(scannerVersion);
+  const olderConsentVerification = isPreV32ScannerVersionV3(scannerVersion);
+  const typingWithheld = isTypingTestWithheldV3(scannerVersion);
   const siteDomain = inferFirstPartySiteDomainV3({
     canonicalDomain,
     finalUrl: arm.finalUrl
@@ -127,10 +125,17 @@ function sanitizeArm(
       : olderScanner && consentLabelArm && arm.conditions.consentMode === "reject-all"
         ? "Consent: Reject All requested"
         : arm.label;
+  // Earlier scanners could add proxy totals even to an existing local cap.
+  // Keep published JSON verifiable against its manifest. Human-readable
+  // views must never interpret a historical total as a visit-local loss.
+  const network = arm.probes.network;
+  const hideOmissions = network.status === "partial" && network.omittedCount !== undefined &&
+    (isPreV36ScannerVersionV3(scannerVersion) ? view === "display" : network.reason !== "request-cap-reached");
   const probes =
-    olderScanner || typingWithheld
+    olderScanner || typingWithheld || hideOmissions
       ? {
           ...arm.probes,
+          ...(hideOmissions ? { network: { status: network.status, reason: network.reason } } : {}),
           ...(olderScanner
             ? { fingerprinting: { status: "unavailable" as const, reason: "recorded-by-older-scanner" } }
             : {}),
@@ -228,21 +233,13 @@ function sanitizeArm(
  * replaced rules on reports older than `sbl-v3.1.0` (consent verification and
  * the typing test on reports older than `sbl-v3.2.0`), and replaces all stored
  * `highlights` with freshly computed highlights derived from recorded facts.
+ * Use "display" for reader copy. The default preserves the published sample's
+ * historical network omission field and its associated JSON highlight.
  */
-export function toPublicScanReportV3(report: ScanReportV3): ScanReportV3 {
-  const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
-  const olderConsentVerification = isPreV32ScannerVersionV3(report.provenance.scannerVersion);
-  const typingWithheld = isTypingTestWithheldV3(report.provenance.scannerVersion);
-  const leadArm = sanitizeArm(
-    report.leadArm,
-    report.canonicalDomain,
-    olderScanner,
-    olderConsentVerification,
-    typingWithheld
-  );
-  const comparisonArms = report.comparisonArms.map((arm) =>
-    sanitizeArm(arm, report.canonicalDomain, olderScanner, olderConsentVerification, typingWithheld)
-  );
+export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "display" = "json"): ScanReportV3 {
+  const projectArm = (arm: ScanArmV3) => sanitizeArm(arm, report.canonicalDomain, report.provenance.scannerVersion, view);
+  const leadArm = projectArm(report.leadArm);
+  const comparisonArms = report.comparisonArms.map(projectArm);
   // There is no null representation for the request deltas. Omit unsupported
   // rows in every public format, preserving both visit order and stored delta order.
   const eligible = new Map<string, ComparisonDeltaV3>();

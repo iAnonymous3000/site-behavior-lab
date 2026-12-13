@@ -127,6 +127,49 @@ export async function assertV3PdfContrast(page, view) {
   }
 }
 
+// Hold the application scripts instead of relying on a timing race. The
+// server-rendered requests and real controls must be usable in this interval.
+export async function assertEarlyEvidenceTabs(browser, url) {
+  for (const input of ["touch", "keyboard"]) {
+    const page = await browser.newPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+    const { promise, resolve: release } = Promise.withResolvers();
+    try {
+      let held = 0;
+      await page.route("**/_next/**/*.js*", async (route) => {
+        held++;
+        await promise;
+        await route.continue();
+      });
+      await page.goto(url, { waitUntil: "commit" });
+      const tab = (name) => page.locator(`#v3-tab-${name}`);
+      const panel = page.getByRole("tabpanel");
+      await panel.waitFor();
+      assert.equal(await panel.getAttribute("aria-labelledby"), "v3-tab-requests");
+      assert.ok(held > 0, "the test must hold the application scripts before activation");
+      const target = input === "touch" ? "beacons" : "policy";
+      if (input === "touch") {
+        await tab(target).tap();
+      } else {
+        await tab("requests").press("ArrowRight");
+        assert.ok(await tab("beacons").evaluate((button) => button === document.activeElement));
+        await page.keyboard.press("End");
+      }
+      assert.ok(await tab(target).evaluate((button) => button === document.activeElement));
+      release();
+      await page.locator(`#v3-panel-${target}`).waitFor();
+      assert.equal(await tab(target).getAttribute("aria-selected"), "true");
+      assert.equal(await panel.getAttribute("aria-labelledby"), `v3-tab-${target}`);
+      assert.ok(await tab(target).evaluate((button) => button === document.activeElement && button.tabIndex === 0));
+      await page.keyboard.press("Home");
+      await page.locator("#v3-panel-requests").waitFor();
+      assert.equal(await tab("requests").getAttribute("aria-selected"), "true");
+    } finally {
+      release();
+      await page.close();
+    }
+  }
+}
+
 async function openReport(page, baseUrl, file, id) {
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.getByText("Open report files, PageGraph captures, or comparison tools", { exact: true }).click();

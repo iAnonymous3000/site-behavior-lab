@@ -142,6 +142,8 @@ test("v3 capture stops on stale health, a rejected single submission, a bad visi
     [{ visit: r => { r.provenance.buildCommit = behind; } }, /provenance/, 1],
     [{ visit: (r, n) => { if (n === 2) r.provenance.egressRegion = "other"; } }, /Mixed v3 provenance/, 2],
     [{ visit: r => { r.leadArm.loadOutcome = "bot-wall"; } }, /Incomplete/, 1],
+    [{ visit: r => { r.leadArm.phases.push({ ...r.leadArm.phases[2] }); } }, /Incomplete/, 1],
+    [{ visit: r => { r.leadArm.phases[2].reason = "scroll-timeout"; } }, /Incomplete/, 1],
     [{ visit: r => { r.leadArm.finalUrl = r.finalUrl = "https://redirect.example/"; } }, /subject/, 1],
     [{ visit: r => { r.leadArm.summary.totalRequests += 1; } }, /counts disagree/, 1]
   ];

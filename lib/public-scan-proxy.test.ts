@@ -3,6 +3,8 @@ import http from "node:http";
 import net, { type AddressInfo } from "node:net";
 import { Duplex } from "node:stream";
 import { test } from "node:test";
+import { makeSyntheticArmV3 } from "./v3-test-fixtures";
+import { applyProxyCoverageV3 } from "./v3/scanner";
 import {
   MAX_PUBLIC_SCAN_PROXY_TRANSACTION_LIMIT,
   MAX_RECORDED_PROXY_BLOCKS,
@@ -646,6 +648,9 @@ test("invalid upstream response diagnostics are target-free and not capped with 
     true
   );
   assert.equal(proxy.getDiagnostics().invalidUpstreamResponseCount, requestCount);
+  const arm = makeSyntheticArmV3();
+  applyProxyCoverageV3(proxy, [arm]);
+  assert.deepEqual(arm.probes.network, { status: "partial", reason: "proxy-invalid-upstream-response" });
 });
 
 test("ordinary upstream connection failures remain distinct and do not increment invalid-response diagnostics", async (t) => {
@@ -935,6 +940,23 @@ test("public scan proxy bounds repeated HTTP transactions independently of page 
 
   assert.equal(resolveCalls, 1);
   assert.equal(proxy.getDiagnostics().trafficBudget.captureLoss?.count, 1);
+  // The diagnostic and the example describe the same refusal. Neither can
+  // establish a per-visit count, even on a scan with only one final visit.
+  for (const count of [1, 3]) {
+    const arms = Array.from({ length: count }, () => makeSyntheticArmV3());
+    applyProxyCoverageV3(proxy, arms);
+    for (const arm of arms) {
+      for (const name of ["network", "beacons", "cname", "keystrokes"] as const) {
+        assert.deepEqual(arm.probes[name], { status: "partial", reason: "proxy-capture-limit-reached" });
+      }
+    }
+  }
+  const existing = makeSyntheticArmV3();
+  existing.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 3 };
+  existing.probes.keystrokes = { status: "skipped", reason: "probe-disabled" };
+  applyProxyCoverageV3(proxy, [existing]);
+  assert.deepEqual(existing.probes.network, { status: "partial", reason: "request-cap-reached", omittedCount: 3 });
+  assert.deepEqual(existing.probes.keystrokes, { status: "skipped", reason: "probe-disabled" });
 });
 
 test("blocked-target diagnostics stay bounded without losing a later private-address signal", async (t) => {
@@ -953,6 +975,9 @@ test("blocked-target diagnostics stay bounded without losing a later private-add
 
   assert.equal(proxy.blockedTargets.length, MAX_RECORDED_PROXY_BLOCKS);
   assert.equal(proxy.blockedTargets.some((entry) => entry.reason === "non-public-address"), true);
+  const arm = makeSyntheticArmV3();
+  applyProxyCoverageV3(proxy, [arm]);
+  assert.deepEqual(arm.probes.network, { status: "partial", reason: "proxy-non-public-target-blocked" });
 });
 
 test("public scan proxy forwards a normal HTTP upload and meters it separately from the response", async (t) => {
@@ -1155,6 +1180,9 @@ test("public scan proxy permits an exact HTTP byte-cap response, then refuses ne
 
   const exact = await rawProxyGet(proxy.server, `http://public.test:${upstreamPort}/exact`);
   assert.equal(rawResponseBody(exact).toString(), "hello");
+  const arm = makeSyntheticArmV3();
+  applyProxyCoverageV3(proxy, [arm]);
+  assert.equal(arm.probes.network.status, "complete");
   assert.deepEqual(proxy.getDiagnostics().responseByteBudget, {
     name: "response-bytes",
     family: "requests",
@@ -1168,6 +1196,8 @@ test("public scan proxy permits an exact HTTP byte-cap response, then refuses ne
   const refused = await rawProxyGet(proxy.server, `http://public.test:${upstreamPort}/refused`);
   assert.equal(refused.byteLength, 0);
   assert.equal(upstreamHits, 1);
+  applyProxyCoverageV3(proxy, [arm]);
+  assert.deepEqual(arm.probes.network, { status: "partial", reason: "proxy-capture-limit-reached" });
   assert.deepEqual(proxy.getDiagnostics().responseByteBudget.captureLoss, {
     family: "requests",
     phaseId: null,

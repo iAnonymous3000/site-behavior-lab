@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import reportStyles from "./ReportViewV3.module.css";
@@ -51,6 +51,7 @@ import {
 } from "@/lib/v3/schema";
 
 type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "policy";
+type ReportPage = HTMLElement & { takeEvidenceTab?: () => EvidenceTab | undefined };
 
 // Use the same findings as the print view. Lead with a recording failure or
 // coverage limit before an observation, even on reports with older findings.
@@ -117,7 +118,7 @@ export function ReportViewV3({
   // Always project through the public view so stored reports (including
   // locally opened files and committed seeds) render consistent derived
   // ownership counts, coverage-gated comparison deltas, and highlights.
-  const report = useMemo(() => toPublicScanReportV3(rawReport), [rawReport]);
+  const report = useMemo(() => toPublicScanReportV3(rawReport, "display"), [rawReport]);
   const comparison = useMemo(() => describeVisitComparisonsV3(report), [report]);
   const allArms = useMemo(
     () => [report.leadArm, ...report.comparisonArms],
@@ -130,6 +131,12 @@ export function ReportViewV3({
   const [scopeOpen, setScopeOpen] = useState(initialScopeOpen);
   const [devMode, setDevMode] = useState(initialDevMode);
   const [activeTab, setActiveTab] = useState<EvidenceTab>(initialTab);
+  const connectEvidenceTabs = useCallback((list: HTMLDivElement | null) => {
+    // Only a server-rendered permalink installs this one-shot handoff. Focus
+    // already followed the user's choice and may since have moved elsewhere.
+    const pending = list?.closest<ReportPage>("[data-v3-report-page]")?.takeEvidenceTab?.();
+    if (pending) setActiveTab(pending);
+  }, []);
 
   // Request table filters
   const [reqQuery, setReqQuery] = useState("");
@@ -257,14 +264,14 @@ export function ReportViewV3({
   const precomputedDownloadPlan = useMemo(() => {
     if (!localOnly || !originalFile) return null;
     if (originalFile.size < BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - 512 * 1024) return null;
-    return planV3ReportDownload(report, { originalFile });
-  }, [localOnly, originalFile, report]);
+    return planV3ReportDownload(toPublicScanReportV3(rawReport), { originalFile });
+  }, [localOnly, originalFile, rawReport]);
 
   const isOriginalDownloadFallback = precomputedDownloadPlan?.kind === "original-fallback";
 
   function downloadLocalJson() {
     if (typeof window === "undefined") return;
-    const plan = precomputedDownloadPlan ?? planV3ReportDownload(report, { originalFile });
+    const plan = precomputedDownloadPlan ?? planV3ReportDownload(toPublicScanReportV3(rawReport), { originalFile });
     const safeDomain = report.canonicalDomain.replace(/[^a-z0-9.-]/gi, "_").slice(0, 80);
     const blob =
       plan.kind === "original-fallback"
@@ -901,12 +908,13 @@ export function ReportViewV3({
 
       <section className={styles.panel}>
         <h2 className={styles.sectionTitle}>Evidence for this visit</h2>
-        <div className={styles.tabs} role="tablist" aria-label="Evidence sections">
+        <div className={styles.tabs} role="tablist" aria-label="Evidence sections" data-evidence-tabs ref={connectEvidenceTabs}>
           {evidenceTabs.map(([id, label], index) => (
             <button
               key={id}
               id={`v3-tab-${id}`}
               type="button"
+              value={id}
               role="tab"
               tabIndex={activeTab === id ? 0 : -1}
               aria-selected={activeTab === id}

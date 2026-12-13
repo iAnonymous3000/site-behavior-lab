@@ -961,26 +961,23 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const scrollStart = Date.now() - startedAt;
     collector.setPhase("scroll-interaction");
     if (options.conditions.scrollCheck && loadOutcome === "ok" && !deadlineExceeded) {
+      let reason: string | undefined;
       try {
-        await runBoundedScroll(page, scrollDwellMs);
+        const completed = await runBoundedScroll(page, scrollDwellMs);
+        if (!completed) reason = "scroll-timeout";
         await collector.snapshotPhaseState();
-        phases.push({
-          name: "scroll-interaction",
-          startedAtMs: scrollStart,
-          endedAtMs: Date.now() - startedAt,
-          status: deadlineExceeded ? "partial" : "completed",
-          ...(deadlineExceeded ? { reason: "arm-deadline-exceeded" } : {})
-        });
       } catch {
         assertNotAborted();
-        phases.push({
-          name: "scroll-interaction",
-          startedAtMs: scrollStart,
-          endedAtMs: Date.now() - startedAt,
-          status: "partial",
-          ...(deadlineExceeded ? { reason: "arm-deadline-exceeded" } : {})
-        });
+        reason ??= "scroll-error";
       }
+      if (deadlineExceeded) reason = "arm-deadline-exceeded";
+      phases.push({
+        name: "scroll-interaction",
+        startedAtMs: scrollStart,
+        endedAtMs: Date.now() - startedAt,
+        status: reason ? "partial" : "completed",
+        ...(reason ? { reason } : {})
+      });
     } else {
       phases.push({
         name: "scroll-interaction",
@@ -1865,20 +1862,38 @@ async function establishWorkerRealmSessionV3(
 
 // --- In-page phase helpers --------------------------------------------------
 
-async function runBoundedScroll(page: Page, dwellMs: number): Promise<void> {
-  await withEvalTimeout(
-    page.evaluate(async () => {
+async function runBoundedScroll(page: Page, dwellMs: number): Promise<boolean> {
+  const timeoutMs = 5_000;
+  const expiresAt = performance.now() + timeoutMs;
+  // A timeout cannot cancel an in-page loop. Issue each step from the scanner
+  // only after the last pause has finished. The handle fixes the height and
+  // belongs to the original document, so a navigation invalidates it.
+  const scroll = async () => {
+    const step = await page.evaluateHandle((deadline) => {
       const docHeight = Math.max(document.body?.scrollHeight ?? 0, document.documentElement?.scrollHeight ?? 0);
-      const steps = [0.35, 0.7, 1.0];
-      for (const frac of steps) {
+      return async (frac: number) => {
+        // The renderer may have been busy when the scanner sent this command.
+        if (Date.now() >= deadline) return false;
         window.scrollTo(0, Math.round(docHeight * frac));
         await new Promise((r) => setTimeout(r, 200));
+        return true;
+      };
+    }, Date.now() + timeoutMs);
+    try {
+      const steps = [0.35, 0.7, 1.0];
+      for (const frac of steps) {
+        if (performance.now() >= expiresAt) return false;
+        const completed = await step.evaluate((run, fraction) => run(fraction), frac);
+        if (!completed) return false;
       }
-    }),
-    5_000,
-    undefined
-  );
+      return performance.now() < expiresAt;
+    } finally {
+      await step.dispose().catch(() => {});
+    }
+  };
+  const completed = await withEvalTimeout(scroll(), timeoutMs, false);
   await sleep(Math.min(dwellMs, 1_500));
+  return completed;
 }
 
 async function runConsentPhaseInPage(

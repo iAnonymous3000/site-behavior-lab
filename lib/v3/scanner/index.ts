@@ -35,6 +35,7 @@ import {
   type ArmConditionsV3,
   type ComparisonAxisV3,
   type ConsentModeV3,
+  type ScanArmV3,
   type ScanDeviceV3,
   type ScanReportV3,
   type ShieldsModeV3
@@ -44,9 +45,9 @@ import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
 import { runScanArmV3, type SharedArmCachesV3 } from "./run-arm";
 import { buildComparisonDeltaV3, buildReportHighlightsV3, canCompareArmsV3 } from "./summary";
 
-// The beacon endpoint and encoded typing rules changed together. A diff
-// across this boundary cannot attribute changed detections to the site.
-export const SCANNER_V3_VERSION = "sbl-v3.5.0";
+// Scroll completion and visit-local loss accounting changed together. Do not
+// attribute a difference across this measurement boundary to the site.
+export const SCANNER_V3_VERSION = "sbl-v3.6.0";
 
 export type ScanRequestV3 = {
   url: string;
@@ -244,6 +245,38 @@ function extractTargetLoopbackPin(parsed: URL): AllowedLoopbackTarget | null {
   return { hostname: host, port };
 }
 
+/**
+ * The proxy belongs to the entire scan, including any abandoned browser attempt.
+ * Its budget monitors already count refused transactions and cut streams. The
+ * bounded examples retain each reason, but can include the very same refusal.
+ * Neither source counts missing browser records in an individual visit.
+ */
+export function applyProxyCoverageV3(
+  proxy: Pick<PublicScanProxy, "getDiagnostics" | "blockedTargets">,
+  arms: readonly ScanArmV3[]
+): void {
+  const { trafficBudget, responseByteBudget, uploadByteBudget, invalidUpstreamResponseCount } = proxy.getDiagnostics();
+  let reason: string;
+  if (trafficBudget.captureLoss || responseByteBudget.captureLoss || uploadByteBudget.captureLoss) {
+    reason = "proxy-capture-limit-reached";
+  } else if (invalidUpstreamResponseCount > 0) {
+    reason = "proxy-invalid-upstream-response";
+  } else if (proxy.blockedTargets.some((item) => item.reason === "local-upstream-failure")) {
+    reason = "proxy-upstream-failure";
+  } else if (proxy.blockedTargets.some((item) => item.reason === "non-public-address")) {
+    reason = "proxy-non-public-target-blocked";
+  } else {
+    return;
+  }
+
+  for (const { probes } of arms) {
+    for (const name of ["network", "beacons", "cname", "keystrokes"] as const) {
+      // Leave an existing partial/unavailable reason and its attributable count intact.
+      if (probes[name].status === "complete") probes[name] = { status: "partial", reason };
+    }
+  }
+}
+
 /** Execute a full v3 scan (lead arm + concurrent comparison arms) and return a redacted ScanReportV3. */
 export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = {}): Promise<ScanReportV3> {
   // Enroll before any preflight await. Explicit shutdown must retire even
@@ -266,6 +299,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     if (deps.signal) signals.push(deps.signal);
     if (!suppliedBrowser) signals.push(shutdown);
     const effectiveSignal = AbortSignal.any(signals);
+    assertScanActive(effectiveSignal, wholeScanDeadlineAtMs);
 
     let targetUrl: string;
     let allowedLoopbackTarget: AllowedLoopbackTarget | undefined;
@@ -282,7 +316,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
         // normalizeUrl has already refused credentials in the address.
         allowedLoopbackTarget = loopbackPin;
       } else {
-        await assertPublicHttpUrl(parsed);
+        await assertPublicHttpUrl(parsed, { signal: effectiveSignal });
       }
       targetUrl = parsed.toString();
     }
@@ -424,48 +458,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     // awaiting context teardown after recording a partial visit.
     assertScanActive(effectiveSignal, wholeScanDeadlineAtMs);
 
-    // Surface proxy traffic/byte-budget truncation or local socket failures into
-    // probe coverage so truncated visits are never falsely marked "complete".
-    if (proxy) {
-      const diag = proxy.getDiagnostics();
-      const proxyLossCount =
-        (diag.trafficBudget.captureLoss?.count ?? 0) +
-        (diag.responseByteBudget.captureLoss?.count ?? 0) +
-        (diag.uploadByteBudget.captureLoss?.count ?? 0);
-      const localProxyFailures = proxy.blockedTargets.filter(
-        (b) => b.reason === "local-upstream-failure" || b.reason === "resource-limit"
-      ).length;
-      const nonPublicBlocks = proxy.blockedTargets.filter((b) => b.reason === "non-public-address").length;
-      const totalProxyImpact = proxyLossCount + localProxyFailures;
-      if (totalProxyImpact > 0 || nonPublicBlocks > 0) {
-        const reason =
-          proxyLossCount > 0
-            ? "proxy-capture-limit-reached"
-            : localProxyFailures > 0
-              ? "proxy-upstream-failure"
-              : "proxy-non-public-target-blocked";
-        for (const res of armResults) {
-          const prevOmitted = res.arm.probes.network.omittedCount ?? 0;
-          if (res.arm.probes.network.status === "complete") {
-            res.arm.probes.network = {
-              status: "partial",
-              reason,
-              omittedCount: prevOmitted + totalProxyImpact + nonPublicBlocks
-            };
-          } else if (res.arm.probes.network.status !== "unavailable") {
-            res.arm.probes.network = {
-              ...res.arm.probes.network,
-              omittedCount: prevOmitted + totalProxyImpact + nonPublicBlocks
-            };
-          }
-          for (const dep of ["beacons", "cname", "keystrokes"] as const) {
-            if (res.arm.probes[dep].status === "complete") {
-              res.arm.probes[dep] = { status: "partial", reason };
-            }
-          }
-        }
-      }
-    }
+    if (proxy) applyProxyCoverageV3(proxy, armResults.map(({ arm }) => arm));
 
     const [leadResult, ...comparisonResults] = armResults;
     const allSentinels = armResults.flatMap((r) => r.sentinelsUsed);

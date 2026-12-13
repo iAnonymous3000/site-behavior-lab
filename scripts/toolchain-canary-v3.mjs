@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { open } from "node:fs/promises";
 import { isDeepStrictEqual as same } from "node:util";
 import { parseStrictJson } from "../lib/strict-json.ts";
-import { validateScanReportV3 } from "../lib/v3/schema.ts";
+import { hasIncompleteScrollV3, validateScanReportV3 } from "../lib/v3/schema.ts";
 import { readResponseBytesWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
 import {
   CANARY_ORIGIN, METRICS, assertHealthGate, assertPanel, compareValidatedPanel,
@@ -128,7 +128,7 @@ function projectReport(report, wireHash, planned, startedAt) {
     arm.loadOutcome === "ok" && Number.isInteger(arm.httpStatus) && arm.httpStatus >= 200 && arm.httpStatus < 300 &&
     arm.phases.filter(p => p.name === "passive-load").length === 1 &&
     arm.phases.some(p => p.name === "passive-load" && p.status === "completed") &&
-    arm.phases.some(p => p.name === "scroll-interaction" && p.status === "completed") &&
+    arm.conditions.scrollCheck && !hasIncompleteScrollV3(arm) &&
     !arm.phases.some(p => p.status === "failed"), "Incomplete or invalid v3 staging visit.");
   const s = arm.summary;
   checked(s.totalRequests === arm.network.filter(r => !r.fromServiceWorker).length &&

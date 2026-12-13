@@ -489,6 +489,7 @@ test("v3 clean fixture: plain static page produces zero findings across highligh
   const arm = report.leadArm;
   assert.equal(arm.loadOutcome, "ok");
   assert.equal(arm.httpStatus, 200);
+  assert.equal(arm.phases.find((phase) => phase.name === "scroll-interaction")?.status, "completed");
   assert.equal(arm.probes.network.status, "complete");
   assert.equal(arm.probes.keystrokes.status, "complete");
   assert.equal(arm.keystrokes.fieldsTyped, 1);
@@ -609,6 +610,89 @@ test("v3 failure fixture: arm deadline firing after an HTTP 200 load records tim
   const sarif = reportToSarifV3(report);
   assert.ok(sarif.runs[0].results.some((r) => r.ruleId === "SBL-INCOMPLETE-SCAN"));
 });
+
+for (const fault of ["scroll-timeout", "scroll-error"] as const) {
+  test(`v3 failure fixture: ${fault} leaves scrolling partial without losing later input evidence`, async (t) => {
+    const receipts: string[] = [];
+    const fixture = await startFixtureServer((req, res) => {
+      const control = req.headers["sec-gpc"] === "1";
+      if (req.url !== "/") {
+        if (req.url?.startsWith("/step/") || req.url === "/resumed") {
+          receipts.push((control ? "control" : "baseline") + req.url);
+        }
+        res.writeHead(204).end();
+        return;
+      }
+      // Release the first scroll pause only when the next phase starts. A
+      // timed-out loop still running in the page would then send steps 2 and 3.
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><html lang="en"><body style="margin:0;height:3000px">
+        <h1 style="margin:0">Scroll and input fixture</h1>
+        <input type="email" name="email" style="width:220px;height:32px">
+        <script>
+          const fault = ${JSON.stringify(control ? null : fault)};
+          const scroll = window.scrollTo.bind(window);
+          const timer = window.setTimeout.bind(window);
+          let step = 0;
+          let resume;
+          window.scrollTo = (x, y) => {
+            if (fault === "scroll-error") throw new Error("Scroll failed");
+            scroll(x, y);
+            fetch("/step/" + ++step + "/" + y);
+            document.body.style.height = "4000px";
+          };
+          window.setTimeout = (callback, ms, ...args) => {
+            if (fault === "scroll-timeout" && step === 1 && ms === 200 && !resume) {
+              resume = callback;
+              return 0;
+            }
+            return timer(callback, ms, ...args);
+          };
+          addEventListener("input", () => {
+            if (resume) {
+              resume();
+              fetch("/resumed");
+            }
+          }, { once: true });
+        </script></body></html>`);
+    });
+    t.after(async () => {
+      await closeSharedBrowserV3();
+      await fixture.close();
+    });
+    const report = await scanSiteV3(
+      {
+        url: `http://127.0.0.1:${fixture.port}/`,
+        scrollCheck: true,
+        activeInputProbe: true,
+        policyCheck: false,
+        comparisons: ["gpc"]
+      },
+      { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: NO_CNAME }
+    );
+    assert.deepEqual(validateScanReportV3(report), []);
+    const baseline = report.leadArm;
+    const control = report.comparisonArms[0];
+    for (const arm of [baseline, control]) {
+      assert.equal(arm.loadOutcome, "ok");
+      assert.equal(arm.probes.network.status, "complete");
+      assert.equal(arm.probes.keystrokes.status, "complete");
+      assert.equal(arm.keystrokes.fieldsTyped, 1);
+    }
+    const scroll = baseline.phases.find((phase) => phase.name === "scroll-interaction");
+    assert.equal(scroll?.status, "partial");
+    assert.equal(scroll?.reason, fault);
+    assert.equal(control.phases.find((phase) => phase.name === "scroll-interaction")?.status, "completed");
+    assert.deepEqual(receipts.filter((entry) => entry.startsWith("control")).sort(), [
+      "control/step/1/1050", "control/step/2/2100", "control/step/3/3000"
+    ]);
+    assert.deepEqual(
+      receipts.filter((entry) => entry.startsWith("baseline")).sort(),
+      fault === "scroll-timeout" ? ["baseline/resumed", "baseline/step/1/1050"] : []
+    );
+    assert.equal(report.comparisons.length, 0, "a partial scroll must withhold comparisons");
+  });
+}
 
 test("v3 failure fixture: plain HTTP 403 returns http-error with no claim of absence", async (t) => {
   const fixture = await startFixtureServer((_req, res) => {

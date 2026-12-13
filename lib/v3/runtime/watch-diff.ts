@@ -15,6 +15,7 @@ import {
   formatLoadOutcomeV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
+  hasIncompleteScrollV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
@@ -225,6 +226,11 @@ export function evaluateDiffComparabilityV3(
     globalReasons.push(
       `Insufficient evidence: both visits must load cleanly to compare changes (baseline: ${formatLoadOutcomeV3(prevArm.loadOutcome)}; current: ${formatLoadOutcomeV3(currArm.loadOutcome)}).`
     );
+  }
+
+  // Even consent verification uses cookies and messages collected after scrolling.
+  if (hasIncompleteScrollV3(prevArm) || hasIncompleteScrollV3(currArm)) {
+    globalReasons.push("Insufficient evidence because a requested scroll check did not finish.");
   }
 
   if (previous.provenance.scannerVersion !== current.provenance.scannerVersion) {

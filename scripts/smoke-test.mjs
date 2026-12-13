@@ -4,7 +4,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import playwrightPackage from "playwright/package.json" with { type: "json" };
 import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
-import { assertV3PdfContrast, assertV3ReportAcceptance, pdfText } from "./v3-report-acceptance.mjs";
+import { assertEarlyEvidenceTabs, assertV3PdfContrast, assertV3ReportAcceptance, pdfText } from "./v3-report-acceptance.mjs";
 import {
   readResponseBytesWithinLimit,
   readResponseJsonWithinLimit,
@@ -420,6 +420,8 @@ async function uiChecks() {
     await expectText(page.locator("main"), "Global Privacy Control (Sec-GPC: 1)");
     await assertV3PdfContrast(page, "permalink");
     pass("v3 share permalink renders saved comparison report");
+    await assertEarlyEvidenceTabs(browser, `${baseUrl}${shareHref}`);
+    pass("v3 permalink keeps the first tap and keyboard selection while application scripts load");
 
     const reportId = shareHref.replace(/^\/v3\/reports\//, "").replace(/\/.*$/, "");
     const { value: savedV3Json } = await requestJson(

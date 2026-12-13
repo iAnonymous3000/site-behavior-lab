@@ -116,7 +116,10 @@ whether a test enforces it against the scanner source or it rests on review.
 
 - After the passive load and any consent click, a loaded page normally
   scrolls to 35, 70 and 100 percent of its height. The
-  `scroll-interaction` phase identifies the resulting traffic.
+  `scroll-interaction` phase identifies the resulting traffic. Comparisons
+  require this phase to finish on each visit that requested it. Starting
+  with `sbl-v3.6.0`, a scroll that times out is recorded as partial.
+  Earlier versions could record a timed-out scroll as completed.
 - The typing test tries eligible fields in the page, frames and open shadow
   roots, stopping at six confirmed entries. Page scripts can react to input,
   key or change events. A visit where at least one field accepted the value

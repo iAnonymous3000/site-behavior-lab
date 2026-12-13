@@ -861,18 +861,26 @@ test("PDF cache key includes renderer version so stale pre-fix cached PDFs are n
   });
 
   const report = makeLegacyStoredReportV3();
+  report.provenance.scannerVersion = "sbl-v3.5.0";
+  report.leadArm.probes.network = { status: "partial", reason: "proxy-capture-limit-reached", omittedCount: 123 };
   const store = createFsBlobStoreV3(dir);
   const oldKey = `v3/pdfs/${report.reportId}.pdf`;
+  const v8Key = pdfBlobKeyV3(report.reportId, undefined, "v8", reportV3Digest(report));
   const currentKey = pdfBlobKeyV3(report.reportId, undefined, PDF_RENDERER_VERSION_V3, reportV3Digest(report));
   assert.notEqual(currentKey, oldKey, "pdfBlobKeyV3 must include a renderer version token");
 
   await store.putBinary(oldKey, new Uint8Array(Buffer.from("%PDF-1.4\nSTALE_SCORE_75")), "application/pdf");
+  await store.putBinary(v8Key, new Uint8Array(Buffer.from("%PDF-1.7\n123 omitted")), "application/pdf");
 
   let renderCalls = 0;
   const first = await renderReportV3Pdf(report, {
     cacheStore: store,
-    localHtmlToPdf: async () => {
+    localHtmlToPdf: async (html) => {
       renderCalls += 1;
+      assertPageNoMatchV3(html, /123 omitted/);
+      assertPageMatchV3(html, /the network proxy reached its capture limit/);
+      assert.ok(html.includes(`Canonical SHA-256: ${reportV3Digest(report)}.`));
+      assert.equal(html, renderReportV3PrintHtml(report));
       return new Uint8Array(Buffer.from("%PDF-1.7\nFRESH_PUBLIC_RENDER"));
     }
   });
@@ -891,6 +899,19 @@ test("PDF cache key includes renderer version so stale pre-fix cached PDFs are n
   assert.equal(renderCalls, 1);
   assert.equal(second.source, "r2-cache");
   assertPageMatchV3(Buffer.from(second.pdf).toString("utf8"), /FRESH_PUBLIC_RENDER/);
+});
+
+test("PDF withholds comparisons for a missing scroll phase without changing stored evidence", () => {
+  const report = makeLegacyStoredReportV3();
+  report.provenance.scannerVersion = "sbl-v3.5.0";
+  const variant = report.comparisonArms[0];
+  variant.phases = variant.phases.filter((phase) => phase.name !== "scroll-interaction");
+  const digest = reportV3Digest(report);
+  const html = renderReportV3PrintHtml(report);
+  assertPageMatchV3(html, /incomplete scroll check/);
+  assertPageNoMatchV3(html, /Requests Δ/);
+  assert.ok(html.includes(`Canonical SHA-256: ${digest}.`));
+  assert.equal(reportV3Digest(report), digest);
 });
 
 test("CLI refuses retired dark-patterns fail-on rule with exit code 1 and action.yml omits it", async () => {
@@ -3117,6 +3138,10 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // v7 stepped the PDF cache key after F03 excluded filter-list-only domains
   // from corporate group counts and F06 projected non-comparable deltas to null.
   // v8 includes measurement counts, unavailable visits, reasons and comparison limits.
+  // v9 retires cached PDFs that could attribute whole-scan proxy losses to
+  // individual visits or print comparisons without verified scrolling.
+  // Its footer identifies the redacted source and probe order follows the
+  // canonical JSON used for both preview and PDF.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
@@ -3124,22 +3149,26 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v5: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
     v6: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
     v7: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
-    v8: "27bc630a8e465a432a79bdf03b1eb3be3bb41532403f969442508c401a64f201"
+    v8: "27bc630a8e465a432a79bdf03b1eb3be3bb41532403f969442508c401a64f201",
+    v9: "f52446f04d2207bc5a27b971322fa7b29d3924ad6822ff8fbb18a1ca8a4e2e1f"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
     v5: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
     v6: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
     v7: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
-    v8: "2681516ce710dcfc87f19ab150401245daa8770d280f4c1d7c62f2dbb67f27e9"
+    v8: "2681516ce710dcfc87f19ab150401245daa8770d280f4c1d7c62f2dbb67f27e9",
+    v9: "8f34e8922a3774e4981dfd76709784c2db1510967167571772e2e674f93aea24"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
     v7: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
-    v8: "48d80e57d716163433ea7cfef44207352b710492c2c91682dfe702c408777fc2"
+    v8: "48d80e57d716163433ea7cfef44207352b710492c2c91682dfe702c408777fc2",
+    v9: "92e0f5dddc2a0bafcfa38a7b6f0fa6e6a334ff6f84a015dd7bb2ce0464547f57"
   };
   const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
-    v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd"
+    v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd",
+    v9: "e6ee699337ad0871f29e1b963562988d959fbe1aa58ab61312f30210b63f16a0"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.
@@ -6137,10 +6166,10 @@ test("SARIF SBL-INCOMPLETE-SCAN rule uses plain visit-load and check-coverage wo
   const sarif = reportToSarifV3(report);
   const rule = sarif.runs[0].tool.driver.rules.find((r) => r.id === "SBL-INCOMPLETE-SCAN");
   assert.ok(rule, "expected SBL-INCOMPLETE-SCAN rule");
-  assert.equal(rule.shortDescription.text, "Visit did not load cleanly or network capture was incomplete");
+  assert.equal(rule.shortDescription.text, "Incomplete page load, scrolling or network capture");
   assert.equal(
     rule.fullDescription.text,
-    "The visit did not load normally or its network capture was incomplete, so results are partial or unmeasured and cannot be read as clean."
+    "The page did not load normally, a requested scroll did not finish or network capture was incomplete. Missing observations cannot establish a clean result."
   );
   assert.equal(
     rule.help.text,

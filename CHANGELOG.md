@@ -51,6 +51,18 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.6.0` records a timed-out scroll as partial. Reports,
+  history and repeatability checks require a completed scroll whenever
+  the visit requested one. Earlier scanners could mark a timeout complete.
+- A shared proxy failure marks affected coverage partial without assigning
+  a loss count to each visit. The report, CLI summary and PDF hide ambiguous
+  counts in three of the 27 published v3 examples. The original JSON and
+  manifest stay intact. See [recording gaps](docs/limitations.md#gaps-in-a-v3-recording).
+- Cancelling a scan during startup releases its slot while other callers
+  can still finish the shared initialization.
+- Report tabs remember taps and keyboard choices made while the page
+  scripts load. Concurrent PDF requests for the same stored report share
+  the cache lookup and rendering work.
 - Narrowed the Brave-list comparison wording on 254 of 1,029 historical
   reports. The selected metrics were unchanged, but 115 pairs had different
   request totals and 114 recorded direct blocks. The stored reports,

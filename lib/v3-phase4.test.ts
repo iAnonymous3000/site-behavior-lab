@@ -111,7 +111,10 @@ function makeFixtureReport(opts: {
       httpStatus: 200,
       loadOutcome: "ok",
       durationMs: 2100,
-      phases: [{ name: "passive-load", startedAtMs: 0, endedAtMs: 1200, status: "completed" }],
+      phases: [
+        { name: "passive-load", startedAtMs: 0, endedAtMs: 1200, status: "completed" },
+        { name: "scroll-interaction", startedAtMs: 1200, endedAtMs: 2100, status: "completed" }
+      ],
       probes: {
         network: { status: "complete" },
         websockets: { status: "complete" },

@@ -67,6 +67,12 @@ test("failed freshness and scroll checks stay visible and the production diff re
   const stale = { ...attempted(2), fixtureFailure: "fresh-visit-not-observed" };
   const result = summarizeLocalVisits(plan, [incomplete, stale, attempted(3)], readers);
   assert.equal(result.attempts[0].excluded, "scroll-incomplete");
+  const duplicate = attempted(1);
+  duplicate.report.leadArm.phases.push({ ...duplicate.report.leadArm.phases[2] });
+  const conflicting = attempted(2);
+  conflicting.report.leadArm.phases[2].reason = "scroll-timeout";
+  const rejected = summarizeLocalVisits(plan, [duplicate, conflicting, attempted(3)], readers);
+  assert.deepEqual(rejected.attempts.slice(0, 2).map((v: { excluded: string }) => v.excluded), ["scroll-incomplete", "scroll-incomplete"]);
   assert.equal(result.attempts[1].excluded, "fresh-visit-not-observed");
   assert.equal(result.eligible, 0);
   const refused = summarizeLocalVisits(plan, [attempted(1), attempted(2), attempted(3)], {

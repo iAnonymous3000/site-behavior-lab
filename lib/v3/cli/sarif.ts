@@ -14,6 +14,7 @@ import {
   formatLoadOutcomeV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
+  hasIncompleteScrollV3,
   inferFirstPartySiteDomainV3,
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
@@ -153,9 +154,9 @@ const RULES: Record<string, SarifRule> = {
   "SBL-INCOMPLETE-SCAN": {
     id: "SBL-INCOMPLETE-SCAN",
     name: "IncompleteScanCoverage",
-    shortDescription: { text: "Visit did not load cleanly or network capture was incomplete" },
+    shortDescription: { text: "Incomplete page load, scrolling or network capture" },
     fullDescription: {
-      text: "The visit did not load normally or its network capture was incomplete, so results are partial or unmeasured and cannot be read as clean."
+      text: "The page did not load normally, a requested scroll did not finish or network capture was incomplete. Missing observations cannot establish a clean result."
     },
     help: {
       text: "Check the visit outcome and check coverage before treating this result as complete."
@@ -227,17 +228,21 @@ export function reportToSarifV3(
     });
   }
 
-  if (arm.loadOutcome !== "ok" || arm.probes.network.status !== "complete") {
+  const incompleteScroll = arm.loadOutcome === "ok" && hasIncompleteScrollV3(arm);
+  if (arm.loadOutcome !== "ok" || arm.probes.network.status !== "complete" || incompleteScroll) {
     usedRuleIds.add("SBL-INCOMPLETE-SCAN");
-    const reasonDetail =
-      arm.loadOutcome !== "ok"
-        ? `${formatLoadOutcomeV3(arm.loadOutcome)}${arm.httpStatus !== null ? ` (HTTP ${arm.httpStatus})` : ""}`
-        : `network capture was ${arm.probes.network.status}${arm.probes.network.reason ? ` (${formatProbeReasonV3(arm.probes.network.reason)})` : ""}`;
+    const gaps = [];
+    if (arm.loadOutcome !== "ok") {
+      gaps.push(`${formatLoadOutcomeV3(arm.loadOutcome)}${arm.httpStatus !== null ? ` (HTTP ${arm.httpStatus})` : ""}`);
+    } else if (arm.probes.network.status !== "complete") {
+      gaps.push(`network capture was ${arm.probes.network.status}${arm.probes.network.reason ? ` (${formatProbeReasonV3(arm.probes.network.reason)})` : ""}`);
+    }
+    if (incompleteScroll) gaps.push("the scroll check did not finish");
     results.push({
       ruleId: "SBL-INCOMPLETE-SCAN",
       level: "warning",
       message: {
-        text: `Visit did not complete with full network coverage for ${report.canonicalDomain}: ${reasonDetail}.`
+        text: `Visit evidence for ${report.canonicalDomain} is incomplete (${gaps.join(", ")}).`
       },
       partialFingerprints: makeFingerprint("SBL-INCOMPLETE-SCAN", `${report.canonicalDomain}:${arm.loadOutcome}:${arm.probes.network.status}`),
       locations: makeLocation(artifactUri),

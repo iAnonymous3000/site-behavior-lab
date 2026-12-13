@@ -42,6 +42,26 @@ The renderer retains its independent browser, concurrency limit, deadlines,
 cancellation handling and PDF size ceiling. A failed export never truncates a
 PDF to fit the byte ceiling.
 
+## V3 report PDFs
+
+The v3 PDF endpoint checks the stored report and its retention deadline before
+consulting the PDF cache. Only permanent corpus reports use persistent PDF
+storage. Their cache key includes the renderer version, report ID and the
+canonical digest of the redacted report. The print body uses the current
+public view. The renderer retains the exact JSON used to calculate the
+digest until the lookup finishes. It parses that JSON only for a render.
+This keeps the print body and key together if the caller changes its copy.
+
+An ordinary cache miss takes one binary lookup. Concurrent requests in one
+process for the same key and store share that lookup, any retry for a read
+error or invalid PDF bytes, and the render through completion of the cache
+write. Each caller that encounters a miss uses its own render quota. One
+caller disconnecting leaves the others and an active cache fill running.
+
+Renderer v9 prevents reuse of earlier PDFs that could attribute shared proxy
+losses to individual visits or show a comparison despite an incomplete scroll
+check. Earlier cache versions remain in the deletion list.
+
 ## Release validation
 
 The existing Docker CI smoke now runs `scripts/report-export-acceptance.mjs`

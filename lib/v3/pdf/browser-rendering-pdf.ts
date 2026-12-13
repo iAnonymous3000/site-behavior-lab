@@ -1,18 +1,14 @@
 /**
  * Decoupled PDF rendering for Site Behavior Lab v3.
  *
- * Replaces the in-container second Chromium instance (1-slot 503 wall) with:
- *  1. Pure trusted HTML rendering from a redacted `ScanReportV3` (strict CSP,
- *     zero external network loads, HTML-escaped values).
- *  2. Cloudflare Browser Rendering REST API (`/browser-rendering/pdf`) offload
- *     so PDF exports consume zero scanner-container RAM.
- *  3. R2 caching (`v3/pdfs/{reportId}.pdf`) so repeat downloads are instant O(1)
- *     object reads.
+ * Project redacted reports into self-contained print HTML. Render through
+ * Cloudflare Browser Rendering or the bounded local browser. Permanent PDFs
+ * are cached by renderer version, report ID and digest.
  */
 
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
 import { toPublicScanReportV3 } from "../public-report";
-import { reportV3Digest } from "../redaction";
+import { snapshotRedactedReportV3 } from "../redaction";
 import { formatCountWithCoverageV3 } from "../scanner/summary";
 import {
   beaconEndpointModeLabelV3,
@@ -24,7 +20,7 @@ import {
   isConsentClickTimeUnavailableV3,
   type ScanReportV3
 } from "../schema";
-import { reportPdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
+import { pdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
 
 export type CloudflareBrowserRenderingConfig = {
   accountId: string;
@@ -34,6 +30,8 @@ export type CloudflareBrowserRenderingConfig = {
 
 export type RenderPdfOptionsV3 = {
   cacheStore?: BlobStoreV3;
+  /** Charge this request after the initial cache miss, even when joining another caller. */
+  onCacheMiss?: () => void;
   cloudflareBrowserRendering?: CloudflareBrowserRenderingConfig;
   fetchImpl?: typeof fetch;
   /**
@@ -57,10 +55,13 @@ export type RenderPdfResultV3 = {
  * `ScanReportV3` suitable for Cloudflare Browser Rendering or browser print.
  */
 export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
-  const report = toPublicScanReportV3(rawReport);
+  return printHtml(snapshotRedactedReportV3(rawReport));
+}
+
+function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedReportV3>): string {
+  const report = toPublicScanReportV3(JSON.parse(canonical) as ScanReportV3, "display");
   const arm = report.leadArm;
   const s = arm.summary;
-  const digest = reportV3Digest(rawReport);
   const computedHighlights = report.highlights;
   const comparison = describeVisitComparisonsV3(report);
   const partialNetwork = comparison.baseline.partial || arm.loadOutcome === "timeout";
@@ -240,14 +241,35 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
 
   <footer>
     Site Behavior Lab v3 (${esc(report.provenance.scannerVersion)}, commit ${esc(report.provenance.buildCommit)}).
-    Canonical SHA-256: ${esc(digest)}.
+    Redacted source report. Canonical SHA-256: ${esc(digest)}.
     The report omits cookie values, storage values and URL query strings.
   </footer>
 </body>
 </html>`;
 }
 
-const inFlightPdfRenders = new Map<string, Promise<RenderPdfResultV3>>();
+type PdfFlight = {
+  users: number;
+  lookup?: Promise<Uint8Array | null>;
+  retry?: Promise<Uint8Array | null>;
+  render?: Promise<RenderPdfResultV3>;
+};
+
+// A permanent cache fill must never use another store's lookup or join a
+// transient render. Entries live only for the duration of the shared work.
+const cachedFlights = new WeakMap<BlobStoreV3, Map<string, PdfFlight>>();
+const transientFlights = new Map<string, PdfFlight>();
+
+function pdfFlights(store?: BlobStoreV3): Map<string, PdfFlight> {
+  if (!store) return transientFlights;
+  let flights = cachedFlights.get(store);
+  if (!flights) {
+    flights = new Map();
+    cachedFlights.set(store, flights);
+  }
+  return flights;
+}
+
 const PDF_RENDER_TIMEOUT_MS = 30_000;
 
 function isValidPdfBytes(bytes: Uint8Array): boolean {
@@ -261,108 +283,142 @@ function isValidPdfBytes(bytes: Uint8Array): boolean {
   );
 }
 
-/**
- * Render (or retrieve cached) PDF bytes for a `ScanReportV3`.
- * Order of execution:
- *  1. R2 cache (`v3/pdfs/{reportId}.pdf`) -> instant O(1) hit
- *  2. Single-flight deduplication across concurrent requests for the same reportId
- *  3. Cloudflare Browser Rendering `/browser-rendering/pdf` REST API -> offloads Chromium off container
- *  4. Optional `localHtmlToPdf` fallback for standalone self-hosting
- */
+/** Retrieve a cached PDF or join a render for exactly the same report bytes. */
 export async function renderReportV3Pdf(
-  report: ScanReportV3,
+  input: ScanReportV3,
   options: RenderPdfOptionsV3 = {}
 ): Promise<RenderPdfResultV3> {
-  const cacheKey = reportPdfBlobKeyV3(report);
+  const { cacheStore, onCacheMiss, signal } = options;
+  if (signal?.aborted) throw new Error("PDF render aborted by caller.");
+  if (!cacheStore) onCacheMiss?.();
 
-  if (options.cacheStore) {
-    const cached = await options.cacheStore.getBinary(cacheKey);
-    if (cached && isValidPdfBytes(cached)) {
-      return { pdf: cached, source: "r2-cache" };
+  // Keep the immutable JSON already produced by hashing. Only a caller that
+  // starts a render needs to parse it, even if the input changes during I/O.
+  const snapshot = snapshotRedactedReportV3(input);
+  const cacheKey = pdfBlobKeyV3(input.reportId, undefined, undefined, snapshot.digest);
+  const flights = pdfFlights(cacheStore);
+  const flight: PdfFlight = flights.get(cacheKey) ?? { users: 0 };
+  flights.set(cacheKey, flight);
+  flight.users++;
+  const release = () => {
+    if (--flight.users === 0) flights.delete(cacheKey);
+  };
+  try {
+    if (cacheStore) {
+      // Every reader observes the same result, including a delayed miss.
+      // An independent recheck could outlive the render and start it again.
+      const read = () => {
+        // A replacement caller may arrive after the last waiter leaves.
+        // Keep the pending read joinable, bounded even for a stalled store.
+        flight.users++;
+        const pending = waitForPdfTask(
+          Promise.resolve().then(() => cacheStore.getBinary(cacheKey)),
+          AbortSignal.timeout(60_000)
+        );
+        void pending.then(release, release);
+        return pending;
+      };
+      flight.lookup ??= read();
+      let cached: Uint8Array | null | undefined;
+      try {
+        cached = await waitForPdfTask(flight.lookup, signal);
+      } catch (error) {
+        if (!onCacheMiss || signal?.aborted) throw error;
+      }
+      if (cached && isValidPdfBytes(cached)) return { pdf: cached, source: "r2-cache" };
+      onCacheMiss?.();
+      if (signal?.aborted) throw new Error("PDF render aborted by caller.");
+      // The route retries a failed read or invalid bytes once after charging
+      // this caller. A second failure must propagate before any write.
+      if (cached !== null) {
+        flight.retry ??= read();
+        const retry = await waitForPdfTask(flight.retry, signal);
+        if (retry && isValidPdfBytes(retry)) return { pdf: retry, source: "r2-cache" };
+      }
     }
+    if (signal?.aborted) throw new Error("PDF render aborted by caller.");
+    if (!flight.render) {
+      const html = printHtml(snapshot);
+      // The fill owns a reference too, even after all callers disconnect.
+      flight.users++;
+      const renderOptions = { ...options, cacheStore };
+      flight.render = Promise.resolve().then(() => renderPdf(html, cacheKey, renderOptions));
+      void flight.render.then(release, release);
+    }
+    return waitForPdfTask(flight.render, signal);
+  } finally {
+    release();
   }
-
-  const inflight = inFlightPdfRenders.get(cacheKey);
-  if (inflight) return waitForSharedPdfRender(inflight, options.signal);
-  if (options.signal?.aborted) throw new Error("PDF render aborted by caller.");
-
-  const task = (async (): Promise<RenderPdfResultV3> => {
-    const html = renderReportV3PrintHtml(report);
-
-    if (options.cloudflareBrowserRendering) {
-      const cfg = options.cloudflareBrowserRendering;
-      const base = (cfg.endpointBase ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/, "");
-      const url = `${base}/accounts/${encodeURIComponent(cfg.accountId)}/browser-rendering/pdf`;
-      const fetchFn = options.fetchImpl ?? fetch;
-
-      const resp = await fetchFn(url, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${cfg.apiToken}`,
-          "content-type": "application/json"
-        },
-        body: JSON.stringify({
-          html,
-          pdfOptions: {
-            format: "a4",
-            printBackground: true,
-            preferCSSPageSize: true
-          }
-        }),
-        signal: AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS)
-      });
-
-      if (!resp.ok) {
-        void resp.body?.cancel().catch(() => {});
-        throw new Error(`Cloudflare Browser Rendering PDF failed with HTTP ${resp.status}`);
-      }
-      const contentType = (resp.headers.get("content-type") ?? "").toLowerCase();
-      const pdf = new Uint8Array(await resp.arrayBuffer());
-      if ((contentType && !contentType.includes("application/pdf")) || !isValidPdfBytes(pdf)) {
-        throw new Error("Cloudflare Browser Rendering returned an invalid non-PDF payload");
-      }
-      if (options.cacheStore) {
-        await options.cacheStore.putBinary(cacheKey, pdf, "application/pdf").catch(() => {});
-      }
-      return { pdf, source: "cloudflare-browser-rendering" };
-    }
-
-    if (options.localHtmlToPdf) {
-      // The render runs to completion under its own deadline, so a caller
-      // that leaves neither fails the others nor loses the cache fill.
-      const deadline = options.renderDeadline?.() ?? AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS);
-      const pdf = await options.localHtmlToPdf(html, { signal: deadline });
-      if (!isValidPdfBytes(pdf)) {
-        throw new Error("Local PDF renderer returned an invalid non-PDF payload");
-      }
-      if (options.cacheStore) {
-        await options.cacheStore.putBinary(cacheKey, pdf, "application/pdf").catch(() => {});
-      }
-      return { pdf, source: "local-fallback" };
-    }
-
-    throw new Error("No PDF renderer configured (configure Cloudflare Browser Rendering or localHtmlToPdf fallback)");
-  })();
-
-  inFlightPdfRenders.set(cacheKey, task);
-  // The entry lives as long as the task, whoever is still waiting. The catch
-  // keeps a task that fails after every caller left from rejecting unhandled.
-  void task
-    .finally(() => {
-      if (inFlightPdfRenders.get(cacheKey) === task) inFlightPdfRenders.delete(cacheKey);
-    })
-    .catch(() => {});
-  return waitForSharedPdfRender(task, options.signal);
 }
 
-/** One caller's wait on a shared render: its own abort ends the wait, not the render. */
-function waitForSharedPdfRender(
-  task: Promise<RenderPdfResultV3>,
-  signal: AbortSignal | undefined
+async function renderPdf(
+  html: string,
+  cacheKey: string,
+  options: RenderPdfOptionsV3
 ): Promise<RenderPdfResultV3> {
+  if (options.cloudflareBrowserRendering) {
+    const cfg = options.cloudflareBrowserRendering;
+    const base = (cfg.endpointBase ?? "https://api.cloudflare.com/client/v4").replace(/\/+$/, "");
+    const url = `${base}/accounts/${encodeURIComponent(cfg.accountId)}/browser-rendering/pdf`;
+    const fetchFn = options.fetchImpl ?? fetch;
+
+    const resp = await fetchFn(url, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${cfg.apiToken}`,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify({
+        html,
+        pdfOptions: {
+          format: "a4",
+          printBackground: true,
+          preferCSSPageSize: true
+        }
+      }),
+      signal: AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS)
+    });
+
+    if (!resp.ok) {
+      void resp.body?.cancel().catch(() => {});
+      throw new Error(`Cloudflare Browser Rendering PDF failed with HTTP ${resp.status}`);
+    }
+    const contentType = (resp.headers.get("content-type") ?? "").toLowerCase();
+    const pdf = new Uint8Array(await resp.arrayBuffer());
+    if ((contentType && !contentType.includes("application/pdf")) || !isValidPdfBytes(pdf)) {
+      throw new Error("Cloudflare Browser Rendering returned an invalid non-PDF payload");
+    }
+    if (options.cacheStore) {
+      await options.cacheStore.putBinary(cacheKey, pdf, "application/pdf").catch(() => {});
+    }
+    return { pdf, source: "cloudflare-browser-rendering" };
+  }
+
+  if (options.localHtmlToPdf) {
+    // The render runs to completion under its own deadline, so a caller
+    // that leaves neither fails the others nor loses the cache fill.
+    const deadline = options.renderDeadline?.() ?? AbortSignal.timeout(PDF_RENDER_TIMEOUT_MS);
+    const pdf = await options.localHtmlToPdf(html, { signal: deadline });
+    if (!isValidPdfBytes(pdf)) {
+      throw new Error("Local PDF renderer returned an invalid non-PDF payload");
+    }
+    if (options.cacheStore) {
+      await options.cacheStore.putBinary(cacheKey, pdf, "application/pdf").catch(() => {});
+    }
+    return { pdf, source: "local-fallback" };
+  }
+
+  throw new Error("No PDF renderer configured (configure Cloudflare Browser Rendering or localHtmlToPdf fallback)");
+}
+
+/** An abort ends only this caller's wait for a shared lookup or render. */
+function waitForPdfTask<T>(
+  task: Promise<T>,
+  signal: AbortSignal | undefined
+): Promise<T> {
   if (!signal) return task;
   if (signal.aborted) return Promise.reject(new Error("PDF render aborted by caller."));
-  return new Promise<RenderPdfResultV3>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(new Error("PDF render aborted by caller."));
     signal.addEventListener("abort", onAbort, { once: true });
     task.then(

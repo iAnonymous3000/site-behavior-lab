@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { makeLegacyStoredReportV3, makeSyntheticArmV3 } from "./v3-test-fixtures";
 import { renderTsxComponent } from "./v3-test-render";
-import { formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
+import { evaluateFailOnRulesV3, formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
+import { reportToSarifV3 } from "./v3/cli/sarif";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { redactScanReportV3 } from "./v3/redaction";
+import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { canCompareArmsV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
 
@@ -27,6 +29,85 @@ function assertWithheld(report: ScanReportV3, reason: string) {
   assert.deepEqual(markdownRows, []);
   assert.deepEqual(pdfRows, []);
 }
+
+test("a requested scroll needs one clean completion in each visit across all report readers", () => {
+  for (const side of ["lead", "variant"]) {
+    for (const outcome of ["missing", "duplicate", "partial", "failed", "skipped", "contradictory"] as const) {
+      const report = makeLegacyStoredReportV3();
+      const arm = side === "lead" ? report.leadArm : report.comparisonArms[0];
+      const scroll = arm.phases.find((phase) => phase.name === "scroll-interaction")!;
+      if (outcome === "missing") arm.phases = arm.phases.filter((phase) => phase !== scroll);
+      else if (outcome === "duplicate") arm.phases.push({ ...scroll });
+      else if (outcome === "contradictory") scroll.reason = "scroll-timeout";
+      else scroll.status = outcome;
+      const bytes = JSON.stringify(report);
+      assert.equal(canCompareArmsV3(report.leadArm, report.comparisonArms[0]), false);
+      assert.equal(verifyReportV3Json(bytes).ok, false);
+      assertWithheld(report, "incomplete scroll check");
+      const projected = toPublicScanReportV3(report);
+      assert.deepEqual(projected.comparisons, []);
+      assert.equal(projected.highlights.some(h => h.id === "incomplete-scroll"), side === "lead");
+      assert.deepEqual(toPublicScanReportV3(projected), projected);
+      assert.equal(JSON.stringify(report), bytes);
+    }
+  }
+  const disabled = makeLegacyStoredReportV3();
+  for (const arm of [disabled.leadArm, ...disabled.comparisonArms]) {
+    arm.conditions.scrollCheck = false;
+    arm.phases.find(p => p.name === "scroll-interaction")!.status = "skipped";
+  }
+  assert.equal(toPublicScanReportV3(disabled).comparisons.length, 1);
+});
+
+test("an incomplete scroll blocks temporal claims and clean gate results without hiding observed violations", () => {
+  const before = makeLegacyStoredReportV3();
+  const after = structuredClone(before);
+  after.reportId = "20261212-1234567890abcdef1234567890abcdef";
+  after.scannedAt = "2026-12-12T12:00:00.000Z";
+  after.leadArm.phases.find(p => p.name === "scroll-interaction")!.status = "partial";
+  const diff = diffScanReportsV3(before, after);
+  assert.equal(diff.comparability.status, "insufficient-evidence");
+  for (const family of Object.values(diff.comparability.families)) {
+    assert.equal(family.status, "insufficient-evidence");
+    assert.match(family.reasons.join(" "), /scroll check did not finish/);
+  }
+  assert.deepEqual(diff.regressions, []);
+  const rules = evaluateFailOnRulesV3(after, diff, ["third-parties>100", "third-parties>0", "regressions"]);
+  assert.deepEqual(rules.map(rule => rule.kind), ["insufficient-evidence", "policy-violation", "insufficient-evidence"]);
+  const warning = reportToSarifV3(after).runs[0].results.find(r => r.ruleId === "SBL-INCOMPLETE-SCAN");
+  assert.match(warning!.message.text, /scroll check did not finish/);
+  assert.doesNotMatch(warning!.message.text, /network capture/);
+});
+
+test("public views suppress ambiguous historical network counts without mutating stored evidence", () => {
+  const report = makeLegacyStoredReportV3();
+  report.provenance.scannerVersion = "sbl-v3.5.0";
+  for (const reason of ["proxy-capture-limit-reached", "proxy-upstream-failure",
+    "proxy-non-public-target-blocked", "request-cap-reached", "worker-requests-unobserved"]) {
+    for (const arm of [report.leadArm, ...report.comparisonArms]) {
+      arm.probes.network = { status: "partial", reason, omittedCount: 72 };
+    }
+    report.highlights = [{ id: "partial-capture", severity: "info", category: "third-parties",
+      title: "Partial capture", detail: "72 records omitted" }];
+    const bytes = JSON.stringify(report);
+    const download = toPublicScanReportV3(report);
+    assert.equal(download.leadArm.probes.network.omittedCount, 72);
+    const projected = toPublicScanReportV3(download, "display");
+    for (const arm of [projected.leadArm, ...projected.comparisonArms]) {
+      assert.deepEqual(arm.probes.network, { status: "partial", reason });
+    }
+    assert.deepEqual(projected.comparisons, []);
+    assert.deepEqual(toPublicScanReportV3(projected), projected);
+    for (const text of [
+      JSON.stringify(projected.highlights), renderReportV3PrintHtml(report), formatReportMarkdownV3(report),
+      renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report })
+    ]) assert.doesNotMatch(text, /72 (?:record|omitted)/);
+    assert.equal(JSON.stringify(report), bytes);
+  }
+  const current = makeLegacyStoredReportV3();
+  current.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 7 };
+  assert.equal(toPublicScanReportV3(current).leadArm.probes.network.omittedCount, 7);
+});
 
 test("a stored delta must identify one unambiguous pair with the report's lead arm", () => {
   const report = makeLegacyStoredReportV3();

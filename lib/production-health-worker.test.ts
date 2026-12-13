@@ -86,6 +86,33 @@ test("an unacknowledged observer heartbeat times out, even with a stalled respon
   }
 });
 
+test("a dropped heartbeat can recover on a fresh tick while service checks still fail", async () => {
+  const interval = 15 * 60_000;
+  const start = Date.parse("2026-12-12T12:04:00Z");
+  const failures = channels.slice(0, 4).map(name => url(name, "/fail")).sort();
+  for (const [index, mode] of ["drop", "late-read", "late-receipt", "recover"].entries()) {
+    const scheduled = start + index * interval;
+    let now = mode.startsWith("late-") ? scheduled + 5 * 60_000 - 1 : scheduled;
+    const posts: string[] = [];
+    const fetcher = (destination: string, init: RequestInit) => {
+      if (init.method === "GET") {
+        if (mode === "late-read") now += 2;
+        return new Response(null, { status: 503 });
+      }
+      posts.push(destination);
+      if (mode === "late-receipt") now += 2;
+      if (mode === "drop" && destination === url("HC_OBSERVER")) throw new Error(marker);
+      return new Response("OK");
+    };
+    const run = observe(scheduled, bindings, { fetcher, clock: () => now });
+    if (mode === "recover") await run;
+    else await assert.rejects(run, mode === "drop" ? /not all acknowledged/ : /outside/);
+    // Expiry during a check or receipt must leave the missed heartbeat visible.
+    if (mode === "drop" || mode === "recover") assert.equal(posts.pop(), url("HC_OBSERVER"));
+    assert.deepEqual(posts.sort(), mode === "late-read" ? [] : failures);
+  }
+});
+
 function fixture() {
   const now = Date.now();
   const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();

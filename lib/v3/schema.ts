@@ -335,6 +335,18 @@ export function isPreV34ScannerVersionV3(scannerVersion: string | undefined | nu
   return isScannerVersionBeforeV3(scannerVersion, 4);
 }
 
+/** Earlier scanners could add shared proxy losses even to an existing visit-local count. */
+export function isPreV36ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 6);
+}
+
+/** A clean network trace alone does not establish that the planned interaction ran. */
+export function hasIncompleteScrollV3(arm: Pick<ScanArmV3, "conditions" | "phases">): boolean {
+  if (!arm.conditions.scrollCheck) return false;
+  const phases = arm.phases.filter((phase) => phase.name === "scroll-interaction");
+  return phases.length !== 1 || phases[0].status !== "completed" || phases[0].reason !== undefined;
+}
+
 /**
  * True when the typing test (its coverage, results and phase record) is
  * withheld for a report from this scanner version. The rule for when the
@@ -383,6 +395,8 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "worker-fingerprinting-unobserved": "one or more background workers could not be inspected for fingerprinting",
   "worker-channel-unavailable": "the scanner could not watch background workers for the whole visit, so worker activity may be missing",
   "arm-deadline-exceeded": "the visit reached its time limit before finishing",
+  "scroll-timeout": "the scroll check timed out",
+  "scroll-error": "the scroll check stopped with an error",
   "input-readback-failed": "typed test values did not remain in the form field",
   "input-frame-unchecked": "one or more frames of the page could not be checked for input fields",
   "no-eligible-input-fields": "no eligible input fields were found on this page",
@@ -398,6 +412,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "storage-cap-reached": "the per-visit storage recording limit was reached",
   "storage-read-failed": "one or more browser storage families could not be read",
   "proxy-capture-limit-reached": "the network proxy reached its capture limit",
+  "proxy-invalid-upstream-response": "the network proxy could not forward a malformed response",
   "proxy-upstream-failure": "the network proxy hit an upstream connection failure",
   "proxy-non-public-target-blocked": "a non-public address target was blocked",
   "consent-probe-error": "the consent check stopped with an error",

@@ -27,7 +27,7 @@ import { evaluateFailOnRulesV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { rootInitiatorDomainV3 } from "./v3/dev-mode";
-import { renderHtmlToPdfLocallyV3, renderReportV3Pdf } from "./v3/pdf/browser-rendering-pdf";
+import { renderHtmlToPdfLocallyV3, renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { decodeBeaconRequestV3, parseGoogleConsentMode, summarizeBeaconEventsV3 } from "./v3/probes/beacons";
 import { CMP_RULES_V3 } from "./v3/probes/consent-probe";
 import { analyzeFingerprintTelemetryV3 } from "./v3/probes/fingerprint-probe";
@@ -406,6 +406,198 @@ function localPdfOptions(
 
 const JOINED_PDF_BYTES = new Uint8Array(Buffer.from("%PDF-1.7\n%joined\n"));
 
+test("PDF route reads once per uncontended cache lookup and meters only misses", async () => {
+  const report = makeSyntheticReportV3();
+  const expectedKey = reportPdfBlobKeyV3(report);
+  const expectedHtml = renderReportV3PrintHtml(report);
+  const store = memoryPdfStore();
+  let reads = 0, charges = 0, renders = 0;
+  store.getBinary = async (key) => {
+    assert.equal(key, expectedKey);
+    reads++;
+    return store.binaries.get(key) ?? null;
+  };
+  const route = loadTsxModule<{
+    GET(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response>;
+  }>("app/api/v3/reports/[id]/pdf/route.ts", {
+    "@/lib/v3/runtime/store-context": {
+      getV3RuntimeContext: async () => ({ blobStore: store }),
+      loadServableReportV3: async () => ({ report, visibility: "corpus", expiresAt: null }),
+      reportResponseCacheControlV3: () => "public, max-age=3600"
+    },
+    "@/lib/scan-limits": {
+      clientKeyFromRequest: () => "local",
+      assertReportReadRateLimit() {},
+      assertReportPdfRateLimit() { charges++; }
+    },
+    "@/lib/v3/pdf/browser-rendering-pdf": {
+      renderReportV3Pdf,
+      renderHtmlToPdfLocallyV3: async (html: string) => {
+        assert.equal(html, expectedHtml);
+        renders++;
+        return JOINED_PDF_BYTES;
+      }
+    },
+    "../../../../cors": { withScanCors: (_request: Request, response: Response) => response }
+  });
+  const get = () => route.GET(new Request("https://local.invalid/pdf"), { params: Promise.resolve({ id: report.reportId }) });
+  assert.equal((await get()).headers.get("x-sbl-pdf-source"), "local-fallback");
+  assert.deepEqual({ reads, charges, renders }, { reads: 1, charges: 1, renders: 1 });
+  assert.deepEqual(store.binaries.get(expectedKey), JOINED_PDF_BYTES);
+  assert.equal((await get()).headers.get("x-sbl-pdf-source"), "r2-cache");
+  assert.deepEqual({ reads, charges, renders }, { reads: 2, charges: 1, renders: 1 });
+});
+
+test("PDF key and print body use the same snapshot when the caller changes a report during lookup", async () => {
+  const report = makeSyntheticReportV3();
+  const key = reportPdfBlobKeyV3(report);
+  const html = renderReportV3PrintHtml(report);
+  const store = memoryPdfStore();
+  store.getBinary = async () => {
+    report.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 4 };
+    return null;
+  };
+  await renderReportV3Pdf(report, localPdfOptions(store, async (body) => {
+    assert.equal(body, html);
+    return JOINED_PDF_BYTES;
+  }));
+  assert.notEqual(reportPdfBlobKeyV3(report), key);
+  assert.deepEqual([...store.binaries.keys()], [key]);
+});
+
+test("PDF callers share one delayed miss through the cache fill and pay their own quota", async () => {
+  const report = makeSyntheticReportV3();
+  const store = memoryPdfStore();
+  const delayedMiss = Promise.withResolvers<void>();
+  const delayedWrite = Promise.withResolvers<void>();
+  let reads = 0, charges = 0, renders = 0, writes = 0;
+  store.getBinary = async (key) => {
+    reads++;
+    const snapshot = store.binaries.get(key) ?? null;
+    await delayedMiss.promise;
+    return snapshot;
+  };
+  store.putBinary = async (key, bytes) => {
+    writes++;
+    await delayedWrite.promise;
+    store.binaries.set(key, bytes);
+  };
+  const render = (signal?: AbortSignal) => renderReportV3Pdf(report, {
+    cacheStore: store,
+    signal,
+    onCacheMiss: () => { charges++; },
+    localHtmlToPdf: async () => { renders++; return JOINED_PDF_BYTES; }
+  });
+  const controller = new AbortController();
+  const abandoned = render(controller.signal);
+  const first = render();
+  const second = render();
+  const denied = renderReportV3Pdf(report, { cacheStore: store, onCacheMiss: () => { throw new Error("over quota"); } });
+  await settleTicks();
+  assert.equal(reads, 1);
+  controller.abort();
+  await assert.rejects(abandoned, /aborted/);
+  delayedMiss.resolve();
+  await assert.rejects(denied, /over quota/);
+  await settleTicks();
+  assert.equal(writes, 1);
+  const duringFill = render();
+  await settleTicks();
+  delayedWrite.resolve();
+  for (const result of await Promise.all([first, second, duringFill])) assert.deepEqual(result.pdf, JOINED_PDF_BYTES);
+  assert.deepEqual({ reads, charges, renders, writes }, { reads: 1, charges: 3, renders: 1, writes: 1 });
+  assert.equal((await render()).source, "r2-cache");
+  assert.deepEqual({ reads, charges }, { reads: 2, charges: 3 });
+});
+
+test("a PDF caller can rejoin a pending lookup or retry after all prior callers disconnect", async () => {
+  const report = makeSyntheticReportV3();
+  for (const attempt of [1, 2]) {
+    const store = memoryPdfStore();
+    const delayed = Promise.withResolvers<void>();
+    let reads = 0;
+    store.getBinary = async () => {
+      if (++reads < attempt) return new Uint8Array([0]);
+      await delayed.promise;
+      return JOINED_PDF_BYTES;
+    };
+    const controller = new AbortController();
+    const first = renderReportV3Pdf(report, { cacheStore: store, signal: controller.signal });
+    await settleTicks();
+    assert.equal(reads, attempt);
+    controller.abort();
+    await assert.rejects(first, /aborted/);
+    const replacement = renderReportV3Pdf(report, { cacheStore: store });
+    delayed.resolve();
+    assert.equal((await replacement).source, "r2-cache");
+    assert.equal(reads, attempt);
+  }
+});
+
+test("a delayed PDF cache retry cannot outlive a competing fill and trigger a second render", async () => {
+  const report = makeSyntheticReportV3();
+  const store = memoryPdfStore();
+  const retry = Promise.withResolvers<void>();
+  let reads = 0, renders = 0;
+  store.getBinary = async () => {
+    if (++reads === 1) return new Uint8Array([0]);
+    if (reads === 2) await retry.promise;
+    return null;
+  };
+  const render = () => renderReportV3Pdf(report, {
+    cacheStore: store,
+    localHtmlToPdf: async () => { renders++; return JOINED_PDF_BYTES; }
+  });
+  const first = render();
+  await settleTicks();
+  assert.equal(reads, 2, "the retry is still waiting with a miss");
+  const second = render();
+  await settleTicks();
+  assert.equal(renders, 0, "the second caller joins the pending retry");
+  retry.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual({ reads, renders }, { reads: 2, renders: 1 });
+});
+
+test("PDF fills never cross cache stores or join a transient render", async () => {
+  const report = makeSyntheticReportV3();
+  const a = memoryPdfStore();
+  const b = memoryPdfStore();
+  const results = await Promise.all([a, b, undefined].map((cacheStore, i) => renderReportV3Pdf(report, {
+    cacheStore,
+    localHtmlToPdf: async () => Buffer.from(`%PDF-${i}`)
+  })));
+  assert.deepEqual(results.map(({ pdf }) => Buffer.from(pdf).toString()), ["%PDF-0", "%PDF-1", "%PDF-2"]);
+  const key = reportPdfBlobKeyV3(report);
+  assert.deepEqual(a.binaries.get(key), results[0].pdf);
+  assert.deepEqual(b.binaries.get(key), results[1].pdf);
+});
+
+test("PDF render quota and second cache read failures prevent a blind cache fill", async () => {
+  const report = makeSyntheticReportV3();
+  const store = memoryPdfStore();
+  let reads = 0, charges = 0;
+  store.getBinary = async () => {
+    if (++reads === 2) return JOINED_PDF_BYTES;
+    throw new Error("cache unavailable");
+  };
+  const options = {
+    cacheStore: store,
+    onCacheMiss: () => { charges++; },
+    localHtmlToPdf: async () => assert.fail("unexpected render")
+  };
+  assert.equal((await renderReportV3Pdf(report, options)).source, "r2-cache");
+  assert.deepEqual({ reads, charges }, { reads: 2, charges: 1 });
+  await assert.rejects(renderReportV3Pdf(report, options), /cache unavailable/);
+  assert.deepEqual({ reads, charges }, { reads: 4, charges: 2 });
+  await assert.rejects(renderReportV3Pdf(report, {
+    ...options,
+    onCacheMiss: () => { throw new Error("quota exhausted"); }
+  }), /quota exhausted/);
+  assert.equal(reads, 5);
+  assert.equal(store.binaries.size, 0);
+});
+
 test("H2 single-flight: a joiner gets the PDF when the first caller disconnects, and the render runs once", async () => {
   const rep = minimalReport(`20261207-${"1".repeat(32)}`, "pdf-join-a.example");
   const store = memoryPdfStore();
@@ -653,6 +845,7 @@ test("H6/M1/M7/L1: CLI policy gates fail closed, SARIF has partialFingerprints, 
   assert.match(errOut, /Invalid --device/);
 
   // SARIF excludes document-cookie-writes and includes partialFingerprints + region
+  rep.leadArm.conditions.scrollCheck = false;
   rep.leadArm.fingerprinting.push(
     { kind: "document-cookie-writes", count: 5, realms: ["main"], apis: ["document.cookie.write"], scriptDomains: [], evidence: {} },
     { kind: "canvas", count: 2, realms: ["main"], apis: ["canvas.toDataURL"], scriptDomains: [], evidence: {} }
