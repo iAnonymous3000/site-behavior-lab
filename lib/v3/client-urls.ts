@@ -61,6 +61,21 @@ export function resolveV3StaticPageUrl(path: string, basePath = ""): string {
   return `${prefix}${normalizedPath}`;
 }
 
+/** Published examples ship as JSON even on an offline static export. */
+export function publishedReportLink(reportId: string, config: V3ClientLocationConfig): {
+  href: string;
+  jsonOnly: boolean;
+} {
+  const path = `/v3/reports/${encodeURIComponent(reportId)}`;
+  const jsonOnly = config.staticExport && !normalizeBase(config.scanApiBase);
+  return {
+    href: jsonOnly
+      ? resolveV3StaticPageUrl(`${path}.json`, config.basePath)
+      : resolveV3DynamicPageUrl(path, config),
+    jsonOnly
+  };
+}
+
 /** Build fetch headers for `POST /api/v3/scan`, forwarding Turnstile & access tokens when present. */
 export function buildV3ScanHeaders(options: {
   turnstileToken?: string;

@@ -1,14 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createElement } from "react";
+import { publishedReportCorrections } from "./published-report-corrections";
 import { siteHistoryLookCloserHrefFrom } from "./report-site-history";
 import { reportActivation } from "./report-trust";
 import { makePublicSingleReportV2R2 } from "./scan-report-v2-r2-fixtures";
 import { viewFromV2 } from "./scan-report-views";
 import { sitePagesBasePath } from "./site-url";
+import { renderTsxComponent } from "./v3-test-render";
 
 const ID = "20260721-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER = "20260722-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const THIRD = "20260723-cccccccccccccccccccccccccccccccc";
+
+test("only a public, attributable archive report can offer a newer visit", () => {
+  const report = makePublicSingleReportV2R2();
+  const href = `/v3/reports/${OTHER}`;
+  const render = (permanent: boolean) => renderTsxComponent("app/_components/report-page-context.tsx", "ReportPageContext", {
+    corrections: publishedReportCorrections(ID),
+    id: ID,
+    identity: "Archived visit",
+    newerReport: createElement("a", { href }, "Newer visit"),
+    permanent,
+    reportUrl: `https://example.org/reports/${ID}/`,
+    view: viewFromV2(report, 2)
+  });
+  assert.equal(render(true).includes(href), true);
+  assert.equal(render(false).includes(href), false);
+  report.run.subject.requested = { ...report.run.subject.requested, origin: "https://{label}.example.com" };
+  assert.equal(render(true).includes(href), false);
+});
 
 test("the cookie card's history view opens a site history that lists this report and another", () => {
   const view = viewFromV2(makePublicSingleReportV2R2(), 2);

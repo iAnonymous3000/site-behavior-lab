@@ -4,7 +4,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import playwrightPackage from "playwright/package.json" with { type: "json" };
 import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
-import { assertV3ReportAcceptance, pdfText } from "./v3-report-acceptance.mjs";
+import { assertV3PdfContrast, assertV3ReportAcceptance, pdfText } from "./v3-report-acceptance.mjs";
 import {
   readResponseBytesWithinLimit,
   readResponseJsonWithinLimit,
@@ -359,7 +359,7 @@ async function uiChecks() {
       (request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/v3/scan"
     );
     await page.fill("#url", "https://example.com");
-    await page.getByRole("button", { name: "Scan", exact: true }).click();
+    await page.getByRole("button", { name: /^(Check now|Scan)$/ }).click();
     const loadingState = page.locator(".loading-state");
     await loadingState.waitFor({ state: "visible", timeout: 5_000 });
     const loadingSemantics = await loadingState.evaluate((element) => ({
@@ -377,10 +377,11 @@ async function uiChecks() {
     await expectText(page.locator('[data-report-v3="true"]'), "example.com");
     await page.getByRole("button", { name: /Visit Scope & Provenance/i }).click();
     await expectText(page.locator('[data-report-v3="true"]'), `Playwright: ${playwrightPackage.version}`);
+    await assertV3PdfContrast(page, "embedded");
     pass("desktop UI renders live v3 scan report");
 
     await page.getByRole("button", { name: "GPC diff" }).click();
-    await page.getByRole("button", { name: "Compare" }).click();
+    await page.getByRole("button", { name: /^(Compare now|Compare)$/ }).click();
     await waitForV3ReportOrError(page, 90_000);
     await expectText(page.locator("#report"), "Visit comparisons");
     await expectText(page.locator("#report"), "Global Privacy Control (Sec-GPC: 1)");
@@ -417,6 +418,7 @@ async function uiChecks() {
     await page.waitForSelector('[data-report-v3="true"]', { timeout: 30_000 });
     await expectText(page.locator('[data-report-v3="true"]'), "example.com");
     await expectText(page.locator("main"), "Global Privacy Control (Sec-GPC: 1)");
+    await assertV3PdfContrast(page, "permalink");
     pass("v3 share permalink renders saved comparison report");
 
     const reportId = shareHref.replace(/^\/v3\/reports\//, "").replace(/\/.*$/, "");
@@ -466,7 +468,7 @@ async function uiChecks() {
     pass("mobile home layout fits viewport");
 
     await page.fill("#url", "https://example.com");
-    await page.getByRole("button", { name: "Scan", exact: true }).click();
+    await page.getByRole("button", { name: /^(Check now|Scan)$/ }).click();
     await waitForV3ReportOrError(page, 60_000);
     const reportOverflow = await hasHorizontalOverflow(page);
     if (reportOverflow) fail("mobile v3 report has page-level horizontal overflow");

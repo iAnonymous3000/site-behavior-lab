@@ -26,7 +26,7 @@ import { displayHost } from "./text-format";
  * same visit.
  *
  * Which report is the record is not decided here: the caller passes the
- * report the homepage's "Open latest report" link already opens
+ * report the homepage's "Open archived report" link already opens
  * (lib/homepage-discovery.ts).
  */
 

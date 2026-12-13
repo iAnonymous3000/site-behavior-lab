@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
+import reportStyles from "./ReportViewV3.module.css";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
 import { redactUrlV3 } from "@/lib/v3/redaction";
 import {
@@ -43,12 +44,53 @@ import {
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
   type ProbeCoverageV3,
+  type ReportHighlightV3,
   type ScanArmV3,
   type ScanPhaseName,
   type ScanReportV3
 } from "@/lib/v3/schema";
 
 type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "policy";
+
+// Use the same findings as the print view. Lead with a recording failure or
+// coverage limit before an observation, even on reports with older findings.
+function visitFindings(arm: ScanArmV3, highlights: readonly ReportHighlightV3[]) {
+  const network = arm.probes.network;
+  const incomplete = network.status === "complete" && Boolean(network.omittedCount || network.reason);
+  const skipped = network.status === "skipped";
+  const visible = highlights.filter(({ id }) => {
+    if (skipped) return ["older-scanner-withheld", "visit-incomplete", "shields-unavailable"].includes(id);
+    return !incomplete || (id !== "minimal-footprint" && id !== "third-party-footprint");
+  }).map((item) => {
+    // A policy lookup checks names. Two services can share a parent company.
+    if (item.id !== "policy-unmentioned-entities" || !arm.policy?.unmentionedEntities.length) return item;
+    const count = arm.policy.unmentionedEntities.length;
+    return {
+      ...item,
+      title: `The scanner did not find ${count} observed tracking ${count === 1 ? "name" : "names"} in the policy page it read.`,
+      detail: `${item.detail} The policy may use a different name or describe a category of services.`
+    };
+  });
+  const failure = visible.find(({ id }) =>
+    id === "visit-incomplete" || id === "shields-unavailable" || id === "network-unavailable"
+  );
+  if (!failure && (skipped || incomplete)) {
+    return {
+      title: skipped ? "The network check did not run." : "The request record is incomplete.",
+      detail: skipped
+        ? "This visit cannot tell us which other sites the page contacted."
+        : "The request counts are lower bounds. Other connections may have gone unrecorded.",
+      remaining: visible
+    };
+  }
+  const lead = failure ?? visible.find(({ id }) => id !== "older-scanner-withheld") ?? visible[0];
+  return {
+    title: lead?.title ?? "This visit produced no summary finding.",
+    detail: lead?.detail ?? "Check which measurements were available before interpreting the evidence.",
+    explainContacts: lead?.id === "third-party-footprint",
+    remaining: visible.filter((item) => item !== lead)
+  };
+}
 
 export function ReportViewV3({
   report: rawReport,
@@ -106,7 +148,6 @@ export function ReportViewV3({
   const showCookieCounts = activeVisit.showCounts &&
     (activeArm.probes.cookies.status === "complete" || activeArm.probes.cookies.status === "partial");
   const activePartialCookies = activeArm.probes.cookies.status === "partial" || activeArm.loadOutcome === "timeout";
-  const activePartialStorage = activeArm.probes.storage.status === "partial" || activeArm.loadOutcome === "timeout";
   const activeConsentComplete =
     activeArm.loadOutcome === "ok" && activeArm.probes.consent.status === "complete";
   // A late arm deadline marks a consent check that ran as partial, so the
@@ -129,12 +170,20 @@ export function ReportViewV3({
     report.leadArm.probes.cookies.status === "partial" || report.leadArm.loadOutcome === "timeout";
 
   const phaseTimeline = useMemo(() => buildPhaseTimelineV3(activeArm), [activeArm]);
-  const causalityRoots = useMemo(() => buildInitiatorCausalityTreeV3(activeArm), [activeArm]);
+  const causalityRoots = useMemo(
+    () => activeVisit.showCounts ? buildInitiatorCausalityTreeV3(activeArm) : [],
+    [activeArm, activeVisit.showCounts]
+  );
   const devRules = useMemo(() => buildDeveloperRuleBreakdownV3(activeArm), [activeArm]);
   const computedHighlights = useMemo(
-    () => buildReportHighlightsV3(activeArm, report.canonicalDomain),
-    [activeArm, report.canonicalDomain]
+    () => activeArmIndex === 0 ? report.highlights : buildReportHighlightsV3(activeArm, report.canonicalDomain),
+    [activeArmIndex, activeArm, report]
   );
+  const findings = visitFindings(activeArm, computedHighlights);
+  const typingCount = formatArmProbeCountV3(activeArm, "keystrokes", s.keystrokeLeaksCount, {
+    notRunLabel: "Not tested",
+    forceNotRun: activeArm.keystrokes.fieldsTyped === 0
+  });
   const activeCnameCloaks = useMemo(
     () =>
       filterTrackingCnameCloaksV3(
@@ -143,6 +192,15 @@ export function ReportViewV3({
       ),
     [activeArm.cnameCloaks, activeArm.finalUrl, report.canonicalDomain]
   );
+  const cookiesCount = formatArmProbeCountV3(activeArm, "cookies", activeArm.cookies.length);
+  const storageCount = formatArmProbeCountV3(activeArm, "storage", activeArm.storage.length);
+  const evidenceTabs: [EvidenceTab, string][] = [
+    ["requests", `Requests (${formatArmProbeCountV3(activeArm, "network", activeArm.network.length)})`],
+    ["beacons", `Analytics beacons (${formatArmProbeCountV3(activeArm, "beacons", activeArm.beacons.length)})`],
+    ["cookies", `Cookies (${cookiesCount}) & storage (${storageCount})`],
+    ["privacy-signals", "Consent, typing and privacy checks"],
+    ["policy", "Privacy policy"]
+  ];
   const probeStats = useMemo(() => {
     const entries = Object.entries(activeArm.probes).filter(
       (entry): entry is [string, ProbeCoverageV3] => Boolean(entry[1])
@@ -178,6 +236,16 @@ export function ReportViewV3({
   const totalPages = Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE));
   const currentPage = Math.min(reqPage, totalPages);
   const pageRequests = filteredRequests.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const filtersApplied = Boolean(reqQuery.trim() || reqOnly3p || reqOnlyShields || reqPhase !== "all" || reqInitiatorFilter);
+
+  function clearRequestFilters() {
+    setReqQuery("");
+    setReqOnly3p(false);
+    setReqOnlyShields(false);
+    setReqPhase("all");
+    setReqInitiatorFilter("");
+    setReqPage(1);
+  }
 
   const maxPhaseReq = Math.max(1, ...phaseTimeline.map((p) => p.totalRequests));
 
@@ -232,16 +300,37 @@ export function ReportViewV3({
 
   return (
     <>
-      {/* Layer 1: Hero & Behavior-First Actions */}
       <section className={styles.panel} data-report-v3="true">
         <div className={styles.heroHeader}>
-          <div>
+          <div className={reportStyles.overview}>
             <p className={styles.eyebrow}>Site behavior report · {comparison.summary}</p>
             {embedded ? (
               <h2 className={styles.sectionTitle}>{report.canonicalDomain}</h2>
             ) : (
               <h1 className={styles.title}>{report.canonicalDomain}</h1>
             )}
+            <div data-visit-finding="true" aria-live="polite" aria-atomic="true">
+              <h2 className={styles.subHeading}>
+                Key Observed Behaviors{allArms.length > 1 ? ` (${activeArm.label})` : ""}
+              </h2>
+              <p className={styles.lede}>{findings.title}</p>
+              <p className={styles.highlightDetail}>
+                {findings.explainContacts
+                  ? "These domains are outside the site the scanner visited. They can provide content, measure visits or serve ads."
+                  : findings.detail}
+              </p>
+              <p className={styles.subtitle}>{activeVisit.description.replace("GPC ", "Global Privacy Control ")}</p>
+            </div>
+            {findings.explainContacts && (
+              <details className={reportStyles.counts}>
+                <summary>How the scanner classified these requests</summary>
+                <p className={styles.highlightDetail}>{findings.detail}</p>
+              </details>
+            )}
+            <div className={reportStyles.jumps}>
+              {allArms.length > 1 && <a className={styles.link} href="#v3-visits">Compare visits</a>}
+              <a className={styles.link} href={`#v3-tab-${activeTab}`}>Explore the evidence</a>
+            </div>
             <p className={styles.subtitle}>
               <span className={styles.mono}>{redactUrlV3(activeArm.finalUrl)}</span> · Scanned{" "}
               {formatUtcTimestamp(report.scannedAt)} · HTTP {activeArm.httpStatus ?? "n/a"} (
@@ -268,16 +357,18 @@ export function ReportViewV3({
             >
               {devMode ? "Developer Mode: ON" : "Developer Mode"}
             </button>
-            <a
-              href={resolveV3DynamicPageUrl(`/v3/sites/${encodeURIComponent(report.canonicalDomain)}`, {
-                staticExport: STATIC_EXPORT,
-                scanApiBase: LIVE_SCAN_API_BASE,
-                basePath: STATIC_BASE_PATH
-              })}
-              className={styles.btn}
-            >
-              Site History &amp; Diff
-            </a>
+            {(!STATIC_EXPORT || LIVE_SCAN_API_BASE) && (
+              <a
+                href={resolveV3DynamicPageUrl(`/v3/sites/${encodeURIComponent(report.canonicalDomain)}`, {
+                  staticExport: STATIC_EXPORT,
+                  scanApiBase: LIVE_SCAN_API_BASE,
+                  basePath: STATIC_BASE_PATH
+                })}
+                className={styles.btn}
+              >
+                Compare past scans
+              </a>
+            )}
             {localOnly ? (
               <>
                 <button type="button" className={styles.btn} onClick={downloadLocalJson}>
@@ -370,7 +461,7 @@ export function ReportViewV3({
                 <br />
                 adblock-rust: {report.provenance.engineVersions.adblockRust}
                 <br />
-                Locale / TZ: {report.provenance.locale} / {report.provenance.timezone}
+                Locale / time zone: {report.provenance.locale} / {report.provenance.timezone}
               </div>
             </div>
             <div>
@@ -387,16 +478,14 @@ export function ReportViewV3({
             <div>
               <strong>Measurement Boundaries</strong>
               <p style={{ margin: "6px 0 0", color: "var(--a-slate)" }}>
-                {activeVisit.description}.
-                {" "}The report omits cookie values, storage values, URL query strings and typing test values.
+                The report omits cookie values, storage values, URL query strings and typing test values.
               </p>
             </div>
           </div>
         )}
       </section>
 
-      {/* Layer 1: KPI Strip */}
-      <section className={styles.kpiGrid} aria-label="Key behavioral metrics">
+      <section className={`${styles.kpiGrid} ${reportStyles.measurements}`} aria-label="Measurements for this visit">
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
             {activeArm.probes.network.status === "unavailable"
@@ -405,10 +494,10 @@ export function ReportViewV3({
                 ? "Not measured"
                 : formatCountWithCoverageV3(s.thirdPartyDomains, activePartialNet)}
           </div>
-          <div className={styles.kpiLabel}>Third-Party Domains</div>
+          <div className={styles.kpiLabel}>Third-party domains</div>
           <div className={styles.kpiSub}>
             {activeVisit.showCounts
-              ? `${formatCountWithCoverageV3(s.distinctEntities, activePartialNet)} entities · ${formatCountWithCoverageV3(s.distinctParentOrgs, activePartialNet)} parent orgs`
+              ? `${formatCountWithCoverageV3(s.distinctEntities, activePartialNet)} identified ${s.distinctEntities === 1 ? "service" : "services"} · ${formatCountWithCoverageV3(s.distinctParentOrgs, activePartialNet)} parent ${s.distinctParentOrgs === 1 ? "organization" : "organizations"}`
               : `Outcome: ${formatLoadOutcomeV3(activeArm.loadOutcome)}`}
           </div>
         </div>
@@ -419,18 +508,18 @@ export function ReportViewV3({
               : !activeVisit.showCounts
                 ? "Not measured"
                 : activeAdblockUnavailable
-                  ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`
-                  : `${formatCountWithCoverageV3(s.trackingRequests, activePartialNet)} / ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`}
+                  ? "Unavailable"
+                  : `${formatCountWithCoverageV3(s.trackingRequests, activePartialNet)} of ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`}
           </div>
-          <div className={styles.kpiLabel}>Tracking / Total Req</div>
+          <div className={styles.kpiLabel}>Requests classified as tracking</div>
           <div className={styles.kpiSub}>
             {activeArm.probes.network.status === "unavailable"
               ? "Shields matching unavailable"
               : activeAdblockUnavailable
-                ? "Shields filter lists unavailable"
+                ? `Shields filter lists unavailable.${activeVisit.showCounts ? ` Total requests: ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}.` : ""}`
                 : !activeVisit.showCounts
                   ? "Not measured"
-                  : `Shields matched: ${formatCountWithCoverageV3(s.shieldsBlockedStandard, activePartialNet)} std / ${formatCountWithCoverageV3(s.shieldsBlockedAggressive, activePartialNet)} agg`}
+                  : `Shields rule matches: ${formatCountWithCoverageV3(s.shieldsBlockedStandard, activePartialNet)} standard, ${formatCountWithCoverageV3(s.shieldsBlockedAggressive, activePartialNet)} aggressive.`}
           </div>
         </div>
         <div className={styles.kpiCard}>
@@ -441,31 +530,26 @@ export function ReportViewV3({
                 ? "Not measured"
                 : formatCountWithCoverageV3(s.cookiesTotal, activePartialCookies)}
           </div>
-          <div className={styles.kpiLabel}>
-            Cookies
-            {showCookieCounts
-              ? ` (${formatCountWithCoverageV3(s.longLivedCookies, activePartialCookies)} >30d)`
-              : ""}
-          </div>
+          <div className={styles.kpiLabel}>Cookies</div>
           <div className={styles.kpiSub}>
             {activeArm.probes.cookies.status === "unavailable"
               ? "Cookie capture unavailable"
               : !showCookieCounts
                 ? "Not measured"
-                : `${formatCountWithCoverageV3(s.thirdPartyCookies, activePartialCookies)} 3P · ${formatCountWithCoverageV3(s.partitionedCookies, activePartialCookies)} CHIPS · ${formatCountWithCoverageV3(s.storageKeysTotal, activePartialStorage)} storage keys`}
+                : `${formatCountWithCoverageV3(s.thirdPartyCookies, activePartialCookies)} third-party · ${formatCountWithCoverageV3(s.partitionedCookies, activePartialCookies)} partitioned · ${formatCountWithCoverageV3(s.longLivedCookies, activePartialCookies)} lasting over 30 days`}
           </div>
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
             {formatArmProbeCountV3(activeArm, "beacons", s.beaconPlatforms)}
           </div>
-          <div className={styles.kpiLabel}>Beacon Platforms</div>
+          <div className={styles.kpiLabel}>Analytics and ad platforms</div>
           <div className={styles.kpiSub}>
             {activeArm.probes.beacons.status === "unavailable" || activeArm.probes.network.status === "unavailable"
               ? "Beacon check unavailable"
               : !activeVisit.showCounts
                 ? "Not measured"
-                : `${formatArmProbeCountV3(activeArm, "beacons", s.serverSideTaggingEndpoints)} first-party sGTM / CAPI`}
+                : `First-party tagging endpoints: ${formatArmProbeCountV3(activeArm, "beacons", s.serverSideTaggingEndpoints)}`}
           </div>
         </div>
         <div className={styles.kpiCard}>
@@ -488,33 +572,36 @@ export function ReportViewV3({
           </div>
         </div>
         <div className={styles.kpiCard}>
-          <div className={styles.kpiValue}>
-            {formatArmProbeCountV3(activeArm, "keystrokes", s.keystrokeLeaksCount, {
-              notRunLabel: "Not tested",
-              forceNotRun: activeArm.keystrokes.fieldsTyped === 0
-            })}{" "}
-            / {formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)} /{" "}
-            {formatArmProbeCountV3(activeArm, "fingerprinting", countElevatedFingerprintKindsV3(activeArm.fingerprinting))}
-          </div>
-          <div className={styles.kpiLabel}>Typing Test / CNAME / Elevated FP</div>
+          <div className={styles.kpiValue}>{typingCount}</div>
+          <div className={styles.kpiLabel}>Typing test transmissions</div>
           <div className={styles.kpiSub}>
             {activeArm.probes.keystrokes.reason === "recorded-by-older-scanner"
               ? "The typing test: withheld (older or unrecognized scanner version)"
               : activeArm.keystrokes.fieldsTyped === 0
                 ? "The typing test: 0 fields (not run)"
-                : `The typing test: ${activeArm.keystrokes.fieldsTyped} ${activeArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"}`}{" "}
-            · {formatArmProbeCountV3(activeArm, "websockets", s.websocketsTotal)} WS ·{" "}
-            {formatArmProbeCountV3(activeArm, "serviceWorkers", s.serviceWorkersTotal)} SW
+                : `Checks whether test data leaves the page before submission. Fields tested: ${activeArm.keystrokes.fieldsTyped}.`}
           </div>
+        </div>
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiValue}>{formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}</div>
+          <div className={styles.kpiLabel}>Tracking aliases</div>
+          <div className={styles.kpiSub}>Site subdomains pointing to tracking services through a CNAME record.</div>
+        </div>
+        <div className={styles.kpiCard}>
+          <div className={styles.kpiValue}>
+            {formatArmProbeCountV3(activeArm, "fingerprinting", countElevatedFingerprintKindsV3(activeArm.fingerprinting))}
+          </div>
+          <div className={styles.kpiLabel}>Elevated fingerprinting signals</div>
+          <div className={styles.kpiSub}>Types of browser activity that can help distinguish visitors.</div>
         </div>
       </section>
 
       {/* Visit comparisons */}
       {allArms.length > 1 && (
-        <section className={styles.panel}>
+        <section className={styles.panel} id="v3-visits" tabIndex={-1}>
           <h2 className={styles.sectionTitle}>Visit comparisons</h2>
           <p className={styles.subtitle}>
-            {comparison.summary} {comparison.limits}
+            {comparison.limits}
             {comparison.available > 0 ? " Differences are relative to the baseline. Blocked counts are totals for each visit." : ""}
           </p>
           <div className={styles.interventionGrid}>
@@ -536,9 +623,9 @@ export function ReportViewV3({
                   <span>Not measured</span>
                 ) : (
                   <>
-                    <span>{formatCountWithCoverageV3(report.leadArm.summary.totalRequests, leadPartialNet)} req</span>
+                    <span>{formatCountWithCoverageV3(report.leadArm.summary.totalRequests, leadPartialNet)} requests</span>
                     <span>
-                      {formatCountWithCoverageV3(report.leadArm.summary.thirdPartyDomains, leadPartialNet)} 3P domains
+                      {formatCountWithCoverageV3(report.leadArm.summary.thirdPartyDomains, leadPartialNet)} third-party domains
                     </span>
                     <span>
                       {report.leadArm.probes.cookies.status === "unavailable"
@@ -566,8 +653,8 @@ export function ReportViewV3({
                 <div className={styles.highlightDetail}>Visit {index + 2} · {visit.description}</div>
                 {delta ? (
                   <div className={styles.deltaRow}>
-                    <span>Req: {formatDeltaV3(delta.requestsDelta)}</span>
-                    <span>3P: {formatDeltaV3(delta.thirdPartyDomainsDelta)}</span>
+                    <span>Requests: {formatDeltaV3(delta.requestsDelta)}</span>
+                    <span>Third-party domains: {formatDeltaV3(delta.thirdPartyDomainsDelta)}</span>
                     <span>Cookies: {formatDeltaV3(delta.cookiesDelta)}</span>
                     {delta.shieldsBlockedCount > 0 && <span>Blocked {delta.shieldsBlockedCount}</span>}
                     {note && <span>{note}</span>}
@@ -583,28 +670,23 @@ export function ReportViewV3({
         </section>
       )}
 
-      {/* Behavior-First Highlights */}
-      <section className={styles.panel}>
-        <h2 className={styles.sectionTitle}>
-          Key Observed Behaviors{allArms.length > 1 ? ` (${activeArm.label})` : ""}
-        </h2>
-        <ul className={styles.highlightsList}>
-          {computedHighlights.length === 0 ? (
-            <li className={styles.highlightItem}>No elevated behavioral signals observed during this visit.</li>
-          ) : (
-            computedHighlights.map((h) => (
+      {findings.remaining.length > 0 && (
+        <section className={styles.panel}>
+          <h2 className={styles.sectionTitle}>Other observations</h2>
+          <ul className={styles.highlightsList}>
+            {findings.remaining.map((h) => (
               <li key={h.id} className={styles.highlightItem}>
                 <div className={styles.highlightTitle}>{h.title}</div>
                 <div className={styles.highlightDetail}>{h.detail}</div>
               </li>
-            ))
-          )}
-        </ul>
-      </section>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* On-Screen Phase Waterfall Timeline */}
       <section className={styles.panel}>
-        <h2 className={styles.sectionTitle}>Visit Phase Waterfall ({activeArm.label})</h2>
+        <h2 className={styles.sectionTitle}>Requests by stage of the visit ({activeArm.label})</h2>
         <div className={styles.waterfallList}>
           {phaseTimeline.map((row) => {
             const netUnavailable = activeArm.probes.network.status === "unavailable";
@@ -630,9 +712,9 @@ export function ReportViewV3({
             const reqLabel = formatCountWithCoverageV3(row.totalRequests, activePartialNet);
             const trkLabel = trackUnavailable
               ? "tracking unavailable"
-              : `${formatCountWithCoverageV3(row.trackingRequests, activePartialNet)} trk`;
+              : `${formatCountWithCoverageV3(row.trackingRequests, activePartialNet)} tracking`;
             const bcnLabel =
-              row.beacons > 0 ? ` · ${formatCountWithCoverageV3(row.beacons, activePartialNet)} bcn` : "";
+              row.beacons > 0 ? ` · beacons: ${formatArmProbeCountV3(activeArm, "beacons", row.beacons)}` : "";
             return (
               <div key={row.phase} className={styles.waterfallRow}>
                 <div>
@@ -666,7 +748,7 @@ export function ReportViewV3({
                     ? "Capture unavailable"
                     : visitUnmeasured
                       ? "Not measured"
-                      : `${reqLabel} req · ${trkLabel}${bcnLabel}`}
+                      : `${reqLabel} ${row.totalRequests === 1 ? "request" : "requests"} · ${trkLabel}${bcnLabel}`}
                 </div>
               </div>
             );
@@ -679,11 +761,13 @@ export function ReportViewV3({
         <div className={styles.heroHeader}>
           <div>
             <h2 className={styles.sectionTitle}>
-              Request Initiator Breakdown ({causalityRoots.length} recorded initiators)
+              What started the requests?
             </h2>
-            <p className={styles.subtitle}>
-              Click any recorded script or tag manager to filter the request evidence log below.
-            </p>
+            {causalityRoots.length > 0 && (
+              <p className={styles.subtitle}>
+                Choose a script or tag manager to see the requests it started in the table below.
+              </p>
+            )}
           </div>
           {reqInitiatorFilter && (
             <button type="button" className={styles.btn} onClick={() => setReqInitiatorFilter("")}>
@@ -700,11 +784,11 @@ export function ReportViewV3({
 
         {causalityRoots.length === 0 ? (
           <div className={styles.emptyState}>
-            {activeArm.loadOutcome !== "ok" || activeArm.probes.network.status !== "complete"
+            {!activeVisit.showCounts || activePartialNet
               ? "Third-party request data is unavailable or incomplete for this visit."
               : // The tree skips first-party rows and Shields-blocked rows, which were never sent.
                 // WebSocket connections are recorded apart from HTTP requests and never enter it.
-                "No third-party HTTP requests were sent in this arm."}
+                "No third-party HTTP requests were sent during this visit."}
           </div>
         ) : (
           <div className={styles.causalityGrid} style={{ marginTop: 12 }}>
@@ -735,11 +819,11 @@ export function ReportViewV3({
                     </span>
                   </div>
                   <div className={styles.mono} style={{ fontSize: 12 }}>
-                    {root.totalRequests} req ·{" "}
+                    {formatCountWithCoverageV3(root.totalRequests, activePartialNet)} {root.totalRequests === 1 ? "request" : "requests"} ·{" "}
                     {activeAdblockUnavailable || root.trackingUnavailable
                       ? "tracking unavailable"
-                      : `${root.trackingRequests} tracking`}{" "}
-                    · {root.distinctEntities} entities
+                      : `${formatCountWithCoverageV3(root.trackingRequests, activePartialNet)} tracking`}{" "}
+                    · {formatCountWithCoverageV3(root.distinctEntities, activePartialNet)} {root.distinctEntities === 1 ? "service" : "services"}
                   </div>
                 </div>
                 <div className={styles.causalityEntities}>
@@ -767,7 +851,11 @@ export function ReportViewV3({
             Developer Mode: Exact Matched Brave Shields Rules &amp; $removeparam Diffs ({devRules.length})
           </h2>
           {devRules.length === 0 ? (
-            <div className={styles.emptyState}>No filter rules matched in this arm.</div>
+            <div className={styles.emptyState}>
+              {activeAdblockUnavailable || !activeVisit.showCounts
+                ? "Filter matching was unavailable for this visit."
+                : "No matching rules appear in the recorded requests."}
+            </div>
           ) : (
             <div className={styles.tableWrap}>
               <table className={styles.table}>
@@ -811,43 +899,48 @@ export function ReportViewV3({
         </section>
       )}
 
-      {/* Layer 3: Filterable, Paginated Deep Evidence Tabs */}
       <section className={styles.panel}>
+        <h2 className={styles.sectionTitle}>Evidence for this visit</h2>
         <div className={styles.tabs} role="tablist" aria-label="Evidence sections">
-          {(
-            [
-              ["requests", `Requests (${formatArmProbeCountV3(activeArm, "network", activeArm.network.length)})`],
-              ["beacons", `Beacons & sGTM (${formatArmProbeCountV3(activeArm, "beacons", activeArm.beacons.length)})`],
-              [
-                "cookies",
-                `Cookies (${formatArmProbeCountV3(activeArm, "cookies", activeArm.cookies.length)}) & Storage (${formatArmProbeCountV3(activeArm, "storage", activeArm.storage.length)})`
-              ],
-              [
-                "privacy-signals",
-                `Consent, CNAME (${formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}), FP (${formatArmProbeCountV3(activeArm, "fingerprinting", activeArm.fingerprinting.length)}) & Typing Test (${formatArmProbeCountV3(activeArm, "keystrokes", activeArm.keystrokes.leaks.length, { notRunLabel: "Not tested", forceNotRun: activeArm.keystrokes.fieldsTyped === 0 })})`
-              ],
-              ["policy", "Privacy Policy"]
-            ] as [EvidenceTab, string][]
-          ).map(([id, label]) => (
+          {evidenceTabs.map(([id, label], index) => (
             <button
               key={id}
               id={`v3-tab-${id}`}
               type="button"
               role="tab"
+              tabIndex={activeTab === id ? 0 : -1}
               aria-selected={activeTab === id}
               aria-controls={activeTab === id ? `v3-panel-${id}` : undefined}
               className={`${styles.tabBtn} ${activeTab === id ? styles.tabBtnActive : ""}`}
               onClick={() => setActiveTab(id)}
+              onKeyDown={(event) => {
+                const count = evidenceTabs.length;
+                const next = event.key === "Home" ? 0
+                  : event.key === "End" ? count - 1
+                  : event.key === "ArrowRight" ? (index + 1) % count
+                  : event.key === "ArrowLeft" ? (index + count - 1) % count
+                  : null;
+                if (next === null) return;
+                event.preventDefault();
+                const nextTab = evidenceTabs[next][0];
+                setActiveTab(nextTab);
+                event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#v3-tab-${nextTab}`)?.focus();
+              }}
             >
               {label}
             </button>
           ))}
         </div>
 
-        <div role="tabpanel" id={`v3-panel-${activeTab}`} aria-labelledby={`v3-tab-${activeTab}`}>
+        <div role="tabpanel" id={`v3-panel-${activeTab}`} aria-labelledby={`v3-tab-${activeTab}`}
+          tabIndex={0} className={reportStyles.evidencePanel}>
 
         {activeTab === "requests" && (
           <>
+            <p className={reportStyles.evidenceIntro}>
+              The log includes attempts the browser blocked or handled locally. The totals above count requests
+              that reached a server, including contacts made through redirects.
+            </p>
             {activeArm.probes.network.status !== "complete" && (
               <div className={styles.highlightItem} style={{ marginBottom: 12 }}>
                 Network capture coverage: <strong>{activeArm.probes.network.status}</strong>
@@ -871,7 +964,7 @@ export function ReportViewV3({
                 />
               </label>
               <label className={styles.fieldLabel}>
-                Phase
+                Visit stage
                 <select
                   className={styles.select}
                   value={reqPhase}
@@ -880,11 +973,11 @@ export function ReportViewV3({
                     setReqPage(1);
                   }}
                 >
-                  <option value="all">All phases</option>
+                  <option value="all">All stages</option>
                   <option value="passive-load">Passive Load</option>
                   <option value="consent-choice">Consent Choice</option>
                   <option value="scroll-interaction">Scroll</option>
-                  <option value="active-input">Active Input</option>
+                  <option value="active-input">Typing Test</option>
                   <option value="policy-check">Policy Check</option>
                 </select>
               </label>
@@ -913,16 +1006,31 @@ export function ReportViewV3({
                 </label>
               </div>
             </div>
-
+            {filtersApplied && activeArm.network.length > 0 && (
+              <div className={styles.actionsRow}>
+                <span>{filteredRequests.length} of {activeArm.network.length} recorded rows match the filters.</span>
+                <button
+                  type="button"
+                  className={styles.btn}
+                  onClick={(event) => {
+                    // This button disappears on reset. Leave focus in the same panel.
+                    event.currentTarget.closest<HTMLElement>('[role="tabpanel"]')?.focus();
+                    clearRequestFilters();
+                  }}
+                >
+                  Show all requests
+                </button>
+              </div>
+            )}
             <div className={styles.tableWrap}>
               <table className={styles.table}>
                 <thead>
                   <tr>
                     <th>Method / Status</th>
                     <th>Domain &amp; URL</th>
-                    <th>Entity &amp; Parent</th>
-                    <th>Phase</th>
-                    <th>Shields Attribution</th>
+                    <th>Service and owner</th>
+                    <th>Visit stage</th>
+                    <th>Shields rule match</th>
                     {devMode && <th>Initiator &amp; Headers</th>}
                   </tr>
                 </thead>
@@ -947,7 +1055,7 @@ export function ReportViewV3({
                           </>
                         ) : (
                           <span style={{ color: "var(--a-slate)" }}>
-                            {req.thirdParty ? "Unattributed 3P" : "First-party"}
+                            {req.thirdParty ? "Unidentified third party" : "First-party"}
                           </span>
                         )}
                       </td>
@@ -1027,8 +1135,15 @@ export function ReportViewV3({
 
         {activeTab === "beacons" && (
           <div className={styles.tableWrap}>
+            <p className={reportStyles.evidenceIntro}>
+              Beacons are requests that report events such as page views or scrolling to analytics and advertising services.
+            </p>
             {activeArm.beacons.length === 0 ? (
-              <div className={styles.emptyState}>No structured analytics or ad beacons decoded.</div>
+              <div className={styles.emptyState}>
+                {activeArm.probes.beacons.status === "complete" && activeVisit.measured && !activePartialNet
+                  ? "The scanner decoded no analytics or advertising beacons during this visit."
+                  : "The scanner could not fully check for beacons during this visit."}
+              </div>
             ) : (
               <table className={styles.table}>
                 <thead>
@@ -1097,15 +1212,15 @@ export function ReportViewV3({
         {activeTab === "cookies" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             <div className={styles.tableWrap}>
-              <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Cookies ({activeArm.cookies.length})</h3>
+              <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Cookies ({cookiesCount})</h3>
               <table className={styles.table}>
                 <thead>
                   <tr>
                     <th>Name</th>
                     <th>Domain</th>
-                    <th>Party / CHIPS</th>
+                    <th>Party and partition</th>
                     <th>Set Via</th>
-                    <th className={styles.num}>TTL (days)</th>
+                    <th className={styles.num}>Lifetime (days)</th>
                     <th>Flags</th>
                   </tr>
                 </thead>
@@ -1115,8 +1230,8 @@ export function ReportViewV3({
                       <td className={styles.mono}>{c.name}</td>
                       <td className={styles.mono}>{c.domain}</td>
                       <td>
-                        {c.thirdParty ? "3P" : "1P"}
-                        {c.partitionKey ? ` · CHIPS (${c.partitionKey})` : ""}
+                        {c.thirdParty ? "Third-party" : "First-party"}
+                        {c.partitionKey ? ` · Partitioned (${c.partitionKey})` : ""}
                       </td>
                       <td className={styles.mono}>{c.setVia}</td>
                       <td className={styles.num}>{c.session ? "Session" : c.ttlDays ?? "-"}</td>
@@ -1133,9 +1248,12 @@ export function ReportViewV3({
 
             <div className={styles.tableWrap}>
               <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
-                Multi-Origin Storage ({activeArm.storage.length}) · WebSockets ({activeArm.websockets.length}) · Service
-                Workers ({activeArm.serviceWorkers.length})
+                Browser storage ({storageCount})
               </h3>
+              <p className={reportStyles.evidenceIntro}>
+                WebSocket connections ({formatArmProbeCountV3(activeArm, "websockets", s.websocketsTotal)}) ·
+                Service workers ({formatArmProbeCountV3(activeArm, "serviceWorkers", s.serviceWorkersTotal)})
+              </p>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -1163,7 +1281,7 @@ export function ReportViewV3({
             {activeArm.websockets.length > 0 && (
               <div className={styles.tableWrap}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
-                  WebSockets ({activeArm.websockets.length})
+                  WebSocket connections
                 </h3>
                 <table className={styles.table}>
                   <thead>
@@ -1183,7 +1301,7 @@ export function ReportViewV3({
                           <div style={{ fontSize: 11, color: "var(--a-slate)", wordBreak: "break-all" }}>{ws.url}</div>
                         </td>
                         <td>
-                          {ws.thirdParty ? "3P" : "1P"}
+                          {ws.thirdParty ? "Third-party" : "First-party"}
                           {ws.entity ? ` · ${ws.entity.entity}` : ""}
                         </td>
                         <td className={styles.mono}>{ws.phase}</td>
@@ -1203,7 +1321,7 @@ export function ReportViewV3({
             {activeArm.serviceWorkers.length > 0 && (
               <div className={styles.tableWrap}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
-                  Service Workers ({activeArm.serviceWorkers.length})
+                  Service workers
                 </h3>
                 <table className={styles.table}>
                   <thead>
@@ -1212,7 +1330,7 @@ export function ReportViewV3({
                       <th>Scope</th>
                       <th>Script</th>
                       <th>State</th>
-                      <th className={styles.num}>Intercepted Req</th>
+                    <th className={styles.num}>Intercepted requests</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1238,6 +1356,13 @@ export function ReportViewV3({
 
         {activeTab === "privacy-signals" && (
           <div style={{ display: "grid", gap: 16 }}>
+            <p className={reportStyles.evidenceIntro}>
+              Tracking aliases via CNAME ({formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}) ·{" "}
+              Fingerprinting signals ({formatArmProbeCountV3(activeArm, "fingerprinting", activeArm.fingerprinting.length)}) ·{" "}
+              Typing test transmissions ({formatArmProbeCountV3(activeArm, "keystrokes", activeArm.keystrokes.leaks.length, {
+                notRunLabel: "Not tested", forceNotRun: activeArm.keystrokes.fieldsTyped === 0
+              })})
+            </p>
             <div className={styles.causalityCard}>
               <strong>
                 Consent Controls (
@@ -1581,7 +1706,7 @@ export function renderLocalSummaryHtmlV3(
   ${comparison.rows.length ? "" : `<p class="meta">${escapeLocalHtml(comparison.summary)} ${escapeLocalHtml(comparison.baseline.description)}</p>`}
   <p class="meta">${escapeLocalHtml(redactUrlV3(arm.finalUrl))} · Scanned ${escapeLocalHtml(formatUtcTimestamp(report.scannedAt))} · Report ${escapeLocalHtml(report.reportId)} · HTTP ${escapeLocalHtml(String(arm.httpStatus ?? "n/a"))} (${escapeLocalHtml(formatLoadOutcomeV3(arm.loadOutcome))})</p>
   <div class="grid">
-    <div class="card"><span>3P Domains</span><strong>${escapeLocalHtml(thirdPartyDomainsText)}</strong></div>
+    <div class="card"><span>Third-party domains</span><strong>${escapeLocalHtml(thirdPartyDomainsText)}</strong></div>
     <div class="card"><span>Total Requests</span><strong>${escapeLocalHtml(totalRequestsText)}</strong></div>
     <div class="card"><span>Cookies</span><strong>${escapeLocalHtml(cookiesText)}</strong></div>
     <div class="card"><span>Entities</span><strong>${escapeLocalHtml(entitiesText)}</strong></div>

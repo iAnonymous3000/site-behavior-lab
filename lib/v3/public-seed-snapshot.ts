@@ -6,8 +6,12 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { safeParseUrl } from "../report-url";
 import { siteProfileKey } from "../site-profile";
+import { scanDate } from "../status-snapshot-v3";
+import { redactUrlV3 } from "./redaction";
 import type { IndexedReportRowV3 } from "./schema";
+import type { HomeLibrary, HomepageDiscovery, HomeSite, PublishedVisit } from "../homepage-discovery";
 
 type PublicSeedSnapshotFile = {
   schemaVersion?: number;
@@ -16,12 +20,35 @@ type PublicSeedSnapshotFile = {
 
 let cachedByDomain: ReadonlyMap<string, IndexedReportRowV3> | null = null;
 
+// Compare visits, never their publication dates. A tie or an unknown date
+// cannot support a claim that the seeded report is newer than the archive.
+export function isNewerSeededV3Report(
+  snapshot: Pick<IndexedReportRowV3, "scannedAt"> | null | undefined,
+  archivedAt: string | null | undefined
+): boolean {
+  return !!snapshot && scanDate(snapshot.scannedAt) && !!archivedAt &&
+    Date.parse(snapshot.scannedAt) > Date.parse(archivedAt);
+}
+
+// A snapshot address is display evidence, never a navigation target. Keep
+// generalized paths, but do not serialize an unredacted URL into the page.
+function publishedSiteKey(row: IndexedReportRowV3): string | null {
+  if (row?.visibility !== "corpus" || !scanDate(row.scannedAt) ||
+      typeof row.reportId !== "string" || !/^\d{8}-[a-f0-9]{16,64}$/.test(row.reportId) ||
+      typeof row.canonicalDomain !== "string" || typeof row.finalUrl !== "string" ||
+      !/^https?:\/\//.test(row.finalUrl) || /[?#\s\\]/.test(row.finalUrl)) return null;
+  const url = safeParseUrl(row.finalUrl);
+  if (!url || url.username || url.password || redactUrlV3(row.finalUrl) !== url.href) return null;
+  const key = siteProfileKey(row.canonicalDomain);
+  return key && siteProfileKey(url.hostname) === key ? key : null;
+}
+
 // Profile aliases can name the same site. Keep the original row for the v3
 // history link, whose route uses the scanner's canonical domain verbatim.
 export function indexSeededV3Profiles(items: readonly IndexedReportRowV3[]): ReadonlyMap<string, IndexedReportRowV3> {
   const index = new Map<string, IndexedReportRowV3>();
   for (const item of items) {
-    const key = typeof item?.canonicalDomain === "string" ? siteProfileKey(item.canonicalDomain) : null;
+    const key = publishedSiteKey(item);
     if (!key) continue;
     const previous = index.get(key);
     if (!previous || item.scannedAt > previous.scannedAt ||
@@ -32,7 +59,7 @@ export function indexSeededV3Profiles(items: readonly IndexedReportRowV3[]): Rea
   return index;
 }
 
-function loadSeedSnapshotMap(): ReadonlyMap<string, IndexedReportRowV3> {
+export function loadSeedSnapshotMap(): ReadonlyMap<string, IndexedReportRowV3> {
   if (cachedByDomain) return cachedByDomain;
   const filePath = path.join(process.cwd(), "public", "v3", "corpus-snapshot.json");
   if (existsSync(filePath)) {
@@ -53,4 +80,34 @@ function loadSeedSnapshotMap(): ReadonlyMap<string, IndexedReportRowV3> {
 export function findSeededV3SiteSnapshot(canonicalDomain: string): IndexedReportRowV3 | null {
   const key = siteProfileKey(canonicalDomain);
   return key ? loadSeedSnapshotMap().get(key) ?? null : null;
+}
+
+/** Keep the archive figures bound to their original reports. Only the scan
+ * suggestions and the sample link combine the two publication timelines. */
+export function homeLibrary(
+  archive: HomepageDiscovery,
+  published = loadSeedSnapshotMap()
+): HomeLibrary {
+  const sites = new Map<string, HomeSite>(archive.knownSites.map(site => [site.domain, site]));
+  let sample: PublishedVisit | null = null;
+  for (const [domain, row] of published) {
+    const older = sites.get(domain);
+    if (publishedSiteKey(row) !== domain ||
+        (older && !isNewerSeededV3Report(row, older.scannedAt))) continue;
+    const visit: PublishedVisit = {
+      domain,
+      canonicalDomain: row.canonicalDomain,
+      latestReportId: row.reportId,
+      finalUrl: row.finalUrl,
+      scannedAt: row.scannedAt,
+      ...(older && { archiveId: older.latestReportId, archivedAt: older.scannedAt })
+    };
+    sites.set(domain, visit);
+    if (row.loadOutcome === "ok" && row.networkProbeStatus === "complete" &&
+        (!sample || visit.scannedAt > sample.scannedAt ||
+          (visit.scannedAt === sample.scannedAt && visit.latestReportId > sample.latestReportId))) {
+      sample = visit;
+    }
+  }
+  return { ...archive, knownSites: [...sites.values()], sample };
 }

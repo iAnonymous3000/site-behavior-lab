@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { ScanReportV3 } from "./v3/schema";
+import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { mountWithHooksV3 } from "./v3-test-hooks";
+import { renderTsxComponent } from "./v3-test-render";
+
+const component = "app/_components/v3/ReportViewV3.tsx";
+
+function render(report: ScanReportV3, initialTab = "requests") {
+  return renderTsxComponent(component, "ReportViewV3", { report, initialTab });
+}
+
+function finding(html: string) {
+  const start = html.indexOf('data-visit-finding="true"');
+  assert.ok(start >= 0 && start < html.indexOf("Developer Mode"), "the finding precedes the actions");
+  return html.slice(start, html.indexOf("</div>", start));
+}
+
+test("visit overview follows the selected conditions and presents the leading finding once", () => {
+  const report = makeLegacyStoredReportV3();
+  const variant = report.comparisonArms[0];
+  variant.loadOutcome = "bot-wall";
+  const original = JSON.stringify(report);
+  const view = mountWithHooksV3(component, "ReportViewV3", { report });
+  const before = view.render();
+  assert.match(finding(before), /Global Privacy Control off/);
+  assert.equal(before.match(/Contacted 1 third-party domain/g)?.length, 1);
+  assert.equal(before.match(/of 2 visits measured/g)?.length, 1);
+  const visit = view.findElement((type, { children }) =>
+    type === "button" && Array.isArray(children) && children[0]?.props?.children === variant.label
+  );
+  (visit.onClick as () => void)();
+  const after = finding(view.render());
+  assert.match(after, /Global Privacy Control on/);
+  assert.match(after, /challenge or block page/);
+  assert.doesNotMatch(after, /Contacted|No third-party|No elevated/);
+  assert.equal(JSON.stringify(report), original);
+  view.unmount();
+});
+
+test("a local report offers history only if the host serves it", () => {
+  const report = makeSyntheticReportV3();
+  for (const base of ["", "https://scan.example"]) {
+    const view = mountWithHooksV3(component, "ReportViewV3", { report, localOnly: true }, {
+      "@/app/client-runtime": { STATIC_EXPORT: true, STATIC_BASE_PATH: "/lab", LIVE_SCAN_API_BASE: base }
+    });
+    const html = view.render();
+    assert.equal(html.includes("Compare past scans"), Boolean(base));
+    assert.equal(html.includes(`href="${base}/v3/sites/${report.canonicalDomain}"`), Boolean(base));
+    assert.ok(html.includes("Print / Save PDF"));
+    view.unmount();
+  }
+});
+
+test("a policy name check does not count services as separate companies", () => {
+  const report = makeSyntheticReportV3({ leadArm: makeSyntheticArmV3({ policy: {
+    url: "https://shop.example/privacy", language: "en", textLength: 2000, fromIframe: false,
+    claims: [], mentionedEntities: [], unmentionedEntities: ["Google Analytics", "Google Tag Manager"]
+  } }) });
+  const original = JSON.stringify(report);
+  const html = render(report);
+  assert.match(html, /2 observed tracking names in the policy page/);
+  assert.match(html, /Google Analytics, Google Tag Manager/);
+  assert.match(html, /a different name or describe a category/);
+  assert.doesNotMatch(html, /2 observed tracking companies/);
+  assert.equal(JSON.stringify(report), original);
+});
+
+test("network gaps prevent an empty capture from becoming a finding of absence", () => {
+  const report = makeSyntheticReportV3({ leadArm: makeSyntheticArmV3({ network: [] }) });
+  assert.match(finding(render(report)), /No third-party domains contacted during this visit/);
+  for (const network of [
+    { status: "skipped" },
+    { status: "unavailable" },
+    { status: "partial", omittedCount: 1 },
+    { status: "complete", omittedCount: 1 }
+  ] as const) {
+    report.leadArm.probes.network = network;
+    const html = render(report);
+    assert.match(finding(html), /incomplete|unavailable|did not run/i);
+    assert.doesNotMatch(html, /No third-party domains|No third-party HTTP requests|No elevated behavioral/);
+  }
+});
+
+test("report metrics keep unavailable storage separate from a measured cookie and an untested field", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.probes.storage = { status: "unavailable" };
+  report.leadArm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
+  report.leadArm.keystrokes.fieldsTyped = 0;
+  const html = render(report, "cookies");
+  assert.match(html, /Cookies \(1\) &amp; storage \(Unavailable\)/);
+  assert.match(html, /Browser storage \(Unavailable\)/);
+  assert.doesNotMatch(html, /0 storage keys|Browser storage \(0\)/);
+  assert.match(html, />Not tested<\/div><div class="kpiLabel">Typing test transmissions/);
+  report.leadArm.probes.beacons = { status: "unavailable" };
+  assert.match(render(report, "beacons"), /could not fully check for beacons/);
+});
+
+test("report tabs have a single tab stop and follow arrow, Home and End keys", () => {
+  const view = mountWithHooksV3(component, "ReportViewV3", { report: makeSyntheticReportV3() });
+  let current = "requests";
+  for (const [key, next] of [
+    ["ArrowLeft", "policy"], ["ArrowRight", "requests"], ["ArrowRight", "beacons"],
+    ["End", "policy"], ["Home", "requests"]
+  ]) {
+    const html = view.render();
+    const tabs = html.match(/<button[^>]*role="tab"[^>]*>/g) ?? [];
+    assert.equal(tabs.length, 5);
+    assert.equal(tabs.filter((tab) => /tabindex="0"/i.test(tab)).length, 1);
+    assert.ok(html.includes(`href="#v3-tab-${current}"`));
+    const tab = view.findElement((_, props) => props.id === `v3-tab-${current}`);
+    assert.equal(tab.tabIndex, 0);
+    let focused = "";
+    let prevented = false;
+    const parentElement = { querySelector: (selector: string) => ({ focus() { focused = selector; } }) };
+    (tab.onKeyDown as (event: unknown) => void)({
+      key, currentTarget: { parentElement }, preventDefault() { prevented = true; }
+    });
+    assert.ok(prevented);
+    assert.equal(focused, `#v3-tab-${next}`);
+    assert.ok(view.render().includes(`id="v3-panel-${next}"`));
+    current = next;
+  }
+  view.unmount();
+});
+
+test("filtered request rows can be restored without resetting the visit", () => {
+  const view = mountWithHooksV3(component, "ReportViewV3", { report: makeSyntheticReportV3() });
+  const before = view.render();
+  assert.match(before, /1 of 2 recorded rows match the filters/);
+  const reset = view.findElement((type, props) => type === "button" && props.children === "Show all requests");
+  let focused = "";
+  const closest = (selector: string) => ({ focus() { focused = selector; } });
+  (reset.onClick as (event: unknown) => void)({ currentTarget: { closest } });
+  assert.equal(focused, '[role="tabpanel"]');
+  const after = view.render();
+  assert.match(after, /Showing 1 to 2 of 2 matching requests/);
+  assert.equal(finding(before), finding(after));
+  view.unmount();
+});

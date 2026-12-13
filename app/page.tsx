@@ -9,6 +9,7 @@ import { clientReportRuntime } from "./client-runtime";
 import { buildCategoryEvidencePages } from "@/lib/directory-view";
 import { isFeaturedSiteConfig } from "@/lib/featured-sites";
 import { buildHomepageDiscovery, type HomepageReportSource } from "@/lib/homepage-discovery";
+import { homeLibrary } from "@/lib/v3/public-seed-snapshot";
 import featuredSiteConfigJson from "@/public/featured-sites.json";
 import { ScanDisclosure } from "./_components/scan-disclosure";
 import { VisitRecords } from "./_design/visit-records";
@@ -75,7 +76,7 @@ export default async function Home() {
   }));
   const homepageDiscovery = buildHomepageDiscovery(featuredSiteConfigJson, discoveryReports);
 
-  // The front-page record is the report the "Open latest report" link opens:
+  // The front-page record is the report the "Open archived report" link opens:
   // the same selection (homepageDiscovery.latestReport), read once more for
   // its figure. No record is rendered, and nothing in its place, when that
   // report is withheld, did not load or has no figure (lib/homepage-figures.ts).
@@ -104,7 +105,7 @@ export default async function Home() {
   return (
     <SiteBehaviorApp
       corpusHighlights={corpusHighlights}
-      homepageDiscovery={homepageDiscovery}
+      homepageDiscovery={homeLibrary(homepageDiscovery)}
       scanDisclosure={<ScanDisclosure />}
       visitRecords={<VisitRecords />}
       frontRecord={

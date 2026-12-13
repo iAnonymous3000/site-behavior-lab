@@ -183,6 +183,109 @@ function clickMore(view: ReturnType<typeof mountSearch>) {
   view.render();
 }
 
+function changeScanInput(view: ReturnType<typeof mountSearch>, type: "url" | "password", value: string) {
+  const input = view.findElement((tag, props) => tag === "input" && props.type === type);
+  (input.onChange as (event: { target: { value: string } }) => void)({ target: { value } });
+  return view.render();
+}
+
+function submitScan(view: ReturnType<typeof mountSearch>) {
+  const form = view.findElement(tag => tag === "form");
+  return (form.onSubmit as (event: { preventDefault(): void }) => Promise<void>)({ preventDefault() {} });
+}
+
+test("the static explorer without a scanner links to published JSON and omits live controls", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const paths: string[] = [];
+  globalThis.fetch = async input => {
+    paths.push(String(input));
+    return Response.json({});
+  };
+  const row = makeIndexedRow(1);
+  const view = mountWithHooksV3("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", { initialItems: [row] }, {
+    "@/app/client-runtime": { STATIC_EXPORT: true, LIVE_SCAN_API_BASE: "", STATIC_BASE_PATH: "/lab" }
+  }, ["./useCorpusSearchV3"]);
+  const markup = view.render();
+  assert.ok(markup.includes(`href="/lab/v3/reports/${row.reportId}.json"`));
+  assert.doesNotMatch(markup, /<form|Run v3 Scan|\/v3\/sites\//);
+  assert.equal(paths.some(path => path.includes("/api/health")), false);
+  view.unmount();
+});
+
+test("the advanced scanner explains unlisted access and only states the live scanner's validated expiry", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const store = { healthy: true, schemaReady: true, blobBackend: "r2", indexBackend: "d1-http" };
+  for (const [maxAgeDays, expected] of [[1, "expires after 1 day."], [3, "expires after 3 days."], [8, "is temporary."]] as const) {
+    globalThis.fetch = async () => Response.json({
+      ok: true, scansAvailable: true, checks: { v3ReportStore: { ...store, maxAgeDays } }
+    });
+    const view = mountSearch(null);
+    const pending = view.render();
+    assert.match(pending, /Checking scanner availability/);
+    assert.match(pending, /The link is temporary/);
+    const ready = await view.waitFor(m => m.includes("Run v3 Scan"), "available scanner");
+    assert.match(ready, /Anyone with the link can read the unlisted report/);
+    assert.ok(ready.includes(`The link ${expected}`));
+    assert.ok(ready.indexOf("unlisted report") < ready.indexOf("Run v3 Scan"));
+    assert.match(ready, /2 of 2 selected\. Clear a choice/);
+    const input = view.findElement((tag, props) => tag === "input" && props.type === "url");
+    assert.match(String(input["aria-describedby"]), /scan-notice/);
+    const button = view.findElement((tag, props) => tag === "button" && props.type === "submit");
+    assert.equal(button["aria-describedby"], "scan-notice");
+    assert.equal(button.disabled, false);
+    view.unmount();
+  }
+});
+
+test("form submission by keyboard respects health, operator access and an in-flight scan", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const scan = Promise.withResolvers<Response>();
+  const requests: RequestInit[] = [];
+  let health: object = { ok: true };
+  globalThis.fetch = async (input, init) => {
+    if (init?.method === "POST") {
+      requests.push(init);
+      return scan.promise;
+    }
+    return Response.json(String(input).endsWith("/api/health") ? health : {});
+  };
+  const view = mountSearch(null);
+  view.render();
+  changeScanInput(view, "url", "unknown.example/path?secret=1#secret");
+  await submitScan(view);
+  await view.waitFor(m => m.includes("Scanner status unavailable"), "incomplete health answer");
+  await submitScan(view);
+  const retry = () => {
+    const button = view.findElement((tag, props) => tag === "button" && props.children === "Retry status check");
+    (button.onClick as () => void)();
+  };
+  health = { ok: true, scansAvailable: false };
+  retry();
+  await view.waitFor(m => m.includes("temporarily closed"), "closed scanner");
+  await submitScan(view);
+  health = { ok: true, scansAvailable: true, authenticated: true };
+  retry();
+  await view.waitFor(m => m.includes("Scanner access token"), "operator scanner");
+  await submitScan(view);
+  changeScanInput(view, "password", "operator-test-token");
+  changeScanInput(view, "url", "https://user:secret@unknown.example/");
+  await submitScan(view);
+  assert.match(view.render(), /aria-invalid="true"/);
+  assert.equal(requests.length, 0);
+  const valid = changeScanInput(view, "url", "unknown.example/path?secret=1#secret");
+  assert.doesNotMatch(valid, /aria-invalid="true"/);
+  const first = submitScan(view);
+  const repeated = submitScan(view);
+  assert.match(view.render(), /The scanner is visiting the page/);
+  scan.resolve(new Response(null, { status: 429 }));
+  await Promise.all([first, repeated]);
+  assert.equal(requests.length, 1);
+  assert.equal(JSON.parse(String(requests[0].body)).url, "https://unknown.example/path");
+  assert.equal(new Headers(requests[0].headers).get("x-site-behavior-lab-access-token"), "operator-test-token");
+  assert.match(view.render(), /role="alert"[^>]*>The scanner has reached its limit/);
+  view.unmount();
+});
+
 test("F23: completing an unlisted scan leaves the current filter and its public results untouched", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const scan = Promise.withResolvers<Response>();
@@ -316,6 +419,7 @@ for (const name of ["CorpusExplorerV3", "DeepCorpusSection"]) {
       const requests: URLSearchParams[] = [];
       globalThis.fetch = async (input) => {
         const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/health") return Response.json({ ok: true, scansAvailable: true });
         if (url.pathname !== "/api/v3/corpus" || url.searchParams.has("view")) return Response.json({});
         requests.push(url.searchParams);
         if (url.searchParams.has("offset")) return Response.json(secondPage);

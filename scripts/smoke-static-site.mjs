@@ -224,6 +224,12 @@ async function fetchResource(url, init, label, read) {
 async function main() {
   await assertStaticExportSize();
   const manifest = await readManifest();
+  // Read both exported inventories independently of the links under test.
+  const publishedRows = JSON.parse(await readFile(path.join(outDir, "v3", "corpus-snapshot.json"), "utf8")).items
+    .sort((a, b) => b.scannedAt.localeCompare(a.scannedAt) || b.reportId.localeCompare(a.reportId));
+  const publishedHref = (row) => liveScanApiBase
+    ? `${liveScanApiBase.replace(/\/+$/, "")}/v3/reports/${encodeURIComponent(row.reportId)}`
+    : `${basePath}/v3/reports/${encodeURIComponent(row.reportId)}.json`;
   await assertEveryReportHtmlBudget(manifest);
   const phaseReport = await findR2PhaseSmokeReport(manifest);
   const unorderedComparison = findUnorderedComparisonSmokeReport(manifest);
@@ -256,6 +262,18 @@ async function main() {
   try {
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
     await expectText(page.locator("h1"), "See what a site does, not just what it says.");
+    const sample = publishedRows.find((row) =>
+      row.visibility === "corpus" && row.loadOutcome === "ok" && row.networkProbeStatus === "complete"
+    );
+    if (!sample) fail("homepage smoke requires a successful published visit with complete network evidence");
+    const assertSample = async (home) => {
+      const name = liveScanApiBase ? "View a sample report" : "View a sample report (JSON)";
+      const link = home.locator(".workbench-lede").getByRole("link", { name, exact: true });
+      if (!(await link.isVisible()) || (await link.getAttribute("href")) !== publishedHref(sample)) {
+        fail(`the homepage sample must open the latest complete published visit, ${sample.reportId}`);
+      }
+    };
+    await assertSample(page);
     await assertPrimaryLandmarks(page, "static home");
     await assertNoSeriousAxeViolations(page, "static home in light theme");
     if ((await page.locator(".static-gallery, .static-report-card").count()) !== 0) {
@@ -269,11 +287,12 @@ async function main() {
     pass("static home defers saved-report tools on first load");
 
     if (liveScanApiBase) {
-      // What a scan does to the page is stated directly under the URL field,
-      // from server markup, before any script runs (lib/scan-disclosure.ts).
-      const homeContext = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 375, height: 812 } });
+      // The permission and sharing notice, mode choices and full interaction
+      // disclosure must all be readable before any client script runs.
+      const homeContext = await browser.newContext({ javaScriptEnabled: false, viewport: scanPhoneViewports[0] });
       const homePage = await homeContext.newPage();
       await homePage.goto(`${baseUrl}/`, { waitUntil: "domcontentloaded" });
+      await assertSample(homePage);
       const disclosure = homePage.locator(".scan-panel .scan-disclosure");
       for (const clause of [
         "one automated, headless Chromium visit",
@@ -285,19 +304,9 @@ async function main() {
       ]) {
         await expectText(disclosure, clause);
       }
-      // Without JavaScript nothing is typed, so the example chips follow the
-      // disclosure; the known-site note's place is checked once a corpus site
-      // is typed (assertKnownSiteLeadsWithItsReport).
-      const [fieldBottom, disclosureTop, examplesTop] = await homePage.evaluate(() =>
-        [".url-row", ".scan-disclosure", ".scan-examples"].map((selector, index) => {
-          const rect = document.querySelector(selector)?.getBoundingClientRect();
-          return rect ? (index === 0 ? rect.bottom : rect.top) : Number.NaN;
-        })
-      );
-      if (!(disclosureTop >= fieldBottom && disclosureTop < examplesTop && disclosureTop < 812)) {
-        fail(`the scan disclosure is not directly under the URL field in a phone's first screen (${disclosureTop}px)`);
-      }
-      pass("the scan form discloses the typing test and the visit's interactions under the URL field without JavaScript");
+      await assertScanNotice(homePage);
+      await assertPhoneScanForm(homePage, { scriptsEnabled: false });
+      pass("the scan form shows permission, sharing, run choices and visit interactions without JavaScript");
       // Until health answers, no comparison is offered or refused
       // (lib/run-mode-copy.ts): the server render is that state.
       await expectText(homePage.locator(".run-mode-descriptions .run-mode-checking"), "Checking which comparisons this scanner offers.");
@@ -316,7 +325,16 @@ async function main() {
       if ((await page.locator(".run-mode-unavailable").count()) !== 0) fail("a comparison reads unavailable although health offered it");
       pass("run modes show checking until health answers, never a premature unavailable");
       if (scannerFixture) {
-        await assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest);
+        const check = page.locator("#scan-check-note");
+        if (await page.locator(".turnstile-row").count()) {
+          await expectText(check, "Complete the browser check above to enable scanning.");
+          if (!(await check.isVisible()) || !(await page.locator("#url").getAttribute("aria-describedby"))?.split(/\s+/).includes("scan-check-note")) {
+            fail("the required browser check must be visible and describe the address field");
+          }
+        } else {
+          await expectText(page.locator(".scan-panel [role=alert]"), "The required browser check is unavailable on this page.");
+        }
+        await assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, publishedRows, publishedHref);
         await assertModeLinkWaitsForHealth(browser, baseUrl, manifest);
         await assertHomepageLiveV3ScanFlow(browser, baseUrl);
         await assertExact32MibV3RoundtripFlow(browser, baseUrl);
@@ -657,9 +675,12 @@ async function main() {
 
     if (liveScanApiBase) {
       await expectText(page.locator(".status-pill"), "Live");
-      await expectText(page.locator(".scan-panel"), "Public scanner");
-      const optionsOpen = await page.locator(".options-disclosure").evaluate((element) => element.hasAttribute("open"));
-      if (!optionsOpen) await page.getByText("Options").click();
+      const options = page.locator(".scan-panel .options-disclosure");
+      if (!(await options.evaluate((element) => element.open))) await options.locator("summary").click();
+      const expectsOpenAccess = scannerFixture?.openAccess ?? openAccessScanner;
+      await expectText(options.locator(".scanner-status-note"), expectsOpenAccess
+        ? "Public scanner ready. No access key required."
+        : "Scanner ready. Access key required.");
       if (!(await page.locator(".segmented-control button", { hasText: "GPC diff" }).isEnabled())) {
         fail("production Cloudflare scanner should enable GPC comparison");
       }
@@ -677,10 +698,10 @@ async function main() {
         fail("scanner does not advertise shieldsComparison but the Shields button is enabled");
       }
       const accessFields = await page.getByLabel("Scanner access key").count();
-      if (openAccessScanner && accessFields !== 0) {
-        fail("open Cloudflare scanner should not show a scanner access key field");
+      if (accessFields !== (expectsOpenAccess ? 0 : 1)) {
+        fail("scanner access key control does not match the expected access policy");
       }
-      pass(openAccessScanner ? "static home renders open live scanner" : "static home renders gated live scanner");
+      pass(expectsOpenAccess ? "static home renders open live scanner" : "static home renders gated live scanner");
     }
 
     if ((await page.locator(".scheduled-rescan-panel").count()) !== 0) {
@@ -701,7 +722,7 @@ async function main() {
 
     const firstReport = manifest.reports[0];
     if (typeof firstReport.headline !== "string" || !firstReport.headline) fail("manifest report lacks its canonical headline");
-    await assertStaticSeoContract(manifest, firstReport, corrections, baseUrl, v3Status);
+    await assertStaticSeoContract(manifest, firstReport, corrections, baseUrl, v3Status, publishedRows);
     pass("static canonicals, social URLs, 404 metadata, v3 manifest files, indexability, and sitemap dates satisfy the SEO contract");
     await page.getByLabel("Search reports").fill(firstReport.domain);
     const matchingDomainCount = manifest.reports.filter((report) => searchableReportText(report).includes(firstReport.domain.toLowerCase())).length;
@@ -794,6 +815,21 @@ async function main() {
     await expectText(page.locator(".headline-title"), firstReport.headline);
     await assertPrimaryLandmarks(page, "saved report permalink");
     await assertNoSeriousAxeViolations(page, "compact saved report permalink");
+
+    // A new published visit can change the lead action without changing the
+    // report or requested address preserved by the historical profile.
+    const profileKey = staticProfileKey(firstReport.domain);
+    if (!profileKey) fail(`cannot derive a canonical site profile from ${firstReport.domain}`);
+    const profileReport = publishedRows.find((row) => staticProfileKey(row.canonicalDomain) === profileKey);
+    const newerLink = page.getByRole("link", { name: /^View the newer report for this site from / });
+    if (profileReport && Date.parse(profileReport.scannedAt) > Date.parse(firstReport.scannedAt) &&
+        !reportCorrectionSuppressesIndexing(corrections, firstReport.id)) {
+      if (await newerLink.getAttribute("href") !== publishedHref(profileReport)) {
+        fail("archived permalink links to the wrong newer report");
+      }
+    } else if (await newerLink.count()) {
+      fail("archived permalink advertises a newer report without eligible evidence");
+    }
 
     const reportHtmlPath = path.join(outDir, "reports", firstReport.id, "index.html");
     const reportHtml = await readFile(reportHtmlPath, "utf8");
@@ -1106,19 +1142,39 @@ async function main() {
     await assertVisitOrderMovedToPanel(page, unorderedVisitOrder, "pre-randomization comparison permalink");
     pass("the explorer's comparison panel states the compact permalink's visit-order line once, in the same words");
 
-    const profileKey = staticProfileKey(firstReport.domain);
-    if (!profileKey) fail(`cannot derive a canonical site profile from ${firstReport.domain}`);
+    const archivedBySite = new Map();
+    for (const report of manifest.reports) {
+      const key = staticProfileKey(report.domain);
+      const previous = archivedBySite.get(key);
+      if (key && (!previous || Date.parse(report.scannedAt) > Date.parse(previous.scannedAt))) {
+        archivedBySite.set(key, report);
+      }
+    }
+    const archivedReport = archivedBySite.get(profileKey);
+    const archivedHref = `${basePath}/reports/${archivedReport.id}/`;
+    const newer = profileReport && Date.parse(profileReport.scannedAt) > Date.parse(archivedReport.scannedAt);
     await page.goto(`${baseUrl}/sites/${encodeURIComponent(profileKey)}/`, { waitUntil: "networkidle" });
     await expectText(page.locator("h1"), profileKey);
     await expectText(page.locator(".site-profile-page .page-meta"), "contains reviewed reports published into the curated public corpus");
     await expectText(page.locator(".site-profile-page .page-meta"), "a live rescan remains a standalone share report");
-    const latestEvidenceHref = await page.getByRole("link", { name: "Open latest evidence" }).getAttribute("href");
-    if (!latestEvidenceHref?.includes(`/reports/${firstReport.id}/`)) fail("site profile latest-evidence link is stale");
-    const rescanHref = await page.getByRole("link", { name: "Scan this exact route again" }).getAttribute("href");
-    if (!rescanHref || !decodeURIComponent(rescanHref).includes(firstReport.requestedUrl)) {
-      fail("site profile rescan link does not preserve the latest requested route");
+    const latestEvidenceHref = await page.getByRole("link", {
+      name: newer && !liveScanApiBase ? "Open latest evidence (JSON)" : "Open latest evidence", exact: true
+    }).getAttribute("href");
+    if (latestEvidenceHref !== (newer ? publishedHref(profileReport) : archivedHref)) {
+      fail("site profile latest-evidence link is stale");
     }
-    pass("static site profile links exact evidence and rescan subject");
+    const archiveLink = page.locator(".site-profile-current").getByRole("link", { name: /^Open archived report/ });
+    if (await archiveLink.getAttribute("href") !== archivedHref) fail("site profile lost its exact archived report");
+    const rescanHref = await page.getByRole("link", {
+      name: newer ? "Scan the archived address again" : "Scan this exact route again", exact: true
+    }).getAttribute("href");
+    const archivedAddress = new URL(archivedReport.requestedUrl);
+    archivedAddress.search = "";
+    archivedAddress.hash = "";
+    if (rescanHref !== `${basePath}/#scan?url=${encodeURIComponent(archivedAddress.href)}`) {
+      fail("site profile rescan link does not preserve the archived route");
+    }
+    pass("site profile separates the latest evidence from the archived report and its rescan address");
 
     // Render the single-scan fixture through the "Open report file" upload path and
     // exercise the request-log filters: the fixture has 2 third-party requests, one a
@@ -1359,37 +1415,91 @@ async function main() {
       await widerRunModeFont.evaluate((element) => element.remove());
       pass("narrow scanner fits wider run-mode labels and retains 44px targets");
     }
+    // Force the published snapshot even on a build linked to the live
+    // scanner. The live index can advance independently of this export.
+    const corpusRoute = (url) => url.pathname.endsWith("/api/v3/corpus");
+    await page.route(corpusRoute, (route) => route.fulfill({
+      status: 503, headers: { "access-control-allow-origin": "*" }, json: { ok: false }
+    }));
+    await page.setViewportSize({ width: 320, height: 568 });
     await page.goto(`${baseUrl}/directory/`, { waitUntil: "networkidle" });
     await assertNoHorizontalOverflow(page, "static narrow-mobile directory");
     const directoryUrlBeforeSelection = page.url();
     const search = page.getByRole("searchbox", { name: "Find a site" });
     const searchBox = await search.boundingBox();
-    if (!searchBox || searchBox.height > 64) fail("directory search stretches vertically on a narrow screen");
-    const siteRows = page.locator("table tbody tr");
+    if (!searchBox || searchBox.height < 44 || searchBox.height > 64 ||
+        searchBox.y < 0 || searchBox.y + searchBox.height > page.viewportSize().height) {
+      fail("directory search must be visible without scrolling on a 320 × 568 phone");
+    }
+    const lookup = page.getByRole("search");
+    const searchStatus = lookup.getByRole("status");
+    const currentSection = page.locator("#deep-signals");
+    const currentRows = currentSection.locator("ol > li");
+    const siteRows = page.locator("#historical-profiles table tbody tr");
+    await expectText(currentSection.getByRole("status"), "Showing the published snapshot");
+    const totalCurrentRows = await currentRows.count();
     const totalSiteRows = await siteRows.count();
-    const firstProfileHref = await siteRows.first().locator("th a").first().getAttribute("href");
-    const searchDomain = decodeURIComponent(firstProfileHref?.split("/").filter(Boolean).at(-1) ?? "");
-    if (!searchDomain) fail("directory has no searchable site profile");
+    const loadedReports = publishedRows.slice(0, totalCurrentRows);
+    const searchReport = loadedReports.find((row) =>
+      archivedBySite.has(row.canonicalDomain.replace(/^www\./, ""))
+    );
+    if (!searchReport) fail("directory has no searchable site shared by the current and historical inventories");
+    const searchDomain = searchReport.canonicalDomain.replace(/^www\./, "");
+    const searchProfileHref = `${basePath}/sites/${encodeURIComponent(searchDomain)}/`;
+    const searchArchiveHref = `${basePath}/reports/${archivedBySite.get(searchDomain).id}/`;
+    const currentAction = liveScanApiBase ? "Inspect report" : "Open report JSON";
+    const currentShortcut = `Current report for ${searchReport.canonicalDomain}${liveScanApiBase ? "" : " (JSON)"}`;
     for (const query of [searchDomain.toUpperCase(), `https://www.${searchDomain}/path?q=1#details`, `www.${searchDomain}/path`]) {
       await search.fill(query);
-      await expectText(page.locator("#directory-search-status"), "1 matching site in the table below.");
-      if (await siteRows.count() !== 1) fail(`directory query ${query} disagrees with its matching count`);
-      if (await siteRows.first().locator("th a").first().getAttribute("href") !== firstProfileHref) {
-        fail("directory URL search returned a different site");
+      await expectText(searchStatus, "1 matching current report");
+      await expectText(searchStatus, "1 matching historical profile");
+      if (await currentRows.count() !== 1 || await siteRows.count() !== 1) {
+        fail(`directory query ${query} disagrees with its matching counts`);
       }
       if (page.url() !== directoryUrlBeforeSelection) fail("directory search navigated on input");
-      if (await page.getByRole("search").getByRole("link").getAttribute("href") !== firstProfileHref) {
-        fail("directory exact-profile shortcut disagrees with the matching row");
+      for (const [scope, name, href] of [
+        [lookup, currentShortcut, publishedHref(searchReport)],
+        [currentRows, currentAction, publishedHref(searchReport)],
+        [lookup, `Historical profile for ${searchDomain}`, searchProfileHref],
+        [siteRows, searchDomain, searchProfileHref],
+        [siteRows, "Open archived report", searchArchiveHref]
+      ]) {
+        if (await scope.getByRole("link", { name, exact: true }).getAttribute("href") !== href) {
+          fail(`directory link "${name}" does not lead to ${href}`);
+        }
+      }
+    }
+    // A report can be published for a site without a historical profile.
+    const currentOnly = loadedReports.find((row) => {
+      const query = row.canonicalDomain.replace(/^www\./, "");
+      return ![...archivedBySite.keys()].some((domain) => domain.includes(query)) &&
+        loadedReports.filter((item) => item.canonicalDomain.includes(query)).length === 1;
+    });
+    if (currentOnly) {
+      await search.fill(currentOnly.canonicalDomain.replace(/^www\./, ""));
+      await expectText(searchStatus, "1 matching current report");
+      await expectText(searchStatus, "0 matching historical profiles");
+      if (await siteRows.count() || await lookup.getByRole("link").getAttribute("href") !== publishedHref(currentOnly)) {
+        fail("a current-only search retained a historical shortcut or lost its published report");
       }
     }
     await search.fill("no-such-site.invalid");
-    await expectText(page.locator("#directory-search-status"), "No scanned site matches.");
-    if (await siteRows.count() !== 0) fail("unmatched directory search retained stale rows");
+    await expectText(searchStatus, "0 matching current reports");
+    await expectText(searchStatus, "0 matching historical profiles");
+    if (await currentRows.count() || await siteRows.count() || await lookup.getByRole("link").count()) {
+      fail("unmatched directory search retained stale rows or shortcuts");
+    }
     await search.fill("");
-    await page.waitForFunction((count) => document.querySelectorAll("table tbody tr").length === count, totalSiteRows);
+    await page.waitForFunction(
+      ([current, historical]) =>
+        document.querySelectorAll("#deep-signals ol > li").length === current &&
+        document.querySelectorAll("#historical-profiles table tbody tr").length === historical,
+      [totalCurrentRows, totalSiteRows]
+    );
+    await page.unroute(corpusRoute);
     await assertNoHorizontalOverflow(page, "cleared narrow directory search");
     await assertNoSeriousAxeViolations(page, "narrow directory search");
-    pass("directory URL search, matching count, empty state and profile shortcut agree without navigating");
+    pass("directory search matches current reports and historical profiles with distinct, exact links");
     const categoryLinks = page.getByRole("navigation", { name: "Browse a category" }).getByRole("link");
     await assertMinimumTargetSize(categoryLinks, 34, "narrow category links");
     const categoryLink = categoryLinks.first();
@@ -1400,6 +1510,7 @@ async function main() {
     await assertNoSeriousAxeViolations(page, "narrow category directory route");
     pass("directory category navigation follows an explicit link");
     pass("static directory fits a 320px viewport");
+    await page.setViewportSize({ width: 320, height: 900 });
     await page.goto(`${baseUrl}/reports/${phaseReport.id}/`, { waitUntil: "networkidle" });
     const narrowReceiptDetails = page.locator("details.evidence-receipt-details");
     await narrowReceiptDetails.locator("summary").click();
@@ -1510,7 +1621,7 @@ async function assertStaticExportSize() {
   );
 }
 
-async function assertStaticSeoContract(manifest, firstReport, corrections, baseUrl, v3Status) {
+async function assertStaticSeoContract(manifest, firstReport, corrections, baseUrl, v3Status, publishedRows) {
   const isSuppressed = id => reportCorrectionSuppressesIndexing(corrections, id);
   const configuredOrigin = process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL?.trim();
   if (!configuredOrigin) fail("static SEO contract requires NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SITE_URL");
@@ -1576,12 +1687,18 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
   const reportEntry = isSuppressed(firstReport.id) ? null : sitemapUrlEntry(sitemapXml, reportUrl);
   const profileEntry = sitemapUrlEntry(sitemapXml, profileUrl);
   const expectedScanDate = firstReport.scannedAt.slice(0, 10);
-  const expectedProfileDate = manifest.reports
-    .filter((report) => staticProfileKey(report.domain) === profileKey)
-    .map((report) => report.scannedAt)
-    .filter((value) => Number.isFinite(Date.parse(value)))
-    .sort((left, right) => Date.parse(right) - Date.parse(left))[0]
-    ?.slice(0, 10);
+  const visits = [
+    ...manifest.reports.filter((report) => !isSuppressed(report.id)),
+    ...publishedRows.filter((row) => row.visibility === "corpus")
+      .map((row) => ({ domain: row.canonicalDomain, scannedAt: row.scannedAt }))
+  ].filter((row) => Date.parse(row.scannedAt) <= Date.now())
+    .sort((a, b) => Date.parse(b.scannedAt) - Date.parse(a.scannedAt));
+  const expectedProfileDate = visits.find((row) => staticProfileKey(row.domain) === profileKey)?.scannedAt.slice(0, 10);
+  for (const url of [homeUrl, `${publicBase}/directory/`]) {
+    if (!sitemapUrlEntry(sitemapXml, url).includes(`<lastmod>${visits[0].scannedAt.slice(0, 10)}`)) {
+      fail(`${url} sitemap date does not reflect the latest published visit`);
+    }
+  }
   if (reportEntry && !reportEntry.includes(`<lastmod>${expectedScanDate}`)) fail("report sitemap date is not derived from its scan");
   if (!expectedProfileDate || !profileEntry.includes(`<lastmod>${expectedProfileDate}`)) {
     fail("profile sitemap date is not derived from its latest scan");
@@ -1711,7 +1828,10 @@ function staticProfileKey(domain) {
   if (!parsed.isIcann && !parsed.isPrivate) return null;
   if (parsed.domain) {
     const profile = labels.slice(-parsed.domain.split(".").length).join(".");
-    return profile.includes("{") ? null : profile;
+    if (profile.includes("{")) return null;
+    // The registrable label in www.gov.uk is "www", but both hostnames
+    // share the published gov.uk profile and its archive.
+    return profile.startsWith("www.") ? staticProfileKey(profile.slice(4)) ?? profile : profile;
   }
   return parsed.publicSuffix === markerSafeHostname && !normalized.includes("{")
     ? normalized
@@ -2373,21 +2493,87 @@ async function assertLookCloserViewsLand(context, baseUrl, manifest) {
   }
 }
 
-/**
- * Journey audit gap 8: an address whose site already has evidence leads with
- * that site's newest report, and the one submit button offers "Check now".
- * The newest manifest report is its own site's newest (the site page's latest
- * evidence link pins the same oracle). The test-only health reports no share
- * retention, so the note must state no number: a fallback to the build's
- * default would show one. The stubbed browser check never issues a token, so
- * the submit button stays disabled throughout, which is the state the report
- * link must still work in. Nothing is submitted.
- */
-async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest) {
-  const newest = manifest.reports[0];
+const scanPhoneViewports = [{ width: 320, height: 900 }, { width: 390, height: 844 }];
+
+async function assertScanNotice(page, { days = null, comparison = false, known = false } = {}) {
+  const panel = page.locator(".scan-panel");
+  const notice = panel.locator("#scan-share-line");
+  const expiry = days === null ? "The link is temporary." : `The link expires after ${days} days.`;
+  const expected = `Only scan public URLs you have permission to test. Anyone with the link can read the unlisted report. ${expiry}`;
+  if ((await notice.count()) !== 1 || !(await notice.isVisible()) || (await notice.innerText()) !== expected ||
+      (await panel.locator("#mode-link-share-line").count()) !== 0) {
+    fail(`the scan form must show a single, health-backed sharing notice: ${expected}`);
+  }
+  const inputIds = (await panel.locator("#url").getAttribute("aria-describedby"))?.split(/\s+/);
+  const submitIds = await panel.locator('button[type="submit"]').getAttribute("aria-describedby");
+  if (!inputIds?.includes("scan-share-line") ||
+      submitIds !== (known ? "scan-share-line known-evidence-difference" : "scan-share-line")) {
+    fail(`the field or submit control lost its description: ${inputIds} / ${submitIds}`);
+  }
+  const hint = panel.locator(".run-mode-row > .run-mode-hint");
+  if (!(await hint.isVisible()) || (await hint.getAttribute("aria-live")) !== "polite") {
+    fail("the selected run mode needs a visible, politely announced visit count");
+  }
+  await expectText(hint, comparison ? "Two visits:" : "One controlled visit.");
+  if (known) await expectText(panel.locator("#known-evidence-difference"), `A new check runs ${comparison ? "two visits" : "one visit"}.`);
+}
+
+async function assertPhoneScanForm(page, { known = false, scriptsEnabled = true } = {}) {
+  for (const viewport of scanPhoneViewports) {
+    await page.setViewportSize(viewport);
+    await assertNoHorizontalOverflow(page, `scan form at ${viewport.width}px`, { scriptsEnabled });
+    await assertMinimumTargetSize(page.locator(".run-mode-control button"), 44, "phone run-mode controls");
+    const layout = await page.locator(".scan-panel").evaluate((form) => {
+      const rect = (selector) => form.querySelector(selector)?.getBoundingClientRect();
+      return {
+        field: rect(".url-row")?.bottom,
+        notice: rect("#scan-share-line")?.top,
+        noticeEnd: rect("#scan-share-line")?.bottom,
+        modes: rect(".run-mode-row")?.top,
+        modesEnd: rect(".run-mode-row")?.bottom,
+        note: rect(".known-evidence")?.top,
+        readEnd: rect(".known-evidence-actions a")?.bottom,
+        options: rect(".options-disclosure")?.top,
+        optionsEnd: rect(".options-disclosure")?.bottom,
+        examples: rect(".scan-examples")?.top,
+        examplesEnd: rect(".scan-examples")?.bottom,
+        disclosure: rect(".scan-disclosure")?.top,
+        viewport: window.innerHeight
+      };
+    });
+    if (!(layout.field > 0 && layout.notice >= layout.field && layout.noticeEnd > layout.notice &&
+          layout.modes >= layout.noticeEnd && layout.modesEnd > layout.modes && layout.modesEnd <= layout.viewport &&
+          (known
+            ? layout.note >= layout.modesEnd && layout.readEnd > layout.note && layout.readEnd <= layout.viewport &&
+              layout.options >= layout.readEnd && layout.examples === undefined && layout.disclosure >= layout.optionsEnd
+            : layout.options >= layout.modesEnd && layout.examples >= layout.optionsEnd && layout.disclosure >= layout.examplesEnd)) ||
+        !(await page.locator(".scan-panel .scan-disclosure").isVisible())) {
+      fail(`scan form order or first-screen placement at ${viewport.width}px: ${JSON.stringify(layout)}`);
+    }
+  }
+}
+
+// A typed site leads with its newest evidence. The stubbed browser check
+// never issues a token, so the report must work with submission disabled.
+async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, publishedRows, publishedHref) {
+  // Both inventories are newest first. Use the first report per site in each.
+  const currentBySite = new Map();
+  for (const report of publishedRows) {
+    const site = staticProfileKey(report.canonicalDomain);
+    if (site && !currentBySite.has(site)) currentBySite.set(site, report);
+  }
+  const archiveBySite = new Map();
+  for (const report of manifest.reports) {
+    const site = staticProfileKey(report.domain);
+    if (site && !archiveBySite.has(site)) archiveBySite.set(site, report);
+  }
+  const newest = [...archiveBySite.values()].find((row) => !currentBySite.has(staticProfileKey(row.domain)));
+  const shared = [...archiveBySite.keys()].find((site) => currentBySite.get(site)?.scannedAt > archiveBySite.get(site).scannedAt);
+  const currentOnly = [...currentBySite.keys()].find((site) => !archiveBySite.has(site));
+  if (!newest || !shared || !currentOnly) fail("known-site smoke requires archive-only, current-only and updated sites");
   const key = staticProfileKey(newest.domain);
   if (!key) fail(`cannot derive a site key from ${newest.domain}`);
-  const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
+  const context = await browser.newContext({ viewport: scanPhoneViewports[0] });
   await installScannerFixture(context);
   const page = await context.newPage();
   const field = page.locator("#url");
@@ -2395,6 +2581,15 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest) {
   const submit = page.locator('.scan-panel button[type="submit"]');
   const readLink = note.getByRole("link", { name: /^Read the report from / });
   const difference = note.locator("#known-evidence-difference");
+  const date = (value) => new Date(value).toLocaleDateString("en-US", {
+    month: "short", day: "numeric", year: "numeric", timeZone: "UTC"
+  });
+  const assertHistory = async (href) => {
+    const history = note.getByRole("link", { name: /^(?:View|Open) history$/ });
+    if (!(await history.isVisible()) || (await history.getAttribute("href")) !== href) {
+      fail(`the known-site note does not offer the site's own history at ${href}`);
+    }
+  };
   const submitState = () =>
     submit.evaluate((button) => ({
       text: button.textContent.trim(),
@@ -2410,53 +2605,65 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest) {
     if ((await submit.count()) !== 1) fail("the scan form does not have exactly one submit control");
 
     // An address with no evidence changes nothing.
-    await field.fill("example.com");
+    await field.fill("unlisted.example");
     if ((await note.count()) !== 0 || (await page.locator(".scan-panel .scan-examples").count()) !== 1) {
       fail("an address with no evidence lost the example chips or gained a known-site note");
     }
     const unknown = await submitState();
-    if (unknown.text !== "Scan" || !unknown.primary || unknown.describedBy !== null) {
+    if (unknown.text !== "Scan" || !unknown.primary || unknown.describedBy !== "scan-share-line") {
       fail(`an address with no evidence changed the submit button: ${JSON.stringify(unknown)}`);
     }
+    await assertScanNotice(page);
 
-    // The corpus site, typed bare.
+    // Read the exact public destinations without navigating to the live scanner.
+    for (const site of [shared, currentOnly]) {
+      const current = currentBySite.get(site);
+      const archive = archiveBySite.get(site);
+      await field.fill(site);
+      await note.waitFor();
+      const latestHref = publishedHref(current);
+      if ((await readLink.getAttribute("href")) !== latestHref ||
+          (await note.getByRole("link").first().getAttribute("href")) !== latestHref ||
+          !(await readLinkIs("primary-button"))) {
+        fail(`the known-site note for ${site} must lead with ${latestHref}`);
+      }
+      await expectText(readLink, `Read the report from ${date(current.scannedAt)}`);
+      await assertScanNotice(page, { known: true });
+      const archivedLink = note.getByRole("link", { name: /^Archived report from / });
+      if (archive) {
+        await expectText(archivedLink, `Archived report from ${date(archive.scannedAt)}`);
+        if ((await archivedLink.getAttribute("href")) !== `${basePath}/reports/${archive.id}/` ||
+            await archivedLink.evaluate((link) => link.classList.contains("primary-button"))) {
+          fail(`the earlier report for ${site} must remain available as a secondary action`);
+        }
+        await assertHistory(`${basePath}/sites/${encodeURIComponent(site)}/`);
+      } else {
+        if ((await archivedLink.count()) !== 0) fail(`${site} has no archive report`);
+        await assertHistory(`${liveScanApiBase.replace(/\/+$/, "")}/v3/sites/${encodeURIComponent(current.canonicalDomain)}`);
+      }
+      await field.fill(`https://${site}/unmeasured-path`);
+      await expectText(note, `The measured page was ${current.finalUrl}.`);
+      if ((await note.textContent()).includes("unmeasured-path")) fail("a current report claimed the typed path");
+    }
+
+    // The archive-only site, typed bare.
     await field.fill(key);
     await note.waitFor();
     if ((await note.getAttribute("role")) !== "status") fail("the known-site note is no longer a status region");
     const readHref = await readLink.getAttribute("href");
-    if (!readHref?.endsWith(`/reports/${newest.id}/`)) fail(`the read link does not open ${key}'s newest report: ${readHref}`);
+    if (readHref !== `${basePath}/reports/${newest.id}/`) fail(`the read link does not open ${key}'s newest report: ${readHref}`);
+    await expectText(readLink, `Read the report from ${date(newest.scannedAt)}`);
+    await assertHistory(`${basePath}/sites/${encodeURIComponent(key)}/`);
     if (!(await readLinkIs("primary-button"))) fail("the read link is not the primary action");
     const typed = await submitState();
     if (typed.text !== "Check now" || typed.primary || !typed.secondary) {
       fail(`a typed corpus site does not offer "Check now" in the secondary style: ${JSON.stringify(typed)}`);
     }
     if (!typed.disabled) fail("the stubbed browser check no longer holds the submit button disabled");
-    if (typed.describedBy !== "known-evidence-difference") fail("the submit button is not described by the difference line");
+    await assertScanNotice(page, { known: true });
     await expectText(note, newest.headline);
     await expectText(difference, "a live rescan remains a standalone share report until a later corpus publication includes it");
-    await expectText(difference, "kept for a limited time");
-    if (/\d/.test((await difference.textContent()) ?? "")) {
-      fail("the difference line states a number the scanner's health never gave");
-    }
-    const layout = await page.evaluate(() => {
-      const top = (element) => element?.getBoundingClientRect().top ?? Number.NaN;
-      const link = [...document.querySelectorAll(".known-evidence a")].find((anchor) =>
-        anchor.textContent.startsWith("Read the report from")
-      );
-      return {
-        fieldBottom: document.querySelector(".url-row")?.getBoundingClientRect().bottom ?? Number.NaN,
-        disclosureTop: top(document.querySelector(".scan-disclosure")),
-        noteTop: top(document.querySelector(".known-evidence")),
-        readBottom: link?.getBoundingClientRect().bottom ?? Number.NaN,
-        viewport: window.innerHeight
-      };
-    });
-    if (
-      !(layout.disclosureTop >= layout.fieldBottom && layout.noteTop > layout.disclosureTop && layout.readBottom <= layout.viewport)
-    ) {
-      fail(`the read link is not under the disclosure on a phone's first screen: ${JSON.stringify(layout)}`);
-    }
-    await assertNoHorizontalOverflow(page, "home with a known-site note at 375px");
+    await assertPhoneScanForm(page, { known: true });
     await assertNoSeriousAxeViolations(page, "known-site note in light theme");
     await page.getByRole("button", { name: /Switch (?:to (?:light|dark) )?colour theme/ }).click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
@@ -2480,7 +2687,7 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest) {
     if (compared.text !== "Compare now" || !compared.secondary) {
       fail(`a comparison mode does not offer "Compare now": ${JSON.stringify(compared)}`);
     }
-    await expectText(difference, "two visits");
+    await assertScanNotice(page, { known: true, comparison: true });
     await page.getByRole("button", { name: "Single", exact: true }).click();
 
     // The read link works while the browser check still holds the button.
@@ -2547,15 +2754,13 @@ async function routeScannerHealth(context, health, { held = false } = {}) {
  * fresh result's "Compare with blocking on" mints). The form keeps the URL,
  * holds the mode while the scanner's health is pending, then selects Blocker
  * if health offers it, or keeps Single beside the run control's unavailable
- * note if not. Once Blocker is selected, a line under the field says what the
- * comparison makes; a corpus site's note already says it. An unknown mode
- * refuses the link as an unknown key always has. Health here needs no browser
- * check, so the button is enabled throughout and nothing is sent: the link
- * never submits.
+ * note if not. The permission notice is always visible. Only health can
+ * supply a lifetime, and only a selected comparison should count two visits.
+ * An unknown mode refuses the whole link. No link can start a scan.
  */
 async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
   const health = { ...scannerFixture, turnstile: false };
-  const target = "https://example.com/";
+  const target = "https://unlisted.example/";
   const modeLink = (url, mode) => `${baseUrl}/#scan?url=${encodeURIComponent(url)}&mode=${mode}`;
   const pressed = (page, name) =>
     page.getByRole("button", { name, exact: true }).evaluate((button) => button.getAttribute("aria-pressed"));
@@ -2580,10 +2785,12 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
     if ((await page.locator(".loading-state").count()) !== 0) fail(`${label} started a scan on its own`);
   };
 
-  // Held health: the URL is kept, nothing is offered or refused, and Single
-  // stays selected with no share line, since no comparison is selected yet.
-  const heldContext = await browser.newContext({ viewport: { width: 375, height: 812 } });
-  const held = await routeScannerHealth(heldContext, health, { held: true });
+  // Choose a retention shorter than the default to catch a hard-coded lifetime.
+  const heldContext = await browser.newContext({ viewport: scanPhoneViewports[0] });
+  const held = await routeScannerHealth(heldContext, {
+    ...health,
+    checks: { v3ReportStore: { healthy: true, schemaReady: true, blobBackend: "r2", indexBackend: "d1-http", maxAgeDays: 3 } }
+  }, { held: true });
   try {
     const page = await heldContext.newPage();
     await page.goto(modeLink(target, "shields"));
@@ -2597,7 +2804,8 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
     if (await page.getByRole("button", { name: "Blocker comparison (Brave Shields)", exact: true }).isEnabled()) {
       fail("Blocker is offered before the scanner's health answered");
     }
-    if ((await page.locator("#mode-link-share-line").count()) !== 0) fail("the share line counts two visits beside Single");
+    if (!(await submitState(page)).disabled) fail("the pending scanner health check did not block submission");
+    await assertScanNotice(page);
     held.release();
     await page.locator(".run-mode-checking").waitFor({ state: "detached" });
     try {
@@ -2609,37 +2817,25 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
     }
     if ((await pressed(page, "Single")) !== "false") fail("Single stayed selected beside Blocker");
     const selected = await submitState(page);
-    if (selected.text !== "Compare" || !selected.primary || selected.disabled || selected.describedBy !== "mode-link-share-line") {
-      fail(`a mode link's comparison is not the usual enabled Compare, described by the share line: ${JSON.stringify(selected)}`);
+    if (selected.text !== "Compare" || !selected.primary || selected.disabled) {
+      fail(`a mode link's comparison is not the usual enabled Compare: ${JSON.stringify(selected)}`);
     }
-    const line = page.locator("#mode-link-share-line");
-    await expectText(line, "A new check runs two visits in the selected mode and makes a separate share report, kept for a limited time.");
-    if (/\d/.test((await line.textContent()) ?? "")) fail("the share line states a number the scanner's health never gave");
-    const layout = await page.evaluate(() => {
-      const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
-      return {
-        fieldBottom: rect(".url-row")?.bottom ?? Number.NaN,
-        lineTop: rect("#mode-link-share-line")?.top ?? Number.NaN,
-        lineBottom: rect("#mode-link-share-line")?.bottom ?? Number.NaN,
-        viewport: window.innerHeight
-      };
-    });
-    if (!(layout.lineTop > layout.fieldBottom && layout.lineBottom <= layout.viewport)) {
-      fail(`the share line is not under the field on the phone's first screen after the link: ${JSON.stringify(layout)}`);
-    }
-    await assertNoHorizontalOverflow(page, "home after a mode link at 375px");
-    await assertNoSeriousAxeViolations(page, "a mode link's share line in light theme");
+    await assertScanNotice(page, { comparison: true, days: 3 });
+    await expectText(page.locator(".run-mode-row > .run-mode-hint"), "simulation");
+    await assertPhoneScanForm(page);
+    await assertNoSeriousAxeViolations(page, "a mode link's permission and sharing notice in light theme");
     await nothingSent(page, held.sent, "a mode link");
-    pass("a mode link keeps its URL, holds Blocker until health offers it, then selects it with the share line, and submits nothing");
+    pass("a mode link waits for health, selects Blocker with a two-visit hint and a reported lifetime, and submits nothing");
   } finally {
+    held.release();
     await heldContext.close();
   }
 
-  // Health without Blocker: Single, the unavailable note, no share line.
-  const lackingContext = await browser.newContext({ viewport: { width: 375, height: 812 } });
+  // Health requires a key. Blocker is refused and Consent is omitted.
+  const lackingContext = await browser.newContext({ viewport: scanPhoneViewports[0] });
   const lacking = await routeScannerHealth(lackingContext, {
-    ...health,
-    capabilities: { ...health.capabilities, shieldsComparison: false }
+    ...health, openAccess: false, authenticated: true,
+    capabilities: { singleScan: true, gpcComparison: true, shieldsComparison: false }
   });
   try {
     const page = await lackingContext.newPage();
@@ -2652,7 +2848,22 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
       fail("a mode the scanner lacks does not show the run control's unavailable note");
     }
     await expectText(note, "Blocker comparison is not available from this scanner.");
-    if ((await page.locator("#mode-link-share-line").count()) !== 0) fail("the share line counts two visits beside the Single fallback");
+    await assertScanNotice(page);
+    if ((await page.locator(".run-mode-unavailable").count()) !== 2 ||
+        !(await page.getByRole("button", { name: "GPC diff", exact: true }).isEnabled()) ||
+        !(await page.getByRole("button", { name: "Blocker comparison (Brave Shields)" }).isDisabled()) ||
+        !(await page.getByRole("button", { name: "Consent, experimental (accept all versus reject all)" }).isDisabled())) {
+      fail("partial scanner capabilities must enable only the offered comparison");
+    }
+    const options = page.locator(".scan-panel .options-disclosure");
+    await expectText(options.locator("summary"), "More options (access key required)");
+    await options.locator("summary").click();
+    await expectText(options.locator(".scanner-status-note"), "Scanner ready. Access key required.");
+    const accessKey = options.getByLabel("Scanner access key");
+    if (!(await accessKey.isVisible()) || (await accessKey.getAttribute("type")) !== "password") {
+      fail("an authenticated scanner did not expose a masked access key field");
+    }
+    await assertNoHorizontalOverflow(page, "gated scanner with partial comparison support at 320px");
     if ((await submitState(page)).text !== "Scan") fail("the Single fallback does not offer the usual Scan");
     await nothingSent(page, lacking.sent, "a mode link the scanner cannot run");
 
@@ -2673,11 +2884,11 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
     await lackingContext.close();
   }
 
-  // A corpus site keeps gap 8's whole note, history clause included, and no second line.
+  // The known-site difference explains the visits and permanent history separately.
   const newest = manifest.reports[0];
   const key = staticProfileKey(newest.domain);
   if (!key) fail(`cannot derive a site key from ${newest.domain}`);
-  const corpusContext = await browser.newContext({ viewport: { width: 375, height: 812 } });
+  const corpusContext = await browser.newContext({ viewport: scanPhoneViewports[1] });
   const corpus = await routeScannerHealth(corpusContext, health);
   try {
     const page = await corpusContext.newPage();
@@ -2686,11 +2897,10 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
     await page.locator(".run-mode-checking").waitFor({ state: "detached" });
     if ((await pressed(page, "Blocker comparison (Brave Shields)")) !== "true") fail("a corpus site's mode link did not select Blocker");
     const difference = page.locator(".known-evidence #known-evidence-difference");
-    await expectText(difference, "A new check runs two visits in the selected mode and makes a separate share report");
+    await assertScanNotice(page, { comparison: true, known: true });
     await expectText(difference, "a live rescan remains a standalone share report until a later corpus publication includes it");
-    if ((await page.locator("#mode-link-share-line").count()) !== 0) fail("a corpus site shows the share line beside its note");
     const arrival = await submitState(page);
-    if (arrival.text !== "Compare" || !arrival.primary || arrival.describedBy !== "known-evidence-difference") {
+    if (arrival.text !== "Compare" || !arrival.primary || arrival.disabled) {
       fail(`a corpus site's mode link lost the arrival's usual Compare: ${JSON.stringify(arrival)}`);
     }
     await nothingSent(page, corpus.sent, "a corpus site's mode link");
@@ -2709,6 +2919,8 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
   );
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const sentBodies = [];
+  const cancelledUrl = "https://cancel.example/";
+  const holdScan = Promise.withResolvers();
   await context.route(`${liveScanApiBase}/**`, async (route) => {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
@@ -2734,6 +2946,10 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     if (request.method() === "POST" && pathname === "/api/v3/scan") {
       const body = JSON.parse(request.postData() ?? "{}");
       sentBodies.push(body);
+      if (body.url === cancelledUrl) {
+        await holdScan.promise;
+        return route.abort("aborted");
+      }
       if (String(body.url || "").includes("127.0.0.1")) {
         return route.fulfill({
           status: 400,
@@ -2806,6 +3022,35 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
       fail(`homepage GPC v3 scan sent unexpected body: ${JSON.stringify(sentBodies[1])}`);
     }
 
+    // Keep a comparison in flight while the visitor edits their next scan.
+    // The progress title belongs to the request, not the current form state.
+    await page.locator("#url").fill(cancelledUrl);
+    await page.getByRole("button", { name: "GPC diff", exact: true }).click();
+    const [pending] = await Promise.all([
+      page.waitForRequest((request) => request.method() === "POST" && request.url() === `${liveScanApiBase}/api/v3/scan`),
+      page.locator('.scan-panel button[type="submit"]').click()
+    ]);
+    const body = pending.postDataJSON();
+    if (body.url !== cancelledUrl || body.comparisons.length !== 1 || body.comparisons[0] !== "gpc") {
+      fail("cancellation fixture did not start the requested GPC comparison");
+    }
+    await page.locator(".loading-state:focus").waitFor({ timeout: 10_000 });
+    await page.getByRole("button", { name: "Single", exact: true }).click();
+    await assertScanNotice(page);
+    await expectText(page.locator("#scan-loading-title"), "Running GPC comparison visits");
+    await page.getByRole("button", { name: "Cancel scan", exact: true }).click();
+    const cancelled = page.locator('.error-banner[role="status"]');
+    await page.locator('.error-banner[role="status"]:focus').waitFor({ timeout: 10_000 });
+    await expectText(cancelled, "Scan cancelled.");
+    holdScan.resolve();
+    await cancelled.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await page.locator("#url:focus").waitFor({ timeout: 10_000 });
+    if ((await page.locator('.loading-state, .error-banner, [data-report-v3="true"]').count()) !== 0 ||
+        (await page.locator("#url").inputValue()) !== cancelledUrl || sentBodies.length !== 3) {
+      fail("dismissal did not return to the editable URL after exactly one cancelled submission");
+    }
+    pass("an in-flight comparison keeps its mode and cancellation moves focus to the notice, then back to the URL");
+
     // Private-target failure renders friendly cause text in .error-banner
     await page.locator("#url").fill("http://127.0.0.1:3000/");
     await page.getByRole("button", { name: "Single", exact: true }).click();
@@ -2815,6 +3060,7 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
 
     pass("homepage live scan submits through /api/v3/scan, renders ReportViewV3 with permalink/copy, and surfaces declared errors");
   } finally {
+    holdScan.resolve();
     await context.close();
   }
 }
@@ -3316,15 +3562,21 @@ async function assertMinimumTargetSize(locator, minimumCssPixels, label) {
   }
 }
 
-async function assertNoHorizontalOverflow(page, label) {
+async function assertNoHorizontalOverflow(page, label, { scriptsEnabled = true } = {}) {
   // Chromium can report a transient min-content width while React commits the
   // archive and the platform's system fonts finish resolving. Measure only
   // after the rendered layout has crossed two animation frames; a persistent
   // overflow still fails with the exact elements that escaped the viewport.
-  await page.evaluate(async () => {
-    await document.fonts?.ready;
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  });
+  if (scriptsEnabled) {
+    await page.evaluate(async () => {
+      await document.fonts?.ready;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+  } else {
+    // A script-disabled document never fires animation callbacks. Wait for
+    // stylesheets and let the geometry reads below force layout instead.
+    await page.waitForLoadState("load");
+  }
 
   const measurement = await page.evaluate(() => {
     const viewportWidth = window.innerWidth;

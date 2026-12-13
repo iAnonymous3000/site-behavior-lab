@@ -52,8 +52,8 @@ export async function GET(_request: Request, context: { params: Promise<{ domain
 
   const xml = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
-  <title>${escapeXml(`${key} site behavior reports`)}</title>
-  <subtitle>Reviewed Site Behavior Lab evidence for ${escapeXml(key)}, from the curated public corpus.</subtitle>
+  <title>${escapeXml(`${key} archived site behavior reports`)}</title>
+  <subtitle>Reviewed historical reports for ${escapeXml(key)}. The site profile links separately to any published v3 report.</subtitle>
   <id>${escapeXml(profileUrl)}</id>
   <author><name>Site Behavior Lab</name></author>
   <link rel="alternate" type="text/html" href="${escapeXml(profileUrl)}"/>

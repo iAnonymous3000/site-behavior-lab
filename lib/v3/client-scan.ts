@@ -17,6 +17,7 @@ import { BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES } from "../report-resource-limi
 import { ScanRequestError } from "../scan-client-orchestration";
 import { NO_USABLE_SCANNER_ANSWER, reachScanner, unreadableScannerAnswer } from "../scan-job-polling";
 import { buildV3ScanBody, buildV3ScanHeaders } from "./client-urls";
+import type { RunMode } from "../run-mode-copy";
 import type { ComparisonAxisV3, ConsentModeV3, ScanDeviceV3, ScanRegionIdV3, ScanReportV3 } from "./schema";
 
 export type V3LiveScanResult = {
@@ -45,30 +46,39 @@ const SINGLE_V3_SCAN_DEADLINE_MS = 180_000;
 const COMPARISON_V3_SCAN_DEADLINE_MS = 300_000;
 const REQUEST_MAY_HAVE_ARRIVED = `${NO_USABLE_SCANNER_ANSWER} The request may or may not have been received.`;
 
-export function buildV3ScanRequestPayload(input: {
-  targetUrl: string;
+type ScanModeOptions = {
   form: V3RuntimeScanForm;
   gpcComparisonEnabled: boolean;
   shieldsComparisonEnabled: boolean;
   consentComparisonEnabled: boolean;
+};
+
+/** Use the same effective mode for the submitted body and its progress text. */
+export function submittedRunMode(input: ScanModeOptions): RunMode {
+  if (input.gpcComparisonEnabled && input.form.compareGpc) return "gpc";
+  if (input.shieldsComparisonEnabled && input.form.compareShields) return "shields";
+  if (input.consentComparisonEnabled && input.form.compareConsent) return "consent";
+  return "single";
+}
+
+export function buildV3ScanRequestPayload(input: ScanModeOptions & {
+  targetUrl: string;
   turnstileRequired: boolean;
   turnstileToken: string;
 }): Record<string, unknown> {
-  const compareGpc = input.gpcComparisonEnabled && input.form.compareGpc;
-  const compareShields = !compareGpc && input.shieldsComparisonEnabled && input.form.compareShields;
-  const compareConsent = !compareGpc && !compareShields && input.consentComparisonEnabled && input.form.compareConsent;
+  const mode = submittedRunMode(input);
 
   const comparisons: ComparisonAxisV3[] = [];
   let gpcEnabled = input.form.gpcEnabled;
   let consentMode: ConsentModeV3 = "observe";
 
-  if (compareGpc) {
+  if (mode === "gpc") {
     // Baseline runs without GPC so the comparison arm isolates Sec-GPC: 1.
     gpcEnabled = false;
     comparisons.push("gpc");
-  } else if (compareShields) {
+  } else if (mode === "shields") {
     comparisons.push(input.form.shieldsStrength === "aggressive" ? "shields-aggressive" : "shields-standard");
-  } else if (compareConsent) {
+  } else if (mode === "consent") {
     // Two-arm Accept All vs Reject All comparison.
     consentMode = "accept-all";
     comparisons.push("consent-reject");

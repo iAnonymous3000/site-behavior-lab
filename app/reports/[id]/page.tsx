@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { cache } from "react";
 import corrections from "@/public/corrections.json";
 import { comparisonVisitOrderLine } from "@/lib/comparison-visit-order";
+import { corpusSiteKeyForRun } from "@/lib/corpus-site-domain";
 import { buildReportHeadline, reportPageTitle } from "@/lib/report-headline";
 import { buildReportFacts } from "@/lib/report-facts";
 import { bottomLineBenchmarkScope, buildFindings } from "@/lib/report-findings";
@@ -20,7 +21,9 @@ import { scrollCheckEntry } from "@/lib/scroll-check-entry";
 import { requireFreshRuntimeReportRequest } from "@/lib/report-route-freshness";
 import { degradedRunNotice } from "@/lib/scan-report-censorship";
 import { correctionMetadataDescription, reportMetadataDescription, reportMetadataTitle } from "@/lib/seo-metadata";
-import { toReportView } from "@/lib/scan-report-views";
+import { displayRunView, toReportView } from "@/lib/scan-report-views";
+import { findSeededV3SiteSnapshot } from "@/lib/v3/public-seed-snapshot";
+import { publishedObservation } from "@/app/sites/published-observation";
 import { siteBaseUrl, siteOrigin, sitePagesBasePath } from "@/lib/site-url";
 import { buildDomainEvidenceTable } from "@/lib/domain-evidence-table";
 import { notMeasuredPhrases } from "@/lib/homepage-figures";
@@ -197,6 +200,14 @@ export default async function SavedReportPage({ params }: { params: Promise<{ id
   );
   const correction = reportCorrections(correctionsLedger, id);
   const reportUrl = publicReportUrl(id);
+  // Follow the same site identity as the archive. An unlisted report or a
+  // visit to a generalized host must never point at another site's evidence.
+  const siteKey = result.origin === "committed" && !correction.suppressIndexing
+    ? corpusSiteKeyForRun(displayRunView(view))
+    : null;
+  const observation = siteKey
+    ? publishedObservation(findSeededV3SiteSnapshot(siteKey), view.scannedAt)
+    : null;
   const jsonUrl = STATIC_EXPORT ? `${siteBaseUrl()}/reports/${id}.json` : `${siteOrigin()}/api/reports/${id}`;
   const evidenceHref = STATIC_EXPORT ? `${sitePagesBasePath()}/reports/${id}.json` : `/api/reports/${id}`;
   const dataset = correction.suppressIndexing
@@ -230,6 +241,11 @@ export default async function SavedReportPage({ params }: { params: Promise<{ id
             id={id}
             corrections={correction}
             permanent={result.origin === "committed"}
+            newerReport={observation?.newer ? (
+              <a className="topbar-link" href={observation.report.href}>
+                View the newer report for this site from {observation.date}{observation.report.jsonOnly ? " (JSON)" : ""}
+              </a>
+            ) : null}
             identity={<ReportRecord evidenceSha256={result.wireSha256} id={id} view={view} />}
             omitIncompleteNotice
             reportUrl={reportUrl}

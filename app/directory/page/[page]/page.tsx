@@ -30,7 +30,7 @@ export async function generateMetadata({ params }: { params: Promise<{ page: str
   return {
     ...publicPageMetadata({
       title: `Scanned sites directory, page ${page}`,
-      description: `Browse current Site Behavior Lab evidence profiles for scanned sites, directory page ${page}.`,
+      description: `Find current v3 reports and historical site profiles on directory page ${page}.`,
       path: directoryPath(page)
     }),
     alternates: { canonical: siteUrl("/directory/") }

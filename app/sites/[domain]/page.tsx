@@ -17,10 +17,11 @@ import { loadCommittedCorpusStats } from "@/lib/current-scan-cohort";
 import { buildFrontPageRecord } from "@/lib/homepage-figures";
 import { readStoredReportForId } from "@/lib/report-source";
 import { siteNameStep } from "@/lib/site-name-size";
-import { resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
+import { formatEvidenceDate as formatDate } from "@/lib/site-evidence-row";
+import { publishedObservation } from "../published-observation";
 import { findSeededV3SiteSnapshot } from "@/lib/v3/public-seed-snapshot";
 import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
-import { hasCurrentDerivedCountsV3, hasCurrentTypingCountsV3 } from "@/lib/v3/schema";
+import { formatLoadOutcomeV3, hasCurrentDerivedCountsV3, hasCurrentTypingCountsV3 } from "@/lib/v3/schema";
 import { RecordLimits } from "@/app/_design/front-page-record";
 import { RequestFigure } from "@/app/_design/request-figure";
 import { SiteNameText } from "@/app/_design/site-name";
@@ -57,9 +58,9 @@ export async function generateMetadata({ params }: { params: Promise<{ domain: s
   const visibleDomain = displayHost(profile.domain);
   const title = `What ${visibleDomain} loaded: website behavior history`;
   const description = conciseMetadataText(
-    `Controlled-visit evidence, not a verdict. Browse ${profile.entries.length} ${
-      profile.entries.length === 1 ? "report" : "reports"
-    } for ${visibleDomain}; latest ${formatDate(latest.scannedAt)}: ${latest.headline}`,
+    profile.observation?.newer
+      ? `View the ${profile.observation.date} scan of ${visibleDomain} and browse archived visits through ${formatDate(latest.scannedAt)}.`
+      : `Archived visit to ${visibleDomain} on ${formatDate(latest.scannedAt)}. ${latest.headline}`,
     160
   );
   return {
@@ -121,7 +122,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
     ).values()
   ]);
 
-  // The latest visit as a record: the report's request figure, its finding
+  // The latest archived visit as a record: the report's request figure, its finding
   // sentence and its own limits, from the builder the homepage's record uses
   // (lib/homepage-figures.ts). It builds nothing for a withheld report, a
   // visit that did not load or one with no figure; the block then states what
@@ -133,18 +134,56 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
       : null;
   const siteName = displayHost(profile.domain);
   const nameStep = siteNameStep(siteName);
-  const deepSnapshot = findSeededV3SiteSnapshot(profile.domain);
-  const v3LinkConfig = {
-    staticExport: process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_STATIC_EXPORT === "1",
-    scanApiBase: process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE?.trim() ?? "",
-    basePath: sitePagesBasePath()
-  };
-  const deepReportHref = deepSnapshot
-    ? resolveV3DynamicPageUrl(`/v3/reports/${deepSnapshot.reportId}`, v3LinkConfig)
-    : null;
-  const deepHistoryHref = deepSnapshot
-    ? resolveV3DynamicPageUrl(`/v3/sites/${encodeURIComponent(deepSnapshot.canonicalDomain)}`, v3LinkConfig)
-    : null;
+  const { observation } = profile;
+  const deepSnapshot = observation?.snapshot;
+  const archivePath = `${reportPagePath(latest.id)}/`;
+  const publishedVisit = deepSnapshot && observation && (
+    <section className="site-profile-section" aria-labelledby="deep-inspection-title">
+      <p className="eyebrow">Published v3 report</p>
+      <h2 id="deep-inspection-title">
+        Lead visit · {formatLoadOutcomeV3(deepSnapshot.loadOutcome)}
+        {deepSnapshot.networkProbeStatus === "partial" && " · partial request capture"}
+        {deepSnapshot.networkProbeStatus === "unavailable" && " · request capture unavailable"}
+      </h2>
+      <p className="site-profile-visit">
+        Measured {formatDate(deepSnapshot.scannedAt)} · {deepSnapshot.egressRegion} · {deepSnapshot.device}
+        {hasCurrentTypingCountsV3(deepSnapshot) && deepSnapshot.keystrokeLeaksCount > 0 ? ` · ${deepSnapshot.keystrokeLeaksCount} typing test transmission(s)` : ""}
+        {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.cnameCloaksCount > 0 ? ` · ${deepSnapshot.cnameCloaksCount} CNAME cloak(s)` : ""}
+        {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.serverSideTaggingEndpoints > 0 ? ` · ${deepSnapshot.serverSideTaggingEndpoints} 1st-party sGTM/CAPI endpoint(s)` : ""}
+        {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.fingerprintKindsCount > 0 ? ` · ${deepSnapshot.fingerprintKindsCount} elevated fingerprinting signal(s)` : ""}
+      </p>
+      <dl className="site-profile-metrics">
+        <div>
+          <dt>Third-party domains</dt>
+          <dd>
+            {formatIndexedCountV3(deepSnapshot, "network", deepSnapshot.thirdPartyDomains, {
+              formatNumber: (n) => n.toLocaleString("en-US")
+            })}
+          </dd>
+        </div>
+        <div>
+          <dt>Total cookies</dt>
+          <dd>
+            {formatIndexedCountV3(deepSnapshot, "cookies", deepSnapshot.cookiesTotal, {
+              formatNumber: (n) => n.toLocaleString("en-US")
+            })}
+          </dd>
+        </div>
+      </dl>
+      {(!observation.newer || observation.historyHref) && (
+        <div className="page-actions">
+          {!observation.newer && (
+            <a className="secondary-button" href={observation.report.href}>
+              Open v3 report{observation.report.jsonOnly ? " (JSON)" : ""}
+            </a>
+          )}
+          {observation.historyHref && (
+            <a className="topbar-link" href={observation.historyHref}>View v3 history</a>
+          )}
+        </div>
+      )}
+    </section>
+  );
 
   return (
     /* "da" opts this route into the direction A stylesheet (app/_design/). */
@@ -164,34 +203,48 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
         <h1 className={nameStep === "full" ? undefined : `a-site-${nameStep}`}>
           <SiteNameText name={siteName} />
         </h1>
-        <p className="lede">{latest.headline}</p>
+        <p className="lede">
+          {observation?.newer ? (
+            <>Latest published visit · <time dateTime={observation.snapshot.scannedAt}>{observation.date}</time></>
+          ) : (
+            <>Latest archived visit · <time dateTime={latest.scannedAt}>{formatDate(latest.scannedAt)}</time></>
+          )}
+        </p>
         <p className="page-meta">
-          {profile.entries.length} {profile.entries.length === 1 ? "report" : "reports"} retained. This timeline
-          contains reviewed reports published into the curated public corpus; {LIVE_RESCAN_HISTORY_CLAUSE}.
+          The archive contains reviewed reports published into the curated public corpus.{" "}
+          {observation && "The v3 report uses a different method and stays separate from the archive trends. "}
+          For privacy, {LIVE_RESCAN_HISTORY_CLAUSE}.
         </p>
         <div className="page-actions">
-          <Link className="primary-button" href={rescanHref}>
-            {exactRescanUrl ? "Scan this exact route again" : "Scan this site again"}
+          {observation?.newer ? (
+            <a className="primary-button" href={observation.report.href}>
+              Open latest evidence{observation.report.jsonOnly ? " (JSON)" : ""}
+            </a>
+          ) : (
+            <Link className="primary-button" href={archivePath}>Open latest evidence</Link>
+          )}
+          <Link className="secondary-button" href={rescanHref}>
+            {!exactRescanUrl ? "Scan this site again" : observation?.newer ? "Scan the archived address again" : "Scan this exact route again"}
           </Link>
-          <Link className="secondary-button" href={`${reportPagePath(latest.id)}/`}>
-            Open latest evidence
-          </Link>
-          <a className="topbar-link" href="#history">Report history</a>
+          <a className="topbar-link" href="#history">Archive history</a>
           <a className="topbar-link" href={`${sitePagesBasePath()}${siteProfilePath(profile.domain)}/feed.xml`}>
-            Atom feed
+            Archive Atom feed
           </a>
         </div>
       </header>
 
+      {observation?.newer && publishedVisit}
+
       <section className={`site-profile-current${record ? " a-fpr" : ""}`} aria-labelledby="current-title">
         <div className={record ? "a-fpr-text" : undefined}>
-          <p className="eyebrow">Latest controlled visit</p>
+          <p className="eyebrow">Latest archived visit</p>
           <h2 id="current-title" className={record ? "a-fpr-find" : undefined}>
             {record ? record.headline : latest.headline}
           </h2>
           {record && <RecordLimits record={record} />}
           <p className="site-profile-visit">
-            {reportKindLabel(latest)} · {formatDate(latest.scannedAt)} · {latest.device}
+            <Link href={archivePath}>Open archived report · {formatDate(latest.scannedAt)}</Link>{" "}
+            · {reportKindLabel(latest)} · {latest.device}
             {!latest.requestEvidenceComplete && (
               <> · <IncompleteEvidenceChip capped={latest.capped} failed={latest.runOutcome !== "complete"} /></>
             )}
@@ -219,51 +272,11 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
         {record && <RequestFigure figure={record.figure} notMeasured={record.notMeasured} />}
       </section>
 
-      {deepSnapshot && deepReportHref && deepHistoryHref && (
-        <section className="site-profile-section" aria-labelledby="deep-inspection-title">
-          <p className="eyebrow">Multi-arm deep inspection</p>
-          <h2 id="deep-inspection-title">
-            Concurrent Shields, GPC, and deep signal snapshot
-          </h2>
-          <p className="site-profile-visit">
-            Measured {formatDate(deepSnapshot.scannedAt)} · {deepSnapshot.egressRegion} · {deepSnapshot.device}
-            {hasCurrentTypingCountsV3(deepSnapshot) && deepSnapshot.keystrokeLeaksCount > 0 ? ` · ${deepSnapshot.keystrokeLeaksCount} typing test transmission(s)` : ""}
-            {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.cnameCloaksCount > 0 ? ` · ${deepSnapshot.cnameCloaksCount} CNAME cloak(s)` : ""}
-            {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.serverSideTaggingEndpoints > 0 ? ` · ${deepSnapshot.serverSideTaggingEndpoints} 1st-party sGTM/CAPI endpoint(s)` : ""}
-            {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.fingerprintKindsCount > 0 ? ` · ${deepSnapshot.fingerprintKindsCount} elevated fingerprinting signal(s)` : ""}
-          </p>
-          <dl className="site-profile-metrics">
-            <div>
-              <dt>Third-party domains</dt>
-              <dd>
-                {formatIndexedCountV3(deepSnapshot, "network", deepSnapshot.thirdPartyDomains, {
-                  formatNumber: (n) => n.toLocaleString("en-US")
-                })}
-              </dd>
-            </div>
-            <div>
-              <dt>Total cookies</dt>
-              <dd>
-                {formatIndexedCountV3(deepSnapshot, "cookies", deepSnapshot.cookiesTotal, {
-                  formatNumber: (n) => n.toLocaleString("en-US")
-                })}
-              </dd>
-            </div>
-          </dl>
-          <div className="page-actions">
-            <a className="secondary-button" href={deepReportHref}>
-              Open multi-arm report &amp; Developer Mode
-            </a>
-            <a className="topbar-link" href={deepHistoryHref}>
-              Temporal regression diff
-            </a>
-          </div>
-        </section>
-      )}
+      {!observation?.newer && publishedVisit}
 
       {compatibleChanges.length > 0 && (
         <section className="site-profile-section" aria-labelledby="changes-title">
-          <p className="eyebrow">Comparable visits</p>
+          <p className="eyebrow">Comparable archived visits</p>
           <h2 id="changes-title">Observed differences across comparable visits</h2>
           <ul className="site-change-list">
             {compatibleChanges.map((entry) => (
@@ -282,14 +295,14 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
       )}
 
       <section className="site-profile-section" id="history" aria-labelledby="history-title">
-        <p className="eyebrow">Evidence timeline</p>
+        <p className="eyebrow">Archive timeline</p>
         <h2 id="history-title">{profile.entries.length} {profile.entries.length === 1 ? "report" : "reports"}</h2>
         <HistorySparkline entries={sparklineEntries} />
         {sparklineOmittedCohortCount > 0 && (
           <p className="muted a-lim">
             {sparklineRendered
-              ? `The trend line covers this site's ${sparklineEntries.length} most recent reports from one measurement cohort. `
-              : `No trend line: this site's newest measurement cohort holds ${
+              ? `The trend line covers this site's ${sparklineEntries.length} most recent eligible archived reports from one measurement cohort. `
+              : `No trend line: this site's newest eligible archive cohort holds ${
                   sparklineEntries.length === 1 ? "only one report" : "no comparable report"
                 }. `}
             {sparklineOmittedCohortCount}{" "}
@@ -311,7 +324,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
         <div className="site-history-table-wrap">
           <table className="site-history-table">
             <caption className="visually-hidden">
-              Every retained report for {displayHost(profile.domain)}, newest first: its date, what kind of visit
+              Every archived report for {displayHost(profile.domain)}, newest first: its date, what kind of visit
               it was, its request counts as recorded, its third-party cookie count and its schema. Its request
               counts are lower bounds where the visit was incomplete.
             </caption>
@@ -360,14 +373,16 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
   );
 }
 
-async function loadProfile(rawDomain: string): Promise<{ domain: string; entries: DirectoryEntry[] } | null> {
+async function loadProfile(rawDomain: string) {
   const key = siteProfileKey(rawDomain);
   if (!key) return null;
   const { entries } = await loadCorpusOverview();
   const matches = entries
     .filter((entry) => entry.siteKey === key)
     .sort((left, right) => Date.parse(right.scannedAt) - Date.parse(left.scannedAt));
-  return matches.length > 0 ? { domain: key, entries: matches } : null;
+  if (!matches.length) return null;
+  const observation = publishedObservation(findSeededV3SiteSnapshot(key), matches[0].scannedAt);
+  return { domain: key, entries: matches, observation };
 }
 
 /**
@@ -437,13 +452,6 @@ function HistorySparkline({ entries }: { entries: DirectoryEntry[] }) {
       </figcaption>
     </figure>
   );
-}
-
-function formatDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : date.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 }
 
 function formatSince(entry: DirectoryEntry): string {

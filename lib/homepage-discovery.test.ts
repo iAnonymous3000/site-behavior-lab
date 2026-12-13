@@ -7,6 +7,9 @@ import {
 } from "./homepage-discovery";
 import type { FeaturedSiteConfig } from "./featured-sites";
 import { siteProfileKey } from "./site-profile";
+import { homeLibrary, indexSeededV3Profiles } from "./v3/public-seed-snapshot";
+import { publishedReportLink } from "./v3/client-urls";
+import { makeIndexedRowV3 } from "./v3-test-fixtures";
 
 const config: FeaturedSiteConfig = {
   version: 1,
@@ -42,6 +45,52 @@ function report(index: number, overrides: Partial<HomepageReportSource> = {}): H
     ...overrides
   };
 }
+
+test("homepage suggestions prefer a newer measurement while the archive stays bound to its original visit", () => {
+  const archive = buildHomepageDiscovery(config, [report(1), report(2)]);
+  const current = makeIndexedRowV3({
+    canonicalDomain: "www.site-1.com",
+    finalUrl: "https://www.site-1.com/",
+    networkProbeStatus: "complete"
+  });
+  const partial = makeIndexedRowV3({
+    canonicalDomain: "site-3.com",
+    finalUrl: "https://site-3.com/",
+    reportId: "20261127-11112222333344445555666677778888",
+    scannedAt: "2026-11-27T00:00:00.000Z",
+    networkProbeStatus: "partial"
+  });
+  const library = homeLibrary(archive, indexSeededV3Profiles([current, partial]));
+  assert.deepEqual(library.latestReport, archive.latestReport);
+  assert.deepEqual(library.featuredGroups, archive.featuredGroups);
+  assert.deepEqual(library.sample, {
+    domain: "site-1.com",
+    latestReportId: current.reportId,
+    finalUrl: current.finalUrl,
+    canonicalDomain: current.canonicalDomain,
+    scannedAt: current.scannedAt,
+    archiveId: "report-1",
+    archivedAt: report(1).scannedAt
+  });
+  assert.deepEqual(library.knownSites[0], library.sample);
+  assert.deepEqual(library.knownSites[1], archive.knownSites[1]);
+  assert.equal(library.knownSites[2].latestReportId, partial.reportId);
+  assert.equal(homeLibrary(archive, indexSeededV3Profiles([partial])).sample, null);
+  for (const scannedAt of [report(1).scannedAt, report(0).scannedAt]) {
+    const historical = homeLibrary(archive, indexSeededV3Profiles([{ ...current, scannedAt }]));
+    assert.deepEqual(historical.knownSites, archive.knownSites);
+    assert.equal(historical.sample, null);
+  }
+});
+
+test("a published report opens on its serving origin, with a labeled JSON fallback on static-only hosts", () => {
+  const id = makeIndexedRowV3().reportId;
+  const path = `/v3/reports/${id}`;
+  const config = { staticExport: true, basePath: "/demo/", scanApiBase: "https://scanner.example/" };
+  assert.deepEqual(publishedReportLink(id, config), { href: `https://scanner.example${path}`, jsonOnly: false });
+  assert.deepEqual(publishedReportLink(id, { ...config, staticExport: false }), { href: path, jsonOnly: false });
+  assert.deepEqual(publishedReportLink(id, { ...config, scanApiBase: "" }), { href: `/demo${path}.json`, jsonOnly: true });
+});
 
 test("featured selection covers every populated category before taking second cards", () => {
   const groups = buildHomepageFeaturedGroups(config, Array.from({ length: 16 }, (_, index) => report(index)));
@@ -169,6 +218,6 @@ test("a known site carries its newest report's requested URL, headline and run m
       { domain: "site-2.com", latestReportId: "consent", requestedUrl: "https://site-2.com/", headline: "Report 2", runMode: "consent" }
     ]
   );
-  // The homepage's "Open latest report" needs none of it, so the newest report stays small.
+  // The homepage's "Open archived report" needs none of it, so the newest report stays small.
   assert.deepEqual(Object.keys(discovery.latestReport ?? {}).sort(), ["domain", "latestReportId", "scannedAt"]);
 });

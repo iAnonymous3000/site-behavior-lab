@@ -1,79 +1,103 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState, type ReactNode } from "react";
 import { normalizeDirectorySearchQuery } from "@/lib/directory-search";
 import type { SiteEvidenceRow } from "@/lib/site-evidence-row";
 import { displayHost, plural } from "@/lib/text-format";
 import { SiteEvidenceTable } from "../_components/site-evidence-table";
+import { DeepCorpusSection, type DirectoryReportMatches } from "../_components/v3/DeepCorpusSection";
 import styles from "./directory.module.css";
 
-/**
- * One search that filters the table in place.
- *
- * The page used to carry two forms above the table, each with a submit button
- * that stayed disabled until the reader had typed or chosen something: a
- * "Find a site" box that navigated to the first matching profile, and a
- * "Browse a category" select that navigated to a category page. Below them
- * sat a table with its own filter box over the same rows. A reader looking
- * for one site typed into whichever box they saw first and got a different
- * result from each.
- *
- * Now the query narrows the table the reader is looking at, the status line
- * says how many rows remain, and an exact match offers its profile as a plain
- * link. Nothing navigates on input: a change filters, only a link moves. The
- * categories are links in the page header, where a select used to be.
- */
-export function DirectoryControls({ rows, caption }: { rows: SiteEvidenceRow[]; caption: string }) {
+export function DirectoryControls({
+  rows,
+  caption,
+  reportCount,
+  children
+}: {
+  rows: SiteEvidenceRow[];
+  caption: string;
+  reportCount: number;
+  children: ReactNode;
+}) {
   const [query, setQuery] = useState("");
   const normalizedQuery = normalizeDirectorySearchQuery(query);
-  const exact = useMemo(
-    () => (normalizedQuery ? rows.find((row) => row.domain === normalizedQuery) ?? null : null),
-    [normalizedQuery, rows]
-  );
-  const matching = useMemo(
-    () =>
-      normalizedQuery
-        ? rows.filter(
-            (row) =>
-              row.domain.includes(normalizedQuery) ||
-              displayHost(row.domain).toLowerCase().includes(normalizedQuery) ||
-              row.categoryLabel.toLowerCase().includes(normalizedQuery)
-          ).length
-        : rows.length,
-    [normalizedQuery, rows]
-  );
+  const historical = normalizedQuery ? rows.find((row) => row.domain === normalizedQuery) : null;
+  const matching = normalizedQuery
+    ? rows.filter((row) =>
+        row.domain.toLowerCase().includes(normalizedQuery) ||
+        displayHost(row.domain).toLowerCase().includes(normalizedQuery) ||
+        row.categoryLabel.toLowerCase().includes(normalizedQuery)
+      ).length
+    : rows.length;
+
+  // Keep pasted URLs local. The published index supplies the current report
+  // and its count in the same render, including on fallback and filter changes.
+  function renderLookup({ exact, count, loading, more }: DirectoryReportMatches) {
+    const reports = loading ? "Loading current reports" : count === null ? "Current reports unavailable"
+      : plural(count, normalizedQuery ? "matching current report" : "current report") + (more ? " loaded" : "");
+    return (
+      <>
+        <div className={styles.searchForm} role="search">
+          <label htmlFor="directory-search">Find a site</label>
+          <div>
+            <input
+              autoComplete="off"
+              aria-describedby="directory-search-status"
+              id="directory-search"
+              inputMode="url"
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Domain, URL or category"
+              spellCheck={false}
+              type="search"
+              value={query}
+            />
+            {exact && (
+              <a className={styles.currentLink} href={exact.href}>
+                Current report for {displayHost(exact.domain)}{exact.jsonOnly && " (JSON)"}
+              </a>
+            )}
+            {historical && (
+              <a href={historical.profileHref}>Historical profile for {displayHost(historical.domain)}</a>
+            )}
+          </div>
+          <p aria-live="polite" id="directory-search-status" role="status">
+            {reports}{" · "}{plural(matching, normalizedQuery ? "matching historical profile" : "historical profile")}
+            {more && ". Load more reports to search additional sites."}
+          </p>
+        </div>
+        <nav className={styles.jumps} aria-label="Directory sections">
+          <a href="#deep-signals">Current reports</a>
+          <a href="#historical-profiles">Historical profiles</a>
+        </nav>
+      </>
+    );
+  }
 
   return (
-    <div className={styles.sites}>
-      <div className={styles.searchForm} role="search">
-        <label htmlFor="directory-search">Find a site</label>
-        <div>
-          <input
-            autoComplete="off"
-            aria-describedby="directory-search-status"
-            id="directory-search"
-            inputMode="url"
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="example.com, or a category"
-            spellCheck={false}
-            type="search"
-            value={query}
-          />
-          {exact && (
-            <a className="secondary-button" href={exact.profileHref}>
-              Open {displayHost(exact.domain)}
-            </a>
-          )}
+    <>
+      <DeepCorpusSection directory={{ query: normalizedQuery, renderLookup }} />
+      <section id="historical-profiles" aria-labelledby="sites-title" tabIndex={-1}>
+        <div className="page-section-heading">
+          <div>
+            <p className="eyebrow">v1 and v2 archive</p>
+            <h2 id="sites-title">Historical profiles</h2>
+          </div>
+          <p>
+            {plural(rows.length, "site profile")} from {plural(reportCount, "retained report")}.
+            Each row shows the latest archived visit, including incomplete or failed visits.
+          </p>
         </div>
-        <p aria-live="polite" id="directory-search-status" role="status">
-          {normalizedQuery
-            ? matching === 0
-              ? "No scanned site matches. The table below is empty until the query changes."
-              : `${plural(matching, "matching site")} in the table below.`
-            : "Filters the table below by domain or category as you type."}
-        </p>
-      </div>
-      <SiteEvidenceTable caption={caption} externalQuery={normalizedQuery} rows={rows} />
-    </div>
+        {children}
+        {rows.length > 0 && (
+          <SiteEvidenceTable
+            caption={caption}
+            externalQuery={normalizedQuery}
+            rows={rows}
+            visitLabels={{ column: "Latest archived visit", link: "Open archived report" }}
+          />
+        )}
+        <a className={styles.backLink} href="#directory-search">Back to search</a>
+      </section>
+    </>
   );
 }

@@ -35,7 +35,7 @@ import {
 } from "@/lib/report-resource-limits";
 import { ClientFileTooLargeError, readClientFileText } from "@/lib/client-file-policy";
 import { isStaticReportManifest } from "@/lib/static-report-manifest-guard";
-import type { HomepageDiscovery, HomepageFeaturedGroup } from "@/lib/homepage-discovery";
+import type { HomeLibrary, HomepageFeaturedGroup } from "@/lib/homepage-discovery";
 import { OPEN_LATEST_REPORT_LABEL } from "@/lib/homepage-labels";
 import { plural } from "@/lib/text-format";
 import { readLoadedReport, asLocalReport } from "@/lib/client-report-reader";
@@ -43,7 +43,7 @@ import { readLoadedReport, asLocalReport } from "@/lib/client-report-reader";
 // a type import is erased at build time and adds nothing to the bundle.
 import type { LoadedReport } from "@/lib/scan-report-view";
 import type { StaticReportManifestEntry } from "@/lib/types";
-import { resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
+import { publishedReportLink, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import type { ScanReportV3 } from "@/lib/v3/schema";
 
 const LazyStaticReportGallery = lazy(() =>
@@ -62,16 +62,15 @@ const V3_LOCATION = {
   basePath: STATIC_BASE_PATH
 };
 
-// Every hint restates evidence from a committed public-corpus report (the
-// gallery carries the receipts), phrased as what was observed, never as a
-// promise about the next visit. Update hints only from committed reports.
-const EXAMPLES: { url: string; hint: string }[] = [
-  { url: "weather.gov", hint: "typed text reached a third party" },
-  { url: "webmd.com", hint: "at least 980 third-party requests on record" },
-  { url: "coolmathgames.com", hint: "kids' games, 164 third-party requests" },
-  { url: "capitalone.com", hint: "bank subdomain aliased to a tracker" },
-  { url: "homedepot.com", hint: "Meta Pixel with an identity field" },
-  { url: "wikipedia.org", hint: "zero third parties on record" }
+// Offer questions to investigate. Findings belong to one dated visit and
+// can differ across visits, even to the same address.
+const EXAMPLES = [
+  { url: "weather.gov", hint: "Check the typing test" },
+  { url: "webmd.com", hint: "Explore third-party requests" },
+  { url: "coolmathgames.com", hint: "See which services loaded" },
+  { url: "capitalone.com", hint: "Inspect domain aliases" },
+  { url: "homedepot.com", hint: "Look at advertising events" },
+  { url: "wikipedia.org", hint: "Trace request destinations" }
 ];
 
 export type CorpusHighlights = {
@@ -93,7 +92,7 @@ export type CorpusHighlights = {
 type SiteBehaviorAppProps = {
   corpusHighlights?: CorpusHighlights | null;
   /** Small server-selected homepage payload; never the full report manifest. */
-  homepageDiscovery?: HomepageDiscovery | null;
+  homepageDiscovery?: HomeLibrary | null;
   /** What a scan does to the page, rendered by the server page (app/page.tsx). */
   scanDisclosure?: ReactNode;
   /** What one controlled visit records, rendered by the server page, for the first screen. */
@@ -127,13 +126,13 @@ export function SiteBehaviorApp({
     loading,
     setLoading,
     scanning,
+    submittedMode,
     scanNotice,
     turnstileResetNonce,
     setTurnstileToken,
     urlNotice,
     urlError,
     prefilledUrl,
-    prefilledMode,
     clearUrlNotice,
     policy,
     scannerStatus,
@@ -172,6 +171,8 @@ export function SiteBehaviorApp({
   const archiveOperation = archiveOperationRef.current;
   const reportOpenOperation = reportOpenOperationRef.current;
 
+  const sample = homepageDiscovery?.sample;
+  const sampleLink = sample && publishedReportLink(sample.latestReportId, V3_LOCATION);
   const activeV3Report = liveV3Result?.report ?? uploadedV3?.report ?? null;
   const activeV3OriginalFile = liveV3Result ? null : (uploadedV3?.originalFile ?? null);
   const activeV3Permalink = liveV3Result
@@ -201,15 +202,14 @@ export function SiteBehaviorApp({
     if (activeV3Report) reportRegionRef.current?.focus();
   }, [activeV3Report]);
 
-  // A failure replaces the loading panel that held the focused Cancel button, so without
-  // this a keyboard user is dropped to <body> at the top of the document exactly when the
-  // error notice they now need is the thing to read.
-  const scanFailure = error;
-  const hadScanFailure = useRef(false);
+  // Cancelling or failing removes the focused progress panel. Hand focus to
+  // the banner once, then let the visitor navigate within it.
+  const bannerMessage = error ?? scanNotice;
+  const lastBanner = useRef<string | null>(null);
   useEffect(() => {
-    if (scanFailure && !hadScanFailure.current) recoveryBannerRef.current?.focus();
-    hadScanFailure.current = Boolean(scanFailure);
-  }, [scanFailure]);
+    if (bannerMessage && lastBanner.current !== bannerMessage) recoveryBannerRef.current?.focus();
+    lastBanner.current = bannerMessage;
+  }, [bannerMessage]);
 
   async function loadStaticArchive() {
     setArchiveRequested(true);
@@ -396,7 +396,6 @@ export function SiteBehaviorApp({
       knownSites={homepageDiscovery?.knownSites ?? []}
       prefilledUrl={prefilledUrl}
       shareReportMaxAgeDays={shareReportMaxAgeDays}
-      prefilledMode={prefilledMode}
       disclosure={scanDisclosure}
     />
   );
@@ -427,9 +426,14 @@ export function SiteBehaviorApp({
         <div className="workbench-lede">
           <h1>See what a site does, not just what it says.</h1>
           <p>
-            Run a controlled Chromium visit and read what the page actually loaded: request rows, cookie records,
-            service-catalog matches and browser signals from that one visit.
+            See which services a website contacts, what it stores during a visit and what changes
+            when you send a privacy signal or block requests.
           </p>
+          {sampleLink && (
+            <a className="sample-report-link" href={sampleLink.href}>
+              View a sample report{sampleLink.jsonOnly ? " (JSON)" : ""} <span aria-hidden="true">→</span>
+            </a>
+          )}
         </div>
         {LIVE_SCAN_ENABLED ? (
           scanForm
@@ -450,7 +454,7 @@ export function SiteBehaviorApp({
 
       <section aria-label="Results" id="report" ref={reportRegionRef} tabIndex={-1}>
         {activeV3Report && !loaded && !loading && (
-          <Suspense fallback={<p className="muted">Preparing multi-arm report view…</p>}>
+          <Suspense fallback={<p className="muted">Preparing your report…</p>}>
             <div className="homepage-discovery-actions">
               {activeV3Permalink && (
                 <>
@@ -500,17 +504,7 @@ export function SiteBehaviorApp({
         )}
         {loading && (
           <LoadingState
-            mode={
-              !scanning
-                ? "opening"
-                : form.compareGpc
-                  ? "gpc"
-                  : form.compareShields
-                    ? "shields"
-                    : form.compareConsent
-                      ? "consent"
-                      : "single"
-            }
+            mode={submittedMode ?? "opening"}
             onCancel={scanning ? cancelActiveScan : undefined}
           />
         )}
@@ -666,7 +660,7 @@ function EmptyState({
   staticExport: boolean;
   staticReports: StaticReportManifestEntry[] | null;
   staticReportsError: string | null;
-  homepageDiscovery: HomepageDiscovery | null;
+  homepageDiscovery: HomeLibrary | null;
   corpusHighlights: CorpusHighlights | null;
   archiveRequested: boolean;
   onLoadArchive: () => void;
@@ -687,7 +681,7 @@ function EmptyState({
     >
       <div className="page-section-heading">
         <div>
-          <p className="eyebrow">Public library</p>
+          <p className="eyebrow">Historical library</p>
           <h2 id="library-title">
             {homepageDiscovery
               ? highlights
@@ -704,8 +698,8 @@ function EmptyState({
         <p>
           {homepageDiscovery
             ? liveScanEnabled
-              ? "Reproducible evidence from controlled visits, not a score. Open a report, or scan a site above."
-              : "Reproducible evidence from controlled visits, not a score. Open a report, or open one shared with you."
+              ? "These earlier reports use a different measurement method. Explore the archive or scan a site above."
+              : "Explore earlier reports or open a report file shared with you."
             : liveScanEnabled
               ? "Run a controlled browser visit and inspect the observable behavior from that one session."
               : "Open a saved report, or open a report file someone shared with you."}

@@ -36,12 +36,13 @@ test("the site table takes its visit column and report link labels from its call
   assert.doesNotMatch(body.slice(body.indexOf("  return (")), /Latest visit|Open latest evidence/);
 });
 
-test("a category page names its rows as included visits, and the directory keeps Latest", () => {
+test("a category page names its rows as included visits, and the directory names archived visits", () => {
   const category = source("app", "categories", "[category]", "page.tsx");
   assert.match(category, /visitLabels=\{\{ column: "Included visit", link: "Open this evidence" \}\}/);
-  // The directory renders the table through its controls and passes no labels.
-  assert.doesNotMatch(source("app", "directory", "directory-controls.tsx"), /visitLabels/);
-  assert.doesNotMatch(source("app", "directory", "directory-index.tsx"), /visitLabels/);
+  assert.match(
+    source("app", "directory", "directory-controls.tsx"),
+    /visitLabels=\{\{ column: "Latest archived visit", link: "Open archived report" \}\}/
+  );
 });
 
 test("the table's count line is singular at one site", () => {

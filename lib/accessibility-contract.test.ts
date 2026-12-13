@@ -121,9 +121,14 @@ test("directory input filters in place and never navigates on change", () => {
   const controls = source("app/directory/directory-controls.tsx");
   assert.doesNotMatch(controls, /useRouter|window\.location|<form/);
   assert.match(controls, /onChange=\{\(event\) => setQuery\(event\.target\.value\)\}/);
-  assert.match(controls, /<SiteEvidenceTable caption=\{caption\} externalQuery=\{normalizedQuery\} rows=\{rows\} \/>/);
+  assert.match(controls, /<DeepCorpusSection directory=\{\{ query: normalizedQuery, renderLookup \}\} \/>/);
+  assert.match(
+    controls,
+    /<SiteEvidenceTable\s+caption=\{caption\}\s+externalQuery=\{normalizedQuery\}\s+rows=\{rows\}\s+visitLabels=\{\{ column: "Latest archived visit", link: "Open archived report" \}\}\s*\/>/
+  );
   assert.match(controls, /id="directory-search-status" role="status"/);
-  // Categories are links in the page header, not a select.
+  assert.match(controls, /aria-describedby="directory-search-status"/);
+  // Historical categories remain links, separate from current report filters.
   assert.match(source("app/directory/directory-index.tsx"), /<nav className="category-chips" aria-label="Browse a category">/);
 });
 
@@ -524,6 +529,50 @@ function lastDeclared(rules: TopLevelRule[], properties: string[]): string | und
   return value;
 }
 
+test("v3 action links keep contrasting labels in both themes, including the PDF and permalink", () => {
+  const rules = topLevelRules(source("app/v3/v3.module.css"));
+  const matching = (...selectors: string[]) =>
+    rules.filter((rule) => rule.selectors.some((selector) => selectors.includes(selector)));
+  // The shell's .da a outranks a single class. Both :any-link (including
+  // visited links) and the filled variant have two classes' specificity,
+  // so the later rule must supply the contrasting text as well as the fill.
+  const link = ".btn:any-link";
+  assert.equal(lastDeclared(matching(link), ["color"]), "var(--a-carbon)");
+  for (const variant of [".btnPrimary", ".btnActive"]) {
+    const filled = matching(link, `.btn${variant}`);
+    const text = lastDeclared(filled, ["color"]);
+    const background = lastDeclared(filled, ["background", "background-color"]);
+    assert.equal(text, "var(--a-on-prussian)");
+    assert.equal(background, "var(--a-prussian)");
+    for (const state of [":visited", ":focus-visible", ":hover:not(:disabled)"]) {
+      const overrides = matching(`.btn${state}`, `${variant}${state}`, `.btn${variant}${state}`);
+      assert.equal(lastDeclared(overrides, ["color"]) ?? text, text);
+      assert.equal(lastDeclared(overrides, ["background", "background-color"]) ?? background, background);
+    }
+  }
+  const focus = matching(".btn:focus-visible");
+  assert.equal(lastDeclared(focus, ["outline"]), "3px solid var(--a-focus)");
+  assert.equal(lastDeclared(focus, ["outline-offset"]), "2px");
+
+  const tokens = topLevelRules(source("app/_design/tokens.css"));
+  for (const theme of [":root:has(.da)", ':root[data-theme="dark"]:has(.da)']) {
+    const palette = tokens.filter((rule) => rule.selectors.includes(theme));
+    const luminance = (token: string) => {
+      const hex = lastDeclared(palette, [token]);
+      assert.ok(hex && /^#[0-9a-f]{6}$/i.test(hex), `missing ${theme} ${token}`);
+      const channel = (start: number) => {
+        const value = parseInt(hex.slice(start, start + 2), 16) / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+    };
+    const ink = luminance("--a-on-prussian");
+    const fill = luminance("--a-prussian");
+    const contrast = (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05);
+    assert.ok(contrast >= 4.5, `${theme} action label contrast is only ${contrast}:1`);
+  }
+});
+
 const DIRECTION_A = ":global(.da) ";
 const NAMED_STICKY_HEADS = [
   { file: "app/_components/site-evidence-table.module.css", selector: ".siteTable thead th", table: ".siteTable" },
@@ -817,7 +866,8 @@ test("scan failures and evidence-load failures relocate keyboard focus", () => {
 
   // Both paths disable the control that holds focus, which browsers resolve by blurring
   // to <body> at the top of the document.
-  assert.match(home, /if \(scanFailure && !hadScanFailure\.current\) recoveryBannerRef\.current\?\.focus\(\)/);
+  assert.match(home, /const bannerMessage = error \?\? scanNotice/);
+  assert.match(home, /if \(bannerMessage && lastBanner\.current !== bannerMessage\) recoveryBannerRef\.current\?\.focus\(\)/);
   assert.match(home, /<ScanRecoveryBanner\s*\n\s*bannerRef=\{recoveryBannerRef\}/);
   assert.match(banner, /ref=\{bannerRef\}[\s\S]*tabIndex=\{-1\}/);
   assert.match(permalink, /window\.requestAnimationFrame\(\(\) => evidenceLoaderRef\.current\?\.focus\(\)\)/);

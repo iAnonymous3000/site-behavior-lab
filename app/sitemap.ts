@@ -5,6 +5,7 @@ import { siteProfilePath } from "@/lib/site-profile";
 import { loadCorpusOverview } from "@/lib/corpus-overview";
 import { newestSitemapDate, sitemapLastModified } from "@/lib/seo-metadata";
 import { buildCategoryEvidencePages } from "@/lib/directory-view";
+import { loadSeedSnapshotMap } from "@/lib/v3/public-seed-snapshot";
 
 export const dynamic = "force-static";
 
@@ -19,8 +20,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = siteBaseUrl();
   const generatedAt = Date.now();
   const overview = await loadCorpusOverview();
+  const published = loadSeedSnapshotMap();
   const corpusLastModified = newestSitemapDate(
-    overview.entries.map((entry) => entry.scannedAt),
+    [...overview.entries.map((entry) => entry.scannedAt), ...Array.from(published.values(), (row) => row.scannedAt)],
     generatedAt
   );
 
@@ -73,6 +75,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     if (!scannedAt) continue;
     const current = profileLastModified.get(profilePath);
     if (!current || scannedAt.getTime() > current.getTime()) profileLastModified.set(profilePath, scannedAt);
+  }
+  // Only existing static profiles include the newer visit. A snapshot by
+  // itself never creates a profile route or changes an archived report date.
+  for (const [site, visit] of published) {
+    const profilePath = siteProfilePath(site);
+    if (!profilePath || !profileLastModified.has(profilePath)) continue;
+    const scannedAt = sitemapLastModified(visit.scannedAt, generatedAt);
+    const current = profileLastModified.get(profilePath);
+    if (scannedAt && (!current || scannedAt > current)) profileLastModified.set(profilePath, scannedAt);
   }
   for (const [profilePath, lastModified] of [...profileLastModified].sort(([left], [right]) => left.localeCompare(right))) {
     entries.push({

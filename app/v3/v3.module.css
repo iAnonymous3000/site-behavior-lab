@@ -104,7 +104,10 @@
   align-items: center;
 }
 
-.btn {
+/* Action links, visited or new, must outrank the shell's .da a rule.
+   Keep the same specificity for the filled variants below. */
+.btn,
+.btn:any-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -139,7 +142,8 @@
   outline-offset: 2px;
 }
 
-.btnPrimary {
+.btn.btnPrimary,
+.btn.btnActive {
   background: var(--a-prussian);
   border-color: var(--a-prussian);
   color: var(--a-on-prussian);
@@ -149,12 +153,6 @@
   background: var(--a-prussian);
   text-decoration: underline;
   text-underline-offset: 0.18em;
-}
-
-.btnActive {
-  background: var(--a-prussian);
-  border-color: var(--a-prussian);
-  color: var(--a-on-prussian);
 }
 
 .btnActive:hover:not(:disabled) {

@@ -11,7 +11,7 @@ import {
   STATIC_LIVE_SCAN_ENABLED,
   scannerApiUrl
 } from "../client-runtime";
-import type { ComparisonRunMode } from "@/lib/run-mode-copy";
+import type { ComparisonRunMode, RunMode } from "@/lib/run-mode-copy";
 import {
   heldRunModeOutcome,
   INVALID_SCAN_URL_MESSAGE,
@@ -32,7 +32,7 @@ import {
 } from "@/lib/scan-client-orchestration";
 import type { ScanRuntimeHealth } from "@/lib/scan-runtime-health";
 import type { LoadedReport } from "@/lib/scan-report-view";
-import { submitV3RuntimeScan, type V3LiveScanResult } from "@/lib/v3/client-scan";
+import { submittedRunMode, submitV3RuntimeScan, type V3LiveScanResult } from "@/lib/v3/client-scan";
 
 const INITIAL_SCAN_FORM: ScanFormState = {
   url: "",
@@ -72,7 +72,7 @@ export function useScanRuntime({
   const [liveV3Result, setLiveV3Result] = useState<V3LiveScanResult | null>(null);
   const [error, setError] = useState<string | null>(initialError);
   const [loading, setLoading] = useState(initialLoading);
-  const [scanning, setScanning] = useState(false);
+  const [submittedMode, setSubmittedMode] = useState<RunMode | null>(null);
   // A completed lifecycle action that the visitor asked for is not an error. Routing
   // it through `error` would style a successful cancellation as a red failure alert.
   const [scanNotice, setScanNotice] = useState<string | null>(null);
@@ -91,9 +91,7 @@ export function useScanRuntime({
   // The address a site's own "Scan ... again" link prefilled, so the form can
   // tell that arrival from typing.
   const [prefilledUrl, setPrefilledUrl] = useState<string | null>(null);
-  // The comparison that link asked for, if any: kept for the arrival, and held
-  // until the scanner's health says whether it is offered.
-  const [prefilledMode, setPrefilledMode] = useState<ComparisonRunMode | null>(null);
+  // Keep the requested comparison until health says whether it is offered.
   const [heldMode, setHeldMode] = useState<ComparisonRunMode | null>(null);
 
   useEffect(() => {
@@ -128,7 +126,6 @@ export function useScanRuntime({
           url: navigation.targetUrl ?? current.url
         }));
         setPrefilledUrl(navigation.targetUrl);
-        setPrefilledMode(navigation.mode);
         setHeldMode(navigation.mode);
       }
       if (navigation.scrollToScan) document.getElementById("scan")?.scrollIntoView();
@@ -284,7 +281,13 @@ export function useScanRuntime({
     const operation = operationOwnerRef.current.claim("submit");
     if (operation === null) return;
     setLoading(true);
-    setScanning(true);
+    const modeOptions = {
+      form,
+      gpcComparisonEnabled: policy.gpcComparisonEnabled,
+      shieldsComparisonEnabled: policy.shieldsComparisonEnabled,
+      consentComparisonEnabled: policy.consentComparisonEnabled
+    };
+    setSubmittedMode(submittedRunMode(modeOptions));
     setError(null);
     setScanNotice(null);
     setLoaded(null);
@@ -293,10 +296,7 @@ export function useScanRuntime({
     try {
       const result = await submitV3RuntimeScan({
         targetUrl,
-        form,
-        gpcComparisonEnabled: policy.gpcComparisonEnabled,
-        shieldsComparisonEnabled: policy.shieldsComparisonEnabled,
-        consentComparisonEnabled: policy.consentComparisonEnabled,
+        ...modeOptions,
         scannerRequiresAccessKey: policy.scannerRequiresAccessKey,
         turnstileRequired: policy.turnstileRequired,
         turnstileToken,
@@ -316,7 +316,7 @@ export function useScanRuntime({
       if (!operationOwnerRef.current.owns(operation)) return;
       operationOwnerRef.current.release(operation);
       setLoading(false);
-      setScanning(false);
+      setSubmittedMode(null);
       resetTurnstileIfRequired();
     }
   }
@@ -326,7 +326,7 @@ export function useScanRuntime({
     if (!cancelled) return;
     resetTurnstileIfRequired();
     setLoading(false);
-    setScanning(false);
+    setSubmittedMode(null);
     setError(null);
     setScanNotice("Scan cancelled.");
   }
@@ -334,6 +334,7 @@ export function useScanRuntime({
   function dismissBanner(): void {
     setError(null);
     setScanNotice(null);
+    window.requestAnimationFrame(() => (document.getElementById("url") ?? document.getElementById("report"))?.focus());
   }
 
   function retryScannerHealth() {
@@ -374,6 +375,7 @@ export function useScanRuntime({
 
   function useExample(url: string) {
     setForm((current) => ({ ...current, url: `https://${url}` }));
+    setUrlNotice("");
     setUrlError("");
     // Example chips prefill only; the visitor still chooses scan options and
     // deliberately submits before any paid browser work begins.
@@ -395,7 +397,8 @@ export function useScanRuntime({
     setError,
     loading,
     setLoading,
-    scanning,
+    scanning: submittedMode !== null,
+    submittedMode,
     scanNotice,
     turnstileToken,
     turnstileResetNonce,
@@ -403,7 +406,6 @@ export function useScanRuntime({
     urlNotice,
     urlError,
     prefilledUrl,
-    prefilledMode,
     clearUrlNotice: () => {
       setUrlNotice("");
       setUrlError("");

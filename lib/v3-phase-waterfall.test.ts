@@ -79,5 +79,5 @@ test("the phase waterfall draws each request in one segment and prints the same 
 
   // The printed numbers beside and on the bar.
   assert.match(row, /title="10 requests \(4 tracking\)"/);
-  assert.match(row, />10 req · 4 trk</);
+  assert.match(row, />10 requests · 4 tracking</);
 });

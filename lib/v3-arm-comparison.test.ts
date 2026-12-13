@@ -23,7 +23,7 @@ function render(report: ScanReportV3) {
 function assertWithheld(report: ScanReportV3, reason: string) {
   const { card, markdownRows, pdfRows } = render(report);
   assert.ok(card.includes(`Not compared (${reason})`), card);
-  assert.doesNotMatch(card, /Req:/);
+  assert.doesNotMatch(card, /Requests:/);
   assert.deepEqual(markdownRows, []);
   assert.deepEqual(pdfRows, []);
 }
@@ -116,7 +116,7 @@ test("a cache failure and a missed consent action both explain a withheld delta"
 test("historical click withholding respects the scanner version without hiding observe-only comparisons", () => {
   const report = makeLegacyStoredReportV3();
   report.provenance.scannerVersion = "sbl-v3.0.0";
-  assert.match(render(report).card, /Req: no change/);
+  assert.match(render(report).card, /Requests: no change/);
   for (const arm of [report.leadArm, ...report.comparisonArms]) {
     arm.conditions.consentMode = "accept-all";
     arm.consent.mode = "accept-all";
@@ -127,7 +127,7 @@ test("historical click withholding respects the scanner version without hiding o
     assertWithheld(report, "older or unrecognized scanner version");
   }
   report.provenance.scannerVersion = "sbl-v3.1.0";
-  assert.match(render(report).card, /Req: no change/);
+  assert.match(render(report).card, /Requests: no change/);
   assert.equal(report.leadArm.consent.interaction.clicked, true);
 });
 
@@ -198,7 +198,7 @@ test("a measured zero survives alongside an unavailable cookie delta across all 
   assert.equal(projected.requestsDelta, 0);
   assert.equal(projected.cookiesDelta, null);
   const { card, markdownRows, pdfRows } = render(report);
-  assert.match(card, /Req: no change.*Cookies: Not comparable/);
+  assert.match(card, /Requests: no change.*Cookies: Not comparable/);
   assert.deepEqual(markdownRows, ["| gpc | no change | no change | Not comparable | 0 |"]);
   assert.equal(pdfRows.length, 1);
   assert.match(pdfRows[0], /no change.*no change.*Not comparable/);
@@ -230,7 +230,7 @@ test("a stored cookie difference needs the measurements in both visits, even wit
   assert.deepEqual(toPublicScanReportV3(projected), projected);
   assert.ok(verifyReportV3Json(JSON.stringify(projected)).ok);
   const withheld = render(report);
-  assert.match(withheld.card, /Req: no change.*Cookies: Not comparable/);
+  assert.match(withheld.card, /Requests: no change.*Cookies: Not comparable/);
   assert.match(withheld.markdownRows[0], /\| Not comparable \|/);
   assert.match(withheld.pdfRows[0] ?? "", />Not comparable</);
   assert.equal(JSON.stringify(report), bytes);

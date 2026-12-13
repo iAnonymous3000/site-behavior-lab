@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { siteProfileKey, siteProfilePath } from "./site-profile";
+import { isNewerSeededV3Report } from "./v3/public-seed-snapshot";
+
+test("only a later observation can be identified as newer than the archive", () => {
+  const snapshot = { scannedAt: "2026-12-12T11:00:00.000Z" };
+  assert.equal(isNewerSeededV3Report(snapshot, "2026-12-12T10:59:59.999Z"), true);
+  assert.equal(isNewerSeededV3Report(snapshot, "2026-12-12T03:00:00-08:00"), false);
+  assert.equal(isNewerSeededV3Report(snapshot, "2026-12-12T11:00:00.001Z"), false);
+  assert.equal(isNewerSeededV3Report(snapshot, null), false);
+  assert.equal(isNewerSeededV3Report(snapshot, "unknown"), false);
+  assert.equal(isNewerSeededV3Report(null, snapshot.scannedAt), false);
+  assert.equal(isNewerSeededV3Report({ scannedAt: "2027-02-30T00:00:00.000Z" }, snapshot.scannedAt), false);
+});
 
 test("site profile keys collapse display-only www and normalize casing", () => {
   assert.equal(siteProfileKey("WWW.Example.COM."), "example.com");

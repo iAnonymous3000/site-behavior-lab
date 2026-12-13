@@ -63,6 +63,7 @@ export function ReportPageContext({
   corrections,
   id,
   identity,
+  newerReport,
   omitIncompleteNotice,
   permanent,
   reportUrl,
@@ -77,6 +78,8 @@ export function ReportPageContext({
    * route passes none and keeps the header below.
    */
   identity?: ReactNode;
+  /** Link from an archived permalink to a later published visit to the same site. */
+  newerReport?: ReactNode;
   /**
    * The permalink states the incomplete-visit notice itself, as a limit line
    * under its finding sentence, from INCOMPLETE_VISIT_NOTICE and the same
@@ -166,6 +169,8 @@ export function ReportPageContext({
       {(corrections.currentSubjectEvent || corrections.replacementEvents.length > 0) && (
         <ReportCorrectionNotice corrections={corrections} />
       )}
+
+      {profileHref && newerReport && <p className="report-identity-actions">{newerReport}</p>}
 
       {/* Above the fold and above the numbers it qualifies. The evidence
           receipt already carries per-visit run quality, but it sits several

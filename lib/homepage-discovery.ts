@@ -69,6 +69,20 @@ export type HomepageKnownSite = HomepageLatestReport & {
   runMode: RunMode | null;
 };
 
+/** A newer published visit may have a different final page and methodology. */
+export type PublishedVisit = HomepageLatestReport & {
+  canonicalDomain: string;
+  finalUrl: string;
+  archivedAt?: string;
+  archiveId?: string;
+};
+
+export type HomeSite = HomepageKnownSite | PublishedVisit;
+export type HomeLibrary = Omit<HomepageDiscovery, "knownSites"> & {
+  knownSites: HomeSite[];
+  sample: PublishedVisit | null;
+};
+
 export type HomepageDiscovery = {
   reportCount: number;
   latestReport: HomepageLatestReport | null;

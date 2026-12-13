@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   LIVE_SCAN_API_BASE,
   LIVE_SCAN_TURNSTILE_SITE_KEY,
@@ -8,10 +8,14 @@ import {
   STATIC_EXPORT
 } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
+import formStyles from "./ScannerFormV3.module.css";
+import { scanShareNotice } from "@/lib/known-site-evidence";
+import { isScanRuntimeHealth, shareReportMaxAgeDays } from "@/lib/scan-runtime-health";
 import {
   buildV3ScanBody,
   buildV3ScanHeaders,
   parseV3ScannerHealth,
+  publishedReportLink,
   prepareV3FormScanUrl,
   resolveV3ApiUrl,
   resolveV3DynamicPageUrl,
@@ -38,6 +42,13 @@ const V3_LOCATION = {
   scanApiBase: LIVE_SCAN_API_BASE,
   basePath: STATIC_BASE_PATH
 };
+const snapshotOnly = STATIC_EXPORT && !LIVE_SCAN_API_BASE;
+const comparisonChoices: [ComparisonAxisV3, string][] = [
+  ["shields-standard", "Brave Shields rules (standard)"],
+  ["shields-aggressive", "Brave Shields rules (aggressive)"],
+  ["gpc", "Global Privacy Control (GPC)"],
+  ["consent-reject", "Try to reject all cookies"]
+];
 
 export function CorpusExplorerV3({
   initialItems,
@@ -52,11 +63,13 @@ export function CorpusExplorerV3({
   const [region, setRegion] = useState<ScanRegionIdV3>("auto");
   const [comparisons, setComparisons] = useState<ComparisonAxisV3[]>(["shields-standard", "gpc"]);
   const [scanning, setScanning] = useState(false);
+  const submitting = useRef(false);
+  const urlInput = useRef<HTMLInputElement>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [liveResult, setLiveResult] = useState<{ report: ScanReportV3; sharePath: string; expiresAt?: string } | null>(null);
 
   // Edge health, Cloudflare Turnstile & optional operator token state
-  const [health, setHealth] = useState<V3ScannerHealthSummary | null>(null);
+  const [health, setHealth] = useState<(V3ScannerHealthSummary & { maxAgeDays: number | null }) | null>(null);
   const [healthStatus, setHealthStatus] = useState<"loading" | "ready" | "error">("loading");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileError, setTurnstileError] = useState<string | null>(null);
@@ -71,38 +84,47 @@ export function CorpusExplorerV3({
     ? items.length ? "Could not load additional corpus rows." : "Corpus index API is unavailable on this surface."
     : null;
 
-  const turnstileRequired = health?.turnstileRequired === true;
+  const turnstileRequired = health?.scansAvailable && health.turnstileRequired;
   const turnstileSiteKeyConfigured = Boolean(LIVE_SCAN_TURNSTILE_SITE_KEY);
   const awaitingTurnstile = turnstileRequired && turnstileSiteKeyConfigured && !turnstileToken;
   const turnstileUnavailable = turnstileRequired && !turnstileSiteKeyConfigured;
   const maxComparisons = v3MaxComparisons(health?.authenticated === true);
+  const needsAccessToken = Boolean(health?.authenticated && !accessToken.trim());
+  const scanBlocked = scanning || healthStatus !== "ready" || !health?.scansAvailable ||
+    awaitingTurnstile || turnstileUnavailable || needsAccessToken;
+  const invalidAddress = Boolean(scanError && !prepareV3FormScanUrl(scanUrl).ok);
+
+  useEffect(() => {
+    if (invalidAddress) urlInput.current?.focus();
+  }, [invalidAddress]);
 
   const loadHealth = useCallback(async (signal?: AbortSignal) => {
     setHealthStatus("loading");
+    setHealth(null);
+    setTurnstileToken("");
+    setTurnstileError(null);
     try {
-      const resp = await fetch(resolveV3ApiUrl("/api/health", LIVE_SCAN_API_BASE), { signal });
-      if (resp.ok) {
-        const data = (await resp.json()) as unknown;
-        if (!signal?.aborted) {
-          setHealth(parseV3ScannerHealth(data));
-          setHealthStatus("ready");
-        }
+      const timeout = AbortSignal.timeout(15_000);
+      const resp = await fetch(resolveV3ApiUrl("/api/health", LIVE_SCAN_API_BASE), {
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+      });
+      const data: unknown = resp.ok ? await resp.json() : null;
+      if (signal?.aborted) return;
+      if (!isScanRuntimeHealth(data) || !data.ok || typeof data.scansAvailable !== "boolean") {
+        setHealthStatus("error");
         return;
       }
-      if (!signal?.aborted) {
-        setHealth(null);
-        setHealthStatus("error");
-      }
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      if (!signal?.aborted) {
-        setHealth(null);
-        setHealthStatus("error");
-      }
+      const next = parseV3ScannerHealth(data);
+      setHealth({ ...next, maxAgeDays: shareReportMaxAgeDays(data) });
+      setComparisons((prev) => prev.slice(0, v3MaxComparisons(next.authenticated)));
+      setHealthStatus("ready");
+    } catch {
+      if (!signal?.aborted) setHealthStatus("error");
     }
   }, []);
 
   useEffect(() => {
+    if (snapshotOnly) return;
     const controller = new AbortController();
     void loadHealth(controller.signal);
     return () => controller.abort();
@@ -118,7 +140,7 @@ export function CorpusExplorerV3({
 
   async function handleRunScan(e: React.FormEvent) {
     e.preventDefault();
-    if (!scanUrl.trim() || healthStatus !== "ready" || awaitingTurnstile || turnstileUnavailable) return;
+    if (scanBlocked || submitting.current) return;
     // The query string, fragment and credentials never leave the browser: the
     // home form's own rule, which the privacy page promises for every form.
     const prepared = prepareV3FormScanUrl(scanUrl);
@@ -127,6 +149,7 @@ export function CorpusExplorerV3({
       return;
     }
     setScanUrl(prepared.url);
+    submitting.current = true;
     setScanning(true);
     setScanError(null);
     const activeTurnstileToken = turnstileRequired ? turnstileToken : "";
@@ -147,6 +170,10 @@ export function CorpusExplorerV3({
           })
         )
       });
+      if (resp.status === 429) {
+        setScanError("The scanner has reached its limit. Please wait before trying again.");
+        return;
+      }
       const data = (await resp.json()) as {
         ok?: boolean;
         error?: string;
@@ -155,7 +182,8 @@ export function CorpusExplorerV3({
         expiresAt?: string;
       };
       if (!resp.ok || !data.ok || !data.report) {
-        setScanError(data.error ?? `Scan failed (HTTP ${resp.status})`);
+        setScanError(typeof data.error === "string" && data.error.trim()
+          ? data.error : "The scanner could not finish this visit. Check the address and try again.");
         return;
       }
       // This form submits unlisted scans. They do not change public rows or statistics.
@@ -164,9 +192,10 @@ export function CorpusExplorerV3({
         sharePath: data.sharePath ?? `/v3/reports/${data.report.reportId}`,
         expiresAt: data.expiresAt
       });
-    } catch (err) {
-      setScanError(err instanceof Error ? err.message : "Network error submitting v3 scan");
+    } catch {
+      setScanError("The scanner did not return a report. Check your connection before trying again.");
     } finally {
+      submitting.current = false;
       setScanning(false);
       if (turnstileRequired) {
         setTurnstileToken("");
@@ -179,176 +208,185 @@ export function CorpusExplorerV3({
     <>
       {/* Live v3 Scanner */}
       <section className={styles.panel}>
-        <h1 className={styles.title}>Live v3 Privacy &amp; Behavior Scanner</h1>
+        <h1 className={styles.title}>{snapshotOnly ? "Explore published scans" : "Compare how a website behaves"}</h1>
         <p className={styles.subtitle}>
-          Runs isolated concurrent browser visits with Brave Shields rule attribution, CNAME uncloaking,
-          18-protocol beacon decoding, the typing test across open Shadow DOM fields, and consent control checks.
+          {snapshotOnly
+            ? "This copy of the site has no live scanner. Search the published reports below."
+            : "See which companies a page contacts, which cookies it sets and what changes when you block trackers or signal a privacy preference."}
         </p>
 
-        <form onSubmit={handleRunScan} style={{ marginTop: 16 }}>
-          <div className={styles.formGrid}>
-            <label className={styles.fieldLabel} style={{ gridColumn: "span 2" }}>
-              Website URL
-              <input
-                className={styles.input}
-                type="url"
-                required
-                placeholder="https://example.com"
-                value={scanUrl}
-                onChange={(e) => setScanUrl(e.target.value)}
-              />
-            </label>
-            <label className={styles.fieldLabel}>
-              Locale &amp; Timezone Profile
-              <select
-                className={styles.select}
-                value={region}
-                onChange={(e) => setRegion(e.target.value as ScanRegionIdV3)}
-              >
-                <option value="auto">Auto (Default Egress)</option>
-                <option value="us-east">US East Profile (en-US)</option>
-                <option value="eu-central">EU Frankfurt Profile (de-DE)</option>
-                <option value="ap-northeast">APAC Tokyo Profile (ja-JP)</option>
-              </select>
-            </label>
-            <label className={styles.fieldLabel}>
-              Device
-              <select
-                className={styles.select}
-                value={device}
-                onChange={(e) => setDevice(e.target.value as ScanDeviceV3)}
-              >
-                <option value="desktop">Desktop</option>
-                <option value="mobile">Mobile</option>
-              </select>
-            </label>
-            <button
-              type="submit"
-              className={`${styles.btn} ${styles.btnPrimary}`}
-              disabled={
-                scanning ||
-                healthStatus !== "ready" ||
-                awaitingTurnstile ||
-                turnstileUnavailable ||
-                health?.scansAvailable === false
-              }
-            >
-              {scanning
-                ? "Scanning concurrently..."
-                : healthStatus === "loading"
-                  ? "Checking scanner status..."
-                  : healthStatus === "error"
-                    ? "Scanner status unavailable"
-                    : awaitingTurnstile
-                      ? "Complete check below..."
-                      : "Run v3 Scan"}
-            </button>
-          </div>
-
-          <div className={styles.checkboxRow}>
-            <span>Concurrent intervention arms (up to {maxComparisons}):</span>
-            {(
-              [
-                ["shields-standard", "Brave Shields (Standard)"],
-                ["shields-aggressive", "Brave Shields (Aggressive)"],
-                ["gpc", "Global Privacy Control (GPC)"],
-                ["consent-reject", "Consent: Reject All"]
-              ] as [ComparisonAxisV3, string][]
-            ).map(([axis, label]) => {
-              const checked = comparisons.includes(axis);
-              const disabled = !checked && comparisons.length >= maxComparisons;
-              return (
-                <label key={axis} className={styles.checkboxLabel} style={disabled ? { opacity: 0.6 } : undefined}>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={disabled}
-                    onChange={() => toggleComparison(axis)}
-                  />
-                  {label}
-                </label>
-              );
-            })}
-          </div>
-
-          {health?.authenticated && (
-            <div style={{ marginTop: 12, maxWidth: 360 }}>
+        {!snapshotOnly && (
+          <form onSubmit={handleRunScan} className={formStyles.form} noValidate>
+            <div className={formStyles.fields}>
               <label className={styles.fieldLabel}>
-                Scanner Access Token
+                Website URL
                 <input
+                  ref={urlInput}
                   className={styles.input}
-                  type="password"
+                  type="url"
+                  required
                   autoComplete="off"
+                  autoCapitalize="none"
                   spellCheck={false}
-                  placeholder="Enter access key"
-                  value={accessToken}
-                  onChange={(e) => setAccessToken(e.target.value)}
+                  readOnly={scanning}
+                  aria-describedby={invalidAddress ? "scan-url-help scan-notice scan-error" : "scan-url-help scan-notice"}
+                  aria-invalid={invalidAddress}
+                  placeholder="example.com"
+                  value={scanUrl}
+                  onChange={(e) => {
+                    setScanUrl(e.target.value);
+                    setScanError(null);
+                  }}
                 />
               </label>
+              <label className={styles.fieldLabel}>
+                Language and time zone
+                <select
+                  className={styles.select}
+                  disabled={scanning}
+                  aria-describedby="scan-profile"
+                  value={region}
+                  onChange={(e) => setRegion(e.target.value as ScanRegionIdV3)}
+                >
+                  <option value="auto">Scanner default</option>
+                  <option value="us-east">English · New York</option>
+                  <option value="eu-central">German · Frankfurt</option>
+                  <option value="ap-northeast">Japanese · Tokyo</option>
+                </select>
+              </label>
+              <label className={styles.fieldLabel}>
+                Device
+                <select
+                  className={styles.select}
+                  disabled={scanning}
+                  value={device}
+                  onChange={(e) => setDevice(e.target.value as ScanDeviceV3)}
+                >
+                  <option value="desktop">Desktop</option>
+                  <option value="mobile">Mobile</option>
+                </select>
+              </label>
             </div>
-          )}
-
-          {turnstileRequired && turnstileSiteKeyConfigured && (
-            <TurnstileCheckV3
-              siteKey={LIVE_SCAN_TURNSTILE_SITE_KEY}
-              resetNonce={turnstileResetNonce}
-              onToken={setTurnstileToken}
-              onError={setTurnstileError}
-            />
-          )}
-
-          {awaitingTurnstile && !turnstileError && (
-            <p className={styles.subtitle} role="status" style={{ marginTop: 8 }}>
-              Complete the Cloudflare browser check above to enable live scanning.
+            <p className={formStyles.hint}>
+              <span id="scan-url-help">The browser removes the query and fragment before sending the URL. Avoid private paths.</span>{" "}
+              <span id="scan-profile">The browser can use a region’s settings even when the scan runs elsewhere.</span>
             </p>
-          )}
 
-          {turnstileError && (
-            <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginTop: 10 }}>
-              {turnstileError}
-            </div>
-          )}
+            <fieldset className={formStyles.comparisons} disabled={scanning} aria-describedby="scan-choices">
+              <legend>Compare with the first visit</legend>
+              <p id="scan-choices" className={formStyles.hint} aria-live="polite">
+                Each choice adds a separate visit. {comparisons.length} of {maxComparisons} selected.
+                {comparisons.length >= maxComparisons && maxComparisons < comparisonChoices.length && " Clear a choice to try another."}
+              </p>
+              <div className={styles.checkboxRow}>
+                {comparisonChoices.map(([axis, label]) => {
+                  const checked = comparisons.includes(axis);
+                  const disabled = !checked && comparisons.length >= maxComparisons;
+                  return (
+                    <label key={axis} className={styles.checkboxLabel}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={disabled}
+                        onChange={() => toggleComparison(axis)}
+                      />
+                      {label}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
 
-          {healthStatus === "error" && (
-            <div
-              className={`${styles.highlightItem} ${styles.hlHigh}`}
-              role="alert"
-              style={{
-                marginTop: 10,
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                gap: 12,
-                flexWrap: "wrap"
-              }}
-            >
-              <span>Could not verify scanner access and Turnstile status.</span>
-              <button type="button" className={styles.btn} onClick={() => void loadHealth()}>
-                Retry status check
+            {health?.scansAvailable && health.authenticated && (
+              <div style={{ marginTop: 12, maxWidth: 360 }}>
+                <label className={styles.fieldLabel}>
+                  Scanner access token (required)
+                  <input
+                    className={styles.input}
+                    type="password"
+                    required
+                    readOnly={scanning}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="Enter access key"
+                    value={accessToken}
+                    onChange={(e) => setAccessToken(e.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+
+            {turnstileRequired && turnstileSiteKeyConfigured && (
+              <TurnstileCheckV3
+                siteKey={LIVE_SCAN_TURNSTILE_SITE_KEY}
+                resetNonce={turnstileResetNonce}
+                onToken={setTurnstileToken}
+                onError={setTurnstileError}
+              />
+            )}
+
+            {awaitingTurnstile && !turnstileError && (
+              <p className={styles.subtitle} role="status" style={{ marginTop: 8 }}>
+                Complete the Cloudflare browser check above to enable live scanning.
+              </p>
+            )}
+
+            {turnstileError && (
+              <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginTop: 10 }}>
+                {turnstileError}
+              </div>
+            )}
+
+            {(healthStatus === "error" || health?.scansAvailable === false) && (
+              <div className={formStyles.actions} role="alert">
+                <span>{healthStatus === "error"
+                  ? "Scanner status unavailable. Try again or browse the reports below."
+                  : "The scanner is temporarily closed to new visits. You can still browse reports below."}</span>
+                <button type="button" className={styles.btn} onClick={() => void loadHealth()}>
+                  Retry status check
+                </button>
+              </div>
+            )}
+
+            {turnstileUnavailable && (
+              <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginTop: 10 }}>
+                The required browser check is unavailable here. You can still browse reports below.
+              </div>
+            )}
+            <div className={formStyles.actions}>
+              <p id="scan-notice" className={formStyles.notice}>
+                {scanShareNotice(health?.maxAgeDays ?? null)}
+              </p>
+              <button
+                type="submit"
+                className={`${styles.btn} ${styles.btnPrimary}`}
+                disabled={scanBlocked}
+                aria-describedby="scan-notice"
+              >
+                {scanning ? "Scanning…" : healthStatus === "loading" ? "Checking…" : "Run v3 Scan"}
               </button>
             </div>
-          )}
-
-          {turnstileUnavailable && (
-            <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginTop: 10 }}>
-              Live public scanning requires a Turnstile site key in this build.
+            <div role="status" className={formStyles.hint}>
+              {healthStatus === "loading" ? "Checking scanner availability…" :
+                scanning ? "The scanner is visiting the page. You can browse reports below while you wait." : null}
             </div>
-          )}
-        </form>
-
-        {scanError && (
-          <div className={`${styles.highlightItem} ${styles.hlCritical}`} style={{ marginTop: 12 }}>
-            {scanError}
-          </div>
+            {scanError && (
+              <div id="scan-error" role="alert" className={`${styles.highlightItem} ${styles.hlCritical}`}>
+                {scanError}
+              </div>
+            )}
+          </form>
         )}
       </section>
 
       {liveResult && (
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div className={styles.panel} style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <strong>Live Scan Complete: Report {liveResult.report.reportId}</strong>
+          <div className={`${styles.panel} ${formStyles.actions}`}>
+            <strong role="status">
+              {scanning || scanError ? "Previous report" : "Live Scan Complete: Report"} {liveResult.report.reportId}
+            </strong>
             <a href={resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)} className={`${styles.btn} ${styles.btnPrimary}`}>
-              Open Permalink
+              Open share link
             </a>
           </div>
           <ReportViewV3 key={liveResult.report.reportId} embedded report={liveResult.report} expiresAt={liveResult.expiresAt} />
@@ -400,7 +438,7 @@ export function CorpusExplorerV3({
             Sort by
             <select className={styles.select} value={filters.sort} onChange={(e) => update({ sort: e.target.value })}>
               <option value="newest">Most recent</option>
-              <option value="third-parties">Most 3P domains</option>
+              <option value="third-parties">Most third-party domains</option>
               <option value="tracking-requests">Most tracking requests</option>
               <option value="cookies">Most cookies</option>
             </select>
@@ -440,7 +478,8 @@ export function CorpusExplorerV3({
             // A list that could not load is not a list with no match.
             !corpusError && (
               <div className={styles.emptyState}>
-                No v3 reports match these filters yet. Try clearing a filter. Scans from the form above are unlisted and do not appear here.
+                No v3 reports match these filters yet. Try clearing a filter.
+                {!snapshotOnly && " Scans from the form above are unlisted and do not appear here."}
               </div>
             )
           ) : (
@@ -449,46 +488,52 @@ export function CorpusExplorerV3({
                 <tr>
                   <th>Site</th>
                   <th>Region</th>
-                  <th className={styles.num}>3P Domains</th>
-                  <th className={styles.num}>Tracking Req</th>
+                  <th className={styles.num}>Third-party domains</th>
+                  <th className={styles.num}>Tracking requests</th>
                   <th className={styles.num}>Cookies</th>
                   <th>Signals</th>
                   <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {items.map((row) => (
-                  <tr key={row.reportId}>
-                    <td>
-                      <a
-                        href={resolveV3DynamicPageUrl(`/v3/reports/${row.reportId}`, V3_LOCATION)}
-                        style={{ fontWeight: 600, color: "var(--a-link)" }}
-                      >
-                        {row.canonicalDomain}
-                      </a>
-                    </td>
-                    <td className={styles.mono}>{row.egressRegion}</td>
-                    <td className={styles.num}>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</td>
-                    <td className={styles.num}>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</td>
-                    <td className={styles.num}>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
-                    <td>
-                      <CorpusSignalsV3 row={row} marginTop={0} />
-                    </td>
-                    <td>
-                      <div className={styles.actionsRow}>
-                        <a href={resolveV3DynamicPageUrl(`/v3/reports/${row.reportId}`, V3_LOCATION)} className={styles.btn}>
-                          Report
-                        </a>
+                {items.map((row) => {
+                  const link = publishedReportLink(row.reportId, V3_LOCATION);
+                  return (
+                    <tr key={row.reportId}>
+                      <td>
                         <a
-                          href={resolveV3DynamicPageUrl(`/v3/sites/${encodeURIComponent(row.canonicalDomain)}`, V3_LOCATION)}
-                          className={styles.btn}
+                          href={link.href}
+                          aria-label={link.jsonOnly ? `${row.canonicalDomain} report (JSON)` : undefined}
+                          style={{ fontWeight: 600, color: "var(--a-link)" }}
                         >
-                          History
+                          {row.canonicalDomain}
                         </a>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className={styles.mono}>{row.egressRegion}</td>
+                      <td className={styles.num}>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</td>
+                      <td className={styles.num}>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</td>
+                      <td className={styles.num}>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</td>
+                      <td>
+                        <CorpusSignalsV3 row={row} marginTop={0} />
+                      </td>
+                      <td>
+                        <div className={styles.actionsRow}>
+                          <a href={link.href} className={styles.btn}>
+                            {link.jsonOnly ? "Report (JSON)" : "Report"}
+                          </a>
+                          {!link.jsonOnly && (
+                            <a
+                              href={resolveV3DynamicPageUrl(`/v3/sites/${encodeURIComponent(row.canonicalDomain)}`, V3_LOCATION)}
+                              className={styles.btn}
+                            >
+                              History
+                            </a>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

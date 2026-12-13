@@ -20,17 +20,17 @@ export type CorpusSummaryCardLabelsV3 = {
 export const CORPUS_EXPLORER_CARD_LABELS_V3: CorpusSummaryCardLabelsV3 = {
   sitesLabel: "Indexed Sites",
   snapshotsSuffix: "total v3 snapshots",
-  medianLabel: "Median 3P Domains",
+  medianLabel: "Median third-party domains",
   typingLabel: "Sites with Typing Test Transmissions",
-  sgtmLabel: "1st-Party sGTM / CAPI"
+  sgtmLabel: "First-party server-side tagging"
 };
 
 export const DEEP_CORPUS_CARD_LABELS_V3: CorpusSummaryCardLabelsV3 = {
   sitesLabel: "Indexed sites",
   snapshotsSuffix: "multi-arm snapshots",
-  medianLabel: "Median 3P domains",
+  medianLabel: "Median third-party domains",
   typingLabel: "Sites with typing test transmissions",
-  sgtmLabel: "1st-party sGTM / CAPI"
+  sgtmLabel: "First-party server-side tagging"
 };
 
 /** "1 site" or "N sites". */
@@ -70,7 +70,7 @@ export function buildCorpusSummaryCardsV3(
     ];
   }
 
-  // Card 2: Median 3P Domains
+  // Card 2: Median third-party domains
   const hasNetworkMeta =
     typeof stats.knownNetworkStatusSites === "number" &&
     typeof stats.measuredNetworkSites === "number";
@@ -136,7 +136,7 @@ export function buildCorpusSummaryCardsV3(
     }
   }
 
-  // Card 4: 1st-Party sGTM / CAPI & CNAME Cloaking
+  // Card 4: First-party server-side tagging & CNAME Cloaking
   const hasDerivedMeta = hasNetworkMeta && typeof stats.derivedCountsCurrentSites === "number";
   let sgtmValue: string;
   let sgtmSub: string;

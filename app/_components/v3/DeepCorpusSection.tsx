@@ -1,9 +1,12 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import { CorpusSummaryCardsV3, DEEP_CORPUS_CARD_LABELS_V3 } from "./CorpusSummaryCardsV3";
-import { resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
+import { publishedReportLink, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
+import { displayHost } from "@/lib/text-format";
+import { formatEvidenceDate } from "@/lib/site-evidence-row";
 import { useCorpusSearchV3 } from "./useCorpusSearchV3";
 import { CorpusSignalsV3 } from "./CorpusSignalsV3";
 import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
@@ -18,39 +21,45 @@ const V3_LOCATION = {
   basePath: STATIC_BASE_PATH
 };
 
-/**
- * Editorial Direction A deep-signal corpus filter embedded inside /directory/.
- * Uses semantic list rows rather than a <table> so it fits narrow screens cleanly
- * without conflicting with the main site-profile evidence table above.
- */
+export type DirectoryReportMatches = {
+  exact: { domain: string; href: string; jsonOnly: boolean } | null;
+  count: number | null;
+  loading: boolean;
+  more: boolean;
+};
+
 export function DeepCorpusSection({
   initialItems,
-  initialStats = null
+  initialStats = null,
+  directory
 }: {
+  directory?: { query: string; renderLookup: (matches: DirectoryReportMatches) => ReactNode };
   initialItems?: IndexedReportRowV3[];
   initialStats?: CorpusOverviewStatsV3 | null;
 } = {}) {
   const {
     filters, update, items, total, stats, loading, loadingMore, hasMore, loadMore,
     failed, fromSnapshot, indexChanged, refresh
-  } = useCorpusSearchV3(initialItems, initialStats, "third-parties", 150);
+  } = useCorpusSearchV3(initialItems, initialStats, directory ? "newest" : "third-parties", 150);
   const listError = indexChanged ? "The index changed while you were browsing." : failed
     ? items.length ? "Could not load additional indexed visits." : "Signal index is currently unavailable."
     : null;
 
-  return (
-    <section id="deep-signals" aria-labelledby="deep-signals-title">
-      <div className="page-section-heading">
-        <div>
-          <p className="eyebrow">Multi-arm signal index</p>
-          <h2 id="deep-signals-title">Filter by privacy signals ({total ?? "…"} matching sites)</h2>
-        </div>
-        <p>
-          Search concurrent multi-arm visits by corporate parent, tracking vendor, first-party server-side tagging
-          (sGTM/CAPI), CNAME uncloaking, the typing test, and fingerprinting.
-        </p>
-      </div>
-
+  // Never pass the shared site lookup to the live query. It may contain a
+  // pasted private URL, and the local snapshot and archive must match it too.
+  const query = directory?.query;
+  const visible = query ? items.filter(({ canonicalDomain }) =>
+    displayHost(canonicalDomain).toLowerCase().includes(query)
+  ) : items;
+  const exact = query ? visible.find(({ canonicalDomain }) =>
+    canonicalDomain.toLowerCase().replace(/^www\./, "") === query
+  ) : undefined;
+  const filterCount = [
+    filters.entity.trim(), filters.parentOrg.trim(), filters.hasKeystrokes, filters.hasCname,
+    filters.hasSgtm, filters.hasFp
+  ].filter(Boolean).length;
+  const controls = (
+    <>
       {stats && (
         <CorpusSummaryCardsV3
           stats={stats}
@@ -60,16 +69,18 @@ export function DeepCorpusSection({
       )}
 
       <div className={styles.formGrid}>
-        <label className={styles.fieldLabel}>
-          Filter domain
-          <input
-            className={styles.input}
-            type="text"
-            value={filters.q}
-            onChange={(e) => update({ q: e.target.value })}
-            placeholder="e.g. example.com"
-          />
-        </label>
+        {!directory && (
+          <label className={styles.fieldLabel}>
+            Filter domain
+            <input
+              className={styles.input}
+              type="text"
+              value={filters.q}
+              onChange={(e) => update({ q: e.target.value })}
+              placeholder="e.g. example.com"
+            />
+          </label>
+        )}
         <label className={styles.fieldLabel}>
           Vendor / entity
           <input
@@ -93,7 +104,7 @@ export function DeepCorpusSection({
         <label className={styles.fieldLabel}>
           Order by
           <select className={styles.select} value={filters.sort} onChange={(e) => update({ sort: e.target.value })}>
-            <option value="third-parties">Most 3P domains</option>
+            <option value="third-parties">Most third-party domains</option>
             <option value="newest">Most recent</option>
             <option value="tracking-requests">Most tracking requests</option>
             <option value="cookies">Most cookies</option>
@@ -119,87 +130,131 @@ export function DeepCorpusSection({
           Fingerprinting / DOM replay
         </label>
       </div>
+    </>
+  );
 
-      {fromSnapshot && <p role="status">Showing the published snapshot. The live index is unavailable.</p>}
-      {listError && (
-        <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginBottom: 12 }}>
-          {listError}
-          {indexChanged && <button type="button" className={styles.btn} onClick={refresh}>Refresh results</button>}
+  return (
+    <>
+      {directory?.renderLookup({
+        exact: exact ? {
+          domain: exact.canonicalDomain,
+          ...publishedReportLink(exact.reportId, V3_LOCATION)
+        } : null,
+        count: total === undefined ? null : visible.length,
+        loading,
+        more: hasMore
+      })}
+      <section id="deep-signals" aria-labelledby="deep-signals-title" tabIndex={-1}>
+        <div className="page-section-heading">
+          <div>
+            <p className="eyebrow">{directory ? "v3 visits" : "Multi-arm signal index"}</p>
+            <h2 id="deep-signals-title">
+              {directory ? "Current reports" : `Filter by privacy signals (${total ?? "…"} matching sites)`}
+            </h2>
+          </div>
+          <p>
+            {directory
+              ? "The latest published v3 visit for each indexed site. Open a report to check the requests, cookies and privacy signals recorded during that visit."
+              : "Search concurrent multi-arm visits by corporate parent, tracking vendor, first-party server-side tagging (sGTM/CAPI), CNAME uncloaking, the typing test, and fingerprinting."}
+          </p>
         </div>
-      )}
 
-      {loading ? (
-        <div className={styles.emptyState}>Loading indexed multi-arm visits…</div>
-      ) : items.length === 0 ? (
-        !listError && (
-          <div className={styles.emptyState}>No indexed multi-arm visits match the current signal filters.</div>
-        )
-      ) : (
-        <ol className={styles.corpusList}>
-          {items.map((row) => (
-            <li key={row.reportId} className={styles.corpusRow}>
-              <div>
-                <a
-                  href={resolveV3DynamicPageUrl(`/v3/reports/${row.reportId}`, V3_LOCATION)}
-                  className={styles.corpusDomain}
-                >
-                  {row.canonicalDomain}
-                </a>
-              </div>
+        {directory ? (
+          <details>
+            <summary>
+              Filters, sorting and index statistics{filterCount > 0 && ` (${filterCount} active)`}
+            </summary>
+            {controls}
+          </details>
+        ) : controls}
 
-              <div>
-                <div className={styles.corpusMetrics}>
-                  <span>
-                    <strong>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</strong>{" "}
-                    <span className={styles.corpusMetricLabel}>3P domains</span>
-                  </span>
-                  <span>
-                    <strong>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</strong>{" "}
-                    <span className={styles.corpusMetricLabel}>tracking req</span>
-                  </span>
-                  <span>
-                    <strong>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</strong>{" "}
-                    <span className={styles.corpusMetricLabel}>cookies</span>
-                  </span>
-                </div>
-                <CorpusSignalsV3 row={row} marginTop={8} />
-              </div>
+        {fromSnapshot && <p role="status">Showing the published snapshot. The live index is unavailable.</p>}
+        {listError && (
+          <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginBottom: 12 }}>
+            {listError}
+            {indexChanged && <button type="button" className={styles.btn} onClick={refresh}>Refresh results</button>}
+          </div>
+        )}
 
-              <div className={styles.corpusRowActions}>
-                <a
-                  href={resolveV3DynamicPageUrl(`/v3/reports/${row.reportId}`, V3_LOCATION)}
-                  className={styles.link}
-                >
-                  Inspect report
-                </a>
-                <a
-                  href={resolveV3DynamicPageUrl(
-                    `/v3/sites/${encodeURIComponent(row.canonicalDomain)}`,
-                    V3_LOCATION
-                  )}
-                  className={styles.link}
-                >
-                  History &amp; diff
-                </a>
-              </div>
-            </li>
-          ))}
-        </ol>
-      )}
-      {hasMore && (
-        <div className={styles.actionsRow} style={{ marginTop: 12 }}>
-          <button
-            type="button"
-            className={styles.btn}
-            disabled={loadingMore}
-            onClick={loadMore}
-          >
-            {loadingMore
-              ? "Loading more sites…"
-              : `Load more sites (${items.length} of ${total} shown)`}
-          </button>
-        </div>
-      )}
-    </section>
+        {loading ? (
+          <div className={styles.emptyState}>Loading indexed multi-arm visits…</div>
+        ) : visible.length === 0 ? (
+          !listError && (
+            <div className={styles.emptyState}>
+              {directory
+                ? hasMore ? "No matches among the reports loaded so far." : "No current reports match this search and its filters."
+                : "No indexed multi-arm visits match the current signal filters."}
+            </div>
+          )
+        ) : (
+          <ol className={styles.corpusList}>
+            {visible.map((row) => {
+              const { href, jsonOnly } = publishedReportLink(row.reportId, V3_LOCATION);
+              return (
+                <li key={row.reportId} className={styles.corpusRow}>
+                  <div>
+                    <a href={href} className={styles.corpusDomain}>
+                      {displayHost(row.canonicalDomain)}
+                    </a>
+                    {directory && <p className={styles.corpusHighlight}>{formatEvidenceDate(row.scannedAt)}</p>}
+                  </div>
+
+                  <div>
+                    <div className={styles.corpusMetrics}>
+                      <span>
+                        <strong>{formatIndexedCountV3(row, "network", row.thirdPartyDomains)}</strong>{" "}
+                        <span className={styles.corpusMetricLabel}>third-party domains</span>
+                      </span>
+                      <span>
+                        <strong>{formatIndexedCountV3(row, "lists", row.trackingRequests)}</strong>{" "}
+                        <span className={styles.corpusMetricLabel}>tracking requests</span>
+                      </span>
+                      <span>
+                        <strong>{formatIndexedCountV3(row, "cookies", row.cookiesTotal)}</strong>{" "}
+                        <span className={styles.corpusMetricLabel}>cookies</span>
+                      </span>
+                    </div>
+                    <CorpusSignalsV3 row={row} marginTop={8} />
+                  </div>
+
+                  <div className={styles.corpusRowActions}>
+                    <a href={href} className={styles.link}>
+                      {jsonOnly ? "Open report JSON" : "Inspect report"}
+                    </a>
+                    {!jsonOnly && (
+                      <a
+                        href={resolveV3DynamicPageUrl(
+                          `/v3/sites/${encodeURIComponent(row.canonicalDomain)}`,
+                          V3_LOCATION
+                        )}
+                        className={styles.link}
+                      >
+                        Visit history
+                      </a>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        {hasMore && (
+          <div className={styles.actionsRow} style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className={styles.btn}
+              disabled={loadingMore}
+              onClick={loadMore}
+            >
+              {loadingMore
+                ? "Loading more sites…"
+                : directory
+                  ? `Load more reports (${items.length} of ${total} loaded)`
+                  : `Load more sites (${items.length} of ${total} shown)`}
+            </button>
+          </div>
+        )}
+      </section>
+    </>
   );
 }

@@ -1271,7 +1271,7 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
     initialDiff: historyDiff
   });
   assert.match(historyWithDiffHtml, /Comparable evidence/);
-  assert.match(historyWithDiffHtml, /3P Domains Δ/);
+  assert.match(historyWithDiffHtml, /Change in third-party domains/);
   assert.match(historyWithDiffHtml, /Regression Alerts/);
   assert.match(historyWithDiffHtml, /Observed Improvements/);
   assert.match(historyWithDiffHtml, /\+ Entity: Pixel Vendor/);
@@ -4993,10 +4993,10 @@ test("F06: incomplete or skipped detectors produce null comparison deltas instea
 });
 
 test("v3 profile aliases link to the latest original history route without merging unrelated sites", () => {
-  const alias = makeIndexedRowV3({ canonicalDomain: "www.gov.uk" });
-  const older = makeIndexedRowV3({ canonicalDomain: "gov.uk", scannedAt: "2026-11-25T11:00:00.000Z",
+  const alias = makeIndexedRowV3({ canonicalDomain: "www.gov.uk", finalUrl: "https://www.gov.uk/" });
+  const older = makeIndexedRowV3({ canonicalDomain: "gov.uk", finalUrl: "https://gov.uk/", scannedAt: "2026-11-25T11:00:00.000Z",
     reportId: "20261125-00000000000000000000000000000001" });
-  const separate = makeIndexedRowV3({ canonicalDomain: "agency.gov.uk",
+  const separate = makeIndexedRowV3({ canonicalDomain: "agency.gov.uk", finalUrl: "https://agency.gov.uk/",
     reportId: "20261126-00000000000000000000000000000002" });
   for (const items of [[older, alias, separate], [alias, separate, older]]) {
     const index = indexSeededV3Profiles(items);
@@ -5004,6 +5004,24 @@ test("v3 profile aliases link to the latest original history route without mergi
     assert.equal(index.get("gov.uk"), alias);
     assert.equal(index.get("gov.uk")?.canonicalDomain, "www.gov.uk");
     assert.equal(index.get("agency.gov.uk"), separate);
+  }
+});
+
+test("public profiles keep generalized paths and reject mismatched or unredacted rows", () => {
+  const row = makeIndexedRowV3({ canonicalDomain: "example.com", finalUrl: "https://www.example.com/[redacted-token]" });
+  assert.equal(indexSeededV3Profiles([row]).get("example.com"), row);
+  for (const change of [
+    { visibility: "unlisted" as const },
+    { reportId: "bad-id" },
+    { scannedAt: "unknown" },
+    { finalUrl: "https://example.org/" },
+    { finalUrl: "https://example.com/?private" },
+    { finalUrl: "https://example.com/#private" },
+    { finalUrl: "https://user:pass@example.com/" },
+    { finalUrl: "https://example.com/person%40example.org" },
+    { finalUrl: "file:///readme" }
+  ]) {
+    assert.equal(indexSeededV3Profiles([{ ...row, ...change }]).size, 0);
   }
 });
 

@@ -28,7 +28,7 @@ function comparableHost(url: URL): string {
 }
 
 /** The corpus site the typed host equals or sits under (host suffix only; the path is ignored). */
-export function matchingKnownSite(value: string, knownSites: HomepageKnownSite[]): HomepageKnownSite | null {
+export function matchingKnownSite<T extends { domain: string }>(value: string, knownSites: readonly T[]): T | null {
   const typed = typedHttpUrl(value);
   if (!typed) return null;
   const hostname = comparableHost(typed);
@@ -168,27 +168,12 @@ export function scanSubmitLabel(input: {
   return input.comparison ? "Compare" : "Scan";
 }
 
-/**
- * How long a new share report is kept, from the scanner's own retention
- * setting. A full store can refuse a new save. Existing shares keep the
- * original deadline. With no number from the scanner, none is stated.
- */
-export function shareRetentionClause(maxAgeDays: number | null): string {
-  if (maxAgeDays === null) return "kept for a limited time";
-  const days = maxAgeDays.toLocaleString("en-US", { maximumSignificantDigits: 2 });
-  return `kept for up to about ${days} ${days === "1" ? "day" : "days"}`;
-}
-
-/**
- * What a new check runs and what it leaves behind: one visit, or two for a
- * comparison, and a separate share report kept as long as the scanner's own
- * retention says. The form states it before a mode link's comparison runs.
- */
-export function newCheckSentence(input: { comparison: boolean; maxAgeDays: number | null }): string {
-  return (
-    `A new check runs ${input.comparison ? "two visits" : "one visit"} in the selected mode and makes a separate ` +
-    `share report, ${shareRetentionClause(input.maxAgeDays)}.`
-  );
+/** State the link's lifetime only when the scanner supplied a validated age. */
+export function scanShareNotice(maxAgeDays: number | null): string {
+  const expiry = maxAgeDays === null
+    ? "The link is temporary."
+    : `The link expires after ${maxAgeDays} ${maxAgeDays === 1 ? "day" : "days"}.`;
+  return `Only scan public URLs you have permission to test. Anyone with the link can read the unlisted report. ${expiry}`;
 }
 
 /**
@@ -200,25 +185,9 @@ export const SCROLL_CHECK_KNOWN_EVIDENCE_DIFFERENCE =
   "A check after scrolling runs one visit and saves nothing, so it makes no share report and is never added to this site's history.";
 
 /** What a new check does that reading the existing report does not. */
-export function knownEvidenceDifference(input: { comparison: boolean; maxAgeDays: number | null; checking?: boolean }): string {
+export function knownEvidenceDifference(input: { comparison: boolean; checking?: boolean }): string {
   if (input.checking) return SCROLL_CHECK_KNOWN_EVIDENCE_DIFFERENCE;
-  return `${newCheckSentence(input)} It is not added to this site's history: ${LIVE_RESCAN_HISTORY_CLAUSE}.`;
-}
-
-/**
- * Whether the form states the share line after a scan link that asked for a
- * comparison: while the field still holds the address that link put there,
- * and only once that comparison, or another, is selected, so the line never
- * counts two visits beside Single. A corpus site shows the known-site note
- * instead, which already carries the line and the history clause.
- */
-export function showsModeLinkShareLine(input: {
-  prefilledMode: ComparisonRunMode | null;
-  scanAgainArrival: boolean;
-  comparison: boolean;
-  siteMatched: boolean;
-}): boolean {
-  return input.prefilledMode !== null && input.scanAgainArrival && input.comparison && !input.siteMatched;
+  return `A new check runs ${input.comparison ? "two visits" : "one visit"}. For this site, ${LIVE_RESCAN_HISTORY_CLAUSE}.`;
 }
 
 /**

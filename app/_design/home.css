@@ -161,7 +161,7 @@
    color: the text color at weight 600, with a solid rule at its left. The
    hatched edge is for limits only. */
 .da.da.da .scanner-status-note,
-.da.da.da .mode-link-share-line,
+.da.da.da .scan-share-line,
 .da.da.da .run-mode-hint,
 .da.da.da .run-mode-checking,
 .da.da.da .run-mode-unavailable,
@@ -206,6 +206,14 @@
 .da.da.da .workbench-lede p {
   margin: 14px 0 0;
   font: 400 var(--a-t-read) / 1.5 var(--a-serif);
+}
+
+.da.da.da .workbench-lede .sample-report-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  min-height: 44px;
+  font: 600 var(--a-t-body) / 1.4 var(--a-sans);
 }
 
 .da.da.da .scan-panel {
@@ -342,9 +350,9 @@
   text-decoration: none;
 }
 
-/* Run modes: one row of choices, the chosen one underlined in ink. */
+/* Underline the selected run mode in ink. */
 .da.da.da .run-mode-row {
-  margin: 22px 0 0;
+  margin: 14px 0 0;
 }
 
 .da.da.da .scan-workbench fieldset {
@@ -371,6 +379,7 @@
   /* A 44px target at every width (scripts/smoke-static-site.mjs holds it). */
   min-width: 44px;
   min-height: 44px;
+  overflow-wrap: anywhere;
   padding: 8px 16px 5px;
   border-bottom: 3px solid transparent;
   font: 400 var(--a-t-small) / 1.3 var(--a-sans);
@@ -616,23 +625,15 @@
   margin: 16px 0 0;
 }
 
-/* Wide screens: the claim column and the limit column, as on a report page.
-   The form lays its parts on the page's own tracks, so the disclosure sits
-   beside the field. Everything a reader can focus is in the left column in
-   source order (field, Scan, the sites to try, run modes, More options), so
-   focus only moves down. Only where the browser has subgrid; without it
-   everything stacks in source order.
-     row 1   headline and lead
-     row 2   label
-     row 3   field                   | disclosure (runs on down the column)
-     4 to 14 the form's other parts, each in its own row, in source order
-     row 15  flexible, so a tall disclosure adds space here, not between parts */
+/* Pair the address with the run controls. Tab moves across that pair,
+   then down to the report, verification and other options. Group the
+   conditional controls so the right column cannot push them apart.
+   Without subgrid everything stacks in source order. */
 @media screen and (min-width: 901px) {
   @supports (grid-template-rows: subgrid) {
     .da.da.da .scan-workbench {
       display: grid;
       grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-      grid-template-rows: repeat(14, auto) 1fr;
       column-gap: 56px;
       align-items: start;
     }
@@ -642,30 +643,21 @@
       min-width: 0;
     }
 
-    /* Raised, so the form's empty first cell does not cover it. */
     .da.da.da .workbench-lede {
       grid-column: 1;
-      grid-row: 1;
-      position: relative;
-      z-index: 1;
     }
 
     .da.da.da .scan-panel-stack {
-      grid-row: 1 / span 16;
       display: grid;
       grid-template-columns: subgrid;
-      grid-template-rows: subgrid;
+      grid-template-rows: auto auto 1fr;
       align-items: start;
-    }
-
-    .da.da.da .scan-panel-stack > * {
-      grid-column: 1 / -1;
-      grid-row: 16;
-      min-width: 0;
+      margin-top: 28px;
     }
 
     .da.da.da .scan-panel-stack > form.scan-panel {
-      grid-row: 1 / span 15;
+      grid-column: 1 / -1;
+      grid-row: 1 / -1;
       display: grid;
       grid-template-columns: subgrid;
       grid-template-rows: subgrid;
@@ -674,106 +666,73 @@
     }
 
     .da.da.da form.scan-panel > * {
-      grid-column: 1;
       min-width: 0;
     }
 
-    .da.da.da form.scan-panel > .url-label {
-      grid-row: 2;
-      margin-top: 28px;
+    .da.da.da .scan-address {
+      grid-column: 1;
+      grid-row: 1;
     }
 
-    .da.da.da form.scan-panel > .url-row {
-      grid-row: 3;
-    }
-
-    .da.da.da form.scan-panel > .scan-disclosure {
+    .da.da.da .run-mode-row {
       grid-column: 2;
-      grid-row: 3 / span 6;
-      margin-top: 8px;
+      grid-row: 1;
+      margin-top: 0;
     }
 
-    /* What one visit records, in the limit column under the disclosure,
-       from the run modes' row down. Its span ends in the flexible row, so a
-       block taller than the form beside it adds space there. */
+    .da.da.da .run-mode-control {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .da.da.da .run-mode-control button:nth-child(odd) {
+      border-left: 0;
+    }
+
+    .da.da.da .run-mode-control button:nth-child(n + 3) {
+      border-top: 1px solid var(--a-rule);
+    }
+
+    .da.da.da .scan-followups {
+      grid-column: 1;
+      grid-row: 2 / -1;
+    }
+
+    .da.da.da .scan-disclosure {
+      grid-column: 2;
+      grid-row: 2;
+    }
+
     .da.da.da .scan-panel-stack > .method-card {
       grid-column: 2;
-      grid-row: 9 / span 7;
+      grid-row: 3;
+      min-width: 0;
     }
 
-    /* Under the field and above "Run": three columns of two, each name
-       over what it shows. */
-    .da.da.da form.scan-panel > .scan-examples {
-      grid-row: 8;
+    /* Three columns of examples, each name over what it shows. */
+    .da.da.da .scan-examples {
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 10px 20px;
       margin-top: 18px;
     }
 
-    .da.da.da form.scan-panel > .scan-examples > span {
+    .da.da.da .scan-examples > span {
       grid-column: 1 / -1;
     }
 
-    .da.da.da form.scan-panel > .scan-examples button {
+    .da.da.da .scan-examples button {
       overflow-wrap: anywhere;
     }
 
-    .da.da.da form.scan-panel > .scan-examples small {
+    .da.da.da .scan-examples small {
       width: 100%;
       margin-left: 0;
-    }
-
-    .da.da.da form.scan-panel > :is(#url-notice, #url-error) {
-      grid-row: 4;
-    }
-
-    .da.da.da form.scan-panel > .inspection-arrival {
-      grid-row: 5;
-    }
-
-    .da.da.da form.scan-panel > .scroll-check-arrival {
-      grid-row: 6;
-    }
-
-    .da.da.da form.scan-panel > .known-evidence {
-      grid-row: 7;
-    }
-
-    .da.da.da form.scan-panel > .mode-link-share-line {
-      grid-row: 7;
-    }
-
-    .da.da.da form.scan-panel > .run-mode-row {
-      grid-row: 9;
-    }
-
-    .da.da.da form.scan-panel > .scanner-health-row {
-      grid-row: 10;
-    }
-
-    .da.da.da form.scan-panel > .turnstile-row {
-      grid-row: 11;
-    }
-
-    .da.da.da form.scan-panel > p.scanner-status-note:not([id]) {
-      grid-row: 12;
-    }
-
-    .da.da.da form.scan-panel > #scan-check-note {
-      grid-row: 13;
-    }
-
-    .da.da.da form.scan-panel > .options-disclosure {
-      grid-row: 14;
     }
   }
 }
 
 @media screen and (max-width: 900px) {
-  /* A phone's first screen has to hold the field, the disclosure under it
-     and, for a site the library knows, the link to its report
-     (scripts/smoke-static-site.mjs). So the lead and the disclosure are set
-     a size smaller here, and the spaces between them are closer. */
+  /* Keep the address, share notice and run choices together on a phone. */
   .da.da.da .scan-workbench {
     padding-top: 16px;
   }

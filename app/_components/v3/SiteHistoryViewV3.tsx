@@ -265,7 +265,7 @@ export function SiteHistoryViewV3({
                     ? diff.metrics.thirdPartyDomainsDelta
                     : null)}
                 </div>
-                <div className={styles.kpiLabel}>3P Domains Δ</div>
+                <div className={styles.kpiLabel}>Change in third-party domains</div>
               </div>
               <div className={styles.kpiCard}>
                 <div className={styles.kpiValue}>
@@ -273,7 +273,7 @@ export function SiteHistoryViewV3({
                     ? diff.metrics.thirdPartyRequestsDelta
                     : null)}
                 </div>
-                <div className={styles.kpiLabel}>3P Requests Δ</div>
+                <div className={styles.kpiLabel}>Change in third-party requests</div>
               </div>
               <div className={styles.kpiCard}>
                 <div className={styles.kpiValue}>
@@ -281,7 +281,7 @@ export function SiteHistoryViewV3({
                     ? diff.metrics.cookiesDelta
                     : null)}
                 </div>
-                <div className={styles.kpiLabel}>Cookies Δ</div>
+                <div className={styles.kpiLabel}>Change in cookies</div>
               </div>
             </div>
           )}
@@ -347,8 +347,8 @@ export function SiteHistoryViewV3({
               <tr>
                 <th>Scanned At</th>
                 <th>Region / Device</th>
-                <th className={styles.num}>3P Domains</th>
-                <th className={styles.num}>Tracking Req</th>
+                <th className={styles.num}>Third-party domains</th>
+                <th className={styles.num}>Tracking requests</th>
                 <th className={styles.num}>Cookies</th>
                 <th>Actions</th>
               </tr>

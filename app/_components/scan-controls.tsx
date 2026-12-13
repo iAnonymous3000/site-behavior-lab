@@ -16,7 +16,9 @@ import type { Dispatch, FormEventHandler, ReactNode, SetStateAction } from "reac
 import { useEffect, useRef, useState } from "react";
 import {
   LIVE_SCAN_TURNSTILE_SITE_KEY,
-  STATIC_LIVE_SCAN_ENABLED,
+  STATIC_EXPORT,
+  STATIC_BASE_PATH,
+  LIVE_SCAN_API_BASE,
   clientReportRuntime,
   staticAssetPath
 } from "../client-runtime";
@@ -25,7 +27,8 @@ import {
   type TurnstileScriptDocument
 } from "@/lib/turnstile-script-loader";
 import { selectTurnstileWidgetSize, type TurnstileWidgetSize } from "@/lib/turnstile-widget-size";
-import type { HomepageKnownSite } from "@/lib/homepage-discovery";
+import type { HomeSite } from "@/lib/homepage-discovery";
+import { publishedReportLink, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import {
   isScanAgainArrival,
   knownEvidenceDifference,
@@ -33,9 +36,8 @@ import {
   knownEvidenceTarget,
   leadsWithExistingReport,
   matchingKnownSite,
-  newCheckSentence,
-  scanSubmitLabel,
-  showsModeLinkShareLine
+  scanShareNotice,
+  scanSubmitLabel
 } from "@/lib/known-site-evidence";
 import { committedReportLocation } from "@/lib/report-locator";
 import {
@@ -45,10 +47,9 @@ import {
   runModeAvailability,
   runModeDescription,
   runModeHint,
-  type ComparisonRunMode,
   type RunMode
 } from "@/lib/run-mode-copy";
-import { displayHost } from "@/lib/text-format";
+import { displayHost, displayPublicUrl } from "@/lib/text-format";
 import type { ScanDevice } from "@/lib/types";
 import type { ScanRegionIdV3 } from "@/lib/v3/schema";
 
@@ -90,14 +91,12 @@ type ScanControlsProps = {
   onAccessKeyChange: (accessKey: string) => void;
   examples: { url: string; hint: string }[];
   onPickExample: (url: string) => void;
-  knownSites: HomepageKnownSite[];
+  knownSites: HomeSite[];
   /** The address a site's own "Scan ... again" link prefilled, if the visitor arrived that way. */
   prefilledUrl: string | null;
-  /** The comparison that link asked for, if it asked for one. */
-  prefilledMode: ComparisonRunMode | null;
   /** The scanner's own share retention in days, from its health; null states no number. */
   shareReportMaxAgeDays: number | null;
-  /** Server-rendered statement of what a scan does to the page, shown under the URL field. */
+  /** Server-rendered explanation of how a visit interacts with the page. */
   disclosure?: ReactNode;
 };
 
@@ -170,7 +169,6 @@ export function ScanControls({
   onPickExample,
   knownSites,
   prefilledUrl,
-  prefilledMode,
   shareReportMaxAgeDays,
   disclosure
 }: ScanControlsProps) {
@@ -187,16 +185,13 @@ export function ScanControls({
     scanAgainArrival: isScanAgainArrival(prefilledUrl, form.url),
     scanBusy: loading
   });
-  const evidenceTarget = knownSite ? knownEvidenceTarget(form.url, knownSite.requestedUrl) : null;
-  // A link that asked for a comparison says, before Compare, what the
-  // comparison makes: two visits and a separate share report. A corpus site's
-  // note above already says so, with the site's history.
-  const modeLinkShareLine = showsModeLinkShareLine({
-    prefilledMode,
-    scanAgainArrival: isScanAgainArrival(prefilledUrl, form.url),
-    comparison,
-    siteMatched: knownSite !== null
-  });
+  const published = knownSite && "finalUrl" in knownSite ? knownSite : null;
+  const location = { staticExport: STATIC_EXPORT, basePath: STATIC_BASE_PATH, scanApiBase: LIVE_SCAN_API_BASE };
+  const reportLink = published && publishedReportLink(published.latestReportId, location);
+  const evidenceTarget = published
+    ? `The measured page was ${displayPublicUrl(published.finalUrl)}.`
+    : knownSite && "requestedUrl" in knownSite ? knownEvidenceTarget(form.url, knownSite.requestedUrl) : null;
+  const mode = selectedRunMode(form);
   // Until health answers, a comparison is neither offered nor refused: the
   // buttons stay off and one line says the scanner is being checked.
   const gpcAvailability = runModeAvailability(gpcComparisonEnabled, awaitingScannerHealth);
@@ -212,89 +207,49 @@ export function ScanControls({
 
   return (
     <form className="scan-panel" onSubmit={onSubmit}>
-      <label className="url-label" htmlFor="url">
-        Public URL
-      </label>
-      <div className="url-row">
-        <Globe2 size={18} aria-hidden="true" />
-        <input
-          id="url"
-          inputMode="url"
-          autoComplete="url"
-          spellCheck={false}
-          aria-invalid={urlError ? true : undefined}
-          aria-describedby={
-            [urlError ? "url-error" : urlNotice ? "url-notice" : null, awaitingTurnstile ? "scan-check-note" : null]
-              .filter(Boolean)
-              .join(" ") || undefined
-          }
-          value={form.url}
-          onChange={(event) => {
-            clearUrlNotice();
-            setForm((current) => ({ ...current, url: event.target.value }));
-          }}
-          placeholder="https://example.com"
-        />
-        <button
-          className={`${leadsWithReport ? "secondary-button" : "primary-button"}${loading ? " is-loading" : ""}`}
-          type="submit"
-          disabled={loading || scanBlocked}
-          aria-describedby={
-            [knownSite ? "known-evidence-difference" : modeLinkShareLine ? "mode-link-share-line" : null]
-              .filter(Boolean)
-              .join(" ") || undefined
-          }
-        >
-          {loading ? <Loader2 className="spin" size={18} aria-hidden="true" /> : <Search size={18} aria-hidden="true" />}
-          {scanSubmitLabel({ comparison, leadsWithReport })}
-        </button>
-      </div>
-
-      {urlNotice && <p className="scanner-status-note url-privacy-note" id="url-notice">{urlNotice}</p>}
-      {urlError && <p className="scanner-status-note scanner-status-note-error" id="url-error" role="alert">{urlError}</p>}
-      {disclosure}
-
-      {/* Nothing in this live region is the typed text itself: it changes when
-          the matched site, the run mode, the page the evidence is for, or the
-          scanner's retention changes, never on each keystroke. */}
-      {knownSite ? (
-        <div className="known-evidence" role="status">
-          <p>
-            Evidence already exists for <strong>{displayHost(knownSite.domain)}</strong> from {formatKnownEvidenceDate(knownSite.scannedAt)}.
-            {evidenceTarget && <> {evidenceTarget}</>}
-          </p>
-          <div className="known-evidence-actions">
-            <a
-              className={leadsWithReport ? "primary-button" : "secondary-button"}
-              href={committedReportLocation(knownSite.latestReportId, clientReportRuntime()).pagePath}
-            >
-              Read the report from {formatKnownEvidenceDate(knownSite.scannedAt)}
-            </a>
-            <a href={staticAssetPath(`/sites/${encodeURIComponent(knownSite.domain)}/`)}>View history</a>
-          </div>
-          <p>{knownEvidenceReport(knownSite)}</p>
-          <p id="known-evidence-difference">
-            {knownEvidenceDifference({ comparison, maxAgeDays: shareReportMaxAgeDays })}
-          </p>
+      <div className="scan-address">
+        <label className="url-label" htmlFor="url">
+          Public URL
+        </label>
+        <div className="url-row">
+          <Globe2 size={18} aria-hidden="true" />
+          <input
+            id="url"
+            inputMode="url"
+            autoComplete="url"
+            spellCheck={false}
+            aria-invalid={urlError ? true : undefined}
+            aria-describedby={
+              [
+                urlError ? "url-error" : urlNotice ? "url-notice" : null,
+                "scan-share-line",
+                awaitingTurnstile ? "scan-check-note" : null
+              ].filter(Boolean).join(" ")
+            }
+            value={form.url}
+            onChange={(event) => {
+              clearUrlNotice();
+              setForm((current) => ({ ...current, url: event.target.value }));
+            }}
+            placeholder="https://example.com"
+          />
+          <button
+            className={`${leadsWithReport ? "secondary-button" : "primary-button"}${loading ? " is-loading" : ""}`}
+            type="submit"
+            disabled={loading || scanBlocked}
+            aria-describedby={knownSite ? "scan-share-line known-evidence-difference" : "scan-share-line"}
+          >
+            {loading ? <Loader2 className="spin" size={18} aria-hidden="true" /> : <Search size={18} aria-hidden="true" />}
+            {scanSubmitLabel({ comparison, leadsWithReport })}
+          </button>
         </div>
-      ) : (
-        <>
-          {modeLinkShareLine && (
-            <p className="mode-link-share-line" id="mode-link-share-line">
-              {newCheckSentence({ comparison, maxAgeDays: shareReportMaxAgeDays })}
-            </p>
-          )}
-          <div className="scan-examples" aria-label="Example sites">
-            <span>Try</span>
-            {examples.map((example) => (
-              <button key={example.url} type="button" onClick={() => onPickExample(example.url)}>
-                {example.url}
-                <small>{example.hint}</small>
-              </button>
-            ))}
-          </div>
-        </>
-      )}
+
+        {urlNotice && <p className="scanner-status-note url-privacy-note" id="url-notice">{urlNotice}</p>}
+        {urlError && <p className="scanner-status-note scanner-status-note-error" id="url-error" role="alert">{urlError}</p>}
+        <p className="scan-share-line" id="scan-share-line">
+          {scanShareNotice(shareReportMaxAgeDays)}
+        </p>
+      </div>
 
       {/* The comparison modes are the differentiator, so they stay visible. Burying
           them in the disclosure also hid the reason a mode was unavailable. */}
@@ -390,174 +345,223 @@ export function ScanControls({
             {awaitingScannerHealth && <p className="run-mode-checking">{RUN_MODE_CHECKING_NOTE}</p>}
           </div>
         </fieldset>
-        <p className="run-mode-hint" aria-live="polite">{runModeHint(selectedRunMode(form))}</p>
+        <p className="run-mode-hint" aria-live="polite">{RUN_MODE_TITLES[mode]}</p>
       </div>
 
-      {/* The operator status line (rate limits, storage, comparison list)
-          sits under More options. A failure stays here, with its retry: the
-          live region is always mounted so the failure is announced when it
-          arrives, and one inside a closed disclosure would not be. */}
-      <div className="scanner-health-row">
-        <p
-          className={`scanner-status-note${scannerStatusError ? " scanner-status-note-error" : ""}`}
-          role="status"
-          aria-live="polite"
-        >
-          {scannerStatusError ? scannerStatus : ""}
-        </p>
-        {scannerStatusError && (
-          <button className="ghost-button scanner-health-retry" type="button" onClick={onRetryScannerHealth}>
-            Retry status
-          </button>
-        )}
-      </div>
-
-      {turnstileRequired && turnstileSiteKeyConfigured && (
-        <div className="turnstile-row">
-          <TurnstileWidget
-            siteKey={LIVE_SCAN_TURNSTILE_SITE_KEY}
-            resetNonce={turnstileResetNonce}
-            onToken={(token) => {
-              if (token) setTurnstileError(null);
-              onTurnstileToken(token);
-            }}
-            onError={setTurnstileError}
-          />
-          {turnstileError && (
-            <p className="scanner-status-note scanner-status-note-error" role="alert">
-              {turnstileError}
+      <div className="scan-followups">
+        {/* Announce the matched evidence and visit count without echoing the
+            typed URL into the status region on each keystroke. */}
+        {knownSite && (
+          <div className="known-evidence" role="status">
+            <p>
+              Evidence already exists for <strong>{displayHost(knownSite.domain)}</strong> from {formatKnownEvidenceDate(knownSite.scannedAt)}.
+              {evidenceTarget && <> {evidenceTarget}</>}
             </p>
+            <div className="known-evidence-actions">
+              <a
+                className={leadsWithReport ? "primary-button" : "secondary-button"}
+                href={reportLink?.href ?? committedReportLocation(knownSite.latestReportId, clientReportRuntime()).pagePath}
+              >
+                Read the report from {formatKnownEvidenceDate(knownSite.scannedAt)}{reportLink?.jsonOnly ? " (JSON)" : ""}
+              </a>
+              {published?.archiveId && published.archivedAt && (
+                <a href={committedReportLocation(published.archiveId, clientReportRuntime()).pagePath}>
+                  Archived report from {formatKnownEvidenceDate(published.archivedAt)}
+                </a>
+              )}
+              {!published || published.archiveId ? (
+                <a href={staticAssetPath(`/sites/${encodeURIComponent(knownSite.domain)}/`)}>View history</a>
+              ) : !reportLink?.jsonOnly && (
+                <a href={resolveV3DynamicPageUrl(`/v3/sites/${encodeURIComponent(published.canonicalDomain)}`, location)}>View history</a>
+              )}
+            </div>
+            {"headline" in knownSite && <p>{knownEvidenceReport(knownSite)}</p>}
+            <p id="known-evidence-difference">
+              {knownEvidenceDifference({ comparison })}
+            </p>
+          </div>
+        )}
+
+        {/* The operator status line (rate limits, storage, comparison list)
+            sits under More options. A failure stays here, with its retry: the
+            live region is always mounted so the failure is announced when it
+            arrives, and one inside a closed disclosure would not be. */}
+        <div className="scanner-health-row">
+          <p
+            className={`scanner-status-note${scannerStatusError ? " scanner-status-note-error" : ""}`}
+            role="status"
+            aria-live="polite"
+          >
+            {scannerStatusError ? scannerStatus : ""}
+          </p>
+          {scannerStatusError && (
+            <button className="ghost-button scanner-health-retry" type="button" onClick={onRetryScannerHealth}>
+              Retry status
+            </button>
           )}
         </div>
-      )}
 
-      {turnstileUnsupported && (
-        <p className="scanner-status-note scanner-status-note-error" role="alert">
-          This scanner requires Turnstile verification, but this static build has no Turnstile site key. Set{" "}
-          <code>NEXT_PUBLIC_SITE_BEHAVIOR_LAB_TURNSTILE_SITE_KEY</code> at build time to enable scanning.
-        </p>
-      )}
-
-      {awaitingTurnstile && (
-        <p className="scanner-status-note" id="scan-check-note" role="status">
-          Finishing a quick browser check above. Scanning turns on once it passes; if the check does not load you can retry it there.
-        </p>
-      )}
-
-      <details className="options-disclosure">
-        <summary>
-          <SlidersHorizontal size={15} aria-hidden="true" />
-          <span>More options</span>
-          <ChevronDown className="disclosure-chevron" size={15} aria-hidden="true" />
-        </summary>
-        {!scannerStatusError && <p className="scanner-status-note">{scannerStatus}</p>}
-        <div className="controls-grid">
-          <fieldset className="control-group">
-            <legend>Device</legend>
-            <div className="segmented-control" role="group" aria-label="Device">
-              <button
-                type="button"
-                aria-pressed={form.device === "desktop"}
-                className={form.device === "desktop" ? "active" : ""}
-                onClick={() => setForm((current) => ({ ...current, device: "desktop" }))}
-              >
-                <Monitor size={16} aria-hidden="true" />
-                Desktop
-              </button>
-              <button
-                type="button"
-                aria-pressed={form.device === "mobile"}
-                className={form.device === "mobile" ? "active" : ""}
-                onClick={() => setForm((current) => ({ ...current, device: "mobile" }))}
-              >
-                <Smartphone size={16} aria-hidden="true" />
-                Mobile
-              </button>
-            </div>
-          </fieldset>
-
-          <fieldset className="control-group">
-            <legend>Locale profile</legend>
-            <div className="segmented-control" role="group" aria-label="Locale profile">
-              {REGION_OPTIONS.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  aria-pressed={form.region === option.id}
-                  className={form.region === option.id ? "active" : ""}
-                  onClick={() => setForm((current) => ({ ...current, region: option.id }))}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </fieldset>
-
-          <fieldset className="control-group">
-            <legend>Privacy Signal</legend>
-            {gpcComparisonEnabled && form.compareGpc ? (
-              <div className="readonly-control">Off + On</div>
-            ) : (
-              <>
-                <label className="switch-row">
-                  <input
-                    aria-describedby="gpc-signal-description"
-                    type="checkbox"
-                    checked={form.gpcEnabled}
-                    onChange={(event) => setForm((current) => ({ ...current, gpcEnabled: event.target.checked }))}
-                  />
-                  <span>Send GPC</span>
-                </label>
-                <p className="control-help" id="gpc-signal-description">
-                  Global Privacy Control is a legal “do not sell or share my data” signal sent with every request.
-                </p>
-              </>
+        {turnstileRequired && turnstileSiteKeyConfigured && (
+          <div className="turnstile-row">
+            <TurnstileWidget
+              siteKey={LIVE_SCAN_TURNSTILE_SITE_KEY}
+              resetNonce={turnstileResetNonce}
+              onToken={(token) => {
+                if (token) setTurnstileError(null);
+                onTurnstileToken(token);
+              }}
+              onError={setTurnstileError}
+            />
+            {turnstileError && (
+              <p className="scanner-status-note scanner-status-note-error" role="alert">
+                {turnstileError}
+              </p>
             )}
-          </fieldset>
+          </div>
+        )}
 
-          {shieldsComparisonEnabled && form.compareShields && (
+        {turnstileUnsupported && (
+          <p className="scanner-status-note scanner-status-note-error" role="alert">
+            The required browser check is unavailable on this page. You can still read saved reports.
+          </p>
+        )}
+
+        {awaitingTurnstile && (
+          <p className="scanner-status-note" id="scan-check-note" role="status">
+            Complete the browser check above to enable scanning.
+          </p>
+        )}
+
+        <details className="options-disclosure">
+          <summary>
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            <span>More options{scannerRequiresAccessKey && !awaitingScannerHealth && " (access key required)"}</span>
+            <ChevronDown className="disclosure-chevron" size={15} aria-hidden="true" />
+          </summary>
+          <p className="run-mode-hint">{runModeHint(mode)}</p>
+          {!scannerStatusError && <p className="scanner-status-note">{scannerStatus}</p>}
+          <div className="controls-grid">
             <fieldset className="control-group">
-              <legend>Blocker strength</legend>
-              <div className="segmented-control" role="group" aria-label="Blocker strength">
+              <legend>Device</legend>
+              <div className="segmented-control" role="group" aria-label="Device">
                 <button
                   type="button"
-                  aria-pressed={form.shieldsStrength === "standard"}
-                  className={form.shieldsStrength === "standard" ? "active" : ""}
-                  onClick={() => setForm((current) => ({ ...current, shieldsStrength: "standard" }))}
+                  aria-pressed={form.device === "desktop"}
+                  className={form.device === "desktop" ? "active" : ""}
+                  onClick={() => setForm((current) => ({ ...current, device: "desktop" }))}
                 >
-                  Standard
+                  <Monitor size={16} aria-hidden="true" />
+                  Desktop
                 </button>
                 <button
                   type="button"
-                  aria-pressed={form.shieldsStrength === "aggressive"}
-                  className={form.shieldsStrength === "aggressive" ? "active" : ""}
-                  onClick={() => setForm((current) => ({ ...current, shieldsStrength: "aggressive" }))}
+                  aria-pressed={form.device === "mobile"}
+                  className={form.device === "mobile" ? "active" : ""}
+                  onClick={() => setForm((current) => ({ ...current, device: "mobile" }))}
                 >
-                  Aggressive
+                  <Smartphone size={16} aria-hidden="true" />
+                  Mobile
                 </button>
               </div>
             </fieldset>
-          )}
 
-          {scannerRequiresAccessKey && (
-            <fieldset className="control-group access-group">
-              <legend>Access</legend>
-              <label className="access-control">
-                <Shield size={16} aria-hidden="true" />
-                <input
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  value={form.accessKey}
-                  onChange={(event) => onAccessKeyChange(event.target.value)}
-                  placeholder={STATIC_LIVE_SCAN_ENABLED ? "access key" : "optional key"}
-                  aria-label="Scanner access key"
-                />
-              </label>
+            <fieldset className="control-group">
+              <legend>Locale profile</legend>
+              <div className="segmented-control" role="group" aria-label="Locale profile">
+                {REGION_OPTIONS.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={form.region === option.id}
+                    className={form.region === option.id ? "active" : ""}
+                    onClick={() => setForm((current) => ({ ...current, region: option.id }))}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
             </fieldset>
-          )}
-        </div>
-      </details>
+
+            <fieldset className="control-group">
+              <legend>Privacy Signal</legend>
+              {gpcComparisonEnabled && form.compareGpc ? (
+                <div className="readonly-control">Off + On</div>
+              ) : (
+                <>
+                  <label className="switch-row">
+                    <input
+                      aria-describedby="gpc-signal-description"
+                      type="checkbox"
+                      checked={form.gpcEnabled}
+                      onChange={(event) => setForm((current) => ({ ...current, gpcEnabled: event.target.checked }))}
+                    />
+                    <span>Send GPC</span>
+                  </label>
+                  <p className="control-help" id="gpc-signal-description">
+                    Global Privacy Control is a legal “do not sell or share my data” signal sent with every request.
+                  </p>
+                </>
+              )}
+            </fieldset>
+
+            {shieldsComparisonEnabled && form.compareShields && (
+              <fieldset className="control-group">
+                <legend>Blocker strength</legend>
+                <div className="segmented-control" role="group" aria-label="Blocker strength">
+                  <button
+                    type="button"
+                    aria-pressed={form.shieldsStrength === "standard"}
+                    className={form.shieldsStrength === "standard" ? "active" : ""}
+                    onClick={() => setForm((current) => ({ ...current, shieldsStrength: "standard" }))}
+                  >
+                    Standard
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={form.shieldsStrength === "aggressive"}
+                    className={form.shieldsStrength === "aggressive" ? "active" : ""}
+                    onClick={() => setForm((current) => ({ ...current, shieldsStrength: "aggressive" }))}
+                  >
+                    Aggressive
+                  </button>
+                </div>
+              </fieldset>
+            )}
+
+            {scannerRequiresAccessKey && (
+              <fieldset className="control-group access-group">
+                <legend>Access</legend>
+                <label className="access-control">
+                  <Shield size={16} aria-hidden="true" />
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={form.accessKey}
+                    onChange={(event) => onAccessKeyChange(event.target.value)}
+                    placeholder="Access key"
+                    aria-label="Scanner access key"
+                  />
+                </label>
+              </fieldset>
+            )}
+          </div>
+        </details>
+
+        {!knownSite && (
+          <div className="scan-examples" aria-label="Example sites">
+            <span>Try</span>
+            {examples.map((example) => (
+              <button key={example.url} type="button" onClick={() => onPickExample(example.url)}>
+                {example.url}
+                <small>{example.hint}</small>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {disclosure}
     </form>
   );
 }

@@ -603,7 +603,7 @@ test("an older report keeps typing test phase requests counted in the waterfall 
     pageHtml,
     /<strong>4\. Typing Test<\/strong> <span[^>]*>\(status withheld: older or unrecognized scanner version\)<\/span>/
   );
-  assertPageMatchV3(pageHtml, /2 req · 0 trk/);
+  assertPageMatchV3(pageHtml, /2 requests · 0 tracking/);
   assertPageNoMatchV3(pageHtml, /no-eligible-input-fields/);
   assertPageNoMatchV3(pageHtml, /4\. Typing Test<\/strong> <span[^>]*>\(\d+ms\)/);
 

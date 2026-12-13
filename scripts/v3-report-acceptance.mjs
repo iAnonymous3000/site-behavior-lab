@@ -84,6 +84,49 @@ function checkMeaning(text, id, surface) {
   }
 }
 
+// The hosted action is a link, so shell link rules can override its label
+// even when the local print button and the palette both pass.
+export async function assertV3PdfContrast(page, view) {
+  const report = page.locator('[data-report-v3="true"]');
+  const action = view === "local"
+    ? report.getByRole("button", { name: "Print / Save PDF", exact: true })
+    : report.getByRole("link", { name: /^PDF\b/ });
+  assert.ok(await action.isVisible(), `${view} PDF action is hidden or missing`);
+  const samples = await action.evaluate((element) => {
+    const root = document.documentElement;
+    const previous = root.dataset.theme;
+    try {
+      return ["light", "dark"].map((theme) => {
+        root.dataset.theme = theme;
+        const { colorScheme, color, backgroundColor, backgroundImage, opacity } = getComputedStyle(element);
+        return { theme, colorScheme, color, backgroundColor, backgroundImage, opacity };
+      });
+    } finally {
+      if (previous === undefined) delete root.dataset.theme;
+      else root.dataset.theme = previous;
+    }
+  });
+  function luminance(rgb) {
+    const channels = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(rgb);
+    assert.ok(channels, `${view} PDF action requires a solid opaque color, got ${rgb}`);
+    const [r, g, b] = channels.slice(1).map((value) => {
+      const channel = Number(value) / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  for (const { theme, colorScheme, color, backgroundColor, backgroundImage, opacity } of samples) {
+    const label = `${view} PDF action in ${theme} mode`;
+    assert.equal(colorScheme, theme, `${label} did not switch themes`);
+    assert.equal(backgroundImage, "none", `${label} needs a solid background`);
+    assert.equal(opacity, "1", `${label} needs opaque text and fill`);
+    const ink = luminance(color);
+    const fill = luminance(backgroundColor);
+    const ratio = (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05);
+    assert.ok(ratio >= 4.5, `${label} contrast is ${ratio.toFixed(2)}:1 (${color} on ${backgroundColor})`);
+  }
+}
+
 async function openReport(page, baseUrl, file, id) {
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.getByText("Open report files, PageGraph captures, or comparison tools", { exact: true }).click();
@@ -94,10 +137,10 @@ async function openReport(page, baseUrl, file, id) {
   await report.getByText(`Report ID: ${id}`, { exact: false }).first().waitFor();
   checkMeaning(await report.innerText(), id, "browser");
   const gpc = report.getByRole("button", { name: /GPC on, Shields off/ });
-  assert.match(await gpc.innerText(), /Req: -2\s*3P: -1\s*Cookies: Not comparable/);
+  assert.match(await gpc.innerText(), /Requests: -2\s*Third-party domains: -1\s*Cookies: Not comparable/);
   const unavailable = report.getByRole("button", { name: /GPC off, Shields standard/ });
   assert.match(await unavailable.innerText(), /Not compared/);
-  assert.doesNotMatch(await unavailable.innerText(), /Req:|3P:|Cookies:/);
+  assert.doesNotMatch(await unavailable.innerText(), /Requests:|Third-party domains:|Cookies:/);
 }
 
 async function cli(runSblCli, args, expectedCode = 0) {
@@ -142,6 +185,7 @@ export async function assertV3ReportAcceptance(browser, baseUrl) {
     const reopened = JSON.parse(await readFile(file, "utf8"));
     assert.deepEqual(reopened, projected, "download changed public report evidence");
     await openReport(page, baseUrl, file, id);
+    await assertV3PdfContrast(page, "local");
 
     const popup = context.waitForEvent("page");
     await page.getByRole("button", { name: "Print HTML", exact: true }).click();

@@ -50,10 +50,18 @@ test("the homepage renders the disclosure on the server, under the URL field", (
   assert.match(page, /scanDisclosure=\{<ScanDisclosure \/>\}/);
   assert.match(source("app/site-behavior-app.tsx"), /disclosure=\{scanDisclosure\}/);
   const controls = source("app/_components/scan-controls.tsx");
-  const field = controls.indexOf('className="url-row"');
-  const disclosure = controls.indexOf("{disclosure}");
-  const examples = controls.indexOf("{knownSite ? (");
-  assert.ok(field !== -1 && disclosure > field && disclosure < examples, "the disclosure sits under the URL field, before the examples");
+  const order = [
+    'className="url-row"',
+    'id="scan-share-line"',
+    'className="run-mode-row"',
+    'className="options-disclosure"',
+    'className="scan-examples"',
+    "{disclosure}"
+  ].map((marker) => controls.indexOf(marker));
+  assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])),
+    "the field, share notice and run controls precede advanced settings, examples and visit details");
+  assert.match(controls, /className="run-mode-hint" aria-live="polite">\{RUN_MODE_TITLES\[mode\]\}/);
+  assert.match(controls, /<details className="options-disclosure">[\s\S]*?\{runModeHint\(mode\)\}/);
   // Server-only: as markup it costs HTML, not homepage JavaScript.
   for (const module of ["lib/scan-disclosure.ts", "app/_components/scan-disclosure.tsx"]) {
     assert.deepEqual(clientImportTrails(module), [], `${module} must not reach a client bundle`);

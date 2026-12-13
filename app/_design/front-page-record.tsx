@@ -13,7 +13,7 @@ import { RequestFigure } from "./request-figure";
  * The homepage's record: the latest report, as one visit of one site.
  *
  * The text comes first in the source: the link that opens the report (the
- * words "Open latest report" are its label), the site, the described visit's
+ * words "Open archived report" are its label), the site, the described visit's
  * date, the report's finding sentence, then the report's own limits with its
  * visit-order line. The figure of that visit follows. On a wide screen the
  * figure stands at the left and the text at the right; the limits stay with

@@ -14,12 +14,10 @@ import {
   knownEvidenceTarget,
   leadsWithExistingReport,
   matchingKnownSite,
-  newCheckSentence,
+  scanShareNotice,
   scanSubmitLabel,
   SCROLL_CHECK_KNOWN_EVIDENCE_DIFFERENCE,
-  scrollCheckFormSentences,
-  shareRetentionClause,
-  showsModeLinkShareLine
+  scrollCheckFormSentences
 } from "./known-site-evidence";
 import { LIVE_RESCAN_HISTORY_CLAUSE } from "./live-rescan-copy";
 import { RUN_MODE_LABELS, type RunMode } from "./run-mode-copy";
@@ -54,10 +52,6 @@ function policyFor(health: ScanRuntimeHealth | null, healthError: string | null 
   });
 }
 
-function differenceFor(maxAgeDays: number | null): string {
-  return knownEvidenceDifference({ comparison: false, maxAgeDays });
-}
-
 test("the share retention is the scanner's own, and with no usable value no number is stated", async () => {
   const store = { healthy: true, schemaReady: true, blobBackend: "filesystem", indexBackend: "sqlite" } as const;
   const valid = policyFor({
@@ -66,7 +60,7 @@ test("the share retention is the scanner's own, and with no usable value no numb
   });
   assert.equal(valid.shareReportMaxAgeDays, 7);
   assert.equal(policyFor({ ok: true, checks: { reportStore: { maxAgeDays: 7 } } }).shareReportMaxAgeDays, null);
-  assert.match(differenceFor(valid.shareReportMaxAgeDays), /, kept for up to about 7 days\. /);
+  assert.match(scanShareNotice(valid.shareReportMaxAgeDays), /The link expires after 7 days\.$/);
 
   // Pending: health has not answered.
   const pending = policyFor(null);
@@ -112,8 +106,8 @@ test("the share retention is the scanner's own, and with no usable value no numb
   assert.equal(policyFor({ ok: true }).shareReportMaxAgeDays, null, "missing checks");
 
   // The no-number line states no number at all: never the build's default.
-  const none = differenceFor(null);
-  assert.match(none, /, kept for a limited time\. /);
+  const none = scanShareNotice(null);
+  assert.match(none, /The link is temporary\.$/);
   assert.doesNotMatch(none, /\d/);
 });
 
@@ -122,79 +116,38 @@ test("while a check after scrolling's arrival holds, the difference line says th
     SCROLL_CHECK_KNOWN_EVIDENCE_DIFFERENCE,
     "A check after scrolling runs one visit and saves nothing, so it makes no share report and is never added to this site's history."
   );
-  for (const maxAgeDays of [7, 1, null]) {
-    const line = knownEvidenceDifference({ comparison: false, maxAgeDays, checking: true });
-    assert.equal(line, SCROLL_CHECK_KNOWN_EVIDENCE_DIFFERENCE);
-    // Nothing a check never does: no separate share, no retention, no rescan.
-    assert.doesNotMatch(line, /separate share|kept for|standalone|rescan/);
-    assert.ok(line.split(/\s+/).length <= 30, "at most 30 words");
-  }
-  // Without the arrival the note is the ordinary one.
+  const line = knownEvidenceDifference({ comparison: false, checking: true });
+  assert.equal(line, SCROLL_CHECK_KNOWN_EVIDENCE_DIFFERENCE);
+  assert.doesNotMatch(line, /separate share|kept for|standalone|rescan/);
+  assert.ok(line.split(/\s+/).length <= 30, "at most 30 words");
   assert.equal(
-    knownEvidenceDifference({ comparison: false, maxAgeDays: 7, checking: false }),
-    knownEvidenceDifference({ comparison: false, maxAgeDays: 7 })
+    knownEvidenceDifference({ comparison: false, checking: false }),
+    knownEvidenceDifference({ comparison: false })
   );
 });
 
-test("the retention clause says up to about N days, in days, and nothing more precise than that", () => {
-  assert.equal(shareRetentionClause(7), "kept for up to about 7 days");
-  assert.equal(shareRetentionClause(1), "kept for up to about 1 day");
-  assert.equal(shareRetentionClause(0.5), "kept for up to about 0.5 days");
-  assert.equal(shareRetentionClause(2.34), "kept for up to about 2.3 days");
-  assert.equal(shareRetentionClause(null), "kept for a limited time");
-});
-
-test("the difference line names the visits, the separate share, its retention and the history, in the site page's words", () => {
-  assert.equal(
-    knownEvidenceDifference({ comparison: false, maxAgeDays: 7 }),
-    "A new check runs one visit in the selected mode and makes a separate share report, kept for up to about 7 days. " +
-      "It is not added to this site's history: a live rescan remains a standalone share report until a later corpus " +
-      "publication includes it."
-  );
-  assert.equal(
-    knownEvidenceDifference({ comparison: true, maxAgeDays: null }),
-    "A new check runs two visits in the selected mode and makes a separate share report, kept for a limited time. " +
-      "It is not added to this site's history: a live rescan remains a standalone share report until a later corpus " +
-      "publication includes it."
-  );
-  for (const comparison of [false, true]) {
-    const line = knownEvidenceDifference({ comparison, maxAgeDays: 7 });
-    assert.ok(line.endsWith(`: ${LIVE_RESCAN_HISTORY_CLAUSE}.`), "the history clause is the shared one");
-    // No duration figure: how long a check takes is not measured.
-    assert.doesNotMatch(line, /second|minute|hour|takes|wait/i);
-    assert.equal(line.split(/(?<=\.) /).length, 2, "two sentences");
-  }
-});
-
-test("a mode link's share line is the difference line's first sentence, with the scanner's retention", () => {
-  assert.equal(
-    newCheckSentence({ comparison: true, maxAgeDays: 7 }),
-    "A new check runs two visits in the selected mode and makes a separate share report, kept for up to about 7 days."
-  );
-  assert.equal(
-    newCheckSentence({ comparison: true, maxAgeDays: null }),
-    "A new check runs two visits in the selected mode and makes a separate share report, kept for a limited time."
-  );
-  // One sentence, the known-site line's own first sentence: the note keeps
-  // its history clause, and the two can never word the share differently.
-  for (const comparison of [false, true]) {
-    for (const maxAgeDays of [7, 1, null]) {
-      const sentence = newCheckSentence({ comparison, maxAgeDays });
-      assert.ok(knownEvidenceDifference({ comparison, maxAgeDays }).startsWith(`${sentence} It is not added to this site's history: `));
-      assert.equal(sentence.split(/(?<=\.) /).length, 1);
-      assert.doesNotMatch(sentence, /history|standalone/);
+test("every check explains permission, link access and expiry without promising deletion", () => {
+  for (const maxAgeDays of [1, 3, 7, null]) {
+    const notice = scanShareNotice(maxAgeDays);
+    assert.match(notice, /Only scan public URLs you have permission to test\./);
+    assert.match(notice, /Anyone with the link can read the unlisted report\./);
+    assert.doesNotMatch(notice, /delete|purge/i);
+    if (maxAgeDays === null) {
+      assert.doesNotMatch(notice, /\d/);
+    } else {
+      const unit = maxAgeDays === 1 ? "day" : "days";
+      assert.ok(notice.endsWith(`The link expires after ${maxAgeDays} ${unit}.`));
     }
   }
 });
 
-test("the share line shows after a mode link only while a comparison is selected, and never beside the note", () => {
-  const shows = (input: Partial<Parameters<typeof showsModeLinkShareLine>[0]>) =>
-    showsModeLinkShareLine({ prefilledMode: "shields", scanAgainArrival: true, comparison: true, siteMatched: false, ...input });
-  assert.equal(shows({}), true);
-  assert.equal(shows({ prefilledMode: null }), false, "a link with only a target asked for no comparison");
-  assert.equal(shows({ scanAgainArrival: false }), false, "the first edit ends the arrival");
-  assert.equal(shows({ comparison: false }), false, "pending health, or the Single fallback, would count two visits beside Single");
-  assert.equal(shows({ siteMatched: true }), false, "a corpus site's note already states the share and the history");
+test("the known-site note adds visit count and site history without a second expiry claim", () => {
+  for (const comparison of [false, true]) {
+    const line = knownEvidenceDifference({ comparison });
+    assert.match(line, comparison ? /runs two visits\./ : /runs one visit\./);
+    assert.ok(line.endsWith(`${LIVE_RESCAN_HISTORY_CLAUSE}.`));
+    assert.doesNotMatch(line, /expires|kept for|second|minute|hour|takes|wait/i);
+  }
 });
 
 test("the one submit button reads Check now or Compare now only while the report leads", () => {
@@ -421,18 +374,16 @@ test("the form wires the note, the one submit button and the arrival as the copy
   holds(controls, /className=\{`\$\{leadsWithReport \? "secondary-button" : "primary-button"\}\$\{loading \? " is-loading" : ""\}`\}/, "the submit button steps down only while the report leads");
   holds(
     controls,
-    /disabled=\{loading \|\| scanBlocked\}\s*aria-describedby=\{\s*\[knownSite \? "known-evidence-difference" : modeLinkShareLine \? "mode-link-share-line" : null\]\s*\.filter\(Boolean\)\s*\.join\(" "\) \|\| undefined\s*\}/,
-    "the one submit button keeps its gates and is described by the difference line or a mode link's share line"
+    /disabled=\{loading \|\| scanBlocked\}\s*aria-describedby=\{knownSite \? "scan-share-line known-evidence-difference" : "scan-share-line"\}/,
+    "the single submit control keeps its gates and always references the share notice"
   );
+  const field = controls.slice(controls.indexOf('id="url"'), controls.indexOf('value={form.url}'));
+  holds(field, /aria-describedby=\{[^}]*"scan-share-line"/, "the URL field also describes sharing before Enter can submit");
+  assert.equal(controls.match(/id="scan-share-line"/g)?.length, 1);
   holds(
     controls,
-    /const modeLinkShareLine = showsModeLinkShareLine\(\{\s*prefilledMode,\s*scanAgainArrival: isScanAgainArrival\(prefilledUrl, form\.url\),\s*comparison,\s*siteMatched: knownSite !== null\s*\}\);/,
-    "the share line follows the arrival, the selected comparison and the known site"
-  );
-  holds(
-    controls,
-    /\{modeLinkShareLine && \(\s*<p className="mode-link-share-line" id="mode-link-share-line">\s*\{newCheckSentence\(\{ comparison, maxAgeDays: shareReportMaxAgeDays \}\)\}\s*<\/p>\s*\)\}\s*<div className="scan-examples"/,
-    "the share line renders the shared sentence with the scanner's retention, before the example sites"
+    /id="scan-share-line">\s*\{scanShareNotice\(shareReportMaxAgeDays\)\}\s*<\/p>/,
+    "the visible share notice gets the scanner's reported expiry"
   );
   holds(
     controls,
@@ -441,20 +392,20 @@ test("the form wires the note, the one submit button and the arrival as the copy
   );
   holds(
     controls,
-    /<p id="known-evidence-difference">\s*\{knownEvidenceDifference\(\{ comparison, maxAgeDays: shareReportMaxAgeDays \}\)\}\s*<\/p>/,
-    "the difference line renders with the scanner's retention"
+    /<p id="known-evidence-difference">\s*\{knownEvidenceDifference\(\{ comparison \}\)\}\s*<\/p>/,
+    "the difference line reflects the chosen mode"
   );
   holds(controls, /<div className="known-evidence" role="status">/, "the note stays a status region");
   holds(controls, /className=\{leadsWithReport \? "primary-button" : "secondary-button"\}/, "the report link is primary exactly when the button is not");
   holds(controls, /Read the report from \{formatKnownEvidenceDate\(knownSite\.scannedAt\)\}/, "the report link names its date");
-  const note = controls.slice(controls.indexOf('<div className="known-evidence" role="status">'), controls.indexOf('<div className="scan-examples"'));
+  const note = controls.slice(controls.indexOf('<div className="known-evidence" role="status">'), controls.indexOf('<div className="scanner-health-row"'));
   const order = ["Read the report from", "knownEvidenceReport(knownSite)", 'id="known-evidence-difference"'].map((marker) => note.indexOf(marker));
   assert.ok(order.every((index, position) => index !== -1 && (position === 0 || index > order[position - 1])), "expected the report link before the longer lines");
   assert.ok(!/form\.url/.test(note), "expected no typed text rendered in the live region");
   const hook = source("app/_hooks/use-scan-runtime.ts");
   holds(
     hook,
-    /if \(navigation\.targetUrl\) \{\s*setForm\(\(current\) => \(\{\s*\.\.\.current,\s*url: navigation\.targetUrl \?\? current\.url\s*\}\)\);\s*setPrefilledUrl\(navigation\.targetUrl\);\s*setPrefilledMode\(navigation\.mode\);\s*setHeldMode\(navigation\.mode\);\s*\}/,
+    /if \(navigation\.targetUrl\) \{\s*setForm\(\(current\) => \(\{\s*\.\.\.current,\s*url: navigation\.targetUrl \?\? current\.url\s*\}\)\);\s*setPrefilledUrl\(navigation\.targetUrl\);\s*setHeldMode\(navigation\.mode\);\s*\}/,
     "the hook records the address and holds the mode a prefill asked for inside the accepted-target branch"
   );
   assert.equal(hook.match(/url: normalized/g)?.length, 1, "expected one place where a submit normalizes the field");
@@ -463,5 +414,4 @@ test("the form wires the note, the one submit button and the arrival as the copy
   holds(held, /if \(outcome === "hold"\) return;\s*setHeldMode\(null\);/, "the held mode is applied once");
   assert.ok(!/runScan|handleSubmit|requestSubmit|submitV3RuntimeScan|\.click\(/.test(held), "expected applying a held mode never to submit");
   holds(source("app/site-behavior-app.tsx"), /prefilledUrl=\{prefilledUrl\}\s*shareReportMaxAgeDays=\{shareReportMaxAgeDays\}/, "the app hands the form the arrival and the scanner's retention");
-  holds(source("app/site-behavior-app.tsx"), /shareReportMaxAgeDays=\{shareReportMaxAgeDays\}\s*prefilledMode=\{prefilledMode\}/, "the app hands the form the mode the arrival asked for");
 });

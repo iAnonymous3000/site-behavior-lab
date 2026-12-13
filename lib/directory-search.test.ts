@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeDirectorySearchQuery } from "./directory-search";
+import { makeIndexedRowV3 } from "./v3-test-fixtures";
+import { mountWithHooksV3 } from "./v3-test-hooks";
 
 test("directory search normalizes pasted full URLs to their host", () => {
   assert.equal(
@@ -22,4 +24,45 @@ test("directory search preserves ordinary substring queries", () => {
   assert.equal(normalizeDirectorySearchQuery("  AMPLe  "), "ample");
   assert.equal(normalizeDirectorySearchQuery("example.com"), "example.com");
   assert.equal(normalizeDirectorySearchQuery(""), "");
+});
+
+test("one local lookup filters loaded v3 pages without sending a pasted site to the index", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const previous = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previous; });
+  const requests: URL[] = [];
+  const exact = makeIndexedRowV3({ canonicalDomain: "www.gov.uk" });
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input), "https://local.invalid");
+    requests.push(url);
+    if (url.searchParams.has("view")) return Response.json({ stats: null });
+    const row = url.searchParams.has("offset") ? exact : makeIndexedRowV3({ reportId: "other" });
+    return Response.json({ total: 2, items: [row] });
+  };
+  const directory = {
+    query: normalizeDirectorySearchQuery("https://www.gov.uk/private?token=secret"),
+    renderLookup: (result: { count: number | null; more: boolean; exact: { href: string } | null }) =>
+      `matches=${result.count} more=${result.more} shortcut=${result.exact?.href ?? "none"}`
+  };
+  const view = mountWithHooksV3(
+    "app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", { directory },
+    { "@/app/client-runtime": { STATIC_EXPORT: true, STATIC_BASE_PATH: "/lab", LIVE_SCAN_API_BASE: "" } },
+    ["./useCorpusSearchV3"]
+  );
+  t.after(() => view.unmount());
+  assert.match(view.render(), /matches=null more=false shortcut=none/);
+  t.mock.timers.tick(150);
+  const first = await view.waitFor((html) => html.includes("Load more reports"), "first v3 page");
+  assert.match(first, /matches=0 more=true shortcut=none/);
+  assert.match(first, /No matches among the reports loaded so far/);
+  assert.doesNotMatch(first, /Filter domain|shop\.example/);
+  const more = view.findElement((tag, props) => tag === "button" && String(props.children).startsWith("Load more reports"));
+  (more.onClick as () => void)();
+  const second = await view.waitFor((html) => html.includes("www.gov.uk"), "exact v3 result");
+  assert.ok(second.includes(`matches=1 more=false shortcut=/lab/v3/reports/${exact.reportId}.json`));
+  assert.match(second, /Open report JSON/);
+  assert.doesNotMatch(second, /Visit history|shop\.example/);
+  directory.query = "";
+  assert.match(view.render(), /matches=2 more=false shortcut=none/);
+  assert.ok(requests.every((url) => !url.searchParams.has("q") && !/gov\.uk|private|secret/.test(url.href)));
 });

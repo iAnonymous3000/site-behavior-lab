@@ -5,4 +5,4 @@
  */
 
 /** The link that opens the latest report: under the site rows, and as the record's label. */
-export const OPEN_LATEST_REPORT_LABEL = "Open latest report";
+export const OPEN_LATEST_REPORT_LABEL = "Open archived report";
