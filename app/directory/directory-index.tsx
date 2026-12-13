@@ -69,8 +69,9 @@ export async function DirectoryIndex({ page }: { page: number }) {
                 <h2 id="category-title">Archived visits by category</h2>
               </div>
               <p className="a-lim">
-                Each category includes at least five eligible sites. Compare visits within each category.
-                Different categories may use different measurement methods.
+                Each category compares at least five sites measured the same way. It uses the newest
+                eligible visit for each site within that group. Site history may include newer visits
+                measured differently.
               </p>
             </div>
             <div className={styles.categoryGrid}>
@@ -92,9 +93,9 @@ export async function DirectoryIndex({ page }: { page: number }) {
         )}
 
         <aside className={`${styles.caveat} a-lim`}>
-          The archive covers selected sites. Each category uses one successful, complete, uncapped passive visit
-          per eligible site within a single methodology cohort. Consent interactions are excluded. Results can
-          vary with location, experiments, advertising and bot detection.
+          The archive covers selected sites. Category comparisons require a successful page load and a
+          complete request record. They exclude visits that hit the recording limit or interacted with
+          consent controls. Results can vary with location, experiments, advertising and bot detection.
         </aside>
       </div>
     </SiteChrome>

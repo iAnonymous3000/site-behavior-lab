@@ -125,7 +125,10 @@ test("category copy scopes 'newest' to the page's cohort and discloses newer vis
   assert.match(category, /newest eligible passive visit within this page&apos;s one\s+measurement cohort/);
   assert.match(category, /lead visit for one canonical site\s+within this page&apos;s measurement cohort/);
   assert.doesNotMatch(directory, /one newest successful, request-complete, uncapped\s+passive visit per canonical site\./);
-  assert.match(directory, /the newest within the one measurement cohort each category page publishes/);
+  const categoryNote = directory.replace(/\s+/g, " ");
+  assert.match(categoryNote, /Each category compares at least five sites measured the same way\./);
+  assert.match(categoryNote, /the newest eligible visit for each site within that group\./);
+  assert.match(categoryNote, /Site history may include newer visits measured differently\./);
 
   assert.match(category, /\{category\.newerEligibleOutsideCohort && \(/);
   assert.match(
@@ -449,13 +452,19 @@ test("the status page scopes its exclusion rule to request evidence, and the exp
   assert.doesNotMatch(exportNote, /consent comparisons\) and are lower bounds\./);
 });
 
-test("the homepage hint for a capped visit states its count as a floor", () => {
-  // Both webmd.com visits that recorded 980 stopped at the recording cap, and
-  // the site's own page prints "at least 980" for each. The old literal is
-  // contained in the new one, so both are held as whole hint literals.
+test("example buttons make no undated count claims and archived request counts retain their floors", () => {
+  // The old WebMD hint came from two capped visits. A later scan may have
+  // different coverage, so keep even a qualified count off the example button.
   const home = source("app/site-behavior-app.tsx");
-  assert.ok(home.includes('{ url: "webmd.com", hint: "at least 980 third-party requests on record" }'), "the webmd.com hint says at least");
-  assert.ok(!home.includes('hint: "980 third-party requests on record"'), "no hint states the capped count as exact");
+  const hints = [...home.matchAll(/url: "([^"]+)", hint: "([^"]+)"/g)];
+  assert.ok(hints.some(([, site, hint]) => site === "webmd.com" && hint === "Explore third-party requests"));
+  for (const [, site, hint] of hints) {
+    assert.doesNotMatch(hint, /\d|\bzero\b/i, `${site} advertises a count outside its dated report`);
+  }
+  const profile = source("app/sites/[domain]/page.tsx");
+  for (const visit of ["latest", "entry"]) {
+    assert.ok(profile.includes(`{!${visit}.requestEvidenceComplete && "at least "}{${visit}.thirdPartyRequests.toLocaleString()}`));
+  }
 });
 
 test("the homepage's cohort note says how the categories are ordered, not that they are unranked", () => {
