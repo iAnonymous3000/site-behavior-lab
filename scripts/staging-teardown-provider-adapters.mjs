@@ -1248,8 +1248,9 @@ async function listCloudflareNumberedPages({
 
 /**
  * Enumerate security-sensitive Cloudflare lists only when every pagination
- * fact is internally consistent. Namespace listings may omit total_pages,
- * which is derivable from the required, stable total_count and page size.
+ * fact is internally consistent. Namespace and Email Routing rule lists
+ * may omit total_pages. Derive it only from a stable total and page size
+ * and reject any unconsumed pagination fields on those endpoints.
  */
 async function listCloudflareStrictNumberedPages({
   client,
@@ -1310,6 +1311,15 @@ async function listCloudflareStrictNumberedPages({
     requireValue(Array.isArray(pageItems), `${label} page result must be an array`);
     const info = response.value?.result_info;
     requireValue(isRecord(info), `${label} must return result_info on every page`);
+    if (allowOmittedTotalPages) {
+      requireInventoryEnvelope(response, label);
+      requireValue(
+        Object.keys(info).every((key) =>
+          ["page", "per_page", "count", "total_count", "total_pages"].includes(key)
+        ),
+        `${label} returned unsupported pagination metadata`
+      );
+    }
     requireValue(
       Number.isSafeInteger(info.count) && info.count === pageItems.length,
       `${label} result_info.count does not match the page result`
@@ -1678,17 +1688,7 @@ export async function listStagingDurableObjectNamespaces({ client, accountId, ra
     maxPages: STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
     maxItems: 1_000,
     allowOmittedTotalPages: true,
-    selectItems(response, label) {
-      const rows = workerInventoryRows(response, label);
-      const info = response.value.result_info;
-      requireValue(
-        isRecord(info) && Object.keys(info).every((key) =>
-          ["page", "per_page", "count", "total_count", "total_pages"].includes(key)
-        ),
-        `${label} returned unsupported pagination metadata`
-      );
-      return rows;
-    },
+    selectItems: workerInventoryRows,
     parseItem(item, label) {
       requireValue(
         isRecord(item) && typeof item.id === "string" && PROVIDER_ID.test(item.id),
@@ -2551,6 +2551,7 @@ export function createCloudflareStagingTeardownAdapter({
         ),
         parseItem: (rule, label) => parseEmailRoutingRule(rule, label),
         identity: (rule) => rule.id,
+        allowOmittedTotalPages: true,
         perPage: 50,
         maxPages: STAGING_TEARDOWN_EMAIL_RULE_LIST_MAX_PAGES,
         maxItems: STAGING_TEARDOWN_EMAIL_RULE_MAX_COUNT_PER_ZONE

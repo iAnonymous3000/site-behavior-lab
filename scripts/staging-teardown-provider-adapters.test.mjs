@@ -2984,6 +2984,82 @@ test("the sealed Worker projection is compared again immediately before deletion
   }
 });
 
+function emailRuleInventory(count, changePage = () => {}) {
+  const target = scannerOnlyTarget();
+  const provider = fixtureProvider(target);
+  const worker = target.cloudflare.workers[0];
+  const rules = provider.state.emailRulesByZone.get(target.cloudflare.zoneId);
+  for (let index = 0; index < count; index++) {
+    rules.push({
+      id: `rule-${index}`,
+      enabled: true,
+      matchers: [{ type: "literal", field: "to", value: `mail-${index}@example.test` }],
+      actions: [{ type: "drop" }],
+      source: "api"
+    });
+  }
+  const pages = [];
+  const adapter = cloudflareFixtureAdapter(target, {
+    async fetch(input, init) {
+      const response = await provider.fetch(input, init);
+      if (new URL(input).pathname !== `/client/v4/zones/${target.cloudflare.zoneId}/email/routing/rules`) {
+        return response;
+      }
+      const body = await fixtureResponseJson(response);
+      pages.push(body.result_info.page);
+      delete body.result_info.total_pages;
+      changePage(body);
+      return Response.json(body);
+    }
+  });
+  const observe = () => adapter.observe(worker.logicalName, { phase: "before" });
+  return { adapter, observe, pages, provider, rules, worker };
+}
+
+test("Email Routing inventory derives all required pages from total_count without total_pages", async () => {
+  for (const count of [0, 1, 50, 51, 100]) {
+    const { observe, pages, provider } = emailRuleInventory(count);
+    assert.equal((await observe()).state, "present");
+    assert.deepEqual(pages, count > 50 ? [1, 2] : [1], `${count} rules`);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
+});
+
+test("a second-page Email Routing target blocks initial inventory and the fresh pre-delete check", async () => {
+  for (const timing of ["initial", "pre-delete"]) {
+    const { adapter, observe, pages, provider, rules, worker } = emailRuleInventory(51);
+    const before = timing === "pre-delete" ? await observe() : null;
+    if (before) provider.state.classicWorkerRoutes = [];
+    rules[50].actions = [{ type: "worker", value: [worker.scriptName] }];
+    await assert.rejects(
+      before ? adapter.remove(worker.logicalName, before.externalIds) : observe(),
+      /Email Routing rule targets a protected staging Worker/
+    );
+    assert.deepEqual(pages, before ? [1, 2, 1, 2] : [1, 2]);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
+});
+
+test("Email Routing inventory refuses incomplete or contradictory pages before mutation", async () => {
+  for (const [fault, mutate] of [
+    ["missing total", (body) => { delete body.result_info.total_count; }],
+    ["inconsistent page total", (body) => { body.result_info.total_pages = 1; }],
+    ["changed total", (body) => { body.result_info.total_count++; }],
+    ["unknown field", (body) => { body.result_info.unknown = 1; }],
+    ["unconsumed cursor", (body) => { body.result_info.cursor = "more"; }],
+    ["unconsumed token", (body) => { body.next_page_token = "more"; }],
+    ["repeated identity", (body) => { body.result[0].id = "rule-0"; }],
+    ["incomplete page", (body) => { body.result.pop(); body.result_info.count = 0; }]
+  ]) {
+    const { observe, pages, provider } = emailRuleInventory(51, (body) => {
+      if (body.result_info.page === 2) mutate(body);
+    });
+    await assert.rejects(observe(), /Email Routing rules/, fault);
+    assert.deepEqual(pages, [1, 2], fault);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
+  }
+});
+
 test("ordinary Email Routing rules and catch-alls targeting either staging Worker refuse the initial inventory without mutation", async () => {
   for (const [surface, mutate, pattern] of [
     [

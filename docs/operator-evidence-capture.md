@@ -955,6 +955,12 @@ mutation. Stop, re-cut the candidate, and obtain a separately reviewed manual
 tombstone or tombstone-deployment escalation, such as a deleted-export
 tombstone migration; this adapter never silently deploys one.
 
+Cloudflare can omit `total_pages` from Email Routing rule lists. Teardown
+derives the page count from the stable `total_count` and the requested
+page size of 50. It checks every rule across both possible pages per zone
+and rejects contradictory totals, incomplete pages, repeated IDs and
+unknown continuation fields. It checks each catch-all separately.
+
 Only the sealed route on the approved zone may target the scanner during
 initial inventory. Before deleting it, the adapter repeats the inventory and checks
 the route by ID against the sealed pattern and script. It proves the route
