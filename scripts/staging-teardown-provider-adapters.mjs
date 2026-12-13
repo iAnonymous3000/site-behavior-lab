@@ -143,12 +143,14 @@ export const STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF = Object.freeze({
   // Two before inventories plus two immediate pre-delete inventories: four
   // all-type Zone pages, then for at most ten zones two Email Routing rule
   // pages, one catch-all, and one classic Worker-route read (44 per pass).
-  // Two unpaginated Worker Builds inventories (triggers and deploy hooks), two
+  // One unpaginated Worker Builds trigger inventory, two
   // 200-item Worker Builds history pages both before and after the final sealed
-  // projection, and two 100-item Event Subscriptions pages make each pass 52
+  // projection, and two 100-item Event Subscriptions pages make each pass 51
   // requests. The scanner also needs one zone lookup and up to five route
   // lists (before, rebind, post-delete, pre-DNS removal and after).
-  cloudflareEmailAndRouteObservation: 214,
+  cloudflareEmailAndRouteObservation: 210,
+  // One hook list per present Worker, before mutation and immediately before deletion.
+  cloudflareDeployHooks: 4,
   // Each of four present-Worker passes reads settings and immutable identity, the
   // complete script/settings/secrets/deployments projection, up to two version
   // pages, and at most twenty version details (28 requests per pass), plus
@@ -178,6 +180,8 @@ export const STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF = Object.freeze({
     STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF.cloudflareR2Configuration,
   cloudflareTokenAdminToken:
     STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF.cloudflareTokenAdmin,
+  cloudflareDeployHooksToken:
+    STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF.cloudflareDeployHooks,
   cloudflareObservationToken:
     STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF.cloudflareEmailAndRouteObservation +
     STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF.cloudflareWorkerProjectionObservation +
@@ -1009,6 +1013,7 @@ function requireCredentials(credentials) {
     "cloudflareDnsToken",
     "cloudflareR2Token",
     "cloudflareTokenAdminToken",
+    "cloudflareDeployHooksToken",
     "cloudflareObservationToken"
   ];
   const githubNames = [
@@ -1022,7 +1027,7 @@ function requireCredentials(credentials) {
     presentGithubNames.length === 1 &&
       Object.keys(credentials).length === cloudflareNames.length + 1 &&
       cloudflareNames.every((name) => Object.hasOwn(credentials, name)),
-    "staging teardown credentials must contain five Cloudflare tokens and exactly one GitHub runner token or token provider"
+    "staging teardown credentials must contain six Cloudflare tokens and exactly one GitHub runner token or token provider"
   );
   for (const name of cloudflareNames) {
     const value = credentials[name];
@@ -1044,14 +1049,8 @@ function requireCredentials(credentials) {
     );
   }
   requireValue(
-    new Set([
-      credentials.cloudflareComputeToken,
-      credentials.cloudflareDnsToken,
-      credentials.cloudflareR2Token,
-      credentials.cloudflareTokenAdminToken,
-      credentials.cloudflareObservationToken
-    ]).size === 5,
-    "the five Cloudflare authorities must be distinct least-privilege tokens"
+    new Set(cloudflareNames.map((name) => credentials[name])).size === cloudflareNames.length,
+    "the six Cloudflare authorities must be distinct least-privilege tokens"
   );
   return credentials;
 }
@@ -1131,6 +1130,45 @@ function selectedCloudflareArray(response, label) {
   const result = responseResult(response, label);
   requireValue(Array.isArray(result), `${label} result must be an array`);
   return result;
+}
+
+// A continuation or warning on these endpoints cannot prove absence. An
+// attachment list can include page metadata even when the list is empty.
+function completeWorkerList(response, label, mode) {
+  const rows = selectedCloudflareArray(response, label);
+  const body = response.value;
+  const fields = ["success", "errors", "result"];
+  if (Object.hasOwn(body, "messages")) {
+    requireValue(
+      Array.isArray(body.messages) && body.messages.length === 0,
+      `${label} must contain no provider notices`
+    );
+    fields.push("messages");
+  }
+  if (Object.hasOwn(body, "result_info")) {
+    const info = body.result_info;
+    const counters = ["count", "total_count", "total_pages"];
+    if (mode === "identity") {
+      exactKeys(info, [...counters, "page", "per_page"], `${label} result_info`);
+      requireValue(
+        info.page === 1 && info.per_page === 100 && rows.length <= 1 &&
+          counters.every((key) => info[key] === rows.length),
+        `${label} result_info must cover the exact identity`
+      );
+    } else {
+      requireValue(mode === "attachment", `${label} must be unpaginated`);
+      const numbered = isRecord(info) && Object.hasOwn(info, "page");
+      exactKeys(info, numbered ? [...counters, "page", "per_page"] : counters, `${label} result_info`);
+      requireValue(
+        rows.length === 0 && counters.every((key) => info[key] === 0) &&
+          (!numbered || (info.page === 1 && Number.isSafeInteger(info.per_page) && info.per_page > 0)),
+        `${label} result_info must describe an empty result`
+      );
+    }
+    fields.push("result_info");
+  }
+  exactKeys(body, fields, label);
+  return rows;
 }
 
 async function listCloudflareNumberedPages({
@@ -1716,6 +1754,10 @@ export function createCloudflareStagingTeardownAdapter({
       label: "Cloudflare token-administration token",
       requestLimit: STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF.cloudflareTokenAdminToken
     }),
+    deployHooks: createProviderRequestLedger({
+      label: "Cloudflare Worker deploy-hook list token",
+      requestLimit: STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF.cloudflareDeployHooksToken
+    }),
     observation: createProviderRequestLedger({
       label: "Cloudflare read-only observation token",
       requestLimit: STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF.cloudflareObservationToken
@@ -1844,9 +1886,10 @@ export function createCloudflareStagingTeardownAdapter({
       label: `${logicalName} complete Worker script list`,
       rawName: rawName("cloudflare", logicalName, `${phase}-scripts`)
     });
-    const scripts = selectedCloudflareArray(
+    const scripts = completeWorkerList(
       scriptsResponse,
-      `${logicalName} complete Worker script list`
+      `${logicalName} complete Worker script list`,
+      "scripts"
     );
     requireValue(
       scripts.length <= STAGING_TEARDOWN_WORKER_SCRIPT_LIST_MAX_COUNT,
@@ -1867,6 +1910,9 @@ export function createCloudflareStagingTeardownAdapter({
     }
     requireValue(scriptMatch !== null, `${logicalName} Worker script list omitted the reviewed script`);
     exactIdentity(scriptMatch.id, target.scriptName, `${logicalName} script-list name`);
+    if (Object.hasOwn(scriptMatch, "tag")) {
+      exactIdentity(scriptMatch.tag, target.workerId, `${logicalName} script-list tag`);
+    }
     exactIdentity(scriptMatch.etag, target.latestScriptEtag, `${logicalName} script-list ETag`);
     exactIdentity(scriptMatch.created_on, target.createdOn, `${logicalName} script-list creation time`);
     exactIdentity(scriptMatch.modified_on, target.modifiedOn, `${logicalName} script-list modification time`);
@@ -2077,6 +2123,33 @@ export function createCloudflareStagingTeardownAdapter({
     return actual;
   }
 
+  // Cloudflare requires Workers CI Write even for the deploy_hooks list GET.
+  // Keep the bearer out of the shared readers. Only accept a sealed staging
+  // script name here, never a caller-supplied method, URL or query.
+  const listDeployHooks = (() => {
+    const hookClient = createBoundedProviderClient({
+      provider: "cloudflare",
+      baseUrl: apiBaseUrl,
+      token: credentials.cloudflareDeployHooksToken,
+      allowedMethods: ["GET"],
+      fetchImpl,
+      persistRaw,
+      requestLedger: requestLedgers.deployHooks,
+      requestLimit: STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF.cloudflareDeployHooks
+    });
+    return (scriptName, label, rawFile) => {
+      requireValue(WORKER_NAMES.includes(scriptName), "deploy-hook inventory requires a staging Worker");
+      return hookClient.request({
+        method: "GET",
+        path: cloudflarePath(
+          "client", "v4", "accounts", cf.accountId, "builds", "workers", scriptName, "deploy_hooks"
+        ),
+        label,
+        rawName: rawFile
+      });
+    };
+  })();
+
   async function workerIngressObservation(target, logicalName, phase) {
     requireValue(
       target.workerId !== null,
@@ -2086,40 +2159,32 @@ export function createCloudflareStagingTeardownAdapter({
       {
         name: "trigger",
         identityField: "trigger_uuid",
-        path: cloudflarePath(
-          "client", "v4", "accounts", cf.accountId, "builds", "workers",
-          target.workerId, "triggers"
-        )
+        list: (label, rawFile) => clients.emailAndRouteObservation.request({
+          path: cloudflarePath(
+            "client", "v4", "accounts", cf.accountId, "builds", "workers",
+            target.workerId, "triggers"
+          ),
+          label,
+          rawName: rawFile
+        })
       },
       {
         name: "deploy-hook",
         identityField: "deploy_hook_uuid",
-        path: cloudflarePath(
-          "client", "v4", "accounts", cf.accountId, "builds", "workers",
-          target.scriptName, "deploy_hooks"
-        )
+        list: (label, rawFile) => listDeployHooks(target.scriptName, label, rawFile)
       }
     ];
     const buildCounts = {};
     for (const surface of buildSurfaces) {
-      const response = await clients.emailAndRouteObservation.request({
-        path: surface.path,
-        label: `${logicalName} Worker Builds ${surface.name}s`,
-        rawName: rawName("cloudflare", logicalName, `${phase}-build-${surface.name}`)
-      });
-      const rawAttachments = selectedCloudflareArray(
-        response,
-        `${logicalName} Worker Builds ${surface.name}s`
+      const response = await surface.list(
+        `${logicalName} Worker Builds ${surface.name}s`,
+        rawName("cloudflare", logicalName, `${phase}-build-${surface.name}`)
       );
-      const buildInfo = response.value?.result_info;
-      if (buildInfo !== undefined) {
-        requireValue(
-          isRecord(buildInfo) && ["count", "total_count", "total_pages"].every((field) =>
-            buildInfo[field] === undefined || buildInfo[field] === 0
-          ),
-          `${logicalName} Worker Builds ${surface.name} result_info must describe an empty result`
-        );
-      }
+      const rawAttachments = completeWorkerList(
+        response,
+        `${logicalName} Worker Builds ${surface.name}s`,
+        "attachment"
+      );
       requireValue(
         rawAttachments.length <= STAGING_TEARDOWN_WORKER_BUILD_ATTACHMENT_MAX_COUNT,
         `${logicalName} Worker Builds ${surface.name} inventory exceeds its bounded item limit`
@@ -2284,9 +2349,10 @@ export function createCloudflareStagingTeardownAdapter({
         label: `${logicalName} immutable Worker identity`,
         rawName: rawName("cloudflare", logicalName, `${observationPhase}-worker-identity`)
       });
-      const identityMatches = selectedCloudflareArray(
+      const identityMatches = completeWorkerList(
         identityResponse,
-        `${logicalName} immutable Worker identity`
+        `${logicalName} immutable Worker identity`,
+        "identity"
       );
       requireValue(identityMatches.length <= 1, `${logicalName} immutable Worker id matched more than once`);
       workerIdentityMatches = identityMatches.length;
@@ -3594,7 +3660,7 @@ export function createCloudflareStagingTeardownAdapter({
       label: "account Worker inventory for R2 writer proof",
       rawName: rawName("cloudflare", "r2-external-writers", `${phase}-worker-list`)
     });
-    const scripts = selectedCloudflareArray(response, "account Worker inventory for R2 writer proof");
+    const scripts = completeWorkerList(response, "account Worker inventory for R2 writer proof", "scripts");
     requireValue(
       scripts.length <= workerMax,
       `account Worker inventory exceeds the ${workerMax}-script proof bound`

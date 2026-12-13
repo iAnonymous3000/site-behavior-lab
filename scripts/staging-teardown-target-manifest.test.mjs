@@ -149,6 +149,7 @@ function hostedEnvironment(manifest) {
     STAGING_TEARDOWN_CF_DNS_TOKEN: "dns_" + "d".repeat(32),
     STAGING_TEARDOWN_CF_R2_TOKEN: "r2_" + "r".repeat(32),
     STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN: "admin_" + "a".repeat(32),
+    STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN: "deploy_hooks_" + "h".repeat(32),
     STAGING_TEARDOWN_CF_OBSERVATION_TOKEN: "observation_" + "o".repeat(32),
     STAGING_TEARDOWN_RUNNER_APP_CLIENT_ID: "Iv1.stagingteardownclient",
     STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY: "test-private-key-parsed-by-the-token-provider"
@@ -167,10 +168,15 @@ test("hosted environment independently binds canonical manifest, account, and zo
   assert.equal(parsed.cloudflareAccountId, ACCOUNT);
   assert.equal(parsed.cloudflareZoneId, ZONE);
   assert.equal(parsed.targetManifestSha256, env.STAGING_TEARDOWN_TARGETS_SHA256);
+  assert.equal(parsed.credentials.cloudflareDeployHooksToken, env.STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN);
   assert.equal(parsed.githubApp.clientId, env.STAGING_TEARDOWN_RUNNER_APP_CLIENT_ID);
   assert.equal(parsed.githubApp.privateKey, env.STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY);
   assert.equal(Object.hasOwn(parsed.credentials, "githubRunnerAdminToken"), false);
 
+  assert.throws(
+    () => requiredHostedStagingTeardownEnvironment({ ...env, STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN: "" }),
+    /STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN is required/
+  );
   assert.throws(
     () => requiredHostedStagingTeardownEnvironment({ ...env, CLOUDFLARE_ACCOUNT_ID: "0".repeat(32) }),
     /must exactly match the target manifest/
@@ -355,7 +361,9 @@ test("private IO canonicalizes a symlinked parent but refuses child symlinks, ba
     destroyIndexedPrivateResponseDirectory(sink.directory);
 
     const secret = path.join(realParent, "credential.txt");
-    writeFileSync(secret, "s".repeat(32), { mode: 0o644 });
+    writeFileSync(secret, "s".repeat(32), { mode: 0o600 });
+    // A private session's umask can strip group and other bits on creation.
+    chmodSync(secret, 0o644);
     assert.throws(() => readMode0600SecretFile(secret), /mode 0600/);
     chmodSync(secret, 0o600);
     assert.equal(readMode0600SecretFile(secret), "s".repeat(32));

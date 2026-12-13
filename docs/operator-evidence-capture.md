@@ -456,9 +456,13 @@ at least one named user as reviewer. Both workflows check that a listed user
 approved this run for this environment. A bypass, a team alone or an
 automatically created environment is insufficient. If the reviewer must
 be someone other than the dispatcher, enable **Prevent self-review**.
-Verify the scoped [provider permissions](#configure-the-protected-hosted-adapter),
-including Super Slurper inventory and exact route and DNS record removal,
-before creating the scanner. Confirm both builds use the
+Before creating the scanner, verify the scoped
+[provider permissions](#configure-the-protected-hosted-adapter) for Super
+Slurper and deploy-hook inventories and exact route and DNS record removal.
+Count all Worker scripts in the account. The R2 writer check can examine
+at most 20 scripts, including the staging scanner. Stop before provisioning
+if the proposed deployment would exceed this limit.
+Confirm both builds use the
 [same isolated route](go-live-public-scanner.md#isolated-scanner-staging).
 Keep the capture workflow and its producer files,
 including both package manifests, unchanged on main through archive verification.
@@ -652,15 +656,16 @@ the safe directory has verified, and its receipt proves every contracted
 resource absent, retire the ceremony's authority before doing unrelated work:
 
 1. Using a separate maintainer credential that is not one of the teardown
-   tokens, revoke all five Cloudflare API tokens supplied as
+   tokens, revoke all six Cloudflare API tokens supplied as
    `STAGING_TEARDOWN_CF_COMPUTE_TOKEN`, `STAGING_TEARDOWN_CF_DNS_TOKEN`,
    `STAGING_TEARDOWN_CF_R2_TOKEN`,
-   `STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN`, and
-   `STAGING_TEARDOWN_CF_OBSERVATION_TOKEN`. Read back each exact public token
-   id/name as absent; never record or re-display a token value.
+   `STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN`,
+   `STAGING_TEARDOWN_CF_OBSERVATION_TOKEN`, and
+   `STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN`. Verify that each exact public
+   token id/name is absent. Never record or re-display a token value.
 2. Delete every teardown secret from the protected `release-evidence`
-   environment: the sealed target JSON, all five Cloudflare tokens, and
-   `STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY`. Delete the teardown-only
+   environment, including the sealed target JSON, all six Cloudflare tokens,
+   and `STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY`. Delete the teardown-only
    variables `STAGING_TEARDOWN_APPROVED_RUN_ID`,
    `STAGING_TEARDOWN_WORKFLOW_COMMIT`, `STAGING_TEARDOWN_SOURCE_COMMIT`,
    `STAGING_TEARDOWN_PROVIDER_KIND`,
@@ -686,6 +691,7 @@ teardown_secret_names=(
   STAGING_TEARDOWN_CF_R2_TOKEN
   STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN
   STAGING_TEARDOWN_CF_OBSERVATION_TOKEN
+  STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN
   STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY
 )
 teardown_variable_names=(
@@ -721,8 +727,8 @@ unset remaining_secret_names remaining_variable_names \
 )
 ```
 
-Record only the UTC retirement time; the five revoked Cloudflare token
-ids/names; the GitHub App installation/key disposition; and the name-only
+Record only the UTC retirement time, the six revoked Cloudflare token
+ids/names, the GitHub App installation/key disposition, and the name-only
 absence readback for the protected secrets and variables in the private
 ceremony log. Do not copy that private log, target JSON, or credential material
 into the repository or hosted evidence archive.
@@ -811,14 +817,22 @@ Configure these protected environment secrets:
   **Pipelines Read**, and **Workers R2 Data Catalog Read**. Its zone resources
   must include every zone in that one account, with **Email Routing Rules
   Read** and **Workers Routes Read** for those zones. Cloudflare's Worker Builds
-  API rejects account-owned tokens, so this one observation credential is
-  intentionally user-scoped; the other Cloudflare teardown authorities remain
-  separately scoped as described above. The Event Subscriptions inventory is
+  API rejects account-owned tokens. The Event Subscriptions inventory is
   authorized by the already-required Workers Scripts Read permission, so do
   not add redundant Queues authority. The wider all-account-zone
   read is necessary because a route or Email Routing rule in any of the
-  account's zones can still target a Worker being deleted; do not restrict this
-  token to only `STAGING_TEARDOWN_CF_ZONE_ID`; and
+  account's zones can still target a Worker being deleted. Do not restrict this
+  token to only `STAGING_TEARDOWN_CF_ZONE_ID`.
+- `STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN`, a separate short-lived
+  **user-scoped API token** restricted to the exact account with only
+  **Workers CI Write**. Cloudflare requires this permission for
+  [List deploy hooks](https://developers.cloudflare.com/api/builds/deploy-hooks/methods/list/).
+  Review the account-wide write access before issuance and limit the lifetime
+  to the approved teardown and recovery window. The dedicated client permits
+  only `GET /accounts/{account_id}/builds/workers/{script_name}/deploy_hooks`
+  for a sealed staging Worker. Never use this credential for a write or for
+  local target capture. Keep both observation tokens read-only. A 403, an
+  incomplete inventory or any attached hook blocks Worker deletion.
 - `STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY`, for a repository-only App.
   Use **Administration read** for scanner comparisons. Inventory requires
   only a read token, even if the installation can grant more. Only a
@@ -847,10 +861,12 @@ Configure these protected environment secrets:
   runner service and confirm it is offline before dispatch; an online idle
   runner is still eligible to accept a queued job and is refused.
 
-The five Cloudflare secrets must be pairwise distinct; a single super-token is
-refused. The mutation clients permit only GET and DELETE, and every operation
-uses only the client holding the corresponding authority. The observation
-token is used only for bounded GET inventories. The separate App
+The six Cloudflare secrets must be pairwise distinct. The mutation clients
+permit only GET and DELETE, and every operation uses only the client holding
+the corresponding authority. The observation token is used only for bounded
+GET inventories. The deploy-hook client has a separate budget of four GETs,
+one during inventory and one immediately before deletion for each of at most
+two present Workers. A scanner-only run needs at most two. The separate App
 credential client additionally permits only the canonical JSON POST needed to
 mint an installation token, with a 16 KiB request-body ceiling. It additionally
 reserves one bounded `DELETE /installation/token` for every possible mint,
@@ -909,7 +925,7 @@ client used multipart upload and none remains outstanding. Otherwise stop
 until an exact one-day abort-incomplete-multipart lifecycle has been verified
 and its full interval has elapsed.
 
-Confirm the five teardown tokens are exclusive to this session, all writers
+Confirm the six teardown tokens are exclusive to this session, all writers
 have stopped and no unenumerable user-owned, temporary or externally held
 credential can write either bucket throughout teardown. The sanitized receipt
 cannot establish these facts. Missing or uncertain confirmation blocks teardown.
@@ -1028,6 +1044,15 @@ inspect how an operator minted or scoped a token. Before capture, independently
 prove the six effective permission/resource sets, the exact repository-only
 App installation, and sufficient remaining GitHub token lifetime. Never reuse
 the later destructive adapter's write authorities for this read ceremony.
+
+When `workers/scripts-search` returns `result_info`, capture validates every
+numbered page. Only if `result_info` is absent can capture accept a first
+page with fewer than 100 rows. It then requires a one-to-one match against
+the independently fetched, unfiltered `workers/scripts` list for the entire
+account. Each search row's `script_name` must match the script's `id`, its
+immutable `id` must match the script's `tag`, and both `created_on` and
+`modified_on` must match exactly. A full unnumbered page, malformed metadata,
+duplicate, missing or mismatched row stops capture.
 
 A present target pins all of the following, not merely its display name:
 

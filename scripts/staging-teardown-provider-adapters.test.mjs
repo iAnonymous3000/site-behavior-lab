@@ -62,6 +62,7 @@ const TOKENS = Object.freeze({
   dns: "dns_" + "d".repeat(32),
   r2: "r2_" + "r".repeat(32),
   admin: "admin_" + "a".repeat(32),
+  deployHooks: "deploy_hooks_" + "h".repeat(32),
   observation: "observation_" + "o".repeat(32),
   github: "github_" + "g".repeat(32)
 });
@@ -733,6 +734,7 @@ function exactCredentials() {
     cloudflareDnsToken: TOKENS.dns,
     cloudflareR2Token: TOKENS.r2,
     cloudflareTokenAdminToken: TOKENS.admin,
+    cloudflareDeployHooksToken: TOKENS.deployHooks,
     cloudflareObservationToken: TOKENS.observation,
     githubRunnerAdminToken: TOKENS.github
   };
@@ -822,6 +824,157 @@ test("GET-only capture reproduces the exact canonical target across every pagina
     captured.manifest.cloudflare.containers[0].inactiveDurableObjectsSha256,
     /^[0-9a-f]{64}$/
   );
+});
+
+// Keep unrelated scripts in both inventories. Matching only the two staging
+// names cannot establish that an unpaginated result was complete.
+async function captureWorkerInventories({ count = 4, numbered = false, change = () => {} } = {}) {
+  const target = targetManifest();
+  const provider = fixtureProvider(target);
+  const identities = target.cloudflare.workers.map((worker) => ({
+    id: worker.workerId,
+    script_name: worker.scriptName,
+    created_on: worker.createdOn,
+    modified_on: worker.modifiedOn
+  }));
+  for (let index = identities.length; index < count; index++) {
+    identities.push({
+      id: `other-worker-id-${index}`,
+      script_name: `other-script-${index}`,
+      created_on: "2026-08-02T00:00:00.000Z",
+      modified_on: "2026-08-03T00:00:00.000Z"
+    });
+  }
+  const scripts = identities.map(({ id, script_name, created_on, modified_on }) => ({
+    ...provider.state.workerScripts.get(script_name),
+    id: script_name,
+    tag: id,
+    created_on,
+    modified_on
+  }));
+  [scripts[0], scripts[1]] = [scripts[1], scripts[0]];
+  let searchReads = 0;
+  let scriptReads = 0;
+  const { captured } = await captureFixtureTarget(target, {
+    async captureFetch(input, init) {
+      const url = new URL(input);
+      const base = `/client/v4/accounts/${ACCOUNT}/workers/scripts`;
+      if (url.pathname !== base && url.pathname !== `${base}-search`) {
+        return provider.captureFetch(input, init);
+      }
+      assert.equal(init.method, "GET");
+      assert.equal(init.headers.authorization, `Bearer ${TOKENS.observation}`);
+      const body = { success: true, errors: [], messages: [], result: [] };
+      if (url.pathname === base) {
+        assert.equal(url.search, "");
+        body.result = structuredClone(scripts);
+        change("scripts", body, ++scriptReads);
+      } else {
+        const page = ++searchReads;
+        assert.equal(url.search, `?per_page=100&page=${page}`);
+        body.result = structuredClone(numbered ? identities.slice((page - 1) * 100, page * 100) : identities);
+        if (numbered) {
+          body.result_info = {
+            page, per_page: 100, count: body.result.length, total_count: count, total_pages: Math.ceil(count / 100)
+          };
+        }
+        change("search", body, page);
+      }
+      return Response.json(body);
+    }
+  });
+  assert.deepEqual(captured.manifest, target);
+  assert.equal(searchReads, numbered ? Math.ceil(count / 100) : 1);
+  assert.equal(scriptReads, 3, "read the initial script list and seal both Workers independently");
+}
+
+test("Worker capture accepts a corroborated short first page and still follows complete numbered pages", async () => {
+  await captureWorkerInventories({ count: 99 });
+  await captureWorkerInventories({ count: 101, numbered: true });
+  for (const read of [1, 2, 3]) {
+    await assert.rejects(captureWorkerInventories({
+      numbered: true,
+      change(source, body, page) {
+        if (source === "scripts" && page === read) {
+          for (const row of body.result) row.tag = "other-identity";
+        }
+      }
+    }), /Worker script tag disagrees/);
+  }
+  for (const count of [100, 101]) {
+    await assert.rejects(captureWorkerInventories({ count }), /short first page/);
+  }
+  await assert.rejects(captureWorkerInventories({
+    count: 101,
+    numbered: true,
+    change(source, body, page) {
+      if (source === "search" && page === 2) delete body.result_info;
+    }
+  }), /pagination metadata/);
+});
+
+test("Worker capture rejects ambiguous envelopes instead of falling back from partial pagination", async () => {
+  for (const source of ["search", "scripts"]) {
+    for (const [name, mutate] of [
+      ["missing messages", (body) => { delete body.messages; }],
+      ["missing errors", (body) => { delete body.errors; }],
+      ["invalid messages", (body) => { body.messages = null; }],
+      ["provider notice", (body) => { body.messages = [{ message: "partial result" }]; }],
+      ["provider error", (body) => { body.errors = [{ code: 1000 }]; }],
+      ["failure", (body) => { body.success = false; }],
+      ["cursor", (body) => { body.cursor = "next"; }],
+      ["extra field", (body) => { body.more = false; }],
+      ["partial metadata", (body) => { body.result_info = { page: 1 }; }],
+      ["null metadata", (body) => { body.result_info = null; }]
+    ]) {
+      await assert.rejects(captureWorkerInventories({
+        change(endpoint, body) {
+          if (endpoint === source) mutate(body);
+        }
+      }), /Worker (?:identity|script) inventory/, `${source}: ${name}`);
+    }
+  }
+});
+
+test("unpaginated Worker capture requires a one-to-one match across the entire account and both rechecks", async () => {
+  for (const [source, fields] of [
+    ["search", ["id", "script_name", "created_on", "modified_on"]],
+    ["scripts", ["id", "tag", "created_on", "modified_on"]]
+  ]) {
+    const cases = [
+      ["missing row", (rows) => { rows.pop(); }],
+      ...fields.map((field) => [`missing ${field}`, (rows) => { delete rows.at(-1)[field]; }]),
+      ...fields.slice(0, 2).map((field) => [
+        `duplicate ${field}`, (rows) => { rows.at(-1)[field] = rows.at(-2)[field]; }
+      ]),
+      ...fields.map((field) => [
+        `changed ${field}`, (rows) => {
+          rows.at(-1)[field] = field.endsWith("_on") ? "2026-08-04T00:00:00.000Z" : "another-worker";
+        }
+      ])
+    ];
+    for (const [name, mutate] of cases) {
+      await assert.rejects(captureWorkerInventories({
+        change(endpoint, body) {
+          if (endpoint === source) mutate(body.result);
+        }
+      }), /Worker (?:identity inventory|inventories disagree)/, `${source}: ${name}`);
+    }
+  }
+  // Mutual agreement does not make an ambiguous identifier safe.
+  await assert.rejects(captureWorkerInventories({
+    change(source, body) {
+      const id = source === "scripts" ? "tag" : "id";
+      body.result.at(-1)[id] = body.result.at(-2)[id];
+    }
+  }), /repeated identity/);
+  for (const sealedRead of [2, 3]) {
+    await assert.rejects(captureWorkerInventories({
+      change(source, body, read) {
+        if (source === "scripts" && read === sealedRead) body.result.at(-1).tag = "replaced-worker";
+      }
+    }), /Worker inventories disagree/, `sealed script read ${sealedRead}`);
+  }
 });
 
 test("target capture refuses wrong identities, present jobs config, and unknown instance shapes", async () => {
@@ -1510,6 +1663,29 @@ test("protected account and zone identities must match before any provider reque
   assert.equal(fetched, false);
 });
 
+test("hosted teardown rejects any shared Cloudflare token before inventory", () => {
+  const credentials = exactCredentials();
+  const names = Object.keys(credentials).filter((name) => name.startsWith("cloudflare"));
+  assert.equal(names.length, 6);
+  for (const [index, name] of names.entries()) {
+    for (const other of names.slice(index + 1)) {
+      assert.throws(
+        () => createCompositeStagingTeardownProviderAdapter({
+          targetManifest: targetManifest(),
+          trustedCommit: COMMIT,
+          trustedCloudflareAccountId: ACCOUNT,
+          trustedCloudflareZoneId: ZONE,
+          credentials: { ...credentials, [name]: credentials[other] },
+          sessionId: SESSION_ID,
+          fetchImpl: async () => { throw new Error("must not fetch"); }
+        }),
+        /six Cloudflare authorities must be distinct/,
+        `${name} and ${other}`
+      );
+    }
+  }
+});
+
 test("non-NFC live provider state is refused before any destructive request", async () => {
   for (const surface of ["r2-key", "dns-settings-key", "worker-plaintext-value"]) {
     const target = targetManifest();
@@ -1819,7 +1995,8 @@ test("every provider authority reserves enough requests for its worst-case post-
     cloudflareR2Inventory: 48,
     cloudflareR2Configuration: 61,
     cloudflareTokenAdmin: 99,
-    cloudflareEmailAndRouteObservation: 214,
+    cloudflareEmailAndRouteObservation: 210,
+    cloudflareDeployHooks: 4,
     cloudflareWorkerProjectionObservation: 118,
     cloudflareR2WriterWorkerObservation: 183,
     cloudflareR2WriterPipelineObservation: 30,
@@ -1835,7 +2012,8 @@ test("every provider authority reserves enough requests for its worst-case post-
     cloudflareDnsToken: 158,
     cloudflareR2Token: 333,
     cloudflareTokenAdminToken: 99,
-    cloudflareObservationToken: 549,
+    cloudflareDeployHooksToken: 4,
+    cloudflareObservationToken: 545,
     githubAppCredential: 24,
     githubRunnerInstallationToken: 31
   });
@@ -1859,7 +2037,7 @@ test("every provider authority reserves enough requests for its worst-case post-
   const snapshots = cloudflare.requestBudgetSnapshot();
   assert.deepEqual(
     Object.fromEntries(Object.entries(snapshots).map(([name, snapshot]) => [name, snapshot.requestLimit])),
-    { compute: 202, dns: 158, r2: 333, tokenAdmin: 99, observation: 549 }
+    { compute: 202, dns: 158, r2: 333, tokenAdmin: 99, deployHooks: 4, observation: 545 }
   );
   for (const snapshot of Object.values(snapshots)) {
     assert.equal(snapshot.requestCount, 0);
@@ -2482,7 +2660,7 @@ test("documented null Worker script-setting collections normalize to sealed empt
   assert.equal(provider.calls.some((call) => call.method !== "GET"), false);
 });
 
-test("Worker ingress inventory covers internal Zones, Email Routing, routes, and Builds with the observation token", async () => {
+test("Worker ingress inventory covers internal Zones, Email Routing, routes, and Builds with separate deploy-hook access", async () => {
   const target = targetManifest();
   const provider = fixtureProvider(target);
   const adapter = createCloudflareStagingTeardownAdapter({
@@ -2525,6 +2703,13 @@ test("Worker ingress inventory covers internal Zones, Email Routing, routes, and
 
 test("the sealed Worker projection is compared again immediately before deletion", async () => {
   for (const [surface, mutate, pattern] of [
+    [
+      "script-tag",
+      (state, worker) => {
+        state.workerScripts.get(worker.scriptName).tag = "replaced";
+      },
+      /script-list tag does not match/
+    ],
     [
       "script-list",
       (state, worker) => {
@@ -2691,35 +2876,68 @@ test("Email Routing rules and catch-alls are re-enumerated immediately before Wo
   }
 });
 
-test("Worker Builds triggers and deploy hooks refuse both initial and immediate pre-delete inventories", async () => {
-  for (const [surface, stateKey, identityField, pattern] of [
-    ["trigger", "workerBuildTriggers", "trigger_uuid", /Worker Builds trigger/],
-    ["deploy-hook", "workerBuildDeployHooks", "deploy_hook_uuid", /Worker Builds deploy-hook/]
+test("Worker Builds attachments or denied deploy-hook reads stop initial and immediate pre-delete inventories", async () => {
+  for (const [mutate, pattern] of [
+    [(state) => state.workerBuildTriggers.push({ trigger_uuid: "unexpected-trigger" }), /Worker Builds trigger/],
+    [(state) => state.workerBuildDeployHooks.push({ deploy_hook_uuid: "unexpected-deploy-hook" }), /Worker Builds deploy-hook/],
+    [(state) => { state.denyDeployHooks = true; }, /returned HTTP 403/]
   ]) {
     for (const timing of ["initial", "pre-delete"]) {
       const target = targetManifest();
       const provider = fixtureProvider(target);
-      const adapter = createCloudflareStagingTeardownAdapter({
-        manifest: target,
-        credentials: exactCredentials(),
-        sessionId: SESSION_ID,
-        fetchImpl: provider.fetch,
-        persistRaw: async () => undefined,
-        apiBaseUrl: "https://api.cloudflare.test"
-      });
+      const adapter = cloudflareFixtureAdapter(target, provider);
       const worker = target.cloudflare.workers[0];
       let before;
       if (timing === "pre-delete") {
         before = await adapter.observe(worker.logicalName, { phase: "before" });
         provider.state.classicWorkerRoutes = [];
       }
-      provider.state[stateKey].push({ [identityField]: `unexpected-${surface}` });
+      mutate(provider.state);
       if (timing === "initial") {
         await assert.rejects(adapter.observe(worker.logicalName, { phase: "before" }), pattern);
       } else {
         await assert.rejects(adapter.remove(worker.logicalName, before.externalIds), pattern);
       }
-      assert.equal(provider.calls.some((call) => call.method === "DELETE"), false);
+      assert.ok(provider.calls.every(({ method }) => method === "GET"));
+    }
+  }
+});
+
+test("incomplete Worker inventories cannot authorize deletion even when the first page appears empty", async () => {
+  for (const endpoint of ["deploy_hooks", "triggers", "scripts-search", "scripts"]) {
+    for (const timing of ["initial", "pre-delete"]) {
+      for (const mutate of [
+        (body) => { body.cursor = "next"; },
+        (body) => { body.result_info = { cursor: "next" }; },
+        (body) => { body.result_info = { ...body.result_info, page: 2, per_page: 50 }; },
+        (body) => { body.result_info = { ...body.result_info, total_count: 2 }; },
+        (body) => { body.messages = [{ message: "partial result" }]; }
+      ]) {
+        const target = targetManifest();
+        const provider = fixtureProvider(target);
+        const worker = target.cloudflare.workers[0];
+        let intercept = timing === "initial";
+        const adapter = cloudflareFixtureAdapter(target, {
+          async fetch(input, init) {
+            const response = await provider.fetch(input, init);
+            if (!intercept || !new URL(input).pathname.endsWith("/" + endpoint)) return response;
+            const body = await response.json();
+            mutate(body);
+            return Response.json(body);
+          }
+        });
+        const observe = () => adapter.observe(worker.logicalName, { phase: "before" });
+        const pattern = /must contain exactly|must contain no provider notices|must be unpaginated|result_info must/;
+        if (timing === "initial") {
+          await assert.rejects(observe(), pattern);
+        } else {
+          const before = await observe();
+          provider.state.classicWorkerRoutes = [];
+          intercept = true;
+          await assert.rejects(adapter.remove(worker.logicalName, before.externalIds), pattern);
+        }
+        assert.ok(provider.calls.every(({ method }) => method === "GET"));
+      }
     }
   }
 });
@@ -4731,6 +4949,16 @@ test("the exact composite adapter tears down all twelve resources with bounded p
   assert.ok(transcript.inventory.before.every((entry) => entry.state === "present"));
   assert.ok(transcript.inventory.after.every((entry) => entry.state === "absent"));
   assert.equal(transcript.inventory.actions.length, 12);
+  assert.deepEqual(
+    provider.calls
+      .filter(({ headers }) => headers.authorization === `Bearer ${TOKENS.deployHooks}`)
+      .map(({ method, url }) => `${method} ${url}`).sort(),
+    target.cloudflare.workers.flatMap(({ scriptName }) => {
+      const request = `GET https://api.cloudflare.test/client/v4/accounts/${ACCOUNT}/builds/workers/${scriptName}/deploy_hooks`;
+      return [request, request];
+    }).sort(),
+    "only initial and pre-delete deploy-hook reads for the two reviewed scripts may use this token"
+  );
   assert.ok(rawNames.size > 60, "every paginated/read/delete provider response should reach the private sink");
   assert.equal(provider.state.workers.size, 0);
   assert.equal(provider.state.domains.size, 0);
@@ -4895,6 +5123,7 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     }])),
     workerBuildTriggers: [],
     workerBuildDeployHooks: [],
+    denyDeployHooks: false,
     workerBuildExecutions: new Map(target.cloudflare.workers.flatMap((entry) =>
       entry.expectedPresent ? [[entry.workerId, []]] : []
     )),
@@ -5079,6 +5308,9 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
   }
   function expectedToken(pathname, host, method, capture) {
     if (host === "api.github.test") return TOKENS.github;
+    if (!capture && method === "GET" && target.cloudflare.workers.some(({ scriptName }) =>
+      pathname === `/client/v4/accounts/${ACCOUNT}/builds/workers/${scriptName}/deploy_hooks`
+    )) return TOKENS.deployHooks;
     if (
       pathname.endsWith("/workers/scripts") ||
       /\/workers\/scripts\/[^/]+\/deployments$/.test(pathname) ||
@@ -5212,11 +5444,17 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     );
     if (method === "GET" && workerBuildList) {
       assert.equal(url.search, "", "Worker Builds attachment endpoints are unpaginated");
+      if (workerBuildList[2] === "deploy_hooks" && state.denyDeployHooks) {
+        return cfError(10000, "deploy-hook inventory denied", 403);
+      }
       const values = workerBuildList[2] === "triggers"
         ? state.workerBuildTriggers
         : state.workerBuildDeployHooks;
       return cf(values, values.length === 0
-        ? { count: 0, total_count: 0, total_pages: 0 }
+        ? {
+            count: 0, total_count: 0, total_pages: 0,
+            ...(workerBuildList[2] === "deploy_hooks" ? { page: 1, per_page: 50 } : {})
+          }
         : undefined);
     }
     const workerBuildExecutions = pathname.match(

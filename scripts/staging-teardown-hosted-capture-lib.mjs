@@ -184,6 +184,7 @@ export function requiredHostedStagingTeardownEnvironment(env) {
       cloudflareDnsToken: required(env, "STAGING_TEARDOWN_CF_DNS_TOKEN"),
       cloudflareR2Token: required(env, "STAGING_TEARDOWN_CF_R2_TOKEN"),
       cloudflareTokenAdminToken: required(env, "STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN"),
+      cloudflareDeployHooksToken: required(env, "STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN"),
       cloudflareObservationToken: required(env, "STAGING_TEARDOWN_CF_OBSERVATION_TOKEN")
     }
   };

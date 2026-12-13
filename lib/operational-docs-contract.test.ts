@@ -240,6 +240,36 @@ test("scanner staging uses one routed hostname without granting certificate dele
   assert.match(epoch, /verify the original route ID,\s+script, pattern and proxied DNS record/i);
 });
 
+test("the staging guide isolates deploy-hook access from both read-only observers", () => {
+  const operator = source("docs/operator-evidence-capture.md");
+  const policy = (name: string) => operator.split("- `" + name + "`")[1].split("\n- ")[0];
+  for (const name of [
+    "STAGING_TEARDOWN_CF_OBSERVATION_TOKEN",
+    "STAGING_TEARDOWN_CAPTURE_CF_OBSERVATION_READ_TOKEN_FILE"
+  ]) {
+    const observer = policy(name);
+    assert.match(observer, /user-scoped/);
+    assert.match(observer, /\*\*Workers CI Read\*\*/);
+    assert.doesNotMatch(observer, /\bWrite\b/);
+  }
+  const hooks = policy("STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN").replace(/\s+/g, " ");
+  assert.match(hooks, /short-lived .*user-scoped API token.*exact account with only \*\*Workers CI Write\*\*/);
+  assert.ok(hooks.includes("https://developers.cloudflare.com/api/builds/deploy-hooks/methods/list/"));
+  assert.ok(hooks.includes("only `GET /accounts/{account_id}/builds/workers/{script_name}/deploy_hooks`"));
+  assert.match(hooks, /Never use this credential for a write or for local target capture/);
+  assert.match(operator, /deploy-hook client has a separate budget of four GETs/);
+  assert.match(operator, /revoke all six Cloudflare API tokens/);
+  assert.match(operator, /revoke the five Cloudflare capture tokens/);
+});
+
+test("the staging guide requires complete identity checks for unnumbered Worker search results", () => {
+  const operator = source("docs/operator-evidence-capture.md");
+  const fallback = operator.split("When `workers/scripts-search`")[1].split("\n\n")[0].replace(/\s+/g, " ");
+  assert.match(fallback, /Only if `result_info` is absent.*first page with fewer than 100 rows/);
+  assert.match(fallback, /one-to-one match.*independently fetched, unfiltered `workers\/scripts`/);
+  assert.match(fallback, /`script_name`.*`id`.*immutable `id`.*`tag`.*`created_on`.*`modified_on`/);
+});
+
 test("toolchain cleanup and replay use the reviewed identities without dispatching a durable archive", () => {
   const operator = source("docs/operator-evidence-capture.md");
   const workflow = source(".github/workflows/archive-hosted-evidence.yml");
@@ -359,6 +389,7 @@ test("sensitive release and teardown inputs never enter shell history or linger 
     "STAGING_TEARDOWN_CF_R2_TOKEN",
     "STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN",
     "STAGING_TEARDOWN_CF_OBSERVATION_TOKEN",
+    "STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN",
     "STAGING_TEARDOWN_RUNNER_APP_PRIVATE_KEY"
   ]) {
     assert.match(operator, new RegExp(`\\n  ${name}\\n`));

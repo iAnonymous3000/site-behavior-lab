@@ -401,35 +401,89 @@ async function captureStoppedWorkerBuilds({ clients, rawName, accountId, logical
   );
 }
 
+function unnumberedWorkerRows(response, label) {
+  exactKeys(response.value, ["success", "errors", "messages", "result"], label);
+  requireValue(
+    Array.isArray(response.value.messages) && response.value.messages.length === 0,
+    `${label} must contain no provider notices`
+  );
+  return selectedArray(response, label);
+}
+
+async function captureWorkerIdentities(client, accountId, rawName) {
+  const basePath = cloudflarePath("client", "v4", "accounts", accountId, "workers", "scripts-search");
+  const label = "complete immutable Worker identity inventory";
+  const name = (page) => rawName("cloudflare", "workers", `identity-${page}`);
+  const perPage = 100;
+  const firstResponse = await client.request({
+    path: queryPath(basePath, [["per_page", String(perPage)], ["page", "1"]]),
+    label: `${label} page 1`,
+    rawName: name(1)
+  });
+  function parseItem(item, itemLabel) {
+    requireValue(isRecord(item), `${itemLabel} must be an object`);
+    providerIdentity(item.id, `${itemLabel}.id`);
+    providerIdentity(item.script_name, `${itemLabel}.script_name`);
+    stagingTeardownProviderTimestamp(item.created_on, `${itemLabel}.created_on`);
+    stagingTeardownProviderTimestamp(item.modified_on, `${itemLabel}.modified_on`);
+    return item;
+  }
+  if (isRecord(firstResponse.value) && Object.hasOwn(firstResponse.value, "result_info")) {
+    const identities = await listStrictNumberedPages({
+      client, basePath, label, rawName: name, firstResponse, parseItem, perPage,
+      identity: (item) => item.id,
+      maxPages: STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
+      maxItems: WORKER_SEARCH_MAX_COUNT
+    });
+    return { identities, numbered: true };
+  }
+
+  // Search can honor the page limit without returning totals. Even a short
+  // page needs independent confirmation from the unfiltered script list.
+  const rows = unnumberedWorkerRows(firstResponse, label);
+  requireValue(
+    rows.length < perPage,
+    `${label} must return a short first page without pagination metadata`
+  );
+  const identities = rows.map((item, index) => parseItem(item, `${label} page 1 item ${index}`));
+  requireValue(
+    new Set(identities.map((item) => item.id)).size === identities.length &&
+      new Set(identities.map((item) => item.script_name)).size === identities.length,
+    `${label} returned a repeated identity or script name`
+  );
+  return { identities, numbered: false };
+}
+
+function selectWorkerScripts(response, label, { identities, numbered }) {
+  if (numbered) return selectedArray(response, label);
+  const scripts = unnumberedWorkerRows(response, label);
+  const remaining = new Map(identities.map((item) => [item.script_name, item]));
+  requireValue(scripts.length === remaining.size, `Worker inventories disagree on count in ${label}`);
+  for (const script of scripts) {
+    const identity = isRecord(script) && remaining.get(script.id);
+    requireValue(
+      identity && script.tag === identity.id && script.created_on === identity.created_on &&
+        script.modified_on === identity.modified_on,
+      `Worker inventories disagree on name, immutable identity or timestamps in ${label}`
+    );
+    remaining.delete(script.id);
+  }
+  return scripts;
+}
+
 async function captureWorkers({ clients, rawName, manifest }) {
   const cf = manifest.cloudflare;
   const workerNames = cf.workers.map((worker) => worker.scriptName);
-  const identities = await listStrictNumberedPages({
-    client: clients.observation,
-    basePath: cloudflarePath(
-      "client", "v4", "accounts", cf.accountId, "workers", "scripts-search"
-    ),
-    label: "complete immutable Worker identity inventory",
-    rawName: (page) => rawName("cloudflare", "workers", `identity-${page}`),
-    parseItem(item, label) {
-      requireValue(isRecord(item), `${label} must be an object`);
-      providerIdentity(item.id, `${label}.id`);
-      providerIdentity(item.script_name, `${label}.script_name`);
-      stagingTeardownProviderTimestamp(item.created_on, `${label}.created_on`);
-      stagingTeardownProviderTimestamp(item.modified_on, `${label}.modified_on`);
-      return item;
-    },
-    identity: (item) => item.id,
-    perPage: 100,
-    maxPages: STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
-    maxItems: WORKER_SEARCH_MAX_COUNT
-  });
+  const inventory = await captureWorkerIdentities(clients.observation, cf.accountId, rawName);
+  const { identities } = inventory;
   const scriptListResponse = await clients.observation.request({
     path: cloudflarePath("client", "v4", "accounts", cf.accountId, "workers", "scripts"),
     label: "complete Worker script inventory",
     rawName: rawName("cloudflare", "workers", "scripts")
   });
-  const scripts = selectedArray(scriptListResponse, "complete Worker script inventory");
+  const scripts = selectWorkerScripts(
+    scriptListResponse, "complete Worker script inventory", inventory
+  );
   requireValue(
     scripts.length <= WORKER_SCRIPT_MAX_COUNT,
     "complete Worker script inventory exceeds the bounded item limit"
@@ -510,6 +564,10 @@ async function captureWorkers({ clients, rawName, manifest }) {
     }
 
     const identity = identityMatches[0];
+    requireValue(
+      !Object.hasOwn(scriptMatches[0], "tag") || scriptMatches[0].tag === identity.id,
+      `${logicalName} Worker script tag disagrees with the immutable identity`
+    );
     const initialStoppedBuilds = await captureStoppedWorkerBuilds({
       clients,
       rawName,
@@ -539,9 +597,10 @@ async function captureWorkers({ clients, rawName, manifest }) {
       label: `${logicalName} sealed Worker script inventory`,
       rawName: rawName("cloudflare", logicalName, "sealed-scripts")
     });
-    const sealedScripts = selectedArray(
+    const sealedScripts = selectWorkerScripts(
       sealedScriptListResponse,
-      `${logicalName} sealed Worker script inventory`
+      `${logicalName} sealed Worker script inventory`,
+      inventory
     );
     requireValue(
       sealedScripts.length <= WORKER_SCRIPT_MAX_COUNT,
@@ -555,6 +614,10 @@ async function captureWorkers({ clients, rawName, manifest }) {
       `${logicalName} sealed Worker script inventory is not exact`
     );
     const script = sealedScriptMatches[0];
+    requireValue(
+      !Object.hasOwn(script, "tag") || script.tag === identity.id,
+      `${logicalName} sealed Worker script tag disagrees with the immutable identity`
+    );
     const bindings = settings.bindings ?? [];
     requireValue(
       Array.isArray(bindings) && bindings.every((binding) =>

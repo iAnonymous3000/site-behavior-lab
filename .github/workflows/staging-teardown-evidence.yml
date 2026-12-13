@@ -103,6 +103,7 @@ jobs:
           STAGING_TEARDOWN_CF_DNS_TOKEN: ${{ secrets.STAGING_TEARDOWN_CF_DNS_TOKEN }}
           STAGING_TEARDOWN_CF_R2_TOKEN: ${{ secrets.STAGING_TEARDOWN_CF_R2_TOKEN }}
           STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN: ${{ secrets.STAGING_TEARDOWN_CF_TOKEN_ADMIN_TOKEN }}
+          STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN: ${{ secrets.STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN }}
           STAGING_TEARDOWN_CF_OBSERVATION_TOKEN: ${{ secrets.STAGING_TEARDOWN_CF_OBSERVATION_TOKEN }}
           # The capture code signs a bounded App JWT and refreshes the exact
           # repository-only installation token before expiry. Only a sealed
