@@ -58,8 +58,11 @@ test("one local lookup filters loaded v3 pages without sending a pasted site to 
   assert.doesNotMatch(first, /Filter domain|shop\.example/);
   const more = view.findElement((tag, props) => tag === "button" && String(props.children).startsWith("Load more reports"));
   (more.onClick as () => void)();
-  const second = await view.waitFor((html) => html.includes("www.gov.uk"), "exact v3 result");
-  assert.ok(second.includes(`matches=1 more=false shortcut=/lab/v3/reports/${exact.reportId}.json`));
+  const second = await view.waitFor((html) => html.includes("matches=1 more=false"), "completed directory lookup");
+  const expectedHref = `/lab/v3/reports/${exact.reportId}.json`;
+  const result = view.findElement((tag, props) => tag === "a" && props.children === exact.canonicalDomain);
+  assert.equal(result.href, expectedHref);
+  assert.ok(second.includes(`matches=1 more=false shortcut=${expectedHref}`));
   assert.match(second, /Open report JSON/);
   assert.doesNotMatch(second, /Visit history|shop\.example/);
   directory.query = "";
