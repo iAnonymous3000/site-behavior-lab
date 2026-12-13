@@ -1134,7 +1134,7 @@ function selectedCloudflareArray(response, label) {
 
 // A continuation or warning on these endpoints cannot prove absence. An
 // attachment list can include page metadata even when the list is empty.
-function completeWorkerList(response, label, mode) {
+function checkedInventoryEnvelope(response, label, mode) {
   const rows = selectedCloudflareArray(response, label);
   const body = response.value;
   const fields = ["success", "errors", "result"];
@@ -1886,7 +1886,7 @@ export function createCloudflareStagingTeardownAdapter({
       label: `${logicalName} complete Worker script list`,
       rawName: rawName("cloudflare", logicalName, `${phase}-scripts`)
     });
-    const scripts = completeWorkerList(
+    const scripts = checkedInventoryEnvelope(
       scriptsResponse,
       `${logicalName} complete Worker script list`,
       "scripts"
@@ -2180,7 +2180,7 @@ export function createCloudflareStagingTeardownAdapter({
         `${logicalName} Worker Builds ${surface.name}s`,
         rawName("cloudflare", logicalName, `${phase}-build-${surface.name}`)
       );
-      const rawAttachments = completeWorkerList(
+      const rawAttachments = checkedInventoryEnvelope(
         response,
         `${logicalName} Worker Builds ${surface.name}s`,
         "attachment"
@@ -2349,7 +2349,7 @@ export function createCloudflareStagingTeardownAdapter({
         label: `${logicalName} immutable Worker identity`,
         rawName: rawName("cloudflare", logicalName, `${observationPhase}-worker-identity`)
       });
-      const identityMatches = completeWorkerList(
+      const identityMatches = checkedInventoryEnvelope(
         identityResponse,
         `${logicalName} immutable Worker identity`,
         "identity"
@@ -3660,7 +3660,7 @@ export function createCloudflareStagingTeardownAdapter({
       label: "account Worker inventory for R2 writer proof",
       rawName: rawName("cloudflare", "r2-external-writers", `${phase}-worker-list`)
     });
-    const scripts = completeWorkerList(response, "account Worker inventory for R2 writer proof", "scripts");
+    const scripts = checkedInventoryEnvelope(response, "account Worker inventory for R2 writer proof", "scripts");
     requireValue(
       scripts.length <= workerMax,
       `account Worker inventory exceeds the ${workerMax}-script proof bound`
@@ -3868,17 +3868,25 @@ export function createCloudflareStagingTeardownAdapter({
     const limit = 50;
     const basePath = cloudflarePath("client", "v4", "accounts", cf.accountId, "slurper", "jobs");
     const jobs = [];
+    let bareArray;
     let complete = false;
     for (let page = 0; page < STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES; page += 1) {
+      const label = `Super Slurper R2 job inventory page ${page + 1}`;
       const response = await clients.r2Configuration.request({
         path: queryPath(basePath, [["limit", String(limit)], ["offset", String(page * limit)]]),
-        label: `Super Slurper R2 job inventory page ${page + 1}`,
+        label,
         rawName: rawName("cloudflare", "r2-external-writers", `${phase}-slurper-jobs-${page + 1}`)
       });
-      const pageJobs = selectedCloudflareArray(
-        response,
-        `Super Slurper R2 job inventory page ${page + 1}`
+      // The jobs endpoint can return the page itself, including [] for no
+      // jobs. Keep this exception local to the bounded HTTP 200 list request.
+      if (page === 0) bareArray = Array.isArray(response.value);
+      requireValue(
+        Array.isArray(response.value) === bareArray,
+        `${label} changed response format during pagination`
       );
+      const pageJobs = bareArray
+        ? response.value
+        : checkedInventoryEnvelope(response, label, "slurper");
       requireValue(pageJobs.length <= limit, "Super Slurper returned more jobs than the requested limit");
       jobs.push(...pageJobs);
       if (pageJobs.length < limit) {

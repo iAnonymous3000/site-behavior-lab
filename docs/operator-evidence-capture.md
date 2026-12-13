@@ -797,7 +797,8 @@ Configure these protected environment secrets:
   Do not grant certificate writes for scanner staging. Only a separate
   durable run with a sealed dedicated watch pack requires
   **SSL and Certificates Write**.
-- `STAGING_TEARDOWN_CF_R2_TOKEN`, restricted to the exact account with
+- `STAGING_TEARDOWN_CF_R2_TOKEN`, an **account-owned API token** restricted
+  to the exact account with
   **Workers R2 Storage Write**. This authority performs only the reviewed
   bucket/object/configuration reads and exact object/bucket deletes. Cloudflare
   does not offer a bucket-name-scoped authority for every endpoint used here,
@@ -897,16 +898,16 @@ constants. An object key with a
 `.` or `..` path segment is refused before inventory; other reserved and
 Unicode bytes are percent-encoded while key slashes remain literal.
 
-The Super Slurper inventory is a deliberate permission boundary. The adapter
-uses the R2 authority to exhaustively GET the bounded
-`/accounts/{account}/slurper/jobs` surface and refuses an active job whose R2
-source or target is either staging bucket. This repository does not claim that
-Cloudflare exposes a separately named, independently demonstrated read-only
-Super Slurper permission. Before provisioning, verify privately which current
-Cloudflare capability authorizes that GET for the exact-account R2 token. A
-403, incomplete list, or pressure to add an unrelated broad permission leaves
-the ceremony blocked; never skip this inventory or silently move it to a
-super-token.
+Before provisioning, verify that the account-owned **Workers R2 Storage
+Write** token passes both the account token verification endpoint and the
+[Super Slurper job inventory](https://developers.cloudflare.com/api/r2/super-slurper/jobs/methods/list/).
+Use `GET /accounts/{account}/slurper/jobs?limit=50&offset=0` and increment
+the offset by 50 until a short page proves completion. This endpoint can
+return a bare array, including `[]` for no jobs, or a success envelope with
+an array in `result`. The format must stay consistent across pages. A 403,
+incomplete inventory, or running or paused job with either staging bucket
+as its R2 source or target blocks provisioning. Do not add unrelated
+permissions or substitute a different authority.
 
 The provider proof enumerates account-owned API tokens, active deployed Worker
 versions and their direct R2 bindings, Pipeline R2 sinks, Super Slurper jobs,

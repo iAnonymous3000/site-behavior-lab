@@ -2147,6 +2147,34 @@ test("recently expired canonical credentials remain visible and are revoked", as
   );
 });
 
+test("Super Slurper accepts a bare empty list or complete success envelope and rejects ambiguous pages", async () => {
+  const complete = { success: true, errors: [], result: [] };
+  for (const [name, body, accepted] of [
+    ["bare", [], true],
+    ["wrapped", complete, true],
+    ["wrapped with messages", { ...complete, messages: [] }, true],
+    ["missing errors", { success: true, result: [] }, false],
+    ["missing result", { success: true, errors: [] }, false],
+    ["malformed result", { ...complete, result: {} }, false],
+    ["failure", { ...complete, success: false }, false],
+    ["provider error", { ...complete, errors: [{ code: 1000 }] }, false],
+    ["notice", { ...complete, messages: [{ message: "partial" }] }, false],
+    ["cursor", { ...complete, cursor: "next" }, false],
+    ["more results", { ...complete, result_info: { total_count: 1 } }, false]
+  ]) {
+    const target = targetManifest();
+    const provider = fixtureProvider(target);
+    provider.state.slurperResponse = () => body;
+    const observation = cloudflareFixtureAdapter(target, provider)
+      .observe(target.cloudflare.buckets[0].logicalName, { phase: "before" });
+    if (accepted) assert.equal((await observation).state, "present", name);
+    else await assert.rejects(observation, /Super Slurper/, name);
+    const requests = provider.calls.filter(({ url }) => new URL(url).pathname.endsWith("/slurper/jobs"));
+    assert.deepEqual(requests.map(({ url }) => new URL(url).search), ["?limit=50&offset=0"], name);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), name);
+  }
+});
+
 test("account-wide R2 writer inventory refuses every live writer before mutation", async () => {
   const cases = [
     {
@@ -2197,9 +2225,18 @@ test("account-wide R2 writer inventory refuses every live writer before mutation
       }
     })),
     {
-      name: "offset-page running Super Slurper target",
+      name: "Super Slurper switched from bare jobs to an empty envelope",
+      expected: /changed response format during pagination/,
+      mutate(state) {
+        state.slurperJobs.push(...harmlessSlurperJobs(50));
+        state.slurperResponse = (jobs) => jobs.length ? jobs : { success: true, errors: [], result: [] };
+      }
+    },
+    {
+      name: "bare offset-page running Super Slurper target",
       expected: /active Super Slurper job has a reviewed staging R2 source or target/,
       mutate(state, target) {
+        state.slurperResponse = (jobs) => jobs;
         state.slurperJobs.push(
           ...harmlessSlurperJobs(50),
           {
@@ -5062,6 +5099,7 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     ),
     pipelineSinks: [],
     slurperJobs: [],
+    slurperResponse: (jobs) => ({ success: true, errors: [], result: jobs }),
     additionalAccountTokens: [],
     permissionGroups: r2WriterPermissionGroups(),
     workerGraphs: new Map(target.cloudflare.workers.flatMap((entry) =>
@@ -5454,7 +5492,7 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     if (method === "GET" && pathname.endsWith("/slurper/jobs")) {
       assert.equal(url.searchParams.get("limit"), "50");
       const offset = Number(url.searchParams.get("offset"));
-      return cf(structuredClone(state.slurperJobs.slice(offset, offset + 50)));
+      return Response.json(state.slurperResponse(state.slurperJobs.slice(offset, offset + 50)));
     }
     if (method === "GET" && pathname.endsWith("/tokens/verify")) {
       return cf({ id: state.r2OperatorToken.id, status: state.r2OperatorToken.status });
