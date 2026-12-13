@@ -2903,6 +2903,26 @@ test("Worker Builds attachments or denied deploy-hook reads stop initial and imm
   }
 });
 
+test("the scanner accepts Cloudflare's empty deploy-hook list without pagination metadata", async () => {
+  const target = targetManifest();
+  const worker = target.cloudflare.workers[0];
+  const provider = fixtureProvider(target);
+  let hookReads = 0;
+  const adapter = cloudflareFixtureAdapter(target, {
+    async fetch(input, init) {
+      const response = await provider.fetch(input, init);
+      if (!new URL(input).pathname.endsWith("/deploy_hooks")) return response;
+      hookReads++;
+      const body = await fixtureResponseJson(response);
+      assert.deepEqual(body.result, []);
+      return Response.json({ success: true, errors: [], messages: [], result: [] });
+    }
+  });
+  assert.equal((await adapter.observe(worker.logicalName, { phase: "before" })).state, "present");
+  assert.equal(hookReads, 1);
+  assert.ok(provider.calls.every(({ method }) => method === "GET"));
+});
+
 test("incomplete Worker inventories cannot authorize deletion even when the first page appears empty", async () => {
   for (const endpoint of ["deploy_hooks", "triggers", "scripts-search", "scripts"]) {
     for (const timing of ["initial", "pre-delete"]) {
@@ -2921,7 +2941,7 @@ test("incomplete Worker inventories cannot authorize deletion even when the firs
           async fetch(input, init) {
             const response = await provider.fetch(input, init);
             if (!intercept || !new URL(input).pathname.endsWith("/" + endpoint)) return response;
-            const body = await response.json();
+            const body = await fixtureResponseJson(response);
             mutate(body);
             return Response.json(body);
           }
