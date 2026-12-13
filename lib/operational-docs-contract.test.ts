@@ -254,7 +254,11 @@ test("the staging guide isolates deploy-hook access from both read-only observer
   }
   const hooks = policy("STAGING_TEARDOWN_CF_DEPLOY_HOOKS_TOKEN").replace(/\s+/g, " ");
   assert.match(hooks, /short-lived .*user-scoped API token.*exact account with only \*\*Workers CI Write\*\*/);
-  assert.ok(hooks.includes("https://developers.cloudflare.com/api/builds/deploy-hooks/methods/list/"));
+  const hookLinks = hooks.matchAll(/\[List deploy hooks\]\(([^)]*)\)/g);
+  assert.deepEqual(
+    Array.from(hookLinks, (link) => link[1]),
+    ["https://developers.cloudflare.com/api/builds/deploy-hooks/methods/list/"]
+  );
   assert.ok(hooks.includes("only `GET /accounts/{account_id}/builds/workers/{script_name}/deploy_hooks`"));
   assert.match(hooks, /Never use this credential for a write or for local target capture/);
   assert.match(operator, /deploy-hook client has a separate budget of four GETs/);
