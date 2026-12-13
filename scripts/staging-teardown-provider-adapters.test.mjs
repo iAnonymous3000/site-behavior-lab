@@ -807,17 +807,13 @@ test("GET-only capture reproduces the exact canonical target across every pagina
   const r2BucketCalls = provider.calls.filter((call) =>
     new URL(call.url).pathname.includes("/r2/buckets")
   );
-  assert.ok(r2BucketCalls.length >= 1);
-  const jurisdictionListCalls = r2BucketCalls.filter((call) =>
-    new URL(call.url).pathname.endsWith("/r2/buckets")
-  );
-  assert.deepEqual(
-    jurisdictionListCalls.map((call) => call.headers["cf-r2-jurisdiction"]).sort(),
-    ["default", "eu", "fedramp"]
+  assert.equal(
+    r2BucketCalls.filter((call) => new URL(call.url).pathname.endsWith("/r2/buckets")).length,
+    1,
+    "both targets must share a single default inventory during capture"
   );
   assert.ok(r2BucketCalls.every((call) =>
-    new URL(call.url).pathname.endsWith("/r2/buckets") ||
-      call.headers["cf-r2-jurisdiction"] === "default"
+    call.headers["cf-r2-jurisdiction"] === "default"
   ));
   assert.match(captured.manifest.cloudflare.workers[0].stoppedBuildsSha256, /^[0-9a-f]{64}$/);
   assert.match(
@@ -1076,14 +1072,14 @@ test("target capture request ceilings exactly cover every bounded endpoint and f
   assert.deepEqual(STAGING_TEARDOWN_TARGET_CAPTURE_REQUEST_LIMITS, {
     cloudflareCompute: 33,
     cloudflareDns: 15,
-    cloudflareR2: 22,
+    cloudflareR2: 14,
     cloudflareToken: 12,
     cloudflareObservation: 75,
     githubRunner: 10
   });
   assert.equal(
     STAGING_TEARDOWN_TARGET_CAPTURE_MAX_PROVIDER_MILLISECONDS,
-    167 * STAGING_TEARDOWN_PROVIDER_REQUEST_TIMEOUT_MS
+    159 * STAGING_TEARDOWN_PROVIDER_REQUEST_TIMEOUT_MS
   );
   assert.ok(STAGING_TEARDOWN_TARGET_CAPTURE_MAX_PROVIDER_MILLISECONDS < 60 * 60_000);
 });
@@ -1259,22 +1255,6 @@ test("capture accepts omitted R2 bucket defaults and refuses an undocumented obj
     }
     const { captured } = await captureFixtureTarget(target, provider);
     assert.deepEqual(captured.manifest, target);
-  }
-  {
-    const target = targetManifest();
-    const provider = fixtureProvider(target);
-    const bucketTarget = target.cloudflare.buckets[0];
-    provider.state.nonDefaultBuckets.eu.push({
-      name: bucketTarget.bucketName,
-      creation_date: bucketTarget.expectedCreationDate,
-      location: bucketTarget.expectedLocation,
-      storage_class: bucketTarget.expectedStorageClass
-    });
-    await assert.rejects(
-      captureFixtureTarget(target, provider),
-      /same-name bucket outside the default R2 jurisdiction/
-    );
-    assert.ok(provider.calls.every((call) => call.method === "GET"));
   }
   {
     const target = targetManifest();
@@ -1992,7 +1972,7 @@ test("every provider authority reserves enough requests for its worst-case post-
     cloudflareCompute: 202,
     cloudflareDns: 158,
     cloudflareR2: 224,
-    cloudflareR2Inventory: 48,
+    cloudflareR2Inventory: 16,
     cloudflareR2Configuration: 61,
     cloudflareTokenAdmin: 99,
     cloudflareEmailAndRouteObservation: 210,
@@ -2010,7 +1990,7 @@ test("every provider authority reserves enough requests for its worst-case post-
   assert.deepEqual(STAGING_TEARDOWN_PROVIDER_AUTHORITY_BUDGET_PROOF, {
     cloudflareComputeToken: 202,
     cloudflareDnsToken: 158,
-    cloudflareR2Token: 333,
+    cloudflareR2Token: 301,
     cloudflareTokenAdminToken: 99,
     cloudflareDeployHooksToken: 4,
     cloudflareObservationToken: 545,
@@ -2037,7 +2017,7 @@ test("every provider authority reserves enough requests for its worst-case post-
   const snapshots = cloudflare.requestBudgetSnapshot();
   assert.deepEqual(
     Object.fromEntries(Object.entries(snapshots).map(([name, snapshot]) => [name, snapshot.requestLimit])),
-    { compute: 202, dns: 158, r2: 333, tokenAdmin: 99, deployHooks: 4, observation: 545 }
+    { compute: 202, dns: 158, r2: 301, tokenAdmin: 99, deployHooks: 4, observation: 545 }
   );
   for (const snapshot of Object.values(snapshots)) {
     assert.equal(snapshot.requestCount, 0);
@@ -3539,86 +3519,122 @@ test("R2 removal rechecks the exact bucket creation identity before deleting obj
   );
 });
 
-test("R2 inventories enumerate every jurisdiction and refuse canonical non-default names", async () => {
-  for (const retainDefault of [false, true]) {
-    const target = targetManifest();
-    const bucketTarget = target.cloudflare.buckets[0];
-    const provider = fixtureProvider(target);
-    provider.state.nonDefaultBuckets.eu.push({
-      name: bucketTarget.bucketName,
-      creation_date: bucketTarget.expectedCreationDate,
-      location: bucketTarget.expectedLocation,
-      storage_class: bucketTarget.expectedStorageClass
-    });
-    if (!retainDefault) provider.state.buckets.delete(bucketTarget.bucketName);
-    await assert.rejects(
-      cloudflareFixtureAdapter(target, provider).observe(
-        bucketTarget.logicalName,
-        { phase: "before" }
-      ),
-      /canonical staging R2 bucket name exists in a non-default jurisdiction/
-    );
-    assert.equal(provider.calls.some((call) => call.method === "DELETE"), false);
-  }
-
+test("R2 capture seals the direct location when the default inventory omits optional metadata", async () => {
   const target = targetManifest();
-  const bucketTarget = target.cloudflare.buckets[0];
   const provider = fixtureProvider(target);
-  assert.equal(
-    (await cloudflareFixtureAdapter(target, provider).observe(
-      bucketTarget.logicalName,
-      { phase: "before" }
-    )).state,
-    "present"
-  );
-  const accountLists = provider.calls.filter((call) =>
-    new URL(call.url).pathname.endsWith("/r2/buckets")
-  );
-  assert.deepEqual(
-    accountLists.map((call) => call.headers["cf-r2-jurisdiction"]).sort(),
-    ["default", "eu", "fedramp"]
-  );
-  assert.ok(provider.calls.every((call) => {
-    const pathname = new URL(call.url).pathname;
-    if (
-      !pathname.includes("/r2/buckets/") &&
-      !pathname.includes("/event_notifications/r2/")
-    ) return true;
-    return call.headers["cf-r2-jurisdiction"] === "default";
-  }));
-
-  const failingTarget = targetManifest();
-  const failingProvider = fixtureProvider(failingTarget);
-  const failingBucket = failingTarget.cloudflare.buckets[0];
-  const failingAdapter = createCloudflareStagingTeardownAdapter({
-    manifest: failingTarget,
-    credentials: exactCredentials(),
-    sessionId: SESSION_ID,
-    persistRaw: async () => undefined,
-    apiBaseUrl: "https://api.cloudflare.test",
-    fetchImpl: async (input, init) => {
-      const url = input instanceof URL ? input : new URL(input);
-      if (
-        url.pathname.endsWith("/r2/buckets") &&
-        init.headers["cf-r2-jurisdiction"] === "eu"
-      ) {
-        return new Response(JSON.stringify({
-          success: false,
-          errors: [{ code: 1000, message: "jurisdiction inventory unavailable" }],
-          result: null
-        }), {
-          status: 403,
-          headers: { "content-type": "application/json" }
-        });
-      }
-      return failingProvider.fetch(input, init);
-    }
+  const sparseList = (fetch) => async (input, init) => {
+    const response = await fetch(input, init);
+    if (!new URL(input).pathname.endsWith("/r2/buckets")) return response;
+    const body = await fixtureResponseJson(response);
+    body.result.buckets = body.result.buckets.map(({ name, creation_date }) => ({ name, creation_date }));
+    return Response.json(body);
+  };
+  const { captured } = await captureFixtureTarget(target, {
+    captureFetch: sparseList(provider.captureFetch)
   });
-  await assert.rejects(
-    failingAdapter.observe(failingBucket.logicalName, { phase: "before" }),
-    /returned HTTP 403/
-  );
-  assert.equal(failingProvider.calls.some((call) => call.method === "DELETE"), false);
+  assert.deepEqual(captured.manifest, target);
+  const adapter = cloudflareFixtureAdapter(target, { fetch: sparseList(provider.fetch) });
+  const bucket = target.cloudflare.buckets[0];
+  assert.equal((await adapter.observe(bucket.logicalName, { phase: "before" })).state, "present");
+});
+
+test("an unlisted R2 target requires an exact 10006 response in capture and both inventories", async () => {
+  const target = scannerOnlyTarget();
+  const watch = target.cloudflare.buckets[1];
+  const path = `/client/v4/accounts/${ACCOUNT}/r2/buckets/${watch.bucketName}`;
+  for (const mode of ["absent", "wrong 404", "present"]) {
+    const provider = fixtureProvider(target);
+    const direct = (fetch) => async (input, init) => {
+      const response = await fetch(input, init);
+      if (new URL(input).pathname !== path || mode === "absent") return response;
+      if (mode === "wrong 404") {
+        return Response.json({
+          success: false, errors: [{ code: 10007, message: "Not found" }], result: null
+        }, { status: 404 });
+      }
+      return Response.json({
+        success: true, errors: [],
+        result: { name: watch.bucketName, creation_date: "2026-08-01T00:01:00.000Z" }
+      });
+    };
+    const capture = captureFixtureTarget(target, { captureFetch: direct(provider.captureFetch) });
+    const adapter = cloudflareFixtureAdapter(target, { fetch: direct(provider.fetch) });
+    const refusal = /10006|absen|unlisted|disagree|returned HTTP 200/i;
+    if (mode === "absent") assert.deepEqual((await capture).captured.manifest, target);
+    else await assert.rejects(capture, refusal, mode);
+    for (const phase of ["before", "after"]) {
+      const observed = adapter.observe(watch.logicalName, { phase });
+      if (mode === "absent") assert.equal((await observed).state, "absent");
+      else await assert.rejects(observed, refusal, mode);
+    }
+    assert.equal(provider.calls.filter(({ url }) => new URL(url).pathname === path).length, 3, mode);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), mode);
+  }
+});
+
+test("capture and removal refuse denied or inconsistent default R2 identity before any deletion", async () => {
+  for (const [fault, pattern] of [
+    ["denied", /returned HTTP 403/],
+    ["denied next page", /returned HTTP 403/],
+    ["wrong inventory jurisdiction", /jurisdiction/],
+    ["wrong direct jurisdiction", /R2 bucket identity|jurisdiction/],
+    ["conflicting list location", /R2 bucket identity|location|disagree/],
+    ["repeated bucket", /repeated|duplicate/]
+  ]) {
+    const target = targetManifest();
+    const bucket = target.cloudflare.buckets[0];
+    const provider = fixtureProvider(target);
+    const list = `/client/v4/accounts/${ACCOUNT}/r2/buckets`;
+    const path = fault === "wrong direct jurisdiction" ? `${list}/${bucket.bucketName}` : list;
+    let injectFault = false;
+    const withFault = (fetch) => async (input, init) => {
+      const response = await fetch(input, init);
+      const url = new URL(input);
+      if (!injectFault || url.pathname !== path) return response;
+      if (fault === "denied next page" && !url.searchParams.has("cursor")) {
+        const body = await fixtureResponseJson(response);
+        body.result_info.cursor = "remaining-buckets";
+        return Response.json(body);
+      }
+      if (fault === "denied" || fault === "denied next page") {
+        return Response.json({
+          success: false,
+          errors: [{ code: 10003, message: "Access Denied" }],
+          result: null
+        }, { status: 403 });
+      }
+      const body = await fixtureResponseJson(response);
+      if (fault === "repeated bucket") {
+        body.result.buckets.push(body.result.buckets[0]);
+      } else if (fault === "conflicting list location") {
+        body.result.buckets[0].location = "wnam";
+      } else if (path === list) {
+        body.result.buckets[0].jurisdiction = "eu";
+      } else {
+        body.result.jurisdiction = "fedramp";
+      }
+      return Response.json(body);
+    };
+
+    // A valid initial inventory must never mask a failure on the fresh removal check.
+    const adapter = cloudflareFixtureAdapter(target, { fetch: withFault(provider.fetch) });
+    const before = await adapter.observe(bucket.logicalName, { phase: "before" });
+    assert.equal(before.state, "present");
+    injectFault = true;
+    await assert.rejects(
+      captureFixtureTarget(target, { captureFetch: withFault(provider.captureFetch) }),
+      pattern,
+      fault
+    );
+    await assert.rejects(
+      cloudflareFixtureAdapter(target, { fetch: withFault(provider.fetch) })
+        .observe(bucket.logicalName, { phase: "before" }),
+      pattern,
+      fault
+    );
+    await assert.rejects(adapter.remove(bucket.logicalName, before.externalIds), pattern, fault);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
+  }
 });
 
 test("R2 bucket configuration inventory refuses every unreviewed delete cascade before mutation", async () => {
@@ -4861,7 +4877,7 @@ test("a scriptless Durable Object namespace is ambiguous and refuses absent-Work
   assert.equal(provider.calls.some((call) => call.method === "DELETE"), false);
 });
 
-async function checkHostedCapture({ githubSha, runnerPresent, registration, expectedTokenScope }) {
+function scannerOnlyTarget(runnerPresent = false) {
   const target = targetManifest();
   const absent = stagingTeardownTargetManifestTemplate({
     stagingSourceCommit: COMMIT, accountId: ACCOUNT, zoneId: ZONE
@@ -4870,6 +4886,11 @@ async function checkHostedCapture({ githubSha, runnerPresent, registration, expe
     target.cloudflare[family][1] = absent.cloudflare[family][1];
   }
   if (!runnerPresent) target.github = absent.github;
+  return target;
+}
+
+async function checkHostedCapture({ githubSha, runnerPresent, registration, expectedTokenScope }) {
+  const target = scannerOnlyTarget(runnerPresent);
   const provider = fixtureProvider(target);
   const credentials = exactCredentials();
   delete credentials.githubRunnerAdminToken;
@@ -5053,16 +5074,11 @@ test("the exact composite adapter tears down all twelve resources with bounded p
   const bucketInventoryCalls = provider.calls.filter((call) =>
     new URL(call.url).pathname.endsWith("/r2/buckets")
   );
-  assert.equal(bucketInventoryCalls.length, 12);
-  for (const jurisdiction of ["default", "eu", "fedramp"]) {
-    assert.equal(
-      bucketInventoryCalls.filter((call) =>
-        call.headers["cf-r2-jurisdiction"] === jurisdiction
-      ).length,
-      4,
-      `${jurisdiction} must be inventoried once before, twice at remove-check, and once after`
-    );
-  }
+  assert.deepEqual(
+    bucketInventoryCalls.map((call) => call.headers["cf-r2-jurisdiction"]),
+    ["default", "default", "default", "default"],
+    "inventory the default jurisdiction once before, twice at remove-check and once after"
+  );
 
   const receipt = buildStagingTeardownEvidence({
     sourceBytes: Buffer.from(serializeCanonicalEvidence({
@@ -5269,7 +5285,6 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
       }]];
     })),
     containerInstanceNextTokenOverride: null,
-    nonDefaultBuckets: { eu: [], fedramp: [] },
     buckets: new Map(target.cloudflare.buckets.flatMap((entry) =>
       entry.expectedPresent
         ? [[entry.bucketName, {
@@ -5414,12 +5429,6 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     calls.push({ url: url.href, method, headers: { ...init.headers } });
     if (capture) assert.equal(method, "GET");
     assert.equal(init.headers.authorization, `Bearer ${expectedToken(url.pathname, url.host, method, capture)}`);
-    if (url.pathname.includes("/r2/buckets")) {
-      assert.ok(
-        ["default", "eu", "fedramp"].includes(init.headers["cf-r2-jurisdiction"]),
-        "every R2 bucket request must select one documented jurisdiction explicitly"
-      );
-    }
 
     if (url.host === "api.github.test") {
       if (method === "DELETE") {
@@ -5447,18 +5456,15 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
       pathname.includes("/r2/buckets") ||
       pathname.includes("/event_notifications/r2/")
     ) {
-      const jurisdiction = init.headers["cf-r2-jurisdiction"];
-      if (pathname.endsWith("/r2/buckets")) {
-        assert.ok(
-          ["default", "eu", "fedramp"].includes(jurisdiction),
-          "complete account R2 inventories must select an explicit jurisdiction"
-        );
-      } else {
-        assert.equal(
-          jurisdiction,
-          "default",
-          "every target-scoped R2 request must remain in the sealed default jurisdiction"
-        );
+      assert.equal(init.headers["cf-r2-jurisdiction"], "default");
+      const account = `/client/v4/accounts/${ACCOUNT}`;
+      const list = `${account}/r2/buckets`;
+      if (pathname !== list) {
+        assert.ok(target.cloudflare.buckets.some(({ bucketName }) =>
+          pathname === `${list}/${bucketName}` ||
+          pathname.startsWith(`${list}/${bucketName}/`) ||
+          pathname === `${account}/event_notifications/r2/${bucketName}/configuration`
+        ), "every targeted R2 request must use the sealed account and bucket name");
       }
     }
     if (
@@ -5977,13 +5983,9 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     }
     if (method === "GET" && pathname.endsWith("/r2/buckets")) {
       assert.equal(url.searchParams.get("per_page"), "1000");
-      const jurisdiction = init.headers["cf-r2-jurisdiction"];
-      const jurisdictionBuckets = jurisdiction === "default"
-        ? [...state.buckets.values()]
-        : state.nonDefaultBuckets[jurisdiction];
-      const buckets = jurisdictionBuckets.map((bucket) => ({
+      const buckets = [...state.buckets.values()].map((bucket) => ({
         creation_date: bucket.creation_date,
-        jurisdiction,
+        jurisdiction: bucket.jurisdiction,
         location: bucket.location,
         name: bucket.name,
         storage_class: bucket.storage_class
@@ -6000,7 +6002,7 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
         return cf({});
       }
       const bucket = state.buckets.get(bucketName);
-      return bucket === undefined ? cf(null, undefined, 404) : cf({
+      return bucket === undefined ? cfError(10006, "The specified bucket does not exist.") : cf({
         name: bucket.name,
         creation_date: bucket.creation_date,
         jurisdiction: bucket.jurisdiction,

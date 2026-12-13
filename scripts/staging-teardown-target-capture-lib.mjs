@@ -8,8 +8,11 @@ import {
 import {
   STAGING_TEARDOWN_DNS_RECORD_MAX_COUNT,
   STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
+  STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES,
   STAGING_TEARDOWN_R2_OBJECT_KEY_MAX_COUNT,
   STAGING_TEARDOWN_RUNNER_LABELS,
+  listStagingR2Buckets,
+  readStagingR2Bucket,
   stagingTeardownTargetManifestTemplate,
   validateStagingTeardownTargetManifest
 } from "./staging-teardown-provider-adapters.mjs";
@@ -29,7 +32,6 @@ import {
   normalizeStagingTeardownWorkerVersionSettings,
   projectStagingTeardownCertificatePack,
   projectStagingTeardownDnsRecord,
-  projectStagingTeardownR2Bucket,
   projectStagingTeardownR2Object,
   projectStagingTeardownStoppedWorkerBuild,
   projectStagingTeardownWorkerDomain,
@@ -60,10 +62,8 @@ const CONTAINER_INSTANCE_MAX_PAGES = 2;
 const CERTIFICATE_PACK_MAX_COUNT = 200;
 const TARGET_COUNT = 2;
 const DNS_RECORD_PAGE_SIZE = 100;
-const R2_BUCKET_LIST_MAX_PAGES = 4;
 const R2_OBJECT_LIST_MAX_PAGES = 2;
 const R2_TARGET_JURISDICTION = "default";
-const R2_JURISDICTIONS = Object.freeze(["default", "eu", "fedramp"]);
 const TOKEN_LIST_PAGE_SIZE = 50;
 const TOKEN_LIST_MAX_COUNT = 500;
 
@@ -84,7 +84,7 @@ const CAPTURE_REQUEST_LIMITS = Object.freeze({
     TARGET_COUNT + // global ceiling 20 fits one 100-record page for each queried hostname
     1, // only the watch custom domain can own a dedicated certificate
   cloudflareR2:
-    (R2_JURISDICTIONS.length * R2_BUCKET_LIST_MAX_PAGES) +
+    STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES +
     (TARGET_COUNT * (1 + 1 + 1 + R2_OBJECT_LIST_MAX_PAGES)),
   cloudflareToken:
     Math.ceil(TOKEN_LIST_MAX_COUNT / TOKEN_LIST_PAGE_SIZE) + TARGET_COUNT,
@@ -1357,97 +1357,23 @@ async function captureContainers({ clients, rawName, manifest }) {
   }
 }
 
-async function listAccountBuckets({ clients, rawName, manifest }) {
-  const cf = manifest.cloudflare;
-  const all = [];
-  for (const jurisdiction of R2_JURISDICTIONS) {
-    const buckets = await listCloudflareCursorPages({
-      client: clients.r2,
-      basePath: cloudflarePath("client", "v4", "accounts", cf.accountId, "r2", "buckets"),
-      label: `complete account R2 bucket inventory (${jurisdiction})`,
-      rawName: (page) => rawName(
-        "cloudflare",
-        "r2",
-        `buckets-${jurisdiction}-${page}`
-      ),
-      maxPages: R2_BUCKET_LIST_MAX_PAGES,
-      pageSize: 1_000,
-      requestOptions: { cloudflareR2Jurisdiction: jurisdiction },
-      extract(response, label) {
-        const result = responseResult(response, label);
-        const info = response.value?.result_info;
-        requireValue(
-          isRecord(result) && Array.isArray(result.buckets) && isRecord(info),
-          `${label} has an unsupported provider shape`
-        );
-        const nextCursor = info.cursor ?? null;
-        return {
-          items: result.buckets.map((bucket, index) => {
-            requireValue(isRecord(bucket), `${label} bucket ${index} must be an object`);
-            requireValue(
-              bucket.jurisdiction === undefined || bucket.jurisdiction === jurisdiction,
-              `${label} returned a bucket from the wrong jurisdiction`
-            );
-            return bucket.jurisdiction === undefined
-              ? { ...bucket, jurisdiction }
-              : bucket;
-          }),
-          nextCursor,
-          isTruncated: nextCursor !== null && nextCursor !== ""
-        };
-      }
-    });
-    all.push(...buckets);
-  }
-  return all;
-}
-
 async function captureBuckets({ clients, rawName, manifest }) {
   const cf = manifest.cloudflare;
-  const listedBuckets = await listAccountBuckets({ clients, rawName, manifest });
-  const identities = new Set();
-  const projectedBuckets = listedBuckets.map((bucket) => {
-    const projected = projectStagingTeardownR2Bucket(bucket);
-    const identity = `${projected.jurisdiction}\u0000${projected.name}`;
-    requireValue(
-      typeof projected.name === "string" && !identities.has(identity),
-      "R2 bucket inventory contains a repeated or invalid jurisdiction/name identity"
-    );
-    identities.add(identity);
-    return projected;
+  const inventory = await listStagingR2Buckets({
+    client: clients.r2,
+    accountId: cf.accountId,
+    rawName: (page) => rawName("cloudflare", "r2", `buckets-default-${page}`)
   });
   let totalObjects = 0;
   for (const target of cf.buckets) {
-    const nonDefaultMatches = projectedBuckets.filter((bucket) =>
-      bucket.name === target.bucketName && bucket.jurisdiction !== R2_TARGET_JURISDICTION
-    );
-    requireValue(
-      nonDefaultMatches.length === 0,
-      `${target.logicalName} has a same-name bucket outside the default R2 jurisdiction`
-    );
-    const matches = projectedBuckets.filter((bucket) =>
-      bucket.name === target.bucketName && bucket.jurisdiction === R2_TARGET_JURISDICTION
-    );
-    requireValue(
-      matches.length <= 1,
-      `${target.logicalName} matched more than one R2 bucket`
-    );
-    if (matches.length === 0) continue;
-    const listed = matches[0];
-    const exactResponse = await clients.r2.request({
-      cloudflareR2Jurisdiction: R2_TARGET_JURISDICTION,
-      path: cloudflarePath(
-        "client", "v4", "accounts", cf.accountId, "r2", "buckets", target.bucketName
-      ),
-      label: `${target.logicalName} exact R2 bucket identity`,
+    const exact = await readStagingR2Bucket({
+      client: clients.r2,
+      accountId: cf.accountId,
+      target,
+      inventory,
       rawName: rawName("cloudflare", target.logicalName, "bucket")
     });
-    const direct = responseResult(exactResponse, `${target.logicalName} exact R2 bucket identity`);
-    const exact = projectStagingTeardownR2Bucket(direct);
-    requireValue(
-      serializeCanonicalEvidence(exact) === serializeCanonicalEvidence(listed),
-      `${target.logicalName} R2 bucket identity changed during capture`
-    );
+    if (exact === null) continue;
 
     const lifecycleResponse = await clients.r2.request({
       cloudflareR2Jurisdiction: R2_TARGET_JURISDICTION,

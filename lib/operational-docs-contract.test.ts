@@ -363,9 +363,10 @@ test("sensitive release and teardown inputs never enter shell history or linger 
   assert.match(operator, /full dedicated Advanced Certificate pack[\s\S]{0,240}nested certificate's id/);
   assert.match(
     operator,
-    /explicitly lists `default`, `eu`, and `fedramp`[\s\S]{0,100}`cf-r2-jurisdiction`/
+    /Capture and teardown list only the default jurisdiction[\s\S]{0,120}`cf-r2-jurisdiction` to\s+`default`/
   );
-  assert.match(operator, /same-name nondefault bucket blocks the\s+ceremony/);
+  assert.match(operator, /A missing listing requires HTTP 404 with Cloudflare error\s+code `10006`/);
+  assert.match(operator, /immediately before each bucket removal/);
   assert.match(operator, /`jobs` must be absent or exactly `false`/);
   assert.doesNotMatch(operator, /`jobs` must be absent,/);
   assert.doesNotMatch(operator, /application must omit `jobs`/i);

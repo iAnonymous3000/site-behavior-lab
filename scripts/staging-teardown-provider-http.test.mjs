@@ -424,6 +424,31 @@ test("accepted JSON can register cleanup state before an authoritative raw-sink 
   assert.deepEqual(events, ["observe", "persist"]);
 });
 
+test("Cloudflare R2 requires explicit default scope on bucket and notification requests", async () => {
+  const bounded = client(async () => { throw new Error("must not fetch"); });
+  for (const [method, path] of [
+    ["GET", "/client/v4/accounts/a/r2/buckets?per_page=1000"],
+    ["GET", "/client/v4/accounts/a/r2/buckets/staging/lifecycle"],
+    ["GET", "/client/v4/accounts/a/event_notifications/r2/staging/configuration"],
+    ["DELETE", "/client/v4/accounts/a/r2/buckets/staging/objects/a/b"],
+    ["DELETE", "/client/v4/accounts/a/r2/buckets/staging"]
+  ]) {
+    for (const jurisdiction of [undefined, "eu", "fedramp"]) {
+      await assert.rejects(
+        bounded.request({
+          method,
+          path,
+          label: "unscoped or nondefault R2 request",
+          rawName: "001.r2-invalid.json",
+          cloudflareR2Jurisdiction: jurisdiction
+        }),
+        /must explicitly select default/
+      );
+    }
+  }
+  assert.equal(bounded.requestCount(), 0);
+});
+
 test("Cloudflare R2 jurisdiction is exact, allowlisted, and confined to bucket paths", async () => {
   let observedHeaders;
   await client(async (_input, init) => {

@@ -259,13 +259,17 @@ export function createBoundedProviderClient({
           !path.startsWith("//") && !/[\u0000-\u001f\u007f]/.test(path),
         `${provider} request path must be an absolute bounded API path`
       );
+      const url = new URL(path, base);
+      requireValue(url.origin === base.origin, `${provider} request escaped its pinned API origin`);
+      const bucketRequest = provider === "cloudflare" &&
+        /^\/client\/v4\/accounts\/[^/]+\/(?:r2\/buckets|event_notifications\/r2)(?:\/|$)/
+          .test(url.pathname);
       requireValue(
-        cloudflareR2Jurisdiction === undefined ||
-          (provider === "cloudflare" &&
-            ["default", "eu", "fedramp"].includes(cloudflareR2Jurisdiction) &&
-            /^\/client\/v4\/accounts\/[^/?]+\/(?:r2\/buckets|event_notifications\/r2)(?:[/?]|$)/
-              .test(path)),
-        "cf-r2-jurisdiction is permitted only on a bounded Cloudflare R2 bucket request"
+        bucketRequest
+          ? cloudflareR2Jurisdiction === "default"
+          : cloudflareR2Jurisdiction === undefined,
+        "cf-r2-jurisdiction is permitted only on a bounded Cloudflare R2 bucket request " +
+          "and must explicitly select default on every such request"
       );
       requireValue(
         typeof label === "string" && label.length >= 1 && label.length <= 160,
@@ -311,9 +315,6 @@ export function createBoundedProviderClient({
       );
       requestLedger?.consume(timeoutMs);
       requestCount += 1;
-      const url = new URL(path, base);
-      requireValue(url.origin === base.origin, `${provider} request escaped its pinned API origin`);
-
       let bearer = staticBearer;
       if (hasTokenProvider) {
         try {

@@ -1090,18 +1090,23 @@ any row without a nonempty `script`, because it cannot exclude an orphaned
 canonical namespace. A row with a validated noncanonical script may omit its
 class; either canonical script requires the exact reviewed class/id linkage.
 
-The two logical R2 targets are specifically the default-jurisdiction bucket
-resources selected by the `_default_` credential-policy resource ids. Capture
-explicitly lists `default`, `eu`, and `fedramp` with the documented
-`cf-r2-jurisdiction` header, fails closed on any unsupported/non-200 inventory,
-and refuses either canonical bucket name in a nondefault inventory. Every
-target-scoped bucket, lifecycle, managed-domain, and object read explicitly
-selects `default`. The destructive adapter repeats the complete three-
-jurisdiction inventory during its initial all-resource proof and immediately
-before each bucket mutation, and sends the same explicit `default` header on
-every target-scoped read or delete. An unrelated nondefault bucket remains
-outside this deletion contract; a same-name nondefault bucket blocks the
-ceremony.
+The staging endpoint and the `_default_` credential-policy resource IDs
+select two exact bucket names in the reviewed account's default jurisdiction.
+Capture and teardown list only the default jurisdiction. Every bucket and
+event notification request must explicitly set `cf-r2-jurisdiction` to
+`default`, including every object and bucket DELETE. A same-name bucket in
+another jurisdiction is outside the approved scope. No access to other
+jurisdictions is required for this inventory.
+
+Both operations follow every inventory cursor and check each target with
+a direct GET. A missing listing requires HTTP 404 with Cloudflare error
+code `10006` for that exact bucket. A denied read, a duplicate name, a
+nondefault jurisdiction in the response or conflicting identities stops
+the operation. When the listing omits the location, capture records the
+direct GET's location. Teardown checks that identity against the sealed
+manifest before cleanup and again immediately before each bucket removal.
+After cleanup it verifies absence again. The account-wide checks for
+other writers still apply.
 
 All projection digests are SHA-256 over the adapter's shared normalized
 canonical projection bytes, not over a raw provider envelope or ordinary JSON

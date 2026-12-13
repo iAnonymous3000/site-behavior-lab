@@ -93,6 +93,7 @@ export const STAGING_TEARDOWN_RUNNER_LABELS = Object.freeze([
 ]);
 export const STAGING_TEARDOWN_R2_OBJECT_KEY_MAX_COUNT = 180;
 export const STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES = 10;
+export const STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES = 4;
 const STAGING_TEARDOWN_EMAIL_ZONE_LIST_MAX_PAGES = 4;
 const STAGING_TEARDOWN_EMAIL_ZONE_MAX_COUNT = 10;
 const STAGING_TEARDOWN_EMAIL_RULE_LIST_MAX_PAGES = 2;
@@ -125,14 +126,11 @@ export const STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF = Object.freeze({
   // race proofs + 10 certificate calls. Reserve another two requests to
   // rebind the exact scanner route by ID and delete it.
   cloudflareDns: 158,
-  // Target-scoped bucket/object reads and deletions. The six former four-page
-  // default-jurisdiction account inventories are isolated below, leaving this
-  // mutation-capable client under its local 250-request ceiling.
+  // Exact bucket GETs (including absence proofs), object reads and deletes.
   cloudflareR2: 44 + STAGING_TEARDOWN_R2_OBJECT_KEY_MAX_COUNT,
-  // One cached before inventory, two uncached remove-check inventories, and
-  // one cached after inventory. Every inventory enumerates all three R2
-  // jurisdictions and permits at most four cursor pages per jurisdiction.
-  cloudflareR2Inventory: 48,
+  // One cached before inventory, two fresh removal checks and one cached
+  // after inventory, each restricted to the default jurisdiction.
+  cloudflareR2Inventory: 4 * STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES,
   // Twenty-eight exact bucket-configuration reads plus three external-writer
   // passes, each with one operator-token verification and up to ten Super
   // Slurper pages, isolated from the object-delete client.
@@ -241,7 +239,6 @@ const BUCKET_NAMES = Object.freeze([
   "site-behavior-lab-reports-staging",
   "site-behavior-lab-reports-watch-staging"
 ]);
-const R2_JURISDICTIONS = Object.freeze(["default", "eu", "fedramp"]);
 const CREDENTIAL_NAMES = Object.freeze([
   "durable-replay-staging-only-authority",
   "encrypted-watch-staging-only-authority"
@@ -1616,6 +1613,83 @@ async function listCloudflareCursorPages({
     cursor = nextCursor;
   }
   throw new Error(`${label} exceeded the ${maxPages}-page pagination limit`);
+}
+
+// Capture and teardown must agree on the scope and completeness of inventory.
+// The staging endpoint and exact-bucket credential policies both select default.
+export async function listStagingR2Buckets({ client, accountId, rawName }) {
+  const buckets = await listCloudflareCursorPages({
+    client,
+    basePath: cloudflarePath("client", "v4", "accounts", accountId, "r2", "buckets"),
+    label: "complete default R2 bucket inventory",
+    rawName,
+    maxPages: STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES,
+    cloudflareR2Jurisdiction: "default",
+    extract(response, label) {
+      const result = responseResult(response, label);
+      const info = response.value.result_info;
+      requireValue(
+        isRecord(result) && Array.isArray(result.buckets) && isRecord(info),
+        `${label} must include buckets and cursor metadata`
+      );
+      requireValue(
+        result.buckets.length <= 1000 &&
+          (info.per_page === undefined ||
+            (Number.isSafeInteger(info.per_page) &&
+              info.per_page >= 1 && info.per_page <= 1000)),
+        `${label} returned an unexpected page size`
+      );
+      const nextCursor = info.cursor ?? null;
+      return {
+        items: result.buckets,
+        nextCursor,
+        isTruncated: nextCursor !== null && nextCursor !== ""
+      };
+    }
+  });
+  const byName = new Map();
+  for (const bucket of buckets) {
+    const identity = r2BucketProjection(bucket);
+    requireValue(
+      identity.jurisdiction === "default",
+      "R2 bucket inventory jurisdiction does not match its request scope"
+    );
+    requireValue(
+      identity.name.length >= 3 && identity.name.length <= 64 &&
+        Number.isFinite(Date.parse(identity.creationDate)),
+      "R2 bucket inventory contains an invalid identity"
+    );
+    requireValue(!byName.has(identity.name), "R2 bucket inventory contains a duplicate name");
+    byName.set(identity.name, identity);
+  }
+  return byName;
+}
+
+export async function readStagingR2Bucket({ client, accountId, target, inventory, rawName }) {
+  const { bucketName, logicalName } = target;
+  const listed = inventory.get(bucketName);
+  const label = `${logicalName} exact R2 bucket identity`;
+  const response = await client.request({
+    path: cloudflarePath("client", "v4", "accounts", accountId, "r2", "buckets", bucketName),
+    label,
+    rawName,
+    cloudflareR2Jurisdiction: "default",
+    acceptedStatuses: listed ? [200] : [404]
+  });
+  if (!listed) {
+    exactCloudflareAbsence(response, 10006, label);
+    return null;
+  }
+  const exact = r2BucketProjection(responseResult(response, label));
+  // List Buckets can omit location. Seal the direct GET's location and
+  // compare it to the manifest on every subsequent read, even when omitted.
+  requireValue(
+    exact.name === listed.name && exact.jurisdiction === "default" &&
+      exact.creationDate === listed.creationDate && exact.storageClass === listed.storageClass &&
+      (listed.location === null || exact.location === listed.location),
+    `${label} changed after account inventory`
+  );
+  return exact;
 }
 
 function exactIdentity(actual, expected, label) {
@@ -3213,96 +3287,11 @@ export function createCloudflareStagingTeardownAdapter({
     if (cacheable && accountBucketInventoryCache.has(phase)) {
       return accountBucketInventoryCache.get(phase);
     }
-    const results = [];
-    const jurisdictionNames = new Set();
-    const basePath = cloudflarePath(
-      "client", "v4", "accounts", cf.accountId, "r2", "buckets"
-    );
-    for (const jurisdiction of R2_JURISDICTIONS) {
-      const cursors = new Set();
-      let cursor = null;
-      let complete = false;
-      for (let page = 1; page <= 4; page += 1) {
-        const query = [["per_page", "1000"]];
-        if (cursor !== null) query.push(["cursor", cursor]);
-        const label =
-          `${logicalName} complete ${jurisdiction} R2 bucket inventory page ${page}`;
-        const response = await clients.r2Inventory.request({
-          path: queryPath(basePath, query),
-          label,
-          rawName: rawName(
-            "cloudflare",
-            logicalName,
-            `${phase}-${jurisdiction}-bucket-list-${page}`
-          ),
-          cloudflareR2Jurisdiction: jurisdiction
-        });
-        const result = responseResult(response, label);
-        const info = response.value?.result_info;
-        requireValue(
-          isRecord(result) && Array.isArray(result.buckets) && isRecord(info),
-          `${logicalName} R2 bucket inventory must include buckets and cursor metadata`
-        );
-        requireValue(
-          result.buckets.length <= 1000 &&
-            (info.per_page === undefined ||
-              (Number.isSafeInteger(info.per_page) &&
-                info.per_page >= 1 && info.per_page <= 1000)),
-          `${logicalName} R2 bucket inventory returned an unexpected page size`
-        );
-        for (const bucket of result.buckets) {
-          requireValue(
-            isRecord(bucket) && Object.keys(bucket).every((key) =>
-              ["creation_date", "jurisdiction", "location", "name", "storage_class"].includes(key)
-            ) && Object.hasOwn(bucket, "creation_date") && Object.hasOwn(bucket, "name"),
-            `${logicalName} R2 bucket inventory entry has an unsupported or incomplete shape`
-          );
-          if (Object.hasOwn(bucket, "jurisdiction")) {
-            requireValue(
-              bucket.jurisdiction === jurisdiction,
-              `${logicalName} R2 bucket inventory jurisdiction does not match its request scope`
-            );
-          }
-          const projection = {
-            ...r2BucketProjection(bucket),
-            jurisdiction
-          };
-          requireValue(
-            typeof projection.name === "string" && projection.name.length >= 3 &&
-              projection.name.length <= 64 &&
-              typeof projection.creationDate === "string" &&
-              Number.isFinite(Date.parse(projection.creationDate)) &&
-              (projection.location === null ||
-                ["apac", "eeur", "enam", "weur", "wnam", "oc"].includes(projection.location)) &&
-              ["Standard", "InfrequentAccess"].includes(projection.storageClass),
-            `${logicalName} R2 bucket inventory contains an invalid identity`
-          );
-          const jurisdictionName = `${jurisdiction}:${projection.name}`;
-          requireValue(
-            !jurisdictionNames.has(jurisdictionName),
-            `${logicalName} R2 bucket inventory contains a duplicate jurisdiction/name identity`
-          );
-          jurisdictionNames.add(jurisdictionName);
-          results.push(projection);
-        }
-        const nextCursor = info.cursor ?? null;
-        if (nextCursor === null || nextCursor === "") {
-          complete = true;
-          break;
-        }
-        requireValue(
-          typeof nextCursor === "string" && nextCursor.length <= 1024 &&
-            !cursors.has(nextCursor),
-          `${logicalName} R2 bucket inventory returned an invalid or repeated cursor`
-        );
-        cursors.add(nextCursor);
-        cursor = nextCursor;
-      }
-      requireValue(
-        complete,
-        `${logicalName} ${jurisdiction} R2 bucket inventory exceeded the 4-page account bound`
-      );
-    }
+    const results = await listStagingR2Buckets({
+      client: clients.r2Inventory,
+      accountId: cf.accountId,
+      rawName: (page) => rawName("cloudflare", logicalName, `${phase}-default-bucket-list-${page}`)
+    });
     if (cacheable) accountBucketInventoryCache.set(phase, results);
     return results;
   }
@@ -3484,14 +3473,14 @@ export function createCloudflareStagingTeardownAdapter({
 
   async function bucketObservation(target, logicalName, phase) {
     const listedBuckets = await accountBuckets(logicalName, phase);
-    const nameMatches = listedBuckets.filter((bucket) => bucket.name === target.bucketName);
-    requireValue(
-      nameMatches.every((bucket) => bucket.jurisdiction === "default"),
-      `${logicalName} canonical staging R2 bucket name exists in a non-default jurisdiction`
-    );
-    const matches = nameMatches.filter((bucket) => bucket.jurisdiction === "default");
-    requireValue(matches.length <= 1, `${logicalName} matched more than one default R2 bucket`);
-    const state = matches.length === 1 ? "present" : "absent";
+    const exact = await readStagingR2Bucket({
+      client: clients.r2,
+      accountId: cf.accountId,
+      target,
+      inventory: listedBuckets,
+      rawName: rawName("cloudflare", logicalName, `${phase}-bucket-exact`)
+    });
+    const state = exact === null ? "absent" : "present";
     let objectCount = 0;
     let lifecycleRuleCount = 0;
     if (state === "present") {
@@ -3503,32 +3492,8 @@ export function createCloudflareStagingTeardownAdapter({
         storageClass: target.expectedStorageClass
       };
       requireValue(
-        serializeCanonicalEvidence(matches[0]) === serializeCanonicalEvidence(expectedIdentity),
+        serializeCanonicalEvidence(exact) === serializeCanonicalEvidence(expectedIdentity),
         `${logicalName} listed R2 bucket identity does not match the reviewed target`
-      );
-      const directResponse = await clients.r2.request({
-        path: cloudflarePath(
-          "client", "v4", "accounts", cf.accountId, "r2", "buckets",
-          target.bucketName
-        ),
-        label: `${logicalName} exact R2 bucket identity`,
-        rawName: rawName("cloudflare", logicalName, `${phase}-bucket-exact`),
-        cloudflareR2Jurisdiction: "default"
-      });
-      const directResult = responseResult(
-        directResponse,
-        `${logicalName} exact R2 bucket identity`
-      );
-      requireValue(
-        isRecord(directResult) && Object.keys(directResult).every((key) =>
-          ["creation_date", "jurisdiction", "location", "name", "storage_class"].includes(key)
-        ) && Object.hasOwn(directResult, "creation_date") && Object.hasOwn(directResult, "name"),
-        `${logicalName} exact R2 bucket identity has an unsupported or incomplete shape`
-      );
-      requireValue(
-        serializeCanonicalEvidence(r2BucketProjection(directResult)) ===
-          serializeCanonicalEvidence(expectedIdentity),
-        `${logicalName} exact R2 bucket identity changed after account inventory`
       );
       const configuration = await bucketConfigurationObservation(
         target,
