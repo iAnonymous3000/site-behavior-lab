@@ -1090,6 +1090,14 @@ any row without a nonempty `script`, because it cannot exclude an orphaned
 canonical namespace. A row with a validated noncanonical script may omit its
 class; either canonical script requires the exact reviewed class/id linkage.
 
+For Durable Object namespaces, both capture and teardown derive an
+omitted page total from the exact count and page size. The Worker domain
+inventory must fit one complete page. Both listings accept `errors: null`
+on a successful response and verify unique IDs and consistent totals.
+Container application and instance inventories accept a short terminal
+page with the requested `per_page` and no next token. A full page still
+requires a fresh continuation token. An active placement blocks cleanup.
+
 The staging endpoint and the `_default_` credential-policy resource IDs
 select two exact bucket names in the reviewed account's default jurisdiction.
 Capture and teardown list only the default jurisdiction. Every bucket and

@@ -6,13 +6,18 @@ import {
   unwrapCloudflareResponse
 } from "./staging-teardown-provider-http.mjs";
 import {
+  STAGING_TEARDOWN_CONTAINER_INSTANCE_MAX_PAGES,
   STAGING_TEARDOWN_DNS_RECORD_MAX_COUNT,
   STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
   STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES,
   STAGING_TEARDOWN_R2_OBJECT_KEY_MAX_COUNT,
   STAGING_TEARDOWN_RUNNER_LABELS,
+  listStagingContainerApplications,
+  listStagingDurableObjectNamespaces,
+  listStagingInactiveContainerObjects,
   listStagingR2Buckets,
   readStagingR2Bucket,
+  stagingWorkerDomains,
   stagingTeardownTargetManifestTemplate,
   validateStagingTeardownTargetManifest
 } from "./staging-teardown-provider-adapters.mjs";
@@ -24,7 +29,6 @@ import {
   isStagingScannerHost,
   normalizeStagingTeardownContainerApplication,
   normalizeStagingTeardownContainerCollection,
-  normalizeStagingTeardownInactiveContainerDurableObject,
   normalizeStagingTeardownR2LifecycleRules,
   normalizeStagingTeardownWorkerDeployments,
   normalizeStagingTeardownWorkerScriptSettings,
@@ -34,7 +38,6 @@ import {
   projectStagingTeardownDnsRecord,
   projectStagingTeardownR2Object,
   projectStagingTeardownStoppedWorkerBuild,
-  projectStagingTeardownWorkerDomain,
   projectStagingTeardownWorkerSecretName,
   projectStagingTeardownWorkerVersionListItem,
   projectStagingScannerDnsRecord,
@@ -54,11 +57,9 @@ const WORKER_SEARCH_MAX_COUNT = 1_000;
 const WORKER_SCRIPT_MAX_COUNT = 1_000;
 const WORKER_VERSION_MAX_COUNT = 20;
 const WORKER_BUILD_MAX_COUNT = 400;
-const CONTAINER_APPLICATION_MAX_COUNT = 1_000;
 const CONTAINER_DEPLOYMENT_MAX_COUNT = 100;
 const CONTAINER_PAGE_SIZE = 100;
 const CONTAINER_ROLLOUT_MAX_PAGES = 2;
-const CONTAINER_INSTANCE_MAX_PAGES = 2;
 const CERTIFICATE_PACK_MAX_COUNT = 200;
 const TARGET_COUNT = 2;
 const DNS_RECORD_PAGE_SIZE = 100;
@@ -76,7 +77,7 @@ const CAPTURE_REQUEST_LIMITS = Object.freeze({
       1 + // exact application
       1 + // deployments
       CONTAINER_ROLLOUT_MAX_PAGES +
-      CONTAINER_INSTANCE_MAX_PAGES
+      STAGING_TEARDOWN_CONTAINER_INSTANCE_MAX_PAGES
     )),
   cloudflareDns:
     2 + // exact zone identity and complete classic route list
@@ -186,6 +187,7 @@ async function listStrictNumberedPages({
   maxItems,
   queryEntries = [],
   firstResponse,
+  allowOneEmptyPage = false,
   allowOmittedTotalPages = false
 }) {
   requireValue(
@@ -225,6 +227,8 @@ async function listStrictNumberedPages({
       ? 0
       : Math.ceil(info.total_count / perPage);
     requireValue(
+      (allowOneEmptyPage && info.total_pages === 1 && calculatedPages === 0 &&
+        page === 1 && items.length === 0) ||
       (allowOmittedTotalPages && info.total_pages === undefined) ||
         (Number.isSafeInteger(info.total_pages) && info.total_pages === calculatedPages &&
           info.total_pages >= 0 && info.total_pages <= maxPages),
@@ -498,34 +502,10 @@ async function captureWorkers({ clients, rawName, manifest }) {
     );
     scriptIds.add(script.id);
   }
-  const namespaces = await listStrictNumberedPages({
+  const namespaces = await listStagingDurableObjectNamespaces({
     client: clients.compute,
-    basePath: cloudflarePath(
-      "client", "v4", "accounts", cf.accountId, "workers", "durable_objects", "namespaces"
-    ),
-    label: "complete Durable Object namespace inventory",
-    rawName: (page) => rawName("cloudflare", "workers", `namespaces-${page}`),
-    parseItem(item, label) {
-      requireValue(isRecord(item), `${label} must be an object`);
-      providerIdentity(item.id, `${label}.id`);
-      // The provider schema permits an orphan row to omit its owning script,
-      // but such a row cannot be conclusively excluded from either canonical
-      // target. Refuse that ambiguity instead of sealing an absent Worker.
-      providerIdentity(item.script, `${label}.script`);
-      const className = item.class ?? item.class_name;
-      if (className !== undefined && className !== null) {
-        requireValue(
-          typeof className === "string" && className.length >= 1 && className.length <= 256 &&
-            !/[\u0000-\u001f\u007f]/.test(className),
-          `${label}.class must be bounded provider text when present`
-        );
-      }
-      return item;
-    },
-    identity: (item) => item.id,
-    perPage: 100,
-    maxPages: STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
-    maxItems: 1_000
+    accountId: cf.accountId,
+    rawName: (page) => rawName("cloudflare", "workers", `namespaces-${page}`)
   });
   const captureState = new Map();
 
@@ -908,21 +888,7 @@ async function captureDns({ clients, rawName, manifest }) {
     label: "complete Worker custom-domain inventory",
     rawName: rawName("cloudflare", "dns", "worker-domains")
   });
-  const domains = selectedArray(domainsResponse, "complete Worker custom-domain inventory");
-  requireValue(domains.length <= 1_000, "Worker custom-domain inventory is unbounded");
-  const domainIds = new Set();
-  const projectedDomains = domains.map((domain, index) => {
-    const projected = projectStagingTeardownWorkerDomain(
-      domain,
-      `Worker domain ${index}`
-    );
-    requireValue(
-      !domainIds.has(projected.id),
-      "Worker domain inventory contains duplicate ids"
-    );
-    domainIds.add(projected.id);
-    return projected;
-  });
+  const projectedDomains = stagingWorkerDomains(domainsResponse, "complete Worker custom-domain inventory");
 
   const packs = await captureCertificatePacks(clients.dns, cf.zoneId, rawName);
 
@@ -969,6 +935,8 @@ async function captureDns({ clients, rawName, manifest }) {
       client: clients.dns,
       basePath: cloudflarePath("client", "v4", "zones", cf.zoneId, "dns_records"),
       label: `${logicalName} exact DNS-record inventory`,
+      // DNS can report one empty first page for a name without records.
+      allowOneEmptyPage: true,
       rawName: (page) => rawName("cloudflare", logicalName, `dns-records-${page}`),
       parseItem(item, label) {
         requireValue(
@@ -1076,70 +1044,6 @@ async function captureDns({ clients, rawName, manifest }) {
   );
 }
 
-async function listContainerApplications({ clients, rawName, manifest }) {
-  const basePath = cloudflarePath(
-    "client", "v4", "accounts", manifest.cloudflare.accountId,
-    "containers", "dash", "applications"
-  );
-  const applications = [];
-  const ids = new Set();
-  const tokens = new Set();
-  let pageToken = null;
-  for (let page = 1; page <= STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES; page += 1) {
-    const query = [["per_page", "100"]];
-    if (pageToken !== null) query.push(["page_token", pageToken]);
-    const response = await clients.compute.request({
-      path: queryPath(basePath, query),
-      label: `complete container application inventory page ${page}`,
-      rawName: rawName("cloudflare", "containers", `applications-${page}`)
-    });
-    const items = selectedArray(
-      response,
-      `complete container application inventory page ${page}`
-    );
-    requireValue(items.length <= 100, "container application page exceeds its item bound");
-    for (const [index, item] of items.entries()) {
-      requireValue(isRecord(item), `container application page ${page} item ${index} must be an object`);
-      providerIdentity(item.id, `container application page ${page} item ${index}.id`);
-      providerIdentity(item.name, `container application page ${page} item ${index}.name`);
-      requireValue(!ids.has(item.id), "container application pagination repeated an id");
-      ids.add(item.id);
-      applications.push(item);
-    }
-    requireValue(
-      applications.length <= CONTAINER_APPLICATION_MAX_COUNT,
-      "container application inventory exceeds its bounded item limit"
-    );
-    const info = response.value?.result_info;
-    requireValue(
-      isRecord(info) && Object.keys(info).length === 1 &&
-        Object.hasOwn(info, "next_page_token"),
-      "container application pagination has an unsupported provider shape"
-    );
-    const next = info.next_page_token;
-    requireValue(
-      next === null ||
-        (typeof next === "string" && next.length >= 1 && next.length <= 1_024 &&
-          !/[\u0000-\u001f\u007f]/.test(next)),
-      "container application pagination returned an invalid page token"
-    );
-    if (next === null) {
-      requireValue(
-        items.length < 100,
-        "full container application page omitted a continuation token"
-      );
-      return applications;
-    }
-    requireValue(
-      items.length === 100 && !tokens.has(next),
-      "container application pagination returned an invalid or repeated page token"
-    );
-    tokens.add(next);
-    pageToken = next;
-  }
-  throw new Error("container application inventory exceeded its page limit");
-}
-
 async function captureContainerRollouts({ clients, rawName, cf, target }) {
   const basePath = cloudflarePath(
     "client", "v4", "accounts", cf.accountId, "containers", "applications",
@@ -1193,93 +1097,13 @@ async function captureContainerRollouts({ clients, rawName, cf, target }) {
   throw new Error(`${target.logicalName} rollout pagination exceeded its page limit`);
 }
 
-async function captureContainerInstances({ clients, rawName, cf, target }) {
-  const basePath = cloudflarePath(
-    "client", "v4", "accounts", cf.accountId, "containers", "dash",
-    "applications", target.applicationId, "instances"
-  );
-  const inactive = [];
-  const ids = new Set();
-  const tokens = new Set();
-  let pageToken = null;
-  for (let page = 1; page <= CONTAINER_INSTANCE_MAX_PAGES; page += 1) {
-    const query = [["per_page", String(CONTAINER_PAGE_SIZE)]];
-    if (pageToken !== null) query.push(["page_token", pageToken]);
-    const response = await clients.compute.request({
-      path: queryPath(basePath, query),
-      label: `${target.logicalName} container instances page ${page}`,
-      rawName: rawName("cloudflare", target.logicalName, `instances-${page}`)
-    });
-    const result = responseResult(
-      response,
-      `${target.logicalName} container instances page ${page}`
-    );
-    requireValue(
-      isRecord(result) &&
-        Object.keys(result).every((key) => ["instances", "durable_objects"].includes(key)) &&
-        Object.hasOwn(result, "instances") &&
-        Array.isArray(result.instances) && result.instances.length <= CONTAINER_PAGE_SIZE &&
-        result.instances.every(isRecord),
-      `${target.logicalName} container instance page has an unsupported provider shape`
-    );
-    requireValue(
-      result.instances.length === 0,
-      `${target.logicalName} still has a live or nonterminal container placement`
-    );
-    const durableObjects = Object.hasOwn(result, "durable_objects")
-      ? result.durable_objects
-      : [];
-    requireValue(
-      Array.isArray(durableObjects) && durableObjects.length <= CONTAINER_PAGE_SIZE,
-      `${target.logicalName} inactive Durable Object page is unbounded`
-    );
-    for (const [index, value] of durableObjects.entries()) {
-      const normalized = normalizeStagingTeardownInactiveContainerDurableObject(
-        value,
-        `${target.logicalName} inactive Durable Object page ${page} item ${index}`
-      );
-      requireValue(
-        !ids.has(normalized.id),
-        `${target.logicalName} inactive Durable Object pagination repeated an id`
-      );
-      ids.add(normalized.id);
-      inactive.push(normalized);
-    }
-    const info = response.value?.result_info;
-    requireValue(
-      isRecord(info) && Object.keys(info).length === 1 &&
-        Object.hasOwn(info, "next_page_token"),
-      `${target.logicalName} container instance pagination has an unsupported provider shape`
-    );
-    const next = info.next_page_token;
-    requireValue(
-      next === null ||
-        (typeof next === "string" && next.length >= 1 && next.length <= 1_024 &&
-          !/[\u0000-\u001f\u007f]/.test(next)),
-      `${target.logicalName} container instance pagination returned an invalid token`
-    );
-    if (next === null) {
-      requireValue(
-        durableObjects.length < CONTAINER_PAGE_SIZE,
-        `${target.logicalName} full container instance page omitted a continuation token`
-      );
-      return inactive.sort((left, right) =>
-        compareStagingTeardownCodeUnits(left.id, right.id)
-      );
-    }
-    requireValue(
-      !tokens.has(next),
-      `${target.logicalName} container instance pagination returned an invalid token`
-    );
-    tokens.add(next);
-    pageToken = next;
-  }
-  throw new Error(`${target.logicalName} instance pagination exceeded its page limit`);
-}
-
 async function captureContainers({ clients, rawName, manifest }) {
   const cf = manifest.cloudflare;
-  const applications = await listContainerApplications({ clients, rawName, manifest });
+  const applications = await listStagingContainerApplications({
+    client: clients.compute,
+    accountId: cf.accountId,
+    rawName: (page) => rawName("cloudflare", "containers", `applications-${page}`)
+  });
   for (const [index, target] of cf.containers.entries()) {
     const matches = applications.filter((application) =>
       application.name === target.applicationName
@@ -1350,7 +1174,12 @@ async function captureContainers({ clients, rawName, manifest }) {
       }
     }
     const rollouts = await captureContainerRollouts({ clients, rawName, cf, target });
-    const inactive = await captureContainerInstances({ clients, rawName, cf, target });
+    const inactive = await listStagingInactiveContainerObjects({
+      client: clients.compute,
+      accountId: cf.accountId,
+      target,
+      rawName: (page) => rawName("cloudflare", target.logicalName, `instances-${page}`)
+    });
     target.deploymentsSha256 = stagingTeardownProjectionSha256(deployments);
     target.rolloutsSha256 = stagingTeardownProjectionSha256(rollouts);
     target.inactiveDurableObjectsSha256 = stagingTeardownProjectionSha256(inactive);

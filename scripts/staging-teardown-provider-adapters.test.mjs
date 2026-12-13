@@ -1284,6 +1284,104 @@ test("capture accepts omitted R2 bucket defaults and refuses an undocumented obj
   }
 });
 
+test("scanner capture accepts short application and instance pages and derives namespace pages from total_count", async () => {
+  const target = scannerOnlyTarget();
+  const provider = fixtureProvider(target, { compactComputePages: true });
+  const { captured } = await captureFixtureTarget(target, provider);
+  assert.deepEqual(captured.manifest, target);
+  assert.ok(provider.calls.every(({ method }) => method === "GET"));
+});
+
+test("Worker domains and empty DNS results must confirm a complete inventory", async () => {
+  for (const [path, mutate, pattern] of [
+    ["/workers/domains", (body) => { body.next_page_token = "next"; }, /unsupported pagination/],
+    ["/workers/domains", (body) => { body.result_info.total_count += 1; }, /complete single-page/],
+    ["/workers/domains", (body) => { body.result_info.page = 2; }, /complete single-page/],
+    ["/workers/domains", (body) => { body.errors = [{ code: 10003 }]; }, /reported provider errors/],
+    ["/workers/domains", (body) => { body.success = false; }, /did not report success/],
+    ["/dns_records", (body) => { body.result_info.total_pages = 2; }, /pagination|total_pages/]
+  ]) {
+    const target = scannerOnlyTarget();
+    const provider = fixtureProvider(target, { compactComputePages: true });
+    const alter = (fetch) => async (input, init) => {
+      const response = await fetch(input, init);
+      if (!new URL(input).pathname.endsWith(path)) return response;
+      const body = await fixtureResponseJson(response);
+      if (path === "/dns_records" && body.result.length) return Response.json(body);
+      mutate(body);
+      return Response.json(body);
+    };
+    await assert.rejects(captureFixtureTarget(target, { captureFetch: alter(provider.captureFetch) }), pattern);
+    if (path === "/workers/domains") {
+      const adapter = cloudflareFixtureAdapter(target, { fetch: alter(provider.fetch) });
+      await assert.rejects(adapter.observe(target.cloudflare.dns[0].logicalName, { phase: "before" }), pattern);
+    }
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
+});
+
+test("capture and teardown reject ambiguous compute inventories before mutation", async () => {
+  const namespaces = "/workers/durable_objects/namespaces";
+  const applications = "/containers/dash/applications";
+  const instances = "/instances";
+  for (const [endpoint, fault, mutate, expectedError] of [
+    [namespaces, "failed response", (body) => { body.success = false; }, /did not report success/],
+    [namespaces, "provider errors", (body) => { body.errors = [{ code: 10003 }]; }, /reported provider errors/],
+    [namespaces, "top-level continuation", (body) => { body.cursor = "next"; }, /unsupported pagination/],
+    [namespaces, "missing total", (body) => { delete body.result_info.total_count; }],
+    [namespaces, "unexpected page", (body) => { body.result_info.page = 2; }],
+    [namespaces, "unknown cursor", (body) => { body.result_info.cursor = "unconsumed"; }],
+    [namespaces, "contradictory count", (body) => { body.result_info.count = 0; }],
+    [namespaces, "truncated page", (body) => { body.result_info.total_count = 101; }],
+    [namespaces, "contradictory page total", (body) => { body.result_info.total_pages = 2; }],
+    ...[applications, instances].flatMap((path) => [
+      [path, "top-level next page", (body) => { body.next_page_token = "next"; }, /unsupported pagination/],
+      [path, "top-level cursor", (body) => { body.cursor = "next"; }, /unsupported pagination/],
+      [path, "empty metadata", (body) => { body.result_info = {}; }],
+      [path, "unexpected page size", (body) => { body.result_info.per_page = 50; }],
+      [path, "unknown cursor", (body) => { body.result_info.cursor = "unconsumed"; }],
+      [path, "wrong page token", (body) => { body.result_info.page_token = "other"; }],
+      [path, "short page with continuation", (body) => { body.result_info.next_page_token = "next"; }]
+    ]),
+    [applications, "full page without continuation", (body) => {
+      for (let i = 1; i < 100; i++) body.result.push({ id: `app-${i}`, name: `app-${i}` });
+    }, /full container application page/],
+    [instances, "full page without continuation", (body) => {
+      body.result.durable_objects = Array.from({ length: 100 }, (_, i) => ({
+        id: `inactive-${i}`, assigned_at: "2026-08-01T00:00:50.000Z", name: `completed-${i}`
+      }));
+    }, /full container instance page/],
+    [instances, "missing placements", (body) => { delete body.result.instances; }, /instance page/],
+    [instances, "malformed objects", (body) => { body.result.durable_objects = null; }, /Durable Object page/],
+    [instances, "active placement", (body) => {
+      body.result.instances.push({ id: "running-placement" });
+    }, /live or nonterminal container placement/]
+  ]) {
+    const target = scannerOnlyTarget();
+    const provider = fixtureProvider(target, { compactComputePages: true });
+    const malformed = (fetch) => async (input, init) => {
+      const response = await fetch(input, init);
+      if (!new URL(input).pathname.endsWith(endpoint)) return response;
+      const body = await fixtureResponseJson(response);
+      mutate(body);
+      return Response.json(body);
+    };
+    const subject = endpoint === namespaces ? target.cloudflare.workers[0] : target.cloudflare.containers[0];
+    const pattern = expectedError ?? (endpoint === namespaces
+      ? /namespace.*(?:pag|count|total|result_info|metadata)/i
+      : /container.*(?:pag|token|result_info)/i);
+    const label = `${endpoint} ${fault}`;
+    await assert.rejects(
+      captureFixtureTarget(target, { captureFetch: malformed(provider.captureFetch) }),
+      pattern, label
+    );
+    const adapter = cloudflareFixtureAdapter(target, { fetch: malformed(provider.fetch) });
+    await assert.rejects(adapter.observe(subject.logicalName, { phase: "before" }), pattern, label);
+    assert.equal(provider.calls.filter(({ url }) => new URL(url).pathname.endsWith(endpoint)).length, 2, label);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), label);
+  }
+});
+
 test("capture refuses incomplete container application and instance pagination", async () => {
   for (const nextPageToken of [undefined, "", null]) {
     const target = targetManifest();
@@ -2331,6 +2429,93 @@ test("R2 writer classification is bound to the provider permission-group directo
     false,
     "an incomplete provider permission directory must refuse before mutation"
   );
+});
+
+test("R2 writer checks accept directory metadata, scoped Logs names and both catalog scope orders", async () => {
+  const account = "com.cloudflare.api.account";
+  const bucket = "com.cloudflare.edge.r2.bucket";
+  for (const scopes of [[account, bucket], [bucket, account]]) {
+    const target = scannerOnlyTarget();
+    const provider = fixtureProvider(target);
+    const groups = provider.state.permissionGroups;
+    const catalog = groups.find(({ id }) => id === R2_DATA_CATALOG_WRITE_PERMISSION_GROUP_ID);
+    Object.assign(catalog, {
+      description: "Manage R2 Data Catalog.\nIncludes bucket resources.",
+      is_selectable: true,
+      scopes
+    });
+    groups.push(
+      { id: "3".repeat(32), name: "Logs Read", scopes: [account], category: null },
+      { id: "4".repeat(32), name: "Logs Read", scopes: [`${account}.zone`], is_selectable: false },
+      { id: "5".repeat(32), name: "Worker Read", scopes: ["com.cloudflare.edge.worker.script"] },
+      { id: "6".repeat(32), name: "Catalog Read", scopes: ["com.cloudflare.edge.basin-catalog.object"] }
+    );
+    const adapter = cloudflareFixtureAdapter(target, provider);
+    const { logicalName } = target.cloudflare.buckets[0];
+    assert.equal((await adapter.observe(logicalName, { phase: "before" })).state, "present");
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
+});
+
+test("ambiguous permission groups and changed R2 authority refuse teardown before mutation", async () => {
+  const account = "com.cloudflare.api.account";
+  const bucket = "com.cloudflare.edge.r2.bucket";
+  for (const [fault, mutate] of [
+    ["duplicate ID", (groups) => groups.push({ ...groups[0], name: "Logs Read" })],
+    ["duplicate R2 name", (groups) => groups.push({ ...groups[0], id: "7".repeat(32) })],
+    ["duplicate R2 read name", (groups) => groups.push(
+      { id: "8".repeat(32), name: "Workers R2 Storage Read", scopes: [account] },
+      { id: "9".repeat(32), name: "Workers R2 Storage Read", scopes: [bucket] }
+    )],
+    ["wrong catalog ID", ([, , catalog]) => { catalog.id = "7".repeat(32); }],
+    ["wrong bucket item ID", ([, item]) => { item.id = "7".repeat(32); }],
+    ["missing catalog account scope", ([, , catalog]) => { catalog.scopes = [bucket]; }],
+    ["extra catalog scope", ([, , catalog]) => { catalog.scopes = [account, bucket, `${account}.zone`]; }],
+    ["expanded storage scope", ([storage]) => storage.scopes.push(bucket)],
+    ["expanded bucket item scope", ([, item]) => item.scopes.push(account)],
+    ["repeated account scope", ([, , catalog]) => catalog.scopes.push(account)],
+    ["unbounded scope", (groups) => groups.push({
+      id: "7".repeat(32), name: "Logs Read", scopes: ["com.cloudflare.api.*"]
+    })],
+    ["ambiguous selectability", ([storage]) => { storage.is_selectable = "true"; }],
+    ["malformed description", ([storage]) => { storage.description = {}; }]
+  ]) {
+    const target = scannerOnlyTarget();
+    const provider = fixtureProvider(target);
+    mutate(provider.state.permissionGroups);
+    const adapter = cloudflareFixtureAdapter(target, provider);
+    await assert.rejects(
+      adapter.observe(target.cloudflare.buckets[0].logicalName, { phase: "before" }),
+      /permission[- ]group/,
+      fault
+    );
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
+  }
+});
+
+test("a bucket-scoped Data Catalog grant is a writer even with only its permission ID", async () => {
+  const target = scannerOnlyTarget();
+  const provider = fixtureProvider(target);
+  const bucket = target.cloudflare.buckets[0];
+  const groups = provider.state.permissionGroups;
+  const catalog = groups.find(({ id }) => id === R2_DATA_CATALOG_WRITE_PERMISSION_GROUP_ID);
+  catalog.scopes.push("com.cloudflare.edge.r2.bucket");
+  catalog.is_selectable = false;
+  provider.state.additionalAccountTokens.push({
+    id: "e".repeat(32),
+    status: "active",
+    policies: [{
+      effect: "allow",
+      permission_groups: [{ id: catalog.id }],
+      resources: { [`com.cloudflare.edge.r2.bucket.${ACCOUNT}_default_${bucket.bucketName}`]: "*" }
+    }]
+  });
+  const adapter = cloudflareFixtureAdapter(target, provider);
+  await assert.rejects(
+    adapter.observe(bucket.logicalName, { phase: "before" }),
+    /active noncanonical account-owned token/
+  );
+  assert.ok(provider.calls.every(({ method }) => method === "GET"));
 });
 
 test("external R2 writer inventory ignores inert, historical, and foreign associations", async () => {
@@ -3576,6 +3761,7 @@ test("capture and removal refuse denied or inconsistent default R2 identity befo
   for (const [fault, pattern] of [
     ["denied", /returned HTTP 403/],
     ["denied next page", /returned HTTP 403/],
+    ["unknown continuation", /unsupported pagination/],
     ["wrong inventory jurisdiction", /jurisdiction/],
     ["wrong direct jurisdiction", /R2 bucket identity|jurisdiction/],
     ["conflicting list location", /R2 bucket identity|location|disagree/],
@@ -3604,7 +3790,9 @@ test("capture and removal refuse denied or inconsistent default R2 identity befo
         }, { status: 403 });
       }
       const body = await fixtureResponseJson(response);
-      if (fault === "repeated bucket") {
+      if (fault === "unknown continuation") {
+        body.cursor = "next";
+      } else if (fault === "repeated bucket") {
         body.result.buckets.push(body.result.buckets[0]);
       } else if (fault === "conflicting list location") {
         body.result.buckets[0].location = "wnam";
@@ -4891,7 +5079,7 @@ function scannerOnlyTarget(runnerPresent = false) {
 
 async function checkHostedCapture({ githubSha, runnerPresent, registration, expectedTokenScope }) {
   const target = scannerOnlyTarget(runnerPresent);
-  const provider = fixtureProvider(target);
+  const provider = fixtureProvider(target, { compactComputePages: true });
   const credentials = exactCredentials();
   delete credentials.githubRunnerAdminToken;
   const targetManifestSha256 = sha256Bytes(serializeCanonicalEvidence(target));
@@ -5093,7 +5281,9 @@ test("the exact composite adapter tears down all twelve resources with bounded p
   );
 });
 
-function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDeleted = 0 } = {}) {
+function fixtureProvider(target, {
+  cascadeDns = false, certificatePollsBeforeDeleted = 0, compactComputePages = false
+} = {}) {
   const accountZones = [
     {
       id: target.cloudflare.zoneId,
@@ -5614,6 +5804,13 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     }
     if (method === "GET" && pathname.endsWith("/workers/durable_objects/namespaces")) {
       const values = [...state.durableObjects.values()];
+      if (compactComputePages) {
+        assert.equal(url.search, "?per_page=100&page=1");
+        return Response.json({
+          success: true, errors: null, result: values,
+          result_info: { page: 1, per_page: 100, count: values.length, total_count: values.length }
+        });
+      }
       return cf(values, {
         count: values.length,
         page: 1,
@@ -5757,6 +5954,12 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     if (method === "GET" && pathname.endsWith("/workers/domains")) {
       assert.equal(url.search, "", "Worker domains is a documented SinglePage endpoint");
       const values = [...state.domains.values()];
+      if (compactComputePages) {
+        return Response.json({
+          success: true, errors: null, result: values,
+          result_info: { page: 1, per_page: values.length, count: values.length, total_count: values.length }
+        });
+      }
       return cf(values, { total_count: values.length, total_pages: 1 });
     }
     const domainDelete = pathname.match(/\/workers\/domains\/([^/]+)$/);
@@ -5788,7 +5991,9 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
         page,
         per_page: perPage,
         total_count: allValues.length,
-        total_pages: allValues.length === 0 ? 0 : Math.ceil(allValues.length / perPage)
+        total_pages: allValues.length === 0
+          ? (compactComputePages ? 1 : 0)
+          : Math.ceil(allValues.length / perPage)
       });
     }
     const dnsRecordRoute = pathname.match(/\/dns_records\/([^/]+)$/);
@@ -5841,6 +6046,10 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
     }
 
     if (method === "GET" && pathname.endsWith("/containers/dash/applications")) {
+      if (compactComputePages) {
+        assert.equal(url.search, "?per_page=100");
+        return cf([...state.containers.values()], { per_page: 100 });
+      }
       const pageToken = url.searchParams.get("page_token");
       if (pageToken === null) {
         return cf(
@@ -5859,6 +6068,13 @@ function fixtureProvider(target, { cascadeDns = false, certificatePollsBeforeDel
       const applicationId = decodeURIComponent(containerInstances[1]);
       const instanceState = state.containerInstances.get(applicationId);
       assert.ok(instanceState, "container instances require a present exact application");
+      if (compactComputePages) {
+        assert.equal(url.search, "?per_page=100");
+        return cf({
+          instances: instanceState.instances,
+          durable_objects: instanceState.durableObjects
+        }, { per_page: 100 });
+      }
       const pageToken = url.searchParams.get("page_token");
       const offset = pageToken === null ? 0 : Number(pageToken.slice("instances-".length));
       if (pageToken !== null) assert.equal(pageToken, `instances-${offset}`);

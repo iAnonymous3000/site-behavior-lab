@@ -80,6 +80,7 @@ const REQUIRED_R2_WRITER_PERMISSION_GROUPS = Object.freeze([
   Object.freeze({
     name: "Workers R2 Data Catalog Write",
     scope: "com.cloudflare.api.account",
+    optionalScope: "com.cloudflare.edge.r2.bucket",
     pinnedId: R2_DATA_CATALOG_WRITE_PERMISSION_GROUP_ID
   })
 ]);
@@ -110,8 +111,8 @@ const STAGING_TEARDOWN_WORKER_SCRIPT_LIST_MAX_COUNT = 1_000;
 const STAGING_TEARDOWN_CONTAINER_DEPLOYMENT_MAX_COUNT = 100;
 const STAGING_TEARDOWN_CONTAINER_ROLLOUT_PAGE_SIZE = 100;
 const STAGING_TEARDOWN_CONTAINER_ROLLOUT_MAX_PAGES = 2;
-const STAGING_TEARDOWN_CONTAINER_INSTANCE_PAGE_SIZE = 100;
-const STAGING_TEARDOWN_CONTAINER_INSTANCE_MAX_PAGES = 2;
+const STAGING_TEARDOWN_CONTAINER_PAGE_SIZE = 100;
+export const STAGING_TEARDOWN_CONTAINER_INSTANCE_MAX_PAGES = 2;
 export const STAGING_TEARDOWN_DNS_RECORD_MAX_COUNT = 20;
 export const STAGING_TEARDOWN_PROVIDER_CONVERGENCE_MAX_ATTEMPTS = 3;
 export const STAGING_TEARDOWN_PROVIDER_REQUEST_BUDGET_PROOF = Object.freeze({
@@ -1247,9 +1248,8 @@ async function listCloudflareNumberedPages({
 
 /**
  * Enumerate security-sensitive Cloudflare lists only when every pagination
- * fact is internally consistent. These inventories gate Worker deletion, so
- * an omitted or drifting result_info field is an incomplete proof rather than
- * permission to continue.
+ * fact is internally consistent. Namespace listings may omit total_pages,
+ * which is derivable from the required, stable total_count and page size.
  */
 async function listCloudflareStrictNumberedPages({
   client,
@@ -1259,6 +1259,7 @@ async function listCloudflareStrictNumberedPages({
   parseItem,
   identity,
   selectItems = selectedCloudflareArray,
+  allowOmittedTotalPages = false,
   perPage,
   maximumPerPage = 100,
   maxPages,
@@ -1323,24 +1324,24 @@ async function listCloudflareStrictNumberedPages({
         info.total_count <= maxItems,
       `${label} total_count is invalid or exceeds the bounded item limit`
     );
+    const calculatedPages = Math.ceil(info.total_count / perPage);
+    const totalPages = allowOmittedTotalPages && !Object.hasOwn(info, "total_pages")
+      ? calculatedPages
+      : info.total_pages;
     requireValue(
-      Number.isSafeInteger(info.total_pages) && info.total_pages >= 0 &&
-        info.total_pages <= maxPages,
+      Number.isSafeInteger(totalPages) && totalPages >= 0 && totalPages <= maxPages,
       `${label} total_pages is invalid or exceeds the bounded page limit`
     );
-    const calculatedPages = info.total_count === 0
-      ? 0
-      : Math.ceil(info.total_count / perPage);
     requireValue(
-      info.total_pages === calculatedPages,
+      totalPages === calculatedPages,
       `${label} total_pages is inconsistent with total_count and per_page`
     );
     if (expectedTotalCount === undefined) {
       expectedTotalCount = info.total_count;
-      expectedTotalPages = info.total_pages;
+      expectedTotalPages = totalPages;
     }
     requireValue(
-      info.total_count === expectedTotalCount && info.total_pages === expectedTotalPages,
+      info.total_count === expectedTotalCount && totalPages === expectedTotalPages,
       `${label} pagination totals changed while enumerating`
     );
     if (expectedTotalPages === 0) {
@@ -1615,6 +1616,249 @@ async function listCloudflareCursorPages({
   throw new Error(`${label} exceeded the ${maxPages}-page pagination limit`);
 }
 
+// A continuation outside result_info must never be mistaken for a terminal page.
+function requireInventoryEnvelope(response, label) {
+  requireValue(
+    isRecord(response.value) && Object.keys(response.value).every((field) =>
+      ["success", "errors", "messages", "result", "result_info"].includes(field)
+    ),
+    `${label} has unsupported pagination or response fields`
+  );
+}
+
+// These two Workers inventory endpoints can encode an empty error list as
+// null. Keep the raw response intact and require success and an array.
+function workerInventoryRows(response, label) {
+  requireInventoryEnvelope(response, label);
+  const body = response.value;
+  const rows = unwrapCloudflareResponse(
+    body?.errors === null ? { ...body, errors: [] } : body,
+    label
+  );
+  requireValue(Array.isArray(rows), `${label} result must be an array`);
+  return rows;
+}
+
+export function stagingWorkerDomains(response, label) {
+  const rows = workerInventoryRows(response, label);
+  const info = response.value.result_info;
+  requireValue(
+    rows.length <= 1_000 &&
+      (info === undefined || (isRecord(info) &&
+        Object.keys(info).every((key) =>
+          ["page", "per_page", "count", "total_count", "total_pages"].includes(key)
+        ) &&
+        info.total_count === rows.length &&
+        (info.total_pages === undefined || info.total_pages === 1 ||
+          (info.total_pages === 0 && rows.length === 0)) &&
+        (info.page === undefined || info.page === 1) &&
+        (info.per_page === undefined ||
+          (Number.isSafeInteger(info.per_page) && info.per_page >= rows.length)) &&
+        (info.count === undefined || info.count === rows.length))),
+    `${label} must be a complete single-page Worker domain inventory`
+  );
+  const ids = new Set();
+  return rows.map((domain, index) => {
+    const projected = projectedWorkerDomain(domain, `${label} account Worker domain ${index}`);
+    requireValue(!ids.has(projected.id), `${label} contains duplicate ids`);
+    ids.add(projected.id);
+    return projected;
+  });
+}
+
+export async function listStagingDurableObjectNamespaces({ client, accountId, rawName }) {
+  return listCloudflareStrictNumberedPages({
+    client,
+    basePath: cloudflarePath(
+      "client", "v4", "accounts", accountId, "workers", "durable_objects", "namespaces"
+    ),
+    label: "complete Durable Object namespace inventory",
+    rawName,
+    perPage: 100,
+    maxPages: STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
+    maxItems: 1_000,
+    allowOmittedTotalPages: true,
+    selectItems(response, label) {
+      const rows = workerInventoryRows(response, label);
+      const info = response.value.result_info;
+      requireValue(
+        isRecord(info) && Object.keys(info).every((key) =>
+          ["page", "per_page", "count", "total_count", "total_pages"].includes(key)
+        ),
+        `${label} returned unsupported pagination metadata`
+      );
+      return rows;
+    },
+    parseItem(item, label) {
+      requireValue(
+        isRecord(item) && typeof item.id === "string" && PROVIDER_ID.test(item.id),
+        `${label} must expose one bounded id`
+      );
+      // An ownerless row cannot be excluded from either protected Worker.
+      requireValue(
+        typeof item.script === "string" && PROVIDER_ID.test(item.script),
+        `${label}.script has ambiguous ownership because its script identity is absent`
+      );
+      const className = item.class ?? item.class_name;
+      if (WORKER_NAMES.includes(item.script)) {
+        requireValue(
+          className === WORKER_DURABLE_OBJECT_CLASS_NAME,
+          `${label} for a protected Worker must expose the exact reviewed class`
+        );
+      } else if (className !== undefined && className !== null) {
+        boundedProviderText(className, 256, `${label}.class`);
+      }
+      return item;
+    },
+    identity: (item) => item.id
+  });
+}
+
+// A short final page may omit next_page_token if per_page confirms the
+// requested bound. The older next_page_token-only response remains valid.
+function nextContainerPageToken(info, label, count, pageToken, tokens) {
+  const perPage = STAGING_TEARDOWN_CONTAINER_PAGE_SIZE;
+  requireValue(
+    isRecord(info) && Object.keys(info).every((key) =>
+      ["per_page", "page_token", "next_page_token"].includes(key)
+    ) &&
+      (Object.hasOwn(info, "next_page_token") || Object.hasOwn(info, "per_page")) &&
+      (!Object.hasOwn(info, "per_page") || info.per_page === perPage) &&
+      (!Object.hasOwn(info, "page_token") ||
+        (pageToken !== null && info.page_token === pageToken)),
+    `${label} pagination returned unsupported result_info`
+  );
+  const next = Object.hasOwn(info, "next_page_token") ? info.next_page_token : null;
+  if (next === null) {
+    requireValue(
+      count < perPage,
+      `full ${label} page omitted a continuation token`
+    );
+    return null;
+  }
+  requireValue(
+    typeof next === "string" && next.length >= 1 && next.length <= 1_024 &&
+      !/[\u0000-\u001f\u007f]/.test(next),
+    `${label} pagination returned an invalid page token`
+  );
+  requireValue(
+    count === perPage && !tokens.has(next),
+    `${label} pagination returned an invalid or repeated page token`
+  );
+  tokens.add(next);
+  return next;
+}
+
+export async function listStagingContainerApplications({ client, accountId, rawName }) {
+  const basePath = cloudflarePath(
+    "client", "v4", "accounts", accountId, "containers", "dash", "applications"
+  );
+  const perPage = STAGING_TEARDOWN_CONTAINER_PAGE_SIZE;
+  const applications = [];
+  const ids = new Set();
+  const tokens = new Set();
+  let pageToken = null;
+  for (let page = 1; page <= STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES; page += 1) {
+    const entries = [["per_page", String(perPage)]];
+    if (pageToken !== null) entries.push(["page_token", pageToken]);
+    const label = `complete container application inventory page ${page}`;
+    const response = await client.request({
+      path: queryPath(basePath, entries),
+      label,
+      rawName: rawName(page)
+    });
+    requireInventoryEnvelope(response, label);
+    const items = selectedCloudflareArray(response, label);
+    requireValue(items.length <= perPage, "container application page exceeds its item bound");
+    for (const [index, item] of items.entries()) {
+      requireValue(
+        isRecord(item) && typeof item.id === "string" && PROVIDER_ID.test(item.id) &&
+          typeof item.name === "string" && PROVIDER_ID.test(item.name),
+        `${label} item ${index} has an invalid identity`
+      );
+      requireValue(!ids.has(item.id), "container application pagination repeated an id");
+      ids.add(item.id);
+      applications.push(item);
+    }
+    pageToken = nextContainerPageToken(
+      response.value.result_info, "container application", items.length, pageToken, tokens
+    );
+    if (pageToken === null) return applications;
+  }
+  throw new Error("container application inventory exceeded its page limit");
+}
+
+export async function listStagingInactiveContainerObjects({ client, accountId, target, rawName }) {
+  const { logicalName, applicationId } = target;
+  const basePath = cloudflarePath(
+    "client", "v4", "accounts", accountId, "containers", "dash",
+    "applications", applicationId, "instances"
+  );
+  const pageTokens = new Set();
+  const durableObjectIds = new Set();
+  const inactiveDurableObjects = [];
+  let pageToken = null;
+  for (
+    let page = 1;
+    page <= STAGING_TEARDOWN_CONTAINER_INSTANCE_MAX_PAGES;
+    page += 1
+  ) {
+    const query = [["per_page", String(STAGING_TEARDOWN_CONTAINER_PAGE_SIZE)]];
+    if (pageToken !== null) query.push(["page_token", pageToken]);
+    const response = await client.request({
+      path: queryPath(basePath, query),
+      label: `${logicalName} container instances page ${page}`,
+      rawName: rawName(page)
+    });
+    requireInventoryEnvelope(response, `${logicalName} container instances page ${page}`);
+    const result = responseResult(response, `${logicalName} container instances page ${page}`);
+    requireValue(
+      isRecord(result) &&
+        Object.keys(result).every((key) => ["instances", "durable_objects"].includes(key)) &&
+        Object.hasOwn(result, "instances") &&
+        Array.isArray(result.instances) &&
+        result.instances.length <= STAGING_TEARDOWN_CONTAINER_PAGE_SIZE &&
+        result.instances.every(isRecord),
+      `${logicalName} container instance page has an invalid bounded provider shape`
+    );
+    requireValue(
+      result.instances.length === 0,
+      `${logicalName} still has a live or nonterminal container placement; durable jobs are not quiescent`
+    );
+    const durableObjects = Object.hasOwn(result, "durable_objects")
+      ? result.durable_objects
+      : [];
+    requireValue(
+      Array.isArray(durableObjects) &&
+        durableObjects.length <= STAGING_TEARDOWN_CONTAINER_PAGE_SIZE,
+      `${logicalName} container Durable Object page exceeds the bounded provider shape`
+    );
+    for (const [index, value] of durableObjects.entries()) {
+      const normalized = normalizedInactiveContainerDurableObject(
+        value,
+        `${logicalName} container Durable Object page ${page} item ${index}`
+      );
+      requireValue(
+        !durableObjectIds.has(normalized.id),
+        `${logicalName} container instance pagination repeated a Durable Object id`
+      );
+      durableObjectIds.add(normalized.id);
+      inactiveDurableObjects.push(normalized);
+    }
+    pageToken = nextContainerPageToken(
+      response.value.result_info, "container instance", durableObjects.length, pageToken, pageTokens
+    );
+    if (pageToken === null) {
+      return inactiveDurableObjects.sort((left, right) =>
+        compareStagingTeardownCodeUnits(left.id, right.id)
+      );
+    }
+  }
+  throw new Error(
+    `${logicalName} container instance pagination exceeded ${STAGING_TEARDOWN_CONTAINER_INSTANCE_MAX_PAGES} pages`
+  );
+}
+
 // Capture and teardown must agree on the scope and completeness of inventory.
 // The staging endpoint and exact-bucket credential policies both select default.
 export async function listStagingR2Buckets({ client, accountId, rawName }) {
@@ -1626,6 +1870,7 @@ export async function listStagingR2Buckets({ client, accountId, rawName }) {
     maxPages: STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES,
     cloudflareR2Jurisdiction: "default",
     extract(response, label) {
+      requireInventoryEnvelope(response, label);
       const result = responseResult(response, label);
       const info = response.value.result_info;
       requireValue(
@@ -1908,42 +2153,6 @@ export function createCloudflareStagingTeardownAdapter({
   const removedWorkers = new Set();
 
   requireValue(typeof sleepImpl === "function", "Cloudflare convergence sleep implementation is required");
-
-  async function durableObjectNamespaces(logicalName, phase) {
-    const namespaces = await listCloudflareNumberedPages({
-      client: clients.compute,
-      basePath: cloudflarePath(
-        "client", "v4", "accounts", cf.accountId, "workers", "durable_objects", "namespaces"
-      ),
-      label: `${logicalName} Durable Object namespaces`,
-      rawName: (page) => rawName("cloudflare", logicalName, `${phase}-durable-object-${page}`),
-      select(response, label) {
-        return selectedCloudflareArray(response, label);
-      }
-    });
-    const ids = new Set();
-    for (const [index, namespace] of namespaces.entries()) {
-      const label = `${logicalName} Durable Object namespace ${index}`;
-      requireValue(isRecord(namespace), `${label} must be an object`);
-      requireValue(
-        typeof namespace.id === "string" && PROVIDER_ID.test(namespace.id) &&
-          !ids.has(namespace.id),
-        `${label} must expose one unique bounded id`
-      );
-      ids.add(namespace.id);
-      requireValue(
-        typeof namespace.script === "string" && PROVIDER_ID.test(namespace.script),
-        `${label} has ambiguous ownership because its script identity is absent`
-      );
-      if (WORKER_NAMES.includes(namespace.script)) {
-        requireValue(
-          (namespace.class ?? namespace.class_name) === WORKER_DURABLE_OBJECT_CLASS_NAME,
-          `${label} for a protected Worker must expose the exact reviewed class`
-        );
-      }
-    }
-    return namespaces;
-  }
 
   async function workerSealedProjection(
     target,
@@ -2441,7 +2650,11 @@ export function createCloudflareStagingTeardownAdapter({
         `${logicalName} mutable script name and immutable Worker identity disagree`
       );
     }
-    const namespaces = await durableObjectNamespaces(logicalName, observationPhase);
+    const namespaces = await listStagingDurableObjectNamespaces({
+      client: clients.compute,
+      accountId: cf.accountId,
+      rawName: (page) => rawName("cloudflare", logicalName, `${observationPhase}-durable-object-${page}`)
+    });
     const namespaceMatches = namespaces.filter((namespace) =>
       isRecord(namespace) &&
         (namespace.id === target.durableObjectNamespaceId ||
@@ -2697,13 +2910,10 @@ export function createCloudflareStagingTeardownAdapter({
       label: `${logicalName} account Worker domains`,
       rawName: rawName("cloudflare", logicalName, `${rawPhase}-worker-domains`)
     });
-    const attachedDomains = selectedCloudflareArray(
+    const attachedDomains = stagingWorkerDomains(
       domainsResponse,
       `${logicalName} account Worker domains`
-    ).map((domain, index) => projectedWorkerDomain(
-      domain,
-      `${logicalName} account Worker domain ${index}`
-    )).filter((domain) => domain.service === target.scriptName);
+    ).filter((domain) => domain.service === target.scriptName);
     if (allowReviewedDomains) {
       requireValue(
         attachedDomains.every((domain) => reviewedDomains.some((reviewed) => {
@@ -2785,13 +2995,7 @@ export function createCloudflareStagingTeardownAdapter({
       label: `${logicalName} Worker domains`,
       rawName: rawName("cloudflare", logicalName, `${phase}-domains`)
     });
-    const domains = selectedCloudflareArray(
-      domainsResponse,
-      `${logicalName} Worker domains`
-    ).map((domain, index) => projectedWorkerDomain(
-      domain,
-      `${logicalName} Worker domain ${index}`
-    ));
+    const domains = stagingWorkerDomains(domainsResponse, `${logicalName} Worker domains`);
     const domainMatches = domains.filter((entry) => entry.hostname === target.hostname);
     if (scanner) {
       requireValue(
@@ -2920,68 +3124,6 @@ export function createCloudflareStagingTeardownAdapter({
     };
   }
 
-  async function containerList(logicalName, phase) {
-    const basePath = cloudflarePath("client", "v4", "accounts", cf.accountId, "containers", "dash", "applications");
-    const results = [];
-    const ids = new Set();
-    const tokens = new Set();
-    let pageToken = null;
-    for (let page = 1; page <= STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES; page += 1) {
-      const entries = [["per_page", "100"]];
-      if (pageToken !== null) entries.push(["page_token", pageToken]);
-      const response = await clients.compute.request({
-        path: queryPath(basePath, entries),
-        label: `${logicalName} container applications page ${page}`,
-        rawName: rawName("cloudflare", logicalName, `${phase}-container-${page}`)
-      });
-      const pageItems = selectedCloudflareArray(response, `${logicalName} container applications page ${page}`);
-      requireValue(
-        pageItems.length <= 100,
-        `${logicalName} container application page exceeds its item bound`
-      );
-      for (const [index, item] of pageItems.entries()) {
-        requireValue(
-          isRecord(item) && typeof item.id === "string" && PROVIDER_ID.test(item.id) &&
-            typeof item.name === "string" && PROVIDER_ID.test(item.name),
-          `${logicalName} container application page ${page} item ${index} has an invalid identity`
-        );
-        requireValue(
-          !ids.has(item.id),
-          `${logicalName} container application pagination repeated an id`
-        );
-        ids.add(item.id);
-      }
-      results.push(...pageItems);
-      const info = response.value?.result_info;
-      requireValue(
-        isRecord(info) && Object.keys(info).length === 1 &&
-          Object.hasOwn(info, "next_page_token"),
-        `${logicalName} container application pagination returned unsupported result_info`
-      );
-      const next = info.next_page_token;
-      requireValue(
-        next === null ||
-          (typeof next === "string" && next.length >= 1 && next.length <= 1_024 &&
-            !/[\u0000-\u001f\u007f]/.test(next)),
-        `${logicalName} container pagination returned an invalid page token`
-      );
-      if (next === null) {
-        requireValue(
-          pageItems.length < 100,
-          `${logicalName} full container application page omitted a continuation token`
-        );
-        return results;
-      }
-      requireValue(
-        pageItems.length === 100 && !tokens.has(next),
-        `${logicalName} container pagination returned an invalid or repeated page token`
-      );
-      tokens.add(next);
-      pageToken = next;
-    }
-    throw new Error(`${logicalName} container pagination exceeded ${STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES} pages`);
-  }
-
   function containerApplicationFacts(application, target, logicalName) {
     const normalized = normalizedContainerApplication(
       application,
@@ -3103,97 +3245,17 @@ export function createCloudflareStagingTeardownAdapter({
   }
 
   async function exactContainerInstances(target, logicalName, phase) {
-    const basePath = cloudflarePath(
-      "client", "v4", "accounts", cf.accountId, "containers", "dash",
-      "applications", target.applicationId, "instances"
+    const normalized = await listStagingInactiveContainerObjects({
+      client: clients.compute,
+      accountId: cf.accountId,
+      target,
+      rawName: (page) => rawName("cloudflare", logicalName, `${phase}-container-instances-${page}`)
+    });
+    requireValue(
+      projectionSha256(normalized) === target.inactiveDurableObjectsSha256,
+      `${logicalName} inactive container Durable Object set changed after review`
     );
-    const pageTokens = new Set();
-    const durableObjectIds = new Set();
-    const inactiveDurableObjects = [];
-    let pageToken = null;
-    for (
-      let page = 1;
-      page <= STAGING_TEARDOWN_CONTAINER_INSTANCE_MAX_PAGES;
-      page += 1
-    ) {
-      const query = [["per_page", String(STAGING_TEARDOWN_CONTAINER_INSTANCE_PAGE_SIZE)]];
-      if (pageToken !== null) query.push(["page_token", pageToken]);
-      const response = await clients.compute.request({
-        path: queryPath(basePath, query),
-        label: `${logicalName} container instances page ${page}`,
-        rawName: rawName("cloudflare", logicalName, `${phase}-container-instances-${page}`)
-      });
-      const result = responseResult(response, `${logicalName} container instances page ${page}`);
-      requireValue(
-        isRecord(result) &&
-          Object.keys(result).every((key) => ["instances", "durable_objects"].includes(key)) &&
-          Object.hasOwn(result, "instances") &&
-          Array.isArray(result.instances) &&
-          result.instances.length <= STAGING_TEARDOWN_CONTAINER_INSTANCE_PAGE_SIZE &&
-          result.instances.every(isRecord),
-        `${logicalName} container instance page has an invalid bounded provider shape`
-      );
-      requireValue(
-        result.instances.length === 0,
-        `${logicalName} still has a live or nonterminal container placement; durable jobs are not quiescent`
-      );
-      const durableObjects = Object.hasOwn(result, "durable_objects")
-        ? result.durable_objects
-        : [];
-      requireValue(
-        Array.isArray(durableObjects) &&
-          durableObjects.length <= STAGING_TEARDOWN_CONTAINER_INSTANCE_PAGE_SIZE,
-        `${logicalName} container Durable Object page exceeds the bounded provider shape`
-      );
-      for (const [index, value] of durableObjects.entries()) {
-        const normalized = normalizedInactiveContainerDurableObject(
-          value,
-          `${logicalName} container Durable Object page ${page} item ${index}`
-        );
-        requireValue(
-          !durableObjectIds.has(normalized.id),
-          `${logicalName} container instance pagination repeated a Durable Object id`
-        );
-        durableObjectIds.add(normalized.id);
-        inactiveDurableObjects.push(normalized);
-      }
-      const resultInfo = response.value?.result_info;
-      requireValue(
-        isRecord(resultInfo) && Object.keys(resultInfo).length === 1 &&
-          Object.hasOwn(resultInfo, "next_page_token"),
-        `${logicalName} container instance pagination returned unsupported result_info`
-      );
-      const next = resultInfo.next_page_token;
-      requireValue(
-        next === null ||
-          (typeof next === "string" && next.length >= 1 && next.length <= 1_024 &&
-            !/[\u0000-\u001f\u007f]/.test(next)),
-        `${logicalName} container instance pagination returned an invalid page token`
-      );
-      if (next === null) {
-        requireValue(
-          durableObjects.length < STAGING_TEARDOWN_CONTAINER_INSTANCE_PAGE_SIZE,
-          `${logicalName} full container instance page omitted a continuation token`
-        );
-        const normalized = inactiveDurableObjects.sort((left, right) =>
-          compareStagingTeardownCodeUnits(left.id, right.id)
-        );
-        requireValue(
-          projectionSha256(normalized) === target.inactiveDurableObjectsSha256,
-          `${logicalName} inactive container Durable Object set changed after review`
-        );
-        return normalized;
-      }
-      requireValue(
-        !pageTokens.has(next),
-        `${logicalName} container instance pagination returned an invalid or repeated page token`
-      );
-      pageTokens.add(next);
-      pageToken = next;
-    }
-    throw new Error(
-      `${logicalName} container instance pagination exceeded ${STAGING_TEARDOWN_CONTAINER_INSTANCE_MAX_PAGES} pages`
-    );
+    return normalized;
   }
 
   async function exactContainerAttachedState(target, logicalName, phase) {
@@ -3233,7 +3295,11 @@ export function createCloudflareStagingTeardownAdapter({
   }
 
   async function containerObservation(target, logicalName, phase) {
-    const applications = await containerList(logicalName, phase);
+    const applications = await listStagingContainerApplications({
+      client: clients.compute,
+      accountId: cf.accountId,
+      rawName: (page) => rawName("cloudflare", logicalName, `${phase}-container-${page}`)
+    });
     const matches = applications.filter((entry) => isRecord(entry) && entry.name === target.applicationName);
     requireValue(matches.length <= 1, `${logicalName} matched more than one container application`);
     const state = matches.length === 1 ? "present" : "absent";
@@ -3949,68 +4015,69 @@ export function createCloudflareStagingTeardownAdapter({
       "account token permission-group directory exceeds the bounded item limit"
     );
     const allIds = new Set();
-    const byName = new Map();
+    const r2ByName = new Map();
     const discoveredR2Writers = new Map();
     for (const [index, group] of groups.entries()) {
       const label = `account token permission group ${index}`;
       requireValue(isRecord(group), `${label} must be an object`);
       requireValue(
-        Object.keys(group).every((key) => ["id", "category", "name", "scopes"].includes(key)),
+        Object.keys(group).every((key) =>
+          ["id", "category", "name", "scopes", "description", "is_selectable"].includes(key)
+        ),
         `${label} contains an unsupported provider field`
       );
-      if (group.id !== undefined) {
-        requireValue(
-          typeof group.id === "string" && ACCOUNT_ID.test(group.id) && !allIds.has(group.id),
-          `${label}.id must be one unique 32-hex permission identity`
-        );
-        allIds.add(group.id);
-      }
-      if (group.name !== undefined) {
-        boundedProviderText(group.name, 128, `${label}.name`);
-      }
-      if (group.category !== undefined) {
+      requireValue(
+        typeof group.id === "string" && ACCOUNT_ID.test(group.id) && !allIds.has(group.id),
+        `${label}.id must be one unique 32-hex permission identity`
+      );
+      allIds.add(group.id);
+      boundedProviderText(group.name, 128, `${label}.name`);
+      if (group.category !== undefined && group.category !== null) {
         boundedProviderText(group.category, 64, `${label}.category`);
       }
-      if (group.scopes !== undefined) {
+      // Descriptions may contain line breaks. Neither this text nor whether
+      // the dashboard offers a group changes its ability to authorize writes.
+      if (group.description !== undefined) {
         requireValue(
-          Array.isArray(group.scopes) && group.scopes.length >= 1 &&
-            group.scopes.length <= 4 &&
-            group.scopes.every((scope) => [
-              "com.cloudflare.api.account",
-              "com.cloudflare.api.account.zone",
-              "com.cloudflare.api.user",
-              "com.cloudflare.edge.r2.bucket"
-            ].includes(scope)) &&
-            new Set(group.scopes).size === group.scopes.length,
-          `${label}.scopes must be a bounded provider scope set`
+          typeof group.description === "string" &&
+            group.description.length >= 1 && group.description.length <= 4_096,
+          `${label}.description must be a bounded string`
         );
       }
-      if (typeof group.name === "string") {
-        requireValue(!byName.has(group.name), `${label}.name is duplicated`);
-        byName.set(group.name, group);
+      if (group.is_selectable !== undefined) {
+        requireValue(typeof group.is_selectable === "boolean", `${label}.is_selectable must be boolean`);
       }
-      if (/^Workers R2 .+ Write$/.test(group.name ?? "")) {
+      requireValue(
+        Array.isArray(group.scopes) && group.scopes.length >= 1 && group.scopes.length <= 4 &&
+          group.scopes.every((scope) =>
+            typeof scope === "string" && scope.length <= 256 &&
+            /^com\.cloudflare\.[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/.test(scope)
+          ) &&
+          new Set(group.scopes).size === group.scopes.length,
+        `${label}.scopes must be a bounded provider scope set`
+      );
+      // Names outside R2 can be shared by different Cloudflare products.
+      if (!group.name.startsWith("Workers R2 ")) continue;
+      requireValue(!r2ByName.has(group.name), `${label}.name is duplicated`);
+      r2ByName.set(group.name, group);
+      if (/^Workers R2 .+ Write$/.test(group.name)) {
         requireValue(
-          typeof group.id === "string" && Array.isArray(group.scopes) &&
-            group.scopes.some((scope) =>
-              scope === "com.cloudflare.api.account" ||
-              scope === "com.cloudflare.edge.r2.bucket"
-            ),
-          `${label} R2 writer identity or resource scope is incomplete`
+          group.scopes.every((scope) =>
+            scope === "com.cloudflare.api.account" || scope === "com.cloudflare.edge.r2.bucket"
+          ),
+          `${label} R2 writer has an unsupported resource scope`
         );
         discoveredR2Writers.set(group.id, group.name);
       }
     }
     for (const required of REQUIRED_R2_WRITER_PERMISSION_GROUPS) {
-      const group = byName.get(required.name);
+      const group = r2ByName.get(required.name);
       requireValue(
-        isRecord(group) && typeof group.id === "string" &&
-          Array.isArray(group.scopes) && group.scopes.length === 1 &&
-          group.scopes[0] === required.scope &&
+        isRecord(group) && group.scopes.includes(required.scope) &&
+          group.scopes.every((scope) => scope === required.scope || scope === required.optionalScope) &&
           (required.pinnedId === null || group.id === required.pinnedId),
         `account permission-group directory omitted or changed ${required.name}`
       );
-      discoveredR2Writers.set(group.id, required.name);
     }
     return discoveredR2Writers;
   }
@@ -4390,8 +4457,8 @@ export function createCloudflareStagingTeardownAdapter({
           rawName: rawName("cloudflare", logicalName, "remove-domain-absence")
         });
         requireValue(
-          selectedCloudflareArray(domainAbsence, `${logicalName} post-delete Worker domains`)
-            .every((domain) => !isRecord(domain) || domain.hostname !== target.hostname),
+          stagingWorkerDomains(domainAbsence, `${logicalName} post-delete Worker domains`)
+            .every((domain) => domain.hostname !== target.hostname),
           `${logicalName} Worker domain is not exactly absent after its deletion response`
         );
       }
