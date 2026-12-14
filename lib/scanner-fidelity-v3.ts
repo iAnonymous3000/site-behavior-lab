@@ -165,7 +165,7 @@ function checkReport(report: ScanReportV3, options: Options, started: number) {
     if (variant.armId !== (mode === "gpc" ? "gpc-enabled" : axis) || !isDeepStrictEqual(variant.conditions, conditions)) {
       failures.push("wrong comparison conditions");
     }
-    if (canCompareArmsV3(leadArm, variant)) deltas.push(buildComparisonDeltaV3(leadArm, variant, axis, canonicalDomain));
+    if (canCompareArmsV3(leadArm, variant, axis)) deltas.push(buildComparisonDeltaV3(leadArm, variant, axis, canonicalDomain));
   }
   if (!isDeepStrictEqual(report.comparisons, deltas)) failures.push("missing, unsupported or incorrect comparison delta");
   const arms = [leadArm, ...comparisonArms];

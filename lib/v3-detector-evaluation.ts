@@ -22,6 +22,7 @@ type Observation = {
   group: Group;
   expected: Signal;
   observed: Signal;
+  incompleteInspection?: boolean;
   expectedLabel?: string;
   labels: string[];
 };
@@ -66,12 +67,17 @@ function typingCases(): Observation[] {
     const candidate: KeystrokePayloadCandidateV3 = {
       domain, registrableDomain: domain, thirdParty: true, phase: "active-input", ...payload
     };
+    let incompleteInspection = false;
     const matches = detectKeystrokeLeaksV3(encodings, [candidate], {
       typedFrameOrigin: "https://shop.example",
+      onIncompleteActivePayload: () => { incompleteInspection = true; },
       cloakTargetByHost: cnameTarget ? new Map([[domain, cnameTarget]]) : undefined
     });
     results.push({
       id, detector: "typing", group, expected,
+      // Keep known misses in the scored set even when the report correctly
+      // warns that a payload could not be inspected completely.
+      incompleteInspection,
       observed: matches.length ? "present" : "absent",
       labels: matches.map((match) => `${match.transport}:${match.encoding}`)
     });
@@ -111,7 +117,7 @@ function typingCases(): Observation[] {
   // Keep known sends beyond a capture bound visible as misses, distinct
   // from unscored cases where the fixture does not supply the payload.
   send("late-body", "present", { url: receiver, body: "x".repeat(130_000) + typed }, "limited");
-  send("missing-body", "unknown", { url: receiver, body: null }, "limited");
+  send("missing-body", "unknown", { url: receiver, body: null, incompleteBody: true }, "limited");
   return results;
 }
 

@@ -184,6 +184,7 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, scannerVersion: st
       activeInputProbe: arm.conditions.activeInputProbe,
       policyCheck: arm.conditions.policyCheck
     },
+    ...(arm.gpcPageReadback !== undefined ? { gpcPageReadback: arm.gpcPageReadback } : {}),
     finalUrl: arm.finalUrl,
     httpStatus: arm.httpStatus,
     loadOutcome: arm.loadOutcome,
@@ -261,7 +262,9 @@ export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "displ
     leadArm,
     comparisonArms,
     comparisons,
-    highlights: buildReportHighlightsV3(leadArm, report.canonicalDomain)
+    highlights: buildReportHighlightsV3(leadArm, report.canonicalDomain,
+      view === "json" && report.provenance.acquisition === "ci-corpus" &&
+        isPreV36ScannerVersionV3(report.provenance.scannerVersion))
   };
 }
 

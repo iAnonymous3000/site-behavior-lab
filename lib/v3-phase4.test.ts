@@ -23,6 +23,7 @@ import { ClientFileTooLargeError, readClientFileText } from "./client-file-polic
 import { parseJsonTextWithPolicy } from "./client-fetch-policy";
 import { submitV3RuntimeScan } from "./v3/client-scan";
 import { buildPhaseTimelineV3 } from "./v3/dev-mode";
+import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { planV3ReportDownload, serializeV3ReportForDownload, toPublicScanReportV3 } from "./v3/public-report";
 import { redactScanReportV3, reportV3Digest } from "./v3/redaction";
 import {
@@ -297,6 +298,104 @@ test("SARIF 2.1.0 exporter emits valid rules & results for reports and regressio
   const diffOnlySarif = diffToSarifV3(diff);
   assert.equal(diffOnlySarif.version, "2.1.0");
   assert.ok(diffOnlySarif.runs[0].results.length > 0);
+});
+
+test("Markdown, PDF and SARIF limit an older backend label to the observed first-party request pattern", () => {
+  const report = makeFixtureReport({
+    reportId: "20261125-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    domain: "app.example", thirdPartyDomains: 3, darkPatternScore: 0, sgtm: true, beaconPii: true
+  });
+  const [beacon] = report.leadArm.beacons;
+  beacon.platform = "Legacy sGTM server";
+  beacon.product = "Unverified forwarding service";
+  const [violation] = evaluateFailOnRulesV3(report, null, ["sgtm"]);
+  assert.equal(violation.kind, "policy-violation");
+  assert.match(violation.message, /first-party analytics pattern/i);
+  const markdown = formatReportMarkdownV3(report);
+  const pdf = renderReportV3PrintHtml(report);
+  const [run] = reportToSarifV3(report).runs;
+  assert.match(markdown, /first-party analytics patterns\) \| 1 \(1\)/i);
+  assert.match(pdf, /<td>Google Analytics \(first-party pattern\)<\/td><td>metrics\.app\.example<\/td><td>First-party analytics pattern<\/td>/);
+  const finding = run.results.find(({ ruleId }) => ruleId === "SBL-SGTM-ENDPOINT");
+  assert.ok(finding);
+  assert.match(finding.message.text, /metrics\.app\.example matched the GA4 request pattern/);
+  assert.equal(run.results.find(({ ruleId }) => ruleId === "SBL-BEACON-PII")?.properties?.platform, "Google Analytics (first-party pattern)");
+  for (const text of [violation.message, markdown, pdf, JSON.stringify(run)]) {
+    assert.doesNotMatch(text, /Legacy sGTM|Unverified forwarding|server-side tagging detected|forwarding service/i);
+  }
+  assert.equal(beacon.platform, "Legacy sGTM server");
+});
+
+test("policy exports quote the redacted excerpt without endorsing its category or inferring a missing disclosure", () => {
+  const report = makeFixtureReport({
+    reportId: "20261125-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    domain: "app.example", thirdPartyDomains: 3, darkPatternScore: 0, extraEntity: "Criteo"
+  });
+  const policy = report.leadArm.policy!;
+  policy.claims = [{ kind: "honors-gpc", quote: "GPC applies in some regions. <b>Details</b> https://example.org/help?secret=yes" }];
+  for (const text of [formatReportMarkdownV3(report), renderReportV3PrintHtml(report)]) {
+    assert.match(text, /Policy excerpts/);
+    assert.match(text, /GPC applies in some regions\. &lt;b&gt;Details/);
+    assert.doesNotMatch(text, /honors-gpc|secret=yes|<b>Details/i);
+  }
+  const [run] = reportToSarifV3(report).runs;
+  assert.ok(run.results.some(({ ruleId }) => ruleId === "SBL-POLICY-GAP"));
+  assert.doesNotMatch(JSON.stringify(run), /UndisclosedTracking|honors-gpc/);
+  for (const fault of ["truncated", "partial policy", "partial network"]) {
+    const copy = structuredClone(report);
+    if (fault === "truncated") copy.leadArm.policy!.truncated = true;
+    if (fault === "partial policy") copy.leadArm.probes.policy.status = "partial";
+    if (fault === "partial network") copy.leadArm.probes.network.status = "partial";
+    const results = reportToSarifV3(copy).runs[0].results;
+    assert.ok(!results.some(({ ruleId }) => ruleId === "SBL-POLICY-GAP"), fault);
+    if (fault !== "partial network") {
+      assert.doesNotMatch(formatReportMarkdownV3(copy), /Policy excerpts/, fault);
+      assert.doesNotMatch(renderReportV3PrintHtml(copy), /Policy excerpts/, fault);
+    }
+  }
+});
+
+test("Markdown and print separate configured GPC, consent activation, signals and unknown storage sizes", () => {
+  const report = makeFixtureReport({
+    reportId: "20261125-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    domain: "app.example", thirdPartyDomains: 3, darkPatternScore: 10
+  });
+  const arm = report.leadArm;
+  arm.conditions.gpcEnabled = true;
+  arm.gpcPageReadback = false;
+  arm.conditions.consentMode = arm.consent.mode = "reject-all";
+  arm.consent.interaction = { attempted: true, clicked: true, layer: 1, clickedAtMs: 100 };
+  arm.consent.verification.consistency = "verified";
+  arm.consent.verification.cmpCookies = [{ cmp: "OneTrust", cookieName: "OptanonConsent", state: "denied" }];
+  arm.storage = [{
+    origin: "https://app.example", domain: "app.example", thirdParty: false, area: "localStorage",
+    keyOrStore: "empty", valueBytes: 0, phase: "passive-load", entity: null
+  }];
+  arm.storage.push({ ...arm.storage[0], area: "indexedDB", keyOrStore: "db", valueBytes: null });
+  for (const text of [formatReportMarkdownV3(report), renderReportV3PrintHtml(report)]) {
+    assert.match(text, /configured with GPC on/i);
+    assert.match(text, /No request rows were available to check Sec-GPC/);
+    assert.match(text, /The page signal was off or absent/);
+    assert.match(text, /activated the Reject All control/);
+    assert.match(text, /observed signals matched the choice/);
+    assert.match(text, /Whether the site registered it is unknown/);
+    assert.match(text, /size is unknown for 1 of 2 recorded storage entries/);
+  }
+  arm.consent.verification.cmpCookies = [];
+  for (const text of [formatReportMarkdownV3(report), renderReportV3PrintHtml(report)]) {
+    assert.match(text, /activated the Reject All control/);
+    assert.doesNotMatch(text, /observed signals matched/, "the stored verdict alone cannot establish a match");
+  }
+  arm.consent.interaction = { attempted: true, clicked: false, layer: null };
+  delete arm.gpcPageReadback;
+  report.provenance.scannerVersion = "sbl-v3.5.0";
+  arm.storage[1].valueBytes = 0;
+  for (const text of [formatReportMarkdownV3(report), renderReportV3PrintHtml(report)]) {
+    assert.match(text, /no activation of the Reject All control/);
+    assert.match(text, /The page signal was not recorded/);
+    assert.doesNotMatch(text, /signals matched the choice|page signal was off or absent/i);
+    assert.match(text, /size is unknown for 2 of 2 recorded storage entries/);
+  }
 });
 
 test("evaluateFailOnRulesV3 enforces every CI privacy gate cleanly", () => {
@@ -1417,10 +1516,11 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     thirdPartyDomains: 2,
     darkPatternScore: 0
   });
+  base.leadArm.gpcPageReadback = false;
   const benignUrl = `https://cdn.large-import.example/${"segment/item/".repeat(20)}app.js`;
   const makeArmReqs = (count: number, redirectHops: number): ScanReportV3["leadArm"]["network"] => {
     const hops = Array.from({ length: redirectHops }, (_, h) => `https://hop${h}.large-import.example/${"r/seg/".repeat(18)}h.js`);
-    return Array.from({ length: count }, (_, i) => ({
+    const rows: ScanReportV3["leadArm"]["network"] = Array.from({ length: count }, (_, i) => ({
       id: i + 1,
       phase: "passive-load" as const,
       url: `${benignUrl}?idx=${i}`,
@@ -1463,6 +1563,21 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
         }))
       }
     }));
+    // The GPC comparison checks the navigation itself, independent of
+    // subresource evidence and the padding used for the byte-limit cases.
+    rows[0] = {
+      ...rows[0], url: base.finalUrl, domain: base.canonicalDomain, resourceType: "document",
+      redirectChain: [], initiator: { type: "other" }, startedAtMs: 0
+    };
+    return rows;
+  };
+  const makeGpcArm = (baseline: ScanReportV3["leadArm"]) => {
+    const variant = structuredClone(baseline);
+    variant.armId = "gpc-on";
+    variant.conditions.gpcEnabled = true;
+    variant.gpcPageReadback = true;
+    for (const request of variant.network) request.requestHeaders.secGpc = "1";
+    return variant;
   };
 
   // 1. ~11.6 MiB report: pretty-printed download stays under 32 MiB and reopens cleanly
@@ -1471,7 +1586,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   midReport.leadArm.network = makeArmReqs(1_000, 8);
   midReport.comparisonArms = [
     { ...structuredClone(midReport.leadArm), armId: "shields-standard" },
-    { ...structuredClone(midReport.leadArm), armId: "gpc" }
+    makeGpcArm(midReport.leadArm)
   ];
   const midDownload = serializeV3ReportForDownload(midReport);
   const midBytes = Buffer.byteLength(midDownload, "utf8");
@@ -1493,7 +1608,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   nearLimit.comparisonArms = [
     { ...structuredClone(nearLimit.leadArm), armId: "shields-standard" },
     { ...structuredClone(nearLimit.leadArm), armId: "shields-aggressive" },
-    { ...structuredClone(nearLimit.leadArm), armId: "gpc" },
+    makeGpcArm(nearLimit.leadArm),
     { ...structuredClone(nearLimit.leadArm), armId: "consent-reject" }
   ];
   const compactSize = Buffer.byteLength(`${JSON.stringify(nearLimit)}\n`, "utf8");
@@ -1519,8 +1634,8 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   assert.ok(currentCompactBytes < BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, "seed exact-limit report must start under 32 MiB");
   const paddingNeeded = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - currentCompactBytes;
   assert.ok(paddingNeeded > 0);
-  // Extend the first request's benign path by exact ASCII byte count so JSON.stringify(exactReport) === 33,554,432 bytes.
-  exactReport.leadArm.network[0].url = `${exactReport.leadArm.network[0].url}&pad=${"a".repeat(paddingNeeded - 5)}`;
+  // Extend a script URL by an exact ASCII byte count so JSON.stringify(exactReport) === 33,554,432 bytes.
+  exactReport.leadArm.network[1].url += `&pad=${"a".repeat(paddingNeeded - 5)}`;
   const exactCompact = JSON.stringify(exactReport);
   assert.equal(
     Buffer.byteLength(exactCompact, "utf8"),
@@ -1656,9 +1771,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     //     bytes (with `keystrokeLeaksDelta === null`, NOT `0`) at <= 32 MiB and reopen cleanly!
     const exactNoHighlights = structuredClone(nearLimit);
     exactNoHighlights.highlights = [];
-    const compArmNull = structuredClone(exactNoHighlights.leadArm);
-    compArmNull.armId = "gpc-on";
-    compArmNull.conditions.gpcEnabled = true;
+    const compArmNull = makeGpcArm(exactNoHighlights.leadArm);
     exactNoHighlights.leadArm.probes.keystrokes = { status: "unavailable", reason: "not-tested" };
     compArmNull.probes.keystrokes = { status: "unavailable", reason: "not-tested" };
     exactNoHighlights.comparisonArms = [compArmNull];
@@ -1682,7 +1795,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     const noHlBytes = Buffer.byteLength(JSON.stringify(exactNoHighlights), "utf8");
     const noHlPad = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - noHlBytes;
     assert.ok(noHlPad > 16);
-    exactNoHighlights.leadArm.network[0].url = `${exactNoHighlights.leadArm.network[0].url}&hlp=${"b".repeat(noHlPad - 5)}`;
+    exactNoHighlights.leadArm.network[1].url += `&hlp=${"b".repeat(noHlPad - 5)}`;
     const exactNoHlJson = JSON.stringify(exactNoHighlights);
     assert.equal(Buffer.byteLength(exactNoHlJson, "utf8"), BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
     assert.deepEqual(validateScanReportV3(exactNoHighlights), []);
@@ -1747,9 +1860,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     //       so the UTF-8 BOM, multibyte bytes, and SHA-256 hash are preserved byte-for-byte.
     const exactWithDeltaExpansion = structuredClone(nearLimit);
     exactWithDeltaExpansion.highlights = [];
-    const compArm1 = structuredClone(exactWithDeltaExpansion.leadArm);
-    compArm1.armId = "gpc-on";
-    compArm1.conditions.gpcEnabled = true;
+    const compArm1 = makeGpcArm(exactWithDeltaExpansion.leadArm);
     const compArm2 = structuredClone(exactWithDeltaExpansion.leadArm);
     compArm2.armId = "shields-standard";
     compArm2.conditions.shieldsMode = "standard";
@@ -1795,7 +1906,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     assert.ok(deltaPadBytes > 16);
     const multibyteRem = deltaPadBytes - 4; // "&dp=" is 4 ASCII bytes
     const multibytePad = `${"あ".repeat(Math.floor(multibyteRem / 3))}${"c".repeat(multibyteRem % 3)}`;
-    exactWithDeltaExpansion.leadArm.network[0].url = `${exactWithDeltaExpansion.leadArm.network[0].url}&dp=${multibytePad}`;
+    exactWithDeltaExpansion.leadArm.network[1].url += `&dp=${multibytePad}`;
     const exactOriginalJsonNoBom = JSON.stringify(exactWithDeltaExpansion);
     const exactOriginalBuf = Buffer.concat([utf8Bom, Buffer.from(exactOriginalJsonNoBom, "utf8")]);
     assert.equal(exactOriginalBuf.byteLength, BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);

@@ -211,6 +211,9 @@ for (const scenario of ["unchanged", "one fewer", "capped"] as const) {
     assert.deepEqual(paths(receipts[1]), ["/", "control.js", "gpc-on", ...optional, ...typing]);
     assert.ok(receipts[0].every((hit) => hit.gpc === undefined));
     assert.ok(receipts[1].every((hit) => hit.gpc === "1"));
+    assert.deepEqual(arms.map((arm) => arm.gpcPageReadback), [false, true]);
+    assert.deepEqual(arms.map((arm) => arm.network.find((row) => row.resourceType === "document")?.requestHeaders.secGpc),
+      [undefined, "1"]);
     for (const arm of arms) assert.equal(arm.keystrokes.fieldsTyped, typing.length);
     if (scenario === "capped") {
       for (const arm of arms) {
@@ -231,6 +234,19 @@ for (const scenario of ["unchanged", "one fewer", "capped"] as const) {
     }
   });
 }
+
+test("GPC request headers alone cannot establish a comparison when the page signal disagrees", async () => {
+  const { arms, receipts, report } = await visit({ comparisons: ["gpc"] }, () => `
+    <script>
+      Object.defineProperty(navigator, "globalPrivacyControl", {value: false});
+      fetch(navigator.globalPrivacyControl ? "gpc-on" : "gpc-off");
+    </script>`);
+  assert.deepEqual(receipts.map(paths), [["/", "control.js", "gpc-off"], ["/", "control.js", "gpc-off"]]);
+  assert.deepEqual(receipts.map((log) => log[0].gpc), [undefined, "1"]);
+  assert.deepEqual(arms.map((arm) => arm.gpcPageReadback), [false, false]);
+  assert.deepEqual(arms.map((arm) => arm.probes.network.status), ["complete", "complete"]);
+  assert.deepEqual(report.comparisons, []);
+});
 
 test("Standard blocks only the third-party match, Aggressive blocks both, neither blocks the control", async () => {
   // Use the shipped engine with a fixed rule so the expected visits do not
@@ -270,10 +286,15 @@ test("an unavailable blocker makes no second visit and cannot claim a reduction"
   assert.deepEqual(report.comparisons, []);
 });
 
-function banner(withReject: boolean) {
+function banner(withReject: boolean, evidence: "registered" | "absent" = "registered") {
+  // The page only exposes a settled TCF choice after the handler runs.
+  const register = (granted: boolean) => evidence === "absent" ? "" : `
+    window.__tcfapi = (cmd, version, callback) => callback({
+      gdprApplies: true, eventStatus: 'useractioncomplete', purpose: {consents: {1: ${granted}, 3: ${granted}}}
+    }, true);`;
   return `<div role="dialog"><p>We use cookies for analytics.</p>
-    <button id="onetrust-accept-btn-handler" onclick="fetch('accepted'); fetch('analytics')">Accept All</button>
-    ${withReject ? `<button id="onetrust-reject-all-handler" onclick="fetch('rejected')">Reject All</button>` : ""}
+    <button id="onetrust-accept-btn-handler" onclick="${register(true)} fetch('accepted'); fetch('analytics')">Accept All</button>
+    ${withReject ? `<button id="onetrust-reject-all-handler" onclick="${register(false)} fetch('rejected')">Reject All</button>` : ""}
     </div>`;
 }
 
@@ -340,16 +361,28 @@ test("a failed baseline cannot support a reduction against a successful GPC visi
   assert.deepEqual(report.comparisons, []);
 });
 
-test("consent comparisons follow actual accept and reject clicks", async () => {
-  const { report, arms, receipts } = await visit({ consentMode: "accept-all", comparisons: ["consent-reject"] }, () => banner(true));
-  assert.deepEqual(receipts.map(paths), [["/", "accepted", "analytics", "control.js"], ["/", "control.js", "rejected"]]);
-  assert.deepEqual(arms.map((arm) => arm.consent.interaction.layer), [1, 1]);
-  assert.deepEqual(arms.map((arm) => arm.network.filter((r) => r.phase === "consent-choice")
-    .map((r) => new URL(r.url).pathname.split("/").at(-1)).sort()), [["accepted", "analytics"], ["rejected"]]);
-  assert.deepEqual(report.comparisons.map((d) => [d.axis, d.requestsDelta]), [["consent-reject", -1]]);
-});
+for (const evidence of ["registered", "absent"] as const) {
+  test(`identical consent clicks and traffic with TCF evidence ${evidence}`, async () => {
+    const { report, arms, receipts } = await visit(
+      { consentMode: "accept-all", comparisons: ["consent-reject"] }, () => banner(true, evidence)
+    );
+    assert.deepEqual(receipts.map(paths), [["/", "accepted", "analytics", "control.js"], ["/", "control.js", "rejected"]]);
+    assert.deepEqual(arms.map((arm) => arm.consent.interaction.clicked), [true, true]);
+    assert.deepEqual(arms.map((arm) => arm.consent.interaction.layer), [1, 1]);
+    assert.deepEqual(arms.map((arm) => arm.network.filter((r) => r.phase === "consent-choice")
+      .map((r) => new URL(r.url).pathname.split("/").at(-1)).sort()), [["accepted", "analytics"], ["rejected"]]);
+    if (evidence === "registered") {
+      assert.deepEqual(arms.map((arm) => arm.consent.verification.tcf.state), ["granted", "denied"]);
+      assert.deepEqual(arms.map((arm) => arm.consent.verification.consistency), ["verified", "verified"]);
+      assert.deepEqual(report.comparisons.map((d) => [d.axis, d.requestsDelta]), [["consent-reject", -1]]);
+    } else {
+      assert.deepEqual(arms.map((arm) => arm.consent.verification.consistency), ["inconclusive", "inconclusive"]);
+      assert.deepEqual(report.comparisons, []);
+    }
+  });
+}
 
-test("second-layer rejection records both settings and rejection traffic without an acceptance", async () => {
+test("second-layer rejection records both clicks' traffic but no comparison without a settled choice", async () => {
   const { arms, receipts, report } = await visit({ comparisons: ["consent-reject"] }, () => `
     <div role="dialog"><p>Cookie consent settings</p>
       <button id="onetrust-accept-btn-handler" onclick="fetch('accepted')">Accept All</button>
@@ -358,7 +391,9 @@ test("second-layer rejection records both settings and rejection traffic without
     </div>`);
   assert.deepEqual(receipts.map(paths), [["/", "control.js"], ["/", "control.js", "rejected", "settings"]]);
   assert.deepEqual(arms.map((arm) => arm.consent.interaction.layer), [null, 2]);
-  assert.deepEqual(report.comparisons.map((d) => [d.axis, d.requestsDelta]), [["consent-reject", 2]]);
+  assert.equal(arms[1].consent.interaction.clicked, true);
+  assert.equal(arms[1].consent.verification.consistency, "inconclusive");
+  assert.deepEqual(report.comparisons, []);
 });
 
 test("a missing reject button produces no click and no reject delta", async () => {

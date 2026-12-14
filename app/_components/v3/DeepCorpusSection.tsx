@@ -123,7 +123,7 @@ export function DeepCorpusSection({
         </label>
         <label className={styles.checkboxLabel}>
           <input type="checkbox" checked={filters.hasSgtm} onChange={(e) => update({ hasSgtm: e.target.checked })} />
-          Server-side tagging (sGTM/CAPI)
+          First-party analytics patterns
         </label>
         <label className={styles.checkboxLabel}>
           <input type="checkbox" checked={filters.hasFp} onChange={(e) => update({ hasFp: e.target.checked })} />
@@ -155,7 +155,7 @@ export function DeepCorpusSection({
           <p>
             {directory
               ? "The latest published v3 visit for each indexed site. Open a report to check the requests, cookies and privacy signals recorded during that visit."
-              : "Search concurrent multi-arm visits by corporate parent, tracking vendor, first-party server-side tagging (sGTM/CAPI), CNAME uncloaking, the typing test, and fingerprinting."}
+              : "Filter visits by corporate parent, vendor, first-party analytics patterns, CNAME cloaking, typing test results or fingerprinting."}
           </p>
         </div>
 

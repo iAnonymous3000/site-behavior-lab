@@ -456,7 +456,7 @@ export function CorpusExplorerV3({
           </label>
           <label className={styles.checkboxLabel}>
             <input type="checkbox" checked={filters.hasSgtm} onChange={(e) => update({ hasSgtm: e.target.checked })} />
-            Server-side tagging (sGTM/CAPI)
+            First-party analytics patterns
           </label>
           <label className={styles.checkboxLabel}>
             <input type="checkbox" checked={filters.hasFp} onChange={(e) => update({ hasFp: e.target.checked })} />

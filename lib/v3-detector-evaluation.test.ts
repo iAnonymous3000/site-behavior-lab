@@ -38,6 +38,9 @@ test("missing captures, incomplete decoding and bounded inspection remain distin
     ["over-limit", "present"], ["truncated-json", "unknown"]
   ]);
   assert.equal(rows.find((row) => row.id === "over-limit")?.observed, "unknown");
+  assert.equal(rows.find((row) => row.id === "missing-body")?.incompleteInspection, true);
+  const late = rows.find((row) => row.id === "late-body");
+  if (late?.observed !== "present") assert.equal(late?.incompleteInspection, true);
   assert.equal(countDetectorCases(rows).unknownReference, 2);
   // The known canary beyond the inspection bound is retained in the output.
   // Never require that a future implementation continue missing it.

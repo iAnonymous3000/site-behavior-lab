@@ -134,6 +134,7 @@ type RedirectedHopSnapshot = {
   method: string;
   status: number | null;
   protocol: string | null;
+  requestHeaders: AllowlistedRequestHeadersV3;
   responseHeaders: AllowlistedResponseHeadersV3;
   recordedKeystrokeHop: boolean;
   recordedBeaconHop: boolean;
@@ -166,6 +167,7 @@ type MutableRequest = {
   requestHeaders: AllowlistedRequestHeadersV3;
   initiator: RequestInitiatorV3 | null;
   rawPostData: string | null;
+  incompleteBody: boolean;
   rawContentType: string | null;
   rawContentEncoding: string | null;
   blockedByRoute: boolean;
@@ -256,7 +258,7 @@ export class CdpSessionCollectorV3 {
   private omittedActiveInputWsFrames = 0;
   private omittedRedirectKeystrokeHops = 0;
   private retainedPostDataBytes = 0;
-
+  private incompleteRedirectBeacon = false;
   private readonly requestsByCdpId = new Map<string, MutableRequest>();
   private readonly requestsByUrl = new Map<string, MutableRequest[]>();
   private readonly orderedRequests: MutableRequest[] = [];
@@ -465,6 +467,12 @@ export class CdpSessionCollectorV3 {
 
   getOmittedRedirectKeystrokeHopCount(): number {
     return this.omittedRedirectKeystrokeHops;
+  }
+
+  hasIncompleteBeaconPayload(): boolean {
+    return this.incompleteRedirectBeacon || this.orderedRequests.some((entry) =>
+      entry.incompleteBody && !entry.rolledBackBeaconHop && this.canInspectPayload(entry)
+    );
   }
 
   getObservedWorkerCount(): number {
@@ -749,6 +757,23 @@ export class CdpSessionCollectorV3 {
     return clipped;
   }
 
+  private captureBody(req: Record<string, unknown> | undefined) {
+    const body = req?.postData;
+    if (typeof body !== "string") return { rawPostData: null, incompleteBody: req?.hasPostData === true };
+    const rawPostData = this.retainPostData(body);
+    return { rawPostData, incompleteBody: rawPostData !== body };
+  }
+
+  private replaceRedirectBody(entry: MutableRequest, req: Record<string, unknown> | undefined, headers: Record<string, string>): void {
+    // A missing redirected body cannot establish that this new recipient
+    // saw any of the bytes retained for the previous hop.
+    const body = this.captureBody(req);
+    entry.rawPostData = body.rawPostData;
+    entry.incompleteBody = body.incompleteBody;
+    entry.rawContentType = headers["content-type"] ?? (body.rawPostData !== null ? entry.rawContentType : null);
+    entry.rawContentEncoding = headers["content-encoding"] ?? (body.rawPostData !== null ? entry.rawContentEncoding : null);
+  }
+
   private onRequestWillBeSent(
     params: Record<string, unknown>,
     workerType?: "dedicated" | "shared" | "service"
@@ -775,15 +800,8 @@ export class CdpSessionCollectorV3 {
         }
         if (typeof req?.method === "string") existing.method = req.method.toUpperCase();
         const hopHeaders = normalizeHeaderMap(req?.headers);
-        if (typeof req?.postData === "string") {
-          existing.rawPostData = this.retainPostData(req.postData);
-          existing.rawContentType = hopHeaders["content-type"] ?? existing.rawContentType;
-          existing.rawContentEncoding = hopHeaders["content-encoding"] ?? existing.rawContentEncoding;
-        } else if (req?.hasPostData !== true) {
-          existing.rawPostData = null;
-          existing.rawContentType = hopHeaders["content-type"] ?? null;
-          existing.rawContentEncoding = hopHeaders["content-encoding"] ?? null;
-        }
+        existing.requestHeaders = extractAllowlistedRequestHeaders(hopHeaders);
+        this.replaceRedirectBody(existing, req, hopHeaders);
         return;
       }
       if (existing.redirectChain.length < 16) existing.redirectChain.push(existing.rawUrl);
@@ -795,6 +813,7 @@ export class CdpSessionCollectorV3 {
       let recordedKeystrokeHop = false;
       let recordedBeaconHop = false;
       if (!(this.shieldsMode !== "off" && existing.blockedByRoute)) {
+        if (existing.incompleteBody) this.incompleteRedirectBeacon = true;
         if (this.redirectHopKeystrokeCandidates.length < MAX_REDIRECT_HOP_CANDIDATES) {
           this.redirectHopKeystrokeCandidates.push({
             domain: existing.domain,
@@ -802,6 +821,7 @@ export class CdpSessionCollectorV3 {
             thirdParty: existing.thirdParty,
             url: existing.rawUrl,
             body: existing.rawPostData,
+            incompleteBody: existing.incompleteBody,
             contentEncoding: existing.rawContentEncoding,
             resourceType: existing.resourceType,
             isWebSocketFrame: false,
@@ -816,6 +836,7 @@ export class CdpSessionCollectorV3 {
             url: existing.rawUrl,
             method: existing.method,
             postData: existing.rawPostData,
+            incompleteBody: existing.incompleteBody,
             contentType: existing.rawContentType,
             thirdParty: existing.thirdParty,
             phase: existing.phase,
@@ -825,6 +846,7 @@ export class CdpSessionCollectorV3 {
         }
       }
       existing.lastRedirectedHop = {
+        requestHeaders: existing.requestHeaders,
         rawUrl: existing.rawUrl,
         domain: existing.domain,
         registrableDomain: existing.registrableDomain,
@@ -855,15 +877,8 @@ export class CdpSessionCollectorV3 {
       // redirected request, so the record takes its method and body from there.
       if (typeof req?.method === "string") existing.method = req.method.toUpperCase();
       const hopHeaders = normalizeHeaderMap(req?.headers);
-      if (typeof req?.postData === "string") {
-        existing.rawPostData = this.retainPostData(req.postData);
-        existing.rawContentType = hopHeaders["content-type"] ?? existing.rawContentType;
-        existing.rawContentEncoding = hopHeaders["content-encoding"] ?? existing.rawContentEncoding;
-      } else if (req?.hasPostData !== true) {
-        existing.rawPostData = null;
-        existing.rawContentType = hopHeaders["content-type"] ?? null;
-        existing.rawContentEncoding = hopHeaders["content-encoding"] ?? null;
-      }
+      existing.requestHeaders = extractAllowlistedRequestHeaders(hopHeaders);
+      this.replaceRedirectBody(existing, req, hopHeaders);
       return;
     }
 
@@ -881,8 +896,6 @@ export class CdpSessionCollectorV3 {
     if (!this.mainFrameId && resourceType === "document" && frameId) {
       this.mainFrameId = frameId;
     }
-
-    const rawPostData = typeof req?.postData === "string" ? this.retainPostData(req.postData) : null;
 
     const cdpTimestamp =
       typeof params.timestamp === "number" && Number.isFinite(params.timestamp) && params.timestamp > 0
@@ -926,7 +939,7 @@ export class CdpSessionCollectorV3 {
         if (!workerType) return parsed;
         return parsed ? { ...parsed, workerType } : { type: "other" as const, workerType };
       })(),
-      rawPostData,
+      ...this.captureBody(req),
       rawContentType: headers["content-type"] ?? null,
       rawContentEncoding: headers["content-encoding"] ?? null,
       blockedByRoute: false,
@@ -945,10 +958,14 @@ export class CdpSessionCollectorV3 {
     if (!entry) return;
     entry.sawNetworkDispatch = true;
     const headers = normalizeHeaderMap(params.headers);
-    entry.requestHeaders = {
-      ...entry.requestHeaders,
-      ...extractAllowlistedRequestHeaders(headers)
-    };
+    // Redirects reuse a CDP request ID. ExtraInfo may arrive after the next
+    // hop. Never use an unpaired header to prove GPC at the final destination.
+    if (!entry.redirectChain.length && !entry.lastRedirectedHop) {
+      entry.requestHeaders = {
+        ...entry.requestHeaders,
+        ...extractAllowlistedRequestHeaders(headers)
+      };
+    }
     if (headers["content-type"] && !entry.rawContentType) entry.rawContentType = headers["content-type"];
     if (headers["content-encoding"] && !entry.rawContentEncoding) entry.rawContentEncoding = headers["content-encoding"];
   }
@@ -1056,9 +1073,11 @@ export class CdpSessionCollectorV3 {
         entry.method = prev.method;
         entry.status = prev.status;
         entry.protocol = prev.protocol;
+        entry.requestHeaders = prev.requestHeaders;
         entry.responseHeaders = prev.responseHeaders;
         entry.completed = true;
         entry.rawPostData = null;
+        entry.incompleteBody = false;
         entry.rawContentType = null;
         entry.rawContentEncoding = null;
         entry.rolledBackKeystrokeHop = prev.recordedKeystrokeHop;
@@ -1104,7 +1123,8 @@ export class CdpSessionCollectorV3 {
       ws.framesSent += 1;
       ws.bytesSent += bytes;
       if (this.currentPhase === "active-input") {
-        if (payload) {
+        const missing = typeof resp?.payloadData !== "string";
+        if (payload || missing) {
           if (this.wsActiveInputKeystrokeCandidates.length < 200) {
             this.wsActiveInputKeystrokeCandidates.push({
               domain: ws.domain,
@@ -1112,6 +1132,7 @@ export class CdpSessionCollectorV3 {
               thirdParty: ws.thirdParty,
               url: ws.rawUrl,
               body: payload.slice(0, MAX_TRANSIENT_BODY_CHARS),
+              incompleteBody: missing || payload.length > MAX_TRANSIENT_BODY_CHARS,
               isWebSocketFrame: true,
               isCdpBinaryFrame: resp?.opcode === 2,
               phase: this.currentPhase
@@ -1233,19 +1254,19 @@ export class CdpSessionCollectorV3 {
       }));
   }
 
+  private canInspectPayload(entry: MutableRequest): boolean {
+    return !entry.preconnectionFailed && !this.isUnconfirmedServiceWorkerInterception(entry) &&
+      !(this.shieldsMode !== "off" && entry.blockedByRoute);
+  }
+
   buildBeaconInputs(): BeaconInputV3[] {
     const finalInputs: BeaconInputV3[] = this.orderedRequests
-      .filter(
-        (entry) =>
-          !entry.preconnectionFailed &&
-          !this.isUnconfirmedServiceWorkerInterception(entry) &&
-          !entry.rolledBackBeaconHop &&
-          !(this.shieldsMode !== "off" && entry.blockedByRoute)
-      )
+      .filter((entry) => this.canInspectPayload(entry) && !entry.rolledBackBeaconHop)
       .map((entry) => ({
         url: entry.rawUrl,
         method: entry.method,
         postData: entry.rawPostData,
+        incompleteBody: entry.incompleteBody,
         contentType: entry.rawContentType,
         thirdParty: entry.thirdParty,
         phase: entry.phase,
@@ -1256,19 +1277,14 @@ export class CdpSessionCollectorV3 {
 
   buildKeystrokeCandidates(): KeystrokePayloadCandidateV3[] {
     const httpCandidates: KeystrokePayloadCandidateV3[] = this.orderedRequests
-      .filter(
-        (entry) =>
-          !entry.preconnectionFailed &&
-          !this.isUnconfirmedServiceWorkerInterception(entry) &&
-          !entry.rolledBackKeystrokeHop &&
-          !(this.shieldsMode !== "off" && entry.blockedByRoute)
-      )
+      .filter((entry) => this.canInspectPayload(entry) && !entry.rolledBackKeystrokeHop)
       .map((entry) => ({
         domain: entry.domain,
         registrableDomain: entry.registrableDomain,
         thirdParty: entry.thirdParty,
         url: entry.rawUrl,
         body: entry.rawPostData,
+        incompleteBody: entry.incompleteBody,
         contentEncoding: entry.rawContentEncoding,
         resourceType: entry.resourceType,
         isWebSocketFrame: false,
@@ -1311,7 +1327,6 @@ export class CdpSessionCollectorV3 {
    */
   async collectStorageCookiesAndTelemetry(): Promise<CollectedStorageAndCookiesV3> {
     const fingerprintEvents: RawFingerprintEventV3[] = [...this.workerTelemetry];
-    const jsCookieNames = new Set<string>();
     let droppedFingerprintEvents = 0;
     const storage: StorageRecordV3[] = [];
     let omittedStorage = 0;
@@ -1382,6 +1397,9 @@ export class CdpSessionCollectorV3 {
           frame.evaluate(
             (key: string) => {
               const fp = (globalThis as Record<string, unknown>)[key] as RawFingerprintSnapshotV3 | undefined;
+              // Measure the UTF-8 representation inside the frame. Only the
+              // length crosses the boundary, never the stored value.
+              const encoder = new TextEncoder();
               const local: { key: string; bytes: number }[] = [];
               const session: { key: string; bytes: number }[] = [];
               let localOmitted = 0;
@@ -1394,8 +1412,9 @@ export class CdpSessionCollectorV3 {
                 for (let i = 0; i < localLimit; i++) {
                   const k = window.localStorage.key(i);
                   if (k !== null) {
-                    const v = window.localStorage.getItem(k) ?? "";
-                    local.push({ key: k, bytes: v.length });
+                    const v = window.localStorage.getItem(k);
+                    if (v === null) throw new Error("Storage changed during enumeration");
+                    local.push({ key: k, bytes: encoder.encode(v).byteLength });
                   }
                 }
                 if (totalLocal > 200) localOmitted = totalLocal - 200;
@@ -1407,15 +1426,16 @@ export class CdpSessionCollectorV3 {
                 for (let i = 0; i < sessionLimit; i++) {
                   const k = window.sessionStorage.key(i);
                   if (k !== null) {
-                    const v = window.sessionStorage.getItem(k) ?? "";
-                    session.push({ key: k, bytes: v.length });
+                    const v = window.sessionStorage.getItem(k);
+                    if (v === null) throw new Error("Storage changed during enumeration");
+                    session.push({ key: k, bytes: encoder.encode(v).byteLength });
                   }
                 }
                 if (totalSession > 200) sessionOmitted = totalSession - 200;
                 sessionOk = true;
               } catch {}
               return {
-                fp: fp ?? { events: [], jsCookieNames: [], droppedEvents: 0 },
+                fp: fp ?? { events: [], droppedEvents: 0 },
                 local,
                 session,
                 localOmitted,
@@ -1447,7 +1467,6 @@ export class CdpSessionCollectorV3 {
           }
         }
         droppedFingerprintEvents += snapshot.fp.droppedEvents;
-        for (const name of snapshot.fp.jsCookieNames) jsCookieNames.add(name);
         for (const item of snapshot.local) {
           pushStorage(
             {
@@ -1559,7 +1578,7 @@ export class CdpSessionCollectorV3 {
                   thirdParty,
                   area: "indexedDB",
                   keyOrStore: dbName,
-                  valueBytes: 0,
+                  valueBytes: null,
                   phase: this.currentPhase,
                   entity
                 },
@@ -1599,7 +1618,7 @@ export class CdpSessionCollectorV3 {
                   thirdParty,
                   area: "cacheStorage",
                   keyOrStore: cacheName,
-                  valueBytes: 0,
+                  valueBytes: null,
                   phase: this.currentPhase,
                   entity
                 },
@@ -1723,11 +1742,9 @@ export class CdpSessionCollectorV3 {
             ? String((rawPartition as Record<string, unknown>).topLevelSite)
             : null;
       const httpOnly = Boolean(raw.httpOnly);
-      const setVia: CookieRecordV3["setVia"] = httpOnly
-        ? "http"
-        : jsCookieNames.has(name)
-          ? "js"
-          : "unknown";
+      // A setter call can fail, delete a cookie or target another domain,
+      // path or partition. Only HttpOnly rules out a script setter here.
+      const setVia: CookieRecordV3["setVia"] = httpOnly ? "http" : "unknown";
 
       const cookiePath = typeof raw.path === "string" ? raw.path : "/";
       cookies.push({

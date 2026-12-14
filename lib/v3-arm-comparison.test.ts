@@ -9,7 +9,22 @@ import { toPublicScanReportV3 } from "./v3/public-report";
 import { redactScanReportV3 } from "./v3/redaction";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { canCompareArmsV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
-import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
+import { validateScanReportV3, type ScanArmV3, type ScanReportV3 } from "./v3/schema";
+
+function recordChoice(arm: ScanArmV3, mode: "accept-all" | "reject-all") {
+  arm.conditions.consentMode = arm.consent.mode = mode;
+  arm.consent.interaction = { attempted: true, clicked: true, clickedAtMs: 1300, layer: mode === "accept-all" ? 1 : 2 };
+  arm.consent.verification.consistency = "verified";
+  arm.consent.verification.tcf = {
+    present: true, gdprApplies: true, eventStatus: "useractioncomplete",
+    state: mode === "accept-all" ? "granted" : "denied"
+  };
+}
+
+function turnOffGpc(arm: ScanArmV3) {
+  arm.conditions.gpcEnabled = arm.gpcPageReadback = false;
+  delete arm.network[0].requestHeaders.secGpc;
+}
 
 function render(report: ScanReportV3) {
   const page = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
@@ -162,6 +177,8 @@ test("mixed arms retain their own ordering and an ambiguous pair does not suppre
   const report = makeLegacyStoredReportV3();
   const [gpc] = report.comparisons;
   const shields = makeSyntheticArmV3({ armId: "shields-standard", label: "Brave Shields (Standard)" });
+  shields.finalUrl = report.leadArm.finalUrl;
+  shields.network[0] = structuredClone(report.leadArm.network[0]);
   shields.conditions.shieldsMode = "standard";
   report.comparisonArms.push(shields);
   report.comparisons.unshift({ ...gpc, axis: "shields-standard", variantArmId: shields.armId });
@@ -191,7 +208,7 @@ test("a cache failure and a missed consent action both explain a withheld delta"
   report.leadArm.probes.beacons = { status: "partial", reason: "cache-disable-failed" };
   arm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
   assert.equal(canCompareArmsV3(report.leadArm, arm), false);
-  assertWithheld(report, "browser HTTP cache parity could not be enforced");
+  assertWithheld(report, "browser HTTP cache parity could not be enforced, consent action or signals unverified");
 });
 
 test("historical click withholding respects the scanner version without hiding observe-only comparisons", () => {
@@ -207,9 +224,45 @@ test("historical click withholding respects the scanner version without hiding o
     report.provenance.scannerVersion = version;
     assertWithheld(report, "older or unrecognized scanner version");
   }
-  report.provenance.scannerVersion = "sbl-v3.1.0";
-  assert.match(render(report).card, /Requests: no change/);
+  for (const version of ["sbl-v3.1.0", "sbl-v3.5.0"]) {
+    report.provenance.scannerVersion = version;
+    assertWithheld(report, "older or unrecognized scanner version");
+  }
   assert.equal(report.leadArm.consent.interaction.clicked, true);
+});
+
+test("GPC requires the intended page, interaction plan, navigation headers and page signal", () => {
+  const report = makeLegacyStoredReportV3();
+  const [variant] = report.comparisonArms;
+  assert.equal(canCompareArmsV3(report.leadArm, variant, "gpc"), true);
+  assert.equal(canCompareArmsV3(report.leadArm, variant, "shields-standard"), false);
+  for (const alter of [
+    (a: ScanArmV3) => { a.finalUrl = "https://different.example/"; },
+    (a: ScanArmV3) => { a.finalUrl += "wall"; },
+    (a: ScanArmV3) => { a.conditions.activeInputProbe = false; },
+    (a: ScanArmV3) => { a.network[0].url += "elsewhere"; },
+    (a: ScanArmV3) => { a.network[0].fromServiceWorker = true; },
+    (a: ScanArmV3) => { delete a.network[0].requestHeaders.secGpc; a.network[1].requestHeaders.secGpc = "1"; },
+    (a: ScanArmV3) => { a.gpcPageReadback = false; },
+    (a: ScanArmV3) => { a.gpcPageReadback = null; },
+    (a: ScanArmV3) => { delete a.gpcPageReadback; }
+  ]) {
+    const copy = structuredClone(report);
+    alter(copy.comparisonArms[0]);
+    assert.equal(canCompareArmsV3(copy.leadArm, copy.comparisonArms[0], "gpc"), false);
+    assert.deepEqual(toPublicScanReportV3(copy).comparisons, []);
+    assert.equal(verifyReportV3Json(JSON.stringify(copy)).ok, false);
+  }
+  report.leadArm.network[0].requestHeaders.secGpc = "1";
+  assertWithheld(report, "GPC evidence missing or inconsistent");
+  turnOffGpc(report.leadArm);
+  report.provenance.scannerVersion = "sbl-v3.5.0";
+  delete variant.gpcPageReadback;
+  delete report.leadArm.gpcPageReadback;
+  assert.equal(toPublicScanReportV3(report).comparisons.length, 1);
+  assert.match(render(report).card, /page signal was not recorded/);
+  delete variant.network[0].requestHeaders.secGpc;
+  assertWithheld(report, "GPC evidence missing or inconsistent");
 });
 
 test("named comparisons isolate the intervention while allowing a lead-only policy read", () => {
@@ -217,12 +270,11 @@ test("named comparisons isolate the intervention while allowing a lead-only poli
     const report = makeLegacyStoredReportV3();
     const [arm] = report.comparisonArms;
     report.comparisons[0].axis = axis;
-    arm.conditions.gpcEnabled = axis === "gpc";
+    if (axis !== "gpc") turnOffGpc(arm);
     if (axis === "shields-standard") arm.conditions.shieldsMode = "standard";
     if (axis === "shields-aggressive") arm.conditions.shieldsMode = "aggressive";
     if (axis === "consent-accept" || axis === "consent-reject") {
-      arm.conditions.consentMode = arm.consent.mode = axis === "consent-accept" ? "accept-all" : "reject-all";
-      arm.consent.interaction = { attempted: true, clicked: true, layer: axis === "consent-accept" ? 1 : 2 };
+      recordChoice(arm, axis === "consent-accept" ? "accept-all" : "reject-all");
     }
     assert.notEqual(report.leadArm.conditions.policyCheck, arm.conditions.policyCheck);
     assert.equal(toPublicScanReportV3(report).comparisons[0]?.axis, axis);
@@ -236,7 +288,8 @@ test("named comparisons isolate the intervention while allowing a lead-only poli
       Object.assign(mixed.comparisonArms[0].conditions, change);
       assert.deepEqual(toPublicScanReportV3(mixed).comparisons, [], JSON.stringify({ axis, change }));
       assert.equal(verifyReportV3Json(JSON.stringify(mixed)).ok, false);
-      if (axis === "gpc") assertWithheld(mixed, "no unique comparison recorded");
+      if (axis === "gpc") assertWithheld(mixed, "shieldsMode" in change
+        ? "no unique comparison recorded" : "different device or interaction settings");
     }
     if (!axis.startsWith("consent-")) {
       arm.conditions.consentMode = arm.consent.mode = "accept-all";
@@ -250,12 +303,16 @@ test("named comparisons isolate the intervention while allowing a lead-only poli
 test("consent comparisons require consistent modes, attempts and clicks in both visits", () => {
   const report = makeLegacyStoredReportV3();
   const [arm] = report.comparisonArms;
-  arm.conditions.gpcEnabled = false;
-  arm.conditions.consentMode = arm.consent.mode = "reject-all";
-  arm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
+  turnOffGpc(arm);
+  recordChoice(arm, "reject-all");
   report.comparisons[0].axis = "consent-reject";
   assert.equal(toPublicScanReportV3(report).comparisons.length, 1);
   for (const change of [
+    (r: ScanReportV3) => { delete r.comparisonArms[0].consent.interaction.clickedAtMs; },
+    (r: ScanReportV3) => { r.comparisonArms[0].consent.verification.consistency = "inconclusive"; },
+    (r: ScanReportV3) => { r.comparisonArms[0].consent.verification.consistency = "contradicted"; },
+    (r: ScanReportV3) => { r.comparisonArms[0].consent.verification.tcf.state = "granted"; },
+    (r: ScanReportV3) => { r.comparisonArms[0].consent.verification.tcf.present = false; },
     (r: ScanReportV3) => { r.comparisonArms[0].consent.mode = "accept-all"; },
     (r: ScanReportV3) => { r.comparisonArms[0].consent.interaction.attempted = false; },
     (r: ScanReportV3) => { r.comparisonArms[0].consent.interaction.layer = null; },

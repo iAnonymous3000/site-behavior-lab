@@ -16,7 +16,9 @@ export function CorpusSignalsV3({ row, marginTop }: { row: IndexedReportRowV3; m
         <span className={`${styles.chip} ${styles.chipWarn}`}>{row.cnameCloaksCount} CNAME</span>
       )}
       {row.serverSideTaggingEndpoints > 0 && (
-        <span className={`${styles.chip} ${styles.chipWarn}`}>sGTM</span>
+        <span className={`${styles.chip} ${styles.chipWarn}`}>
+          First-party analytics pattern{row.networkProbeStatus === "partial" ? " · partial capture" : ""}
+        </span>
       )}
       {row.fingerprintKindsCount > 0 && (
         <span className={`${styles.chip} ${styles.chipInfo}`}>{row.fingerprintKindsCount} elevated FP</span>

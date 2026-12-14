@@ -36,6 +36,11 @@ API, and a release tag never declares one.
 
 ### Changed
 
+- The methodology opens with a short guide and a worked example. The
+  technical reference and links to earlier methods remain available.
+- The corpus separates complete, partial and untested visits. Reports
+  describe first-party analytics request patterns and policy excerpts
+  without inferring server behavior or policy compliance.
 - Updated the measurement engine to adblock-rust 0.13.7 with destination
   filtering (`$to=`) and embedded suffix data from psl 2.1.277. The
   rebuilt WebAssembly uses a fixed Cargo path. The 31 filter lists are
@@ -51,6 +56,17 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.6.0` checks final pages and interaction settings before
+  comparing visits. GPC comparisons use both navigation headers and a page
+  reading. Consent comparisons require an observed click and consistent
+  signals. Totals can include activity before a choice.
+- Storage sizes use UTF-8 for local and session values. Database and cache
+  names carry no size. Script write attempts no longer identify a stored
+  cookie's source. Font checks count distinct primary families per script
+  and execution context.
+- Incomplete request bodies and outgoing frames can now mark typing or
+  beacon coverage partial. A redirect no longer transfers an earlier
+  request's GPC header to a different destination.
 - Scanner `sbl-v3.6.0` records a timed-out scroll as partial. Reports,
   history and repeatability checks require a completed scroll whenever
   the visit requested one. Earlier scanners could mark a timeout complete.

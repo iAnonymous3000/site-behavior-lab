@@ -32,6 +32,7 @@ export type KeystrokePayloadCandidateV3 = {
   thirdParty: boolean;
   url: string;
   body?: string | Buffer | null;
+  incompleteBody?: boolean;
   contentEncoding?: string | null;
   resourceType?: string;
   isWebSocketFrame?: boolean;
@@ -85,17 +86,21 @@ export function buildSentinelEncodingsV3(canary: string): SentinelEncodingV3[] {
 export function tryDecompressBodyV3(
   body: string | Buffer | null | undefined,
   contentEncoding?: string | null
-): { text: string | null; wasCompressed: boolean } {
+): { text: string | null; wasCompressed: boolean; incomplete?: boolean } {
   if (!body) return { text: null, wasCompressed: false };
   const enc = (contentEncoding ?? "").trim().toLowerCase();
   const isBuf = Buffer.isBuffer(body);
   const rawBuf = isBuf ? body : Buffer.from(body, "latin1");
 
+  const decoded = (out: Buffer) => {
+    const text = out.toString("utf8");
+    return { text: text.slice(0, MAX_INSPECTED_CHARS), wasCompressed: true, incomplete: text.length > MAX_INSPECTED_CHARS };
+  };
   const looksGzip = rawBuf.length >= 2 && rawBuf[0] === 0x1f && rawBuf[1] === 0x8b;
   if (enc.includes("gzip") || looksGzip) {
     try {
       const out = gunzipSync(rawBuf, { maxOutputLength: MAX_DECOMPRESSED_BODY_BYTES });
-      return { text: out.toString("utf8").slice(0, MAX_INSPECTED_CHARS), wasCompressed: true };
+      return decoded(out);
     } catch {
       // Fall through to plain text check
     }
@@ -103,7 +108,7 @@ export function tryDecompressBodyV3(
   if (enc.includes("br")) {
     try {
       const out = brotliDecompressSync(rawBuf, { maxOutputLength: MAX_DECOMPRESSED_BODY_BYTES });
-      return { text: out.toString("utf8").slice(0, MAX_INSPECTED_CHARS), wasCompressed: true };
+      return decoded(out);
     } catch {
       // Fall through
     }
@@ -112,14 +117,20 @@ export function tryDecompressBodyV3(
     for (const fn of [inflateSync, inflateRawSync]) {
       try {
         const out = fn(rawBuf, { maxOutputLength: MAX_DECOMPRESSED_BODY_BYTES });
-        return { text: out.toString("utf8").slice(0, MAX_INSPECTED_CHARS), wasCompressed: true };
+        return decoded(out);
       } catch {
         // Try next inflate variant
       }
     }
   }
   const plain = typeof body === "string" ? body : body.toString("utf8");
-  return { text: plain.slice(0, MAX_INSPECTED_CHARS), wasCompressed: false };
+  // Preserve positive plain-text matches, including when decompression
+  // failed. A failure or an unsupported encoding still leaves a gap.
+  return {
+    text: plain.slice(0, MAX_INSPECTED_CHARS),
+    wasCompressed: false,
+    incomplete: plain.length > MAX_INSPECTED_CHARS || looksGzip || (enc !== "" && enc !== "identity")
+  };
 }
 
 const SEARCH_AUTOCOMPLETE_ENDPOINTS: readonly RegExp[] = [
@@ -196,7 +207,11 @@ function readCdpBinaryFrame(body: KeystrokePayloadCandidateV3["body"]): string |
 export function detectKeystrokeLeaksV3(
   encodings: readonly SentinelEncodingV3[],
   candidates: readonly KeystrokePayloadCandidateV3[],
-  options?: { cloakTargetByHost?: ReadonlyMap<string, string>; typedFrameOrigin?: string }
+  options?: {
+    cloakTargetByHost?: ReadonlyMap<string, string>;
+    typedFrameOrigin?: string;
+    onIncompleteActivePayload?: () => void;
+  }
 ): KeystrokeLeakV3[] {
   const leaks: KeystrokeLeakV3[] = [];
   const seen = new Set<string>();
@@ -213,21 +228,31 @@ export function detectKeystrokeLeaksV3(
     const effectivelyThirdParty = candidate.thirdParty || Boolean(cnameTarget);
     if (!effectivelyThirdParty) continue;
 
+    // Check coverage only after applying the very same recipient filters as
+    // for positive observations. Never repeat decoding just to check limits.
+    let incomplete = candidate.incompleteBody === true;
     const surfaces: { transport: KeystrokeTransportV3; raw: string }[] = [];
     if (candidate.isWebSocketFrame) {
-      const text = candidate.isCdpBinaryFrame
-        ? readCdpBinaryFrame(candidate.body)
-        : tryDecompressBodyV3(candidate.body, candidate.contentEncoding).text;
-      if (text) surfaces.push({ transport: "websocket", raw: text });
+      if (candidate.isCdpBinaryFrame) {
+        const text = readCdpBinaryFrame(candidate.body);
+        if (text === null) incomplete = true;
+        else if (text) surfaces.push({ transport: "websocket", raw: text });
+      } else {
+        const decoded = tryDecompressBodyV3(candidate.body, candidate.contentEncoding);
+        if (decoded.incomplete) incomplete = true;
+        if (decoded.text) surfaces.push({ transport: "websocket", raw: decoded.text });
+      }
     } else {
       if (candidate.url && (Boolean(cnameTarget) || !isKnownSearchAutocompleteUrl(candidate.url))) {
+        if (candidate.url.length > MAX_INSPECTED_CHARS) incomplete = true;
         surfaces.push({
           transport: candidate.resourceType === "ping" ? "beacon" : "http-url",
           raw: candidate.url.slice(0, MAX_INSPECTED_CHARS)
         });
       }
       if (candidate.body) {
-        const { text, wasCompressed } = tryDecompressBodyV3(candidate.body, candidate.contentEncoding);
+        const { text, wasCompressed, incomplete: clipped } = tryDecompressBodyV3(candidate.body, candidate.contentEncoding);
+        if (clipped) incomplete = true;
         if (text) {
           surfaces.push({
             transport:
@@ -242,6 +267,7 @@ export function detectKeystrokeLeaksV3(
       }
     }
 
+    if (incomplete && candidate.phase === "active-input") options?.onIncompleteActivePayload?.();
     for (const { transport, raw } of surfaces) {
       const lower = raw.toLowerCase();
       const matches: string[] = [];

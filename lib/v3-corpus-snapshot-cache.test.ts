@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { makeIndexedRowV3 } from "./v3-test-fixtures";
 import { loadStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 
 // The loader caches one promise per URL in module state, so each case uses
@@ -52,6 +53,27 @@ test("a good snapshot stays cached and is fetched once", async () => {
   await withFetch([okJson(SNAPSHOT)], async (calls) => {
     assert.deepEqual(await loadStaticCorpusSnapshotV3("/cache-case-good"), SNAPSHOT);
     assert.deepEqual(await loadStaticCorpusSnapshotV3("/cache-case-good"), SNAPSHOT);
+    assert.equal(calls(), 1);
+  });
+});
+
+test("the cached snapshot includes partial analytics matches from older rows under current rules", async () => {
+  const stats = {
+    distinctSites: 3, knownNetworkStatusSites: 3, measuredNetworkSites: 1,
+    derivedCountsCurrentSites: 1, sitesWithServerSideTagging: 0
+  };
+  const partial = makeIndexedRowV3({ networkProbeStatus: "partial", serverSideTaggingEndpoints: 2 });
+  const items = [
+    makeIndexedRowV3({ canonicalDomain: "complete.example" }),
+    partial,
+    { ...partial, canonicalDomain: "older.example", derivedCountsVersion: undefined }
+  ];
+  await withFetch([okJson({ ...SNAPSHOT, stats, items })], async (calls) => {
+    const loaded = await loadStaticCorpusSnapshotV3("/cache-case-partial-analytics");
+    assert.deepEqual(loaded?.stats, {
+      ...stats, partialNetworkSitesWithCurrentCounts: 1, sitesWithFirstPartyAnalyticsOnPartialVisits: 1
+    });
+    assert.equal(await loadStaticCorpusSnapshotV3("/cache-case-partial-analytics"), loaded);
     assert.equal(calls(), 1);
   });
 });

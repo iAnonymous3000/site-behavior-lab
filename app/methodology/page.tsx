@@ -242,13 +242,16 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             cookies, consent, or privacy. A default visit only observes: it records the platform and whether the
             first layer offers accept, reject, and a settings entry, and clicks nothing. An accept-all visit looks
             for an accept control on the first layer. A reject-all visit looks for a reject control there and may
-            open settings to find one. If the scanner cannot find the requested control, it records that it did
-            not click it. After a click the scanner waits 1.2 seconds.
+            open settings to find one. It checks the label, visibility and availability of the control.
+            The scanner records a click only when it observes a click event on that control.
+            After a click the scanner waits 1.2 seconds. A click can still leave the preference unchanged.
           </li>
           <li>
             <strong>Scroll.</strong> Unless the scan turned this step off, the scanner scrolls by script to 35%,
             70%, and 100% of the document height, pausing 200 milliseconds at each step, and then waits 1.2
             seconds. The height is read once, so a page that grows as it scrolls is not followed further.
+            A timeout leaves the scroll incomplete. Reports from before <code>sbl-v3.6.0</code> can show a
+            completed scroll even when it timed out.
           </li>
           <li>
             <strong>Typing test.</strong> Unless the scan turned this step off, the scanner puts a random synthetic
@@ -274,7 +277,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           partial. The visit does not hover, log in, submit a form, or click anything other than the consent
           controls above, and it does not navigate away to provoke unload beacons, so a transmission a page sends
           only at teardown is not measured. Sites can behave differently for real users, regions, accounts, or
-          network locations, so results are evidence to check, not a verdict.
+          network locations. If the shared browser disconnects mid-scan, the scanner can repeat the
+          visits once within the scan deadline. The site may receive more visits than the report shows.
         </p>
       </section>
 
@@ -289,7 +293,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             <strong>Requests.</strong> Up to 1,500 requests per visit: the address with its query string and
             fragment removed, domain, method, resource type, status, protocol, size, timing, first or third party,
             and the phase in which the request was made. A redirected request is one row with its chain of earlier
-            addresses. Starting with scanner sbl-v3.4.0, third-party totals include earlier third-party
+            addresses. HTTP totals exclude WebSocket traffic. Starting with scanner sbl-v3.4.0,
+            third-party totals include earlier third-party
             contacts in that chain, even when the final address is first-party. The request counts once.
             Older reports keep their recorded totals. When counting rules may differ, site history uses
             the same rule for both visits if both have the underlying request records.
@@ -301,6 +306,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             to run, and the report lists each registration&apos;s scope, script address, and state. When a Service
             Worker or shared worker ran, or a dedicated worker could not be attached, the visit marks its request
             evidence partial, because some of that worker&apos;s traffic may not have been seen.
+            A shared proxy failure can also make several visits partial. Its impact on a single visit is
+            unknown. Earlier reports can overstate per-visit loss counts.
           </li>
           <li>
             <strong>WebSockets.</strong> Up to 64 WebSocket connections per visit: the address, and how many frames
@@ -310,14 +317,19 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           </li>
           <li>
             <strong>Cookies.</strong> Up to 500 cookies per visit, read from the browser after several phases and
-            once more before the policy check: name, domain, path, flags, lifetime in days, partition key, whether
-            it was set by an HTTP response (known only for HttpOnly cookies) or by a script write the scanner saw,
-            and the phase of the first read in which it appeared. Cookie values are never stored.
+            once more before the policy check. The report records names, domains, paths, flags, lifetimes,
+            partition keys and the first phase in which each cookie appeared. An HTTP source is known only for
+            HttpOnly cookies. A script can try to write a cookie without changing it. The same name can also
+            occur on several domains or paths, so a name match cannot identify the setter.
+            Cookie values are never stored.
           </li>
           <li>
             <strong>Storage.</strong> Up to 1,000 storage records per visit: local and session storage keys in the
-            page and its frames with the size of each value, and the names of IndexedDB databases and Cache Storage
-            caches for each frame origin. Stored values and database contents are never read into a report.
+            page and its frames with the UTF-8 byte size of each measured value. For IndexedDB databases
+            and Cache Storage caches we record names per frame origin and leave size unmeasured. A zero
+            in an older report for one of these names does not mean the database or cache was empty.
+            Older local and session storage sizes counted UTF-16 code units. Reports omit stored values
+            and database contents.
           </li>
           <li>
             <strong>Service labels.</strong> A request, cookie, or storage record whose host matches the
@@ -331,8 +343,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             Google Ads, Meta, TikTok, X, Adobe, LinkedIn, Snap, Pinterest, Microsoft UET, Reddit, Segment,
             Amplitude, Mixpanel, PostHog, Microsoft Clarity, and Cloudflare Zaraz, are decoded. Eight of them (GA4,
             Meta, TikTok, Adobe, Segment, Amplitude, PostHog, and Cloudflare Zaraz) are recognized by the shape of
-            the request, so they are also decoded when sent to a first-party host; the other nine are decoded only
-            at their own service&apos;s hosts. The report keeps standard event names, generalizes custom ones,
+            the request, so they are also decoded when sent to a first-party host. For those requests, a
+            pattern match cannot establish which software ran on the server or whether it forwarded any data.
+            The other nine are decoded only at their own service&apos;s hosts.
+            The report keeps standard event names, generalizes custom ones,
             and records whether an identifier field such as email or phone carried a value. It never stores the
             value. A label such as Purchase does not verify a purchase or a successful delivery.
           </li>
@@ -343,18 +357,21 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           <li>
             <strong>Fingerprinting API use.</strong> Calls to canvas readback and canvas font measurement, WebGL,
             audio, WebGPU, high-entropy client hints, DOM font enumeration, page-wide DOM observation of the kind
-            session-replay scripts use, WebRTC, and script writes to{" "}
+            session-replay scripts use, WebRTC, and attempted script writes to{" "}
             <code>document.cookie</code>, with the realm that made the call and the domain of the calling script
-            where the call stack named one. A match is an observation that a documented rule was met, not a
-            verdict.
+            where the call stack named one. The font check looks for at least ten distinct primary font
+            families checked by a single script in one context. Changing only the font size does not add a
+            family. A match cannot establish the purpose of the calls.
           </li>
           <li>
             <strong>Typing test.</strong> How many fields accepted the value, how many were in frames or shadow
             roots, and each third-party or aliased destination whose outgoing request carried the value. The
             scanner looks for the value in request addresses, in request bodies of up to 64,000 bytes (when
-            compressed, decompressed up to 1 MiB and searched up to 128,000 characters; a longer body is not checked,
-            and bodies stop being kept once a visit holds 12 MiB of them), and in outgoing WebSocket frames within
-            the limits above. It checks plain, URL-encoded, hexadecimal, Base64, MD5, SHA-1, and SHA-256 forms.
+            compressed, decompressed up to 1 MiB and searched up to 128,000 characters), and in outgoing
+            WebSocket frames within the limits above. Request bodies stop being kept once a visit holds 12 MiB of them.
+            Chromium can omit a longer body. From <code>sbl-v3.6.0</code>, a known inspection gap in an
+            eligible outgoing message during typing marks the test partial. A match in another message
+            remains visible. The test checks plain, URL-encoded, hexadecimal, Base64, MD5, SHA-1, and SHA-256 forms.
             The scanner ignores a transfer to the site of the frame where it entered the value, except when
             the recipient aliases to a tracker. If no field kept the value, check the coverage status to see
             whether the scanner found no eligible fields or could not finish the test.
@@ -363,19 +380,22 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             <strong>Consent.</strong> What the banner offered, what was clicked and on which layer, and what the
             page then exposed about the choice: the IAB TCF, GPP, and US Privacy APIs, Google Consent Mode signals
             carried by requests, and the known consent-platform cookies that belong to the scanned site and apply to
-            the page, with whether those signals are consistent with the choice. A consent visit&apos;s requests include the ones made before its click, so its totals are
-            not the effect of the choice alone.
+            the page. The scanner looks for agreement in applicable TCF readings, supported cookies or settled
+            Google Consent Mode messages. A matching signal could already have been the default.
+            The totals include activity before the click.
           </li>
           <li>
-            <strong>Privacy-policy cross-check.</strong> Whether the policy text makes one of four recognizable
-            claims (no cookies, no third-party cookies, no selling or sharing, honoring Global Privacy Control), and
-            which of the tracking services observed on the visit it names.
+            <strong>Privacy-policy cross-check.</strong> The scanner looks for short, direct statements
+            about using no cookies, using no third-party cookies, neither selling nor sharing personal data,
+            or honoring Global Privacy Control. A statement about sale alone cannot establish a position on
+            sharing. The rules cover limited wording and languages. Ambiguity, qualifications and missing
+            text can leave a topic unclassified. Read the linked policy for context. The scanner also checks
+            whether the policy names services observed during the visit.
           </li>
           <li>
-            <strong>Brave Shields evaluation.</strong> For every HTTP request, on every visit, what Brave&apos;s
-            ad-block engine and filter lists would do under the Standard and Aggressive settings, with the matching
-            rule and list. Only a Shields visit acts on that answer. WebSocket connections are not evaluated or
-            blocked.
+            <strong>Brave Shields evaluation.</strong> When the filter lists are available, the report
+            records rule matches on HTTP requests under the Standard and Aggressive settings. Only a Shields
+            visit applies those network rules. WebSocket connections are not evaluated or blocked.
           </li>
           <li>
             <strong>Conditions and provenance.</strong> The visit&apos;s device, Global Privacy Control, Shields,
@@ -399,14 +419,13 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
       <section className="legal-section" id="v3-comparisons">
         <h2>Comparison visits in a v3 report</h2>
         <p>
-          A v3 report has one lead visit and, when the scan asks for them, one more visit for each compared
-          condition: Brave Shields Standard, Brave Shields Aggressive, Global Privacy Control, consent accept-all,
-          or consent reject-all. A public scan can ask for at most two comparison visits. Each comparison visit
-          runs in its own browser context and differs from the lead visit in that one condition. Comparison visits
-          skip the policy check.
+          The homepage offers a single visit or a pair. For example, the consent comparison tries
+          Accept All on one visit and Reject All on another. The public API allows a lead visit and
+          at most two comparison visits. Each changes one setting relative to the lead visit.
+          Comparison visits skip the policy check.
         </p>
         <p>
-          Visits run in groups of up to three at a time. No visit sees cookies or storage left by another.
+          Visits run in groups of up to three at a time. Each visit has separate cookies and storage.
           They do share the scan&apos;s DNS answers: those used for the CNAME check, and the address the
           scan&apos;s proxy resolved for each host.
         </p>
@@ -416,32 +435,43 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           comparison.
         </p>
         <p>
-          A Global Privacy Control visit sends <code>Sec-GPC: 1</code> with the requests of its browser context and
-          defines <code>navigator.globalPrivacyControl</code> as true in the page and its frames. It does not
-          install the property inside worker contexts. The report keeps the <code>Sec-GPC</code> value it observed
-          on each request, so a reader can see which requests carried the signal instead of assuming all did.
+          For Global Privacy Control (GPC), the scanner asks Chromium to send <code>Sec-GPC: 1</code>
+          and sets <code>navigator.globalPrivacyControl</code> in the page and its frames. It does not
+          install the property in workers. New GPC comparisons require evidence from the navigation
+          header and a JavaScript check in the page. Each request shows the header only if observed.
+          Missing evidence leaves delivery uncertain. Earlier reports lack the page check. In older
+          reports, a redirected request can also carry a header from an earlier hop.
         </p>
         <p>
-          A comparison requires two successful page loads and complete request evidence for both visits.
-          Each visit that requested a consent choice must also have recorded a click on the requested control.
-          Otherwise the report shows the visits without a difference. Even when a difference can be measured,
-          timing, experiments, caching, rate limiting, or bot detection may explain it.
+          New comparisons require successful loads, the same recorded final origin and path, matching device,
+          scroll and typing plans, a completed scroll when requested, and complete request evidence.
+          We cannot compare query strings or fragments because the report omits them.
+          A consent comparison also requires evidence that the requested control was activated and the
+          observed consent signals agree with the choice. Reports before <code>sbl-v3.6.0</code> lack the
+          activation check, so the reader withholds consent comparisons on those reports.
+          The visit window runs from the start of the page load through the typing phase. It excludes the
+          separate policy read.
+          Missing evidence can prevent a specific metric, such as the cookie difference, from being shown.
+        </p>
+        <p>
+          Even matching addresses can serve different content. Timing, experiments, rate limits or
+          bot detection can change the results. One visit per condition cannot isolate the effect of a setting.
         </p>
       </section>
 
       <section className="legal-section" id="v3-shields">
         <h2>Brave Shields visits in a v3 report</h2>
         <p>
-          A Shields visit uses Brave&apos;s own ad-block engine (the open-source adblock-rust crate compiled to
-          WebAssembly) with the default-enabled Brave Shields filter lists, vendored as a pinned snapshot whose
-          digest each report records. The scanner asks the engine about every HTTP request and aborts the ones the
-          visit&apos;s setting blocks, so the requests a blocked script would have gone on to make never happen. A
-          blocked request stays in the log, marked as blocked. Rules that remove tracking parameters rewrite the request address.
-          The page&apos;s own main-frame navigation is never blocked.
+          A Shields visit uses Brave&apos;s open-source adblock-rust engine compiled to WebAssembly.
+          Each report records the digest of the filter list snapshot used for the visit.
+          A rule match describes a filtering decision. The scanner separately records a request it blocked.
+          Blocking one script can prevent many later requests, so the change in total requests can differ
+          from the number blocked. Some rules remove parameters from addresses. The scanner allows
+          the main page navigation.
         </p>
         <p>
-          An Aggressive visit blocks every request the engine says to block. A Standard visit blocks a request the
-          engine says to block only when the request is third-party, the matching rule comes from Brave&apos;s
+          Aggressive mode applies blocking rules to eligible first-party and third-party requests.
+          Standard mode applies a blocking rule only when the request is third-party, the matching rule comes from Brave&apos;s
           first-party list, or the rule itself targets first-party requests. Only network rules are applied; there
           is no cosmetic filtering. This is Site Behavior Lab&apos;s list-based reproduction of Brave&apos;s list
           blocking in Chromium, not a visit in the Brave browser. Brave applies protections that no filter list
@@ -492,7 +522,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           en-US locale, UTC timezone, a desktop or mobile viewport, and a disclosed egress network. It did not
           scroll, click, or log in, with exactly two bounded exceptions described below. The visit ended after a
           capped duration, and later Node reports record the scan conditions (Playwright and browser versions,
-          viewport, timezone, locale, GPC state, catalog version, egress) so the result is reproducible for that
+          viewport, timezone, locale, GPC state, catalog version, egress) so a reader can identify the
           configuration. Historical reports that predate exact Playwright provenance show it as not recorded.
         </p>
         <p>
@@ -727,7 +757,12 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
       <section className="legal-section" id="corpus">
         <h2>The corpus and percentiles</h2>
         <p>
-          Findings like &quot;at or above the 90th-percentile mark for third-party domains&quot; use one exact
+          Published examples are a curated sample. A statistic can include fewer sites than the
+          collection. Check the count of eligible visits for that metric. Incomplete visits can include
+          busy pages, so a median among complete visits may differ from one across all sites.
+        </p>
+        <p>
+          Historical findings like &quot;at or above the 90th-percentile mark for third-party domains&quot; use one exact
           measurement cohort: report schema and revision, methodology, tracker catalog, read-time ServiceRole
           taxonomy, metric contract, producer, requested-GPC condition and, on v2 reports, the detector registry
           must all match (the registry is left to the methodology only for the earliest registries, none of which
@@ -745,14 +780,14 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           byte-immutable v2/r2 snapshots preserved read-only alongside the weekly v3 corpus refreshes under{" "}
           <code>public/v3/</code>. Live scans from this site&apos;s scan form emit ScanReport v3 (<code>/v3/reports/&lt;id&gt;</code>),
           and each report page states its own schema generation, so no
-          reader needs this paragraph to know which kind they are looking at.
+          reader has to infer the scanner generation from the measurements.
           Each metric&apos;s measured sample can be narrower still when that evidence family was censored.
           Percentile wording activates only after both the exact methodology cohort and that metric&apos;s own
           distribution contain at least 50 eligible sites; each percentile card names the metric-specific
           denominator. Any report whose exact cohort or metric sample remains below that gate uses fixed reference
           thresholds.
           The wording is anchored to the stored percentile mark, not the percentage of sites strictly below a value,
-          because ties can make those different. The corpus is curated, not a random sample of the web. Site history
+          because ties can make those different. Site history
           pages compare a site only against its own earlier reports with a compatible schema, method, browser, device,
           filter-list engine/source/count, and known snapshot dates. The dates may differ so the history can describe a
           list refresh; retention alone never makes two reports comparable.
@@ -762,11 +797,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
       <section className="legal-section">
         <h2>Reproducibility</h2>
         <p>
-          The scanner, catalog, eligibility gates, and report UI are open source (AGPL-3.0-or-later), every report
-          embeds its scan conditions and methodology identity, and the evidence is exportable as sanitized JSON and
-          CSV. The public corpus, its percentile statistics, and the researcher export are regenerated from the
-          same committed report files this site renders, so the numbers cannot disagree with the evidence behind
-          them.
+          The scanner, catalog, comparison rules and report interface are open source (AGPL-3.0-or-later).
+          Use the recorded conditions and scanner version to interpret a report. You can recompute the published
+          statistics from the saved reports and check them against the figures on the site. Repeating a visit
+          later can produce a different result.
         </p>
       </section>
 
@@ -778,42 +812,50 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             this project&apos;s own recorded decision about its output, approved on{" "}
             <time dateTime={CLAIM_BOUNDARY.decidedAt}>{CLAIM_BOUNDARY.decidedAt.slice(0, 10)}</time>{" "}
             and carried in the release manifest rather than asserted here. It holds regardless of how
-            much of the chain below verifies: a report whose bytes are perfectly attested still
-            reports one automated visit, through detectors whose error rates this release does not
-            publish.
+            much of the chain below verifies. The integrity of a saved report cannot establish
+            the accuracy of a detector.
           </p>
         )}
         <p>
-          Independently checkable, with no trust in this operator: every committed corpus report&apos;s exact bytes
-          are hashed into a per-commit evidence manifest that a separate, checkout-free CI job attests with Sigstore,
-          so a third party can verify a committed report back to a public git commit (
+          Follow the{" "}
           <a href="https://github.com/iAnonymous3000/site-behavior-lab/blob/main/docs/verify-a-report.md">
-            step-by-step guide
-          </a>
-          ). Also checkable: a report&apos;s structural validity against the frozen published schemas, its internal
-          consistency (the validators are open source), that the corpus statistics regenerate from the same
-          committed files this site renders, and every publication&apos;s place in the{" "}
-          <a href={`${sitePagesBasePath()}/transparency-log.json`}>append-only transparency log</a>, whose chain heads carry OpenTimestamps
-          anchors: once an anchor&apos;s Bitcoin attestation completes, every entry beneath that head provably existed
-          before the confirming block, on a clock nobody involved controls. A single command,{" "}
-          <code>npm run verify:report</code>, replays the byte and digest checks for any committed report.
+            verification guide
+          </a>{" "}
+          for your report format.
         </p>
+        <ul>
+          <li>
+            <strong>Live v3 reports.</strong> Save the JSON before the link expires.
+            Use <code>node bin/sbl.mjs verify</code> with the filename to check consistency.
+            An independent digest lets you check whether you have the expected file.
+          </li>
+          <li>
+            <strong>Published v3 samples.</strong> Use the same command with the matching sample manifest
+            to check the report and its digests. A report and a manifest from one source could both change.
+          </li>
+          <li>
+            <strong>Historical v1 and v2 reports.</strong> Use <code>npm run verify:report</code> with the report ID
+            to check the file against its provenance record, index and the{" "}
+            <a href={`${sitePagesBasePath()}/transparency-log.json`}>transparency log</a>. Check any
+            OpenTimestamps proof separately. A verified Bitcoin timestamp bounds when an entry existed.
+            The log does not cover v3 samples or unlisted reports.
+          </li>
+          <li>
+            <strong>Published files.</strong> For a file listed in a static build, you can check its path
+            and digest against the build manifest signed through Sigstore. The commit that published
+            a report can differ from the scanner build that collected it.
+          </li>
+        </ul>
         <p>
-          Taken on trust in this operator today: that the deployed scanner ran the attested code for any individual
-          live scan (the deployment&apos;s self-reported build is checked hourly, but no per-scan record binds a
-          specific visit to an attested image), the timestamps recorded inside reports (scanner clocks; the
-          transparency log&apos;s anchors bound publication times externally, but a fresh anchor is a calendar promise
-          until its Bitcoin attestation completes, and per-entry inclusion timing is coarser than per-report clocks),
-          and the retention of ephemeral share reports, which expire and join no log. The methodology-identity
-          digests in each report bind declared vocabularies and contracts, not the implementation code itself; the
-          implementation is bound by the commit-level attestation above, at the covering git SHA. Closing the
-          per-scan binding gap and anchoring ephemeral reports is tracked release work, not a disclosed aspiration of
-          the current system.
+          Live scans still depend on the operator. Scheduled checks sample the deployed build and can
+          run late or miss intervals. No per-scan record binds an individual visit to an attested image.
+          The scanner supplies the report timestamp. Methodology digests identify the declared rules
+          and vocabularies. They cannot verify which code ran during a visit.
         </p>
       </section>
 
       <section className="legal-section" id="detector-calibration">
-        <h2>How well the detectors work, and why no rate is published yet</h2>
+        <h2>How we measure detector accuracy</h2>
         <p>
           A detector match is an observation, not a verdict. &ldquo;Behavioral fingerprinting heuristics
           matched&rdquo; means the recorded evidence met a documented rule; it does not tell you how often
@@ -824,14 +866,12 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           <strong>
             {calibration.status === "eligible-studies-recorded"
               ? "Eligible studies are recorded for this exact release."
-              : calibration.status === "committed-studies-ineligible"
-                ? "No detector in this release has a published precision or recall."
-                : "No detector in this release has a published precision or recall."}
+              : "No detector in this release has a published precision or recall."}
           </strong>{" "}
           The repository holds {calibration.calibrationStudies} committed{" "}
           {calibration.calibrationStudies === 1 ? "study" : "studies"}; the{" "}
-          <Link href="/catalog/">evidence register</Link> lists each one and the exact reason its
-          re-analysis withholds a rate.
+          <Link href="/catalog/">evidence register</Link> lists the studies and explains which
+          results qualify for publication.
         </p>
         <p>
           The bar is deliberately high, because a number nobody can check is worse than no number. A study

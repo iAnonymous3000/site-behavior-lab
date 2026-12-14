@@ -22,7 +22,7 @@ export const CORPUS_EXPLORER_CARD_LABELS_V3: CorpusSummaryCardLabelsV3 = {
   snapshotsSuffix: "total v3 snapshots",
   medianLabel: "Median third-party domains",
   typingLabel: "Sites with Typing Test Transmissions",
-  sgtmLabel: "First-party server-side tagging"
+  sgtmLabel: "Sites with first-party analytics patterns"
 };
 
 export const DEEP_CORPUS_CARD_LABELS_V3: CorpusSummaryCardLabelsV3 = {
@@ -30,12 +30,16 @@ export const DEEP_CORPUS_CARD_LABELS_V3: CorpusSummaryCardLabelsV3 = {
   snapshotsSuffix: "multi-arm snapshots",
   medianLabel: "Median third-party domains",
   typingLabel: "Sites with typing test transmissions",
-  sgtmLabel: "First-party server-side tagging"
+  sgtmLabel: "Sites with first-party analytics patterns"
 };
 
 /** "1 site" or "N sites". */
 function siteCountV3(count: number): string {
   return `${count} ${count === 1 ? "site" : "sites"}`;
+}
+
+function isCountWithin(value: number | undefined, limit: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= limit;
 }
 
 /**
@@ -66,23 +70,21 @@ export function buildCorpusSummaryCardsV3(
       sitesCard,
       { value: "0", label: labels.medianLabel, sub: "No archived visits yet" },
       { value: "0", label: labels.typingLabel, sub: "No archived visits yet" },
-      { value: "0", label: labels.sgtmLabel, sub: "0 CNAME-cloaked" }
+      { value: "0", label: labels.sgtmLabel, sub: "No archived visits yet" }
     ];
   }
 
   // Card 2: Median third-party domains
-  const hasNetworkMeta =
-    typeof stats.knownNetworkStatusSites === "number" &&
-    typeof stats.measuredNetworkSites === "number";
+  const { knownNetworkStatusSites: knownNet, measuredNetworkSites: measuredNet } = stats;
+  const hasNetworkMeta = isCountWithin(knownNet, stats.distinctSites) &&
+    knownNet > 0 && isCountWithin(measuredNet, knownNet);
   let medianValue: string;
   let medianSub: string;
-  if (!hasNetworkMeta || stats.knownNetworkStatusSites! === 0) {
+  if (!hasNetworkMeta) {
     medianValue = "Unknown";
     medianSub = "Coverage status unknown";
   } else {
-    const knownNet = stats.knownNetworkStatusSites!;
-    const measuredNet = stats.measuredNetworkSites!;
-    const unknownNet = Math.max(0, stats.distinctSites - knownNet);
+    const unknownNet = stats.distinctSites - knownNet;
     if (measuredNet === 0) {
       if (unknownNet > 0) {
         medianValue = "Unknown";
@@ -95,82 +97,89 @@ export function buildCorpusSummaryCardsV3(
       medianValue = String(stats.medianThirdPartyDomains);
       if (unknownNet > 0) {
         medianSub = `Across ${measuredNet}/${knownNet} known-status sites (${siteCountV3(unknownNet)} with unknown capture status)`;
-      } else if (measuredNet < knownNet) {
-        medianSub = `Across ${measuredNet}/${knownNet} complete visits`;
       } else {
-        medianSub = "Latest complete visit per site";
+        medianSub = `Across ${measuredNet}/${knownNet} complete visits`;
       }
     }
   }
 
   // Card 3: Sites with Typing Test Transmissions
-  const hasKeystrokeMeta =
-    typeof stats.knownKeystrokeStatusSites === "number" &&
-    typeof stats.sitesWithKeystrokeProbeExercised === "number" &&
-    typeof stats.sitesWithKeystrokePartialCapture === "number";
+  const {
+    knownKeystrokeStatusSites: knownKs,
+    sitesWithKeystrokeProbeExercised: testedKs,
+    sitesWithKeystrokePartialCapture: partialKs,
+    sitesWithKeystrokeLeaks: matchedKs
+  } = stats;
   let typingValue: string;
   let typingSub: string;
-  if (!hasKeystrokeMeta || stats.knownKeystrokeStatusSites! === 0) {
+  if (!isCountWithin(knownKs, stats.distinctSites) || knownKs === 0 ||
+      !isCountWithin(testedKs, knownKs) || !isCountWithin(partialKs, testedKs) ||
+      !isCountWithin(matchedKs, testedKs)) {
     typingValue = "Unknown";
     typingSub = "Coverage status unknown";
   } else {
-    const knownKs = stats.knownKeystrokeStatusSites!;
-    const testedKs = stats.sitesWithKeystrokeProbeExercised!;
-    const partialKs = stats.sitesWithKeystrokePartialCapture!;
-    const unknownKs = Math.max(0, stats.distinctSites - knownKs);
+    const unknownKs = stats.distinctSites - knownKs;
+    typingSub = `${testedKs - partialKs} complete · ${partialKs} partial · ${knownKs - testedKs} untested`;
+    if (unknownKs) typingSub += ` · ${unknownKs} unknown`;
     if (testedKs === 0) {
-      if (unknownKs > 0) {
-        typingValue = "Unknown";
-        typingSub = `Tested on 0/${knownKs} known-status sites (${siteCountV3(unknownKs)} without a current typing test result)`;
-      } else {
-        typingValue = "Not tested";
-        typingSub = `Tested on 0/${knownKs} sites`;
-      }
+      typingValue = unknownKs > 0 ? "Unknown" : "Not tested";
+    } else if (matchedKs === 0) {
+      typingValue = "None seen";
     } else {
-      typingValue =
-        partialKs > 0 ? `at least ${stats.sitesWithKeystrokeLeaks}` : String(stats.sitesWithKeystrokeLeaks);
-      typingSub =
-        unknownKs > 0
-          ? `Tested on ${testedKs}/${knownKs} known-status sites (${siteCountV3(unknownKs)} without a current typing test result)`
-          : `Tested on ${testedKs}/${knownKs} sites`;
+      typingValue = partialKs > 0 ? `at least ${matchedKs}` : String(matchedKs);
     }
   }
 
-  // Card 4: First-party server-side tagging & CNAME Cloaking
-  const hasDerivedMeta = hasNetworkMeta && typeof stats.derivedCountsCurrentSites === "number";
+  // The two groups are disjoint. A partial capture can establish a positive
+  // request match without entering the complete-visit denominator.
+  const {
+    derivedCountsCurrentSites: complete,
+    sitesWithServerSideTagging: completeMatches,
+    partialNetworkSitesWithCurrentCounts: partial,
+    sitesWithFirstPartyAnalyticsOnPartialVisits: partialMatches
+  } = stats;
   let sgtmValue: string;
   let sgtmSub: string;
-  if (!hasDerivedMeta || stats.knownNetworkStatusSites! === 0) {
+  const hasPartialCounts = partial !== undefined || partialMatches !== undefined;
+  if (!hasNetworkMeta || !isCountWithin(complete, measuredNet) || !isCountWithin(completeMatches, complete) ||
+      (hasPartialCounts && (!isCountWithin(partial, knownNet - measuredNet) || !isCountWithin(partialMatches, partial)))) {
     sgtmValue = "Unknown";
     sgtmSub = "Coverage status unknown";
-  } else {
-    const knownNet = stats.knownNetworkStatusSites!;
-    const measuredNet = stats.measuredNetworkSites!;
-    const derivedCurrent = stats.derivedCountsCurrentSites!;
-    const unknownNet = Math.max(0, stats.distinctSites - knownNet);
-    if (measuredNet === 0) {
-      if (unknownNet > 0) {
-        sgtmValue = "Unknown";
-        sgtmSub = `0/${knownNet} complete among known-status sites (${siteCountV3(unknownNet)} with unknown capture status)`;
-      } else {
-        sgtmValue = "Not measured";
-        sgtmSub = `0/${knownNet} complete visits`;
-      }
-    } else if (derivedCurrent === 0) {
-      sgtmValue = "Unknown";
-      sgtmSub = "Not counted under current rules";
-    } else {
-      sgtmValue = String(stats.sitesWithServerSideTagging);
-      if (typeof stats.measuredCnameSites !== "number") {
-        sgtmSub = `CNAME coverage unknown · sGTM counted on ${derivedCurrent} of ${siteCountV3(stats.distinctSites)} (complete visits under current rules)`;
-      } else if (stats.measuredCnameSites === 0) {
-        sgtmSub = `CNAME coverage incomplete or unknown · sGTM counted on ${derivedCurrent} of ${siteCountV3(stats.distinctSites)} (complete visits under current rules)`;
-      } else if (stats.measuredCnameSites !== derivedCurrent) {
-        sgtmSub = `${stats.sitesWithCnameCloaks} CNAME-cloaked (${stats.measuredCnameSites} of ${siteCountV3(stats.distinctSites)} complete CNAME) · sGTM counted on ${derivedCurrent} of ${siteCountV3(stats.distinctSites)} (complete visits under current rules)`;
-      } else {
-        sgtmSub = `${stats.sitesWithCnameCloaks} CNAME-cloaked · counted on ${derivedCurrent} of ${siteCountV3(stats.distinctSites)} (complete visits under current rules)`;
-      }
+  } else if (partial && partialMatches !== undefined) {
+    const matches = completeMatches + partialMatches;
+    sgtmValue = matches > 0 ? String(matches) : "None seen";
+    const coverage = [
+      complete ? `${completeMatches}/${complete} complete` : "No complete visits counted",
+      `${partialMatches}/${partial} partial`
+    ];
+    const excluded = stats.distinctSites - complete - partial;
+    if (excluded) coverage.push(`${excluded} excluded`);
+    if (complete) {
+      const cname = stats.measuredCnameSites;
+      coverage.push(isCountWithin(cname, complete) && cname > 0 && isCountWithin(stats.sitesWithCnameCloaks, cname)
+        ? `CNAME matches on ${stats.sitesWithCnameCloaks}/${cname}`
+        : "CNAME coverage unknown");
     }
+    sgtmSub = coverage.join(" · ");
+  } else if (measuredNet === 0) {
+    // With no partial results available the same network gate applies.
+    sgtmValue = medianValue;
+    sgtmSub = medianSub;
+  } else if (complete === 0) {
+    sgtmValue = "Unknown";
+    sgtmSub = "Not counted under current rules";
+  } else {
+    // Existing summaries without the new pair report complete visits only.
+    sgtmValue = String(completeMatches);
+    const cname = stats.measuredCnameSites;
+    const sites = siteCountV3(stats.distinctSites);
+    let aliases = "CNAME coverage unknown";
+    if (cname === 0) aliases = "CNAME coverage incomplete or unknown";
+    else if (isCountWithin(cname, complete) && isCountWithin(stats.sitesWithCnameCloaks, cname)) {
+      aliases = `${stats.sitesWithCnameCloaks} CNAME-cloaked`;
+      if (cname !== complete) aliases += ` (${cname} of ${sites} complete CNAME)`;
+    }
+    sgtmSub = `${aliases} · counted on ${complete} of ${sites} (complete visits under current rules)`;
   }
 
   return [

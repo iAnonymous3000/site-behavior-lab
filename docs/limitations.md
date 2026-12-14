@@ -78,10 +78,17 @@ distinguishes a failed load from a measurement that did not run.
   Service Workers may register. If a Service Worker or shared worker runs,
   network coverage is partial because some requests may be missing.
   WebSocket observations include frame counts and bytes in each direction
-  without message contents. A request row alone does not show delivery.
+  without message contents. They are separate from HTTP totals. A request
+  row alone does not show delivery. First-party analytics request patterns
+  cannot establish server-side processing or forwarding.
 - **Browser state.** Cookies and storage are snapshots. Values can appear
   and disappear between reads. The report includes storage keys, IndexedDB
   database names and Cache Storage names across frames, omitting values.
+  From `sbl-v3.6.0`, local and session value sizes use UTF-8 bytes. Older
+  sizes count UTF-16 code units. A name-only database or cache has no
+  measured size, even if an older report lists zero. HttpOnly identifies
+  an HTTP-set cookie. A script write attempt cannot identify which cookie
+  survived or whether the browser accepted the write.
   Browser API calls alone cannot establish an intent to fingerprint.
 - **Interaction.** A loaded page normally scrolls to 35, 70 and 100 percent.
   A required scroll that did not finish rules out a comparison. Scanners
@@ -89,14 +96,29 @@ distinguishes a failed load from a measurement that did not run.
   in an older report cannot establish that all three steps ran.
   The typing test stops after six confirmed entries. Fields that could
   not be exercised and transmissions outside the recording window can
-  leave gaps, including sends during page teardown.
+  leave gaps, including sends during page teardown. From `sbl-v3.6.0`, if a
+  relevant outgoing message during typing could only be partly inspected,
+  the result is partial. Known matches remain visible. An HTTP body the
+  scanner could not fully capture can also make beacon coverage partial.
+- **Comparisons.** A visit window runs from initial load through the typing
+  phase, excluding separate policy retrieval. The windows can differ.
+  We require matching recorded final origins and paths, devices, scroll
+  and typing settings. Query values, fragments and changes to page content
+  cannot be compared. Consent choices require an observed activation and
+  matching signals after it. A matching default can persist across a click.
+  The comparison includes activity before the click. Older scanners lack
+  the activation check, so the reader withholds consent comparisons.
 - **Policy.** Only the lead visit attempts a separate read of a linked
   policy page. Those requests are outside the main counts. Missing links,
   incomplete text and context outside a quoted passage limit the result.
 - **Global Privacy Control.** When requested, the scanner sets the
   `Sec-GPC` header and attempts to expose `navigator.globalPrivacyControl`
-  to page scripts. A requested signal cannot show how a server interpreted
-  it or establish its availability to every worker.
+  to page scripts. A GPC comparison requires the expected navigation
+  header state for both visits. From `sbl-v3.6.0` the scanner also reads
+  the top-level page signal once after navigation. A missing reading
+  withholds a new comparison. Historical reports can show a header-only
+  comparison. Neither check establishes the signal in worker scripts,
+  delivery on every request or how a server interpreted the signal.
 - **Sharing.** The public scanner expires unlisted v3 links seven days after
   saving the report and has no share-count cap. [Self-hosted scanners](v3-share-retention.md)
   can shorten the window or refuse new saves at a limit. Check the expiry

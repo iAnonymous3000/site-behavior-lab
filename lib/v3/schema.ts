@@ -228,7 +228,8 @@ export type StorageRecordV3 = {
   area: StorageAreaV3;
   keyOrStore: string;
   entryCount?: number;
-  valueBytes: number;
+  /** UTF-8 bytes for measured values since v3.6. Names alone supply no size. */
+  valueBytes: number | null;
   phase: ScanPhaseName;
   entity: EntityAttributionV3 | null;
 };
@@ -407,6 +408,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "host-cap-reached": "the per-visit CNAME host lookup limit was reached",
   "websocket-cap-reached": "the per-visit WebSocket recording limit was reached",
   "websocket-frame-cap-reached": "the per-visit WebSocket frame capture limit was reached",
+  "payload-inspection-incomplete": "the scanner could not inspect the full contents of some outgoing messages",
   "cookie-cap-reached": "the per-visit cookie recording limit was reached",
   "cookie-read-failed": "the browser cookie jar could not be read",
   "storage-cap-reached": "the per-visit storage recording limit was reached",
@@ -500,7 +502,7 @@ export type BeaconEventSummaryV3 = {
   complete: boolean;
 };
 
-/** Decoder formats whose first-party endpoints represent an identified server-side tagging product. */
+/** Wire names are retained for compatibility. Request shape cannot establish server behavior. */
 export const SERVER_SIDE_TAGGING_FORMATS_V3: ReadonlySet<string> = new Set([
   "ga4",
   "meta-pixel",
@@ -509,9 +511,8 @@ export const SERVER_SIDE_TAGGING_FORMATS_V3: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Derive whether a beacon row represents an identified server-side tagging
- * product from `firstPartyEndpoint` and `format` (so stored reports created
- * before the proxy relabel never call a generic first-party proxy sGTM).
+ * Recognize selected analytics formats on a first-party host. The browser
+ * cannot establish which backend is running or what it forwards.
  */
 export function isServerSideTaggingBeaconV3(
   beacon: Pick<BeaconEventSummaryV3, "firstPartyEndpoint" | "format" | "endpointHost">
@@ -536,10 +537,27 @@ export function isServerSideTaggingBeaconV3(
 /** Reader-facing endpoint mode derived from `firstPartyEndpoint` and `format`. */
 export function beaconEndpointModeLabelV3(
   beacon: Pick<BeaconEventSummaryV3, "firstPartyEndpoint" | "format" | "endpointHost">
-): "Server-side tagging" | "First-party proxy" | "Third-party" {
-  if (isServerSideTaggingBeaconV3(beacon)) return "Server-side tagging";
-  if (beacon.firstPartyEndpoint) return "First-party proxy";
+): "First-party analytics pattern" | "First-party" | "Third-party" {
+  if (isServerSideTaggingBeaconV3(beacon)) return "First-party analytics pattern";
+  if (beacon.firstPartyEndpoint) return "First-party";
   return "Third-party";
+}
+
+/** Avoid repeating inferred backend names even when reading earlier snapshots. */
+export function beaconDisplayNamesV3(
+  beacon: Pick<BeaconEventSummaryV3, "platform" | "product" | "format" | "firstPartyEndpoint" | "endpointHost">
+): { platform: string; product: string } {
+  if (beacon.format === "cloudflare-zaraz") {
+    return { platform: "Cloudflare Zaraz", product: "Zaraz request pattern" };
+  }
+  if (isServerSideTaggingBeaconV3(beacon)) {
+    switch (beacon.format) {
+      case "ga4": return { platform: "Google Analytics (first-party pattern)", product: "GA4 request pattern" };
+      case "meta-pixel": return { platform: "Meta (first-party pattern)", product: "Meta Pixel request pattern" };
+      case "tiktok-pixel": return { platform: "TikTok", product: "TikTok Pixel request pattern" };
+    }
+  }
+  return { platform: beacon.platform, product: beacon.product.replace(/ \(First-Party Proxy\)$/i, " request pattern") };
 }
 
 export type CnameCloakV3 = {
@@ -835,6 +853,8 @@ export type ScanArmV3 = {
   armId: string;
   label: string;
   conditions: ArmConditionsV3;
+  /** Settled top-level page observation. Null means unavailable, omitted on older reports. */
+  gpcPageReadback?: boolean | null;
   finalUrl: string;
   httpStatus: number | null;
   loadOutcome: LoadOutcomeV3;
@@ -1176,6 +1196,10 @@ function validateArm(
   if (typeof arm.armId !== "string" || !arm.armId) issues.push(`${prefix}.armId is required`);
   if (typeof arm.label !== "string") issues.push(`${prefix}.label must be a string`);
   if (typeof arm.finalUrl !== "string") issues.push(`${prefix}.finalUrl must be a string`);
+  if (arm.gpcPageReadback !== undefined && arm.gpcPageReadback !== null &&
+      typeof arm.gpcPageReadback !== "boolean") {
+    issues.push(`${prefix}.gpcPageReadback must be boolean or null`);
+  }
   if (typeof arm.durationMs !== "number" || !Number.isFinite(arm.durationMs) || arm.durationMs < 0) {
     issues.push(`${prefix}.durationMs must be a non-negative finite number`);
   }
@@ -1313,6 +1337,10 @@ function validateArm(
       }
       if ("value" in entry) {
         issues.push(`${prefix}.storage[${i}] must never persist storage values`);
+      }
+      if (entry.valueBytes !== null && (!Number.isSafeInteger(entry.valueBytes) ||
+          typeof entry.valueBytes !== "number" || entry.valueBytes < 0)) {
+        issues.push(`${prefix}.storage[${i}].valueBytes must be a non-negative integer or null`);
       }
       if (
         typeof entry.origin !== "string" ||
@@ -1640,7 +1668,11 @@ export type CorpusOverviewStatsV3 = {
   sitesWithKeystrokeLeaks: number;
   sitesWithKeystrokeProbeExercised?: number;
   sitesWithCnameCloaks: number;
+  /** Legacy API name. First-party request patterns on complete network captures only. */
   sitesWithServerSideTagging: number;
+  /** Successful loads with partial network capture, counted under the same rules. */
+  partialNetworkSitesWithCurrentCounts?: number;
+  sitesWithFirstPartyAnalyticsOnPartialVisits?: number;
   sitesWithFingerprinting: number;
   topEntities: { entity: string; parentOrg: string; category: string; siteCount: number }[];
   topParentOrgs: { parentOrg: string; siteCount: number }[];

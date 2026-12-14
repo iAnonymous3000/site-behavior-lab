@@ -8,11 +8,11 @@
  *  - AudioContext fingerprinting (OfflineAudioContext, AnalyserNode)
  *  - WebGPU (`navigator.gpu.requestAdapter`)
  *  - High-Entropy Client Hints (`navigator.userAgentData.getHighEntropyValues`)
- *  - DOM / CSS font enumeration (`document.fonts.check` / rapid width probing)
+ *  - Distinct primary font families tested by one caller with `document.fonts.check`
  *  - DOM-wide `MutationObserver` session-replay instrumentation (rrweb/Clarity/FullStory/1p)
  *  - WebRTC (`RTCPeerConnection`)
  *  - Screen / hardware fingerprinting surface
- *  - JavaScript `document.cookie` writes (distinguishes JS vs HTTP cookies)
+ *  - JavaScript `document.cookie` setter attempts
  *
  * Pure init-script string + pure analyzer so every heuristic is 100% unit-testable
  * without a browser and safe to inject into pages, iframes, and workers.
@@ -32,7 +32,6 @@ export type RawFingerprintEventV3 = {
 
 export type RawFingerprintSnapshotV3 = {
   events: RawFingerprintEventV3[];
-  jsCookieNames: string[];
   droppedEvents: number;
 };
 
@@ -47,15 +46,14 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     const MAX_EVENTS = 600;
     const isTop = typeof window !== "undefined" && window === window.top;
     const effectiveRealm = ${JSON.stringify(realm)} === "main" && !isTop ? "iframe" : ${JSON.stringify(realm)};
-    const state = { events: [], jsCookieNames: [], droppedEvents: 0 };
-    const jsCookieSet = new Set();
-    const MAX_JS_COOKIE_NAMES = 500;
+    const state = { events: [], droppedEvents: 0 };
+    const fontSources = new Map();
     const ALLOWED_CLIENT_HINTS = new Set([
       "architecture", "bitness", "brands", "formFactors", "fullVersionList",
       "mobile", "model", "platform", "platformVersion", "uaFullVersion", "wow64"
     ]);
 
-    function extractScriptDomain() {
+    function extractScriptDomain(fontDetail) {
       try {
         const stack = new Error().stack || "";
         const lines = stack.split("\\n").slice(1, 20);
@@ -63,6 +61,12 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
           const match = /https?:\\/\\/[^\\s)]+/i.exec(line);
           if (match && match[0]) {
             const parsed = new URL(match[0].replace(/:\\d+(?::\\d+)?$/, ""));
+            // Different scripts can share a CDN. Keep only a realm-local
+            // source number in telemetry, never the URL from the stack.
+            if (fontDetail && parsed.href.length <= 2048) {
+              if (!fontSources.has(parsed.href)) fontSources.set(parsed.href, fontSources.size + 1);
+              fontDetail.source = fontSources.get(parsed.href);
+            }
             if (parsed.hostname) return parsed.hostname.toLowerCase();
           }
         }
@@ -78,7 +82,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       state.events.push({
         api,
         realm: effectiveRealm,
-        scriptDomain: extractScriptDomain(),
+        scriptDomain: extractScriptDomain(api === "fonts.check" ? detail : undefined),
         detail: detail || undefined
       });
     }
@@ -217,9 +221,27 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       }));
     }
 
-    // 6. DOM / CSS Font Enumeration
+    // 6. Only record valid checks. The native parser throws on invalid CSS.
     if (typeof FontFaceSet !== "undefined") {
-      wrapMethod(FontFaceSet.prototype, "check", "fonts.check", (_f, args) => ({ font: String(args[0] || "").slice(0, 64) }));
+      const check = FontFaceSet.prototype.check;
+      if (typeof check === "function") {
+        try {
+          Object.defineProperty(FontFaceSet.prototype, "check", {
+            configurable: true,
+            writable: true,
+            value: function(...args) {
+              const result = check.apply(this, args);
+              try {
+                const font = args[0];
+                if (typeof font === "string" && font.length <= 256) {
+                  record("fonts.check", { font, ctx: canvasContextId });
+                }
+              } catch {}
+              return result;
+            }
+          });
+        } catch {}
+      }
     }
 
     // 7. MutationObserver DOM-wide session replay
@@ -255,7 +277,8 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       } catch {}
     }
 
-    // 9. JavaScript document.cookie writes (names only; values never stored)
+    // 9. Count setter attempts without inspecting the argument. Chromium
+    // can reject a write silently, and a later jar snapshot cannot prove it.
     if (typeof Document !== "undefined") {
       try {
         const desc = Object.getOwnPropertyDescriptor(Document.prototype, "cookie");
@@ -266,15 +289,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
               return desc.get.call(this);
             },
             set(value) {
-              try {
-                const raw = String(value || "");
-                const eq = raw.indexOf("=");
-                if (eq > 0 && jsCookieSet.size < MAX_JS_COOKIE_NAMES) {
-                  const name = raw.slice(0, eq).trim().slice(0, 128);
-                  if (name) jsCookieSet.add(name);
-                }
-                record("document.cookie.write");
-              } catch {}
+              try { record("document.cookie.write"); } catch {}
               return desc.set.call(this, value);
             }
           });
@@ -289,7 +304,6 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
         get() {
           return {
             events: state.events.map((e) => ({ ...e, detail: e.detail ? { ...e.detail } : undefined })),
-            jsCookieNames: Array.from(jsCookieSet),
             droppedEvents: state.droppedEvents
           };
         },
@@ -490,6 +504,20 @@ export function mergeReferenceFingerprintDetectionsV3(
   return detections.sort((a, b) => SIGNAL_KIND_ORDER.indexOf(a.kind) - SIGNAL_KIND_ORDER.indexOf(b.kind));
 }
 
+// Chromium already validated the shorthand in FontFaceSet.check. Accept only
+// an unambiguous size and primary family. Weight, size, line height and the
+// fallback stack must never turn one family into multiple probes.
+function checkedFontFamily(font: unknown): string | null {
+  if (typeof font !== "string" || font.length > 256 || /[\\()]/.test(font)) return null;
+  const size = /(?:^|\s)(?:\d*\.?\d+(?:px|pt|em|rem|%|pc|in|cm|mm|ex|ch|vh|vw)|0|(?:xx?-)?(?:small|large)|medium|smaller|larger)(?:\s*\/\s*(?:normal|\d*\.?\d+(?:px|pt|em|rem|%)?))?\s+/i.exec(font);
+  if (!size) return null;
+  const families = font.slice(size.index + size[0].length);
+  const first = /^(?:"([^"]+)"|'([^']+)'|([^,"'/]+))\s*(?:,|$)/.exec(families);
+  if (!first) return null;
+  const family = (first[1] ?? first[2] ?? first[3]).trim().replace(/\s+/g, " ").toLowerCase();
+  return family || null;
+}
+
 /**
  * Pure classifier for v3-only signals not covered by `lib/fingerprint-observer.ts`:
  * WebGPU, High-Entropy Client Hints, DOM font enumeration, MutationObserver
@@ -549,10 +577,28 @@ export function analyzeFingerprintTelemetryV3(
     }
   }
 
-  // 3. DOM / CSS font enumeration (`document.fonts.check` bursts >= 10 distinct fonts)
-  const fontChecks = events.filter((e) => e.api === "fonts.check");
-  const distinctDomFonts = new Set(fontChecks.map((e) => String(e.detail?.font ?? "")).filter(Boolean));
-  if (distinctDomFonts.size >= 10) {
+  // 3. Require ten primary families from one script in one context. Only
+  // qualifying groups contribute callers, realms and counts to the finding.
+  const callers = new Map<string, { families: Set<string>; checks: RawFingerprintEventV3[] }>();
+  for (const event of events) {
+    if (event.api !== "fonts.check" || !event.scriptDomain) continue;
+    const { ctx, source, font } = event.detail ?? {};
+    if (typeof ctx !== "string" || !ctx || typeof source !== "number" || !Number.isSafeInteger(source) || source < 1) continue;
+    const family = checkedFontFamily(font);
+    if (!family) continue;
+    const id = JSON.stringify([event.realm, ctx, event.scriptDomain, source]);
+    let caller = callers.get(id);
+    if (!caller) {
+      caller = { families: new Set(), checks: [] };
+      callers.set(id, caller);
+    }
+    caller.families.add(family);
+    caller.checks.push(event);
+  }
+  const qualified = [...callers.values()].filter((caller) => caller.families.size >= 10);
+  if (qualified.length > 0) {
+    const fontChecks = qualified.flatMap((caller) => caller.checks);
+    const distinctDomFonts = new Set(qualified.flatMap((caller) => [...caller.families]));
     detections.push({
       kind: "dom-font-enumeration",
       count: fontChecks.length,

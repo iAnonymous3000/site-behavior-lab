@@ -10,12 +10,11 @@ import { toPublicScanReportV3 } from "../public-report";
 import {
   assertNoUnredactedSecretsV3,
   canonicalJsonV3,
-  redactScanReportV3,
-  reportV3Digest
+  redactScanReportV3
 } from "../redaction";
+import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
 import { getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import {
-  buildReportHighlightsV3,
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
   formatDeltaV3,
@@ -32,7 +31,6 @@ import {
   hasIncompleteScrollV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
-  isConsentClickTimeUnavailableV3,
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
@@ -128,7 +126,7 @@ export type VerifyReportResultV3 = {
  * Supported rules:
  *  - `keystrokes` (fail if any pre-submission keystroke leak occurs)
  *  - `cname` (fail if any CNAME-cloaked tracker is found)
- *  - `sgtm` (fail if any first-party server-side tagging endpoint is found)
+ *  - `sgtm` (fail if a request matches a first-party analytics pattern)
  *  - `fingerprinting` (fail if any fingerprinting/DOM-replay signal is found)
  *  - `beacon-pii` (fail if any beacon carries contact-data identifier fields)
  *  - `third-parties>N` (fail if third-party domains exceed N)
@@ -225,7 +223,7 @@ export function evaluateFailOnRulesV3(
         violations.push({
           rule,
           kind: "policy-violation",
-          message: `First-party server-side tagging endpoints detected (${sgtmEndpoints}).`
+          message: `First-party analytics pattern matches (${sgtmEndpoints}).`
         });
       } else if (!pushIncompleteIfNeeded(rule, "beacons")) {
         pushIncompleteIfNeeded(rule, "network");
@@ -339,7 +337,10 @@ export function formatReportMarkdownV3(
   rawReport: ScanReportV3,
   diff?: TemporalReportDiffV3 | null
 ): string {
-  const report = toPublicScanReportV3(rawReport, "display");
+  // An offline input can contain unredacted URLs in policy excerpts. Use
+  // the same redacted data for both the displayed text and the digest.
+  const redacted = redactScanReportV3(rawReport);
+  const report = toPublicScanReportV3(redacted, "display");
   const arm = report.leadArm;
   const s = arm.summary;
   const comparison = describeVisitComparisonsV3(report);
@@ -352,8 +353,9 @@ export function formatReportMarkdownV3(
   lines.push(
     `- **URL:** \`${report.finalUrl}\` · **Outcome:** ${formatLoadOutcomeV3(arm.loadOutcome)} · **Region:** \`${report.provenance.egressRegion}\` · **Device:** \`${arm.conditions.device}\``
   );
-  lines.push(`- **Report ID:** \`${report.reportId}\` · **SHA-256:** \`${reportV3Digest(rawReport).slice(0, 16)}...\``);
+  lines.push(`- **Report ID:** \`${report.reportId}\` · **SHA-256:** \`${sha256Hex(canonicalJsonV3(redacted)).slice(0, 16)}...\``);
   lines.push(`- **${comparison.rows.length ? "Baseline visit" : comparison.summary}** · ${comparison.baseline.description}`);
+  lines.push(`- ${comparison.baseline.gpcEvidence}`);
   lines.push("");
   lines.push("| Metric | Observed |");
   lines.push("| --- | ---: |");
@@ -395,7 +397,7 @@ export function formatReportMarkdownV3(
   lines.push(`| Tracking / total requests | ${requestsCell} |`);
   lines.push(`| Shields matched (Std / Agg) | ${shieldsCell} |`);
   lines.push(`| Cookies (>30d / CHIPS) | ${cookiesCell} |`);
-  lines.push(`| Beacons (1st-party sGTM) | ${beaconsCell} |`);
+  lines.push(`| Beacon platforms (first-party analytics patterns) | ${beaconsCell} |`);
   const banner = report.leadArm.consent.banner;
   const consentComplete = arm.loadOutcome === "ok" && arm.probes.consent.status === "complete";
   const consentPartial = arm.probes.consent.status === "partial";
@@ -404,10 +406,7 @@ export function formatReportMarkdownV3(
     consentPartial && arm.probes.consent.reason === "arm-deadline-exceeded"
       ? (formatProbeReasonV3("arm-deadline-exceeded") ?? "")
       : null;
-  const consentClickTimeSuffix = isConsentClickTimeUnavailableV3(report.leadArm.consent)
-    ? "; the choice could not be verified because the click time could not be read"
-    : "";
-  const consentCell = (banner.detected
+  const consentCell = banner.detected
     ? `${banner.cmp ?? "Consent control detected"} (accept: ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject: ${banner.hasFirstLayerReject ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, settings: ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"})`
     : consentComplete
       ? "None detected"
@@ -415,7 +414,7 @@ export function formatReportMarkdownV3(
         ? consentDeadlineWords.charAt(0).toUpperCase() + consentDeadlineWords.slice(1)
         : consentPartial
           ? "Check did not finish"
-          : "Check did not run") + consentClickTimeSuffix;
+          : "Check did not run";
   lines.push(`| Consent controls | ${consentCell} |`);
   const keystrokeCell = isWithheldOlderScannerProbeV3(arm.probes.keystrokes)
     ? "Withheld (older or unrecognized scanner version)"
@@ -435,6 +434,9 @@ export function formatReportMarkdownV3(
     ? "Withheld (older or unrecognized scanner version)"
     : formatArmProbeCountV3(arm, "fingerprinting", countElevatedFingerprintKindsV3(arm.fingerprinting));
   lines.push(`| Typing test transmissions / CNAME cloaks / Elevated fingerprinting kinds | ${keystrokeCell} / ${cnameCell} / ${fpCell} |`);
+  if (arm.consent.mode !== "observe") lines.push("", describeConsentEvidenceV3(arm.consent));
+  const storageNote = describeUnknownStorageSizesV3(arm, report.provenance.scannerVersion);
+  if (storageNote) lines.push("", storageNote);
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
     .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && entry[1].status !== "complete")
@@ -447,7 +449,7 @@ export function formatReportMarkdownV3(
     lines.push(`- **Check coverage notes:** ${nonCompleteProbes.join("; ")}`);
   }
 
-  const computedHighlights = buildReportHighlightsV3(report.leadArm, report.canonicalDomain);
+  const computedHighlights = report.highlights;
   if (computedHighlights.length > 0) {
     lines.push("");
     lines.push("### Key Behaviors");
@@ -456,12 +458,20 @@ export function formatReportMarkdownV3(
     }
   }
 
+  const excerpts = policyExcerptsV3(arm);
+  if (excerpts.length) {
+    lines.push("", "### Policy excerpts", "", "The scanner matched these passages in the policy page it read.", "");
+    for (const quote of excerpts) lines.push(`- “${escapeMarkdownExcerpt(quote)}”`);
+  }
+
   if (comparison.rows.length > 0) {
     lines.push("");
     lines.push("### Visit comparisons", "", `**${comparison.summary}** ${comparison.limits}`, "");
     lines.push(`- **Baseline** · ${comparison.baseline.description}`);
-    for (const { heading, visit, note } of comparison.rows) {
+    for (const { arm: variant, heading, visit, note } of comparison.rows) {
       lines.push(`- **${heading}** · ${visit.description}${note ? `. ${note}` : ""}`);
+      lines.push(`  - ${visit.gpcEvidence}`);
+      if (variant.consent.mode !== "observe") lines.push(`  - ${describeConsentEvidenceV3(variant.consent)}`);
     }
     if (comparison.available) {
       lines.push("", "Differences from baseline and requests blocked by Shields during each comparison visit", "");
@@ -504,6 +514,12 @@ export function formatReportMarkdownV3(
   }
 
   return `${lines.join("\n")}\n`;
+}
+
+// Policy text comes from an external page. Keep it inside one list item.
+function escapeMarkdownExcerpt(quote: string): string {
+  return quote.replace(/\s+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/[\\`*_\[\]|~]/g, "\\$&");
 }
 
 /** Format a `TemporalReportDiffV3` as crisp GitHub-Flavored Markdown. */

@@ -77,12 +77,13 @@ for up to three visits per attempt.
 | What changed between visits? | Separate GPC, simulated Brave Shields or consent conditions and eligible differences | Content, timing, experiments and bot detection can vary independently. |
 | What did the policy say? | Short quotes from one linked policy on the lead visit | A missing or truncated policy cannot establish what the full policy omits. |
 
-**How comparisons work.** Shields Standard and Aggressive use Brave's ad-block
-engine with a pinned filter snapshot in Chromium. This simulates blocking
-without running the Brave browser. The homepage consent comparison tries
-“Accept all” in one visit and “Reject all” in another. Check whether the
-choice succeeded and whether a request happened before or after the click.
-Even a verified rejection cannot tell you why a site sent a request.
+**How comparisons work.** The scanner checks the recorded final page,
+device and interaction plan. It checks GPC in the navigation request and
+the page, and requires matching signals after a consent click. Totals
+include activity before the choice. Shields uses a snapshot of Brave's
+rules in Chromium. A rule match, a recorded block and a change in request
+count answer different questions. See the
+[measurement limits](docs/limitations.md#gaps-in-a-v3-recording).
 
 **Retries.** If shared Chromium disconnects and time remains, the scanner may
 retry all visits once. The site can see both attempts. Only the final attempt

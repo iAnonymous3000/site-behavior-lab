@@ -10,6 +10,7 @@ import { toPublicScanReportV3 } from "../public-report";
 import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "../scanner";
 import {
+  beaconDisplayNamesV3,
   filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
   formatProbeReasonV3,
@@ -95,12 +96,12 @@ const RULES: Record<string, SarifRule> = {
   },
   "SBL-SGTM-ENDPOINT": {
     id: "SBL-SGTM-ENDPOINT",
-    name: "FirstPartyServerSideTagging",
-    shortDescription: { text: "First-party server-side tagging / CAPI endpoint observed" },
-    fullDescription: { text: "A first-party host carried analytics or ad-conversion beacon payloads typical of server-side tagging." },
-    help: { text: "Verify server-side forwarding respects user consent, Global Privacy Control, and privacy policy disclosures." },
+    name: "FirstPartyAnalyticsPattern",
+    shortDescription: { text: "First-party analytics request pattern observed" },
+    fullDescription: { text: "A request to a first-party host matched an analytics or conversion beacon format. The browser cannot establish what happens on the server." },
+    help: { text: "Check the request fields and the host configuration to determine how the site handles these events." },
     defaultConfiguration: { level: "warning" },
-    properties: { tags: ["privacy", "server-side-tagging"] }
+    properties: { tags: ["privacy", "analytics"] }
   },
   "SBL-BEACON-PII": {
     id: "SBL-BEACON-PII",
@@ -122,10 +123,10 @@ const RULES: Record<string, SarifRule> = {
   },
   "SBL-POLICY-GAP": {
     id: "SBL-POLICY-GAP",
-    name: "UndisclosedTrackingEntities",
-    shortDescription: { text: "Observed tracking entities were not found in the policy page that was read" },
-    fullDescription: { text: "Third-party tracking companies observed on the page were not found in the text of the privacy policy page that was read." },
-    help: { text: "Update the privacy policy vendor list or remove unintended third-party tags." },
+    name: "PolicyNameMatchGap",
+    shortDescription: { text: "Observed tracking names were not found in the policy page that was read" },
+    fullDescription: { text: "The scanner looked for names in one policy page. The policy may describe a service by category or under another name." },
+    help: { text: "Review the full policy and related vendor lists for alternate names and service descriptions." },
     defaultConfiguration: { level: "note" },
     properties: { tags: ["privacy", "policy-disclosure"] }
   },
@@ -203,7 +204,7 @@ export function reportToSarifV3(
   // From sbl-v3.1.0 to before sbl-v3.2.0 the typing test alone of the checks
   // SARIF reports is withheld.
   const typingWithheld = isTypingTestWithheldV3(rawReport.provenance.scannerVersion);
-  const report = toPublicScanReportV3(rawReport);
+  const report = toPublicScanReportV3(rawReport, "display");
   const results: SarifResult[] = [];
   const usedRuleIds = new Set<string>();
   const arm = report.leadArm;
@@ -299,17 +300,18 @@ export function reportToSarifV3(
   }
 
   for (const beacon of arm.beacons) {
+    const { platform, product } = beaconDisplayNamesV3(beacon);
     if (isServerSideTaggingBeaconV3(beacon)) {
       usedRuleIds.add("SBL-SGTM-ENDPOINT");
       results.push({
         ruleId: "SBL-SGTM-ENDPOINT",
         level: "warning",
         message: {
-          text: `First-party server-side tagging endpoint detected: ${beacon.platform} via ${beacon.endpointHost} (${beacon.requests} requests).`
+          text: `${beacon.requests} ${beacon.requests === 1 ? "request" : "requests"} to first-party host ${beacon.endpointHost} matched the ${product}.`
         },
         partialFingerprints: makeFingerprint("SBL-SGTM-ENDPOINT", `${report.canonicalDomain}:${beacon.platform}:${beacon.endpointHost}`),
         locations: makeLocation(artifactUri),
-        properties: { platform: beacon.platform, events: beacon.events }
+        properties: { platform, events: beacon.events }
       });
     }
     const contactIds = getContactIdentifierCategoriesV3(beacon.identifierCategories);
@@ -319,12 +321,12 @@ export function reportToSarifV3(
         ruleId: "SBL-BEACON-PII",
         level: "error",
         message: {
-          text: `${beacon.platform} beacon at ${beacon.endpointHost} includes personal-identifier fields: ${contactIds.join(", ")}.`
+          text: `${platform} beacon at ${beacon.endpointHost} includes personal-identifier fields: ${contactIds.join(", ")}.`
         },
         partialFingerprints: makeFingerprint("SBL-BEACON-PII", `${report.canonicalDomain}:${beacon.platform}:${contactIds.join(",")}`),
         locations: makeLocation(artifactUri),
         properties: {
-          platform: beacon.platform,
+          platform,
           identifierCategories: contactIds
         }
       });
@@ -347,13 +349,14 @@ export function reportToSarifV3(
     });
   }
 
-  if (arm.policy && arm.policy.unmentionedEntities.length > 0) {
+  // Use the public reader's recomputed coverage checks, including truncation.
+  if (arm.policy && report.highlights.some(({ id }) => id === "policy-unmentioned-entities")) {
     usedRuleIds.add("SBL-POLICY-GAP");
     results.push({
       ruleId: "SBL-POLICY-GAP",
       level: "note",
       message: {
-        text: `${arm.policy.unmentionedEntities.length} observed tracking entities were not found in the page that was read (${arm.policy.url}): ${arm.policy.unmentionedEntities.slice(0, 8).join(", ")}.`
+        text: `These tracking names were not found in the page that was read (${arm.policy.url}): ${arm.policy.unmentionedEntities.slice(0, 8).join(", ")}.`
       },
       partialFingerprints: makeFingerprint("SBL-POLICY-GAP", `${report.canonicalDomain}:${arm.policy.url}`),
       locations: makeLocation(artifactUri),
@@ -367,7 +370,7 @@ export function reportToSarifV3(
       results.push({
         ruleId: "SBL-REGRESSION",
         level: reg.severity === "critical" || reg.severity === "high" ? "error" : "warning",
-        message: { text: `[${reg.kind}] ${reg.title}: ${reg.detail}` },
+        message: { text: `${reg.title}. ${reg.detail}` },
         partialFingerprints: makeFingerprint("SBL-REGRESSION", `${report.canonicalDomain}:${reg.kind}`),
         locations: makeLocation(artifactUri),
         properties: {
@@ -458,7 +461,7 @@ export function diffToSarifV3(diff: TemporalReportDiffV3, artifactUri = "sbl-dif
     return {
       ruleId: "SBL-REGRESSION",
       level: reg.severity === "critical" || reg.severity === "high" ? "error" : "warning",
-      message: { text: `[${reg.kind}] ${reg.title}: ${reg.detail}` },
+      message: { text: `${reg.title}. ${reg.detail}` },
       partialFingerprints: makeFingerprint("SBL-REGRESSION", `${diff.canonicalDomain}:${reg.kind}`),
       locations: makeLocation(artifactUri),
       properties: {

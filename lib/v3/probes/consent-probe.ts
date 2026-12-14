@@ -27,12 +27,6 @@ export type CmpRuleV3 = {
   reject: readonly string[];
   settings: readonly string[];
   secondLayerReject: readonly string[];
-  /**
-   * True when the reject selector matches generic secondary buttons (such as
-   * Quantcast Choice `button[mode='secondary']`), so a match must carry an
-   * explicit reject label before being treated or clicked as reject.
-   */
-  requiresExplicitRejectLabel?: boolean;
 };
 
 export const CMP_RULES_V3: readonly CmpRuleV3[] = [
@@ -97,8 +91,7 @@ export const CMP_RULES_V3: readonly CmpRuleV3[] = [
     accept: [".qc-cmp2-summary-buttons button[mode='primary']"],
     reject: [".qc-cmp2-summary-buttons button[mode='secondary']"],
     settings: [".qc-cmp2-summary-buttons button[mode='link']"],
-    secondLayerReject: [".qc-cmp2-buttons-desktop button[mode='secondary']"],
-    requiresExplicitRejectLabel: true
+    secondLayerReject: [".qc-cmp2-buttons-desktop button[mode='secondary']"]
   },
   {
     cmp: "Complianz",
@@ -166,6 +159,168 @@ export function buildConsentBannerFactsV3(
       ? { secondLayerRejectDetected: options.secondLayerRejectFound }
       : {})
   };
+}
+
+/**
+ * Runs in one document. Selection and activation share a handle so a navigation
+ * or control replacement cannot redirect the click to a newly matched element.
+ * Detection alone can never attest to a click or a registered preference.
+ */
+export function prepareConsentControlsInPage(input: {
+  rules: readonly CmpRuleV3[];
+  mode: ConsentModeV3;
+}) {
+  type Match = { element: HTMLElement; label: string; selector?: string };
+  const acceptLabel = /^(?:accept all|allow all)(?: cookies)?$/i;
+  const rejectLabel = /^(?:(?:reject|decline|deny|refuse) all(?: cookies)?|disagree(?: to all)?|reject non-essential(?: cookies)?|(?:strictly )?(?:necessary|essential) only)$/i;
+  const settingsLabel = /^(?:cookie settings|manage preferences|manage cookies|manage my cookies|more options|customize|preferences|options|settings)$/i;
+  const labelOf = (el: HTMLElement) =>
+    (el.innerText || (el instanceof HTMLInputElement ? el.value : "") || el.getAttribute("aria-label") || "")
+      .replace(/\s+/g, " ").trim();
+  const pointOf = (el: HTMLElement) => {
+    if (!el.isConnected || el.matches(":disabled, [disabled]") ||
+      el.closest("a[href]:not([href='#']), button[type='submit'], input[type='submit']") ||
+      (el instanceof HTMLButtonElement && el.form && el.type !== "button")) return null;
+    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null;
+    for (let node: Element | null = el; node;) {
+      if (node.matches("[inert], [hidden], [aria-hidden='true' i], [aria-disabled='true' i]")) return null;
+      const root = node.getRootNode();
+      node = node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+    }
+    const rect = el.getBoundingClientRect();
+    const x = rect.left + rect.width / 2;
+    const y = rect.top + rect.height / 2;
+    if (rect.width < 10 || rect.height < 10 || getComputedStyle(el).pointerEvents === "none") return null;
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const child = hit.shadowRoot.elementFromPoint(x, y);
+      if (!child || child === hit) break;
+      hit = child;
+    }
+    return hit && el.contains(hit) ? { x, y } : null;
+  };
+  const openRoots = () => {
+    const roots: (Document | ShadowRoot)[] = [document];
+    const ucRoot = document.querySelector("#usercentrics-root")?.shadowRoot;
+    if (ucRoot) roots.push(ucRoot);
+    const hosts = document.querySelectorAll("[id*='consent' i], [id*='cookie' i], [id*='cmp' i]");
+    for (let i = 0; i < Math.min(12, hosts.length); i++) {
+      const shadow = hosts[i].shadowRoot;
+      if (shadow && shadow !== ucRoot) roots.push(shadow);
+    }
+    return roots;
+  };
+  let roots = openRoots();
+  const query = (selector: string, limit = 200): HTMLElement[] => {
+    const found: HTMLElement[] = [];
+    for (const root of roots) {
+      for (const el of root.querySelectorAll(selector)) {
+        if (el instanceof HTMLElement) found.push(el);
+        if (found.length === limit) return found;
+      }
+    }
+    return found;
+  };
+
+  const find = (selectors: readonly string[], pattern: RegExp): Match | null => {
+    for (const selector of selectors) {
+      for (const element of query(selector)) {
+        const label = labelOf(element);
+        if (pattern.test(label) && pointOf(element)) return { element, label, selector };
+      }
+    }
+    return null;
+  };
+
+  let matched: CmpRuleV3 | undefined;
+  let accept: Match | null = null;
+  let reject: Match | null = null;
+  let settings: Match | null = null;
+  let translatedReject: Match | null = null;
+  for (const rule of input.rules) {
+    const selectors = [...rule.accept, ...rule.reject, ...rule.settings];
+    if (!selectors.some((sel) => query(sel).some((el) => pointOf(el)))) continue;
+    matched = rule;
+    accept = find(rule.accept, acceptLabel);
+    reject = find(rule.reject, rejectLabel);
+    // A secondary CMP selector can also point to Partners, Save or Settings.
+    // Retain recognition of a translated refusal without activating it.
+    translatedReject = find(rule.reject, /^(?:tout refuser|alle ablehnen|rechazar todo|rifiuta tutto)$/i);
+    settings = find([...rule.settings, ...rule.reject], settingsLabel);
+    break;
+  }
+  const buttons = "button, a[role='button'], input[type='button']";
+  if (!matched) {
+    for (const element of query(buttons)) {
+      const label = labelOf(element);
+      if (!acceptLabel.test(label) && !rejectLabel.test(label) && !settingsLabel.test(label)) continue;
+      const container = element.closest(
+        "[id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='sp_message' i], [role='dialog']"
+      ) ?? (window.top !== window ? document.body : null);
+      if (!/cookie|consent|privacy/i.test((container?.textContent || "").slice(0, 600)) || !pointOf(element)) continue;
+      if (acceptLabel.test(label)) accept ??= { element, label };
+      if (rejectLabel.test(label)) reject ??= { element, label };
+      if (settingsLabel.test(label)) settings ??= { element, label };
+    }
+  }
+  const metrics: BannerInspectionMetricsV3 = {
+    detected: Boolean(matched || accept || reject || settings),
+    cmp: matched?.cmp ?? null,
+    hasFirstLayerAccept: Boolean(accept),
+    hasFirstLayerReject: Boolean(reject || translatedReject),
+    hasSettingsEntry: Boolean(settings)
+  };
+  const selected = input.mode === "accept-all" ? accept : input.mode === "reject-all" ? reject ?? settings : null;
+  const opensSettings = selected !== null && selected === settings;
+  const alreadyVisible = new Set(opensSettings
+    ? (matched ? matched.secondLayerReject.flatMap((selector) => query(selector)) : query(buttons))
+        .filter((el) => pointOf(el))
+    : []);
+  let opened = false;
+  const choose = (second: boolean) => {
+    if (!second) return selected;
+    if (!opened) return null;
+    roots = openRoots();
+    if (matched) {
+      const control = find(matched.secondLayerReject, rejectLabel);
+      return control && !alreadyVisible.has(control.element) ? control : null;
+    }
+    // Only consider newly exposed refusals after opening generic settings.
+    for (const element of query(buttons, 150)) {
+      if (alreadyVisible.has(element)) continue;
+      const label = labelOf(element);
+      if (rejectLabel.test(label) && pointOf(element)) return { element, label };
+    }
+    return null;
+  };
+  let action: Match | null = null;
+  const select = (second: boolean) => {
+    action = choose(second);
+    const point = action && pointOf(action.element);
+    if (!action || !point) return null;
+    return { point, label: action.label, selector: action.selector, settings: !second && opensSettings };
+  };
+  const activate = (point: { x: number; y: number }) => {
+    if (!action) return false;
+    const { element, label } = action;
+    action = null;
+    const current = pointOf(element);
+    if (!current || current.x !== point.x || current.y !== point.y || labelOf(element) !== label) return false;
+    // A method returning normally is insufficient evidence. Observe an event
+    // on this exact control. An acknowledgment still needs its own readback.
+    let witnessed = false;
+    const witness = (event: Event) => { if (event.target === element) witnessed = true; };
+    element.addEventListener("click", witness, true);
+    try {
+      element.click();
+    } finally {
+      element.removeEventListener("click", witness, true);
+    }
+    if (witnessed && opensSettings) opened = true;
+    return witnessed;
+  };
+  const controlPoints = () => [accept, reject ?? translatedReject, settings].map((m) => m && pointOf(m.element));
+  return { metrics, controlPoints, select, activate };
 }
 
 export type RawConsentApisSnapshotV3 = {
@@ -314,6 +469,54 @@ export type RawCmpCookieV3 = {
   appliesToPage: boolean;
 };
 
+function settledSignalV3(signal: GoogleConsentModeSignalV3, clickedAtMs: number, settleMs: number) {
+  return typeof signal?.startedAtMs === "number" && Number.isFinite(signal.startedAtMs) &&
+    signal.startedAtMs >= clickedAtMs + settleMs;
+}
+
+// Use the same evidence for scanner output and stored-report comparisons.
+// A TCF cookie repeats the API verdict; it is not an independent vote.
+function consentVerdictV3(
+  mode: ConsentModeV3,
+  evidence: Pick<ConsentVerificationV3, "tcf" | "cmpCookies" | "googleConsentMode">,
+  clickedAtMs: number,
+  settleMs: number
+): ConsentVerificationV3["consistency"] {
+  if (mode === "observe" || !Number.isFinite(clickedAtMs) || clickedAtMs < 0) return "unavailable";
+  const signals: ConsentSignalStateV3[] = [];
+  const { tcf, cmpCookies, googleConsentMode } = evidence;
+  if (tcf?.present === true && tcfReadIsSettledAndApplies(tcf) &&
+    tcf.state !== "unavailable" && tcf.state !== "unknown") signals.push(tcf.state);
+  const seen = new Set<string>();
+  for (const c of cmpCookies) {
+    if (!c || seen.has(c.cookieName)) return "inconclusive";
+    seen.add(c.cookieName);
+    const interpreted = (c.cmp === "OneTrust" && c.cookieName === ONETRUST_CONSENT_COOKIE) ||
+      (c.cmp === "Cookiebot" && c.cookieName === COOKIEBOT_CONSENT_COOKIE);
+    if (interpreted && c.state !== "unavailable" && c.state !== "unknown") signals.push(c.state);
+  }
+  for (const signal of googleConsentMode) {
+    if (!settledSignalV3(signal, clickedAtMs, settleMs)) continue;
+    if (signal.adStorage === "granted" && signal.analyticsStorage === "granted") signals.push("granted");
+    else if (signal.adStorage === "denied" && signal.analyticsStorage === "denied") signals.push("denied");
+    else if (signal.adStorage !== "unknown" || signal.analyticsStorage !== "unknown") signals.push("mixed");
+  }
+  const expected = mode === "accept-all" ? "granted" : "denied";
+  if (signals.includes(expected === "granted" ? "denied" : "granted")) return "contradicted";
+  return signals.length > 0 && signals.every((s) => s === expected) ? "verified" : "inconclusive";
+}
+
+export function checkedConsentSignalsV3(
+  mode: ConsentModeV3,
+  verification: ConsentVerificationV3,
+  clickedAtMs: number
+): boolean {
+  return (mode === "accept-all" || mode === "reject-all") && verification?.consistency === "verified" &&
+    verification.reason === undefined && Array.isArray(verification.cmpCookies) &&
+    Array.isArray(verification.googleConsentMode) &&
+    consentVerdictV3(mode, verification, clickedAtMs, CONSENT_POST_CLICK_SETTLE_MS) === "verified";
+}
+
 /**
  * Pure interpreter mapping observed CMP APIs, Google Consent Mode beacons,
  * and CMP cookie values (read transiently in memory, never persisted) into
@@ -402,52 +605,23 @@ export function evaluateConsentVerificationV3(input: {
 
   // 5. Consistency verdict against requested action (judge ONLY post-click settled GCM signals on the CDP clock)
   const settleMs = input.settleMs ?? CONSENT_POST_CLICK_SETTLE_MS;
-  const hasClickTime = typeof input.clickedAtMs === "number" && Number.isFinite(input.clickedAtMs);
-  const relevantGcm =
-    input.mode !== "observe" && input.clicked
-      ? hasClickTime
-        ? input.googleConsentMode.filter(
-            (gcm) => typeof gcm.startedAtMs === "number" && gcm.startedAtMs >= input.clickedAtMs! + settleMs
-          )
-        : []
-      : input.googleConsentMode;
-
-  let consistency: ConsentVerificationV3["consistency"] = "unavailable";
-  let reason: string | undefined;
-  if (input.mode !== "observe" && input.clicked && !hasClickTime) {
-    reason = "consent-click-time-unavailable";
-  } else if (input.mode !== "observe" && input.clicked && hasClickTime) {
-    const signals: ConsentSignalStateV3[] = [];
-    if (tcfState !== "unavailable" && tcfState !== "unknown") signals.push(tcfState);
-    for (const c of cmpCookies) {
-      if (c.state !== "unavailable" && c.state !== "unknown") signals.push(c.state);
-    }
-    for (const gcm of relevantGcm) {
-      if (gcm.adStorage === "granted" && gcm.analyticsStorage === "granted") signals.push("granted");
-      else if (gcm.adStorage === "denied" && gcm.analyticsStorage === "denied") signals.push("denied");
-      else if (gcm.adStorage !== "unknown" || gcm.analyticsStorage !== "unknown") signals.push("mixed");
-    }
-
-    if (signals.length === 0) {
-      consistency = "inconclusive";
-    } else if (input.mode === "reject-all") {
-      if (signals.some((s) => s === "granted")) consistency = "contradicted";
-      else if (signals.every((s) => s === "denied")) consistency = "verified";
-      else consistency = "inconclusive";
-    } else if (input.mode === "accept-all") {
-      if (signals.some((s) => s === "denied")) consistency = "contradicted";
-      else if (signals.every((s) => s === "granted")) consistency = "verified";
-      else consistency = "inconclusive";
-    }
-  }
+  const click = input.mode !== "observe" && input.clicked;
+  const time = typeof input.clickedAtMs === "number" && Number.isFinite(input.clickedAtMs) &&
+    input.clickedAtMs >= 0 ? input.clickedAtMs : null;
+  const googleConsentMode = !click ? [...input.googleConsentMode] : time === null ? [] :
+    input.googleConsentMode.filter((signal) => settledSignalV3(signal, time, settleMs));
+  const tcf = {
+    present: input.apis.tcf.present,
+    gdprApplies: input.apis.tcf.gdprApplies,
+    eventStatus: input.apis.tcf.eventStatus,
+    state: tcfState
+  };
+  const consistency = click && time !== null
+    ? consentVerdictV3(input.mode, { tcf, cmpCookies, googleConsentMode }, time, settleMs)
+    : "unavailable";
 
   return {
-    tcf: {
-      present: input.apis.tcf.present,
-      gdprApplies: input.apis.tcf.gdprApplies,
-      eventStatus: input.apis.tcf.eventStatus,
-      state: tcfState
-    },
+    tcf,
     gpp: {
       present: input.apis.gpp.present,
       applicableSections: input.apis.gpp.applicableSections,
@@ -457,10 +631,10 @@ export function evaluateConsentVerificationV3(input: {
       present: input.apis.usp.present,
       optOutSale
     },
-    googleConsentMode: [...relevantGcm],
+    googleConsentMode,
     cmpCookies,
     consistency,
-    ...(reason ? { reason } : {})
+    ...(click && time === null ? { reason: "consent-click-time-unavailable" } : {})
   };
 }
 

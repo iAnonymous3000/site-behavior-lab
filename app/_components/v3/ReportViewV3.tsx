@@ -5,6 +5,7 @@ import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/clien
 import styles from "@/app/v3/v3.module.css";
 import reportStyles from "./ReportViewV3.module.css";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
+import { describeConsentEvidenceV3, policyExcerptsV3 } from "@/lib/v3/report-evidence";
 import { redactUrlV3 } from "@/lib/v3/redaction";
 import {
   resolveV3ApiUrl,
@@ -30,6 +31,7 @@ import {
   isVisitMeasuredV3
 } from "@/lib/v3/scanner/summary";
 import {
+  beaconDisplayNamesV3,
   beaconEndpointModeLabelV3,
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
@@ -39,8 +41,8 @@ import {
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
-  isConsentClickTimeUnavailableV3,
   isElevatedFingerprintDetectionV3,
+  isPreV36ScannerVersionV3,
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
   type ProbeCoverageV3,
@@ -53,6 +55,16 @@ import {
 type EvidenceTab = "requests" | "beacons" | "cookies" | "privacy-signals" | "policy";
 type ReportPage = HTMLElement & { takeEvidenceTab?: () => EvidenceTab | undefined };
 
+function storageMeasurement(row: ScanArmV3["storage"][number], legacy: boolean): string {
+  if (row.entryCount !== undefined) return `${row.entryCount} ${row.entryCount === 1 ? "entry" : "entries"}`;
+  // Older scanners saved a zero placeholder when they only read the name.
+  if (row.area === "indexedDB" || row.area === "cacheStorage" || row.valueBytes === null) {
+    return "Size not measured";
+  }
+  const unit = legacy ? "UTF-16 code unit" : "UTF-8 byte";
+  return `${row.valueBytes} ${unit}${row.valueBytes === 1 ? "" : "s"}`;
+}
+
 // Use the same findings as the print view. Lead with a recording failure or
 // coverage limit before an observation, even on reports with older findings.
 function visitFindings(arm: ScanArmV3, highlights: readonly ReportHighlightV3[]) {
@@ -62,15 +74,6 @@ function visitFindings(arm: ScanArmV3, highlights: readonly ReportHighlightV3[])
   const visible = highlights.filter(({ id }) => {
     if (skipped) return ["older-scanner-withheld", "visit-incomplete", "shields-unavailable"].includes(id);
     return !incomplete || (id !== "minimal-footprint" && id !== "third-party-footprint");
-  }).map((item) => {
-    // A policy lookup checks names. Two services can share a parent company.
-    if (item.id !== "policy-unmentioned-entities" || !arm.policy?.unmentionedEntities.length) return item;
-    const count = arm.policy.unmentionedEntities.length;
-    return {
-      ...item,
-      title: `The scanner did not find ${count} observed tracking ${count === 1 ? "name" : "names"} in the policy page it read.`,
-      detail: `${item.detail} The policy may use a different name or describe a category of services.`
-    };
   });
   const failure = visible.find(({ id }) =>
     id === "visit-incomplete" || id === "shields-unavailable" || id === "network-unavailable"
@@ -152,6 +155,11 @@ export function ReportViewV3({
   const activeVisit = activeArmIndex === 0 ? comparison.baseline : comparison.rows[activeArmIndex - 1].visit;
   const activePartialNet = activeVisit.partial || activeArm.loadOutcome === "timeout";
   const activeAdblockUnavailable = isAdblockListsUnavailableV3(activeArm);
+  const policyExcerpts = policyExcerptsV3(activeArm);
+  const shields = activeArm.conditions.shieldsMode;
+  const unmatchedBlocks = useMemo(() => shields === "off" ? 0 : activeArm.network.filter(({ shields: s }) =>
+    (shields === "standard" ? s.shouldBlockStandard : s.shouldBlockAggressive) && !s.blocked).length,
+    [activeArm, shields]);
   const showCookieCounts = activeVisit.showCounts &&
     (activeArm.probes.cookies.status === "complete" || activeArm.probes.cookies.status === "partial");
   const activePartialCookies = activeArm.probes.cookies.status === "partial" || activeArm.loadOutcome === "timeout";
@@ -201,6 +209,7 @@ export function ReportViewV3({
   );
   const cookiesCount = formatArmProbeCountV3(activeArm, "cookies", activeArm.cookies.length);
   const storageCount = formatArmProbeCountV3(activeArm, "storage", activeArm.storage.length);
+  const legacyStorageUnits = isPreV36ScannerVersionV3(report.provenance.scannerVersion);
   const evidenceTabs: [EvidenceTab, string][] = [
     ["requests", `Requests (${formatArmProbeCountV3(activeArm, "network", activeArm.network.length)})`],
     ["beacons", `Analytics beacons (${formatArmProbeCountV3(activeArm, "beacons", activeArm.beacons.length)})`],
@@ -556,7 +565,7 @@ export function ReportViewV3({
               ? "Beacon check unavailable"
               : !activeVisit.showCounts
                 ? "Not measured"
-                : `First-party tagging endpoints: ${formatArmProbeCountV3(activeArm, "beacons", s.serverSideTaggingEndpoints)}`}
+                : `First-party analytics patterns: ${formatArmProbeCountV3(activeArm, "beacons", s.serverSideTaggingEndpoints)}`}
           </div>
         </div>
         <div className={styles.kpiCard}>
@@ -623,6 +632,9 @@ export function ReportViewV3({
             >
               <strong>{report.leadArm.label}</strong>
               <div className={styles.highlightDetail}>Baseline · {comparison.baseline.description}</div>
+              {allArms.some((a) => a.conditions.gpcEnabled) && (
+                <div className={styles.highlightDetail}>{comparison.baseline.gpcEvidence}</div>
+              )}
               <div className={styles.deltaRow}>
                 {report.leadArm.probes.network.status === "unavailable" ? (
                   <span>Capture unavailable</span>
@@ -658,6 +670,12 @@ export function ReportViewV3({
               >
                 <strong>{arm.label}</strong>
                 <div className={styles.highlightDetail}>Visit {index + 2} · {visit.description}</div>
+                {(arm.conditions.gpcEnabled || report.leadArm.conditions.gpcEnabled) && (
+                  <div className={styles.highlightDetail}>{visit.gpcEvidence}</div>
+                )}
+                {arm.consent.mode !== "observe" && (
+                  <div className={styles.highlightDetail}>{describeConsentEvidenceV3(arm.consent)}</div>
+                )}
                 {delta ? (
                   <div className={styles.deltaRow}>
                     <span>Requests: {formatDeltaV3(delta.requestsDelta)}</span>
@@ -795,7 +813,7 @@ export function ReportViewV3({
               ? "Third-party request data is unavailable or incomplete for this visit."
               : // The tree skips first-party rows and Shields-blocked rows, which were never sent.
                 // WebSocket connections are recorded apart from HTTP requests and never enter it.
-                "No third-party HTTP requests were sent during this visit."}
+                "No third-party HTTP requests recorded during this visit."}
           </div>
         ) : (
           <div className={styles.causalityGrid} style={{ marginTop: 12 }}>
@@ -948,6 +966,10 @@ export function ReportViewV3({
             <p className={reportStyles.evidenceIntro}>
               The log includes attempts the browser blocked or handled locally. The totals above count requests
               that reached a server, including contacts made through redirects.
+              {" "}A rule match alone does not show that Shields blocked a request.
+              {!activeAdblockUnavailable && activeVisit.showCounts && unmatchedBlocks > 0 && (
+                <> {unmatchedBlocks} recorded {unmatchedBlocks === 1 ? "row matched" : "rows matched"} the {shields} rules without a recorded block.</>
+              )}
             </p>
             {activeArm.probes.network.status !== "complete" && (
               <div className={styles.highlightItem} style={{ marginBottom: 12 }}>
@@ -1168,20 +1190,18 @@ export function ReportViewV3({
                 <tbody>
                   {activeArm.beacons.map((b, i) => {
                     const contactIds = getContactIdentifierCategoriesV3(b.identifierCategories);
+                    const names = beaconDisplayNamesV3(b);
                     return (
                       <tr key={`${b.platform}-${b.endpointHost}-${i}`}>
                         <td>
-                          <strong>{b.platform}</strong>
-                          <div style={{ color: "var(--a-slate)" }}>{b.product}</div>
+                          <strong>{names.platform}</strong>
+                          <div style={{ color: "var(--a-slate)" }}>{names.product}</div>
                         </td>
                         <td className={styles.mono}>{b.endpointHost}</td>
                         <td>
                           {(() => {
                             const mode = beaconEndpointModeLabelV3(b);
-                            if (mode === "Server-side tagging") {
-                              return <span className={`${styles.chip} ${styles.chipWarn}`}>{mode}</span>;
-                            }
-                            if (mode === "First-party proxy") {
+                            if (mode !== "Third-party") {
                               return <span className={`${styles.chip} ${styles.chipInfo}`}>{mode}</span>;
                             }
                             return mode;
@@ -1221,13 +1241,19 @@ export function ReportViewV3({
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             <div className={styles.tableWrap}>
               <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Cookies ({cookiesCount})</h3>
+              {activeArm.cookies.some((cookie) => cookie.setVia === "js") && (
+                <p className={reportStyles.evidenceIntro}>
+                  Earlier reports matched script write attempts by cookie name. A matching name alone cannot
+                  establish who set a stored cookie.
+                </p>
+              )}
               <table className={styles.table}>
                 <thead>
                   <tr>
                     <th>Name</th>
                     <th>Domain</th>
                     <th>Party and partition</th>
-                    <th>Set Via</th>
+                    <th>Source</th>
                     <th className={styles.num}>Lifetime (days)</th>
                     <th>Flags</th>
                   </tr>
@@ -1241,7 +1267,7 @@ export function ReportViewV3({
                         {c.thirdParty ? "Third-party" : "First-party"}
                         {c.partitionKey ? ` · Partitioned (${c.partitionKey})` : ""}
                       </td>
-                      <td className={styles.mono}>{c.setVia}</td>
+                      <td>{c.httpOnly ? "HTTP" : "Unknown"}</td>
                       <td className={styles.num}>{c.session ? "Session" : c.ttlDays ?? "-"}</td>
                       <td className={styles.mono}>
                         {[c.secure ? "Secure" : "", c.httpOnly ? "HttpOnly" : "", c.sameSite]
@@ -1268,7 +1294,7 @@ export function ReportViewV3({
                     <th>Area</th>
                     <th>Origin</th>
                     <th>Key / Store (values redacted)</th>
-                    <th className={styles.num}>Value Bytes / Entries</th>
+                    <th className={styles.num}>Value size or entry count</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1277,9 +1303,7 @@ export function ReportViewV3({
                       <td className={styles.mono}>{st.area}</td>
                       <td className={styles.mono}>{st.origin}</td>
                       <td className={styles.mono}>{st.keyOrStore}</td>
-                      <td className={styles.num}>
-                        {st.entryCount !== undefined ? `${st.entryCount} entries` : `${st.valueBytes} B`}
-                      </td>
+                      <td className={styles.num}>{storageMeasurement(st, legacyStorageUnits)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1364,6 +1388,7 @@ export function ReportViewV3({
 
         {activeTab === "privacy-signals" && (
           <div style={{ display: "grid", gap: 16 }}>
+            <p className={reportStyles.evidenceIntro}>{activeVisit.gpcEvidence}</p>
             <p className={reportStyles.evidenceIntro}>
               Tracking aliases via CNAME ({formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}) ·{" "}
               Fingerprinting signals ({formatArmProbeCountV3(activeArm, "fingerprinting", activeArm.fingerprinting.length)}) ·{" "}
@@ -1431,13 +1456,9 @@ export function ReportViewV3({
                       : "withheld (older or unrecognized scanner version)"
                   ) : (
                     <>
-                      {isConsentClickTimeUnavailableV3(activeArm.consent)
-                        ? "the choice could not be verified because the click time could not be read"
-                        : activeArm.consent.mode === "observe"
+                      {activeArm.consent.mode === "observe"
                           ? "not checked (observe-only visit)"
-                          : !activeArm.consent.interaction.clicked
-                            ? "not checked (no consent control clicked)"
-                            : activeArm.consent.verification.consistency}{" "}
+                          : describeConsentEvidenceV3(activeArm.consent)}{" "}
                       (TCF:{activeArm.consent.verification.tcf.state}, GPP:{activeArm.consent.verification.gpp.state})
                     </>
                   )}
@@ -1605,14 +1626,13 @@ export function ReportViewV3({
                   {activeArm.policy.language ?? "unknown"}, {activeArm.policy.textLength} chars
                   {activeArm.policy.fromIframe ? ", discovered in iframe" : ""})
                 </div>
-                {activeArm.policy.claims.length > 0 && (
+                {policyExcerpts.length > 0 && (
                   <div>
-                    <strong>Extracted Claims</strong>
+                    <strong>Policy excerpts</strong>
+                    <p>These passages describe the policy. This visit cannot establish compliance.</p>
                     <ul>
-                      {activeArm.policy.claims.map((cl, i) => (
-                        <li key={i}>
-                          <code>{cl.kind}</code>: &ldquo;{cl.quote}&rdquo;
-                        </li>
+                      {policyExcerpts.map((quote, i) => (
+                        <li key={i}>&ldquo;{quote}&rdquo;</li>
                       ))}
                     </ul>
                   </div>
@@ -1674,7 +1694,7 @@ export function renderLocalSummaryHtmlV3(
   arm: ScanArmV3,
   highlights: readonly { title: string; detail: string }[]
 ): string {
-  const comparison = describeVisitComparisonsV3(toPublicScanReportV3(report));
+  const comparison = describeVisitComparisonsV3(toPublicScanReportV3(report, "display"));
   const thirdPartyDomainsText = formatArmProbeCountV3(arm, "network", arm.summary.thirdPartyDomains);
   const totalRequestsText = formatArmProbeCountV3(arm, "network", arm.summary.totalRequests);
   const cookiesText = formatArmProbeCountV3(arm, "cookies", arm.summary.cookiesTotal);

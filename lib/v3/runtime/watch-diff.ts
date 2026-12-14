@@ -10,6 +10,7 @@
 
 import { extractAllArmEntitiesV3, recomputeContactedNetworkCountsV3 } from "../scanner/summary";
 import {
+  beaconDisplayNamesV3,
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
@@ -557,6 +558,19 @@ function networkCountingRuleMayDifferV3(previous: ScanReportV3, current: ScanRep
   return prevCommit.toLowerCase() !== currCommit.toLowerCase();
 }
 
+// Normalize both sides so a corrected backend label cannot look like a new
+// endpoint or a new contact-data field. Leave the source rows intact.
+function beaconEndpoints(arm: ScanArmV3): Set<string> {
+  return new Set(arm.beacons.map((b) => `${beaconDisplayNamesV3(b).platform}@${b.endpointHost}`));
+}
+
+function beaconContactFields(arm: ScanArmV3): Set<string> {
+  return new Set(arm.beacons.flatMap((b) => {
+    const { platform } = beaconDisplayNamesV3(b);
+    return getContactIdentifierCategoriesV3(b.identifierCategories).map((c) => `${platform}:${c}`);
+  }));
+}
+
 export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3): TemporalReportDiffV3 {
   const prevS = previous.leadArm.summary;
   const currS = current.leadArm.summary;
@@ -606,8 +620,8 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
   const entitiesAdded = [...currEntities].filter((e) => !prevEntities.has(e)).sort();
   const entitiesRemoved = [...prevEntities].filter((e) => !currEntities.has(e)).sort();
 
-  const prevBeacons = new Set(previous.leadArm.beacons.map((b) => `${b.platform}@${b.endpointHost}`));
-  const currBeacons = new Set(current.leadArm.beacons.map((b) => `${b.platform}@${b.endpointHost}`));
+  const prevBeacons = beaconEndpoints(previous.leadArm);
+  const currBeacons = beaconEndpoints(current.leadArm);
   const beaconsAdded = [...currBeacons].filter((b) => !prevBeacons.has(b)).sort();
   const beaconsRemoved = [...prevBeacons].filter((b) => !currBeacons.has(b)).sort();
 
@@ -654,30 +668,22 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
   }
 
   if (comparability.families.beacons.status === "comparable") {
-    const prevSgtmBeacons = previous.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b));
-    const currSgtmBeacons = current.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b));
-    const prevSgtmHosts = new Set(prevSgtmBeacons.map((b) => b.endpointHost.toLowerCase()));
-    const addedSgtmHosts = [...new Set(currSgtmBeacons.map((b) => b.endpointHost.toLowerCase()))]
-      .filter((host) => !prevSgtmHosts.has(host))
-      .sort();
-    if (addedSgtmHosts.length > 0) {
+    const patternHosts = (arm: ScanArmV3) => new Set(
+      arm.beacons.filter(isServerSideTaggingBeaconV3).map((b) => b.endpointHost.toLowerCase())
+    );
+    const previousHosts = patternHosts(previous.leadArm);
+    const addedHosts = [...patternHosts(current.leadArm)].filter((host) => !previousHosts.has(host)).sort();
+    if (addedHosts.length > 0) {
       regressions.push({
         kind: "new-server-side-tagging",
-        severity: "high",
-        title: `New first-party server-side tagging endpoint detected`,
-        detail: `Endpoints: ${addedSgtmHosts.join(", ")}.`
+        severity: "medium",
+        title: "Newly observed first-party analytics request pattern",
+        detail: `Only the later visit recorded matching requests to ${addedHosts.join(", ")}. The scan cannot show whether any data was forwarded.`
       });
     }
 
-    const prevPiiBeacons = new Set(
-      previous.leadArm.beacons.flatMap((b) =>
-        getContactIdentifierCategoriesV3(b.identifierCategories).map((c) => `${b.platform}:${c}`)
-      )
-    );
-    const currPiiBeacons = current.leadArm.beacons.flatMap((b) =>
-      getContactIdentifierCategoriesV3(b.identifierCategories).map((c) => `${b.platform}:${c}`)
-    );
-    const newPii = [...new Set(currPiiBeacons.filter((x) => !prevPiiBeacons.has(x)))];
+    const prevPiiBeacons = beaconContactFields(previous.leadArm);
+    const newPii = [...beaconContactFields(current.leadArm)].filter((x) => !prevPiiBeacons.has(x));
     if (newPii.length > 0) {
       regressions.push({
         kind: "new-beacon-identifiers",
@@ -760,7 +766,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       regressions.push({
         kind: "policy-disclosure-regression",
         severity: "medium",
-        title: `More observed tracking companies were not found in the privacy policy page that was read (${prevUnmentioned} -> ${currUnmentioned})`,
+        title: `More observed tracking names were missing from the policy page the scanner read (${prevUnmentioned} -> ${currUnmentioned})`,
         detail: `Not found in the page that was read: ${(current.leadArm.policy?.unmentionedEntities ?? []).slice(0, 6).join(", ")}.`
       });
     }

@@ -1,5 +1,26 @@
 import { formatDeltaV3, resolveArmComparisonsV3 } from "./scanner/summary";
+import { describeConsentEvidenceV3 } from "./report-evidence";
 import { formatLoadOutcomeV3, formatProbeReasonV3, type ScanArmV3, type ScanReportV3 } from "./schema";
+
+export function describeGpcEvidenceV3(arm: ScanArmV3): string {
+  const observed = arm.network.filter((row) => row.requestHeaders?.secGpc === "1").length;
+  const header = arm.network.length
+    ? `Sec-GPC was set to 1 on ${observed} of ${arm.network.length} recorded request rows.`
+    : "No request rows were available to check Sec-GPC.";
+  const page = arm.gpcPageReadback === true ? "The page reported GPC on."
+    : arm.gpcPageReadback === false ? "The page signal was off or absent."
+    : "The page signal was not recorded.";
+  return `${header} ${page} Worker scripts were not checked for this signal.`;
+}
+
+// Policy retrieval is a separate operation that the comparison visits skip.
+function visitWindow(arm: ScanArmV3): string {
+  const start = arm.phases.filter((p) => p.name === "passive-load");
+  const end = arm.phases.filter((p) => p.name === "active-input");
+  if (start.length !== 1 || end.length !== 1) return "";
+  const ms = end[0].endedAtMs - start[0].startedAtMs;
+  return Number.isFinite(ms) && ms > 0 ? ` · ${(ms / 1000).toFixed(2)} s visit window` : "";
+}
 
 // Describe recorded settings without relying on a stored label or implying
 // that a site honored a signal, a consent request or a button click.
@@ -8,7 +29,7 @@ function describeVisit(arm: ScanArmV3) {
   const consent = consentMode === "observe"
     ? "consent observation only"
     : `${consentMode === "accept-all" ? "Accept All" : "Reject All"} requested`;
-  const settings = `${device}, GPC ${gpcEnabled ? "on" : "off"}, Shields ${shieldsMode}, ${consent}`;
+  const settings = `${device}, configured with GPC ${gpcEnabled ? "on" : "off"}, Shields ${shieldsMode}, ${consent}`;
   const network = arm.probes.network;
   const hasCapture = network.status === "complete" || network.status === "partial";
   const measured = arm.loadOutcome === "ok" && hasCapture;
@@ -19,7 +40,8 @@ function describeVisit(arm: ScanArmV3) {
     : !measured ? "network capture unavailable"
     : partial ? "partial network capture" : "complete network capture";
   const reason = formatProbeReasonV3(network.reason);
-  return { measured, showCounts, partial, description: `${settings} · ${status}${reason && reason !== status ? ` (${reason})` : ""}` };
+  return { measured, showCounts, partial, gpcEvidence: describeGpcEvidenceV3(arm),
+    description: `${settings} · ${status}${reason && reason !== status ? ` (${reason})` : ""}${visitWindow(arm)}` };
 }
 
 function cookieGap(baseline: ScanArmV3, visit: ScanArmV3): string {
@@ -49,7 +71,9 @@ export function describeVisitComparisonsV3(report: ScanReportV3) {
     ? `${measured} of ${visits.length} visits measured${partial ? `, including ${partial} with partial network capture` : ""}. ` +
       `${available} of ${rows.length} ${rows.length === 1 ? "comparison" : "comparisons"} available.`
     : measured ? "One visit measured." : "One visit recorded without a measurement.";
-  const limits = "A single visit per condition cannot establish cause and effect. Page content and timing can vary between visits.";
+  const limits = "A single visit per condition cannot establish cause and effect. Page content and timing can vary between visits." +
+    ([report.leadArm, ...report.comparisonArms].some((a) => a.conditions.consentMode !== "observe")
+      ? " Totals include activity before a consent choice." : "");
   return { baseline, rows, summary, limits, available };
 }
 
@@ -59,8 +83,10 @@ export function renderVisitComparisonsHtmlV3(
   escape: (value: string) => string
 ): string {
   if (!comparison.rows.length) return "";
-  const visits = comparison.rows.map(({ heading, visit, note }) =>
-    `<li><strong>${escape(heading)}</strong> · ${escape(visit.description)}${note ? `<br />${escape(note)}` : ""}</li>`
+  const visits = comparison.rows.map(({ heading, visit, note, arm }) =>
+    `<li><strong>${escape(heading)}</strong> · ${escape(visit.description)} ${escape(visit.gpcEvidence)}` +
+    (arm.consent.mode !== "observe" ? ` ${escape(describeConsentEvidenceV3(arm.consent))}` : "") +
+    `${note ? `<br />${escape(note)}` : ""}</li>`
   ).join("");
   const rows = comparison.rows.map(({ delta: c }) => c
     ? `<tr><td>${escape(c.axis)}</td><td class="num">${formatDeltaV3(c.requestsDelta)}</td><td class="num">${formatDeltaV3(c.thirdPartyDomainsDelta)}</td><td class="num">${formatDeltaV3(c.cookiesDelta)}</td><td class="num">${c.shieldsBlockedCount}</td></tr>`
@@ -69,7 +95,7 @@ export function renderVisitComparisonsHtmlV3(
   return `<section class="comparisons">
     <h2>Visit comparisons</h2>
     <p><strong>${escape(comparison.summary)}</strong> ${escape(comparison.limits)}</p>
-    <ul><li><strong>Baseline</strong> · ${escape(comparison.baseline.description)}</li>${visits}</ul>
+    <ul><li><strong>Baseline</strong> · ${escape(comparison.baseline.description)} ${escape(comparison.baseline.gpcEvidence)}</li>${visits}</ul>
     ${rows ? `<table><caption>Differences from baseline and requests blocked by Shields during each comparison visit</caption>
     <thead><tr><th>Setting</th><th class="num">Requests Δ</th><th class="num">Third-party domains Δ</th><th class="num">Cookies Δ</th><th class="num">Shields blocked</th></tr></thead>
     <tbody>${rows}</tbody></table>` : ""}

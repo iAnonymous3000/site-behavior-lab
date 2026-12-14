@@ -9,6 +9,7 @@
  */
 
 import { partyKey } from "../../domain-utils";
+import { checkedConsentSignalsV3 } from "../probes/consent-probe";
 import {
   attributeDomainV3,
   hasIdentifiedCorporateOwnerV3,
@@ -16,6 +17,7 @@ import {
   lookupEntityV3
 } from "../entity-catalog";
 import {
+  beaconDisplayNamesV3,
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
@@ -27,6 +29,7 @@ import {
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
   isPreV34ScannerVersionV3,
+  isPreV36ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
   isTypingTestWithheldV3,
@@ -622,8 +625,28 @@ export function formatArmProbeCountV3(
   return formatCountWithCoverageV3(count, partial);
 }
 
+// Public evidence retains origin and path. Query values and fragments are not comparable.
+function destination(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    return /^(https|http):$/.test(parsed.protocol) ? parsed.origin + parsed.pathname : null;
+  } catch {
+    return null;
+  }
+}
+
+function gpcObserved(arm: ScanArmV3, historical: boolean): boolean {
+  const enabled = arm.conditions.gpcEnabled;
+  if ((!historical || arm.gpcPageReadback !== undefined) && arm.gpcPageReadback !== enabled) return false;
+  // A subresource or later iframe cannot stand in for the first document.
+  const doc = arm.network.find((r) => r.resourceType === "document" && !r.initiator?.workerType);
+  if (!doc || doc.phase !== "passive-load" || doc.shields.blocked || doc.fromServiceWorker ||
+      !doc.requestHeaders || destination(doc.url) !== destination(arm.finalUrl)) return false;
+  return enabled ? doc.requestHeaders.secGpc === "1" : doc.requestHeaders.secGpc === undefined;
+}
+
 /** A failed load preempts checks that may never have run. Otherwise keep independent blockers. */
-function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, olderScanner: boolean): string | null {
+function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, historical: boolean): string | null {
   if (variant.loadOutcome !== "ok") return formatLoadOutcomeV3(variant.loadOutcome);
   if (baseline.loadOutcome !== "ok") return formatLoadOutcomeV3(baseline.loadOutcome);
 
@@ -640,23 +663,36 @@ function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, olderSc
     (isAdblockListsUnavailableV3(arm) || (arm.probes.adblockLists && !completeProbe(arm.probes.adblockLists))))) {
     reasons.push("filter lists unavailable");
   }
-  if (arms.some((arm) => arm.conditions.consentMode !== "observe" && (olderScanner || !arm.consent.interaction.clicked))) {
-    reasons.push(olderScanner ? "older or unrecognized scanner version" : "no control clicked");
+  const choices = arms.filter((arm) => arm.conditions.consentMode !== "observe");
+  if (historical && choices.length) reasons.push("older or unrecognized scanner version");
+  else if (choices.some((arm) => !arm.consent.interaction.clicked)) reasons.push("no control clicked");
+  else if (!arms.every(matchesConsentChoice)) reasons.push("consent action or signals unverified");
+  const target = destination(baseline.finalUrl);
+  if (!target || target !== destination(variant.finalUrl)) reasons.push("different or unknown final pages");
+  const from = baseline.conditions;
+  const to = variant.conditions;
+  if (from.activeInputProbe !== to.activeInputProbe || from.device !== to.device || from.scrollCheck !== to.scrollCheck) {
+    reasons.push("different device or interaction settings");
+  }
+  if ((from.gpcEnabled || to.gpcEnabled) && !arms.every((arm) => gpcObserved(arm, historical))) {
+    reasons.push("GPC evidence missing or inconsistent");
   }
   return reasons.length ? reasons.join(", ") : null;
 }
 
-export function canCompareArmsV3(baseline: ScanArmV3, variant: ScanArmV3): boolean {
-  return armComparisonBlockerV3(baseline, variant, false) === null;
+export function canCompareArmsV3(baseline: ScanArmV3, variant: ScanArmV3, axis?: ComparisonAxisV3): boolean {
+  return armComparisonBlockerV3(baseline, variant, false) === null &&
+    (axis === undefined || matchesIntervention(baseline, variant, axis));
 }
 
 function matchesConsentChoice(arm: ScanArmV3): boolean {
   const { mode, interaction } = arm.consent;
   if (mode !== arm.conditions.consentMode) return false;
   if (mode === "observe") return !interaction.attempted && !interaction.clicked && interaction.layer === null;
-  // Only rejection can require a second layer. A click does not establish
-  // whether the site honored the choice, or require a click timestamp.
+  // Activation plus a settled signal supports comparison, never a compliance claim.
   return completeProbe(arm.probes.consent) && interaction.attempted && interaction.clicked &&
+    typeof interaction.clickedAtMs === "number" && interaction.clickedAtMs <= arm.durationMs &&
+    checkedConsentSignalsV3(mode, arm.consent.verification, interaction.clickedAtMs) &&
     (interaction.layer === 1 || (mode === "reject-all" && interaction.layer === 2));
 }
 
@@ -665,10 +701,7 @@ function matchesIntervention(baseline: ScanArmV3, variant: ScanArmV3, axis: Comp
   if (axis === "custom" || axis === "temporal") return true;
   const from = baseline.conditions;
   const to = variant.conditions;
-  // The scanner disables the policy read on comparison arms. Typing coverage
-  // is checked separately by areArmComparisonFamiliesComparableV3.
-  if (from.device !== to.device || from.scrollCheck !== to.scrollCheck ||
-      !matchesConsentChoice(baseline) || !matchesConsentChoice(variant)) return false;
+  // The scanner disables the policy read on comparison arms after the visit.
   const sameGpc = from.gpcEnabled === to.gpcEnabled;
   const sameShields = from.shieldsMode === to.shieldsMode;
   const sameConsent = from.consentMode === to.consentMode;
@@ -725,7 +758,7 @@ export function resolveArmComparisonsV3(report: ScanReportV3) {
     byVariant.set(delta.variantArmId, byVariant.has(delta.variantArmId) ? null : delta);
   }
   return comparisonArms.map((arm) => {
-    const blocker = armComparisonBlockerV3(leadArm, arm, olderScanner);
+    const blocker = armComparisonBlockerV3(leadArm, arm, isPreV36ScannerVersionV3(report.provenance.scannerVersion));
     if (blocker) return { arm, delta: null, reason: blocker };
     const delta = byVariant.get(arm.armId);
     if (duplicates.has(leadArm.armId) || duplicates.has(arm.armId) || delta === null) {
@@ -771,7 +804,8 @@ export function formatDeltaV3(value: number | null): string {
 /** Generate site-behavior-first highlights gated on load outcome and probe status. */
 export function buildReportHighlightsV3(
   leadArm: ScanArmV3,
-  canonicalDomain?: string | null
+  canonicalDomain?: string | null,
+  historicalJson = false
 ): ReportHighlightV3[] {
   const highlights: ReportHighlightV3[] = [];
   const s = leadArm.summary;
@@ -929,18 +963,24 @@ export function buildReportHighlightsV3(
         severity: "high",
         category: "beacons",
         title: `Tracking beacons attached personal-identifier fields (${categories.join(", ")})`,
-        detail: `Observed populated contact-data parameters on ${[...new Set(piiBeacons.map((b) => b.platform))].slice(0, 4).join(", ")} requests (values never stored).`
+        detail: `Observed populated contact-data parameters on ${[...new Set(piiBeacons.map((b) => historicalJson ? b.platform : beaconDisplayNamesV3(b).platform))].slice(0, 4).join(", ")} requests (values never stored).`
       });
     }
 
     const sgtmBeacons = leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b));
     if (sgtmBeacons.length > 0) {
-      highlights.push({
+      highlights.push(historicalJson ? {
         id: "server-side-tagging",
         severity: "high",
         category: "server-side-tagging",
         title: `First-party server-side tagging detected on ${sgtmBeacons.length} ${plural(sgtmBeacons.length, "endpoint")}`,
         detail: `First-party hosts (${sgtmBeacons.map((b) => b.endpointHost).slice(0, 3).join(", ")}) carried ${sgtmBeacons.map((b) => b.product).slice(0, 3).join(", ")}.`
+      } : {
+        id: "server-side-tagging",
+        severity: "info",
+        category: "beacons",
+        title: "First-party requests matched analytics patterns",
+        detail: `${[...new Set(sgtmBeacons.map((b) => b.endpointHost))].slice(0, 3).join(", ")} matched ${[...new Set(sgtmBeacons.map((b) => beaconDisplayNamesV3(b).product))].slice(0, 3).join(", ")}. The browser cannot confirm server processing or forwarding.`
       });
     }
   }
@@ -970,15 +1010,19 @@ export function buildReportHighlightsV3(
     leadArm.policy &&
     !leadArm.policy.truncated &&
     leadArm.policy.unmentionedEntities.length > 0 &&
-    leadArm.probes.policy.status === "complete" &&
-    netStatus === "complete"
+    completeProbe(leadArm.probes.policy) &&
+    completeProbe(leadArm.probes.network) &&
+    (historicalJson || completeProbe(leadArm.probes.cname))
   ) {
     highlights.push({
       id: "policy-unmentioned-entities",
       severity: "medium",
       category: "policy",
-      title: `${leadArm.policy.unmentionedEntities.length} observed tracking ${plural(leadArm.policy.unmentionedEntities.length, "company", "companies")} not found in the page that was read`,
-      detail: `Not found in ${leadArm.policy.url}: ${leadArm.policy.unmentionedEntities.slice(0, 5).join(", ")}.`
+      title: historicalJson
+        ? `${leadArm.policy.unmentionedEntities.length} observed tracking ${plural(leadArm.policy.unmentionedEntities.length, "company", "companies")} not found in the page that was read`
+        : `The scanner did not find ${leadArm.policy.unmentionedEntities.length} observed tracking ${plural(leadArm.policy.unmentionedEntities.length, "name")} in the policy page it read.`,
+      detail: `Not found in ${leadArm.policy.url}: ${leadArm.policy.unmentionedEntities.slice(0, 5).join(", ")}.` +
+        (historicalJson ? "" : " The policy may use a different name or describe a category of services.")
     });
   }
 
@@ -1018,7 +1062,7 @@ export function buildReportHighlightsV3(
         ? `Recorded ${totalCount} total requests; Brave Shields filter-list matching was unavailable during this visit.`
         : `${trackingCount} of ${totalCount} contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${thirdPartyStandard} standard / ${thirdPartyAggressive} aggressive of the third-party requests).`
     });
-  } else if (netStatus === "complete" && !incompleteScroll) {
+  } else if (completeProbe(leadArm.probes.network) && !incompleteScroll) {
     const cookieStatus = leadArm.probes.cookies.status;
     const cookieClause =
       cookieStatus === "complete"
@@ -1032,8 +1076,11 @@ export function buildReportHighlightsV3(
       id: "minimal-footprint",
       severity: "info",
       category: "third-parties",
-      title: "No third-party domains contacted during this visit",
-      detail: `Recorded ${s.totalRequests} first-party ${plural(s.totalRequests, "request")}${cookieClause}`
+      title: historicalJson && !leadArm.websockets.some((ws) => ws.thirdParty)
+        ? "No third-party domains contacted during this visit"
+        : "No third-party HTTP requests recorded during this visit",
+      detail: `Recorded ${s.totalRequests} first-party ${plural(s.totalRequests, "request")}${cookieClause}` +
+        (leadArm.websockets.some((ws) => ws.thirdParty) ? " A separate third-party WebSocket was recorded." : "")
     });
   }
 

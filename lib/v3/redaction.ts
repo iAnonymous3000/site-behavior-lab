@@ -441,7 +441,7 @@ function redactArm(arm: ScanArmV3, sentinels: readonly string[] = []): ScanArmV3
       area: entry.area,
       keyOrStore: redactStorageOrCookieKey(entry.keyOrStore, sentinels),
       ...(entry.entryCount !== undefined ? { entryCount: entry.entryCount } : {}),
-      valueBytes: Math.max(0, Math.floor(entry.valueBytes)),
+      valueBytes: entry.valueBytes === null ? null : Math.max(0, Math.floor(entry.valueBytes)),
       phase: entry.phase,
       entity: scrubEntitySentinels(entry.entity, sentinels)
     })),

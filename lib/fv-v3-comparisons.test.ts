@@ -31,6 +31,24 @@ const families = [
   ["keystrokes", "keystrokeLeaksDelta", "keystrokeLeaksCount"]
 ] as const;
 
+// Keep the observed treatment aligned with the planned one even when a case
+// changes the intervention. A missing signal must not mask the intended fault.
+function setGpc(visit: ScanArmV3, enabled: boolean) {
+  visit.conditions.gpcEnabled = enabled;
+  visit.gpcPageReadback = enabled;
+  visit.network[0].requestHeaders = enabled ? { secGpc: "1" } : {};
+}
+
+function setChoice(visit: ScanArmV3, accept: boolean) {
+  visit.conditions.consentMode = visit.consent.mode = accept ? "accept-all" : "reject-all";
+  visit.consent.interaction = { attempted: true, clicked: true, layer: accept ? 1 : 2, clickedAtMs: 1_250 };
+  if (!accept) visit.consent.banner.secondLayerRejectDetected = true;
+  visit.consent.verification.tcf = {
+    present: true, gdprApplies: true, eventStatus: "useractioncomplete", state: accept ? "granted" : "denied"
+  };
+  visit.consent.verification.consistency = "verified";
+}
+
 function arm(name: Visit, variant: boolean): ScanArmV3 {
   const plan = visits[name];
   const template = makeSyntheticArmV3();
@@ -45,9 +63,9 @@ function arm(name: Visit, variant: boolean): ScanArmV3 {
       shields: { ...remote.shields, blocked: entity === "Blocked" }
     });
   }
-  return makeSyntheticArmV3({
+  const visit = makeSyntheticArmV3({
     armId: variant ? "signal" : "control",
-    conditions: { ...template.conditions, gpcEnabled: variant, shieldsMode: "standard" },
+    conditions: { ...template.conditions, shieldsMode: "standard" },
     network,
     cookies: Array.from({ length: plan.cookies }, (_, i) => ({ ...template.cookies[0], name: "cookie" + i })),
     beacons: plan.platforms.map((platform, i) => ({
@@ -66,6 +84,8 @@ function arm(name: Visit, variant: boolean): ScanArmV3 {
       }))
     }
   });
+  setGpc(visit, variant);
+  return visit;
 }
 
 function expected(from: Visit, to: Visit): ComparisonDeltaV3 {
@@ -187,7 +207,7 @@ function mutations(project = toPublicScanReportV3, verify = verifyReportV3Json) 
   check("duplicate variant", (r) => r.comparisonArms.push(structuredClone(r.comparisonArms[0])));
   check("unknown baseline", (_, row) => { row.baselineArmId = "unknown"; });
   check("unknown variant", (_, row) => { row.variantArmId = "unknown"; });
-  check("unchanged intervention", (r) => { r.comparisonArms[0].conditions.gpcEnabled = false; });
+  check("unchanged intervention", (r) => setGpc(r.comparisonArms[0], false));
   for (const side of ["lead", "variant"] as const) {
     const visit = (r: ScanReportV3) => side === "lead" ? r.leadArm : r.comparisonArms[0];
     check(side + " timeout", (r) => { visit(r).loadOutcome = "timeout"; });
@@ -195,9 +215,14 @@ function mutations(project = toPublicScanReportV3, verify = verifyReportV3Json) 
     check(side + " omitted request", (r) => { visit(r).probes.network.omittedCount = 1; });
     check(side + " missing lists", (r) => { visit(r).probes.adblockLists = { status: "unavailable" }; });
     check(side + " cache", (r) => { visit(r).probes.beacons = { status: "partial", reason: "cache-disable-failed" }; });
-    check(side + " no click", (r) => { visit(r).conditions.consentMode = visit(r).consent.mode = "accept-all"; });
+    check(side + " no click", (r) => {
+      setChoice(r.leadArm, true);
+      setChoice(r.comparisonArms[0], true);
+      visit(r).consent.interaction = { attempted: true, clicked: false, layer: null };
+    });
     check(side + " no typing", (r) => { visit(r).keystrokes.fieldsTyped = 0; }, "keystrokeLeaksDelta");
-    check(side + " typing off", (r) => { visit(r).conditions.activeInputProbe = false; }, "keystrokeLeaksDelta");
+    // Unlike an empty field set, turning typing off on just one visit changes the experiment.
+    check(side + " typing off", (r) => { visit(r).conditions.activeInputProbe = false; });
     // Move summary and row together. The two still agree with each other,
     // so only checking against the retained observations can catch this.
     const sign = side === "lead" ? -1 : 1;
@@ -272,16 +297,14 @@ function sharedControl(axis: RequestableComparisonAxisV3) {
     ...expected("single", plans[axis]), axis, variantArmId: "visit-" + i
   }));
   const comparisonArms = rows.map(({ axis, variantArmId }) => {
-    const visit = arm(plans[axis], false);
+    const visit = arm(plans[axis], axis === "gpc");
     visit.armId = variantArmId;
     visit.conditions.policyCheck = false;
-    visit.conditions.gpcEnabled = axis === "gpc";
     visit.conditions.shieldsMode = axis === "shields-standard" ? "standard" :
       axis === "shields-aggressive" ? "aggressive" : "off";
     visit.probes.adblockLists = { status: "complete" };
     if (axis === "consent-accept" || axis === "consent-reject") {
-      visit.conditions.consentMode = visit.consent.mode = axis === "consent-accept" ? "accept-all" : "reject-all";
-      visit.consent.interaction = { attempted: true, clicked: true, layer: axis === "consent-accept" ? 1 : 2 };
+      setChoice(visit, axis === "consent-accept");
     }
     return visit;
   });
@@ -308,14 +331,14 @@ function interventions(resolve = resolveArmComparisonsV3) {
     check("scroll", (v) => { v.conditions.scrollCheck = false; });
     check("second intervention", (v) => {
       if (axis === "gpc") v.conditions.shieldsMode = "aggressive";
-      else v.conditions.gpcEnabled = true;
+      else setGpc(v, true);
     });
     check("inconsistent attempt", (v) => { v.consent.interaction.attempted = !v.consent.interaction.attempted; });
     check("unchanged", (v) => {
-      v.conditions.gpcEnabled = false;
+      setGpc(v, false);
       v.conditions.shieldsMode = "off";
-      v.conditions.consentMode = v.consent.mode = "observe";
-      v.consent.interaction = { attempted: false, clicked: false, layer: null };
+      v.conditions.consentMode = "observe";
+      v.consent = makeSyntheticArmV3().consent;
     });
   }
   return cases;

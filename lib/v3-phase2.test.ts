@@ -10,6 +10,7 @@ import { runSblCli } from "./v3/cli/index";
 import {
   buildVendorFootprintFromSnapshotV3,
   filterStaticCorpusSnapshotV3,
+  staticCorpusStatsV3,
   type StaticCorpusSnapshotV3
 } from "./v3/corpus-snapshot-client";
 import { renderReportV3Pdf, renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
@@ -803,6 +804,47 @@ test("diffScanReportsV3 identifies regressions and improvements accurately", () 
   assert.ok(improved.improvements.some((s) => /Pre-submission typing test transmissions dropped/i.test(s)));
   assert.ok(improved.improvements.some((s) => /Removed fingerprinting signals/i.test(s)));
   assert.ok(improved.improvements.some((s) => /Third-party domains reduced/i.test(s)));
+});
+
+test("diffScanReportsV3 compares first-party request patterns without inferring forwarding or alerting on a renamed platform", () => {
+  const previous = makeReport({
+    reportId: "20261120-00000000000000000000000000000013",
+    canonicalDomain: "news.example",
+    scannedAt: "2026-11-20T00:00:00.000Z",
+    serverSideTagging: true,
+    beaconIdentifiers: ["email"]
+  });
+  const current = structuredClone(previous);
+  current.reportId = "20261125-00000000000000000000000000000014";
+  current.scannedAt = "2026-11-25T00:00:00.000Z";
+  const legacy = previous.leadArm.beacons[0];
+  legacy.platform = "Google Analytics (sGTM)";
+  legacy.product = "GA4 via Server-Side Tag Manager";
+  const namesOnly = diffScanReportsV3(previous, current);
+  assert.equal(namesOnly.comparability.families.beacons.status, "comparable");
+  assert.deepEqual(namesOnly.beaconsAdded, []);
+  assert.deepEqual(namesOnly.beaconsRemoved, []);
+  assert.deepEqual(namesOnly.regressions, []);
+
+  current.leadArm.beacons[0].endpointHost = "new.news.example";
+  const changed = diffScanReportsV3(previous, current);
+  assert.equal(changed.beaconsAdded.length, 1);
+  assert.equal(changed.beaconsRemoved.length, 1);
+  assert.doesNotMatch(changed.beaconsRemoved[0], /sGTM|server.side/i);
+  const pattern = changed.regressions.find((alert) => alert.kind === "new-server-side-tagging");
+  assert.ok(pattern);
+  assert.equal(pattern.severity, "medium");
+  assert.match(pattern.title, /first-party analytics request pattern/i);
+  assert.match(pattern.detail, /new\.news\.example/);
+  assert.doesNotMatch(pattern.title + pattern.detail, /sGTM|server.side tagging|gateway/i);
+
+  const reverse = structuredClone(previous);
+  reverse.leadArm.beacons[0].identifierCategories.push("phone");
+  const fields = diffScanReportsV3(current, reverse).regressions.find((alert) => alert.kind === "new-beacon-identifiers");
+  assert.ok(fields);
+  assert.match(fields.detail, /phone/);
+  assert.doesNotMatch(fields.detail, /email|sGTM|server.side/i);
+  assert.equal(legacy.platform, "Google Analytics (sGTM)");
 });
 
 test("diffScanReportsV3 judges only elevated fingerprinting kinds and reports removals beside additions", () => {
@@ -4828,8 +4870,9 @@ test("F03/F10: upgraded and fresh indexes agree with every published seed, with 
 
     assert.equal(snapshot.stats.distinctSites, reports.length);
     assert.equal(snapshot.stats.measuredCnameSites, measuredCname);
-    assert.deepEqual(freshStats, snapshot.stats);
-    assert.deepEqual(upgStats, snapshot.stats);
+    const expectedStats = staticCorpusStatsV3(snapshot);
+    assert.deepEqual(freshStats, expectedStats);
+    assert.deepEqual(upgStats, expectedStats);
     assert.deepEqual(upgRows, freshRows);
     assert.deepEqual(JSON.parse(JSON.stringify(freshRows.items)), snapshot.items);
 

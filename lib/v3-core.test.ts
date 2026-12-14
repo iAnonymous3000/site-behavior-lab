@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { partyKey } from "./domain-utils";
 import { scanTokenCost } from "./edge-scan-gate";
 import { scannerEgressRegion } from "./scanner-egress";
+import { makeSyntheticArmV3 } from "./v3-test-fixtures";
 import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { distinctV3ComparisonAxes } from "./v3/comparison-limits";
 import {
@@ -91,7 +92,7 @@ test("global entity catalog covers 150+ multi-region entities with parent org ro
   assert.equal(zaraz?.provider, "Cloudflare Zaraz");
 });
 
-test("unified beacon decoder handles first-party sGTM, Google Consent Mode, Meta CAPI, Adobe Web SDK, and 10+ protocols", () => {
+test("unified beacon decoder handles first-party analytics patterns, Google Consent Mode, Adobe Web SDK, and other protocols", () => {
   const gcm = parseGoogleConsentMode(new URLSearchParams("gcs=G101&gcd=13p3r3p3q1"));
   assert.deepEqual(gcm, {
     gcs: "G101",
@@ -182,6 +183,39 @@ test("unified beacon decoder handles first-party sGTM, Google Consent Mode, Meta
   assert.ok(segment?.identifierCategories.includes("external_id"));
 
   assert.ok(decodeBeaconRequestV3({ url: "https://example.com/static/logo.png", thirdParty: false, phase: "passive-load" }) === null);
+});
+
+test("first-party beacon names describe request patterns and preserve the GA4 and Meta count distinctions", () => {
+  const firstParty = [
+    { url: "https://shop.example/g/collect?v=2&tid=G-1&en=page_view" },
+    { url: "https://shop.example/tr?id=123&ev=PageView" },
+    { url: "https://shop.example/api/v2/pixel", postData: '{"event":"AddToCart"}' },
+    { url: "https://shop.example/cdn-cgi/zaraz/t", postData: '{"system":{}}' },
+    { url: "https://shop.example/ee/v1/interact", postData: '{"events":[]}' },
+    { url: "https://shop.example/v1/t", postData: '{"type":"track","anonymousId":"a"}' },
+    { url: "https://shop.example/2/httpapi", postData: '{"events":[{"event_type":"page_view"}]}' },
+    { url: "https://shop.example/capture", postData: '{"api_key":"phc_example","event":"$pageview"}' },
+    { url: "https://shop.example/b/ss/test/1" }
+  ].map((request) => ({ ...request, phase: "passive-load" as const, thirdParty: false }));
+  const direct = [
+    "https://www.google-analytics.com/g/collect?v=2&tid=G-1&en=page_view",
+    "https://www.facebook.com/tr?id=123&ev=PageView"
+  ].map((url) => ({ url, phase: "passive-load" as const, thirdParty: true }));
+  const summary = summarizeBeaconEventsV3([...firstParty, firstParty[0], ...direct]);
+  assert.equal(summary.length, firstParty.length + direct.length);
+  for (const input of firstParty) {
+    const decoded = decodeBeaconRequestV3(input);
+    assert.ok(decoded);
+    assert.doesNotMatch(decoded.platform + " " + decoded.product, /sGTM|CAPI|gateway|server.side|proxy/i);
+    assert.match(decoded.product, /pattern/i);
+    const stored = summary.find((b) => b.firstPartyEndpoint && b.format === decoded.format);
+    assert.equal(stored?.product, decoded.product);
+    assert.equal(stored?.platform, decoded.platform);
+    assert.equal(stored?.requests, decoded.format === "ga4" ? 2 : 1);
+  }
+  const rows = summary.filter((b) => b.format === "ga4" || b.format === "meta-pixel");
+  assert.equal(new Set(rows.map((b) => b.platform)).size, 4);
+  assert.deepEqual(rows.filter((b) => !b.firstPartyEndpoint).map((b) => b.platform).sort(), ["Google Analytics", "Meta"]);
 });
 
 test("X, LinkedIn and Reddit require the beacon path on the service host", () => {
@@ -326,7 +360,7 @@ test("v3-only fingerprint analyzer detects WebGPU, High-Entropy Client Hints, DO
       api: "fonts.check",
       realm: "iframe" as const,
       scriptDomain: "fonts.example",
-      detail: { font: `12px Font${i}` }
+      detail: { font: `12px Font${i}`, ctx: "frame1", source: 1 }
     })),
     {
       api: "mutationObserver.observe",
@@ -348,6 +382,32 @@ test("v3-only fingerprint analyzer detects WebGPU, High-Entropy Client Hints, DO
       "document-cookie-writes"
     ]
   );
+});
+
+test("DOM font enumeration counts primary families per script and frame, excluding unrelated callers", () => {
+  const check = (family: string, ctx = "frame1", source = 1): RawFingerprintEventV3 => ({
+    api: "fonts.check", realm: "iframe", scriptDomain: "cdn.example",
+    detail: { font: "12px " + family, ctx, source }
+  });
+  const detect = (events: RawFingerprintEventV3[]) =>
+    analyzeFingerprintTelemetryV3(events).find((d) => d.kind === "dom-font-enumeration");
+  const probes = Array.from({ length: 10 }, (_, i) => check("Candidate " + i));
+  const five = probes.slice(0, 5);
+  const split = (ctx: string, source: number) =>
+    Array.from({ length: 5 }, (_, i) => check("Candidate " + (i + 5), ctx, source));
+  assert.equal(detect([...five, ...split("frame1", 2)]), undefined, "scripts sharing a CDN");
+  assert.equal(detect([...five, ...split("frame2", 1)]), undefined, "same script in different frames");
+  assert.equal(detect(probes.map((e) => ({ ...e, scriptDomain: null }))), undefined, "unknown caller");
+  assert.equal(detect(probes.map((e, i) => ({
+    ...e, detail: { ...e.detail, font: "bold " + (10 + i) + "px/1.2 " + (i % 2 ? "'ARIAL'" : "Arial") + ", Fallback" + i }
+  }))), undefined, "styling one family");
+  const nine = probes.slice(0, 9);
+  assert.equal(detect([...nine, check('"candidate   3"'), check('"unterminated')]), undefined);
+  const other = { ...check("Other"), realm: "main" as const, scriptDomain: "other.example" };
+  const result = detect([...probes, other, check("Candidate 5, system-ui")]);
+  assert.deepEqual(result?.evidence, { checkCalls: 11, distinctFonts: 10 });
+  assert.deepEqual(result?.scriptDomains, ["cdn.example"]);
+  assert.deepEqual(result?.realms, ["iframe"]);
 });
 
 test("keystroke probe catches gzip-compressed POST bodies, WebSocket frames, and CNAME-cloaked collectors", () => {
@@ -510,7 +570,7 @@ test("multilingual policy probe selects localized policies and detects unmention
   assert.equal(selected?.fromIframe, true);
 
   const text =
-    "Wir verwenden keine Cookies auf dieser Website und wir verkaufen keine personenbezogenen Daten. " +
+    "Wir verwenden keine Cookies auf dieser Website. Wir verkaufen keine personenbezogenen Daten. " +
     "We also honor Global Privacy Control (GPC) requests from your browser. " +
     "For analytics we work with Google Analytics to measure aggregated traffic across our pages and improve user experience over time. " +
     "Additional legal notices, imprint details, data retention descriptions, contact addresses, and user rights under GDPR are listed below in full detail so visitors can review every obligation clearly.";
@@ -526,8 +586,86 @@ test("multilingual policy probe selects localized policies and detects unmention
   assert.deepEqual(summary.mentionedEntities, ["Google Analytics"]);
   assert.deepEqual(summary.unmentionedEntities, ["Eulerian", "Meta Pixel / Facebook"]);
   assert.ok(summary.claims.some((c) => c.kind === "no-cookies"));
-  assert.ok(summary.claims.some((c) => c.kind === "no-selling-or-sharing"));
+  assert.ok(!summary.claims.some((c) => c.kind === "no-selling-or-sharing"), "sale alone says nothing about sharing");
   assert.ok(summary.claims.some((c) => c.kind === "honors-gpc"));
+});
+
+function policyPassages(text: string, truncated = false) {
+  const summary = analyzePolicyTextV3({
+    url: "https://shop.example/privacy",
+    text: "Contact us for more information about this notice. ".repeat(9) + text,
+    truncated,
+    observedEntities: []
+  });
+  assert.ok(summary);
+  return summary.claims;
+}
+
+test("v3 policy categories require the entire quoted statement to support the specific wording", () => {
+  const controls = [
+    ["no-cookies", "We don’t use cookies."],
+    ["no-cookies", "Nous n’utilisons pas de cookies."],
+    ["no-third-party-cookies", "We do not use third party cookies."],
+    ["no-third-party-cookies", "No utilizamos cookies de terceros."],
+    ["no-selling-or-sharing", "We do not sell or share your personal information."],
+    ["no-selling-or-sharing", "Wir verkaufen oder teilen keine personenbezogenen Daten."],
+    ["honors-gpc", "We honor Global Privacy Control (GPC) signals sent by your browser."],
+    ["honors-gpc", "We honour GPC."]
+  ];
+  for (const [kind, quote] of controls) {
+    assert.deepEqual(policyPassages(quote), [{ kind, quote }]);
+  }
+  const sale = "We do not sell or share your personal information.";
+  const signal = "We honor Global Privacy Control (GPC) signals sent by your browser.";
+  const page = analyzePolicyTextV3({
+    url: "https://shop.example/privacy",
+    text: "Privacy Policy\n\n" + sale + " " + signal + " " + "Contact us for more information. ".repeat(12),
+    observedEntities: []
+  });
+  assert.deepEqual(page?.claims, [
+    { kind: "no-selling-or-sharing", quote: sale },
+    { kind: "honors-gpc", quote: signal }
+  ]);
+});
+
+test("v3 policy excerpts withhold narrowed, attributed, negated and conflicting statements", () => {
+  for (const text of [
+    "We do not use cookies for advertising. We use cookies for analytics.",
+    "We do not use cookies without your consent.",
+    "Our advertising partner does not use cookies.",
+    "We cannot guarantee that we do not use third-party cookies.",
+    "We do not use cookies. However, some are essential.",
+    "Wir verwenden keine Cookies für Werbung.",
+    "Nous n’utilisons pas de cookies sans votre accord.",
+    "We do not sell your personal information.",
+    "Sale of data We do not sell your Personal Data nor do we monetize it in any way.",
+    "We do not sell personal data. We do share it with advertising partners.",
+    "We do not sell or share personal data except as required by law.",
+    "We share your information with partners. We do not sell or share personal data.",
+    "No vendemos su información personal.",
+    "Nous ne vendons pas vos données.",
+    "We recognize GPC but cannot currently honor that signal.",
+    "We recognize Global Privacy Control.",
+    "We respond to GPC.",
+    "We do not honor Global Privacy Control.",
+    "We honor GPC only for California residents.",
+    "We honor GPC. We do not honor Global Privacy Control.",
+    "We honor GPC. We no longer do so.",
+    "We honor GPC. This applies only in California.",
+    "Do we honor GPC?",
+    "We honor GPC?"
+  ]) {
+    assert.deepEqual(policyPassages(text), [], text);
+  }
+});
+
+test("v3 policy excerpts never turn a clipped phrase or a quote missing its evidence into a claim", () => {
+  const before = "This statement covers " + "our products and services, ".repeat(8);
+  assert.ok(before.length > 220);
+  assert.deepEqual(policyPassages(before + "and we do not use cookies."), []);
+  assert.deepEqual(policyPassages("We do not use cookies", true), []);
+  assert.deepEqual(policyPassages("We do not sell or share personal data", true), []);
+  assert.deepEqual(policyPassages("We honor GPC. We honor GPC."), [{ kind: "honors-gpc", quote: "We honor GPC." }]);
 });
 
 test("v3 redaction is idempotent, strips queries/tokens/emails, and validates clean reports", () => {
@@ -618,7 +756,7 @@ test("truncated privacy policies keep mentioned entities and claims while suppre
   const policyBody =
     "Shop Example Privacy Policy. We value your privacy and describe how our website collects, stores, and processes data across desktop and mobile visits. " +
     "We work with Google Analytics to measure site performance, traffic patterns, and navigation latency across pages. " +
-    "We do not sell your personal information to third parties under any circumstances, and you can exercise your statutory privacy rights at any time by contacting our privacy team or adjusting your browser settings.";
+    "We do not sell or share your personal information. You can exercise your statutory privacy rights at any time by contacting our privacy team or adjusting your browser settings.";
   const truncatedPolicy = analyzePolicyTextV3({
     url: "https://shop.example/privacy",
     text: policyBody,
@@ -721,6 +859,9 @@ test("capped or unavailable cookie probes withhold numeric cookiesDelta across b
 
   const baseline = makeArm("baseline", 500, "partial");
   const variant = makeArm("gpc", 500, "complete");
+  baseline.network = [makeSyntheticArmV3().network[0]];
+  variant.network = [makeSyntheticArmV3().network[0]];
+  variant.network[0].requestHeaders.secGpc = "1";
   const delta = buildComparisonDeltaV3(baseline, variant, "gpc", "shop.example");
   assert.equal(delta.requestsDelta, -10);
   assert.equal(delta.cookiesDelta, null, "partial baseline cookies must suppress numeric cookiesDelta");

@@ -1572,6 +1572,8 @@ export class D1ReportIndexStoreV3 {
          SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? AND keystroke_fields_typed > 0 AND (network_probe_status != 'complete' OR load_outcome != 'ok' OR keystroke_probe_status IS NULL OR keystroke_probe_status != 'complete') THEN 1 ELSE 0 END) AS ks_partial,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND cname_probe_status = 'complete' AND derived_counts_version = ? AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'partial' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS partial_current_sites,
+         SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'partial' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS partial_analytics,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND fingerprint_kinds_count > 0 THEN 1 ELSE 0 END) AS fp
        FROM latest`,
       [
@@ -1586,6 +1588,8 @@ export class D1ReportIndexStoreV3 {
         TYPING_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         TYPING_COUNTS_VERSION_V3,
+        DERIVED_COUNTS_VERSION_V3,
+        DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3
@@ -1656,6 +1660,8 @@ export class D1ReportIndexStoreV3 {
       sitesWithKeystrokeProbeExercised: Number(totals?.ks_tested ?? 0),
       sitesWithCnameCloaks: Number(totals?.cname ?? 0),
       sitesWithServerSideTagging: Number(totals?.sgtm ?? 0),
+      partialNetworkSitesWithCurrentCounts: Number(totals?.partial_current_sites ?? 0),
+      sitesWithFirstPartyAnalyticsOnPartialVisits: Number(totals?.partial_analytics ?? 0),
       sitesWithFingerprinting: Number(totals?.fp ?? 0),
       topEntities: topEntitiesRows.map((r) => ({
         entity: String(r.entity),

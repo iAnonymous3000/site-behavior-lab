@@ -480,7 +480,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     const canonicalDomain = resolveSafeCanonicalDomain(leadResult.arm.finalUrl, targetUrl);
     const comparisons = comparisonResults
       .map((res, idx) =>
-        canCompareArmsV3(leadResult.arm, res.arm)
+        canCompareArmsV3(leadResult.arm, res.arm, armSpecs[idx + 1].axis ?? "custom")
           ? buildComparisonDeltaV3(leadResult.arm, res.arm, armSpecs[idx + 1].axis ?? "custom", canonicalDomain)
           : null
       )

@@ -46,6 +46,33 @@ export type CorpusSnapshotFilterStateV3 = {
 
 const snapshotCacheByUrl = new Map<string, Promise<StaticCorpusSnapshotV3 | null>>();
 
+/**
+ * Older snapshots retain the indexed rows but only summarize analytics
+ * patterns on complete visits. Read the extra counts from the full snapshot
+ * before filtering or pagination. Never infer missing results from a subset.
+ */
+export function staticCorpusStatsV3({ stats, items }: Pick<StaticCorpusSnapshotV3, "stats" | "items">): CorpusOverviewStatsV3 {
+  if (stats.partialNetworkSitesWithCurrentCounts !== undefined ||
+      stats.sitesWithFirstPartyAnalyticsOnPartialVisits !== undefined ||
+      stats.knownNetworkStatusSites === undefined || stats.derivedCountsCurrentSites === undefined ||
+      items.length !== stats.distinctSites ||
+      items.some((row) => !row?.canonicalDomain) ||
+      new Set(items.map((row) => row.canonicalDomain)).size !== items.length ||
+      items.filter((row) => row.networkProbeStatus != null).length !== stats.knownNetworkStatusSites) return stats;
+
+  const partial = items.filter((row) =>
+    row.loadOutcome === "ok" && row.networkProbeStatus === "partial" && hasCurrentDerivedCountsV3(row)
+  );
+  if (partial.some((row) =>
+    !Number.isSafeInteger(row.serverSideTaggingEndpoints) || row.serverSideTaggingEndpoints < 0
+  )) return stats;
+  return {
+    ...stats,
+    partialNetworkSitesWithCurrentCounts: partial.length,
+    sitesWithFirstPartyAnalyticsOnPartialVisits: partial.filter((row) => row.serverSideTaggingEndpoints > 0).length
+  };
+}
+
 export function loadStaticCorpusSnapshotV3(basePath = ""): Promise<StaticCorpusSnapshotV3 | null> {
   const url = `${basePath}/v3/corpus-snapshot.json`;
   let cached = snapshotCacheByUrl.get(url);
@@ -62,7 +89,8 @@ export function loadStaticCorpusSnapshotV3(basePath = ""): Promise<StaticCorpusS
         if (!resp.ok) return forget();
         const parsed = (await resp.json()) as Partial<StaticCorpusSnapshotV3>;
         if (parsed?.schemaVersion !== 1 || !parsed.stats || !Array.isArray(parsed.items)) return null;
-        return parsed as StaticCorpusSnapshotV3;
+        const snapshot = parsed as StaticCorpusSnapshotV3;
+        return { ...snapshot, stats: staticCorpusStatsV3(snapshot) };
       })
       .catch(forget);
     cached = pending;

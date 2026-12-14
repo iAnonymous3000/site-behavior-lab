@@ -30,7 +30,7 @@ import {
   type ScanArmV3,
   type ScanReportV3
 } from "./v3/schema";
-import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
+import { filterStaticCorpusSnapshotV3, staticCorpusStatsV3, type StaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 import { lookupEntityV3 } from "./v3/entity-catalog";
 import { createFsBlobStoreV3, PDF_RENDERER_VERSION_V3, pdfBlobKeyV3, reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { PDF_RENDERER_VERSIONS_EVER_USED_V3 } from "./v3/pdf-renderer-version";
@@ -481,10 +481,7 @@ test("the committed corpus snapshot's stats and rows equal what the index comput
   const manifest = JSON.parse(await readFile(path.join(seedDir, "manifest.json"), "utf8")) as {
     reports: Array<{ reportId: string }>;
   };
-  const snapshot = JSON.parse(await readFile(path.join(seedDir, "corpus-snapshot.json"), "utf8")) as {
-    stats: Record<string, unknown>;
-    items: Array<Record<string, unknown>>;
-  };
+  const snapshot = JSON.parse(await readFile(path.join(seedDir, "corpus-snapshot.json"), "utf8")) as StaticCorpusSnapshotV3;
   assert.ok(manifest.reports.length > 0, "the committed corpus lists no report");
   const { store, close } = await openNodeSqliteReportIndex(":memory:");
   try {
@@ -495,10 +492,13 @@ test("the committed corpus snapshot's stats and rows equal what the index comput
       await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
     }
     const computedStats = JSON.parse(JSON.stringify(await store.getCorpusOverviewStats())) as Record<string, unknown>;
-    const statKeys = [...new Set([...Object.keys(snapshot.stats), ...Object.keys(computedStats)])].sort();
+    // A committed snapshot can predate the separate partial-visit counters.
+    // Compare all recorded fields plus the two counts derived from its rows.
+    const snapshotStats: Record<string, unknown> = staticCorpusStatsV3(snapshot);
+    const statKeys = [...new Set([...Object.keys(snapshotStats), ...Object.keys(computedStats)])].sort();
     assert.ok(statKeys.includes("medianThirdPartyDomains"), "the snapshot stats name no median");
     const differingStats = statKeys.filter(
-      (key) => JSON.stringify(snapshot.stats[key]) !== JSON.stringify(computedStats[key])
+      (key) => JSON.stringify(snapshotStats[key]) !== JSON.stringify(computedStats[key])
     );
     assert.deepEqual(differingStats, [], "corpus-snapshot.json stats differ from the index; regenerate the snapshot");
 
@@ -1330,24 +1330,24 @@ test("stored reports derive first-party proxy vs server-side tagging from firstP
   assert.equal(pub.leadArm.summary.serverSideTaggingEndpoints, 0);
   assert.ok(pub.leadArm.beacons.every((b) => b.serverSideTagging === false));
 
-  // 3. ReportViewV3 Beacons tab & KPI render "First-party proxy" and 0 sGTM (never "Server-side tagging").
+  // The browser only establishes a first-party relationship.
   const viewHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
     report: storedProxyReport,
     initialTab: "beacons"
   });
-  assertPageMatchV3(viewHtml, /First-party proxy/);
+  assertPageMatchV3(viewHtml, />First-party</);
   assertPageNoMatchV3(viewHtml, />Server-side tagging</);
-  assertPageMatchV3(viewHtml, /First-party tagging endpoints: 0/);
+  assertPageMatchV3(viewHtml, /First-party analytics patterns: 0/);
 
-  // 4. PDF HTML renders "First-party proxy" (never "Server-side tagging").
+  // 4. PDF HTML reports only the observed first-party relationship.
   const pdfHtml = renderReportV3PrintHtml(storedProxyReport);
-  assertPageMatchV3(pdfHtml, /<td>First-party proxy<\/td>/);
+  assertPageMatchV3(pdfHtml, /<td>First-party<\/td>/);
   assertPageNoMatchV3(pdfHtml, /<td>Server-side tagging<\/td>/);
 
   // 5. CLI `--fail-on sgtm`, Markdown, and SARIF do not flag stored proxy rows.
   assert.equal(evaluateFailOnRulesV3(storedProxyReport, null, ["sgtm"]).length, 0);
   const md = formatReportMarkdownV3(storedProxyReport);
-  assertPageMatchV3(md, /\| Beacons \(1st-party sGTM\) \| 2 \(0\) \|/);
+  assertPageMatchV3(md, /\| Beacon platforms \(first-party analytics patterns\) \| 2 \(0\) \|/);
   const sarif = reportToSarifV3(storedProxyReport);
   assert.equal(sarif.runs[0].results.some((r) => r.ruleId === "SBL-SGTM-ENDPOINT"), false);
 
@@ -2477,7 +2477,7 @@ test("site page list, corpus KPI cards, evidence tab labels, and phase waterfall
     });
     assertPageMatchV3(explorerHtml, /Not measured<\/div><div class="kpiLabel">Median third-party domains/);
     assertPageMatchV3(explorerHtml, /Not tested<\/div><div class="kpiLabel">Sites with Typing Test Transmissions/);
-    assertPageMatchV3(explorerHtml, /Not measured<\/div><div class="kpiLabel">First-party server-side tagging/);
+    assertPageMatchV3(explorerHtml, /Not measured<\/div><div class="kpiLabel">Sites with first-party analytics patterns/);
     const deepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
       initialStats: stats
     });
@@ -2555,16 +2555,16 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
       initialStats: oldStats
     });
     assertPageNoMatchV3(oldCorpusHtml, /3 CNAME/, "old-rule row must not render CNAME chip");
-    assertPageNoMatchV3(oldCorpusHtml, />sGTM</, "old-rule row must not render sGTM chip");
+    assertPageNoMatchV3(oldCorpusHtml, />First-party analytics pattern</, "old-rule row must withhold the first-party analytics chip");
     assertPageNoMatchV3(oldCorpusHtml, /2 elevated FP/, "old-rule row must not render FP chip");
-    assertPageMatchV3(oldCorpusHtml, /Unknown<\/div><div class="kpiLabel">First-party server-side tagging/);
+    assertPageMatchV3(oldCorpusHtml, /Unknown<\/div><div class="kpiLabel">Sites with first-party analytics patterns/);
 
     const oldDeepHtml = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
       initialItems: [oldRow],
       initialStats: oldStats
     });
     assertPageNoMatchV3(oldDeepHtml, /3 CNAME/);
-    assertPageNoMatchV3(oldDeepHtml, />sGTM</);
+    assertPageNoMatchV3(oldDeepHtml, />First-party analytics pattern</);
     assertPageNoMatchV3(oldDeepHtml, /2 elevated FP/);
 
     // Now index a current-rule report with real CNAME, sGTM, and elevated FP
@@ -2696,7 +2696,7 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
       initialStats: combinedStats
     });
     assertPageMatchV3(newCorpusHtml, /1 CNAME/);
-    assertPageMatchV3(newCorpusHtml, />sGTM</);
+    assertPageMatchV3(newCorpusHtml, />First-party analytics pattern</);
     assertPageMatchV3(newCorpusHtml, /1 elevated FP/);
 
     // Site page must also hide old-rule CNAME/sGTM/FP lines while rendering current-rule rows
@@ -2741,11 +2741,11 @@ test("old-rule index rows withhold CNAME/sGTM/FP chips, site-page counts, and KP
     };
     const oldSiteHtml = await renderSiteForRow(oldRow);
     assertPageNoMatchV3(oldSiteHtml, /CNAME cloak\(s\)/);
-    assertPageNoMatchV3(oldSiteHtml, /1st-party sGTM\/CAPI endpoint\(s\)/);
+    assertPageNoMatchV3(oldSiteHtml, /First-party analytics pattern observed/);
     assertPageNoMatchV3(oldSiteHtml, /fingerprinting signal\(s\)/);
     const newSiteHtml = await renderSiteForRow(newRow);
     assertPageMatchV3(newSiteHtml, /1 CNAME cloak\(s\)/);
-    assertPageMatchV3(newSiteHtml, /1 1st-party sGTM\/CAPI endpoint\(s\)/);
+    assertPageMatchV3(newSiteHtml, /First-party analytics pattern observed/);
     assertPageMatchV3(newSiteHtml, /1 elevated fingerprinting signal\(s\)/);
   } finally {
     sqlite.close();
@@ -3051,6 +3051,8 @@ test("selecting a visit shows its redacted URL and hides unsupported cookie tota
   const report = makeLegacyStoredReportV3();
   const [visit] = report.comparisonArms;
   visit.finalUrl = "https://news.example/redirect?version=secret-value#fragment";
+  report.finalUrl = report.leadArm.finalUrl = report.leadArm.network[0].url =
+    visit.network[0].url = "https://news.example/redirect";
   for (const status of ["unavailable", "skipped"] as const) {
     visit.probes.cookies = { status, reason: status === "skipped" ? "probe-disabled" : "cookie-read-failed" };
     const view = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
@@ -3119,6 +3121,9 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   const multiVisitHtml = renderReportV3PrintHtml(multiVisitFixture);
   assertPageMatchV3(multiVisitHtml, /2 of 2 visits measured\. 1 of 1 comparison available\./);
   assertPageMatchV3(multiVisitHtml, /Cookie difference withheld because the browser cookie jar could not be read/);
+  assertPageMatchV3(multiVisitHtml, /configured with GPC on/);
+  assertPageMatchV3(multiVisitHtml, /Sec-GPC was set to 1 on 1 of 2 recorded request rows/);
+  assertPageMatchV3(multiVisitHtml, /The page reported GPC on/);
   const olderNotice = /recorded by an older or unrecognized scanner version/;
   assertPageMatchV3(olderHtml, olderNotice, "the older-report fixture must reach the older-report branch");
   assertPageNoMatchV3(currentHtml, olderNotice, "the current fixture must not reach the older-report branch");
@@ -3140,6 +3145,7 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // v8 includes measurement counts, unavailable visits, reasons and comparison limits.
   // v9 retires cached PDFs that could attribute whole-scan proxy losses to
   // individual visits or print comparisons without verified scrolling.
+  // It separates configured GPC settings from request and page observations.
   // Its footer identifies the redacted source and probe order follows the
   // canonical JSON used for both preview and PDF.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
@@ -3150,7 +3156,7 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v6: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
     v7: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
     v8: "27bc630a8e465a432a79bdf03b1eb3be3bb41532403f969442508c401a64f201",
-    v9: "f52446f04d2207bc5a27b971322fa7b29d3924ad6822ff8fbb18a1ca8a4e2e1f"
+    v9: "0d0a60d94088a6323d2d6c10a62362863b16e0a39f43fd1732c0e51a3abb3dbd"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
@@ -3158,17 +3164,17 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v6: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
     v7: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
     v8: "2681516ce710dcfc87f19ab150401245daa8770d280f4c1d7c62f2dbb67f27e9",
-    v9: "8f34e8922a3774e4981dfd76709784c2db1510967167571772e2e674f93aea24"
+    v9: "2df85a0012c0ba28fe574c9885f11e00b7a658f4e87c861763fd490a27a2df91"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
     v7: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
     v8: "48d80e57d716163433ea7cfef44207352b710492c2c91682dfe702c408777fc2",
-    v9: "92e0f5dddc2a0bafcfa38a7b6f0fa6e6a334ff6f84a015dd7bb2ce0464547f57"
+    v9: "a6dab8591e3f1fb81dddea3694177f13293f32fb8dbb80e0354678ab60f9e73a"
   };
   const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd",
-    v9: "e6ee699337ad0871f29e1b963562988d959fbe1aa58ab61312f30210b63f16a0"
+    v9: "2c92604bcaedc44d1195915ecc57221ba3dc21c4980738935a637a4408c41c86"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.
@@ -3346,7 +3352,7 @@ test("corpus KPI cards show Unknown when every row has unknown status and show c
       assertPageNoMatchV3(html, /Not tested/, `${label} must not print Not tested when every row has unknown status`);
       assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Median third-party domains/);
       assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions/);
-      assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">First-party server-side tagging/);
+      assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with first-party analytics patterns/);
     }
 
     // 2. Add one current-rule site so 1 of 3 sites has current-rule derived counts; sGTM/CNAME card must state denominator
@@ -4015,7 +4021,7 @@ test("missing consent click time keeps controls checked, prints click-time sente
   assertPageNoMatchV3(missingClockHtml, /Check did not finish|not checked completely|Consent check partial/i);
   assertPageMatchV3(missingClockHtml, /Accept control: Found/);
   assertPageMatchV3(missingClockHtml, /Reject control: Not detected by this scanner/);
-  assertPageMatchV3(missingClockHtml, /the choice could not be verified because the click time could not be read/);
+  assertPageMatchV3(missingClockHtml, /The choice could not be verified because the click time could not be read/);
 
   const missingClockPdf = renderReportV3PrintHtml(missingClockReport);
   assertPageNoMatchV3(missingClockPdf, /did not finish|not checked completely/i);
@@ -4025,7 +4031,7 @@ test("missing consent click time keeps controls checked, prints click-time sente
   const missingClockMd = formatReportMarkdownV3(missingClockReport);
   assertPageNoMatchV3(missingClockMd, /Check did not finish|not checked completely/i);
   assertPageMatchV3(missingClockMd, /accept: found, reject: not detected by this scanner/);
-  assertPageMatchV3(missingClockMd, /the choice could not be verified because the click time could not be read/);
+  assertPageMatchV3(missingClockMd, /The choice could not be verified because the click time could not be read/);
 
   // 2. Observe-only visit keeps its own wording and never prints the missing-click-time sentence or raw "Verification: unavailable"
   const observeReport = makeSyntheticReportV3({
@@ -4108,7 +4114,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
     assertPageNoMatchV3(html, /Not tested|Not measured|Needs current-rule index/, `${name} must treat old snapshot as Unknown`);
     assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Median third-party domains<\/div><div class="kpiSub">Coverage status unknown/);
     assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Coverage status unknown/);
-    assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">First-party server-side tagging<\/div><div class="kpiSub">Coverage status unknown/);
+    assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with first-party analytics patterns<\/div><div class="kpiSub">Coverage status unknown/);
   }
 
   // 2. Live SQLite mix: 2 pre-migration NULL-status rows + 1 known bot-wall row + 1 partial-network typed row + 1 complete leak row
@@ -4164,10 +4170,10 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
       assertPageNoMatchV3(html, /Not tested/, `${name} must not print Not tested over unknown rows`);
       assertPageNoMatchV3(html, /0\/3 complete visits/, `${name} must not blame unknown rows as 0/3 complete`);
       assertPageMatchV3(html, /0\/1 complete among known-status sites \(2 sites with unknown capture status\)/);
-      assertPageMatchV3(html, /Tested on 0\/1 known-status sites \(2 sites without a current typing test result\)/);
+      assertPageMatchV3(html, /0 complete · 0 partial · 1 untested · 2 unknown/);
     }
 
-    // Add 1 partial-network visit that typed into 1 field with 0 leaks -> counts as tested AND prints "at least 0"!
+    // Add 1 partial-network visit that typed into 1 field with 0 leaks -> the incomplete test is visible without a claim of absence.
     const partialKsRep = makeSyntheticReportV3({
       reportId: "20261201-cc000000000000000000000000000004",
       canonicalDomain: "partial-ks.example",
@@ -4189,7 +4195,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
       assertPageNoMatchV3(html, /Not tested/, `${name} must not print Not tested when partial-network visit ran typing test`);
       assertPageMatchV3(
         html,
-        /at least 0<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 1\/2 known-status sites \(2 sites without a current typing test result\)/
+        /None seen<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">0 complete · 1 partial · 1 untested · 2 unknown/
       );
     }
 
@@ -4224,8 +4230,8 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
     const mixedCompleteRendered = renderBoth(mixedCompleteStats);
     for (const [name, html] of Object.entries(mixedCompleteRendered)) {
       assertPageMatchV3(html, /Across 1\/3 known-status sites \(2 sites with unknown capture status\)/, `${name} must show known-status denominator for median`);
-      assertPageMatchV3(html, /at least 1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 2\/3 known-status sites \(2 sites without a current typing test result\)/);
-      assertPageMatchV3(html, /0 CNAME-cloaked · counted on 1 of 5 sites \(complete visits under current rules\)/);
+      assertPageMatchV3(html, /at least 1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">1 complete · 1 partial · 1 untested · 2 unknown/);
+      assertPageMatchV3(html, /0\/1 complete · 0\/1 partial · 3 excluded · CNAME matches on 0\/1/);
     }
   } finally {
     sqlite.close();
@@ -4252,8 +4258,8 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
   const allKnownUnmeasuredRendered = renderBoth(allKnownUnmeasured);
   for (const [name, html] of Object.entries(allKnownUnmeasuredRendered)) {
     assertPageMatchV3(html, /Not measured<\/div><div class="kpiLabel">Median third-party domains<\/div><div class="kpiSub">0\/2 complete visits/, `${name} must show Not measured for all-known unmeasured`);
-    assertPageMatchV3(html, /Not tested<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 0\/2 sites</, `${name} must show Not tested for all-known untested`);
-    assertPageMatchV3(html, /Not measured<\/div><div class="kpiLabel">First-party server-side tagging<\/div><div class="kpiSub">0\/2 complete visits/, `${name} must show Not measured on sGTM card for all-known unmeasured`);
+    assertPageMatchV3(html, /Not tested<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">0 complete · 0 partial · 2 untested</, `${name} must show Not tested for all-known untested`);
+    assertPageMatchV3(html, /Not measured<\/div><div class="kpiLabel">Sites with first-party analytics patterns<\/div><div class="kpiSub">0\/2 complete visits/, `${name} must show Not measured on sGTM card for all-known unmeasured`);
   }
 
   const allKnownOldRules: import("./v3/schema").CorpusOverviewStatsV3 = {
@@ -4266,8 +4272,8 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
   const allKnownOldRulesRendered = renderBoth(allKnownOldRules);
   for (const [name, html] of Object.entries(allKnownOldRulesRendered)) {
     assertPageNoMatchV3(html, /Needs current-rule index/, `${name} must replace Needs current-rule index with plain words`);
-    assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">First-party server-side tagging<\/div><div class="kpiSub">Not counted under current rules/);
-    assertPageMatchV3(html, />1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">Tested on 2\/2 sites</);
+    assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with first-party analytics patterns<\/div><div class="kpiSub">Not counted under current rules/);
+    assertPageMatchV3(html, />1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">2 complete · 0 partial · 0 untested</);
   }
 });
 
@@ -4861,7 +4867,7 @@ test("L3: a consent-mode visit with no click prints no click-time sentence, a ba
   });
   const verificationChip = chipTextV3(pageHtml, "Verification");
   assert.ok(verificationChip);
-  assert.equal(verificationChip.includes("not checked (no consent control clicked)"), true, verificationChip);
+  assert.equal(verificationChip.includes("no activation of the Reject All control"), true, verificationChip);
   assert.equal(pageHtml.includes(CLICK_TIME), false, "page must not print the click-time sentence when no control was clicked");
   assert.equal(renderReportV3PrintHtml(noClick).includes(CLICK_TIME), false, "PDF must not print the click-time sentence");
   assert.equal(formatReportMarkdownV3(noClick).includes(CLICK_TIME), false, "Markdown must not print the click-time sentence");
@@ -5350,7 +5356,7 @@ test("L9: the initiator empty state is true when Shields blocked every third-par
   const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report, initialTab: "requests" });
   const emptyState = textAfterV3(html, "What started the requests?", "</section>");
   assert.ok(emptyState);
-  assert.equal(emptyState.includes("No third-party HTTP requests were sent during this visit."), true, emptyState);
+  assert.equal(emptyState.includes("No third-party HTTP requests recorded during this visit."), true, emptyState);
   assert.equal(html.includes("No third-party requests recorded"), false);
 });
 
@@ -5443,9 +5449,9 @@ test("L14: the all-known corpus typing card counts every known-status site witho
     ["app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3"],
     ["app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection"]
   ] as const) {
-    assert.equal(kpiSubForLabelV3(renderTsxComponent(file, name, { initialStats: stats }), TYPING_LABEL), "Tested on 1/3 sites", name);
+    assert.equal(kpiSubForLabelV3(renderTsxComponent(file, name, { initialStats: stats }), TYPING_LABEL), "1 complete · 0 partial · 2 untested", name);
     const untested = renderTsxComponent(file, name, { initialStats: { ...stats, sitesWithKeystrokeProbeExercised: 0 } });
-    assert.equal(kpiSubForLabelV3(untested, TYPING_LABEL), "Tested on 0/3 sites", name);
+    assert.equal(kpiSubForLabelV3(untested, TYPING_LABEL), "0 complete · 0 partial · 3 untested", name);
   }
 });
 
@@ -5454,10 +5460,10 @@ test("L15: the deep corpus intro names only the filters the section offers", () 
   const intro = textAfterV3(html, "matching sites)</h2></div><p>", "</p>");
   assert.equal(
     intro,
-    "Search concurrent multi-arm visits by corporate parent, tracking vendor, first-party server-side tagging (sGTM/CAPI), CNAME uncloaking, the typing test, and fingerprinting."
+    "Filter visits by corporate parent, vendor, first-party analytics patterns, CNAME cloaking, typing test results or fingerprinting."
   );
   // Every named signal has a filter on the page, and no consent filter or sort exists.
-  for (const control of ["Parent organization", "Vendor / entity", "Server-side tagging (sGTM/CAPI)", "CNAME cloaking", "Typing test transmissions", "Fingerprinting / DOM replay"]) {
+  for (const control of ["Parent organization", "Vendor / entity", "First-party analytics patterns", "CNAME cloaking", "Typing test transmissions", "Fingerprinting / DOM replay"]) {
     assert.equal(html.includes(control), true, control);
   }
   const controls = textAfterV3(html, "Filter domain", "</section>") ?? "";
@@ -5771,7 +5777,7 @@ test("validateScanReportV3 refuses recorded-by-older-scanner on current scanner 
   assert.deepEqual(validateScanReportV3(olderWithBoth), []);
 });
 
-test("corpus typing card prints at least when a typed visit has partial typing test status despite complete network and ok load", async () => {
+test("corpus typing card says none seen when typing was partial despite complete network and ok load", async () => {
   const report = makeSyntheticReportV3({
     reportId: "20261203-c6000000000000000000000000000001",
     canonicalDomain: "partial-readback.example",
@@ -5791,7 +5797,7 @@ test("corpus typing card prints at least when a typed visit has partial typing t
     assert.equal(stats.sitesWithKeystrokeLeaks, 0);
     assert.equal(stats.sitesWithKeystrokePartialCapture, 1, "partial typing test must count in sitesWithKeystrokePartialCapture");
     const html = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", { initialStats: stats });
-    assert.equal(kpiValueForLabelV3(html, "Sites with Typing Test Transmissions"), "at least 0");
+    assert.equal(kpiValueForLabelV3(html, "Sites with Typing Test Transmissions"), "None seen");
 
     // Static snapshot missing partial-capture stat must degrade to Unknown, never a number.
     const snapshotWithoutStat: import("./v3/schema").CorpusOverviewStatsV3 = {
@@ -6365,7 +6371,7 @@ test("watch-diff policy-disclosure regression uses plain privacy policy page phr
   assert.ok(reg, "expected policy-disclosure-regression alert");
   assert.equal(
     reg.title,
-    "More observed tracking companies were not found in the privacy policy page that was read (0 -> 2)"
+    "More observed tracking names were missing from the policy page the scanner read (0 -> 2)"
   );
 });
 
@@ -6555,7 +6561,7 @@ test("corpus KPI cards explain unknown-status counts in plain phrases", () => {
     initialStats: statsZero
   });
   assertPageMatchV3(zeroHtml, /0\/1 complete among known-status sites \(2 sites with unknown capture status\)/);
-  assertPageMatchV3(zeroHtml, /Tested on 0\/1 known-status sites \(2 sites without a current typing test result\)/);
+  assertPageMatchV3(zeroHtml, /0 complete · 0 partial · 1 untested · 2 unknown/);
 
   const statsSome: import("./v3/schema").CorpusOverviewStatsV3 = {
     ...statsZero,
@@ -6571,7 +6577,7 @@ test("corpus KPI cards explain unknown-status counts in plain phrases", () => {
     initialStats: statsSome
   });
   assertPageMatchV3(someHtml, /Across 1\/3 known-status sites \(2 sites with unknown capture status\)/);
-  assertPageMatchV3(someHtml, /Tested on 2\/3 known-status sites \(2 sites without a current typing test result\)/);
+  assertPageMatchV3(someHtml, /2 complete · 0 partial · 1 untested · 2 unknown/);
 });
 
 test("corpus sGTM/CNAME KPI card explains current-rule denominator in plain prose", () => {

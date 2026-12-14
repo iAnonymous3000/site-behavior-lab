@@ -21,15 +21,17 @@ import { validateScanReportV3 } from "./v3/schema";
  *  - Concurrent multi-arm comparison execution (baseline + gpc + consent-reject)
  */
 test("v3 CDP-native scanner executes concurrent multi-arm scans against a live fixture", async (t) => {
-  const receivedGpcHeaders: string[] = [];
+  const documentGpcHeaders: (string | undefined)[] = [];
   const server = http.createServer((req, res) => {
     const url = req.url ?? "/";
-    if (req.headers["sec-gpc"]) receivedGpcHeaders.push(String(req.headers["sec-gpc"]));
-
     if (url === "/" || url.startsWith("/?")) {
+      documentGpcHeaders.push(req.headers["sec-gpc"]?.toString());
       res.writeHead(200, {
         "Content-Type": "text/html; charset=utf-8",
-        "Set-Cookie": "session_id=abc123; Path=/; HttpOnly; Max-Age=31536000; SameSite=Lax",
+        "Set-Cookie": [
+          "session_id=abc123; Path=/; HttpOnly; Max-Age=31536000; SameSite=Lax",
+          "js_tracker_id=server-only; Path=/other; SameSite=Lax"
+        ],
         "Referrer-Policy": "strict-origin-when-cross-origin",
         "Content-Security-Policy": "default-src 'self' 'unsafe-inline'"
       });
@@ -68,7 +70,13 @@ test("v3 CDP-native scanner executes concurrent multi-arm scans against a live f
 
     // 2. JS cookie + localStorage + MutationObserver replay + Canvas fingerprint
     document.cookie = "js_tracker_id=999; path=/; max-age=8640000";
-    localStorage.setItem("visitor_pref", "dark-mode-value-secret");
+    document.cookie = "rejected_probe=unused; Domain=example.invalid; Path=/";
+    localStorage.setItem("visitor_pref", "dark-mode-value-secret😀");
+    sessionStorage.setItem("language", "日本語");
+    for (let i = 0; i < 12; i++) {
+      const face = i % 2 ? "Arial" : '"ARIAL"';
+      document.fonts.check((10 + i) + "px " + face + ", Fallback" + i);
+    }
     new MutationObserver(() => {}).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
     const c = document.createElement("canvas");
     c.width = 200; c.height = 50;
@@ -150,7 +158,7 @@ test("v3 CDP-native scanner executes concurrent multi-arm scans against a live f
   assert.deepEqual(validateScanReportV3(report), []);
   assert.equal(report.schemaVersion, 3);
   assert.equal(report.comparisonArms.length, 2);
-  assert.equal(report.comparisons.length, 2);
+  assert.deepEqual(report.comparisons.map((delta) => delta.axis), ["gpc", "consent-reject"]);
 
   // Check the actual scan against the installed browser and the bundled lists.
   // Schema validation alone also accepts reports from older toolchains.
@@ -170,7 +178,7 @@ test("v3 CDP-native scanner executes concurrent multi-arm scans against a live f
     assert.ok(lead.phases.some((p) => p.name === phaseName && p.status === "completed"), `phase ${phaseName} must complete`);
   }
 
-  // 3. Headers, cookies (with TTL & HTTP vs JS attribution, NO values), storage (NO values)
+  // 3. Headers, cookie provenance, and UTF-8 value sizes without retaining any values
   const docReq = lead.network.find((r) => r.resourceType === "document");
   assert.equal(docReq?.responseHeaders.referrerPolicy, "strict-origin-when-cross-origin");
   assert.equal(docReq?.responseHeaders.contentSecurityPolicyPresent, true);
@@ -178,12 +186,19 @@ test("v3 CDP-native scanner executes concurrent multi-arm scans against a live f
   assert.ok(httpCookie && httpCookie.httpOnly === true && httpCookie.setVia === "http");
   assert.equal(httpCookie.phase, "passive-load", "initial HTTP cookie must be attributed to passive-load");
   assert.ok(httpCookie.ttlDays !== null && httpCookie.ttlDays > 300);
-  const jsCookie = lead.cookies.find((c) => c.name === "js_tracker_id");
-  assert.ok(jsCookie && jsCookie.setVia === "js");
-  assert.equal(jsCookie.phase, "passive-load", "initial JS cookie must be attributed to passive-load");
+  const sameName = lead.cookies.filter((c) => c.name === "js_tracker_id");
+  assert.deepEqual(sameName.map((c) => c.path).sort(), ["/", "/other"]);
+  assert.ok(sameName.every((c) => c.setVia === "unknown" && c.phase === "passive-load"));
+  assert.equal(lead.cookies.some((c) => c.name === "rejected_probe"), false);
+  assert.equal(lead.fingerprinting.find((f) => f.kind === "document-cookie-writes")?.count, 2);
   assert.equal(JSON.stringify(report).includes("abc123"), false, "cookie value must never persist");
+  assert.equal(JSON.stringify(report).includes("server-only"), false);
   assert.equal(JSON.stringify(report).includes("dark-mode-value-secret"), false, "storage value must never persist");
-  assert.ok(lead.storage.some((s) => s.area === "localStorage" && s.keyOrStore === "visitor_pref" && s.phase === "passive-load"));
+  assert.equal(JSON.stringify(report).includes("日本語"), false);
+  const local = lead.storage.find((s) => s.area === "localStorage" && s.keyOrStore === "visitor_pref");
+  assert.equal(local?.phase, "passive-load");
+  assert.equal(local?.valueBytes, Buffer.byteLength("dark-mode-value-secret😀"));
+  assert.equal(lead.storage.find((s) => s.area === "sessionStorage" && s.keyOrStore === "language")?.valueBytes, 9);
 
   // 4. First-party sGTM GA4 + scroll-depth + Meta CAPI beacons decoded!
   const ga = lead.beacons.find((b) => b.format === "ga4");
@@ -199,6 +214,7 @@ test("v3 CDP-native scanner executes concurrent multi-arm scans against a live f
   assert.ok(fpKinds.includes("canvas"));
   assert.ok(fpKinds.includes("mutation-observer-replay"));
   assert.ok(fpKinds.includes("document-cookie-writes"));
+  assert.equal(fpKinds.includes("dom-font-enumeration"), false, "sizes and fallbacks do not imply distinct probes");
 
   // 6. Shadow DOM input typed cleanly and keystroke probe recorded complete
   assert.equal(lead.keystrokes.fieldsTyped, 1);
@@ -216,10 +232,16 @@ test("v3 CDP-native scanner executes concurrent multi-arm scans against a live f
   assert.equal(rejectArm.consent.interaction.clicked, true);
   assert.equal(rejectArm.consent.interaction.layer, 2);
   assert.equal(rejectArm.consent.verification.tcf.state, "denied");
+  assert.equal(rejectArm.consent.verification.consistency, "verified");
   assert.equal(rejectArm.consent.banner.secondLayerRejectDetected, true);
 
-  // 8. GPC comparison arm actually sent Sec-GPC: 1
-  assert.ok(receivedGpcHeaders.includes("1"));
+  // 8. Corroborate each document with its page readback and the server's unordered log.
+  assert.deepEqual(documentGpcHeaders.sort(), ["1", undefined, undefined]);
+  const gpcArm = report.comparisonArms.find((a) => a.armId === "gpc-enabled");
+  assert.ok(gpcArm);
+  assert.deepEqual([lead, gpcArm, rejectArm].map((arm) => arm.gpcPageReadback), [false, true, false]);
+  assert.deepEqual([lead, gpcArm, rejectArm].map((arm) =>
+    arm.network.find((row) => row.resourceType === "document")?.requestHeaders.secGpc), [undefined, "1", undefined]);
 
   // 9. Policy probe extracted claims
   assert.ok(lead.policy);
@@ -237,6 +259,9 @@ test("v3 scanner marks probes.keystrokes as skipped when a page has zero eligibl
   <h1>Static Article</h1>
   <form role="search"><input type="search" name="q" placeholder="Search" /></form>
   <p>No email, contact, or account form fields exist on this page.</p>
+  <script>
+    for (let i = 0; i < 10; i++) document.fonts.check("12px Candidate" + i + ", sans-serif");
+  </script>
 </body>
 </html>`);
   });
@@ -267,6 +292,9 @@ test("v3 scanner marks probes.keystrokes as skipped when a page has zero eligibl
   );
   assert.equal(report.leadArm.probes.policy.status, "skipped");
   assert.equal(report.leadArm.probes.policy.reason, "probe-disabled");
+  const fonts = report.leadArm.fingerprinting.find((f) => f.kind === "dom-font-enumeration");
+  assert.equal(fonts?.evidence.distinctFonts, 10);
+  assert.equal(JSON.stringify(report).includes("Candidate9"), false);
 });
 
 test("production v3 synthetic smoke verifies fresh POST /api/v3/scan, persistence, HTML, PDF, and probe coverage", async (t) => {

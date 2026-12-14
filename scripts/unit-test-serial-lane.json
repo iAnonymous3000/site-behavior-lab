@@ -64,6 +64,7 @@
   "lib/v3-independent-observations.test.ts": "launches Chromium through the v3 scanner and compares concurrent visits with loopback HTTP request logs",
   "lib/v3-landing-runtime-fixes.test.ts": "boots a wrangler bundle in Miniflare and races loopback connect attempts and a millisecond whole-scan deadline",
   "lib/v3-landing-scanner-fixes.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 consent and typing fixtures",
+  "lib/v3-payload-coverage.test.ts": "launches Chromium through the v3 scanner against a loopback HTTP fixture with bounded dwell times",
   "lib/v3-render-corrections.test.ts": "dates fixture reports days before Date.now(), which the wall-clock pattern matches; it asserts no duration",
   "lib/v3-scan-deadline.test.ts": "mocks the process clock and timer queue to exercise competing scan and arm deadlines",
   "lib/v3-scanner-integration.test.ts": "launches Chromium through the v3 scanner against a live local HTTP fixture",

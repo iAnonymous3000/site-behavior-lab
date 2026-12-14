@@ -19,7 +19,13 @@ import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { decodeBeaconRequestV3, summarizeBeaconEventsV3 } from "./v3/probes/beacons";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
-import { emptyConsentSummaryV3, evaluateConsentVerificationV3 } from "./v3/probes/consent-probe";
+import {
+  CMP_RULES_V3,
+  checkedConsentSignalsV3,
+  emptyConsentSummaryV3,
+  evaluateConsentVerificationV3,
+  prepareConsentControlsInPage
+} from "./v3/probes/consent-probe";
 import { mergeReferenceFingerprintDetectionsV3 } from "./v3/probes/fingerprint-probe";
 import {
   buildSentinelEncodingsV3,
@@ -252,6 +258,151 @@ test("failed, partial, challenge, and Network.enable-failed visits never claim a
     false
   );
   assert.match(challengeReport.highlights[0]?.title ?? "", /challenge|block/i);
+});
+
+test("v3 consent requires an explicit exposed choice and a witnessed click on both layers", async (t) => {
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  for (const [name, attributes, label, expected] of [
+    ["enabled", "", "Accept All", true],
+    ["vague acknowledgement", "", "Got it", false],
+    ["vague partial choice", "", "Accept", false],
+    ["conflicting selector", "id='onetrust-accept-btn-handler'", "Reject all", false],
+    ["disabled", "disabled", "Accept All", false],
+    ["aria-disabled", "aria-disabled='true'", "Accept All", false],
+    ["inert", "inert", "Accept All", false],
+    ["transparent", "style='opacity:0'", "Accept All", false],
+    ["offscreen", "style='position:fixed;left:-500px'", "Accept All", false],
+    ["obstructed", "", "Accept All", false],
+    ["no event", "", "Accept All", false]
+  ] as const) {
+    await page.setContent(`<div role="dialog">Cookie choices
+      <button ${attributes} onclick="document.body.dataset.clicked='yes'">${label}</button>
+    </div>${name === "obstructed" ? '<div style="position:fixed;inset:0"></div>' : ""}`);
+    if (name === "no event") await page.evaluate(() => { document.querySelector("button")!.click = () => {}; });
+    const probe = await page.evaluateHandle(prepareConsentControlsInPage, { rules: CMP_RULES_V3, mode: "accept-all" as const });
+    const clicked = await probe.evaluate((p) => {
+      const choice = p.select(false);
+      return choice !== null && p.activate(choice.point);
+    });
+    await probe.dispose();
+    assert.equal(clicked, expected, name);
+    assert.equal(await page.evaluate(() => document.body.dataset.clicked === "yes"), expected, name);
+  }
+
+  for (const name of ["enabled", "obstructed", "disabled", "disabled settings", "wrong label", "hidden", "no event"]) {
+    await page.setContent(`<div role="dialog">Cookie choices
+      <button id="onetrust-pc-btn-handler" ${name === "disabled settings" ? "disabled" : ""}
+        onclick="document.querySelector('section').hidden=false">Cookie Settings</button>
+    </div>
+    <button onclick="document.body.dataset.wrong='yes'">Reject All</button>
+    <section hidden>
+      <button class="ot-pc-refuse-all-handler" ${name === "disabled" ? "disabled" : ""}
+        style="visibility:${name === "hidden" ? "hidden" : "visible"}"
+        onclick="document.body.dataset.clicked='yes'">${name === "wrong label" ? "Save" : "Reject All"}</button>
+      ${name === "obstructed" ? '<div style="position:fixed;inset:0"></div>' : ""}
+    </section>`);
+    if (name === "no event") await page.evaluate(() => { document.querySelector<HTMLButtonElement>("section button")!.click = () => {}; });
+    const probe = await page.evaluateHandle(prepareConsentControlsInPage, { rules: CMP_RULES_V3, mode: "reject-all" as const });
+    const result = await probe.evaluate((p) => {
+      const settings = p.select(false);
+      if (!settings?.settings || !p.activate(settings.point)) return false;
+      const second = p.select(true);
+      return second !== null && p.activate(second.point);
+    });
+    await probe.dispose();
+    assert.equal(result, name === "enabled", name);
+    assert.equal(await page.evaluate(() => document.body.dataset.clicked === "yes"), name === "enabled", name);
+    assert.equal(await page.evaluate(() => document.body.dataset.wrong), undefined, name);
+  }
+});
+
+test("v3 consent comparison checks the qualified signal evidence rather than trusting a stored verdict", () => {
+  const v = emptyConsentSummaryV3("reject-all").verification;
+  v.consistency = "verified";
+  const agrees = () => checkedConsentSignalsV3("reject-all", v, 100);
+  assert.equal(agrees(), false, "no evidence");
+  v.tcf = { present: false, state: "denied", gdprApplies: true, eventStatus: "useractioncomplete" };
+  assert.equal(agrees(), false, "missing TCF API");
+  v.tcf.present = true;
+  assert.equal(agrees(), true);
+  v.tcf.gdprApplies = false;
+  assert.equal(agrees(), false, "TCF outside scope");
+  v.cmpCookies = [{ cmp: "OneTrust", cookieName: "unrelated", state: "denied" }];
+  assert.equal(agrees(), false);
+  v.cmpCookies[0].cookieName = "OptanonConsent";
+  assert.equal(agrees(), true);
+  v.googleConsentMode = [{ adStorage: "granted", analyticsStorage: "granted", startedAtMs: 399 }];
+  assert.equal(agrees(), true, "pre-settle beacon excluded");
+  v.googleConsentMode[0].startedAtMs = 400;
+  assert.equal(agrees(), false, "contradictory settled beacon");
+  v.cmpCookies = [];
+  v.googleConsentMode[0].adStorage = v.googleConsentMode[0].analyticsStorage = "denied";
+  assert.equal(agrees(), true);
+  assert.equal(checkedConsentSignalsV3("accept-all", v, 100), false);
+  assert.equal(checkedConsentSignalsV3("reject-all", v, NaN), false);
+  v.googleConsentMode[0].startedAtMs = 399;
+  assert.equal(agrees(), false);
+});
+
+test("v3 GPC evidence records the actual document value and a covered frame cannot activate consent", async (t) => {
+  let clicks = 0;
+  const pages = [
+    "",
+    "Object.defineProperty(navigator, 'globalPrivacyControl', { value: false })",
+    "Object.defineProperty(navigator, 'globalPrivacyControl', { get() { throw new Error('unavailable') } })",
+    "Object.defineProperty(navigator, 'globalPrivacyControl', { value: true })",
+    "",
+    "delete Navigator.prototype.globalPrivacyControl",
+    "Object.defineProperty(navigator, 'globalPrivacyControl', { value: 'true' })",
+    ""
+  ];
+  const server = http.createServer((req, res) => {
+    if (req.url === "/clicked") clicks++;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    if (req.url === "/frame") {
+      res.end(`<div role="dialog">Manage cookies
+        <button id="onetrust-accept-btn-handler" onclick="fetch('/clicked')">Accept All</button></div>`);
+      return;
+    }
+    const index = Number(req.url?.slice(1));
+    res.end(`<!doctype html><title>Signal fixture</title><p>Ordinary local site content.</p>
+      <script>${pages[index] ?? ""}</script>
+      ${index === 0 || index === 7 ? '<iframe src="/frame"></iframe>' : ""}
+      ${index === 0 ? '<div style="position:fixed;inset:0"></div>' : ""}`);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  for (const [i, expected] of [true, false, null, true, false, null, null, true].entries()) {
+    const { arm } = await runScanArmV3({
+      browser,
+      armId: "baseline",
+      label: "Signal fixture",
+      targetUrl: `http://127.0.0.1:${addr.port}/${i}`,
+      conditions: {
+        device: "desktop", gpcEnabled: i !== 3 && i !== 4, shieldsMode: "off", consentMode: "accept-all",
+        scrollCheck: false, activeInputProbe: false, policyCheck: false
+      },
+      allowLoopbackFixture: true,
+      passiveDwellMs: 40,
+      adblockEngine: null,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    });
+    assert.equal(arm.loadOutcome, "ok");
+    assert.equal(arm.gpcPageReadback, expected, `fixture ${i}`);
+    if (i === 0 || i === 7) {
+      const exposed = i === 7;
+      assert.equal(arm.consent.banner.hasFirstLayerAccept, exposed);
+      assert.equal(arm.consent.interaction.attempted, true);
+      assert.equal(arm.consent.interaction.clicked, exposed);
+      assert.equal(clicks, exposed ? 1 : 0);
+    }
+  }
 });
 
 test("consent verification judges only post-click signals, refuses save-only buttons as reject, and labels arms by what was clicked", async (t) => {
@@ -923,7 +1074,7 @@ test("a redirected request takes its method and body from the hop it names, and 
         url: first.url,
         method: "POST",
         postData: `q=${canary}`,
-        headers: { "Content-Type": "application/x-www-form-urlencoded" }
+        headers: { "Content-Type": "application/x-www-form-urlencoded", "Sec-GPC": "1" }
       },
       type: "Fetch",
       timestamp: 10
@@ -935,8 +1086,10 @@ test("a redirected request takes its method and body from the hop it names, and 
       type: "Fetch",
       timestamp: 10.1
     });
+    handlers.get("Network.requestWillBeSentExtraInfo")?.({ requestId: "r-1", headers: { "Sec-GPC": "1" } });
     const rows = collector.buildNetworkRequests("https://shop.example/");
     assert.equal(rows.length, 1);
+    assert.equal(rows[0].requestHeaders.secGpc, undefined, "a previous hop cannot attest to a signal at the next hop");
     return { row: rows[0], leaks: detectKeystrokeLeaksV3(encodings, collector.buildKeystrokeCandidates()) };
   }
 
@@ -1170,11 +1323,11 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
   );
   const policyHl = highlights.find((h) => h.id === "policy-unmentioned-entities");
   assert.ok(policyHl, "policy highlight should be present");
-  assert.match(policyHl.title, /not found in the page that was read/i);
+  assert.match(policyHl.title, /did not find 1 observed tracking name in the policy page it read/i);
   assert.equal(/not named in privacy policy/i.test(policyHl.title), false);
 
   const printHtml = renderReportV3PrintHtml(report);
-  assert.match(printHtml, /First-party proxy/);
+  assert.match(printHtml, /<td>First-party<\/td>/);
   assert.match(printHtml, /no change/);
   assert.equal(printHtml.includes("—"), false, "print HTML must contain no em dashes");
   assert.equal(printHtml.includes("–"), false, "print HTML must contain no en dashes");
@@ -3450,8 +3603,8 @@ test("Quantcast Choice does not click first secondary button with unlisted label
   assert.equal(report.leadArm.consent.banner.cmp, "Quantcast Choice");
   assert.equal(
     report.leadArm.consent.banner.hasFirstLayerReject,
-    true,
-    "detection uses the original match; only the click needs an explicit reject label"
+    false,
+    "a generic secondary selector labelled Partner list is not a reject control"
   );
   assert.equal(
     report.leadArm.consent.interaction.clicked,
@@ -3884,6 +4037,12 @@ test("storage collection tracks per-origin caps as omissions and deduplicates sa
   const collected = await collector.collectStorageCookiesAndTelemetry();
   const localRows = collected.storage.filter((s) => s.area === "localStorage" && s.keyOrStore === "k0");
   assert.equal(localRows.length, 2, "same-origin frames deduplicate while distinct cross-site partition is retained");
+  assert.ok(localRows.every((row) => row.valueBytes === 4));
+  for (const area of ["indexedDB", "cacheStorage"]) {
+    const namedOnly = collected.storage.filter((row) => row.area === area);
+    assert.equal(namedOnly.length, 50);
+    assert.ok(namedOnly.every((row) => row.valueBytes === null), "a name-only inventory cannot establish zero bytes");
+  }
   assert.equal(
     collected.omittedStorage,
     31 + 3 + 2,
@@ -4924,7 +5083,10 @@ test("F06: incomplete or skipped detectors produce null comparison deltas instea
       for (const status of ["skipped", "partial", "unavailable", "complete"] as const) {
         const lead = makeSyntheticArmV3();
         const other = makeSyntheticArmV3({ armId: axis });
-        if (axis === "gpc") other.conditions.gpcEnabled = true;
+        if (axis === "gpc") {
+          other.conditions.gpcEnabled = other.gpcPageReadback = true;
+          other.network[0].requestHeaders.secGpc = "1";
+        }
         else other.conditions.shieldsMode = "standard";
         const pair = makeSyntheticReportV3({
           leadArm: lead, comparisonArms: [other],
@@ -5381,7 +5543,7 @@ test("F21: stalled browser.newContext honors armDeadlineMs and caller abort and 
       goto: async () => ({ status: () => 200 }),
       url: () => "https://recovered.example/",
       title: async () => "Recovered Fixture",
-      evaluate: async () => ({
+      evaluate: async (_fn: unknown, arg?: unknown) => typeof arg === "boolean" ? false : ({
         available: true,
         value: "Recovered fixture body content with enough text to verify normal page subject.",
         tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
@@ -5461,6 +5623,7 @@ test("F21: stalled browser.newContext honors armDeadlineMs and caller abort and 
     // Because slot 1 is still held, the next scan can succeed ONLY if slot 2 was released.
     const nextReport = await runAdmittedScan(5_000);
     assert.equal(nextReport.leadArm.loadOutcome, "ok");
+    assert.equal(nextReport.leadArm.gpcPageReadback, false);
     assert.equal(nextReport.canonicalDomain, "recovered.example");
   } finally {
     holdSlot1();

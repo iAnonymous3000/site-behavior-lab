@@ -43,6 +43,7 @@ export function makeSyntheticArmV3(overrides: Partial<ScanArmV3> = {}): ScanArmV
       activeInputProbe: true,
       policyCheck: true
     },
+    gpcPageReadback: overrides.conditions?.gpcEnabled ?? false,
     finalUrl: "https://shop.example/",
     httpStatus: 200,
     loadOutcome: "ok",
@@ -72,7 +73,7 @@ export function makeSyntheticArmV3(overrides: Partial<ScanArmV3> = {}): ScanArmV
         durationMs: 180,
         redirectChain: [],
         responseHeaders: {},
-        requestHeaders: {},
+        requestHeaders: overrides.conditions?.gpcEnabled ? { secGpc: "1" } : {},
         entity: null,
         shields: {
           matched: false,
@@ -344,6 +345,9 @@ export function makeLegacyStoredReportV3(): ScanReportV3 {
     comparisons: [comparisonDelta]
   });
   report.leadArm.finalUrl = "https://news.example/";
+  for (const arm of [report.leadArm, comparisonArm]) {
+    Object.assign(arm.network[0], { url: arm.finalUrl, domain: "news.example", registrableDomain: "news.example" });
+  }
   report.leadArm.consent.banner = {
     detected: true,
     cmp: null,

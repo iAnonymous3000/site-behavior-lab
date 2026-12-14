@@ -9,15 +9,16 @@
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
 import { toPublicScanReportV3 } from "../public-report";
 import { snapshotRedactedReportV3 } from "../redaction";
+import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
 import { formatCountWithCoverageV3 } from "../scanner/summary";
 import {
+  beaconDisplayNamesV3,
   beaconEndpointModeLabelV3,
   formatLoadOutcomeV3,
   formatProbeNameV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   isAdblockListsUnavailableV3,
-  isConsentClickTimeUnavailableV3,
   type ScanReportV3
 } from "../schema";
 import { pdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
@@ -66,6 +67,8 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
   const comparison = describeVisitComparisonsV3(report);
   const partialNetwork = comparison.baseline.partial || arm.loadOutcome === "timeout";
   const partialCookies = arm.probes.cookies.status === "partial" || arm.loadOutcome === "timeout";
+  const storageNote = describeUnknownStorageSizesV3(arm, report.provenance.scannerVersion);
+  const excerpts = policyExcerptsV3(arm);
 
   const highlightRows = computedHighlights
     .map(
@@ -85,7 +88,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
     .map((b) => {
       const contactIds = getContactIdentifierCategoriesV3(b.identifierCategories);
       const endpointMode = beaconEndpointModeLabelV3(b);
-      return `<tr><td>${esc(b.platform)}</td><td>${esc(b.endpointHost)}</td><td>${endpointMode}</td><td>${esc(b.events.join(", "))}</td><td>${esc(contactIds.join(", ") || "none")}</td></tr>`;
+      return `<tr><td>${esc(beaconDisplayNamesV3(b).platform)}</td><td>${esc(b.endpointHost)}</td><td>${esc(endpointMode)}</td><td>${esc(b.events.join(", "))}</td><td>${esc(contactIds.join(", ") || "none")}</td></tr>`;
     })
     .join("");
 
@@ -101,10 +104,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
       : consentPartial
         ? "Incomplete"
         : "Not run";
-  const consentClickTimeNote = isConsentClickTimeUnavailableV3(report.leadArm.consent)
-    ? " The choice could not be verified because the click time could not be read."
-    : "";
-  const consentControlsLine = (banner.detected
+  const consentControlsLine = banner.detected
     ? `Consent controls (${banner.cmp ?? "unidentified control"}): accept control ${banner.hasFirstLayerAccept ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, reject control ${banner.hasFirstLayerReject ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}, settings entry ${banner.hasSettingsEntry ? "found" : consentComplete ? "not detected by this scanner" : "not checked completely"}.`
     : consentComplete
       ? "Consent controls: none detected by this scanner."
@@ -112,7 +112,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
         ? `Consent controls: ${formatProbeReasonV3("arm-deadline-exceeded")}.`
         : consentPartial
           ? "Consent controls: the consent check did not finish during this visit."
-          : "Consent controls: the consent check did not run during this visit.") + consentClickTimeNote;
+          : "Consent controls: the consent check did not run during this visit.";
 
   const ks = report.leadArm.keystrokes;
   const ksProbe = report.leadArm.probes.keystrokes;
@@ -202,6 +202,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
     </div>
     <div class="meta">Final URL: ${esc(report.finalUrl)} · Outcome: ${esc(formatLoadOutcomeV3(report.leadArm.loadOutcome))} (HTTP ${report.leadArm.httpStatus ?? "n/a"})</div>
     <div class="meta">${comparison.rows.length ? "Baseline visit" : esc(comparison.summary)} · ${esc(comparison.baseline.description)}</div>
+    ${comparison.rows.length ? "" : `<div class="meta">${esc(comparison.baseline.gpcEvidence)}</div>`}
   </header>
 
   <section class="grid">
@@ -223,15 +224,20 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
 
   ${
     beaconRows
-      ? `<h2>Decoded Beacons &amp; Server-Side Tagging</h2>
-  <table><thead><tr><th>Platform</th><th>Endpoint Host</th><th>Endpoint Mode</th><th>Events</th><th>Contact-Data Fields</th></tr></thead><tbody>${beaconRows}</tbody></table>`
+      ? `<h2>Decoded Beacons</h2>
+  <table><thead><tr><th>Request format</th><th>Endpoint Host</th><th>Endpoint Mode</th><th>Events</th><th>Contact-Data Fields</th></tr></thead><tbody>${beaconRows}</tbody></table>`
       : ""
   }
+
+  ${excerpts.length ? `<h2>Policy excerpts</h2>
+  <p>The scanner matched these passages in the policy page it read.</p>
+  <ul>${excerpts.map((quote) => `<li>“${esc(quote)}”</li>`).join("")}</ul>` : ""}
 
   ${renderVisitComparisonsHtmlV3(comparison, esc)}
 
   <h2>${comparison.rows.length ? "Baseline " : ""}Check Coverage &amp; Measurement Scope</h2>
-  <p>${esc(consentControlsLine)}</p>
+  <p>${esc(consentControlsLine)}${arm.consent.mode === "observe" ? "" : ` ${esc(describeConsentEvidenceV3(arm.consent))}`}</p>
+  ${storageNote ? `<p>${esc(storageNote)}</p>` : ""}
   <p>${esc(keystrokeCoverageLine)}</p>
   ${
     nonCompleteProbes

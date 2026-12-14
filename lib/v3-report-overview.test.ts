@@ -69,7 +69,14 @@ test("a policy name check does not count services as separate companies", () => 
 
 test("network gaps prevent an empty capture from becoming a finding of absence", () => {
   const report = makeSyntheticReportV3({ leadArm: makeSyntheticArmV3({ network: [] }) });
-  assert.match(finding(render(report)), /No third-party domains contacted during this visit/);
+  assert.match(finding(render(report)), /No third-party HTTP requests recorded during this visit/);
+  report.leadArm.websockets.push({
+    id: 1, phase: "passive-load", url: "wss://socket.example/chat", domain: "socket.example",
+    registrableDomain: "socket.example", thirdParty: true, framesSent: 1, framesReceived: 1, bytesSent: 9,
+    bytesReceived: 10, entity: null, startedAtMs: 100, closedAtMs: 500
+  });
+  assert.match(finding(render(report)), /separate third-party WebSocket/);
+  assert.doesNotMatch(render(report), /No third-party domains contacted/);
   for (const network of [
     { status: "skipped" },
     { status: "unavailable" },
@@ -95,6 +102,46 @@ test("report metrics keep unavailable storage separate from a measured cookie an
   assert.match(html, />Not tested<\/div><div class="kpiLabel">Typing test transmissions/);
   report.leadArm.probes.beacons = { status: "unavailable" };
   assert.match(render(report, "beacons"), /could not fully check for beacons/);
+});
+
+test("cookie source is unknown for earlier same-name script attempts and HTTP for HttpOnly", () => {
+  const report = makeSyntheticReportV3();
+  report.provenance.scannerVersion = "sbl-v3.5.0";
+  const cookie = report.leadArm.cookies[0];
+  cookie.setVia = "js";
+  report.leadArm.cookies.push({ ...cookie, path: "/other", httpOnly: true, setVia: "http" });
+  const original = JSON.stringify(report);
+  const html = render(report, "cookies");
+  assert.match(html, /script write attempts by cookie name/);
+  assert.match(html, /<td>Unknown<\/td>/);
+  assert.match(html, /<td>HTTP<\/td>/);
+  assert.doesNotMatch(html, />js<\/td>/);
+  assert.equal(JSON.stringify(report), original);
+});
+
+test("storage uses the scanner's string units, distinguishes true zero and keeps name-only sizes unknown", () => {
+  const report = makeSyntheticReportV3();
+  const origin = { origin: "https://shop.example", domain: "shop.example", thirdParty: false,
+    phase: "passive-load" as const, entity: null };
+  report.leadArm.storage = [
+    { ...origin, area: "indexedDB", keyOrStore: "db", valueBytes: 0 },
+    { ...origin, area: "cacheStorage", keyOrStore: "cache", valueBytes: null },
+    { ...origin, area: "cacheStorage", keyOrStore: "counted", valueBytes: null, entryCount: 1 },
+    { ...origin, area: "localStorage", keyOrStore: "empty", valueBytes: 0 },
+    { ...origin, area: "sessionStorage", keyOrStore: "theme", valueBytes: 1 }
+  ];
+  for (const version of ["sbl-v3.5.0", "sbl-v3.6.0"]) {
+    report.provenance.scannerVersion = version;
+    const original = JSON.stringify(report);
+    const html = render(report, "cookies");
+    assert.equal(html.match(/Size not measured/g)?.length, 2);
+    assert.match(html, />1 entry<\/td>/);
+    assert.doesNotMatch(html, />(?:null|0) B<\/td>/);
+    const unit = version === "sbl-v3.5.0" ? "UTF-16 code unit" : "UTF-8 byte";
+    assert.ok(html.includes(">0 " + unit + "s</td>"));
+    assert.ok(html.includes(">1 " + unit + "</td>"));
+    assert.equal(JSON.stringify(report), original);
+  }
 });
 
 test("report tabs have a single tab stop and follow arrow, Home and End keys", () => {

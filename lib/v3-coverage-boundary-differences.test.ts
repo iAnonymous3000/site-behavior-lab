@@ -273,10 +273,22 @@ const METHODOLOGY_FACTS: {
     {
       statement: /\bknown only for HttpOnly cookies\b/,
       file: CDP_SESSION_FILE,
-      text: 'const setVia: CookieRecordV3["setVia"] = httpOnly\n        ? "http"',
-      label: "rule for a cookie set by an HTTP response"
+      text: 'const setVia: CookieRecordV3["setVia"] = httpOnly ? "http" : "unknown";',
+      label: "rule for attributing an HttpOnly cookie without inferring a setter from its name"
     },
     { statement: /\bUp to 1,000 storage records\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_STORAGE = 1_000;", label: "storage cap" },
+    ...["local", "session"].map((area) => ({
+      statement: /\bUTF-8 byte size of each measured value\b/,
+      file: CDP_SESSION_FILE,
+      text: `${area}.push({ key: k, bytes: encoder.encode(v).byteLength });`,
+      label: `UTF-8 length for ${area} storage`
+    })),
+    ...[["indexedDB", "dbName"], ["cacheStorage", "cacheName"]].map(([area, key]) => ({
+      statement: /\bwe record names per frame origin and leave size unmeasured\b/,
+      file: CDP_SESSION_FILE,
+      text: `area: "${area}",\n                  keyOrStore: ${key},\n                  valueBytes: null,`,
+      label: `absence of value size measurements for ${area}`
+    })),
     {
       statement: /\bin request bodies of up to 64,000 bytes\b/,
       file: CAPTURE_LIMITS_FILE,
@@ -419,7 +431,7 @@ const METHODOLOGY_FACTS: {
       '(hostMatches(host, "events.redditmedia.com") && /\\/events\\/?$/.test(pathLower))',
       '(hostMatches(host, "googleadservices.com") || hostMatches(host, "doubleclick.net") || hostMatches(host, "google.com")) &&'
     ].map((text) => ({
-      statement: /\bthe other nine are decoded only\s+at their own service&apos;s hosts\b/,
+      statement: /\bThe other nine are decoded only\s+at their own service&apos;s hosts\b/,
       file: BEACONS_FILE,
       text,
       label: "list of beacon protocols decoded only at their own service's hosts"
@@ -510,7 +522,7 @@ test("the methodology guard fires on a wrong number, an unbacked surface, and a 
   // A surface named with no hook behind it.
   assert.equal(
     methodologyProblems(
-      v3Part.replace("WebRTC, and script writes", "WebRTC, screen and hardware properties, and script writes"),
+      v3Part.replace("WebRTC, and attempted script writes", "WebRTC, screen and hardware properties, and attempted script writes"),
       METHODOLOGY_FACTS,
       readSource
     ).length,

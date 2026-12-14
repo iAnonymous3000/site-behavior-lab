@@ -2,9 +2,8 @@
  * Multilingual, iframe-aware privacy policy discovery & cross-check probe for
  * Site Behavior Lab v3.
  *
- * Covers EN, DE, FR, ES, IT, NL, PT, SV, PL, JA, ZH, and KO privacy policy
- * links and checkable policy claims, and cross-checks observed tracking
- * entities against the policy text using global corporate & alias resolution.
+ * Link discovery covers more languages than the narrow passage rules below.
+ * Entity names are checked separately against the text using catalog aliases.
  */
 
 import { entityPolicyAliasesV3 } from "../entity-catalog";
@@ -32,28 +31,76 @@ const POLICY_PATH_RE =
 const POLICY_LINK_TEXT_RE =
   /(?:\bprivacy\s*(?:policy|notice|statement)\b|^privacy$|\bdatenschutz(?:erkl[äa]rung|hinweise)?\b|\bpolitique\s+de\s+confidentialit[ée]\b|\bconfidentialit[ée]\b|\bpol[íi]tica\s+de\s+privacidad\b|\baviso\s+de\s+privacidad\b|\binformativa\s+(?:sulla\s+)?privacy\b|\bprivacybeleid\b|\bpol[íi]tica\s+de\s+privacidade\b|\bintegritetspolicy\b|\bpolityka\s+prywatno[śs]ci\b|プライバシーポリシー|個人情報保護方針|隐私政策|隱私權政策|개인정보\s*처리방침)/i;
 
-const MULTILINGUAL_CLAIMS: readonly { kind: PolicyClaimKindV3; pattern: RegExp }[] = [
+// The wire format cannot express conditions, a sale-only promise, or merely
+// recognizing a signal. Accept complete, direct statements in a small grammar.
+// Other mentions of a topic can qualify or contradict a matching statement.
+const COOKIE_TOPIC = /\bcookies?\b/i;
+const CLAIM_RULES: readonly { kind: PolicyClaimKindV3; topic: RegExp; statements: RegExp[] }[] = [
   {
     kind: "no-cookies",
-    pattern:
-      /\b(?:we\s+do\s+not\s+use\s+cookies|does\s+not\s+use\s+cookies|wir\s+verwenden\s+keine\s+cookies|nous\s+n['’]utilisons\s+pas\s+de\s+cookies|no\s+utilizamos\s+cookies)\b/i
+    topic: COOKIE_TOPIC,
+    statements: [
+      /^(?:we (?:do not|don['’]t|never) use|(?:this|our) (?:web)?site does not use) cookies(?: on this (?:web)?site)?$/i,
+      /^wir verwenden keine cookies(?: auf dieser website)?$/i,
+      /^nous n['’]utilisons pas de cookies$/i,
+      /^no utilizamos cookies$/i
+    ]
   },
   {
     kind: "no-third-party-cookies",
-    pattern:
-      /\b(?:we\s+do\s+not\s+use\s+third[- ]party\s+cookies|no\s+third[- ]party\s+cookies|keine\s+drittanbieter[- ]cookies|pas\s+de\s+cookies\s+tiers)\b/i
+    topic: COOKIE_TOPIC,
+    statements: [
+      /^we (?:do not|don['’]t|never) use third[- ]party cookies(?: on this (?:web)?site)?$/i,
+      /^wir verwenden keine drittanbieter[- ]cookies$/i,
+      /^nous n['’]utilisons pas de cookies tiers$/i,
+      /^no utilizamos cookies de terceros$/i
+    ]
   },
   {
     kind: "no-selling-or-sharing",
-    pattern:
-      /\b(?:we\s+do\s+not\s+sell(?:\s+or\s+share)?\s+(?:your\s+)?personal\s+(?:information|data)|we\s+never\s+sell\s+(?:your\s+)?personal|wir\s+verkaufen\s+keine\s+personenbezogenen\s+daten|nous\s+ne\s+vendons\s+pas\s+vos\s+donn[ée]es|no\s+vendemos\s+(?:su|tu)\s+informaci[óo]n\s+personal)\b/i
+    topic: /\b(?:sells?|selling|sold|sales?|shares?|shared|sharing|verkaufen|teilen|vendons|partageons|vendemos|compartimos)\b/i,
+    statements: [
+      /^we (?:do not|don['’]t|never) (?:sell or share|share or sell) (?:your )?personal (?:information|data)$/i,
+      /^we neither sell nor share (?:your )?personal (?:information|data)$/i,
+      /^wir verkaufen oder teilen keine personenbezogenen daten$/i,
+      /^nous ne vendons ni ne partageons vos données personnelles$/i,
+      /^no vendemos ni compartimos (?:su|tu) información personal$/i
+    ]
   },
   {
     kind: "honors-gpc",
-    pattern:
-      /\b(?:we\s+(?:also\s+|fully\s+|will\s+)?(?:honor|honour|respect|recognize|recognise|respond\s+to)\s+(?:the\s+)?(?:global\s+privacy\s+control|gpc)\b|global\s+privacy\s+control\s+\(gpc\)\s+signals?\s+(?:are|will\s+be)\s+(?:honored|honoured|respected))\b/i
+    topic: /\b(?:global privacy control|gpc)\b/i,
+    statements: [
+      /^we (?:also |fully )?(?:honou?r|respect) (?:the )?(?:global privacy control(?: \(gpc\))?|gpc)(?: (?:requests?|signals?)(?: (?:sent by|from) your browser)?)?$/i,
+      /^global privacy control \(gpc\) signals are (?:honou?red|respected)$/i
+    ]
   }
 ];
+
+const FOLLOWING_QUALIFICATION =
+  /^(?:however|but|except|unless|only|this applies|this does not|this is limited|we cannot|we no longer|allerdings|aber|jedoch|außer|cependant|mais|sauf|sin embargo|pero|excepto)\b/i;
+
+function policyPassages(normalized: string): PolicySummaryV3["claims"] {
+  const sentences = normalized.split(/(?<=[。！？])\s*|(?<=[.!?])\s+/);
+  const matches = new Map<PolicyClaimKindV3, string>();
+  const ambiguous = new Set<PolicyClaimKindV3>();
+  for (const [index, sentence] of sentences.entries()) {
+    // Never prefix-clip the supporting quote. A trailing fragment could end
+    // just before a restriction, including at the document capture limit.
+    const complete = sentence.length <= 220 && /[.!]$/.test(sentence) &&
+      !FOLLOWING_QUALIFICATION.test(sentences[index + 1] ?? "");
+    const text = complete ? sentence.slice(0, -1) : "";
+    const rule = CLAIM_RULES.find((r) => r.statements.some((pattern) => pattern.test(text)));
+    if (rule) {
+      if (!matches.has(rule.kind)) matches.set(rule.kind, sentence);
+    } else {
+      for (const candidate of CLAIM_RULES) {
+        if (candidate.topic.test(sentence)) ambiguous.add(candidate.kind);
+      }
+    }
+  }
+  return Array.from(matches, ([kind, quote]) => ({ kind, quote })).filter(({ kind }) => !ambiguous.has(kind));
+}
 
 /** Select the highest-confidence privacy policy URL belonging to the site (or an approved policy host). */
 export function selectPrivacyPolicyUrlV3(
@@ -104,21 +151,10 @@ export function analyzePolicyTextV3(input: {
   const normalized = input.text.replace(/\s+/g, " ").trim();
   if (normalized.length < 400) return null;
 
-  const sentences = normalized.split(/(?<=[。！？])|(?<=[.!?])\s+/);
-  const claims: PolicySummaryV3["claims"] = [];
-  const seenKinds = new Set<PolicyClaimKindV3>();
-
-  for (const sentence of sentences) {
-    if (sentence.length < 15 || sentence.length > 500) continue;
-    for (const rule of MULTILINGUAL_CLAIMS) {
-      if (seenKinds.has(rule.kind)) continue;
-      if (rule.pattern.test(sentence)) {
-        seenKinds.add(rule.kind);
-        claims.push({ kind: rule.kind, quote: sentence.slice(0, 220) });
-      }
-    }
-  }
-
+  // A standalone heading from innerText is distinct from the first
+  // paragraph. Preserve all other context, including possible qualifiers.
+  const heading = /^\s*(privacy (?:policy|notice|statement))[ \t]*[\r\n]/i.exec(input.text);
+  const body = heading ? normalized.slice(heading[1].length + 1) : normalized;
   const lowered = normalized.toLowerCase();
   const mentionedEntities: string[] = [];
   const unmentionedEntities: string[] = [];
@@ -140,7 +176,7 @@ export function analyzePolicyTextV3(input: {
     textLength: normalized.length,
     fromIframe: Boolean(input.fromIframe),
     ...(truncated ? { truncated: true } : {}),
-    claims,
+    claims: policyPassages(body),
     mentionedEntities,
     unmentionedEntities: truncated ? [] : unmentionedEntities.slice(0, 30)
   };

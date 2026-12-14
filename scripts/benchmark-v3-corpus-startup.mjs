@@ -32,7 +32,7 @@ try {
   writeFileSync(config, JSON.stringify({
     extends: path.join(root, "tsconfig.test.json"),
     compilerOptions: { outDir: dist, typeRoots: [path.join(root, "node_modules/@types")] },
-    include: ["lib/v3/runtime/store-context.ts", "lib/v3-test-render.ts", "lib/public-errors.ts"].map(f => path.join(root, f))
+    include: ["lib/v3/runtime/store-context.ts", "lib/v3/corpus-snapshot-client.ts", "lib/v3-test-render.ts", "lib/public-errors.ts"].map(f => path.join(root, f))
   }));
   execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "-p", config], { cwd: root, stdio: "inherit" });
   const samples = [await sample("published"), await sample("empty")];
@@ -110,7 +110,7 @@ async function sample(initialStore) {
     const start = performance.now();
     const result = await read("view=stats");
     const ms = performance.now() - start;
-    assert.deepEqual(result.stats, snapshot.stats);
+    assert.deepEqual(result.stats, load("v3/corpus-snapshot-client.js").staticCorpusStatsV3(snapshot));
     return Number(ms.toFixed(2));
   }
   try {

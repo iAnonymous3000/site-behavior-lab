@@ -1,16 +1,11 @@
 /**
- * Unified host-agnostic beacon, pixel, analytics, and server-side tagging
- * decoder for Site Behavior Lab v3.
- *
- * Unifies and dramatically expands `lib/pixel-events.ts` and
- * `lib/analytics-events.ts`, dropping the `thirdParty === true` gate so
- * first-party CNAME / sGTM / Cloudflare Zaraz / Meta CAPI / Adobe Edge
- * endpoints are decoded identically to third-party endpoints.
+ * Decode beacon, pixel and analytics request patterns on first-party and
+ * third-party hosts. A matching request cannot establish downstream routing.
  *
  * Protocols covered (16+):
  *   1. GA4 (`/g/collect`, `v=2`) + Google Consent Mode (`gcs` / `gcd`)
  *   2. Google Ads conversion (`/pagead/1p-conversion/`, `/pagead/conversion/`, `tid=AW-*`)
- *   3. Meta Pixel & CAPI Gateway (`/tr`, `ev=`, `ud[*]`, JSON CAPI payloads)
+ *   3. Meta Pixel (`/tr`, `ev=`, `ud[*]`, bounded form payloads)
  *   4. TikTok Pixel (`/api/v2/pixel`, JSON batches)
  *   5. X (Twitter) Pixel (`/i/adsct`)
  *   6. Adobe Analytics Classic (`/b/ss/`)
@@ -46,11 +41,12 @@ import {
 } from "../../pixel-events";
 import { GA4_STANDARD_EVENT_NAMES } from "../../analytics-event-vocabulary";
 import { scrollDepthPercent } from "../../analytics-events";
-import type {
-  BeaconEventSummaryV3,
-  GoogleConsentModeSignalV3,
-  IdentifierCategoryV3,
-  ScanPhaseName
+import {
+  beaconDisplayNamesV3,
+  type BeaconEventSummaryV3,
+  type GoogleConsentModeSignalV3,
+  type IdentifierCategoryV3,
+  type ScanPhaseName
 } from "../schema";
 
 export const MAX_BEACON_BODY_CHARS = 64_000;
@@ -59,6 +55,7 @@ export type BeaconInputV3 = {
   url: string;
   method?: string;
   postData?: string | null;
+  incompleteBody?: boolean;
   contentType?: string | null;
   thirdParty: boolean;
   phase: ScanPhaseName;
@@ -213,6 +210,16 @@ export function parseGoogleConsentMode(params: URLSearchParams): GoogleConsentMo
 
 /** Decode a single HTTP request into a structured beacon observation, or null. */
 export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | null {
+  const decoded = decodeRequest(input);
+  if (!decoded) return null;
+  // Apply the same names as the historical reader before grouping by platform.
+  // Keep the wire flag for compatibility with stored counts and comparisons.
+  // A query or retained prefix may still identify the format when other
+  // events or fields in the body could not be inspected.
+  return { ...decoded, ...beaconDisplayNamesV3(decoded), complete: decoded.complete && !input.incompleteBody };
+}
+
+function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
   let parsed: URL;
   try {
     parsed = new URL(input.url);
@@ -227,7 +234,7 @@ export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | nul
   const params = parsed.searchParams;
   const firstPartyEndpoint = !input.thirdParty;
 
-  // 1. Cloudflare Zaraz (first-party server-side tagging)
+  // 1. Cloudflare Zaraz request format
   if (
     (pathLower === "/cdn-cgi/zaraz/t" || pathLower === "/cdn-cgi/zaraz/t/") &&
     (input.method === undefined || input.method.toUpperCase() === "POST") &&
@@ -237,7 +244,7 @@ export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | nul
     return decodeZaraz(host, firstPartyEndpoint, input.postData);
   }
 
-  // 2. GA4 (host-agnostic: catches google-analytics.com AND first-party sGTM!)
+  // 2. GA4 on Google or other hosts
   if (pathLower.endsWith("/g/collect") && params.get("v") === "2") {
     const tid = params.get("tid") ?? "";
     const isGoogleHost = hostMatches(host, "google-analytics.com") || hostMatches(host, "analytics.google.com") || hostMatches(host, "doubleclick.net");
@@ -268,7 +275,7 @@ export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | nul
     };
   }
 
-  // 4. Meta Pixel & First-Party CAPI Gateway
+  // 4. Meta Pixel request format
   if (matchesEndpoint(pathLower, "/tr")) {
     return decodeMeta(host, params, input);
   }
@@ -560,8 +567,8 @@ function decodeGa4(
   }
 
   return {
-    platform: serverSideTagging ? "Google Analytics (sGTM)" : "Google Analytics",
-    product: serverSideTagging ? "GA4 via Server-Side Tag Manager" : "Google Analytics 4",
+    platform: "Google Analytics",
+    product: "Google Analytics 4",
     format: "ga4",
     endpointHost: host,
     firstPartyEndpoint,
@@ -618,8 +625,8 @@ function decodeMeta(host: string, query: URLSearchParams, input: BeaconInputV3):
   }
 
   return {
-    platform: serverSideTagging ? "Meta (CAPI Gateway)" : "Meta",
-    product: serverSideTagging ? "Meta Pixel / Conversions API Gateway" : "Meta Pixel",
+    platform: "Meta",
+    product: "Meta Pixel",
     format: "meta-pixel",
     endpointHost: host,
     firstPartyEndpoint,
@@ -666,7 +673,7 @@ function decodeTikTok(
 
   return {
     platform: "TikTok",
-    product: serverSideTagging ? "TikTok Events API Gateway" : "TikTok Pixel",
+    product: "TikTok Pixel",
     format: "tiktok-pixel",
     endpointHost: host,
     firstPartyEndpoint,
@@ -714,7 +721,7 @@ function decodeAdobeClassic(
 
   return {
     platform: "Adobe Analytics",
-    product: firstPartyEndpoint ? "Adobe Analytics (First-Party Proxy)" : "Adobe Analytics",
+    product: firstPartyEndpoint ? "Adobe Analytics request pattern" : "Adobe Analytics",
     format: "adobe-classic",
     endpointHost: host,
     firstPartyEndpoint,
@@ -757,7 +764,7 @@ function decodeAdobeWebSdk(
 
   return {
     platform: "Adobe Experience Platform",
-    product: firstPartyEndpoint ? "Adobe Web SDK (First-Party Proxy)" : "Adobe Web SDK",
+    product: firstPartyEndpoint ? "Adobe Web SDK request pattern" : "Adobe Web SDK",
     format: "adobe-web-sdk",
     endpointHost: host,
     firstPartyEndpoint,
@@ -850,7 +857,7 @@ function decodeSegment(
     };
   }
   const rec = parsed as Record<string, unknown>;
-  // Require Segment shape when on a first-party proxy host to avoid false positives.
+  // Require the Segment payload shape on other hosts.
   if (!isSegmentHost && typeof rec.writeKey !== "string" && !Array.isArray(rec.batch) && typeof rec.anonymousId !== "string") {
     return null;
   }
@@ -871,7 +878,7 @@ function decodeSegment(
   }
   return {
     platform: "Twilio Segment",
-    product: firstPartyEndpoint ? "Segment (First-Party Proxy)" : "Segment CDP",
+    product: firstPartyEndpoint ? "Segment request pattern" : "Segment CDP",
     format: "segment",
     endpointHost: host,
     firstPartyEndpoint,
@@ -924,7 +931,7 @@ function decodeAmplitude(
   }
   return {
     platform: "Amplitude",
-    product: firstPartyEndpoint ? "Amplitude (First-Party Proxy)" : "Amplitude Analytics",
+    product: firstPartyEndpoint ? "Amplitude request pattern" : "Amplitude Analytics",
     format: "amplitude",
     endpointHost: host,
     firstPartyEndpoint,
@@ -1018,7 +1025,7 @@ function decodePostHog(
   if (events.length === 0) events.push(pathLower.startsWith("/s/") ? "session_replay" : "capture");
   return {
     platform: "PostHog",
-    product: firstPartyEndpoint ? "PostHog (First-Party Proxy)" : "PostHog Product Analytics",
+    product: firstPartyEndpoint ? "PostHog request pattern" : "PostHog Product Analytics",
     format: "posthog",
     endpointHost: host,
     firstPartyEndpoint,
@@ -1057,7 +1064,7 @@ function decodeZaraz(
   if (events.length === 0) return null;
   return {
     platform: "Cloudflare Zaraz",
-    product: "Cloudflare Zaraz Server-Side Tagging",
+    product: "Zaraz request pattern",
     format: "cloudflare-zaraz",
     endpointHost: host,
     firstPartyEndpoint,

@@ -11,7 +11,7 @@
  *  - Shared immutable caches across concurrent comparison arms (CNAME + policy)
  */
 
-import type { Browser, BrowserContext, Page } from "playwright";
+import type { Browser, BrowserContext, Frame, Page } from "playwright";
 import { checkAdblockDetailed, mapRequestType } from "../../adblock-engine";
 import {
   classifyPageSubject,
@@ -51,8 +51,8 @@ import {
   detectCmpFromDomainsAndCookies,
   emptyConsentSummaryV3,
   evaluateConsentVerificationV3,
-  readAllConsentApisInPage,
-  type BannerInspectionMetricsV3
+  prepareConsentControlsInPage,
+  readAllConsentApisInPage
 } from "../probes/consent-probe";
 import {
   buildFingerprintInitScriptV3,
@@ -559,6 +559,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
   let httpStatus: number | null = null;
   let finalUrl = options.targetUrl;
+  let gpcPageReadback: boolean | null = null;
   let loadOutcome: ScanArmV3["loadOutcome"] = "ok";
 
   const buildPreContextTimeoutResult = (): RunArmResultV3 => {
@@ -853,6 +854,18 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       // Classify block pages / challenge interstitials using the shared reference classifier.
       let passivePhaseReason: string | undefined;
       if (!deadlineExceeded) {
+        // Read the settled page's value independently of the requested setting
+        // and the HTTP header. A getter can throw or return a non-Boolean.
+        const readback: unknown = await withEvalTimeout(
+          page.evaluate((enabled) => {
+            if (!("globalPrivacyControl" in navigator)) return enabled ? null : false;
+            const value = navigator.globalPrivacyControl;
+            return typeof value === "boolean" ? value : null;
+          }, options.conditions.gpcEnabled).catch(() => null),
+          1_000,
+          null
+        );
+        gpcPageReadback = typeof readback === "boolean" ? readback : null;
         const pageTitle = await withEvalTimeout(page.title().catch(() => ""), 2_000, "");
         const pageTextRead = await withEvalTimeout(
           page
@@ -1181,6 +1194,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       deadlineExceeded
     });
     const beacons = summarizeBeaconEventsV3(collector.buildBeaconInputs());
+    if (probes.beacons.status === "complete" && collector.hasIncompleteBeaconPayload()) {
+      probes.beacons = { status: "partial", reason: "payload-inspection-incomplete" };
+    }
     const websockets = collector.buildWebSockets();
     const serviceWorkers = collector.buildServiceWorkers();
     const resolvedWorkerReadout = await withEvalTimeout(
@@ -1386,7 +1402,12 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       for (const tf of typedFrames) {
         const found = detectKeystrokeLeaksV3(buildSentinelEncodingsV3(tf.canary), candidates, {
           cloakTargetByHost: cnameOutcome.cloakTargetByHost,
-          typedFrameOrigin: tf.origin
+          typedFrameOrigin: tf.origin,
+          onIncompleteActivePayload: () => {
+            if (probes.keystrokes.status === "complete") {
+              probes.keystrokes = { status: "partial", reason: "payload-inspection-incomplete" };
+            }
+          }
         });
         for (const leak of found) {
           const k = `${leak.domain}|${leak.transport}|${leak.encoding}|${leak.phase}`;
@@ -1595,6 +1616,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         armId: options.armId,
         label: effectiveLabel,
         conditions: options.conditions,
+        gpcPageReadback,
         finalUrl,
         httpStatus,
         loadOutcome,
@@ -1896,331 +1918,90 @@ async function runBoundedScroll(page: Page, dwellMs: number): Promise<boolean> {
   return completed;
 }
 
+// A hit inside a frame is insufficient when the frame is hidden or covered
+// in its parent. Use the same point all the way out to the top document.
+async function consentPointExposed(frame: Frame, point: { x: number; y: number }): Promise<boolean> {
+  while (frame.parentFrame()) {
+    const parent = frame.parentFrame();
+    if (!parent) return false;
+    const owner = await frame.frameElement();
+    try {
+      const next = await owner.evaluate((el, pt) => {
+        if (!(el instanceof HTMLElement) ||
+          !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ||
+          el.closest("[inert], [hidden], [aria-hidden='true' i], [aria-disabled='true' i]")) return null;
+        const rect = el.getBoundingClientRect();
+        if (Math.abs(rect.width - el.offsetWidth) > 1 || Math.abs(rect.height - el.offsetHeight) > 1) return null;
+        const x = rect.left + el.clientLeft + pt.x;
+        const y = rect.top + el.clientTop + pt.y;
+        return document.elementFromPoint(x, y) === el ? { x, y } : null;
+      }, point);
+      if (!next) return false;
+      point = next;
+    } finally {
+      await owner.dispose().catch(() => {});
+    }
+    frame = parent;
+  }
+  return !frame.isDetached();
+}
+
 async function runConsentPhaseInPage(
   page: Page,
   mode: ConsentSummaryV3["mode"],
   sampleClickClockMs: () => Promise<number | null>
 ): Promise<ConsentSummaryV3> {
   const result = emptyConsentSummaryV3(mode);
-  const rules = CMP_RULES_V3.map((r) => ({
-    cmp: r.cmp,
-    accept: [...r.accept],
-    reject: [...r.reject],
-    settings: [...r.settings],
-    secondLayerReject: [...r.secondLayerReject],
-    requiresExplicitRejectLabel: Boolean(r.requiresExplicitRejectLabel)
-  }));
-
-  // Inspect main frame first, then accessible CMP iframes (e.g. Sourcepoint, TrustArc)
-  // and open Shadow DOM roots (e.g. Usercentrics).
   const candidateFrames = [page.mainFrame(), ...page.frames().filter((f) => f !== page.mainFrame()).slice(0, 8)];
-  let activeFrame = page.mainFrame();
-  let inspect: {
-    metrics: BannerInspectionMetricsV3;
-    clicked: boolean;
-    layer: 1 | 2 | null;
-    selector?: string;
-    matchedText?: string;
-    needsSecondLayer: boolean;
-    secondLayerSelectors: string[];
-    requiresExplicitRejectLabel: boolean;
-  } | null = null;
-  let layer1ClickedAtMs: number | undefined;
-
   for (const frame of candidateFrames) {
-    const fUrl = frame.url();
-    if (frame !== page.mainFrame() && !fUrl.startsWith("http://") && !fUrl.startsWith("https://")) continue;
-    const candidate = await withEvalTimeout(
-      frame.evaluate(
-        (arg: {
-          rules: {
-            cmp: string;
-            accept: string[];
-            reject: string[];
-            settings: string[];
-            secondLayerReject: string[];
-            requiresExplicitRejectLabel: boolean;
-          }[];
-          mode: string;
-        }) => {
-          const roots: Array<Document | ShadowRoot> = [document];
-          const ucRoot = document.querySelector("#usercentrics-root");
-          if (ucRoot && ucRoot.shadowRoot) roots.push(ucRoot.shadowRoot);
-          for (const host of Array.from(document.querySelectorAll("[id*='consent' i], [id*='cookie' i], [id*='cmp' i]")).slice(0, 12)) {
-            if (host.shadowRoot && !roots.includes(host.shadowRoot)) roots.push(host.shadowRoot);
-          }
-
-          const queryAllRoots = (selector: string): Element[] => {
-            const found: Element[] = [];
-            for (const root of roots) {
-              try {
-                found.push(...Array.from(root.querySelectorAll(selector)));
-              } catch {}
-            }
-            return found;
-          };
-
-          const isVisible = (el: Element | null): el is HTMLElement => {
-            if (!el || !(el instanceof HTMLElement)) return false;
-            const rect = el.getBoundingClientRect();
-            if (rect.width < 10 || rect.height < 10) return false;
-            const style = window.getComputedStyle(el);
-            return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
-          };
-
-          const buttonLabel = (el: HTMLElement): string =>
-            (el.innerText || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
-
-          const NON_REJECT_LABEL_RE =
-            /^(more options|options|settings|manage|manage options|manage preferences|manage cookies|customize|preferences|save|save\s*&\s*exit|save and exit|save preferences|save settings|save choices|confirm|confirm my choices|confirm choices|accept|accept all|agree|allow all)$/i;
-          const REJECT_LABEL_RE =
-            /^(reject all|decline all|deny all|refuse all|reject|decline|disagree|disagree to all|reject non-essential|necessary only|essential only)$/i;
-          const SETTINGS_LABEL_RE = /(more options|options|settings|manage|customize|preferences)/i;
-
-          const findFirst = (selectors: string[]): { el: HTMLElement; selector: string; text: string } | null => {
-            for (const sel of selectors) {
-              for (const el of queryAllRoots(sel)) {
-                if (isVisible(el)) return { el, selector: sel, text: buttonLabel(el) };
-              }
-            }
-            return null;
-          };
-
-          let cmp: string | null = null;
-          let acceptMatch: { el: HTMLElement; selector?: string; text?: string } | null = null;
-          // rejectMatch is what the banner offers (detection); rejectClickMatch is
-          // what the scanner may click, which some rules gate on an explicit label.
-          let rejectMatch: { el: HTMLElement; selector?: string; text?: string } | null = null;
-          let rejectClickMatch: { el: HTMLElement; selector?: string; text?: string } | null = null;
-          let settingsMatch: { el: HTMLElement; selector?: string; text?: string } | null = null;
-          let matchedRule: (typeof arg.rules)[number] | null = null;
-
-          for (const rule of arg.rules) {
-            const a = findFirst(rule.accept);
-            const s = findFirst(rule.settings);
-            let anyRejectSelectorVisible = false;
-            let visibleRejectMatches = 0;
-            let detectedReject: { el: HTMLElement; selector: string; text: string } | null = null;
-            let clickableReject: { el: HTMLElement; selector: string; text: string } | null = null;
-            let settingsFromReject: { el: HTMLElement; selector: string; text: string } | null = null;
-            for (const sel of rule.reject) {
-              for (const el of queryAllRoots(sel)) {
-                if (!isVisible(el)) continue;
-                anyRejectSelectorVisible = true;
-                visibleRejectMatches += 1;
-                const text = buttonLabel(el);
-                if (text && NON_REJECT_LABEL_RE.test(text)) {
-                  if (!settingsFromReject && SETTINGS_LABEL_RE.test(text)) {
-                    settingsFromReject = { el, selector: sel, text };
-                  }
-                  continue;
-                }
-                const hasRejectLabel = Boolean(text && REJECT_LABEL_RE.test(text));
-                if (visibleRejectMatches > 1 && !hasRejectLabel) continue;
-                if (!detectedReject) detectedReject = { el, selector: sel, text };
-                if (rule.requiresExplicitRejectLabel && !hasRejectLabel) continue;
-                clickableReject = { el, selector: sel, text };
-                break;
-              }
-              if (clickableReject) break;
-            }
-            if (a || anyRejectSelectorVisible || s) {
-              cmp = rule.cmp;
-              matchedRule = rule;
-              if (a) acceptMatch = a;
-              if (detectedReject) rejectMatch = detectedReject;
-              if (clickableReject) rejectClickMatch = clickableReject;
-              if (s) settingsMatch = s;
-              else if (settingsFromReject) settingsMatch = settingsFromReject;
-              break;
-            }
-          }
-
-          // Generic fallback across visible buttons inside consent-like containers
-          if (!acceptMatch && !rejectMatch) {
-            const ACCEPT_RE = /^(accept all|accept cookies|allow all|agree|i agree|got it|accept|yes, i'm happy|i'm ok with that)$/i;
-            const REJECT_RE = /^(reject all|decline all|deny all|refuse all|reject|decline|disagree|necessary only|essential only)$/i;
-            const SETTINGS_RE = /^(cookie settings|manage preferences|manage cookies|manage my cookies|more options|customize|preferences|options|settings)$/i;
-            const buttons = queryAllRoots("button, a[role='button'], input[type='button']").slice(0, 200);
-            for (const btn of buttons) {
-              if (!isVisible(btn)) continue;
-              const text = buttonLabel(btn);
-              if (!text || text.length > 48) continue;
-              const container =
-                btn.closest("[id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='sp_message' i], [role='dialog']") ??
-                (window.top !== window ? document.body : null);
-              const contextText = (container?.textContent || "").slice(0, 600);
-              if (!contextText || !/cookie|consent|privacy/i.test(contextText)) continue;
-              if (!acceptMatch && ACCEPT_RE.test(text)) acceptMatch = { el: btn, text };
-              else if (!rejectMatch && REJECT_RE.test(text)) {
-                rejectMatch = { el: btn, text };
-                rejectClickMatch = rejectMatch;
-              }
-              else if (!settingsMatch && SETTINGS_RE.test(text)) settingsMatch = { el: btn, text };
-            }
-          }
-
-          const detected = Boolean(matchedRule || acceptMatch || rejectMatch || settingsMatch);
-
-          let clicked = false;
-          let layer: 1 | 2 | null = null;
-          let selector: string | undefined;
-          let matchedText: string | undefined;
-          let needsSecondLayer = false;
-
-          if (arg.mode === "accept-all" && acceptMatch) {
-            acceptMatch.el.click();
-            clicked = true;
-            layer = 1;
-            selector = acceptMatch.selector;
-            matchedText = acceptMatch.text;
-          } else if (arg.mode === "reject-all") {
-            if (rejectClickMatch) {
-              rejectClickMatch.el.click();
-              clicked = true;
-              layer = 1;
-              selector = rejectClickMatch.selector;
-              matchedText = rejectClickMatch.text;
-            } else if (settingsMatch) {
-              settingsMatch.el.click();
-              needsSecondLayer = true;
-            }
-          }
-
-          const metrics: BannerInspectionMetricsV3 = {
-            detected,
-            cmp,
-            hasFirstLayerAccept: Boolean(acceptMatch),
-            hasFirstLayerReject: Boolean(rejectMatch),
-            hasSettingsEntry: Boolean(settingsMatch)
-          };
-
-          return {
-            metrics,
-            clicked,
-            layer,
-            selector,
-            matchedText,
-            needsSecondLayer,
-            secondLayerSelectors: matchedRule?.secondLayerReject ?? [],
-            requiresExplicitRejectLabel: Boolean(matchedRule?.requiresExplicitRejectLabel)
-          };
-        },
-        { rules, mode }
-      ),
+    if (frame !== page.mainFrame() && !/^https?:\/\//.test(frame.url())) continue;
+    const probe = await withEvalTimeout(
+      frame.evaluateHandle(prepareConsentControlsInPage, { rules: CMP_RULES_V3, mode }),
       4_000,
       null
     ).catch(() => null);
+    if (!probe) continue;
+    try {
+      const metrics = await withEvalTimeout(probe.evaluate((p) => p.metrics), 1_000, null);
+      if (!metrics?.detected) continue;
+      if (frame.parentFrame()) {
+        // An iframe can have internally visible controls even when a top-level
+        // overlay hides it. Apply the same test to observations and actions.
+        const points = await withEvalTimeout(probe.evaluate((p) => p.controlPoints()), 1_000, []);
+        const visible = await Promise.all(points.map((pt) =>
+          pt ? withEvalTimeout(consentPointExposed(frame, pt), 1_000, false) : false));
+        if (!visible.some(Boolean)) continue;
+        [metrics.hasFirstLayerAccept, metrics.hasFirstLayerReject, metrics.hasSettingsEntry] = visible;
+      }
+      result.banner = buildConsentBannerFactsV3(metrics);
+      if (mode === "observe") return result;
 
-    if (candidate?.clicked) {
-      layer1ClickedAtMs = (await sampleClickClockMs()) ?? undefined;
-    }
-    if (candidate?.metrics.detected) {
-      inspect = candidate;
-      activeFrame = frame;
-      break;
-    }
-    if (!inspect && candidate) {
-      inspect = candidate;
-      activeFrame = frame;
+      for (const layer of [1, 2] as const) {
+        const action = await withEvalTimeout(probe.evaluate((p, second) => p.select(second), layer === 2), 2_000, null);
+        const exposed = action && await withEvalTimeout(consentPointExposed(frame, action.point), 1_000, false);
+        if (layer === 2) result.banner.secondLayerRejectDetected = Boolean(exposed);
+        if (!action || !exposed) break;
+        const witnessed = await withEvalTimeout(probe.evaluate((p, pt) => p.activate(pt), action.point), 1_000, false);
+        if (!witnessed) break;
+        if (action.settings) {
+          await sleep(500);
+          continue;
+        }
+        const clickedAtMs = await sampleClickClockMs();
+        result.interaction = {
+          attempted: true, clicked: true, layer,
+          ...(clickedAtMs !== null ? { clickedAtMs } : {}),
+          ...(action.selector ? { selector: action.selector } : {}),
+          matchedText: action.label,
+          ...(frame !== page.mainFrame() && frame.url() ? { frameUrl: frame.url() } : {})
+        };
+        break;
+      }
+      return result;
+    } finally {
+      await probe.dispose().catch(() => {});
     }
   }
-
-  if (!inspect) return result;
-
-  let secondLayerRejectFound = false;
-  let finalClicked = inspect.clicked;
-  let clickedAtMs = layer1ClickedAtMs;
-  let finalLayer: 1 | 2 | null = inspect.layer;
-  let finalSelector = inspect.selector;
-  let finalMatchedText = inspect.matchedText;
-  if (inspect.needsSecondLayer && mode === "reject-all") {
-    await sleep(500);
-    const second = await withEvalTimeout(
-      activeFrame.evaluate((arg: { selectors: string[]; requiresExplicitRejectLabel: boolean }) => {
-        const roots: Array<Document | ShadowRoot> = [document];
-        const ucRoot = document.querySelector("#usercentrics-root");
-        if (ucRoot && ucRoot.shadowRoot) roots.push(ucRoot.shadowRoot);
-        const queryAllRoots = (selector: string): Element[] => {
-          const found: Element[] = [];
-          for (const root of roots) {
-            try {
-              found.push(...Array.from(root.querySelectorAll(selector)));
-            } catch {}
-          }
-          return found;
-        };
-        const isVisible = (el: Element | null): el is HTMLElement => {
-          if (!el || !(el instanceof HTMLElement)) return false;
-          const r = el.getBoundingClientRect();
-          return r.width >= 10 && r.height >= 10 && window.getComputedStyle(el).display !== "none";
-        };
-        const buttonLabel = (el: HTMLElement): string =>
-          (el.innerText || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
-        const NON_REJECT_LABEL_RE =
-          /^(more options|options|settings|manage|manage options|manage preferences|manage cookies|customize|preferences|save|save\s*&\s*exit|save and exit|save preferences|save settings|save choices|confirm|confirm my choices|confirm choices|accept|accept all|agree|allow all)$/i;
-        const EXPLICIT_REJECT =
-          /^(reject all|refuse all|decline all|deny all|disagree|disagree to all|reject non-essential|necessary only|essential only)$/i;
-        let visibleSecondLayerMatches = 0;
-        for (const sel of arg.selectors) {
-          for (const el of queryAllRoots(sel)) {
-            if (!isVisible(el)) continue;
-            visibleSecondLayerMatches += 1;
-            const text = buttonLabel(el);
-            if (text && NON_REJECT_LABEL_RE.test(text)) continue;
-            if ((arg.requiresExplicitRejectLabel || visibleSecondLayerMatches > 1) && (!text || !EXPLICIT_REJECT.test(text))) continue;
-            el.click();
-            return {
-              clicked: true,
-              selector: sel as string | undefined,
-              matchedText: (text || undefined) as string | undefined
-            };
-          }
-        }
-        for (const btn of queryAllRoots("button").slice(0, 150)) {
-          if (!isVisible(btn)) continue;
-          const text = buttonLabel(btn);
-          if (EXPLICIT_REJECT.test(text)) {
-            btn.click();
-            return {
-              clicked: true,
-              selector: undefined as string | undefined,
-              matchedText: text as string | undefined
-            };
-          }
-        }
-        return {
-          clicked: false,
-          selector: undefined as string | undefined,
-          matchedText: undefined as string | undefined
-        };
-      }, { selectors: inspect.secondLayerSelectors, requiresExplicitRejectLabel: inspect.requiresExplicitRejectLabel }),
-      4_000,
-      { clicked: false, selector: undefined, matchedText: undefined }
-    ).catch(() => ({ clicked: false, selector: undefined, matchedText: undefined }));
-
-    if (second.clicked) {
-      secondLayerRejectFound = true;
-      finalClicked = true;
-      clickedAtMs = (await sampleClickClockMs()) ?? undefined;
-      finalLayer = 2;
-      finalSelector = second.selector;
-      finalMatchedText = second.matchedText;
-    }
-  }
-
-  result.banner = buildConsentBannerFactsV3(inspect.metrics, {
-    ...(inspect.needsSecondLayer && mode === "reject-all" ? { secondLayerRejectFound } : {})
-  });
-  result.interaction = {
-    attempted: mode !== "observe",
-    clicked: finalClicked,
-    layer: finalLayer,
-    ...(clickedAtMs !== undefined ? { clickedAtMs } : {}),
-    ...(finalSelector ? { selector: finalSelector } : {}),
-    ...(finalMatchedText ? { matchedText: finalMatchedText } : {}),
-    ...(activeFrame !== page.mainFrame() && activeFrame.url() ? { frameUrl: activeFrame.url() } : {})
-  };
   return result;
 }
 

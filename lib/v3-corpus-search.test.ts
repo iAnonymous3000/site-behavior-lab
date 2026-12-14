@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeIndexedRowV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule } from "./v3-test-render";
-import { filterStaticCorpusSnapshotV3, type CorpusSnapshotFilterStateV3 } from "./v3/corpus-snapshot-client";
+import { filterStaticCorpusSnapshotV3, staticCorpusStatsV3, type CorpusSnapshotFilterStateV3 } from "./v3/corpus-snapshot-client";
+import type { CorpusOverviewStatsV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
 test("snapshot filters and order match the live corpus route over the same sites", async (t) => {
@@ -56,4 +57,81 @@ test("snapshot filters and order match the live corpus route over the same sites
   for (const sort of ["newest", "tracking-requests", "third-parties", "cookies"]) await check({ sort });
   await check({ entity: " google analytics ", parentOrg: "ALPHABET", q: "example" });
   await check({ parentOrg: "missing" });
+});
+
+test("partial visits retain observed analytics matches outside the complete-visit count", async (t) => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  t.after(close);
+  for (const [i, domain] of ["plain.example", "signal.example", "partial.example", "blocked.example"].entries()) {
+    const report = makeSyntheticReportV3({
+      reportId: `20261126-${String(i + 1).padStart(32, "0")}`,
+      canonicalDomain: domain, finalUrl: `https://${domain}/`
+    });
+    const arm = report.leadArm;
+    if (i > 0) arm.probes.network = { status: "partial", reason: "worker-requests-unobserved" };
+    if (i === 3) arm.loadOutcome = "bot-wall";
+    arm.beacons = i === 1 || i === 3 ? [{
+      platform: "Google Analytics", product: "GA4", format: "ga4",
+      endpointHost: `metrics.${domain}`, firstPartyEndpoint: true, serverSideTagging: true,
+      events: [], phases: ["passive-load"], scrollDepths: [], consentModeSignals: [],
+      identifierCategories: [], requests: 2, complete: true
+    }] : [];
+    await store.indexReport(report, { r2Key: report.reportId, visibility: "corpus" });
+  }
+  const live = await store.getCorpusOverviewStats();
+  assert.equal(live.derivedCountsCurrentSites, 1);
+  assert.equal(live.sitesWithServerSideTagging, 0);
+  assert.equal(live.partialNetworkSitesWithCurrentCounts, 2);
+  assert.equal(live.sitesWithFirstPartyAnalyticsOnPartialVisits, 1);
+  const { items } = await store.queryCorpus();
+  const previous = { ...live };
+  delete previous.partialNetworkSitesWithCurrentCounts;
+  delete previous.sitesWithFirstPartyAnalyticsOnPartialVisits;
+  const fromRows = staticCorpusStatsV3({ stats: Object.freeze(previous), items });
+  assert.deepEqual(fromRows, live);
+  assert.equal(staticCorpusStatsV3({ stats: previous, items: items.slice(1) }), previous);
+  assert.equal(staticCorpusStatsV3({ stats: previous, items: items.map(() => items[0]) }), previous);
+  const { buildCorpusSummaryCardsV3 } = loadTsxModule<{
+    buildCorpusSummaryCardsV3(stats: CorpusOverviewStatsV3): { label: string; value: string; sub: string }[];
+  }>("app/_components/v3/CorpusSummaryCardsV3.tsx");
+  const card = buildCorpusSummaryCardsV3(fromRows)[3];
+  assert.equal(card.label, "Sites with first-party analytics patterns");
+  assert.equal(card.value, "1");
+  assert.match(card.sub, /^0\/1 complete · 1\/2 partial · 1 excluded/);
+  assert.doesNotMatch(card.sub, /server-side|sGTM/i);
+  for (const inconsistent of [
+    { ...live, sitesWithFirstPartyAnalyticsOnPartialVisits: undefined },
+    { ...live, sitesWithFirstPartyAnalyticsOnPartialVisits: 3 },
+    { ...live, partialNetworkSitesWithCurrentCounts: 4 }
+  ]) assert.equal(buildCorpusSummaryCardsV3(inconsistent)[3].value, "Unknown");
+  const partialOnly = buildCorpusSummaryCardsV3({
+    ...live, measuredNetworkSites: 0, derivedCountsCurrentSites: 0, measuredCnameSites: 0
+  })[3];
+  assert.equal(partialOnly.value, "1");
+  assert.match(partialOnly.sub, /No complete visits counted · 1\/2 partial/);
+});
+
+test("typing coverage distinguishes incomplete tests from untested sites and unavailable history", () => {
+  const { buildCorpusSummaryCardsV3 } = loadTsxModule<{
+    buildCorpusSummaryCardsV3(stats: CorpusOverviewStatsV3): { value: string; sub: string }[];
+  }>("app/_components/v3/CorpusSummaryCardsV3.tsx");
+  const stats: CorpusOverviewStatsV3 = {
+    totalReports: 27, distinctSites: 27, knownNetworkStatusSites: 27, measuredNetworkSites: 20,
+    knownKeystrokeStatusSites: 27, sitesWithKeystrokeProbeExercised: 8, sitesWithKeystrokePartialCapture: 4,
+    derivedCountsCurrentSites: 20, medianThirdPartyDomains: 1, sitesWithKeystrokeLeaks: 0,
+    sitesWithCnameCloaks: 2, measuredCnameSites: 20, sitesWithServerSideTagging: 0,
+    sitesWithFingerprinting: 3, topEntities: [], topParentOrgs: []
+  };
+  const typing = buildCorpusSummaryCardsV3(stats)[2];
+  assert.equal(typing.value, "None seen");
+  assert.equal(typing.sub, "4 complete · 4 partial · 19 untested");
+  const old = buildCorpusSummaryCardsV3({ ...stats, knownKeystrokeStatusSites: 20 })[2];
+  assert.equal(old.sub, "4 complete · 4 partial · 12 untested · 7 unknown");
+  for (const unavailable of [undefined, 9, -1]) {
+    assert.equal(buildCorpusSummaryCardsV3({ ...stats, sitesWithKeystrokePartialCapture: unavailable })[2].value, "Unknown");
+  }
+  const unknownRow = makeIndexedRowV3({ networkProbeStatus: undefined, serverSideTaggingEndpoints: 2 });
+  const legacy = { ...stats, totalReports: 1, distinctSites: 1, knownNetworkStatusSites: undefined };
+  assert.equal(staticCorpusStatsV3({ stats: legacy, items: [unknownRow] }), legacy);
+  assert.equal(buildCorpusSummaryCardsV3(legacy)[3].value, "Unknown");
 });

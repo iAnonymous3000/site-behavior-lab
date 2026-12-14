@@ -267,12 +267,12 @@ test("corpus summary cards use the singular for one site in every count they pri
   // One site of two has an unknown status: measured branches.
   const measured = subs(base);
   assert.equal(measured[1], "Across 1/1 known-status sites (1 site with unknown capture status)");
-  assert.equal(measured[2], "Tested on 1/1 known-status sites (1 site without a current typing test result)");
+  assert.equal(measured[2], "1 complete · 0 partial · 0 untested · 1 unknown");
 
   // One site of two has an unknown status: nothing measured or tested yet.
-  const unmeasured = subs({ ...base, measuredNetworkSites: 0, sitesWithKeystrokeProbeExercised: 0 });
+  const unmeasured = subs({ ...base, measuredNetworkSites: 0, derivedCountsCurrentSites: 0, sitesWithKeystrokeProbeExercised: 0 });
   assert.equal(unmeasured[1], "0/1 complete among known-status sites (1 site with unknown capture status)");
-  assert.equal(unmeasured[2], "Tested on 0/1 known-status sites (1 site without a current typing test result)");
+  assert.equal(unmeasured[2], "0 complete · 0 partial · 1 untested · 1 unknown");
   assert.equal(unmeasured[3], "0/1 complete among known-status sites (1 site with unknown capture status)");
 
   // One indexed site, counted under current rules.
@@ -282,7 +282,7 @@ test("corpus summary cards use the singular for one site in every count they pri
   // Plurals stay plural.
   const plural = subs({ ...base, distinctSites: 3, totalReports: 3 });
   assert.equal(plural[1], "Across 1/1 known-status sites (2 sites with unknown capture status)");
-  assert.equal(plural[2], "Tested on 1/1 known-status sites (2 sites without a current typing test result)");
+  assert.equal(plural[2], "1 complete · 0 partial · 0 untested · 2 unknown");
   assert.equal(plural[3], "0 CNAME-cloaked · counted on 1 of 3 sites (complete visits under current rules)");
 });
 
@@ -989,13 +989,24 @@ test("a report from sbl-v3.1.0 to before sbl-v3.2.0 withholds its typing test on
       leaks: []
     });
     assert.equal(pub.leadArm.summary.keystrokeLeaksCount, 0);
-    assert.equal(pub.comparisons[0].keystrokeLeaksDelta, null);
+    // The historic consent choice lacks evidence of activation. Its other
+    // observations remain readable even though we suppress the whole pair.
+    assert.deepEqual(pub.comparisons, []);
     assert.equal(pub.leadArm.phases.some((p) => p.name === "active-input"), false, "the typing test phase status stays withheld");
     // Fingerprinting, the click and the label keep the sbl-v3.1.0 threshold.
     assert.equal(pub.leadArm.fingerprinting.length, 1, version);
     assert.deepEqual(pub.leadArm.probes.fingerprinting, stored.leadArm.probes.fingerprinting);
     assert.equal(pub.leadArm.summary.fingerprintKindsCount, 1);
-    assert.equal(pub.comparisons[0].fingerprintKindsDelta, 1);
+    const observe = structuredClone(withComparison);
+    for (const arm of [observe.leadArm, ...observe.comparisonArms]) {
+      arm.conditions.consentMode = "observe";
+      arm.consent = makeSyntheticReportV3().leadArm.consent;
+      delete arm.gpcPageReadback;
+    }
+    observe.comparisonArms[0].network[0].requestHeaders.secGpc = "1";
+    const [delta] = toPublicScanReportV3(observe).comparisons;
+    assert.equal(delta.keystrokeLeaksDelta, null);
+    assert.equal(delta.fingerprintKindsDelta, 1);
     assert.equal(pub.leadArm.consent.interaction.clicked, true);
     assert.equal(pub.leadArm.label, stored.leadArm.label);
     const notices = pub.highlights.filter((h) => h.id === "older-scanner-withheld");
