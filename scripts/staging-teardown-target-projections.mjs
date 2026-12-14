@@ -734,9 +734,84 @@ function hasExactFields(value, fields) {
     fields.every((field) => Object.hasOwn(value, field));
 }
 
+// A two-build comparison leaves one completed image rollout and one detached
+// object. The reader has already rejected live instances and object attachments.
+// Keep both histories in the seal and require their exact pair on every read.
+function requireCompletedScannerComparison(application, placement, rollouts, objects, label) {
+  if (rollouts.length === 0 && objects.length === 0) return;
+  const [rollout] = rollouts;
+  const [object] = objects;
+  requireValue(
+    rollouts.length === 1 && objects.length === 1 && application.version === 2 &&
+      hasExactFields(object, ["id", "assignedAt", "name"]) &&
+      typeof object.id === "string" && PROVIDER_ID.test(object.id) &&
+      typeof object.name === "string" && object.name.length > 0 &&
+      hasExactFields(rollout, [
+        "id", "created_at", "last_updated_at", "description", "status", "health",
+        "kind", "strategy", "current_configuration", "target_configuration",
+        "current_version", "target_version", "steps", "progress"
+      ]) &&
+      rollout.kind === "full_auto" && rollout.strategy === "rolling" &&
+      rollout.status === "completed" && rollout.current_version === 1 &&
+      rollout.target_version === application.version,
+    `${label} idle scanner requires a single completed comparison and detached object`
+  );
+  const before = rollout.current_configuration;
+  const after = rollout.target_configuration;
+  const digest = /@sha256:[0-9a-f]{64}$/;
+  requireValue(
+    typeof before?.image === "string" && typeof after?.image === "string" &&
+      digest.test(before.image) && digest.test(after.image) &&
+      before.image !== after.image && after.image === application.configuration?.image &&
+      before.image.replace(digest, "") === after.image.replace(digest, "") &&
+      stagingTeardownProjectionSha256({ ...before, image: after.image }) ===
+        stagingTeardownProjectionSha256(after),
+    `${label} idle scanner requires an image-only rollout to the deployed image`
+  );
+  const step = rollout.steps?.[0];
+  const progress = rollout.progress;
+  const distribution = progress?.version_distribution;
+  requireValue(
+    Array.isArray(rollout.steps) && rollout.steps.length === 1 &&
+      isRecord(step) && hasExactFields(step, ["id", "status", "step_size", "description", "started_at", "completed_at",
+        ...(Object.hasOwn(step, "reason") ? ["reason"] : [])]) &&
+      step.id === 1 && step.status === "completed" &&
+      hasExactFields(step.step_size, ["percentage"]) && step.step_size.percentage === 100 &&
+      hasExactFields(progress, ["total_steps", "current_step", "updated_instances",
+        "total_instances", "version_distribution"]) &&
+      hasExactFields(distribution, ["target_version_instances", "current_version_instances",
+        "target_version_percentage"]) &&
+      progress.total_steps === 1 && progress.current_step === 1 &&
+      progress.updated_instances === 1 && progress.total_instances === 1 &&
+      distribution.target_version_instances === 1 && distribution.current_version_instances === 0 &&
+      distribution.target_version_percentage === 100,
+    `${label} idle scanner rollout must have completed its single step`
+  );
+  // Rollout counters can lag the live application during drain. Require
+  // agreement with the independently checked idle health, including errors.
+  requireValue(
+    stagingTeardownProjectionSha256(rollout.health) ===
+      stagingTeardownProjectionSha256(application.health),
+    `${label} idle scanner rollout health must match the drained application`
+  );
+  const timeline = [application.created_at, rollout.created_at, step.started_at, step.completed_at,
+    placement.last_update];
+  stagingTeardownProviderTimestamp(object.assignedAt, `${label} idle scanner assignment`);
+  for (const value of timeline) stagingTeardownProviderTimestamp(value, `${label} idle scanner rollout`);
+  requireValue(
+    timeline.every((time, i) => i === 0 || Temporal.Instant.compare(timeline[i - 1], time) <= 0) &&
+      Temporal.Instant.compare(object.assignedAt, application.created_at) >= 0 &&
+      Temporal.Instant.compare(object.assignedAt, placement.last_update) <= 0 &&
+      Temporal.Instant.compare(rollout.last_updated_at, rollout.created_at) >= 0 &&
+      Temporal.Instant.compare(rollout.last_updated_at, placement.last_update) <= 0,
+    `${label} idle scanner history must precede the stopped placement`
+  );
+}
+
 // An idle scanner can retain a healthy host after the container has stopped.
-// Admit this shape only with one matching deployment and explicit empty
-// inventories. Never rewrite the host, counters or timestamps before sealing.
+// Admit this shape only with one matching deployment and explicit
+// instance and rollout inventories. Never rewrite the host, counters or
+// timestamps before sealing.
 function requireIdleScanner(application, deployments, rollouts, inactiveDurableObjects, label) {
   requireValue(
     hasExactFields(application, [
@@ -752,10 +827,9 @@ function requireIdleScanner(application, deployments, rollouts, inactiveDurableO
     `${label} is not the reviewed idle scanner application`
   );
   requireValue(
-    Array.isArray(rollouts) && rollouts.length === 0 &&
-      Array.isArray(inactiveDurableObjects) && inactiveDurableObjects.length === 0 &&
+    Array.isArray(rollouts) && Array.isArray(inactiveDurableObjects) &&
       Array.isArray(deployments) && deployments.length === 1,
-    `${label} idle scanner requires one deployment, no rollouts and an empty instance inventory`
+    `${label} idle scanner requires one deployment and complete inventories`
   );
   const [deployment] = deployments;
   requireValue(
@@ -784,6 +858,7 @@ function requireIdleScanner(application, deployments, rollouts, inactiveDurableO
   boundedStagingTeardownProviderText(placement.status.host, 256, `${label} placement host`);
   stagingTeardownProviderTimestamp(placement.created_at, `${label} placement creation`);
   stagingTeardownProviderTimestamp(placement.last_update, `${label} placement last_update`);
+  requireCompletedScannerComparison(application, placement, rollouts, inactiveDurableObjects, label);
   const cutoff = Temporal.Instant.fromEpochMilliseconds(Date.now() - 15 * 60_000);
   let drained;
   try {

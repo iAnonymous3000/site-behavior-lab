@@ -5226,8 +5226,7 @@ function idleScannerFixture(index = 0) {
   return { target, provider, container, app, deployment, deployments, placement, rollouts, instances, seal };
 }
 
-test("idle scanner cleanup binds the stopped placement and repeats the complete drain check before each deletion", async () => {
-  const { target, provider, container, app } = idleScannerFixture();
+async function verifyIdleScannerCleanup({ target, provider, container, app }) {
   const { captured } = await captureFixtureTarget(target, provider);
   assert.deepEqual(captured.manifest, target);
   assert.ok(provider.calls.every(({ method }) => method === "GET"));
@@ -5256,6 +5255,149 @@ test("idle scanner cleanup binds the stopped placement and repeats the complete 
       assert.equal(checks.filter((entry) => entry === path).length, start === 0 ? 3 : 1, path);
     }
     start = end + 1;
+  }
+}
+
+test("idle scanner cleanup binds the stopped placement and repeats the complete drain check before each deletion", async () => {
+  await verifyIdleScannerCleanup(idleScannerFixture());
+});
+
+function retainedScannerHistoryFixture() {
+  const fixture = idleScannerFixture();
+  const { app, deployment, rollouts, instances } = fixture;
+  app.version = deployment.app_version = 2;
+  deployment.created_at = "2026-08-01T00:02:10.000Z";
+  const rollout = containerRolloutFixture({ id: "image-rollout", applicationId: app.id, index: 0 });
+  rollout.created_at = "2026-08-01T00:02:00.123456789Z";
+  rollout.last_updated_at = "2026-08-01T00:02:45.000Z";
+  rollout.target_version = 2;
+  rollout.target_configuration = structuredClone(app.configuration);
+  rollout.current_configuration = structuredClone(app.configuration);
+  rollout.current_configuration.image = app.configuration.image.replace(/@sha256:[0-9a-f]{64}$/, `@sha256:${"4".repeat(64)}`);
+  rollout.health = drainedApplicationHealth();
+  rollout.health.instances.healthy = 1;
+  const [step] = rollout.steps;
+  step.started_at = "2026-08-01T00:02:05.000Z";
+  step.completed_at = "2026-08-01T00:02:40.000Z";
+  rollout.progress = {
+    total_steps: 1, current_step: 1, updated_instances: 1, total_instances: 1,
+    version_distribution: {
+      target_version_instances: 1, current_version_instances: 0, target_version_percentage: 100
+    }
+  };
+  rollouts.push(rollout);
+  const row = {
+    id: "detached-object", name: "completed-comparison", assigned_at: "2026-08-01T00:03:30.000Z"
+  };
+  instances.durableObjects.push(row);
+  fixture.seal();
+  return { ...fixture, rollout, row, step };
+}
+
+test("idle scanner retained history seals one completed image rollout and detached object through both deletes", async () => {
+  const fixture = retainedScannerHistoryFixture();
+  const { container, row } = fixture;
+  assert.equal(container.inactiveDurableObjectsSha256, stagingTeardownProjectionSha256([
+    { id: row.id, name: row.name, assignedAt: row.assigned_at }
+  ]));
+  await verifyIdleScannerCleanup(fixture);
+});
+
+test("idle scanner retained history rejects incomplete, inconsistent or live state even if sealed", async () => {
+  const late = "2026-08-01T00:04:00.123456790Z";
+  for (const [fault, change] of [
+    ["no object", ({ instances }) => { instances.durableObjects.length = 0; }],
+    ["extra object", ({ instances, row }) => { instances.durableObjects.push({ ...row, id: "another" }); }],
+    ["missing name", ({ row }) => { delete row.name; }],
+    ["empty name", ({ row }) => { row.name = ""; }],
+    ["assignment predates application", ({ row }) => { row.assigned_at = "2026-07-31T23:59:59Z"; }],
+    ["late assignment", ({ row }) => { row.assigned_at = late; }],
+    ["attached deployment", ({ row, deployment }) => { row.deployment_id = deployment.id; }],
+    ["attached placement", ({ row, placement }) => { row.placement_id = placement.id; }],
+    ["live instance", ({ instances }) => { instances.instances.push({ id: "running" }); }],
+    ["live assignment", ({ app }) => { app.health.instances.assigned = 1; }],
+    ["ready", ({ placement }) => { placement.status.ready = true; }],
+    ["connected", ({ placement }) => { placement.status.durable_object = "connected"; }],
+    ["running", ({ placement }) => { placement.status.container_status = "running"; }],
+    ["no rollout", ({ rollouts }) => { rollouts.length = 0; }],
+    ["extra rollout", ({ rollouts, rollout }) => { rollouts.push({ ...rollout, id: "another" }); }],
+    ["unknown rollout field", ({ rollout }) => { rollout.pending = true; }],
+    ["manual", ({ rollout }) => { rollout.kind = "full_manual"; }],
+    ["strategy", ({ rollout }) => { rollout.strategy = "other"; }],
+    ["reverted", ({ rollout }) => { rollout.status = "reverted"; }],
+    ["in progress", ({ rollout }) => { rollout.status = "progressing"; }],
+    ["prior version", ({ rollout }) => { rollout.current_version = 0; }],
+    ["target version", ({ rollout }) => { rollout.target_version = 3; }],
+    ["later history", ({ app, deployment, rollout }) => {
+      app.version = deployment.app_version = rollout.target_version = 3;
+    }],
+    ["unchanged digest", ({ rollout }) => { rollout.current_configuration.image = rollout.target_configuration.image; }],
+    ["unsealed reference", ({ rollout }) => { rollout.current_configuration.image = "registry.test/image:latest"; }],
+    ["different registry", ({ rollout }) => {
+      rollout.current_configuration.image = rollout.current_configuration.image.replace("registry", "other");
+    }],
+    ["wrong target", ({ rollout }) => {
+      rollout.target_configuration.image = rollout.target_configuration.image.replace(/3{64}$/, "5".repeat(64));
+    }],
+    ["non-image change", ({ rollout }) => { rollout.current_configuration.instance_type = "other"; }],
+    ["historical error", ({ rollout }) => { rollout.health.errors.push({ code: "failed" }); }],
+    ...Object.keys(drainedApplicationHealth().instances).map((field) =>
+      [`historical ${field}`, ({ rollout }) => { rollout.health.instances[field] = field === "healthy" ? 0 : 1; }]),
+    ["unreviewed step", ({ step }) => { step.extra = true; }],
+    ["unreviewed step size", ({ step }) => { step.step_size.pending = 1; }],
+    ["unreviewed progress", ({ rollout }) => { rollout.progress.next = 1; }],
+    ["unreviewed version", ({ rollout }) => { rollout.progress.version_distribution.other = 1; }],
+    ["update predates rollout", ({ rollout }) => { rollout.last_updated_at = "2026-08-01T00:01:00Z"; }],
+    ["second step", ({ rollout, step }) => { rollout.steps.push({ ...step, id: 2 }); }],
+    ["step status", ({ step }) => { step.status = "pending"; }],
+    ["step percentage", ({ step }) => { step.step_size.percentage = 50; }],
+    ["missing step start", ({ step }) => { delete step.started_at; }],
+    ["step before rollout", ({ step }) => { step.started_at = "2026-08-01T00:02:00.123456788Z"; }],
+    ["reversed step", ({ step }) => { step.completed_at = "2026-08-01T00:02:04Z"; }],
+    ["late step", ({ step }) => { step.completed_at = late; }],
+    ["late update", ({ rollout }) => { rollout.last_updated_at = late; }],
+    ...["total_steps", "current_step", "updated_instances", "total_instances"].map((field) =>
+      [field, ({ rollout }) => { rollout.progress[field] = 2; }]),
+    ...["target_version_instances", "current_version_instances", "target_version_percentage"].map((field) =>
+      [field, ({ rollout }) => { rollout.progress.version_distribution[field] = 2; }])
+  ]) {
+    const fixture = retainedScannerHistoryFixture();
+    const { target, provider, container } = fixture;
+    change(fixture);
+    fixture.seal();
+    const refusal = /container|placement|deployment|durable object|instance|idle|application|rollout/i;
+    await assert.rejects(captureFixtureTarget(target, provider), refusal, fault);
+    await assert.rejects(cloudflareFixtureAdapter(target, provider)
+      .observe(container.logicalName, { phase: "before" }), refusal, fault);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
+  }
+});
+
+test("idle scanner retained history refuses drift or resumed work before and after Worker deletion", async () => {
+  for (const [fault, change] of [
+    ["rollout changed", ({ rollout }) => { rollout.description = "changed"; }],
+    ["assignment changed", ({ row }) => { row.assigned_at = "2026-08-01T00:03:30.000000001Z"; }],
+    ["object changed", ({ row }) => { row.id = "replacement-object"; }],
+    ["object reattached", ({ row, placement }) => { row.placement_id = placement.id; }],
+    ["history disappeared", ({ rollouts, instances }) => { rollouts.length = instances.durableObjects.length = 0; }],
+    ["resumed", ({ instances }) => { instances.instances.push({ id: "running" }); }]
+  ]) {
+    for (const afterWorker of [false, true]) {
+      const fixture = retainedScannerHistoryFixture();
+      const { target, provider, container } = fixture;
+      const worker = target.cloudflare.workers[0];
+      const adapter = cloudflareFixtureAdapter(target, provider);
+      const workerBefore = await adapter.observe(worker.logicalName, { phase: "before" });
+      const appBefore = await adapter.observe(container.logicalName, { phase: "before" });
+      provider.state.classicWorkerRoutes = [];
+      if (afterWorker) await adapter.remove(worker.logicalName, workerBefore.externalIds);
+      change(fixture);
+      const { logicalName } = afterWorker ? container : worker;
+      const { externalIds } = afterWorker ? appBefore : workerBefore;
+      await assert.rejects(adapter.remove(logicalName, externalIds),
+        /changed after review|placement|quiescent|drain|idle/i, `${logicalName}: ${fault}`);
+      assert.equal(provider.calls.filter(({ method }) => method !== "GET").length, afterWorker ? 1 : 0, fault);
+    }
   }
 });
 

@@ -1810,8 +1810,8 @@ export async function listStagingContainerApplications({ client, accountId, rawN
 }
 
 // The retained idle placement requires a complete application, a single
-// deployment and no rollouts. A continuation on any of these reads makes
-// that conclusion unsafe. The instances endpoint has its own page ledger.
+// deployment and complete rollout history. A continuation makes that
+// conclusion unsafe. The instances endpoint has its own page ledger.
 export function stagingContainerResult(response, label, application = response.value?.result) {
   const result = responseResult(response, label);
   if (application?.instances === 1) {
@@ -1865,8 +1865,8 @@ export async function listStagingInactiveContainerObjects({ client, accountId, t
     );
     if (application?.instances === 1) {
       requireValue(
-        Array.isArray(result.durable_objects) && result.durable_objects.length === 0,
-        `${logicalName} idle scanner requires an explicit empty Durable Object inventory`
+        Array.isArray(result.durable_objects) && result.durable_objects.length <= 1,
+        `${logicalName} idle scanner requires an explicit inventory of at most one detached Durable Object`
       );
     }
     const durableObjects = Object.hasOwn(result, "durable_objects")

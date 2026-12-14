@@ -1004,8 +1004,15 @@ following before any removal and again before deleting the Worker or application
   or readiness fields and a last update more than 15 minutes ago. The host
   is the only healthy slot. Every other health counter is zero, including
   active and assigned. There are no errors.
-- The rollout, instance and Durable Object lists are explicitly empty.
-  Every original projection remains sealed. A change in any of their
+- The live instance list must be explicitly empty. Require explicit empty
+  rollout and Durable Object lists unless the scanner completed the two
+  builds of a comparison. In that case, accept only one completed automatic
+  rollout from version 1 to 2 and one detached Durable Object with neither
+  a deployment ID nor a placement ID. Verify the previous and target image
+  digests against the two activation records. Require an image-only change,
+  one completed 100% step, and no later activity. Require the rollout and
+  application health counters to agree, including zero assignments.
+- Every original projection remains sealed. A change in any of their
   digests blocks deletion. The watch application cannot use this rule.
 
 Zero live scanner instances alone cannot prove that staging has drained. Record
