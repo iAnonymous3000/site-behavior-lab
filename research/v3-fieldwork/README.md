@@ -1,8 +1,9 @@
 # Planning a v3 measurement study
 
-**No field study has been registered or collected here.** This offline check
-asks how many published baseline visits contain the observations a study
-would need. It reads only the local v3 examples. The earlier
+**No field study has been registered or collected here.** The coverage check
+reads the local v3 examples. A separate offline ledger measures variation
+across three visits supplied by the operator. The [pilot proposal](PILOT.md)
+describes how to test repeatability and detector validation separately. The earlier
 [repeatability design](../repeatability-2/PREREGISTRATION.md) specifies a
 different instrument. Its assumptions and thresholds do not transfer to v3.
 
@@ -88,6 +89,27 @@ returned slots and family lists even when the command exits successfully.
 The [fixture tests](../../lib/v3-fieldwork.test.ts) exercise these outcomes.
 This format cannot prove when the plan was chosen or whether a browser
 started fresh. It produces no acceptance verdict.
+
+### Read the network measurements
+
+`networkEligibleSites` counts sites with three usable visits and three
+comparable network pairs. Each site retains its slots and exclusion reasons.
+An excluded site has `network.metrics` set to `null`, even if two visits
+would have been comparable on their own.
+
+For an eligible site, `visits` gives total requests, third-party requests
+and distinct third-party domains by slot. Each `ranges` value is the maximum
+minus the minimum. The [scanner's counting rules](../../lib/v3/scanner/summary.ts)
+include prior third-party redirect contacts and exclude blocked final hops
+and service-worker responses.
+
+In `pairs`, `added` and `removed` count registrable domains that changed
+between the earlier and later slots. Jaccard similarity is the size of the
+intersection divided by the size of the union. Two complete empty sets
+score 1 with `bothEmpty: true`. One empty set against a nonempty set scores
+0. A visit with no request records cannot qualify. `minimumJaccard` is the
+lowest of the three pair scores. Equal counts can hide complete turnover.
+The output omits domain names.
 
 ## Decisions before collecting new evidence
 

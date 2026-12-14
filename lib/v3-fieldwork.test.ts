@@ -5,6 +5,7 @@ import { auditAttemptLedger } from "../research/v3-fieldwork/attempt-ledger";
 import { auditV3Coverage, visitIdentity } from "../research/v3-fieldwork/coverage";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { storedReportV3Digest } from "./v3/redaction";
+import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import type { ScanReportV3 } from "./v3/schema";
 
 function visit(index: number) {
@@ -134,10 +135,10 @@ function trial(index: number) {
   return report;
 }
 
-function rehearsal(visits: ScanReportV3[]) {
+function rehearsal(visits: ScanReportV3[], targets = ["https://shop.example/"]) {
   const { reports, files } = bundle(visits);
   const plan = Buffer.from(JSON.stringify({
-    targets: ["https://shop.example/"], producerAndConditionsSha256: visitIdentity(trial(1))
+    targets, producerAndConditionsSha256: visitIdentity(trial(1))
   }));
   const planSha256 = createHash("sha256").update(plan).digest("hex");
   const rows = reports.map(({ reportId, sha256 }, index) => ({ slot: index + 1, reportId, sha256 }));
@@ -153,6 +154,9 @@ test("A/A rehearsal retains missing slots and explicit failures with the planned
   assert.deepEqual(audit.sites[0].attempts.map(row => row.status), ["recorded", "missing", "refused"]);
   assert.equal(audit.sites[0].reason, "incomplete");
   assert.deepEqual(audit.sites[0].comparable, []);
+  assert.deepEqual(audit.sites[0].network, {
+    eligible: false, reasons: ["incomplete", "missing", "refused"], metrics: null
+  });
   assert.equal(run([]).missing, 3);
   assert.throws(() => run([{ slot: 2, failure: "freeform" }]), /failure code/);
 });
@@ -165,15 +169,89 @@ test("A/A rehearsal requires matching conditions and complete evidence in all th
   const partial = run();
   assert.deepEqual(partial.attempts[2].excluded, [{ family: "keystrokes", missing: ["keystrokes"] }]);
   assert.ok(partial.comparable.includes("network") && !partial.comparable.includes("keystrokes"));
+  assert.equal(partial.network.metrics?.pairs.length, 3);
   last.leadArm.conditions.device = "mobile";
   const changed = run();
   assert.equal(changed.attempts[2].status, "producer-or-conditions-changed");
   assert.deepEqual(changed.comparable, []);
+  assert.equal(changed.network.metrics, null);
   last.leadArm.conditions.device = "desktop";
   last.finalUrl = last.leadArm.finalUrl = "https://shop.example/other";
   assert.equal(run().reason, "destination-changed");
+  assert.deepEqual(run().network, { eligible: false, reasons: ["destination-changed"], metrics: null });
   last.targetUrl = last.finalUrl;
   assert.equal(run().attempts[2].status, "target-changed");
+});
+
+function contacts(index: number, ...domains: string[]) {
+  const report = trial(index);
+  const arm = report.leadArm;
+  const [document, request] = arm.network;
+  arm.network = [document, ...domains.map((domain, i) => ({
+    ...request, id: i + 2, url: "https://" + domain + "/", domain, registrableDomain: domain, entity: null
+  }))];
+  arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
+  return report;
+}
+
+test("A/A measures every pair in slot order, even when equal counts conceal vendor changes", () => {
+  const visits = [contacts(1, "a.example", "b.example"), contacts(2, "a.example", "c.example"),
+    contacts(3, "a.example", "a.example")];
+  const { rows, run } = rehearsal(visits, ["https://other.example/", "https://shop.example/"]);
+  const audit = run([{ slot: 1, failure: "timeout" }, ...rows.map(row => ({ ...row, slot: row.slot + 3 }))]);
+  assert.equal(audit.planned, 6);
+  assert.equal(audit.networkEligibleSites, 1);
+  assert.equal(audit.sites[0].network.metrics, null);
+  const network = audit.sites[1].network;
+  assert.equal(network.eligible, true);
+  assert.deepEqual(network.reasons, []);
+  assert.deepEqual(network.metrics, {
+    visits: [
+      { slot: 4, totalRequests: 3, thirdPartyRequests: 2, thirdPartyDomains: 2 },
+      { slot: 5, totalRequests: 3, thirdPartyRequests: 2, thirdPartyDomains: 2 },
+      { slot: 6, totalRequests: 3, thirdPartyRequests: 2, thirdPartyDomains: 1 }
+    ],
+    ranges: { totalRequests: 0, thirdPartyRequests: 0, thirdPartyDomains: 1 },
+    pairs: [
+      { fromSlot: 4, toSlot: 5, common: 1, added: 1, removed: 1, union: 3, bothEmpty: false, jaccard: 1 / 3 },
+      { fromSlot: 4, toSlot: 6, common: 1, added: 0, removed: 1, union: 2, bothEmpty: false, jaccard: 0.5 },
+      { fromSlot: 5, toSlot: 6, common: 1, added: 0, removed: 1, union: 2, bothEmpty: false, jaccard: 0.5 }
+    ],
+    minimumJaccard: 1 / 3
+  });
+  assert.doesNotMatch(JSON.stringify(audit), /a\.example/);
+});
+
+test("A/A counts prior redirect contacts, ignoring blocked final hops and service worker responses", () => {
+  const redirected = contacts(2, "blocked.example", "cached.example");
+  const arm = redirected.leadArm;
+  arm.network[1].redirectChain = ["https://one.vendor.example/", "https://two.vendor.example/"];
+  arm.network[1].shields = { ...arm.network[1].shields, blocked: true };
+  arm.network[2].fromServiceWorker = true;
+  arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: redirected.canonicalDomain });
+  const metrics = rehearsal([contacts(1, "vendor.example"), redirected, contacts(3)]).run().sites[0].network.metrics!;
+  assert.deepEqual(metrics.ranges, { totalRequests: 1, thirdPartyRequests: 1, thirdPartyDomains: 1 });
+  assert.deepEqual(metrics.pairs.map(pair => pair.jaccard), [1, 0, 0]);
+  assert.equal(metrics.minimumJaccard, 0);
+});
+
+test("A/A flags both-empty agreement and withholds all pairs when any visit lacks evidence", () => {
+  const last = contacts(3);
+  const run = () => rehearsal([contacts(1), contacts(2), last]).run();
+  const complete = run();
+  assert.equal(complete.networkEligibleSites, 1);
+  assert.ok(complete.sites[0].network.metrics?.pairs.every(pair => pair.bothEmpty && pair.jaccard === 1));
+  last.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 2 };
+  const capped = run();
+  assert.equal(capped.networkEligibleSites, 0);
+  assert.ok(capped.sites[0].network.reasons.includes("network"));
+  assert.equal(capped.sites[0].network.metrics, null);
+  assert.equal(capped.reports, 3);
+  last.leadArm.probes.network = { status: "complete" };
+  last.leadArm.network = [];
+  last.leadArm.summary = buildArmSummaryV3(last.leadArm);
+  assert.ok(run().sites[0].network.reasons.includes("no-requests"));
+  assert.equal(run().sites[0].network.metrics, null);
 });
 
 test("A/A rehearsal binds plan and report bytes, slot order, observation order and unique IDs", () => {

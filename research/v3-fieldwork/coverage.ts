@@ -107,10 +107,14 @@ export function candidateTriplet(group: ScanReportV3[]) {
       report.targetUrl === group[0].targetUrl && report.finalUrl === group[0].finalUrl);
 }
 
-export function compareTriplet(group: ScanReportV3[]) {
+export function visitPairs<T>(group: T[]) {
   return group.flatMap((visit, index) =>
-    group.slice(0, index).map(previous => evaluateDiffComparabilityV3(previous, visit))
+    group.slice(0, index).map(previous => [previous, visit] as const)
   );
+}
+
+export function compareTriplet(group: ScanReportV3[]) {
+  return visitPairs(group).map(([previous, visit]) => evaluateDiffComparabilityV3(previous, visit));
 }
 
 export function auditV3Coverage(manifest: Buffer, read: (file: string) => Buffer) {

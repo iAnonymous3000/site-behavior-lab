@@ -6,8 +6,9 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { partyKey } from "../../lib/domain-utils";
 import { SERVER_STORED_REPORT_JSON_MAX_BYTES, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES } from "../../lib/report-resource-limits";
+import { extractThirdPartyRedirectHopsV3 } from "../../lib/v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "../../lib/v3/schema";
-import { candidateTriplet, checkBaseline, compareTriplet, families, gaps, parse, sha256, visitIdentity } from "./coverage";
+import { candidateTriplet, checkBaseline, compareTriplet, families, gaps, parse, sha256, visitIdentity, visitPairs } from "./coverage";
 
 function exact(value: unknown, ...keys: string[]): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value) &&
@@ -27,6 +28,51 @@ function targetsOf(value: unknown): string[] {
     sites.add(site);
   }
   return value;
+}
+
+// checkBaseline already recomputed the counts. Recover just the set membership
+// here, including contacted redirect hops even when the last hop was blocked.
+function contactedDomains(report: ScanReportV3) {
+  const domains = new Set<string>();
+  for (const request of report.leadArm.network) {
+    if (request.fromServiceWorker) continue;
+    for (const hop of extractThirdPartyRedirectHopsV3(request, report.canonicalDomain)) {
+      domains.add(hop.registrableDomain);
+    }
+    if (request.thirdParty && !request.shields.blocked) domains.add(request.registrableDomain);
+  }
+  if (domains.has("") || domains.size !== report.leadArm.summary.thirdPartyDomains) {
+    throw new Error("Contacted domains disagree with the baseline summary");
+  }
+  return domains;
+}
+
+function measureNetwork(group: ScanReportV3[], firstSlot: number) {
+  const visits = group.map(({ leadArm: { summary } }, i) => ({
+    slot: firstSlot + i, totalRequests: summary.totalRequests,
+    thirdPartyRequests: summary.thirdPartyRequests, thirdPartyDomains: summary.thirdPartyDomains
+  }));
+  const range = (key: "totalRequests" | "thirdPartyRequests" | "thirdPartyDomains") => {
+    const values = visits.map(visit => visit[key]);
+    return Math.max(...values) - Math.min(...values);
+  };
+  const sets = group.map((report, i) => ({ slot: firstSlot + i, domains: contactedDomains(report) }));
+  const pairs = visitPairs(sets).map(([before, after]) => {
+    const common = before.domains.intersection(after.domains).size;
+    const added = after.domains.size - common, removed = before.domains.size - common;
+    const union = common + added + removed;
+    return {
+      fromSlot: before.slot, toSlot: after.slot, common, added, removed, union,
+      bothEmpty: union === 0, jaccard: union === 0 ? 1 : common / union
+    };
+  });
+  return {
+    visits, pairs, minimumJaccard: Math.min(...pairs.map(pair => pair.jaccard)),
+    ranges: {
+      totalRequests: range("totalRequests"), thirdPartyRequests: range("thirdPartyRequests"),
+      thirdPartyDomains: range("thirdPartyDomains")
+    }
+  };
 }
 
 export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read: (file: string) => Buffer) {
@@ -96,12 +142,22 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
     const comparable = families.filter(family => !reason &&
       attempts.every(row => !row.excluded?.some(item => item.family === family)) &&
       pairs.every(pair => pair.families[family].status === "comparable"));
-    return { firstSlot: index * 3 + 1, attempts, reason, comparable };
+    const firstSlot = index * 3 + 1;
+    const eligible = comparable.includes("network");
+    const reasons = [...new Set([
+      ...(reason ? [reason] : []),
+      ...attempts.flatMap(row => row.status === "recorded"
+        ? row.excluded?.find(item => item.family === "network")?.missing ?? [] : [row.status]),
+      ...pairs.flatMap(pair => pair.families.network.reasons)
+    ])];
+    const network = { eligible, reasons, metrics: eligible ? measureNetwork(group, firstSlot) : null };
+    return { firstSlot, attempts, reason, comparable, network };
   });
   return {
     scope: "Offline checks only. No proof of freshness, preregistration, independent visits or repeatability.",
     planSha256: ledger.planSha256, ledgerSha256: sha256(ledgerBytes), planned,
-    missing: planned - slots.size, failed: slots.size - seen.size, reports: seen.size, sites
+    missing: planned - slots.size, failed: slots.size - seen.size, reports: seen.size,
+    networkEligibleSites: sites.filter(site => site.network.eligible).length, sites
   };
 }
 
