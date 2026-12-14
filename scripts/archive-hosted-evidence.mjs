@@ -777,18 +777,21 @@ export async function githubApi(
     requestLedger?.consume();
     return fetchImpl(url, init);
   };
+  // The authenticated artifact API returns a redirect. Only the signed
+  // download URL accepts the binary media type and it receives no token.
+  const artifactDownload = accept === "application/octet-stream";
   let response = await boundedFetch(`${API_ROOT}${endpoint}`, {
     redirect: "manual",
     signal: requestSignal(),
     headers: {
-      Accept: accept,
+      Accept: artifactDownload ? "application/vnd.github+json" : accept,
       Authorization: `Bearer ${token}`,
       "X-GitHub-Api-Version": API_VERSION,
       "User-Agent": "site-behavior-lab-hosted-evidence-archiver"
     }
   });
   if (response.status >= 300 && response.status < 400) {
-    if (accept !== "application/octet-stream") {
+    if (!artifactDownload) {
       await cancelBody(response);
       throw new Error(`GitHub API ${endpoint} returned an unexpected redirect`);
     }

@@ -164,9 +164,22 @@ test("a local staged SHA is evidence data and cannot replace a trusted Git captu
   writeFileSync(path.join(root, "offline.mjs"), `
     import {readFileSync} from "node:fs";
     const data = ${JSON.stringify(responses)};
-    globalThis.fetch = async (url) => {
-      const key = url.split("?")[0].replace("https://api.github.com/repos/${repository}/actions", "");
-      if (key === "/artifacts/29/zip") return new Response(readFileSync("artifact.zip"));
+    const download = "https://example.blob.core.windows.net/container/artifact.zip";
+    globalThis.fetch = async (url, init) => {
+      const headers = new Headers(init.headers);
+      if (init.redirect !== "manual") throw Error("expected manual redirects");
+      if (String(url) === download) {
+        if (headers.has("Authorization") || headers.get("Accept") !== "application/octet-stream") {
+          throw Error("unexpected headers on signed download");
+        }
+        return new Response(readFileSync("artifact.zip"));
+      }
+      const key = String(url).split("?")[0].replace("https://api.github.com/repos/${repository}/actions", "");
+      if (key === "/artifacts/29/zip") {
+        if (headers.get("Authorization") !== "Bearer fixture") throw Error("missing GitHub authorization");
+        if (headers.get("Accept") !== "application/vnd.github+json") return new Response(null, { status: 415 });
+        return Response.redirect(download, 302);
+      }
       if (!Object.hasOwn(data, key)) throw Error("unexpected URL: " + url);
       return Response.json(data[key]);
     };
