@@ -671,10 +671,16 @@ for (const outcome of ["recovery", "second disconnect", "caller cancellation"] a
         throw new Error(`disconnect during attempt ${browser.id}`);
       }
       const arm = makeSyntheticArmV3({ armId, conditions, label: options.label });
-      arm.network[0].url = `https://shop.example/attempt-${browser.id}/${armId}`;
+      // The same document loads in every arm. Tag a subrequest to check
+      // that the replacement attempt, and only that attempt, survived.
+      arm.network[1].url = `https://www.google-analytics.com/attempt-${browser.id}/${armId}`;
       if (conditions.consentMode === "accept-all") {
         arm.consent.mode = "accept-all";
-        arm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
+        arm.consent.interaction = { attempted: true, clicked: true, layer: 1, clickedAtMs: 1300 };
+        arm.consent.verification.consistency = "verified";
+        arm.consent.verification.tcf = {
+          present: true, gdprApplies: true, eventStatus: "useractioncomplete", state: "granted"
+        };
       }
       return { arm, sentinelsUsed: [] };
     });
@@ -692,10 +698,10 @@ for (const outcome of ["recovery", "second disconnect", "caller cancellation"] a
       const report = await scan;
       assert.equal(report.provenance.engineVersions.chromium, "159.0-mock-2");
       const arms = [report.leadArm, ...report.comparisonArms];
-      assert.deepEqual(arms.map((arm) => arm.network[0].url), [
-        "https://shop.example/attempt-2/baseline",
-        "https://shop.example/attempt-2/gpc-enabled",
-        "https://shop.example/attempt-2/consent-accept"
+      assert.deepEqual(arms.map((arm) => arm.network[1].url), [
+        "https://www.google-analytics.com/attempt-2/baseline",
+        "https://www.google-analytics.com/attempt-2/gpc-enabled",
+        "https://www.google-analytics.com/attempt-2/consent-accept"
       ]);
       assert.deepEqual(report.comparisons.map((delta) => delta.axis), ["gpc", "consent-accept"]);
     } else {
