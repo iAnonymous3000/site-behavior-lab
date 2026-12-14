@@ -961,8 +961,18 @@ page size of 50. It checks every rule across both possible pages per zone
 and rejects contradictory totals, incomplete pages, repeated IDs and
 unknown continuation fields. It checks each catch-all separately.
 
+The Worker version list can return a null error list on success and omit
+the total page count. Both readers check the item count and stable total
+across at most two ten-item pages. They reject unknown continuations.
+A fully qualified Durable Object reference must match the binding and
+the namespace ID. Its name must agree with both the attachment graph and
+the account namespace inventory.
+
 Only the sealed route on the approved zone may target the scanner during
-initial inventory. Before deleting it, the adapter repeats the inventory and checks
+initial inventory. Both the route list and direct read may include
+`request_limit_fail_open` only when its value is exactly `false`. The
+sealed route retains its ID, pattern and script. Before deleting it, the
+adapter repeats the inventory and checks
 the route by ID against the sealed pattern and script. It proves the route
 absent before deleting the exact DNS record. Any conflicting route or route
 still attached at Worker deletion blocks cleanup.

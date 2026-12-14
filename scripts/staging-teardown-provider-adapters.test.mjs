@@ -1934,12 +1934,11 @@ test("explicit malformed optional state and lossy wrappers refuse before mutatio
       }
     },
     {
-      name: "container-application-undocumented-updated-at",
+      name: "container-application-malformed-updated-at",
       resource: "container",
       mutate(target, state) {
         const container = target.cloudflare.containers[0];
-        state.containers.get(container.applicationId).updated_at =
-          "2026-08-01T00:00:00.000Z";
+        state.containers.get(container.applicationId).updated_at = "not-a-timestamp";
       }
     },
     {
@@ -2747,6 +2746,55 @@ test("an additional same-script Durable Object class is refused in the initial i
   }
 });
 
+test("the scanner's named Durable Object reference must agree with its binding, attachment graph and namespace inventory", async () => {
+  for (const [fault, mutate] of [
+    ["service", ([ref]) => { ref.service = "other-worker"; }],
+    ["environment", ([ref]) => { ref.environment = "preview"; }],
+    ["binding", ([ref]) => { ref.name = "OTHER"; }],
+    ["namespace id", ([ref]) => { ref.durable_object_namespace_id = "other-id"; }],
+    ["namespace name", ([ref]) => { ref.durable_object_namespace_name = "other-name"; }],
+    ["class alias", ([ref]) => { ref.durable_object_namespace_name = "ScannerContainer"; }],
+    ["missing id", ([ref]) => { delete ref.durable_object_namespace_id; }],
+    ["duplicate reference", (refs) => { refs.push({ ...refs[0] }); }],
+    ["attachment name", (_, edge) => { edge.namespace_name = "another-namespace"; }],
+    ["inventory name", (_, edge, namespace) => { namespace.name = "another-namespace"; }]
+  ]) {
+    const target = scannerOnlyTarget();
+    const provider = fixtureProvider(target, { compactComputePages: true });
+    const worker = target.cloudflare.workers[0];
+    const name = `${worker.scriptName}_${worker.durableObjectClassName}`;
+    const edge = provider.state.workerGraphs.get(worker.workerId).references.durable_objects[0];
+    const namespace = provider.state.durableObjects.get(worker.durableObjectNamespaceId);
+    edge.namespace_name = name;
+    namespace.name = name;
+    const refs = [{
+      service: worker.scriptName,
+      environment: "production",
+      name: worker.durableObjectBindingName,
+      durable_object_namespace_id: worker.durableObjectNamespaceId,
+      durable_object_namespace_name: name
+    }];
+    const adapter = cloudflareFixtureAdapter(target, {
+      async fetch(input, init) {
+        const response = await provider.fetch(input, init);
+        if (new URL(input).pathname !== `/client/v4/accounts/${ACCOUNT}/workers/scripts/${worker.scriptName}/references`) {
+          return response;
+        }
+        const body = await fixtureResponseJson(response);
+        body.result.durable_objects = refs;
+        return Response.json(body);
+      }
+    });
+    const before = await adapter.observe(worker.logicalName, { phase: "before" });
+    assert.equal(before.state, "present");
+    provider.state.classicWorkerRoutes = [];
+    mutate(refs, edge, namespace);
+    await assert.rejects(adapter.remove(worker.logicalName, before.externalIds),
+      /Durable Object|namespace|reference/i, fault);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
+  }
+});
+
 test("the Worker Beta graph refuses legacy Durable Object aliases without mutation", async () => {
   for (const alias of ["class_name", "namespace-id-alias"]) {
     const target = targetManifest();
@@ -2901,6 +2949,75 @@ test("Worker ingress inventory covers internal Zones, Email Routing, routes, and
     "Email Routing proof must use documented per-Zone bearer-token endpoints"
   );
   assert.equal(provider.calls.some((call) => call.method !== "GET"), false);
+});
+
+function scannerVersionInventory(count, changePage = () => {}) {
+  const target = scannerOnlyTarget();
+  const worker = target.cloudflare.workers[0];
+  const provider = fixtureProvider(target, { compactComputePages: true });
+  const versions = provider.state.workerVersions.get(worker.scriptName);
+  const deployments = provider.state.workerDeployments.get(worker.scriptName);
+  const identities = Array.from({ length: count }, (_, i) => ({
+    id: `version-${count - i}`, number: count - i
+  }));
+  provider.state.workerVersions.set(worker.scriptName, identities.map((identity) => ({
+    ...versions[0], ...identity
+  })));
+  worker.versionState = identities.map((identity) => ({ ...worker.versionState[0], ...identity }));
+  deployments.deployments[0].versions = [{ version_id: identities[0].id, percentage: 100 }];
+  worker.deploymentsSha256 = sha256Bytes(serializeCanonicalEvidence(deployments));
+  const pages = [];
+  const wrap = (fetch) => async (input, init) => {
+    const response = await fetch(input, init);
+    if (new URL(input).pathname !== `/client/v4/accounts/${ACCOUNT}/workers/scripts/${worker.scriptName}/versions`) {
+      return response;
+    }
+    const body = await fixtureResponseJson(response);
+    pages.push(body.result_info.page);
+    body.errors = null;
+    body.messages = [];
+    delete body.result_info.total_pages;
+    changePage(body);
+    return Response.json(body);
+  };
+  const capture = () => captureFixtureTarget(target, { captureFetch: wrap(provider.captureFetch) });
+  const adapter = cloudflareFixtureAdapter(target, { fetch: wrap(provider.fetch) });
+  const observe = () => adapter.observe(worker.logicalName, { phase: "before" });
+  return { target, provider, pages, capture, observe };
+}
+
+test("scanner version capture and hosted inventory derive pages from total_count with null errors", async () => {
+  for (const count of [1, 11]) {
+    const { target, provider, pages, capture, observe } = scannerVersionInventory(count);
+    assert.deepEqual((await capture()).captured.manifest, target);
+    assert.equal((await observe()).state, "present");
+    assert.deepEqual(pages, count === 1 ? [1, 1] : [1, 2, 1, 2]);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
+});
+
+test("scanner version capture and hosted inventory refuse errors, incomplete pages and ambiguous continuations", async () => {
+  for (const [fault, mutate] of [
+    ["provider failure", (body) => { body.success = false; }],
+    ["reported error", (body) => { body.errors = [{ code: 10003 }]; }],
+    ["missing total", (body) => { delete body.result_info.total_count; }],
+    ["wrong page count", (body) => { body.result_info.total_pages = 1; }],
+    ["changed total", (body) => { body.result_info.total_count++; }],
+    ["wrong item count", (body) => { body.result_info.count = 0; }],
+    ["missing item", (body) => { body.result.items.pop(); body.result_info.count = 0; }],
+    ["repeated version", (body) => { body.result.items[0].id = "version-11"; }],
+    ["unconsumed cursor", (body) => { body.result_info.cursor = "more"; }],
+    ["envelope continuation", (body) => { body.next_page_token = "more"; }],
+    ["items continuation", (body) => { body.result.cursor = "more"; }]
+  ]) {
+    const { provider, pages, capture, observe } = scannerVersionInventory(11, (body) => {
+      if (body.result_info.page === 2) mutate(body);
+    });
+    await assert.rejects(capture(), /Worker versions/i, fault);
+    await assert.rejects(observe(), /Worker versions/i, fault);
+    assert.deepEqual(pages, [1, 2, 1, 2], fault);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
+  }
 });
 
 test("the sealed Worker projection is compared again immediately before deletion", async () => {
@@ -4361,6 +4478,65 @@ test("scanner route and DNS recovery removes only the sealed components in order
   }
 });
 
+test("scanner route inventory and the immediate GET accept an omitted or explicitly false fail-open flag", async () => {
+  for (const fields of [{}, { request_limit_fail_open: false }]) {
+    const target = scannerOnlyTarget();
+    const dns = target.cloudflare.dns[0];
+    const provider = fixtureProvider(target, { compactComputePages: true });
+    Object.assign(provider.state.classicWorkerRoutes[0], fields);
+    const { captured } = await captureFixtureTarget(target, provider);
+    assert.deepEqual(captured.manifest, target);
+    const adapter = cloudflareFixtureAdapter(captured.manifest, provider);
+    const before = await adapter.observe(dns.logicalName, { phase: "before" });
+    await adapter.remove(dns.logicalName, before.externalIds);
+    const zone = `/client/v4/zones/${ZONE}`;
+    const routePath = `${zone}/workers/routes/${dns.workerRoute.id}`;
+    assert.deepEqual(provider.calls.filter(({ url }) => new URL(url).pathname === routePath)
+      .map(({ method }) => method), ["GET", "DELETE"]);
+    assert.deepEqual(provider.calls.filter(({ method }) => method !== "GET")
+      .map(({ url }) => new URL(url).pathname), [routePath, `${zone}/dns_records/${dns.dnsRecords[0].id}`]);
+    assert.equal((await adapter.observe(dns.logicalName, { phase: "after" })).state, "absent");
+  }
+});
+
+test("scanner route capture, recheck and immediate GET refuse unsafe or unknown route fields before deletion", async () => {
+  for (const fields of [
+    { request_limit_fail_open: true },
+    { request_limit_fail_open: null },
+    { request_limit_fail_open: "false" },
+    { request_limit_fail_open: 0 },
+    { request_limit_fail_open: false, priority: 1 }
+  ]) {
+    const target = scannerOnlyTarget();
+    const dns = target.cloudflare.dns[0];
+    const provider = fixtureProvider(target, { compactComputePages: true });
+    const adapter = cloudflareFixtureAdapter(target, provider);
+    const before = await adapter.observe(dns.logicalName, { phase: "before" });
+    Object.assign(provider.state.classicWorkerRoutes[0], fields);
+    await assert.rejects(captureFixtureTarget(target, provider), /route/i);
+    await assert.rejects(adapter.remove(dns.logicalName, before.externalIds), /route/i);
+
+    // A clean list cannot vouch for the writer's separate route-by-ID read.
+    provider.state.classicWorkerRoutes[0] = { ...dns.workerRoute, zoneId: ZONE };
+    const path = `/client/v4/zones/${ZONE}/workers/routes/${dns.workerRoute.id}`;
+    let detailReads = 0;
+    const detailAdapter = cloudflareFixtureAdapter(target, {
+      fetch: async (input, init) => {
+        const response = await provider.fetch(input, init);
+        if (init.method !== "GET" || new URL(input).pathname !== path) return response;
+        detailReads++;
+        const body = await fixtureResponseJson(response);
+        Object.assign(body.result, fields);
+        return Response.json(body);
+      }
+    });
+    const valid = await detailAdapter.observe(dns.logicalName, { phase: "before" });
+    await assert.rejects(detailAdapter.remove(dns.logicalName, valid.externalIds), /route/i);
+    assert.equal(detailReads, 1);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
+});
+
 test("scanner cleanup refuses route and DNS drift before deleting either component", async () => {
   for (const [name, mutate] of [
     ["missing route", (state) => { state.classicWorkerRoutes = []; }],
@@ -4806,6 +4982,75 @@ test("container jobs omission and false are equivalent while job mode is refused
       /jobs must be absent or false; job-mode applications cannot be proven drained/
     );
     assert.equal(provider.calls.some((call) => call.method === "DELETE"), false);
+  }
+});
+
+function drainedApplicationHealth() {
+  return {
+    errors: [],
+    instances: { active: 0, assigned: 0, healthy: 0, stopped: 0, failed: 0, scheduling: 0, starting: 0 }
+  };
+}
+
+test("capture seals both drained application health formats and preserves nanosecond update times", async () => {
+  const legacy = { instances: { active: 0, healthy: 0, failed: 0, starting: 0, scheduling: 0 } };
+  for (const fields of [
+    { health: legacy },
+    { health: drainedApplicationHealth() },
+    { updated_at: "2026-08-01T00:00:00.000Z" },
+    { health: drainedApplicationHealth(), updated_at: "2026-08-01T00:01:00.123456789Z" }
+  ]) {
+    const target = scannerOnlyTarget();
+    const container = target.cloudflare.containers[0];
+    const provider = fixtureProvider(target, { compactComputePages: true });
+    const app = provider.state.containers.get(container.applicationId);
+    Object.assign(app, fields);
+    const { captured } = await captureFixtureTarget(target, provider);
+    assert.equal(captured.manifest.cloudflare.containers[0].applicationSha256,
+      sha256Bytes(serializeCanonicalEvidence({ ...app, jobs: false })));
+    const adapter = cloudflareFixtureAdapter(captured.manifest, provider);
+    const before = await adapter.observe(container.logicalName, { phase: "before" });
+    assert.equal(before.state, "present");
+    app.updated_at = "2026-08-01T00:01:00.123456790Z";
+    await assert.rejects(adapter.remove(container.logicalName, before.externalIds),
+      /complete container application projection changed after review/);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  }
+});
+
+test("container capture and hosted inventory reject invalid timestamps, health errors and undrained counts", async () => {
+  for (const [fault, mutate] of [
+    ["invalid update", (app) => { app.updated_at = "not-a-timestamp"; }],
+    ["null update", (app) => { app.updated_at = null; }],
+    ["before creation", (app) => { app.updated_at = "2026-07-31T23:59:59.999999999Z"; }],
+    ["earlier within a millisecond", (app) => {
+      app.created_at = "2026-08-01T00:00:00.123456789Z";
+      app.updated_at = "2026-08-01T00:00:00.123456788Z";
+    }],
+    ["reported errors", (app) => { app.health.errors.push({ code: "scheduling" }); }],
+    ["null errors", (app) => { app.health.errors = null; }],
+    ["missing errors", (app) => { delete app.health.errors; }],
+    ["unknown field", (app) => { app.health.status = "ok"; }],
+    ["unknown count", (app) => { app.health.instances.pending = 0; }],
+    ["partial counts", (app) => { delete app.health.instances.assigned; }],
+    ["legacy counts with errors", (app) => {
+      delete app.health.instances.assigned;
+      delete app.health.instances.stopped;
+    }],
+    ["non-numeric count", (app) => { app.health.instances.assigned = "0"; }],
+    ...Object.keys(drainedApplicationHealth().instances).map((field) =>
+      [field, (app) => { app.health.instances[field] = 1; }])
+  ]) {
+    const target = scannerOnlyTarget();
+    const container = target.cloudflare.containers[0];
+    const provider = fixtureProvider(target, { compactComputePages: true });
+    const app = provider.state.containers.get(container.applicationId);
+    app.health = drainedApplicationHealth();
+    mutate(app);
+    await assert.rejects(captureFixtureTarget(target, provider), /health|updated_at/, fault);
+    await assert.rejects(cloudflareFixtureAdapter(target, provider)
+      .observe(container.logicalName, { phase: "before" }), /health|updated_at/, fault);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
   }
 });
 

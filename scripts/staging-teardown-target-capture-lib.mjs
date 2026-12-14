@@ -20,6 +20,7 @@ import {
   listStagingR2Objects,
   readStagingR2Bucket,
   stagingWorkerDomains,
+  stagingWorkerVersionItems,
   stagingTeardownTargetManifestTemplate,
   validateStagingTeardownTargetManifest
 } from "./staging-teardown-provider-adapters.mjs";
@@ -648,14 +649,8 @@ async function captureWorkers({ clients, rawName, manifest }) {
       ),
       label: `${logicalName} Worker versions`,
       rawName: (page) => rawName("cloudflare", logicalName, `versions-${page}`),
-      selectItems(response, label) {
-        const result = responseResult(response, label);
-        requireValue(
-          isRecord(result) && Array.isArray(result.items),
-          `${label} result must contain an items array`
-        );
-        return result.items;
-      },
+      allowOmittedTotalPages: true,
+      selectItems: stagingWorkerVersionItems,
       parseItem: projectStagingTeardownWorkerVersionListItem,
       identity: (version) => version.id,
       perPage: 10,

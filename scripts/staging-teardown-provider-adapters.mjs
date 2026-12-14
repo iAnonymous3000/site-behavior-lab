@@ -17,7 +17,6 @@ import {
 } from "./staging-teardown-github-app-token.mjs";
 import {
   assertStagingScannerIngress,
-  assertStagingScannerRoute,
   assertStagingScannerZone,
   assertStagingTeardownProjectionNfc,
   canonicalStagingTeardownProjection as canonicalProjection,
@@ -41,6 +40,7 @@ import {
   projectStagingTeardownWorkerSecretName as parseWorkerSecret,
   projectStagingTeardownWorkerVersionListItem as parseWorkerVersionListItem,
   projectStagingScannerDnsRecord,
+  projectStagingScannerRoute,
   projectStagingWorkerRoutes,
   selectStagingScannerRoute,
   STAGING_SCANNER_HOST,
@@ -1637,17 +1637,37 @@ function requireInventoryEnvelope(response, label) {
   );
 }
 
-// These two Workers inventory endpoints can encode an empty error list as
-// null. Keep the raw response intact and require success and an array.
-function workerInventoryRows(response, label) {
+// The domain, namespace and version inventories can encode an empty error
+// list as null. Keep the raw response intact and still require success.
+function workerInventoryResult(response, label) {
   requireInventoryEnvelope(response, label);
   const body = response.value;
-  const rows = unwrapCloudflareResponse(
+  return unwrapCloudflareResponse(
     body?.errors === null ? { ...body, errors: [] } : body,
     label
   );
+}
+
+function workerInventoryRows(response, label) {
+  const rows = workerInventoryResult(response, label);
   requireValue(Array.isArray(rows), `${label} result must be an array`);
   return rows;
+}
+
+export function stagingWorkerVersionItems(response, label) {
+  const result = workerInventoryResult(response, label);
+  const info = response.value.result_info;
+  requireValue(
+    isRecord(info) && Object.keys(info).every((key) =>
+      ["page", "per_page", "count", "total_count", "total_pages"].includes(key)
+    ),
+    `${label} returned unsupported pagination metadata`
+  );
+  requireValue(
+    isRecord(result) && Object.keys(result).length === 1 && Array.isArray(result.items),
+    `${label} result must contain only an items array`
+  );
+  return result.items;
 }
 
 export function stagingWorkerDomains(response, label) {
@@ -2303,14 +2323,8 @@ export function createCloudflareStagingTeardownAdapter({
       ),
       label: `${logicalName} Worker versions`,
       rawName: (page) => rawName("cloudflare", logicalName, `${phase}-versions-${page}`),
-      selectItems(response, label) {
-        const result = responseResult(response, label);
-        requireValue(
-          isRecord(result) && Array.isArray(result.items),
-          `${label} result must contain an items array`
-        );
-        return result.items;
-      },
+      allowOmittedTotalPages: true,
+      selectItems: stagingWorkerVersionItems,
       parseItem: parseWorkerVersionListItem,
       identity: (version) => version.id,
       perPage: 10,
@@ -2775,6 +2789,7 @@ export function createCloudflareStagingTeardownAdapter({
     let finalWorkerBuildQuiescence = false;
     if (requiresDestructivePreflight) {
       await workerDependencyPreflight(target, logicalName, observationPhase, {
+        namespaceName: namespaceMatches[0].name,
         allowReviewedDomains: !preDelete
       });
       // Bracket the final sealed projection and dependency proof with the same
@@ -2819,7 +2834,7 @@ export function createCloudflareStagingTeardownAdapter({
     target,
     logicalName,
     rawPhase,
-    { allowReviewedDomains }
+    { allowReviewedDomains, namespaceName }
   ) {
     const reviewedDomains = cf.dns.filter((domain) =>
       domain.workerName === target.scriptName && domain.workerDomainExpectedPresent
@@ -2906,11 +2921,23 @@ export function createCloudflareStagingTeardownAdapter({
     const durableReferences = references.durable_objects ?? [];
     requireValue(Array.isArray(durableReferences), `${logicalName} Durable Object references must be an array`);
     requireValue(
-      durableReferences.every((reference) =>
-        isRecord(reference) && reference.service === target.scriptName &&
-          (reference.durable_object_namespace_name === undefined ||
-            reference.durable_object_namespace_name === target.durableObjectClassName)
-      ),
+      durableReferences.length <= 1 && durableReferences.every((reference) => {
+        if (!isRecord(reference) || reference.service !== target.scriptName) return false;
+        const name = reference.durable_object_namespace_name;
+        if (Object.keys(reference).every((key) =>
+          key === "service" || key === "durable_object_namespace_name"
+        )) {
+          return name === undefined || name === target.durableObjectClassName;
+        }
+        // A fully qualified self-reference must agree with the namespace
+        // inventory, the independently fetched attachment graph and the binding.
+        return Object.keys(reference).length === 5 &&
+          reference.environment === "production" &&
+          reference.name === target.durableObjectBindingName &&
+          reference.durable_object_namespace_id === target.durableObjectNamespaceId &&
+          name === `${target.scriptName}_${target.durableObjectClassName}` &&
+          name === namespaceName && name === worker.references.durable_objects[0]?.namespace_name;
+      }),
       `${logicalName} Durable Object namespace is referenced by an external Worker`
     );
     const dispatchOutbounds = references.dispatch_outbounds ?? [];
@@ -4449,8 +4476,9 @@ export function createCloudflareStagingTeardownAdapter({
           label: "scanner route immediate pre-delete identity",
           rawName: rawName("cloudflare", logicalName, "remove-route-check")
         });
-        const live = responseResult(identity, "scanner route pre-delete identity");
-        assertStagingScannerRoute(live);
+        const live = projectStagingScannerRoute(
+          responseResult(identity, "scanner route pre-delete identity")
+        );
         exactIdentity(live.id, target.workerRoute.id, "scanner route pre-delete id");
         const deletion = await clients.dns.request({
           method: "DELETE",

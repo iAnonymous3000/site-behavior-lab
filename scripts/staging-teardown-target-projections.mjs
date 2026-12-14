@@ -241,6 +241,18 @@ export function assertStagingScannerRoute(route) {
   );
 }
 
+// Cloudflare can explicitly report fail-closed routing on both list and
+// by-id reads. Only that value is equivalent to the sealed three-field route.
+export function projectStagingScannerRoute(route) {
+  if (isRecord(route) && route.request_limit_fail_open === false) {
+    const { request_limit_fail_open, ...identity } = route;
+    assertStagingScannerRoute(identity);
+    return identity;
+  }
+  assertStagingScannerRoute(route);
+  return route;
+}
+
 export function selectStagingScannerRoute(routes) {
   let selected = null;
   for (const route of routes) {
@@ -256,8 +268,7 @@ export function selectStagingScannerRoute(routes) {
     if (!overlaps && route.script !== STAGING_SCANNER_SCRIPT) continue;
     requireValue(overlaps && selected === null,
       "scanner has an unexpected attached classic route or overlapping route");
-    assertStagingScannerRoute(route);
-    selected = route;
+    selected = projectStagingScannerRoute(route);
   }
   return selected;
 }
@@ -735,10 +746,17 @@ export function normalizeStagingTeardownContainerApplication(application, label)
     requireValue(Object.hasOwn(application, field), `${label} must expose ${field}`);
   }
   stagingTeardownProviderTimestamp(application.created_at, `${label}.created_at`);
-  requireValue(
-    !Object.hasOwn(application, "updated_at"),
-    `${label}.updated_at is not part of the documented Application response`
-  );
+  if (Object.hasOwn(application, "updated_at")) {
+    stagingTeardownProviderTimestamp(application.updated_at, `${label}.updated_at`);
+    // Cloudflare can return nanosecond precision. Date.parse truncates it.
+    let order;
+    try {
+      order = Temporal.Instant.compare(application.updated_at, application.created_at);
+    } catch {
+      throw new Error(`${label}.updated_at and created_at must be valid instants`);
+    }
+    requireValue(order >= 0, `${label}.updated_at cannot precede creation`);
+  }
   requireValue(
     typeof application.account_id === "string" && PROVIDER_ID.test(application.account_id),
     `${label}.account_id must be one bounded provider identity`
@@ -756,12 +774,17 @@ export function normalizeStagingTeardownContainerApplication(application, label)
     `${label}.active_rollout_id must be absent; a rollout is still active`
   );
   if (Object.hasOwn(application, "health")) {
+    // Accept the two complete provider shapes. Both are included in the
+    // sealed projection, including every counter and the empty error list.
+    const health = application.health;
+    const expanded = isRecord(health) && Object.hasOwn(health, "errors");
     const healthFields = ["active", "healthy", "failed", "starting", "scheduling"];
+    if (expanded) healthFields.push("assigned", "stopped");
     requireValue(
-      isRecord(application.health) && Object.keys(application.health).length === 1 &&
-        Object.hasOwn(application.health, "instances") &&
-        isRecord(application.health.instances),
-      `${label}.health must contain exactly one instances object`
+      isRecord(health) && Object.keys(health).length === (expanded ? 2 : 1) &&
+        Object.hasOwn(health, "instances") && isRecord(health.instances) &&
+        (!expanded || (Array.isArray(health.errors) && health.errors.length === 0)),
+      `${label}.health must contain instance counts and no errors`
     );
     const actualHealthFields = Object.keys(application.health.instances)
       .sort(compareStagingTeardownCodeUnits);
