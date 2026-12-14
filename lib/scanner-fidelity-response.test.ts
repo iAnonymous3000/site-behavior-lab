@@ -67,7 +67,11 @@ function fixture(mode: Mode = "single") {
       // Neither arm clicked a control, so a consent delta would be unsupported.
     } else {
       variant.armId = mode === "gpc" ? "gpc-enabled" : "shields-standard";
-      if (mode === "gpc") variant.conditions.gpcEnabled = true;
+      if (mode === "gpc") {
+        variant.conditions.gpcEnabled = true;
+        variant.gpcPageReadback = true;
+        variant.network[0].requestHeaders.secGpc = "1";
+      }
       if (mode === "shields") variant.conditions.shieldsMode = "standard";
       report.comparisons.push(buildComparisonDeltaV3(lead, variant, mode === "gpc" ? "gpc" : "shields-standard"));
     }
@@ -291,6 +295,7 @@ test("a shared proxy loss cannot support a visit-local omission count", async ()
 
 test("partial network capture bounds dependent probes, rendered counts and comparison eligibility", async () => {
   const report = fixture("gpc");
+  assert.equal(report.comparisons[0]?.axis, "gpc", "start with an eligible control");
   for (const name of ["network", "beacons", "cname", "keystrokes"] as const) {
     report.leadArm.probes[name] = { status: "partial", reason: "request-cap-reached" };
   }

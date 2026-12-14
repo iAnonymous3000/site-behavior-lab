@@ -3387,8 +3387,8 @@ test("corpus KPI cards show Unknown when every row has unknown status and show c
     const mixedDeep = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
       initialStats: mixedStats
     });
-    assertPageMatchV3(mixedExplorer, /0 CNAME-cloaked · counted on 1 of 3 sites \(complete visits under current rules\)/);
-    assertPageMatchV3(mixedDeep, /0 CNAME-cloaked · counted on 1 of 3 sites \(complete visits under current rules\)/);
+    assertPageMatchV3(mixedExplorer, /0 CNAME-cloaked · counted on 1 of 3 sites \(complete network logs under current rules\)/);
+    assertPageMatchV3(mixedDeep, /0 CNAME-cloaked · counted on 1 of 3 sites \(complete network logs under current rules\)/);
   } finally {
     sqlite.close();
   }
@@ -6602,7 +6602,7 @@ test("corpus sGTM/CNAME KPI card explains current-rule denominator in plain pros
   const html = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
     initialStats: stats
   });
-  assertPageMatchV3(html, /1 CNAME-cloaked · counted on 2 of 5 sites \(complete visits under current rules\)/);
+  assertPageMatchV3(html, /1 CNAME-cloaked · counted on 2 of 5 sites \(complete network logs under current rules\)/);
 });
 
 test("corpus chips and site profile line qualify fingerprinting counts as elevated", async () => {

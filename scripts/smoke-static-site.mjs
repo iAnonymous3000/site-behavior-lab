@@ -3112,18 +3112,34 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
 async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
   const MAX_BYTES = 32 * 1024 * 1024;
   const v3Manifest = JSON.parse(await readFile(path.join(rootDir, "public", "v3", "manifest.json"), "utf8"));
-  const fixtureId = v3Manifest.reports[0]?.reportId;
+  const fixtureId = v3Manifest.reports.find((entry) => entry.canonicalDomain === "example.com")?.reportId;
   if (!fixtureId) fail("no committed v3 seed report available for exact 32 MiB open->download->reopen smoke");
   const baseReport = JSON.parse(
     await readFile(path.join(rootDir, "public", "v3", "reports", `${fixtureId}.json`), "utf8")
   );
+  // Keep the three visits on the same document. Only the auxiliary request
+  // should carry size padding, never the navigation used as GPC evidence.
+  const makeFixture = (reportId, domain) => {
+    const report = structuredClone(baseReport);
+    report.reportId = reportId;
+    report.canonicalDomain = domain;
+    report.targetUrl = report.finalUrl = `https://${domain}/`;
+    report.highlights = [];
+    for (const arm of [report.leadArm, ...report.comparisonArms]) {
+      arm.finalUrl = report.finalUrl;
+      const [doc, auxiliary] = arm.network;
+      if (doc?.resourceType !== "document" || !auxiliary) fail("missing navigation or auxiliary fixture row");
+      Object.assign(doc, { url: report.finalUrl, domain, registrableDomain: domain });
+    }
+    return report;
+  };
   const padToExact32Mib = (report, label) => {
     const baseLen = Buffer.byteLength(JSON.stringify(report), "utf8");
     const padNeeded = MAX_BYTES - baseLen;
     if (padNeeded <= 16) fail(`expected positive padding for ${label}, got ${padNeeded}`);
-    const firstUrl = report.leadArm.network[0].url;
-    const sep = firstUrl.includes("?") ? "&" : "?";
-    report.leadArm.network[0].url = `${firstUrl}${sep}pad=${"a".repeat(padNeeded - 5)}`;
+    const row = report.leadArm.network[1];
+    const sep = row.url.includes("?") ? "&" : "?";
+    row.url += `${sep}pad=${"a".repeat(padNeeded - 5)}`;
     const raw = JSON.stringify(report);
     if (Buffer.byteLength(raw, "utf8") !== MAX_BYTES) {
       fail(`${label} fixture was ${Buffer.byteLength(raw, "utf8")} bytes instead of ${MAX_BYTES}`);
@@ -3134,13 +3150,7 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
   // Fixture 1 (projected export): unavailable typing deltas are already `null`, while
   // `highlights: []` expands past 32 MiB on open -> Download JSON must keep `null` in
   // the downloaded bytes before reopening and stay <= 32 MiB.
-  const projectedExact = structuredClone(baseReport);
-  projectedExact.reportId = "20261211-f22e0000000000000000000000000001";
-  projectedExact.canonicalDomain = "exact-projected.example";
-  projectedExact.targetUrl = "https://exact-projected.example/";
-  projectedExact.finalUrl = "https://exact-projected.example/";
-  projectedExact.leadArm.finalUrl = "https://exact-projected.example/";
-  projectedExact.highlights = [];
+  const projectedExact = makeFixture("20261211-f22e0000000000000000000000000001", "exact-projected.example");
   for (const comp of projectedExact.comparisons) {
     comp.keystrokeLeaksDelta = null;
   }
@@ -3153,13 +3163,7 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
   // 31.5 MiB so only true File byte size selects "Download original JSON" BEFORE click,
   // and serving the selected File preserves the BOM and exact SHA-256 hash.
   const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
-  const originalFallbackExact = structuredClone(baseReport);
-  originalFallbackExact.reportId = "20261211-f22e0000000000000000000000000002";
-  originalFallbackExact.canonicalDomain = "exact-original.example";
-  originalFallbackExact.targetUrl = "https://exact-original.example/";
-  originalFallbackExact.finalUrl = "https://exact-original.example/";
-  originalFallbackExact.leadArm.finalUrl = "https://exact-original.example/";
-  originalFallbackExact.highlights = [];
+  const originalFallbackExact = makeFixture("20261211-f22e0000000000000000000000000002", "exact-original.example");
   if (!Array.isArray(originalFallbackExact.comparisons) || originalFallbackExact.comparisons.length < 2) {
     fail(
       `expected committed seed fixture to carry at least two comparisons for BOM original-fallback smoke, found ${originalFallbackExact.comparisons?.length ?? 0}`
@@ -3172,11 +3176,11 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
   const origBaseBytes = Buffer.byteLength(JSON.stringify(originalFallbackExact), "utf8");
   const origPadBytes = MAX_BYTES - UTF8_BOM.byteLength - origBaseBytes;
   if (origPadBytes <= 16) fail(`expected positive padding for BOM multibyte original-fallback fixture, got ${origPadBytes}`);
-  const origFirstUrl = originalFallbackExact.leadArm.network[0].url;
+  const origFirstUrl = originalFallbackExact.leadArm.network[1].url;
   const origSep = origFirstUrl.includes("?") ? "&" : "?";
   const origRemBytes = origPadBytes - 5; // `${origSep}pad=` is 5 ASCII bytes
   const origMultibytePad = `${"あ".repeat(Math.floor(origRemBytes / 3))}${"a".repeat(origRemBytes % 3)}`;
-  originalFallbackExact.leadArm.network[0].url = `${origFirstUrl}${origSep}pad=${origMultibytePad}`;
+  originalFallbackExact.leadArm.network[1].url = `${origFirstUrl}${origSep}pad=${origMultibytePad}`;
   const originalFallbackJson = JSON.stringify(originalFallbackExact);
   if (originalFallbackJson.length >= MAX_BYTES - 512 * 1024) {
     fail(`multibyte BOM fixture JS string length (${originalFallbackJson.length}) did not stay well below byte threshold`);

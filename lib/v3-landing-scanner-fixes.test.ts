@@ -277,13 +277,13 @@ test("corpus summary cards use the singular for one site in every count they pri
 
   // One indexed site, counted under current rules.
   const single = subs({ ...base, distinctSites: 1, totalReports: 1 });
-  assert.equal(single[3], "0 CNAME-cloaked · counted on 1 of 1 site (complete visits under current rules)");
+  assert.equal(single[3], "0 CNAME-cloaked · counted on 1 of 1 site (complete network logs under current rules)");
 
   // Plurals stay plural.
   const plural = subs({ ...base, distinctSites: 3, totalReports: 3 });
   assert.equal(plural[1], "Across 1/1 known-status sites (2 sites with unknown capture status)");
   assert.equal(plural[2], "1 complete · 0 partial · 0 untested · 2 unknown");
-  assert.equal(plural[3], "0 CNAME-cloaked · counted on 1 of 3 sites (complete visits under current rules)");
+  assert.equal(plural[3], "0 CNAME-cloaked · counted on 1 of 3 sites (complete network logs under current rules)");
 });
 
 test("a loopback scan target carrying credentials is still refused before any visit", async () => {

@@ -327,7 +327,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             <strong>Storage.</strong> Up to 1,000 storage records per visit: local and session storage keys in the
             page and its frames with the UTF-8 byte size of each measured value. For IndexedDB databases
             and Cache Storage caches we record names per frame origin and leave size unmeasured. A zero
-            in an older report for one of these names does not mean the database or cache was empty.
+            recorded for a name before <code>sbl-v3.6.0</code> does not mean the database or cache was empty.
             Older local and session storage sizes counted UTF-16 code units. Reports omit stored values
             and database contents.
           </li>

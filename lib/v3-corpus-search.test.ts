@@ -97,7 +97,7 @@ test("partial visits retain observed analytics matches outside the complete-visi
   const card = buildCorpusSummaryCardsV3(fromRows)[3];
   assert.equal(card.label, "Sites with first-party analytics patterns");
   assert.equal(card.value, "1");
-  assert.match(card.sub, /^0\/1 complete · 1\/2 partial · 1 excluded/);
+  assert.match(card.sub, /^Network logs · 0\/1 complete · 1\/2 partial · 1 excluded/);
   assert.doesNotMatch(card.sub, /server-side|sGTM/i);
   for (const inconsistent of [
     { ...live, sitesWithFirstPartyAnalyticsOnPartialVisits: undefined },

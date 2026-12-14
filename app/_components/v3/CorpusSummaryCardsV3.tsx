@@ -160,7 +160,7 @@ export function buildCorpusSummaryCardsV3(
         ? `CNAME matches on ${stats.sitesWithCnameCloaks}/${cname}`
         : "CNAME coverage unknown");
     }
-    sgtmSub = coverage.join(" · ");
+    sgtmSub = "Network logs · " + coverage.join(" · ");
   } else if (measuredNet === 0) {
     // With no partial results available the same network gate applies.
     sgtmValue = medianValue;
@@ -179,7 +179,7 @@ export function buildCorpusSummaryCardsV3(
       aliases = `${stats.sitesWithCnameCloaks} CNAME-cloaked`;
       if (cname !== complete) aliases += ` (${cname} of ${sites} complete CNAME)`;
     }
-    sgtmSub = `${aliases} · counted on ${complete} of ${sites} (complete visits under current rules)`;
+    sgtmSub = `${aliases} · counted on ${complete} of ${sites} (complete network logs under current rules)`;
   }
 
   return [
