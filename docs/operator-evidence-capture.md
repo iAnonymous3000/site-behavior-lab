@@ -1004,11 +1004,16 @@ following before any removal and again before deleting the Worker or application
   or readiness fields and a last update more than 15 minutes ago. The host
   is the only healthy slot. Every other health counter is zero, including
   active and assigned. There are no errors.
-- The live instance list must be explicitly empty. Require explicit empty
-  rollout and Durable Object lists unless the scanner completed the two
-  builds of a comparison. In that case, accept only one completed automatic
-  rollout from version 1 to 2 and one detached Durable Object with neither
-  a deployment ID nor a placement ID. Verify the previous and target image
+- The live instance list must be explicitly empty. Require complete rollout
+  and Durable Object inventories. Both can be empty. Every retained object
+  must be detached, with neither a deployment ID nor a placement ID.
+- A version 1 scanner with no rollout can retain exactly one detached
+  `cf-singleton-container` object. Its assignment must be at or after
+  application creation and at or before the stopped placement's last update.
+  Verify the image against the single activation record.
+- For a two-build comparison with retained history, require one completed
+  automatic rollout from version 1 to 2 and one detached Durable Object.
+  Verify the previous and target image
   digests against the two activation records. Require an image-only change,
   one completed 100% step, and no later activity. Require the rollout and
   application health counters to agree, including zero assignments.

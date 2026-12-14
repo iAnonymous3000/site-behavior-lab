@@ -734,13 +734,29 @@ function hasExactFields(value, fields) {
     fields.every((field) => Object.hasOwn(value, field));
 }
 
-// A two-build comparison leaves one completed image rollout and one detached
-// object. The reader has already rejected live instances and object attachments.
-// Keep both histories in the seal and require their exact pair on every read.
-function requireCompletedScannerComparison(application, placement, rollouts, objects, label) {
+// A stopped scanner can retain its detached singleton after the first build.
+// Only a completed comparison can also retain an image rollout. The inventory
+// reader rejects attachments and seals the entire object list in both cases.
+function requireIdleScannerHistory(application, placement, rollouts, objects, label) {
   if (rollouts.length === 0 && objects.length === 0) return;
-  const [rollout] = rollouts;
   const [object] = objects;
+  if (application.version === 1 && rollouts.length === 0) {
+    requireValue(
+      objects.length === 1 && hasExactFields(object, ["id", "assignedAt", "name"]) &&
+        typeof object.id === "string" && PROVIDER_ID.test(object.id) &&
+        object.name === "cf-singleton-container",
+      `${label} first scanner build requires exactly one detached scanner singleton`
+    );
+    stagingTeardownProviderTimestamp(application.created_at, `${label} idle scanner creation`);
+    stagingTeardownProviderTimestamp(object.assignedAt, `${label} idle scanner assignment`);
+    requireValue(
+      Temporal.Instant.compare(application.created_at, object.assignedAt) <= 0 &&
+        Temporal.Instant.compare(object.assignedAt, placement.last_update) <= 0,
+      `${label} scanner singleton assignment must fall between application creation and the stopped placement`
+    );
+    return;
+  }
+  const [rollout] = rollouts;
   requireValue(
     rollouts.length === 1 && objects.length === 1 && application.version === 2 &&
       hasExactFields(object, ["id", "assignedAt", "name"]) &&
@@ -858,7 +874,7 @@ function requireIdleScanner(application, deployments, rollouts, inactiveDurableO
   boundedStagingTeardownProviderText(placement.status.host, 256, `${label} placement host`);
   stagingTeardownProviderTimestamp(placement.created_at, `${label} placement creation`);
   stagingTeardownProviderTimestamp(placement.last_update, `${label} placement last_update`);
-  requireCompletedScannerComparison(application, placement, rollouts, inactiveDurableObjects, label);
+  requireIdleScannerHistory(application, placement, rollouts, inactiveDurableObjects, label);
   const cutoff = Temporal.Instant.fromEpochMilliseconds(Date.now() - 15 * 60_000);
   let drained;
   try {

@@ -5262,6 +5262,67 @@ test("idle scanner cleanup binds the stopped placement and repeats the complete 
   await verifyIdleScannerCleanup(idleScannerFixture());
 });
 
+function singleBuildScannerFixture(index = 0) {
+  const fixture = idleScannerFixture(index);
+  const row = {
+    id: "detached-singleton", name: "cf-singleton-container", assigned_at: "2026-08-01T00:03:30.000Z"
+  };
+  fixture.instances.durableObjects.push(row);
+  fixture.seal();
+  return { ...fixture, row };
+}
+
+test("idle scanner version 1 seals one detached singleton without a rollout through both deletes", async () => {
+  for (const boundary of ["creation", "interior", "stop"]) {
+    const fixture = singleBuildScannerFixture();
+    const { app, placement, row, container } = fixture;
+    if (boundary === "creation") row.assigned_at = app.created_at;
+    if (boundary === "stop") row.assigned_at = placement.last_update;
+    fixture.seal();
+    assert.equal(container.rolloutsSha256, stagingTeardownProjectionSha256([]));
+    assert.equal(container.inactiveDurableObjectsSha256, stagingTeardownProjectionSha256([
+      { id: row.id, name: row.name, assignedAt: row.assigned_at }
+    ]));
+    await verifyIdleScannerCleanup(fixture);
+  }
+});
+
+test("idle scanner version 1 rejects a mismatched singleton or incomplete drain even if sealed", async (t) => {
+  t.mock.method(Date, "now", () => Date.parse("2026-08-01T00:30:00.000Z"));
+  for (const [fault, change] of [
+    ["watch", () => {}],
+    ["missing name", ({ row }) => { delete row.name; }],
+    ["empty name", ({ row }) => { row.name = ""; }],
+    ["other name", ({ row }) => { row.name = "cf-singleton-container-2"; }],
+    ["invalid id", ({ row }) => { row.id = ""; }],
+    ["extra field", ({ row }) => { row.pending = false; }],
+    ["second object", ({ instances, row }) => { instances.durableObjects.push({ ...row, id: "another" }); }],
+    ["deployment attachment", ({ row, deployment }) => { row.deployment_id = deployment.id; }],
+    ["placement attachment", ({ row, placement }) => { row.placement_id = placement.id; }],
+    ["null attachment", ({ row }) => { row.deployment_id = null; }],
+    ["assignment before creation", ({ row }) => { row.assigned_at = "2026-07-31T23:59:59.999999999Z"; }],
+    ["assignment after stop", ({ row }) => { row.assigned_at = "2026-08-01T00:04:00.123456790Z"; }],
+    ["unexpected rollout", ({ rollouts, app }) => {
+      rollouts.push(containerRolloutFixture({ id: "unexpected", applicationId: app.id, index: 0 }));
+    }],
+    ["second version without rollout", ({ app, deployment }) => { app.version = deployment.app_version = 2; }],
+    ["live instance", ({ instances }) => { instances.instances.push({ id: "live" }); }],
+    ["assigned", ({ app }) => { app.health.instances.assigned = 1; }],
+    ["running container", ({ placement }) => { placement.status.container_status = "running"; }],
+    ["exactly 15 minutes", ({ placement }) => { placement.last_update = "2026-08-01T00:15:00.000Z"; }]
+  ]) {
+    const fixture = singleBuildScannerFixture(fault === "watch" ? 1 : 0);
+    const { target, provider, container } = fixture;
+    change(fixture);
+    fixture.seal();
+    const refusal = /container|placement|deployment|durable object|instance|idle|application|rollout|singleton/i;
+    await assert.rejects(captureFixtureTarget(target, provider), refusal, fault);
+    await assert.rejects(cloudflareFixtureAdapter(target, provider)
+      .observe(container.logicalName, { phase: "before" }), refusal, fault);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
+  }
+});
+
 function retainedScannerHistoryFixture() {
   const fixture = idleScannerFixture();
   const { app, deployment, rollouts, instances } = fixture;
@@ -5373,17 +5434,32 @@ test("idle scanner retained history rejects incomplete, inconsistent or live sta
   }
 });
 
+test("idle scanner version 1 refuses singleton drift and renewed activity before and after Worker deletion", async () => {
+  await verifyIdleScannerDrift(singleBuildScannerFixture, [
+    ["assignment changed", ({ row }) => { row.assigned_at = "2026-08-01T00:03:30.000000001Z"; }],
+    ["object changed", ({ row }) => { row.id = "replacement-object"; }],
+    ["object renamed", ({ row }) => { row.name = "other"; }],
+    ["object disappeared", ({ instances }) => { instances.durableObjects.length = 0; }],
+    ["object reattached", ({ row, placement }) => { row.placement_id = placement.id; }],
+    ["resumed", ({ instances }) => { instances.instances.push({ id: "running" }); }]
+  ]);
+});
+
 test("idle scanner retained history refuses drift or resumed work before and after Worker deletion", async () => {
-  for (const [fault, change] of [
+  await verifyIdleScannerDrift(retainedScannerHistoryFixture, [
     ["rollout changed", ({ rollout }) => { rollout.description = "changed"; }],
     ["assignment changed", ({ row }) => { row.assigned_at = "2026-08-01T00:03:30.000000001Z"; }],
     ["object changed", ({ row }) => { row.id = "replacement-object"; }],
     ["object reattached", ({ row, placement }) => { row.placement_id = placement.id; }],
     ["history disappeared", ({ rollouts, instances }) => { rollouts.length = instances.durableObjects.length = 0; }],
     ["resumed", ({ instances }) => { instances.instances.push({ id: "running" }); }]
-  ]) {
+  ]);
+});
+
+async function verifyIdleScannerDrift(makeFixture, cases) {
+  for (const [fault, change] of cases) {
     for (const afterWorker of [false, true]) {
-      const fixture = retainedScannerHistoryFixture();
+      const fixture = makeFixture();
       const { target, provider, container } = fixture;
       const worker = target.cloudflare.workers[0];
       const adapter = cloudflareFixtureAdapter(target, provider);
@@ -5399,7 +5475,7 @@ test("idle scanner retained history refuses drift or resumed work before and aft
       assert.equal(provider.calls.filter(({ method }) => method !== "GET").length, afterWorker ? 1 : 0, fault);
     }
   }
-});
+}
 
 test("idle scanner evidence refuses watch and incomplete, inconsistent or active state", async (t) => {
   t.mock.method(Date, "now", () => Date.parse("2026-08-01T00:30:00.000Z"));
