@@ -342,6 +342,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "research/shields-first-party-2026-10/PREREGISTRATION.md":
     "prose, not collected; every roster site is the subject of committed reports, which are read",
   // Do not classify the directory. A future plan, ledger or report needs its own review.
+  "research/v3-fieldwork/PILOT.md": "proposed protocol without a target list, recorded visits or labels",
   "research/v3-fieldwork/README.md": "coverage counts over public/v3/reports, which is read",
   "research/v3-fieldwork/attempt-ledger.ts": "offline validator without a target list or recorded visits",
   "research/v3-fieldwork/coverage.ts": "analysis code over public/v3/reports, which is read",
