@@ -95,6 +95,7 @@ export const STAGING_TEARDOWN_RUNNER_LABELS = Object.freeze([
 export const STAGING_TEARDOWN_R2_OBJECT_KEY_MAX_COUNT = 180;
 export const STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES = 10;
 export const STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES = 4;
+export const STAGING_TEARDOWN_R2_OBJECT_LIST_MAX_PAGES = 2;
 const STAGING_TEARDOWN_EMAIL_ZONE_LIST_MAX_PAGES = 4;
 const STAGING_TEARDOWN_EMAIL_ZONE_MAX_COUNT = 10;
 const STAGING_TEARDOWN_EMAIL_RULE_LIST_MAX_PAGES = 2;
@@ -1910,6 +1911,44 @@ export async function listStagingR2Buckets({ client, accountId, rawName }) {
   return byName;
 }
 
+// Cloudflare's List Objects response can omit result_info on a terminal
+// page. Keep the request unfiltered and ungrouped. Without pagination
+// metadata, a full page cannot establish that the inventory is complete.
+export async function listStagingR2Objects({ client, accountId, target, rawName, perPage }) {
+  return listCloudflareCursorPages({
+    client,
+    basePath: cloudflarePath("client", "v4", "accounts", accountId, "r2", "buckets", target.bucketName, "objects"),
+    label: `${target.logicalName} exact R2 object inventory`,
+    rawName,
+    perPage,
+    maxPages: STAGING_TEARDOWN_R2_OBJECT_LIST_MAX_PAGES,
+    cloudflareR2Jurisdiction: "default",
+    extract(response, label) {
+      requireInventoryEnvelope(response, label);
+      const items = responseResult(response, label);
+      const body = response.value;
+      requireValue(
+        Array.isArray(items) && items.length <= perPage &&
+          (body.messages === undefined || (Array.isArray(body.messages) && body.messages.length === 0)),
+        `${label} has an unsupported provider shape`
+      );
+      if (!Object.hasOwn(body, "result_info")) {
+        requireValue(items.length < perPage, `${label} returned a full page without pagination metadata`);
+        return { items, nextCursor: null, isTruncated: false };
+      }
+      const info = body.result_info;
+      requireValue(
+        isRecord(info) && Object.keys(info).every((key) =>
+          ["cursor", "is_truncated", "per_page", "delimited"].includes(key)
+        ) && (info.per_page === undefined || info.per_page === perPage) &&
+          (info.delimited === undefined || (Array.isArray(info.delimited) && info.delimited.length === 0)),
+        `${label} has unsupported pagination or grouped results`
+      );
+      return { items, nextCursor: info.cursor ?? null, isTruncated: info.is_truncated };
+    }
+  });
+}
+
 export async function readStagingR2Bucket({ client, accountId, target, inventory, rawName }) {
   const { bucketName, logicalName } = target;
   const listed = inventory.get(bucketName);
@@ -3322,25 +3361,12 @@ export function createCloudflareStagingTeardownAdapter({
   }
 
   async function bucketObjects(target, logicalName, phase) {
-    const basePath = cloudflarePath("client", "v4", "accounts", cf.accountId, "r2", "buckets", target.bucketName, "objects");
-    const objects = await listCloudflareCursorPages({
+    const objects = await listStagingR2Objects({
       client: clients.r2,
-      basePath,
-      label: `${logicalName} R2 objects`,
+      accountId: cf.accountId,
+      target,
       rawName: (page) => rawName("cloudflare", logicalName, `${phase}-objects-${page}`),
-      maxPages: 2,
-      cloudflareR2Jurisdiction: "default",
-      extract(response, label) {
-        const result = responseResult(response, label);
-        requireValue(Array.isArray(result), `${label} result must be the documented object array`);
-        const info = response.value?.result_info;
-        requireValue(isRecord(info), `${label} result_info must be an object`);
-        return {
-          items: result,
-          nextCursor: info.cursor ?? null,
-          isTruncated: info.is_truncated
-        };
-      }
+      perPage: 1_000
     });
     requireValue(
       objects.length <= STAGING_TEARDOWN_R2_OBJECT_KEY_MAX_COUNT,
@@ -3410,7 +3436,11 @@ export function createCloudflareStagingTeardownAdapter({
       ["cors", "R2 CORS policy"],
       ["lock", "R2 object-lock rules"]
     ]) {
-      const response = await readConfiguration(suffix, label);
+      const response = await readConfiguration(suffix, label, suffix === "cors" ? [200, 404] : [200]);
+      if (suffix === "cors" && response.status === 404) {
+        exactCloudflareAbsence(response, 10059, `${logicalName} ${label}`);
+        continue;
+      }
       const result = responseResult(response, `${logicalName} ${label}`);
       requireValue(
         isRecord(result) && Array.isArray(result.rules) && result.rules.length === 0,

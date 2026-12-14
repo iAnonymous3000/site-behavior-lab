@@ -11,11 +11,13 @@ import {
   STAGING_TEARDOWN_PROVIDER_LIST_MAX_PAGES,
   STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES,
   STAGING_TEARDOWN_R2_OBJECT_KEY_MAX_COUNT,
+  STAGING_TEARDOWN_R2_OBJECT_LIST_MAX_PAGES,
   STAGING_TEARDOWN_RUNNER_LABELS,
   listStagingContainerApplications,
   listStagingDurableObjectNamespaces,
   listStagingInactiveContainerObjects,
   listStagingR2Buckets,
+  listStagingR2Objects,
   readStagingR2Bucket,
   stagingWorkerDomains,
   stagingTeardownTargetManifestTemplate,
@@ -63,7 +65,6 @@ const CONTAINER_ROLLOUT_MAX_PAGES = 2;
 const CERTIFICATE_PACK_MAX_COUNT = 200;
 const TARGET_COUNT = 2;
 const DNS_RECORD_PAGE_SIZE = 100;
-const R2_OBJECT_LIST_MAX_PAGES = 2;
 const R2_TARGET_JURISDICTION = "default";
 const TOKEN_LIST_PAGE_SIZE = 50;
 const TOKEN_LIST_MAX_COUNT = 500;
@@ -86,7 +87,7 @@ const CAPTURE_REQUEST_LIMITS = Object.freeze({
     1, // only the watch custom domain can own a dedicated certificate
   cloudflareR2:
     STAGING_TEARDOWN_R2_BUCKET_LIST_MAX_PAGES +
-    (TARGET_COUNT * (1 + 1 + 1 + R2_OBJECT_LIST_MAX_PAGES)),
+    (TARGET_COUNT * (1 + 1 + 1 + STAGING_TEARDOWN_R2_OBJECT_LIST_MAX_PAGES)),
   cloudflareToken:
     Math.ceil(TOKEN_LIST_MAX_COUNT / TOKEN_LIST_PAGE_SIZE) + TARGET_COUNT,
   cloudflareObservation:
@@ -272,54 +273,6 @@ async function listStrictNumberedPages({
     }
   }
   throw new Error(`${label} exceeded its bounded page limit`);
-}
-
-async function listCloudflareCursorPages({
-  client,
-  basePath,
-  label,
-  rawName,
-  maxPages,
-  pageSize,
-  requestOptions = {},
-  extract
-}) {
-  const results = [];
-  const cursors = new Set();
-  let cursor = null;
-  for (let page = 1; page <= maxPages; page += 1) {
-    const query = [["per_page", String(pageSize)]];
-    if (cursor !== null) query.push(["cursor", cursor]);
-    const response = await client.request({
-      ...requestOptions,
-      path: queryPath(basePath, query),
-      label: `${label} page ${page}`,
-      rawName: rawName(page)
-    });
-    const extracted = extract(response, `${label} page ${page}`);
-    requireValue(
-      isRecord(extracted) && Array.isArray(extracted.items) &&
-        extracted.items.length <= pageSize && typeof extracted.isTruncated === "boolean",
-      `${label} returned an invalid cursor page`
-    );
-    results.push(...extracted.items);
-    if (!extracted.isTruncated) {
-      requireValue(
-        extracted.nextCursor === null || extracted.nextCursor === "",
-        `${label} returned a terminal cursor on an untruncated page`
-      );
-      return results;
-    }
-    requireValue(
-      typeof extracted.nextCursor === "string" &&
-        extracted.nextCursor.length >= 1 && extracted.nextCursor.length <= 1_024 &&
-        !cursors.has(extracted.nextCursor),
-      `${label} returned an invalid or repeated cursor`
-    );
-    cursors.add(extracted.nextCursor);
-    cursor = extracted.nextCursor;
-  }
-  throw new Error(`${label} exceeded its bounded cursor page limit`);
 }
 
 function captureClients({ credentials, fetchImpl, persistRaw, cloudflareApiBaseUrl, githubApiBaseUrl }) {
@@ -1255,30 +1208,12 @@ async function captureBuckets({ clients, rawName, manifest }) {
       `${target.logicalName} managed r2.dev domain is invalid`
     );
 
-    const objects = await listCloudflareCursorPages({
+    const objects = await listStagingR2Objects({
       client: clients.r2,
-      basePath: cloudflarePath(
-        "client", "v4", "accounts", cf.accountId, "r2", "buckets",
-        target.bucketName, "objects"
-      ),
-      label: `${target.logicalName} exact R2 object inventory`,
+      accountId: cf.accountId,
+      target,
       rawName: (page) => rawName("cloudflare", target.logicalName, `objects-${page}`),
-      maxPages: R2_OBJECT_LIST_MAX_PAGES,
-      pageSize: 100,
-      requestOptions: { cloudflareR2Jurisdiction: R2_TARGET_JURISDICTION },
-      extract(response, label) {
-        const result = responseResult(response, label);
-        const info = response.value?.result_info;
-        requireValue(
-          Array.isArray(result) && isRecord(info) && typeof info.is_truncated === "boolean",
-          `${label} has an unsupported provider shape`
-        );
-        return {
-          items: result,
-          nextCursor: info.cursor ?? null,
-          isTruncated: info.is_truncated
-        };
-      }
+      perPage: 100
     });
     const projectedObjects = objects.map(projectStagingTeardownR2Object)
       .sort((left, right) => compareStagingTeardownCodeUnits(left.key, right.key));

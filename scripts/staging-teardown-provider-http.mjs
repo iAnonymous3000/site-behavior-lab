@@ -403,8 +403,13 @@ export function createBoundedProviderClient({
         return { status: response.status, value: null };
       }
       const contentType = response.headers.get("content-type") ?? "";
+      // The R2 Sippy endpoint can label its JSON response as UTF-8 text.
+      // Keep the same strict JSON decoder and disabled-only adapter check.
+      const sippyRead = bucketRequest && method === "GET" && response.status === 200 &&
+        /^\/client\/v4\/accounts\/[0-9a-f]{32}\/r2\/buckets\/site-behavior-lab-reports(?:-watch)?-staging\/sippy$/.test(path) &&
+        /^text\/plain;\s*charset=utf-8$/i.test(contentType);
       requireValue(
-        /^application\/json(?:;|$)/i.test(contentType),
+        /^application\/json(?:;|$)/i.test(contentType) || sippyRead,
         `${label} did not return application/json`
       );
       return { status: response.status, value: parseJson(bytes, label) };

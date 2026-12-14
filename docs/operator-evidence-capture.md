@@ -1122,6 +1122,19 @@ manifest before cleanup and again immediately before each bucket removal.
 After cleanup it verifies absence again. The account-wide checks for
 other writers still apply.
 
+R2 can return the same region as `WNAM` or `wnam`. Both readers record
+known all-uppercase and all-lowercase location codes in lowercase.
+They reject mixed case and unknown regions. An unfiltered
+[List Objects](https://developers.cloudflare.com/api/r2/objects/methods/list/)
+response may omit `result_info` only on a page shorter than requested
+with no continuation or grouping fields. When present, the metadata must
+include a boolean `is_truncated`. A truncated page needs a fresh cursor.
+The CORS endpoint alone may report an absent policy with HTTP 404 and
+Cloudflare code `10059`. A missing bucket or a denied read still blocks
+removal. On a successful Sippy configuration read, the staging buckets
+may return JSON labeled as UTF-8 plain text. The strict JSON parser still
+runs and the migration service must be disabled.
+
 All projection digests are SHA-256 over the adapter's shared normalized
 canonical projection bytes, not over a raw provider envelope or ordinary JSON
 output. The GET-only generator and destructive runtime import the same

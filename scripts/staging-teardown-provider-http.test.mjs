@@ -510,3 +510,27 @@ async function settleWithin(promise) {
     if (timer) clearTimeout(timer);
   }
 }
+
+test("only successful staging Sippy reads accept JSON served as UTF-8 plain text", async () => {
+  const base = `/client/v4/accounts/${"a".repeat(32)}/r2/buckets/`;
+  const path = base + "site-behavior-lab-reports-staging/sippy";
+  const body = '{"success":true,"errors":[],"messages":[],"result":{"enabled":false}}';
+  function request({ route = path, method = "GET", status = 200, type = "text/plain; charset=UTF-8", wire = body } = {}) {
+    return client(async () => new Response(wire, { status, headers: { "content-type": type } }))
+      .request({
+        path: route, label: "Sippy test", rawName: "sippy.json",
+        cloudflareR2Jurisdiction: "default", method, acceptedStatuses: [200, 404]
+      });
+  }
+  assert.deepEqual((await request()).value, JSON.parse(body));
+  for (const other of [
+    { route: base + "another-bucket/sippy" }, { route: path + "?other=1" },
+    { route: path.replace("/sippy", "/lock") }, { method: "DELETE" },
+    { type: "text/html" }, { status: 404 }
+  ]) {
+    await assert.rejects(request(other), /did not return application\/json|does not permit DELETE/);
+  }
+  for (const wire of ["not JSON", '{"success":true,"success":false}']) {
+    await assert.rejects(request({ wire }));
+  }
+});

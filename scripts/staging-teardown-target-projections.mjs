@@ -404,9 +404,13 @@ export function projectStagingTeardownR2Bucket(bucket) {
       ["default", "eu", "fedramp"].includes(bucket.jurisdiction),
     "staging teardown R2 bucket jurisdiction is invalid when present"
   );
+  // R2 can return the upper-case location code on a direct bucket read.
+  // Keep the manifest spelling stable without accepting arbitrary case folds.
+  const location = ["apac", "eeur", "enam", "weur", "wnam", "oc"].find(
+    (code) => bucket.location === code || bucket.location === code.toUpperCase()
+  );
   requireValue(
-    bucket.location === undefined ||
-      ["apac", "eeur", "enam", "weur", "wnam", "oc"].includes(bucket.location),
+    bucket.location === undefined || location !== undefined,
     "staging teardown R2 bucket location is invalid when present"
   );
   requireValue(
@@ -418,7 +422,7 @@ export function projectStagingTeardownR2Bucket(bucket) {
     name: bucket.name,
     creationDate: bucket.creation_date,
     jurisdiction: bucket.jurisdiction === undefined ? "default" : bucket.jurisdiction,
-    location: bucket.location === undefined ? null : bucket.location,
+    location: location ?? null,
     storageClass: bucket.storage_class === undefined ? "Standard" : bucket.storage_class
   }, "staging teardown R2 bucket projection");
 }

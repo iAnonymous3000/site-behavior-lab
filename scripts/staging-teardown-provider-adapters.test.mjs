@@ -3799,6 +3799,103 @@ test("R2 capture seals the direct location when the default inventory omits opti
   assert.equal((await adapter.observe(bucket.logicalName, { phase: "before" })).state, "present");
 });
 
+function isolatedBucketFixture(location = "wnam", objects = []) {
+  const target = stagingTeardownTargetManifestTemplate({
+    stagingSourceCommit: COMMIT, accountId: ACCOUNT, zoneId: ZONE
+  });
+  const bucket = { ...targetManifest().cloudflare.buckets[0], expectedLocation: location, objects };
+  target.cloudflare.buckets[0] = bucket;
+  const provider = fixtureProvider(target, { compactComputePages: true });
+  const list = `/client/v4/accounts/${ACCOUNT}/r2/buckets`;
+  const direct = `${list}/${bucket.bucketName}`;
+  const rewrite = (fetch, change) => async (input, init) => {
+    const response = await fetch(input, init);
+    const url = new URL(input);
+    if (init.method !== "GET" || !response.ok ||
+        ![list, direct, `${direct}/objects`].includes(url.pathname)) return response;
+    const body = await fixtureResponseJson(response);
+    change(body, url);
+    return Response.json(body);
+  };
+  return { target, bucket, provider, list, direct, rewrite };
+}
+
+test("R2 capture and teardown agree on uppercase locations and short object pages without metadata", async () => {
+  for (const location of ["wnam", "apac", "eeur", "enam", "weur", "oc"]) {
+    const objects = location === "wnam" ? [] : [stagingObject("reports/one.json", 1)];
+    const { target, bucket, provider, list, direct, rewrite } = isolatedBucketFixture(location, objects);
+    const counts = [];
+    const liveShape = (body, url) => {
+      if (url.pathname === list) {
+        for (const row of body.result.buckets) delete row.location;
+      } else if (url.pathname === direct) {
+        body.result.location = location.toUpperCase();
+      } else {
+        counts.push(body.result.length);
+        delete body.result_info;
+      }
+    };
+    const { captured } = await captureFixtureTarget(target, {
+      captureFetch: rewrite(provider.captureFetch, liveShape)
+    });
+    assert.deepEqual(captured.manifest, target);
+    const adapter = cloudflareFixtureAdapter(captured.manifest, {
+      fetch: rewrite(provider.fetch, liveShape)
+    });
+    const before = await adapter.observe(bucket.logicalName, { phase: "before" });
+    assert.equal(before.state, "present");
+    assert.ok(provider.calls.every(({ method }) => method === "GET"));
+    await adapter.remove(bucket.logicalName, before.externalIds);
+    assert.equal((await adapter.observe(bucket.logicalName, { phase: "after" })).state, "absent");
+    assert.deepEqual(counts, [objects.length, objects.length, objects.length, 0],
+      "capture, initial inventory, immediate recheck and empty readback must all run");
+    assert.deepEqual(provider.calls.filter(({ method }) => method !== "GET")
+      .map(({ method, url }) => [method, new URL(url).pathname]), [
+      ...objects.map(({ key }) => ["DELETE", `${direct}/objects/${key}`]),
+      ["DELETE", direct]
+    ]);
+  }
+});
+
+test("R2 capture and the immediate removal check reject ambiguous locations and object page endings", async () => {
+  for (const [fault, path, change] of [
+    ["unknown location", "", (body) => { body.result.location = "UNKNOWN"; }],
+    ["mixed case", "", (body) => { body.result.location = "WnAm"; }],
+    ["different location", "", (body) => { body.result.location = "ENAM"; }],
+    ["null metadata", "/objects", (body) => { body.result_info = null; }],
+    ["empty metadata", "/objects", (body) => { body.result_info = {}; }],
+    ["missing truncation flag", "/objects", (body) => { body.result_info = { cursor: "next" }; }],
+    ["missing cursor", "/objects", (body) => { body.result_info = { is_truncated: true }; }],
+    ["unexpected cursor", "/objects", (body) => { body.cursor = "next"; }],
+    ["unknown continuation", "/objects", (body) => { body.next_page_token = "next"; }],
+    ["full page", "/objects", (body, url) => {
+      body.result = Array.from({ length: Number(url.searchParams.get("per_page")) },
+        (_, i) => providerObject(stagingObject(`reports/${i}.json`, i)));
+    }]
+  ]) {
+    const { target, bucket, provider, direct, rewrite } = isolatedBucketFixture();
+    let changed = false;
+    const inject = (body, url) => {
+      if (changed && url.pathname === direct + path) {
+        delete body.result_info;
+        change(body, url);
+      }
+    };
+    const fetch = rewrite(provider.fetch, inject);
+    const adapter = cloudflareFixtureAdapter(target, { fetch });
+    const before = await adapter.observe(bucket.logicalName, { phase: "before" });
+    changed = true;
+    const refusal = /R2 (?:bucket|object)|pagination|cursor|truncat|location/i;
+    await assert.rejects(captureFixtureTarget(target, {
+      captureFetch: rewrite(provider.captureFetch, inject)
+    }), refusal, fault);
+    await assert.rejects(cloudflareFixtureAdapter(target, { fetch })
+      .observe(bucket.logicalName, { phase: "before" }), refusal, fault);
+    await assert.rejects(adapter.remove(bucket.logicalName, before.externalIds), refusal, fault);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
+  }
+});
+
 test("an unlisted R2 target requires an exact 10006 response in capture and both inventories", async () => {
   const target = scannerOnlyTarget();
   const watch = target.cloudflare.buckets[1];
@@ -3933,6 +4030,40 @@ test("R2 bucket configuration inventory refuses every unreviewed delete cascade 
       false,
       `${surface} must fail the complete initial inventory before mutation`
     );
+  }
+});
+
+test("only the R2 CORS endpoint accepts the exact 10059 absence during inventory and removal", async () => {
+  for (const [suffix, code] of [
+    ["cors", 10059], ["cors", 10006], ["cors", 10007], ["cors", 99999], ["lock", 10059]
+  ]) {
+    const { target, bucket, provider, direct } = isolatedBucketFixture();
+    let inject = false;
+    const fetch = async (input, init) => {
+      const response = await provider.fetch(input, init);
+      if (!inject || new URL(input).pathname !== `${direct}/${suffix}`) return response;
+      return Response.json({
+        success: false, result: null, messages: [],
+        errors: [{ code, message: "The CORS configuration does not exist." }]
+      }, { status: 404 });
+    };
+    const adapter = cloudflareFixtureAdapter(target, { fetch });
+    const before = await adapter.observe(bucket.logicalName, { phase: "before" });
+    assert.equal(before.state, "present");
+    inject = true;
+    const initial = cloudflareFixtureAdapter(target, { fetch })
+      .observe(bucket.logicalName, { phase: "before" });
+    if (suffix === "cors" && code === 10059) {
+      assert.equal((await initial).state, "present");
+      await adapter.remove(bucket.logicalName, before.externalIds);
+      assert.deepEqual(provider.calls.filter(({ method }) => method !== "GET")
+        .map(({ method, url }) => [method, new URL(url).pathname]), [["DELETE", direct]]);
+    } else {
+      const refusal = /CORS|object-lock|Cloudflare absence|returned HTTP 404/i;
+      await assert.rejects(initial, refusal, `${suffix} ${code}`);
+      await assert.rejects(adapter.remove(bucket.logicalName, before.externalIds), refusal, `${suffix} ${code}`);
+      assert.ok(provider.calls.every(({ method }) => method === "GET"));
+    }
   }
 });
 
