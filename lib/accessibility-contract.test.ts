@@ -712,6 +712,7 @@ test("every className token rendered by app code has a matching CSS rule", () =>
   // Typecheck and the unit suite are both blind to a deleted rule, so sweep for it.
   const cssFiles = [
     "app/globals.css",
+    "app/methodology/methodology.css",
     "app/catalog/catalog.module.css",
     "app/directory/directory.module.css",
     "app/categories/[category]/category.module.css",
@@ -772,6 +773,7 @@ test("no CSS file reads a custom property that is never declared", () => {
   // submit buttons, giving 1.86:1 white-on-teal in dark theme.
   const files = [
     "app/globals.css",
+    "app/methodology/methodology.css",
     "app/catalog/catalog.module.css",
     "app/directory/directory.module.css",
     "app/categories/[category]/category.module.css",

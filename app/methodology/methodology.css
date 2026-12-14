@@ -1,0 +1,171 @@
+/* Keep the reading column and typography shared with the other reference pages. */
+.da.da.da .methodology .method-lead {
+  font-size: 1.1em;
+  line-height: 1.4;
+}
+
+.da.da.da .methodology .method-example {
+  margin: var(--a-s6) 0 0;
+  padding: var(--a-s4) 0;
+  border-top: 2px solid var(--a-prussian);
+  border-bottom: 1px solid var(--a-rule);
+  break-inside: avoid;
+}
+
+.da.da.da .method-example p {
+  margin: 0;
+}
+
+.da.da.da .method-example figcaption,
+.da.da.da .methodology .method-note,
+.da.da.da .methodology .method-links {
+  font: 400 var(--a-t-limit) / 1.4 var(--a-sans);
+  color: var(--a-slate);
+}
+
+.da.da.da .method-example figcaption,
+.da.da.da .methodology .method-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--a-s2) var(--a-s4);
+}
+
+.da.da.da .method-example figcaption {
+  justify-content: space-between;
+}
+
+.da.da.da .method-example figcaption strong {
+  color: var(--a-carbon);
+}
+
+.da.da.da .methodology .method-note {
+  margin-top: var(--a-s3);
+}
+
+.da.da.da .methodology .method-counts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--a-s3);
+  margin: var(--a-s3) 0;
+}
+
+.da.da.da .method-counts > div {
+  display: flex;
+  align-items: center;
+  gap: var(--a-s3);
+  padding: var(--a-s3) var(--a-s4);
+  font: 400 var(--a-t-body) / 1.2 var(--a-sans);
+  background: var(--a-bench);
+  overflow-wrap: anywhere;
+}
+
+.da.da.da .method-counts strong {
+  font: 500 2.375rem / 1 var(--a-serif);
+  font-variant-numeric: lining-nums tabular-nums;
+  color: var(--a-prussian);
+}
+
+.da.da.da .methodology .method-guide {
+  margin-top: var(--a-s6);
+}
+
+.da.da.da .method-guide dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--a-s2) var(--a-s4);
+}
+
+.da.da.da .method-guide :is(dt, dd) {
+  margin: 0;
+}
+
+.da.da.da .method-guide dt {
+  font: 600 var(--a-t-body) / 1.5 var(--a-sans);
+  padding-top: 0.125rem;
+}
+
+.da.da.da .method-guide details {
+  border-top: 1px solid var(--a-rule);
+}
+
+.da.da.da .method-guide details + details {
+  margin: 0;
+}
+
+.da.da.da .method-guide details:last-of-type {
+  border-bottom: 1px solid var(--a-rule);
+}
+
+.da.da.da .method-guide details[open] {
+  padding-bottom: var(--a-s4);
+}
+
+.da.da.da .method-guide details > summary {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--a-s3) 0;
+  font-size: 1.075rem;
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.da.da.da .method-guide summary:hover {
+  text-decoration: underline;
+}
+
+.da.da.da .method-guide summary + :is(p, ul) {
+  margin-top: 0;
+}
+
+.da.da.da .methodology .method-links {
+  margin-top: var(--a-s4);
+}
+
+.da.da.da .methodology :where([id]) {
+  scroll-margin-top: var(--a-s4);
+}
+
+/* Old citations, schema headers and the guide all point into the same HTML.
+   Every fragment works without script. Older browsers and print show the text. */
+@supports selector(:has(:target)) {
+  @media screen {
+    .da.da.da .method-reference:not(:target):not(:has(:target)) {
+      display: none;
+    }
+  }
+}
+
+@media (max-width: 660px) {
+  .da.da.da .methodology .method-example,
+  .da.da.da .methodology .method-guide {
+    margin-top: var(--a-s5);
+  }
+
+  .da.da.da .methodology .method-counts {
+    gap: var(--a-s2);
+  }
+
+  .da.da.da .method-counts > div {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: var(--a-s3);
+    font-size: var(--a-t-limit);
+    gap: var(--a-s1);
+  }
+
+  .da.da.da .method-counts strong {
+    font-size: 2rem;
+  }
+}
+
+@media (max-width: 360px) {
+  .da.da.da .method-guide dl {
+    grid-template-columns: 1fr;
+    gap: var(--a-s1);
+  }
+
+  .da.da.da .method-guide dd + dt {
+    margin-top: var(--a-s2);
+  }
+}

@@ -140,6 +140,49 @@ function fail(message) {
   throw new Error(message);
 }
 
+async function checkMethodologyGuide(browser, baseUrl) {
+  // A reader following a citation can arrive before hydration or with scripts disabled.
+  const page = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 320, height: 700 } });
+  const url = `${baseUrl}/methodology/`;
+  try {
+    await page.goto(url);
+    await expectText(page.locator("h1"), "How to read a scan");
+    const guide = page.locator("main .methodology");
+    const reference = page.locator("#technical-reference");
+    if (await reference.isVisible() || (await guide.innerText()).trim().split(/\s+/).length > 300) {
+      fail("methodology must open on the short guide with the technical reference available on request");
+    }
+    const controls = guide.locator("details > summary");
+    if (await controls.count() !== 4) fail("methodology is missing one of the four reader questions");
+    for (const control of await controls.all()) {
+      await control.press("Enter");
+      if (!await control.evaluate((el) => el.parentElement.open)) fail("methodology answer did not open by keyboard");
+    }
+    await guide.locator('a[href="#technical-reference"]').click();
+    if (!await reference.isVisible()) fail("full methodology reference did not open");
+    if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) {
+      fail("expanded methodology overflows a 320px screen");
+    }
+    await reference.locator('a[href="#guide"]').click();
+    if (await reference.isVisible()) fail("returning to the guide left the reference open");
+
+    for (const id of [
+      "v3-visit", "v3-recorded", "v3-comparisons", "v3-shields", "v3-retention",
+      "historical-scanner", "comparisons", "corpus", "trust-boundaries", "detector-calibration", "schema-errata"
+    ]) {
+      await page.goto("about:blank");
+      await page.goto(`${url}#${id}`);
+      const heading = page.locator(`#${id} > h2`);
+      if (await heading.count() !== 1 || !await heading.isVisible()) {
+        fail(`methodology citation #${id} does not reach a unique visible heading`);
+      }
+    }
+    pass("methodology guide, keyboard disclosures and cited reference sections work without JavaScript");
+  } finally {
+    await page.close();
+  }
+}
+
 // The same health signal the UI uses to enable the Shields toggle. Fetched
 // server-side (no CORS), so it reflects the scanner regardless of the browser's
 // allow-list; treat an unreachable scanner as "no Shields".
@@ -413,6 +456,7 @@ async function main() {
     if (!methodologyHtml.includes('id="schema-errata"') || !methodologyHtml.includes("Published schema errata")) {
       fail("methodology page omits the published schema errata pointer");
     }
+    await checkMethodologyGuide(browser, baseUrl);
     const pagesHeaders = await readFile(path.join(outDir, "_headers"), "utf8");
     for (const schemaPath of [
       "/scan-report.schema.json",

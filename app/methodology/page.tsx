@@ -9,44 +9,185 @@ import { publicPageMetadata } from "@/lib/seo-metadata";
 import { sitePagesBasePath } from "@/lib/site-url";
 import { SiteChrome } from "../_components/site-chrome";
 import "@/app/_design/reading-imports";
+import "./methodology.css";
 
 export const dynamic = "force-static";
 
 export const metadata = publicPageMetadata({
   title: "Methodology",
   description:
-    "How a Site Behavior Lab scan works: what a v3 visit does and records, how comparison visits run, what Brave Shields blocking means here, how the historical v1 and v2 scanner differed, and what the reports can and cannot claim.",
+    "How to read a Site Behavior Lab scan. See what the browser records, how to interpret a zero, and when two visits can be compared.",
   path: "/methodology/"
 });
 
+// A dated example should keep pointing at the same evidence after the next corpus refresh.
+const NPR_REPORT = "https://github.com/iAnonymous3000/site-behavior-lab/blob/1c0daa61412879e51be6115d91666ae239d5ac1d/public/v3/reports/20261212-a60e386b8954e42e707a29472e6c6c7d.json";
+
 export default function MethodologyPage() {
-  // Re-derived on every build from the committed studies re-analyzed against
-  // the current release identity. Writing today's answer into the prose would
-  // make this page assert an accuracy status the analyzer had already changed
-  // its mind about.
+  // Recompute eligibility from the committed studies and release identity on each build.
   const calibration = committedDetectorCalibrationReadiness();
   return (
     <SiteChrome activePath="/methodology/" shellClassName="da">
-      <div className="legal-page">
-      <header className="legal-header">
+      <div className="legal-page methodology">
+        <header className="legal-header" id="guide">
+          <p className="eyebrow">Methodology</p>
+          <h1>How to read a scan</h1>
+          <p className="method-lead">
+            A scan shows what happened when an automated browser visited one page. We record one visit
+            for each setting you choose. Another visit can give a different result.
+          </p>
+          <p>
+            We open the page in Chromium with fresh cookies and storage. We record requests, cookie names,
+            storage keys and selected script activity. The browser may scroll, try a consent choice or type
+            a made-up value. A page can send that value before anyone submits a form.
+          </p>
+        </header>
+
+        <figure className="method-example">
+          <figcaption>
+            <strong>NPR · HTTP requests</strong>
+            <a href={NPR_REPORT}>December 12, 2026 report</a>
+          </figcaption>
+          <div className="method-counts">
+            <div><strong>543</strong> <span>Global Privacy Control off</span></div>
+            <div><strong>533</strong> <span>Global Privacy Control on</span></div>
+          </div>
+          <p>
+            The browser made ten fewer requests with the signal on. We cannot tell from two visits whether the privacy signal
+            caused the difference.
+          </p>
+          <p className="method-note">
+            This scan recorded the settings. It did not check the signal in the page’s JavaScript.
+            We excluded a third visit because the browser may have missed requests from a background worker.
+          </p>
+        </figure>
+
+        <section className="legal-section method-guide" id="coverage">
+          <h2>What does a zero mean?</h2>
+          <dl>
+            <dt>Complete</dt>
+            <dd>We saw no matches within the limits of that check.</dd>
+            <dt>Partial</dt>
+            <dd>We may have missed activity. You can still inspect what we recorded.</dd>
+            <dt>Skipped</dt>
+            <dd>The test did not run. For example, the page had no eligible field for the typing test.</dd>
+            <dt>Unavailable</dt>
+            <dd>We could not get usable evidence for this check.</dd>
+          </dl>
+        </section>
+
+        <section className="legal-section method-guide" id="details">
+          <h2>About the evidence</h2>
+          <p>
+            A detector flags a pattern. A script can check fonts to lay out a page, for example.
+            We cannot tell its purpose from that check alone.{" "}
+            {calibration.status === "eligible-studies-recorded"
+              ? <a href="#detector-calibration">Check which detectors have published accuracy rates.</a>
+              : "We have no published accuracy rates for these detectors."}
+          </p>
+          <details>
+            <summary>What happens during a visit?</summary>
+            <p>
+              The scanner runs an automated browser without a visible window. By default it leaves
+              the consent banner alone. It can scroll, try the typing test and look for a linked privacy policy.
+            </p>
+            <p>
+              The scanner does not log in or deliberately submit forms. It looks for the made-up value in selected
+              outgoing traffic. It can miss data sent later, transformed or sent through a channel it cannot inspect.
+            </p>
+            <p>
+              Each visit has a 45-second limit. A scan can take longer. If the shared browser disconnects,
+              the scanner may repeat the visits once. The report uses one attempt.{" "}
+              <a href="#v3-visit">Visit timing and limits</a>
+            </p>
+          </details>
+          <details>
+            <summary>What changes in a comparison?</summary>
+            <ul>
+              <li>
+                <strong>Global Privacy Control</strong> asks sites to limit selling or sharing personal data.
+                Request counts alone cannot show whether a site honored the signal.
+              </li>
+              <li>
+                <strong>Consent</strong> compares visits that try different banner choices. The totals include
+                requests before the choice. A click alone cannot establish which preference the site saved.
+              </li>
+              <li>
+                <strong>Filtering</strong> uses a snapshot of Brave’s network rules in Chromium. A rule match,
+                a blocked request and a change in total requests measure three different things. A full Brave
+                session can behave differently.
+              </li>
+            </ul>
+            <p>
+              Visits can run at the same time. Each has separate cookies and storage. Page content and the time
+              spent on each visit can vary. <a href="#v3-comparisons">Comparison rules</a>
+            </p>
+          </details>
+          <details>
+            <summary>Which conclusions need more evidence?</summary>
+            <p>
+              The browser can record a request to a domain. It cannot see what happens behind that server.
+              A familiar request format can suggest a service. A policy passage tells you
+              what the text says. Neither proves what the recipient did.
+            </p>
+            <p>
+              Mobile mode changes the screen size and enables touch input. A regional profile changes language
+              and time settings. Check the recorded network location separately.{" "}
+              <Link href="/catalog/">Detector evidence</Link> · <a href="#v3-recorded">Capture limits</a>
+            </p>
+          </details>
+          <details>
+            <summary>Who can see my report?</summary>
+            <p>
+              Anyone with the link can open an unlisted scan report until it expires after seven days.
+              We remove query strings, cookie values and form contents, but the site and parts of the path
+              can remain visible. Published examples follow a separate retention policy.{" "}
+              <Link href="/privacy/">Privacy and retention</Link>
+            </p>
+          </details>
+          <nav className="method-links" aria-label="Methodology reference">
+            <a href="#technical-reference">Full technical reference</a>
+            <a href="#historical-scanner">Reading older reports</a>
+            <Link href="/glossary/">Glossary</Link>
+          </nav>
+        </section>
+        <TechnicalReference calibration={calibration} />
+      </div>
+    </SiteChrome>
+  );
+}
+
+function TechnicalReference({ calibration }: { calibration: ReturnType<typeof committedDetectorCalibrationReadiness> }) {
+  // All cited fragments share one server-rendered reference. Targeting a section
+  // reveals it directly, without depending on hydration or scripted disclosures.
+  return (
+    <div className="method-reference" id="technical-reference">
+      <section className="legal-section">
         <p className="eyebrow">Methodology</p>
-        <h1>How a scan works</h1>
+        <h2>Technical reference</h2>
+        <nav className="method-links" aria-label="Technical reference sections">
+          <a href="#v3-visit">Live scanner</a>
+          <a href="#v3-recorded">Recorded evidence</a>
+          <a href="#v3-comparisons">Comparisons</a>
+          <a href="#v3-shields">Filtering</a>
+          <a href="#v3-retention">Retention</a>
+          <a href="#historical-scanner">Historical scanner</a>
+          <a href="#corpus">Corpus</a>
+          <a href="#trust-boundaries">Verification</a>
+          <a href="#detector-calibration">Detector accuracy</a>
+          <a href="#schema-errata">Schema errata</a>
+        </nav>
         <p>
-          A report holds one measured visit per condition. Every number in it is an observation from those visits,
-          not a general claim about the site. This page describes what a visit does, what is recorded, and where the
-          honest limits are. Terms are defined in the <Link href="/glossary/">glossary</Link>; how scan data is
-          handled is on the <Link href="/privacy/">privacy page</Link>.
+          The homepage form and <code>POST /api/v3/scan</code> use the v3 scanner. The resulting{" "}
+          <code>ScanReportV3</code> is available at <code>/v3/reports/&lt;id&gt;</code>. Reports under{" "}
+          <code>/reports/</code> use the earlier v1 or v2 scanner. Its retired endpoint{" "}
+          <code>POST /api/scan</code> returns <code>410 Gone</code>. Check the schema on the report before
+          comparing it to a different generation.
         </p>
         <p>
-          Two scanners have produced the reports on this site, and they do different things. New scans, from the
-          homepage form and <code>POST /api/v3/scan</code>, run the v3 scanner and produce a{" "}
-          <code>ScanReportV3</code> saved at <code>/v3/reports/&lt;id&gt;</code>. The reports under{" "}
-          <code>/reports/</code> were produced by the earlier v1 and v2 scanner. That scanner no longer accepts
-          scans: <code>POST /api/scan</code> answers <code>410 Gone</code>, and its reports stay readable under their
-          frozen v1 and byte-immutable v2/r2 schemas. Every report page states its own schema generation. The{" "}
-          <a href="#v3-visit">first part of this page</a> describes a v3 visit. The{" "}
-          <a href="#historical-scanner">second part</a> describes the historical scanner, because its reports are
-          still published and still cited.
+          <strong>Reading reports from scanner version 3.5.</strong> A recorded consent click can mean the
+          scanner tried a control without confirming that the page received the click. A scroll can be
+          marked complete even if it timed out. Check these limits before comparing visits.
         </p>
         <p>
           A local PageGraph import is the disclosed exception: it adapts a paired GraphML capture and metadata
@@ -56,7 +197,7 @@ export default function MethodologyPage() {
           duration, while browser, environment, tool, sanitizer, and quality declarations come from the sidecar and
           are not cryptographically attested.
         </p>
-      </header>
+      </section>
 
       <section className="legal-section" id="v3-visit">
         <h2>The live scanner: what a v3 visit does</h2>
@@ -739,7 +880,7 @@ export default function MethodologyPage() {
           .
         </p>
       </section>
+      <p className="method-note"><a href="#guide">Back to the guide</a></p>
     </div>
-    </SiteChrome>
   );
 }
