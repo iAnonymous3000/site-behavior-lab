@@ -729,7 +729,89 @@ export function projectStagingTeardownCertificatePack(value, label) {
   );
 }
 
-export function normalizeStagingTeardownContainerApplication(application, label) {
+function hasExactFields(value, fields) {
+  return isRecord(value) && Object.keys(value).length === fields.length &&
+    fields.every((field) => Object.hasOwn(value, field));
+}
+
+// An idle scanner can retain a healthy host after the container has stopped.
+// Admit this shape only with one matching deployment and explicit empty
+// inventories. Never rewrite the host, counters or timestamps before sealing.
+function requireIdleScanner(application, deployments, rollouts, inactiveDurableObjects, label) {
+  requireValue(
+    hasExactFields(application, [
+      "id", "created_at", "updated_at", "account_id", "name", "version",
+      "scheduling_policy", "instances", "max_instances", "configuration",
+      "constraints", "durable_objects", "rollout_active_grace_period",
+      "health", "network", "observability",
+      ...(Object.hasOwn(application, "jobs") ? ["jobs"] : [])
+    ]) && application.name === `${STAGING_SCANNER_SCRIPT}-container` &&
+      application.scheduling_policy === "default" && application.max_instances === 1 &&
+      hasExactFields(application.durable_objects, ["namespace_id"]) &&
+      hasExactFields(application.health, ["errors", "instances"]),
+    `${label} is not the reviewed idle scanner application`
+  );
+  requireValue(
+    Array.isArray(rollouts) && rollouts.length === 0 &&
+      Array.isArray(inactiveDurableObjects) && inactiveDurableObjects.length === 0 &&
+      Array.isArray(deployments) && deployments.length === 1,
+    `${label} idle scanner requires one deployment, no rollouts and an empty instance inventory`
+  );
+  const [deployment] = deployments;
+  requireValue(
+    hasExactFields(deployment, [
+      "id", "created_at", "version", "type", "app_id", "app_version", "account_id",
+      "image", "location", "vcpu", "memory_mib", "disk", "network", "command",
+      "entrypoint", "runtime", "deployment_type", "observability", "memory",
+      "node_group", "placements_ref", "current_placement"
+    ]) && deployment.type === "durable_object" && deployment.deployment_type === "default" &&
+      deployment.app_id === application.id && deployment.app_version === application.version &&
+      deployment.account_id === application.account_id && deployment.image === application.configuration?.image,
+    `${label} idle scanner deployment does not match its application`
+  );
+  const placement = deployment.current_placement;
+  requireValue(
+    hasExactFields(placement, [
+      "id", "created_at", "deployment_id", "deployment_version", "terminate",
+      "events", "status", "last_update"
+    ]) && placement.deployment_id === deployment.id &&
+      placement.deployment_version === deployment.version && placement.terminate === false &&
+      Array.isArray(placement.events) &&
+      hasExactFields(placement.status, ["health", "host", "container_status"]) &&
+      placement.status.health === "running" && placement.status.container_status === "stopped",
+    `${label} idle scanner placement must have a stopped container and no actor or readiness state`
+  );
+  boundedStagingTeardownProviderText(placement.status.host, 256, `${label} placement host`);
+  stagingTeardownProviderTimestamp(placement.created_at, `${label} placement creation`);
+  stagingTeardownProviderTimestamp(placement.last_update, `${label} placement last_update`);
+  const cutoff = Temporal.Instant.fromEpochMilliseconds(Date.now() - 15 * 60_000);
+  let drained;
+  try {
+    const updated = Temporal.Instant.from(placement.last_update);
+    drained = Temporal.Instant.compare(updated, placement.created_at) >= 0 &&
+      Temporal.Instant.compare(updated, cutoff) < 0;
+  } catch {
+    throw new Error(`${label} placement timestamps must be valid instants`);
+  }
+  requireValue(drained, `${label} placement must be unchanged for over 15 minutes after creation`);
+}
+
+// Only the complete snapshot can establish the idle scanner state. All other
+// applications require zero instances and terminal placements.
+export function normalizeStagingTeardownContainerState({
+  application, deployments, rollouts, inactiveDurableObjects, label, maximum
+}) {
+  const idle = application?.instances === 1;
+  if (idle) requireIdleScanner(application, deployments, rollouts, inactiveDurableObjects, label);
+  return {
+    application: normalizeContainerApplication(application, `${label} container application`, idle),
+    deployments: normalizeContainerCollection(
+      deployments, "deployments", `${label} container deployments`, maximum, idle
+    )
+  };
+}
+
+function normalizeContainerApplication(application, label, idle) {
   requireValue(isRecord(application), `${label} must be an object`);
   requireValue(
     typeof application.id === "string" && PROVIDER_ID.test(application.id),
@@ -766,7 +848,7 @@ export function normalizeStagingTeardownContainerApplication(application, label)
     `${label}.version must be one non-negative integer`
   );
   requireValue(
-    application.instances === 0,
+    application.instances === (idle ? 1 : 0),
     `${label}.instances must be zero; container scheduling is not quiescent`
   );
   requireValue(
@@ -795,10 +877,10 @@ export function normalizeStagingTeardownContainerApplication(application, label)
       `${label}.health.instances must expose exactly the documented health counts`
     );
     for (const field of healthFields) {
+      const expected = idle && field === "healthy" ? 1 : 0;
       requireValue(
-        Number.isInteger(application.health.instances[field]) &&
-          application.health.instances[field] === 0,
-        `${label}.health.instances.${field} must be zero before destructive drain`
+        application.health.instances[field] === expected,
+        `${label}.health.instances.${field} must be ${expected} before destructive drain`
       );
     }
   }
@@ -844,6 +926,10 @@ export function normalizeStagingTeardownContainerCollection(
   label,
   maximum
 ) {
+  return normalizeContainerCollection(value, collectionName, label, maximum, false);
+}
+
+function normalizeContainerCollection(value, collectionName, label, maximum, idle) {
   const items = value;
   requireValue(
     Array.isArray(items) && items.length <= maximum,
@@ -978,11 +1064,11 @@ export function normalizeStagingTeardownContainerCollection(
           `${itemLabel}.current_placement.status.health is invalid`
         );
         requireValue(
-          placement.status.health === "failed" || placement.status.health === "stopped",
+          idle || placement.status.health === "failed" || placement.status.health === "stopped",
           `${itemLabel}.current_placement is not terminal; durable container work is not quiescent`
         );
         requireValue(
-          placement.terminate === true,
+          placement.terminate === !idle,
           `${itemLabel}.current_placement must be terminating before destructive drain`
         );
         if (Object.hasOwn(placement.status, "ready")) {

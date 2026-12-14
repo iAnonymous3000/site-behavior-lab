@@ -993,7 +993,22 @@ remains exactly recoverable. A container may be treated as a cascade only
 after deletion of its specifically mapped Worker; every explicit container
 DELETE must converge to an exact-id 404.
 
-Zero live placements alone cannot prove that staging has drained. Record
+The scanner can retain a single healthy host while its container is stopped.
+For this case only, the capture and hosted adapter must agree on all of the
+following before any removal and again before deleting the Worker or application.
+
+- The default-policy scanner application has one slot and one matching
+  deployment. The account, application, version, image, namespace and
+  placement identities agree. Job mode and active rollouts are forbidden.
+- The placement reports a running host with a stopped container, no actor
+  or readiness fields and a last update more than 15 minutes ago. The host
+  is the only healthy slot. Every other health counter is zero, including
+  active and assigned. There are no errors.
+- The rollout, instance and Durable Object lists are explicitly empty.
+  Every original projection remains sealed. A change in any of their
+  digests blocks deletion. The watch application cannot use this rule.
+
+Zero live scanner instances alone cannot prove that staging has drained. Record
 authenticated evidence for the workload that ran.
 
 - **Durable replay** requires a separate staging ledger readback proving
@@ -1008,7 +1023,8 @@ authenticated evidence for the workload that ran.
 
 Stop all canary and scheduler writes. Verify no work remains in flight and
 wait through the configured 15-minute container sleep interval before sealing
-the target. Require zero live placements. Missing drain evidence blocks teardown.
+the target. Require zero live container instances. A retained host must
+meet every idle-scanner check above. Missing drain evidence blocks teardown.
 
 ### Generate and seal the exact target manifest
 

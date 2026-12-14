@@ -19,6 +19,7 @@ import {
   listStagingR2Buckets,
   listStagingR2Objects,
   readStagingR2Bucket,
+  stagingContainerResult,
   stagingWorkerDomains,
   stagingWorkerVersionItems,
   stagingTeardownTargetManifestTemplate,
@@ -30,8 +31,8 @@ import {
   boundedStagingTeardownProviderText,
   compareStagingTeardownCodeUnits,
   isStagingScannerHost,
-  normalizeStagingTeardownContainerApplication,
   normalizeStagingTeardownContainerCollection,
+  normalizeStagingTeardownContainerState,
   normalizeStagingTeardownR2LifecycleRules,
   normalizeStagingTeardownWorkerDeployments,
   normalizeStagingTeardownWorkerScriptSettings,
@@ -992,7 +993,7 @@ async function captureDns({ clients, rawName, manifest }) {
   );
 }
 
-async function captureContainerRollouts({ clients, rawName, cf, target }) {
+async function captureContainerRollouts({ clients, rawName, cf, target, application }) {
   const basePath = cloudflarePath(
     "client", "v4", "accounts", cf.accountId, "containers", "applications",
     target.applicationId, "rollouts"
@@ -1008,9 +1009,10 @@ async function captureContainerRollouts({ clients, rawName, cf, target }) {
       label: `${target.logicalName} container rollouts page ${page}`,
       rawName: rawName("cloudflare", target.logicalName, `rollouts-${page}`)
     });
-    const rawResult = responseResult(
+    const rawResult = stagingContainerResult(
       response,
-      `${target.logicalName} container rollouts page ${page}`
+      `${target.logicalName} container rollouts page ${page}`,
+      application
     );
     const rawPageItems = rawResult;
     requireValue(
@@ -1069,32 +1071,23 @@ async function captureContainers({ clients, rawName, manifest }) {
       label: `${target.logicalName} exact container application`,
       rawName: rawName("cloudflare", target.logicalName, "application")
     });
-    const normalized = normalizeStagingTeardownContainerApplication(
-      responseResult(response, `${target.logicalName} exact container application`),
-      `${target.logicalName} exact container application`
-    );
+    const application = stagingContainerResult(response, `${target.logicalName} exact container application`);
     requireValue(
-      normalized.accountId === cf.accountId,
+      application?.account_id === cf.accountId,
       `${target.logicalName} application account does not match the reviewed account`
     );
     requireValue(
-      normalized.applicationId === listedId &&
-        normalized.applicationName === target.applicationName,
+      application.id === listedId && application.name === target.applicationName,
       `${target.logicalName} exact application identity changed during capture`
     );
     const worker = cf.workers[index];
     if (worker.expectedPresent) {
       requireValue(
-        normalized.durableObjectNamespaceId === worker.durableObjectNamespaceId,
+        application.durable_objects?.namespace_id === worker.durableObjectNamespaceId,
         `${target.logicalName} namespace does not match its canonical Worker`
       );
     }
     target.applicationId = listedId;
-    target.expectedPresent = true;
-    target.durableObjectNamespaceId = normalized.durableObjectNamespaceId;
-    target.resolvedImageDigest = normalized.resolvedImageDigest;
-    target.applicationSha256 = stagingTeardownProjectionSha256(normalized.projection);
-
     const deploymentsResponse = await clients.compute.request({
       path: cloudflarePath(
         "client", "v4", "accounts", cf.accountId, "containers", "applications",
@@ -1103,12 +1096,24 @@ async function captureContainers({ clients, rawName, manifest }) {
       label: `${target.logicalName} container deployments`,
       rawName: rawName("cloudflare", target.logicalName, "container-deployments")
     });
-    const deployments = normalizeStagingTeardownContainerCollection(
-      responseResult(deploymentsResponse, `${target.logicalName} container deployments`),
-      "deployments",
-      `${target.logicalName} container deployments`,
-      CONTAINER_DEPLOYMENT_MAX_COUNT
-    );
+    const rollouts = await captureContainerRollouts({ clients, rawName, cf, target, application });
+    const inactive = await listStagingInactiveContainerObjects({
+      client: clients.compute,
+      accountId: cf.accountId,
+      target,
+      application,
+      rawName: (page) => rawName("cloudflare", target.logicalName, `instances-${page}`)
+    });
+    const { application: normalized, deployments } = normalizeStagingTeardownContainerState({
+      application,
+      deployments: stagingContainerResult(
+        deploymentsResponse, `${target.logicalName} container deployments`, application
+      ),
+      rollouts,
+      inactiveDurableObjects: inactive,
+      label: target.logicalName,
+      maximum: CONTAINER_DEPLOYMENT_MAX_COUNT
+    });
     for (const [deploymentIndex, deployment] of deployments.entries()) {
       requireValue(
         deployment.account_id === cf.accountId,
@@ -1121,13 +1126,10 @@ async function captureContainers({ clients, rawName, manifest }) {
         );
       }
     }
-    const rollouts = await captureContainerRollouts({ clients, rawName, cf, target });
-    const inactive = await listStagingInactiveContainerObjects({
-      client: clients.compute,
-      accountId: cf.accountId,
-      target,
-      rawName: (page) => rawName("cloudflare", target.logicalName, `instances-${page}`)
-    });
+    target.expectedPresent = true;
+    target.durableObjectNamespaceId = normalized.durableObjectNamespaceId;
+    target.resolvedImageDigest = normalized.resolvedImageDigest;
+    target.applicationSha256 = stagingTeardownProjectionSha256(normalized.projection);
     target.deploymentsSha256 = stagingTeardownProjectionSha256(deployments);
     target.rolloutsSha256 = stagingTeardownProjectionSha256(rollouts);
     target.inactiveDurableObjectsSha256 = stagingTeardownProjectionSha256(inactive);

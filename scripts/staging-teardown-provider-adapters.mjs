@@ -22,8 +22,8 @@ import {
   canonicalStagingTeardownProjection as canonicalProjection,
   compareStagingTeardownCodeUnits,
   isStagingScannerHost,
-  normalizeStagingTeardownContainerApplication as normalizedContainerApplication,
   normalizeStagingTeardownContainerCollection as normalizedContainerCollection,
+  normalizeStagingTeardownContainerState,
   normalizeStagingTeardownInactiveContainerDurableObject as normalizedInactiveContainerDurableObject,
   normalizeStagingTeardownR2LifecycleRules as normalizeLifecycleRules,
   normalizeStagingTeardownWorkerBindings as normalizedWorkerBindings,
@@ -1809,7 +1809,24 @@ export async function listStagingContainerApplications({ client, accountId, rawN
   throw new Error("container application inventory exceeded its page limit");
 }
 
-export async function listStagingInactiveContainerObjects({ client, accountId, target, rawName }) {
+// The retained idle placement requires a complete application, a single
+// deployment and no rollouts. A continuation on any of these reads makes
+// that conclusion unsafe. The instances endpoint has its own page ledger.
+export function stagingContainerResult(response, label, application = response.value?.result) {
+  const result = responseResult(response, label);
+  if (application?.instances === 1) {
+    requireInventoryEnvelope(response, label);
+    const body = response.value;
+    requireValue(
+      !Object.hasOwn(body, "result_info") &&
+        (body.messages === undefined || (Array.isArray(body.messages) && body.messages.length === 0)),
+      `${label} idle scanner inventory must have no pagination or provider notices`
+    );
+  }
+  return result;
+}
+
+export async function listStagingInactiveContainerObjects({ client, accountId, target, application, rawName }) {
   const { logicalName, applicationId } = target;
   const basePath = cloudflarePath(
     "client", "v4", "accounts", accountId, "containers", "dash",
@@ -1846,6 +1863,12 @@ export async function listStagingInactiveContainerObjects({ client, accountId, t
       result.instances.length === 0,
       `${logicalName} still has a live or nonterminal container placement; durable jobs are not quiescent`
     );
+    if (application?.instances === 1) {
+      requireValue(
+        Array.isArray(result.durable_objects) && result.durable_objects.length === 0,
+        `${logicalName} idle scanner requires an explicit empty Durable Object inventory`
+      );
+    }
     const durableObjects = Object.hasOwn(result, "durable_objects")
       ? result.durable_objects
       : [];
@@ -3191,11 +3214,7 @@ export function createCloudflareStagingTeardownAdapter({
     };
   }
 
-  function containerApplicationFacts(application, target, logicalName) {
-    const normalized = normalizedContainerApplication(
-      application,
-      `${logicalName} complete container application projection`
-    );
+  function containerApplicationFacts(normalized, target, logicalName) {
     exactIdentity(normalized.applicationId, target.applicationId, `${logicalName} application id`);
     exactIdentity(normalized.applicationName, target.applicationName, `${logicalName} application name`);
     exactIdentity(normalized.accountId, cf.accountId, `${logicalName} application account id`);
@@ -3212,10 +3231,9 @@ export function createCloudflareStagingTeardownAdapter({
       projectionSha256(normalized.projection) === target.applicationSha256,
       `${logicalName} complete container application projection changed after review`
     );
-    return application;
   }
 
-  async function exactContainerDeployments(target, logicalName, phase) {
+  async function readContainerDeployments(target, logicalName, phase, application) {
     const response = await clients.compute.request({
       path: cloudflarePath(
         "client", "v4", "accounts", cf.accountId, "containers", "applications",
@@ -3224,12 +3242,10 @@ export function createCloudflareStagingTeardownAdapter({
       label: `${logicalName} container deployments`,
       rawName: rawName("cloudflare", logicalName, `${phase}-container-deployments`)
     });
-    const deployments = normalizedContainerCollection(
-      responseResult(response, `${logicalName} container deployments`),
-      "deployments",
-      `${logicalName} container deployments`,
-      STAGING_TEARDOWN_CONTAINER_DEPLOYMENT_MAX_COUNT
-    );
+    return stagingContainerResult(response, `${logicalName} container deployments`, application);
+  }
+
+  function containerDeploymentFacts(deployments, target, logicalName) {
     for (const [index, deployment] of deployments.entries()) {
       exactIdentity(
         deployment.account_id,
@@ -3248,10 +3264,9 @@ export function createCloudflareStagingTeardownAdapter({
       projectionSha256(deployments) === target.deploymentsSha256,
       `${logicalName} complete container deployment set changed after review`
     );
-    return deployments;
   }
 
-  async function exactContainerRollouts(target, logicalName, phase) {
+  async function exactContainerRollouts(target, logicalName, phase, application) {
     const basePath = cloudflarePath(
       "client", "v4", "accounts", cf.accountId, "containers", "applications",
       target.applicationId, "rollouts"
@@ -3267,9 +3282,10 @@ export function createCloudflareStagingTeardownAdapter({
         label: `${logicalName} container rollouts page ${page}`,
         rawName: rawName("cloudflare", logicalName, `${phase}-container-rollouts-${page}`)
       });
-      const rawPage = responseResult(
+      const rawPage = stagingContainerResult(
         response,
-        `${logicalName} container rollouts page ${page}`
+        `${logicalName} container rollouts page ${page}`,
+        application
       );
       const rawPageItems = rawPage;
       requireValue(
@@ -3311,11 +3327,12 @@ export function createCloudflareStagingTeardownAdapter({
     );
   }
 
-  async function exactContainerInstances(target, logicalName, phase) {
+  async function exactContainerInstances(target, logicalName, phase, application) {
     const normalized = await listStagingInactiveContainerObjects({
       client: clients.compute,
       accountId: cf.accountId,
       target,
+      application,
       rawName: (page) => rawName("cloudflare", logicalName, `${phase}-container-instances-${page}`)
     });
     requireValue(
@@ -3325,21 +3342,7 @@ export function createCloudflareStagingTeardownAdapter({
     return normalized;
   }
 
-  async function exactContainerAttachedState(target, logicalName, phase) {
-    const [deployments, rollouts, inactiveDurableObjects] = await Promise.all([
-      exactContainerDeployments(target, logicalName, phase),
-      exactContainerRollouts(target, logicalName, phase),
-      exactContainerInstances(target, logicalName, phase)
-    ]);
-    return { deployments, rollouts, inactiveDurableObjects };
-  }
-
-  async function exactContainerApplication(
-    target,
-    logicalName,
-    phase,
-    { includeAttachedState = true } = {}
-  ) {
+  async function exactContainerApplication(target, logicalName, phase) {
     const response = await clients.compute.request({
       path: cloudflarePath(
         "client", "v4", "accounts", cf.accountId, "containers", "applications",
@@ -3350,14 +3353,18 @@ export function createCloudflareStagingTeardownAdapter({
       acceptedStatuses: [200, 404]
     });
     if (response.status === 404) return null;
-    const application = containerApplicationFacts(
-      responseResult(response, `${logicalName} exact container application`),
-      target,
-      logicalName
-    );
-    if (includeAttachedState) {
-      await exactContainerAttachedState(target, logicalName, phase);
-    }
+    const application = stagingContainerResult(response, `${logicalName} exact container application`);
+    const [deployments, rollouts, inactiveDurableObjects] = await Promise.all([
+      readContainerDeployments(target, logicalName, phase, application),
+      exactContainerRollouts(target, logicalName, phase, application),
+      exactContainerInstances(target, logicalName, phase, application)
+    ]);
+    const normalized = normalizeStagingTeardownContainerState({
+      application, deployments, rollouts, inactiveDurableObjects, label: logicalName,
+      maximum: STAGING_TEARDOWN_CONTAINER_DEPLOYMENT_MAX_COUNT
+    });
+    containerApplicationFacts(normalized.application, target, logicalName);
+    containerDeploymentFacts(normalized.deployments, target, logicalName);
     return application;
   }
 
@@ -3371,6 +3378,7 @@ export function createCloudflareStagingTeardownAdapter({
     requireValue(matches.length <= 1, `${logicalName} matched more than one container application`);
     const state = matches.length === 1 ? "present" : "absent";
     if (state === "present") {
+      exactIdentity(matches[0].id, target.applicationId, `${logicalName} listed application id`);
       const exact = await exactContainerApplication(target, logicalName, phase);
       requireValue(exact !== null, `${logicalName} disappeared during exact container inventory`);
     }

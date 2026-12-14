@@ -5182,6 +5182,211 @@ test("live container placements refuse initial inventory and the immediate pre-W
   }
 });
 
+function idleScannerFixture(index = 0) {
+  const target = index === 0 ? scannerOnlyTarget() : targetManifest();
+  const provider = fixtureProvider(target, { compactComputePages: true });
+  const container = target.cloudflare.containers[index];
+  const id = container.applicationId;
+  const app = provider.state.containers.get(id);
+  delete app.affinities;
+  app.network = { mode: "private" };
+  app.observability = { logs: { enabled: false } };
+  app.instances = 1;
+  app.updated_at = "2026-08-01T00:02:00.123456789Z";
+  app.health = drainedApplicationHealth();
+  app.health.instances.healthy = 1;
+  const deployments = provider.state.containerDeployments.get(id);
+  const deployment = deployments[0];
+  const placement = {
+    id: "retained-placement", created_at: "2026-08-01T00:03:00.000Z",
+    deployment_id: deployment.id, deployment_version: deployment.version,
+    terminate: false, events: [], last_update: "2026-08-01T00:04:00.123456789Z",
+    status: { health: "running", container_status: "stopped", host: "host-1" }
+  };
+  Object.assign(deployment, {
+    type: "durable_object", deployment_type: "default", current_placement: placement,
+    command: [], entrypoint: [], runtime: "firecracker", disk: { size_mb: 1024 },
+    observability: { logs: { enabled: false } }
+  });
+  const rollouts = provider.state.containerRollouts.get(id);
+  const instances = provider.state.containerInstances.get(id);
+  rollouts.length = 0;
+  instances.durableObjects.length = 0;
+  // Recompute the fixture hashes independently so a malformed state cannot
+  // pass a negative test merely by failing a digest comparison.
+  const seal = () => {
+    container.applicationSha256 = stagingTeardownProjectionSha256({ jobs: false, ...app });
+    container.deploymentsSha256 = stagingTeardownProjectionSha256(deployments);
+    container.rolloutsSha256 = stagingTeardownProjectionSha256(rollouts);
+    container.inactiveDurableObjectsSha256 = stagingTeardownProjectionSha256(
+      normalizedInactiveContainerDurableObjects(instances.durableObjects)
+    );
+  };
+  seal();
+  return { target, provider, container, app, deployment, deployments, placement, rollouts, instances, seal };
+}
+
+test("idle scanner cleanup binds the stopped placement and repeats the complete drain check before each deletion", async () => {
+  const { target, provider, container, app } = idleScannerFixture();
+  const { captured } = await captureFixtureTarget(target, provider);
+  assert.deepEqual(captured.manifest, target);
+  assert.ok(provider.calls.every(({ method }) => method === "GET"));
+  app.jobs = false;
+  const worker = target.cloudflare.workers[0];
+  const adapter = cloudflareFixtureAdapter(captured.manifest, provider);
+  const workerBefore = await adapter.observe(worker.logicalName, { phase: "before" });
+  const appBefore = await adapter.observe(container.logicalName, { phase: "before" });
+  assert.equal(appBefore.state, "present");
+  provider.state.classicWorkerRoutes = [];
+  await adapter.remove(worker.logicalName, workerBefore.externalIds);
+  await adapter.remove(container.logicalName, appBefore.externalIds);
+  assert.equal((await adapter.observe(container.logicalName, { phase: "after" })).state, "absent");
+  const account = `/client/v4/accounts/${ACCOUNT}`;
+  const appPath = `${account}/containers/applications/${container.applicationId}`;
+  const writes = provider.calls.filter(({ method }) => method !== "GET");
+  assert.deepEqual(writes.map(({ method, url }) => [method, new URL(url).pathname]), [
+    ["DELETE", `${account}/workers/scripts/${worker.scriptName}`], ["DELETE", appPath]
+  ]);
+  let start = 0;
+  for (const write of writes) {
+    const end = provider.calls.indexOf(write);
+    const checks = provider.calls.slice(start, end).map(({ url }) => new URL(url).pathname);
+    for (const path of [appPath, `${appPath}/deployments`, `${appPath}/rollouts`,
+      `${account}/containers/dash/applications/${container.applicationId}/instances`]) {
+      assert.equal(checks.filter((entry) => entry === path).length, start === 0 ? 3 : 1, path);
+    }
+    start = end + 1;
+  }
+});
+
+test("idle scanner evidence refuses watch and incomplete, inconsistent or active state", async (t) => {
+  t.mock.method(Date, "now", () => Date.parse("2026-08-01T00:30:00.000Z"));
+  for (const [fault, mutate] of [
+    ["watch", () => {}],
+    ["account", ({ app }) => { app.account_id = "d".repeat(32); }],
+    ["namespace", ({ app }) => { app.durable_objects.namespace_id = "other"; }],
+    ["extra namespace", ({ app }) => { app.durable_objects.other = "hidden"; }],
+    ["policy", ({ app }) => { app.scheduling_policy = "regional"; }],
+    ["ceiling", ({ app }) => { app.max_instances = 2; }],
+    ["instances", ({ app }) => { app.instances = 2; }],
+    ["jobs", ({ app }) => { app.jobs = true; }],
+    ["rollout id", ({ app }) => { app.active_rollout_id = "pending"; }],
+    ["rollout", ({ rollouts, app }) => {
+      rollouts.push(containerRolloutFixture({ id: "finished", applicationId: app.id, index: 0 }));
+    }],
+    ["errors", ({ app }) => { app.health.errors.push({ code: "error" }); }],
+    ["missing errors", ({ app }) => { delete app.health.errors; }],
+    ...Object.keys(drainedApplicationHealth().instances).map((field) =>
+      [field, ({ app }) => { app.health.instances[field] = field === "healthy" ? 0 : 1; }]),
+    ["no deployment", ({ deployments }) => { deployments.length = 0; }],
+    ["extra deployment", ({ deployment, deployments }) => {
+      const extra = structuredClone(deployment);
+      extra.id = extra.current_placement.deployment_id = "other";
+      extra.current_placement.id = "other-placement";
+      deployments.push(extra);
+    }],
+    ["deployment type", ({ deployment }) => { deployment.type = "default"; }],
+    ["unknown deployment field", ({ deployment }) => { deployment.readiness = true; }],
+    ["deployment mode", ({ deployment }) => { deployment.deployment_type = "jobs"; }],
+    ["deployment account", ({ deployment }) => { deployment.account_id = "d".repeat(32); }],
+    ["application id", ({ deployment }) => { deployment.app_id = "other"; }],
+    ["application version", ({ deployment }) => { deployment.app_version++; }],
+    ["no application version", ({ deployment }) => { delete deployment.app_version; }],
+    ["different image", ({ deployment }) => { deployment.image = deployment.image.replace("registry", "other"); }],
+    ["no placement", ({ deployment }) => { delete deployment.current_placement; }],
+    ["deployment id", ({ placement }) => { placement.deployment_id = "other"; }],
+    ["deployment version", ({ placement }) => { placement.deployment_version++; }],
+    ["terminating", ({ placement }) => { placement.terminate = true; }],
+    ["placement health", ({ placement }) => { placement.status.health = "stopped"; }],
+    ["live container", ({ placement }) => { placement.status.container_status = "running"; }],
+    ["empty host", ({ placement }) => { placement.status.host = ""; }],
+    ["wrong host type", ({ placement }) => { placement.status.host = 1; }],
+    ["actor", ({ placement }) => { placement.durable_object_actor_id = "actor"; }],
+    ["placement connection", ({ placement }) => { placement.durable_object = "connected"; }],
+    ["connection", ({ placement }) => { placement.status.durable_object = "disconnected"; }],
+    ["ready", ({ placement }) => { placement.status.ready = true; }],
+    ["readiness field", ({ placement }) => { placement.status.ready = false; }],
+    ["unknown status", ({ placement }) => { placement.status.pending = false; }],
+    ["no timestamp", ({ placement }) => { delete placement.last_update; }],
+    ["recent", ({ placement }) => { placement.last_update = "2026-08-01T00:16:00.000Z"; }],
+    ["exactly 15 minutes", ({ placement }) => { placement.last_update = "2026-08-01T00:15:00.000Z"; }],
+    ["malformed update", ({ placement }) => { placement.last_update = "invalid"; }],
+    ["reversed times", ({ placement }) => { placement.last_update = "2026-08-01T00:02:30.000Z"; }],
+    ["live instance", ({ instances }) => { instances.instances.push({ id: "late" }); }],
+    ["inactive object", ({ instances }) => {
+      instances.durableObjects.push({ id: "inactive", assigned_at: "2026-08-01T00:02:00.000Z" });
+    }]
+  ]) {
+    const fixture = idleScannerFixture(fault === "watch" ? 1 : 0);
+    const { target, provider, container } = fixture;
+    mutate(fixture);
+    fixture.seal();
+    const refusal = /container|placement|deployment|namespace|instance|idle|application/i;
+    await assert.rejects(captureFixtureTarget(target, provider), refusal, fault);
+    await assert.rejects(cloudflareFixtureAdapter(target, provider)
+      .observe(container.logicalName, { phase: "before" }), refusal, fault);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
+  }
+});
+
+test("idle scanner requires exact application identity, complete responses and both empty instance arrays", async () => {
+  const cases = [
+    ["application", "id", (body) => { body.result.id = "other"; }],
+    ["application", "name", (body) => { body.result.name = "other"; }],
+    ["instances", "missing instances", (body) => { delete body.result.instances; }],
+    ["instances", "missing durable objects", (body) => { delete body.result.durable_objects; }]
+  ];
+  for (const path of ["application", "deployments", "rollouts"]) {
+    cases.push(
+      [path, "unconsumed cursor", (body) => { body.cursor = "more"; }],
+      [path, "unreviewed pagination", (body) => { body.result_info = { total_count: 2 }; }],
+      [path, "provider notice", (body) => { body.messages = [{ message: "partial" }]; }]
+    );
+  }
+  for (const [path, fault, mutate] of cases) {
+    const { target, provider, container } = idleScannerFixture();
+    const suffix = `/containers/${path === "instances" ? "dash/" : ""}applications/${container.applicationId}` +
+      (path === "application" ? "" : `/${path}`);
+    const alter = (fetch) => async (input, init) => {
+      const response = await fetch(input, init);
+      if (!new URL(input).pathname.endsWith(suffix)) return response;
+      const body = await fixtureResponseJson(response);
+      mutate(body);
+      return Response.json(body);
+    };
+    const refusal = /container|application|deployment|instance|durable object|rollout/i;
+    await assert.rejects(captureFixtureTarget(target, {
+      captureFetch: alter(provider.captureFetch)
+    }), refusal, `${path} ${fault}`);
+    await assert.rejects(cloudflareFixtureAdapter(target, { fetch: alter(provider.fetch) })
+      .observe(container.logicalName, { phase: "before" }), refusal, `${path} ${fault}`);
+    assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
+  }
+});
+
+test("idle scanner cleanup refuses digest drift or renewed work before Worker and application deletion", async () => {
+  for (const [fault, change] of [
+    ["host changed", ({ placement }) => { placement.status.host = "host-2"; }],
+    ["update changed", ({ placement }) => { placement.last_update = "2026-08-01T00:04:00.123456790Z"; }],
+    ["application changed", ({ app }) => { app.updated_at = "2026-08-01T00:02:00.123456790Z"; }],
+    ["resumed", ({ placement }) => { placement.status.container_status = "running"; }],
+    ["instance assigned", ({ instances }) => { instances.instances.push({ id: "assigned" }); }]
+  ]) {
+    for (const surface of ["workers", "containers"]) {
+      const fixture = idleScannerFixture();
+      const { target, provider } = fixture;
+      const adapter = cloudflareFixtureAdapter(target, provider);
+      const { logicalName } = target.cloudflare[surface][0];
+      const before = await adapter.observe(logicalName, { phase: "before" });
+      provider.state.classicWorkerRoutes = [];
+      change(fixture);
+      await assert.rejects(adapter.remove(logicalName, before.externalIds),
+        /changed after review|placement|quiescent|drain/i, `${surface}: ${fault}`);
+      assert.ok(provider.calls.every(({ method }) => method === "GET"), fault);
+    }
+  }
+});
+
 test("deployment placement quiescence rejects running, ready, connected, and live container state", async () => {
   for (const mode of ["running", "ready", "connected", "container-running"]) {
     const target = targetManifest();
