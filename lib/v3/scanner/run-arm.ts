@@ -1884,7 +1884,7 @@ async function establishWorkerRealmSessionV3(
 
 // --- In-page phase helpers --------------------------------------------------
 
-async function runBoundedScroll(page: Page, dwellMs: number): Promise<boolean> {
+export async function runBoundedScroll(page: Page, dwellMs: number): Promise<boolean> {
   const timeoutMs = 5_000;
   const expiresAt = performance.now() + timeoutMs;
   // A timeout cannot cancel an in-page loop. Issue each step from the scanner
@@ -1893,11 +1893,11 @@ async function runBoundedScroll(page: Page, dwellMs: number): Promise<boolean> {
   const scroll = async () => {
     const step = await page.evaluateHandle((deadline) => {
       const docHeight = Math.max(document.body?.scrollHeight ?? 0, document.documentElement?.scrollHeight ?? 0);
-      return async (frac: number) => {
+      return (frac: number) => {
         // The renderer may have been busy when the scanner sent this command.
-        if (Date.now() >= deadline) return false;
+        const now = Date.now();
+        if (!Number.isFinite(now) || now >= deadline) return false;
         window.scrollTo(0, Math.round(docHeight * frac));
-        await new Promise((r) => setTimeout(r, 200));
         return true;
       };
     }, Date.now() + timeoutMs);
@@ -1906,11 +1906,20 @@ async function runBoundedScroll(page: Page, dwellMs: number): Promise<boolean> {
       for (const frac of steps) {
         if (performance.now() >= expiresAt) return false;
         const completed = await step.evaluate((run, fraction) => run(fraction), frac);
-        if (!completed) return false;
+        if (!completed || performance.now() >= expiresAt) return false;
+        // Start the pause after the renderer acknowledges the scroll. A page
+        // can replace or throttle its timers, including during lazy loading.
+        await sleep(200);
       }
-      return performance.now() < expiresAt;
+      // The next step checks the original document after each of the first
+      // two pauses. Require that same round trip after the last pause too.
+      if (performance.now() >= expiresAt) return false;
+      const acknowledged = await step.evaluate(() => true);
+      return acknowledged && performance.now() < expiresAt;
     } finally {
-      await step.dispose().catch(() => {});
+      // Releasing a remote reference can stall after the last acknowledgement.
+      // The browser context also owns the handle and closes at the end of the visit.
+      void step.dispose().catch(() => {});
     }
   };
   const completed = await withEvalTimeout(scroll(), timeoutMs, false);

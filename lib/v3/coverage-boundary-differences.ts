@@ -61,7 +61,7 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
     evidence: [
       { file: RUN_ARM, text: "const steps = [0.35, 0.7, 1.0];" },
       { file: RUN_ARM, text: "window.scrollTo(0, Math.round(docHeight * frac));" },
-      { file: RUN_ARM, text: "await new Promise((r) => setTimeout(r, 200));" },
+      { file: RUN_ARM, text: "await sleep(200);" },
       { file: RUN_ARM, text: "const scrollDwellMs = options.scrollDwellMs ?? 1_200;" },
       { file: RUN_ARM, text: 'collector.setPhase("scroll-interaction");' },
       { file: RUN_ARM, text: 'if (options.conditions.scrollCheck && loadOutcome === "ok" && !deadlineExceeded) {' },

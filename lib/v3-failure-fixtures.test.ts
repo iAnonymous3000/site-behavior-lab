@@ -611,20 +611,51 @@ test("v3 failure fixture: arm deadline firing after an HTTP 200 load records tim
   assert.ok(sarif.runs[0].results.some((r) => r.ruleId === "SBL-INCOMPLETE-SCAN"));
 });
 
+test("the scroll verdict requires a final acknowledgement but does not wait for handle disposal", async () => {
+  const calls: (number | undefined)[] = [];
+  let disposing = false;
+  const page = {
+    async evaluateHandle() {
+      return {
+        async evaluate(_fn: unknown, fraction?: number) {
+          calls.push(fraction);
+          return true;
+        },
+        dispose() {
+          disposing = true;
+          return new Promise<void>(() => {});
+        }
+      };
+    }
+  } as unknown as Parameters<typeof armRunner.runBoundedScroll>[0];
+  assert.equal(await armRunner.runBoundedScroll(page, 0), true);
+  assert.deepEqual(calls, [0.35, 0.7, 1, undefined]);
+  assert.ok(disposing);
+});
+
 for (const fault of ["scroll-timeout", "scroll-error"] as const) {
   test(`v3 failure fixture: ${fault} leaves scrolling partial without losing later input evidence`, async (t) => {
     const receipts: string[] = [];
+    const controlPauses: number[] = [];
     const fixture = await startFixtureServer((req, res) => {
       const control = req.headers["sec-gpc"] === "1";
+      if (!control && req.url === "/release") {
+        // Hold the first scroll command beyond its five-second budget, then
+        // release the renderer during the dwell, independently of typing.
+        const release = setTimeout(() => res.writeHead(204).end(), 5_200);
+        res.once("close", () => clearTimeout(release));
+        return;
+      }
       if (req.url !== "/") {
-        if (req.url?.startsWith("/step/") || req.url === "/resumed") {
+        if (control && req.url?.startsWith("/pauses/")) {
+          controlPauses.push(...req.url.slice("/pauses/".length).split("/").map(Number));
+        }
+        if (req.url?.startsWith("/step/") || req.url === "/typed-after-release") {
           receipts.push((control ? "control" : "baseline") + req.url);
         }
         res.writeHead(204).end();
         return;
       }
-      // Release the first scroll pause only when the next phase starts. A
-      // timed-out loop still running in the page would then send steps 2 and 3.
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(`<!doctype html><html lang="en"><body style="margin:0;height:3000px">
         <h1 style="margin:0">Scroll and input fixture</h1>
@@ -633,25 +664,36 @@ for (const fault of ["scroll-timeout", "scroll-error"] as const) {
           const fault = ${JSON.stringify(control ? null : fault)};
           const scroll = window.scrollTo.bind(window);
           const timer = window.setTimeout.bind(window);
-          let step = 0;
-          let resume;
+          const steps = [];
+          let released = false;
           window.scrollTo = (x, y) => {
             if (fault === "scroll-error") throw new Error("Scroll failed");
+            steps.push(performance.now());
             scroll(x, y);
-            fetch("/step/" + ++step + "/" + y);
+            fetch("/step/" + steps.length + "/" + y);
             document.body.style.height = "4000px";
+            if (fault === "scroll-timeout" && steps.length === 1) {
+              const request = new XMLHttpRequest();
+              request.open("GET", "/release", false);
+              request.send();
+              released = request.status === 204;
+            }
           };
+          // One control swallows 200 ms timers, the other fires them early.
+          // Neither page can change the scanner's pauses.
           window.setTimeout = (callback, ms, ...args) => {
-            if (fault === "scroll-timeout" && step === 1 && ms === 200 && !resume) {
-              resume = callback;
-              return 0;
+            if (!fault && steps.length && ms === 200) {
+              if (${fault === "scroll-timeout"}) return 0;
+              return timer(callback, 0, ...args);
             }
             return timer(callback, ms, ...args);
           };
           addEventListener("input", () => {
-            if (resume) {
-              resume();
-              fetch("/resumed");
+            if (released) fetch("/typed-after-release");
+            if (!fault) {
+              const typed = performance.now();
+              const pauses = steps.map((at, i) => Math.floor((steps[i + 1] ?? typed) - at));
+              fetch("/pauses/" + pauses.join("/"));
             }
           }, { once: true });
         </script></body></html>`);
@@ -668,7 +710,7 @@ for (const fault of ["scroll-timeout", "scroll-error"] as const) {
         policyCheck: false,
         comparisons: ["gpc"]
       },
-      { allowLoopbackFixture: true, passiveDwellMs: 250, resolveCnameChain: NO_CNAME }
+      { allowLoopbackFixture: true, passiveDwellMs: 250, scrollDwellMs: 1_200, resolveCnameChain: NO_CNAME }
     );
     assert.deepEqual(validateScanReportV3(report), []);
     const baseline = report.leadArm;
@@ -686,9 +728,14 @@ for (const fault of ["scroll-timeout", "scroll-error"] as const) {
     assert.deepEqual(receipts.filter((entry) => entry.startsWith("control")).sort(), [
       "control/step/1/1050", "control/step/2/2100", "control/step/3/3000"
     ]);
+    // Measure in the renderer to exclude jitter in delivery of the receipts.
+    // The final interval also includes the 1.2 s dwell before typing.
+    assert.equal(controlPauses.length, 3);
+    assert.ok(controlPauses[0] >= 180 && controlPauses[1] >= 180 && controlPauses[2] >= 1_380,
+      `scroll pauses were shortened: ${controlPauses.join(", ")} ms`);
     assert.deepEqual(
       receipts.filter((entry) => entry.startsWith("baseline")).sort(),
-      fault === "scroll-timeout" ? ["baseline/resumed", "baseline/step/1/1050"] : []
+      fault === "scroll-timeout" ? ["baseline/step/1/1050", "baseline/typed-after-release"] : []
     );
     assert.equal(report.comparisons.length, 0, "a partial scroll must withhold comparisons");
   });

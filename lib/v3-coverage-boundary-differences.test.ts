@@ -228,7 +228,7 @@ const METHODOLOGY_FACTS: {
     {
       statement: /\bpausing 200 milliseconds at each step, and then waits 1\.2 seconds\b/,
       file: RUN_ARM_FILE,
-      text: "await new Promise((r) => setTimeout(r, 200));",
+      text: "await sleep(200);",
       label: "scroll pause"
     },
     {
