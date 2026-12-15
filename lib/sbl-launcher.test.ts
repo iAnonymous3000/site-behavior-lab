@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { spawnSyncBounded } from "./bounded-spawn";
+import { runSblCli } from "./v3/cli/index";
 
 // bin/sbl.mjs compiles the CLI under a lock folder before it runs it. Each case
 // runs a copy of the launcher beside a stand-in compiler, which records that it
@@ -15,6 +16,33 @@ const root = process.cwd();
 const LAUNCHER = readFileSync(path.join(root, "bin", "sbl.mjs"), "utf8");
 const LOCK_LINE = 'const COMPILE_LOCK = path.join(ROOT, ".unit-test-dist.sbl-lock");';
 const WAIT_EXPRESSION = "Date.now() + 60_000";
+
+test("offline CLI commands leave the browser, regional worker and store unloaded", async () => {
+  // This test file runs in its own process, just like the compiled CLI.
+  // Check module loading directly so machine speed cannot affect the result.
+  const manifest = JSON.parse(readFileSync("public/v3/manifest.json", "utf8"));
+  const report = path.join("public/v3", manifest.reports[0].file);
+  for (const args of [
+    ["--help"],
+    ["--version"],
+    ["catalog", "Alphabet"],
+    ["summary", report],
+    ["verify", report, "--manifest", "public/v3/manifest.json"],
+    ["diff", report, report, "--format", "sarif"]
+  ]) {
+    let output = "";
+    let error = "";
+    const code = await runSblCli(args, {
+      stdout: chunk => { output += chunk; },
+      stderr: chunk => { error += chunk; }
+    });
+    assert.equal(code, 0, error);
+    assert.ok(output.length > 0, args[0]);
+    for (const module of ["./v3/scanner", "./v3/runtime/worker-dispatch", "./v3/runtime/store-context", "playwright", "aws4fetch"]) {
+      assert.ok(!require.cache[require.resolve(module)], `${args[0]} loaded ${module}`);
+    }
+  }
+});
 
 const STAND_IN_TSC = `const fs = require("node:fs");
 const path = require("node:path");

@@ -44,10 +44,9 @@ import type { CnameResolverFnV3 } from "../probes/cname-probe";
 import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
 import { runScanArmV3, type SharedArmCachesV3 } from "./run-arm";
 import { buildComparisonDeltaV3, buildReportHighlightsV3, canCompareArmsV3 } from "./summary";
+import { SCANNER_V3_VERSION } from "./version";
 
-// Scroll completion and visit-local loss accounting changed together. Do not
-// attribute a difference across this measurement boundary to the site.
-export const SCANNER_V3_VERSION = "sbl-v3.6.0";
+export { SCANNER_V3_VERSION };
 
 export type ScanRequestV3 = {
   url: string;

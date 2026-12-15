@@ -13,14 +13,14 @@ import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node
 import path from "node:path";
 import { getCatalogDirectoryV3 } from "../dev-mode";
 import { serializeV3ReportForDownload } from "../public-report";
-import { openLocalV3RuntimeContext, persistFreshReportV3 } from "../runtime/store-context";
 import { diffScanReportsV3, getRegressionGateInsufficientEvidenceV3 } from "../runtime/watch-diff";
-import { applyRegionalProfileV3, type ScanRegionIdV3 } from "../runtime/worker-dispatch";
-import { closeSharedBrowserV3, SCANNER_V3_VERSION, scanSiteV3, type ScanRequestV3, type ScanSiteV3Deps } from "../scanner";
+import type { ScanRequestV3, ScanSiteV3Deps } from "../scanner";
+import { SCANNER_V3_VERSION } from "../scanner/version";
 import {
   validateScanReportV3,
   type ComparisonAxisV3,
   type ScanDeviceV3,
+  type ScanRegionIdV3,
   type ScanReportV3
 } from "../schema";
 import {
@@ -286,6 +286,9 @@ async function handleScanCommand(
     return 1;
   }
 
+  // Offline commands do not need Playwright or the live scanner's network stack.
+  const { applyRegionalProfileV3 } = await import("../runtime/worker-dispatch");
+  const { scanSiteV3, closeSharedBrowserV3 } = await import("../scanner");
   const req = applyRegionalProfileV3(
     {
       url,
@@ -323,6 +326,7 @@ async function handleScanCommand(
     }
 
     if (indexLocally) {
+      const { openLocalV3RuntimeContext, persistFreshReportV3 } = await import("../runtime/store-context");
       const ctx = await openLocalV3RuntimeContext();
       try {
         await persistFreshReportV3(ctx, report, { visibility: "public" });

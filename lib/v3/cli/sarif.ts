@@ -8,7 +8,7 @@
 import { sha256Hex } from "../../sha256";
 import { toPublicScanReportV3 } from "../public-report";
 import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
-import { SCANNER_V3_VERSION } from "../scanner";
+import { SCANNER_V3_VERSION } from "../scanner/version";
 import {
   beaconDisplayNamesV3,
   filterTrackingCnameCloaksV3,
