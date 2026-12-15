@@ -231,7 +231,7 @@ async function inspectLocalSeedManifestFreshnessV3(
     blobStore?: Pick<BlobStoreV3, "getJson"> & Partial<Pick<BlobStoreV3, "listKeys">>;
   }
 ): Promise<{
-  inLocalManifest: boolean;
+  localManifest: V3SeedManifestV3 | null;
   retiredBySharedWatermark: boolean;
   supersededForReport: boolean;
   manifestOlder: boolean;
@@ -240,7 +240,7 @@ async function inspectLocalSeedManifestFreshnessV3(
   const localManifest = await readSeedManifestV3(seedDir);
   if (!localManifest) {
     return {
-      inLocalManifest: false,
+      localManifest,
       retiredBySharedWatermark: false,
       supersededForReport: false,
       manifestOlder: false,
@@ -253,7 +253,7 @@ async function inspectLocalSeedManifestFreshnessV3(
   const localEffectiveMs = resolveManifestEffectiveTimeMsV3(localManifest);
   if (!Number.isFinite(localEffectiveMs)) {
     return {
-      inLocalManifest,
+      localManifest,
       retiredBySharedWatermark: false,
       supersededForReport: false,
       manifestOlder: false,
@@ -287,7 +287,7 @@ async function inspectLocalSeedManifestFreshnessV3(
   const supersededForReport = sharedNewer ? retiredBySharedWatermark : indexNewer;
 
   return {
-    inLocalManifest,
+    localManifest,
     retiredBySharedWatermark,
     supersededForReport,
     manifestOlder,
@@ -377,7 +377,7 @@ async function loadVerifiedReportV3(
         return null;
       }
       const seed = !freshness.supersededForReport
-        ? await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir), reportId)
+        ? await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir, freshness.localManifest), reportId)
         : null;
       if (seed && !isPendingReportDigestV3(meta.reportDigest) && storedReportV3Digest(seed) === meta.reportDigest) {
         return { report: seed, visibility: "corpus", expiresAt: meta.expiresAt };
@@ -445,7 +445,7 @@ async function loadVerifiedReportV3(
       return null;
     }
     if (!freshness.supersededForReport && !freshness.manifestOlder) {
-      const seed = await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir), reportId);
+      const seed = await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir, freshness.localManifest), reportId);
       if (seed) return { report: seed, visibility: "corpus", expiresAt: null };
     }
   }

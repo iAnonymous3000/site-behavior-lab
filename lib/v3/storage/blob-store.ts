@@ -656,8 +656,13 @@ export async function readVerifiedSeedReportJsonV3(
  * Read-only blob store backed by committed redacted v3 seed reports under
  * `public/v3/reports/`. Strictly scoped to canonical `v3/reports/<id>.json`
  * keys whose bytes match `manifest.json`'s SHA-256 digest.
+ * A single report read can supply the manifest it checked for freshness
+ * (including null on a miss). Long-lived stores must reread it on each lookup.
  */
-export function createReadOnlySeedBlobStoreV3(seedV3Dir: string): BlobStoreV3 {
+export function createReadOnlySeedBlobStoreV3(
+  seedV3Dir: string,
+  manifestSnapshot?: V3SeedManifestV3 | null
+): BlobStoreV3 {
   return {
     async putJson() {
       throw new Error("Read-only v3 seed blob store does not accept writes.");
@@ -667,7 +672,7 @@ export function createReadOnlySeedBlobStoreV3(seedV3Dir: string): BlobStoreV3 {
       if (!match) return null;
       const reportId = match[1];
       assertSafeReportIdV3(reportId);
-      const manifest = await readSeedManifestV3(seedV3Dir);
+      const manifest = manifestSnapshot === undefined ? await readSeedManifestV3(seedV3Dir) : manifestSnapshot;
       if (!manifest) return null;
       const matches = manifest.reports.filter(
         (entry) => entry && typeof entry.reportId === "string" && entry.reportId === reportId

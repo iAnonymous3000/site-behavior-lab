@@ -1580,6 +1580,49 @@ test("a committed seed report with no index row is served from the seed files, e
   }
 });
 
+test("a seed read checks the bytes against the same manifest it checked for freshness", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-seed-snapshot-"));
+  const { store, close } = await openNodeSqliteReportIndex(path.join(dir, "index.sqlite"));
+  try {
+    const seed = makeReport({
+      reportId: "20261212-0123456789abcdef0123456789abcdef",
+      canonicalDomain: "snapshot.example",
+      scannedAt: "2026-12-12T12:00:00.000Z"
+    });
+    const { reportId, canonicalDomain, scannedAt } = seed;
+    const raw = JSON.stringify(seed);
+    const file = `reports/${reportId}.json`;
+    await mkdir(path.join(dir, "reports"));
+    await writeFile(path.join(dir, file), raw);
+    const manifest = path.join(dir, "manifest.json");
+    const publish = (sha256: string) => writeFile(manifest, JSON.stringify({
+      schemaVersion: 1, generatedAt: scannedAt, reports: [{ reportId, canonicalDomain, scannedAt, file, sha256 }]
+    }));
+    const digest = createHash("sha256").update(raw).digest("hex");
+    let checks = 0;
+    const blobStore = createFsBlobStoreV3(path.join(dir, "primary"));
+    // A local refresh corrects the manifest while the shared watermark is in flight.
+    blobStore.listKeys = async () => {
+      checks++;
+      await publish(digest);
+      return { keys: [] };
+    };
+    const ctx = { seedDir: dir, reportIndex: store, blobStore };
+    for (const indexed of [false, true]) {
+      if (indexed) await store.indexReport(seed, { r2Key: reportBlobKeyV3(reportId), visibility: "corpus" });
+      await publish("0".repeat(64));
+      assert.equal(await loadServableReportV3(ctx, reportId), null, "the checked manifest does not match the file");
+      assert.equal((await loadServableReportV3(ctx, reportId))?.report.reportId, reportId, "the next read sees the correction");
+      await rm(manifest);
+      assert.equal(await loadServableReportV3(ctx, reportId), null, "a missing manifest cannot reuse the previous read");
+    }
+    assert.equal(checks, 4, "each read with a manifest rechecks the shared watermark");
+  } finally {
+    close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("a read by id rejects when the index cannot be read", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-servable-err-"));
   try {
