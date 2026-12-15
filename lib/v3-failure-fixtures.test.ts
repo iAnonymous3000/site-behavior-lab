@@ -1023,6 +1023,62 @@ test("v3 failure fixture: arm deadline firing during the typing test attributes 
   assert.equal(policyPhase?.reason, "arm-deadline-exceeded");
 });
 
+test("v3 failure fixture: a stalled policy newPage preserves the loaded document but withholds comparisons", async (t) => {
+  const deadline = armDeadlines(t);
+  let expire: (() => void) | undefined;
+  const fixture = await startFixtureServer((req, res) => {
+    if (req.url === "/" && req.headers["sec-gpc"] !== "1") expire = () => deadline.expire(req);
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end('<!doctype html><h1>Policy page fixture</h1><a href="/privacy">Privacy Policy</a>');
+  });
+  t.after(() => fixture.close());
+  const browser = await chromium.launch();
+  const stalled = Promise.withResolvers<never>();
+  let closed = false;
+  let rescued = false;
+  let guard: ReturnType<typeof setTimeout> | undefined;
+  t.after(async () => {
+    clearTimeout(guard);
+    await browser.close();
+  });
+  // Keep the first page real in both visits. Only the lead opens a policy tab.
+  browser.on("context", context => context.once("page", () => {
+    context.newPage = () => {
+      assert.ok(expire);
+      context.once("close", () => { closed = true; });
+      queueMicrotask(expire);
+      // Release a broken implementation so it fails here instead of hanging the suite.
+      guard = setTimeout(() => {
+        rescued = true;
+        stalled.reject(new Error("still waiting for the policy tab"));
+      }, 10_000);
+      return stalled.promise;
+    };
+  }));
+  const report = await scanSiteV3(
+    {
+      url: `http://127.0.0.1:${fixture.port}/`,
+      scrollCheck: false, activeInputProbe: false, policyCheck: true, comparisons: ["gpc"]
+    },
+    { browser, allowLoopbackFixture: true, passiveDwellMs: 100, armDeadlineMs: 30_000, resolveCnameChain: NO_CNAME }
+  );
+  clearTimeout(guard);
+  assert.equal(rescued, false);
+  assert.ok(closed && deadline.fired(fixture.port));
+  stalled.reject(new Error("late policy page rejection"));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(validateScanReportV3(report), []);
+  const arm = report.leadArm;
+  assert.equal(arm.httpStatus, 200);
+  assert.equal(arm.phases.find(p => p.name === "passive-load")?.status, "completed");
+  assert.equal(arm.loadOutcome, "timeout");
+  assert.equal(arm.policy, null);
+  assert.deepEqual(arm.probes.policy, { status: "partial", reason: "arm-deadline-exceeded" });
+  assert.equal(arm.phases.find(p => p.name === "policy-check")?.status, "partial");
+  assert.equal(report.comparisonArms[0].loadOutcome, "ok");
+  assert.deepEqual(report.comparisons, []);
+});
+
 test("v3 failure fixture: late deadline preserves prior request-cap-reached, no-eligible-input-fields, and canvas-bound causes", async (t) => {
   const deadline = new AbortController();
   const openPolicyResponses: http.ServerResponse[] = [];

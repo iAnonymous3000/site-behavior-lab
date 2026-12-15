@@ -559,8 +559,12 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   // Cancellation has to interrupt pending browser work immediately, while the
   // finalizer must still await that same close before releasing this visit.
   let contextClose: Promise<void> | undefined;
+  const contextClosing = Promise.withResolvers<null>();
   const closeContext = () => {
-    if (context) contextClose ??= context.close().catch(() => {});
+    if (context && !contextClose) {
+      contextClosing.resolve(null);
+      contextClose = context.close().catch(() => {});
+    }
     return contextClose;
   };
   const onAbort = () => {
@@ -589,7 +593,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   let pageSignal: PageSignal | null = null;
   let loadOutcome: ScanArmV3["loadOutcome"] = "ok";
 
-  const buildPreContextTimeoutResult = (): RunArmResultV3 => {
+  const buildSetupTimeoutResult = (): RunArmResultV3 => {
     const emptyKeystrokes: ScanArmV3["keystrokes"] = {
       fieldsTyped: 0,
       iframeFieldsTyped: 0,
@@ -662,7 +666,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   try {
     assertNotAborted();
     if (deadlineExceeded) {
-      return buildPreContextTimeoutResult();
+      return buildSetupTimeoutResult();
     }
 
     const contextPromise = options.browser.newContext(
@@ -728,13 +732,13 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       throw new Error("Scan arm aborted by caller");
     }
     if (contextOutcome.kind === "deadline") {
-      return buildPreContextTimeoutResult();
+      return buildSetupTimeoutResult();
     }
     context = contextOutcome.context;
     // Cancellation may have run between resolving the handoff and this
     // continuation, when the abort listener could not yet see the context.
     assertNotAborted();
-    if (deadlineExceeded) return buildPreContextTimeoutResult();
+    if (deadlineExceeded) return buildSetupTimeoutResult();
 
     // Install the shared reference fingerprint observer first, then the v3
     // stack-attribution and v3-only probe wrapper outside it (plus GPC when enabled).
@@ -751,7 +755,18 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       });
     }
 
-    const page = await context.newPage();
+    // Playwright can leave newPage pending even after the context has closed.
+    // Stop waiting when teardown starts. The context owns any late page and
+    // the finalizer still waits for the original close to finish.
+    const openPage = async () => {
+      assertNotAborted();
+      if (deadlineExceeded) return null;
+      const created = await Promise.race([contextOutcome.context.newPage(), contextClosing.promise]);
+      assertNotAborted();
+      return deadlineExceeded ? null : created;
+    };
+    const page = await openPage();
+    if (!page) return buildSetupTimeoutResult();
     collector = new CdpSessionCollectorV3({
       page,
       context,
@@ -1479,7 +1494,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         const candidates = await collectPolicyLinkCandidates(page);
         const selected = selectPrivacyPolicyUrlV3(candidates, firstPartyReg, partyKey);
         if (selected) {
-          const fetched = await fetchPolicyTextShared(context, selected.url, options.sharedCaches);
+          const fetched = await fetchPolicyTextShared(openPage, selected.url, options.sharedCaches);
           if (fetched) {
             // Cross-check ONLY curated tracking entities (advertising, analytics,
             // session-replay, CDP, identity brokers, tag managers, marketing automation,
@@ -2110,12 +2125,13 @@ async function collectPolicyLinkCandidates(page: Page): Promise<PolicyLinkCandid
 }
 
 async function fetchPolicyTextShared(
-  context: BrowserContext,
+  openPage: () => Promise<Page | null>,
   url: string,
   sharedCaches?: SharedArmCachesV3
 ): Promise<{ text: string; truncated: boolean; language: string | null } | null> {
   const load = async () => {
-    const policyPage = await context.newPage();
+    const policyPage = await openPage();
+    if (!policyPage) return null;
     try {
       const resp = await policyPage.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });
       if (!resp || resp.status() >= 400) return null;

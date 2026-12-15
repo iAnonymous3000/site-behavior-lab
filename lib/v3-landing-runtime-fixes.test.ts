@@ -913,6 +913,64 @@ test("a caller abort inside newContext observes a late rejection without relaunc
   assert.equal(launches(), 1);
 });
 
+for (const stop of ["arm deadline", "scan deadline", "caller abort"] as const) {
+  test(`a pending newPage does not outlive context teardown on ${stop}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    const caller = new AbortController();
+    const page = Promise.withResolvers<{ on(): void; goto(): void }>();
+    const closed = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const context = {
+      addInitScript: async () => {},
+      newPage() { calls.push("newPage"); return page.promise; },
+      close() { calls.push("close"); return closed.promise; }
+    } as unknown as BrowserContext;
+    const browser = createMockSharedBrowser({ id: 1, onNewContext: async () => context });
+    const scan = fixtureScan({
+      browser, signal: caller.signal, armDeadlineMs: stop === "arm deadline" ? 5 : 20, scanDeadlineMs: 10
+    });
+    let settled = false;
+    const markSettled = () => { settled = true; };
+    void scan.then(markSettled, markSettled);
+    await afterCurrentJob();
+    assert.deepEqual(calls, ["newPage"]);
+    if (stop === "caller abort") caller.abort();
+    else t.mock.timers.tick(stop === "arm deadline" ? 5 : 10);
+    await afterCurrentJob();
+    assert.deepEqual(calls, ["newPage", "close"]);
+    assert.equal(settled, false, "returned before the context closed");
+
+    // Playwright can finish closing the context without answering newPage.
+    // Observe settlement before awaiting the scan so a regression fails promptly.
+    closed.resolve();
+    await afterCurrentJob();
+    assert.equal(settled, true, "the scan still waits for newPage after context close");
+    if (stop === "arm deadline") {
+      const { leadArm } = await scan;
+      assert.equal(leadArm.loadOutcome, "timeout");
+      assert.equal(leadArm.httpStatus, null);
+      assert.deepEqual(leadArm.network, []);
+      assert.deepEqual(leadArm.probes.network, { status: "unavailable", reason: "arm-deadline-exceeded" });
+    } else if (stop === "scan deadline") {
+      await assert.rejects(scan, (err) => {
+        assert.deepEqual(toPublicError(err), { message: "Scan timed out before completing.", status: 504 });
+        return true;
+      });
+    } else {
+      await assert.rejects(scan, /Scan arm aborted by caller/);
+    }
+
+    if (stop === "caller abort") {
+      page.resolve({ on() { calls.push("observer"); }, goto() { calls.push("navigation"); } });
+    } else {
+      page.reject(new Error("late newPage rejection"));
+    }
+    await afterCurrentJob();
+    assert.deepEqual(calls, ["newPage", "close"]);
+    assert.equal(browser.closeCount(), 0);
+  });
+}
+
 test("a whole-scan timeout during context cleanup cannot return a successful partial report", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const pending = Promise.withResolvers<BrowserContext>();
