@@ -16,6 +16,7 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
+  hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
@@ -230,7 +231,8 @@ export function reportToSarifV3(
   }
 
   const incompleteScroll = arm.loadOutcome === "ok" && hasIncompleteScrollV3(arm);
-  if (arm.loadOutcome !== "ok" || arm.probes.network.status !== "complete" || incompleteScroll) {
+  const unverifiedDocument = hasUnverifiedDocumentV3(arm);
+  if (arm.loadOutcome !== "ok" || arm.probes.network.status !== "complete" || incompleteScroll || unverifiedDocument) {
     usedRuleIds.add("SBL-INCOMPLETE-SCAN");
     const gaps = [];
     if (arm.loadOutcome !== "ok") {
@@ -238,6 +240,7 @@ export function reportToSarifV3(
     } else if (arm.probes.network.status !== "complete") {
       gaps.push(`network capture was ${arm.probes.network.status}${arm.probes.network.reason ? ` (${formatProbeReasonV3(arm.probes.network.reason)})` : ""}`);
     }
+    if (unverifiedDocument) gaps.push("the observations could not be tied to one document");
     if (incompleteScroll) gaps.push("the scroll check did not finish");
     results.push({
       ruleId: "SBL-INCOMPLETE-SCAN",

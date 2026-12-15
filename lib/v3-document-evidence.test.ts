@@ -35,7 +35,15 @@ for (const result of [true, false, "rejected", "too late"] as const) {
 
 test("a replacement after a successful reading cannot borrow the previous document's GPC or HTTP status", async t => {
   let requests = 0;
+  let reloadDuringPolicy: (() => Promise<unknown>) | undefined;
   const server = http.createServer((req, res) => {
+    if (req.url === "/privacy" && reloadDuringPolicy) {
+      void reloadDuringPolicy().then(
+        () => res.end("Privacy policy for the local example."),
+        () => res.writeHead(500).end()
+      );
+      return;
+    }
     if (req.url === "/start") {
       res.writeHead(302, { location: "/" }).end();
       return;
@@ -47,7 +55,7 @@ test("a replacement after a successful reading cannot borrow the previous docume
     const first = ++requests === 1;
     res.writeHead(first ? 200 : 203, { "content-type": "text/html", "cache-control": "no-store" });
     res.end(`<!doctype html><title>Example</title><link rel="icon" href="data:,">
-      <p>Welcome to our local example site.</p>
+      <p>Welcome to our local example site.</p><a href="/privacy">Privacy policy</a>
       <script>${first ? 'history.replaceState(null, "", "#test")' : "delete Navigator.prototype.globalPrivacyControl"}</script>`);
   });
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
@@ -58,12 +66,13 @@ test("a replacement after a successful reading cannot borrow the previous docume
   const browser = await chromium.launch();
   t.after(() => browser.close());
 
-  for (const change of ["none", "reload", "path"] as const) {
+  for (const change of ["none", "reload", "path", "policy"] as const) {
     requests = 0;
     let before: boolean | undefined;
     // Synchronize a real document commit between the signal and the end of
     // passive loading. A URL string or Playwright Frame alone misses a reload.
     browser.once("context", context => context.once("page", page => {
+      if (change === "policy") reloadDuringPolicy = () => page.reload();
       const title = page.title.bind(page);
       page.title = async () => {
         page.title = title;
@@ -78,7 +87,7 @@ test("a replacement after a successful reading cannot borrow the previous docume
       browser, armId: "baseline", label: "Local document", targetUrl: origin + "/start",
       conditions: {
         device: "desktop", gpcEnabled: true, shieldsMode: "off", consentMode: "observe",
-        scrollCheck: false, activeInputProbe: false, policyCheck: false
+        scrollCheck: false, activeInputProbe: false, policyCheck: change === "policy"
       },
       allowLoopbackFixture: true, passiveDwellMs: 50, adblockEngine: null,
       resolveCnameChain: async () => ({ chain: [], terminated: true })
@@ -86,7 +95,9 @@ test("a replacement after a successful reading cannot borrow the previous docume
     assert.equal(before, true);
     assert.equal(arm.loadOutcome, "ok");
     assert.equal(requests, change === "none" ? 1 : 2);
-    assert.equal(arm.httpStatus, change === "none" ? 200 : 203);
+    // A later change while reading policy invalidates comparisons without
+    // relabeling the earlier network window.
+    assert.equal(arm.httpStatus, change === "none" || change === "policy" ? 200 : 203);
     assert.equal(new URL(arm.finalUrl).pathname, change === "path" ? "/second" : "/");
     assert.equal(arm.gpcPageReadback, change === "none" ? true : null);
     assert.equal(arm.gpcPageReadbackReason, change === "none" ? undefined : "document-changed");

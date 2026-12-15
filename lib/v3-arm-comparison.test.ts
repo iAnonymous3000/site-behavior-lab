@@ -90,7 +90,21 @@ test("a document replacement blocks both visit comparisons and changes over time
       assert.match(family.reasons.join(" "), /tied to one document/);
     }
     assert.deepEqual(diff.regressions, []);
+    const rules = evaluateFailOnRulesV3(after, diff, ["third-parties>100", "third-parties>0", "regressions"]);
+    assert.deepEqual(rules.map(rule => rule.kind), ["insufficient-evidence", "policy-violation", "insufficient-evidence"]);
+    assert.match(rules[0].message, /tied to one document/);
+    const warning = reportToSarifV3(after).runs[0].results.find(r => r.ruleId === "SBL-INCOMPLETE-SCAN");
+    assert.match(warning!.message.text, /tied to one document/);
+    assert.doesNotMatch(warning!.message.text, /network capture|scroll check/);
   }
+});
+
+test("a GPC timeout alone does not invalidate unrelated CLI checks on a single page", () => {
+  const report = makeLegacyStoredReportV3();
+  report.leadArm.gpcPageReadback = null;
+  report.leadArm.gpcPageReadbackReason = "read-timeout";
+  assert.deepEqual(evaluateFailOnRulesV3(report, null, ["third-parties>100"]), []);
+  assert.equal(reportToSarifV3(report).runs[0].results.some(r => r.ruleId === "SBL-INCOMPLETE-SCAN"), false);
 });
 
 test("an incomplete scroll blocks temporal claims and clean gate results without hiding observed violations", () => {

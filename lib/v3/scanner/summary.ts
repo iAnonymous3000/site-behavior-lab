@@ -886,6 +886,16 @@ export function buildReportHighlightsV3(
     return highlights;
   }
 
+  const unverifiedDocument = hasUnverifiedDocumentV3(leadArm);
+  if (unverifiedDocument) {
+    highlights.push({
+      id: "unverified-document",
+      severity: "info",
+      category: "third-parties",
+      title: "The scanner could not tie this visit to one page",
+      detail: "The observations may span different pages. This visit cannot support a comparison or establish that an activity was absent."
+    });
+  }
   const incompleteScroll = hasIncompleteScrollV3(leadArm);
   if (incompleteScroll) {
     highlights.push({
@@ -1065,7 +1075,7 @@ export function buildReportHighlightsV3(
         ? `Recorded ${totalCount} total requests; Brave Shields filter-list matching was unavailable during this visit.`
         : `${trackingCount} of ${totalCount} contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${thirdPartyStandard} standard / ${thirdPartyAggressive} aggressive of the third-party requests).`
     });
-  } else if (completeProbe(leadArm.probes.network) && !incompleteScroll) {
+  } else if (completeProbe(leadArm.probes.network) && !incompleteScroll && !unverifiedDocument) {
     const cookieStatus = leadArm.probes.cookies.status;
     const cookieClause =
       cookieStatus === "complete"

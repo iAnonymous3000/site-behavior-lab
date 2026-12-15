@@ -17,6 +17,7 @@ import { buildArmSummaryV3, buildComparisonDeltaV3, canCompareArmsV3 } from "./v
 import {
   formatLoadOutcomeV3,
   hasIncompleteScrollV3,
+  hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
   type ArmConditionsV3,
   type ScanArmV3,
@@ -65,6 +66,7 @@ function checkArm(arm: ScanArmV3, canonicalDomain: string, elapsed: number, fail
   )) fail("successful load lacks a completed passive visit");
   if (arm.loadOutcome === "ok") {
     if (hasIncompleteScrollV3(arm)) censored.add("scroll");
+    if (hasUnverifiedDocumentV3(arm)) censored.add("document");
     if (!isDeepStrictEqual(arm.phases.map((phase) => phase.name), VISIT_PHASES)) fail("invalid visit phase sequence");
     const complete = new Set(arm.phases.filter((phase) => phase.status === "completed").map((phase) => phase.name));
     for (const [name, phase] of [["consent", "consent-choice"], ["keystrokes", "active-input"], ["policy", "policy-check"]] as const) {
@@ -183,7 +185,8 @@ function checkReport(report: ScanReportV3, options: Options, started: number) {
       producerDigest: publicReportDigest(provenance),
       // A repeatable visit requires the same opportunity to trigger requests.
       requestComplete: arms.every((arm) =>
-        arm.loadOutcome === "ok" && arm.probes.network.status === "complete" && !hasIncompleteScrollV3(arm)
+        arm.loadOutcome === "ok" && arm.probes.network.status === "complete" &&
+        !hasIncompleteScrollV3(arm) && !hasUnverifiedDocumentV3(arm)
       )
     }
   };

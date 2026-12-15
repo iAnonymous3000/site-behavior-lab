@@ -287,6 +287,21 @@ test("an interrupted scroll cannot qualify a repeat even with complete network c
   }
 });
 
+test("unverified documents in either visit cannot qualify a repeat, even at the same URL", async () => {
+  for (const mode of ["single", "gpc", "shields", "consent"] as const) {
+    const report = fixture(mode);
+    const arm = report.comparisonArms[0] ?? report.leadArm;
+    arm.gpcPageReadback = null;
+    arm.gpcPageReadbackReason = mode === "single" || mode === "shields" ? "document-changed" : "document-unverified";
+    const projected = toPublicScanReportV3(report);
+    assert.deepEqual(projected.comparisons, []);
+    const { evaluation } = await evaluate(projected, { mode });
+    assert.deepEqual(evaluation.failures, [], mode);
+    assert.deepEqual(evaluation.censored, ["document", "policy"]);
+    assert.equal(evaluation.observation.requestComplete, false);
+  }
+});
+
 test("a shared proxy loss cannot support a visit-local omission count", async () => {
   const report = fixture();
   report.leadArm.probes.network = { status: "partial", reason: "proxy-capture-limit-reached", omittedCount: 2 };

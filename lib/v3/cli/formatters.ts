@@ -29,6 +29,7 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
+  hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
@@ -157,6 +158,14 @@ export function evaluateFailOnRulesV3(
         rule,
         kind: "insufficient-evidence",
         message: `Insufficient evidence to evaluate ${rule}: ${formatLoadOutcomeV3(arm.loadOutcome)}.`
+      });
+      return true;
+    }
+    if (hasUnverifiedDocumentV3(arm)) {
+      violations.push({
+        rule,
+        kind: "insufficient-evidence",
+        message: `Insufficient evidence to evaluate ${rule} because the observations could not be tied to one document.`
       });
       return true;
     }

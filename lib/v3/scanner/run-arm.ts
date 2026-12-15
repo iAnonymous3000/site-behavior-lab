@@ -1151,11 +1151,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const documents = collector.topLevelDocumentCount();
     if (documents) recordDestination();
     if (documents !== null && documents > 1) {
-      pageSignal = "document-changed";
       httpStatus = collector.topLevelDocumentStatus();
       if (httpStatus !== null && httpStatus >= 400 && loadOutcome === "ok") loadOutcome = "http-error";
-    } else if (documents !== 1 && pageSignal !== null) {
-      pageSignal = "document-unverified";
     }
 
     // Build network, beacons, websockets, service workers, fingerprinting
@@ -1574,6 +1571,15 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     assertNotAborted();
+    // Fingerprint collection and policy discovery can still read the main
+    // frame after network capture ends. Invalidate a mixed visit without
+    // relabeling the frozen requests with a later document's destination.
+    const atCompletion = collector.topLevelDocumentCount();
+    if ((documents ?? 0) > 1 || (atCompletion ?? 0) > 1) {
+      pageSignal = "document-changed";
+    } else if ((documents !== 1 || atCompletion !== 1) && pageSignal !== null) {
+      pageSignal = "document-unverified";
+    }
     if (cacheDisableFailed) {
       for (const probeKey of [
         "network",

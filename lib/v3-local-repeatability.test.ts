@@ -82,6 +82,22 @@ test("failed freshness and scroll checks stay visible and the production diff re
   assert.equal(refused.dispersion, null);
 });
 
+test("an unverified document stays in the ledger without entering the repeatability estimate", () => {
+  for (const reason of ["document-changed", "document-unverified"] as const) {
+    const mixed = attempted(2);
+    mixed.report.leadArm.gpcPageReadback = null;
+    mixed.report.leadArm.gpcPageReadbackReason = reason;
+    const prior = attempted(1);
+    delete prior.report.leadArm.gpcPageReadback;
+    const series = summarizeLocalVisits(plan, [prior, mixed, attempted(3)], readers);
+    assert.deepEqual(series.problems, []);
+    assert.equal(series.recorded, 3);
+    assert.equal(series.attempts[1].excluded, reason);
+    assert.equal(series.eligible, 2);
+    assert.equal(series.dispersion.pairs, 1);
+  }
+});
+
 test("changing identity, reused observations, mixed modes and missing attempts invalidate a series", () => {
   const cases: Array<(visit: ReturnType<typeof attempted>) => void> = [
     ({ report }) => { report.reportId = attempted(1).report.reportId; },

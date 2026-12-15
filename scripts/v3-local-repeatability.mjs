@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { hasIncompleteScrollV3 } from "../lib/v3/schema.ts";
+import { hasIncompleteScrollV3, hasUnverifiedDocumentV3 } from "../lib/v3/schema.ts";
 
 const repetitions = 6;
 const dwell = { passiveDwellMs: 350, scrollDwellMs: 350 };
@@ -78,6 +78,9 @@ export function summarizeLocalVisits(plan, attempts, { validateScanReportV3, eva
     }
     if (hasIncompleteScrollV3(arm)) {
       return { ...evidence, excluded: "scroll-incomplete" };
+    }
+    if (hasUnverifiedDocumentV3(arm)) {
+      return { ...evidence, excluded: arm.gpcPageReadbackReason };
     }
     // Independent server requests include multiplicity. Compare them against
     // the actual rows, and check the three published counts independently.
