@@ -57,12 +57,14 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
   {
     entryId: "below-fold-and-lazy-loaded",
     note:
-      "A v3 visit scrolls. After the page loads and any consent click, the scanner moves by script to 35%, 70%, and 100% of the document height, pausing 200 milliseconds at each step, and then waits 1.2 seconds. Requests first made during that step are recorded under the scroll phase. The height is read once, so a page that grows as it scrolls is not followed further. The visit does not hover, and it clicks nothing except consent controls in an accept-all or reject-all visit. Apart from the typing test, which focuses form fields and fires input, key, and change events in them, it triggers no other engagement, so a tag that waits for other engagement is not triggered by the visit. A scan can turn the scroll step off; each report's conditions say whether it was requested, and its phase list says whether it ran.",
+      "After loading the page and handling any consent choice, a v3 visit normally requests scrolls to 35%, 70%, and 100% of the initial document height, pausing 200 milliseconds at each step, and then waits 1.2 seconds. The scroll phase groups requests by when they began. From sbl-v3.6.0, Chromium must confirm that a long page moved down to at least its original bottom or that a short page still fit. An incomplete scroll rules out a comparison. The scanner does not follow new content below the original target. A completed scroll cannot show that every section was visible or that all delayed content loaded. The visit does not hover. It can click consent controls and focus and type in form fields. Check the report conditions to see whether scrolling was requested and the phase list to see whether it completed.",
     evidence: [
       { file: RUN_ARM, text: "const steps = [0.35, 0.7, 1.0];" },
       { file: RUN_ARM, text: "window.scrollTo(0, Math.round(docHeight * frac));" },
       { file: RUN_ARM, text: "await sleep(200);" },
       { file: RUN_ARM, text: "const scrollDwellMs = options.scrollDwellMs ?? 1_200;" },
+      { file: CDP_SESSION, text: 'cdp.send("Page.getLayoutMetrics")' },
+      { file: RUN_ARM, text: 'reason: "scroll-depth-unverified"' },
       { file: RUN_ARM, text: 'collector.setPhase("scroll-interaction");' },
       { file: RUN_ARM, text: 'if (options.conditions.scrollCheck && loadOutcome === "ok" && !deadlineExceeded) {' },
       { file: RUN_ARM, text: 'name: "scroll-interaction",' },

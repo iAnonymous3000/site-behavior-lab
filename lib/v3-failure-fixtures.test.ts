@@ -628,9 +628,77 @@ test("the scroll verdict requires a final acknowledgement but does not wait for 
       };
     }
   } as unknown as Parameters<typeof armRunner.runBoundedScroll>[0];
-  assert.equal(await armRunner.runBoundedScroll(page, 0), true);
+  const samples: number[] = [];
+  const collector = {
+    async readScrollMetrics() {
+      samples.push(calls.length);
+      return { height: 4000, viewport: 800, top: calls.length ? 3200 : 0 };
+    }
+  };
+  assert.deepEqual(await armRunner.runBoundedScroll(page, 0, collector), {});
+  assert.deepEqual(samples, [0, 4]);
   assert.deepEqual(calls, [0.35, 0.7, 1, undefined]);
   assert.ok(disposing);
+});
+
+test("v3 scroll depth: ambiguous endpoints remain partial even with successful commands", async () => {
+  const page = {
+    async evaluateHandle() {
+      return { async evaluate() { return true; }, async dispose() {} };
+    }
+  } as unknown as Parameters<typeof armRunner.runBoundedScroll>[0];
+  const start = { height: 3000, viewport: 800, top: 0 };
+  const end = { ...start, top: 2200 };
+  await Promise.all([
+    [null, end], [start, null], [end, end], [start, { ...end, viewport: 700 }],
+    [start, { ...end, top: 2199 }], [{ ...start, height: 800 }, end]
+  ].map(async ([initial, final]) => {
+    let count = 0;
+    const outcome = await armRunner.runBoundedScroll(page, 0, {
+      async readScrollMetrics() { return count++ === 0 ? initial : final; }
+    });
+    assert.deepEqual(outcome, { reason: "scroll-depth-unverified" });
+    assert.equal(count, 2);
+  }));
+});
+
+test("the scroll timeout records the last wait before a late acknowledgement during the dwell", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const reply = Promise.withResolvers<boolean>();
+  let samples = 0;
+  const commands: number[] = [];
+  let disposed = false;
+  const page = {
+    async evaluateHandle() {
+      return {
+        evaluate(_fn: unknown, fraction: number) {
+          commands.push(fraction);
+          return reply.promise;
+        },
+        async dispose() { disposed = true; }
+      };
+    }
+  } as unknown as Parameters<typeof armRunner.runBoundedScroll>[0];
+  const result = armRunner.runBoundedScroll(page, 1_200, {
+    async readScrollMetrics() { samples++; return null; }
+  });
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(commands, [0.35]);
+  now = 5_000;
+  t.mock.timers.tick(now);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(samples, 1);
+  assert.equal(disposed, false);
+  reply.resolve(true);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(disposed, true);
+  now += 1_200;
+  t.mock.timers.tick(1_200);
+  assert.deepEqual(await result, { reason: "scroll-timeout", scrollTimeoutAt: "step-35" });
+  assert.deepEqual(commands, [0.35]);
+  assert.equal(samples, 1);
 });
 
 for (const fault of ["scroll-timeout", "scroll-error"] as const) {
@@ -724,7 +792,22 @@ for (const fault of ["scroll-timeout", "scroll-error"] as const) {
     const scroll = baseline.phases.find((phase) => phase.name === "scroll-interaction");
     assert.equal(scroll?.status, "partial");
     assert.equal(scroll?.reason, fault);
-    assert.equal(control.phases.find((phase) => phase.name === "scroll-interaction")?.status, "completed");
+    assert.equal(scroll?.scrollTimeoutAt, fault === "scroll-timeout" ? "step-35" : undefined);
+    const malformed = structuredClone(report);
+    const malformedScroll = malformed.leadArm.phases.find((p) => p.name === "scroll-interaction")!;
+    Object.assign(malformedScroll, { scrollTimeoutAt: "unrecognized" });
+    assert.ok(validateScanReportV3(malformed).length > 0);
+    Object.assign(malformedScroll, { scrollTimeoutAt: "height", status: "completed" });
+    assert.ok(validateScanReportV3(malformed).length > 0);
+    malformedScroll.status = "partial";
+    malformed.leadArm.conditions.scrollCheck = false;
+    assert.ok(validateScanReportV3(malformed).some(issue => issue.includes("scrollTimeoutAt")));
+    malformed.leadArm.conditions.scrollCheck = true;
+    delete malformedScroll.scrollTimeoutAt;
+    assert.deepEqual(validateScanReportV3(malformed), []);
+    const controlScroll = control.phases.find((phase) => phase.name === "scroll-interaction");
+    assert.equal(controlScroll?.status, "completed");
+    assert.equal(controlScroll.scrollTimeoutAt, undefined);
     assert.deepEqual(receipts.filter((entry) => entry.startsWith("control")).sort(), [
       "control/step/1/1050", "control/step/2/2100", "control/step/3/3000"
     ]);
@@ -1467,3 +1550,68 @@ test("runCnameProbeV3 bounds lookups by deadlineAtMs and returns omitted count w
   assert.ok(outcome.omittedCandidateCount > 0, `expected omittedCandidateCount > 0, got ${outcome.omittedCandidateCount}`);
   assert.equal(outcome.timedOut, true);
 });
+
+for (const mode of ["no-op", "one-pixel", "short", "nested"] as const) {
+  test(`v3 scroll depth: ${mode} against a working GPC visit`, async (t) => {
+    const receipts: string[] = [];
+    const fits = mode === "short" || mode === "nested";
+    const fixture = await startFixtureServer((req, res) => {
+      const gpc = req.headers["sec-gpc"] === "1";
+      if (req.url !== "/") {
+        if (req.url === "/lower" || req.url === "/pixel") receipts.push((gpc ? "gpc" : "baseline") + req.url);
+        res.writeHead(204).end();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><body style="margin:0;height:${fits ? 120 : 4000}px">
+        <h1 style="margin:0">Scroll depth fixture</h1>
+        ${mode === "nested" ? '<div style="height:80px;overflow:auto" onscroll="fetch(\'/lower\')"><div style="height:4000px"></div></div>' : ""}
+        <script>
+          const mode = ${JSON.stringify(gpc ? "normal" : mode)};
+          if (mode === "no-op") window.scrollTo = () => {};
+          if (mode === "one-pixel") window.scrollTo = () => window.scroll(0, 1);
+          // Only a real scroll can trigger these requests. The third target
+          // reaches the lower section even after the document grows.
+          addEventListener("scroll", function observe() {
+            if (scrollY === 1) fetch("/pixel");
+            if (scrollY > 1000) document.body.style.height = "4300px";
+            if (scrollY >= 3000) {
+              removeEventListener("scroll", observe);
+              fetch("/lower");
+            }
+          });
+        </script>`);
+    });
+    t.after(async () => {
+      await closeSharedBrowserV3();
+      await fixture.close();
+    });
+    const report = await scanSiteV3(
+      {
+        url: `http://127.0.0.1:${fixture.port}/`,
+        scrollCheck: true, activeInputProbe: false, policyCheck: false, comparisons: ["gpc"]
+      },
+      { allowLoopbackFixture: true, passiveDwellMs: 150, scrollDwellMs: 250, resolveCnameChain: NO_CNAME }
+    );
+    assert.deepEqual(validateScanReportV3(report), []);
+    const [control] = report.comparisonArms;
+    for (const arm of [report.leadArm, control]) {
+      assert.equal(arm.loadOutcome, "ok");
+      assert.equal(arm.probes.network.status, "complete");
+      assert.equal(arm.gpcPageReadback, arm.conditions.gpcEnabled);
+    }
+    const scroll = report.leadArm.phases.find(p => p.name === "scroll-interaction")!;
+    assert.equal(control.phases.find(p => p.name === "scroll-interaction")?.status, "completed");
+    assert.equal(scroll.scrollTimeoutAt, undefined);
+    if (fits) {
+      assert.deepEqual(receipts, []);
+      assert.equal(scroll.status, "completed");
+      assert.equal(report.comparisons.length, 1);
+    } else {
+      assert.deepEqual(receipts.sort(), mode === "one-pixel" ? ["baseline/pixel", "gpc/lower"] : ["gpc/lower"]);
+      assert.equal(scroll.status, "partial");
+      assert.equal(scroll.reason, "scroll-depth-unverified");
+      assert.deepEqual(report.comparisons, []);
+    }
+  });
+}

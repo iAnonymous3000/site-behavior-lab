@@ -77,7 +77,8 @@ import {
   type ProbeCoverageV3,
   type ScanArmV3,
   type ScanDeviceV3,
-  type ScanPhaseRecordV3
+  type ScanPhaseRecordV3,
+  type ScrollTimeoutPointV3
 } from "../schema";
 import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
 import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS, type StorageReadCoverageV3 } from "./cdp-session";
@@ -994,9 +995,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     collector.setPhase("scroll-interaction");
     if (options.conditions.scrollCheck && loadOutcome === "ok" && !deadlineExceeded) {
       let reason: string | undefined;
+      let scrollTimeoutAt: ScrollTimeoutPointV3 | undefined;
       try {
-        const completed = await runBoundedScroll(page, scrollDwellMs);
-        if (!completed) reason = "scroll-timeout";
+        ({ reason, scrollTimeoutAt } = await runBoundedScroll(page, scrollDwellMs, collector));
         await collector.snapshotPhaseState();
       } catch {
         assertNotAborted();
@@ -1008,6 +1009,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         startedAtMs: scrollStart,
         endedAtMs: Date.now() - startedAt,
         status: reason ? "partial" : "completed",
+        ...(reason === "scroll-timeout" && scrollTimeoutAt ? { scrollTimeoutAt } : {}),
         ...(reason ? { reason } : {})
       });
     } else {
@@ -1925,9 +1927,15 @@ async function establishWorkerRealmSessionV3(
 
 // --- In-page phase helpers --------------------------------------------------
 
-export async function runBoundedScroll(page: Page, dwellMs: number): Promise<boolean> {
+export async function runBoundedScroll(
+  page: Page,
+  dwellMs: number,
+  collector: Pick<CdpSessionCollectorV3, "readScrollMetrics">
+): Promise<Pick<ScanPhaseRecordV3, "reason" | "scrollTimeoutAt">> {
+  let pending: ScrollTimeoutPointV3 = "height";
   const timeoutMs = 5_000;
   const expiresAt = performance.now() + timeoutMs;
+  const initial = collector.readScrollMetrics();
   // A timeout cannot cancel an in-page loop. Issue each step from the scanner
   // only after the last pause has finished. The handle fixes the height and
   // belongs to the original document, so a navigation invalidates it.
@@ -1943,11 +1951,15 @@ export async function runBoundedScroll(page: Page, dwellMs: number): Promise<boo
       };
     }, Date.now() + timeoutMs);
     try {
+      await initial;
       const steps = [0.35, 0.7, 1.0];
       for (const frac of steps) {
         if (performance.now() >= expiresAt) return false;
+        const percent = frac === 0.35 ? 35 : frac === 0.7 ? 70 : 100;
+        pending = `step-${percent}`;
         const completed = await step.evaluate((run, fraction) => run(fraction), frac);
         if (!completed || performance.now() >= expiresAt) return false;
+        pending = `pause-${percent}`;
         // Start the pause after the renderer acknowledges the scroll. A page
         // can replace or throttle its timers, including during lazy loading.
         await sleep(200);
@@ -1955,6 +1967,7 @@ export async function runBoundedScroll(page: Page, dwellMs: number): Promise<boo
       // The next step checks the original document after each of the first
       // two pauses. Require that same round trip after the last pause too.
       if (performance.now() >= expiresAt) return false;
+      pending = "final-ack";
       const acknowledged = await step.evaluate(() => true);
       return acknowledged && performance.now() < expiresAt;
     } finally {
@@ -1964,8 +1977,23 @@ export async function runBoundedScroll(page: Page, dwellMs: number): Promise<boo
     }
   };
   const completed = await withEvalTimeout(scroll(), timeoutMs, false);
+  // Keep the verdict and its evidence together even if a late browser reply arrives during the dwell.
+  const timedOutAt = completed ? undefined : pending;
   await sleep(Math.min(dwellMs, 1_500));
-  return completed;
+  if (timedOutAt) return { reason: "scroll-timeout", scrollTimeoutAt: timedOutAt };
+
+  // A page can replace scrollTo with a no-op. Check the original endpoint
+  // independently after the dwell, without chasing newly loaded content.
+  const before = await initial;
+  const after = await collector.readScrollMetrics();
+  if (before && after && before.viewport === after.viewport) {
+    const depth = before.height - before.viewport;
+    const reached = depth <= 0
+      ? after.height <= after.viewport
+      : after.top > before.top && after.top >= Math.floor(depth);
+    if (reached) return {};
+  }
+  return { reason: "scroll-depth-unverified" };
 }
 
 // A hit inside a frame is insufficient when the frame is hidden or covered

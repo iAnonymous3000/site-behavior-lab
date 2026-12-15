@@ -48,12 +48,19 @@ export type ProbeCoverageV3 = {
   omittedCount?: number;
 };
 
+const SCROLL_TIMEOUT_POINTS_V3 = [
+  "height", "step-35", "pause-35", "step-70", "pause-70", "step-100", "pause-100", "final-ack"
+] as const;
+export type ScrollTimeoutPointV3 = (typeof SCROLL_TIMEOUT_POINTS_V3)[number];
+
 export type ScanPhaseRecordV3 = {
   name: ScanPhaseName;
   startedAtMs: number;
   endedAtMs: number;
   status: "completed" | "partial" | "skipped" | "failed";
   reason?: string;
+  /** Last wait observed by the scanner. This cannot establish what the renderer executed. */
+  scrollTimeoutAt?: ScrollTimeoutPointV3;
 };
 
 export type ServiceCategoryV3 =
@@ -425,6 +432,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "worker-channel-unavailable": "the scanner could not watch background workers for the whole visit, so worker activity may be missing",
   "arm-deadline-exceeded": "the visit reached its time limit before finishing",
   "scroll-timeout": "the scroll check timed out",
+  "scroll-depth-unverified": "the browser could not confirm the final scroll position",
   "scroll-error": "the scroll check stopped with an error",
   "input-readback-failed": "typed test values did not remain in the form field",
   "input-frame-unchecked": "one or more frames of the page could not be checked for input fields",
@@ -1562,6 +1570,12 @@ function validateArm(
         (phase.reason !== undefined && typeof phase.reason !== "string")
       ) {
         issues.push(`${prefix}.phases[${i}] must include valid name, finite startedAtMs/endedAtMs, and valid status`);
+      } else if (phase.scrollTimeoutAt !== undefined && (
+        arm.conditions?.scrollCheck !== true || phase.name !== "scroll-interaction" ||
+        phase.status !== "partial" || phase.reason !== "scroll-timeout" ||
+        !SCROLL_TIMEOUT_POINTS_V3.some((point) => point === phase.scrollTimeoutAt)
+      )) {
+        issues.push(`${prefix}.phases[${i}].scrollTimeoutAt must identify a wait on a requested, timed-out scroll`);
       }
     }
   }

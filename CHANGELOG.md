@@ -67,9 +67,11 @@ API, and a release tag never declares one.
 - Incomplete request bodies and outgoing frames can now mark typing or
   beacon coverage partial. A redirect no longer transfers an earlier
   request's GPC header to a different destination.
-- Scanner `sbl-v3.6.0` records a timed-out scroll as partial. Reports,
-  history and repeatability checks require a completed scroll whenever
-  the visit requested one. Earlier scanners could mark a timeout complete.
+- Scanner `sbl-v3.6.0` checks the final scroll position with Chromium.
+  A page can acknowledge a scroll command without moving. A timeout,
+  error or unverified endpoint leaves the scroll partial and rules out
+  comparisons in reports, history and repeatability checks. The optional
+  `scrollTimeoutAt` field names the last wait when a scroll times out.
 - A shared proxy failure marks affected coverage partial without assigning
   a loss count to each visit. The report, CLI summary and PDF hide ambiguous
   counts in three of the 27 published v3 examples. The original JSON and

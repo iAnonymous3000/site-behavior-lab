@@ -238,6 +238,30 @@ const METHODOLOGY_FACTS: {
       label: "wait after the scroll"
     },
     {
+      statement: /\ba final check within five seconds\b/,
+      file: RUN_ARM_FILE,
+      text: "const timeoutMs = 5_000;",
+      label: "scroll command deadline"
+    },
+    {
+      statement: /\bthe original document must acknowledge all three commands and a final check\b/,
+      file: RUN_ARM_FILE,
+      text: "const acknowledged = await step.evaluate(() => true);",
+      label: "final acknowledgement from the original document"
+    },
+    {
+      statement: /\bchecks the position with Chromium before the commands and after the wait\b/,
+      file: CDP_SESSION_FILE,
+      text: 'cdp.send("Page.getLayoutMetrics")',
+      label: "browser measurement of scroll depth"
+    },
+    {
+      statement: /\bunverified final position leaves the scroll partial and rules out a comparison\b/,
+      file: RUN_ARM_FILE,
+      text: 'reason: "scroll-depth-unverified"',
+      label: "incomplete scroll when the endpoint cannot be confirmed"
+    },
+    {
       statement: /\bIn each frame it tries only as many fields as are still needed to reach six that accepted it, so at most six fields accept it\b/,
       file: RUN_ARM_FILE,
       text: "maxFields: 6 - fieldsTyped",
@@ -510,6 +534,7 @@ test("the methodology guard fires on a wrong number, an unbacked surface, and a 
   for (const [from, to] of [
     ["up to 20 seconds", "up to 120 seconds"],
     ["deadline of 45 seconds", "deadline of 145 seconds"],
+    ["a final check within five seconds", "a final check within fifteen seconds"],
     ["Up to 500 cookies", "Up to 1,500 cookies"],
     ["so at most six fields accept it", "so at most sixteen fields accept it"],
     ["bodies of up to 64,000 bytes", "bodies of up to 164,000 bytes"],

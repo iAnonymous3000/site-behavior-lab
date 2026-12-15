@@ -335,6 +335,23 @@ export class CdpSessionCollectorV3 {
     return this.documentCommits;
   }
 
+  /** Browser coordinates in CSS pixels. Never persist page geometry in the report. */
+  async readScrollMetrics(): Promise<{ height: number; viewport: number; top: number } | null> {
+    const cdp = this.cdp;
+    if (!cdp || this.documentCommits !== 1) return null;
+    try {
+      const metrics = await raceTimeout(cdp.send("Page.getLayoutMetrics"), 1_000, null);
+      if (!metrics || cdp !== this.cdp || this.documentCommits !== 1) return null;
+      const { height } = metrics.cssContentSize;
+      const { clientHeight: viewport, pageY: top } = metrics.cssLayoutViewport;
+      if (![height, viewport, top].every(Number.isFinite) || height <= 0 || viewport <= 0 ||
+          top < 0 || top > Math.ceil(Math.max(0, height - viewport))) return null;
+      return { height, viewport, top };
+    } catch {
+      return null;
+    }
+  }
+
   topLevelDocumentStatus(): number | null {
     if (!this.documentCommits || !this.mainFrameId || !this.committedLoaderId) return null;
     return this.documentStatuses.get(JSON.stringify([this.mainFrameId, this.committedLoaderId])) ?? null;

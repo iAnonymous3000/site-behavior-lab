@@ -73,6 +73,38 @@ async function fixture(pageEnabled = true) {
   return { collector, started, response, checkFirstObservation, cdp, commit };
 }
 
+test("scroll metrics require consistent CSS coordinates from the same top-level document", async () => {
+  const { collector, cdp, commit } = await fixture();
+  const css = {
+    cssContentSize: { height: 1200 },
+    cssLayoutViewport: { clientHeight: 800, pageY: 400 }
+  };
+  cdp.send = async method => {
+    assert.equal(method, "Page.getLayoutMetrics");
+    return { ...css, contentSize: { height: 2400 }, layoutViewport: { clientHeight: 1600, pageY: 800 } };
+  };
+  assert.deepEqual(await collector.readScrollMetrics(), { height: 1200, viewport: 800, top: 400 });
+  for (const invalid of [{}, { ...css, cssContentSize: { height: NaN } },
+    { ...css, cssLayoutViewport: { clientHeight: 0, pageY: 0 } },
+    { ...css, cssLayoutViewport: { clientHeight: 800, pageY: 401 } }]) {
+    cdp.send = async () => invalid;
+    assert.equal(await collector.readScrollMetrics(), null);
+  }
+  cdp.send = async () => { throw new Error("session closed"); };
+  assert.equal(await collector.readScrollMetrics(), null);
+  cdp.send = async () => { commit("reload"); return css; };
+  assert.equal(await collector.readScrollMetrics(), null);
+});
+
+test("scroll metrics have a bounded wait when the renderer does not reply", async t => {
+  const { collector, cdp } = await fixture();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  cdp.send = () => new Promise(() => {});
+  const reading = collector.readScrollMetrics();
+  t.mock.timers.tick(1_000);
+  assert.equal(await reading, null);
+});
+
 test("navigation clears even a completed storage snapshot when the frame and URL are unchanged", async () => {
   const { commit, collector, response, checkFirstObservation } = await fixture();
   response.resolve(names);

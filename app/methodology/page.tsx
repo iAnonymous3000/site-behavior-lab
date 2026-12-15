@@ -186,8 +186,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         </p>
         <p>
           <strong>Reading reports from scanner version 3.5.</strong> A recorded consent click can mean the
-          scanner tried a control without confirming that the page received the click. A scroll can be
-          marked complete even if it timed out. Check these limits before comparing visits.
+          scanner tried a control without confirming that the page received the click. The scanner could
+          mark a scroll complete even if it timed out or the page never moved. Check these limits before
+          comparing visits.
         </p>
         <p>
           A local PageGraph import is the disclosed exception: it adapts a paired GraphML capture and metadata
@@ -247,11 +248,17 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             After a click the scanner waits 1.2 seconds. A click can still leave the preference unchanged.
           </li>
           <li>
-            <strong>Scroll.</strong> Unless the scan turned this step off, the scanner scrolls by script to 35%,
-            70%, and 100% of the document height, pausing 200 milliseconds at each step, and then waits 1.2
-            seconds. The height is read once, so a page that grows as it scrolls is not followed further.
-            A timeout leaves the scroll incomplete. Reports from before <code>sbl-v3.6.0</code> can show a
-            completed scroll even when it timed out.
+            <strong>Scroll.</strong> Unless this step is off, the scanner requests scrolls to 35%, 70%, and 100%
+            of the initial document height, pausing 200 milliseconds at each step, and then waits 1.2 seconds.
+            The targets stay fixed if the page grows. From <code>sbl-v3.6.0</code>, the original document must
+            acknowledge all three commands and a final check within five seconds.
+            <p>
+              A page can acknowledge a command without moving. The scanner checks the position with Chromium
+              before the commands and after the wait. The viewport height must match. A long page must move down
+              to at least its original bottom. A page that fit at the start must still fit. A timeout, error or
+              unverified final position leaves the scroll partial and rules out a comparison. Even a completed
+              scroll cannot show that every section was visible or that all delayed content loaded.
+            </p>
           </li>
           <li>
             <strong>Typing test.</strong> Unless the scan turned this step off, the scanner puts a random synthetic

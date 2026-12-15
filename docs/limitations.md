@@ -91,11 +91,23 @@ distinguishes a failed load from a measurement that did not run.
   an HTTP-set cookie. A script write attempt cannot identify which cookie
   survived or whether the browser accepted the write.
   Browser API calls alone cannot establish an intent to fingerprint.
-- **Interaction.** A loaded page normally scrolls to 35, 70 and 100 percent.
-  A required scroll that did not finish rules out a comparison. Scanners
-  before `sbl-v3.6.0` could mark a timeout complete, so a completed phase
-  in an older report cannot establish that all three steps ran.
-  The typing test stops after six confirmed entries. Fields that could
+- **Scrolling.** The scanner normally requests scrolls to 35, 70 and 100
+  percent of the initial document height. From `sbl-v3.6.0`, the original
+  document must acknowledge all three commands and a final check within
+  five seconds. Chromium reports the page dimensions and position before
+  the commands and after the observation period. The viewport height must
+  match. A long page must end farther down than it started, at or beyond
+  the original bottom. A page that fit at the start must still fit.
+  The scanner scrolls the top-level document only. It does not scroll
+  inside nested panels or follow new content below the original target.
+  These checks cannot establish which intermediate sections were visible,
+  whether all deferred content loaded or what a person intended.
+  A timeout, error or unverified endpoint leaves the phase partial and
+  rules out a comparison. The report omits the page dimensions and offsets.
+  On timeout, `scrollTimeoutAt` may identify the last operation the scanner
+  was waiting for. It cannot explain the delay. Earlier scanners could
+  mark a timed-out scroll complete.
+- **Typing.** The test stops after six confirmed entries. Fields that could
   not be exercised and transmissions outside the recording window can
   leave gaps, including sends during page teardown. From `sbl-v3.6.0`, if a
   relevant outgoing message during typing could only be partly inspected,
