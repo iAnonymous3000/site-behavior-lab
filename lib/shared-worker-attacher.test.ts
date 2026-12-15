@@ -809,7 +809,8 @@ test("the question unanswered at the command's bound is a question that cannot s
   assert.equal(browser.commands("in-time").includes("Runtime.getIsolateId"), false, "held before the question's bound: no probe");
 
   sharedAttach(browser, "waiting");
-  await until(() => browser.commands("waiting").length === ATTACH_STEP - 1);
+  // The attachment notice reaches the visit one task after the scripted socket sees the commands.
+  await until(() => browser.commands("waiting").length === ATTACH_STEP - 1 && holdOf(visit, "waiting") !== undefined);
   assert.equal(workerOf(visit, "waiting").hold, "pending", "nothing is decided before the question's bound");
   await until(() => holdOf(visit, "waiting") === "late", 3_000);
   assert.equal(workerOf(visit, "waiting").lateReason, "ran-before-breakpoint");
