@@ -4,6 +4,7 @@
  */
 
 import { sha256Hex } from "../../sha256";
+import { formatDeltaV3 } from "../count-format";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
 import { toPublicScanReportV3 } from "../public-report";
@@ -17,7 +18,6 @@ import { getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } fr
 import {
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
-  formatDeltaV3,
   resolveArmComparisonsV3
 } from "../scanner/summary";
 import {

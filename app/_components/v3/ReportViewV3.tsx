@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import reportStyles from "./ReportViewV3.module.css";
+import { formatDeltaV3 } from "@/lib/v3/count-format";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
 import { describeConsentEvidenceV3, policyExcerptsV3 } from "@/lib/v3/report-evidence";
 import { redactUrlV3 } from "@/lib/v3/redaction";
@@ -26,7 +27,6 @@ import {
   buildReportHighlightsV3,
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
-  formatDeltaV3,
   isPartialNetworkCoverageV3,
   isVisitMeasuredV3
 } from "@/lib/v3/scanner/summary";

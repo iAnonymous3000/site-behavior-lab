@@ -1,4 +1,5 @@
-import { formatDeltaV3, resolveArmComparisonsV3 } from "./scanner/summary";
+import { formatDeltaV3 } from "./count-format";
+import { resolveArmComparisonsV3 } from "./scanner/summary";
 import { describeConsentEvidenceV3 } from "./report-evidence";
 import {
   formatGpcPageReadbackReasonV3,

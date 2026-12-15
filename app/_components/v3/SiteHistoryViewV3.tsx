@@ -5,7 +5,7 @@ import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/clien
 import styles from "@/app/v3/v3.module.css";
 import { isRecord } from "@/lib/guards";
 import { resolveV3ApiUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
-import { formatDeltaV3, formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
+import { formatDeltaV3, formatIndexedCountV3 } from "@/lib/v3/count-format";
 import { formatDiffFamilyNameV3, type IndexedReportRowV3, type TemporalReportDiffV3 } from "@/lib/v3/schema";
 
 const V3_LOCATION = {

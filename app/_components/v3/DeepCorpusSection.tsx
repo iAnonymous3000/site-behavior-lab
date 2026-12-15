@@ -9,7 +9,7 @@ import { displayHost } from "@/lib/text-format";
 import { formatEvidenceDate } from "@/lib/site-evidence-row";
 import { useCorpusSearchV3 } from "./useCorpusSearchV3";
 import { CorpusSignalsV3 } from "./CorpusSignalsV3";
-import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
+import { formatIndexedCountV3 } from "@/lib/v3/count-format";
 import {
   type CorpusOverviewStatsV3,
   type IndexedReportRowV3

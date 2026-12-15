@@ -20,7 +20,7 @@ import { siteNameStep } from "@/lib/site-name-size";
 import { formatEvidenceDate as formatDate } from "@/lib/site-evidence-row";
 import { publishedObservation } from "../published-observation";
 import { findSeededV3SiteSnapshot } from "@/lib/v3/public-seed-snapshot";
-import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
+import { formatIndexedCountV3 } from "@/lib/v3/count-format";
 import { formatLoadOutcomeV3, hasCurrentDerivedCountsV3, hasCurrentTypingCountsV3 } from "@/lib/v3/schema";
 import { RecordLimits } from "@/app/_design/front-page-record";
 import { RequestFigure } from "@/app/_design/request-figure";

@@ -24,7 +24,7 @@ import {
 import { v3MaxComparisons } from "@/lib/v3/comparison-limits";
 import { useCorpusSearchV3 } from "./useCorpusSearchV3";
 import { CorpusSignalsV3 } from "./CorpusSignalsV3";
-import { formatIndexedCountV3 } from "@/lib/v3/scanner/summary";
+import { formatIndexedCountV3 } from "@/lib/v3/count-format";
 import {
   type ComparisonAxisV3,
   type CorpusOverviewStatsV3,
@@ -33,7 +33,6 @@ import {
   type ScanRegionIdV3,
   type ScanReportV3
 } from "@/lib/v3/schema";
-import { ReportViewV3 } from "./ReportViewV3";
 import { CORPUS_EXPLORER_CARD_LABELS_V3, CorpusSummaryCardsV3 } from "./CorpusSummaryCardsV3";
 import { TurnstileCheckV3 } from "./TurnstileCheckV3";
 
@@ -67,6 +66,21 @@ export function CorpusExplorerV3({
   const urlInput = useRef<HTMLInputElement>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [liveResult, setLiveResult] = useState<{ report: ScanReportV3; sharePath: string; expiresAt?: string } | null>(null);
+
+  // Load the viewer alongside the scan. A failed chunk must never discard a
+  // completed report or require another visit to the submitted site.
+  const [ReportView, setReportView] = useState<typeof import("./ReportViewV3").ReportViewV3 | "loading" | "failed" | null>(null);
+
+  async function loadViewer() {
+    if (ReportView && ReportView !== "failed") return;
+    setReportView("loading");
+    try {
+      const { ReportViewV3 } = await import("./ReportViewV3");
+      setReportView(() => ReportViewV3);
+    } catch {
+      setReportView("failed");
+    }
+  }
 
   // Edge health, Cloudflare Turnstile & optional operator token state
   const [health, setHealth] = useState<(V3ScannerHealthSummary & { maxAgeDays: number | null }) | null>(null);
@@ -151,6 +165,7 @@ export function CorpusExplorerV3({
     setScanUrl(prepared.url);
     submitting.current = true;
     setScanning(true);
+    void loadViewer();
     setScanError(null);
     const activeTurnstileToken = turnstileRequired ? turnstileToken : "";
     try {
@@ -389,7 +404,16 @@ export function CorpusExplorerV3({
               Open share link
             </a>
           </div>
-          <ReportViewV3 key={liveResult.report.reportId} embedded report={liveResult.report} expiresAt={liveResult.expiresAt} />
+          {ReportView === "failed" ? (
+            <div className={styles.panel}>
+              <p role="alert">The report viewer could not load. You can still open the share link above.</p>
+              <button type="button" className={styles.btn} onClick={loadViewer}>Retry report viewer</button>
+            </div>
+          ) : !ReportView || ReportView === "loading" ? (
+            <p role="status">Loading report…</p>
+          ) : (
+            <ReportView key={liveResult.report.reportId} embedded report={liveResult.report} expiresAt={liveResult.expiresAt} />
+          )}
         </div>
       )}
 

@@ -327,6 +327,43 @@ test("F23: completing an unlisted scan leaves the current filter and its public 
   view.unmount();
 });
 
+test("the explorer can retry a failed viewer chunk without losing the unlisted link or repeating the scan", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let scans = 0;
+  let loads = 0;
+  globalThis.fetch = async (input, init) => {
+    if (init?.method === "POST") {
+      scans++;
+      return Response.json({ ok: true, report: { reportId: "saved" }, expiresAt: "expiry" });
+    }
+    return Response.json(String(input).endsWith("/api/health") ? { ok: true, scansAvailable: true } : {});
+  };
+  const view = mountWithHooksV3("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {}, {
+    "./ReportViewV3": {
+      get ReportViewV3() {
+        if (++loads === 1) throw new Error("Viewer chunk unavailable");
+        return ({ report, expiresAt }: { report: { reportId: string }; expiresAt: string }) =>
+          `Recovered ${report.reportId} with ${expiresAt}`;
+      }
+    }
+  }, ["./useCorpusSearchV3"]);
+  t.after(() => view.unmount());
+  await view.waitFor(m => m.includes("Run v3 Scan"), "available scanner");
+  changeScanInput(view, "url", "example.org");
+  assert.equal(loads, 0);
+  await submitScan(view);
+  const failed = await view.waitFor(m => m.includes("Retry report viewer"), "viewer failure");
+  assert.match(failed, /href="[^"]*\/v3\/reports\/saved"/);
+  assert.match(failed, /Live Scan Complete/);
+  const retry = view.findElement((tag, props) => tag === "button" && props.children === "Retry report viewer");
+  await (retry.onClick as () => Promise<void>)();
+  const recovered = view.render();
+  assert.match(recovered, /Recovered saved with expiry/);
+  assert.doesNotMatch(recovered, /Retry report viewer/);
+  assert.equal(scans, 1);
+  assert.equal(loads, 2);
+});
+
 for (const [name, sort, delay] of [["CorpusExplorerV3", "newest", 200], ["DeepCorpusSection", "third-parties", 150]] as const) {
   test(`F23: ${name} cancels stale pages before the debounce and ignores late first-page answers`, async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
