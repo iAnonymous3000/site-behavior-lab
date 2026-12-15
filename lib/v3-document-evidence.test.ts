@@ -2,36 +2,126 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
 import { chromium, type Page } from "playwright";
-import { readPageSignalAndTitleV3, runScanArmV3 } from "./v3/scanner/run-arm";
+import { readPassivePageV3, runScanArmV3 } from "./v3/scanner/run-arm";
 import { canCompareArmsV3 } from "./v3/scanner/summary";
 
-for (const result of [true, false, "rejected", "too late"] as const) {
-  test(`original GPC observation during title collection, ${result}`, async t => {
+function passivePage() {
+  const reply = Promise.withResolvers<boolean | undefined>();
+  const title = Promise.withResolvers<string>();
+  const text = Promise.withResolvers<{ available: boolean; value: string }>();
+  const titleStarted = Promise.withResolvers<void>();
+  const textStarted = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const page = {
+    evaluate(_fn: unknown, enabled?: boolean) {
+      if (enabled !== undefined) {
+        calls.push("signal");
+        return reply.promise;
+      }
+      calls.push("text");
+      textStarted.resolve();
+      return text.promise;
+    },
+    title() {
+      calls.push("title");
+      titleStarted.resolve();
+      return title.promise;
+    }
+  } as unknown as Pick<Page, "evaluate" | "title">;
+  const stop = new AbortController();
+  const observation = readPassivePageV3(page, true, () => !stop.signal.aborted);
+  return { reply, title, text, titleStarted, textStarted, calls, stop, observation };
+}
+
+const body = { available: true, value: "Example text" };
+
+for (const during of ["title", "text"] as const) {
+  for (const result of [true, false, undefined, "rejected"] as const) {
+    test(`original GPC observation during ${during} collection, ${result}`, async t => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const p = passivePage();
+      t.mock.timers.tick(1_000);
+      await p.titleStarted.promise;
+      if (during === "text") {
+        p.title.resolve("Example");
+        await p.textStarted.promise;
+      }
+      if (result === "rejected") p.reply.reject(new Error("private browser error"));
+      else p.reply.resolve(result);
+      if (during === "title") p.title.resolve("Example");
+      p.text.resolve(body);
+      assert.deepEqual(await p.observation, {
+        pageTitle: "Example",
+        pageTextRead: body,
+        signal: typeof result === "boolean" ? result : "evaluation-failed"
+      });
+      assert.deepEqual(p.calls, ["signal", "title", "text"]);
+    });
+  }
+}
+
+for (const end of ["completed", "failed", "timed out"] as const) {
+  test(`the original GPC observation cannot change after the text read ${end}`, async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const reply = Promise.withResolvers<boolean>();
-    const title = Promise.withResolvers<string>();
-    const started = Promise.withResolvers<void>();
-    let reads = 0;
-    const page = {
-      evaluate() { reads++; return reply.promise; },
-      title() { started.resolve(); return title.promise; }
-    } as unknown as Pick<Page, "evaluate" | "title">;
-    const pending = readPageSignalAndTitleV3(page, true);
+    const p = passivePage();
     t.mock.timers.tick(1_000);
-    await started.promise;
-    if (result === "rejected") reply.reject(new Error("private browser error"));
-    else if (result !== "too late") reply.resolve(result);
-    title.resolve("Example");
-    const observation = await pending;
-    reply.resolve(true);
+    await p.titleStarted.promise;
+    if (end === "timed out") t.mock.timers.tick(2_000);
+    else p.title.resolve("Example");
+    await p.textStarted.promise;
+    if (end === "timed out") t.mock.timers.tick(3_000);
+    else if (end === "failed") p.text.reject(new Error("text unavailable"));
+    else p.text.resolve(body);
+    // No extra wait for the GPC reply, even if the text read ends immediately.
+    const observation = await p.observation;
+    if (end === "failed") p.reply.reject(new Error("late browser error"));
+    else p.reply.resolve(true);
     await Promise.resolve();
-    assert.equal(reads, 1);
+    assert.deepEqual(p.calls, ["signal", "title", "text"]);
     assert.deepEqual(observation, {
-      pageTitle: "Example",
-      signal: result === "rejected" ? "evaluation-failed" : result === "too late" ? "read-timeout" : result
+      pageTitle: end === "timed out" ? "" : "Example",
+      pageTextRead: end === "completed" ? body : { available: false, value: "" },
+      signal: "read-timeout"
     });
   });
 }
+
+for (const during of ["signal", "title"] as const) {
+  test(`ending a visit during the ${during} check stops further reads`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const p = passivePage();
+    if (during === "title") {
+      t.mock.timers.tick(1_000);
+      await p.titleStarted.promise;
+    }
+    p.stop.abort();
+    p.reply.resolve(true);
+    p.title.resolve("Example");
+    assert.deepEqual(await p.observation, {
+      signal: null,
+      pageTitle: during === "title" ? "Example" : "",
+      pageTextRead: { available: false, value: "" }
+    });
+    assert.deepEqual(p.calls, during === "title" ? ["signal", "title"] : ["signal"]);
+  });
+}
+
+test("ending a visit during text collection preserves only evidence from before that wait", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const early of [true, false]) {
+    const p = passivePage();
+    if (early) p.reply.resolve(false);
+    else t.mock.timers.tick(1_000);
+    await p.titleStarted.promise;
+    p.title.resolve("Example");
+    await p.textStarted.promise;
+    p.stop.abort();
+    if (!early) p.reply.resolve(true);
+    p.text.reject(new Error("context closed"));
+    assert.equal((await p.observation).signal, early ? false : "read-timeout");
+    assert.deepEqual(p.calls, ["signal", "title", "text"]);
+  }
+});
 
 test("a replacement after a successful reading cannot borrow the previous document's GPC or HTTP status", async t => {
   let requests = 0;

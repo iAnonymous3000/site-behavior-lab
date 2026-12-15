@@ -128,11 +128,13 @@ distinguishes a failed load from a measurement that did not run.
   `Sec-GPC` header and attempts to expose `navigator.globalPrivacyControl`
   to page scripts. A GPC comparison requires the expected navigation
   header state for both visits. From `sbl-v3.6.0` the scanner also reads
-  the top-level page signal once after navigation. A late reply can count
-  through the end of the title check on that document. A missing reading
-  withholds a GPC comparison. A replacement document, even at the same URL,
-  prevents comparisons using that visit. Historical reports can show a header-only
-  comparison. Neither check establishes the signal in worker scripts,
+  the top-level page signal once after navigation. The original reply can
+  arrive while the scanner reads the title and text of that same document.
+  The scanner stops accepting replies when the text check ends or the visit
+  expires. A missing reading withholds a GPC comparison. A replacement
+  document prevents comparisons using that visit, even at the same URL.
+  Historical reports can show a header-only comparison. Neither check
+  establishes the signal in worker scripts,
   delivery on every request or how a server interpreted the signal.
 - **Sharing.** The public scanner expires unlisted v3 links seven days after
   saving the report and has no share-count cap. [Self-hosted scanners](v3-share-retention.md)

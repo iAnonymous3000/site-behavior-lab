@@ -404,11 +404,13 @@ export function decideTypingTestCoverageV3(input: TypingTestCoverageInputV3): Ty
 
 type PageSignal = boolean | GpcPageReadbackReasonV3;
 
-/** Sample once. A busy renderer can still answer the original request while
- * we wait for the title. Freeze the result at that cutoff, before reading
- * text. Neither observation gets a retry or adds to the existing waits. */
-export async function readPageSignalAndTitleV3(page: Pick<Page, "evaluate" | "title">, enabled: boolean):
-  Promise<{ signal: PageSignal; pageTitle: string }> {
+/** Start one GPC read. A busy renderer may answer while we are already
+ * waiting for the title or text. Freeze the result before any interaction. */
+export async function readPassivePageV3(
+  page: Pick<Page, "evaluate" | "title">,
+  enabled: boolean,
+  isActive: () => boolean
+): Promise<{ signal: PageSignal | null; pageTitle: string; pageTextRead: { available: boolean; value: string } }> {
   let signal: PageSignal = "read-timeout";
   const pending = page.evaluate((requested): PageSignal => {
     try {
@@ -419,12 +421,27 @@ export async function readPageSignalAndTitleV3(page: Pick<Page, "evaluate" | "ti
       return "property-error";
     }
   }, enabled).then(
-    value => { signal = value; },
+    value => { signal = value ?? "evaluation-failed"; },
     () => { signal = "evaluation-failed"; }
   );
   await withEvalTimeout(pending, 1_000, undefined);
+  const unavailable = { available: false, value: "" };
+  if (!isActive()) return { signal: null, pageTitle: "", pageTextRead: unavailable };
   const pageTitle = await withEvalTimeout(page.title().catch(() => ""), 2_000, "");
-  return { signal, pageTitle };
+  if (!isActive()) return { signal: null, pageTitle, pageTextRead: unavailable };
+
+  // If the visit ends during the text read, retain only what was already
+  // known at the title cutoff. Closing a context can settle pending calls.
+  const signalAtTitle = signal;
+  const pageTextRead = await withEvalTimeout(
+    page.evaluate(() => {
+      const text = (document.body?.innerText || document.documentElement?.innerText || "").slice(0, 16_000);
+      return { available: true, value: text };
+    }).catch(() => unavailable),
+    3_000,
+    unavailable
+  );
+  return { signal: isActive() ? signal : signalAtTitle, pageTitle, pageTextRead };
 }
 
 export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResultV3> {
@@ -900,18 +917,12 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       // Classify block pages / challenge interstitials using the shared reference classifier.
       let passivePhaseReason: string | undefined;
       if (!deadlineExceeded) {
-        const { signal, pageTitle } = await readPageSignalAndTitleV3(page, options.conditions.gpcEnabled);
-        if (!deadlineExceeded) pageSignal = signal;
-        const pageTextRead = await withEvalTimeout(
-          page
-            .evaluate(() => {
-              const text = (document.body?.innerText || document.documentElement?.innerText || "").slice(0, 16_000);
-              return { available: true as const, value: text };
-            })
-            .catch(() => ({ available: false as const, value: "" })),
-          3_000,
-          { available: false as const, value: "" }
+        const { signal, pageTitle, pageTextRead } = await readPassivePageV3(
+          page,
+          options.conditions.gpcEnabled,
+          () => !deadlineExceeded && !options.signal?.aborted && Date.now() < armDeadlineAtMs
         );
+        pageSignal = signal;
         const subjectState = classifyPageSubject({
           pageTitle,
           pageText: pageTextRead.value,
@@ -926,7 +937,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           );
           loadOutcome = isConsentWall ? "consent-wall" : "bot-wall";
           passivePhaseReason = loadOutcome;
-        } else if (subjectState === PAGE_SUBJECT_UNVERIFIED_STATE && loadOutcome === "ok") {
+        } else if (subjectState === PAGE_SUBJECT_UNVERIFIED_STATE && loadOutcome === "ok" && !deadlineExceeded) {
           loadOutcome = "page-unverified";
           passivePhaseReason = "page-subject-unverified";
         }

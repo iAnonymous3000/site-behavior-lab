@@ -60,6 +60,9 @@ API, and a release tag never declares one.
   comparing visits. GPC comparisons use both navigation headers and a page
   reading. Consent comparisons require an observed click and consistent
   signals. Totals can include activity before a choice.
+- A busy page can finish answering the original GPC check while the
+  scanner reads the page text. The scanner still samples once and
+  withholds the comparison if the answer is missing or inconsistent.
 - Storage sizes use UTF-8 for local and session values. Database and cache
   names carry no size. Script write attempts no longer identify a stored
   cookie's source. Font checks count distinct primary families per script
