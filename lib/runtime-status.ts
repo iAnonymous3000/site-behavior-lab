@@ -331,6 +331,8 @@ function checkWritableDirectoryChain(pathsToVerify: readonly string[]): string |
   return null;
 }
 
+const D1_COLUMN_PROBE_CONCURRENCY = 3;
+
 async function checkV3StoreHealth(): Promise<{
   healthy: boolean;
   blobBackend: "filesystem" | "r2" | "unavailable";
@@ -452,23 +454,30 @@ async function checkV3StoreHealth(): Promise<{
       }
       const presentTables = new Set(tableRows.map((row) => String(row.name).toLowerCase()));
       const presentColsByTable = new Map<string, Set<string>>();
-      for (const table of Object.keys(REQUIRED_V3_INDEX_SCHEMA)) {
-        if (!presentTables.has(table)) continue;
-        const colRows = await executor.all<{ name?: unknown }>(`PRAGMA table_info(${table})`);
-        if (colRows.length === 0 || colRows.some((row) => typeof row.name !== "string" || row.name.length === 0)) {
-          return {
-            healthy: false,
-            blobBackend,
-            indexBackend: "d1-http",
-            schemaReady: false,
-            reason: "schema-incomplete",
-            warning: `The v3 report index (Cloudflare D1) returned an invalid schema definition for ${table}; new v3 scans cannot be persisted.`
-          };
-        }
-        presentColsByTable.set(
-          table,
-          new Set(colRows.map((row) => String(row.name).toLowerCase()))
+      const tables = Object.keys(REQUIRED_V3_INDEX_SCHEMA).filter((table) => presentTables.has(table));
+      // Only column reads are independent. Drain each batch and inspect results in
+      // schema order so a faster failure cannot change the reported diagnosis.
+      for (let i = 0; i < tables.length; i += D1_COLUMN_PROBE_CONCURRENCY) {
+        const batch = tables.slice(i, i + D1_COLUMN_PROBE_CONCURRENCY);
+        const results = await Promise.allSettled(
+          batch.map((table) => executor.all<{ name?: unknown }>(`PRAGMA table_info(${table})`))
         );
+        for (const [index, result] of results.entries()) {
+          if (result.status === "rejected") throw result.reason;
+          const table = batch[index];
+          const colRows = result.value;
+          if (colRows.length === 0 || colRows.some((row) => typeof row.name !== "string" || row.name.length === 0)) {
+            return {
+              healthy: false,
+              blobBackend,
+              indexBackend: "d1-http",
+              schemaReady: false,
+              reason: "schema-incomplete",
+              warning: `The v3 report index (Cloudflare D1) returned an invalid schema definition for ${table}; new v3 scans cannot be persisted.`
+            };
+          }
+          presentColsByTable.set(table, new Set(colRows.map((row) => String(row.name).toLowerCase())));
+        }
       }
       const unmigratableSchema = findUnmigratableV3IndexSchemaItems(presentColsByTable);
       if (unmigratableSchema.length > 0) {

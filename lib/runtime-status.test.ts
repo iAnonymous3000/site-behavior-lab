@@ -947,6 +947,80 @@ test("runtimeStatus reflects active v3 Cloudflare D1 availability (401 degrades 
   }
 });
 
+test("D1 health overlaps only bounded column probes and preserves failure order", async (t) => {
+  process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
+  process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
+  process.env.CLOUDFLARE_ACCOUNT_ID = "acct-123";
+  process.env.CLOUDFLARE_D1_DATABASE_ID = "db-456";
+  process.env.CLOUDFLARE_D1_API_TOKEN = "test-token";
+  process.env.CLOUDFLARE_API_BASE_URL = "https://api.cloudflare.test/client/v4";
+
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  for (const statement of V3_INDEX_SCHEMA_STATEMENTS) db.exec(statement);
+  const groups: string[][] = [];
+  let active = 0;
+  let fault: "none" | "mixed" | "unavailable" = "none";
+  globalThis.fetch = async (_url, init) => {
+    const { sql } = JSON.parse(String(init?.body)) as { sql: string };
+    if (active === 0) groups.push([]);
+    groups[groups.length - 1].push(sql);
+    active++;
+    try {
+      // A turn boundary makes overlap observable without wall-clock thresholds.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (fault === "mixed" && sql === "PRAGMA table_info(report_entities)") throw new Error("offline");
+      if (fault === "mixed" && sql === "PRAGMA table_info(reports)") {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        return Response.json({ success: true, result: [{ success: true, results: [] }] });
+      }
+      if (fault === "unavailable" && sql === "PRAGMA table_info(index_meta)") throw new Error("offline");
+      return Response.json({ success: true, result: [{ success: true, results: db.prepare(sql).all() }] });
+    } finally {
+      active--;
+    }
+  };
+
+  const ready = await runtimeStatus(loadedAdblock);
+  assert.equal(ready.status, "ok");
+  assert.deepEqual(groups, [
+    ["SELECT name FROM sqlite_master WHERE type = 'table'"],
+    ["SELECT COUNT(*) AS table_count FROM sqlite_master WHERE type = 'table'"],
+    ["PRAGMA table_info(reports)", "PRAGMA table_info(report_entities)", "PRAGMA table_info(report_beacons)"],
+    ["PRAGMA table_info(index_meta)", "PRAGMA table_info(expired_corpus_reports)"],
+    ["SELECT report_id, canonical_domain FROM reports LIMIT 1"]
+  ]);
+
+  // An invalid first result must still take precedence over a faster rejection.
+  for (const scenario of [
+    {
+      fault: "mixed",
+      groups: 3,
+      reason: "schema-incomplete",
+      warning: "The v3 report index (Cloudflare D1) returned an invalid schema definition for reports; new v3 scans cannot be persisted."
+    },
+    {
+      fault: "unavailable",
+      groups: 4,
+      reason: "d1-unavailable",
+      warning: "The v3 report index (Cloudflare D1) is unavailable; new v3 scans cannot be persisted."
+    }
+  ] as const) {
+    fault = scenario.fault;
+    groups.length = 0;
+    const failed = await runtimeStatus(loadedAdblock);
+    assert.equal(active, 0);
+    assert.equal(groups.length, scenario.groups);
+    assert.equal(failed.status, "degraded");
+    assert.equal(failed.scansAvailable, false);
+    assert.equal(failed.capabilities.savedReports, false);
+    assert.equal(failed.checks.v3ReportStore.healthy, false);
+    assert.equal(failed.checks.v3ReportStore.schemaReady, false);
+    assert.equal(failed.checks.v3ReportStore.reason, scenario.reason);
+    assert.deepEqual(failed.warnings, [scenario.warning]);
+  }
+});
+
 test("F18: runtimeStatus probes v3 store/schema independently of legacy report-store settings", async () => {
   process.env[SCAN_ACCESS_TOKEN_ENV] = "secret-key";
   process.env[SCANNER_EGRESS_ENV] = "github-actions-ubuntu";
