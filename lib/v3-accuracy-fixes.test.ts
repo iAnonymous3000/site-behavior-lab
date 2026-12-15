@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
@@ -5514,6 +5515,7 @@ test("F21: stalled browser.newContext honors armDeadlineMs and caller abort and 
   const makeHealthyContext = () => {
     const frame = {
       url: () => "https://recovered.example/",
+      isDetached: () => false,
       parentFrame: () => null,
       evaluate: async () => ({
         fp: { events: [], jsCookieNames: [], droppedEvents: 0 },
@@ -5525,8 +5527,7 @@ test("F21: stalled browser.newContext honors armDeadlineMs and caller abort and 
         sessionOk: true
       })
     };
-    const cdp = {
-      on: () => {},
+    const cdp = Object.assign(new EventEmitter(), {
       send: async (method: string) => {
         if (method === "Storage.getCookies") return { cookies: [] };
         if (method === "IndexedDB.requestDatabaseNames") return { databaseNames: [] };
@@ -5535,12 +5536,16 @@ test("F21: stalled browser.newContext honors armDeadlineMs and caller abort and 
         return {};
       },
       detach: async () => {}
-    };
+    });
     const page = {
       addInitScript: async () => {},
       on: () => {},
       off: () => {},
-      goto: async () => ({ status: () => 200 }),
+      isClosed: () => false,
+      goto: async () => {
+        cdp.emit("Page.frameNavigated", { frame: { id: "main", loaderId: "recovered", url: frame.url() } });
+        return { status: () => 200 };
+      },
       url: () => "https://recovered.example/",
       title: async () => "Recovered Fixture",
       evaluate: async (_fn: unknown, arg?: unknown) => typeof arg === "boolean" ? false : ({
