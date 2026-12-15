@@ -72,6 +72,7 @@ import {
   type ArmConditionsV3,
   type ComparisonAxisV3,
   type ConsentSummaryV3,
+  type GpcPageReadbackReasonV3,
   type PolicySummaryV3,
   type ProbeCoverageV3,
   type ScanArmV3,
@@ -400,6 +401,31 @@ export function decideTypingTestCoverageV3(input: TypingTestCoverageInputV3): Ty
   };
 }
 
+type PageSignal = boolean | GpcPageReadbackReasonV3;
+
+/** Sample once. A busy renderer can still answer the original request while
+ * we wait for the title. Freeze the result at that cutoff, before reading
+ * text. Neither observation gets a retry or adds to the existing waits. */
+export async function readPageSignalAndTitleV3(page: Pick<Page, "evaluate" | "title">, enabled: boolean):
+  Promise<{ signal: PageSignal; pageTitle: string }> {
+  let signal: PageSignal = "read-timeout";
+  const pending = page.evaluate((requested): PageSignal => {
+    try {
+      if (!("globalPrivacyControl" in navigator)) return requested ? "missing-property" : false;
+      const value = navigator.globalPrivacyControl;
+      return typeof value === "boolean" ? value : "non-boolean";
+    } catch {
+      return "property-error";
+    }
+  }, enabled).then(
+    value => { signal = value; },
+    () => { signal = "evaluation-failed"; }
+  );
+  await withEvalTimeout(pending, 1_000, undefined);
+  const pageTitle = await withEvalTimeout(page.title().catch(() => ""), 2_000, "");
+  return { signal, pageTitle };
+}
+
 export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResultV3> {
   const startedAt = Date.now();
   const targetParsed = new URL(options.targetUrl);
@@ -559,7 +585,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
   let httpStatus: number | null = null;
   let finalUrl = options.targetUrl;
-  let gpcPageReadback: boolean | null = null;
+  let pageSignal: PageSignal | null = null;
   let loadOutcome: ScanArmV3["loadOutcome"] = "ok";
 
   const buildPreContextTimeoutResult = (): RunArmResultV3 => {
@@ -825,6 +851,19 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       });
     }
 
+    // Align party classification with the browser after redirects and later
+    // document changes. The URL is redacted with the rest of the report.
+    const recordDestination = () => {
+      finalUrl = page.url() || finalUrl;
+      if (!URL.canParse(finalUrl)) return;
+      const { protocol, hostname } = new URL(finalUrl);
+      if ((protocol === "http:" || protocol === "https:") && hostname && hostname !== firstPartyHost) {
+        firstPartyHost = hostname.toLowerCase();
+        firstPartyReg = partyKey(firstPartyHost).toLowerCase();
+        collector!.updateFirstPartyHost(firstPartyHost);
+      }
+    };
+
     // --- Phase 1: Passive load ---
     const passiveStart = Date.now() - startedAt;
     collector.setPhase("passive-load");
@@ -834,39 +873,19 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         timeout: navTimeoutMs
       });
       httpStatus = response?.status() ?? null;
-      finalUrl = page.url() || options.targetUrl;
-      // Re-anchor firstPartyHost/firstPartyReg after cross-domain redirects!
-      try {
-        const finalParsed = new URL(finalUrl);
-        if ((finalParsed.protocol === "http:" || finalParsed.protocol === "https:") && finalParsed.hostname) {
-          firstPartyHost = finalParsed.hostname.toLowerCase();
-          firstPartyReg = partyKey(firstPartyHost).toLowerCase();
-          collector.updateFirstPartyHost(firstPartyHost);
-        }
-      } catch {}
+      recordDestination();
       if (httpStatus !== null && httpStatus >= 400) {
         loadOutcome = "http-error";
       }
       await page.waitForLoadState("networkidle", { timeout: Math.min(4_000, passiveDwellMs) }).catch(() => {});
       await sleep(Math.min(passiveDwellMs, 1_500));
-      await collector.snapshotPhaseState();
+      await collector.snapshotPhaseState(() => !options.signal?.aborted && !deadlineExceeded);
 
       // Classify block pages / challenge interstitials using the shared reference classifier.
       let passivePhaseReason: string | undefined;
       if (!deadlineExceeded) {
-        // Read the settled page's value independently of the requested setting
-        // and the HTTP header. A getter can throw or return a non-Boolean.
-        const readback: unknown = await withEvalTimeout(
-          page.evaluate((enabled) => {
-            if (!("globalPrivacyControl" in navigator)) return enabled ? null : false;
-            const value = navigator.globalPrivacyControl;
-            return typeof value === "boolean" ? value : null;
-          }, options.conditions.gpcEnabled).catch(() => null),
-          1_000,
-          null
-        );
-        gpcPageReadback = typeof readback === "boolean" ? readback : null;
-        const pageTitle = await withEvalTimeout(page.title().catch(() => ""), 2_000, "");
+        const { signal, pageTitle } = await readPageSignalAndTitleV3(page, options.conditions.gpcEnabled);
+        if (!deadlineExceeded) pageSignal = signal;
         const pageTextRead = await withEvalTimeout(
           page
             .evaluate(() => {
@@ -1113,6 +1132,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     assertNotAborted();
 
     // --- Collect final CDP storage, cookies, fingerprint telemetry, and consent APIs ---
+    if (collector.topLevelDocumentCount()) recordDestination();
     const collected = await collector.collectStorageCookiesAndTelemetry();
     const emptyApis = {
       tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
@@ -1123,6 +1143,20 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       loadOutcome === "ok"
         ? await withEvalTimeout(page.evaluate(readAllConsentApisInPage, 1_200), 4_000, emptyApis).catch(() => emptyApis)
         : emptyApis;
+
+    // Bind the reported destination to the end of the visit's network window.
+    // A reload can preserve both the URL and Playwright's main Frame object.
+    // A second committed document breaks the link to the first navigation
+    // header, even if the page reading itself completed immediately.
+    const documents = collector.topLevelDocumentCount();
+    if (documents) recordDestination();
+    if (documents !== null && documents > 1) {
+      pageSignal = "document-changed";
+      httpStatus = collector.topLevelDocumentStatus();
+      if (httpStatus !== null && httpStatus >= 400 && loadOutcome === "ok") loadOutcome = "http-error";
+    } else if (documents !== 1 && pageSignal !== null) {
+      pageSignal = "document-unverified";
+    }
 
     // Build network, beacons, websockets, service workers, fingerprinting
     const network = collector.buildNetworkRequests(finalUrl);
@@ -1616,7 +1650,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         armId: options.armId,
         label: effectiveLabel,
         conditions: options.conditions,
-        gpcPageReadback,
+        gpcPageReadback: typeof pageSignal === "boolean" ? pageSignal : null,
+        ...(typeof pageSignal === "string" ? { gpcPageReadbackReason: pageSignal } : {}),
         finalUrl,
         httpStatus,
         loadOutcome,

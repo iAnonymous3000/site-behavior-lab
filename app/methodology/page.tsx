@@ -439,7 +439,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           and sets <code>navigator.globalPrivacyControl</code> in the page and its frames. It does not
           install the property in workers. New GPC comparisons require evidence from the navigation
           header and a JavaScript check in the page. Each request shows the header only if observed.
-          Missing evidence leaves delivery uncertain. Earlier reports lack the page check. In older
+          A reload or a new page during measurement prevents a comparison, even at the same URL.
+          Earlier reports lack the page check. In older
           reports, a redirected request can also carry a header from an earlier hop.
         </p>
         <p>

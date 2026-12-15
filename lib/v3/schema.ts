@@ -383,6 +383,34 @@ export function formatLoadOutcomeV3(outcome: string): string {
   return LOAD_OUTCOME_LABELS_V3[outcome] ?? "visit did not complete";
 }
 
+// Keep page values and exception messages out of diagnostic fields and reader copy.
+const GPC_PAGE_READBACK_REASONS_V3 = {
+  "read-timeout": "The page GPC check timed out.",
+  "evaluation-failed": "The browser could not complete the page GPC check.",
+  "missing-property": "The page did not expose a GPC signal.",
+  "non-boolean": "The page returned an invalid GPC value.",
+  "property-error": "Reading the page GPC signal raised an error.",
+  "document-changed": "The page changed during the visit, so its GPC signal could not be verified.",
+  "document-unverified": "The scanner could not verify which page the GPC signal belonged to."
+};
+
+export type GpcPageReadbackReasonV3 = keyof typeof GPC_PAGE_READBACK_REASONS_V3;
+
+/** A mixed visit cannot support a comparison, even with GPC off on both sides. */
+export function hasUnverifiedDocumentV3(arm: Pick<ScanArmV3, "gpcPageReadbackReason">): boolean {
+  return arm.gpcPageReadbackReason === "document-changed" || arm.gpcPageReadbackReason === "document-unverified";
+}
+
+export function isGpcPageReadbackReasonV3(value: unknown): value is GpcPageReadbackReasonV3 {
+  return typeof value === "string" && Object.hasOwn(GPC_PAGE_READBACK_REASONS_V3, value);
+}
+
+export function formatGpcPageReadbackReasonV3(reason?: GpcPageReadbackReasonV3): string {
+  return isGpcPageReadbackReasonV3(reason)
+    ? GPC_PAGE_READBACK_REASONS_V3[reason]
+    : "The page signal was not recorded.";
+}
+
 const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "cdp-attach-failed": "browser network observer could not attach",
   "network-enable-failed": "the browser's network recorder could not start",
@@ -855,6 +883,8 @@ export type ScanArmV3 = {
   conditions: ArmConditionsV3;
   /** Settled top-level page observation. Null means unavailable, omitted on older reports. */
   gpcPageReadback?: boolean | null;
+  /** Optional diagnostic for an unavailable reading. */
+  gpcPageReadbackReason?: GpcPageReadbackReasonV3;
   finalUrl: string;
   httpStatus: number | null;
   loadOutcome: LoadOutcomeV3;
@@ -1199,6 +1229,10 @@ function validateArm(
   if (arm.gpcPageReadback !== undefined && arm.gpcPageReadback !== null &&
       typeof arm.gpcPageReadback !== "boolean") {
     issues.push(`${prefix}.gpcPageReadback must be boolean or null`);
+  }
+  if (arm.gpcPageReadbackReason !== undefined &&
+      (arm.gpcPageReadback !== null || !isGpcPageReadbackReasonV3(arm.gpcPageReadbackReason))) {
+    issues.push(`${prefix}.gpcPageReadbackReason requires a known reason and a null gpcPageReadback`);
   }
   if (typeof arm.durationMs !== "number" || !Number.isFinite(arm.durationMs) || arm.durationMs < 0) {
     issues.push(`${prefix}.durationMs must be a non-negative finite number`);

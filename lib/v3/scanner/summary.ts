@@ -25,6 +25,7 @@ import {
   getContactIdentifierCategoriesV3,
   hasCurrentDerivedCountsV3,
   hasIncompleteScrollV3,
+  hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
@@ -674,7 +675,9 @@ function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, histori
   if (from.activeInputProbe !== to.activeInputProbe || from.device !== to.device || from.scrollCheck !== to.scrollCheck) {
     reasons.push("different device or interaction settings");
   }
-  if ((from.gpcEnabled || to.gpcEnabled) && !arms.every((arm) => gpcObserved(arm, historical))) {
+  if (arms.some(hasUnverifiedDocumentV3)) {
+    reasons.push("visit could not be tied to one document");
+  } else if ((from.gpcEnabled || to.gpcEnabled) && !arms.every((arm) => gpcObserved(arm, historical))) {
     reasons.push("GPC evidence missing or inconsistent");
   }
   return reasons.length ? reasons.join(", ") : null;

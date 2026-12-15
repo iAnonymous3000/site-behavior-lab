@@ -20,6 +20,7 @@ import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   inferFirstPartySiteDomainV3,
+  isGpcPageReadbackReasonV3,
   isPreV31ScannerVersionV3,
   isPreV32ScannerVersionV3,
   isPreV36ScannerVersionV3,
@@ -185,6 +186,8 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, scannerVersion: st
       policyCheck: arm.conditions.policyCheck
     },
     ...(arm.gpcPageReadback !== undefined ? { gpcPageReadback: arm.gpcPageReadback } : {}),
+    ...(arm.gpcPageReadback === null && isGpcPageReadbackReasonV3(arm.gpcPageReadbackReason)
+      ? { gpcPageReadbackReason: arm.gpcPageReadbackReason } : {}),
     finalUrl: arm.finalUrl,
     httpStatus: arm.httpStatus,
     loadOutcome: arm.loadOutcome,

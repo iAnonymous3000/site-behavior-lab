@@ -17,6 +17,7 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
+  hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
@@ -232,6 +233,9 @@ export function evaluateDiffComparabilityV3(
   // Even consent verification uses cookies and messages collected after scrolling.
   if (hasIncompleteScrollV3(prevArm) || hasIncompleteScrollV3(currArm)) {
     globalReasons.push("Insufficient evidence because a requested scroll check did not finish.");
+  }
+  if (hasUnverifiedDocumentV3(prevArm) || hasUnverifiedDocumentV3(currArm)) {
+    globalReasons.push("Insufficient evidence because a visit could not be tied to one document.");
   }
 
   if (previous.provenance.scannerVersion !== current.provenance.scannerVersion) {

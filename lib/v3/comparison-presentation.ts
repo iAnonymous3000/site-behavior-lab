@@ -1,6 +1,12 @@
 import { formatDeltaV3, resolveArmComparisonsV3 } from "./scanner/summary";
 import { describeConsentEvidenceV3 } from "./report-evidence";
-import { formatLoadOutcomeV3, formatProbeReasonV3, type ScanArmV3, type ScanReportV3 } from "./schema";
+import {
+  formatGpcPageReadbackReasonV3,
+  formatLoadOutcomeV3,
+  formatProbeReasonV3,
+  type ScanArmV3,
+  type ScanReportV3
+} from "./schema";
 
 export function describeGpcEvidenceV3(arm: ScanArmV3): string {
   const observed = arm.network.filter((row) => row.requestHeaders?.secGpc === "1").length;
@@ -9,7 +15,7 @@ export function describeGpcEvidenceV3(arm: ScanArmV3): string {
     : "No request rows were available to check Sec-GPC.";
   const page = arm.gpcPageReadback === true ? "The page reported GPC on."
     : arm.gpcPageReadback === false ? "The page signal was off or absent."
-    : "The page signal was not recorded.";
+    : formatGpcPageReadbackReasonV3(arm.gpcPageReadback === null ? arm.gpcPageReadbackReason : undefined);
   return `${header} ${page} Worker scripts were not checked for this signal.`;
 }
 

@@ -251,6 +251,9 @@ export class CdpSessionCollectorV3 {
   private cacheDisableFailed = false;
   private currentPhase: ScanPhaseName = "passive-load";
   private mainFrameId: string | null = null;
+  private documentCommits: number | null = null;
+  private committedLoaderId: string | null = null;
+  private readonly documentStatuses = new Map<string, number>();
   private nextRequestSeq = 1;
   private nextWsSeq = 1;
   private omittedRequests = 0;
@@ -277,6 +280,7 @@ export class CdpSessionCollectorV3 {
   private readonly workerTelemetry: RawFingerprintEventV3[] = [];
   private readonly firstSeenCookiePhase = new Map<string, ScanPhaseName>();
   private readonly firstSeenStoragePhase = new Map<string, ScanPhaseName>();
+  private storageSnapshotEpoch = 0;
   private readonly instrumentedWorkers = new WeakSet<object>();
 
   constructor(options: CdpCollectorOptionsV3) {
@@ -322,7 +326,18 @@ export class CdpSessionCollectorV3 {
   }
 
   setPhase(phase: ScanPhaseName): void {
+    if (this.currentPhase !== phase) this.storageSnapshotEpoch++;
     this.currentPhase = phase;
+  }
+
+  /** Null means the page session could not verify document identity. */
+  topLevelDocumentCount(): number | null {
+    return this.documentCommits;
+  }
+
+  topLevelDocumentStatus(): number | null {
+    if (!this.documentCommits || !this.mainFrameId || !this.committedLoaderId) return null;
+    return this.documentStatuses.get(JSON.stringify([this.mainFrameId, this.committedLoaderId])) ?? null;
   }
 
   markRouteBlocked(url: string, method?: string): void {
@@ -357,11 +372,12 @@ export class CdpSessionCollectorV3 {
 
   /**
    * Snapshot newly observed cookies and frame localStorage/sessionStorage keys
-   * at the end of each visit phase so every entry records the FIRST phase in
-   * which it appeared (instead of attributing every item to the final phase).
+   * at the end of each visit phase. A key's first observation can be later
+   * than the site's write.
    */
-  async snapshotPhaseState(): Promise<void> {
+  async snapshotPhaseState(isArmActive: () => boolean = () => true): Promise<void> {
     const phase = this.currentPhase;
+    const epoch = this.storageSnapshotEpoch;
     // 1. Cookies via CDP `Storage.getCookies` (or Playwright fallback)
     let rawCookies: Array<{ name?: unknown; domain?: unknown; path?: unknown }> = [];
     if (this.cdp) {
@@ -396,6 +412,7 @@ export class CdpSessionCollectorV3 {
 
     // 2. Frame localStorage / sessionStorage keys
     for (const frame of this.page.frames().slice(0, 12)) {
+      if (epoch !== this.storageSnapshotEpoch || !isArmActive()) return;
       const frameUrl = frame.url();
       if (!frameUrl.startsWith("http://") && !frameUrl.startsWith("https://")) continue;
       let origin: string;
@@ -405,35 +422,41 @@ export class CdpSessionCollectorV3 {
         continue;
       }
       try {
-        const snap = await raceTimeout(
-          frame.evaluate(() => {
-            const local: string[] = [];
-            const session: string[] = [];
-            try {
-              for (let i = 0; i < Math.min(window.localStorage.length, 200); i++) {
-                const k = window.localStorage.key(i);
-                if (k !== null) local.push(k);
-              }
-            } catch {}
-            try {
-              for (let i = 0; i < Math.min(window.sessionStorage.length, 200); i++) {
-                const k = window.sessionStorage.key(i);
-                if (k !== null) session.push(k);
-              }
-            } catch {}
-            return { local, session };
-          }),
-          1_200,
-          null
-        );
-        if (!snap) continue;
-        for (const k of snap.local) {
-          const sk = `${origin}|localStorage|${k}`;
-          if (!this.firstSeenStoragePhase.has(sk)) this.firstSeenStoragePhase.set(sk, phase);
-        }
-        for (const k of snap.session) {
-          const sk = `${origin}|sessionStorage|${k}`;
-          if (!this.firstSeenStoragePhase.has(sk)) this.firstSeenStoragePhase.set(sk, phase);
+        const pending = frame.evaluate(() => {
+          const local: string[] = [];
+          const session: string[] = [];
+          try {
+            for (let i = 0; i < Math.min(window.localStorage.length, 200); i++) {
+              const k = window.localStorage.key(i);
+              if (k !== null) local.push(k);
+            }
+          } catch {}
+          try {
+            for (let i = 0; i < Math.min(window.sessionStorage.length, 200); i++) {
+              const k = window.sessionStorage.key(i);
+              if (k !== null) session.push(k);
+            }
+          } catch {}
+          return { local, session };
+        });
+        const remember = (snap: Awaited<typeof pending>) => {
+          if (epoch !== this.storageSnapshotEpoch || !isArmActive() || frame.isDetached() || this.page.isClosed()) return;
+          for (const k of snap.local) {
+            const sk = `${origin}|localStorage|${k}`;
+            if (!this.firstSeenStoragePhase.has(sk)) this.firstSeenStoragePhase.set(sk, phase);
+          }
+          for (const k of snap.session) {
+            const sk = `${origin}|sessionStorage|${k}`;
+            if (!this.firstSeenStoragePhase.has(sk)) this.firstSeenStoragePhase.set(sk, phase);
+          }
+        };
+        if (phase === "passive-load" && this.documentCommits && frame === this.page.mainFrame()) {
+          // Bound the wait, but accept the original reply while the same
+          // document is still in passive load. Never retry the snapshot.
+          await raceTimeout(pending.then(remember), 1_200, undefined);
+        } else {
+          const snap = await raceTimeout(pending, 1_200, null);
+          if (snap) remember(snap);
         }
       } catch {
         // Cross-origin frame detached or still loading
@@ -547,9 +570,10 @@ export class CdpSessionCollectorV3 {
       this.cdp = cdp;
       this.bindCdpListeners(cdp);
 
-      const [networkRes, cacheDisableRes] = await Promise.allSettled([
+      const [networkRes, cacheDisableRes, pageRes] = await Promise.allSettled([
         cdp.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }),
         cdp.send("Network.setCacheDisabled", { cacheDisabled: true }),
+        cdp.send("Page.enable"),
         cdp.send("Performance.enable"),
         cdp.send("Runtime.enable"),
         cdp.send("ServiceWorker.enable"),
@@ -567,6 +591,7 @@ export class CdpSessionCollectorV3 {
         await this.detach();
         return false;
       }
+      if (pageRes.status === "fulfilled" && this.cdp === cdp) this.documentCommits = 0;
       const originSec = await this.readCdpClockSec();
       if (originSec !== null) {
         this.cdpClockOriginSec = originSec;
@@ -633,6 +658,8 @@ export class CdpSessionCollectorV3 {
   }
 
   async detach(): Promise<void> {
+    this.storageSnapshotEpoch++;
+    this.documentCommits = null;
     if (!this.cdp) return;
     try {
       await this.cdp.detach();
@@ -643,6 +670,25 @@ export class CdpSessionCollectorV3 {
   }
 
   private bindCdpListeners(cdp: CDPSession): void {
+    cdp.on("close", () => {
+      if (this.cdp !== cdp) return;
+      this.cdp = null;
+      this.documentCommits = null;
+      this.storageSnapshotEpoch++;
+    });
+
+    // A reload reuses the same main Frame and URL. Only a document commit,
+    // not an iframe navigation or a fragment change, starts a new observation.
+    cdp.on("Page.frameNavigated", ({ frame }) => {
+      if (frame.parentId !== undefined || this.documentCommits === null || this.cdp !== cdp) return;
+      this.mainFrameId = frame.id;
+      this.committedLoaderId = frame.loaderId;
+      if (++this.documentCommits > 1) {
+        this.storageSnapshotEpoch++;
+        this.firstSeenStoragePhase.clear();
+      }
+    });
+
     // 1. Track auto-attached child targets (OOPIFs + Dedicated / Shared / Service Workers).
     // Note: With `flatten: true`, Chromium rejects legacy `Target.sendMessageToTarget`;
     // worker instrumentation is performed via Playwright's native `page.on("worker")`
@@ -671,12 +717,21 @@ export class CdpSessionCollectorV3 {
 
     // 2. Network events (O(1) Map lookup by requestId)
     cdp.on("Network.requestWillBeSent", (params) => {
+      if (params.type === "Document" && params.frameId === this.mainFrameId && params.loaderId !== this.committedLoaderId) {
+        this.committedLoaderId = null;
+      }
       this.onRequestWillBeSent(params as Record<string, unknown>);
     });
     cdp.on("Network.requestWillBeSentExtraInfo", (params) => {
       this.onRequestExtraInfo(params as Record<string, unknown>);
     });
     cdp.on("Network.responseReceived", (params) => {
+      // The response can precede the commit. Never fall back to another
+      // loader's status, even if both navigations reached the same URL.
+      if (params.type === "Document" && params.frameId && params.loaderId &&
+          this.documentStatuses.size < this.maxRequests && Number.isInteger(params.response?.status)) {
+        this.documentStatuses.set(JSON.stringify([params.frameId, params.loaderId]), params.response.status);
+      }
       this.onResponseReceived(params as Record<string, unknown>);
     });
     cdp.on("Network.responseReceivedExtraInfo", (params) => {

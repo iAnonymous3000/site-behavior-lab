@@ -82,7 +82,8 @@ distinguishes a failed load from a measurement that did not run.
   row alone does not show delivery. First-party analytics request patterns
   cannot establish server-side processing or forwarding.
 - **Browser state.** Cookies and storage are snapshots. Values can appear
-  and disappear between reads. The report includes storage keys, IndexedDB
+  and disappear between reads. A key's phase records when the scanner first
+  saw it. The page may have written it earlier. The report includes storage keys, IndexedDB
   database names and Cache Storage names across frames, omitting values.
   From `sbl-v3.6.0`, local and session value sizes use UTF-8 bytes. Older
   sizes count UTF-16 code units. A name-only database or cache has no
@@ -115,8 +116,10 @@ distinguishes a failed load from a measurement that did not run.
   `Sec-GPC` header and attempts to expose `navigator.globalPrivacyControl`
   to page scripts. A GPC comparison requires the expected navigation
   header state for both visits. From `sbl-v3.6.0` the scanner also reads
-  the top-level page signal once after navigation. A missing reading
-  withholds a new comparison. Historical reports can show a header-only
+  the top-level page signal once after navigation. A late reply can count
+  through the end of the title check on that document. A missing reading
+  withholds a GPC comparison. A replacement document, even at the same URL,
+  prevents comparisons using that visit. Historical reports can show a header-only
   comparison. Neither check establishes the signal in worker scripts,
   delivery on every request or how a server interpreted the signal.
 - **Sharing.** The public scanner expires unlisted v3 links seven days after

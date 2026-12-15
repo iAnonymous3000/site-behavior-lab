@@ -4,6 +4,7 @@ import { makeLegacyStoredReportV3, makeSyntheticArmV3 } from "./v3-test-fixtures
 import { renderTsxComponent } from "./v3-test-render";
 import { evaluateFailOnRulesV3, formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
+import { describeGpcEvidenceV3 } from "./v3/comparison-presentation";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { redactScanReportV3 } from "./v3/redaction";
@@ -72,6 +73,24 @@ test("a requested scroll needs one clean completion in each visit across all rep
     arm.phases.find(p => p.name === "scroll-interaction")!.status = "skipped";
   }
   assert.equal(toPublicScanReportV3(disabled).comparisons.length, 1);
+});
+
+test("a document replacement blocks both visit comparisons and changes over time", () => {
+  for (const reason of ["document-changed", "document-unverified"] as const) {
+    const before = makeLegacyStoredReportV3();
+    const after = structuredClone(before);
+    after.reportId = "20261214-1234567890abcdef1234567890abcdef";
+    after.scannedAt = "2026-12-14T12:00:00.000Z";
+    after.leadArm.gpcPageReadback = null;
+    after.leadArm.gpcPageReadbackReason = reason;
+    assert.deepEqual(toPublicScanReportV3(after).comparisons, []);
+    const diff = diffScanReportsV3(before, after);
+    assert.equal(diff.comparability.status, "insufficient-evidence");
+    for (const family of Object.values(diff.comparability.families)) {
+      assert.match(family.reasons.join(" "), /tied to one document/);
+    }
+    assert.deepEqual(diff.regressions, []);
+  }
 });
 
 test("an incomplete scroll blocks temporal claims and clean gate results without hiding observed violations", () => {
@@ -263,6 +282,58 @@ test("GPC requires the intended page, interaction plan, navigation headers and p
   assert.match(render(report).card, /page signal was not recorded/);
   delete variant.network[0].requestHeaders.secGpc;
   assertWithheld(report, "GPC evidence missing or inconsistent");
+});
+
+test("unavailable GPC readings carry a fixed reason through public JSON and report readers", () => {
+  const report = makeLegacyStoredReportV3();
+  const [variant] = report.comparisonArms;
+  variant.gpcPageReadback = null;
+  for (const [reason, explanation] of [
+    ["read-timeout", /GPC check timed out/],
+    ["evaluation-failed", /browser could not complete/],
+    ["missing-property", /did not expose a GPC signal/],
+    ["non-boolean", /invalid GPC value/],
+    ["property-error", /raised an error/],
+    ["document-changed", /page changed during the visit/],
+    ["document-unverified", /could not verify which page/]
+  ] as const) {
+    variant.gpcPageReadbackReason = reason;
+    const projected = toPublicScanReportV3(redactScanReportV3(report));
+    assert.deepEqual(validateScanReportV3(projected), []);
+    assert.equal(projected.comparisonArms[0].gpcPageReadbackReason, reason);
+    assert.deepEqual(projected.comparisons, []);
+    assert.match(describeGpcEvidenceV3(projected.comparisonArms[0]), explanation);
+  }
+  report.leadArm.gpcPageReadback = null;
+  report.leadArm.gpcPageReadbackReason = "read-timeout";
+  variant.gpcPageReadbackReason = "document-changed";
+  for (const text of [render(report).card, formatReportMarkdownV3(report), renderReportV3PrintHtml(report)]) {
+    assert.match(text, /page changed during the visit/);
+  }
+  assert.match(formatReportMarkdownV3(report), /GPC check timed out/);
+});
+
+test("GPC diagnostics cannot contain raw errors or contradict an observed or omitted reading", () => {
+  const report = makeLegacyStoredReportV3();
+  const arm = report.leadArm;
+  function rejected() {
+    assert.match(validateScanReportV3(report).join(" "), /leadArm\.gpcPageReadbackReason/);
+    assert.equal(Object.hasOwn(toPublicScanReportV3(report).leadArm, "gpcPageReadbackReason"), false);
+  }
+  arm.gpcPageReadbackReason = "read-timeout";
+  for (const value of [true, false, undefined]) {
+    arm.gpcPageReadback = value;
+    rejected();
+  }
+  arm.gpcPageReadback = null;
+  for (const reason of ["<script>private error</script>", "constructor", "__proto__", null, ["read-timeout"]]) {
+    Object.assign(arm, { gpcPageReadbackReason: reason });
+    rejected();
+    assert.match(describeGpcEvidenceV3(arm), /The page signal was not recorded/);
+  }
+  delete arm.gpcPageReadbackReason;
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.match(describeGpcEvidenceV3(arm), /The page signal was not recorded/);
 });
 
 test("named comparisons isolate the intervention while allowing a lead-only policy read", () => {
