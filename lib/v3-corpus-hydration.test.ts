@@ -6,7 +6,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { loadTsxModule } from "./v3-test-render";
+import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule, renderTsxElement } from "./v3-test-render";
 import { serializePublicSeedReportV3, storedReportV3Digest } from "./v3/redaction";
 import { getV3RuntimeContext, hydrateV3SeedCorpus, resetV3RuntimeContextForTests } from "./v3/runtime/store-context";
 import {
@@ -158,7 +158,7 @@ test("a failed batch rolls back parent rows, child rows and its generation and c
   }
 });
 
-test("corpus GET withholds partial results, then joins concurrent retries on the same runtime", async (t) => {
+test("corpus GET and site history withhold partial results, then join concurrent retries on the same runtime", async (t) => {
   const { root, seedDir, seeds } = await fixture(t, 3);
   const env = {
     SITE_BEHAVIOR_LAB_V3_DATA_DIR: path.join(root, "runtime"),
@@ -168,11 +168,18 @@ test("corpus GET withholds partial results, then joins concurrent retries on the
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   await writeFile(seeds[1].file, "{}");
-  const route = loadTsxModule<{ GET(request: Request): Promise<Response> }>("app/api/v3/corpus/route.ts", {
-    "@/lib/scan-limits": { assertReportReadRateLimit() {}, clientKeyFromRequest() { return "local"; } },
+  const runtime = {
     "@/lib/v3/runtime/store-context": { getV3RuntimeContext: () => getV3RuntimeContext(env) }
+  };
+  const route = loadTsxModule<{ GET(request: Request): Promise<Response> }>("app/api/v3/corpus/route.ts", {
+    ...runtime,
+    "@/lib/scan-limits": { assertReportReadRateLimit() {}, clientKeyFromRequest() { return "local"; } }
   });
   const read = (query: string) => route.GET(new Request("https://scanner.example/api/v3/corpus?" + query));
+  const page = loadTsxModule<{
+    default(props: { params: Promise<{ domain: string }> }): Promise<React.ReactElement>;
+  }>("app/v3/sites/[domain]/page.tsx", runtime);
+  const history = async (domain: string) => renderTsxElement(await page.default({ params: Promise.resolve({ domain }) }));
   try {
     const first = await read("view=stats");
     assert.equal(first.status, 503);
@@ -182,18 +189,34 @@ test("corpus GET withholds partial results, then joins concurrent retries on the
     const ctx = await getV3RuntimeContext(env);
     assert.equal((await ctx.reportIndex.getCorpusOverviewStats()).distinctSites, 2);
     const attempts = t.mock.method(ctx.reportIndex, "listIndexedReportStates");
+    const rows = t.mock.method(ctx.reportIndex, "getSiteHistory");
+    const count = t.mock.method(ctx.reportIndex, "countSiteHistory");
+    assert.equal((await read("domain=site-1.example")).status, 503);
+    for (const domain of ["site-1.example", "site-0.example"]) {
+      const html = await history(domain);
+      assertPageMatchV3(html, /Scan history is temporarily unavailable/);
+      assertPageMatchV3(html, /Try again in 30 seconds/);
+      assertPageMatchV3(html, new RegExp(`href="[^"]*/v3/sites/${domain}"[^>]*>Reload history</a>`));
+      assertPageNoMatchV3(html, /archived v3 snapshot|Open Report|All Snapshots/);
+    }
+    assert.equal(rows.mock.callCount(), 0);
+    assert.equal(count.mock.callCount(), 0);
     await writeFile(seeds[1].file, seeds[1].serialized);
     now += 29_000;
     const waiting = await read("limit=1");
     assert.equal(waiting.status, 503);
     assert.equal(waiting.headers.get("retry-after"), "1");
+    assertPageMatchV3(await history("site-1.example"), /Try again in 1 second\./);
     assert.equal(attempts.mock.callCount(), 0);
     now += 1_000;
-    const [stats, list] = await Promise.all([read("view=stats"), read("limit=1")]);
+    const [stats, list, recovered] = await Promise.all([read("view=stats"), read("limit=1"), history("site-1.example")]);
     assert.equal(stats.status, 200);
     assert.equal(list.status, 200);
     assert.equal((await stats.json()).stats.distinctSites, 3);
     assert.equal((await list.json()).total, 3);
+    assertPageMatchV3(recovered, /1 archived v3 snapshot\./);
+    assert.ok(recovered.includes(seeds[1].entry.reportId));
+    assertPageMatchV3(await history("unseen.example"), /0 archived v3 snapshots\./);
     assert.equal((await read("view=stats")).status, 200);
     assert.equal(attempts.mock.callCount(), 1);
     assert.equal(await getV3RuntimeContext(env), ctx);

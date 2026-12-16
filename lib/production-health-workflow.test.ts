@@ -6,6 +6,9 @@ import { test } from "node:test";
 import { spawnSyncBounded } from "./bounded-spawn";
 import { gitFixtureEnv, initFixtureRepo, removeFixtureTree, runFixtureGit } from "./git-fixture";
 import { requireIndex, sliceBetween } from "./source-markers";
+import { storedReportV3Digest } from "./v3/redaction";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeTestPdfV3 } from "./v3-test-pdf";
 import {
   PRODUCTION_SYNTHETIC_TARGET,
   PRODUCTION_SYNTHETIC_TARGETS,
@@ -272,7 +275,8 @@ test("the activated production synthetic proves v3 scan execution plus remote re
   assert.match(synthetic, /GET \/api\/v3\/reports\/\$\{reportId\}/);
   assert.match(synthetic, /GET \/v3\/reports\/\$\{reportId\}/);
   assert.match(synthetic, /GET \/api\/v3\/reports\/\$\{reportId\}\/pdf/);
-  assert.match(synthetic, /%PDF- magic bytes/);
+  assert.match(synthetic, /assertReportPdfV3\(pdfBytes, readback\)/);
+  assert.match(synthetic, /isDeepStrictEqual\(readback, body\.report\)/);
   assert.match(synthetic, /redirect: "manual"/);
   assert.match(synthetic, /withHttpOperationDeadline\(/);
   assert.match(synthetic, /PRODUCTION_SYNTHETIC_REQUEST_TIMEOUT_MS/);
@@ -1012,6 +1016,59 @@ test("posture is skipped only while a rollout is pending, which is what the issu
   );
 });
 
+test("the production posture check verifies active v3 shares independently of the legacy store", () => {
+  const checks = sliceBetween(workflow, 'assertPosture(health?.storage ===', '// This endpoint intentionally proves', WORKFLOW);
+  const run = new Function("health", "assertPosture", "require", checks);
+  const active = { healthy: true, schemaReady: true, blobBackend: "r2", indexBackend: "sqlite", maxAgeDays: 7, maxCount: null };
+  function evaluate(v3ReportStore: unknown) {
+    const failures: string[] = [];
+    run({
+      storage: "r2", capabilities: { savedReports: true },
+      checks: {
+        scanAccess: "open", adblock: { active: true, engine: "loaded" }, chromiumSandbox: "enabled",
+        reportStore: { kind: "r2", configuredPath: true, maxAgeDays: 7 }, v3ReportStore
+      }
+    }, (ok: boolean, reason: string) => { if (!ok) failures.push(reason); },
+    (specifier: string) => require(path.resolve(root, specifier)));
+    return failures;
+  }
+  assert.deepEqual(evaluate(active), []);
+  assert.deepEqual(evaluate({ ...active, indexBackend: "d1-http" }), []);
+  for (const store of [undefined, { ...active, healthy: false }, { ...active, schemaReady: false },
+    { ...active, maxAgeDays: 1 }, { ...active, maxCount: 15 }, { ...active, blobBackend: "fs" }]) {
+    assert.match(evaluate(store).join(), /active v3 store/);
+  }
+});
+
+test("public health probes use matching imports while the production checkout lags the workflow", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "health-revisions-"));
+  t.after(() => removeFixtureTree(dir));
+  initFixtureRepo(dir);
+  runFixtureGit(dir, ["commit", "--allow-empty", "-qm", "production"]);
+  const sources = [
+    "lib/report-pdf-limits.ts", "lib/strict-json.ts", "lib/v3/canonical-json.ts",
+    "scripts/http-response.mjs", "scripts/pdf-text-lib.mjs", "scripts/production-v3-posture.mjs",
+    "scripts/verify-report-pdf-v3.mjs"
+  ];
+  for (const file of sources) cpSync(path.join(root, file), path.join(dir, file));
+  runFixtureGit(dir, ["add", "--", ...sources]);
+  runFixtureGit(dir, ["commit", "-qm", "workflow"]);
+  const revision = runFixtureGit(dir, ["rev-parse", "HEAD"]).trim();
+  runFixtureGit(dir, ["checkout", "-q", "--detach", "HEAD^"]);
+  const step = sliceBetween(workflow, "- name: Prepare public checks", "- name: Validate availability", WORKFLOW);
+  assert.ok(step.includes("PROBE_REVISION: ${{ github.workflow_sha }}"));
+  assert.equal(workflow.split("working-directory: ${{ runner.temp }}/public-checks").length - 1, 2);
+  const script = step.slice(requireIndex(step, "set -euo pipefail", WORKFLOW));
+  const prepared = spawnSyncBounded("bash", ["-c", script], {
+    cwd: dir, encoding: "utf8", env: gitFixtureEnv({ PROBE_REVISION: revision, RUNNER_TEMP: dir })
+  });
+  assert.equal(prepared.status, 0, prepared.stderr);
+  for (const file of sources) {
+    assert.deepEqual(readFileSync(path.join(dir, "public-checks", file)), readFileSync(path.join(root, file)));
+  }
+  assert.equal(runFixtureGit(dir, ["rev-parse", "HEAD"]).trim(), runFixtureGit(dir, ["rev-parse", revision + "^"]).trim());
+});
+
 test("v3 corpus health probe requires a positive safe integer distinctSites and measures full-body read latency", () => {
   const stepStart = requireIndex(workflow, "- name: Verify live v3 corpus, report read latency, and PDF export\n", WORKFLOW);
   const stepEnd = workflow.indexOf("\n      - name: ", stepStart + 1);
@@ -1023,13 +1080,22 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
     .map((line) => line.replace(/^ {10}/, ""))
     .join("\n");
 
-  type ProbeFault = { request: number; mode: "headers" | "body" | "http" | "json" | "network" };
+  type ProbeFault = { request: number; mode: "headers" | "body" | "http" | "json" | "network" | "changed" | "prefix" | "wrong-id" | "truncated" };
+  const report = makeSyntheticReportV3({ reportId: "20261204-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" });
+  const { reportId, canonicalDomain, scannedAt } = report;
+  const row = {
+    reportId, canonicalDomain, scannedAt, totalRequests: report.leadArm.summary.totalRequests,
+    reportDigest: storedReportV3Digest(report)
+  };
   const runProbe = (statsPayload: unknown, streamAdvanceMs = 0, fault?: ProbeFault) => {
-    const reportId = "20261204-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const pdf = makeTestPdfV3(fault?.mode === "wrong-id" ? reportId + "a" : reportId, canonicalDomain);
     const harness = `
       const statsPayload = ${JSON.stringify(statsPayload)};
       const streamAdvanceMs = ${streamAdvanceMs};
       const reportId = ${JSON.stringify(reportId)};
+      const report = ${JSON.stringify(report)};
+      const row = ${JSON.stringify(row)};
+      const pdf = Buffer.from("${pdf.toString("base64")}", "base64");
       const fault = ${JSON.stringify(fault)};
       let virtualClockMs = 1_000;
       Date.now = () => virtualClockMs;
@@ -1071,9 +1137,17 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
           };
           if (fault.mode === "headers") return timeout();
           virtualClockMs += 51;
-          if (fault.mode === "body") {
-            return { ok: true, json: timeout, arrayBuffer: timeout };
+          if (fault.mode === "body") return new Response(new ReadableStream({ pull: timeout }, { highWaterMark: 0 }), {
+            headers: { "content-type": "application/pdf" }
+          });
+          if (fault.mode === "changed") {
+            // Keep all indexed summary fields intact. Only the digest catches this change.
+            report.leadArm.network[0].encodedBytes++;
+            return Response.json(report);
           }
+          if (fault.mode === "prefix") return streamedResponse(Buffer.from("%PDF-"), "application/pdf");
+          if (fault.mode === "truncated") return streamedResponse(pdf.subarray(0, -15), "application/pdf");
+          if (fault.mode === "wrong-id") return streamedResponse(pdf, "application/pdf");
           if (fault.mode === "http") return new Response(detail, { status: 503 });
           if (fault.mode === "json") return new Response(detail);
           throw new Error(detail);
@@ -1083,19 +1157,19 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
         }
         if (u.endsWith("/api/v3/corpus?limit=1")) {
           return streamedResponse(
-            new TextEncoder().encode(JSON.stringify({ ok: true, items: [{ reportId }] })),
+            new TextEncoder().encode(JSON.stringify({ ok: true, items: [row] })),
             "application/json"
           );
         }
         if (u.endsWith("/api/v3/reports/" + reportId)) {
           return streamedResponse(
-            new TextEncoder().encode(JSON.stringify({ schemaVersion: 3, reportId })),
+            new TextEncoder().encode(JSON.stringify(report)),
             "application/json"
           );
         }
         if (u.endsWith("/api/v3/reports/" + reportId + "/pdf")) {
           if (headers?.accept !== "application/pdf") throw new Error("missing PDF Accept header");
-          return streamedResponse(new TextEncoder().encode("%PDF-1.7\\nTEST\\n"), "application/pdf");
+          return streamedResponse(pdf, "application/pdf");
         }
         return new Response("not found", { status: 404 });
       };
@@ -1103,7 +1177,14 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
     `;
     // Use stdin as the workflow does. In Linux containers Node's eval startup
     // can try to resolve /proc/.reset before any probe code runs.
-    const run = spawnSyncBounded(process.execPath, ["--permission", "--input-type=commonjs", "-"], {
+    const sources = [
+      "package.json", "lib/report-pdf-limits.ts", "lib/strict-json.ts", "lib/v3/canonical-json.ts",
+      "scripts/http-response.mjs", "scripts/pdf-text-lib.mjs", "scripts/verify-report-pdf-v3.mjs"
+    ];
+    const run = spawnSyncBounded(process.execPath, [
+      "--permission", ...sources.map(source => `--allow-fs-read=${path.resolve(root, source)}`),
+      "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON", "--input-type=commonjs", "-"
+    ], {
       encoding: "utf8",
       input: harness,
       env: { ...process.env, SCAN_BASE_URL: "https://probe.invalid", GITHUB_STEP_SUMMARY: "" }
@@ -1153,4 +1234,8 @@ test("v3 corpus health probe requires a positive safe integer distinctSites and 
   expectFailure({ request: 3, mode: "http" }, "report JSON returned HTTP 503 after 51ms");
   expectFailure({ request: 3, mode: "json" }, "report JSON parse failure while reading body (headers 51ms), elapsed 51ms, limit 10000ms");
   expectFailure({ request: 4, mode: "network" }, "report PDF read failed while waiting for headers, elapsed 51ms, limit 45000ms");
+  expectFailure({ request: 3, mode: "changed" }, "report JSON did not match the indexed evidence");
+  for (const mode of ["wrong-id", "prefix", "truncated"] as const) {
+    expectFailure({ request: 4, mode }, "report PDF was unreadable or did not identify the requested report");
+  }
 });

@@ -136,7 +136,13 @@ function fixture() {
   const runs = { total_count: 2, workflow_runs: [delivery(1, 95, true), delivery(2, 52, false)] };
   const health = {
     ok: true, status: "ok", scansAvailable: true, authenticated: false, storage: "r2", deployment: commit,
-    warnings: [], openAccess: true, turnstile: true, timestamp: ago(0), marker
+    warnings: [], openAccess: true, turnstile: true, timestamp: ago(0), marker,
+    capabilities: { savedReports: true },
+    checks: {
+      v3ReportStore: {
+        healthy: true, schemaReady: true, blobBackend: "r2", indexBackend: "d1-http", maxAgeDays: 7, maxCount: null
+      }
+    }
   };
   const endpoints: Record<string, unknown> = {
     "https://sitebehavior.org/deployment.json": { schemaVersion: 1, deployment: commit },
@@ -218,6 +224,11 @@ test("workerd reports missing checks, pending work, independent service failure 
     Object.assign(runs.workflow_runs[0], { conclusion: null, status: "in_progress" });
     await tick({ HC_SCHEDULE: "/log", HC_HOURLY: "/log" });
     runs.workflow_runs[0] = delivery(4, 1, true);
+    await tick({});
+    health.checks.v3ReportStore.maxAgeDays = 1;
+    await tick({ HC_SERVICE: "/fail" });
+    assert.match(pings.get("POST " + url("HC_SERVICE", "/fail"))!, /"reason":"not-ready"/);
+    health.checks.v3ReportStore.maxAgeDays = 7;
     await tick({});
     runs.total_count = 10;
     runs.workflow_runs = Array.from({ length: 8 }, (_, index) => delivery(index + 5, index, false));

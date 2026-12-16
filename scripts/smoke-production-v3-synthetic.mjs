@@ -9,12 +9,16 @@
 //   1. Cross-origin CORS preflight (`OPTIONS /api/v3/scan` -> 204)
 //   2. Fresh v3 scan submission & unlisted persistence (`POST /api/v3/scan` -> 200)
 //   3. Honest probe-coverage reporting on the fresh scan
-//   4. Persisted JSON readback (`GET /api/v3/reports/<id>` -> 200)
+//   4. Persisted JSON readback equal to the submitted scan's report
 //   5. Dynamic SSR report render (`GET /v3/reports/<id>` -> 200 HTML)
-//   6. PDF export readback (`GET /api/v3/reports/<id>/pdf` -> 200 %PDF-)
+//   6. Readable PDF export identifying that same report and site
 
+import { isDeepStrictEqual } from "node:util";
 import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
 import { PRODUCTION_SYNTHETIC_TARGETS } from "../lib/production-synthetic.ts";
+import { validateScanReportV3 } from "../lib/v3/schema.ts";
+import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "../lib/v3/share-retention.ts";
+import { assertReportPdfV3 } from "./verify-report-pdf-v3.mjs";
 import {
   readResponseBytesWithinLimit,
   readResponseJsonWithinLimit,
@@ -27,6 +31,7 @@ const token = (process.env.PRODUCTION_SYNTHETIC_MONITOR_TOKEN || "").trim();
 const publicUiOrigin = (process.env.PRODUCTION_SYNTHETIC_UI_ORIGIN || "https://sitebehavior.org").trim();
 const monitorHeader = "x-site-behavior-lab-synthetic-monitor-token";
 const clockSkewMs = 60_000;
+const retentionMs = DEFAULT_V3_REPORT_MAX_AGE_DAYS * 86_400_000;
 const jsonResponseMaxBytes = 16 * 1024 * 1024;
 const htmlResponseMaxBytes = 4 * 1024 * 1024;
 const scanTimeoutMs = boundedDuration(
@@ -120,29 +125,36 @@ async function verifyCrossOriginPreflight() {
   });
 }
 
-function assertFreshV3ReportContract(report, submissionStartedAt, expectedReportId = null) {
+function assertFreshV3ReportContract(report, submissionStartedAt, targetUrl) {
   if (!report || typeof report !== "object" || report.schemaVersion !== 3) {
     fail("v3 synthetic response did not return a ScanReportV3 object.");
   }
   if (typeof report.reportId !== "string" || !/^\d{8}-[a-f0-9]{16,64}$/.test(report.reportId)) {
     fail("v3 synthetic report did not carry a valid reportId.");
   }
-  if (expectedReportId && report.reportId !== expectedReportId) {
-    fail(`v3 synthetic readback returned reportId ${report.reportId}; expected ${expectedReportId}.`);
+  if (validateScanReportV3(report).length > 0) {
+    fail("v3 synthetic report failed schema validation.");
   }
   const scannedAtMs = Date.parse(String(report.scannedAt || ""));
   if (!Number.isFinite(scannedAtMs) || scannedAtMs < submissionStartedAt - clockSkewMs || scannedAtMs > Date.now() + clockSkewMs) {
     fail("v3 synthetic report scannedAt is outside this monitor invocation window.");
   }
   const lead = report.leadArm;
-  if (!lead || typeof lead !== "object") {
-    fail("v3 synthetic report is missing leadArm.");
+  if (report.targetUrl !== targetUrl || report.provenance.acquisition !== "live-api" ||
+      report.comparisonArms.length || report.comparisons.length ||
+      lead.armId !== "baseline" || lead.conditions.device !== "desktop" ||
+      !lead.conditions.gpcEnabled || lead.conditions.shieldsMode !== "off" ||
+      lead.conditions.consentMode !== "observe" || !lead.conditions.activeInputProbe) {
+    fail("v3 synthetic report does not match the requested target and visit settings.");
   }
   if (lead.loadOutcome !== "ok") {
     throw new TargetScanFailure(`target loadOutcome=${lead.loadOutcome} (httpStatus=${lead.httpStatus ?? "n/a"})`);
   }
-  if (!lead.summary || typeof lead.summary.totalRequests !== "number" || lead.summary.totalRequests < 1) {
-    fail("v3 synthetic report recorded zero network requests.");
+  if (!Number.isSafeInteger(lead.summary.totalRequests) || lead.summary.totalRequests < 1 ||
+      lead.summary.totalRequests > lead.network.length ||
+      !lead.network.some(row => row.resourceType === "document" &&
+        (row.url === targetUrl || row.redirectChain?.includes(targetUrl)))) {
+    fail("v3 synthetic report lacks network evidence for the requested page.");
   }
   // Probe coverage honesty invariant: a visit that exercised 0 input fields
   // must not mark the keystroke probe complete.
@@ -191,20 +203,28 @@ async function runV3SyntheticAttempt(targetUrl) {
     }
   );
 
-  if (status !== 200 || !body?.ok || !body?.report) {
-    const errMsg = typeof body?.error === "string" ? body.error : `HTTP ${status}`;
+  if (status !== 200 || body?.ok !== true || !body.report) {
     if (status === 502 || status === 504) {
-      throw new TargetScanFailure(`POST /api/v3/scan answered ${status}: ${errMsg}`);
+      throw new TargetScanFailure(`POST /api/v3/scan answered ${status}`);
     }
-    fail(`POST /api/v3/scan failed (${status}): ${errMsg}`);
+    fail(`POST /api/v3/scan failed (${status}).`);
   }
   if (!loopback && acao !== publicUiOrigin) {
     fail(`POST /api/v3/scan returned Access-Control-Allow-Origin=${JSON.stringify(acao)}; expected ${publicUiOrigin}.`);
   }
 
-  const reportId = assertFreshV3ReportContract(body.report, submissionStartedAt);
-  if (body.apiPath !== `/api/v3/reports/${reportId}` || body.sharePath !== `/v3/reports/${reportId}`) {
-    fail("POST /api/v3/scan returned unexpected report paths.");
+  const reportId = assertFreshV3ReportContract(body.report, submissionStartedAt, targetUrl);
+  if (body.reportId !== reportId || body.apiPath !== `/api/v3/reports/${reportId}` ||
+      body.sharePath !== `/v3/reports/${reportId}` || body.pdfPath !== `${body.apiPath}/pdf`) {
+    fail("POST /api/v3/scan returned an inconsistent report ID or paths.");
+  }
+  // The API sets expiry at persistence, after scanning and before it replies.
+  const expiryMs = typeof body.expiresAt === "string" ? Date.parse(body.expiresAt) : NaN;
+  const persistedAt = expiryMs - retentionMs;
+  const scannedAt = Date.parse(body.report.scannedAt);
+  if (!Number.isFinite(expiryMs) || new Date(expiryMs).toISOString() !== body.expiresAt ||
+      persistedAt < Math.max(scannedAt, submissionStartedAt) - clockSkewMs || persistedAt > Date.now() + clockSkewMs) {
+    fail(`POST /api/v3/scan did not return the expected ${DEFAULT_V3_REPORT_MAX_AGE_DAYS}-day expiry.`);
   }
 
   // Persisted JSON readback
@@ -226,7 +246,11 @@ async function runV3SyntheticAttempt(targetUrl) {
       });
     }
   );
-  assertFreshV3ReportContract(readback, submissionStartedAt, reportId);
+  // Compare parsed JSON, allowing key order to change. A conflicting GET is
+  // a persistence failure even if its load outcome would normally allow a retry.
+  if (!isDeepStrictEqual(readback, body.report)) {
+    fail("The saved v3 report differs from the fresh scan response.");
+  }
 
   // SSR HTML report page render
   const html = await withHttpOperationDeadline(
@@ -255,6 +279,13 @@ async function runV3SyntheticAttempt(targetUrl) {
   if (!html.includes(reportId)) {
     fail(`GET /v3/reports/${reportId} HTML did not include the saved reportId.`);
   }
+  // A missing index row limits the lease to seven days from scan time.
+  // The page must show the indexed or fallback deadline, down to the millisecond.
+  const renderedExpiry = /Share link expires\s*<time\s+datetime="([^"]+)"/i.exec(html)?.[1];
+  const fallbackExpiry = new Date(Math.min(expiryMs, scannedAt + retentionMs)).toISOString();
+  if (renderedExpiry !== body.expiresAt && renderedExpiry !== fallbackExpiry) {
+    fail("The saved report page did not display the expected share expiry.");
+  }
 
   // PDF export readback
   const pdfBytes = await withHttpOperationDeadline(
@@ -271,7 +302,7 @@ async function runV3SyntheticAttempt(targetUrl) {
         fail(`GET /api/v3/reports/${reportId}/pdf answered ${response.status}; expected 200.`);
       }
       const ct = (response.headers.get("content-type") || "").toLowerCase();
-      if (!ct.includes("application/pdf")) {
+      if (ct.split(";", 1)[0].trim() !== "application/pdf") {
         await response.body?.cancel().catch(() => undefined);
         fail(`GET /api/v3/reports/${reportId}/pdf returned unexpected content-type ${ct}.`);
       }
@@ -281,15 +312,10 @@ async function runV3SyntheticAttempt(targetUrl) {
       });
     }
   );
-  if (
-    pdfBytes.byteLength < 5 ||
-    pdfBytes[0] !== 0x25 ||
-    pdfBytes[1] !== 0x50 ||
-    pdfBytes[2] !== 0x44 ||
-    pdfBytes[3] !== 0x46 ||
-    pdfBytes[4] !== 0x2d
-  ) {
-    fail(`GET /api/v3/reports/${reportId}/pdf did not start with %PDF- magic bytes.`);
+  try {
+    assertReportPdfV3(pdfBytes, readback);
+  } catch {
+    fail("The exported PDF was unreadable or did not identify the saved v3 report and site.");
   }
 
   return {

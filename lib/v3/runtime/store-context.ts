@@ -20,6 +20,7 @@
 
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { PublicFacingError } from "../../public-errors";
 import type { CloudflareBrowserRenderingConfig } from "../pdf/browser-rendering-pdf";
 import { assertNoUnredactedSecretsV3, redactScanReportV3, storedReportV3Digest } from "../redaction";
 import { DERIVED_COUNTS_VERSION_V3, type ScanReportV3 } from "../schema";
@@ -44,6 +45,7 @@ import {
   V3_REPORT_RETENTION_MS,
   writeSharedSeedWatermarkV3,
   type BlobStoreV3,
+  type SharedSeedManifestWatermarkV3,
   type V3SeedManifestEntryV3,
   type V3SeedManifestV3
 } from "../storage/blob-store";
@@ -110,10 +112,9 @@ export async function maybePruneExpiredV3Reports(ctx: V3RuntimeContext, nowMs = 
 
 /**
  * Saves a newly scanned report, then indexes it, and returns the saved
- * report's key. The expiry prune finds reports only through their index rows,
- * so when the index write fails this removes what the write left before the
- * error goes on unchanged: first any rows (an index with no transactions may
- * hold some), then the saved report. Each removal is best effort. Use it only
+ * report's key. If indexing fails, try to remove any partial rows and the
+ * saved report before propagating the original error. The expiry lease lets
+ * cleanup retry a failed rollback of an expiring report. Use this only
  * for a report id made for this scan: if the id already names a stored
  * report, the removal deletes that report.
  */
@@ -262,14 +263,23 @@ async function inspectLocalSeedManifestFreshnessV3(
     };
   }
 
-  const sharedWatermark = sources.blobStore
-    ? await readSharedSeedWatermarkV3(sources.blobStore)
-    : null;
+  let sharedWatermark: SharedSeedManifestWatermarkV3 | null = null;
+  let indexWatermarkIso: string | null = null;
+  try {
+    if (sources.blobStore) {
+      sharedWatermark = await readSharedSeedWatermarkV3(sources.blobStore, { requireComplete: true });
+    }
+    if (typeof sources.reportIndex?.getSeedManifestWatermark === "function") {
+      indexWatermarkIso = await sources.reportIndex.getSeedManifestWatermark();
+    }
+  } catch {
+    // A valid local digest proves the bytes, not that this seed is still
+    // published. Independent reports do not rely on a local seed fallback.
+    if (inLocalManifest) {
+      throw new PublicFacingError("The current version of this report could not be verified. Try again later.", 503);
+    }
+  }
   const sharedMs = sharedWatermark ? Date.parse(sharedWatermark.effectiveAt) : Number.NaN;
-  const indexWatermarkIso =
-    sources.reportIndex && typeof sources.reportIndex.getSeedManifestWatermark === "function"
-      ? await sources.reportIndex.getSeedManifestWatermark().catch(() => null)
-      : null;
   const indexMs = indexWatermarkIso ? Date.parse(indexWatermarkIso) : Number.NaN;
 
   const sharedNewer = Number.isFinite(sharedMs) && sharedMs > localEffectiveMs;
@@ -798,8 +808,12 @@ async function runSeedHydration(
   }
 
   const sharedWatermark = primaryBlobStore
-    ? await readSharedSeedWatermarkV3(primaryBlobStore)
+    ? await readSharedSeedWatermarkV3(primaryBlobStore, { requireComplete: true }).catch(() => undefined)
     : null;
+  if (sharedWatermark === undefined) {
+    // No writes or retirement until a retry can establish the latest generation.
+    return { hydrated: 0, skipped: 0, rejected: manifest.reports.length, complete: false };
+  }
   const sharedWatermarkMs = sharedWatermark ? Date.parse(sharedWatermark.effectiveAt) : Number.NaN;
   const watermarkMs =
     Number.isFinite(indexWatermarkMs) && Number.isFinite(sharedWatermarkMs)
@@ -813,7 +827,7 @@ async function runSeedHydration(
     const latestIndexIso = await reportIndex.getSeedManifestWatermark();
     if (latestIndexIso && Date.parse(latestIndexIso) > effectiveManifestMs) return true;
     if (primaryBlobStore) {
-      const latestShared = await readSharedSeedWatermarkV3(primaryBlobStore);
+      const latestShared = await readSharedSeedWatermarkV3(primaryBlobStore, { requireComplete: true });
       if (latestShared && Date.parse(latestShared.effectiveAt) > effectiveManifestMs) return true;
     }
     return false;

@@ -37,6 +37,12 @@ even in the site's own zone. It never submits a scan, triggers a workflow
 or consumes a scan token. It cannot replace the deployment-linked scan,
 report readback and deletion checks.
 
+The CLI and observer check the active v3 store, including its seven-day
+limit and uncapped share count. The [production workflow](../.github/workflows/production-health.yml)
+also checks a public report against its indexed digest. Its synthetic scan
+compares the saved JSON with the fresh result and checks the expiry shown
+on the report page. Both probes read the site and report ID from the PDF.
+
 The Worker requests eight scheduled runs to limit parsing work. The CLI
 requests 24. Both use creation times, so a retry cannot refresh an old run.
 If a burst fills the page with recent shallow runs, the hourly evidence may

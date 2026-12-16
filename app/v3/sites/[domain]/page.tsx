@@ -49,19 +49,36 @@ export async function generateMetadata(context: {
   };
 }
 
+async function renderHistory(domain: string) {
+  const ctx = await getV3RuntimeContext();
+  // Use the corpus API's readiness check before reading even the first page.
+  const pending = await ctx.ensureSeedCorpus?.();
+  if (pending) {
+    const seconds = pending.retryAfterSeconds;
+    return (
+      <section className={styles.panel}>
+        <h1 className={styles.title}>Scan history for {domain}</h1>
+        <p className={styles.subtitle} role="status">
+          Scan history is temporarily unavailable. The index is incomplete. Try again in {seconds} {seconds === 1 ? "second" : "seconds"}.
+        </p>
+        <a className={styles.link} href={staticAssetPath(`/v3/sites/${domain}`)}>Reload history</a>
+      </section>
+    );
+  }
+  const now = new Date().toISOString();
+  const [history, totalHistoryCount] = await Promise.all([
+    ctx.reportIndex.getSiteHistory(domain, 30, now),
+    ctx.reportIndex.countSiteHistory(domain, now)
+  ]);
+  return <SiteHistoryViewV3 key={domain} domain={domain} history={history} totalHistoryCount={totalHistoryCount} />;
+}
+
 export default async function V3SiteHistoryPage(context: {
   params: Promise<{ domain: string }>;
 }) {
   const { domain } = await context.params;
   const normalized = safeDecodeDomain(domain);
   if (!normalized) notFound();
-
-  const ctx = await getV3RuntimeContext();
-  const now = new Date().toISOString();
-  const [history, totalHistoryCount] = await Promise.all([
-    ctx.reportIndex.getSiteHistory(normalized, 30, now),
-    ctx.reportIndex.countSiteHistory(normalized, now)
-  ]);
 
   return (
     <SiteChrome activePath="/directory/" shellClassName="da">
@@ -75,7 +92,7 @@ export default async function V3SiteHistoryPage(context: {
             <li aria-current="page">{normalized}</li>
           </ol>
         </nav>
-        <SiteHistoryViewV3 key={normalized} domain={normalized} history={history} totalHistoryCount={totalHistoryCount} />
+        {await renderHistory(normalized)}
       </div>
     </SiteChrome>
   );

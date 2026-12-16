@@ -69,7 +69,14 @@ function fixture() {
   const pages = { schemaVersion: 1, deployment: commit };
   const health = {
     ok: true, status: "ok", timestamp: ago(1), deployment: commit, openAccess: true,
-    turnstile: true, scansAvailable: true, storage: "r2", authenticated: false, warnings: [] as string[]
+    turnstile: true, scansAvailable: true, storage: "r2", authenticated: false, warnings: [] as string[],
+    capabilities: { savedReports: true },
+    checks: {
+      reportStore: { maxAgeDays: 7 },
+      v3ReportStore: {
+        healthy: true, schemaReady: true, blobBackend: "r2", indexBackend: "sqlite", maxAgeDays: 7, maxCount: null
+      }
+    }
   };
   const ingress = {
     ok: true, status: "ready", scope: "public-ingress-preflight",
@@ -335,6 +342,30 @@ test("scanner health freshness, availability, ingress and corpus are separate fa
   assert.equal(result.exitCode, 1);
 });
 
+test("scanner readiness requires seven-day uncapped v3 shares independently of legacy retention", async () => {
+  const f = fixture();
+  const { v3ReportStore } = f.health.checks;
+  for (const backend of ["sqlite", "d1-http"]) {
+    v3ReportStore.indexBackend = backend;
+    assert.equal((await f.check()).exitCode, 0);
+  }
+  for (const change of [
+    { healthy: false }, { schemaReady: false }, { blobBackend: "filesystem" }, { indexBackend: "unavailable" },
+    { maxAgeDays: 1 }, { maxAgeDays: "7" }, { maxAgeDays: undefined }, { maxCount: 50 }, { maxCount: undefined }
+  ]) {
+    Object.assign(f.health.checks, { v3ReportStore: { ...v3ReportStore, ...change } });
+    const report = await f.check();
+    assert.equal(report.exitCode, 1, Object.keys(change)[0]);
+    assert.deepEqual(report.issues, ["scanner"]);
+    assert.equal(report.checks.scanner.reason, "not-ready");
+  }
+  Reflect.deleteProperty(f.health.checks, "v3ReportStore");
+  assert.equal((await f.check()).exitCode, 1);
+  f.health.checks.v3ReportStore = v3ReportStore;
+  f.health.capabilities.savedReports = false;
+  assert.equal((await f.check()).exitCode, 1);
+});
+
 test("a newer shallow success cannot mask the latest deep failure or an old retried run", async () => {
   const f = fixture();
   const [deep, shallow] = f.runs.workflow_runs;
@@ -363,10 +394,13 @@ test("only the monitor's documented healthy retention continuation can qualify d
   const f = fixture();
   const reportStore = { retentionContinuationPending: true, retentionHealthy: true, capacityExhausted: false };
   Object.assign(f.health, {
-    status: "degraded", checks: { reportStore }, capabilities: { savedReports: true },
+    status: "degraded", checks: { ...f.health.checks, reportStore },
     warnings: ["Report retention reached its per-pass limit and continues on the next pass; scans and saved reports are unaffected."]
   });
   assert.equal((await f.check()).exitCode, 0);
+  f.health.checks.v3ReportStore.maxAgeDays = 1;
+  assert.equal((await f.check()).exitCode, 1);
+  f.health.checks.v3ReportStore.maxAgeDays = 7;
   reportStore.capacityExhausted = true;
   assert.equal((await f.check()).exitCode, 1);
   reportStore.capacityExhausted = false;

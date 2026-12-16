@@ -7,6 +7,7 @@
 import { statusMatchesManifestV3, summarizeStatusManifestV3 } from "../lib/status-snapshot-v3.ts";
 import { parseStrictJson } from "../lib/strict-json.ts";
 import { readResponseBytesWithinLimit, withHttpOperationDeadline } from "./http-response.mjs";
+import { productionV3StoreReady } from "./production-v3-posture.mjs";
 
 // Keep the public observer usable in Web Workers without pulling in the
 // deployer's subprocess and filesystem imports. Assert parity with CI and
@@ -93,7 +94,7 @@ function scannerCheck(data, now) {
     store?.retentionContinuationPending === true && store.retentionHealthy === true &&
     store.capacityExhausted === false && data.capabilities?.savedReports === true;
   if (data.ok !== true || data.scansAvailable !== true || data.authenticated !== false ||
-      data.openAccess !== true || data.turnstile !== true || data.storage !== "r2" ||
+      data.openAccess !== true || data.turnstile !== true || data.storage !== "r2" || !productionV3StoreReady(data) ||
       !Array.isArray(data.warnings) || (!continuation && (data.status !== "ok" || data.warnings.length))) {
     return { ...failure("not-ready"), ...state };
   }

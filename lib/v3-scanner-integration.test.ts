@@ -3,8 +3,11 @@ import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
+import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeTestPdfV3 } from "./v3-test-pdf";
+import { renderTsxComponent } from "./v3-test-render";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { validateScanReportV3 } from "./v3/schema";
 
@@ -297,118 +300,127 @@ test("v3 scanner marks probes.keystrokes as skipped when a page has zero eligibl
   assert.equal(JSON.stringify(report).includes("Candidate9"), false);
 });
 
-test("production v3 synthetic smoke verifies fresh POST /api/v3/scan, persistence, HTML, PDF, and probe coverage", async (t) => {
-  const REPORT_ID = "20261126-abcdef0123456789abcdef0123456789";
-  const TOKEN = "production-v3-synthetic-test-token-123456";
-  let keystrokeStatusToReturn: "skipped" | "complete" = "skipped";
-  let submittedPayload: unknown = null;
-
-  const makeMockReport = () => ({
-    schemaVersion: 3,
-    reportId: REPORT_ID,
-    canonicalDomain: "iana.org",
-    finalUrl: "https://www.iana.org/domains/reserved",
-    scannedAt: new Date().toISOString(),
-    leadArm: {
-      loadOutcome: "ok",
-      httpStatus: 200,
-      summary: { totalRequests: 4 },
-      keystrokes: { fieldsTyped: 0, leaks: [] },
-      probes: {
-        keystrokes:
-          keystrokeStatusToReturn === "skipped"
-            ? { status: "skipped", reason: "no-eligible-input-fields" }
-            : { status: "complete" }
-      }
-    }
+function monitorReport(targetUrl: string) {
+  const domain = new URL(targetUrl).hostname;
+  const canonicalDomain = domain.replace(/^www\./, "");
+  const template = makeSyntheticArmV3();
+  const leadArm = makeSyntheticArmV3({
+    finalUrl: targetUrl,
+    conditions: { ...template.conditions, gpcEnabled: true },
+    network: [{
+      ...template.network[0], url: targetUrl, domain, registrableDomain: canonicalDomain, requestHeaders: { secGpc: "1" }
+    }],
+    cookies: [],
+    keystrokes: { ...template.keystrokes, fieldsTyped: 0, fieldTypes: [] },
+    probes: { ...template.probes, keystrokes: { status: "skipped", reason: "no-eligible-input-fields" } }
   });
+  return makeSyntheticReportV3({
+    targetUrl, finalUrl: targetUrl, canonicalDomain, leadArm, scannedAt: new Date().toISOString()
+  });
+}
 
+async function syntheticMonitorFixture(t: TestContext) {
+  const submitted: { url: string }[] = [];
+  let report: ReturnType<typeof monitorReport>;
+  let expiresAt: string;
+  let fault = "";
   const server = http.createServer((req, res) => {
     if (req.method === "OPTIONS" && req.url === "/api/v3/scan") {
-      res.writeHead(204, { "access-control-allow-origin": "https://sitebehavior.org" });
-      res.end();
+      res.writeHead(204).end();
       return;
     }
     if (req.method === "POST" && req.url === "/api/v3/scan") {
       let body = "";
-      req.on("data", (c) => {
-        body += String(c);
-      });
+      req.setEncoding("utf8");
+      req.on("data", chunk => { body += chunk; });
       req.on("end", () => {
-        submittedPayload = JSON.parse(body);
-        const report = makeMockReport();
-        res.writeHead(200, {
-          "content-type": "application/json",
-          "access-control-allow-origin": "https://sitebehavior.org"
-        });
-        res.end(
-          JSON.stringify({
-            ok: true,
-            reportId: REPORT_ID,
-            sharePath: `/v3/reports/${REPORT_ID}`,
-            apiPath: `/api/v3/reports/${REPORT_ID}`,
-            pdfPath: `/api/v3/reports/${REPORT_ID}/pdf`,
-            report
-          })
-        );
+        const payload = JSON.parse(body);
+        submitted.push(payload);
+        report = monitorReport(payload.url);
+        if (fault === "timeout" && submitted.length === 1) report.leadArm.loadOutcome = "timeout";
+        if (fault === "wrong-target") report.targetUrl = "https://unrelated.example/";
+        if (fault === "no-evidence") report.leadArm.network = [];
+        if (fault === "dishonest") report.leadArm.probes.keystrokes = { status: "complete" };
+        const days = fault === "too-long" ? 8 : fault === "too-short" ? 6 : 7;
+        const skew = fault === "fast-clock" ? 30_000 : fault === "far-future" ? 120_000 : 0;
+        if (fault === "lost-index") report.scannedAt = new Date(Date.now() - 20_000).toISOString();
+        expiresAt = new Date(Date.now() + days * 86_400_000 + skew).toISOString();
+        const apiPath = `/api/v3/reports/${report.reportId}`;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({
+          ok: true, reportId: fault === "wrong-id" ? "unrelated" : report.reportId,
+          expiresAt: fault === "missing-expiry" ? null : expiresAt,
+          sharePath: `/v3/reports/${report.reportId}`, apiPath,
+          pdfPath: fault === "wrong-path" ? "/other.pdf" : `${apiPath}/pdf`,
+          report
+        }));
       });
       return;
     }
-    if (req.method === "GET" && req.url === `/api/v3/reports/${REPORT_ID}`) {
+    if (req.method === "GET" && req.url === `/api/v3/reports/${report.reportId}`) {
+      // A different key order is fine. An altered fact, even under the same ID, is not.
+      const copy = structuredClone(report);
+      if (fault === "changed-row") copy.leadArm.network[0].encodedBytes++;
+      if (fault === "changed-summary") copy.leadArm.summary.totalRequests++;
+      if (fault === "changed-outcome") copy.leadArm.loadOutcome = "timeout";
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(makeMockReport()));
+      res.end(JSON.stringify(Object.fromEntries(Object.entries(copy).reverse())));
       return;
     }
-    if (req.method === "GET" && req.url === `/v3/reports/${REPORT_ID}`) {
+    if (req.method === "GET" && req.url === `/v3/reports/${report.reportId}`) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(`<html><body><h1>iana.org</h1><div>${REPORT_ID}</div></body></html>`);
+      let displayed: string | null = expiresAt;
+      if (fault === "lost-index") displayed = new Date(Date.parse(report.scannedAt) + 7 * 86_400_000).toISOString();
+      if (fault === "wrong-display") displayed = new Date(Date.parse(expiresAt) + 1_000).toISOString();
+      if (fault === "no-display") displayed = null;
+      res.end(renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report, expiresAt: displayed }));
       return;
     }
-    if (req.method === "GET" && req.url === `/api/v3/reports/${REPORT_ID}/pdf`) {
+    if (req.method === "GET" && req.url === `/api/v3/reports/${report.reportId}/pdf`) {
       res.writeHead(200, { "content-type": "application/pdf" });
-      res.end(Buffer.from("%PDF-1.7\n%%EOF\n"));
+      res.end(fault === "short-pdf" ? "%PDF-" : makeTestPdfV3(
+        fault === "other-pdf" ? "20261126-11111111222222223333333344444444" : report.reportId,
+        fault === "other-site" ? "unrelated.example" : report.canonicalDomain
+      ));
       return;
     }
-    res.writeHead(404);
-    res.end();
+    res.writeHead(404).end();
   });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   const addr = server.address();
   assert.ok(addr && typeof addr !== "string");
   const origin = `http://127.0.0.1:${addr.port}`;
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
 
-  t.after(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  });
-
-  const runScript = () =>
-    new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+  async function run(scenario = "") {
+    submitted.length = 0;
+    fault = scenario;
+    return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
       const child = spawn(process.execPath, [path.join(process.cwd(), "scripts/smoke-production-v3-synthetic.mjs")], {
         env: {
           ...process.env,
           SCAN_BASE_URL: origin,
-          PRODUCTION_SYNTHETIC_MONITOR_TOKEN: TOKEN
+          PRODUCTION_SYNTHETIC_MONITOR_TOKEN: "production-v3-synthetic-test-token-123456"
         },
         stdio: ["ignore", "pipe", "pipe"]
       });
       let stdout = "";
       let stderr = "";
-      child.stdout.on("data", (c) => {
-        stdout += String(c);
-      });
-      child.stderr.on("data", (c) => {
-        stderr += String(c);
-      });
+      child.stdout.on("data", c => { stdout += String(c); });
+      child.stderr.on("data", c => { stderr += String(c); });
       child.on("error", reject);
-      child.on("close", (code) => resolve({ code, stdout, stderr }));
+      child.on("close", code => resolve({ code, stdout, stderr }));
     });
+  }
+  return { run, submitted };
+}
 
-  // 1. Honest skipped keystroke probe passes full E2E check
-  const okRun = await runScript();
+test("production v3 synthetic smoke verifies fresh POST /api/v3/scan, persistence, HTML, PDF, and probe coverage", async (t) => {
+  const { run, submitted } = await syntheticMonitorFixture(t);
+  const okRun = await run();
   assert.equal(okRun.code, 0, okRun.stderr);
   assert.match(okRun.stdout, /PASS production v3 synthetic completed.*keystroke-probe=skipped\[0 fields\]/);
-  assert.deepEqual(submittedPayload, {
+  assert.deepEqual(submitted, [{
     url: "https://www.iana.org/domains/reserved",
     device: "desktop",
     gpcEnabled: true,
@@ -416,169 +428,44 @@ test("production v3 synthetic smoke verifies fresh POST /api/v3/scan, persistenc
     compareShields: false,
     compareConsent: false,
     consentMode: "observe"
-  });
+  }]);
 
-  // 2. Dishonest "complete" keystroke probe with 0 fields typed fails loudly
-  keystrokeStatusToReturn = "complete";
-  const badRun = await runScript();
-  assert.notEqual(badRun.code, 0);
-  assert.match(badRun.stderr, /marked probes\.keystrokes as complete despite 0 fields typed/);
+  for (const scenario of ["fast-clock", "lost-index"]) {
+    const result = await run(scenario);
+    assert.equal(result.code, 0, result.stderr);
+  }
+  for (const [fault, error] of [
+    ["dishonest", /marked probes\.keystrokes as complete despite 0 fields typed/],
+    ["wrong-target", /requested target/],
+    ["no-evidence", /network evidence/],
+    ["wrong-id", /report ID or paths/],
+    ["wrong-path", /report ID or paths/],
+    ["missing-expiry", /7-day expiry/],
+    ["too-short", /7-day expiry/],
+    ["too-long", /7-day expiry/],
+    ["far-future", /7-day expiry/],
+    ["no-display", /expected share expiry/],
+    ["wrong-display", /expected share expiry/],
+    ["changed-summary", /differs from the fresh scan/],
+    ["changed-row", /differs from the fresh scan/],
+    ["changed-outcome", /differs from the fresh scan/],
+    ["short-pdf", /exported PDF was unreadable/],
+    ["other-pdf", /exported PDF was unreadable/],
+    ["other-site", /exported PDF was unreadable/]
+  ] as const) {
+    const bad = await run(fault);
+    assert.equal(bad.code, 1, fault);
+    assert.match(bad.stderr, error, fault);
+    assert.doesNotMatch(bad.stderr, /unrelated\.example|production-v3-synthetic-test-token/);
+    assert.equal(submitted.length, 1, `${fault} must fail without a second scan`);
+  }
 });
 
 test("smoke-production-v3-synthetic falls back to the second candidate target on loadOutcome timeout", async (t) => {
-  const TOKEN = "v3-synthetic-fallback-test-token-1234567890";
-  const REPORT_ID = "20261126-1234567890abcdef1234567890abcdef";
-  const submittedUrls: string[] = [];
-
-  const makeMockReport = (loadOutcome: "ok" | "timeout") => ({
-    schemaVersion: 3,
-    reportId: REPORT_ID,
-    scannedAt: new Date().toISOString(),
-    targetUrl: "https://www.w3.org/TR/",
-    finalUrl: "https://www.w3.org/TR/",
-    canonicalDomain: "w3.org",
-    provenance: {
-      schemaVersion: 3,
-      scannerVersion: "sbl-v3.0.0",
-      buildCommit: "a".repeat(40),
-      engineVersions: {
-        chromium: "139.0",
-        playwright: "1.65.1",
-        adblockRust: "0.10.2",
-        filterListsDigest: "abc",
-        entityCatalogDigest: "def"
-      },
-      egressRegion: "us-east",
-      locale: "en-US",
-      timezone: "UTC",
-      acquisition: "live-api"
-    },
-    leadArm: {
-      armId: "baseline",
-      label: "Baseline visit",
-      conditions: {
-        device: "desktop",
-        gpcEnabled: true,
-        shieldsMode: "off",
-        consentMode: "observe",
-        scrollCheck: true,
-        activeInputProbe: true,
-        policyCheck: true
-      },
-      finalUrl: "https://www.w3.org/TR/",
-      httpStatus: loadOutcome === "ok" ? 200 : null,
-      loadOutcome,
-      durationMs: 1200,
-      phases: [],
-      probes: {
-        network: { status: "complete" },
-        websockets: { status: "complete" },
-        serviceWorkers: { status: "complete" },
-        cookies: { status: "complete" },
-        storage: { status: "complete" },
-        beacons: { status: "complete" },
-        cname: { status: "complete" },
-        fingerprinting: { status: "complete" },
-        keystrokes: { status: "skipped", reason: "no-eligible-input-fields" },
-        consent: { status: "complete" },
-        policy: { status: "complete" }
-      },
-      network: [],
-      websockets: [],
-      serviceWorkers: [],
-      cookies: [],
-      storage: [],
-      beacons: [],
-      cnameCloaks: [],
-      fingerprinting: [],
-      keystrokes: { fieldsTyped: 0, preSubmissionLeaks: [] },
-      consent: { cmpDetected: null, bannerPresent: false, actionAttempted: "observe", actionSucceeded: false, darkPatterns: [], darkPatternScore: 0 },
-      policy: null,
-      summary: { totalRequests: 5 }
-    },
-    comparisonArms: [],
-    comparisons: [],
-    highlights: []
-  });
-
-  const server = http.createServer((req, res) => {
-    if (req.method === "OPTIONS" && req.url === "/api/v3/scan") {
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    if (req.method === "POST" && req.url === "/api/v3/scan") {
-      let body = "";
-      req.on("data", (chunk) => {
-        body += String(chunk);
-      });
-      req.on("end", () => {
-        const parsed = JSON.parse(body) as { url: string };
-        submittedUrls.push(parsed.url);
-        const outcome = submittedUrls.length === 1 ? "timeout" : "ok";
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(
-          JSON.stringify({
-            ok: true,
-            reportId: REPORT_ID,
-            sharePath: `/v3/reports/${REPORT_ID}`,
-            apiPath: `/api/v3/reports/${REPORT_ID}`,
-            pdfPath: `/api/v3/reports/${REPORT_ID}/pdf`,
-            report: makeMockReport(outcome)
-          })
-        );
-      });
-      return;
-    }
-    if (req.method === "GET" && req.url === `/api/v3/reports/${REPORT_ID}`) {
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(makeMockReport("ok")));
-      return;
-    }
-    if (req.method === "GET" && req.url === `/v3/reports/${REPORT_ID}`) {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(`<html><body>${REPORT_ID}</body></html>`);
-      return;
-    }
-    if (req.method === "GET" && req.url === `/api/v3/reports/${REPORT_ID}/pdf`) {
-      res.writeHead(200, { "content-type": "application/pdf" });
-      res.end(Buffer.from("%PDF-1.7\n%%EOF\n"));
-      return;
-    }
-    res.writeHead(404);
-    res.end();
-  });
-
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const addr = server.address();
-  assert.ok(addr && typeof addr !== "string");
-  t.after(async () => {
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  });
-
-  const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(process.cwd(), "scripts/smoke-production-v3-synthetic.mjs")], {
-      env: {
-        ...process.env,
-        SCAN_BASE_URL: `http://127.0.0.1:${addr.port}`,
-        PRODUCTION_SYNTHETIC_MONITOR_TOKEN: TOKEN
-      },
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (c) => {
-      stdout += String(c);
-    });
-    child.stderr.on("data", (c) => {
-      stderr += String(c);
-    });
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, stdout, stderr }));
-  });
-
+  const { run, submitted } = await syntheticMonitorFixture(t);
+  const result = await run("timeout");
   assert.equal(result.code, 0, result.stderr);
-  assert.deepEqual(submittedUrls, [
+  assert.deepEqual(submitted.map(payload => payload.url), [
     "https://www.iana.org/domains/reserved",
     "https://www.w3.org/TR/"
   ]);

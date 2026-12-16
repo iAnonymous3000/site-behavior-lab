@@ -30,6 +30,11 @@ import {
 } from "../../devtools-worker-channel";
 import { partyKey } from "../../domain-utils";
 import {
+  SCANNER_CLEANUP_TIMEOUT_MS,
+  runScannerCleanupWithinDeadline,
+  withScannerOperationDeadline
+} from "../../scanner-resource-lifecycle";
+import {
   collectFingerprintObservationsWithCoverage,
   fingerprintObserverInitScript
 } from "../../fingerprint-observer";
@@ -85,8 +90,9 @@ import {
   type ScrollTimeoutPointV3
 } from "../schema";
 import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
-import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS, type StorageReadCoverageV3 } from "./cdp-session";
+import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS, releaseCdpSessionV3, type StorageReadCoverageV3 } from "./cdp-session";
 import { buildArmSummaryV3, extractThirdPartyRedirectHopsV3 } from "./summary";
+import { waitForScanOperationV3 } from "./wait-for-operation";
 
 type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
 
@@ -111,6 +117,8 @@ export type RunArmOptionsV3 = {
   targetUrl: string;
   conditions: ArmConditionsV3;
   browser: Browser;
+  /** Only the owner of a shared browser may retire it after a failed close. */
+  onContextCloseFailure?: () => void;
   /** Optional loopback DevTools port on `browser` used to attach to paused worker realms. */
   devtoolsPort?: number;
   adblockEngine: AdblockEngineArg;
@@ -578,33 +586,48 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   let serviceWorkerNetworkObserver: ServiceWorkerNetworkObserverV3 | null = null;
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   let deadlineExceeded = false;
-  let cancelPendingNewContext: ((reason: "abort" | "deadline") => void) | null = null;
+  const stopped = new AbortController();
+  const drainLimit = Promise.withResolvers<never>();
+  let drainTimer: ReturnType<typeof setTimeout> | undefined;
+  let drained = false;
   const scanDeadlineAtMs = options.signal ? options.scanDeadlineAtMs : undefined;
   const armDeadlineAtMs = Math.min(Date.now() + armDeadlineMs, scanDeadlineAtMs ?? Infinity);
   const assertNotAborted = () => {
+    if (drained) throw stopped.signal.reason;
     if (options.signal?.aborted) {
       throw new Error("Scan arm aborted by caller");
     }
   };
-  // Cancellation has to interrupt pending browser work immediately, while the
-  // finalizer must still await that same close before releasing this visit.
+  // The abort listener starts cleanup and the finalizer joins that same
+  // close. Never let a lost browser reply hold a scan slot indefinitely.
   let contextClose: Promise<void> | undefined;
   const contextClosing = Promise.withResolvers<null>();
+  const disposeContext = (owned: BrowserContext) => withScannerOperationDeadline(
+    () => owned.close(),
+    { label: "Chromium context close", timeoutMs: SCANNER_CLEANUP_TIMEOUT_MS }
+  ).catch(() => options.onContextCloseFailure?.());
   const closeContext = () => {
     if (context && !contextClose) {
       contextClosing.resolve(null);
-      contextClose = context.close().catch(() => {});
+      contextClose = disposeContext(context);
     }
     return contextClose;
   };
-  const onAbort = () => {
-    cancelPendingNewContext?.("abort");
+  const stop = (reason: Error) => {
+    if (stopped.signal.aborted) return;
+    stopped.abort(reason);
     void closeContext();
+    // Give an interrupted measurement time to return its partial evidence.
+    // Some Playwright operations never settle, even after context closure.
+    drainTimer = setTimeout(() => {
+      drained = true;
+      drainLimit.reject(reason);
+    }, SCANNER_CLEANUP_TIMEOUT_MS);
   };
+  const onAbort = () => stop(new Error("Scan arm aborted by caller"));
   const onDeadlineSignal = () => {
     deadlineExceeded = true;
-    cancelPendingNewContext?.("deadline");
-    void closeContext();
+    stop(new Error("Scan arm deadline exceeded"));
   };
   options.signal?.addEventListener("abort", onAbort, { once: true });
   if (options.armDeadlineSignal) {
@@ -693,7 +716,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     };
   };
 
-  try {
+  const runVisit = async (): Promise<RunArmResultV3> => {
     assertNotAborted();
     if (deadlineExceeded) {
       return buildSetupTimeoutResult();
@@ -709,80 +732,32 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         allowLoopbackFixture: options.allowLoopbackFixture
       })
     );
-    const contextOutcome = await new Promise<
-      { kind: "ready"; context: BrowserContext } | { kind: "abort" } | { kind: "deadline" }
-    >((resolve, reject) => {
-      let settled = false;
-      const finish = (outcome: { kind: "ready"; context: BrowserContext } | { kind: "abort" } | { kind: "deadline" }) => {
-        if (settled) return;
-        settled = true;
-        cancelPendingNewContext = null;
-        resolve(outcome);
-      };
-      cancelPendingNewContext = (reason) => finish({ kind: reason });
-      // Always attach fulfillment and rejection handlers to `contextPromise`
-      // even if abort/deadline flipped synchronously inside `newContext()`, so
-      // a late resolution still closes the context and a late rejection never
-      // becomes an unhandledRejection.
-      contextPromise.then(
-        (createdCtx) => {
-          if (settled) {
-            void createdCtx.close().catch(() => {});
-            return;
-          }
-          if (options.signal?.aborted) {
-            void createdCtx.close().catch(() => {});
-            finish({ kind: "abort" });
-            return;
-          }
-          if (deadlineExceeded) {
-            void createdCtx.close().catch(() => {});
-            finish({ kind: "deadline" });
-            return;
-          }
-          finish({ kind: "ready", context: createdCtx });
-        },
-        (err) => {
-          if (settled) return;
-          settled = true;
-          cancelPendingNewContext = null;
-          reject(err);
-        }
-      );
-      if (options.signal?.aborted) {
-        finish({ kind: "abort" });
-        return;
-      }
-      if (deadlineExceeded) {
-        finish({ kind: "deadline" });
-        return;
-      }
-    });
-    if (contextOutcome.kind === "abort") {
-      throw new Error("Scan arm aborted by caller");
-    }
-    if (contextOutcome.kind === "deadline") {
-      return buildSetupTimeoutResult();
-    }
-    context = contextOutcome.context;
+    const createdContext = await waitForScanOperationV3(contextPromise, stopped.signal, disposeContext);
+    context = createdContext;
     // Cancellation may have run between resolving the handoff and this
     // continuation, when the abort listener could not yet see the context.
     assertNotAborted();
     if (deadlineExceeded) return buildSetupTimeoutResult();
 
+    // A shutdown can interrupt any setup step or the handoff to the next.
+    const waitForSetup = async (start: () => Promise<unknown>) => {
+      stopped.signal.throwIfAborted();
+      await Promise.race([start(), contextClosing.promise]);
+      stopped.signal.throwIfAborted();
+    };
     // Install the shared reference fingerprint observer first, then the v3
     // stack-attribution and v3-only probe wrapper outside it (plus GPC when enabled).
-    await context.addInitScript(fingerprintObserverInitScript, firstPartyReg);
-    await context.addInitScript(buildFingerprintInitScriptV3("main"));
+    await waitForSetup(() => createdContext.addInitScript(fingerprintObserverInitScript, firstPartyReg));
+    await waitForSetup(() => createdContext.addInitScript(buildFingerprintInitScriptV3("main")));
     if (options.conditions.gpcEnabled) {
-      await context.addInitScript(() => {
+      await waitForSetup(() => createdContext.addInitScript(() => {
         try {
           Object.defineProperty(Navigator.prototype, "globalPrivacyControl", {
             get: () => true,
             configurable: true
           });
         } catch {}
-      });
+      }));
     }
 
     // Playwright can leave newPage pending even after the context has closed.
@@ -791,12 +766,13 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const openPage = async () => {
       assertNotAborted();
       if (deadlineExceeded) return null;
-      const created = await Promise.race([contextOutcome.context.newPage(), contextClosing.promise]);
+      const created = await Promise.race([createdContext.newPage(), contextClosing.promise]);
       assertNotAborted();
       return deadlineExceeded ? null : created;
     };
     const page = await openPage();
     if (!page) return buildSetupTimeoutResult();
+    stopped.signal.throwIfAborted();
     collector = new CdpSessionCollectorV3({
       page,
       context,
@@ -824,7 +800,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           page,
           options.devtoolsPort,
           workerRealmInstallers,
-          collector
+          collector,
+          stopped.signal
         );
         workerRealmSession = established.session;
         serviceWorkerNetworkObserver = established.serviceWorkerObserver;
@@ -834,7 +811,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       }
     }
 
-    const cdpAttached = await collector.attach();
+    stopped.signal.throwIfAborted();
+    const cdpAttached = await collector.attach(stopped.signal);
+    stopped.signal.throwIfAborted();
     if (!cdpAttached) {
       const attachReason = collector.getAttachFailureReason() ?? "cdp-attach-failed";
       probes.network = { status: "unavailable", reason: attachReason };
@@ -852,7 +831,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // separate privacy-policy page are also covered.
     if (options.conditions.shieldsMode !== "off" && options.adblockEngine) {
       const activeCollector = collector;
-      await context.route("**/*", async (route) => {
+      await waitForSetup(() => createdContext.route("**/*", async (route) => {
         try {
           const req = route.request();
           const url = req.url();
@@ -894,7 +873,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         } catch {
           // Page/context closed mid-route; ignore cleanly to prevent unhandled rejections.
         }
-      });
+      }));
     }
 
     // Align party classification with the browser after redirects and later
@@ -911,6 +890,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     };
 
     // --- Phase 1: Passive load ---
+    stopped.signal.throwIfAborted();
     const passiveStart = Date.now() - startedAt;
     collector.setPhase("passive-load");
     try {
@@ -918,13 +898,15 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         waitUntil: "domcontentloaded",
         timeout: navTimeoutMs
       });
+      assertNotAborted();
       httpStatus = response?.status() ?? null;
       recordDestination();
       if (httpStatus !== null && httpStatus >= 400) {
         loadOutcome = "http-error";
       }
       await page.waitForLoadState("networkidle", { timeout: Math.min(4_000, passiveDwellMs) }).catch(() => {});
-      await sleep(Math.min(passiveDwellMs, 1_500));
+      await sleep(Math.min(passiveDwellMs, 1_500), stopped.signal);
+      assertNotAborted();
       await collector.snapshotPhaseState(() => !options.signal?.aborted && !deadlineExceeded);
 
       // Classify block pages / challenge interstitials using the shared reference classifier.
@@ -991,12 +973,12 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     if (loadOutcome === "ok" && !deadlineExceeded) {
       let reason: string | undefined;
       try {
-        const outcome = await runConsentPhaseInPage(page, options.conditions.consentMode, () => collector!.nowCdpTimestampMs());
+        const outcome = await runConsentPhaseInPage(page, options.conditions.consentMode, () => collector!.nowCdpTimestampMs(), stopped.signal);
         consent = outcome.consent;
         reason = outcome.reason;
         if (consent.interaction.clicked) {
-          await sleep(1_200);
-          await collector.snapshotPhaseState();
+          await sleep(1_200, stopped.signal);
+          if (!stopped.signal.aborted) await collector.snapshotPhaseState();
         }
       } catch {
         assertNotAborted();
@@ -1031,8 +1013,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       let reason: string | undefined;
       let scrollTimeoutAt: ScrollTimeoutPointV3 | undefined;
       try {
-        ({ reason, scrollTimeoutAt } = await runBoundedScroll(page, scrollDwellMs, collector));
-        await collector.snapshotPhaseState();
+        ({ reason, scrollTimeoutAt } = await runBoundedScroll(page, scrollDwellMs, collector, stopped.signal));
+        if (!stopped.signal.aborted) await collector.snapshotPhaseState();
       } catch {
         assertNotAborted();
         reason ??= "scroll-error";
@@ -1074,7 +1056,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       try {
         const frames = page.frames();
         for (const frame of frames) {
-          if (fieldsTyped >= 6 || deadlineExceeded) break;
+          if (fieldsTyped >= 6 || stopped.signal.aborted) break;
           const url = frame.url();
           if (!url.startsWith("http://") && !url.startsWith("https://")) continue;
           let frameOrigin: string;
@@ -1113,8 +1095,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         }
         if (fieldsTyped > 0) {
           // Trigger visibilitychange/pagehide beacons gently only after short dwell
-          await sleep(inputDwellMs);
-          if (!deadlineExceeded) {
+          await sleep(inputDwellMs, stopped.signal);
+          if (!stopped.signal.aborted) {
             await collector.snapshotPhaseState();
           }
         }
@@ -1169,16 +1151,18 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     // --- Collect final CDP storage, cookies, fingerprint telemetry, and consent APIs ---
     if (collector.topLevelDocumentCount()) recordDestination();
-    const collected = await collector.collectStorageCookiesAndTelemetry();
+    const collected = await collector.collectStorageCookiesAndTelemetry(stopped.signal);
+    assertNotAborted();
     const emptyApis = {
       tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
       gpp: { present: false, applicableSections: [], gppStringPresent: false },
       usp: { present: false, uspString: null }
     };
     const consentApis =
-      loadOutcome === "ok"
+      loadOutcome === "ok" && !deadlineExceeded
         ? await withEvalTimeout(page.evaluate(readAllConsentApisInPage, 1_200), 4_000, emptyApis).catch(() => emptyApis)
         : emptyApis;
+    assertNotAborted();
 
     // Bind the reported destination to the end of the visit's network window.
     // A reload can preserve both the URL and Playwright's main Frame object.
@@ -1272,6 +1256,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       5_000,
       null
     );
+    assertNotAborted();
     const refFp =
       resolvedWorkerReadout === null
         ? null
@@ -1280,6 +1265,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
             5_000,
             null
           );
+    assertNotAborted();
     const deadlineExceededAtObserverRead = deadlineExceeded;
     const realmsByRefKind: ReferenceDetectionRealmsV3 = {};
     if (refFp && refFp.observations.detections.length > 0 && resolvedWorkerReadout) {
@@ -1302,6 +1288,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         null
       );
       if (mainFp) recordRealmKinds(mainFp.observations.detections, "main");
+      assertNotAborted();
       if (childFrames.length > 0) {
         const iframeFp = await withEvalTimeout(
           collectFingerprintObservationsWithCoverage(childFrames).catch(() => null),
@@ -1345,6 +1332,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         let distinct = 0;
         let allEvaluated = true;
         for (const frame of page.frames()) {
+          assertNotAborted();
           const frameFp = await withEvalTimeout(
             collectFingerprintObservationsWithCoverage([frame]).catch(() => null),
             1_000,
@@ -1395,14 +1383,16 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     // Even at the deadline, identify unresolved hosts without starting DNS.
+    assertNotAborted();
     const cnameOutcome = await runCnameProbeV3(network, firstPartyHost, {
       registrableDomain: partyKey,
       deadlineAtMs: deadlineExceeded ? 0 : armDeadlineAtMs,
-      resolveCnameChain: wrapSharedCnameResolver(options.resolveCnameChain, options.sharedCaches),
+      resolveCnameChain: wrapSharedCnameResolver(options.resolveCnameChain, options.sharedCaches, stopped.signal),
       shieldsMatchHost: (targetHost) =>
         checkAdblockDetailed(options.adblockEngine, `https://${targetHost}/`, finalUrl, "script", "GET")
           .shouldBlockAggressive
     });
+    assertNotAborted();
     const missingCnames = cnameOutcome.omittedCandidateCount + cnameOutcome.failedLookups;
     if (probes.cname.status !== "unavailable" && (cnameOutcome.timedOut || missingCnames > 0)) {
       probes.cname = {
@@ -1478,9 +1468,13 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     collector.setPhase("policy-check");
     if (options.conditions.policyCheck && loadOutcome === "ok" && !deadlineExceeded) {
       try {
-        const { selected, reason } = await findPolicyLinkV3(page, firstPartyReg);
+        const { selected, reason } = await findPolicyLinkV3(page, firstPartyReg, stopped.signal);
+        stopped.signal.throwIfAborted();
         if (selected) {
-          const fetched = await fetchPolicyTextShared(openPage, selected.url, options.sharedCaches);
+          const fetched = await waitForScanOperationV3(
+            fetchPolicyTextShared(openPage, selected.url, options.sharedCaches, stopped.signal),
+            stopped.signal
+          );
           if (fetched && !isPolicyDestinationV3(selected.url, fetched, firstPartyReg, partyKey)) {
             probes.policy = deadlineExceeded
               ? { status: "partial", reason: "arm-deadline-exceeded" }
@@ -1687,18 +1681,31 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       },
       sentinelsUsed
     };
-  } finally {
-    cancelPendingNewContext = null;
+  };
+
+  const cleanup = async () => {
     if (deadlineTimer) clearTimeout(deadlineTimer);
+    if (drainTimer) clearTimeout(drainTimer);
     options.signal?.removeEventListener("abort", onAbort);
     options.armDeadlineSignal?.removeEventListener("abort", onDeadlineSignal);
-    try {
-      if (workerRealmSession) workerRealmSession.close();
-      if (serviceWorkerNetworkObserver) serviceWorkerNetworkObserver.close();
-      if (collector) await collector.detach();
-    } finally {
-      await closeContext();
+    await Promise.all([
+      runScannerCleanupWithinDeadline([
+        { label: "Worker session close", run: () => workerRealmSession?.close() },
+        { label: "Service worker observer close", run: () => serviceWorkerNetworkObserver?.close() },
+        { label: "CDP collector detach", run: () => collector?.detach() }
+      ]),
+      closeContext()
+    ]);
+  };
+  try {
+    return await Promise.race([runVisit(), drainLimit.promise]);
+  } catch (error) {
+    if (deadlineExceeded && !options.signal?.aborted && error === stopped.signal.reason) {
+      return buildSetupTimeoutResult();
     }
+    throw error;
+  } finally {
+    await cleanup();
   }
 }
 
@@ -1859,7 +1866,7 @@ class ServiceWorkerNetworkObserverV3 {
         this.channel.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }, sessionId),
         this.channel.send("Network.setCacheDisabled", { cacheDisabled: true }, sessionId)
       ]);
-      if (cacheRes.status === "rejected") {
+      if (!this.closed && cacheRes.status === "rejected") {
         this.cacheDisableFailed = true;
       }
     } catch {
@@ -1879,21 +1886,24 @@ class ServiceWorkerNetworkObserverV3 {
   }
 }
 
-async function establishWorkerRealmSessionV3(
+export async function establishWorkerRealmSessionV3(
   context: BrowserContext,
   page: Page,
   devtoolsPort: number,
   installers: readonly WorkerRealmInstaller[],
-  collector: CdpSessionCollectorV3
+  collector: CdpSessionCollectorV3,
+  signal?: AbortSignal
 ): Promise<{
   session: DedicatedWorkerAttachSession;
   serviceWorkerObserver: ServiceWorkerNetworkObserverV3 | null;
 }> {
-  const targetSession = await context.newCDPSession(page);
+  signal?.throwIfAborted();
+  const targetSession = await waitForScanOperationV3(context.newCDPSession(page), signal, releaseCdpSessionV3);
   let pageTargetId: string;
   let browserContextId: string;
   try {
-    const info = (await targetSession.send("Target.getTargetInfo")) as {
+    signal?.throwIfAborted();
+    const info = (await waitForScanOperationV3(targetSession.send("Target.getTargetInfo"), signal)) as {
       targetInfo?: { targetId?: unknown; browserContextId?: unknown };
     };
     const targetId = info.targetInfo?.targetId;
@@ -1907,22 +1917,34 @@ async function establishWorkerRealmSessionV3(
     pageTargetId = targetId;
     browserContextId = contextId;
   } finally {
-    await targetSession.detach().catch(() => {});
+    void releaseCdpSessionV3(targetSession);
   }
-  const wsUrl = await devtoolsBrowserWebSocketUrl(devtoolsPort);
-  const channel = await openDevtoolsBrowserChannel(wsUrl);
+  signal?.throwIfAborted();
+  const wsUrl = await waitForScanOperationV3(devtoolsBrowserWebSocketUrl(devtoolsPort, undefined, signal), signal);
+  const openChannel = () => {
+    signal?.throwIfAborted();
+    return waitForScanOperationV3(openDevtoolsBrowserChannel(wsUrl, { signal }), signal, channel => channel.close());
+  };
+  const channel = await openChannel();
   const session = new DedicatedWorkerAttachSession(channel, installers);
   let serviceWorkerObserver: ServiceWorkerNetworkObserverV3 | null = null;
   try {
-    await session.watchSharedWorkers(browserContextId);
-    await session.attachToPage(pageTargetId);
+    signal?.throwIfAborted();
+    await waitForScanOperationV3(session.watchSharedWorkers(browserContextId), signal);
+    signal?.throwIfAborted();
+    await waitForScanOperationV3(session.attachToPage(pageTargetId), signal);
     try {
-      const swChannel = await openDevtoolsBrowserChannel(wsUrl);
-      const observer = new ServiceWorkerNetworkObserverV3(swChannel, browserContextId, collector);
-      await observer.start();
-      serviceWorkerObserver = observer;
+      const swChannel = await openChannel();
+      serviceWorkerObserver = new ServiceWorkerNetworkObserverV3(swChannel, browserContextId, collector);
+      signal?.throwIfAborted();
+      await waitForScanOperationV3(serviceWorkerObserver.start(), signal);
+      signal?.throwIfAborted();
     } catch {
+      // Discovery is optional. Its socket is already open if the command
+      // fails, and the caller cannot close an observer it never receives.
+      serviceWorkerObserver?.close();
       serviceWorkerObserver = null;
+      signal?.throwIfAborted();
     }
     return { session, serviceWorkerObserver };
   } catch (error) {
@@ -1936,7 +1958,8 @@ async function establishWorkerRealmSessionV3(
 export async function runBoundedScroll(
   page: Page,
   dwellMs: number,
-  collector: Pick<CdpSessionCollectorV3, "readScrollMetrics">
+  collector: Pick<CdpSessionCollectorV3, "readScrollMetrics">,
+  signal?: AbortSignal
 ): Promise<Pick<ScanPhaseRecordV3, "reason" | "scrollTimeoutAt">> {
   let pending: ScrollTimeoutPointV3 = "height";
   const timeoutMs = 5_000;
@@ -1960,7 +1983,7 @@ export async function runBoundedScroll(
       await initial;
       const steps = [0.35, 0.7, 1.0];
       for (const frac of steps) {
-        if (performance.now() >= expiresAt) return false;
+        if (signal?.aborted || performance.now() >= expiresAt) return false;
         const percent = frac === 0.35 ? 35 : frac === 0.7 ? 70 : 100;
         pending = `step-${percent}`;
         const completed = await step.evaluate((run, fraction) => run(fraction), frac);
@@ -1968,11 +1991,11 @@ export async function runBoundedScroll(
         pending = `pause-${percent}`;
         // Start the pause after the renderer acknowledges the scroll. A page
         // can replace or throttle its timers, including during lazy loading.
-        await sleep(200);
+        await sleep(200, signal);
       }
       // The next step checks the original document after each of the first
       // two pauses. Require that same round trip after the last pause too.
-      if (performance.now() >= expiresAt) return false;
+      if (signal?.aborted || performance.now() >= expiresAt) return false;
       pending = "final-ack";
       const acknowledged = await step.evaluate(() => true);
       return acknowledged && performance.now() < expiresAt;
@@ -1985,7 +2008,8 @@ export async function runBoundedScroll(
   const completed = await withEvalTimeout(scroll(), timeoutMs, false);
   // Keep the verdict and its evidence together even if a late browser reply arrives during the dwell.
   const timedOutAt = completed ? undefined : pending;
-  await sleep(Math.min(dwellMs, 1_500));
+  await sleep(Math.min(dwellMs, 1_500), signal);
+  signal?.throwIfAborted();
   if (timedOutAt) return { reason: "scroll-timeout", scrollTimeoutAt: timedOutAt };
 
   // A page can replace scrollTo with a no-op. Check the original endpoint
@@ -2038,7 +2062,8 @@ type ConsentPhaseResultV3 = {
 export async function runConsentPhaseInPage(
   page: Pick<Page, "mainFrame" | "frames">,
   mode: ConsentSummaryV3["mode"],
-  sampleClickClockMs: () => Promise<number | null>
+  sampleClickClockMs: () => Promise<number | null>,
+  signal?: AbortSignal
 ): Promise<ConsentPhaseResultV3> {
   const consent = emptyConsentSummaryV3(mode);
   const result: ConsentPhaseResultV3 = { consent };
@@ -2061,6 +2086,7 @@ export async function runConsentPhaseInPage(
   const frameLimit = 8;
   const candidateFrames = [main, ...children.slice(0, frameLimit)];
   for (const frame of candidateFrames) {
+    signal?.throwIfAborted();
     if (frame !== main && !eligible(frame)) continue;
     const pending = frame.evaluateHandle(prepareConsentControlsInPage, { rules: CMP_RULES_V3, mode });
     const probe = await read(pending, 4_000);
@@ -2070,13 +2096,16 @@ export async function runConsentPhaseInPage(
       continue;
     }
     try {
+      signal?.throwIfAborted();
       const metrics = await read(probe.evaluate((p) => p.metrics), 1_000);
       if (!metrics?.detected) continue;
+      signal?.throwIfAborted();
       if (frame.parentFrame()) {
         // An iframe can have internally visible controls even when a top-level
         // overlay hides it. Apply the same test to observations and actions.
         const points = await read(probe.evaluate((p) => p.controlPoints()), 1_000);
         if (!points) continue;
+        signal?.throwIfAborted();
         const visible = await Promise.all(points.map((pt) =>
           pt ? read(consentPointExposed(frame, pt), 1_000) : false));
         if (!visible.some(Boolean)) continue;
@@ -2088,18 +2117,22 @@ export async function runConsentPhaseInPage(
       // Keep the observed banner even if the action fails. An uncertain click
       // must never be retried on a different frame.
       for (const layer of [1, 2] as const) {
+        signal?.throwIfAborted();
         const action = await read(probe.evaluate((p, second) => p.select(second), layer === 2), 2_000);
         if (action === undefined) break;
+        signal?.throwIfAborted();
         const exposed = action ? await read(consentPointExposed(frame, action.point), 1_000) : false;
         if (exposed === undefined) break;
         if (layer === 2) consent.banner.secondLayerRejectDetected = exposed;
         if (!action || !exposed) break;
+        signal?.throwIfAborted();
         const witnessed = await read(probe.evaluate((p, pt) => p.activate(pt), action.point), 1_000);
         if (!witnessed) break;
         if (action.settings) {
-          await sleep(500);
+          await sleep(500, signal);
           continue;
         }
+        signal?.throwIfAborted();
         const clickedAtMs = await sampleClickClockMs();
         consent.interaction = {
           attempted: true, clicked: true, layer,
@@ -2112,7 +2145,7 @@ export async function runConsentPhaseInPage(
       }
       return result;
     } finally {
-      await probe.dispose().catch(() => {});
+      void probe.dispose().catch(() => {});
     }
   }
   if (children.slice(frameLimit).some(eligible)) {
@@ -2121,10 +2154,11 @@ export async function runConsentPhaseInPage(
   return result;
 }
 
-export async function findPolicyLinkV3(page: Pick<Page, "frames" | "mainFrame">, firstPartyReg: string) {
+export async function findPolicyLinkV3(page: Pick<Page, "frames" | "mainFrame">, firstPartyReg: string, signal?: AbortSignal) {
   const candidates: PolicyLinkCandidateV3[] = [];
   let failure: "policy-link-timeout" | "policy-probe-error" | undefined;
   for (const frame of page.frames()) {
+    signal?.throwIfAborted();
     const isIframe = frame !== page.mainFrame();
     try {
       const links = await withEvalTimeout(
@@ -2160,13 +2194,16 @@ export async function findPolicyLinkV3(page: Pick<Page, "frames" | "mainFrame">,
 async function fetchPolicyTextShared(
   openPage: () => Promise<Page | null>,
   url: string,
-  sharedCaches?: SharedArmCachesV3
+  sharedCaches: SharedArmCachesV3 | undefined,
+  signal: AbortSignal
 ): Promise<PolicyPageV3 | null> {
   const load = async () => {
     const policyPage = await openPage();
     if (!policyPage) return null;
     try {
+      signal.throwIfAborted();
       const resp = await policyPage.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });
+      signal.throwIfAborted();
       if (!resp?.ok()) return null;
       return await withEvalTimeout(
         policyPage.evaluate(() => {
@@ -2190,7 +2227,8 @@ async function fetchPolicyTextShared(
     } catch {
       return null;
     } finally {
-      await policyPage.close().catch(() => {});
+      // The context owns the page if this close never answers.
+      void policyPage.close().catch(() => {});
     }
   };
 
@@ -2204,16 +2242,18 @@ async function fetchPolicyTextShared(
 
 function wrapSharedCnameResolver(
   resolver: CnameResolverFnV3 | undefined,
-  sharedCaches?: SharedArmCachesV3
-): CnameResolverFnV3 | undefined {
-  if (!sharedCaches) return resolver;
+  sharedCaches: SharedArmCachesV3 | undefined,
+  signal: AbortSignal
+): CnameResolverFnV3 {
   return (host: string) => {
+    signal.throwIfAborted();
     const key = host.toLowerCase();
-    const existing = sharedCaches.cnameByHost.get(key);
-    if (existing) return existing;
-    const promise = (resolver ?? defaultResolveCnameChainV3)(key);
-    sharedCaches.cnameByHost.set(key, promise);
-    return promise;
+    let promise = sharedCaches?.cnameByHost.get(key);
+    if (!promise) {
+      promise = (resolver ?? defaultResolveCnameChainV3)(key);
+      sharedCaches?.cnameByHost.set(key, promise);
+    }
+    return waitForScanOperationV3(promise, signal);
   };
 }
 
@@ -2242,6 +2282,15 @@ function withEvalTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promi
   });
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    signal?.addEventListener("abort", finish, { once: true });
+  });
 }

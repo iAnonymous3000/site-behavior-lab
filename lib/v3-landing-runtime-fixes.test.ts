@@ -12,7 +12,8 @@ import { chromium, type Browser, type BrowserContext } from "playwright";
 import { scanTokenCost, V3_SCAN_MAX_TOKEN_COST } from "./edge-scan-gate";
 import { toPublicError } from "./public-errors";
 import * as proxyModule from "./public-scan-proxy";
-import { peekRateLimit, RATE_LIMIT_MAX, resetScanLimitStateForTests, scanLimitStateForTests } from "./scan-limits";
+import { acquireScanSlot, peekRateLimit, RATE_LIMIT_MAX, resetScanLimitStateForTests, scanLimitStateForTests } from "./scan-limits";
+import { SCANNER_CLEANUP_TIMEOUT_MS } from "./scanner-resource-lifecycle";
 import * as urlSafety from "./url-safety";
 import type { DurableScanJobStoreSql } from "./durable-scan-job-store";
 import {
@@ -829,8 +830,12 @@ for (const stage of ["URL validation", "proxy startup"] as const) {
     );
     await started.promise;
     await closeSharedBrowserV3();
+    // An interrupted proxy launch can resolve after the scan has already
+    // finished. Its late continuation still owes us exactly one close.
+    if (stage === "proxy startup") await scan;
     resume.resolve();
     await scan;
+    await afterCurrentJob();
     assert.equal(launches(), 0);
     assert.equal(proxies, stage === "proxy startup" ? 1 : 0);
     assert.equal(closes, proxies);
@@ -970,6 +975,172 @@ for (const stop of ["arm deadline", "scan deadline", "caller abort"] as const) {
     assert.equal(browser.closeCount(), 0);
   });
 }
+
+for (const [stage, stop] of [
+  ["first script", "scan deadline"],
+  ["second script", "caller abort"],
+  ["GPC script", "arm deadline"],
+  ["route", "scan deadline"],
+  ["navigation", "arm deadline"],
+  ["navigation", "scan deadline"]
+] as const) {
+  test(`a stalled ${stage} stops on ${stop} and ignores late settlement`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+    const caller = new AbortController();
+    const pending = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const step = (name: string) => {
+      calls.push(name);
+      return stage === name ? pending.promise : Promise.resolve();
+    };
+    const context = {
+      addInitScript: () => step(["first script", "second script", "GPC script"][calls.length]),
+      newPage: async () => ({ on() {}, goto: () => step("navigation") }),
+      route: () => step("route"),
+      close: () => step("close")
+    } as unknown as BrowserContext;
+    const browser = createMockSharedBrowser({ id: 1, onNewContext: async () => context });
+    let settled = false;
+    const scan = scanSiteV3({ url: "http://127.0.0.1:9/", gpcEnabled: true, shieldsMode: "standard" }, {
+      browser, signal: caller.signal, allowLoopbackFixture: true,
+      adblockEngine: { check: () => false, checkWithMethod: () => false },
+      armDeadlineMs: stop === "arm deadline" ? 5 : 20,
+      scanDeadlineMs: stop === "arm deadline" ? SCANNER_CLEANUP_TIMEOUT_MS + 10 : 10
+    }).then((report) => report.leadArm, (error: Error) => error).finally(() => { settled = true; });
+    await afterCurrentJob();
+    assert.equal(calls.at(-1), stage);
+    const expected = [...calls, "close"];
+    if (stop === "caller abort") caller.abort();
+    else t.mock.timers.tick(stop === "arm deadline" ? 5 : 10);
+    if (stage === "navigation") t.mock.timers.tick(SCANNER_CLEANUP_TIMEOUT_MS);
+    await afterCurrentJob();
+    assert.deepEqual(calls, expected);
+    assert.ok(settled, "a lost Playwright reply held the scan open");
+    const result = await scan;
+    if (stop === "arm deadline") {
+      assert.ok(!(result instanceof Error));
+      assert.equal(result.loadOutcome, "timeout");
+      assert.equal(result.probes.network.status, "unavailable");
+    } else {
+      assert.ok(result instanceof Error);
+      if (stop === "caller abort") assert.match(result.message, /Scan arm aborted by caller/);
+      else assert.equal(toPublicError(result).status, 504);
+    }
+    if (stop === "caller abort") pending.resolve();
+    else pending.reject(new Error("late Playwright failure"));
+    await afterCurrentJob();
+    assert.deepEqual(calls, expected);
+    assert.equal(browser.closeCount(), 0);
+  });
+}
+
+test("a stuck context close releases its scan slot without closing the caller's browser", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const closing = Promise.withResolvers<void>();
+  let closes = 0;
+  const browser = createMockSharedBrowser({
+    id: 1,
+    onNewContext: async () => ({
+      addInitScript: () => new Promise(() => {}),
+      close() { closes++; return closing.promise; }
+    } as unknown as BrowserContext)
+  });
+  resetScanLimitStateForTests();
+  t.after(resetScanLimitStateForTests);
+  const release = await acquireScanSlot();
+  const scan = assert.rejects(fixtureScan({ browser, scanDeadlineMs: 10 }).finally(release),
+    error => toPublicError(error).status === 504);
+  await afterCurrentJob();
+  t.mock.timers.tick(10);
+  await afterCurrentJob();
+  assert.equal(closes, 1);
+  assert.equal(scanLimitStateForTests().activeScans, 1, "cleanup must have time to finish");
+  t.mock.timers.tick(SCANNER_CLEANUP_TIMEOUT_MS);
+  await afterCurrentJob();
+  assert.equal(scanLimitStateForTests().activeScans, 0);
+  await scan;
+  closing.reject(new Error("late close rejection"));
+  await afterCurrentJob();
+  assert.equal(closes, 1);
+  assert.equal(browser.closeCount(), 0);
+});
+
+test("a stuck context retires only its shared browser after concurrent users finish", async (t) => {
+  const closing = Promise.withResolvers<void>();
+  const siblingStarted = Promise.withResolvers<void>();
+  const siblingContext = Promise.withResolvers<BrowserContext>();
+  let first = true;
+  const shared = createMockSharedBrowser({
+    id: 1,
+    onNewContext: async () => {
+      if (!first) { siblingStarted.resolve(); return siblingContext.promise; }
+      first = false;
+      return {
+        addInitScript: () => new Promise(() => {}),
+        close: () => closing.promise
+      } as unknown as BrowserContext;
+    }
+  });
+  const replacement = createMockSharedBrowser({ id: 2, onNewContext: async () => { throw new Error("fresh browser"); } });
+  const launches = await mockSharedLaunch(t, async (id) => id === 1 ? shared : replacement);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const scan = assert.rejects(fixtureScan({ scanDeadlineMs: 10 }), error => toPublicError(error).status === 504);
+  const sibling = assert.rejects(fixtureScan(), /sibling finished/);
+  await siblingStarted.promise;
+  await afterCurrentJob();
+  t.mock.timers.tick(10);
+  await afterCurrentJob();
+  t.mock.timers.tick(SCANNER_CLEANUP_TIMEOUT_MS);
+  await scan;
+  await assert.rejects(fixtureScan(), /fresh browser/);
+  assert.equal(shared.closeCount(), 0);
+  siblingContext.reject(new Error("sibling finished"));
+  await sibling;
+  await afterCurrentJob();
+  assert.equal(shared.closeCount(), 1);
+  closing.resolve();
+  await assert.rejects(fixtureScan(), /fresh browser/);
+  assert.equal(launches(), 2);
+  assert.equal(replacement.closeCount(), 0);
+});
+
+test("explicit shutdown waits for a retired browser and closes it only once", async (t) => {
+  const caller = new AbortController();
+  const siblingStarted = Promise.withResolvers<void>();
+  const close = Promise.withResolvers<void>();
+  let contexts = 0;
+  const shared = createMockSharedBrowser({
+    id: 1,
+    onNewContext: async () => {
+      if (++contexts === 1) {
+        return {
+          addInitScript: () => new Promise(() => {}),
+          close: async () => { throw new Error("failed close"); }
+        } as unknown as BrowserContext;
+      }
+      siblingStarted.resolve();
+      return new Promise<BrowserContext>(() => {});
+    }
+  });
+  const closeBrowser = t.mock.method(shared, "close", () => close.promise);
+  await mockSharedLaunch(t, async () => shared);
+  const first = assert.rejects(fixtureScan({ signal: caller.signal }), /aborted by caller/);
+  const sibling = assert.rejects(fixtureScan(), /aborted by caller/);
+  await siblingStarted.promise;
+  caller.abort();
+  await first;
+  assert.equal(closeBrowser.mock.callCount(), 0);
+  let returned = false;
+  const shutdown = closeSharedBrowserV3().then(() => { returned = true; });
+  await sibling;
+  await afterCurrentJob();
+  assert.equal(returned, false);
+  assert.equal(closeBrowser.mock.callCount(), 1);
+  close.resolve();
+  await shutdown;
+  await closeSharedBrowserV3();
+  assert.equal(closeBrowser.mock.callCount(), 1);
+});
 
 test("a whole-scan timeout during context cleanup cannot return a successful partial report", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });

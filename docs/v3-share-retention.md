@@ -65,7 +65,12 @@ A share created under a cap always requires a committed
 index row, even if a later configuration removes the cap.
 
 The scanner starts bounded cleanup at startup and after successful saves.
-It retries failed deletions on later passes. The time of physical erasure
+It resumes large backlogs across passes. For a local SQLite index backed
+by shared blobs, `v3/retention/lease-position-v1.json` records where to
+resume listing leases after an index restart. Losing that position can
+delay cleanup. It cannot extend a link or authorize a deletion.
+
+The scanner retries failed deletions on later passes. The time of physical erasure
 depends on traffic, storage availability and backlog. Check these separately
 when testing in an isolated store.
 

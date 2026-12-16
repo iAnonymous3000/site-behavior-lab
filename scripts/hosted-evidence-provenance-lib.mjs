@@ -398,10 +398,16 @@ function productionHealthRule() {
       "lib/production-synthetic.ts",
       "lib/report-pdf-limits.ts",
       "lib/strict-json.ts",
+      "lib/v3/canonical-json.ts",
+      "lib/v3/schema.ts",
+      "lib/v3/share-retention.ts",
       "package.json",
       "scripts/http-response.mjs",
+      "scripts/pdf-text-lib.mjs",
+      "scripts/production-v3-posture.mjs",
       "scripts/smoke-production-r2-delete.mjs",
-      "scripts/smoke-production-v3-synthetic.mjs"
+      "scripts/smoke-production-v3-synthetic.mjs",
+      "scripts/verify-report-pdf-v3.mjs"
     ]),
     events: Object.freeze([
       "schedule",
@@ -414,6 +420,7 @@ function productionHealthRule() {
     requiredStepNames: Object.freeze([
       "Validate availability and production posture",
       "Preserve exact production-health evidence",
+      "Verify live v3 corpus, report read latency, and PDF export",
       "Run production scan, R2 readback, and report-page synthetic",
       "Run isolated production R2 write/read/delete canary"
     ]),

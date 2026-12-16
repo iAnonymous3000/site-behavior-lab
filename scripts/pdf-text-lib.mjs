@@ -41,6 +41,9 @@ export function readPdfObjects(bytes) {
   const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
   const text = buffer.toString("latin1");
   const objects = new Map();
+  // The production monitor reads the deployed export. Bound decoded streams
+  // as well as the size of the response that carried them.
+  let remainingBytes = 128 * 1024 * 1024;
 
   // Sequential, with the cursor stepped PAST every stream body. Compressed
   // bytes contain "N 0 obj" and "endstream" often enough that any scan which
@@ -74,6 +77,7 @@ export function readPdfObjects(bytes) {
     }
     const streamStart = bodyStart + streamMarker.index + streamMarker[0].length;
     const streamEnd = streamStart + Number(length[1]);
+    if (streamEnd > buffer.length || remainingBytes <= 0) throw new PdfShapeError("invalid stream size");
     const raw = buffer.subarray(streamStart, streamEnd);
     // Not every stream is compressed: Chromium writes Type 3 glyph procedures
     // with no /Filter at all, and inflating those unconditionally fails.
@@ -83,7 +87,7 @@ export function readPdfObjects(bytes) {
       stream = raw.toString("latin1");
     } else if (/^\/FlateDecode$/.test(filter[1])) {
       try {
-        stream = zlib.inflateSync(raw).toString("latin1");
+        stream = zlib.inflateSync(raw, { maxOutputLength: remainingBytes }).toString("latin1");
       } catch (error) {
         throw new PdfShapeError(`object ${number} stream did not inflate: ${String(error)}`);
       }
@@ -92,6 +96,8 @@ export function readPdfObjects(bytes) {
         `object ${number} uses filter ${filter[1]}; this reader only understands uncompressed and FlateDecode streams`
       );
     }
+    remainingBytes -= stream.length;
+    if (remainingBytes < 0) throw new PdfShapeError("oversized PDF streams");
     objects.set(number, { dictionary, stream });
     cursor = streamEnd;
   }

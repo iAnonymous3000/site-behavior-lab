@@ -3720,7 +3720,7 @@ test("overlapping deployments starting older and newer seed bundles in either or
   }
 });
 
-test("loadServableReportV3 serves intact bundled seed reports when primary R2 fails with HTTP 503", async () => {
+test("loadServableReportV3 tolerates a report blob outage only when seed freshness can be verified", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-r2-503-seed-"));
   const seedDir = path.join(dir, "seed");
   await mkdir(path.join(seedDir, "reports"), { recursive: true });
@@ -3787,8 +3787,16 @@ test("loadServableReportV3 serves intact bundled seed reports when primary R2 fa
     const ctx = { blobStore: layered, reportIndex: store, seedDir };
     const nowMs = Date.parse("2026-12-10T00:00:00.000Z");
 
-    const served = await loadServableReportV3(ctx, seed.report.reportId, nowMs);
-    assert.ok(served, "bundled corpus report must remain readable during an R2 503 outage");
+    await assert.rejects(loadServableReportV3(ctx, seed.report.reportId, nowMs), { status: 503 });
+
+    // The same report remains readable if the metadata lookup succeeds and
+    // confirms there is no replacement, even while report blobs return 503.
+    const blobStore = createLayeredBlobStoreV3({
+      ...failingPrimary,
+      getJson: async (key) => key === SEED_MANIFEST_WATERMARK_BLOB_KEY_V3 ? null : failingPrimary.getJson(key)
+    }, createReadOnlySeedBlobStoreV3(seedDir));
+    const served = await loadServableReportV3({ ...ctx, blobStore }, seed.report.reportId, nowMs);
+    assert.ok(served, "bundled corpus report must remain readable during a report blob outage");
     assert.equal(served.visibility, "corpus");
     assert.equal(served.report.reportId, seed.report.reportId);
 

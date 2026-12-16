@@ -143,6 +143,38 @@ test("a timed-out consent search discards a late handle and keeps the incomplete
   assert.equal(result.consent.banner.detected, false);
 });
 
+for (const stage of ["handle", "selection"] as const) {
+  test(`cancellation during consent ${stage} releases the handle without activating a control`, async () => {
+    const stop = new AbortController();
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const pause = () => { entered.resolve(); return resume.promise; };
+    const controls = {
+      metrics: { detected: true, cmp: "OneTrust", hasFirstLayerAccept: true },
+      async select() {
+        calls.push("select");
+        if (stage === "selection") await pause();
+        return { point: { x: 1, y: 1 }, label: "Accept All" };
+      },
+      activate() { calls.push("activate"); return true; }
+    };
+    const banner = async () => {
+      if (stage === "handle") await pause();
+      return {
+        evaluate: async (fn: (p: typeof controls) => unknown) => fn(controls),
+        dispose: async () => { calls.push("dispose"); }
+      };
+    };
+    const search = runConsentPhaseInPage(consentPage(banner), "accept-all", async () => 100, stop.signal);
+    await entered.promise;
+    stop.abort(new Error("visit cancelled"));
+    resume.resolve();
+    await assert.rejects(search, stop.signal.reason);
+    assert.deepEqual(calls, stage === "handle" ? ["dispose"] : ["select", "dispose"]);
+  });
+}
+
 test("an empty consent search is complete only if all eligible frames fit within the limit", async () => {
   let inspected = 0;
   const empty = async () => {

@@ -60,6 +60,15 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- A retired public report stays hidden if the scanner cannot verify the
+  shared catalog. Site history distinguishes an outage from zero visits.
+- Browser setup and cleanup respect scan cancellation. Late browser
+  resources are released, including partially attached worker sessions.
+- Cleanup resumes across bounded passes so expired shares beyond the
+  first 2,000 leases can be removed even after a local index restart.
+- Production checks verify the active v3 store and seven-day share policy,
+  compare saved results with the original scan, and read the expected
+  site and report ID from PDF exports.
 - Scanner `sbl-v3.7.0` uses one cutoff for the request log, typing
   findings, beacons and WebSocket observations. A later response during
   alias resolution cannot change just the typing result.

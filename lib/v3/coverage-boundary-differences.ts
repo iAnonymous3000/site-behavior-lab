@@ -61,7 +61,7 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
     evidence: [
       { file: RUN_ARM, text: "const steps = [0.35, 0.7, 1.0];" },
       { file: RUN_ARM, text: "window.scrollTo(0, Math.round(docHeight * frac));" },
-      { file: RUN_ARM, text: "await sleep(200);" },
+      { file: RUN_ARM, text: "await sleep(200, signal);" },
       { file: RUN_ARM, text: "const scrollDwellMs = options.scrollDwellMs ?? 1_200;" },
       { file: CDP_SESSION, text: 'cdp.send("Page.getLayoutMetrics")' },
       { file: RUN_ARM, text: 'reason: "scroll-depth-unverified"' },
@@ -131,7 +131,7 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
     evidence: [
       { file: RUN_ARM, text: 'serviceWorkers: "allow",' },
       { file: CDP_SESSION, text: "buildServiceWorkers(): ServiceWorkerRecordV3[] {" },
-      { file: RUN_ARM, text: "await session.watchSharedWorkers(browserContextId);" },
+      { file: RUN_ARM, text: "await waitForScanOperationV3(session.watchSharedWorkers(browserContextId), signal);" },
       { file: RUN_ARM, text: "if (counts.sharedWorkerCount > 0 || counts.serviceWorkerCount > 0) return true;" },
       { file: RUN_ARM, text: "const unobservedServiceWorkers = serviceWorkers.length;" }
     ]

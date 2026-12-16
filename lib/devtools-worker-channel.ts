@@ -264,6 +264,7 @@ export class DedicatedWorkerAttachSession {
       targetId: pageTargetId,
       flatten: true
     });
+    if (this.channelLost) throw new Error("Worker channel closed during page attachment.");
     const sessionId = attached.sessionId;
     if (typeof sessionId !== "string" || sessionId.length === 0) {
       throw new Error("The worker realm channel could not attach to the measured page target.");
@@ -421,6 +422,7 @@ export class DedicatedWorkerAttachSession {
   }
 
   private onChannelEvent(event: DevtoolsEvent): void {
+    if (this.closed || this.channelLost) return;
     if (event.method === "Target.targetCreated") this.onTargetCreated(event);
     if (event.method === "Target.attachedToTarget") this.onAttachedToTarget(event);
     if (event.method === "Target.detachedFromTarget") this.onDetachedFromTarget(event);
@@ -621,10 +623,12 @@ export class DedicatedWorkerAttachSession {
  */
 export async function devtoolsBrowserWebSocketUrl(
   port: number,
-  timeoutMs: number = DEVTOOLS_DISCOVERY_TIMEOUT_MS
+  timeoutMs: number = DEVTOOLS_DISCOVERY_TIMEOUT_MS,
+  signal?: AbortSignal
 ): Promise<string> {
+  const deadline = AbortSignal.timeout(timeoutMs);
   const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
-    signal: AbortSignal.timeout(timeoutMs)
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline
   });
   if (!response.ok) {
     throw new Error(`DevTools version endpoint answered ${response.status}.`);
@@ -651,29 +655,33 @@ type PendingCommand = {
  */
 export async function openDevtoolsBrowserChannel(
   webSocketUrl: string,
-  options: { commandTimeoutMs?: number; connectTimeoutMs?: number } = {}
+  options: { commandTimeoutMs?: number; connectTimeoutMs?: number; signal?: AbortSignal } = {}
 ): Promise<DevtoolsChannel> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   const commandTimeoutMs = options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
   const socket = new WebSocket(webSocketUrl);
   await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      // Give the connection up, not only the wait: a socket left CONNECTING
-      // that opens later stays an idle DevTools client of the shared browser
-      // until it exits. Its handlers go first, so a late open or the failure
-      // the close itself causes reaches nothing.
+    const clear = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       socket.onopen = null;
       socket.onerror = null;
-      socket.close();
-      reject(new Error("DevTools WebSocket connect timed out."));
-    }, options.connectTimeoutMs ?? DEVTOOLS_DISCOVERY_TIMEOUT_MS);
-    socket.onopen = () => {
-      clearTimeout(timer);
-      resolve();
     };
-    socket.onerror = () => {
-      clearTimeout(timer);
-      reject(new Error("DevTools WebSocket connect failed."));
+    const fail = (reason: unknown) => {
+      // Close even a CONNECTING socket so it cannot become an idle client
+      // after the scan gives up. Its handlers go first to ignore late events.
+      clear();
+      reject(reason);
+      try { socket.close(); } catch { /* Already closing. */ }
     };
+    const abort = () => fail(signal?.reason);
+    const timer = setTimeout(() => fail(new Error("DevTools WebSocket connect timed out.")),
+      options.connectTimeoutMs ?? DEVTOOLS_DISCOVERY_TIMEOUT_MS);
+    socket.onopen = () => { clear(); resolve(); };
+    socket.onerror = () => fail(new Error("DevTools WebSocket connect failed."));
+    if (signal?.aborted) abort();
+    else signal?.addEventListener("abort", abort, { once: true });
   });
 
   let nextCommandId = 1;
@@ -702,6 +710,7 @@ export async function openDevtoolsBrowserChannel(
   };
 
   socket.onmessage = (message: MessageEvent) => {
+    if (closeAnnounced) return;
     let parsed: Record<string, unknown>;
     try {
       parsed = JSON.parse(String(message.data)) as Record<string, unknown>;
@@ -748,7 +757,7 @@ export async function openDevtoolsBrowserChannel(
   return {
     send(method, params = {}, sessionId) {
       return new Promise<Record<string, unknown>>((resolve, reject) => {
-        if (socket.readyState !== WebSocket.OPEN) {
+        if (closeAnnounced || socket.readyState !== WebSocket.OPEN) {
           reject(new Error("DevTools WebSocket is not open."));
           return;
         }

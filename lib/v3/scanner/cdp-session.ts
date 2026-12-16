@@ -33,6 +33,7 @@ import {
 import type { BeaconInputV3 } from "../probes/beacons";
 import { CMP_COOKIE_NAMES_V3, type RawCmpCookieV3 } from "../probes/consent-probe";
 import type { KeystrokePayloadCandidateV3 } from "../probes/keystroke-probe";
+import { waitForScanOperationV3 } from "./wait-for-operation";
 import type {
   AllowlistedRequestHeadersV3,
   AllowlistedResponseHeadersV3,
@@ -265,6 +266,15 @@ export type CollectedStorageAndCookiesV3 = {
   omittedStorage: number;
 };
 
+/** The browser context also owns the session. A lost detach reply must not hold its close. */
+export async function releaseCdpSessionV3(cdp: CDPSession): Promise<void> {
+  try {
+    await cdp.detach();
+  } catch {
+    // The target or context may already be gone.
+  }
+}
+
 export class CdpSessionCollectorV3 {
   private readonly page: Page;
   private readonly context: BrowserContext;
@@ -276,6 +286,7 @@ export class CdpSessionCollectorV3 {
   private readonly maxRequests: number;
 
   private cdp: CDPSession | null = null;
+  private readonly detached = new AbortController();
   private cdpClockOriginSec: number | null = null;
   private attachFailureReason: string | null = null;
   private cacheDisableFailed = false;
@@ -389,6 +400,7 @@ export class CdpSessionCollectorV3 {
   }
 
   markRouteBlocked(url: string, method?: string): void {
+    if (this.detached.signal.aborted) return;
     const normalizedMethod = typeof method === "string" && method.trim() ? method.trim().toUpperCase() : undefined;
     const matched = this.requestsByUrl.get(url);
     if (matched) {
@@ -424,6 +436,7 @@ export class CdpSessionCollectorV3 {
    * than the site's write.
    */
   async snapshotPhaseState(isArmActive: () => boolean = () => true): Promise<void> {
+    if (!isArmActive()) return;
     const phase = this.currentPhase;
     const epoch = this.storageSnapshotEpoch;
     // 1. Cookies via CDP `Storage.getCookies` (or Playwright fallback)
@@ -440,6 +453,7 @@ export class CdpSessionCollectorV3 {
         rawCookies = [];
       }
     }
+    if (epoch !== this.storageSnapshotEpoch || !isArmActive()) return;
     if (rawCookies.length === 0) {
       try {
         rawCookies = await raceTimeout(this.context.cookies(), 1_500, []);
@@ -447,6 +461,7 @@ export class CdpSessionCollectorV3 {
         rawCookies = [];
       }
     }
+    if (epoch !== this.storageSnapshotEpoch || !isArmActive()) return;
     for (const raw of rawCookies.slice(0, MAX_V3_COOKIES)) {
       const name = String(raw.name ?? "");
       const domain = String(raw.domain ?? "").replace(/^\./, "").toLowerCase();
@@ -578,6 +593,7 @@ export class CdpSessionCollectorV3 {
     method: string,
     params: Record<string, unknown>
   ): void {
+    if (this.detached.signal.aborted) return;
     const rawReqId = params.requestId;
     const scopedParams =
       typeof rawReqId === "string" && rawReqId.length > 0
@@ -609,16 +625,20 @@ export class CdpSessionCollectorV3 {
     }
   }
 
-  async attach(): Promise<boolean> {
+  async attach(signal?: AbortSignal): Promise<boolean> {
+    const active = signal ? AbortSignal.any([signal, this.detached.signal]) : this.detached.signal;
     this.attachFailureReason = null;
     this.cacheDisableFailed = false;
-    this.bindPlaywrightWorkerHooks();
     try {
-      const cdp = await this.context.newCDPSession(this.page);
+      active.throwIfAborted();
+      signal?.addEventListener("abort", () => { void this.detach(); }, { once: true, signal: this.detached.signal });
+      this.bindPlaywrightWorkerHooks();
+      const cdp = await waitForScanOperationV3(this.context.newCDPSession(this.page), active, releaseCdpSessionV3);
       this.cdp = cdp;
+      active.throwIfAborted();
       this.bindCdpListeners(cdp);
 
-      const [networkRes, cacheDisableRes, pageRes] = await Promise.allSettled([
+      const setup = Promise.allSettled([
         cdp.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }),
         cdp.send("Network.setCacheDisabled", { cacheDisabled: true }),
         cdp.send("Page.enable"),
@@ -631,6 +651,8 @@ export class CdpSessionCollectorV3 {
           flatten: true
         })
       ]);
+      const [networkRes, cacheDisableRes, pageRes] = await waitForScanOperationV3(setup, active);
+      active.throwIfAborted();
       if (cacheDisableRes.status === "rejected") {
         this.cacheDisableFailed = true;
       }
@@ -640,13 +662,15 @@ export class CdpSessionCollectorV3 {
         return false;
       }
       if (pageRes.status === "fulfilled" && this.cdp === cdp) this.documentCommits = 0;
-      const originSec = await this.readCdpClockSec();
+      const originSec = await waitForScanOperationV3(this.readCdpClockSec(), active);
+      active.throwIfAborted();
       if (originSec !== null) {
         this.cdpClockOriginSec = originSec;
       }
       return true;
     } catch {
       this.attachFailureReason = "cdp-attach-failed";
+      await this.detach();
       return false;
     }
   }
@@ -683,7 +707,7 @@ export class CdpSessionCollectorV3 {
       worker: { evaluate<R, A>(fn: string | ((arg: A) => R), arg?: A): Promise<R> },
       realm: FingerprintRealmV3
     ) => {
-      if (this.instrumentedWorkers.has(worker)) return;
+      if (this.detached.signal.aborted || this.instrumentedWorkers.has(worker)) return;
       this.instrumentedWorkers.add(worker);
       if (realm === "dedicated-worker") this.observedDedicatedWorkerCount += 1;
       else if (realm === "shared-worker") this.observedSharedWorkerCount += 1;
@@ -694,33 +718,33 @@ export class CdpSessionCollectorV3 {
     for (const worker of this.page.workers()) {
       injectWorker(worker, "dedicated-worker");
     }
-    this.page.on("worker", (worker) => {
-      injectWorker(worker, "dedicated-worker");
-    });
+    const onWorker = (worker: Parameters<typeof injectWorker>[0]) => injectWorker(worker, "dedicated-worker");
+    this.page.on("worker", onWorker);
     for (const sw of this.context.serviceWorkers()) {
       injectWorker(sw, "service-worker");
     }
-    this.context.on("serviceworker", (sw) => {
-      injectWorker(sw, "service-worker");
-    });
+    const onServiceWorker = (worker: Parameters<typeof injectWorker>[0]) => injectWorker(worker, "service-worker");
+    this.context.on("serviceworker", onServiceWorker);
+    this.detached.signal.addEventListener("abort", () => {
+      this.page.off?.("worker", onWorker);
+      this.context.off?.("serviceworker", onServiceWorker);
+    }, { once: true });
   }
 
   async detach(): Promise<void> {
+    const cdp = this.cdp;
+    this.cdp = null;
+    this.detached.abort();
     this.storageSnapshotEpoch++;
     this.documentCommits = null;
-    if (!this.cdp) return;
-    try {
-      await this.cdp.detach();
-    } catch {
-      // Page/context already closed
-    }
-    this.cdp = null;
+    if (cdp) void releaseCdpSessionV3(cdp);
   }
 
   private bindCdpListeners(cdp: CDPSession): void {
     cdp.on("close", () => {
       if (this.cdp !== cdp) return;
       this.cdp = null;
+      this.detached.abort();
       this.documentCommits = null;
       this.storageSnapshotEpoch++;
     });
@@ -742,6 +766,7 @@ export class CdpSessionCollectorV3 {
     // worker instrumentation is performed via Playwright's native `page.on("worker")`
     // and `context.on("serviceworker")` hooks in `bindPlaywrightWorkerHooks()`.
     cdp.on("Target.attachedToTarget", (params) => {
+      if (this.cdp !== cdp) return;
       const type = String(params.targetInfo?.type ?? "");
       const sessionId = String(params.sessionId ?? "");
       if (!sessionId) return;
@@ -759,21 +784,25 @@ export class CdpSessionCollectorV3 {
     });
 
     cdp.on("Target.detachedFromTarget", (params) => {
+      if (this.cdp !== cdp) return;
       const sessionId = String(params.sessionId ?? "");
       if (sessionId) this.attachedWorkers.delete(sessionId);
     });
 
     // 2. Network events (O(1) Map lookup by requestId)
     cdp.on("Network.requestWillBeSent", (params) => {
+      if (this.cdp !== cdp) return;
       if (params.type === "Document" && params.frameId === this.mainFrameId && params.loaderId !== this.committedLoaderId) {
         this.committedLoaderId = null;
       }
       this.onRequestWillBeSent(params as Record<string, unknown>);
     });
     cdp.on("Network.requestWillBeSentExtraInfo", (params) => {
+      if (this.cdp !== cdp) return;
       this.onRequestExtraInfo(params as Record<string, unknown>);
     });
     cdp.on("Network.responseReceived", (params) => {
+      if (this.cdp !== cdp) return;
       // The response can precede the commit. Never fall back to another
       // loader's status, even if both navigations reached the same URL.
       if (params.type === "Document" && params.frameId && params.loaderId &&
@@ -783,26 +812,33 @@ export class CdpSessionCollectorV3 {
       this.onResponseReceived(params as Record<string, unknown>);
     });
     cdp.on("Network.responseReceivedExtraInfo", (params) => {
+      if (this.cdp !== cdp) return;
       this.onResponseExtraInfo(params as Record<string, unknown>);
     });
     cdp.on("Network.loadingFinished", (params) => {
+      if (this.cdp !== cdp) return;
       this.onLoadingFinished(params as Record<string, unknown>);
     });
     cdp.on("Network.loadingFailed", (params) => {
+      if (this.cdp !== cdp) return;
       this.onLoadingFailed(params as Record<string, unknown>);
     });
 
     // 3. WebSockets
     cdp.on("Network.webSocketCreated", (params) => {
+      if (this.cdp !== cdp) return;
       this.onWebSocketCreated(params as Record<string, unknown>);
     });
     cdp.on("Network.webSocketFrameSent", (params) => {
+      if (this.cdp !== cdp) return;
       this.onWebSocketFrame(params as Record<string, unknown>, "sent");
     });
     cdp.on("Network.webSocketFrameReceived", (params) => {
+      if (this.cdp !== cdp) return;
       this.onWebSocketFrame(params as Record<string, unknown>, "received");
     });
     cdp.on("Network.webSocketClosed", (params) => {
+      if (this.cdp !== cdp) return;
       const id = String(params.requestId ?? "");
       const ws = this.websocketsById.get(id);
       if (ws) ws.closedAtMs = Math.max(0, Date.now() - this.startedAtEpochMs);
@@ -810,6 +846,7 @@ export class CdpSessionCollectorV3 {
 
     // 4. Service Workers (capture true scopeURL from registrations)
     cdp.on("ServiceWorker.workerRegistrationUpdated", (params) => {
+      if (this.cdp !== cdp) return;
       const regs = Array.isArray(params.registrations) ? params.registrations : [];
       for (const reg of regs) {
         const rec = reg as unknown as Record<string, unknown>;
@@ -820,6 +857,7 @@ export class CdpSessionCollectorV3 {
     });
 
     cdp.on("ServiceWorker.workerVersionUpdated", (params) => {
+      if (this.cdp !== cdp) return;
       const versions = Array.isArray(params.versions) ? params.versions : [];
       for (const v of versions) {
         const rec = v as unknown as Record<string, unknown>;
@@ -1477,7 +1515,7 @@ export class CdpSessionCollectorV3 {
    * multi-origin storage (`localStorage`, `sessionStorage`, `indexedDB`, `cacheStorage`),
    * and main/iframe/worker fingerprint telemetry snapshots.
    */
-  async collectStorageCookiesAndTelemetry(): Promise<CollectedStorageAndCookiesV3> {
+  async collectStorageCookiesAndTelemetry(signal?: AbortSignal): Promise<CollectedStorageAndCookiesV3> {
     const fingerprintEvents: RawFingerprintEventV3[] = [...this.workerTelemetry];
     let droppedFingerprintEvents = 0;
     const storage: StorageRecordV3[] = [];
@@ -1522,8 +1560,9 @@ export class CdpSessionCollectorV3 {
     };
 
     // 1. Read frame telemetry + localStorage/sessionStorage across main frame + accessible iframes
-    const frames = this.page.frames();
+    const frames = signal?.aborted ? [] : this.page.frames();
     for (let frameIdx = 0; frameIdx < frames.length; frameIdx += 1) {
+      if (signal?.aborted) break;
       const frame = frames[frameIdx];
       const frameUrl = frame.url();
       if (!frameUrl.startsWith("http://") && !frameUrl.startsWith("https://")) continue;
@@ -1599,7 +1638,8 @@ export class CdpSessionCollectorV3 {
             FINGERPRINT_V3_GLOBAL_KEY
           ),
           FRAME_EVAL_TIMEOUT_MS,
-          null
+          null,
+          signal
         );
         if (!snapshot) {
           storageCoverage.localStorage.failed += 1;
@@ -1671,8 +1711,9 @@ export class CdpSessionCollectorV3 {
     }
 
     // 1b. Read dedicated worker & service worker fingerprint telemetry via Playwright's worker API
-    const allWorkers = [...this.page.workers(), ...this.context.serviceWorkers()];
+    const allWorkers = signal?.aborted ? [] : [...this.page.workers(), ...this.context.serviceWorkers()];
     for (let workerIdx = 0; workerIdx < allWorkers.length; workerIdx += 1) {
+      if (signal?.aborted) break;
       const worker = allWorkers[workerIdx];
       try {
         const wSnap = await raceTimeout(
@@ -1681,7 +1722,8 @@ export class CdpSessionCollectorV3 {
             FINGERPRINT_V3_GLOBAL_KEY
           ),
           2_000,
-          undefined
+          undefined,
+          signal
         );
         if (wSnap?.events?.length) {
           for (const ev of wSnap.events) {
@@ -1699,6 +1741,7 @@ export class CdpSessionCollectorV3 {
     // 2. Collect IndexedDB + CacheStorage names via CDP across all observed frame origins
     if (this.cdp) {
       for (const origin of frameOrigins) {
+        if (signal?.aborted) break;
         const host = safeHostname(origin);
         if (!host) continue;
         const reg = partyKey(host).toLowerCase();
@@ -1712,7 +1755,8 @@ export class CdpSessionCollectorV3 {
               databaseNames?: string[];
             }>,
             2_500,
-            null
+            null,
+            signal
           );
           if (!idb) {
             storageCoverage.indexedDB.failed += 1;
@@ -1743,6 +1787,7 @@ export class CdpSessionCollectorV3 {
           storageCoverage.indexedDB.failed += 1;
         }
 
+        if (signal?.aborted) break;
         storageCoverage.cacheStorage.attempted += 1;
         try {
           const caches = await raceTimeout(
@@ -1750,7 +1795,8 @@ export class CdpSessionCollectorV3 {
               caches?: { cacheName?: string }[];
             }>,
             2_500,
-            null
+            null,
+            signal
           );
           if (!caches) {
             storageCoverage.cacheStorage.failed += 1;
@@ -1802,9 +1848,10 @@ export class CdpSessionCollectorV3 {
     let cmpCookiePageHostname: string | null = null;
     const applicableCmpCookieKeys = new Set<string>();
     try {
+      signal?.throwIfAborted();
       const pageUrl = new URL(this.page.url());
       if (pageUrl.protocol === "http:" || pageUrl.protocol === "https:") {
-        const applicable = await this.context.cookies(pageUrl.toString());
+        const applicable = await waitForScanOperationV3(this.context.cookies(pageUrl.toString()), signal);
         for (const c of applicable) {
           if (CMP_COOKIE_NAMES_V3.has(c.name)) applicableCmpCookieKeys.add(`${c.name}|${c.domain}|${c.path}`);
         }
@@ -1818,9 +1865,9 @@ export class CdpSessionCollectorV3 {
     let cdpCookies: Array<Record<string, unknown>> = [];
     let cdpReadOk = false;
     let fallbackReadOk = false;
-    if (this.cdp) {
+    if (this.cdp && !signal?.aborted) {
       try {
-        const res = (await this.cdp.send("Storage.getCookies")) as unknown as {
+        const res = (await waitForScanOperationV3(this.cdp.send("Storage.getCookies"), signal)) as unknown as {
           cookies?: Array<Record<string, unknown>>;
         };
         if (res && Array.isArray(res.cookies)) {
@@ -1831,9 +1878,9 @@ export class CdpSessionCollectorV3 {
         cdpCookies = [];
       }
     }
-    if (!cdpReadOk || cdpCookies.length === 0) {
+    if (!signal?.aborted && (!cdpReadOk || cdpCookies.length === 0)) {
       try {
-        const fallback = await this.context.cookies();
+        const fallback = await waitForScanOperationV3(this.context.cookies(), signal);
         fallbackReadOk = true;
         if (fallback.length > 0 || !cdpReadOk) {
           cdpCookies = fallback.map((c) => ({
@@ -1933,29 +1980,14 @@ export class CdpSessionCollectorV3 {
   }
 }
 
-function raceTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      resolve(fallback);
-    }, ms);
-    promise.then(
-      (value) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        reject(error);
-      }
-    );
-  });
+async function raceTimeout<T>(promise: Promise<T>, ms: number, fallback: T, signal?: AbortSignal): Promise<T> {
+  const timeout = Promise.withResolvers<T>();
+  const timer = setTimeout(() => timeout.resolve(fallback), ms);
+  try {
+    return await waitForScanOperationV3(Promise.race([promise, timeout.promise]), signal);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // --- Pure helper utilities --------------------------------------------------

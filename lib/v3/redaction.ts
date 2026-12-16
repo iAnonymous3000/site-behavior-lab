@@ -7,6 +7,8 @@
  */
 
 import { sha256Hex } from "../sha256";
+import { canonicalJsonV3 } from "./canonical-json";
+export { canonicalJsonV3 } from "./canonical-json";
 import { MAX_HIGHLIGHT_DETAIL_CHARS_V3, MAX_HIGHLIGHT_TITLE_CHARS_V3 } from "./highlight-limits";
 import { toPublicScanReportV3 } from "./public-report";
 import {
@@ -580,24 +582,6 @@ export function redactScanReportV3(report: ScanReportV3, sentinels: readonly str
       : report.comparisons,
     highlights: redactHighlights(report.highlights, sentinels)
   };
-}
-
-/** Canonical deterministic JSON representation (keys sorted recursively). */
-export function canonicalJsonV3(value: unknown): string {
-  return JSON.stringify(sortKeys(value));
-}
-
-function sortKeys(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortKeys);
-  if (value && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, v]) => v !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    const sorted: Record<string, unknown> = Object.create(null);
-    for (const [k, v] of entries) sorted[k] = sortKeys(v);
-    return sorted;
-  }
-  return value;
 }
 
 /**

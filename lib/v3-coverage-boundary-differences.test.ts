@@ -209,7 +209,7 @@ const METHODOLOGY_FACTS: {
     {
       statement: /\bup to 2\.2 seconds for the network to go quiet and a further 1\.5 seconds\b/,
       file: RUN_ARM_FILE,
-      text: "await sleep(Math.min(passiveDwellMs, 1_500));",
+      text: "await sleep(Math.min(passiveDwellMs, 1_500), stopped.signal);",
       label: "wait after the network-quiet wait"
     },
     {
@@ -221,14 +221,14 @@ const METHODOLOGY_FACTS: {
     {
       statement: /\bAfter a click the scanner waits 1\.2 seconds\b/,
       file: RUN_ARM_FILE,
-      text: "if (consent.interaction.clicked) {\n          await sleep(1_200);",
+      text: "if (consent.interaction.clicked) {\n          await sleep(1_200, stopped.signal);",
       label: "wait after a consent click"
     },
     { statement: /\b35%, 70%, and 100%/, file: RUN_ARM_FILE, text: "const steps = [0.35, 0.7, 1.0];", label: "scroll steps" },
     {
       statement: /\bpausing 200 milliseconds at each step, and then waits 1\.2 seconds\b/,
       file: RUN_ARM_FILE,
-      text: "await sleep(200);",
+      text: "await sleep(200, signal);",
       label: "scroll pause"
     },
     {
@@ -270,7 +270,7 @@ const METHODOLOGY_FACTS: {
     {
       statement: /\bso at most six fields accept it\b/,
       file: RUN_ARM_FILE,
-      text: "if (fieldsTyped >= 6 || deadlineExceeded) break;",
+      text: "if (fieldsTyped >= 6 || stopped.signal.aborted) break;",
       label: "typing-test field limit across frames"
     },
     {
@@ -385,7 +385,7 @@ const METHODOLOGY_FACTS: {
     {
       statement: /\bThey do share the scan&apos;s DNS answers: those used for the CNAME check, and the address the\s+scan&apos;s proxy resolved for each host\b/,
       file: RUN_ARM_FILE,
-      text: "const existing = sharedCaches.cnameByHost.get(key);",
+      text: "let promise = sharedCaches?.cnameByHost.get(key);",
       label: "CNAME answers shared between visits"
     },
     {

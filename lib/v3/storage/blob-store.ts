@@ -792,25 +792,31 @@ export function seedManifestWatermarkBlobKeyV3(
  * (paginating through all pages) and the legacy single key
  * `v3/meta/seed-manifest-watermark.json`.
  *
- * Selection rule: highest valid `Date.parse(effectiveAt)`; invalid or corrupt
- * JSON entries are skipped rather than hiding older valid watermarks; on an
- * exact timestamp tie, generation-keyed objects win over the legacy key, and
- * lexicographically higher keys win deterministically.
+ * A completed lookup with no markers returns null. Transport errors and
+ * incomplete listings reject, since the missing page could contain a newer
+ * generation. Migration can recover the newest valid marker from damaged
+ * data. Serving and hydrating a seed also require every relevant marker to
+ * parse. On ties, generation objects win, then lexicographically higher keys.
  */
 export async function readSharedSeedWatermarkV3(
-  store: Pick<BlobStoreV3, "getJson"> & Partial<Pick<BlobStoreV3, "listKeys">>
+  store: Pick<BlobStoreV3, "getJson"> & Partial<Pick<BlobStoreV3, "listKeys">>,
+  options?: { requireComplete?: boolean }
 ): Promise<SharedSeedManifestWatermarkV3 | null> {
   let best: SharedSeedManifestWatermarkV3 | null = null;
   let bestMs = Number.NEGATIVE_INFINITY;
   let bestFromGenerationKey = false;
   let bestKey = "";
 
-  const consider = (
-    candidate: SharedSeedManifestWatermarkV3 | null,
-    key: string,
-    fromGenerationKey: boolean
-  ): void => {
-    if (!candidate) return;
+  const consider = async (key: string, fromGenerationKey: boolean): Promise<void> => {
+    const raw = await store.getJson(key);
+    // Legacy metadata can legitimately be absent. An immutable marker that
+    // just appeared in a listing must be readable before trusting older data.
+    if (raw === null && !fromGenerationKey) return;
+    const candidate = parseSharedSeedWatermarkJsonV3(raw);
+    if (!candidate) {
+      if (options?.requireComplete) throw new Error("Shared seed generation could not be verified.");
+      return;
+    }
     const ms = Date.parse(candidate.effectiveAt);
     if (!Number.isFinite(ms)) return;
     if (
@@ -829,22 +835,21 @@ export async function readSharedSeedWatermarkV3(
   if (typeof store.listKeys === "function") {
     const listedKeys: string[] = [];
     let cursor: string | undefined;
-    try {
-      for (let page = 0; page < MAX_WATERMARK_LIST_PAGES; page += 1) {
-        const listed = await store.listKeys(SEED_MANIFEST_WATERMARK_PREFIX_V3, {
-          limit: 100,
-          cursor
-        });
-        for (const key of listed.keys) {
-          if (key.startsWith(SEED_MANIFEST_WATERMARK_PREFIX_V3) && key.endsWith(".json")) {
-            listedKeys.push(key);
-          }
+    for (let page = 0; page < MAX_WATERMARK_LIST_PAGES; page += 1) {
+      const listed = await store.listKeys(SEED_MANIFEST_WATERMARK_PREFIX_V3, {
+        limit: 100,
+        cursor
+      });
+      for (const key of listed.keys) {
+        if (key.startsWith(SEED_MANIFEST_WATERMARK_PREFIX_V3) && key.endsWith(".json")) {
+          listedKeys.push(key);
         }
-        if (!listed.cursor || listed.keys.length === 0) break;
-        cursor = listed.cursor;
       }
-    } catch {
-      // Fall through to any keys collected so far plus the legacy key.
+      if (!listed.cursor) break;
+      if (listed.cursor === cursor || page + 1 === MAX_WATERMARK_LIST_PAGES) {
+        throw new Error("Incomplete shared seed generation listing.");
+      }
+      cursor = listed.cursor;
     }
 
     // Separate timestamp-prefixed keys (inspected newest-first with early stop
@@ -865,33 +870,15 @@ export async function readSharedSeedWatermarkV3(
     );
     for (const entry of standardKeys) {
       if (best && entry.encodedMs < bestMs) break;
-      try {
-        const parsed = parseSharedSeedWatermarkJsonV3(await store.getJson(entry.key));
-        consider(parsed, entry.key, true);
-      } catch {
-        // Skip unreadable entry and continue searching older keys.
-      }
+      await consider(entry.key, true);
     }
     nonStandardKeys.sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
     for (const key of nonStandardKeys) {
-      try {
-        const parsed = parseSharedSeedWatermarkJsonV3(await store.getJson(key));
-        consider(parsed, key, true);
-      } catch {
-        // Skip unreadable entry.
-      }
+      await consider(key, true);
     }
   }
 
-  try {
-    const legacy = parseSharedSeedWatermarkJsonV3(
-      await store.getJson(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3)
-    );
-    consider(legacy, SEED_MANIFEST_WATERMARK_BLOB_KEY_V3, false);
-  } catch {
-    // Transient storage outage on legacy key; keep any valid generation-keyed result.
-  }
-
+  await consider(SEED_MANIFEST_WATERMARK_BLOB_KEY_V3, false);
   return best;
 }
 
@@ -974,10 +961,7 @@ export function createLayeredBlobStoreV3(
     async getJson(key) {
       const primaryHit = await primary.getJson(key);
       if (primaryHit !== null) return primaryHit;
-      if (options?.shouldSuppressFallback) {
-        const suppressed = await options.shouldSuppressFallback(key).catch(() => false);
-        if (suppressed) return null;
-      }
+      if (await options?.shouldSuppressFallback?.(key)) return null;
       return fallbackReadOnly.getJson(key);
     },
     async putBinary(key, bytes, contentType) {
