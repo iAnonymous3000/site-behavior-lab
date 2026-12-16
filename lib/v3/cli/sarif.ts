@@ -262,11 +262,12 @@ export function reportToSarifV3(
 
   for (const leak of arm.keystrokes.leaks) {
     usedRuleIds.add("SBL-KEYSTROKE-EXFIL");
+    const evidence = [leak, ...(leak.additionalMatches ?? [])].map(m => `${m.transport} (${m.encoding})`).join(", ");
     results.push({
       ruleId: "SBL-KEYSTROKE-EXFIL",
       level: "error",
       message: {
-        text: `The typing test recorded typed input sent before submission to ${leak.cnameTarget ?? leak.domain} via ${leak.transport} (${leak.encoding}).`
+        text: `The typing test recorded typed input sent before submission to ${leak.cnameTarget ?? leak.domain} via ${evidence}.`
       },
       partialFingerprints: makeFingerprint("SBL-KEYSTROKE-EXFIL", `${report.canonicalDomain}:${leak.domain}:${leak.transport}`),
       locations: makeLocation(artifactUri),
@@ -276,6 +277,7 @@ export function reportToSarifV3(
         cnameTarget: leak.cnameTarget ?? null,
         transport: leak.transport,
         encoding: leak.encoding,
+        ...(leak.additionalMatches ? { additionalMatches: leak.additionalMatches } : {}),
         phase: leak.phase
       }
     });

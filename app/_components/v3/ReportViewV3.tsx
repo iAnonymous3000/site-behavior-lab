@@ -1586,6 +1586,7 @@ export function ReportViewV3({
                   {activeArm.keystrokes.leaks.map((l, idx) => (
                     <li key={idx} className={styles.mono}>
                       {l.domain} ({l.transport}, {l.encoding}
+                      {l.additionalMatches?.map(m => ` · ${m.transport}, ${m.encoding}`).join("")}
                       {l.cnameTarget ? `, CNAME→${l.cnameTarget}` : ""})
                     </li>
                   ))}

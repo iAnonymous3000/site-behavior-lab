@@ -730,23 +730,38 @@ export type KeystrokeTransportV3 =
   | "websocket"
   | "beacon";
 
-export type KeystrokeLeakV3 = {
+export type KeystrokeMatchV3 = {
+  transport: KeystrokeTransportV3;
+  encoding: string;
+};
+
+export type KeystrokeLeakV3 = KeystrokeMatchV3 & {
   domain: string;
   registrableDomain: string;
   thirdParty: boolean;
   cnameTarget?: string;
-  transport: KeystrokeTransportV3;
-  encoding: string;
+  /** Other representations in the same HTTP request or outgoing WebSocket frame. */
+  additionalMatches?: KeystrokeMatchV3[];
   phase: ScanPhaseName;
 };
 
 export type KeystrokeSummaryV3 = {
+  /** Older reports grouped findings by host, transport, encoding and phase. */
+  countingUnit?: "request-or-frame";
   fieldsTyped: number;
   iframeFieldsTyped: number;
   shadowDomFieldsTyped: number;
   fieldTypes: string[];
   leaks: KeystrokeLeakV3[];
 };
+
+export function haveComparableTypingCountsV3(a: KeystrokeSummaryV3, b: KeystrokeSummaryV3): boolean {
+  if (a.countingUnit === b.countingUnit) return true;
+  // A historical zero is unambiguous. Positive rows lack the request
+  // identities needed to distinguish repeated sends from overlapping matches.
+  const older = a.countingUnit === undefined ? a : b;
+  return older.leaks.length === 0;
+}
 
 export type ConsentBannerAuditV3 = {
   detected: boolean;
@@ -1442,6 +1457,9 @@ function validateArm(
     issues.push(`${prefix}.keystrokes is required`);
   } else {
     const ks = arm.keystrokes as Partial<KeystrokeSummaryV3>;
+    if (ks.countingUnit !== undefined && ks.countingUnit !== "request-or-frame") {
+      issues.push(`${prefix}.keystrokes.countingUnit is unrecognized`);
+    }
     for (const field of ["fieldsTyped", "iframeFieldsTyped", "shadowDomFieldsTyped"] as const) {
       const n = ks[field];
       if (typeof n !== "number" || !Number.isFinite(n) || n < 0) {
@@ -1461,6 +1479,12 @@ function validateArm(
           typeof leak.phase !== "string"
         ) {
           issues.push(`${prefix}.keystrokes.leaks[${i}] must include domain, transport, encoding, and phase`);
+        } else if (leak.additionalMatches !== undefined && (
+          !Array.isArray(leak.additionalMatches) || leak.additionalMatches.some(match =>
+            !isPlainObjectV3(match) || typeof match.transport !== "string" || typeof match.encoding !== "string"
+          )
+        )) {
+          issues.push(`${prefix}.keystrokes.leaks[${i}].additionalMatches must contain transport and encoding pairs`);
         }
       }
     }

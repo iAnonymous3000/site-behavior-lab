@@ -174,7 +174,7 @@ test("a failed request needs its own dispatch evidence before a typed value can 
   assert.deepEqual(redirect.collector.buildNetworkRequests(firstParty).map(r => r.domain), ["tracker.example"]);
 });
 
-test("Chromium distinguishes a refused preflight from a blocked response after sending typed input", async (t) => {
+test("Chromium typing counts match receiver logs for refused, sent and repeated requests", async (t) => {
   let port: number;
   const receipts: { method: string; inUrl: boolean; inBody: boolean }[] = [];
   const server = http.createServer((req, res) => {
@@ -191,14 +191,18 @@ test("Chromium distinguishes a refused preflight from a blocked response after s
       return;
     }
     res.writeHead(200, { "Content-Type": "text/html" });
-    res.end(`<!doctype html><h1>Contact</h1><input type="text">
+    const email = req.url === "/email" || req.url === "/repeat";
+    res.end(`<!doctype html><h1>Contact</h1><input type="${email ? "email" : "text"}">
       <script>
         document.querySelector("input").addEventListener("input", ({ target }) => {
           const query = location.pathname === "/query";
-          fetch("http://localhost:${port}/receive" + location.pathname + (query ? "?value=" + target.value : ""), {
+          const simple = target.type === "email" || location.pathname === "/simple";
+          const send = () => fetch("http://localhost:${port}/receive" + location.pathname + (query ? "?value=" + target.value : ""), {
             method: "POST", body: query ? "{}" : target.value,
-            headers: { "Content-Type": location.pathname === "/simple" ? "text/plain" : "application/json" }
+            headers: { "Content-Type": simple ? "text/plain" : "application/json" }
           }).catch(() => {});
+          send();
+          if (location.pathname === "/repeat") send();
         }, { once: true });
       </script>`);
   });
@@ -212,6 +216,8 @@ test("Chromium distinguishes a refused preflight from a blocked response after s
   for (const [path, method, transport] of [
     ["refused", "OPTIONS", null],
     ["simple", "POST", "http-body"],
+    ["email", "POST", "http-body"],
+    ["repeat", "POST", "http-body"],
     ["query", "OPTIONS", "http-url"],
     ["pending", "OPTIONS", null]
   ] as const) {
@@ -220,7 +226,10 @@ test("Chromium distinguishes a refused preflight from a blocked response after s
       { allowLoopbackFixture: true, passiveDwellMs: 400, inputDwellMs: 500, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
     );
     const arm = report.leadArm;
-    assert.deepEqual(receipts.splice(0), [{ method, inUrl: path === "query", inBody: path === "simple" }], path);
+    const sends = path === "repeat" ? 2 : 1;
+    assert.equal(arm.keystrokes.countingUnit, "request-or-frame");
+    const receipt = { method, inUrl: path === "query", inBody: method === "POST" };
+    assert.deepEqual(receipts.splice(0), Array(sends).fill(receipt), path);
     assert.equal(arm.keystrokes.fieldsTyped, 1);
     const checks = evaluateFailOnRulesV3(report, null, ["keystrokes"]);
     if (path === "pending") {
@@ -232,8 +241,14 @@ test("Chromium distinguishes a refused preflight from a blocked response after s
       assert.ok(!results.some(r => r.ruleId === "SBL-KEYSTROKE-EXFIL"));
       continue;
     }
-    assert.deepEqual(arm.network.filter(r => r.domain === "localhost").map(r => r.method), [method], path);
-    assert.deepEqual(arm.keystrokes.leaks.map(l => [l.domain, l.transport]), transport ? [["localhost", transport]] : [], path);
+    assert.deepEqual(arm.network.filter(r => r.domain === "localhost").map(r => r.method), Array(sends).fill(method), path);
+    const encoding = path === "email" || path === "repeat" ? "plain-email" : "plain";
+    const expected = transport ? Array(sends).fill(["localhost", transport, encoding]) : [];
+    assert.deepEqual(arm.keystrokes.leaks.map(l => [l.domain, l.transport, l.encoding]), expected, path);
+    assert.equal(arm.summary.keystrokeLeaksCount, expected.length);
+    const results = reportToSarifV3(report).runs[0].results.filter(r => r.ruleId === "SBL-KEYSTROKE-EXFIL");
+    assert.equal(results.length, expected.length);
+    if (transport) assert.ok(checks[0].message.includes(`(${sends} transmission${sends === 1 ? "" : "s"})`));
     assert.deepEqual(checks.map(check => check.kind), transport ? ["policy-violation"] : [], path);
   }
 });

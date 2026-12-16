@@ -382,6 +382,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             still checks the URL of that request but excludes the body the browser never sent. If Chromium
             reports a request containing the test value and the scanner cannot confirm that it went out, the
             typing result is partial. The test checks plain, URL-encoded, hexadecimal, Base64, MD5, SHA-1, and SHA-256 forms.
+            Each HTTP request or outgoing WebSocket frame counts once, even when it contains several forms
+            of the test value. Sending the same value again counts as another transmission.
             The scanner ignores a transfer to the site of the frame where it entered the value, except when
             the recipient aliases to a tracker. If no field kept the value, check the coverage status to see
             whether the scanner found no eligible fields or could not finish the test.

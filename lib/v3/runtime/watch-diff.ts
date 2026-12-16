@@ -18,6 +18,7 @@ import {
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
   hasUnverifiedDocumentV3,
+  haveComparableTypingCountsV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
@@ -182,7 +183,10 @@ function evaluateKeystrokeComparability(prevArm: ScanArmV3, currArm: ScanArmV3):
     return reasons;
   }
 
-  return evaluateProbePair("the typing test", prevArm.probes.keystrokes, currArm.probes.keystrokes);
+  if (!haveComparableTypingCountsV3(prevArm.keystrokes, currArm.keystrokes)) {
+    reasons.push("The typing test counted transmissions differently across these visits. The older report cannot identify separate sends.");
+  }
+  return [...reasons, ...evaluateProbePair("the typing test", prevArm.probes.keystrokes, currArm.probes.keystrokes)];
 }
 
 function evaluatePolicyComparability(prevArm: ScanArmV3, currArm: ScanArmV3): string[] {

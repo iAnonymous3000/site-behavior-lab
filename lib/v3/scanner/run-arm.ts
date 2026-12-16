@@ -62,7 +62,7 @@ import {
 import {
   buildSentinelEncodingsV3,
   createKeystrokeCanaryV3,
-  detectKeystrokeLeaksV3,
+  detectFrameKeystrokeLeaksV3,
   typeCanaryInDocument,
   type InPageTypingResultV3
 } from "../probes/keystroke-probe";
@@ -1450,13 +1450,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
     const keystrokeLeaks = (() => {
       if (typedFrames.length === 0 || fieldsTyped === 0) return [];
-      const candidates = collector.buildKeystrokeCandidates();
-      const merged: ReturnType<typeof detectKeystrokeLeaksV3> = [];
-      const seen = new Set<string>();
-      for (const tf of typedFrames) {
-        const found = detectKeystrokeLeaksV3(buildSentinelEncodingsV3(tf.canary), candidates, {
+      return detectFrameKeystrokeLeaksV3(
+        typedFrames.map(tf => ({ encodings: buildSentinelEncodingsV3(tf.canary), typedFrameOrigin: tf.origin })),
+        collector.buildKeystrokeCandidates(),
+        {
           cloakTargetByHost: cnameOutcome.cloakTargetByHost,
-          typedFrameOrigin: tf.origin,
           onUnconfirmedDispatch: () => {
             if (probes.keystrokes.status === "complete") {
               probes.keystrokes = { status: "partial", reason: "typing-dispatch-unconfirmed" };
@@ -1467,15 +1465,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
               probes.keystrokes = { status: "partial", reason: "payload-inspection-incomplete" };
             }
           }
-        });
-        for (const leak of found) {
-          const k = `${leak.domain}|${leak.transport}|${leak.encoding}|${leak.phase}`;
-          if (seen.has(k)) continue;
-          seen.add(k);
-          merged.push(leak);
         }
-      }
-      return merged.sort((a, b) => a.domain.localeCompare(b.domain) || a.transport.localeCompare(b.transport));
+      );
     })();
 
     // Complete consent verification with post-click settled Google Consent Mode signals & CMP cookies
@@ -1634,6 +1625,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     const keystrokes = {
+      countingUnit: "request-or-frame" as const,
       fieldsTyped,
       iframeFieldsTyped,
       shadowDomFieldsTyped,

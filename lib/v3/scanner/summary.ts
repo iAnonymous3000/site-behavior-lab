@@ -25,6 +25,7 @@ import {
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
   hasUnverifiedDocumentV3,
+  haveComparableTypingCountsV3,
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
@@ -470,9 +471,11 @@ export function areArmComparisonFamiliesComparableV3(
   const cookies = complete("cookies");
   const beacons = complete("network") && complete("beacons");
   const fingerprinting = complete("fingerprinting");
-  const keystrokes = complete("network") && complete("keystrokes") && [baseline, variant].every((arm) =>
-    arm.conditions.activeInputProbe && Number.isSafeInteger(arm.keystrokes.fieldsTyped) && arm.keystrokes.fieldsTyped > 0
-  );
+  const keystrokes = complete("network") && complete("keystrokes") &&
+    haveComparableTypingCountsV3(baseline.keystrokes, variant.keystrokes) &&
+    [baseline, variant].every(arm =>
+      arm.conditions.activeInputProbe && Number.isSafeInteger(arm.keystrokes.fieldsTyped) && arm.keystrokes.fieldsTyped > 0
+    );
   return { cookies, beacons, fingerprinting, keystrokes };
 }
 
@@ -880,12 +883,15 @@ export function buildReportHighlightsV3(
     leadArm.probes.keystrokes.status !== "skipped"
   ) {
     const recipients = [...new Set(leadArm.keystrokes.leaks.map((l) => l.cnameTarget ?? l.domain))];
+    const transports = new Set(leadArm.keystrokes.leaks.flatMap(l =>
+      [l.transport, ...(l.additionalMatches ?? []).map(m => m.transport)]
+    ));
     highlights.push({
       id: "typing-test-transmission",
       severity: "critical",
       category: "keystrokes",
       title: `The typing test recorded typed input sent before submission to ${recipients.length} ${plural(recipients.length, "recipient")}`,
-      detail: `A test value typed into a form field appeared in ${[...new Set(leadArm.keystrokes.leaks.map((l) => l.transport))].join(", ")} requests to ${recipients.slice(0, 4).join(", ")} before submission.`
+      detail: `A test value typed into a form field appeared in ${[...transports].join(", ")} requests to ${recipients.slice(0, 4).join(", ")} before submission.`
     });
   }
 

@@ -2139,6 +2139,25 @@ process.exit(0);
   }
 });
 
+test("changing the typing counting rule cannot create an improvement or regression", () => {
+  const options = { domain: "typing.example", thirdPartyDomains: 2, darkPatternScore: 0 };
+  const older = makeFixtureReport({ ...options, reportId: "20261210-e1000000000000000000000000000001", keystrokeLeaks: 2 });
+  const current = makeFixtureReport({ ...options, reportId: "20261210-e1000000000000000000000000000002", keystrokeLeaks: 1 });
+  older.leadArm.keystrokes.leaks[1].encoding = "plain-email";
+  current.leadArm.keystrokes.countingUnit = "request-or-frame";
+  current.leadArm.keystrokes.leaks[0].encoding = "plain-email";
+  const diff = diffScanReportsV3(older, current);
+  assert.equal(diff.comparability.families.keystrokes.status, "insufficient-evidence");
+  assert.ok(!diff.improvements.some(text => text.includes("typing test")));
+  assert.ok(!diffScanReportsV3(current, older).regressions.some(r => r.kind === "new-keystroke-leak"));
+  assert.equal(evaluateFailOnRulesV3(current, diff, ["keystrokes"])[0]?.kind, "policy-violation");
+
+  const clean = makeFixtureReport({ ...options, reportId: "20261210-e1000000000000000000000000000003", keystrokeLeaks: 0 });
+  assert.ok(diffScanReportsV3(clean, current).regressions.some(r => r.kind === "new-keystroke-leak"));
+  older.leadArm.keystrokes.countingUnit = "request-or-frame";
+  assert.ok(diffScanReportsV3(older, current).improvements.some(text => text.includes("typing test")));
+});
+
 test("documented V1 typing diff rule compares leak counts while --fail-on keystrokes catches any recipient", () => {
   const baseline = makeFixtureReport({
     reportId: "20261210-f24a0000000000000000000000000001",

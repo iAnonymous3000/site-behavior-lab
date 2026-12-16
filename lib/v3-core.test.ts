@@ -37,6 +37,7 @@ import {
 import {
   buildSentinelEncodingsV3,
   createKeystrokeCanaryV3,
+  detectFrameKeystrokeLeaksV3,
   detectKeystrokeLeaksV3,
   MAX_INSPECTED_CHARS,
   type KeystrokePayloadCandidateV3
@@ -471,6 +472,58 @@ function inspectTyping(payload: Partial<KeystrokePayloadCandidateV3>) {
   };
   return detectKeystrokeLeaksV3(buildSentinelEncodingsV3(typed), [candidate, candidate]);
 }
+
+test("a test email counts once and keeps its full encoding instead of its prefix", () => {
+  const email = typed + "@example.invalid";
+  for (const [payload, encoding] of [
+    [{ body: email }, "plain-email"],
+    [{ url: receiver + "?email=" + encodeURIComponent(email) }, "url-encoded-email"],
+    [{ body: Buffer.from(email).toString("hex") }, "hex-email"],
+    [{ body: Buffer.from(email).toString("base64") }, "base64-email"],
+    [{ body: gzipSync(email) }, "plain-email"],
+    [{ body: email, resourceType: "ping" }, "plain-email"],
+    [{ body: email, isWebSocketFrame: true }, "plain-email"],
+    [{ body: typed }, "plain"]
+  ] as const) {
+    assert.deepEqual(inspectTyping(payload).map(l => [l.encoding, l.additionalMatches]), [[encoding, undefined]]);
+  }
+});
+
+test("one request keeps separate evidence across fields, encodings and frames without counting more sends", () => {
+  const encodings = buildSentinelEncodingsV3(typed);
+  const digest = encodings.find(e => e.encoding === "sha256-email")!.value;
+  const request: KeystrokePayloadCandidateV3 = {
+    domain: "collector.example", registrableDomain: "collector.example", thirdParty: true,
+    url: receiver + "?v=" + other, phase: "active-input",
+    body: JSON.stringify({ email: typed + "@example.invalid", digest })
+  };
+  const frame = { encodings, typedFrameOrigin: "https://shop.example" };
+  const second = { encodings: buildSentinelEncodingsV3(other), typedFrameOrigin: "https://forms.example" };
+  const matches = detectFrameKeystrokeLeaksV3([frame, second], [request]);
+  assert.deepEqual(matches, [{
+    domain: request.domain, registrableDomain: request.registrableDomain, thirdParty: true, phase: "active-input",
+    transport: "http-url", encoding: "plain",
+    additionalMatches: [{ transport: "http-body", encoding: "plain-email" }, { transport: "http-body", encoding: "sha256-email" }]
+  }]);
+  const sameSite = detectFrameKeystrokeLeaksV3([frame, { ...second, typedFrameOrigin: receiver }], [request]);
+  assert.deepEqual(sameSite.map(l => l.transport), ["http-body"]);
+  assert.deepEqual(inspectTyping({ body: typed + "@example.invalid " + typed })[0].additionalMatches,
+    [{ transport: "http-body", encoding: "plain-email" }]);
+});
+
+test("distinct sends to the same host count separately even with identical payloads", () => {
+  const post: KeystrokePayloadCandidateV3 = {
+    domain: "collector.example", registrableDomain: "collector.example", thirdParty: true,
+    url: receiver, phase: "active-input", body: typed + "@example.invalid"
+  };
+  const encodings = buildSentinelEncodingsV3(typed);
+  const frame = { ...post, isWebSocketFrame: true };
+  const found = detectKeystrokeLeaksV3(encodings, [post, post, { ...post }, { ...post, body: typed }, frame, { ...frame }]);
+  assert.deepEqual(found.map(l => [l.transport, l.encoding]), [
+    ["http-body", "plain-email"], ["http-body", "plain-email"], ["http-body", "plain"],
+    ["websocket", "plain-email"], ["websocket", "plain-email"]
+  ]);
+});
 
 test("typing recognizes one layer of full and mixed percent escapes without disclosing values", () => {
   const escapeBytes = (s: string) => Array.from(Buffer.from(s), (b) => "%" + b.toString(16)).join("");

@@ -17,6 +17,7 @@ test("the current detectors recognize the labeled requests and reject their near
   const report = evaluateV3Detectors();
   assert.equal(new Set(report.cases.map((row) => row.id)).size, 51);
   assert.equal(report.cases.length, 51);
+  assert.deepEqual(report.cases.find(row => row.id === "email-form-sent")?.labels, ["http-body:url-encoded-email"]);
   const covered = report.cases.filter((row) => row.group !== "limited");
   assert.deepEqual(covered.filter((row) => row.observed !== row.expected), []);
   for (const row of covered) {

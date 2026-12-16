@@ -15,7 +15,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { brotliDecompressSync, gunzipSync, inflateRawSync, inflateSync } from "node:zlib";
 import { partyKey } from "../../domain-utils";
 import { MAX_TRANSIENT_BODY_CHARS } from "../capture-limits";
-import type { KeystrokeLeakV3, KeystrokeTransportV3, ScanPhaseName } from "../schema";
+import type { KeystrokeLeakV3, KeystrokeMatchV3, KeystrokeTransportV3, ScanPhaseName } from "../schema";
 
 export const MAX_DECOMPRESSED_BODY_BYTES = 1024 * 1024;
 export const MAX_INSPECTED_CHARS = 128_000;
@@ -200,36 +200,63 @@ function readCdpBinaryFrame(body: KeystrokePayloadCandidateV3["body"]): string |
   return bytes.toString("base64") === body ? bytes.toString("latin1") : null;
 }
 
-/**
- * Inspect captured HTTP requests & WebSocket frames for values from the typing test.
- * Flags third-party recipients AND first-party hosts that are CNAME-cloaked to
- * a third-party tracker (`cloakTargetByHost`), while excluding transfers sent only
- * to the registrable domain of the frame where the value was typed.
- */
+type TypingOptions = {
+  cloakTargetByHost?: ReadonlyMap<string, string>;
+  onIncompleteActivePayload?: () => void;
+  onUnconfirmedDispatch?: () => void;
+};
+
+type TypingFrame = {
+  encodings: readonly SentinelEncodingV3[];
+  typedFrameOrigin?: string;
+};
+
+// The bare canary is also a prefix of the test email, including in some
+// encoded forms. Keep the bare label only if it also occurs independently.
+function literalMatches(raw: string, lower: string, encodings: readonly SentinelEncodingV3[]): string[] {
+  const matches = encodings.filter(e => e.value && (e.caseSensitive ? raw.includes(e.value) : lower.includes(e.value.toLowerCase())));
+  return matches.filter(e => {
+    const extensions = matches
+      .filter(other => other.value.length > e.value.length && other.value.startsWith(e.value))
+      .map(other => other.caseSensitive ? other.value : other.value.toLowerCase());
+    if (extensions.length === 0) return true;
+    const text = e.caseSensitive ? raw : lower;
+    const value = e.caseSensitive ? e.value : e.value.toLowerCase();
+    for (let i = text.indexOf(value); i !== -1; i = text.indexOf(value, i + value.length)) {
+      if (!extensions.some(ext => text.startsWith(ext, i))) return true;
+    }
+    return false;
+  }).map(e => e.encoding);
+}
+
 export function detectKeystrokeLeaksV3(
   encodings: readonly SentinelEncodingV3[],
   candidates: readonly KeystrokePayloadCandidateV3[],
-  options?: {
-    cloakTargetByHost?: ReadonlyMap<string, string>;
-    typedFrameOrigin?: string;
-    onIncompleteActivePayload?: () => void;
-    onUnconfirmedDispatch?: () => void;
-  }
+  options?: TypingOptions & { typedFrameOrigin?: string }
+): KeystrokeLeakV3[] {
+  return detectFrameKeystrokeLeaksV3([{ encodings, typedFrameOrigin: options?.typedFrameOrigin }], candidates, options);
+}
+
+/** Each captured request hop or sent frame is one transmission, even when
+ * it carries several encodings or values from more than one form frame. */
+export function detectFrameKeystrokeLeaksV3(
+  frames: readonly TypingFrame[],
+  candidates: readonly KeystrokePayloadCandidateV3[],
+  options?: TypingOptions
 ): KeystrokeLeakV3[] {
   const leaks: KeystrokeLeakV3[] = [];
-  const seen = new Set<string>();
-  const cloakMap = options?.cloakTargetByHost;
-  const typedFrameOrigin = options?.typedFrameOrigin;
-  const matchEncoded = encodedCanaryMatcher(encodings);
+  const matchers = frames.map(frame => ({ ...frame, matchEncoded: encodedCanaryMatcher(frame.encodings) }));
 
-  for (const candidate of candidates) {
+  // CDP supplies a distinct object for each send, including identical retries.
+  for (const candidate of new Set(candidates)) {
     const domain = candidate.domain.toLowerCase();
-    const cnameTarget = cloakMap?.get(domain);
-    if (!cnameTarget && typedFrameOrigin && isSameFrameSite(candidate.url, typedFrameOrigin)) {
-      continue;
-    }
+    const cnameTarget = options?.cloakTargetByHost?.get(domain);
     const effectivelyThirdParty = candidate.thirdParty || Boolean(cnameTarget);
     if (!effectivelyThirdParty) continue;
+    const eligible = cnameTarget ? matchers : matchers.filter(frame =>
+      !frame.typedFrameOrigin || !isSameFrameSite(candidate.url, frame.typedFrameOrigin)
+    );
+    if (eligible.length === 0) continue;
 
     // Check coverage only after applying the very same recipient filters as
     // for positive observations. Never repeat decoding just to check limits.
@@ -271,37 +298,37 @@ export function detectKeystrokeLeaksV3(
     }
 
     if (incomplete && candidate.phase === "active-input") options?.onIncompleteActivePayload?.();
+    const matches: KeystrokeMatchV3[] = [];
     for (const { transport, raw } of surfaces) {
       const lower = raw.toLowerCase();
-      const matches: string[] = [];
-      for (const enc of encodings) {
-        const haystack = enc.caseSensitive ? raw : lower;
-        const needle = enc.caseSensitive ? enc.value : enc.value.toLowerCase();
-        if (haystack.includes(needle)) matches.push(enc.encoding);
-      }
-      if (matches.length === 0) {
-        const encoding = matchEncoded?.(raw, candidate.body?.length);
-        if (encoding) matches.push(encoding);
-      }
-      if (matches.length && candidate.dispatchUnconfirmed) {
-        options?.onUnconfirmedDispatch?.();
-        continue;
-      }
-      for (const encoding of matches) {
-        const key = `${domain}|${transport}|${encoding}|${candidate.phase}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        leaks.push({
-          domain,
-          registrableDomain: candidate.registrableDomain.toLowerCase(),
-          thirdParty: candidate.thirdParty,
-          ...(cnameTarget ? { cnameTarget } : {}),
-          transport,
-          encoding,
-          phase: candidate.phase
-        });
+      for (const { encodings, matchEncoded } of eligible) {
+        const labels = literalMatches(raw, lower, encodings);
+        if (labels.length === 0) {
+          const encoding = matchEncoded?.(raw, candidate.body?.length);
+          if (encoding) labels.push(encoding);
+        }
+        for (const encoding of labels) {
+          if (!matches.some(m => m.transport === transport && m.encoding === encoding)) {
+            matches.push({ transport, encoding });
+          }
+        }
       }
     }
+    if (!matches.length) continue;
+    if (candidate.dispatchUnconfirmed) {
+      options?.onUnconfirmedDispatch?.();
+      continue;
+    }
+    const [first, ...additionalMatches] = matches;
+    leaks.push({
+      domain,
+      registrableDomain: candidate.registrableDomain.toLowerCase(),
+      thirdParty: candidate.thirdParty,
+      ...(cnameTarget ? { cnameTarget } : {}),
+      ...first,
+      ...(additionalMatches.length ? { additionalMatches } : {}),
+      phase: candidate.phase
+    });
   }
 
   return leaks.sort((a, b) => a.domain.localeCompare(b.domain) || a.transport.localeCompare(b.transport));
