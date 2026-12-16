@@ -557,6 +557,7 @@ jobs:
           set -euo pipefail
           npm run test:v3:detectors
           npm run test:v3:repeatability
+          npm run test:v3:fieldwork
 
       - name: Build
         run: npm run build
