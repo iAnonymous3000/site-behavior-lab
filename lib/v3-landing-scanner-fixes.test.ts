@@ -18,7 +18,7 @@ import { decideTypingTestCoverageV3, tallyTypingFrameOutcomeV3 } from "./v3/scan
 import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { reportToSarifV3 } from "./v3/cli/sarif";
-import { buildReportHighlightsV3 } from "./v3/scanner/summary";
+import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
 import { buildPhaseTimelineV3 } from "./v3/dev-mode";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import {
@@ -783,6 +783,14 @@ const CONSENT_AND_TYPING_NOTICE =
 const CONSENT_AND_TYPING_DIFF_REASON =
   "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose consent verification and typing test rules have since changed.";
 
+function passiveVisit(report: ScanReportV3): ScanReportV3 {
+  // A historical active choice cannot establish that its control was activated.
+  // Use passive visits to isolate the individual detector version boundaries.
+  report.leadArm.conditions.consentMode = "observe";
+  report.leadArm.consent = makeSyntheticReportV3().leadArm.consent;
+  return report;
+}
+
 test("sbl-v3.1.0 reports withhold consent verification and the typing test", () => {
 
   const stored = makeConsentRulesReportV3("sbl-v3.1.0", "20261204-d8000000000000000000000000000001");
@@ -842,7 +850,7 @@ test("a diff of two sbl-v3.1.0 visits withholds the consent and typing test fami
   previous.scannedAt = "2026-12-01T01:00:00.000Z";
   const current = makeConsentRulesReportV3("sbl-v3.1.0", "20261204-d8000000000000000000000000000005");
   current.scannedAt = "2026-12-01T02:00:00.000Z";
-  const diff = diffScanReportsV3(previous, current);
+  const diff = diffScanReportsV3(passiveVisit(previous), passiveVisit(current));
   assert.equal(diff.comparability.families.consent.status, "insufficient-evidence");
   assert.deepEqual(diff.comparability.families.consent.reasons, [CONSENT_AND_TYPING_DIFF_REASON]);
   assert.deepEqual(diff.comparability.families.keystrokes.reasons, [CONSENT_AND_TYPING_DIFF_REASON]);
@@ -924,12 +932,12 @@ function makeTypingRulesReportV3(scannerVersion: string, reportId: string): Scan
     { ...template, id: 1, phase: "passive-load", shields: { ...template.shields, blocked: false } },
     { ...template, id: 2, phase: "active-input", shields: { ...template.shields, blocked: false } }
   ];
+  report.leadArm.summary = buildArmSummaryV3(report.leadArm);
   report.highlights = buildReportHighlightsV3(report.leadArm, report.canonicalDomain);
   return report;
 }
 
-test("sbl-v3.6.0 preserves older results and separates measurements across the scroll and proxy changes", () => {
-  assert.equal(SCANNER_V3_VERSION, "sbl-v3.6.0");
+test("the current scanner preserves older results and separates measurements across the scroll and proxy changes", () => {
   const older = makeTypingRulesReportV3("sbl-v3.4.0", "20261204-da0000000000000000000000000000a1");
   const current = makeTypingRulesReportV3(SCANNER_V3_VERSION, "20261204-da0000000000000000000000000000a2");
   const previous = toPublicScanReportV3(older);
@@ -1116,7 +1124,7 @@ test("a diff with a visit from before sbl-v3.2.0 withholds the typing test and c
     current.scannedAt = "2026-12-01T02:00:00.000Z";
     current.leadArm.keystrokes.leaks.push({ ...current.leadArm.keystrokes.leaks[0], domain: "leak2.tracker.example" });
     current.leadArm.summary.keystrokeLeaksCount = 2;
-    const diff = diffScanReportsV3(previous, current);
+    const diff = diffScanReportsV3(passiveVisit(previous), passiveVisit(current));
     const label = `${prevVersion} to ${currVersion}`;
     for (const family of ["keystrokes", "consent"] as const) {
       assert.equal(diff.comparability.families[family].status, "insufficient-evidence", `${family}, ${label}`);
@@ -1132,7 +1140,7 @@ test("a diff with a visit from before sbl-v3.2.0 withholds the typing test and c
 
   // Control: a pair before sbl-v3.1.0 keeps the reason that names all three rules.
   const old = makeTypingRulesReportV3("sbl-v3.0.0", "20261204-d9000000000000000000000000000006");
-  const oldDiff = diffScanReportsV3(old, makeTypingRulesReportV3("sbl-v3.0.0", "20261204-d9000000000000000000000000000007"));
+  const oldDiff = diffScanReportsV3(passiveVisit(old), passiveVisit(makeTypingRulesReportV3("sbl-v3.0.0", "20261204-d9000000000000000000000000000007")));
   assert.deepEqual(oldDiff.comparability.families.keystrokes.reasons, [
     "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose typing test, fingerprinting and consent rules have since changed."
   ]);
@@ -1141,6 +1149,17 @@ test("a diff with a visit from before sbl-v3.2.0 withholds the typing test and c
   const b = makeTypingRulesReportV3(SCANNER_V3_VERSION, "20261204-d9000000000000000000000000000009");
   b.leadArm.keystrokes.leaks.push({ ...b.leadArm.keystrokes.leaks[0], domain: "leak2.tracker.example" });
   b.leadArm.summary.keystrokeLeaksCount = 2;
+  // The original consent fixture deliberately contradicts the reject action.
+  // Even a real typing difference cannot be attributed across those visits.
+  const unverified = diffScanReportsV3(a, b);
+  assert.equal(unverified.comparability.families.keystrokes.status, "insufficient-evidence");
+  assert.deepEqual(unverified.regressions, []);
+  for (const report of [a, b]) {
+    const { verification } = report.leadArm.consent;
+    verification.tcf.state = "denied";
+    verification.cmpCookies[0].state = "denied";
+    verification.consistency = "verified";
+  }
   const currentDiff = diffScanReportsV3(a, b);
   assert.equal(currentDiff.comparability.families.keystrokes.status, "comparable");
   assert.equal(currentDiff.regressions.some((r) => r.kind === "new-keystroke-leak"), true);

@@ -9,6 +9,10 @@ API, and a release tag never declares one.
 
 ### Added
 
+- The CLI and GitHub Action can check every requested visit with
+  `--scope all` and `scope: all`. The default is the lead visit. SARIF
+  identifies the visit behind each finding in all-visit mode and reports
+  checks that could not be decided. Baseline rules compare the lead pair.
 - The [health CLI](docs/production-health-monitor.md) shows gaps between
   scheduled checks even after delivery resumes.
 - CI records [installed package versions and copyright file hashes](docs/supply-chain-assurance.md#exact-container-os-package-inventory)
@@ -56,6 +60,13 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.7.0` uses one cutoff for the request log, typing
+  findings, beacons and WebSocket observations. A later response during
+  alias resolution cannot change just the typing result.
+- Saved-report comparisons check the measured destination, requested GPC
+  signal, consent action and coverage before reporting changes. The
+  reader and verifier check visit totals against retained observations
+  under the applicable counting rules.
 - Scanner `sbl-v3.6.0` checks final pages and interaction settings before
   comparing visits. GPC comparisons use both navigation headers and a page
   reading. Consent comparisons require an observed click and consistent

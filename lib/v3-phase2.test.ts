@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { makeRecordedVisitV3 } from "./v3-test-fixtures";
 import { formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli/index";
 import {
@@ -40,6 +41,7 @@ import {
   verifyWorkerDispatchSignatureV3
 } from "./v3/runtime/worker-dispatch";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
+import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import {
   DERIVED_COUNTS_VERSION_V3,
   type CorpusOverviewStatsV3,
@@ -84,7 +86,6 @@ function makeReport(overrides: {
   scannedAt: string;
   egressRegion?: string;
   thirdPartyDomains?: number;
-  trackingRequests?: number;
   darkPatternScore?: number;
   keystrokeLeaks?: number;
   cnameCloaks?: number;
@@ -97,7 +98,6 @@ function makeReport(overrides: {
 }): ScanReportV3 {
   const domain = overrides.canonicalDomain;
   const thirdPartyDomains = overrides.thirdPartyDomains ?? 8;
-  const trackingRequests = overrides.trackingRequests ?? 14;
   const darkPatternScore = overrides.darkPatternScore ?? 10;
   const keystrokeCount = overrides.keystrokeLeaks ?? 0;
   const cnameCount = overrides.cnameCloaks ?? 0;
@@ -143,7 +143,7 @@ function makeReport(overrides: {
       timezone: "America/New_York",
       acquisition: "live-api"
     },
-    leadArm: {
+    leadArm: makeRecordedVisitV3(domain, thirdPartyDomains, topEntities, {
       armId: "baseline",
       label: "Baseline visit",
       conditions: {
@@ -176,11 +176,8 @@ function makeReport(overrides: {
         consent: { status: "complete" },
         policy: { status: "complete" }
       },
-      network: [],
       websockets: [],
       serviceWorkers: [],
-      cookies: [],
-      storage: [],
       beacons: [
         {
           platform: "Google Analytics 4",
@@ -266,32 +263,8 @@ function makeReport(overrides: {
         claims: [{ kind: "honors-gpc", quote: "We honor Global Privacy Control signals." }],
         mentionedEntities: ["Google Analytics"],
         unmentionedEntities: overrides.unmentionedEntities ?? []
-      },
-      summary: {
-        totalRequests: 24,
-        thirdPartyRequests: 14,
-        thirdPartyDomains,
-        trackingRequests,
-        shieldsMatchedRequests: 12,
-        shieldsBlockedStandard: 9,
-        shieldsBlockedAggressive: 12,
-        distinctEntities: topEntities.length,
-        distinctParentOrgs: new Set(topEntities.map((e) => e.parentOrg)).size,
-        cookiesTotal: 6,
-        thirdPartyCookies: 2,
-        longLivedCookies: 3,
-        partitionedCookies: 1,
-        storageKeysTotal: 5,
-        websocketsTotal: 0,
-        serviceWorkersTotal: 0,
-        beaconPlatforms: 1,
-        serverSideTaggingEndpoints: sgtm ? 1 : 0,
-        cnameCloaksCount: cnameCount,
-        fingerprintKindsCount: fpKinds.length,
-        keystrokeLeaksCount: keystrokeCount,
-        topEntities
       }
-    },
+    }),
     comparisonArms: [],
     comparisons: [],
     highlights: [
@@ -2472,6 +2445,11 @@ test("read-only seed blob store serves manifest-verified files and refuses diges
   }
 });
 
+function setOnlyRequest(report: ScanReportV3, request: ScanReportV3["leadArm"]["network"][number]) {
+  report.leadArm.network = [request];
+  report.leadArm.summary = buildArmSummaryV3({ ...report.leadArm, firstPartyDomain: report.canonicalDomain });
+}
+
 test("hydrateV3SeedCorpus refreshes stale corpus primary JSON, digest, and PDF cache idempotently while keeping same-ID non-corpus rows", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-seed-upgrade-"));
   const seedDir = path.join(dir, "seed");
@@ -2485,7 +2463,7 @@ test("hydrateV3SeedCorpus refreshes stale corpus primary JSON, digest, and PDF c
     canonicalDomain: "upgrade-corpus.example",
     scannedAt: "2026-12-04T15:00:00.000Z"
   });
-  corpusReportOld.leadArm.network.push({
+  setOnlyRequest(corpusReportOld, {
     id: 1,
     phase: "passive-load",
     url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
@@ -2653,7 +2631,7 @@ test("interrupted transactionless (D1) seed refresh recovers complete entity and
     canonicalDomain: "d1-retry.example",
     scannedAt: "2026-12-04T15:00:00.000Z"
   });
-  rawReport.leadArm.network.push({
+  setOnlyRequest(rawReport, {
     id: 1,
     phase: "passive-load",
     url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
@@ -2805,7 +2783,7 @@ test("two overlapping transactionless (D1) writers cannot publish partial result
     canonicalDomain: "d1-overlap.example",
     scannedAt: "2026-12-04T15:00:00.000Z"
   });
-  rawReport.leadArm.network.push({
+  setOnlyRequest(rawReport, {
     id: 1,
     phase: "passive-load",
     url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
@@ -2998,7 +2976,7 @@ test("hydrateV3SeedCorpus updates an already-expired corpus row in place without
     canonicalDomain: "expired-corpus.example",
     scannedAt: "2026-12-04T15:00:00.000Z"
   });
-  oldReport.leadArm.network.push({
+  setOnlyRequest(oldReport, {
     id: 1,
     phase: "passive-load",
     url: `https://fonts.gstatic.com/s/roboto/v48/${token}.woff2`,
@@ -3141,7 +3119,7 @@ test("loadServableReportV3 serves the verified corrected seed when primary-store
     canonicalDomain: "primary-fail.example",
     scannedAt: "2026-12-04T15:00:00.000Z"
   });
-  corpusOld.leadArm.network.push({
+  setOnlyRequest(corpusOld, {
     id: 1,
     phase: "passive-load",
     url: `https://tracker.example/activityi;dc_pre=${token}`,
@@ -4258,6 +4236,9 @@ test("S3 R2 blob store round-trips valid reports up to 32 MiB (27.8 MB) and save
     makeLargeArm("consent-reject", 1_450)
   ];
 
+  for (const arm of [largeReport.leadArm, ...largeReport.comparisonArms]) {
+    arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: largeReport.canonicalDomain });
+  }
   await saveReportV3(s3Store, largeReport);
   const storedKey = reportBlobKeyV3(largeReport.reportId);
   const storedBytes = objects.get(storedKey)?.byteLength ?? 0;
@@ -4270,7 +4251,7 @@ test("S3 R2 blob store round-trips valid reports up to 32 MiB (27.8 MB) and save
   // Reports exceeding 32 MiB must fail closed at save time rather than creating unreadable links.
   const hugeReport = structuredClone(largeReport);
   hugeReport.reportId = "20261210-b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
-  hugeReport.comparisonArms.push(makeLargeArm("extra-arm-1", 1_450), makeLargeArm("extra-arm-2", 1_450));
+  hugeReport.comparisonArms.push(...["extra-arm-1", "extra-arm-2"].map(armId => ({ ...largeReport.leadArm, armId })));
   await assert.rejects(() => saveReportV3(s3Store, hugeReport), /larger than/);
   assert.equal(objects.has(reportBlobKeyV3(hugeReport.reportId)), false);
 });
@@ -5221,16 +5202,17 @@ test("F20: two writers sharing transactionless D1 preserve newer corrected bytes
   await mkdir(path.join(newSeedDir, "reports"), { recursive: true });
 
   const sharedId = "20261205-55555555555555555555555555555555";
-  const baseV0 = makeReport({
+  const visit = {
     reportId: sharedId,
     canonicalDomain: "same-id.example",
     scannedAt: "2026-12-05T10:00:00.000Z"
+  };
+  const baseV0 = makeReport(visit);
+  const oldRevision = makeReport({
+    ...visit,
+    topEntities: [{ entity: "OldTracker", parentOrg: "OldCorp", category: "advertising", requests: 2, domains: 1 }]
   });
-  const oldRevision = structuredClone(baseV0);
   oldRevision.finalUrl = "https://same-id.example/old-revision";
-  oldRevision.leadArm.summary.topEntities = [
-    { entity: "OldTracker", parentOrg: "OldCorp", category: "advertising", requests: 2, domains: 1 }
-  ];
   oldRevision.leadArm.beacons = [
     {
       platform: "OldBeacon",
@@ -5249,11 +5231,11 @@ test("F20: two writers sharing transactionless D1 preserve newer corrected bytes
     }
   ];
 
-  const newRevision = structuredClone(baseV0);
+  const newRevision = makeReport({
+    ...visit,
+    topEntities: [{ entity: "CorrectedTracker", parentOrg: "CorrectedCorp", category: "analytics", requests: 5, domains: 2 }]
+  });
   newRevision.finalUrl = "https://same-id.example/corrected-revision";
-  newRevision.leadArm.summary.topEntities = [
-    { entity: "CorrectedTracker", parentOrg: "CorrectedCorp", category: "analytics", requests: 5, domains: 2 }
-  ];
   newRevision.leadArm.beacons = [
     {
       platform: "Google Analytics 4",
@@ -5559,15 +5541,15 @@ test("F20: paused D1 retirement resuming after a newer generation reintroduces t
     })
   );
 
-  const v1Base = makeReport({
+  const visit = {
     reportId: reintroId,
     canonicalDomain: "reintroduced.example",
     scannedAt: "2026-11-20T10:00:00.000Z"
+  };
+  const v1Base = makeReport({
+    ...visit,
+    topEntities: [{ entity: "OldTrackerV1", parentOrg: "OldCorpV1", category: "advertising", requests: 2, domains: 1 }]
   });
-  v1Base.leadArm.network = [];
-  v1Base.leadArm.summary.topEntities = [
-    { entity: "OldTrackerV1", parentOrg: "OldCorpV1", category: "advertising", requests: 2, domains: 1 }
-  ];
   v1Base.leadArm.beacons = [
     {
       platform: "OldBeaconV1",
@@ -5587,11 +5569,11 @@ test("F20: paused D1 retirement resuming after a newer generation reintroduces t
   ];
   const v1Seed = serializePublicSeedReportV3(v1Base);
 
-  const v3Base = structuredClone(v1Base);
+  const v3Base = makeReport({
+    ...visit,
+    topEntities: [{ entity: "ReintroducedTrackerV3", parentOrg: "ReintroducedCorp", category: "analytics", requests: 6, domains: 2 }]
+  });
   v3Base.finalUrl = "https://reintroduced.example/v3";
-  v3Base.leadArm.summary.topEntities = [
-    { entity: "ReintroducedTrackerV3", parentOrg: "ReintroducedCorp", category: "analytics", requests: 6, domains: 2 }
-  ];
   v3Base.leadArm.beacons = [
     {
       platform: "Google Analytics 4",
@@ -5924,6 +5906,7 @@ test("F03: retained pre-upgrade rows keep domain placeholders searchable as enti
         topEntities
       });
       seed.provenance.scannerVersion = "sbl-v3.3.0";
+      seed.leadArm.network = []; // The historical index had only the per-entity summaries.
       seed.leadArm.summary.distinctParentOrgs = i < 13 ? 1 : 0;
       if (i >= 10) seed.leadArm.probes.cname = { status: "partial", reason: "worker-requests-unobserved" };
       await opened.store.indexReport(seed, { r2Key: reportBlobKeyV3(seed.reportId), visibility: "corpus" });

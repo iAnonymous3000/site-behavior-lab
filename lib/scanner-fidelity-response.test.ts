@@ -341,6 +341,10 @@ test("omitted redirect payloads can limit typing without truncating network capt
 test("schema-valid contradictions in either arm or the public projection fail the smoke", async () => {
   const report = fixture("shields");
   report.comparisonArms[0].summary.totalRequests++;
+  await assert.rejects(evaluate(report, { mode: "shields" }), /comparisonArms\[0\]\.summary\.totalRequests/);
+  report.comparisonArms[0].summary.totalRequests--;
+  // A catalog-dependent count still needs the independent fidelity check.
+  report.comparisonArms[0].summary.distinctEntities++;
   report.comparisonArms[0].conditions.device = "mobile";
   report.leadArm.keystrokes.fieldsTyped = 0;
   report.leadArm.probes.storage.omittedCount = 2;

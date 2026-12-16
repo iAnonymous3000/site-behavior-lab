@@ -268,7 +268,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             events a script would see, and then leaves the field. An email field receives the value as an address at{" "}
             <code>example.invalid</code>. Password fields, search boxes, and autocomplete widgets are skipped, and
             the scanner submits no form. When at least one field accepted the value, the scanner then waits 1.2
-            seconds.
+            seconds. From <code>sbl-v3.7.0</code>, the request log, beacons, WebSocket messages and typing
+            findings share one cutoff. Traffic that arrives later, while the scanner checks tracking aliases,
+            falls outside the visit.
           </li>
           <li>
             <strong>Policy check.</strong> On the lead visit only, and unless the scan turned this step off, the
@@ -470,6 +472,11 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           The visit window runs from the start of the page load through the typing phase. It excludes the
           separate policy read.
           Missing evidence can prevent a specific metric, such as the cookie difference, from being shown.
+        </p>
+        <p>
+          When comparing two saved reports, the scanner checks the evidence for the requested settings in
+          both lead visits. It withholds changes across scanner versions. To compare staging and production,
+          target each environment directly and use the same final path.
         </p>
         <p>
           Even matching addresses can serve different content. Timing, experiments, rate limits or

@@ -14,7 +14,8 @@ import { normalizeUrl } from "../../url-safety";
 import { distinctV3ComparisonAxes, type RequestableComparisonAxisV3 } from "../comparison-limits";
 import { toPublicScanReportV3 } from "../public-report";
 import { assertNoUnredactedSecretsV3, redactScanReportV3, redactUrlV3 } from "../redaction";
-import { validateScanReportV3, type ScanRegionIdV3, type ScanReportV3 } from "../schema";
+import type { ScanRegionIdV3, ScanReportV3 } from "../schema";
+import { validateReportEvidenceV3 } from "../summary-evidence";
 import type { ScanRequestV3 } from "../scanner";
 
 export type { ScanRegionIdV3 };
@@ -180,13 +181,13 @@ export async function dispatchScanV3(
     }
     const rawReport = (await resp.json()) as ScanReportV3;
     const initiallyRedacted = redactScanReportV3(rawReport);
-    const initialIssues = validateScanReportV3(initiallyRedacted);
+    const initialIssues = validateReportEvidenceV3(initiallyRedacted);
     if (initialIssues.length > 0) {
       throw new Error(`Regional worker (${upstream.region}) returned invalid ScanReportV3: ${initialIssues.join("; ")}`);
     }
     const redacted = redactScanReportV3(toPublicScanReportV3(initiallyRedacted));
     assertNoUnredactedSecretsV3(redacted);
-    const issues = validateScanReportV3(redacted);
+    const issues = validateReportEvidenceV3(redacted);
     if (issues.length > 0) {
       throw new Error(`Regional worker (${upstream.region}) returned invalid ScanReportV3: ${issues.join("; ")}`);
     }

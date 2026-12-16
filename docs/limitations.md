@@ -113,6 +113,10 @@ distinguishes a failed load from a measurement that did not run.
   relevant outgoing message during typing could only be partly inspected,
   the result is partial. Known matches remain visible. An HTTP body the
   scanner could not fully capture can also make beacon coverage partial.
+  Starting with `sbl-v3.7.0`, requests, typing evidence, WebSocket messages
+  and beacons share one cutoff before DNS enrichment. A later response
+  cannot confirm a dispatch that was uncertain at that cutoff. Comparisons
+  across scanner versions are withheld.
 - **Comparisons.** A visit window runs from initial load through the typing
   phase, excluding separate policy retrieval. The windows can differ.
   We require matching recorded final origins and paths, devices, scroll

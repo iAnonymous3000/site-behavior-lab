@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { evaluateFailOnRulesV3, verifyReportV3Json } from "./v3/cli/formatters";
+import { redactScanReportV3, reportV3Digest } from "./v3/redaction";
+import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
+import { SCANNER_V3_VERSION } from "./v3/scanner/version";
+import { loadReportV3, saveReportV3, type BlobStoreV3 } from "./v3/storage/blob-store";
+import { validateReportEvidenceV3 } from "./v3/summary-evidence";
+
+test("identical request rows cannot support a new five-domain spike even with a matching file digest", () => {
+  const before = redactScanReportV3(makeSyntheticReportV3());
+  const after = structuredClone(before);
+  after.reportId = "20261216-1122334455667788";
+  assert.equal(verifyReportV3Json(JSON.stringify(after)).ok, true);
+  for (const key of ["totalRequests", "thirdPartyRequests", "thirdPartyDomains"] as const) {
+    after.leadArm.summary[key] += 5;
+  }
+  const check = verifyReportV3Json(JSON.stringify(after), { expectedSha256: reportV3Digest(after) });
+  assert.equal(check.digestMatched, true);
+  assert.equal(check.ok, false);
+  assert.match(check.issues.join(", "), /leadArm\.summary\.thirdPartyDomains/);
+  assert.match(validateReportEvidenceV3(after, "reader")[0], /request total for the lead visit .*summary says 7, but the evidence supports 2/);
+  for (const [a, b] of [[before, after], [after, before]]) {
+    const diff = diffScanReportsV3(a, b);
+    assert.equal(diff.comparability.families.network.status, "insufficient-evidence");
+    assert.equal(diff.metrics.thirdPartyDomainsDelta, 0);
+    assert.deepEqual(diff.regressions, []);
+    assert.deepEqual(diff.improvements, []);
+  }
+  for (const threshold of [2, 50]) {
+    const rules = evaluateFailOnRulesV3(after, null, [`third-parties>${threshold}`]);
+    assert.deepEqual(rules.map(r => r.kind), ["insufficient-evidence"]);
+  }
+});
+
+test("each modern visit must support its own counts, even without a comparison row", () => {
+  const report = makeSyntheticReportV3({ comparisonArms: [makeSyntheticArmV3({ armId: "second" })] });
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+  for (const field of [
+    "totalRequests", "thirdPartyRequests", "thirdPartyDomains", "shieldsMatchedRequests",
+    "shieldsBlockedStandard", "shieldsBlockedAggressive", "cookiesTotal", "thirdPartyCookies",
+    "longLivedCookies", "partitionedCookies", "storageKeysTotal", "websocketsTotal",
+    "serviceWorkersTotal", "beaconPlatforms", "fingerprintKindsCount", "keystrokeLeaksCount"
+  ] as const) {
+    const copy = structuredClone(report);
+    copy.comparisonArms[0].summary[field]++;
+    const errors = validateReportEvidenceV3(copy);
+    assert.equal(errors.length, 1, field);
+    assert.ok(errors[0].startsWith(`comparisonArms[0].summary.${field}`), errors[0]);
+  }
+  report.leadArm.network = [];
+  assert.ok(validateReportEvidenceV3(report).some(issue => issue.startsWith("leadArm.summary.totalRequests")));
+  report.provenance.scannerVersion = "sbl-v3.3.0";
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+});
+
+test("a comparison landing on another site uses that visit's first party for redirect counts", () => {
+  const arm = makeSyntheticArmV3({ armId: "second", finalUrl: "https://other.example/" });
+  const document = arm.network[0];
+  document.domain = document.registrableDomain = "other.example";
+  document.url = arm.finalUrl;
+  document.redirectChain = ["https://www.other.example/about"];
+  assert.deepEqual(validateReportEvidenceV3(makeSyntheticReportV3({ comparisonArms: [arm] })), []);
+  document.redirectChain = ["https://shop.example/about"];
+  const errors = validateReportEvidenceV3(makeSyntheticReportV3({ comparisonArms: [arm] }));
+  assert.ok(errors.some(issue => issue.startsWith("comparisonArms[0].summary.thirdPartyDomains")));
+});
+
+test("persistence and readback reject a contradictory modern report without rewriting it", async () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.summary.totalRequests++;
+  const original = JSON.stringify(report);
+  const store: BlobStoreV3 = {
+    getJson: async () => original,
+    putJson: async () => assert.fail("unexpected write"),
+    putBinary: async () => assert.fail("unexpected write"),
+    getBinary: async () => null,
+    delete: async () => assert.fail("unexpected delete")
+  };
+  await assert.rejects(saveReportV3(store, report), /leadArm\.summary\.totalRequests/);
+  await assert.rejects(loadReportV3(store, report.reportId), /leadArm\.summary\.totalRequests/);
+  assert.equal(JSON.stringify(report), original);
+});
+
+test("the shared capture cutoff starts a new measurement version", () => {
+  assert.equal(SCANNER_V3_VERSION, "sbl-v3.7.0");
+  const older = makeSyntheticReportV3();
+  older.provenance.scannerVersion = "sbl-v3.6.0";
+  const current = makeSyntheticReportV3({ reportId: "20261216-1122334455667788" });
+  const diff = diffScanReportsV3(older, current);
+  assert.equal(diff.comparability.status, "insufficient-evidence");
+  assert.deepEqual(diff.regressions, []);
+  assert.deepEqual(diff.improvements, []);
+});

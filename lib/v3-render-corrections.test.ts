@@ -93,8 +93,9 @@ test("scanner version bumped past sbl-v3.0.0 and watch-diff marks mismatched sca
       }
     }
   ];
-  current.leadArm.summary.thirdPartyDomains = 2;
-  current.leadArm.summary.thirdPartyRequests = 2;
+  current.leadArm.summary = buildArmSummaryV3({ ...current.leadArm, firstPartyDomain: current.canonicalDomain });
+  assert.equal(current.leadArm.summary.thirdPartyDomains, 2);
+  assert.equal(current.leadArm.summary.thirdPartyRequests, 2);
 
   const versionDiff = diffScanReportsV3(previous, current);
   assert.equal(versionDiff.comparability.status, "insufficient-evidence");
@@ -648,6 +649,7 @@ test("upgrading an affected corpus report updates public JSON, canonical index d
       initiator: { type: "other" }
     }
   );
+  oldReport.leadArm.summary = buildArmSummaryV3({ ...oldReport.leadArm, firstPartyDomain: oldReport.canonicalDomain });
   const { report: correctedReport, serialized: correctedRaw } = serializePublicSeedReportV3(oldReport);
   const canonicalDigest = reportV3Digest(correctedReport);
 
@@ -1247,6 +1249,7 @@ test("shared CNAME tracking rule with exact www exclusion applies across summary
     canonicalDomain: "shop.example",
     finalUrl: "https://www.shop.example/"
   });
+  prevClean.leadArm.finalUrl = prevClean.finalUrl;
   const diffNonTracking = diffScanReportsV3(prevClean, nonTrackingOnly);
   assert.equal(diffNonTracking.metrics.cnameCloaksDelta, 0);
   assert.equal(diffNonTracking.regressions.some((r) => r.kind === "new-cname-cloak"), false);
@@ -2082,8 +2085,9 @@ test("digest mismatches scope comparability to list-based or entity-based famili
       }
     }
   ];
-  next.leadArm.summary.thirdPartyDomains = 2;
-  next.leadArm.summary.thirdPartyRequests = 2;
+  next.leadArm.summary = buildArmSummaryV3({ ...next.leadArm, firstPartyDomain: next.canonicalDomain });
+  assert.equal(next.leadArm.summary.thirdPartyDomains, 2);
+  assert.equal(next.leadArm.summary.thirdPartyRequests, 2);
 
   // 1. Scanner version mismatch makes the whole pair not comparable and hides the table and entity list in diff Markdown.
   const versionDiff = diffScanReportsV3(
@@ -2915,7 +2919,12 @@ test("requests tab, probe coverage lists, watch-diff reasons, and family labels 
   curr.provenance.buildCommit = "bbb444555666";
   curr.provenance.engineVersions.filterListsDigest = "lists-digest-new";
   curr.leadArm.conditions.scrollCheck = false;
+  const mismatched = diffScanReportsV3(prev, curr);
+  assert.match(mismatched.comparability.reasons.join(" "), /scroll settings differed/);
+  assert.doesNotMatch(mismatched.comparability.reasons.join(" "), /scrollCheck/);
 
+  // With matching visit settings the independent family labels are visible.
+  curr.leadArm.conditions.scrollCheck = true;
   const partialDiff = diffScanReportsV3(prev, curr);
   const diffText = [
     ...partialDiff.comparability.reasons,
@@ -4058,7 +4067,7 @@ test("missing consent click time keeps controls checked, prints click-time sente
   const observeMd = formatReportMarkdownV3(observeReport);
   assertPageNoMatchV3(observeMd, /the choice could not be verified because the click time could not be read/i);
 
-  // 3. Diff pair where one choice could not be verified marks consent insufficient-evidence and reports no consent change.
+  // 3. A visit with an unverified choice cannot support a post-choice comparison.
   const verifiedBaseline = structuredClone(missingClockReport);
   verifiedBaseline.reportId = "20261201-b2000000000000000000000000000003";
   verifiedBaseline.scannedAt = "2026-12-01T01:00:00.000Z";
@@ -4067,7 +4076,8 @@ test("missing consent click time keeps controls checked, prints click-time sente
   delete verifiedBaseline.leadArm.consent.verification.reason;
 
   const consentDiff = diffScanReportsV3(verifiedBaseline, missingClockReport);
-  assert.equal(consentDiff.comparability.status, "partial");
+  assert.equal(consentDiff.comparability.status, "insufficient-evidence");
+  assert.equal(consentDiff.comparability.families.network.status, "insufficient-evidence");
   assert.equal(consentDiff.comparability.families.consent.status, "insufficient-evidence");
   assert.match(
     consentDiff.comparability.families.consent.reasons.join(" "),
@@ -4339,6 +4349,8 @@ test("unprojected older-rule report recounts Tracking / Total Req from network r
   oldRuleReport.leadArm.network[0].shields.matched = true;
   oldRuleReport.leadArm.network[0].shields.shouldBlockStandard = true;
   oldRuleReport.leadArm.network[0].shields.shouldBlockAggressive = true;
+  oldRuleReport.leadArm.summary = buildArmSummaryV3({ ...oldRuleReport.leadArm, firstPartyDomain: oldRuleReport.canonicalDomain });
+  assert.equal(oldRuleReport.leadArm.summary.trackingRequests, 1);
   oldRuleReport.leadArm.summary.trackingRequests = 2;
 
   // 1. Web upload path (ReportViewV3 rendered directly without toPublicScanReportV3)
@@ -4414,14 +4426,15 @@ test("diff Markdown rows and SiteHistoryViewV3 delta cards print Not comparable 
   assert.equal(diff.comparability.families.network.status, "insufficient-evidence");
   assert.equal(diff.comparability.families.cookies.status, "insufficient-evidence");
   assert.equal(diff.comparability.families.keystrokes.status, "insufficient-evidence");
-  assert.equal(diff.comparability.families.cname.status, "comparable");
+  assert.equal(diff.comparability.families.cname.status, "insufficient-evidence");
+  assert.equal(diff.comparability.families.fingerprinting.status, "comparable");
 
   const md = formatDiffMarkdownV3(diff);
   assert.equal(diffMarkdownCellV3(md, "Third-party domains"), "Not comparable");
   assert.equal(diffMarkdownCellV3(md, "Third-party requests"), "Not comparable");
   assert.equal(diffMarkdownCellV3(md, "Cookies"), "Not comparable");
   assert.equal(diffMarkdownCellV3(md, "Typing test transmissions"), "Not comparable");
-  assert.equal(diffMarkdownCellV3(md, "CNAME cloaks"), "no change");
+  assert.equal(diffMarkdownCellV3(md, "CNAME cloaks"), "Not comparable");
 
   const historyHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
     domain: prev.canonicalDomain,
@@ -4917,7 +4930,7 @@ test("L3: a consent-mode visit with no click prints no click-time sentence, a ba
   }
 });
 
-test("L4: a diff of two sbl-v3.0.0 reports withholds the typing test, fingerprinting and consent families and still reports network changes", () => {
+test("L4: comparing passive sbl-v3.0.0 visits withholds typing, fingerprinting and consent but preserves network changes", () => {
   const OLDER_DIFF_REASON =
     "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose typing test, fingerprinting and consent rules have since changed.";
   const buildOlderPair = (withThirdPartyChange: boolean) => {
@@ -4926,15 +4939,7 @@ test("L4: a diff of two sbl-v3.0.0 reports withholds the typing test, fingerprin
     for (const r of [previous, current]) {
       r.provenance.scannerVersion = "sbl-v3.0.0";
       r.provenance.buildCommit = "a".repeat(40);
-      r.leadArm.conditions.consentMode = "reject-all";
-      r.leadArm.consent = {
-        ...r.leadArm.consent,
-        mode: "reject-all",
-        interaction: { attempted: true, clicked: true, layer: 1 },
-        verification: { ...r.leadArm.consent.verification, consistency: "verified" }
-      };
     }
-    current.leadArm.consent.verification.consistency = "contradicted";
     current.leadArm.fingerprinting = [
       { kind: "canvas", count: 3, realms: ["main"], apis: ["canvas.toDataURL"], scriptDomains: ["fp.tracker.example"], evidence: {} }
     ];
@@ -4983,7 +4988,7 @@ test("L4: a diff of two sbl-v3.0.0 reports withholds the typing test, fingerprin
   const networkDiff = diffScanReportsV3(withNetwork.previous, withNetwork.current);
   assert.deepEqual(networkDiff.regressions.map((r) => r.kind), ["third-party-domain-spike"]);
 
-  // Control: the same pair recorded by the current scanner reports the three families.
+  // The same passive pair recorded by the current scanner reports the three families.
   const control = buildOlderPair(false);
   control.previous.provenance.scannerVersion = SCANNER_V3_VERSION;
   control.current.provenance.scannerVersion = SCANNER_V3_VERSION;
@@ -6172,10 +6177,10 @@ test("SARIF SBL-INCOMPLETE-SCAN rule uses plain visit-load and check-coverage wo
   const sarif = reportToSarifV3(report);
   const rule = sarif.runs[0].tool.driver.rules.find((r) => r.id === "SBL-INCOMPLETE-SCAN");
   assert.ok(rule, "expected SBL-INCOMPLETE-SCAN rule");
-  assert.equal(rule.shortDescription.text, "Incomplete page load, scrolling or network capture");
+  assert.equal(rule.shortDescription.text, "Incomplete evidence for one or more visit checks");
   assert.equal(
     rule.fullDescription.text,
-    "The page did not load normally, a requested scroll did not finish or network capture was incomplete. Missing observations cannot establish a clean result."
+    "A requested visit or check did not produce enough evidence. Missing observations cannot establish a clean result."
   );
   assert.equal(
     rule.help.text,

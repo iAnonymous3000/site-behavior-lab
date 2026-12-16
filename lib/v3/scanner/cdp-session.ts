@@ -1306,6 +1306,31 @@ export class CdpSessionCollectorV3 {
     return this.getObservedServiceWorkerCount() > 0;
   }
 
+  /**
+   * Read all network evidence in one synchronous turn. CDP stays attached for
+   * document changes, but a redirect, dispatch signal or frame arriving during
+   * fingerprint readout or DNS must not change just one part of this visit.
+   * Payloads are transient inputs to the probes, never part of the report.
+   */
+  snapshotNetworkEvidence(sourcePageUrl: string, includeTyping: boolean) {
+    return {
+      network: this.buildNetworkRequests(sourcePageUrl),
+      omittedRequests: this.getOmittedRequestCount(),
+      beaconInputs: this.buildBeaconInputs(),
+      incompleteBeaconPayload: this.hasIncompleteBeaconPayload(),
+      websockets: this.buildWebSockets(),
+      omittedWs: this.getOmittedWebSocketCount(),
+      serviceWorkers: this.buildServiceWorkers(),
+      dedicatedWorkersObserved: this.getObservedDedicatedWorkerCount(),
+      sharedWorkersObserved: this.getObservedSharedWorkerCount(),
+      serviceWorkersObserved: this.getObservedServiceWorkerCount(),
+      cacheDisableFailed: this.getCacheDisableFailed(),
+      keystrokeCandidates: includeTyping ? this.buildKeystrokeCandidates() : [],
+      omittedActiveInputWs: this.getOmittedActiveInputWsFrameCount(),
+      omittedRedirectHops: this.getOmittedRedirectKeystrokeHopCount()
+    };
+  }
+
   /** Produce finalized NetworkRequestV3[] with Shields BlockerResult + Entity attribution. */
   buildNetworkRequests(sourcePageUrl: string): NetworkRequestV3[] {
     return this.orderedRequests
@@ -1341,8 +1366,8 @@ export class CdpSessionCollectorV3 {
         startedAtMs: entry.startedAtMs,
         durationMs: entry.durationMs,
         redirectChain: [...entry.redirectChain],
-        responseHeaders: entry.responseHeaders,
-        requestHeaders: entry.requestHeaders,
+        responseHeaders: { ...entry.responseHeaders },
+        requestHeaders: { ...entry.requestHeaders },
         entity,
         shields: {
           matched: shieldsResult.matched,
@@ -1356,7 +1381,7 @@ export class CdpSessionCollectorV3 {
           rewrittenUrl: shieldsResult.rewrittenUrl,
           important: shieldsResult.important
         },
-        initiator: entry.initiator,
+        initiator: entry.initiator && structuredClone(entry.initiator),
         ...(entry.fromServiceWorker ? { fromServiceWorker: true } : {})
       };
     });
@@ -1397,7 +1422,7 @@ export class CdpSessionCollectorV3 {
         phase: entry.phase,
         startedAtMs: entry.startedAtMs
       }));
-    return [...finalInputs, ...this.redirectHopBeaconInputs];
+    return [...finalInputs, ...this.redirectHopBeaconInputs.map(hop => ({ ...hop }))];
   }
 
   buildKeystrokeCandidates(): KeystrokePayloadCandidateV3[] {
@@ -1418,9 +1443,9 @@ export class CdpSessionCollectorV3 {
       }));
     return [
       ...httpCandidates,
-      ...this.redirectHopKeystrokeCandidates,
-      ...this.wsKeystrokeCandidates,
-      ...this.wsActiveInputKeystrokeCandidates
+      ...this.redirectHopKeystrokeCandidates.map(hop => ({ ...hop })),
+      ...this.wsKeystrokeCandidates.map(frame => ({ ...frame })),
+      ...this.wsActiveInputKeystrokeCandidates.map(frame => ({ ...frame }))
     ];
   }
 
@@ -1443,7 +1468,8 @@ export class CdpSessionCollectorV3 {
   }
 
   buildServiceWorkers(): ServiceWorkerRecordV3[] {
-    return [...this.serviceWorkers.values()].sort((a, b) => a.scriptUrl.localeCompare(b.scriptUrl));
+    return [...this.serviceWorkers.values()].map(worker => ({ ...worker }))
+      .sort((a, b) => a.scriptUrl.localeCompare(b.scriptUrl));
   }
 
   /**

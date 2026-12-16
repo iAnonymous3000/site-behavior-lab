@@ -13,23 +13,22 @@ import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node
 import path from "node:path";
 import { getCatalogDirectoryV3 } from "../dev-mode";
 import { serializeV3ReportForDownload } from "../public-report";
-import { diffScanReportsV3, getRegressionGateInsufficientEvidenceV3 } from "../runtime/watch-diff";
+import { diffScanReportsV3 } from "../runtime/watch-diff";
 import type { ScanRequestV3, ScanSiteV3Deps } from "../scanner";
 import { SCANNER_V3_VERSION } from "../scanner/version";
+import type { ComparisonAxisV3, ScanDeviceV3, ScanRegionIdV3, ScanReportV3 } from "../schema";
+import { validateReportEvidenceV3 } from "../summary-evidence";
 import {
-  validateScanReportV3,
-  type ComparisonAxisV3,
-  type ScanDeviceV3,
-  type ScanRegionIdV3,
-  type ScanReportV3
-} from "../schema";
-import {
-  evaluateFailOnRulesV3,
+  evaluateBaselineGateV3,
+  evaluatePolicyGatesV3,
   formatDiffMarkdownV3,
   formatReportMarkdownV3,
   isRetiredFailOnRuleV3,
+  policyViolationsV3,
   validateFailOnRulesV3,
   verifyReportV3Json,
+  type PolicyGateEvaluationV3,
+  type PolicyGateScopeV3,
   type PolicyGateViolationV3
 } from "./formatters";
 import { diffToSarifV3, reportToSarifV3 } from "./sarif";
@@ -134,6 +133,8 @@ Scan options:
   --diff <baseline.json>            Compare scan result against a baseline ScanReportV3 JSON file
   --fail-on <rules>                 Comma-separated CI policy gates (keystrokes,cname,sgtm,fingerprinting,beacon-pii,third-parties>20,new-entities,regressions; in V1 the typing-test regression rule compares leak counts)
                                     The sgtm rule matches first-party analytics request patterns.
+  --scope <lead|all>                Apply visit checks and SARIF findings to the lead visit (default) or all visits.
+                                    Baseline rules always compare only the two lead visits.
   --fail-on-insufficient-evidence   With --diff, exit with code 3 when the baseline comparison lacks comparable evidence
   --index                           Persist report into local v3 store & SQLite corpus index
   --allow-loopback                  Permit scanning localhost/127.0.0.1 staging servers
@@ -195,6 +196,7 @@ async function handleScanCommand(
   let indexLocally = false;
   let allowLoopback = false;
   let failOnInsufficientEvidence = false;
+  let scope: PolicyGateScopeV3 = "lead";
   const comparisons: ComparisonAxisV3[] = [];
   const failOnRules: string[] = [];
 
@@ -237,6 +239,13 @@ async function handleScanCommand(
       saveReportPath = args[++i];
     } else if (flag === "--diff" && args[i + 1]) {
       diffBaselinePath = args[++i];
+    } else if (flag === "--scope") {
+      const value = args[++i];
+      if (value !== "lead" && value !== "all") {
+        err(`Invalid --scope value: ${value || "(missing)"} (expected lead or all)\n`);
+        return 1;
+      }
+      scope = value;
     } else if (flag === "--fail-on" && args[i + 1]) {
       for (const piece of args[++i].split(",")) {
         const trimmed = piece.trim();
@@ -307,6 +316,18 @@ async function handleScanCommand(
     const report = await scanFn(req, allowLoopback ? { allowTargetLoopback: true } : {});
 
     const diff = baseline ? diffScanReportsV3(baseline, report) : null;
+    const policy = evaluatePolicyGatesV3(
+      report,
+      diff,
+      failOnRules,
+      scope,
+      comparisons.map(axis => axis === "gpc" ? "gpc-enabled" : axis)
+    );
+    // The regressions rule already includes the same baseline evidence check.
+    if (failOnInsufficientEvidence && diff && !policy.decisions.some(d => d.rule === "regressions")) {
+      policy.decisions.push(...evaluateBaselineGateV3(diff, "comparability"));
+    }
+    const violations = policyViolationsV3(policy);
 
     const rendered =
       format === "json"
@@ -315,7 +336,7 @@ async function handleScanCommand(
           : serializeV3ReportForDownload(report)
         : format === "sarif"
           ? `${JSON.stringify(
-              reportToSarifV3(report, diff, saveReportPath ? toSarifArtifactUri(saveReportPath) : undefined),
+              reportToSarifV3(report, diff, saveReportPath ? toSarifArtifactUri(saveReportPath) : undefined, policy),
               null,
               2
             )}\n`
@@ -341,49 +362,26 @@ async function handleScanCommand(
       out(rendered);
     }
 
-    const violations = evaluateFailOnRulesV3(report, diff, failOnRules);
-    if (
-      failOnInsufficientEvidence &&
-      diff &&
-      !violations.some((v) => v.kind === "insufficient-evidence")
-    ) {
-      const regGap = getRegressionGateInsufficientEvidenceV3(diff.comparability);
-      if (regGap.reasons.length > 0 || regGap.items.length > 0) {
-        const detail =
-          regGap.reasons.length > 0
-            ? regGap.reasons.join(" ")
-            : regGap.items.map((item) => `${item.family}: ${item.reason}`).join(" ");
-        violations.push({
-          rule: "comparability",
-          kind: "insufficient-evidence",
-          message: `Baseline comparison unevaluable (${diff.comparability.status}): ${detail}`
-        });
-      }
-    }
     if (violations.length > 0) {
       const invalidRules = violations.filter((v) => v.kind === "invalid-rule");
       if (invalidRules.length > 0) {
         err(formatInvalidFailOnRulesStderrV3(invalidRules));
         return 1;
       }
-      const hasConfirmedViolation = violations.some((v) => v.kind !== "insufficient-evidence");
+      const hasConfirmedViolation = violations.some((v) => v.kind === "policy-violation");
       if (hasConfirmedViolation) {
         err(`\nPolicy gate failed (${violations.length} finding${violations.length === 1 ? "" : "s"}):\n`);
-        for (const v of violations) {
-          err(`  - [${v.rule}] ${v.message}\n`);
-        }
-        return 2;
+      } else {
+        const isBaselineUnevaluable = diff !== null && violations.some(v => v.armId === null);
+        err(
+          `\n${isBaselineUnevaluable ? "Baseline comparison unevaluable" : "Check unevaluable"}: insufficient evidence (${violations.length} notice${violations.length === 1 ? "" : "s"}):\n`
+        );
       }
-      const isBaselineUnevaluable =
-        diff !== null &&
-        violations.some((v) => v.rule === "comparability" || v.rule === "regressions" || v.rule === "new-entities");
-      err(
-        `\n${isBaselineUnevaluable ? "Baseline comparison unevaluable" : "Check unevaluable"}: insufficient evidence (${violations.length} notice${violations.length === 1 ? "" : "s"}):\n`
-      );
       for (const v of violations) {
-        err(`  - [${v.rule}] ${v.message}\n`);
+        const visit = scope === "all" && v.armId ? ` [${v.armId}]` : "";
+        err(`  - [${v.rule}]${visit} ${v.message}\n`);
       }
-      return 3;
+      return hasConfirmedViolation ? 2 : 3;
     }
     return 0;
   } catch (error) {
@@ -450,11 +448,14 @@ async function handleDiffCommand(
       loadReportJsonFile(afterPath)
     ]);
     const diff = diffScanReportsV3(before, after);
+    const policy: PolicyGateEvaluationV3 | undefined = failOnRegression
+      ? { scope: "lead", decisions: evaluateBaselineGateV3(diff, "regressions") }
+      : undefined;
     const rendered =
       format === "json"
         ? `${JSON.stringify(diff, null, 2)}\n`
         : format === "sarif"
-          ? `${JSON.stringify(diffToSarifV3(diff), null, 2)}\n`
+          ? `${JSON.stringify(diffToSarifV3(diff, undefined, policy), null, 2)}\n`
           : formatDiffMarkdownV3(diff);
 
     if (outputPath) {
@@ -463,18 +464,14 @@ async function handleDiffCommand(
       out(rendered);
     }
 
-    if (failOnRegression) {
-      if (diff.regressions.length > 0) {
+    if (policy) {
+      if (policy.decisions.some(d => d.kind === "policy-violation")) {
         err(`Detected ${diff.regressions.length} privacy regression(s).\n`);
         return 2;
       }
-      const regGap = getRegressionGateInsufficientEvidenceV3(diff.comparability);
-      if (regGap.reasons.length > 0 || regGap.items.length > 0) {
-        const detail =
-          regGap.reasons.length > 0
-            ? regGap.reasons.join(" ")
-            : regGap.items.map((item) => `${item.family}: ${item.reason}`).join(" ");
-        err(`Baseline comparison unevaluable: insufficient evidence (${diff.comparability.status}): ${detail}\n`);
+      const gap = policy.decisions.find(d => d.kind === "insufficient-evidence");
+      if (gap) {
+        err(`${gap.message}\n`);
         return 3;
       }
     }
@@ -590,7 +587,7 @@ function handleCatalogCommand(args: string[], out: (s: string) => void): number 
 async function loadReportJsonFile(filePath: string): Promise<ScanReportV3> {
   const raw = await readFile(filePath, "utf8");
   const parsed = JSON.parse(raw) as ScanReportV3;
-  const issues = validateScanReportV3(parsed);
+  const issues = validateReportEvidenceV3(parsed);
   if (issues.length > 0) {
     throw new Error(`${filePath} is not a valid ScanReportV3: ${issues.join("; ")}`);
   }

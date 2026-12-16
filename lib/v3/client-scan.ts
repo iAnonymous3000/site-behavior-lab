@@ -3,7 +3,7 @@
  *
  * Uses the shared bounded JSON fetch policy (`lib/client-fetch-policy.ts`) so
  * the homepage keeps strict byte caps, timeout guards, duplicate-key rejection,
- * and structured server error causes while dynamically loading the v3 schema
+ * and structured server error causes while dynamically loading the v3 report
  * validator only after a scan succeeds (keeping the initial homepage JS small).
  */
 
@@ -169,11 +169,11 @@ export async function submitV3RuntimeScan(options: {
     throw new Error("The scanner returned an unexpected v3 scan response.");
   }
 
-  const { validateScanReportV3 } = await import("./schema");
+  const { validateReportEvidenceV3 } = await import("./summary-evidence");
   const report = payload.report as ScanReportV3;
-  const issues = validateScanReportV3(report);
+  const issues = validateReportEvidenceV3(report);
   if (issues.length > 0) {
-    throw new Error(`The scan report did not pass structural validation: ${issues[0]}`);
+    throw new Error(`The scan report failed validation. ${issues[0]}`);
   }
 
   const reportId = typeof payload.reportId === "string" && payload.reportId ? payload.reportId : report.reportId;

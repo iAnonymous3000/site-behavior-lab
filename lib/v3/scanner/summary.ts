@@ -8,7 +8,14 @@
  * long-lived third-party tracking, policy checks).
  */
 
-import { partyKey } from "../../domain-utils";
+import {
+  extractThirdPartyRedirectHopsV3,
+  normalizeFirstPartyRegV3,
+  recomputeContactedNetworkCountsV3,
+  recordedVisitCountsV3,
+  validNetworkTotalsV3
+} from "../summary-evidence";
+export { extractThirdPartyRedirectHopsV3, recomputeContactedNetworkCountsV3 } from "../summary-evidence";
 import { MAX_HIGHLIGHT_DETAIL_CHARS_V3 } from "../highlight-limits";
 import { cnameHostsForRequestV3 } from "../cname-hosts";
 import { checkedConsentSignalsV3 } from "../probes/consent-probe";
@@ -67,64 +74,6 @@ export type ArmEntityRollupV3 = {
   requests: number;
   domains: number;
 };
-
-function normalizeFirstPartyRegV3(
-  firstPartyDomain: string | null | undefined,
-  network: readonly NetworkRequestV3[]
-): string | null {
-  if (typeof firstPartyDomain === "string" && firstPartyDomain.trim()) {
-    return partyKey(firstPartyDomain.trim().toLowerCase()).toLowerCase();
-  }
-  for (const req of network) {
-    if (!req.thirdParty && req.registrableDomain) {
-      return req.registrableDomain.toLowerCase();
-    }
-  }
-  return null;
-}
-
-type ContactedRedirectHopV3 = {
-  host: string;
-  registrableDomain: string;
-};
-
-/**
- * Extract unique third-party hosts that were already contacted in a request's
- * redirect chain before the final hop (e.g., a third-party tracker GET/POST
- * that answered with a 302 redirect back to the first-party site).
- */
-export function extractThirdPartyRedirectHopsV3(
-  req: Pick<NetworkRequestV3, "domain" | "registrableDomain" | "thirdParty" | "redirectChain">,
-  firstPartyReg: string | null
-): ContactedRedirectHopV3[] {
-  if (!Array.isArray(req.redirectChain) || req.redirectChain.length === 0) return [];
-  const hops: ContactedRedirectHopV3[] = [];
-  const seenHosts = new Set<string>();
-  const finalHost = req.domain.toLowerCase();
-  for (const hopUrl of req.redirectChain) {
-    if (typeof hopUrl !== "string" || !hopUrl) continue;
-    let host = "";
-    try {
-      const parsed = new URL(hopUrl);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
-      host = parsed.hostname.toLowerCase();
-    } catch {
-      continue;
-    }
-    if (!host || seenHosts.has(host)) continue;
-    const reg = partyKey(host).toLowerCase();
-    if (!reg) continue;
-    const isThirdPartyHop = firstPartyReg
-      ? reg !== firstPartyReg
-      : !req.thirdParty
-        ? host !== finalHost && reg !== req.registrableDomain.toLowerCase()
-        : false;
-    if (!isThirdPartyHop) continue;
-    seenHosts.add(host);
-    hops.push({ host, registrableDomain: reg });
-  }
-  return hops;
-}
 
 export type ArmEntityWithOwnershipV3 = ArmEntityRollupV3 & {
   identifiedParentOrg: boolean;
@@ -338,18 +287,8 @@ export function buildArmSummaryV3(input: {
 }): ArmSummaryV3 {
   const firstPartyReg = normalizeFirstPartyRegV3(input.firstPartyDomain, input.network);
   const contacts = recomputeContactedNetworkCountsV3(input.network, input.firstPartyDomain);
-  let trackingRequests = 0;
-  let shieldsMatchedRequests = 0;
-  let shieldsBlockedStandard = 0;
-  let shieldsBlockedAggressive = 0;
-
-  for (const req of input.network) {
-    if (req.fromServiceWorker) continue;
-    if (req.shields.matched) shieldsMatchedRequests += 1;
-    if (req.shields.shouldBlockStandard) shieldsBlockedStandard += 1;
-    if (req.shields.shouldBlockAggressive) shieldsBlockedAggressive += 1;
-    if (isThirdPartyTrackingRequestV3(req, firstPartyReg)) trackingRequests += 1;
-  }
+  const trackingRequests = countThirdPartyTrackingRequestsV3(input.network, firstPartyReg);
+  const recorded = recordedVisitCountsV3(input);
 
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
   const allEntitiesWithOwnership = extractAllArmEntitiesInternalV3({
@@ -370,84 +309,29 @@ export function buildArmSummaryV3(input: {
       domains
     }));
 
-  const thirdPartyCookies = input.cookies.filter((c) => c.thirdParty).length;
-  const longLivedCookies = input.cookies.filter((c) => c.ttlDays !== null && c.ttlDays > 30).length;
-  const partitionedCookies = input.cookies.filter((c) => c.partitionKey !== null).length;
-  const serverSideTaggingEndpoints = input.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
-  // Plain JS document.cookie writes, routine UA-CH Client Hints calls, and
-  // lone WebGPU capability checks remain in telemetry for inspection, but must
-  // NOT inflate active fingerprinting counts.
-  const fingerprintKindsCount = countElevatedFingerprintKindsV3(input.fingerprinting);
-
   return {
     ...contacts,
     trackingRequests,
-    shieldsMatchedRequests,
-    shieldsBlockedStandard,
-    shieldsBlockedAggressive,
+    ...recorded,
     distinctEntities: allEntitiesWithOwnership.length,
     distinctParentOrgs: parentOrgs.size,
-    cookiesTotal: input.cookies.length,
-    thirdPartyCookies,
-    longLivedCookies,
-    partitionedCookies,
-    storageKeysTotal: input.storage.length,
-    websocketsTotal: input.websockets.length,
-    serviceWorkersTotal: input.serviceWorkers.length,
-    beaconPlatforms: new Set(input.beacons.map((b) => b.platform)).size,
-    serverSideTaggingEndpoints,
+    serverSideTaggingEndpoints: input.beacons.filter(isServerSideTaggingBeaconV3).length,
     cnameCloaksCount: trackingCnameCloaks.length,
-    fingerprintKindsCount,
-    keystrokeLeaksCount: input.keystrokes.leaks.length,
     topEntities
   };
 }
 
-/**
- * Recompute contacted network totals from stored request observations using
- * one canonical rule (including contacted third-party redirect hops, excluding
- * blocked and Service-Worker-fulfilled page rows). Used both when building arm
- * summaries and when normalizing temporal diffs over stored request lists so a
- * counting-rule revision never mimics new site behavior.
- */
-export function recomputeContactedNetworkCountsV3(
-  network: readonly NetworkRequestV3[],
-  firstPartyDomain?: string | null
-): { totalRequests: number; thirdPartyRequests: number; thirdPartyDomains: number } {
-  const firstPartyReg = normalizeFirstPartyRegV3(firstPartyDomain, network);
-  const thirdPartyDomains = new Set<string>();
-  let totalRequests = 0;
-  let thirdPartyRequests = 0;
-
-  for (const req of network) {
-    if (req.fromServiceWorker) continue;
-    const redirectHops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
-    if (req.shields.blocked && redirectHops.length === 0) continue;
-    totalRequests += 1;
-    for (const hop of redirectHops) {
-      thirdPartyDomains.add(hop.registrableDomain);
-    }
-    const finalThirdPartyContact = !req.shields.blocked && req.thirdParty;
-    if (finalThirdPartyContact) {
-      thirdPartyDomains.add(req.registrableDomain);
-    }
-    if (finalThirdPartyContact || redirectHops.length > 0) {
-      thirdPartyRequests += 1;
-    }
-  }
-  return {
-    totalRequests,
-    thirdPartyRequests,
-    thirdPartyDomains: thirdPartyDomains.size
-  };
-}
-
-function armHasCacheDisableFailureV3(arm: ScanArmV3): boolean {
+export function armHasCacheDisableFailureV3(arm: ScanArmV3): boolean {
   return Object.values(arm.probes).some((probe) => probe?.reason === "cache-disable-failed");
 }
 
-function completeProbe(probe: ProbeCoverageV3): boolean {
-  return probe.status === "complete" && !probe.reason && (probe.omittedCount ?? 0) === 0;
+export function isCompleteProbeV3(probe: ProbeCoverageV3 | undefined): boolean {
+  return probe?.status === "complete" && !probe.reason && (probe.omittedCount ?? 0) === 0;
+}
+
+export function hasIncompleteFilterListsV3(arm: ScanArmV3): boolean {
+  return isAdblockListsUnavailableV3(arm) ||
+    (arm.probes.adblockLists !== undefined && !isCompleteProbeV3(arm.probes.adblockLists));
 }
 
 /** Per-family comparability gates for arm-to-arm comparison deltas. */
@@ -463,7 +347,7 @@ export function areArmComparisonFamiliesComparableV3(
   if (armHasCacheDisableFailureV3(baseline) || armHasCacheDisableFailureV3(variant)) {
     return { cookies: false, beacons: false, fingerprinting: false, keystrokes: false };
   }
-  const complete = (name: ProbeName) => completeProbe(baseline.probes[name]) && completeProbe(variant.probes[name]);
+  const complete = (name: ProbeName) => isCompleteProbeV3(baseline.probes[name]) && isCompleteProbeV3(variant.probes[name]);
   const cookies = complete("cookies");
   const beacons = complete("network") && complete("beacons");
   const fingerprinting = complete("fingerprinting");
@@ -509,7 +393,7 @@ function comparisonDeltaV3(
 ): ComparisonDeltaV3 {
   // A missing DNS answer can make a service disappear from just one visit.
   // Keep unrelated request and cookie deltas available.
-  const aliasesComplete = completeProbe(baseline.probes.cname) && completeProbe(variant.probes.cname);
+  const aliasesComplete = isCompleteProbeV3(baseline.probes.cname) && isCompleteProbeV3(variant.probes.cname);
   const entitiesRemoved = aliasesComplete ? [...baseEntities].filter((e) => !variantEntities.has(e)).sort() : [];
   const entitiesAdded = aliasesComplete ? [...variantEntities].filter((e) => !baseEntities.has(e)).sort() : [];
   const shieldsBlockedCount = variant.network.filter((r) => r.shields.blocked).length;
@@ -582,22 +466,34 @@ export function formatArmProbeCountV3(
 }
 
 // Public evidence retains origin and path. Query values and fragments are not comparable.
-function destination(url: string): string | null {
+function destination(url: string): URL | null {
   try {
     const parsed = new URL(url);
-    return /^(https|http):$/.test(parsed.protocol) ? parsed.origin + parsed.pathname : null;
+    return /^(https|http):$/.test(parsed.protocol) ? parsed : null;
   } catch {
     return null;
   }
 }
 
-function gpcObserved(arm: ScanArmV3, historical: boolean): boolean {
+/** Different environments are comparable only when each was targeted explicitly
+ * and both visits landed on the same path. A redirect to another origin in a
+ * repeat visit to one target is not an environment comparison. */
+export function sameFinalPageV3(left: string, right: string, targets?: readonly [string, string]): boolean {
+  const a = destination(left);
+  const b = destination(right);
+  if (!a || !b || a.pathname !== b.pathname) return false;
+  if (a.origin === b.origin) return true;
+  return !!targets && destination(targets[0])?.origin === a.origin && destination(targets[1])?.origin === b.origin;
+}
+
+/** Only replaying a previously recorded comparison permits an absent legacy page reading. */
+export function gpcObservedV3(arm: ScanArmV3, historical = false): boolean {
   const enabled = arm.conditions.gpcEnabled;
   if ((!historical || arm.gpcPageReadback !== undefined) && arm.gpcPageReadback !== enabled) return false;
   // A subresource or later iframe cannot stand in for the first document.
   const doc = arm.network.find((r) => r.resourceType === "document" && !r.initiator?.workerType);
   if (!doc || doc.phase !== "passive-load" || doc.shields.blocked || doc.fromServiceWorker ||
-      !doc.requestHeaders || destination(doc.url) !== destination(arm.finalUrl)) return false;
+      !doc.requestHeaders || !sameFinalPageV3(doc.url, arm.finalUrl)) return false;
   return enabled ? doc.requestHeaders.secGpc === "1" : doc.requestHeaders.secGpc === undefined;
 }
 
@@ -612,19 +508,17 @@ function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, histori
   if (arms.some(armHasCacheDisableFailureV3)) {
     reasons.push(formatProbeReasonV3("cache-disable-failed") ?? "cache settings unavailable");
   }
-  if (arms.some(({ probes }) => !completeProbe(probes.network) && probes.network.reason !== "cache-disable-failed")) {
+  if (arms.some(({ probes }) => !isCompleteProbeV3(probes.network) && probes.network.reason !== "cache-disable-failed")) {
     reasons.push("incomplete capture");
   }
-  if (arms.some((arm) => arm.conditions.shieldsMode !== "off" &&
-    (isAdblockListsUnavailableV3(arm) || (arm.probes.adblockLists && !completeProbe(arm.probes.adblockLists))))) {
+  if (arms.some((arm) => arm.conditions.shieldsMode !== "off" && hasIncompleteFilterListsV3(arm))) {
     reasons.push("filter lists unavailable");
   }
   const choices = arms.filter((arm) => arm.conditions.consentMode !== "observe");
   if (historical && choices.length) reasons.push("older or unrecognized scanner version");
   else if (choices.some((arm) => !arm.consent.interaction.clicked)) reasons.push("no control clicked");
-  else if (!arms.every(matchesConsentChoice)) reasons.push("consent action or signals unverified");
-  const target = destination(baseline.finalUrl);
-  if (!target || target !== destination(variant.finalUrl)) reasons.push("different or unknown final pages");
+  else if (!arms.every(matchesConsentChoiceV3)) reasons.push("consent action or signals unverified");
+  if (!sameFinalPageV3(baseline.finalUrl, variant.finalUrl)) reasons.push("different or unknown final pages");
   const from = baseline.conditions;
   const to = variant.conditions;
   if (from.activeInputProbe !== to.activeInputProbe || from.device !== to.device || from.scrollCheck !== to.scrollCheck) {
@@ -632,7 +526,7 @@ function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, histori
   }
   if (arms.some(hasUnverifiedDocumentV3)) {
     reasons.push("visit could not be tied to one document");
-  } else if ((from.gpcEnabled || to.gpcEnabled) && !arms.every((arm) => gpcObserved(arm, historical))) {
+  } else if ((from.gpcEnabled || to.gpcEnabled) && !arms.every((arm) => gpcObservedV3(arm, historical))) {
     reasons.push("GPC evidence missing or inconsistent");
   }
   return reasons.length ? reasons.join(", ") : null;
@@ -643,12 +537,12 @@ export function canCompareArmsV3(baseline: ScanArmV3, variant: ScanArmV3, axis?:
     (axis === undefined || matchesIntervention(baseline, variant, axis));
 }
 
-function matchesConsentChoice(arm: ScanArmV3): boolean {
+export function matchesConsentChoiceV3(arm: ScanArmV3): boolean {
   const { mode, interaction } = arm.consent;
   if (mode !== arm.conditions.consentMode) return false;
   if (mode === "observe") return !interaction.attempted && !interaction.clicked && interaction.layer === null;
   // Activation plus a settled signal supports comparison, never a compliance claim.
-  return completeProbe(arm.probes.consent) && interaction.attempted && interaction.clicked &&
+  return isCompleteProbeV3(arm.probes.consent) && interaction.attempted && interaction.clicked &&
     typeof interaction.clickedAtMs === "number" && interaction.clickedAtMs <= arm.durationMs &&
     checkedConsentSignalsV3(mode, arm.consent.verification, interaction.clickedAtMs) &&
     (interaction.layer === 1 || (mode === "reject-all" && interaction.layer === 2));
@@ -677,12 +571,8 @@ function comparisonEvidenceV3(arm: ScanArmV3, canonicalDomain: string, legacy: b
   const summary = arm.summary;
   // Older report summaries used a different request-counting rule and can
   // lack individual observations. Keep those recorded totals as the inputs.
-  const counts = legacy ? summary : recomputeContactedNetworkCountsV3(
-    arm.network, inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: arm.finalUrl })
-  );
   return {
-    requests: (["totalRequests", "thirdPartyRequests", "thirdPartyDomains"] as const)
-      .every((field) => Number.isSafeInteger(summary[field]) && summary[field] >= 0 && summary[field] === counts[field]),
+    requests: validNetworkTotalsV3(arm, canonicalDomain, legacy),
     entities: comparisonEntitiesV3(arm, canonicalDomain, legacy),
     cookies: summary.cookiesTotal === arm.cookies.length,
     beacons: summary.beaconPlatforms === new Set(arm.beacons.map((b) => b.platform)).size,
@@ -976,9 +866,9 @@ export function buildReportHighlightsV3(
     leadArm.policy &&
     !leadArm.policy.truncated &&
     leadArm.policy.unmentionedEntities.length > 0 &&
-    completeProbe(leadArm.probes.policy) &&
-    completeProbe(leadArm.probes.network) &&
-    (historicalJson || completeProbe(leadArm.probes.cname))
+    isCompleteProbeV3(leadArm.probes.policy) &&
+    isCompleteProbeV3(leadArm.probes.network) &&
+    (historicalJson || isCompleteProbeV3(leadArm.probes.cname))
   ) {
     const missing = leadArm.policy.unmentionedEntities;
     const count = formatCountWithCoverageV3(missing.length, policyNamesMayBeCappedV3(leadArm.policy));
@@ -1034,7 +924,7 @@ export function buildReportHighlightsV3(
         ? `Recorded ${totalCount} total requests; Brave Shields filter-list matching was unavailable during this visit.`
         : `${trackingCount} of ${totalCount} contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${thirdPartyStandard} standard / ${thirdPartyAggressive} aggressive of the third-party requests).`
     });
-  } else if (completeProbe(leadArm.probes.network) && !incompleteScroll && !unverifiedDocument) {
+  } else if (isCompleteProbeV3(leadArm.probes.network) && !incompleteScroll && !unverifiedDocument) {
     const cookieStatus = leadArm.probes.cookies.status;
     const cookieClause =
       cookieStatus === "complete"

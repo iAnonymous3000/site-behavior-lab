@@ -9,7 +9,7 @@ import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { redactScanReportV3 } from "./v3/redaction";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
-import { canCompareArmsV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
+import { buildArmSummaryV3, canCompareArmsV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanArmV3, type ScanReportV3 } from "./v3/schema";
 
 function recordChoice(arm: ScanArmV3, mode: "accept-all" | "reject-all") {
@@ -432,7 +432,8 @@ test("a stored cookie difference needs the measurements in both visits, even wit
   const [arm] = report.comparisonArms;
   const [row] = report.comparisons;
   arm.cookies.push({ ...arm.cookies[0], name: "another" });
-  arm.summary.cookiesTotal = 2;
+  arm.summary = buildArmSummaryV3(arm);
+  assert.equal(arm.summary.cookiesTotal, 2);
   row.cookiesDelta = 1;
   const valid = render(report);
   assert.match(valid.card, /Cookies: \+1/);

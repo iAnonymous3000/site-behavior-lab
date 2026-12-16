@@ -31,7 +31,6 @@ import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "../entity-catalog";
 import { assertNoUnredactedSecretsV3, redactScanReportV3 } from "../redaction";
 import {
   SCAN_REPORT_V3_SCHEMA_VERSION,
-  validateScanReportV3,
   type ArmConditionsV3,
   type ComparisonAxisV3,
   type ConsentModeV3,
@@ -40,6 +39,7 @@ import {
   type ScanReportV3,
   type ShieldsModeV3
 } from "../schema";
+import { validateReportEvidenceV3 } from "../summary-evidence";
 import type { CnameResolverFnV3 } from "../probes/cname-probe";
 import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
 import { runScanArmV3, type SharedArmCachesV3 } from "./run-arm";
@@ -534,7 +534,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
       allSentinels
     );
     assertNoUnredactedSecretsV3(redacted, allSentinels);
-    const issues = validateScanReportV3(redacted);
+    const issues = validateReportEvidenceV3(redacted);
     if (issues.length > 0) {
       throw new Error(`Invalid ScanReportV3 produced: ${issues.join("; ")}`);
     }

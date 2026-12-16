@@ -8,7 +8,16 @@
  * probe coverage.
  */
 
-import { extractAllArmEntitiesV3, recomputeContactedNetworkCountsV3 } from "../scanner/summary";
+import {
+  armHasCacheDisableFailureV3,
+  extractAllArmEntitiesV3,
+  gpcObservedV3,
+  hasIncompleteFilterListsV3,
+  isCompleteProbeV3,
+  matchesConsentChoiceV3,
+  sameFinalPageV3
+} from "../scanner/summary";
+import { networkSummaryMatchesV3, recordedCookieCountsV3, recordedNetworkCounts } from "../summary-evidence";
 import {
   beaconDisplayNamesV3,
   countElevatedFingerprintKindsV3,
@@ -20,12 +29,12 @@ import {
   hasUnverifiedDocumentV3,
   haveComparableTypingCountsV3,
   inferFirstPartySiteDomainV3,
-  isAdblockListsUnavailableV3,
   isConsentClickTimeUnavailableV3,
   isElevatedFingerprintDetectionV3,
   isPreV31ScannerVersionV3,
   isPreV32ScannerVersionV3,
   isPreV34ScannerVersionV3,
+  isPreV36ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
   policyNamesMayBeCappedV3,
@@ -97,6 +106,9 @@ export function getRegressionGateInsufficientEvidenceV3(
 function formatProbeNote(probe: ProbeCoverageV3 | undefined): string {
   if (!probe) return "unknown";
   const reason = formatProbeReasonV3(probe.reason);
+  if (probe.status === "complete" && !isCompleteProbeV3(probe)) {
+    return probe.omittedCount ? `incomplete (${probe.omittedCount} omitted)` : `incomplete (${reason ?? "a coverage gap was recorded"})`;
+  }
   return reason ? `${probe.status} (${reason})` : probe.status;
 }
 
@@ -106,18 +118,31 @@ function formatConsentModeLabel(mode: ScanArmV3["conditions"]["consentMode"]): s
   return "passive observation";
 }
 
+function consentClickTimeReasons(previous: ScanArmV3, current: ScanArmV3): string[] {
+  return [previous, current].flatMap((arm, i) => isConsentClickTimeUnavailableV3(arm.consent)
+    ? [`Insufficient evidence for consent controls: the choice could not be verified in the ${i === 0 ? "baseline" : "current"} visit because the click time could not be read.`]
+    : []);
+}
+
+function cookieSummaryMatches(report: ScanReportV3): boolean {
+  if (isPreV34ScannerVersionV3(report.provenance.scannerVersion)) return true;
+  const { summary } = report.leadArm;
+  const observed = recordedCookieCountsV3(report.leadArm);
+  return summary.cookiesTotal === observed.cookiesTotal && summary.longLivedCookies === observed.longLivedCookies;
+}
+
 function evaluateProbePair(
   label: string,
   prevProbe: ProbeCoverageV3 | undefined,
   currProbe: ProbeCoverageV3 | undefined
 ): string[] {
   const reasons: string[] = [];
-  if (!prevProbe || prevProbe.status !== "complete") {
+  if (!isCompleteProbeV3(prevProbe)) {
     reasons.push(
       `Insufficient evidence for ${label}: baseline check was ${formatProbeNote(prevProbe)}.`
     );
   }
-  if (!currProbe || currProbe.status !== "complete") {
+  if (!isCompleteProbeV3(currProbe)) {
     reasons.push(
       `Insufficient evidence for ${label}: current check was ${formatProbeNote(currProbe)}.`
     );
@@ -249,8 +274,18 @@ export function evaluateDiffComparabilityV3(
   if (hasIncompleteScrollV3(prevArm) || hasIncompleteScrollV3(currArm)) {
     globalReasons.push("Insufficient evidence because a requested scroll check did not finish.");
   }
+  const predatesConsentActivation = isPreV36ScannerVersionV3(previous.provenance.scannerVersion) ||
+    isPreV36ScannerVersionV3(current.provenance.scannerVersion);
   if (hasUnverifiedDocumentV3(prevArm) || hasUnverifiedDocumentV3(currArm)) {
     globalReasons.push("Insufficient evidence because a visit could not be tied to one document.");
+  } else if (prevArm.conditions.gpcEnabled && currArm.conditions.gpcEnabled &&
+      (!gpcObservedV3(prevArm) || !gpcObservedV3(currArm))) {
+    // This is a new comparison, even when the inputs are archived reports.
+    globalReasons.push("Insufficient evidence: GPC was enabled but the document header and page signal could not both be verified in each visit.");
+  }
+
+  if (!sameFinalPageV3(prevArm.finalUrl, currArm.finalUrl, [previous.targetUrl, current.targetUrl])) {
+    globalReasons.push("Insufficient evidence: the visits ended on different or unknown final pages.");
   }
 
   if (previous.provenance.scannerVersion !== current.provenance.scannerVersion) {
@@ -278,6 +313,20 @@ export function evaluateDiffComparabilityV3(
     globalReasons.push(
       `Insufficient evidence: consent interaction settings differ (baseline: ${formatConsentModeLabel(prevArm.conditions.consentMode)}; current: ${formatConsentModeLabel(currArm.conditions.consentMode)}).`
     );
+  } else if (predatesConsentActivation && prevArm.conditions.consentMode !== "observe") {
+    globalReasons.push("Insufficient evidence: an older scanner could not verify activation of the requested consent control.");
+  } else if (!matchesConsentChoiceV3(prevArm) || !matchesConsentChoiceV3(currArm)) {
+    // All post-choice observations depend on the action having taken effect.
+    const timing = consentClickTimeReasons(prevArm, currArm);
+    globalReasons.push(...(timing.length ? timing : [
+      "Insufficient evidence: the recorded consent action or its signals did not verify the requested choice in both visits."
+    ]));
+  }
+  if (prevArm.conditions.scrollCheck !== currArm.conditions.scrollCheck) {
+    globalReasons.push("Insufficient evidence: scroll settings differed between visits.");
+  }
+  if (prevArm.conditions.activeInputProbe !== currArm.conditions.activeInputProbe) {
+    globalReasons.push("Insufficient evidence: typing-test settings differed between visits.");
   }
   if (previous.provenance.locale !== current.provenance.locale) {
     globalReasons.push(
@@ -330,15 +379,6 @@ export function evaluateDiffComparabilityV3(
     };
   }
 
-  const scrollMismatchReason =
-    prevArm.conditions.scrollCheck !== currArm.conditions.scrollCheck
-      ? `Insufficient evidence: scroll settings differed between visits (baseline: ${prevArm.conditions.scrollCheck ? "enabled" : "disabled"}; current: ${currArm.conditions.scrollCheck ? "enabled" : "disabled"}).`
-      : null;
-  const activeInputMismatchReason =
-    prevArm.conditions.activeInputProbe !== currArm.conditions.activeInputProbe
-      ? `Insufficient evidence: typing-test settings differed between visits (baseline: ${prevArm.conditions.activeInputProbe ? "enabled" : "disabled"}; current: ${currArm.conditions.activeInputProbe ? "enabled" : "disabled"}).`
-      : null;
-
   const filterListsChanged =
     previous.provenance.engineVersions.filterListsDigest !== current.provenance.engineVersions.filterListsDigest;
   const filterListsChangedReason = filterListsChanged
@@ -348,8 +388,8 @@ export function evaluateDiffComparabilityV3(
     previous.provenance.engineVersions.entityCatalogDigest !== current.provenance.engineVersions.entityCatalogDigest
       ? "Not comparable: the entity catalog changed between visits."
       : null;
-  const prevListsUnavailable = isAdblockListsUnavailableV3(prevArm);
-  const currListsUnavailable = isAdblockListsUnavailableV3(currArm);
+  const prevListsUnavailable = hasIncompleteFilterListsV3(prevArm);
+  const currListsUnavailable = hasIncompleteFilterListsV3(currArm);
   const listUnavailableReasons: string[] = [];
   if (prevListsUnavailable) {
     listUnavailableReasons.push(
@@ -429,15 +469,13 @@ export function evaluateDiffComparabilityV3(
     isTypingTestWithheldV3(previous.provenance.scannerVersion) ||
     isTypingTestWithheldV3(current.provenance.scannerVersion);
 
-  const hasCacheDisableFailure = (arm: ScanArmV3): boolean =>
-    Object.values(arm.probes).some((probe) => probe?.reason === "cache-disable-failed");
   const cacheParityReasons: string[] = [];
-  if (hasCacheDisableFailure(prevArm)) {
+  if (armHasCacheDisableFailureV3(prevArm)) {
     cacheParityReasons.push(
       "Insufficient evidence: browser HTTP cache parity could not be enforced in the baseline visit."
     );
   }
-  if (hasCacheDisableFailure(currArm)) {
+  if (armHasCacheDisableFailureV3(currArm)) {
     cacheParityReasons.push(
       "Insufficient evidence: browser HTTP cache parity could not be enforced in the current visit."
     );
@@ -446,19 +484,23 @@ export function evaluateDiffComparabilityV3(
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {
     keystrokes: typingWithheld
       ? [olderConsentAndTypingReason]
-      : [...cacheParityReasons, ...shieldsBlockingModeReasons, ...evaluateKeystrokeComparability(prevArm, currArm)],
+      : [
+          ...cacheParityReasons,
+          ...shieldsBlockingModeReasons,
+          ...evaluateProbePair("network capture (required for the typing test)", prevArm.probes.network, currArm.probes.network),
+          ...evaluateKeystrokeComparability(prevArm, currArm)
+        ],
     cname: [
       ...cacheParityReasons,
       ...(filterListsChangedReason ? [filterListsChangedReason] : []),
       ...listUnavailableReasons,
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
+      ...evaluateProbePair("network capture (required for CNAME uncloaking)", prevArm.probes.network, currArm.probes.network),
       ...evaluateProbePair("CNAME uncloaking", prevArm.probes.cname, currArm.probes.cname)
     ],
     beacons: [
       ...cacheParityReasons,
       ...shieldsBlockingModeReasons,
-      ...(scrollMismatchReason ? [scrollMismatchReason] : []),
-      ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
       ...evaluateProbePair("beacons", prevArm.probes.beacons, currArm.probes.beacons),
       ...evaluateProbePair("network (required for beacons)", prevArm.probes.network, currArm.probes.network)
     ],
@@ -474,39 +516,29 @@ export function evaluateDiffComparabilityV3(
       : [
         ...cacheParityReasons,
         ...shieldsBlockingModeReasons,
-        ...evaluateProbePair("consent", prevArm.probes.consent, currArm.probes.consent),
-        ...(isConsentClickTimeUnavailableV3(prevArm.consent)
-          ? [
-              "Insufficient evidence for consent controls: the choice could not be verified in the baseline visit because the click time could not be read."
-            ]
-          : []),
-        ...(isConsentClickTimeUnavailableV3(currArm.consent)
-          ? [
-              "Insufficient evidence for consent controls: the choice could not be verified in the current visit because the click time could not be read."
-            ]
-          : [])
+        ...evaluateProbePair("consent", prevArm.probes.consent, currArm.probes.consent)
       ],
     network: [
       ...cacheParityReasons,
       ...shieldsBlockingModeReasons,
       ...(unverifiedNetworkRuleDriftReason ? [unverifiedNetworkRuleDriftReason] : []),
-      ...(scrollMismatchReason ? [scrollMismatchReason] : []),
-      ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
+      ...(!networkSummaryMatchesV3(previous, prevArm) || !networkSummaryMatchesV3(current, currArm)
+        ? ["Insufficient evidence: the network totals disagree with the recorded requests."]
+        : []),
       ...evaluateProbePair("network", prevArm.probes.network, currArm.probes.network)
     ],
     cookies: [
       ...cacheParityReasons,
       ...shieldsBlockingModeReasons,
-      ...(scrollMismatchReason ? [scrollMismatchReason] : []),
-      ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
+      ...(!cookieSummaryMatches(previous) || !cookieSummaryMatches(current)
+        ? ["Insufficient evidence: the cookie totals disagree with the recorded cookies."]
+        : []),
       ...evaluateProbePair("cookies", prevArm.probes.cookies, currArm.probes.cookies)
     ],
     entities: [
       ...cacheParityReasons,
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
       ...shieldsListEntitiesReasons,
-      ...(scrollMismatchReason ? [scrollMismatchReason] : []),
-      ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
       ...evaluateProbePair("network capture (required for entity attribution)", prevArm.probes.network, currArm.probes.network),
       ...evaluateProbePair("CNAME uncloaking (required for cloaked entity attribution)", prevArm.probes.cname, currArm.probes.cname)
     ],
@@ -514,8 +546,6 @@ export function evaluateDiffComparabilityV3(
       ...cacheParityReasons,
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
       ...shieldsListEntitiesReasons,
-      ...(scrollMismatchReason ? [scrollMismatchReason] : []),
-      ...(activeInputMismatchReason ? [activeInputMismatchReason] : []),
       ...evaluatePolicyComparability(prevArm, currArm)
     ]
   };
@@ -608,8 +638,8 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
 
   const excludeListAttributedEntities =
     previous.provenance.engineVersions.filterListsDigest !== current.provenance.engineVersions.filterListsDigest ||
-    isAdblockListsUnavailableV3(previous.leadArm) ||
-    isAdblockListsUnavailableV3(current.leadArm);
+    hasIncompleteFilterListsV3(previous.leadArm) ||
+    hasIncompleteFilterListsV3(current.leadArm);
 
   const prevEntities = new Set(
     (previous.leadArm.network.length > 0
@@ -730,21 +760,23 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
   const bothHaveStoredNetwork =
     (previous.leadArm.network.length > 0 || prevS.totalRequests === 0) &&
     (current.leadArm.network.length > 0 || currS.totalRequests === 0);
-  const recomputeNetwork = bothHaveStoredNetwork && networkCountingRuleMayDifferV3(previous, current);
-  const prevNetCounts = recomputeNetwork
-    ? recomputeContactedNetworkCountsV3(previous.leadArm.network, prevSiteDomain)
-    : {
-        totalRequests: prevS.totalRequests,
-        thirdPartyRequests: prevS.thirdPartyRequests,
-        thirdPartyDomains: prevS.thirdPartyDomains
-      };
-  const currNetCounts = recomputeNetwork
-    ? recomputeContactedNetworkCountsV3(current.leadArm.network, currSiteDomain)
-    : {
-        totalRequests: currS.totalRequests,
-        thirdPartyRequests: currS.thirdPartyRequests,
-        thirdPartyDomains: currS.thirdPartyDomains
-      };
+  const normalizeOlderNetwork = bothHaveStoredNetwork && networkCountingRuleMayDifferV3(previous, current);
+  // Comparable modern summaries already matched the rows. For withheld
+  // comparisons keep raw observations inspectable without trusting a total
+  // that failed verification, even when a global reason preempted the check.
+  const networkCounts = (report: ScanReportV3) =>
+    normalizeOlderNetwork || (comparability.families.network.status !== "comparable" &&
+      !isPreV34ScannerVersionV3(report.provenance.scannerVersion))
+      ? recordedNetworkCounts(report.leadArm, report.canonicalDomain)
+      : report.leadArm.summary;
+  const cookieCounts = (report: ScanReportV3) =>
+    comparability.families.cookies.status !== "comparable" && !isPreV34ScannerVersionV3(report.provenance.scannerVersion)
+      ? recordedCookieCountsV3(report.leadArm)
+      : report.leadArm.summary;
+  const prevNetCounts = networkCounts(previous);
+  const currNetCounts = networkCounts(current);
+  const prevCookies = cookieCounts(previous);
+  const currCookies = cookieCounts(current);
 
   const tpDelta = currNetCounts.thirdPartyDomains - prevNetCounts.thirdPartyDomains;
   if (comparability.families.network.status === "comparable") {
@@ -802,8 +834,8 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3)
       totalRequestsDelta: currNetCounts.totalRequests - prevNetCounts.totalRequests,
       thirdPartyRequestsDelta: currNetCounts.thirdPartyRequests - prevNetCounts.thirdPartyRequests,
       thirdPartyDomainsDelta: tpDelta,
-      cookiesDelta: currS.cookiesTotal - prevS.cookiesTotal,
-      longLivedCookiesDelta: currS.longLivedCookies - prevS.longLivedCookies,
+      cookiesDelta: currCookies.cookiesTotal - prevCookies.cookiesTotal,
+      longLivedCookiesDelta: currCookies.longLivedCookies - prevCookies.longLivedCookies,
       keystrokeLeaksDelta: currS.keystrokeLeaksCount - prevS.keystrokeLeaksCount,
       cnameCloaksDelta: currCnameCloaks.length - prevCnameCloaks.length,
       fingerprintKindsDelta:

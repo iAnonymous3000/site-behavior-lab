@@ -253,6 +253,55 @@ export function makeSyntheticArmV3(overrides: Partial<ScanArmV3> = {}): ScanArmV
   return merged;
 }
 
+/** Build the observations used by the storage and CLI fixtures before calculating their totals. */
+export function makeRecordedVisitV3(
+  domain: string,
+  thirdPartyDomains: number,
+  entities: ScanArmV3["summary"]["topEntities"],
+  visit: Omit<ScanArmV3, "network" | "cookies" | "storage" | "summary">
+): ScanArmV3 {
+  const template = makeSyntheticArmV3();
+  const [own, remote] = template.network;
+  const network = [{ ...own, domain, registrableDomain: domain, url: `https://${domain}/` }];
+  function contact(index: number, row?: typeof entities[number]) {
+    const host = `service-${index}.example`;
+    network.push({
+      ...remote, id: network.length + 1, domain: host, registrableDomain: host, url: `https://${host}/collect`,
+      initiator: { type: "script", scriptDomain: domain, scriptUrl: `https://${domain}/app.js` },
+      shields: row ? { ...remote.shields, rule: `||${host}^` } : { ...own.shields },
+      entity: row ? {
+        entity: row.entity, parentOrg: row.parentOrg, category: row.category, matchedDomain: host, region: "US",
+        confidence: row.entity === row.parentOrg && row.entity.includes(".") ? "shields-list" : "curated"
+      } : null
+    });
+  }
+  // Keep repeated requests to a vendor on its requested number of hosts. Fill
+  // the rest of the visit's third-party domains with unattributed contacts.
+  let nextHost = 0;
+  if (thirdPartyDomains > 0) {
+    for (const row of entities) {
+      for (let i = 0; i < row.requests; i++) contact((nextHost + i % row.domains) % thirdPartyDomains, row);
+      nextHost += row.domains;
+    }
+    while (nextHost < thirdPartyDomains) contact(nextHost++);
+  }
+  for (const { host, requestCount } of visit.cnameCloaks) {
+    for (let i = 0; i < requestCount; i++) {
+      network.push({
+        ...own, id: network.length + 1, resourceType: "fetch", domain: host,
+        registrableDomain: domain, url: `https://${host}/collect`
+      });
+    }
+  }
+  const cookies = [{ ...template.cookies[0], domain, registrableDomain: domain }];
+  const storage: ScanArmV3["storage"] = [{
+    origin: `https://${domain}`, domain, thirdParty: false, area: "localStorage",
+    keyOrStore: "settings", valueBytes: 12, phase: "passive-load", entity: null
+  }];
+  const arm = { ...visit, network, cookies, storage };
+  return { ...arm, summary: buildArmSummaryV3({ ...arm, firstPartyDomain: domain }) };
+}
+
 export function makeSyntheticReportV3(overrides: Partial<ScanReportV3> = {}): ScanReportV3 {
   const leadArm = overrides.leadArm ?? makeSyntheticArmV3();
   const report: ScanReportV3 = {

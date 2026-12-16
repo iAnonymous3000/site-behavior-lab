@@ -56,6 +56,7 @@ import {
 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { validateReportEvidenceV3 } from "./v3/summary-evidence";
 import { loadTsxModule } from "./v3-test-render";
 
 function minimalReport(id: string, domain: string): ScanReportV3 {
@@ -142,7 +143,7 @@ function minimalReport(id: string, domain: string): ScanReportV3 {
       },
       policy: null,
       summary: {
-        totalRequests: 1,
+        totalRequests: 0,
         thirdPartyRequests: 0,
         thirdPartyDomains: 0,
         trackingRequests: 0,
@@ -1203,10 +1204,18 @@ function historicalStorageReport() {
     entity: null
   });
   historical.leadArm.summary.storageKeysTotal = 1;
-  // Computed by reportV3Digest at 8de552f8, before URL-shaped keys were scrubbed.
-  const digest = "db7d0c9d501ff2195e6117199cbf7907c48271d0b34840c24ea60dee192db8b6";
+  // Recomputed with reportV3Digest at 8de552f8 for the zero-row fixture,
+  // before URL-shaped keys were scrubbed.
+  const digest = "7ce4b093660f206a09aa44a5e6796dee4bf3362786bc14c2aead48bb175e96ef";
   return { historical, reportId, digest };
 }
+
+test("the original redaction fixture still matches its digest but has no row for its claimed request", () => {
+  const { historical } = historicalStorageReport();
+  historical.leadArm.summary.totalRequests = 1;
+  assert.equal(storedReportV3Digest(historical), "db7d0c9d501ff2195e6117199cbf7907c48271d0b34840c24ea60dee192db8b6");
+  assert.match(validateReportEvidenceV3(historical).join(), /leadArm\.summary\.totalRequests/);
+});
 
 test("Stored reports retain the original digest and receive current redaction after verification", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-v3-redaction-"));

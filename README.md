@@ -383,7 +383,15 @@ Use `--fail-on` with comma-separated checks from `keystrokes`, `cname`, `sgtm`,
 `fingerprinting`, `beacon-pii`, `third-parties>N`, `new-entities` and
 `regressions`. Quote rules containing `>` in your shell. The last two need
 `--diff <baseline.json>`. The typing regression check compares transmission
-counts. Pair it with `keystrokes` to fail on any detected transmission.
+counts. Pair it with `keystrokes` to fail on any detected transmission
+within the selected visits.
+
+By default, visit checks and SARIF findings cover the lead visit. Use
+`--scope all` to include comparison visits, for example
+`node bin/sbl.mjs scan https://example.org --compare gpc --scope all --fail-on keystrokes`.
+An incomplete requested check can return exit 3. A confirmed violation
+takes precedence and returns 2. The `new-entities` and `regressions` rules
+always compare the two lead visits.
 
 | Exit | Meaning |
 |---|---|
@@ -430,11 +438,16 @@ insufficient baseline evidence fails the job. Inspect `outcome` and
 Generated paths are available on policy exits 2 and 3 and empty on
 operational failure. Review reports before uploading artifacts.
 
+In revisions that support the `scope` input, set `scope: all` to apply
+visit checks to every requested visit. The example above pins an older
+release that only checks the lead visit.
+
 ## Verify a report
 
 **Live or published v3.** Run `node bin/sbl.mjs verify sbl-report.v3.json`
-on the saved report JSON. The verifier checks the schema, compares reported
-differences with the visits and checks that repeating redaction leaves the
+on the saved report JSON. The verifier checks the schema, checks recorded
+counts against the rows in each visit from `sbl-v3.4.0` onward, compares
+reported differences with the visits and checks that repeating redaction leaves the
 canonical digest unchanged. Use `--expected-sha256` with an independently
 trusted hash, or `--manifest` with the matching published snapshot as in
 the [quick start](#quick-start). A matching digest establishes consistency

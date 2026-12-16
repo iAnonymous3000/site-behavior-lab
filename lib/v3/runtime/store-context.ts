@@ -22,7 +22,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { CloudflareBrowserRenderingConfig } from "../pdf/browser-rendering-pdf";
 import { assertNoUnredactedSecretsV3, redactScanReportV3, storedReportV3Digest } from "../redaction";
-import { DERIVED_COUNTS_VERSION_V3, validateScanReportV3, type ScanReportV3 } from "../schema";
+import { DERIVED_COUNTS_VERSION_V3, type ScanReportV3 } from "../schema";
+import { validateReportEvidenceV3 } from "../summary-evidence";
 import { resolveV3SharePolicy, type V3SharePolicy } from "../share-retention";
 import {
   createFsBlobStoreV3,
@@ -895,7 +896,7 @@ async function runSeedHydration(
         return null;
       }
       const report = JSON.parse(raw) as ScanReportV3;
-      if (report.reportId !== entry.reportId || validateScanReportV3(report).length > 0) {
+      if (report.reportId !== entry.reportId || validateReportEvidenceV3(report).length > 0) {
         rejected += 1;
         return null;
       }

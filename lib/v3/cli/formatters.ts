@@ -18,8 +18,10 @@ import { getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } fr
 import {
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
+  isCompleteProbeV3,
   resolveArmComparisonsV3
 } from "../scanner/summary";
+import { networkSummaryMatchesV3, summaryIssuesV3 } from "../summary-evidence";
 import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
@@ -37,13 +39,29 @@ import {
   isTypingTestWithheldV3,
   isWithheldOlderScannerProbeV3,
   validateScanReportV3,
+  type ScanArmV3,
   type ScanReportV3
 } from "../schema";
 
 export type PolicyGateViolationV3 = {
   rule: string;
   message: string;
-  kind?: "policy-violation" | "insufficient-evidence" | "invalid-rule";
+  kind: "policy-violation" | "insufficient-evidence" | "invalid-rule";
+  armId?: string | null;
+};
+
+export type PolicyGateScopeV3 = "lead" | "all";
+export type PolicyGateDecisionV3 = {
+  /** A baseline rule applies to the lead pair once and has no single visit ID. */
+  armId: string | null;
+  rule: string;
+  message: string;
+  kind: PolicyGateViolationV3["kind"] | "pass";
+};
+
+export type PolicyGateEvaluationV3 = {
+  scope: PolicyGateScopeV3;
+  decisions: PolicyGateDecisionV3[];
 };
 
 export function isRetiredFailOnRuleV3(rawRule: string): boolean {
@@ -120,231 +138,166 @@ export type VerifyReportResultV3 = {
   issues: string[];
 };
 
-/**
- * Evaluate CI `--fail-on` policy rules against a `ScanReportV3` and optional
- * baseline `TemporalReportDiffV3`.
- *
- * Supported rules:
- *  - `keystrokes` (fail if any pre-submission keystroke leak occurs)
- *  - `cname` (fail if any CNAME-cloaked tracker is found)
- *  - `sgtm` (fail if a request matches a first-party analytics pattern)
- *  - `fingerprinting` (fail if any fingerprinting/DOM-replay signal is found)
- *  - `beacon-pii` (fail if any beacon carries contact-data identifier fields)
- *  - `third-parties>N` (fail if third-party domains exceed N)
- *  - `new-entities` (with `--diff`: fail if any new entity appeared)
- *  - `regressions` (with `--diff`: fail if any regression alert was raised)
- */
-export function evaluateFailOnRulesV3(
+/** Check one visit's direct evidence before deciding whether an absence is meaningful. */
+function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string): PolicyGateDecisionV3 {
+  const decision = (kind: PolicyGateDecisionV3["kind"], message: string): PolicyGateDecisionV3 =>
+    ({ armId: arm.armId, rule, kind, message });
+  const violation = (message: string) => decision("policy-violation", message);
+  const gap = (message: string) => decision("insufficient-evidence", message);
+
+  function checkCoverage(...probes: (keyof ScanArmV3["probes"])[]): PolicyGateDecisionV3 {
+    if (arm.loadOutcome !== "ok") {
+      return gap(`Insufficient evidence to evaluate ${rule}: ${formatLoadOutcomeV3(arm.loadOutcome)}.`);
+    }
+    if (hasUnverifiedDocumentV3(arm)) {
+      return gap(`Insufficient evidence to evaluate ${rule} because the observations could not be tied to one document.`);
+    }
+    if (hasIncompleteScrollV3(arm)) {
+      return gap(`Insufficient evidence to evaluate ${rule} because the scroll check did not finish.`);
+    }
+    for (const name of probes) {
+      const probe = arm.probes[name];
+      if (isCompleteProbeV3(probe)) continue;
+      if (name === "keystrokes" && probe?.status === "skipped" && probe.reason === "no-eligible-input-fields" &&
+          !probe.omittedCount) continue;
+      const omitted = probe?.omittedCount;
+      const reason = probe?.reason ? formatProbeReasonV3(probe.reason)
+        : omitted ? `${omitted} record${omitted === 1 ? "" : "s"} omitted` : null;
+      const status = probe?.status === "complete" ? "incomplete" : probe?.status ?? "unavailable";
+      return gap(`Insufficient evidence to evaluate ${rule}. ${formatProbeNameV3(name)}: ${status}${reason ? ` (${reason})` : ""}.`);
+    }
+    return decision("pass", "Check passed.");
+  }
+
+  switch (rule) {
+    case "keystrokes": {
+      const count = arm.summary.keystrokeLeaksCount;
+      if (count !== arm.keystrokes.leaks.length) return gap("The typing test count disagrees with the recorded findings.");
+      return count > 0
+        ? violation(`The typing test recorded transmitted input (${count} transmission${count === 1 ? "" : "s"}).`)
+        : checkCoverage("keystrokes", "network");
+    }
+    case "cname": {
+      const count = filterTrackingCnameCloaksV3(
+        arm.cnameCloaks,
+        inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
+      ).length;
+      return count > 0
+        ? violation(`CNAME uncloaking linked first-party subdomains to third-party tracking hosts (${count} host${count === 1 ? "" : "s"}).`)
+        : checkCoverage("cname", "network");
+    }
+    case "sgtm": {
+      const count = arm.beacons.filter(b => isServerSideTaggingBeaconV3(b)).length;
+      return count > 0
+        ? violation(`First-party analytics pattern matches (${count}).`)
+        : checkCoverage("beacons", "network");
+    }
+    case "fingerprinting": {
+      const count = countElevatedFingerprintKindsV3(arm.fingerprinting);
+      return count > 0
+        ? violation(`Fingerprinting or DOM-replay signals detected (${count} kinds).`)
+        : checkCoverage("fingerprinting");
+    }
+    case "beacon-pii": {
+      const categories = arm.beacons.flatMap(b => getContactIdentifierCategoriesV3(b.identifierCategories));
+      return categories.length > 0
+        ? violation(`Beacons transmitted personal-identifier fields (${[...new Set(categories)].join(", ")}).`)
+        : checkCoverage("beacons", "network");
+    }
+    default: {
+      if (!rule.startsWith("third-parties>")) return decision("invalid-rule", `Unknown --fail-on policy rule: "${rule}".`);
+      if (!networkSummaryMatchesV3(report, arm)) {
+        return gap("The third-party count disagrees with the recorded requests.");
+      }
+      const limit = Number(rule.slice("third-parties>".length));
+      return arm.summary.thirdPartyDomains > limit
+        ? violation(`Third-party domains (${arm.summary.thirdPartyDomains}) exceeded ceiling (${limit}).`)
+        : checkCoverage("network");
+    }
+  }
+}
+
+type BaselineRuleV3 = "new-entities" | "regressions" | "comparability";
+
+/** A diff has just one lead pair, even if either scan ran additional visits. */
+export function evaluateBaselineGateV3(
+  diff: TemporalReportDiffV3 | null,
+  rule: BaselineRuleV3
+): PolicyGateDecisionV3[] {
+  const decisions: PolicyGateDecisionV3[] = [];
+  const record = (kind: PolicyGateDecisionV3["kind"], message: string) =>
+    decisions.push({ armId: null, rule, kind, message });
+  if (!diff) {
+    record("insufficient-evidence", `--fail-on ${rule} requires --diff <baseline.json> to compare against.`);
+  } else if (rule === "new-entities") {
+    const entities = diff.comparability.families.entities;
+    if (entities.status !== "comparable") {
+      record("insufficient-evidence", `Insufficient evidence to evaluate new-entities against baseline: ${entities.reasons.join(" ")}`);
+    } else if (diff.entitiesAdded.length > 0) {
+      record("policy-violation", `New tracking/service entities added relative to baseline: ${diff.entitiesAdded.join(", ")}.`);
+    }
+  } else {
+    if (rule === "regressions" && diff.regressions.length > 0) {
+      record("policy-violation", `${diff.regressions.length} privacy regression(s) detected relative to baseline.`);
+    }
+    const gap = getRegressionGateInsufficientEvidenceV3(diff.comparability);
+    if (gap.reasons.length || gap.items.length) {
+      const detail = gap.reasons.length ? gap.reasons.join(" ") : gap.items.map(item => `${item.family}: ${item.reason}`).join(" ");
+      record("insufficient-evidence", `Baseline comparison unevaluable: insufficient evidence (${diff.comparability.status}): ${detail}`);
+    }
+  }
+  if (!decisions.length) record("pass", "Check passed.");
+  return decisions;
+}
+
+export function evaluatePolicyGatesV3(
   rawReport: ScanReportV3,
   diff: TemporalReportDiffV3 | null,
-  rules: readonly string[]
-): PolicyGateViolationV3[] {
+  rules: readonly string[],
+  scope: PolicyGateScopeV3 = "lead",
+  requestedArmIds: readonly string[] = []
+): PolicyGateEvaluationV3 {
   const report =
     isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion) ||
     isTypingTestWithheldV3(rawReport.provenance.scannerVersion)
       ? toPublicScanReportV3(rawReport)
       : rawReport;
-  const violations: PolicyGateViolationV3[] = [];
-  const arm = report.leadArm;
-  const s = arm.summary;
-  const trackingCnameCloaks = filterTrackingCnameCloaksV3(
-    arm.cnameCloaks,
-    inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
-  );
-
-  const pushIncompleteIfNeeded = (rule: string, probeName: keyof typeof arm.probes): boolean => {
-    if (arm.loadOutcome !== "ok") {
-      violations.push({
-        rule,
-        kind: "insufficient-evidence",
-        message: `Insufficient evidence to evaluate ${rule}: ${formatLoadOutcomeV3(arm.loadOutcome)}.`
-      });
-      return true;
-    }
-    if (hasUnverifiedDocumentV3(arm)) {
-      violations.push({
-        rule,
-        kind: "insufficient-evidence",
-        message: `Insufficient evidence to evaluate ${rule} because the observations could not be tied to one document.`
-      });
-      return true;
-    }
-    if (hasIncompleteScrollV3(arm)) {
-      violations.push({
-        rule,
-        kind: "insufficient-evidence",
-        message: `Insufficient evidence to evaluate ${rule} because the scroll check did not finish.`
-      });
-      return true;
-    }
-    const probe = arm.probes[probeName];
-    if (
-      probe &&
-      (probe.status === "partial" ||
-        probe.status === "unavailable" ||
-        (probe.status === "skipped" && probe.reason !== "no-eligible-input-fields"))
-    ) {
-      violations.push({
-        rule,
-        kind: "insufficient-evidence",
-        // "<check name>: <status>" reads the same for singular and plural check
-        // names and keeps the capitalized name at the start of its own sentence.
-        message: `Insufficient evidence to evaluate ${rule}. ${formatProbeNameV3(probeName)}: ${probe.status}${probe.reason ? ` (${formatProbeReasonV3(probe.reason)})` : ""}.`
-      });
-      return true;
-    }
-    return false;
-  };
-
+  // A comparison row can legitimately be withheld while the visit still
+  // contains direct evidence. Read the visits themselves for every check.
+  const visits = scope === "all" ? [report.leadArm, ...report.comparisonArms] : [report.leadArm];
+  const missing = scope === "all" ? requestedArmIds.filter(id => !report.comparisonArms.some(a => a.armId === id)) : [];
+  const decisions: PolicyGateDecisionV3[] = [];
   for (const rawRule of rules) {
     const rule = rawRule.trim().toLowerCase();
     if (!rule) continue;
-
-    if (isRetiredFailOnRuleV3(rule)) {
-      violations.push({
-        rule,
-        kind: "invalid-rule",
-        message: `The --fail-on rule "${rawRule}" was retired because consent scores were removed.`
-      });
-    } else if (rule === "keystrokes") {
-      if (s.keystrokeLeaksCount !== arm.keystrokes.leaks.length) {
-        violations.push({
-          rule,
-          kind: "insufficient-evidence",
-          message: "The typing test count disagrees with the recorded findings."
-        });
-      } else if (s.keystrokeLeaksCount > 0) {
-        violations.push({
-          rule,
-          kind: "policy-violation",
-          message: `The typing test recorded transmitted input (${s.keystrokeLeaksCount} transmission${s.keystrokeLeaksCount === 1 ? "" : "s"}).`
-        });
-      } else {
-        pushIncompleteIfNeeded(rule, "keystrokes");
-      }
-    } else if (rule === "cname") {
-      if (trackingCnameCloaks.length > 0) {
-        violations.push({
-          rule,
-          kind: "policy-violation",
-          message: `CNAME uncloaking linked first-party subdomains to third-party tracking hosts (${trackingCnameCloaks.length} host${trackingCnameCloaks.length === 1 ? "" : "s"}).`
-        });
-      } else if (!pushIncompleteIfNeeded(rule, "cname")) {
-        pushIncompleteIfNeeded(rule, "network");
-      }
-    } else if (rule === "sgtm") {
-      const sgtmEndpoints = arm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
-      if (sgtmEndpoints > 0) {
-        violations.push({
-          rule,
-          kind: "policy-violation",
-          message: `First-party analytics pattern matches (${sgtmEndpoints}).`
-        });
-      } else if (!pushIncompleteIfNeeded(rule, "beacons")) {
-        pushIncompleteIfNeeded(rule, "network");
-      }
-    } else if (rule === "fingerprinting") {
-      const elevatedFpCount = countElevatedFingerprintKindsV3(arm.fingerprinting);
-      if (elevatedFpCount > 0) {
-        violations.push({
-          rule,
-          kind: "policy-violation",
-          message: `Fingerprinting or DOM-replay signals detected (${elevatedFpCount} kinds).`
-        });
-      } else {
-        pushIncompleteIfNeeded(rule, "fingerprinting");
-      }
-    } else if (rule === "beacon-pii") {
-      const pii = report.leadArm.beacons.flatMap((b) =>
-        getContactIdentifierCategoriesV3(b.identifierCategories)
-      );
-      if (pii.length > 0) {
-        violations.push({
-          rule,
-          kind: "policy-violation",
-          message: `Beacons transmitted personal-identifier fields (${[...new Set(pii)].join(", ")}).`
-        });
-      } else if (!pushIncompleteIfNeeded(rule, "beacons")) {
-        pushIncompleteIfNeeded(rule, "network");
-      }
-    } else if (rule.startsWith("third-parties>")) {
-      const rawLimit = rule.slice(rule.indexOf(">") + 1).trim();
-      if (!/^\d+$/.test(rawLimit)) {
-        violations.push({
-          rule,
-          kind: "invalid-rule",
-          message: `Invalid numeric limit in --fail-on rule: "${rawRule}".`
-        });
-        continue;
-      }
-      const limit = Number(rawLimit);
-      if (s.thirdPartyDomains > limit) {
-        violations.push({
-          rule,
-          kind: "policy-violation",
-          message: `Third-party domains (${s.thirdPartyDomains}) exceeded ceiling (${limit}).`
-        });
-      } else {
-        pushIncompleteIfNeeded(rule, "network");
-      }
-    } else if (rule === "new-entities") {
-      if (!diff) {
-        violations.push({
-          rule,
-          kind: "insufficient-evidence",
-          message: `--fail-on new-entities requires --diff <baseline.json> to compare against.`
-        });
-      } else if (diff.comparability.families.entities.status !== "comparable") {
-        violations.push({
-          rule,
-          kind: "insufficient-evidence",
-          message: `Insufficient evidence to evaluate new-entities against baseline: ${diff.comparability.families.entities.reasons.join(" ")}`
-        });
-      } else if (diff.entitiesAdded.length > 0) {
-        violations.push({
-          rule,
-          kind: "policy-violation",
-          message: `New tracking/service entities added relative to baseline: ${diff.entitiesAdded.join(", ")}.`
-        });
-      }
-    } else if (rule === "regressions") {
-      if (!diff) {
-        violations.push({
-          rule,
-          kind: "insufficient-evidence",
-          message: `--fail-on regressions requires --diff <baseline.json> to compare against.`
-        });
-      } else {
-        if (diff.regressions.length > 0) {
-          violations.push({
-            rule,
-            kind: "policy-violation",
-            message: `${diff.regressions.length} privacy regression(s) detected relative to baseline.`
-          });
-        }
-        const regGap = getRegressionGateInsufficientEvidenceV3(diff.comparability);
-        if (regGap.reasons.length > 0 || regGap.items.length > 0) {
-          const detail =
-            regGap.reasons.length > 0
-              ? regGap.reasons.join(" ")
-              : regGap.items.map((item) => `${item.family}: ${item.reason}`).join(" ");
-          violations.push({
-            rule,
-            kind: "insufficient-evidence",
-            message: `Baseline comparison unevaluable (${diff.comparability.status}): ${detail}`
-          });
-        }
-      }
+    const [invalid] = validateFailOnRulesV3([rawRule]);
+    if (invalid) {
+      decisions.push({ ...invalid, armId: null });
+    } else if (rule === "new-entities" || rule === "regressions") {
+      decisions.push(...evaluateBaselineGateV3(diff, rule));
     } else {
-      violations.push({
-        rule,
-        kind: "invalid-rule",
-        message: `Unknown --fail-on policy rule: "${rawRule}".`
-      });
+      for (const arm of visits) decisions.push(evaluateVisitGateV3(report, arm, rule));
+      for (const armId of missing) {
+        decisions.push({ armId, rule, kind: "insufficient-evidence", message: "The requested visit was not recorded." });
+      }
     }
   }
+  return { scope, decisions };
+}
 
-  return violations;
+export function policyViolationsV3(evaluation: PolicyGateEvaluationV3): PolicyGateViolationV3[] {
+  return evaluation.decisions.filter((decision): decision is PolicyGateDecisionV3 & PolicyGateViolationV3 =>
+    decision.kind !== "pass");
+}
+
+/** Preserve the violation-only interface for callers that do not render policy decisions. */
+export function evaluateFailOnRulesV3(
+  report: ScanReportV3,
+  diff: TemporalReportDiffV3 | null,
+  rules: readonly string[],
+  scope: PolicyGateScopeV3 = "lead"
+): PolicyGateViolationV3[] {
+  return policyViolationsV3(evaluatePolicyGatesV3(report, diff, rules, scope));
 }
 
 /** Format a `ScanReportV3` (plus optional diff) as crisp GitHub-Flavored Markdown for PR comments & step summaries. */
@@ -702,6 +655,7 @@ export function verifyReportV3Json(
   if (schemaIssues.length === 0) {
     try {
       issues.push(...comparisonIssues(parsed));
+      if (issues.length === 0) issues.push(...summaryIssuesV3(parsed));
     } catch {
       issues.push("Could not validate comparisons against the recorded visits.");
     }

@@ -7,8 +7,11 @@
 
 import { sha256Hex } from "../../sha256";
 import { toPublicScanReportV3 } from "../public-report";
-import type { TemporalReportDiffV3 } from "../runtime/watch-diff";
+import { redactScanReportV3 } from "../redaction";
+import { REGRESSION_DIFF_FAMILIES_V3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
+import { buildReportHighlightsV3, isCompleteProbeV3 } from "../scanner/summary";
 import { SCANNER_V3_VERSION } from "../scanner/version";
+import type { PolicyGateDecisionV3, PolicyGateEvaluationV3 } from "./formatters";
 import {
   beaconDisplayNamesV3,
   filterTrackingCnameCloaksV3,
@@ -18,12 +21,14 @@ import {
   hasIncompleteScrollV3,
   hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
+  isElevatedFingerprintDetectionV3,
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
   isTypingTestWithheldV3,
   OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
+  type ScanArmV3,
   type ScanReportV3
 } from "../schema";
 
@@ -50,7 +55,7 @@ export type SarifResult = {
       region: { startLine: number };
     };
   }[];
-  properties?: Record<string, unknown>;
+  properties?: Record<string, unknown> & { policyRules?: string[] };
 };
 
 export type SarifLogV210 = {
@@ -66,6 +71,9 @@ export type SarifLogV210 = {
       };
     };
     results: SarifResult[];
+    properties?: {
+      policy: { scope: PolicyGateEvaluationV3["scope"]; decisions: Omit<PolicyGateDecisionV3, "message">[] };
+    };
   }[];
 };
 
@@ -153,12 +161,21 @@ const RULES: Record<string, SarifRule> = {
     defaultConfiguration: { level: "warning" },
     properties: { tags: ["privacy", "comparability", "insufficient-evidence"] }
   },
+  "SBL-POLICY-VIOLATION": {
+    id: "SBL-POLICY-VIOLATION",
+    name: "ScanPolicyViolation",
+    shortDescription: { text: "An observation violated a requested scan policy" },
+    fullDescription: { text: "A requested check failed based on the recorded evidence." },
+    help: { text: "Review the affected visit and the configured policy threshold." },
+    defaultConfiguration: { level: "error" },
+    properties: { tags: ["privacy", "policy"] }
+  },
   "SBL-INCOMPLETE-SCAN": {
     id: "SBL-INCOMPLETE-SCAN",
     name: "IncompleteScanCoverage",
-    shortDescription: { text: "Incomplete page load, scrolling or network capture" },
+    shortDescription: { text: "Incomplete evidence for one or more visit checks" },
     fullDescription: {
-      text: "The page did not load normally, a requested scroll did not finish or network capture was incomplete. Missing observations cannot establish a clean result."
+      text: "A requested visit or check did not produce enough evidence. Missing observations cannot establish a clean result."
     },
     help: {
       text: "Check the visit outcome and check coverage before treating this result as complete."
@@ -195,24 +212,116 @@ function makeFingerprint(ruleId: string, key: string): { primaryLocationLineHash
   return { primaryLocationLineHash: sha256Hex(`${ruleId}:${key}`).slice(0, 32) };
 }
 
-/** Export a single `ScanReportV3` (and optional `TemporalReportDiffV3`) as SARIF 2.1.0 JSON. */
+function sarifLog(
+  results: SarifResult[],
+  version: string,
+  policy?: PolicyGateEvaluationV3
+): SarifLogV210 {
+  const rules = [...new Set(results.map(result => result.ruleId))].map(id => RULES[id]);
+  const run: SarifLogV210["runs"][number] = {
+    tool: { driver: { name: "Site Behavior Lab", version, informationUri: "https://sitebehavior.org", rules } },
+    results
+  };
+  if (policy && (policy.scope === "all" || policy.decisions.length)) {
+    run.properties = {
+      policy: {
+        scope: policy.scope,
+        decisions: policy.decisions.map(({ armId, rule, kind }) => ({ armId, rule, kind }))
+      }
+    };
+  }
+  return { $schema: SARIF_SCHEMA, version: "2.1.0", runs: [run] };
+}
+
+// A requested gate can already have one or more detailed findings. Keep
+// those observations and add a result only for an otherwise invisible failure.
+const OBSERVATION_RULES: Record<string, string> = {
+  keystrokes: "SBL-KEYSTROKE-EXFIL",
+  cname: "SBL-CNAME-CLOAK",
+  sgtm: "SBL-SGTM-ENDPOINT",
+  fingerprinting: "SBL-FINGERPRINTING",
+  "beacon-pii": "SBL-BEACON-PII",
+  regressions: "SBL-REGRESSION",
+  "new-entities": "SBL-REGRESSION"
+};
+
+function applyPolicy(
+  results: SarifResult[],
+  policy: PolicyGateEvaluationV3 | undefined,
+  armId: string | null,
+  domain: string,
+  artifactUri: string,
+  arm?: ScanArmV3 | null
+): void {
+  if (!policy) return;
+  const seen = new Set<string>();
+  const additions = new Map<string, SarifResult>();
+  for (const { armId: visit, rule, kind, message } of policy.decisions) {
+    if (visit !== armId || kind === "pass" || kind === "invalid-rule") continue;
+    const key = `${kind}:${rule}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const gap = kind === "insufficient-evidence";
+    const gapId = armId === null ? "SBL-DIFF-INSUFFICIENT-EVIDENCE" : "SBL-INCOMPLETE-SCAN";
+    const covered = results.filter(result => {
+      if (gap) {
+        if (result.ruleId !== gapId) return false;
+        if (arm) {
+          if (arm.loadOutcome !== "ok" || hasIncompleteScrollV3(arm) || hasUnverifiedDocumentV3(arm)) return true;
+          if (rule === "keystrokes" && hasUnconfirmedTyping(arm)) return true;
+          if (isCompleteProbeV3(arm.probes.network)) return false;
+          if (rule === "keystrokes") return isCompleteProbeV3(arm.probes.keystrokes);
+          if (rule === "cname") return isCompleteProbeV3(arm.probes.cname);
+          if (rule === "sgtm" || rule === "beacon-pii") return isCompleteProbeV3(arm.probes.beacons);
+          return rule.startsWith("third-parties>");
+        }
+        const family = result.properties?.family;
+        return !family || (rule === "new-entities" ? family === "entities" : REGRESSION_DIFF_FAMILIES_V3.some(f => f === family));
+      }
+      if (result.ruleId !== OBSERVATION_RULES[rule]) return false;
+      if (rule === "fingerprinting") {
+        return arm?.fingerprinting.some(fp => fp.kind === result.properties?.kind && isElevatedFingerprintDetectionV3(fp));
+      }
+      if (rule === "new-entities") {
+        return result.properties?.kind === "new-tracking-entities" || result.properties?.kind === "third-party-domain-spike";
+      }
+      return true;
+    });
+    if (!covered.length) {
+      const ruleId = gap ? gapId : "SBL-POLICY-VIOLATION";
+      const result = additions.get(message) ?? {
+        ruleId,
+        level: gap ? "warning" : "error",
+        message: { text: message },
+        partialFingerprints: makeFingerprint(ruleId, `${domain}:${armId ?? "diff"}:${rule}`),
+        locations: makeLocation(artifactUri)
+      };
+      additions.set(message, result);
+      covered.push(result);
+    }
+    for (const result of covered) {
+      const rules = result.properties?.policyRules ?? [];
+      result.properties = { ...result.properties, policyRules: [...rules, rule] };
+    }
+  }
+  for (const result of additions.values()) {
+    result.message.text = `[${result.properties?.policyRules?.join(", ")}] ${result.message.text}`;
+    results.push(result);
+  }
+}
+
+/** Export direct observations for the selected visits and compare the lead pair once. */
 export function reportToSarifV3(
   rawReport: ScanReportV3,
   diff?: TemporalReportDiffV3 | null,
-  artifactUri = "sbl-report.v3.json"
+  artifactUri = "sbl-report.v3.json",
+  policy?: PolicyGateEvaluationV3
 ): SarifLogV210 {
-  const olderScanner = isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion);
-  // From sbl-v3.1.0 to before sbl-v3.2.0 the typing test alone of the checks
-  // SARIF reports is withheld.
-  const typingWithheld = isTypingTestWithheldV3(rawReport.provenance.scannerVersion);
-  const report = toPublicScanReportV3(rawReport, "display");
+  const report = toPublicScanReportV3(redactScanReportV3(rawReport), "display");
   const results: SarifResult[] = [];
-  const usedRuleIds = new Set<string>();
-  const arm = report.leadArm;
-  const targetUri = report.finalUrl || report.targetUrl;
-
+  const olderScanner = isPreV31ScannerVersionV3(report.provenance.scannerVersion);
+  const typingWithheld = isTypingTestWithheldV3(report.provenance.scannerVersion);
   if (olderScanner || typingWithheld) {
-    usedRuleIds.add("SBL-OLDER-SCANNER");
     results.push({
       ruleId: "SBL-OLDER-SCANNER",
       level: "note",
@@ -230,17 +339,62 @@ export function reportToSarifV3(
     });
   }
 
+  const all = policy?.scope === "all";
+  const visits = new Map<string, ScanArmV3 | null>([[report.leadArm.armId, report.leadArm]]);
+  if (all) {
+    for (const arm of report.comparisonArms) visits.set(arm.armId, arm);
+    // Requested visits that never ran still need a coverage warning.
+    for (const { armId } of policy.decisions) {
+      if (armId !== null && !visits.has(armId)) visits.set(armId, null);
+    }
+  }
+  for (const [armId, arm] of visits) {
+    const items = arm ? visitResults(report, arm, artifactUri) : [];
+    applyPolicy(items, policy, armId, report.canonicalDomain, artifactUri, arm);
+    if (all) {
+      const occurrences = new Map<string, number>();
+      for (const result of items) {
+        result.properties = { ...result.properties, armId };
+        result.message.text = `[${armId}] ${result.message.text}`;
+        // Keep the original lead fingerprint. Other visits and repeated
+        // sends at the same destination must remain independently visible.
+        const hash = result.partialFingerprints.primaryLocationLineHash;
+        const ordinal = occurrences.get(hash) ?? 0;
+        occurrences.set(hash, ordinal + 1);
+        if (arm !== report.leadArm || ordinal > 0) {
+          result.partialFingerprints = makeFingerprint(result.ruleId, `${armId}:${hash}:${ordinal}`);
+        }
+      }
+    }
+    results.push(...items);
+  }
+  const baseline = diff ? diffResults(diff, artifactUri) : [];
+  applyPolicy(baseline, policy, null, report.canonicalDomain, artifactUri);
+  results.push(...baseline);
+  return sarifLog(results, report.provenance.scannerVersion, policy);
+}
+
+function hasUnconfirmedTyping(arm: ScanArmV3): boolean {
+  return arm.probes.keystrokes.reason === "typing-dispatch-unconfirmed" ||
+    arm.probes.keystrokes.reason === "typing-cname-unresolved";
+}
+
+function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string): SarifResult[] {
+  const results: SarifResult[] = [];
+  const targetUri = arm.finalUrl || report.targetUrl;
   const incompleteScroll = arm.loadOutcome === "ok" && hasIncompleteScrollV3(arm);
   const unverifiedDocument = hasUnverifiedDocumentV3(arm);
-  const unconfirmedTyping = arm.probes.keystrokes.reason === "typing-dispatch-unconfirmed" ||
-    arm.probes.keystrokes.reason === "typing-cname-unresolved";
-  if (arm.loadOutcome !== "ok" || arm.probes.network.status !== "complete" || incompleteScroll || unverifiedDocument || unconfirmedTyping) {
-    usedRuleIds.add("SBL-INCOMPLETE-SCAN");
+  const unconfirmedTyping = hasUnconfirmedTyping(arm);
+  const network = arm.probes.network;
+  if (arm.loadOutcome !== "ok" || !isCompleteProbeV3(network) || incompleteScroll || unverifiedDocument || unconfirmedTyping) {
     const gaps = [];
     if (arm.loadOutcome !== "ok") {
       gaps.push(`${formatLoadOutcomeV3(arm.loadOutcome)}${arm.httpStatus !== null ? ` (HTTP ${arm.httpStatus})` : ""}`);
-    } else if (arm.probes.network.status !== "complete") {
-      gaps.push(`network capture was ${arm.probes.network.status}${arm.probes.network.reason ? ` (${formatProbeReasonV3(arm.probes.network.reason)})` : ""}`);
+    } else if (!isCompleteProbeV3(network)) {
+      const status = network.status === "complete" ? "incomplete" : network.status;
+      const detail = network.reason ? formatProbeReasonV3(network.reason)
+        : network.omittedCount ? `${network.omittedCount} omitted` : null;
+      gaps.push(`network capture was ${status}${detail ? ` (${detail})` : ""}`);
     }
     if (unverifiedDocument) gaps.push("the observations could not be tied to one document");
     if (incompleteScroll) gaps.push("the scroll check did not finish");
@@ -262,7 +416,6 @@ export function reportToSarifV3(
   }
 
   for (const leak of arm.keystrokes.leaks) {
-    usedRuleIds.add("SBL-KEYSTROKE-EXFIL");
     const evidence = [leak, ...(leak.additionalMatches ?? [])].map(m => `${m.transport} (${m.encoding})`).join(", ");
     results.push({
       ruleId: "SBL-KEYSTROKE-EXFIL",
@@ -289,7 +442,6 @@ export function reportToSarifV3(
     inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
   );
   for (const cloak of trackingCnameCloaks) {
-    usedRuleIds.add("SBL-CNAME-CLOAK");
     results.push({
       ruleId: "SBL-CNAME-CLOAK",
       level: "warning",
@@ -310,7 +462,6 @@ export function reportToSarifV3(
   for (const beacon of arm.beacons) {
     const { platform, product } = beaconDisplayNamesV3(beacon);
     if (isServerSideTaggingBeaconV3(beacon)) {
-      usedRuleIds.add("SBL-SGTM-ENDPOINT");
       results.push({
         ruleId: "SBL-SGTM-ENDPOINT",
         level: "warning",
@@ -324,7 +475,6 @@ export function reportToSarifV3(
     }
     const contactIds = getContactIdentifierCategoriesV3(beacon.identifierCategories);
     if (contactIds.length > 0) {
-      usedRuleIds.add("SBL-BEACON-PII");
       results.push({
         ruleId: "SBL-BEACON-PII",
         level: "error",
@@ -344,7 +494,6 @@ export function reportToSarifV3(
   const HIGH_ENTROPY_FP = new Set(["canvas", "webgl", "audio", "webgpu", "mutation-observer-replay"]);
   for (const fp of arm.fingerprinting) {
     if (fp.kind === "document-cookie-writes") continue;
-    usedRuleIds.add("SBL-FINGERPRINTING");
     results.push({
       ruleId: "SBL-FINGERPRINTING",
       level: HIGH_ENTROPY_FP.has(fp.kind) && !isSingleWebgpuProbeOnlyV3(fp) ? "warning" : "note",
@@ -358,8 +507,8 @@ export function reportToSarifV3(
   }
 
   // Use the public reader's recomputed coverage checks, including truncation.
-  if (arm.policy && report.highlights.some(({ id }) => id === "policy-unmentioned-entities")) {
-    usedRuleIds.add("SBL-POLICY-GAP");
+  const highlights = arm === report.leadArm ? report.highlights : buildReportHighlightsV3(arm, report.canonicalDomain);
+  if (arm.policy && highlights.some(({ id }) => id === "policy-unmentioned-entities")) {
     results.push({
       ruleId: "SBL-POLICY-GAP",
       level: "note",
@@ -372,46 +521,7 @@ export function reportToSarifV3(
     });
   }
 
-  if (diff) {
-    for (const reg of diff.regressions) {
-      usedRuleIds.add("SBL-REGRESSION");
-      results.push({
-        ruleId: "SBL-REGRESSION",
-        level: reg.severity === "critical" || reg.severity === "high" ? "error" : "warning",
-        message: { text: `${reg.title}. ${reg.detail}` },
-        partialFingerprints: makeFingerprint("SBL-REGRESSION", `${report.canonicalDomain}:${reg.kind}`),
-        locations: makeLocation(artifactUri),
-        properties: {
-          kind: reg.kind,
-          severity: reg.severity,
-          previousReportId: diff.previousReportId,
-          currentReportId: diff.currentReportId
-        }
-      });
-    }
-    for (const item of buildInsufficientEvidenceSarifResults(diff, artifactUri)) {
-      usedRuleIds.add("SBL-DIFF-INSUFFICIENT-EVIDENCE");
-      results.push(item);
-    }
-  }
-
-  return {
-    $schema: SARIF_SCHEMA,
-    version: "2.1.0",
-    runs: [
-      {
-        tool: {
-          driver: {
-            name: "Site Behavior Lab",
-            version: report.provenance.scannerVersion,
-            informationUri: "https://sitebehavior.org",
-            rules: [...usedRuleIds].map((id) => RULES[id])
-          }
-        },
-        results
-      }
-    ]
-  };
+  return results;
 }
 
 function buildInsufficientEvidenceSarifResults(
@@ -462,10 +572,18 @@ function buildInsufficientEvidenceSarifResults(
 }
 
 /** Export a standalone `TemporalReportDiffV3` as SARIF 2.1.0 JSON. */
-export function diffToSarifV3(diff: TemporalReportDiffV3, artifactUri = "sbl-diff.v3.json"): SarifLogV210 {
-  const usedRuleIds = new Set<string>();
+export function diffToSarifV3(
+  diff: TemporalReportDiffV3,
+  artifactUri = "sbl-diff.v3.json",
+  policy?: PolicyGateEvaluationV3
+): SarifLogV210 {
+  const results = diffResults(diff, artifactUri);
+  applyPolicy(results, policy, null, diff.canonicalDomain, artifactUri);
+  return sarifLog(results, SCANNER_V3_VERSION, policy);
+}
+
+function diffResults(diff: TemporalReportDiffV3, artifactUri: string): SarifResult[] {
   const results: SarifResult[] = diff.regressions.map((reg) => {
-    usedRuleIds.add("SBL-REGRESSION");
     return {
       ruleId: "SBL-REGRESSION",
       level: reg.severity === "critical" || reg.severity === "high" ? "error" : "warning",
@@ -481,26 +599,5 @@ export function diffToSarifV3(diff: TemporalReportDiffV3, artifactUri = "sbl-dif
     };
   });
 
-  for (const item of buildInsufficientEvidenceSarifResults(diff, artifactUri)) {
-    usedRuleIds.add("SBL-DIFF-INSUFFICIENT-EVIDENCE");
-    results.push(item);
-  }
-
-  return {
-    $schema: SARIF_SCHEMA,
-    version: "2.1.0",
-    runs: [
-      {
-        tool: {
-          driver: {
-            name: "Site Behavior Lab",
-            version: SCANNER_V3_VERSION,
-            informationUri: "https://sitebehavior.org",
-            rules: [...usedRuleIds].map((id) => RULES[id])
-          }
-        },
-        results
-      }
-    ]
-  };
+  return results.concat(buildInsufficientEvidenceSarifResults(diff, artifactUri));
 }

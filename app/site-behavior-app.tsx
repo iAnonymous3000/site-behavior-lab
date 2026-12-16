@@ -254,11 +254,11 @@ export function SiteBehaviorApp({
         const payload = parseJsonTextWithPolicy(contents, "This report JSON");
         signal.throwIfAborted();
         if (payload && typeof payload === "object" && (payload as { schemaVersion?: unknown }).schemaVersion === 3) {
-          const { validateScanReportV3 } = await import("@/lib/v3/schema");
+          const { validateReportEvidenceV3 } = await import("@/lib/v3/summary-evidence");
           signal.throwIfAborted();
-          const issues = validateScanReportV3(payload as ScanReportV3);
+          const issues = validateReportEvidenceV3(payload, "reader");
           if (issues.length > 0) {
-            throw new Error(`Multi-arm report JSON is invalid: ${issues[0]}`);
+            throw new Error(`This report could not be opened. ${issues[0]}`);
           }
           setLoaded(null);
           setLiveV3Result(null);

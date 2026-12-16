@@ -1191,24 +1191,22 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       if (httpStatus !== null && httpStatus >= 400 && loadOutcome === "ok") loadOutcome = "http-error";
     }
 
-    // Build network, beacons, websockets, service workers, fingerprinting
-    const network = collector.buildNetworkRequests(finalUrl);
-    const omittedRequests = collector.getOmittedRequestCount();
+    const captured = collector.snapshotNetworkEvidence(finalUrl, fieldsTyped > 0);
+    const { network, omittedRequests, websockets, omittedWs, serviceWorkers } = captured;
     const dedicatedWorkersObserved = Math.max(
       dedicatedWorkerWitness.count(),
-      collector.getObservedDedicatedWorkerCount()
+      captured.dedicatedWorkersObserved
     );
     const sharedWorkersObserved =
-      (workerRealmSession?.discoveredSharedWorkerCount() ?? 0) + collector.getObservedSharedWorkerCount();
-    const serviceWorkersObserved = collector.getObservedServiceWorkerCount();
+      (workerRealmSession?.discoveredSharedWorkerCount() ?? 0) + captured.sharedWorkersObserved;
     const workerChannelUnavailable = !workerRealmSession || workerRealmSession.isChannelLost();
     const hasUnobservedWorkers = workerNetworkInstaller.hasUnobservedWorkerTraffic({
       dedicatedWitnessCount: dedicatedWorkersObserved,
       sharedWorkerCount: sharedWorkersObserved,
-      serviceWorkerCount: serviceWorkersObserved
+      serviceWorkerCount: captured.serviceWorkersObserved
     });
     const cacheDisableFailed =
-      collector.getCacheDisableFailed() ||
+      captured.cacheDisableFailed ||
       workerNetworkInstaller.hasCacheDisableFailure() ||
       (serviceWorkerNetworkObserver?.hasCacheDisableFailure() ?? false);
     if (omittedRequests > 0 && probes.network.status !== "unavailable") {
@@ -1246,7 +1244,6 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         probes.keystrokes = { status: "partial", reason: workerNetReason };
       }
     }
-    const omittedWs = collector.getOmittedWebSocketCount();
     if (omittedWs > 0 && probes.websockets.status !== "unavailable") {
       probes.websockets = { status: "partial", reason: "websocket-cap-reached", omittedCount: omittedWs };
     }
@@ -1260,12 +1257,10 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       omittedStorage: collected.omittedStorage,
       deadlineExceeded
     });
-    const beacons = summarizeBeaconEventsV3(collector.buildBeaconInputs());
-    if (probes.beacons.status === "complete" && collector.hasIncompleteBeaconPayload()) {
+    const beacons = summarizeBeaconEventsV3(captured.beaconInputs);
+    if (probes.beacons.status === "complete" && captured.incompleteBeaconPayload) {
       probes.beacons = { status: "partial", reason: "payload-inspection-incomplete" };
     }
-    const websockets = collector.buildWebSockets();
-    const serviceWorkers = collector.buildServiceWorkers();
     const resolvedWorkerReadout = await withEvalTimeout(
       fingerprintWorkerInstaller
         .readout({
@@ -1422,8 +1417,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     // Typing test transmission detection across HTTP URL/body/gzip/beacon + WebSocket frames + CNAME cloaks
-    const omittedActiveInputWs = collector.getOmittedActiveInputWsFrameCount();
-    const omittedRedirectHops = collector.getOmittedRedirectKeystrokeHopCount();
+    const { omittedActiveInputWs, omittedRedirectHops } = captured;
     if (fieldsTyped > 0 && (omittedActiveInputWs > 0 || omittedRedirectHops > 0) && probes.keystrokes.status !== "unavailable") {
       probes.keystrokes = {
         status: "partial",
@@ -1437,7 +1431,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       if (typedFrames.length === 0 || fieldsTyped === 0) return [];
       return detectFrameKeystrokeLeaksV3(
         typedFrames.map(tf => ({ encodings: buildSentinelEncodingsV3(tf.canary), typedFrameOrigin: tf.origin })),
-        collector.buildKeystrokeCandidates(),
+        captured.keystrokeCandidates,
         {
           cloakTargetByHost: cnameOutcome.cloakTargetByHost,
           unresolvedCnameHosts: cnameOutcome.unresolvedHosts,

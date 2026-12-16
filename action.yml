@@ -20,6 +20,10 @@ inputs:
     description: "Comma-separated concurrent comparison arms (e.g. shields-standard,gpc,consent-reject)."
     required: false
     default: "shields-standard,gpc"
+  scope:
+    description: "Apply per-visit fail-on rules to the lead visit (lead) or every scanned visit (all). Baseline rules always compare lead visits."
+    required: false
+    default: "lead"
   baseline:
     description: "Optional path to a baseline ScanReportV3 JSON file for temporal or staging-vs-prod regression diffing."
     required: false
@@ -83,6 +87,7 @@ runs:
         SBL_DEVICE: ${{ inputs.device }}
         SBL_REGION: ${{ inputs.region }}
         SBL_COMPARE: ${{ inputs.compare }}
+        SBL_SCOPE: ${{ inputs.scope }}
         SBL_BASELINE: ${{ inputs.baseline }}
         SBL_FAIL_ON: ${{ inputs.fail-on }}
         SBL_FAIL_ON_INSUFFICIENT: ${{ inputs.fail-on-insufficient-evidence }}
@@ -96,6 +101,7 @@ runs:
           scan "$SBL_URL"
           --device "$SBL_DEVICE"
           --region "$SBL_REGION"
+          --scope "${SBL_SCOPE:-lead}"
           --format sarif
           --output "$SBL_SARIF_OUT"
           --save-report "$SBL_REPORT_OUT"

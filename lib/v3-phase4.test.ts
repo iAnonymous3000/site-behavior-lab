@@ -6,6 +6,7 @@ import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { makeRecordedVisitV3 } from "./v3-test-fixtures";
 import {
   evaluateFailOnRulesV3,
   formatDiffMarkdownV3,
@@ -36,6 +37,7 @@ import { SCANNER_V3_VERSION, type ScanSiteV3Deps } from "./v3/scanner";
 import { buildArmContextOptionsV3 } from "./v3/scanner/run-arm";
 import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "./v3/schema";
+import { validateReportEvidenceV3 } from "./v3/summary-evidence";
 import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule } from "./v3-test-render";
 
 function makeFixtureReport(opts: {
@@ -96,7 +98,7 @@ function makeFixtureReport(opts: {
       timezone: "America/New_York",
       acquisition: "cli"
     },
-    leadArm: {
+    leadArm: makeRecordedVisitV3(opts.domain, opts.thirdPartyDomains, topEntities, {
       armId: "baseline",
       label: "Baseline visit",
       conditions: {
@@ -129,11 +131,8 @@ function makeFixtureReport(opts: {
         consent: { status: "complete" },
         policy: { status: "complete" }
       },
-      network: [],
       websockets: [],
       serviceWorkers: [],
-      cookies: [],
-      storage: [],
       beacons: [
         {
           platform: "Google Analytics 4",
@@ -219,32 +218,8 @@ function makeFixtureReport(opts: {
         claims: [],
         mentionedEntities: ["Google Analytics"],
         unmentionedEntities: opts.extraEntity ? [opts.extraEntity] : []
-      },
-      summary: {
-        totalRequests: 20,
-        thirdPartyRequests: 10,
-        thirdPartyDomains: opts.thirdPartyDomains,
-        trackingRequests: 8,
-        shieldsMatchedRequests: 8,
-        shieldsBlockedStandard: 7,
-        shieldsBlockedAggressive: 8,
-        distinctEntities: topEntities.length,
-        distinctParentOrgs: topEntities.length,
-        cookiesTotal: 4,
-        thirdPartyCookies: 1,
-        longLivedCookies: 2,
-        partitionedCookies: 0,
-        storageKeysTotal: 2,
-        websocketsTotal: 0,
-        serviceWorkersTotal: 0,
-        beaconPlatforms: 1,
-        serverSideTaggingEndpoints: sgtm ? 1 : 0,
-        cnameCloaksCount: cn,
-        fingerprintKindsCount: fp ? 1 : 0,
-        keystrokeLeaksCount: ks,
-        topEntities
       }
-    },
+    }),
     comparisonArms: [],
     comparisons: [],
     highlights: [
@@ -361,6 +336,7 @@ test("Markdown and print separate configured GPC, consent activation, signals an
     domain: "app.example", thirdPartyDomains: 3, darkPatternScore: 10
   });
   const arm = report.leadArm;
+  arm.network = [];
   arm.conditions.gpcEnabled = true;
   arm.gpcPageReadback = false;
   arm.conditions.consentMode = arm.consent.mode = "reject-all";
@@ -372,6 +348,7 @@ test("Markdown and print separate configured GPC, consent activation, signals an
     keyOrStore: "empty", valueBytes: 0, phase: "passive-load", entity: null
   }];
   arm.storage.push({ ...arm.storage[0], area: "indexedDB", keyOrStore: "db", valueBytes: null });
+  arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
   for (const text of [formatReportMarkdownV3(report), renderReportV3PrintHtml(report)]) {
     assert.match(text, /configured with GPC on/i);
     assert.match(text, /No request rows were available to check Sec-GPC/);
@@ -1592,8 +1569,8 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     });
     const payload = parseJsonTextWithPolicy(contents, "This report JSON");
     if (payload && typeof payload === "object" && (payload as { schemaVersion?: unknown }).schemaVersion === 3) {
-      const issues = validateScanReportV3(payload as ScanReportV3);
-      assert.deepEqual(issues, [], `valid v3 upload failed schema validation: ${issues.join("; ")}`);
+      const issues = validateReportEvidenceV3(payload);
+      assert.deepEqual(issues, [], `valid v3 upload failed evidence validation: ${issues.join("; ")}`);
       return { kind: "v3", report: toPublicScanReportV3(payload as ScanReportV3) };
     }
     const utf8Bytes = Math.max(file.size, new TextEncoder().encode(contents).byteLength);
@@ -1679,6 +1656,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   //    even when schemaVersion is placed at the VERY END of the JSON object.
   const midReport = structuredClone(base);
   midReport.leadArm.network = makeArmReqs(1_000, 8);
+  midReport.leadArm.summary = buildArmSummaryV3({ ...midReport.leadArm, firstPartyDomain: midReport.canonicalDomain });
   midReport.comparisonArms = [
     { ...structuredClone(midReport.leadArm), armId: "shields-standard" },
     makeGpcArm(midReport.leadArm)
@@ -1737,7 +1715,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     BROWSER_V3_SCAN_RESPONSE_MAX_BYTES,
     "exact-limit fixture must serialize to exact 32 MiB (33,554,432 bytes)"
   );
-  assert.deepEqual(validateScanReportV3(exactReport), []);
+  assert.deepEqual(validateReportEvidenceV3(exactReport), []);
 
   // (a) Live API response envelope ({ ok, backend, reportId, sharePath, apiPath, pdfPath, report })
   const liveEnvelope = JSON.stringify({
@@ -1893,7 +1871,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     exactNoHighlights.leadArm.network[1].url += `&hlp=${"b".repeat(noHlPad - 5)}`;
     const exactNoHlJson = JSON.stringify(exactNoHighlights);
     assert.equal(Buffer.byteLength(exactNoHlJson, "utf8"), BROWSER_V3_SCAN_RESPONSE_MAX_BYTES);
-    assert.deepEqual(validateScanReportV3(exactNoHighlights), []);
+    assert.deepEqual(validateReportEvidenceV3(exactNoHighlights), []);
 
     // Open through real picker (runs toPublicScanReportV3 which regenerates highlights -> >32 MiB in memory).
     const openedRoundtrip1 = await triggerRealPicker(
@@ -1927,7 +1905,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
       `open -> download must stay <= 32 MiB (got ${exportedBytes} bytes)`
     );
     const parsedProjectedDownload = JSON.parse(exportedJson) as ScanReportV3;
-    assert.deepEqual(validateScanReportV3(parsedProjectedDownload), []);
+    assert.deepEqual(validateReportEvidenceV3(parsedProjectedDownload), []);
     assert.equal(
       parsedProjectedDownload.comparisons[0].keystrokeLeaksDelta,
       null,
@@ -2079,6 +2057,8 @@ test("F24: action.yml removes stale SARIF on operational failure, preserves fres
 
   // Extract the exact bash script of the `id: scan` step from action.yml.
   const actionYml = await readFile(path.join(process.cwd(), "action.yml"), "utf8");
+  assert.match(actionYml, /^  scope:\n(?:    .*\n)*    default: "lead"$/m);
+  assert.ok(actionYml.includes("SBL_SCOPE: ${{ inputs.scope }}"));
   const runIdx = actionYml.indexOf("      run: |\n", actionYml.indexOf("id: scan"));
   assert.ok(runIdx > 0, "expected run script in action.yml scan step");
   const scanScript = actionYml
@@ -2112,7 +2092,7 @@ if (cmd === "scan") {
     process.exit(mode === "crash-137" ? 137 : 4);
   }
   if (sarifOut) fs.writeFileSync(sarifOut, JSON.stringify({ run: mode }) + "\\n");
-  if (reportOut) fs.writeFileSync(reportOut, JSON.stringify({ report: mode }) + "\\n");
+  if (reportOut) fs.writeFileSync(reportOut, JSON.stringify({ report: mode, scope: flag("--scope") }) + "\\n");
   process.exit(mode === "policy" ? 2 : mode === "insufficient" ? 3 : 0);
 }
 if (cmd === "diff" || cmd === "summary") {
@@ -2126,6 +2106,7 @@ process.exit(0);
 
   const runActionStep = async (opts: {
     mode: "pass" | "policy" | "insufficient" | "error" | "crash-137" | "crash-4";
+    scope?: "lead" | "all";
     baseline?: string;
     reportOut?: string;
     sarifOut?: string;
@@ -2144,7 +2125,8 @@ process.exit(0);
         SBL_URL: "https://example.com",
         SBL_DEVICE: "desktop",
         SBL_REGION: "auto",
-        SBL_COMPARE: "",
+        SBL_COMPARE: "gpc",
+        SBL_SCOPE: opts.scope,
         SBL_BASELINE: opts.baseline ?? "",
         SBL_FAIL_ON: "keystrokes,cname",
         SBL_FAIL_ON_INSUFFICIENT: "true",
@@ -2174,12 +2156,13 @@ process.exit(0);
     const reportFile = path.join(workDir, "sbl-report.v3.json");
 
     // 1. Policy exit 2 preserves fresh SARIF and report outputs.
-    const r2 = await runActionStep({ mode: "policy" });
+    const r2 = await runActionStep({ mode: "policy", scope: "all" });
     assert.equal(r2.status, 2);
     assert.equal(r2.outputs.outcome, "policy-violation");
     assert.equal(r2.outputs.sarif_path, "sbl-results.sarif");
     assert.equal(r2.outputs.report_path, "sbl-report.v3.json");
     assert.equal(JSON.parse(await readFile(sarifFile, "utf8")).run, "policy");
+    assert.equal(JSON.parse(await readFile(reportFile, "utf8")).scope, "all");
     assert.ok(r2.summary.trim().length > 0, "completed exit 2 should write step summary");
 
     // 2. Insufficient-evidence exit 3 preserves fresh SARIF and report outputs.
@@ -2188,6 +2171,7 @@ process.exit(0);
     assert.equal(r3.outputs.outcome, "insufficient-evidence");
     assert.equal(r3.outputs.sarif_path, "sbl-results.sarif");
     assert.equal(JSON.parse(await readFile(sarifFile, "utf8")).run, "insufficient");
+    assert.equal(JSON.parse(await readFile(reportFile, "utf8")).scope, "lead");
 
     // 3. Operational failure exit 1 in the SAME workspace removes stale SARIF + report and emits empty output paths.
     const rErr = await runActionStep({ mode: "error" });
