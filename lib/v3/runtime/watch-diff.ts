@@ -184,7 +184,7 @@ function evaluateKeystrokeComparability(prevArm: ScanArmV3, currArm: ScanArmV3):
   }
 
   if (!haveComparableTypingCountsV3(prevArm.keystrokes, currArm.keystrokes)) {
-    reasons.push("The typing test counted transmissions differently across these visits. The older report cannot identify separate sends.");
+    reasons.push("The typing counts cannot be compared. One scan grouped matches by destination, transport, encoding and phase. The other counted each request or WebSocket frame once.");
   }
   return [...reasons, ...evaluateProbePair("the typing test", prevArm.probes.keystrokes, currArm.probes.keystrokes)];
 }
