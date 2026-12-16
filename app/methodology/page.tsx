@@ -358,8 +358,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             value. A label such as Purchase does not verify a purchase or a successful delivery.
           </li>
           <li>
-            <strong>CNAME cloaking.</strong> DNS lookups for first-party subdomains the page contacted, to find
-            ones that alias to a known tracker.
+            <strong>CNAME cloaking.</strong> The scanner checks first-party subdomains, including those
+            that redirected the request, for aliases to known trackers. If a request carries the typing
+            test value to a subdomain whose alias check could not finish, the typing result is partial.
           </li>
           <li>
             <strong>Fingerprinting API use.</strong> Calls to canvas readback and canvas font measurement, WebGL,
@@ -402,7 +403,11 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             or honoring Global Privacy Control. A statement about sale alone cannot establish a position on
             sharing. The rules cover limited wording and languages. Ambiguity, qualifications and missing
             text can leave a topic unclassified. Read the linked policy for context. The scanner also checks
-            whether the policy names services observed during the visit.
+            whether the policy names services observed during the visit. A shared brand name alone does
+            not identify a service. For example, mentioning Google Fonts does not count as naming Google
+            Analytics. When the scanner reads the full text, it keeps all unmatched service names, even
+            if the summary only lists a few. A redirect to a page the scanner cannot identify as a privacy
+            policy leaves this check unavailable.
           </li>
           <li>
             <strong>Brave Shields evaluation.</strong> When the filter lists are available, the report

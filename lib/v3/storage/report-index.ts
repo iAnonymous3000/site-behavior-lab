@@ -21,7 +21,8 @@ import { V3ShareCapacityError } from "../share-retention";
 import {
   countIdentifiedParentOrgsV3,
   countThirdPartyTrackingRequestsV3,
-  extractAllArmEntitiesWithOwnershipV3
+  extractAllArmEntitiesWithOwnershipV3,
+  type ArmEntityWithOwnershipV3
 } from "../scanner/summary";
 import {
   countElevatedFingerprintKindsV3,
@@ -154,6 +155,7 @@ export const V3_INDEX_SCHEMA_STATEMENTS: readonly string[] = [
     category TEXT NOT NULL,
     request_count INTEGER NOT NULL DEFAULT 0,
     domain_count INTEGER NOT NULL DEFAULT 0,
+    request_ids TEXT,
     PRIMARY KEY (report_id, entity)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_report_entities_entity ON report_entities(entity, scanned_at DESC)`,
@@ -232,7 +234,8 @@ export const REQUIRED_V3_INDEX_SCHEMA: Readonly<Record<string, readonly string[]
     "parent_org",
     "category",
     "request_count",
-    "domain_count"
+    "domain_count",
+    "request_ids"
   ],
   report_beacons: [
     "report_id",
@@ -276,8 +279,9 @@ const ADDITIVE_REPORT_MIGRATION_COLUMNS: ReadonlySet<string> = new Set(
  * - Missing tables are created by `CREATE TABLE IF NOT EXISTS ...`.
  * - Missing additive columns in `V3_INDEX_ADDITIVE_REPORT_MIGRATIONS` on
  *   `reports` are added by `ALTER TABLE reports ADD COLUMN ...`.
- * - Any other missing column on an existing required table (e.g., `reports.canonical_domain`
- *   or columns on `report_entities` / `report_beacons`) cannot be repaired by `init()`
+ * - `report_entities.request_ids` is also an additive migration.
+ * - Any other missing column on an existing required table (e.g., `reports.canonical_domain`)
+ *   cannot be repaired by `init()`
  *   and must fail closed.
  */
 export function findUnmigratableV3IndexSchemaItems(
@@ -293,6 +297,7 @@ export function findUnmigratableV3IndexSchemaItems(
     for (const col of columns) {
       if (presentCols.has(col)) continue;
       if (table === "reports" && ADDITIVE_REPORT_MIGRATION_COLUMNS.has(col)) continue;
+      if (table === "report_entities" && col === "request_ids") continue;
       unmigratable.push(`${table}.${col}`);
     }
   }
@@ -371,6 +376,24 @@ type ReportIndexWriteV3 = {
 const LIVE_SHARE_COUNT_SQL = `SELECT COUNT(*) FROM reports
   WHERE expires_at > ? AND visibility IN ('unlisted', 'public')`;
 
+/** Use identical lead-visit rows in the live index and static catalog. */
+export function entityFootprintRowsV3(report: ScanReportV3): ArmEntityWithOwnershipV3[] {
+  const { canonicalDomain, leadArm } = report;
+  if (leadArm.network.length > 0) {
+    return extractAllArmEntitiesWithOwnershipV3({
+      network: leadArm.network,
+      cnameCloaks: leadArm.cnameCloaks,
+      firstPartyDomain: inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: leadArm.finalUrl })
+    });
+  }
+  return leadArm.summary.topEntities.map(ent => ({
+    entity: ent.entity, parentOrg: ent.parentOrg, category: ent.category, requests: ent.requests, domains: ent.domains,
+    identifiedParentOrg: isKnownCuratedParentOrgV3(ent.parentOrg) ||
+      !(ent.parentOrg.trim().toLowerCase() === ent.entity.trim().toLowerCase() &&
+        ent.parentOrg.includes(".") && !ent.parentOrg.includes(" "))
+  }));
+}
+
 export class D1ReportIndexStoreV3 {
   private readonly db: SqlExecutorV3;
   // Settles when the last queued index write has finished; it never rejects.
@@ -384,29 +407,27 @@ export class D1ReportIndexStoreV3 {
     for (const stmt of V3_INDEX_SCHEMA_STATEMENTS) {
       await this.db.exec(stmt);
     }
-    const readReportColumns = async (): Promise<Set<string>> => {
-      const rows = await this.db.all<{ name?: unknown }>(`PRAGMA table_info(reports)`);
+    const readColumns = async (table: "reports" | "report_entities"): Promise<Set<string>> => {
+      const rows = await this.db.all<{ name?: unknown }>(`PRAGMA table_info(${table})`);
       return new Set(
         rows
           .map((row) => (typeof row.name === "string" ? row.name.toLowerCase() : ""))
           .filter(Boolean)
       );
     };
-    const existingColumns = await readReportColumns();
-    for (const [column, definition] of V3_INDEX_ADDITIVE_REPORT_MIGRATIONS) {
-      if (existingColumns.has(column)) continue;
-      try {
-        await this.db.exec(`ALTER TABLE reports ADD COLUMN ${column} ${definition}`);
-        existingColumns.add(column);
-      } catch (err) {
-        // Confirm column presence before treating a failure as an already-applied
-        // duplicate column (concurrent boot race). Propagate all other errors so
-        // transient ALTER failures never leave an incomplete schema behind.
-        const refreshed = await readReportColumns();
-        if (!refreshed.has(column)) {
-          throw err;
+    for (const [table, migrations] of [
+      ["reports", V3_INDEX_ADDITIVE_REPORT_MIGRATIONS],
+      ["report_entities", [["request_ids", "TEXT"]]]
+    ] as const) {
+      const existingColumns = await readColumns(table);
+      for (const [column, definition] of migrations) {
+        if (existingColumns.has(column)) continue;
+        try {
+          await this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+        } catch (err) {
+          // Another instance may have applied the migration since our read.
+          if (!(await readColumns(table)).has(column)) throw err;
         }
-        existingColumns.add(column);
       }
     }
   }
@@ -614,23 +635,7 @@ export class D1ReportIndexStoreV3 {
             firstPartyDomain: siteDomain
           })
         : s.distinctParentOrgs;
-    const entitiesToIndex =
-      report.leadArm.network.length > 0
-        ? extractAllArmEntitiesWithOwnershipV3({
-            network: report.leadArm.network,
-            cnameCloaks: trackingCnameCloaks,
-            firstPartyDomain: siteDomain
-          })
-        : s.topEntities.map((ent) => ({
-            ...ent,
-            identifiedParentOrg:
-              isKnownCuratedParentOrgV3(ent.parentOrg) ||
-              !(
-                ent.parentOrg.trim().toLowerCase() === ent.entity.trim().toLowerCase() &&
-                ent.parentOrg.includes(".") &&
-                !ent.parentOrg.includes(" ")
-              )
-          }));
+    const entitiesToIndex = entityFootprintRowsV3(report);
 
     // Last-wins deduplication matching the PRIMARY KEY constraints so expected
     // child-row counts and comparisons match what INSERT OR REPLACE stores.
@@ -647,6 +652,7 @@ export class D1ReportIndexStoreV3 {
         category: string;
         request_count: number;
         domain_count: number;
+        request_ids: string;
       }
     >();
     for (const ent of entitiesToIndex) {
@@ -657,7 +663,8 @@ export class D1ReportIndexStoreV3 {
         parent_org: ent.identifiedParentOrg ? ent.parentOrg : "",
         category: ent.category,
         request_count: ent.requests,
-        domain_count: ent.domains
+        domain_count: ent.domains,
+        request_ids: JSON.stringify(ent.requestIds ?? [])
       });
     }
     const beaconByPk = new Map<
@@ -728,7 +735,6 @@ export class D1ReportIndexStoreV3 {
     return {
       digest,
       canonicalLower,
-      entitiesToIndex,
       entityRows: [...entityByPk.values()].sort((a, b) => (a.entity < b.entity ? -1 : a.entity > b.entity ? 1 : 0)),
       beaconRows: [...beaconByPk.values()].sort((a, b) =>
         a.platform !== b.platform
@@ -838,7 +844,7 @@ export class D1ReportIndexStoreV3 {
       }
 
       const existingEntities = await this.db.all<Record<string, unknown>>(
-        `SELECT canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
+        `SELECT canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count, request_ids
          FROM report_entities
          WHERE report_id = ?
          ORDER BY entity ASC`,
@@ -855,7 +861,8 @@ export class D1ReportIndexStoreV3 {
           String(act.parent_org) !== exp.parent_org ||
           String(act.category) !== exp.category ||
           Number(act.request_count) !== exp.request_count ||
-          Number(act.domain_count) !== exp.domain_count
+          Number(act.domain_count) !== exp.domain_count ||
+          act.request_ids !== exp.request_ids
         ) {
           return false;
         }
@@ -958,7 +965,7 @@ export class D1ReportIndexStoreV3 {
     manifestFenceIso?: string
   ): Promise<boolean> {
     const prepared = this.prepareIndexedReportWrite(report, meta);
-    const { digest, canonicalLower, entitiesToIndex, parentValues } = prepared;
+    const { digest, canonicalLower, entityRows, parentValues } = prepared;
     const transactionless = this.db.supportsTransactions === false;
     // On transactionless D1, each write mints a unique fencing token in
     // report_digest so overlapping writers cannot overwrite or commit each
@@ -1023,40 +1030,41 @@ export class D1ReportIndexStoreV3 {
     } else {
       await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [report.reportId]);
     }
-    // Batch multi-row inserts (10 rows * 8 params = 80 params, plus 2 fence
-    // params on D1 = 82, safely under D1's 100-param query limit) to reduce
+    // Batch multi-row inserts (10 rows * 9 params = 90 params, plus 2 fence
+    // params on D1 = 92, safely under D1's 100-param query limit) to reduce
     // stateless D1 HTTP REST round-trips by ~10x.
     const ENTITY_BATCH_SIZE = 10;
-    for (let i = 0; i < entitiesToIndex.length; i += ENTITY_BATCH_SIZE) {
-      const chunk = entitiesToIndex.slice(i, i + ENTITY_BATCH_SIZE);
-      const placeholders = chunk.map(() => `(?,?,?,?,?,?,?,?)`).join(",");
+    for (let i = 0; i < entityRows.length; i += ENTITY_BATCH_SIZE) {
+      const chunk = entityRows.slice(i, i + ENTITY_BATCH_SIZE);
+      const placeholders = chunk.map(() => `(?,?,?,?,?,?,?,?,?)`).join(",");
       const values: unknown[] = [];
       for (const ent of chunk) {
         values.push(
           report.reportId,
-          canonicalLower,
-          report.scannedAt,
+          ent.canonical_domain,
+          ent.scanned_at,
           ent.entity,
-          ent.identifiedParentOrg ? ent.parentOrg : "",
+          ent.parent_org,
           ent.category,
-          ent.requests,
-          ent.domains
+          ent.request_count,
+          ent.domain_count,
+          ent.request_ids
         );
       }
       if (pendingToken) {
         await this.db.run(
           `INSERT OR REPLACE INTO report_entities (
-            report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
+            report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count, request_ids
           )
-          WITH batch(c1, c2, c3, c4, c5, c6, c7, c8) AS (VALUES ${placeholders})
-          SELECT c1, c2, c3, c4, c5, c6, c7, c8 FROM batch
+          WITH batch(c1, c2, c3, c4, c5, c6, c7, c8, c9) AS (VALUES ${placeholders})
+          SELECT c1, c2, c3, c4, c5, c6, c7, c8, c9 FROM batch
           WHERE EXISTS (SELECT 1 FROM reports WHERE report_id = ? AND report_digest = ?)`,
           [...values, report.reportId, pendingToken]
         );
       } else {
         await this.db.run(
           `INSERT OR REPLACE INTO report_entities (
-            report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count
+            report_id, canonical_domain, scanned_at, entity, parent_org, category, request_count, domain_count, request_ids
           ) VALUES ${placeholders}`,
           values
         );
@@ -1173,6 +1181,8 @@ export class D1ReportIndexStoreV3 {
 
   /** Lightweight ID, visibility, scan time, digest, expiry, derived metadata, and child-count map used by seed hydration to refresh or repair corpus rows safely. */
   async listIndexedReportStates(): Promise<Map<string, IndexedReportStateV3>> {
+    // Count only fully indexed entities so hydration upgrades legacy NULL
+    // rows once. Even a summary-only entry writes [] on its first refresh.
     const rows = await this.db.all<{
       report_id: string;
       visibility: string;
@@ -1196,7 +1206,7 @@ export class D1ReportIndexStoreV3 {
          r.derived_counts_version,
          r.distinct_parent_orgs,
          r.r2_key,
-         (SELECT COUNT(*) FROM report_entities e WHERE e.report_id = r.report_id) AS entity_count,
+         (SELECT COUNT(e.request_ids) FROM report_entities e WHERE e.report_id = r.report_id) AS entity_count,
          (SELECT COUNT(*) FROM report_beacons b WHERE b.report_id = r.report_id) AS beacon_count
        FROM reports r`
     );
@@ -1497,17 +1507,12 @@ export class D1ReportIndexStoreV3 {
     );
     const totalSites = Number(matchedCountRow?.cnt ?? 0);
 
-    // Deduplicate per canonical_domain so corporate parent queries (e.g. "Alphabet")
-    // aggregate all child entities on a site into one row and never exceed 100% prevalence.
+    // A redirect chain can match several children of one parent. Union
+    // request IDs within each report before ordering or limiting the sites.
+    // Keep historical totals for compatibility, explicitly marked inexact.
     const rows = await this.db.all<Record<string, unknown>>(
-      `WITH ${LIVE_REPORTS_CTE}
-       SELECT
-         e.canonical_domain,
-         e.report_id,
-         e.scanned_at,
-         MIN(e.category) AS category,
-         SUM(e.request_count) AS request_count,
-         SUM(e.domain_count) AS domain_count
+      `WITH ${LIVE_REPORTS_CTE}, matched AS (
+       SELECT e.*
        FROM report_entities e
        JOIN live r ON r.report_id = e.report_id
        WHERE r.visibility IN ('public', 'corpus')
@@ -1517,8 +1522,22 @@ export class D1ReportIndexStoreV3 {
            ORDER BY CASE WHEN r2.visibility = 'corpus' THEN 0 ELSE 1 END, r2.scanned_at DESC, r2.report_id DESC LIMIT 1
          )
          AND (lower(e.entity) = lower(?) OR (${supportedFootprintParent.sql} AND lower(e.parent_org) = lower(?)))
-       GROUP BY e.canonical_domain, e.report_id, e.scanned_at
-       ORDER BY request_count DESC, e.canonical_domain ASC
+       ), totals AS (
+         SELECT canonical_domain, report_id, scanned_at, MIN(category) AS category,
+                SUM(domain_count) AS domain_count, SUM(request_count) AS legacy_count,
+                MIN(CASE WHEN json_array_length(request_ids) = request_count THEN 1 ELSE 0 END) AS has_ids
+         FROM matched
+         GROUP BY canonical_domain, report_id, scanned_at
+       ), requests AS (
+         SELECT e.report_id, COUNT(DISTINCT j.value) AS distinct_count,
+                json_group_array(DISTINCT j.value) AS ids
+         FROM matched e, json_each(e.request_ids) j
+         GROUP BY e.report_id
+       )
+       SELECT t.*, CASE WHEN t.has_ids THEN COALESCE(q.distinct_count, 0) ELSE t.legacy_count END AS request_count,
+              CASE WHEN t.has_ids THEN COALESCE(q.ids, '[]') END AS request_ids
+       FROM totals t LEFT JOIN requests q ON q.report_id = t.report_id
+       ORDER BY request_count DESC, t.canonical_domain ASC
        LIMIT ?`,
       [nowIso, trimmed, ...supportedFootprintParent.params, trimmed, Math.max(1, Math.min(500, limit))]
     );
@@ -1529,6 +1548,9 @@ export class D1ReportIndexStoreV3 {
       scannedAt: String(r.scanned_at),
       category: String(r.category),
       requestCount: Number(r.request_count),
+      ...(typeof r.request_ids === "string"
+        ? { requestIds: (JSON.parse(r.request_ids) as number[]).sort((a, b) => a - b) }
+        : { requestCountApproximate: true }),
       domainCount: Number(r.domain_count)
     }));
 

@@ -31,6 +31,33 @@ const POLICY_PATH_RE =
 const POLICY_LINK_TEXT_RE =
   /(?:\bprivacy\s*(?:policy|notice|statement)\b|^privacy$|\bdatenschutz(?:erkl[äa]rung|hinweise)?\b|\bpolitique\s+de\s+confidentialit[ée]\b|\bconfidentialit[ée]\b|\bpol[íi]tica\s+de\s+privacidad\b|\baviso\s+de\s+privacidad\b|\binformativa\s+(?:sulla\s+)?privacy\b|\bprivacybeleid\b|\bpol[íi]tica\s+de\s+privacidade\b|\bintegritetspolicy\b|\bpolityka\s+prywatno[śs]ci\b|プライバシーポリシー|個人情報保護方針|隐私政策|隱私權政策|개인정보\s*처리방침)/i;
 
+const MISSING_PAGE = /\b(?:404|not found|page (?:missing|unavailable)|page (?:could not|cannot) be found|page introuvable|seite nicht gefunden|página no encontrada)\b/i;
+
+/** A redirect must establish the policy's identity again on the page actually read. */
+export function isPolicyDestinationV3(
+  selectedUrl: string,
+  page: { url: string; title: string; headings: readonly string[]; text: string },
+  siteRegistrableDomain: string,
+  registrableDomain: (host: string) => string
+): boolean {
+  const landed = new URL(page.url);
+  if (landed.protocol !== "http:" && landed.protocol !== "https:") return false;
+  const reg = registrableDomain(landed.hostname).toLowerCase();
+  if (reg !== siteRegistrableDomain && !POLICY_HOSTING_DOMAINS.has(reg)) return false;
+
+  // Error templates can return 200 and include the normal site's policy link.
+  const labels = [page.title, ...page.headings].map((s) => s.trim().replace(/\s+/g, " "));
+  const opening = page.text.trimStart().slice(0, 256).split(/\r?\n/, 1)[0];
+  if (labels.some((s) => MISSING_PAGE.test(s)) || MISSING_PAGE.test(opening)) return false;
+  // A changed query can select another document even on the same path.
+  if (selectedUrl === page.url && POLICY_PATH_RE.test(landed.pathname)) return true;
+
+  // A localized or hosted policy can have an opaque path. Its own title or
+  // heading can identify it. A footer link on an unrelated page cannot.
+  return labels.some((s) => POLICY_LINK_TEXT_RE.test(s)) ||
+    (POLICY_PATH_RE.test(landed.pathname) && POLICY_LINK_TEXT_RE.test(opening));
+}
+
 // The wire format cannot express conditions, a sale-only promise, or merely
 // recognizing a signal. Accept complete, direct statements in a small grammar.
 // Other mentions of a topic can qualify or contradict a matching statement.
@@ -177,7 +204,10 @@ export function analyzePolicyTextV3(input: {
     fromIframe: Boolean(input.fromIframe),
     ...(truncated ? { truncated: true } : {}),
     claims: policyPassages(body),
+    nameMatching: "service-specific",
     mentionedEntities,
-    unmentionedEntities: truncated ? [] : unmentionedEntities.slice(0, 30)
+    // Keep the whole catalog-bounded result. Highlights and SARIF may
+    // sample names, but the comparison needs the complete set.
+    unmentionedEntities: truncated ? [] : unmentionedEntities
   };
 }

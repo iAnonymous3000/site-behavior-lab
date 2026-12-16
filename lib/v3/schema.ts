@@ -446,6 +446,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "websocket-frame-cap-reached": "the per-visit WebSocket frame capture limit was reached",
   "payload-inspection-incomplete": "the scanner could not inspect the full contents of some outgoing messages",
   "typing-dispatch-unconfirmed": "the scanner could not confirm whether the browser sent a request containing the test value",
+  "typing-cname-unresolved": "the scanner could not determine whether a request carrying the test value went to a tracking alias",
   "cookie-cap-reached": "the per-visit cookie recording limit was reached",
   "cookie-read-failed": "the browser cookie jar could not be read",
   "storage-cap-reached": "the per-visit storage recording limit was reached",
@@ -460,6 +461,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "input-probe-error": "the typing test stopped with an error",
   "policy-link-timeout": "the search for a privacy policy link timed out",
   "policy-fetch-failed": "fetching the privacy policy page failed",
+  "policy-destination-unverified": "the scanner could not confirm that the page it reached was the site's privacy policy",
   "policy-text-unreadable": "readable text could not be extracted from the privacy policy page",
   "policy-text-truncated": "the privacy policy page exceeded the text inspection limit",
   "no-policy-link-found": "no privacy policy link was found on the page",
@@ -669,26 +671,30 @@ export function filterTrackingCnameCloaksV3(
   return cloaks.filter((cloak) => isTrackingCnameCloakV3(cloak, firstPartyDomain));
 }
 
-export type FingerprintSignalKindV3 =
-  | "canvas"
-  | "canvas-font"
-  | "webgl"
-  | "audio"
-  | "webgpu"
-  | "client-hints-high-entropy"
-  | "dom-font-enumeration"
-  | "mutation-observer-replay"
-  | "webrtc"
-  | "screen-hardware"
-  | "document-cookie-writes";
+const FINGERPRINT_SIGNAL_KINDS_V3 = [
+  "canvas",
+  "canvas-font",
+  "webgl",
+  "audio",
+  "webgpu",
+  "client-hints-high-entropy",
+  "dom-font-enumeration",
+  "mutation-observer-replay",
+  "webrtc",
+  "screen-hardware",
+  "document-cookie-writes"
+] as const;
+export type FingerprintSignalKindV3 = (typeof FINGERPRINT_SIGNAL_KINDS_V3)[number];
 
-export type FingerprintRealmV3 =
-  | "main"
-  | "iframe"
-  | "dedicated-worker"
-  | "shared-worker"
-  | "service-worker"
-  | "unknown";
+const FINGERPRINT_REALMS_V3 = [
+  "main",
+  "iframe",
+  "dedicated-worker",
+  "shared-worker",
+  "service-worker",
+  "unknown"
+] as const;
+export type FingerprintRealmV3 = (typeof FINGERPRINT_REALMS_V3)[number];
 
 export type FingerprintDetectionV3 = {
   kind: FingerprintSignalKindV3;
@@ -838,6 +844,8 @@ export type PolicyClaimKindV3 =
   | "honors-gpc";
 
 export type PolicySummaryV3 = {
+  /** Prior scans accepted shared brand names and retained at most 30 missing names. */
+  nameMatching?: "service-specific";
   url: string;
   language: string | null;
   textLength: number;
@@ -847,6 +855,10 @@ export type PolicySummaryV3 = {
   mentionedEntities: string[];
   unmentionedEntities: string[];
 };
+
+export function policyNamesMayBeCappedV3(policy: PolicySummaryV3): boolean {
+  return !policy.nameMatching && policy.unmentionedEntities.length === 30;
+}
 
 export type ArmConditionsV3 = {
   device: ScanDeviceV3;
@@ -948,6 +960,8 @@ export type ComparisonDeltaV3 = {
   fingerprintKindsDelta: number | null;
   /** `null` when either arm lacked a complete exercised typing test (`fieldsTyped > 0`) or typing was withheld. */
   keystrokeLeaksDelta: number | null;
+  /** Incomplete alias discovery prevents a comparison of service names. */
+  entitiesWithheld?: true;
   entitiesRemoved: string[];
   entitiesAdded: string[];
   shieldsBlockedCount: number;
@@ -1190,6 +1204,10 @@ export function validateScanReportV3(value: unknown): string[] {
       }
       if (!Array.isArray(delta.entitiesRemoved)) issues.push(`${p}.entitiesRemoved must be an array`);
       if (!Array.isArray(delta.entitiesAdded)) issues.push(`${p}.entitiesAdded must be an array`);
+      if (delta.entitiesWithheld !== undefined &&
+          (delta.entitiesWithheld !== true || delta.entitiesAdded?.length || delta.entitiesRemoved?.length)) {
+        issues.push(`${p} cannot claim entity changes when they are withheld`);
+      }
     }
   }
   if (!Array.isArray(report.highlights)) {
@@ -1237,6 +1255,10 @@ const REQUIRED_SUMMARY_NUMBER_FIELDS_V3 = [
   "fingerprintKindsCount",
   "keystrokeLeaksCount"
 ] as const;
+
+function isStringArrayV3(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === "string");
+}
 
 function validateArm(
   value: unknown,
@@ -1448,8 +1470,26 @@ function validateArm(
     issues.push(`${prefix}.fingerprinting must be an array`);
   } else {
     for (const [i, fp] of arm.fingerprinting.entries()) {
-      if (!isPlainObjectV3(fp) || typeof fp.kind !== "string" || typeof fp.count !== "number" || !Number.isFinite(fp.count)) {
-        issues.push(`${prefix}.fingerprinting[${i}] must include kind and finite count`);
+      const path = `${prefix}.fingerprinting[${i}]`;
+      if (!isPlainObjectV3(fp) || typeof fp.kind !== "string" || !Number.isFinite(fp.count)) {
+        issues.push(`${path} must include kind and finite count`);
+        continue;
+      }
+      // Redaction visits evidence even when the public reader withholds an
+      // older scanner's detections. The remaining fields feed current readers.
+      if (!isPlainObjectV3(fp.evidence) || Object.values(fp.evidence).some(value =>
+        typeof value !== "string" && typeof value !== "boolean" && !Number.isFinite(value) && !isStringArrayV3(value)
+      )) {
+        issues.push(`${path}.evidence must contain only strings, finite numbers, booleans or string arrays`);
+      }
+      if (olderScanner) continue;
+      if (!FINGERPRINT_SIGNAL_KINDS_V3.includes(fp.kind)) issues.push(`${path}.kind is unrecognized`);
+      if (!Number.isSafeInteger(fp.count) || fp.count <= 0) issues.push(`${path}.count must be a positive integer`);
+      if (!Array.isArray(fp.realms) || !fp.realms.length || fp.realms.some(realm => !FINGERPRINT_REALMS_V3.includes(realm))) {
+        issues.push(`${path}.realms must be a non-empty array of known realms`);
+      }
+      for (const field of ["apis", "scriptDomains"] as const) {
+        if (!isStringArrayV3(fp[field])) issues.push(`${path}.${field} must be an array of strings`);
       }
     }
   }
@@ -1470,6 +1510,11 @@ function validateArm(
     if (!Array.isArray(ks.leaks)) {
       issues.push(`${prefix}.keystrokes.leaks must be an array`);
     } else {
+      // Both counting rules store one row per counted finding. Additional
+      // representations in the same request or frame never add another row.
+      if (!typingWithheld && arm.summary?.keystrokeLeaksCount !== ks.leaks.length) {
+        issues.push(`${prefix}.summary.keystrokeLeaksCount must match ${prefix}.keystrokes.leaks.length`);
+      }
       for (const [i, leak] of ks.leaks.entries()) {
         if (
           !isPlainObjectV3(leak) ||
@@ -1566,6 +1611,9 @@ function validateArm(
       issues.push(`${prefix}.policy must be an object or null`);
     } else {
       const policy = arm.policy as Partial<PolicySummaryV3>;
+      if (policy.nameMatching !== undefined && policy.nameMatching !== "service-specific") {
+        issues.push(`${prefix}.policy.nameMatching is unrecognized`);
+      }
       if (typeof policy.url !== "string") issues.push(`${prefix}.policy.url must be a string`);
       if (typeof policy.textLength !== "number" || !Number.isFinite(policy.textLength) || policy.textLength < 0) {
         issues.push(`${prefix}.policy.textLength must be a non-negative finite number`);
@@ -1727,6 +1775,9 @@ export type EntityFootprintResultV3 = {
     scannedAt: string;
     category: string;
     requestCount: number;
+    /** Distinct request rows within this report, when available. */
+    requestIds?: number[];
+    requestCountApproximate?: boolean;
     domainCount: number;
   }[];
 };

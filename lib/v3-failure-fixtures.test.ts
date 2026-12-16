@@ -6,6 +6,7 @@ import { evaluateFailOnRulesV3, formatReportMarkdownV3 } from "./v3/cli/formatte
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
 import { prepareConsentControlsInPage } from "./v3/probes/consent-probe";
+import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import * as armRunner from "./v3/scanner/run-arm";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import {
@@ -1058,6 +1059,57 @@ test("v3 failure fixture: arm deadline firing during the typing test attributes 
   );
   const policyPhase = policyReport.leadArm.phases.find((p) => p.name === "policy-check");
   assert.equal(policyPhase?.reason, "arm-deadline-exceeded");
+});
+
+test("only an attributable policy destination can provide excerpts and disclosure comparisons", async (t) => {
+  let destination = "/legal/notice";
+  const fixture = await startFixtureServer((req, res) => {
+    const port = req.socket.localPort;
+    if (req.url === "/privacy" && destination !== "/privacy") {
+      res.writeHead(302, { Location: destination }).end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html" });
+    if (req.url === "/") {
+      res.end(`<!doctype html><h1>Local shop</h1><input type="text">
+        <a href="/privacy">Privacy Policy</a><img src="http://collect.shop.localhost:${port}/pixel">`);
+    } else if (req.url === "/products" || req.url === "/privacy?fallback=products") {
+      res.end(`<title>Flower catalog</title><p>${"We sell roses and tulips. ".repeat(20)}</p><a href="/privacy">Privacy Policy</a>`);
+    } else if (req.url === "/privacy") {
+      res.end(`<title>Privacy Policy</title><h1>Page not found</h1><p>${"Visit our local stores. ".repeat(20)}</p>`);
+    } else if (req.url === "/legal/notice") {
+      const vendor = req.headers.host?.startsWith("shop.localhost:") ? "We use Google Analytics." : "";
+      res.end(`<h1>Privacy Notice</h1><p>We honor Global Privacy Control. ${vendor}
+        ${"We retain order details to process purchases and returns. ".repeat(10)}</p>`);
+    } else res.end();
+  });
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    await fixture.close();
+  });
+  const base = `http://shop.localhost:${fixture.port}`;
+  const scan = () => scanSiteV3(
+    { url: base + "/", scrollCheck: false, activeInputProbe: true, policyCheck: true },
+    {
+      allowLoopbackFixture: true, passiveDwellMs: 250, inputDwellMs: 100,
+      resolveCnameChain: async (host) => ({
+        chain: host === "collect.shop.localhost" ? ["www.google-analytics.com"] : [], terminated: true
+      })
+    }
+  );
+  const baseline = await scan();
+  assert.equal(baseline.leadArm.policy?.url, base + destination);
+  assert.deepEqual(baseline.leadArm.policy?.mentionedEntities, ["Google Analytics"]);
+  assert.match(formatReportMarkdownV3(baseline), /We honor Global Privacy Control/);
+  for (destination of ["/products", "/privacy?fallback=products", "/privacy", `http://other.localhost:${fixture.port}/legal/notice`]) {
+    const report = await scan();
+    assert.equal(report.leadArm.policy, null, destination);
+    assert.deepEqual(report.leadArm.probes.policy, { status: "unavailable", reason: "policy-destination-unverified" });
+    assert.doesNotMatch(formatReportMarkdownV3(report), /We honor Global Privacy Control/);
+    const diff = diffScanReportsV3(baseline, report);
+    assert.equal(diff.comparability.families.policy.status, "insufficient-evidence");
+    assert.deepEqual(evaluateFailOnRulesV3(report, diff, ["regressions"]).map(v => v.kind), ["insufficient-evidence"]);
+  }
 });
 
 test("v3 failure fixture: a stalled policy newPage preserves the loaded document but withholds comparisons", async (t) => {

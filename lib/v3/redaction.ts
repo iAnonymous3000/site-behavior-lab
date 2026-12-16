@@ -7,6 +7,7 @@
  */
 
 import { sha256Hex } from "../sha256";
+import { MAX_HIGHLIGHT_DETAIL_CHARS_V3, MAX_HIGHLIGHT_TITLE_CHARS_V3 } from "./highlight-limits";
 import { toPublicScanReportV3 } from "./public-report";
 import {
   validateScanReportV3,
@@ -553,6 +554,14 @@ function redactArm(arm: ScanArmV3, sentinels: readonly string[] = []): ScanArmV3
   };
 }
 
+function redactHighlights(highlights: ScanReportV3["highlights"], sentinels: readonly string[] = []) {
+  return highlights.map((h) => ({
+    ...h,
+    title: redactProseString(h.title, MAX_HIGHLIGHT_TITLE_CHARS_V3, sentinels),
+    detail: redactProseString(h.detail, MAX_HIGHLIGHT_DETAIL_CHARS_V3, sentinels)
+  }));
+}
+
 /** Idempotently redact a ScanReportV3 before any persistence or network emission. */
 export function redactScanReportV3(report: ScanReportV3, sentinels: readonly string[] = []): ScanReportV3 {
   return {
@@ -569,11 +578,7 @@ export function redactScanReportV3(report: ScanReportV3, sentinels: readonly str
           entitiesRemoved: delta.entitiesRemoved.map((name) => scrubSentinels(name, sentinels, "redacted-sentinel"))
         }))
       : report.comparisons,
-    highlights: report.highlights.map((h) => ({
-      ...h,
-      title: redactProseString(h.title, 200, sentinels),
-      detail: redactProseString(h.detail, 400, sentinels)
-    }))
+    highlights: redactHighlights(report.highlights, sentinels)
   };
 }
 
@@ -725,7 +730,12 @@ export function serializePublicSeedReportV3(rawReport: ScanReportV3): {
   report: ScanReportV3;
   serialized: string;
 } {
-  const clean = redactScanReportV3(toPublicScanReportV3(rawReport));
+  // As in live scans, remove URL parameters and tokens before composing
+  // bounded prose. Otherwise a long query can displace the finding on save
+  // even though the query is gone when the same report is opened again.
+  const redacted = redactScanReportV3({ ...rawReport, highlights: [] });
+  const clean = toPublicScanReportV3(redacted);
+  clean.highlights = redactHighlights(clean.highlights);
   assertNoUnredactedSecretsV3(clean);
   const schemaIssues = validateScanReportV3(clean);
   if (schemaIssues.length > 0) {

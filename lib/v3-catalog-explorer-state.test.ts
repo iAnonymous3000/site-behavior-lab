@@ -199,6 +199,7 @@ test("CatalogExplorerV3 deduplicates parent + subsidiary requests, uses full-cou
         scannedAt: "2026-12-04T15:00:00.000Z",
         category: "health",
         requestCount: 99,
+        requestIds: Array.from({ length: 99 }, (_, i) => i + 1),
         domainCount: 6
       }
     ]
@@ -215,6 +216,7 @@ test("CatalogExplorerV3 deduplicates parent + subsidiary requests, uses full-cou
         scannedAt: "2026-12-04T15:00:00.000Z",
         category: "health",
         requestCount: 90,
+        requestIds: Array.from({ length: 90 }, (_, i) => i + 1),
         domainCount: 3
       }
     ]
@@ -268,6 +270,7 @@ test("CatalogExplorerV3 deduplicates parent + subsidiary requests, uses full-cou
     scannedAt: "2026-12-04T15:00:00.000Z",
     category: "news",
     requestCount: 2,
+    requestIds: [1, 2],
     domainCount: 1
   }));
   globalThis.fetch = (async () =>

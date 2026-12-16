@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import dns from "node:dns/promises";
 import http from "node:http";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
 import type { BrowserContext, Page } from "playwright";
+import { partyKey } from "./domain-utils";
 import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
+import { defaultResolveCnameChainV3, runCnameProbeV3 } from "./v3/probes/cname-probe";
 import {
   buildSentinelEncodingsV3,
   detectKeystrokeLeaksV3,
@@ -45,6 +48,67 @@ function capture() {
   }
   return { collector, send, post, inspect };
 }
+
+test("CNAME discovery counts each contacted host once per request, including redirect hops", async () => {
+  const fixture = capture();
+  fixture.post(canary);
+  const [thirdParty] = fixture.collector.buildNetworkRequests(firstParty);
+  const alias = "track.shop.example";
+  const chain = [
+    "invalid", "ftp://files.shop.example", "https://www.shop.example/", "https://shop.example/",
+    "https://outside.example/", "https://TRACK.shop.example./start", "https://track.shop.example/middle"
+  ];
+  const calls: string[] = [];
+  const outcome = await runCnameProbeV3([
+    { ...thirdParty, redirectChain: chain },
+    { ...thirdParty, id: 2, thirdParty: false, domain: alias, redirectChain: chain },
+    { ...thirdParty, id: 3, thirdParty: false, domain: "blocked.shop.example", redirectChain: chain,
+      shields: { ...thirdParty.shields, blocked: true } },
+    { ...thirdParty, id: 4, thirdParty: false, domain: "local.shop.example", fromServiceWorker: true }
+  ], "shop.example", {
+    registrableDomain: partyKey,
+    resolveCnameChain: async host => {
+      calls.push(host);
+      return { chain: ["www.google-analytics.com"], terminated: true };
+    }
+  });
+  assert.deepEqual(calls, [alias]);
+  assert.deepEqual(outcome.cloaks.map(c => [c.host, c.requestCount]), [[alias, 3]]);
+  assert.equal(outcome.unresolvedHosts.size, 0);
+});
+
+test("only matching input at an unresolved alias limits typing, with other findings preserved", async () => {
+  const fixture = capture();
+  fixture.post(canary);
+  const [row] = fixture.collector.buildNetworkRequests(firstParty);
+  const requests = Array.from({ length: 25 }, (_, id) => ({
+    ...row, id, thirdParty: false, domain: `host${String(id).padStart(2, "0")}.shop.example`
+  }));
+  const options = {
+    registrableDomain: partyKey,
+    resolveCnameChain: async (host: string) => ({ chain: [], terminated: host !== requests[1].domain })
+  };
+  const result = await runCnameProbeV3(requests, "shop.example", options);
+  assert.equal(result.failedLookups, 1);
+  assert.equal(result.omittedCandidateCount, 1);
+  assert.deepEqual(result.unresolvedHosts, new Set([requests[1].domain, requests[24].domain]));
+  const expired = await runCnameProbeV3(requests, "shop.example", { ...options, deadlineAtMs: 0 });
+  assert.equal(expired.unresolvedHosts.size, requests.length);
+  for (const [id, body, expected] of [[0, canary, false], [1, "unrelated", false], [1, canary, true], [24, canary, true]] as const) {
+    const input = capture();
+    input.post(body, `https://${requests[id].domain}/send`);
+    input.send("Network.loadingFinished", { requestId: "post" });
+    input.post(canary, target, "direct");
+    input.send("Network.loadingFinished", { requestId: "direct" });
+    let partial = false;
+    const leaks = detectKeystrokeLeaksV3(encodings, input.collector.buildKeystrokeCandidates(), {
+      typedFrameOrigin: firstParty, unresolvedCnameHosts: result.unresolvedHosts,
+      onUnresolvedCname: () => { partial = true; }
+    });
+    assert.equal(partial, expected);
+    assert.deepEqual(leaks.map(l => l.domain), ["tracker.example"]);
+  }
+});
 
 test("missing bodies affect only inspectable requests, active typing and eligible recipients", () => {
   const missing = capture();
@@ -203,6 +267,73 @@ test("early network evidence belongs only to the matching request and redirect h
   redirect.send("Network.requestWillBeSentExtraInfo", { requestId: "post", headers: {} });
   assert.equal(redirect.inspect().leaks.length, 2);
   assert.equal(redirect.inspect().incomplete, false);
+});
+
+test("a missing host cannot establish a clean end to an alias lookup", async t => {
+  let code = "ENODATA";
+  t.mock.method(dns, "resolveCname", async () => { throw Object.assign(new Error(code), { code }); });
+  assert.deepEqual(await defaultResolveCnameChainV3("shop.example"), { chain: [], terminated: true });
+  for (code of ["ENOTFOUND", "NXDOMAIN"]) {
+    assert.deepEqual(await defaultResolveCnameChainV3("shop.example"), { chain: [], terminated: false });
+  }
+});
+
+test("a typed value sent through a redirecting alias is confirmed or inconclusive based on its DNS check", async t => {
+  let port: number;
+  const alias = "track.shop.localhost";
+  const receipts: string[] = [];
+  const server = http.createServer((req, res) => {
+    if (req.url === "/send") {
+      let body = "";
+      req.on("data", chunk => { body += chunk; });
+      req.on("end", () => {
+        if (body.includes("sblcanary")) receipts.push(req.headers.host!.split(":")[0]);
+        res.writeHead(302, { Location: `http://shop.localhost:${port}/end` }).end();
+      });
+      return;
+    }
+    if (req.url === "/end") return res.writeHead(204).end();
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(`<!doctype html><h1>Contact</h1><input type="email"><script>
+      document.querySelector("input").addEventListener("input", ({target}) =>
+        fetch("http://${alias}:${port}/send", { mode: "no-cors", method: "POST", body: target.value }),
+        { once: true });
+    </script>`);
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  port = (server.address() as { port: number }).port;
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  for (const mode of ["tracker", "ordinary", "failed"] as const) {
+    const calls: string[] = [];
+    const report = await scanSiteV3(
+      { url: `http://shop.localhost:${port}/`, scrollCheck: false, activeInputProbe: true, policyCheck: false },
+      {
+        allowLoopbackFixture: true, passiveDwellMs: 400, inputDwellMs: 500,
+        adblockEngine: { check: () => false, checkWithMethod: () => false },
+        resolveCnameChain: async host => {
+          calls.push(host);
+          if (mode === "failed") throw new Error("controlled DNS failure");
+          return { chain: mode === "tracker" ? ["www.google-analytics.com"] : [], terminated: true };
+        }
+      }
+    );
+    assert.deepEqual(receipts.splice(0), [alias]);
+    assert.deepEqual(calls, [alias]);
+    const arm = report.leadArm;
+    assert.ok(arm.network.some(r => r.domain === "shop.localhost" && r.redirectChain.some(hop => new URL(hop).hostname === alias)));
+    assert.deepEqual(arm.keystrokes.leaks.map(l => [l.domain, l.encoding]), mode === "tracker" ? [[alias, "plain-email"]] : []);
+    assert.equal(arm.probes.keystrokes.status, mode === "failed" ? "partial" : "complete");
+    const gate = evaluateFailOnRulesV3(report, null, ["keystrokes"]);
+    assert.deepEqual(gate.map(v => v.kind), mode === "failed" ? ["insufficient-evidence"] : mode === "tracker" ? ["policy-violation"] : []);
+    if (mode === "failed") {
+      assert.equal(arm.probes.keystrokes.reason, "typing-cname-unresolved");
+      assert.ok(reportToSarifV3(report).runs[0].results.some(r => r.ruleId === "SBL-INCOMPLETE-SCAN"));
+    }
+  }
 });
 
 test("Chromium typing counts match receiver logs for refused, sent and repeated requests", async (t) => {

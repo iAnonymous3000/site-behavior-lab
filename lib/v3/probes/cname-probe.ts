@@ -8,9 +8,9 @@
  */
 
 import dns from "node:dns/promises";
+import { cnameHostsForRequestV3 } from "../cname-hosts";
 import { attributeDomainV3 } from "../entity-catalog";
 import {
-  isExcludedCnameHostV3,
   isTrackingCnameCloakV3,
   type CnameCloakV3,
   type NetworkRequestV3
@@ -39,6 +39,8 @@ export type CnameProbeOutcomeV3 = {
   cloaks: CnameCloakV3[];
   /** Map from first-party cloaked subdomain -> resolved third-party target domain. */
   cloakTargetByHost: Map<string, string>;
+  /** Eligible hosts whose DNS checks failed or could not finish within the limits. */
+  unresolvedHosts: Set<string>;
   omittedCandidateCount: number;
   failedLookups: number;
   timedOut?: boolean;
@@ -66,9 +68,10 @@ export async function defaultResolveCnameChainV3(
       records = await withTimeout(dns.resolveCname(current), timeoutMs);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | undefined)?.code;
-      if (code === "ENODATA" || code === "ENOTFOUND" || code === "NXDOMAIN") {
-        return { chain, terminated: true };
-      }
+      // A host with no CNAME record ends the chain. A failure to find
+      // the host itself cannot explain the browser's recorded request.
+      if (code === "ENODATA") return { chain, terminated: true };
+      if (code === "ENOTFOUND" || code === "NXDOMAIN") return { chain, terminated: false };
       throw error;
     }
     const next = records[0] ? normalizeHost(records[0]) : "";
@@ -95,11 +98,9 @@ export async function runCnameProbeV3(
   const requestCounts = new Map<string, number>();
 
   for (const req of requests) {
-    if (req.thirdParty) continue;
-    const host = normalizeHost(req.domain);
-    if (!host || isExcludedCnameHostV3(host, firstPartyReg)) continue;
-    if (options.registrableDomain(host).toLowerCase() !== firstPartyReg) continue;
-    requestCounts.set(host, (requestCounts.get(host) ?? 0) + 1);
+    for (const host of cnameHostsForRequestV3(req, firstPartyReg, options.registrableDomain)) {
+      requestCounts.set(host, (requestCounts.get(host) ?? 0) + 1);
+    }
   }
 
   // Prioritize subdomains by request count descending so the busiest endpoints are always checked.
@@ -109,12 +110,14 @@ export async function runCnameProbeV3(
 
   const maxHosts = Math.max(0, options.maxHosts ?? DEFAULT_MAX_HOSTS);
   const candidates = allCandidates.slice(0, maxHosts);
+  const unresolvedHosts = new Set(allCandidates);
   const capOmittedCount = Math.max(0, allCandidates.length - candidates.length);
   const deadlineAtMs = options.deadlineAtMs;
   if (deadlineAtMs !== undefined && Date.now() >= deadlineAtMs) {
     return {
       cloaks: [],
       cloakTargetByHost: new Map(),
+      unresolvedHosts,
       omittedCandidateCount: allCandidates.length,
       failedLookups: 0,
       timedOut: true
@@ -147,14 +150,14 @@ export async function runCnameProbeV3(
         remainingMs !== undefined
           ? Math.min(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, remainingMs)
           : (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-      const lookupPromise = options.resolveCnameChain
-        ? options.resolveCnameChain(host)
-        : defaultResolveCnameChainV3(host, {
-            maxHops: options.maxHops ?? DEFAULT_MAX_HOPS,
-            timeoutMs: perHostTimeoutMs
-          });
       let resolution: CnameChainResultV3;
       try {
+        const lookupPromise = options.resolveCnameChain
+          ? options.resolveCnameChain(host)
+          : defaultResolveCnameChainV3(host, {
+              maxHops: options.maxHops ?? DEFAULT_MAX_HOPS,
+              timeoutMs: perHostTimeoutMs
+            });
         resolution =
           remainingMs !== undefined
             ? await withDeadline(lookupPromise, remainingMs)
@@ -202,7 +205,9 @@ export async function runCnameProbeV3(
         cloakTargetByHost.set(host, matchedCloak.targetDomain);
       } else if (!resolution.terminated) {
         failedLookups += 1;
+        continue;
       }
+      unresolvedHosts.delete(host);
     }
   };
 
@@ -213,6 +218,7 @@ export async function runCnameProbeV3(
   return {
     cloaks,
     cloakTargetByHost,
+    unresolvedHosts,
     omittedCandidateCount: capOmittedCount + deadlineOmitted + unstartedCount,
     failedLookups,
     timedOut

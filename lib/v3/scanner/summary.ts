@@ -9,6 +9,8 @@
  */
 
 import { partyKey } from "../../domain-utils";
+import { MAX_HIGHLIGHT_DETAIL_CHARS_V3 } from "../highlight-limits";
+import { cnameHostsForRequestV3 } from "../cname-hosts";
 import { checkedConsentSignalsV3 } from "../probes/consent-probe";
 import {
   attributeDomainV3,
@@ -37,6 +39,7 @@ import {
   isWithheldOlderScannerProbeV3,
   OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
+  policyNamesMayBeCappedV3,
   type ArmSummaryV3,
   BeaconEventSummaryV3,
   CnameCloakV3,
@@ -123,8 +126,10 @@ export function extractThirdPartyRedirectHopsV3(
   return hops;
 }
 
-type ArmEntityRollupWithOwnershipV3 = ArmEntityRollupV3 & {
+export type ArmEntityWithOwnershipV3 = ArmEntityRollupV3 & {
   identifiedParentOrg: boolean;
+  /** Report-local IDs, absent when only a historical aggregate was captured. */
+  requestIds?: number[];
 };
 
 function extractAllArmEntitiesInternalV3(input: {
@@ -132,7 +137,7 @@ function extractAllArmEntitiesInternalV3(input: {
   cnameCloaks: readonly CnameCloakV3[];
   firstPartyDomain?: string | null;
   excludeListAttributed?: boolean;
-}): ArmEntityRollupWithOwnershipV3[] {
+}): ArmEntityWithOwnershipV3[] {
   const firstPartyReg = normalizeFirstPartyRegV3(input.firstPartyDomain, input.network);
   const allTrackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
   // Every stored cloak carries confidence "cname-uncloaked", so a cloak whose
@@ -144,13 +149,15 @@ function extractAllArmEntitiesInternalV3(input: {
       })
     : allTrackingCnameCloaks;
   const cloakedHosts = new Set(allTrackingCnameCloaks.map((c) => c.host.toLowerCase()));
+  const aliasRequests = new Map(trackingCnameCloaks.map(c => [c.host.toLowerCase(), new Set<number>()]));
   const entities = new Map<
     string,
     {
       entity: string;
       parentOrg: string;
       category: NonNullable<NetworkRequestV3["entity"]>["category"];
-      requests: number;
+      requestIds: Set<number>;
+      unmatchedRequests: number;
       domains: Set<string>;
       identifiedParentOrg: boolean;
     }
@@ -159,37 +166,40 @@ function extractAllArmEntitiesInternalV3(input: {
   const recordEntity = (
     entity: NonNullable<NetworkRequestV3["entity"]>,
     domain: string,
-    seenForRequest: Set<string>,
     identifiedParentOrg: boolean
   ) => {
-    const existing = entities.get(entity.entity);
-    if (existing) {
-      if (!seenForRequest.has(entity.entity)) {
-        existing.requests += 1;
-        seenForRequest.add(entity.entity);
-      }
-      existing.domains.add(domain);
-      if (identifiedParentOrg) existing.identifiedParentOrg = true;
-    } else {
-      seenForRequest.add(entity.entity);
-      entities.set(entity.entity, {
+    let row = entities.get(entity.entity);
+    if (!row) {
+      row = {
         entity: entity.entity,
         parentOrg: entity.parentOrg,
         category: entity.category,
-        requests: 1,
-        domains: new Set([domain]),
+        requestIds: new Set<number>(),
+        unmatchedRequests: 0,
+        domains: new Set<string>(),
         identifiedParentOrg
-      });
+      };
+      entities.set(entity.entity, row);
     }
+    row.domains.add(domain);
+    if (identifiedParentOrg) row.identifiedParentOrg = true;
+    return row;
   };
 
-  for (const req of input.network) {
+  // Some imported reports lack usable row IDs. Count their network rows
+  // independently, but never publish fabricated IDs as catalog evidence.
+  const validIds = input.network.every(req => Number.isSafeInteger(req.id)) &&
+    new Set(input.network.map(req => req.id)).size === input.network.length;
+  for (const [index, req] of input.network.entries()) {
     if (req.fromServiceWorker) continue;
-    const seenForRequest = new Set<string>();
+    const requestId = validIds ? req.id : index;
+    if (aliasRequests.size) {
+      for (const host of cnameHostsForRequestV3(req, firstPartyReg)) aliasRequests.get(host)?.add(requestId);
+    }
     if (!req.shields.blocked && !cloakedHosts.has(req.domain.toLowerCase()) && req.entity) {
       if (!(input.excludeListAttributed && req.entity.confidence === "shields-list")) {
         if (req.thirdParty || isTrackingCategoryV3(req.entity.category)) {
-          recordEntity(req.entity, req.domain, seenForRequest, hasIdentifiedCorporateOwnerV3(req.entity));
+          recordEntity(req.entity, req.domain, hasIdentifiedCorporateOwnerV3(req.entity)).requestIds.add(requestId);
         }
       }
     }
@@ -198,27 +208,16 @@ function extractAllArmEntitiesInternalV3(input: {
       if (cloakedHosts.has(hop.host)) continue;
       const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain });
       if (!hopEntity) continue;
-      recordEntity(hopEntity, hop.host, seenForRequest, hasIdentifiedCorporateOwnerV3(hopEntity));
+      recordEntity(hopEntity, hop.host, hasIdentifiedCorporateOwnerV3(hopEntity)).requestIds.add(requestId);
     }
   }
 
   for (const cloak of trackingCnameCloaks) {
     const identifiedParentOrg = hasIdentifiedCorporateOwnerV3(cloak.entity, cloak.targetDomain);
-    const existing = entities.get(cloak.entity.entity);
-    if (existing) {
-      existing.requests += cloak.requestCount;
-      existing.domains.add(cloak.host);
-      if (identifiedParentOrg) existing.identifiedParentOrg = true;
-    } else {
-      entities.set(cloak.entity.entity, {
-        entity: cloak.entity.entity,
-        parentOrg: cloak.entity.parentOrg,
-        category: cloak.entity.category,
-        requests: cloak.requestCount,
-        domains: new Set([cloak.host]),
-        identifiedParentOrg
-      });
-    }
+    const row = recordEntity(cloak.entity, cloak.host, identifiedParentOrg);
+    const ids = aliasRequests.get(cloak.host.toLowerCase())!;
+    for (const id of ids) row.requestIds.add(id);
+    row.unmatchedRequests += Math.max(0, cloak.requestCount - ids.size);
   }
 
   return [...entities.values()]
@@ -226,16 +225,13 @@ function extractAllArmEntitiesInternalV3(input: {
       entity: e.entity,
       parentOrg: e.parentOrg,
       category: e.category,
-      requests: e.requests,
+      requests: e.requestIds.size + e.unmatchedRequests,
+      ...(validIds && !e.unmatchedRequests ? { requestIds: [...e.requestIds].sort((a, b) => a - b) } : {}),
       domains: e.domains.size,
       identifiedParentOrg: e.identifiedParentOrg
     }))
     .sort((a, b) => b.requests - a.requests || a.entity.localeCompare(b.entity));
 }
-
-export type ArmEntityWithOwnershipV3 = ArmEntityRollupV3 & {
-  identifiedParentOrg: boolean;
-};
 
 /**
  * Extract the COMPLETE deduplicated entity list for a scan arm together with
@@ -511,8 +507,11 @@ function comparisonDeltaV3(
   baseEntities: Set<string>,
   variantEntities: Set<string>
 ): ComparisonDeltaV3 {
-  const entitiesRemoved = [...baseEntities].filter((e) => !variantEntities.has(e)).sort();
-  const entitiesAdded = [...variantEntities].filter((e) => !baseEntities.has(e)).sort();
+  // A missing DNS answer can make a service disappear from just one visit.
+  // Keep unrelated request and cookie deltas available.
+  const aliasesComplete = completeProbe(baseline.probes.cname) && completeProbe(variant.probes.cname);
+  const entitiesRemoved = aliasesComplete ? [...baseEntities].filter((e) => !variantEntities.has(e)).sort() : [];
+  const entitiesAdded = aliasesComplete ? [...variantEntities].filter((e) => !baseEntities.has(e)).sort() : [];
   const shieldsBlockedCount = variant.network.filter((r) => r.shields.blocked).length;
 
   const comparable = areArmComparisonFamiliesComparableV3(baseline, variant);
@@ -533,6 +532,7 @@ function comparisonDeltaV3(
       : null,
     entitiesRemoved,
     entitiesAdded,
+    ...(!aliasesComplete ? { entitiesWithheld: true as const } : {}),
     shieldsBlockedCount
   };
 }
@@ -732,6 +732,7 @@ export function resolveArmComparisonsV3(report: ScanReportV3) {
         delta.thirdPartyRequestsDelta !== expected.thirdPartyRequestsDelta ||
         delta.thirdPartyDomainsDelta !== expected.thirdPartyDomainsDelta ||
         delta.shieldsBlockedCount !== expected.shieldsBlockedCount ||
+        (delta.entitiesWithheld && !expected.entitiesWithheld) ||
         !sameEntities(delta.entitiesAdded, expected.entitiesAdded) ||
         !sameEntities(delta.entitiesRemoved, expected.entitiesRemoved)) {
       return { arm, delta: null, reason: "comparison contradicts the recorded visits" };
@@ -979,15 +980,21 @@ export function buildReportHighlightsV3(
     completeProbe(leadArm.probes.network) &&
     (historicalJson || completeProbe(leadArm.probes.cname))
   ) {
+    const missing = leadArm.policy.unmentionedEntities;
+    const count = formatCountWithCoverageV3(missing.length, policyNamesMayBeCappedV3(leadArm.policy));
+    const names = missing.slice(0, 5).join(", ");
+    const caveat = " The policy may use a different name or describe a category of services.";
+    const detail = `Not found in ${leadArm.policy.url}: ${names}.`;
     highlights.push({
       id: "policy-unmentioned-entities",
       severity: "medium",
       category: "policy",
       title: historicalJson
         ? `${leadArm.policy.unmentionedEntities.length} observed tracking ${plural(leadArm.policy.unmentionedEntities.length, "company", "companies")} not found in the page that was read`
-        : `The scanner did not find ${leadArm.policy.unmentionedEntities.length} observed tracking ${plural(leadArm.policy.unmentionedEntities.length, "name")} in the policy page it read.`,
-      detail: `Not found in ${leadArm.policy.url}: ${leadArm.policy.unmentionedEntities.slice(0, 5).join(", ")}.` +
-        (historicalJson ? "" : " The policy may use a different name or describe a category of services.")
+        : `The scanner did not find ${count} observed tracking ${plural(missing.length, "name")} in the policy page it read.`,
+      detail: historicalJson ? detail : detail.length + caveat.length <= MAX_HIGHLIGHT_DETAIL_CHARS_V3
+        ? detail + caveat
+        : `The policy page did not name these observed services by any recognized name or alias. ${names}.${caveat}`
     });
   }
 

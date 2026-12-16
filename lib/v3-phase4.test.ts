@@ -481,6 +481,101 @@ test("a comparison arm that is not an object is a schema issue, not a thrown Typ
   }
 });
 
+test("typing totals must agree with retained rows in each visit under both counting rules", () => {
+  for (const rows of [0, 1]) {
+    const report = makeFixtureReport({
+      reportId: "20261216-11112222333344445555666677778888",
+      domain: "shop.example", thirdPartyDomains: 2, darkPatternScore: 0, keystrokeLeaks: rows
+    });
+    const variant = structuredClone(report.leadArm);
+    variant.armId = "gpc-enabled";
+    variant.conditions.gpcEnabled = true;
+    variant.keystrokes.countingUnit = "request-or-frame";
+    if (rows) variant.keystrokes.leaks[0].additionalMatches = [{ transport: "http-url", encoding: "plain-email" }];
+    report.comparisonArms = [variant];
+    for (const [prefix, arm] of [["leadArm", report.leadArm], ["comparisonArms[0]", variant]] as const) {
+      for (const total of [0, 1, 2]) {
+        arm.summary.keystrokeLeaksCount = total;
+        const bytes = JSON.stringify(report);
+        const result = verifyReportV3Json(bytes, { expectedSha256: createHash("sha256").update(bytes).digest("hex") });
+        assert.equal(result.ok, total === rows, JSON.stringify(result.issues));
+        if (total !== rows) {
+          assert.ok(result.issues.some(issue => issue.includes(`${prefix}.summary.keystrokeLeaksCount`)));
+          if (arm === report.leadArm) {
+            assert.equal(evaluateFailOnRulesV3(report, null, ["keystrokes"])[0]?.kind, "insufficient-evidence");
+          }
+        }
+      }
+      arm.summary.keystrokeLeaksCount = rows;
+    }
+  }
+});
+
+test("verification checks the fingerprint observations consumed by readers on both visits", () => {
+  const report = makeFixtureReport({
+    reportId: "20261216-22223333444455556666777788889999",
+    domain: "shop.example", thirdPartyDomains: 2, darkPatternScore: 0, fingerprinting: true
+  });
+  const variant = structuredClone(report.leadArm);
+  variant.armId = "gpc-enabled";
+  report.comparisonArms = [variant];
+  assert.ok(verifyReportV3Json(JSON.stringify(report)).ok);
+  assert.ok(reportToSarifV3(report).runs[0].results.some(result => result.ruleId === "SBL-FINGERPRINTING"));
+  for (const [prefix, arm] of [["leadArm", report.leadArm], ["comparisonArms[0]", variant]] as const) {
+    const valid = arm.fingerprinting[0];
+    for (const [field, value] of [
+      ["realms", undefined], ["realms", "main"], ["realms", []], ["realms", ["invalid"]],
+      ["apis", undefined], ["apis", [null]], ["scriptDomains", null], ["scriptDomains", [{}]],
+      ["evidence", undefined], ["evidence", []], ["evidence", { readApis: [7] }],
+      ["kind", "invented"], ["count", 0], ["count", -1], ["count", 1.5]
+    ] as const) {
+      arm.fingerprinting[0] = { ...valid, [field]: value };
+      const result = verifyReportV3Json(JSON.stringify(report));
+      assert.equal(result.ok, false);
+      assert.ok(result.issues.some(issue => issue.includes(`${prefix}.fingerprinting[0].${field}`)), result.issues.join(", "));
+    }
+    arm.fingerprinting[0] = valid;
+  }
+  // The retired scanner's discarded results do not have to meet today's
+  // reader contract and cannot appear in the public report or SARIF.
+  report.provenance.scannerVersion = "sbl-v3.0.0";
+  report.leadArm.summary.keystrokeLeaksCount = 2;
+  Reflect.deleteProperty(report.leadArm.fingerprinting[0], "realms");
+  assert.ok(verifyReportV3Json(JSON.stringify(report)).ok);
+  assert.equal(toPublicScanReportV3(report).leadArm.summary.keystrokeLeaksCount, 0);
+  assert.deepEqual(reportToSarifV3(report).runs[0].results.map(result => result.ruleId), ["SBL-OLDER-SCANNER"]);
+});
+
+test("diff refuses a baseline with an unsupported typing count before it can produce an improvement", async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "sbl-typing-count-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const base = makeFixtureReport({
+    reportId: "20261216-33334444555566667777888899990000",
+    domain: "shop.example", thirdPartyDomains: 2, darkPatternScore: 0
+  });
+  const before = path.join(dir, "before.json");
+  const after = path.join(dir, "after.json");
+  const clean = structuredClone(base);
+  clean.reportId = "20261216-44445555666677778888999900001111";
+  clean.scannedAt = "2026-12-16T15:00:00.000Z";
+  await writeFile(after, JSON.stringify(clean));
+  base.leadArm.summary.keystrokeLeaksCount = 1;
+  await writeFile(before, JSON.stringify(base));
+  for (const [previous, current] of [[base, clean], [clean, base]]) {
+    const diff = diffScanReportsV3(previous, current);
+    assert.equal(diff.comparability.families.keystrokes.status, "insufficient-evidence");
+    assert.equal(diff.comparability.families.network.status, "comparable");
+    assert.deepEqual(diff.improvements, []);
+    assert.deepEqual(diff.regressions, []);
+  }
+  let output = "";
+  const code = await runSblCli(["diff", before, after, "--fail-on-regression"], {
+    stdout: () => assert.fail("unexpected diff"), stderr: text => { output += text; }
+  });
+  assert.equal(code, 1);
+  assert.match(output, /leadArm\.summary\.keystrokeLeaksCount/);
+});
+
 test("runSblCli executes scan, diff, verify, catalog, and CI exit codes end-to-end", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-cli-test-"));
   try {

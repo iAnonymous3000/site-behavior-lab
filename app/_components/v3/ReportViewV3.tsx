@@ -43,6 +43,7 @@ import {
   isPreV36ScannerVersionV3,
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
+  policyNamesMayBeCappedV3,
   type ProbeCoverageV3,
   type ReportHighlightV3,
   type ScanArmV3,
@@ -1653,6 +1654,11 @@ export function ReportViewV3({
                     </ul>
                   </div>
                 )}
+                {policyNamesMayBeCappedV3(activeArm.policy) && (
+                  <p className={styles.subtitle}>
+                    This scan recorded up to 30 missing service names. More may have been missing.
+                  </p>
+                )}
                 <div className={styles.chipsRow}>
                   {activeArm.policy.mentionedEntities.map((m) => (
                     <span key={m} className={`${styles.chip} ${styles.chipOk}`}>
@@ -1690,6 +1696,9 @@ function formatMissingPolicyNotice(probe: ProbeCoverageV3): string {
   }
   if (probe.reason === "policy-fetch-failed") {
     return "A privacy policy link was discovered, but fetching the policy page failed during this visit.";
+  }
+  if (probe.reason === "policy-destination-unverified") {
+    return "The scanner could not confirm that the page it reached was this site’s privacy policy.";
   }
   if (probe.reason === "policy-text-unreadable") {
     return "A privacy policy page was fetched, but readable policy text could not be extracted.";

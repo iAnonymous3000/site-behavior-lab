@@ -10,6 +10,7 @@
  */
 
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
+import { MAX_HIGHLIGHT_DETAIL_CHARS_V3, MAX_HIGHLIGHT_TITLE_CHARS_V3 } from "./highlight-limits";
 import {
   buildReportHighlightsV3,
   countIdentifiedParentOrgsV3,
@@ -265,9 +266,16 @@ export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "displ
     leadArm,
     comparisonArms,
     comparisons,
-    highlights: buildReportHighlightsV3(leadArm, report.canonicalDomain,
+    highlights: buildReportHighlightsV3(
+      leadArm,
+      report.canonicalDomain,
       view === "json" && report.provenance.acquisition === "ci-corpus" &&
-        isPreV36ScannerVersionV3(report.provenance.scannerVersion))
+        isPreV36ScannerVersionV3(report.provenance.scannerVersion)
+    ).map((highlight) => ({
+      ...highlight,
+      title: highlight.title.slice(0, MAX_HIGHLIGHT_TITLE_CHARS_V3),
+      detail: highlight.detail.slice(0, MAX_HIGHLIGHT_DETAIL_CHARS_V3)
+    }))
   };
 }
 

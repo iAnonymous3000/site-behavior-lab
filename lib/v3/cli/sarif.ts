@@ -232,7 +232,8 @@ export function reportToSarifV3(
 
   const incompleteScroll = arm.loadOutcome === "ok" && hasIncompleteScrollV3(arm);
   const unverifiedDocument = hasUnverifiedDocumentV3(arm);
-  const unconfirmedTyping = arm.probes.keystrokes.reason === "typing-dispatch-unconfirmed";
+  const unconfirmedTyping = arm.probes.keystrokes.reason === "typing-dispatch-unconfirmed" ||
+    arm.probes.keystrokes.reason === "typing-cname-unresolved";
   if (arm.loadOutcome !== "ok" || arm.probes.network.status !== "complete" || incompleteScroll || unverifiedDocument || unconfirmedTyping) {
     usedRuleIds.add("SBL-INCOMPLETE-SCAN");
     const gaps = [];

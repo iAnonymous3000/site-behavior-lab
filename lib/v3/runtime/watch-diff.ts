@@ -28,6 +28,7 @@ import {
   isPreV34ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
+  policyNamesMayBeCappedV3,
   type DiffComparabilityV3,
   DiffFamilyComparabilityV3,
   DiffFamilyNameV3,
@@ -186,6 +187,9 @@ function evaluateKeystrokeComparability(prevArm: ScanArmV3, currArm: ScanArmV3):
   if (!haveComparableTypingCountsV3(prevArm.keystrokes, currArm.keystrokes)) {
     reasons.push("The typing counts cannot be compared. One scan grouped matches by destination, transport, encoding and phase. The other counted each request or WebSocket frame once.");
   }
+  if (prevArm.summary.keystrokeLeaksCount !== prevLeaks || currArm.summary.keystrokeLeaksCount !== currLeaks) {
+    reasons.push("The typing test count disagrees with the recorded findings.");
+  }
   return [...reasons, ...evaluateProbePair("the typing test", prevArm.probes.keystrokes, currArm.probes.keystrokes)];
 }
 
@@ -209,6 +213,13 @@ function evaluatePolicyComparability(prevArm: ScanArmV3, currArm: ScanArmV3): st
     reasons.push(
       `Insufficient evidence for privacy policy disclosure: no readable privacy policy was analyzed in current (${formatProbeNote(currArm.probes.policy)}).`
     );
+  }
+  if (prevArm.policy && currArm.policy) {
+    if (prevArm.policy.nameMatching !== currArm.policy.nameMatching) {
+      reasons.push("The scans used different rules for matching service names in the privacy policy.");
+    } else if (policyNamesMayBeCappedV3(prevArm.policy) || policyNamesMayBeCappedV3(currArm.policy)) {
+      reasons.push("At least one scan stopped recording missing service names at 30. The full counts cannot be compared.");
+    }
   }
   return [...new Set(reasons)];
 }

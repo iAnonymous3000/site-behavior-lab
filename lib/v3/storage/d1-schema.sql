@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS report_entities (
   category TEXT NOT NULL,
   request_count INTEGER NOT NULL DEFAULT 0,
   domain_count INTEGER NOT NULL DEFAULT 0,
+  request_ids TEXT,
   PRIMARY KEY (report_id, entity),
   FOREIGN KEY (report_id) REFERENCES reports(report_id) ON DELETE CASCADE
 );

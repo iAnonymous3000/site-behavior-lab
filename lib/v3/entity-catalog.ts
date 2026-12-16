@@ -35,7 +35,7 @@ export const GLOBAL_ENTITY_CATALOG_V3: readonly EntityCatalogEntryV3[] = [
   { entity: "Firebase", parentOrg: "Alphabet", category: "analytics", region: "US", suffixes: ["firebaseio.com", "firebaselogging-pa.googleapis.com", "firebaseinstallations.googleapis.com"], aliases: ["firebase", "google"] },
 
   // --- Meta ---
-  { entity: "Meta Pixel / Facebook", parentOrg: "Meta", category: "advertising", region: "US", suffixes: ["facebook.com", "facebook.net", "connect.facebook.net", "fbcdn.net", "fbsbx.com", "atdmt.com"], aliases: ["meta", "facebook", "meta platforms"] },
+  { entity: "Meta Pixel / Facebook", parentOrg: "Meta", category: "advertising", region: "US", suffixes: ["facebook.com", "facebook.net", "connect.facebook.net", "fbcdn.net", "fbsbx.com", "atdmt.com"], aliases: ["meta", "facebook", "meta pixel"] },
   { entity: "Instagram", parentOrg: "Meta", category: "social-widget", region: "US", suffixes: ["instagram.com", "cdninstagram.com"], aliases: ["instagram", "meta"] },
   { entity: "WhatsApp", parentOrg: "Meta", category: "social-widget", region: "US", suffixes: ["whatsapp.com", "whatsapp.net"], aliases: ["whatsapp", "meta"] },
 
@@ -269,6 +269,16 @@ const entityAliasIndex: Map<string, readonly string[]> = new Map();
 const curatedParentOrgLowerSet: Set<string> = new Set();
 const curatedDottedParentOrgLowerSet: Set<string> = new Set();
 
+// Check the entire catalog, not just the services observed in one visit.
+// A mention of Google Fonts also contains "Google", even if Analytics
+// was the only tracking service observed.
+const aliasUses = new Map<string, number>();
+for (const entry of GLOBAL_ENTITY_CATALOG_V3) {
+  for (const name of new Set(entry.aliases ?? [entry.entity.toLowerCase()])) {
+    aliasUses.set(name, (aliasUses.get(name) ?? 0) + 1);
+  }
+}
+
 for (const entry of GLOBAL_ENTITY_CATALOG_V3) {
   const parentLower = entry.parentOrg.trim().toLowerCase();
   if (parentLower) {
@@ -278,7 +288,14 @@ for (const entry of GLOBAL_ENTITY_CATALOG_V3) {
     }
   }
   const aliases = entry.aliases ?? [entry.entity.toLowerCase()];
-  entityAliasIndex.set(entry.entity, aliases);
+  // Keep named products such as HubSpot in their own right. Do not credit
+  // the same word to a subsidiary such as Clearbit, or infer a product
+  // solely from a reference to its owner.
+  const service = entry.entity.split(" / ")[0].toLowerCase();
+  const specific = aliases.filter(name =>
+    aliasUses.get(name) === 1 && (name !== parentLower || service.startsWith(name + " ("))
+  );
+  entityAliasIndex.set(entry.entity, [...new Set([service, ...specific])]);
   for (const suffix of entry.suffixes) {
     const normalized = normalizeHost(suffix);
     if (!normalized) continue;

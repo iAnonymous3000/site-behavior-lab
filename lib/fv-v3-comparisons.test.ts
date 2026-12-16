@@ -122,10 +122,13 @@ function checkProjection(report: ScanReportV3, rows: ComparisonDeltaV3[], input:
   return projected;
 }
 
-function checkOffline(report: ScanReportV3, valid: boolean, input: unknown, verify = verifyReportV3Json) {
+function checkOffline(
+  report: ScanReportV3, valid: boolean, input: unknown, verify = verifyReportV3Json,
+  issuePrefix = "comparisons["
+) {
   const result = verify(JSON.stringify(report));
   holds("offline-comparison-verdict", result.ok === valid &&
-    (valid || (result.issues.length > 0 && result.issues.every((issue) => issue.startsWith("comparisons[")))),
+    (valid || (result.issues.length > 0 && result.issues.every((issue) => issue.startsWith(issuePrefix)))),
     () => ({ input, valid, issues: result.issues }));
 }
 
@@ -189,16 +192,25 @@ function mutations(project = toPublicScanReportV3, verify = verifyReportV3Json) 
     name: string,
     change: (report: ScanReportV3, row: ComparisonDeltaV3) => void,
     field?: (typeof families)[number][1],
-    valid = false
+    valid = false,
+    invalidSummary?: string
   ) {
     const report = pair("single", "mixed");
     change(report, report.comparisons[0]);
-    assert.deepEqual(validateScanReportV3(report), [], name);
+    // An inflated typing total contradicts its own visit even in a report
+    // without comparisons. Still exercise projection on the raw pair below.
+    const issues = validateScanReportV3(report);
+    if (invalidSummary) {
+      assert.equal(issues.length, 1, name);
+      assert.ok(issues[0].startsWith(invalidSummary), name);
+    } else {
+      assert.deepEqual(issues, [], name);
+    }
     const before = structuredClone(report);
     const rows = field ? [{ ...expected("single", "mixed"), [field]: null }] : [];
     checkProjection(report, rows, name, project);
     holds("stored-claims-preserved", isDeepStrictEqual(before, report), () => name);
-    checkOffline(report, valid, name, verify);
+    checkOffline(report, valid, name, verify, invalidSummary);
     cases++;
   }
   check("missing row", (r) => { r.comparisons = []; }, undefined, true);
@@ -238,12 +250,15 @@ function mutations(project = toPublicScanReportV3, verify = verifyReportV3Json) 
     for (const [probe, field, count] of families) {
       check(side + " " + probe, (r) => { visit(r).probes[probe] = { status: "unavailable" }; }, field);
       check(side + " omitted " + probe, (r) => { visit(r).probes[probe].omittedCount = 1; }, field);
+      const invalidSummary = count === "keystrokeLeaksCount"
+        ? `${side === "lead" ? "leadArm" : "comparisonArms[0]"}.summary.keystrokeLeaksCount`
+        : undefined;
       check(side + " inflated " + count, (r, row) => {
         visit(r).summary[count]++;
         const value = row[field];
         assert.ok(value !== null);
         row[field] = value + sign;
-      }, field);
+      }, field, false, invalidSummary);
     }
   }
   for (const field of ["requestsDelta", "thirdPartyRequestsDelta", "thirdPartyDomainsDelta", "shieldsBlockedCount"] as const) {

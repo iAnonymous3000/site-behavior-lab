@@ -66,7 +66,10 @@ export function describeVisitComparisonsV3(report: ScanReportV3) {
   const baseline = describeVisit(report.leadArm);
   const rows = resolveArmComparisonsV3(report).map(({ arm, delta, reason }, index) => {
     const visit = describeVisit(arm);
-    const note = !delta ? `Not compared (${reason})` : delta.cookiesDelta === null ? cookieGap(report.leadArm, arm) : "";
+    const note = !delta ? `Not compared (${reason})` : [
+      delta.cookiesDelta === null ? cookieGap(report.leadArm, arm) : "",
+      delta.entitiesWithheld ? "Service changes withheld because an alias check was incomplete." : ""
+    ].filter(Boolean).join(" ");
     const heading = `Visit ${index + 2}${delta ? ` (${delta.axis})` : ""}`;
     return { arm, delta, visit, note, heading };
   });

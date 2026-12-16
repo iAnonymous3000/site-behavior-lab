@@ -18,6 +18,7 @@ import {
 export type StaticVendorSiteStatV3 = {
   domain: string;
   requests: number;
+  requestIds?: number[];
   domains: number;
   category?: string;
 };
@@ -156,7 +157,7 @@ export function buildVendorFootprintFromSnapshotV3(
 ): EntityFootprintResultV3 {
   const target = vendorName.trim().toLowerCase();
   const byDomain = new Map(snapshot.items.map((row) => [row.canonicalDomain, row]));
-  const statByDomain = new Map<string, { requests: number; domains: number; category: string }>();
+  const statByDomain = new Map<string, Omit<StaticVendorSiteStatV3, "domain">>();
 
   for (const source of [snapshot.entitySiteStats, snapshot.parentOrgSiteStats]) {
     if (!source) continue;
@@ -164,13 +165,19 @@ export function buildVendorFootprintFromSnapshotV3(
       if (k.toLowerCase() !== target) continue;
       for (const entry of entries) {
         const cur = statByDomain.get(entry.domain);
-        if (!cur || entry.requests > cur.requests) {
-          statByDomain.set(entry.domain, {
-            requests: Math.max(0, entry.requests),
-            domains: Math.max(1, entry.domains),
-            category: entry.category ?? "tracked"
-          });
-        }
+        // Names can identify both a vendor and a parent (e.g. Criteo).
+        // Combine the actual request rows, scoped to this site's report.
+        const ids = entry.requestIds;
+        const requestIds = Array.isArray(ids) && ids.every(Number.isSafeInteger) &&
+          new Set(ids).size === entry.requests && (!cur || cur.requestIds)
+          ? [...new Set([...(cur?.requestIds ?? []), ...ids])].sort((a, b) => a - b)
+          : undefined;
+        statByDomain.set(entry.domain, {
+          requests: requestIds?.length ?? Math.max(0, cur?.requests ?? 0, entry.requests),
+          requestIds,
+          domains: Math.max(1, cur?.domains ?? 0, entry.domains),
+          category: entry.category ?? cur?.category ?? "tracked"
+        });
       }
     }
   }
@@ -200,8 +207,9 @@ export function buildVendorFootprintFromSnapshotV3(
         canonicalDomain: row.canonicalDomain,
         reportId: row.reportId,
         scannedAt: row.scannedAt,
-        category: stat.category,
+        category: stat.category ?? "tracked",
         requestCount: stat.requests,
+        ...(stat.requestIds ? { requestIds: stat.requestIds } : { requestCountApproximate: true }),
         domainCount: stat.domains
       };
     })

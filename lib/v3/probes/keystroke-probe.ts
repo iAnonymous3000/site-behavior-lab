@@ -202,6 +202,8 @@ function readCdpBinaryFrame(body: KeystrokePayloadCandidateV3["body"]): string |
 
 type TypingOptions = {
   cloakTargetByHost?: ReadonlyMap<string, string>;
+  unresolvedCnameHosts?: ReadonlySet<string>;
+  onUnresolvedCname?: () => void;
   onIncompleteActivePayload?: () => void;
   onUnconfirmedDispatch?: () => void;
 };
@@ -249,11 +251,15 @@ export function detectFrameKeystrokeLeaksV3(
 
   // CDP supplies a distinct object for each send, including identical retries.
   for (const candidate of new Set(candidates)) {
-    const domain = candidate.domain.toLowerCase();
+    const domain = candidate.domain.toLowerCase().replace(/\.$/, "");
     const cnameTarget = options?.cloakTargetByHost?.get(domain);
     const effectivelyThirdParty = candidate.thirdParty || Boolean(cnameTarget);
-    if (!effectivelyThirdParty) continue;
-    const eligible = cnameTarget ? matchers : matchers.filter(frame =>
+    // A lookup gap matters for typing only if this recipient saw the test
+    // value. Inspect the same payloads as for a confirmed alias, without
+    // treating a failed or omitted lookup as proof of third-party ownership.
+    const unresolved = !effectivelyThirdParty && options?.unresolvedCnameHosts?.has(domain);
+    if (!effectivelyThirdParty && !unresolved) continue;
+    const eligible = cnameTarget || unresolved ? matchers : matchers.filter(frame =>
       !frame.typedFrameOrigin || !isSameFrameSite(candidate.url, frame.typedFrameOrigin)
     );
     if (eligible.length === 0) continue;
@@ -273,7 +279,7 @@ export function detectFrameKeystrokeLeaksV3(
         if (decoded.text) surfaces.push({ transport: "websocket", raw: decoded.text });
       }
     } else {
-      if (candidate.url && (Boolean(cnameTarget) || !isKnownSearchAutocompleteUrl(candidate.url))) {
+      if (candidate.url && (cnameTarget || unresolved || !isKnownSearchAutocompleteUrl(candidate.url))) {
         if (candidate.url.length > MAX_INSPECTED_CHARS) incomplete = true;
         surfaces.push({
           transport: candidate.resourceType === "ping" ? "beacon" : "http-url",
@@ -297,7 +303,7 @@ export function detectFrameKeystrokeLeaksV3(
       }
     }
 
-    if (incomplete && candidate.phase === "active-input") options?.onIncompleteActivePayload?.();
+    if (incomplete && !unresolved && candidate.phase === "active-input") options?.onIncompleteActivePayload?.();
     const matches: KeystrokeMatchV3[] = [];
     for (const { transport, raw } of surfaces) {
       const lower = raw.toLowerCase();
@@ -317,6 +323,10 @@ export function detectFrameKeystrokeLeaksV3(
     if (!matches.length) continue;
     if (candidate.dispatchUnconfirmed) {
       options?.onUnconfirmedDispatch?.();
+      continue;
+    }
+    if (unresolved) {
+      options?.onUnresolvedCname?.();
       continue;
     }
     const [first, ...additionalMatches] = matches;

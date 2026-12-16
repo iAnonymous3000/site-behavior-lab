@@ -207,7 +207,13 @@ export function evaluateFailOnRulesV3(
         message: `The --fail-on rule "${rawRule}" was retired because consent scores were removed.`
       });
     } else if (rule === "keystrokes") {
-      if (s.keystrokeLeaksCount > 0) {
+      if (s.keystrokeLeaksCount !== arm.keystrokes.leaks.length) {
+        violations.push({
+          rule,
+          kind: "insufficient-evidence",
+          message: "The typing test count disagrees with the recorded findings."
+        });
+      } else if (s.keystrokeLeaksCount > 0) {
         violations.push({
           rule,
           kind: "policy-violation",

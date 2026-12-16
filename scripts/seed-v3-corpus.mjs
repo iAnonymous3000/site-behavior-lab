@@ -116,6 +116,52 @@ export async function resolveTargets(opts) {
   return targets;
 }
 
+/** Build the catalog from the same latest-per-site visits chosen by the index. */
+export function buildVendorSnapshotV3(reports, entityFootprintRowsV3) {
+  const entityStats = new Map();
+  const parentStats = new Map();
+
+  function append(stats, name, domain, rows) {
+    const requestIds = rows.every(row => row.requestIds)
+      ? [...new Set(rows.flatMap(row => row.requestIds))].sort((a, b) => a - b)
+      : undefined;
+    const sites = stats.get(name) ?? [];
+    sites.push({
+      domain,
+      requests: requestIds?.length ?? rows.reduce((sum, row) => sum + row.requests, 0),
+      domains: rows.reduce((sum, row) => sum + row.domains, 0),
+      category: rows[0].category,
+      requestIds
+    });
+    stats.set(name, sites);
+  }
+
+  for (const report of reports) {
+    const parents = new Map();
+    for (const row of entityFootprintRowsV3(report)) {
+      append(entityStats, row.entity, report.canonicalDomain, [row]);
+      if (!row.identifiedParentOrg) continue;
+      const children = parents.get(row.parentOrg) ?? [];
+      children.push(row);
+      parents.set(row.parentOrg, children);
+    }
+    for (const [parent, children] of parents) append(parentStats, parent, report.canonicalDomain, children);
+  }
+
+  const domains = stats => Object.fromEntries([...stats].map(([name, sites]) => [
+    name, sites.map(site => site.domain).sort()
+  ]));
+  const sorted = stats => Object.fromEntries([...stats].map(([name, sites]) => [
+    name, sites.sort((a, b) => b.requests - a.requests || a.domain.localeCompare(b.domain))
+  ]));
+  return {
+    entityDomains: domains(entityStats),
+    parentOrgDomains: domains(parentStats),
+    entitySiteStats: sorted(entityStats),
+    parentOrgSiteStats: sorted(parentStats)
+  };
+}
+
 async function runPublicSeed(opts, modules, targets) {
   const {
     scanSiteV3,
@@ -123,8 +169,7 @@ async function runPublicSeed(opts, modules, targets) {
     dispatchScanV3,
     serializePublicSeedReportV3,
     reportV3Digest,
-    extractAllArmEntitiesWithOwnershipV3,
-    filterTrackingCnameCloaksV3,
+    entityFootprintRowsV3,
     openNodeSqliteReportIndex,
     reportBlobKeyV3,
     deleteCachedReportPdfsV3,
@@ -137,10 +182,6 @@ async function runPublicSeed(opts, modules, targets) {
 
   const { store: memIndex, close: closeMemIndex } = await openNodeSqliteReportIndex(":memory:");
   const staged = [];
-  const entityDomains = new Map();
-  const parentOrgDomains = new Map();
-  const entitySiteStats = new Map();
-  const parentOrgSiteStats = new Map();
   let failed = 0;
 
   try {
@@ -177,57 +218,6 @@ async function runPublicSeed(opts, modules, targets) {
           r2Key: reportBlobKeyV3(clean.reportId),
           visibility: "corpus"
         });
-
-        const trackingCnames = filterTrackingCnameCloaksV3(clean.leadArm.cnameCloaks, clean.canonicalDomain);
-        const allEntities =
-          clean.leadArm.network.length > 0
-            ? extractAllArmEntitiesWithOwnershipV3({
-                network: clean.leadArm.network,
-                cnameCloaks: trackingCnames,
-                firstPartyDomain: clean.canonicalDomain
-              })
-            : clean.leadArm.summary.topEntities.map((ent) => ({
-                ...ent,
-                identifiedParentOrg: !(
-                  ent.parentOrg.trim().toLowerCase() === ent.entity.trim().toLowerCase() &&
-                  ent.parentOrg.includes(".")
-                )
-              }));
-        const parentAgg = new Map();
-        for (const ent of allEntities) {
-          const eSet = entityDomains.get(ent.entity) ?? new Set();
-          eSet.add(clean.canonicalDomain);
-          entityDomains.set(ent.entity, eSet);
-
-          const eStats = entitySiteStats.get(ent.entity) ?? [];
-          eStats.push({
-            domain: clean.canonicalDomain,
-            requests: ent.requests,
-            domains: ent.domains,
-            category: ent.category
-          });
-          entitySiteStats.set(ent.entity, eStats);
-
-          if (!ent.identifiedParentOrg) continue;
-          const pSet = parentOrgDomains.get(ent.parentOrg) ?? new Set();
-          pSet.add(clean.canonicalDomain);
-          parentOrgDomains.set(ent.parentOrg, pSet);
-
-          const curParent = parentAgg.get(ent.parentOrg) ?? { requests: 0, domains: 0, category: ent.category };
-          curParent.requests += ent.requests;
-          curParent.domains += ent.domains;
-          parentAgg.set(ent.parentOrg, curParent);
-        }
-        for (const [parentOrg, agg] of parentAgg.entries()) {
-          const pStats = parentOrgSiteStats.get(parentOrg) ?? [];
-          pStats.push({
-            domain: clean.canonicalDomain,
-            requests: agg.requests,
-            domains: agg.domains,
-            category: agg.category
-          });
-          parentOrgSiteStats.set(parentOrg, pStats);
-        }
 
         staged.push({ report: clean, serialized, sha256 });
         console.log(
@@ -283,25 +273,13 @@ async function runPublicSeed(opts, modules, targets) {
 
     const stats = await memIndex.getCorpusOverviewStats();
     const { items } = await memIndex.queryCorpus({ visibility: "all-public", latestPerSite: true, limit: 200 });
+    const selected = new Set(items.map(row => row.reportId));
     const snapshot = {
       schemaVersion: 1,
       generatedAt,
       stats,
       items,
-      entityDomains: Object.fromEntries([...entityDomains.entries()].map(([k, s]) => [k, [...s].sort()])),
-      parentOrgDomains: Object.fromEntries([...parentOrgDomains.entries()].map(([k, s]) => [k, [...s].sort()])),
-      entitySiteStats: Object.fromEntries(
-        [...entitySiteStats.entries()].map(([k, arr]) => [
-          k,
-          arr.sort((a, b) => b.requests - a.requests || a.domain.localeCompare(b.domain))
-        ])
-      ),
-      parentOrgSiteStats: Object.fromEntries(
-        [...parentOrgSiteStats.entries()].map(([k, arr]) => [
-          k,
-          arr.sort((a, b) => b.requests - a.requests || a.domain.localeCompare(b.domain))
-        ])
-      )
+      ...buildVendorSnapshotV3(staged.map(item => item.report).filter(r => selected.has(r.reportId)), entityFootprintRowsV3)
     };
     await writeFile(path.join(opts.outDir, "corpus-snapshot.json"), JSON.stringify(snapshot), "utf8");
 
@@ -359,13 +337,11 @@ async function main() {
   const { saveReportV3, reportBlobKeyV3, deleteCachedReportPdfsV3 } = require(
     path.join(ROOT, ".unit-test-dist/lib/v3/storage/blob-store.js")
   );
-  const { openNodeSqliteReportIndex } = require(path.join(ROOT, ".unit-test-dist/lib/v3/storage/report-index.js"));
+  const { openNodeSqliteReportIndex, entityFootprintRowsV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/storage/report-index.js"));
   const { serializePublicSeedReportV3, reportV3Digest } = require(path.join(
     ROOT,
     ".unit-test-dist/lib/v3/redaction.js"
   ));
-  const { extractAllArmEntitiesWithOwnershipV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/scanner/summary.js"));
-  const { filterTrackingCnameCloaksV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/schema.js"));
 
   if (opts.publicSeed) {
     await runPublicSeed(
@@ -376,8 +352,7 @@ async function main() {
         dispatchScanV3,
         serializePublicSeedReportV3,
         reportV3Digest,
-        extractAllArmEntitiesWithOwnershipV3,
-        filterTrackingCnameCloaksV3,
+        entityFootprintRowsV3,
         openNodeSqliteReportIndex,
         reportBlobKeyV3,
         deleteCachedReportPdfsV3,

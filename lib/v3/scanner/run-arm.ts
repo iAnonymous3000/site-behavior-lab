@@ -42,7 +42,6 @@ import { summarizeBeaconEventsV3 } from "../probes/beacons";
 import {
   defaultResolveCnameChainV3,
   runCnameProbeV3,
-  type CnameProbeOutcomeV3,
   type CnameResolverFnV3
 } from "../probes/cname-probe";
 import {
@@ -66,7 +65,12 @@ import {
   typeCanaryInDocument,
   type InPageTypingResultV3
 } from "../probes/keystroke-probe";
-import { analyzePolicyTextV3, selectPrivacyPolicyUrlV3, type PolicyLinkCandidateV3 } from "../probes/policy-probe";
+import {
+  analyzePolicyTextV3,
+  isPolicyDestinationV3,
+  selectPrivacyPolicyUrlV3,
+  type PolicyLinkCandidateV3
+} from "../probes/policy-probe";
 import {
   formatLoadOutcomeV3,
   type ArmConditionsV3,
@@ -86,9 +90,18 @@ import { buildArmSummaryV3, extractThirdPartyRedirectHopsV3 } from "./summary";
 
 type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
 
+type PolicyPageV3 = {
+  url: string;
+  title: string;
+  headings: string[];
+  text: string;
+  truncated: boolean;
+  language: string | null;
+};
+
 export type SharedArmCachesV3 = {
   cnameByHost: Map<string, Promise<{ chain: string[]; terminated: boolean }>>;
-  policyByUrl: Map<string, Promise<{ text: string; truncated: boolean; language: string | null } | null>>;
+  policyByUrl: Map<string, Promise<PolicyPageV3 | null>>;
 };
 
 export type RunArmOptionsV3 = {
@@ -1386,54 +1399,26 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       probes.fingerprinting = fpCoverage;
     }
 
-    // Parallel DNS CNAME uncloaking (reuses shared cache across concurrent arms!)
-    // Once the arm deadline has fired, skip CNAME resolution and mark partial
-    // with the arm-deadline reason; otherwise bound resolution by remaining time.
-    let cnameOutcome: CnameProbeOutcomeV3;
-    if (deadlineExceeded || Date.now() >= armDeadlineAtMs) {
-      cnameOutcome = {
-        cloaks: [],
-        cloakTargetByHost: new Map(),
-        omittedCandidateCount: 0,
-        failedLookups: 0,
-        timedOut: true
+    // Even at the deadline, identify unresolved hosts without starting DNS.
+    const cnameOutcome = await runCnameProbeV3(network, firstPartyHost, {
+      registrableDomain: partyKey,
+      deadlineAtMs: deadlineExceeded ? 0 : armDeadlineAtMs,
+      resolveCnameChain: wrapSharedCnameResolver(options.resolveCnameChain, options.sharedCaches),
+      shieldsMatchHost: (targetHost) =>
+        checkAdblockDetailed(options.adblockEngine, `https://${targetHost}/`, finalUrl, "script", "GET")
+          .shouldBlockAggressive
+    });
+    const missingCnames = cnameOutcome.omittedCandidateCount + cnameOutcome.failedLookups;
+    if (probes.cname.status !== "unavailable" && (cnameOutcome.timedOut || missingCnames > 0)) {
+      probes.cname = {
+        status: "partial",
+        reason: cnameOutcome.timedOut
+          ? "arm-deadline-exceeded"
+          : cnameOutcome.failedLookups > 0 ? "dns-lookup-failures" : "host-cap-reached",
+        ...(missingCnames > 0 ? { omittedCount: missingCnames } : {})
       };
-      if (probes.cname.status !== "unavailable") {
-        probes.cname = { status: "partial", reason: "arm-deadline-exceeded" };
-      }
-    } else {
-      const resolveCname = wrapSharedCnameResolver(options.resolveCnameChain, options.sharedCaches);
-      cnameOutcome = await runCnameProbeV3(
-        network.filter((r) => !r.shields.blocked && !r.fromServiceWorker),
-        firstPartyHost,
-        {
-          registrableDomain: partyKey,
-          deadlineAtMs: armDeadlineAtMs,
-          resolveCnameChain: resolveCname,
-          shieldsMatchHost: (targetHost) =>
-            checkAdblockDetailed(options.adblockEngine, `https://${targetHost}/`, finalUrl, "script", "GET")
-              .shouldBlockAggressive
-        }
-      );
-      if (probes.cname.status !== "unavailable" && cnameOutcome.timedOut) {
-        const omitted = cnameOutcome.omittedCandidateCount + cnameOutcome.failedLookups;
-        probes.cname = {
-          status: "partial",
-          reason: "arm-deadline-exceeded",
-          ...(omitted > 0 ? { omittedCount: omitted } : {})
-        };
-      } else if (
-        probes.cname.status !== "unavailable" &&
-        (cnameOutcome.omittedCandidateCount > 0 || cnameOutcome.failedLookups > 0)
-      ) {
-        probes.cname = {
-          status: "partial",
-          reason: cnameOutcome.failedLookups > 0 ? "dns-lookup-failures" : "host-cap-reached",
-          omittedCount: cnameOutcome.omittedCandidateCount + cnameOutcome.failedLookups
-        };
-      } else if (!options.adblockEngine && probes.cname.status === "complete") {
-        probes.cname = { status: "partial", reason: "adblock-engine-unavailable" };
-      }
+    } else if (!options.adblockEngine && probes.cname.status === "complete") {
+      probes.cname = { status: "partial", reason: "adblock-engine-unavailable" };
     }
 
     // Typing test transmission detection across HTTP URL/body/gzip/beacon + WebSocket frames + CNAME cloaks
@@ -1455,6 +1440,12 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         collector.buildKeystrokeCandidates(),
         {
           cloakTargetByHost: cnameOutcome.cloakTargetByHost,
+          unresolvedCnameHosts: cnameOutcome.unresolvedHosts,
+          onUnresolvedCname: () => {
+            if (probes.keystrokes.status === "complete") {
+              probes.keystrokes = { status: "partial", reason: "typing-cname-unresolved" };
+            }
+          },
           onUnconfirmedDispatch: () => {
             if (probes.keystrokes.status === "complete") {
               probes.keystrokes = { status: "partial", reason: "typing-dispatch-unconfirmed" };
@@ -1496,7 +1487,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         const { selected, reason } = await findPolicyLinkV3(page, firstPartyReg);
         if (selected) {
           const fetched = await fetchPolicyTextShared(openPage, selected.url, options.sharedCaches);
-          if (fetched) {
+          if (fetched && !isPolicyDestinationV3(selected.url, fetched, firstPartyReg, partyKey)) {
+            probes.policy = deadlineExceeded
+              ? { status: "partial", reason: "arm-deadline-exceeded" }
+              : { status: "unavailable", reason: "policy-destination-unverified" };
+          } else if (fetched) {
             // Cross-check ONLY curated tracking entities (advertising, analytics,
             // session-replay, CDP, identity brokers, tag managers, marketing automation,
             // sGTM) and CNAME-cloaked trackers — never flag CDNs, CMPs, anti-bot,
@@ -1529,7 +1524,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
               ])
             ];
             policy = analyzePolicyTextV3({
-              url: selected.url,
+              url: fetched.url,
               text: fetched.text,
               language: fetched.language,
               fromIframe: selected.fromIframe,
@@ -2172,17 +2167,21 @@ async function fetchPolicyTextShared(
   openPage: () => Promise<Page | null>,
   url: string,
   sharedCaches?: SharedArmCachesV3
-): Promise<{ text: string; truncated: boolean; language: string | null } | null> {
+): Promise<PolicyPageV3 | null> {
   const load = async () => {
     const policyPage = await openPage();
     if (!policyPage) return null;
     try {
       const resp = await policyPage.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });
-      if (!resp || resp.status() >= 400) return null;
+      if (!resp?.ok()) return null;
       return await withEvalTimeout(
         policyPage.evaluate(() => {
+          // Read the URL and document together, including client-side navigation.
           const fullText = document.body?.innerText || "";
           return {
+            url: location.href,
+            title: document.title.slice(0, 256),
+            headings: Array.from(document.querySelectorAll("h1")).slice(0, 8).map((h) => h.innerText.slice(0, 256)),
             text: fullText.slice(0, 250_000),
             truncated: fullText.length > 250_000,
             language:
