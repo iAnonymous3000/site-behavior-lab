@@ -8,7 +8,7 @@ import styles from "@/app/v3/v3.module.css";
 import { siteBaseUrl, siteUrl } from "@/lib/site-url";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
-import { formatCountWithCoverageV3, isPartialNetworkCoverageV3 } from "@/lib/v3/scanner/summary";
+import { armCountDisplayV3 } from "@/lib/v3/count-format";
 import { formatLoadOutcomeV3 } from "@/lib/v3/schema";
 import { V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import "@/app/_design/fonts.css";
@@ -72,21 +72,16 @@ export async function generateMetadata(context: {
     return { title: "Report not found", alternates: { canonical: null }, robots: { index: false, follow: false } };
   }
   const arm = report.leadArm;
-  const partialNet = isPartialNetworkCoverageV3(arm);
-  const cookieSummary =
-    arm.probes.cookies.status === "complete"
-      ? `, ${arm.summary.cookiesTotal} cookies`
-      : arm.probes.cookies.status === "partial"
-        ? `, at least ${arm.summary.cookiesTotal} cookies`
-        : arm.probes.cookies.status === "unavailable"
-          ? ", cookie capture unavailable"
-          : "";
+  const network = armCountDisplayV3(arm, "network");
+  const cookies = armCountDisplayV3(arm, "cookies");
+  const cookieSummary = cookies.label === "Unavailable" ? ", cookie capture unavailable"
+    : cookies.label ? "" : `, ${cookies.format(arm.summary.cookiesTotal)} cookies`;
   const description =
     arm.loadOutcome !== "ok"
       ? `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${formatLoadOutcomeV3(arm.loadOutcome)}.`
-      : arm.probes.network.status === "unavailable"
+      : network.label
         ? `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: network capture was unavailable.`
-        : `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${formatCountWithCoverageV3(arm.summary.thirdPartyDomains, partialNet)} third-party domains${cookieSummary}.`;
+        : `Site Behavior Lab multi-arm report for ${report.canonicalDomain}: ${network.format(arm.summary.thirdPartyDomains)} third-party domains${cookieSummary}.`;
   const title = `${report.canonicalDomain}: Multi-Arm Behavior Report`;
   // Served only by the scan host and noindex, so no canonical; a social
   // unfurl still needs this report's own address, not the home page's.

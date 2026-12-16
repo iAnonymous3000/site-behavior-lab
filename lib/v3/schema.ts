@@ -63,21 +63,23 @@ export type ScanPhaseRecordV3 = {
   scrollTimeoutAt?: ScrollTimeoutPointV3;
 };
 
-export type ServiceCategoryV3 =
-  | "advertising"
-  | "analytics"
-  | "session-replay"
-  | "cdp"
-  | "consent-platform"
-  | "anti-bot"
-  | "tag-manager"
-  | "social-widget"
-  | "cdn-infra"
-  | "error-monitoring"
-  | "marketing-automation"
-  | "identity-broker"
-  | "server-side-tagging"
-  | "other";
+export const SERVICE_CATEGORIES_V3 = [
+  "advertising",
+  "analytics",
+  "session-replay",
+  "cdp",
+  "consent-platform",
+  "anti-bot",
+  "tag-manager",
+  "social-widget",
+  "cdn-infra",
+  "error-monitoring",
+  "marketing-automation",
+  "identity-broker",
+  "server-side-tagging",
+  "other"
+] as const;
+export type ServiceCategoryV3 = (typeof SERVICE_CATEGORIES_V3)[number];
 
 export const TRACKING_SERVICE_CATEGORIES_V3: ReadonlySet<ServiceCategoryV3> = new Set([
   "advertising",
@@ -346,6 +348,11 @@ export function isPreV34ScannerVersionV3(scannerVersion: string | undefined | nu
 /** Earlier scanners could add shared proxy losses even to an existing visit-local count. */
 export function isPreV36ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
   return isScannerVersionBeforeV3(scannerVersion, 6);
+}
+
+/** Earlier writers could count a redirect and an alias for one service twice. */
+export function isPreV37ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 7);
 }
 
 /** A clean network trace alone does not establish that the planned interaction ran. */

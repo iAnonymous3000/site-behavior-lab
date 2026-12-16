@@ -3214,7 +3214,7 @@ test("consent detection searches past non-reject CMP matches, keeps matched CMP 
       <div id="cookie-banner" role="dialog" style="padding:16px;">
         <p>We use cookies and privacy preferences on this site.</p>
         <button id="btn-accept" style="width:140px;height:40px;">Accept All</button>
-        <button id="btn-settings" style="width:140px;height:40px;">Cookie Settings</button>
+        <button id="btn-settings" aria-controls="layer2" style="width:140px;height:40px;">Cookie Settings</button>
       </div>
       <div id="layer2" style="display:none;padding:16px;">
         <button id="btn-disagree-all" style="width:160px;height:40px;">Disagree to all</button>

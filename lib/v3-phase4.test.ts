@@ -153,7 +153,7 @@ function makeFixtureReport(opts: {
       cnameCloaks: Array.from({ length: cn }, () => ({
         host: `t.${opts.domain}`,
         cnameChain: [`t.${opts.domain}`, "collector.criteo.com"],
-        targetDomain: "criteo.com",
+        targetDomain: "collector.criteo.com",
         entity: {
           entity: "Criteo",
           parentOrg: "Criteo",

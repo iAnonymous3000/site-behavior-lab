@@ -8,26 +8,96 @@ import { partyKey } from "../../lib/domain-utils";
 import { SERVER_STORED_REPORT_JSON_MAX_BYTES, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES } from "../../lib/report-resource-limits";
 import { extractThirdPartyRedirectHopsV3 } from "../../lib/v3/scanner/summary";
 import { validateScanReportV3, type ScanReportV3 } from "../../lib/v3/schema";
-import { candidateTriplet, checkBaseline, compareTriplet, families, gaps, parse, sha256, visitIdentity, visitPairs } from "./coverage";
+import { candidateTriplet, checkBaseline, compareTriplet, families, gaps, parse, sha256, visitIdentity, visitPairs } from "../../lib/v3/measurement-coverage";
 
 function exact(value: unknown, ...keys: string[]): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value) &&
     isDeepStrictEqual(Object.keys(value).sort(), keys.sort());
 }
 
-function targetsOf(value: unknown): string[] {
+export const spacingMs = { rehearsal: 100, pilot: 300_000 } as const;
+export type ExecutionMode = keyof typeof spacingMs;
+
+function targetsOf(value: unknown, mode?: ExecutionMode): string[] {
   if (!Array.isArray(value) || !value.length) throw new Error("Missing planned targets");
+  if (mode && value.length !== (mode === "pilot" ? 10 : 2)) throw new Error("Wrong number of planned targets");
   const sites = new Set<string>();
   for (const address of value) {
     if (typeof address !== "string" || !URL.canParse(address)) throw new Error("Invalid target");
     const url = new URL(address);
     const site = partyKey(url.hostname);
-    if (address !== url.origin + "/" || url.protocol !== "https:" || sites.has(site)) {
-      throw new Error("Expected one canonical HTTPS homepage per site");
+    const accepted = mode === "rehearsal"
+      ? url.protocol === "http:" && !!url.port && ["north.localhost", "south.localhost"].includes(url.hostname)
+      : url.protocol === "https:" && (!mode || !(url.hostname === "localhost" || url.hostname.endsWith(".localhost")));
+    if (address !== url.origin + "/" || !accepted || sites.has(site)) {
+      throw new Error("Expected one canonical homepage per site in the planned mode");
     }
     sites.add(site);
   }
   return value;
+}
+
+// The original two-field plan remains an offline exercise. Only executed plans
+// have timing and process observations. A shortened run cannot be relabeled.
+export function readPlan(bytes: Buffer) {
+  const plan = parse(bytes, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES);
+  let mode: ExecutionMode | undefined;
+  if (exact(plan, "targets", "producerAndConditionsSha256", "mode", "minimumSpacingMs")) {
+    if ((plan.mode !== "rehearsal" && plan.mode !== "pilot") || plan.minimumSpacingMs !== spacingMs[plan.mode]) {
+      throw new Error("Invalid execution mode or spacing");
+    }
+    mode = plan.mode;
+  } else if (!exact(plan, "targets", "producerAndConditionsSha256")) {
+    throw new Error("Invalid visit plan");
+  }
+  if (typeof plan.producerAndConditionsSha256 !== "string" || !/^[a-f0-9]{64}$/.test(plan.producerAndConditionsSha256)) {
+    throw new Error("Invalid visit plan identity");
+  }
+  return { mode, targets: targetsOf(plan.targets, mode), producerAndConditionsSha256: plan.producerAndConditionsSha256 };
+}
+
+export type VisitReceipt = {
+  startedMs: number;
+  finishedMs: number;
+  cliPid: number | null;
+  browserPid: number | null;
+  profileSha256: string | null;
+  emptyProfile: boolean;
+  browserExited: boolean;
+  freshStorageSignal: boolean | null;
+};
+
+function checkReceipts(mode: ExecutionMode) {
+  const pids = new Set<number>();
+  const profiles = new Set<string>();
+  let previousFinish = 0;
+  return (raw: unknown, failed: boolean) => {
+    if (!exact(raw, "startedMs", "finishedMs", "cliPid", "browserPid", "profileSha256", "emptyProfile",
+      "browserExited", "freshStorageSignal")) throw new Error("Missing visit receipt");
+    const receipt = raw as VisitReceipt;
+    const { startedMs, finishedMs, cliPid, browserPid, profileSha256, emptyProfile, browserExited, freshStorageSignal } = receipt;
+    if (!Number.isSafeInteger(startedMs) || !Number.isSafeInteger(finishedMs) ||
+        startedMs - previousFinish < spacingMs[mode] || finishedMs < startedMs) {
+      throw new Error("Invalid visit timing or spacing");
+    }
+    previousFinish = finishedMs;
+    for (const pid of [cliPid, browserPid]) {
+      if (failed && pid === null) continue;
+      if (pid === null || !Number.isSafeInteger(pid) || pid <= 0 || pids.has(pid)) throw new Error("Invalid or reused process");
+      pids.add(pid);
+    }
+    if (!failed || profileSha256 !== null) {
+      if (typeof profileSha256 !== "string" || !/^[a-f0-9]{64}$/.test(profileSha256) || profiles.has(profileSha256)) {
+        throw new Error("Invalid or reused profile");
+      }
+      profiles.add(profileSha256);
+    }
+    if (typeof emptyProfile !== "boolean" || typeof browserExited !== "boolean" ||
+        (mode === "pilot" ? freshStorageSignal !== null : typeof freshStorageSignal !== "boolean")) {
+      throw new Error("Invalid isolation record");
+    }
+    return receipt;
+  };
 }
 
 // checkBaseline already recomputed the counts. Recover just the set membership
@@ -76,24 +146,24 @@ function measureNetwork(group: ScanReportV3[], firstSlot: number) {
 }
 
 export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read: (file: string) => Buffer) {
-  const plan = parse(planBytes, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES);
+  const plan = readPlan(planBytes);
   const ledger = parse(ledgerBytes, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES);
-  if (!exact(plan, "targets", "producerAndConditionsSha256") ||
-      typeof plan.producerAndConditionsSha256 !== "string" || !/^[a-f0-9]{64}$/.test(plan.producerAndConditionsSha256)) {
-    throw new Error("Invalid visit plan");
-  }
-  const targets = targetsOf(plan.targets);
+  const { targets, mode } = plan;
   if (!exact(ledger, "planSha256", "attempts") || ledger.planSha256 !== sha256(planBytes) || !Array.isArray(ledger.attempts)) {
     throw new Error("Attempt ledger does not bind the exact plan");
   }
   const planned = targets.length * 3;
   const slots = new Map<number, Record<string, unknown>>();
+  const receipts = new Map<number, VisitReceipt>();
+  const validate = mode && checkReceipts(mode);
+  const extra = mode ? ["receipt"] : [];
   let previous = 0;
   for (const entry of ledger.attempts) {
-    if ((!exact(entry, "slot", "failure") && !exact(entry, "slot", "reportId", "sha256")) ||
+    if ((!exact(entry, "slot", "failure", ...extra) && !exact(entry, "slot", "reportId", "sha256", ...extra)) ||
         typeof entry.slot !== "number" || !Number.isSafeInteger(entry.slot) || entry.slot <= previous || entry.slot > planned) {
       throw new Error("Invalid, repeated or out-of-order attempt slot");
     }
+    if (validate) receipts.set(entry.slot, validate(entry.receipt, "failure" in entry));
     slots.set(entry.slot, entry);
     previous = entry.slot;
   }
@@ -126,10 +196,22 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
         throw new Error("Invalid or out-of-order report");
       }
       lastScan = report.scannedAt;
+      const receipt = receipts.get(slot);
+      if (receipt) {
+        const scanned = Date.parse(report.scannedAt);
+        if (scanned < receipt.startedMs || scanned > receipt.finishedMs) throw new Error("Scan outside its visit time");
+        if (!receipt.emptyProfile || !receipt.browserExited || receipt.freshStorageSignal === false) {
+          return { slot, status: "isolation-unconfirmed" };
+        }
+      }
       if (report.targetUrl !== target) return { slot, status: "target-changed" };
       if (visitIdentity(report) !== plan.producerAndConditionsSha256) return { slot, status: "producer-or-conditions-changed" };
       if (report.comparisonArms.length || report.comparisons.length) return { slot, status: "multiple-arms" };
       checkBaseline(report, "cli");
+      const c = report.leadArm.conditions;
+      if (mode && (c.device !== "desktop" || !c.scrollCheck || !c.activeInputProbe || !c.policyCheck)) {
+        return { slot, status: "nonstandard-baseline" };
+      }
       group.push(report);
       const excluded = families.flatMap(family => {
         const missing = gaps(report, family);
@@ -154,7 +236,8 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
     return { firstSlot, attempts, reason, comparable, network };
   });
   return {
-    scope: "Offline checks only. No proof of freshness, preregistration, independent visits or repeatability.",
+    mode: mode ?? "offline",
+    scope: "Self-recorded observations only. No proof of freshness, preregistration, independent visits or repeatability.",
     planSha256: ledger.planSha256, ledgerSha256: sha256(ledgerBytes), planned,
     missing: planned - slots.size, failed: slots.size - seen.size, reports: seen.size,
     networkEligibleSites: sites.filter(site => site.network.eligible).length, sites

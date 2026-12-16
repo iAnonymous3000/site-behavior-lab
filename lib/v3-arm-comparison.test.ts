@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeLegacyStoredReportV3, makeSyntheticArmV3 } from "./v3-test-fixtures";
+import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { renderTsxComponent } from "./v3-test-render";
 import { evaluateFailOnRulesV3, formatReportMarkdownV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
-import { describeGpcEvidenceV3 } from "./v3/comparison-presentation";
+import { describeGpcEvidenceV3, describeVisitComparisonsV3 } from "./v3/comparison-presentation";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { redactScanReportV3 } from "./v3/redaction";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
-import { buildArmSummaryV3, canCompareArmsV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
+import { buildArmSummaryV3, buildComparisonDeltaV3, canCompareArmsV3, resolveArmComparisonsV3 } from "./v3/scanner/summary";
 import { validateScanReportV3, type ScanArmV3, type ScanReportV3 } from "./v3/schema";
 
 function recordChoice(arm: ScanArmV3, mode: "accept-all" | "reject-all") {
@@ -468,6 +468,56 @@ test("blocked and entity claims must match observations in the selected visits",
     assertWithheld(report, "no unique comparison recorded");
     assert.equal(verifyReportV3Json(JSON.stringify(report)).ok, false);
   }
+});
+
+test("a redirected subresource matching the selected Shields mode without a block is explained across readers", () => {
+  const leadArm = makeSyntheticArmV3();
+  const arm = makeSyntheticArmV3({ armId: "shields-standard", label: "Shields Standard" });
+  arm.conditions.shieldsMode = "standard";
+  arm.probes.adblockLists = { status: "complete" };
+  arm.network[1].redirectChain = ["https://shop.example/link"];
+  const delta = buildComparisonDeltaV3(leadArm, arm, "shields-standard");
+  const report = makeSyntheticReportV3({ leadArm, comparisonArms: [arm], comparisons: [delta] });
+  const warning = /A redirected request matched a blocking rule for this Shields mode, but the scanner recorded no block for it/;
+  const comparison = describeVisitComparisonsV3(report);
+  assert.doesNotMatch(comparison.baseline.description, warning);
+  assert.match(comparison.rows[0].visit.description, warning);
+  assert.equal(comparison.rows[0].visit.partial, false);
+  assert.equal(comparison.rows[0].delta?.shieldsBlockedCount, 0);
+  assert.equal(comparison.rows[0].delta?.requestsDelta, 0);
+  for (const text of [
+    renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report }),
+    formatReportMarkdownV3(report), renderReportV3PrintHtml(report)
+  ]) assert.match(text, warning);
+});
+
+test("the Shields redirect warning needs an eligible row and the active blocking rule", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  const row = arm.network[1];
+  const description = () => describeVisitComparisonsV3(report).baseline.description;
+  const warning = /A redirected request matched/;
+  arm.probes.adblockLists = { status: "complete" };
+  row.redirectChain = ["https://shop.example/start"];
+  assert.doesNotMatch(description(), warning, "Shields off");
+  arm.conditions.shieldsMode = "standard";
+  row.shields.shouldBlockStandard = false;
+  assert.doesNotMatch(description(), warning, "aggressive-only rule");
+  arm.conditions.shieldsMode = "aggressive";
+  assert.match(description(), warning);
+  for (const patch of [
+    { redirectChain: [] }, { resourceType: "document" }, { fromServiceWorker: true },
+    { shields: { ...row.shields, blocked: true } },
+    { shields: { ...row.shields, shouldBlockAggressive: false } }
+  ]) {
+    arm.network[1] = { ...row, ...patch };
+    assert.doesNotMatch(description(), warning);
+  }
+  arm.network[1] = row;
+  arm.probes.adblockLists = { status: "unavailable" };
+  assert.doesNotMatch(description(), warning);
+  delete arm.probes.adblockLists;
+  assert.doesNotMatch(description(), warning);
 });
 
 test("historical final-hop comparisons survive reopening, current ones require recorded redirect contacts", () => {

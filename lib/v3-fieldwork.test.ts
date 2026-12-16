@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { auditAttemptLedger } from "../research/v3-fieldwork/attempt-ledger";
-import { auditV3Coverage, visitIdentity } from "../research/v3-fieldwork/coverage";
+import { auditAttemptLedger, readPlan, type VisitReceipt } from "../research/v3-fieldwork/attempt-ledger";
+import { auditV3Coverage, visitIdentity } from "./v3/measurement-coverage";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { storedReportV3Digest } from "./v3/redaction";
 import { buildArmSummaryV3 } from "./v3/scanner/summary";
@@ -263,4 +263,85 @@ test("A/A rehearsal binds plan and report bytes, slot order, observation order a
   assert.throws(() => run([...rows, { slot: 4, failure: "timeout" }]), /attempt slot/);
   assert.throws(() => run([rows[0], { ...rows[0], slot: 2 }]), /reused report/);
   assert.throws(() => rehearsal([trial(2), trial(1)]).run(), /out-of-order report/);
+});
+
+function recordedPilot() {
+  const visits = [trial(1), trial(7), trial(13)];
+  const plan = {
+    mode: "pilot", minimumSpacingMs: 300_000,
+    targets: ["https://shop.example/", ...Array.from({ length: 9 }, (_, i) => `https://other${i}.example/`)],
+    producerAndConditionsSha256: visitIdentity(visits[0])
+  };
+  const receipts: VisitReceipt[] = visits.map((report, i) => ({
+    startedMs: Date.parse(report.scannedAt) - 5000, finishedMs: Date.parse(report.scannedAt) + 1000,
+    cliPid: 10 + i, browserPid: 20 + i, profileSha256: String(i).repeat(64),
+    emptyProfile: true, browserExited: true, freshStorageSignal: null
+  }));
+  const run = (failure = false) => {
+    const { reports, files } = bundle(visits);
+    const bytes = Buffer.from(JSON.stringify(plan));
+    const attempts = reports.map(({ reportId, sha256 }, i) => {
+      const slot = i + 1, receipt = receipts[i];
+      return failure && i === 1 ? { slot, receipt, failure: "timeout" } : { slot, receipt, reportId, sha256 };
+    });
+    const ledger = { planSha256: createHash("sha256").update(bytes).digest("hex"), attempts };
+    return auditAttemptLedger(bytes, Buffer.from(JSON.stringify(ledger)), file => files.get(file)!);
+  };
+  return { plan, visits, receipts, run };
+}
+
+test("a pilot requires ten sites, full spacing and a fresh CLI, Chromium and profile per slot", () => {
+  const { plan, receipts, run } = recordedPilot();
+  const initial = run();
+  assert.equal(initial.networkEligibleSites, 1);
+  assert.equal(initial.planned, 30);
+  assert.equal(initial.missing, 27);
+  const failure = run(true);
+  assert.equal(failure.failed, 1);
+  assert.equal(failure.sites[0].attempts[1].status, "timeout");
+  assert.equal(failure.networkEligibleSites, 0);
+  receipts[1].startedMs = receipts[0].finishedMs + 299_999;
+  assert.throws(() => run(true), /spacing/);
+  receipts[1].startedMs++;
+  assert.equal(run().networkEligibleSites, 1);
+  receipts[2].startedMs = receipts[2].finishedMs;
+  assert.throws(run, /outside its visit/);
+  plan.minimumSpacingMs = 100;
+  assert.throws(run, /spacing/);
+  plan.minimumSpacingMs = 300_000;
+  plan.targets.pop();
+  assert.throws(run, /number of planned targets/);
+  for (const key of ["cliPid", "browserPid", "profileSha256"] as const) {
+    const { receipts, run } = recordedPilot();
+    Object.assign(receipts[1], { [key]: receipts[0][key] });
+    assert.throws(run, /reused/);
+  }
+});
+
+test("unconfirmed isolation and changed CLI conditions cannot produce pilot measurements", () => {
+  const { receipts, visits, plan, run } = recordedPilot();
+  receipts[1].emptyProfile = false;
+  assert.equal(run().sites[0].network.metrics, null);
+  receipts[1].emptyProfile = true;
+  receipts[1].browserExited = false;
+  assert.equal(run().sites[0].attempts[1].status, "isolation-unconfirmed");
+  receipts[1].browserExited = true;
+  visits[0].leadArm.conditions.activeInputProbe = false;
+  assert.equal(run().sites[0].attempts[0].status, "producer-or-conditions-changed");
+  plan.producerAndConditionsSha256 = visitIdentity(visits[0]);
+  assert.equal(run().sites[0].attempts[0].status, "nonstandard-baseline");
+});
+
+test("short rehearsal plans accept only distinct controlled loopback origins", () => {
+  const { plan } = recordedPilot();
+  const local = {
+    ...plan, mode: "rehearsal", minimumSpacingMs: 100,
+    targets: ["http://north.localhost:12345/", "http://south.localhost:12345/"]
+  };
+  const parse = () => readPlan(Buffer.from(JSON.stringify(local)));
+  assert.equal(parse().mode, "rehearsal");
+  local.targets[1] = "http://north.localhost:12346/";
+  assert.throws(parse, /canonical homepage/);
+  local.targets[1] = "https://shop.example/";
+  assert.throws(parse, /canonical homepage/);
 });

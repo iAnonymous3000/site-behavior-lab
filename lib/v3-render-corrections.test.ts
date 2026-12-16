@@ -2504,6 +2504,7 @@ test("site page list, corpus KPI cards, evidence tab labels, and phase waterfall
   assertPageNoMatchV3(failedReportHtml, /\d+ requests? · \d+ tracking/, "waterfall must not print bare req/trk on failed visit");
 
   const partialReport = makeSyntheticReportV3();
+  partialReport.leadArm.probes.adblockLists = { status: "complete" };
   partialReport.leadArm.probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: 2 };
   partialReport.leadArm.probes.cookies = { status: "partial", reason: "cookie-cap-reached", omittedCount: 1 };
   const partialReportHtml = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
@@ -3157,6 +3158,7 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // It separates configured GPC settings from request and page observations.
   // Its footer identifies the redacted source and probe order follows the
   // canonical JSON used for both preview and PDF.
+  // v10 separates filter-list coverage from the total request count.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
@@ -3165,7 +3167,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v6: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
     v7: "fea75ecb53b821dd127141e0d714854ef5af4091c0e50ff54c37510e1e816cef",
     v8: "27bc630a8e465a432a79bdf03b1eb3be3bb41532403f969442508c401a64f201",
-    v9: "0d0a60d94088a6323d2d6c10a62362863b16e0a39f43fd1732c0e51a3abb3dbd"
+    v9: "0d0a60d94088a6323d2d6c10a62362863b16e0a39f43fd1732c0e51a3abb3dbd",
+    v10: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
@@ -3173,17 +3176,20 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v6: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
     v7: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
     v8: "2681516ce710dcfc87f19ab150401245daa8770d280f4c1d7c62f2dbb67f27e9",
-    v9: "2df85a0012c0ba28fe574c9885f11e00b7a658f4e87c861763fd490a27a2df91"
+    v9: "2df85a0012c0ba28fe574c9885f11e00b7a658f4e87c861763fd490a27a2df91",
+    v10: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
     v7: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
     v8: "48d80e57d716163433ea7cfef44207352b710492c2c91682dfe702c408777fc2",
-    v9: "a6dab8591e3f1fb81dddea3694177f13293f32fb8dbb80e0354678ab60f9e73a"
+    v9: "a6dab8591e3f1fb81dddea3694177f13293f32fb8dbb80e0354678ab60f9e73a",
+    v10: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93"
   };
   const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd",
-    v9: "2c92604bcaedc44d1195915ecc57221ba3dc21c4980738935a637a4408c41c86"
+    v9: "2c92604bcaedc44d1195915ecc57221ba3dc21c4980738935a637a4408c41c86",
+    v10: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.
@@ -3410,6 +3416,7 @@ test("third-parties highlight counts the same contacted third-party rows and dev
     canonicalDomain: "shop.example"
   });
   // First-party request that matches Shields standard + aggressive: must NOT inflate highlight or tracking counts
+  report.leadArm.probes.adblockLists = { status: "complete" };
   report.leadArm.network[0].thirdParty = false;
   report.leadArm.network[0].shields.matched = true;
   report.leadArm.network[0].shields.shouldBlockStandard = true;
@@ -4349,6 +4356,7 @@ test("unprojected older-rule report recounts Tracking / Total Req from network r
   oldRuleReport.leadArm.network[0].shields.matched = true;
   oldRuleReport.leadArm.network[0].shields.shouldBlockStandard = true;
   oldRuleReport.leadArm.network[0].shields.shouldBlockAggressive = true;
+  oldRuleReport.leadArm.probes.adblockLists = { status: "complete" };
   oldRuleReport.leadArm.summary = buildArmSummaryV3({ ...oldRuleReport.leadArm, firstPartyDomain: oldRuleReport.canonicalDomain });
   assert.equal(oldRuleReport.leadArm.summary.trackingRequests, 1);
   oldRuleReport.leadArm.summary.trackingRequests = 2;
@@ -4480,6 +4488,7 @@ test("pre-v3.1 stored report withholds consent verdict, clicked labels, typing t
     });
     rep.provenance.scannerVersion = scannerVersion;
     // Raw evidence + older-rule inflated trackingRequests (2 instead of 1)
+    rep.leadArm.probes.adblockLists = { status: "complete" };
     rep.leadArm.network[0].thirdParty = false;
     rep.leadArm.network[0].shields.matched = true;
     rep.leadArm.network[0].shields.shouldBlockStandard = true;
@@ -5554,6 +5563,7 @@ test("L17d: a diff with no cookies family reads Not comparable for cookies in Ma
 
 test("L17e: a visit with no network rows keeps its stored tracking request count on the page and in the summary", () => {
   const report = makeSyntheticReportV3({ reportId: "20261202-b0000000000000000000000000000001" });
+  report.leadArm.probes.adblockLists = { status: "complete" };
   report.leadArm.network = [];
   report.leadArm.summary = { ...report.leadArm.summary, trackingRequests: 3, totalRequests: 7 };
   const page = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });

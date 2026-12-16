@@ -58,7 +58,10 @@ error or invalid PDF bytes, and the render through completion of the cache
 write. Each caller that encounters a miss uses its own render quota. One
 caller disconnecting leaves the others and an active cache fill running.
 
-Renderer v9 prevents reuse of earlier PDFs that could attribute shared proxy
+Renderer v10 prevents reuse of PDFs that showed exact tracking counts when
+filter-list evidence was incomplete or unknown. Total request counts depend
+on network coverage independently. Renderer v9 prevented reuse of
+earlier PDFs that could attribute shared proxy
 losses to individual visits or show a comparison despite an incomplete scroll
 check. Earlier cache versions remain in the deletion list.
 

@@ -250,14 +250,20 @@ export function prepareConsentControlsInPage(input: {
     break;
   }
   const buttons = "button, a[role='button'], input[type='button']";
+  const bannerSelector =
+    "[id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='sp_message' i], [role='dialog']";
+  const bannerOf = (element: HTMLElement) =>
+    element.parentElement?.closest<HTMLElement>(bannerSelector) ?? element.closest<HTMLElement>(bannerSelector);
   if (!matched) {
     for (const element of query(buttons)) {
       const label = labelOf(element);
       if (!acceptLabel.test(label) && !rejectLabel.test(label) && !settingsLabel.test(label)) continue;
-      const container = element.closest(
-        "[id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='sp_message' i], [role='dialog']"
-      ) ?? (window.top !== window ? document.body : null);
-      if (!/cookie|consent|privacy/i.test((container?.textContent || "").slice(0, 600)) || !pointOf(element)) continue;
+      const container = bannerOf(element) ?? (window.top !== window ? document.body : null);
+      // Other dialogs often contain a privacy policy link. Require visible
+      // consent context beyond that link before considering a generic control.
+      const text = (container?.innerText ?? "").slice(0, 600);
+      if (!/\bcookies?\b(?!\s+policy)|\bconsent\b|\bprivacy\s+(?:choices?|preferences?|settings|controls?|options?)\b/i.test(text) ||
+          !pointOf(element)) continue;
       if (acceptLabel.test(label)) accept ??= { element, label };
       if (rejectLabel.test(label)) reject ??= { element, label };
       if (settingsLabel.test(label)) settings ??= { element, label };
@@ -272,6 +278,10 @@ export function prepareConsentControlsInPage(input: {
   };
   const selected = input.mode === "accept-all" ? accept : input.mode === "reject-all" ? reject ?? settings : null;
   const opensSettings = selected !== null && selected === settings;
+  const opener = !matched && opensSettings ? selected.element : null;
+  const banner = opener && bannerOf(opener);
+  const root = opener?.getRootNode();
+  const controlled = opener?.getAttribute("aria-controls")?.split(/\s+/).filter(Boolean) ?? [];
   const alreadyVisible = new Set(opensSettings
     ? (matched ? matched.secondLayerReject.flatMap((selector) => query(selector)) : query(buttons))
         .filter((el) => pointOf(el))
@@ -285,9 +295,14 @@ export function prepareConsentControlsInPage(input: {
       const control = find(matched.secondLayerReject, rejectLabel);
       return control && !alreadyVisible.has(control.element) ? control : null;
     }
-    // Only consider newly exposed refusals after opening generic settings.
+    // A different dialog may have appeared at the same time. Stay in the
+    // original banner or the panel the settings control explicitly names.
+    const panels = root instanceof Document || root instanceof ShadowRoot
+      ? controlled.map(id => root.getElementById(id))
+      : [];
     for (const element of query(buttons, 150)) {
       if (alreadyVisible.has(element)) continue;
+      if (!(banner && bannerOf(element) === banner) && !panels.some(panel => panel?.contains(element))) continue;
       const label = labelOf(element);
       if (rejectLabel.test(label) && pointOf(element)) return { element, label };
     }

@@ -1,4 +1,44 @@
-import { hasCurrentDerivedCountsV3, type IndexedReportRowV3 } from "./schema";
+import {
+  hasCurrentDerivedCountsV3,
+  isAdblockListsUnavailableV3,
+  type IndexedReportRowV3,
+  type ProbeCoverageStatus,
+  type ProbeCoverageV3,
+  type ScanArmV3
+} from "./schema";
+
+/** A completion flag cannot erase recorded omissions or an incomplete check's reason. */
+export function countProbeStatusV3(probe?: ProbeCoverageV3): ProbeCoverageStatus | undefined {
+  return probe?.status === "complete" && (probe.reason || (probe.omittedCount ?? 0) !== 0)
+    ? "partial"
+    : probe?.status;
+}
+
+type Status = ProbeCoverageStatus | undefined;
+
+function countDisplay(load: IndexedReportRowV3["loadOutcome"], ...statuses: Status[]) {
+  const label = statuses.includes("unavailable") ? "Unavailable"
+    : load !== "ok" && load !== "timeout" ? "Not measured"
+    : statuses.includes("skipped") ? "Not run"
+    : statuses.some(status => status !== "complete" && status !== "partial") ? "Unknown"
+    : null;
+  const partial = !label && (load === "timeout" || statuses.includes("partial"));
+  const format = (count: number, formatNumber: (n: number) => string = String) =>
+    label ?? (partial ? `at least ${formatNumber(count)}` : formatNumber(count));
+  return { label, partial, format };
+}
+
+// A list-based numerator needs both checks. Its denominator needs only the
+// network capture. Cookies and other independent checks keep their own status.
+const NETWORK_DEPENDENT_PROBES = new Set(["adblockLists", "beacons", "cname", "keystrokes"]);
+
+export function armCountDisplayV3(arm: ScanArmV3, name: keyof ScanArmV3["probes"]) {
+  const status = name === "adblockLists" && isAdblockListsUnavailableV3(arm)
+    ? "unavailable" : countProbeStatusV3(arm.probes[name]);
+  return NETWORK_DEPENDENT_PROBES.has(name)
+    ? countDisplay(arm.loadOutcome, status, countProbeStatusV3(arm.probes.network))
+    : countDisplay(arm.loadOutcome, status);
+}
 
 /**
  * Format a numeric count for an indexed corpus/history row gated on load outcome
@@ -14,36 +54,15 @@ export function formatIndexedCountV3(
   count: number,
   options?: { formatNumber?: (n: number) => string }
 ): string {
-  const formatted = options?.formatNumber ? options.formatNumber(count) : String(count);
+  const { loadOutcome, networkProbeStatus, cookiesProbeStatus, adblockListsProbeStatus } = row;
   if (family === "lists") {
-    if (row.networkProbeStatus === "unavailable" || row.adblockListsProbeStatus === "unavailable") {
-      return "Unavailable";
-    }
-    if (row.loadOutcome !== "ok" && row.loadOutcome !== "timeout") return "Not measured";
-    if (!hasCurrentDerivedCountsV3(row)) return "Unknown";
-    if (!row.networkProbeStatus || !row.adblockListsProbeStatus) return "Unknown";
-    if (
-      row.networkProbeStatus === "partial" ||
-      row.adblockListsProbeStatus === "partial" ||
-      row.loadOutcome === "timeout"
-    ) {
-      return `at least ${formatted}`;
-    }
-    if (row.networkProbeStatus === "complete" && row.adblockListsProbeStatus === "complete") {
-      return formatted;
-    }
-    return "Unknown";
+    const display = countDisplay(loadOutcome, networkProbeStatus, adblockListsProbeStatus);
+    return display.label ?? (hasCurrentDerivedCountsV3(row) ? display.format(count, options?.formatNumber) : "Unknown");
   }
-  const probeStatus = family === "network" ? row.networkProbeStatus : row.cookiesProbeStatus;
-  if (probeStatus === "unavailable") return "Unavailable";
-  if (row.loadOutcome !== "ok" && row.loadOutcome !== "timeout") return "Not measured";
-  if (!probeStatus || probeStatus === "partial" || row.loadOutcome === "timeout") {
-    return `at least ${formatted}`;
-  }
-  if (probeStatus === "complete") {
-    return formatted;
-  }
-  return "Unknown";
+  // Older indexes retain observed network and cookie totals without coverage.
+  // They support a floor, but never an exact total.
+  const status = family === "network" ? networkProbeStatus : cookiesProbeStatus;
+  return countDisplay(loadOutcome, status ?? "partial").format(count, options?.formatNumber);
 }
 
 export function formatDeltaV3(value: number | null): string {

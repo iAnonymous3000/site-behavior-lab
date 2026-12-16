@@ -167,7 +167,7 @@ async function checkMethodologyGuide(browser, baseUrl) {
     if (await reference.isVisible()) fail("returning to the guide left the reference open");
 
     for (const id of [
-      "v3-visit", "v3-recorded", "v3-comparisons", "v3-shields", "v3-retention",
+      "validation", "v3-visit", "v3-recorded", "v3-comparisons", "v3-shields", "v3-retention",
       "historical-scanner", "comparisons", "corpus", "trust-boundaries", "detector-calibration", "schema-errata"
     ]) {
       await page.goto("about:blank");

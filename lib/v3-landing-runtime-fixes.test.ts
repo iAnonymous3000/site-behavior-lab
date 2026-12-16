@@ -580,7 +580,13 @@ function createMockSharedBrowser(options: {
   return mock;
 }
 
-const fixtureScan = (options: { browser?: Browser; signal?: AbortSignal; scanDeadlineMs?: number; armDeadlineMs?: number } = {}) =>
+const fixtureScan = (options: {
+  browser?: Browser;
+  signal?: AbortSignal;
+  scanDeadlineMs?: number;
+  armDeadlineMs?: number;
+  disableBrowserRetry?: boolean;
+} = {}) =>
   scanSiteV3({ url: "http://127.0.0.1:9/" }, { adblockEngine: null, allowLoopbackFixture: true, ...options });
 
 async function mockSharedLaunch(t: TestContext, launch: (id: number) => Promise<Browser>) {
@@ -637,6 +643,29 @@ for (const disconnectAt of ["acquisition", "mid-scan"] as const) {
     assert.equal(launched[1].closeCount(), 1);
   });
 }
+
+test("a study visit keeps its first browser failure while the next ordinary scan still retries once", async (t) => {
+  const visits: number[] = [];
+  const launches = await mockSharedLaunch(t, async (id) => createMockSharedBrowser({
+    id,
+    onNewContext: async (browser) => ({
+      addInitScript: async () => {},
+      newPage: async () => {
+        visits.push(id);
+        browser.disconnect(true);
+        throw new Error(`lost browser ${id}`);
+      },
+      close: async () => {}
+    } as unknown as BrowserContext)
+  }));
+  await assert.rejects(fixtureScan({ disableBrowserRetry: true }), /lost browser 1/);
+  assert.equal(launches(), 1);
+  assert.deepEqual(visits, [1]);
+
+  await assert.rejects(fixtureScan(), /lost browser 3/);
+  assert.equal(launches(), 3);
+  assert.deepEqual(visits, [1, 2, 3]);
+});
 
 for (const outcome of ["recovery", "second disconnect", "caller cancellation"] as const) {
   test(`a disconnected multi-arm scan waits for siblings and replays at most once: ${outcome}`, async (t) => {
@@ -723,6 +752,8 @@ test("shared browser acquisition retries are bounded when replacements remain di
   }));
   await assert.rejects(fixtureScan(), /Shared Chromium browser disconnected during acquisition/);
   assert.equal(launches(), 2);
+  await assert.rejects(fixtureScan({ disableBrowserRetry: true }), /Shared Chromium browser disconnected during acquisition/);
+  assert.equal(launches(), 3, "the study may launch only one browser even when it disconnects before the first page");
 });
 
 test("a rejected launch fails both waiters and leaves the next shared browser acquisition usable", async (t) => {

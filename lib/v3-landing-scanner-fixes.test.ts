@@ -565,6 +565,7 @@ test("the PDF does not say a page had no eligible input fields when the typing t
 
 test("an older report keeps typing test phase requests counted in the waterfall while the phase status and reason stay withheld", () => {
   const older = makeSyntheticReportV3({ reportId: "20261204-d2000000000000000000000000000001" });
+  older.leadArm.probes.adblockLists = { status: "complete" };
   older.provenance.scannerVersion = "sbl-v3.0.0";
   older.leadArm.phases = [
     { name: "passive-load", startedAtMs: 0, endedAtMs: 1_000, status: "completed" },

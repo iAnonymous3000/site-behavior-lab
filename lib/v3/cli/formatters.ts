@@ -4,7 +4,7 @@
  */
 
 import { sha256Hex } from "../../sha256";
-import { formatDeltaV3 } from "../count-format";
+import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3 } from "../count-format";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
 import { toPublicScanReportV3 } from "../public-report";
@@ -17,7 +17,6 @@ import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerpt
 import { getRegressionGateInsufficientEvidenceV3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import {
   formatArmProbeCountV3,
-  formatCountWithCoverageV3,
   isCompleteProbeV3,
   resolveArmComparisonsV3
 } from "../scanner/summary";
@@ -33,7 +32,6 @@ import {
   hasIncompleteScrollV3,
   hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
-  isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
@@ -312,8 +310,9 @@ export function formatReportMarkdownV3(
   const arm = report.leadArm;
   const s = arm.summary;
   const comparison = describeVisitComparisonsV3(report);
-  const partialNetwork = comparison.baseline.partial || arm.loadOutcome === "timeout";
-  const partialCookies = arm.probes.cookies.status === "partial" || arm.loadOutcome === "timeout";
+  const network = armCountDisplayV3(arm, "network");
+  const lists = armCountDisplayV3(arm, "adblockLists");
+  const cookies = armCountDisplayV3(arm, "cookies");
   const lines: string[] = [];
 
   lines.push(`## Site Behavior Lab v3: \`${report.canonicalDomain}\``);
@@ -327,40 +326,17 @@ export function formatReportMarkdownV3(
   lines.push("");
   lines.push("| Metric | Observed |");
   lines.push("| --- | ---: |");
-  const domainsCell =
-    arm.probes.network.status === "unavailable"
-      ? "Unavailable"
-      : !comparison.baseline.showCounts
-        ? "Not measured"
-        : `**${formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork)}** (${formatCountWithCoverageV3(s.distinctEntities, partialNetwork)} entities / ${formatCountWithCoverageV3(s.distinctParentOrgs, partialNetwork)} parent orgs)`;
-  const adblockUnavailable = isAdblockListsUnavailableV3(arm);
-  const requestsCell =
-    arm.probes.network.status === "unavailable"
-      ? "Unavailable"
-      : !comparison.baseline.showCounts
-        ? "Not measured"
-        : adblockUnavailable
-          ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`
-          : `**${formatCountWithCoverageV3(s.trackingRequests, partialNetwork)}** / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`;
-  const cookiesCell =
-    arm.probes.cookies.status === "unavailable"
-      ? "Unavailable"
-      : !comparison.baseline.showCounts || arm.probes.cookies.status === "skipped"
-        ? "Not measured"
-        : `${formatCountWithCoverageV3(s.cookiesTotal, partialCookies)} (${formatCountWithCoverageV3(s.longLivedCookies, partialCookies)} / ${formatCountWithCoverageV3(s.partitionedCookies, partialCookies)})`;
-  const shieldsCell =
-    arm.probes.network.status === "unavailable" || adblockUnavailable
-      ? "Unavailable"
-      : !comparison.baseline.showCounts
-        ? "Not measured"
-        : `${formatCountWithCoverageV3(s.shieldsBlockedStandard, partialNetwork)} / ${formatCountWithCoverageV3(s.shieldsBlockedAggressive, partialNetwork)}`;
+  const domainsCell = network.label ??
+    `**${network.format(s.thirdPartyDomains)}** (${network.format(s.distinctEntities)} entities / ${network.format(s.distinctParentOrgs)} parent orgs)`;
+  const tracking = lists.label ?? `**${lists.format(s.trackingRequests)}**`;
+  const requestsCell = network.label ?? `${tracking} / ${network.format(s.totalRequests)}`;
+  const cookiesCell = cookies.label ??
+    `${cookies.format(s.cookiesTotal)} (${cookies.format(s.longLivedCookies)} / ${cookies.format(s.partitionedCookies)})`;
+  const shieldsCell = lists.label ??
+    `${lists.format(s.shieldsBlockedStandard)} / ${lists.format(s.shieldsBlockedAggressive)}`;
   const sgtmEndpoints = arm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
-  const beaconsCell =
-    arm.probes.beacons.status === "unavailable" || arm.probes.network.status === "unavailable"
-      ? "Unavailable"
-      : !comparison.baseline.showCounts
-        ? "Not measured"
-        : `${formatArmProbeCountV3(arm, "beacons", s.beaconPlatforms)} (${formatArmProbeCountV3(arm, "beacons", sgtmEndpoints)})`;
+  const beacons = armCountDisplayV3(arm, "beacons");
+  const beaconsCell = beacons.label ?? `${beacons.format(s.beaconPlatforms)} (${beacons.format(sgtmEndpoints)})`;
   lines.push(`| Third-party domains | ${domainsCell} |`);
   lines.push(`| Tracking / total requests | ${requestsCell} |`);
   lines.push(`| Shields matched (Std / Agg) | ${shieldsCell} |`);
@@ -407,10 +383,10 @@ export function formatReportMarkdownV3(
   if (storageNote) lines.push("", storageNote);
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
-    .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && entry[1].status !== "complete")
+    .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && countProbeStatusV3(entry[1]) !== "complete")
     .map(([name, p]) => {
       const reasonText = formatProbeReasonV3(p.reason);
-      return `${formatProbeNameV3(name)}: ${p.status}${reasonText ? ` (${reasonText})` : ""}`;
+      return `${formatProbeNameV3(name)}: ${countProbeStatusV3(p)}${reasonText ? ` (${reasonText})` : ""}`;
     });
   if (nonCompleteProbes.length > 0) {
     lines.push("");
@@ -454,25 +430,25 @@ export function formatReportMarkdownV3(
     }
   }
 
-  const roots = buildInitiatorCausalityTreeV3(report.leadArm).slice(0, 5);
+  const roots = network.label ? [] : buildInitiatorCausalityTreeV3(arm).slice(0, 5);
   if (roots.length > 0) {
     lines.push("");
     lines.push("### Top Recorded Request Initiators");
     for (const r of roots) {
       const trackingLabel =
-        adblockUnavailable || r.trackingUnavailable ? "tracking unavailable" : `${r.trackingRequests} tracking`;
+        lists.label ? `tracking ${lists.label.toLowerCase()}` : `${lists.format(r.trackingRequests)} tracking`;
       lines.push(
-        `- \`${r.label}\` (${r.totalRequests} req, ${trackingLabel}) → ${r.entities.map((e) => e.entity).slice(0, 5).join(", ")}`
+        `- \`${r.label}\` (${network.format(r.totalRequests)} req, ${trackingLabel}) → ${r.entities.map((e) => e.entity).slice(0, 5).join(", ")}`
       );
     }
   }
 
-  const rules = buildDeveloperRuleBreakdownV3(report.leadArm).slice(0, 5);
+  const rules = lists.label ? [] : buildDeveloperRuleBreakdownV3(arm).slice(0, 5);
   if (rules.length > 0) {
     lines.push("");
     lines.push("### Top Matched Brave Shields Rules");
     for (const r of rules) {
-      lines.push(`- \`${r.rule}\` (*${r.list}*, ${r.matchedRequests} hits)`);
+      lines.push(`- \`${r.rule}\` (*${r.list}*, ${lists.format(r.matchedRequests)} hits)`);
     }
   }
 

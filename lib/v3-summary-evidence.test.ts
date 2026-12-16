@@ -83,13 +83,15 @@ test("persistence and readback reject a contradictory modern report without rewr
   assert.equal(JSON.stringify(report), original);
 });
 
-test("the shared capture cutoff starts a new measurement version", () => {
-  assert.equal(SCANNER_V3_VERSION, "sbl-v3.7.0");
-  const older = makeSyntheticReportV3();
-  older.provenance.scannerVersion = "sbl-v3.6.0";
-  const current = makeSyntheticReportV3({ reportId: "20261216-1122334455667788" });
-  const diff = diffScanReportsV3(older, current);
-  assert.equal(diff.comparability.status, "insufficient-evidence");
-  assert.deepEqual(diff.regressions, []);
-  assert.deepEqual(diff.improvements, []);
-});
+for (const previous of ["sbl-v3.6.0", "sbl-v3.7.0"]) {
+  test(`capture and consent changes prevent a site regression against ${previous}`, () => {
+    assert.equal(SCANNER_V3_VERSION, "sbl-v3.8.0");
+    const older = makeSyntheticReportV3();
+    older.provenance.scannerVersion = previous;
+    const current = makeSyntheticReportV3({ reportId: "20261216-1122334455667788" });
+    const diff = diffScanReportsV3(older, current);
+    assert.equal(diff.comparability.status, "insufficient-evidence");
+    assert.deepEqual(diff.regressions, []);
+    assert.deepEqual(diff.improvements, []);
+  });
+}

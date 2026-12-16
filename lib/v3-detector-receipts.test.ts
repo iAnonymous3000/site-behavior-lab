@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import http from "node:http";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { after, test, type TestContext } from "node:test";
+import { closeSharedBrowserV3, scanSiteV3, type ScanRequestV3 } from "./v3/scanner";
+
+// Only scripted, local actions. The HTTP receiver supplies the observations
+// independently of CDP, the report, detector helpers and the public corpus.
+type Receipt = { host: string; path: string; method: string; body: string; gpc?: string };
+type Reply = { status?: number; script?: string; location?: string };
+
+after(closeSharedBrowserV3);
+
+async function visit(
+  t: TestContext,
+  options: Omit<ScanRequestV3, "url">,
+  html: (port: number) => string,
+  reply?: (path: string, port: number) => Reply | undefined
+) {
+  const receipts: Receipt[] = [];
+  let port: number;
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url!, `http://${req.headers.host}`);
+    let body = "";
+    req.setEncoding("utf8").on("data", chunk => { body += chunk; });
+    req.on("end", () => {
+      receipts.push({ host: url.hostname, path: url.pathname, method: req.method!, body, gpc: req.headers["sec-gpc"]?.toString() });
+      res.setHeader("Cache-Control", "no-store");
+      if (url.pathname === "/") {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html><title>Local shop</title><link rel="icon" href="data:,">
+          <h1>Local shop</h1>${html(port)}`);
+        return;
+      }
+      const response = reply?.(url.pathname, port);
+      if (response?.location) res.setHeader("Location", response.location);
+      if (response?.script) res.setHeader("Content-Type", "application/javascript");
+      res.writeHead(response?.status ?? (response?.script ? 200 : 204)).end(response?.script);
+    });
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  port = address.port;
+  const { AdblockEngine } = createRequire(__filename)(
+    path.join(process.cwd(), "lib/adblock-wasm/sbl_adblock_wasm.js")
+  ) as typeof import("./adblock-wasm/sbl_adblock_wasm");
+  const engine = AdblockEngine.newWithDebug("/fixture-reader.js$script");
+  t.after(() => engine.free());
+  const report = await scanSiteV3(
+    { url: `http://127.0.0.1:${port}/`, scrollCheck: false, activeInputProbe: false, policyCheck: false, ...options },
+    {
+      allowLoopbackFixture: true, passiveDwellMs: 500, inputDwellMs: 750, adblockEngine: engine,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  const arm = report.leadArm;
+  assert.equal(arm.loadOutcome, "ok");
+  assert.equal(arm.probes.network.status, "complete");
+  return { arm, receipts, report };
+}
+
+test("POST redirect methods and a one-character near match agree with receiver bytes", async t => {
+  const { receipts, arm, report } = await visit(t, { activeInputProbe: true }, port => `
+    <input type="text" name="contact">
+    <script>
+      document.querySelector("input").addEventListener("input", event => {
+        const value = event.target.value;
+        const post = (url, body) => fetch(url, { method: "POST", mode: "no-cors", body });
+        post("/preserve", value);
+        post("/replace", value);
+        post("http://near.localhost:${port}/near", value.slice(0, -1) + "!");
+      }, { once: true });
+    </script>`, (url, port) => {
+      if (url === "/preserve") return { status: 307, location: `http://kept.localhost:${port}/received` };
+      if (url === "/replace") return { status: 303, location: `http://empty.localhost:${port}/received` };
+    });
+  const original = receipts.find(r => r.path === "/preserve")!.body;
+  assert.match(original, /^sblcanary[0-9a-f]{16}$/);
+  assert.equal(receipts.find(r => r.path === "/replace")!.body, original);
+  const deliveries = receipts.filter(r => r.host !== "127.0.0.1").sort((a, b) => a.host.localeCompare(b.host));
+  assert.deepEqual(deliveries.map(r => [r.host, r.method, r.body]), [
+    ["empty.localhost", "GET", ""],
+    ["kept.localhost", "POST", original],
+    ["near.localhost", "POST", original.slice(0, -1) + "!"]
+  ]);
+  assert.equal(arm.keystrokes.fieldsTyped, 1);
+  assert.equal(arm.probes.keystrokes.status, "complete");
+  assert.deepEqual(arm.keystrokes.leaks.map(l => [l.domain, l.transport]), [["kept.localhost", "http-body"]]);
+  assert.equal(arm.summary.keystrokeLeaksCount, 1);
+  assert.equal(arm.summary.thirdPartyRequests, 3);
+  assert.equal(arm.summary.thirdPartyDomains, 3);
+  for (const [host, firstHop] of [["kept.localhost", "/preserve"], ["empty.localhost", "/replace"]]) {
+    const row = arm.network.find(r => r.domain === host)!;
+    assert.equal(row.method, deliveries.find(r => r.host === host)!.method);
+    assert.deepEqual(row.redirectChain.map(hop => new URL(hop).pathname), [firstHop]);
+  }
+  assert.ok(!JSON.stringify(report).includes(original));
+});
+
+for (const panel of ["first layer", "inside banner", "linked panel", "unrelated only"] as const) {
+  test(`generic consent ignores a separate invitation dialog with the same label: ${panel}`, async t => {
+    const first = panel === "first layer";
+    const linked = panel === "linked panel";
+    const { receipts, arm } = await visit(t, { consentMode: "reject-all" }, () => `
+      <section role="dialog" ${first ? "" : "hidden"}>
+        <p>Pending friend requests</p><a href="/privacy">Privacy policy</a>
+        <button onclick="fetch('/declined-invitations')">Reject all</button>
+      </section>
+      <section role="dialog"><p>We use cookies for analytics.</p>
+        ${first ? "" : `<button ${linked ? 'aria-controls="details"' : ""}
+          onclick="fetch('/settings'); document.querySelectorAll('[hidden]').forEach(el => el.hidden = false)">Cookie settings</button>`}
+        ${first || panel === "inside banner" ? `<button ${first ? "" : "hidden"} onclick="fetch('/declined-cookies')">Reject all</button>` : ""}
+      </section>
+      ${linked ? '<section id="details" hidden><button onclick="fetch(\'/declined-cookies\')">Reject all</button></section>' : ""}`);
+    const expected = panel === "unrelated only" ? ["/settings"] : first ? ["/declined-cookies"] : ["/settings", "/declined-cookies"];
+    assert.deepEqual(receipts.map(r => r.path), ["/", ...expected]);
+    assert.equal(arm.consent.interaction.clicked, panel !== "unrelated only");
+    assert.equal(arm.consent.interaction.layer, panel === "unrelated only" ? null : first ? 1 : 2);
+    assert.equal(arm.consent.banner.hasFirstLayerReject, first);
+    assert.equal(arm.consent.verification.consistency === "verified", false);
+  });
+}
+
+for (const mode of ["same canvas", "separate canvas", "blocked reader"] as const) {
+  test(`GPC header, script delivery and actual canvas readback: ${mode}`, async t => {
+    const separate = mode === "separate canvas";
+    const blocked = mode === "blocked reader";
+    const { receipts, arm } = await visit(t, { gpcEnabled: separate, shieldsMode: blocked ? "standard" : "off" },
+      port => `<script src="http://reader.localhost:${port}/fixture-reader.js"></script>`,
+      url => url === "/fixture-reader.js" ? { script: `
+        const drawn = document.createElement("canvas");
+        drawn.getContext("2d").fillText("Sample 0123456789", 4, 20);
+        const signal = navigator.globalPrivacyControl === true;
+        const read = signal ? document.createElement("canvas") : drawn;
+        if (read.toDataURL().startsWith("data:image/png")) {
+          fetch("/read-complete", { method: "POST", body: JSON.stringify({ signal, same: read === drawn }) });
+        }` } : undefined);
+    assert.deepEqual(receipts.map(r => r.path), blocked ? ["/"] : ["/", "/fixture-reader.js", "/read-complete"]);
+    for (const r of receipts) assert.equal(r.gpc, separate ? "1" : undefined);
+    if (!blocked) assert.deepEqual(JSON.parse(receipts[2].body), { signal: separate, same: !separate });
+    assert.equal(arm.gpcPageReadback, separate);
+    const script = arm.network.find(r => r.domain === "reader.localhost")!;
+    assert.equal(script.shields.matched, true);
+    assert.equal(script.shields.blocked, blocked);
+    assert.equal(arm.summary.thirdPartyRequests, blocked ? 0 : 1);
+    assert.equal(arm.probes.fingerprinting.status, "complete");
+    const canvas = arm.fingerprinting.filter(f => f.kind === "canvas");
+    assert.deepEqual(canvas.map(f => f.scriptDomains), mode === "same canvas" ? [["reader.localhost"]] : []);
+  });
+}
+
+test("a rule match after a redirect only counts as blocked if the receiver saw no script request", async t => {
+  const { receipts, arm } = await visit(t, { shieldsMode: "standard" },
+    port => `<script src="http://reader.localhost:${port}/direct/fixture-reader.js"></script>
+      <script src="/forward"></script>`,
+    (url, port) => {
+      if (url === "/forward") return { status: 302, location: `http://reader.localhost:${port}/via/fixture-reader.js` };
+      if (url.endsWith("/fixture-reader.js")) return { script: "fetch('/executed')" };
+    });
+  const paths = receipts.map(r => r.path);
+  assert.ok(paths.includes("/forward"));
+  assert.ok(!paths.includes("/direct/fixture-reader.js"));
+  const matched = arm.network.filter(row => row.shields.matched);
+  assert.equal(matched.length, 2);
+  const direct = matched.find(row => new URL(row.url).pathname === "/direct/fixture-reader.js")!;
+  const redirected = matched.find(row => new URL(row.url).pathname === "/via/fixture-reader.js")!;
+  assert.equal(direct.shields.blocked, true);
+  assert.deepEqual(redirected.redirectChain.map(hop => new URL(hop).pathname), ["/forward"]);
+  // Chromium can follow the redirect without a second interception. Check
+  // actual delivery rather than requiring that limitation to persist.
+  const delivered = paths.includes("/via/fixture-reader.js");
+  assert.equal(paths.includes("/executed"), delivered);
+  assert.equal(redirected.shields.blocked, !delivered);
+  assert.equal(arm.summary.thirdPartyRequests, delivered ? 1 : 0);
+});

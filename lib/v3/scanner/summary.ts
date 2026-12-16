@@ -9,22 +9,26 @@
  */
 
 import {
-  extractThirdPartyRedirectHopsV3,
-  normalizeFirstPartyRegV3,
   recomputeContactedNetworkCountsV3,
   recordedVisitCountsV3,
   validNetworkTotalsV3
 } from "../summary-evidence";
-export { extractThirdPartyRedirectHopsV3, recomputeContactedNetworkCountsV3 } from "../summary-evidence";
-import { MAX_HIGHLIGHT_DETAIL_CHARS_V3 } from "../highlight-limits";
-import { cnameHostsForRequestV3 } from "../cname-hosts";
-import { checkedConsentSignalsV3 } from "../probes/consent-probe";
+export { recomputeContactedNetworkCountsV3 } from "../summary-evidence";
 import {
-  attributeDomainV3,
-  hasIdentifiedCorporateOwnerV3,
-  isTrackingCategoryV3,
-  lookupEntityV3
-} from "../entity-catalog";
+  extractAllArmEntitiesV3,
+  extractAllArmEntitiesWithOwnershipV3,
+  extractThirdPartyRedirectHopsV3,
+  normalizeFirstPartyRegV3,
+  summarizeArmEntitiesV3
+} from "../entity-evidence";
+export {
+  extractAllArmEntitiesV3,
+  extractThirdPartyRedirectHopsV3
+} from "../entity-evidence";
+import { MAX_HIGHLIGHT_DETAIL_CHARS_V3 } from "../highlight-limits";
+import { armCountDisplayV3, countProbeStatusV3 } from "../count-format";
+import { checkedConsentSignalsV3 } from "../probes/consent-probe";
+import { attributeDomainV3, isTrackingCategoryV3 } from "../entity-catalog";
 import {
   beaconDisplayNamesV3,
   countElevatedFingerprintKindsV3,
@@ -66,170 +70,6 @@ import {
   StorageRecordV3,
   WebSocketRecordV3
 } from "../schema";
-
-export type ArmEntityRollupV3 = {
-  entity: string;
-  parentOrg: string;
-  category: NonNullable<NetworkRequestV3["entity"]>["category"];
-  requests: number;
-  domains: number;
-};
-
-export type ArmEntityWithOwnershipV3 = ArmEntityRollupV3 & {
-  identifiedParentOrg: boolean;
-  /** Report-local IDs, absent when only a historical aggregate was captured. */
-  requestIds?: number[];
-};
-
-function extractAllArmEntitiesInternalV3(input: {
-  network: readonly NetworkRequestV3[];
-  cnameCloaks: readonly CnameCloakV3[];
-  firstPartyDomain?: string | null;
-  excludeListAttributed?: boolean;
-}): ArmEntityWithOwnershipV3[] {
-  const firstPartyReg = normalizeFirstPartyRegV3(input.firstPartyDomain, input.network);
-  const allTrackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
-  // Every stored cloak carries confidence "cname-uncloaked", so a cloak whose
-  // target only a filter list attributed is told apart by the curated catalog.
-  const trackingCnameCloaks = input.excludeListAttributed
-    ? allTrackingCnameCloaks.filter((c) => {
-        const entry = lookupEntityV3(c.targetDomain);
-        return entry !== null && isTrackingCategoryV3(entry.category);
-      })
-    : allTrackingCnameCloaks;
-  const cloakedHosts = new Set(allTrackingCnameCloaks.map((c) => c.host.toLowerCase()));
-  const aliasRequests = new Map(trackingCnameCloaks.map(c => [c.host.toLowerCase(), new Set<number>()]));
-  const entities = new Map<
-    string,
-    {
-      entity: string;
-      parentOrg: string;
-      category: NonNullable<NetworkRequestV3["entity"]>["category"];
-      requestIds: Set<number>;
-      unmatchedRequests: number;
-      domains: Set<string>;
-      identifiedParentOrg: boolean;
-    }
-  >();
-
-  const recordEntity = (
-    entity: NonNullable<NetworkRequestV3["entity"]>,
-    domain: string,
-    identifiedParentOrg: boolean
-  ) => {
-    let row = entities.get(entity.entity);
-    if (!row) {
-      row = {
-        entity: entity.entity,
-        parentOrg: entity.parentOrg,
-        category: entity.category,
-        requestIds: new Set<number>(),
-        unmatchedRequests: 0,
-        domains: new Set<string>(),
-        identifiedParentOrg
-      };
-      entities.set(entity.entity, row);
-    }
-    row.domains.add(domain);
-    if (identifiedParentOrg) row.identifiedParentOrg = true;
-    return row;
-  };
-
-  // Some imported reports lack usable row IDs. Count their network rows
-  // independently, but never publish fabricated IDs as catalog evidence.
-  const validIds = input.network.every(req => Number.isSafeInteger(req.id)) &&
-    new Set(input.network.map(req => req.id)).size === input.network.length;
-  for (const [index, req] of input.network.entries()) {
-    if (req.fromServiceWorker) continue;
-    const requestId = validIds ? req.id : index;
-    if (aliasRequests.size) {
-      for (const host of cnameHostsForRequestV3(req, firstPartyReg)) aliasRequests.get(host)?.add(requestId);
-    }
-    if (!req.shields.blocked && !cloakedHosts.has(req.domain.toLowerCase()) && req.entity) {
-      if (!(input.excludeListAttributed && req.entity.confidence === "shields-list")) {
-        if (req.thirdParty || isTrackingCategoryV3(req.entity.category)) {
-          recordEntity(req.entity, req.domain, hasIdentifiedCorporateOwnerV3(req.entity)).requestIds.add(requestId);
-        }
-      }
-    }
-    const redirectHops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
-    for (const hop of redirectHops) {
-      if (cloakedHosts.has(hop.host)) continue;
-      const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain });
-      if (!hopEntity) continue;
-      recordEntity(hopEntity, hop.host, hasIdentifiedCorporateOwnerV3(hopEntity)).requestIds.add(requestId);
-    }
-  }
-
-  for (const cloak of trackingCnameCloaks) {
-    const identifiedParentOrg = hasIdentifiedCorporateOwnerV3(cloak.entity, cloak.targetDomain);
-    const row = recordEntity(cloak.entity, cloak.host, identifiedParentOrg);
-    const ids = aliasRequests.get(cloak.host.toLowerCase())!;
-    for (const id of ids) row.requestIds.add(id);
-    row.unmatchedRequests += Math.max(0, cloak.requestCount - ids.size);
-  }
-
-  return [...entities.values()]
-    .map((e) => ({
-      entity: e.entity,
-      parentOrg: e.parentOrg,
-      category: e.category,
-      requests: e.requestIds.size + e.unmatchedRequests,
-      ...(validIds && !e.unmatchedRequests ? { requestIds: [...e.requestIds].sort((a, b) => a - b) } : {}),
-      domains: e.domains.size,
-      identifiedParentOrg: e.identifiedParentOrg
-    }))
-    .sort((a, b) => b.requests - a.requests || a.entity.localeCompare(b.entity));
-}
-
-/**
- * Extract the COMPLETE deduplicated entity list for a scan arm together with
- * whether each entity's `parentOrg` represents an identified corporate owner
- * (as opposed to a domain placeholder from filter-list matching or a list-only
- * CNAME target).
- */
-export function extractAllArmEntitiesWithOwnershipV3(input: {
-  network: readonly NetworkRequestV3[];
-  cnameCloaks: readonly CnameCloakV3[];
-  firstPartyDomain?: string | null;
-  excludeListAttributed?: boolean;
-}): ArmEntityWithOwnershipV3[] {
-  return extractAllArmEntitiesInternalV3(input);
-}
-
-/**
- * Extract the COMPLETE deduplicated entity list for a scan arm (including
- * CNAME-uncloaked trackers and third-party redirect hops, deduplicated so an
- * uncloaked host isn't counted twice under a shields-list fallback).
- */
-export function extractAllArmEntitiesV3(input: {
-  network: readonly NetworkRequestV3[];
-  cnameCloaks: readonly CnameCloakV3[];
-  firstPartyDomain?: string | null;
-  excludeListAttributed?: boolean;
-}): ArmEntityRollupV3[] {
-  return extractAllArmEntitiesInternalV3(input).map(({ entity, parentOrg, category, requests, domains }) => ({
-    entity,
-    parentOrg,
-    category,
-    requests,
-    domains
-  }));
-}
-
-/**
- * Count distinct corporate parent organizations whose ownership is actually
- * identified in the curated catalog (excluding domain placeholders minted from
- * filter-list matches or list-only CNAME attributions).
- */
-export function countIdentifiedParentOrgsV3(input: {
-  network: readonly NetworkRequestV3[];
-  cnameCloaks: readonly CnameCloakV3[];
-  firstPartyDomain?: string | null;
-}): number {
-  const all = extractAllArmEntitiesInternalV3(input);
-  return new Set(all.filter((e) => e.identifiedParentOrg).map((e) => e.parentOrg)).size;
-}
 
 function hasTrackingRedirectHopV3(
   req: NetworkRequestV3,
@@ -291,33 +131,14 @@ export function buildArmSummaryV3(input: {
   const recorded = recordedVisitCountsV3(input);
 
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
-  const allEntitiesWithOwnership = extractAllArmEntitiesInternalV3({
-    network: input.network,
-    cnameCloaks: trackingCnameCloaks,
-    firstPartyDomain: input.firstPartyDomain
-  });
-  const parentOrgs = new Set(
-    allEntitiesWithOwnership.filter((e) => e.identifiedParentOrg).map((e) => e.parentOrg)
-  );
-  const topEntities = allEntitiesWithOwnership
-    .slice(0, 15)
-    .map(({ entity, parentOrg, category, requests, domains }) => ({
-      entity,
-      parentOrg,
-      category,
-      requests,
-      domains
-    }));
-
+  const entities = extractAllArmEntitiesWithOwnershipV3(input);
   return {
     ...contacts,
     trackingRequests,
     ...recorded,
-    distinctEntities: allEntitiesWithOwnership.length,
-    distinctParentOrgs: parentOrgs.size,
+    ...summarizeArmEntitiesV3(entities),
     serverSideTaggingEndpoints: input.beacons.filter(isServerSideTaggingBeaconV3).length,
-    cnameCloaksCount: trackingCnameCloaks.length,
-    topEntities
+    cnameCloaksCount: trackingCnameCloaks.length
   };
 }
 
@@ -326,7 +147,7 @@ export function armHasCacheDisableFailureV3(arm: ScanArmV3): boolean {
 }
 
 export function isCompleteProbeV3(probe: ProbeCoverageV3 | undefined): boolean {
-  return probe?.status === "complete" && !probe.reason && (probe.omittedCount ?? 0) === 0;
+  return countProbeStatusV3(probe) === "complete";
 }
 
 export function hasIncompleteFilterListsV3(arm: ScanArmV3): boolean {
@@ -422,18 +243,16 @@ function comparisonDeltaV3(
 }
 
 export function isPartialNetworkCoverageV3(arm: ScanArmV3): boolean {
-  return arm.probes.network.status === "partial" || arm.loadOutcome === "timeout";
+  return armCountDisplayV3(arm, "network").partial;
 }
 
 export function isVisitMeasuredV3(arm: ScanArmV3): boolean {
-  return arm.loadOutcome === "ok" && arm.probes.network.status !== "unavailable";
+  return arm.loadOutcome === "ok" && armCountDisplayV3(arm, "network").label === null;
 }
 
 export function formatCountWithCoverageV3(count: number, incomplete: boolean): string {
   return incomplete ? `at least ${count}` : String(count);
 }
-
-const NETWORK_DEPENDENT_PROBES = new Set<ProbeName>(["network", "beacons", "cname", "keystrokes"]);
 
 /**
  * Format a numeric metric on a ScanArmV3 gated on load outcome and probe status.
@@ -448,21 +267,11 @@ export function formatArmProbeCountV3(
   if (isWithheldOlderScannerProbeV3(probe)) {
     return "Withheld";
   }
-  const networkDep = NETWORK_DEPENDENT_PROBES.has(probeName);
-  if (probe.status === "unavailable" || (networkDep && arm.probes.network.status === "unavailable")) {
-    return "Unavailable";
-  }
-  if (arm.loadOutcome !== "ok" && arm.loadOutcome !== "timeout") {
-    return "Not measured";
-  }
-  if (options?.forceNotRun || probe.status === "skipped") {
+  const display = armCountDisplayV3(arm, probeName);
+  if (display.label === "Not run" || (!display.label && options?.forceNotRun)) {
     return options?.notRunLabel ?? "Not run";
   }
-  const partial =
-    probe.status === "partial" ||
-    arm.loadOutcome === "timeout" ||
-    (networkDep && arm.probes.network.status === "partial");
-  return formatCountWithCoverageV3(count, partial);
+  return display.format(count);
 }
 
 // Public evidence retains origin and path. Query values and fragments are not comparable.
@@ -652,7 +461,7 @@ export function buildReportHighlightsV3(
 ): ReportHighlightV3[] {
   const highlights: ReportHighlightV3[] = [];
   const s = leadArm.summary;
-  const netStatus = leadArm.probes.network.status;
+  const netStatus = historicalJson ? leadArm.probes.network.status : countProbeStatusV3(leadArm.probes.network);
 
   const fingerprintingWithheld = leadArm.probes.fingerprinting.reason === "recorded-by-older-scanner";
   if (
@@ -702,7 +511,7 @@ export function buildReportHighlightsV3(
                 : "Page did not load, so the site was not measured";
     const detail = pageTextUnverified
       ? "The page responded, but its text could not be read before verification timed out, so no claim of absence can be made from this visit."
-      : leadArm.loadOutcome === "timeout" && netStatus !== "unavailable" && s.thirdPartyDomains > 0
+      : leadArm.loadOutcome === "timeout" && (netStatus === "complete" || netStatus === "partial") && s.thirdPartyDomains > 0
         ? `Partial capture before timeout recorded at least ${s.thirdPartyDomains} third-party ${plural(s.thirdPartyDomains, "domain")} across at least ${s.totalRequests} requests.`
         : `Visit did not complete: ${formatLoadOutcomeV3(leadArm.loadOutcome)}${leadArm.httpStatus !== null ? ` (HTTP ${leadArm.httpStatus})` : ""}. No claim of absence can be made from this visit.`;
     highlights.push({
@@ -715,12 +524,12 @@ export function buildReportHighlightsV3(
     return highlights;
   }
 
-  if (netStatus === "unavailable") {
+  if (netStatus === "unavailable" || netStatus === "skipped") {
     highlights.push({
       id: "network-unavailable",
       severity: "info",
       category: "third-parties",
-      title: "Network capture was unavailable for this visit",
+      title: netStatus === "skipped" ? "Network capture did not run for this visit" : "Network capture was unavailable for this visit",
       detail: `The network collector could not record requests (${formatProbeReasonV3(leadArm.probes.network.reason) ?? "network capture was unavailable"}), so network-based checks did not run.`
     });
     return highlights;
@@ -890,14 +699,9 @@ export function buildReportHighlightsV3(
 
   if (s.thirdPartyDomains > 0) {
     const domainCount = formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork);
-    const identifiedParentOrgs =
-      leadArm.network.length > 0 || leadArm.cnameCloaks.length > 0
-        ? countIdentifiedParentOrgsV3({
-            network: leadArm.network,
-            cnameCloaks: trackingCnameCloaks,
-            firstPartyDomain: siteDomain
-          })
-        : s.distinctParentOrgs;
+    // The summary already reflects the writer's or the reader's service
+    // projection. Looking up redirects a second time could change ownership.
+    const identifiedParentOrgs = s.distinctParentOrgs;
     const orgCount = formatCountWithCoverageV3(identifiedParentOrgs, partialNetwork);
     const thirdPartyTracking =
       leadArm.network.length > 0 ? countThirdPartyTrackingRequestsV3(leadArm.network, siteDomain) : s.trackingRequests;
@@ -909,7 +713,12 @@ export function buildReportHighlightsV3(
       leadArm.network.length > 0
         ? leadArm.network.filter((r) => !r.shields.blocked && !r.fromServiceWorker && r.thirdParty && r.shields.shouldBlockAggressive).length
         : s.shieldsBlockedAggressive;
-    const trackingCount = formatCountWithCoverageV3(thirdPartyTracking, partialNetwork);
+    const lists = armCountDisplayV3(leadArm, "adblockLists");
+    // Retain the original wording for archived corpus JSON only. The reader
+    // qualifies both Shields counts and the tracking numerator independently.
+    const trackingCount = historicalJson ? formatCountWithCoverageV3(thirdPartyTracking, partialNetwork) : lists.format(thirdPartyTracking);
+    const standardCount = historicalJson ? thirdPartyStandard : lists.format(thirdPartyStandard);
+    const aggressiveCount = historicalJson ? thirdPartyAggressive : lists.format(thirdPartyAggressive);
     const totalCount = formatCountWithCoverageV3(s.totalRequests, partialNetwork);
     const ownershipSuffix =
       identifiedParentOrgs > 0
@@ -922,10 +731,12 @@ export function buildReportHighlightsV3(
       title: `Contacted ${domainCount} third-party ${plural(s.thirdPartyDomains, "domain")}${ownershipSuffix}`,
       detail: adblockUnavailable
         ? `Recorded ${totalCount} total requests; Brave Shields filter-list matching was unavailable during this visit.`
-        : `${trackingCount} of ${totalCount} contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${thirdPartyStandard} standard / ${thirdPartyAggressive} aggressive of the third-party requests).`
+        : !historicalJson && lists.label
+          ? `Recorded ${totalCount} total requests. Brave Shields filter-list matching: ${lists.label.toLowerCase()}.`
+          : `${trackingCount} of ${totalCount} contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${standardCount} standard / ${aggressiveCount} aggressive of the third-party requests).`
     });
   } else if (isCompleteProbeV3(leadArm.probes.network) && !incompleteScroll && !unverifiedDocument) {
-    const cookieStatus = leadArm.probes.cookies.status;
+    const cookieStatus = historicalJson ? leadArm.probes.cookies.status : countProbeStatusV3(leadArm.probes.cookies);
     const cookieClause =
       cookieStatus === "complete"
         ? ` and ${s.cookiesTotal} ${plural(s.cookiesTotal, "cookie")}.`

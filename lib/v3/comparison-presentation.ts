@@ -1,4 +1,4 @@
-import { formatDeltaV3 } from "./count-format";
+import { armCountDisplayV3, formatDeltaV3 } from "./count-format";
 import { resolveArmComparisonsV3 } from "./scanner/summary";
 import { describeConsentEvidenceV3 } from "./report-evidence";
 import {
@@ -29,6 +29,19 @@ function visitWindow(arm: ScanArmV3): string {
   return Number.isFinite(ms) && ms > 0 ? ` · ${(ms / 1000).toFixed(2)} s visit window` : "";
 }
 
+// Playwright can continue a redirect without routing its destination through
+// the simulator. The recorded match alone proves neither dispatch nor cause.
+function shieldsRedirectNote(arm: ScanArmV3): string {
+  const mode = arm.conditions.shieldsMode;
+  if (mode === "off" || armCountDisplayV3(arm, "adblockLists").label) return "";
+  const found = arm.network.some(row =>
+    row.resourceType !== "document" && !row.fromServiceWorker && row.redirectChain?.length > 0 &&
+    row.shields.matched === true && row.shields.blocked === false &&
+    (mode === "standard" ? row.shields.shouldBlockStandard : row.shields.shouldBlockAggressive) === true
+  );
+  return found ? " · A redirected request matched a blocking rule for this Shields mode, but the scanner recorded no block for it" : "";
+}
+
 // Describe recorded settings without relying on a stored label or implying
 // that a site honored a signal, a consent request or a button click.
 function describeVisit(arm: ScanArmV3) {
@@ -48,7 +61,8 @@ function describeVisit(arm: ScanArmV3) {
     : partial ? "partial network capture" : "complete network capture";
   const reason = formatProbeReasonV3(network.reason);
   return { measured, showCounts, partial, gpcEvidence: describeGpcEvidenceV3(arm),
-    description: `${settings} · ${status}${reason && reason !== status ? ` (${reason})` : ""}${visitWindow(arm)}` };
+    description: `${settings} · ${status}${reason && reason !== status ? ` (${reason})` : ""}${visitWindow(arm)}` +
+      (showCounts ? shieldsRedirectNote(arm) : "") };
 }
 
 function cookieGap(baseline: ScanArmV3, visit: ScanArmV3): string {

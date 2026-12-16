@@ -69,8 +69,10 @@ test("phase timeline counts tracking requests only among third-party requests", 
 });
 
 test("the phase waterfall draws each request in one segment and prints the same counts", () => {
+  const leadArm = makeWaterfallArm();
+  leadArm.probes.adblockLists = { status: "complete" };
   const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
-    report: makeSyntheticReportV3({ leadArm: makeWaterfallArm() })
+    report: makeSyntheticReportV3({ leadArm })
   });
   const row = waterfallRow(html, "1. Passive Load");
 

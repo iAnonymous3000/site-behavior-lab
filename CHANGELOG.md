@@ -9,6 +9,12 @@ API, and a release tag never declares one.
 
 ### Added
 
+- [Validation and reliability](https://sitebehavior.org/methodology/#validation)
+  separates controlled detector results from coverage of published examples.
+- [Repeatability rehearsals](research/v3-fieldwork/README.md#run-a-controlled-rehearsal)
+  run three visits per site in separate browser processes and record timing,
+  profile checks, failures and report hashes. The default uses local fixtures.
+
 - The CLI and GitHub Action can check every requested visit with
   `--scope all` and `scope: all`. The default is the lead visit. SARIF
   identifies the visit behind each finding in all-visit mode and reports
@@ -59,6 +65,15 @@ API, and a release tag never declares one.
   The public v3 scanner uses its own policy detector.
 
 ### Fixed
+
+- Scanner `sbl-v3.8.0` checks that generic consent controls belong to a
+  consent banner or its settings panel before activating them. Comparisons
+  across this measurement change remain unavailable.
+- Report readers check service names, owners and counts against the recorded
+  visits. History, browser reports, Markdown and PDF now distinguish partial
+  filtering evidence from a complete request count.
+- Shields visits flag redirected subresources that matched a blocking rule
+  but have no recorded block.
 
 - A retired public report stays hidden if the scanner cannot verify the
   shared catalog. Site history distinguishes an outage from zero visits.

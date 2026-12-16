@@ -10,10 +10,10 @@
  */
 
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
+import { extractAllArmEntitiesWithOwnershipV3, projectedServicesV3, visitFirstPartyV3 } from "./entity-evidence";
 import { MAX_HIGHLIGHT_DETAIL_CHARS_V3, MAX_HIGHLIGHT_TITLE_CHARS_V3 } from "./highlight-limits";
 import {
   buildReportHighlightsV3,
-  countIdentifiedParentOrgsV3,
   countThirdPartyTrackingRequestsV3,
   resolveArmComparisonsV3
 } from "./scanner/summary";
@@ -24,6 +24,7 @@ import {
   isGpcPageReadbackReasonV3,
   isPreV31ScannerVersionV3,
   isPreV32ScannerVersionV3,
+  isPreV34ScannerVersionV3,
   isPreV36ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
@@ -51,6 +52,8 @@ function sanitizeSummary(
   summary: ArmSummaryV3,
   derived: {
     trackingRequests: number;
+    distinctEntities: number;
+    topEntities: ArmSummaryV3["topEntities"];
     distinctParentOrgs: number;
     serverSideTaggingEndpoints: number;
     cnameCloaksCount: number;
@@ -66,7 +69,7 @@ function sanitizeSummary(
     shieldsMatchedRequests: summary.shieldsMatchedRequests,
     shieldsBlockedStandard: summary.shieldsBlockedStandard,
     shieldsBlockedAggressive: summary.shieldsBlockedAggressive,
-    distinctEntities: summary.distinctEntities,
+    distinctEntities: derived.distinctEntities,
     distinctParentOrgs: derived.distinctParentOrgs,
     cookiesTotal: summary.cookiesTotal,
     thirdPartyCookies: summary.thirdPartyCookies,
@@ -80,7 +83,7 @@ function sanitizeSummary(
     cnameCloaksCount: derived.cnameCloaksCount,
     fingerprintKindsCount: derived.fingerprintKindsCount,
     keystrokeLeaksCount: derived.keystrokeLeaksCount,
-    topEntities: summary.topEntities.map((entry) => ({
+    topEntities: derived.topEntities.map((entry) => ({
       entity: entry.entity,
       parentOrg: entry.parentOrg,
       category: entry.category,
@@ -93,15 +96,19 @@ function sanitizeSummary(
 /** Arm ids whose label the scanner builds from the consent action (lib/v3/scanner/run-arm.ts). */
 const CONSENT_LABEL_ARM_IDS_V3: ReadonlySet<string> = new Set(["baseline", "consent-accept", "consent-reject"]);
 
-function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, scannerVersion: string, view: "json" | "display"): ScanArmV3 {
+function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "display"): ScanArmV3 {
+  const { canonicalDomain, provenance: { scannerVersion } } = report;
   const olderScanner = isPreV31ScannerVersionV3(scannerVersion);
   const olderConsentVerification = isPreV32ScannerVersionV3(scannerVersion);
   const typingWithheld = isTypingTestWithheldV3(scannerVersion);
-  const siteDomain = inferFirstPartySiteDomainV3({
-    canonicalDomain,
-    finalUrl: arm.finalUrl
-  });
+  const legacy = isPreV34ScannerVersionV3(scannerVersion);
+  const siteDomain = legacy
+    ? inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: arm.finalUrl })
+    : visitFirstPartyV3(arm, canonicalDomain);
   const filteredCnameCloaks = filterTrackingCnameCloaksV3(arm.cnameCloaks, siteDomain);
+  const services = projectedServicesV3(report, arm, extractAllArmEntitiesWithOwnershipV3({
+    network: arm.network, cnameCloaks: filteredCnameCloaks, firstPartyDomain: siteDomain
+  }));
   const projectedBeacons = arm.beacons.map((b) => ({
     platform: b.platform,
     product: b.product,
@@ -216,14 +223,9 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, scannerVersion: st
         arm.network.length > 0
           ? countThirdPartyTrackingRequestsV3(arm.network, siteDomain)
           : arm.summary.trackingRequests,
-      distinctParentOrgs:
-        arm.network.length > 0 || arm.cnameCloaks.length > 0
-          ? countIdentifiedParentOrgsV3({
-              network: arm.network,
-              cnameCloaks: filteredCnameCloaks,
-              firstPartyDomain: siteDomain
-            })
-          : arm.summary.distinctParentOrgs,
+      distinctEntities: services.distinctEntities,
+      distinctParentOrgs: services.distinctParentOrgs,
+      topEntities: services.topEntities,
       serverSideTaggingEndpoints: projectedBeacons.filter((b) => b.serverSideTagging).length,
       cnameCloaksCount: filteredCnameCloaks.length,
       fingerprintKindsCount: olderScanner ? 0 : countElevatedFingerprintKindsV3(arm.fingerprinting),
@@ -242,7 +244,7 @@ function sanitizeArm(arm: ScanArmV3, canonicalDomain: string, scannerVersion: st
  * historical network omission field and its associated JSON highlight.
  */
 export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "display" = "json"): ScanReportV3 {
-  const projectArm = (arm: ScanArmV3) => sanitizeArm(arm, report.canonicalDomain, report.provenance.scannerVersion, view);
+  const projectArm = (arm: ScanArmV3) => sanitizeArm(arm, report, view);
   const leadArm = projectArm(report.leadArm);
   const comparisonArms = report.comparisonArms.map(projectArm);
   // There is no null representation for the request deltas. Omit unsupported

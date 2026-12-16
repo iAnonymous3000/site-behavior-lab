@@ -18,13 +18,13 @@ import {
   buildInitiatorCausalityTreeV3,
   buildPhaseTimelineV3
 } from "@/lib/v3/dev-mode";
+import { armCountDisplayV3, countProbeStatusV3 } from "@/lib/v3/count-format";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
 import { planV3ReportDownload, toPublicScanReportV3 } from "@/lib/v3/public-report";
 import {
   buildReportHighlightsV3,
   extractThirdPartyRedirectHopsV3,
   formatArmProbeCountV3,
-  formatCountWithCoverageV3,
   isPartialNetworkCoverageV3,
   isVisitMeasuredV3
 } from "@/lib/v3/scanner/summary";
@@ -38,7 +38,6 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   inferFirstPartySiteDomainV3,
-  isAdblockListsUnavailableV3,
   isElevatedFingerprintDetectionV3,
   isPreV36ScannerVersionV3,
   isTypingTestWithheldV3,
@@ -152,16 +151,16 @@ export function ReportViewV3({
   const activeArm = allArms[activeArmIndex];
   const s = activeArm.summary;
   const activeVisit = activeArmIndex === 0 ? comparison.baseline : comparison.rows[activeArmIndex - 1].visit;
-  const activePartialNet = activeVisit.partial || activeArm.loadOutcome === "timeout";
-  const activeAdblockUnavailable = isAdblockListsUnavailableV3(activeArm);
+  const network = armCountDisplayV3(activeArm, "network");
+  const lists = armCountDisplayV3(activeArm, "adblockLists");
+  const cookies = armCountDisplayV3(activeArm, "cookies");
+  const trackingLabel = (count: number) => lists.label
+    ? `tracking ${lists.label.toLowerCase()}` : `${lists.format(count)} tracking`;
   const policyExcerpts = policyExcerptsV3(activeArm);
   const shields = activeArm.conditions.shieldsMode;
   const unmatchedBlocks = useMemo(() => shields === "off" ? 0 : activeArm.network.filter(({ shields: s }) =>
     (shields === "standard" ? s.shouldBlockStandard : s.shouldBlockAggressive) && !s.blocked).length,
     [activeArm, shields]);
-  const showCookieCounts = activeVisit.showCounts &&
-    (activeArm.probes.cookies.status === "complete" || activeArm.probes.cookies.status === "partial");
-  const activePartialCookies = activeArm.probes.cookies.status === "partial" || activeArm.loadOutcome === "timeout";
   const activeConsentComplete =
     activeArm.loadOutcome === "ok" && activeArm.probes.consent.status === "complete";
   // A late arm deadline marks a consent check that ran as partial, so the
@@ -179,9 +178,8 @@ export function ReportViewV3({
     : activeArm.probes.consent.status === "partial"
       ? "Check did not finish"
       : "Check did not run";
-  const leadPartialNet = comparison.baseline.partial || report.leadArm.loadOutcome === "timeout";
-  const leadPartialCookies =
-    report.leadArm.probes.cookies.status === "partial" || report.leadArm.loadOutcome === "timeout";
+  const leadNetwork = armCountDisplayV3(report.leadArm, "network");
+  const leadCookies = armCountDisplayV3(report.leadArm, "cookies");
 
   const phaseTimeline = useMemo(() => buildPhaseTimelineV3(activeArm), [activeArm]);
   const causalityRoots = useMemo(
@@ -218,8 +216,8 @@ export function ReportViewV3({
     const entries = Object.entries(activeArm.probes).filter(
       (entry): entry is [string, ProbeCoverageV3] => Boolean(entry[1])
     );
-    const complete = entries.filter(([, p]) => p.status === "complete").length;
-    const partial = entries.filter(([, p]) => p.status === "partial").length;
+    const complete = entries.filter(([, p]) => countProbeStatusV3(p) === "complete").length;
+    const partial = entries.filter(([, p]) => countProbeStatusV3(p) === "partial").length;
     const skipped = entries.filter(([, p]) => p.status === "skipped").length;
     const unavailable = entries.filter(([, p]) => p.status === "unavailable").length;
     return { total: entries.length, complete, partial, skipped, unavailable, entries };
@@ -497,7 +495,7 @@ export function ReportViewV3({
               <ul style={{ margin: "6px 0 0", paddingLeft: 16 }}>
                 {probeStats.entries.map(([name, info]) => (
                   <li key={name}>
-                    {formatProbeNameV3(name)}: <strong>{info.status}</strong>
+                    {formatProbeNameV3(name)}: <strong>{countProbeStatusV3(info)}</strong>
                     {info.reason ? ` (${formatProbeReasonV3(info.reason)})` : ""}
                   </li>
                 ))}
@@ -516,55 +514,39 @@ export function ReportViewV3({
       <section className={`${styles.kpiGrid} ${reportStyles.measurements}`} aria-label="Measurements for this visit">
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
-            {activeArm.probes.network.status === "unavailable"
-              ? "Unavailable"
-              : !activeVisit.showCounts
-                ? "Not measured"
-                : formatCountWithCoverageV3(s.thirdPartyDomains, activePartialNet)}
+            {network.format(s.thirdPartyDomains)}
           </div>
           <div className={styles.kpiLabel}>Third-party domains</div>
           <div className={styles.kpiSub}>
             {activeVisit.showCounts
-              ? `${formatCountWithCoverageV3(s.distinctEntities, activePartialNet)} identified ${s.distinctEntities === 1 ? "service" : "services"} · ${formatCountWithCoverageV3(s.distinctParentOrgs, activePartialNet)} parent ${s.distinctParentOrgs === 1 ? "organization" : "organizations"}`
+              ? `${network.format(s.distinctEntities)} identified ${s.distinctEntities === 1 ? "service" : "services"} · ${network.format(s.distinctParentOrgs)} parent ${s.distinctParentOrgs === 1 ? "organization" : "organizations"}`
               : `Outcome: ${formatLoadOutcomeV3(activeArm.loadOutcome)}`}
           </div>
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
-            {activeArm.probes.network.status === "unavailable"
-              ? "Unavailable"
-              : !activeVisit.showCounts
-                ? "Not measured"
-                : activeAdblockUnavailable
-                  ? "Unavailable"
-                  : `${formatCountWithCoverageV3(s.trackingRequests, activePartialNet)} of ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}`}
+            {lists.label ?? `${lists.format(s.trackingRequests)} of ${network.format(s.totalRequests)}`}
           </div>
           <div className={styles.kpiLabel}>Requests classified as tracking</div>
           <div className={styles.kpiSub}>
-            {activeArm.probes.network.status === "unavailable"
-              ? "Shields matching unavailable"
-              : activeAdblockUnavailable
-                ? `Shields filter lists unavailable.${activeVisit.showCounts ? ` Total requests: ${formatCountWithCoverageV3(s.totalRequests, activePartialNet)}.` : ""}`
-                : !activeVisit.showCounts
-                  ? "Not measured"
-                  : `Shields rule matches: ${formatCountWithCoverageV3(s.shieldsBlockedStandard, activePartialNet)} standard, ${formatCountWithCoverageV3(s.shieldsBlockedAggressive, activePartialNet)} aggressive.`}
+            {network.label
+              ? network.label === "Unavailable" ? "Shields matching unavailable" : network.label
+              : lists.label
+                ? `Shields filter lists ${lists.label.toLowerCase()}. Total requests: ${network.format(s.totalRequests)}.`
+                : `Shields rule matches: ${lists.format(s.shieldsBlockedStandard)} standard, ${lists.format(s.shieldsBlockedAggressive)} aggressive.`}
           </div>
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
-            {activeArm.probes.cookies.status === "unavailable"
-              ? "Unavailable"
-              : !showCookieCounts
-                ? "Not measured"
-                : formatCountWithCoverageV3(s.cookiesTotal, activePartialCookies)}
+            {cookies.format(s.cookiesTotal)}
           </div>
           <div className={styles.kpiLabel}>Cookies</div>
           <div className={styles.kpiSub}>
             {activeArm.probes.cookies.status === "unavailable"
               ? "Cookie capture unavailable"
-              : !showCookieCounts
-                ? "Not measured"
-                : `${formatCountWithCoverageV3(s.thirdPartyCookies, activePartialCookies)} third-party · ${formatCountWithCoverageV3(s.partitionedCookies, activePartialCookies)} partitioned · ${formatCountWithCoverageV3(s.longLivedCookies, activePartialCookies)} lasting over 30 days`}
+              : cookies.label
+                ? cookies.label
+                : `${cookies.format(s.thirdPartyCookies)} third-party · ${cookies.format(s.partitionedCookies)} partitioned · ${cookies.format(s.longLivedCookies)} lasting over 30 days`}
           </div>
         </div>
         <div className={styles.kpiCard}>
@@ -651,16 +633,16 @@ export function ReportViewV3({
                   <span>Not measured</span>
                 ) : (
                   <>
-                    <span>{formatCountWithCoverageV3(report.leadArm.summary.totalRequests, leadPartialNet)} requests</span>
+                    <span>{leadNetwork.format(report.leadArm.summary.totalRequests)} requests</span>
                     <span>
-                      {formatCountWithCoverageV3(report.leadArm.summary.thirdPartyDomains, leadPartialNet)} third-party domains
+                      {leadNetwork.format(report.leadArm.summary.thirdPartyDomains)} third-party domains
                     </span>
                     <span>
                       {report.leadArm.probes.cookies.status === "unavailable"
                         ? "Cookies unavailable"
                         : report.leadArm.probes.cookies.status === "skipped"
                           ? "Cookies not checked"
-                          : `${formatCountWithCoverageV3(report.leadArm.summary.cookiesTotal, leadPartialCookies)} cookies`}
+                          : `${leadCookies.format(report.leadArm.summary.cookiesTotal)} cookies`}
                     </span>
                   </>
                 )}
@@ -722,7 +704,7 @@ export function ReportViewV3({
           {phaseTimeline.map((row) => {
             const netUnavailable = activeArm.probes.network.status === "unavailable";
             const visitUnmeasured = !activeVisit.showCounts;
-            const trackUnavailable = activeAdblockUnavailable || row.trackingUnavailable === true;
+            const trackUnavailable = Boolean(lists.label);
             const trackCount =
               netUnavailable || visitUnmeasured || trackUnavailable
                 ? 0
@@ -740,10 +722,8 @@ export function ReportViewV3({
             const p1 = (firstParty / maxPhaseReq) * 100;
             const p3 = (nonTrack3p / maxPhaseReq) * 100;
             const pt = (trackCount / maxPhaseReq) * 100;
-            const reqLabel = formatCountWithCoverageV3(row.totalRequests, activePartialNet);
-            const trkLabel = trackUnavailable
-              ? "tracking unavailable"
-              : `${formatCountWithCoverageV3(row.trackingRequests, activePartialNet)} tracking`;
+            const reqLabel = network.format(row.totalRequests);
+            const trkLabel = trackingLabel(row.trackingRequests);
             const bcnLabel =
               row.beacons > 0 ? ` · beacons: ${formatArmProbeCountV3(activeArm, "beacons", row.beacons)}` : "";
             return (
@@ -765,9 +745,7 @@ export function ReportViewV3({
                       ? "Network capture unavailable"
                       : visitUnmeasured
                         ? "Visit not measured"
-                        : trackUnavailable
-                          ? `${reqLabel} requests (tracking unavailable)`
-                          : `${reqLabel} requests (${formatCountWithCoverageV3(row.trackingRequests, activePartialNet)} tracking)`
+                        : `${reqLabel} requests (${trkLabel})`
                   }
                 >
                   <div className={styles.waterfallSeg1p} style={{ width: `${p1}%` }} />
@@ -816,7 +794,7 @@ export function ReportViewV3({
 
         {causalityRoots.length === 0 ? (
           <div className={styles.emptyState}>
-            {!activeVisit.showCounts || activePartialNet
+            {!activeVisit.showCounts || network.partial
               ? "Third-party request data is unavailable or incomplete for this visit."
               : requestRows.some(({ req, hasThirdPartyRedirect }) => !req.fromServiceWorker && hasThirdPartyRedirect)
                 ? "The request log shows third-party redirects. No initiator details are available for them."
@@ -852,11 +830,9 @@ export function ReportViewV3({
                     </span>
                   </div>
                   <div className={styles.mono} style={{ fontSize: 12 }}>
-                    {formatCountWithCoverageV3(root.totalRequests, activePartialNet)} {root.totalRequests === 1 ? "request" : "requests"} ·{" "}
-                    {activeAdblockUnavailable || root.trackingUnavailable
-                      ? "tracking unavailable"
-                      : `${formatCountWithCoverageV3(root.trackingRequests, activePartialNet)} tracking`}{" "}
-                    · {formatCountWithCoverageV3(root.distinctEntities, activePartialNet)} {root.distinctEntities === 1 ? "service" : "services"}
+                    {network.format(root.totalRequests)} {root.totalRequests === 1 ? "request" : "requests"} ·{" "}
+                    {trackingLabel(root.trackingRequests)}{" "}
+                    · {network.format(root.distinctEntities)} {root.distinctEntities === 1 ? "service" : "services"}
                   </div>
                 </div>
                 <div className={styles.causalityEntities}>
@@ -864,7 +840,7 @@ export function ReportViewV3({
                     <a
                       key={ent.entity}
                       href={resolveV3StaticPageUrl(`/catalog/?entity=${encodeURIComponent(ent.entity)}#vendor-simulator`, STATIC_BASE_PATH)}
-                      className={`${styles.chip} ${!activeAdblockUnavailable && !root.trackingUnavailable && ent.trackingRequests > 0 ? styles.chipLoud : styles.chipInfo}`}
+                      className={`${styles.chip} ${!lists.label && ent.trackingRequests > 0 ? styles.chipLoud : styles.chipInfo}`}
                       style={{ textDecoration: "none" }}
                     >
                       {ent.entity} ({ent.parentOrg}) · {ent.requests}
@@ -881,11 +857,11 @@ export function ReportViewV3({
       {devMode && (
         <section className={styles.panel}>
           <h2 className={styles.sectionTitle}>
-            Developer Mode: Exact Matched Brave Shields Rules &amp; $removeparam Diffs ({devRules.length})
+            Developer Mode: Exact Matched Brave Shields Rules &amp; $removeparam Diffs ({lists.format(devRules.length)})
           </h2>
           {devRules.length === 0 ? (
             <div className={styles.emptyState}>
-              {activeAdblockUnavailable || !activeVisit.showCounts
+              {lists.label
                 ? "Filter matching was unavailable for this visit."
                 : "No matching rules appear in the recorded requests."}
             </div>
@@ -920,7 +896,7 @@ export function ReportViewV3({
                               : "Matched"}
                         {r.redirect ? ` · redirect:${r.redirect}` : ""}
                       </td>
-                      <td className={styles.num}>{r.matchedRequests}</td>
+                      <td className={styles.num}>{lists.format(r.matchedRequests)}</td>
                       <td className={styles.mono}>{r.sampleDomains.join(", ")}</td>
                       <td className={styles.mono}>{r.initiatorScripts.join(", ") || "unknown initiator"}</td>
                     </tr>
@@ -975,13 +951,13 @@ export function ReportViewV3({
               The log includes attempts the browser blocked or handled locally. The totals above count requests
               that reached a server, including contacts made through redirects.
               {" "}A rule match alone does not show that Shields blocked a request.
-              {!activeAdblockUnavailable && activeVisit.showCounts && unmatchedBlocks > 0 && (
+              {!lists.label && activeVisit.showCounts && unmatchedBlocks > 0 && (
                 <> {unmatchedBlocks} recorded {unmatchedBlocks === 1 ? "row matched" : "rows matched"} the {shields} rules without a recorded block.</>
               )}
             </p>
-            {activeArm.probes.network.status !== "complete" && (
+            {countProbeStatusV3(activeArm.probes.network) !== "complete" && (
               <div className={styles.highlightItem} style={{ marginBottom: 12 }}>
-                Network capture coverage: <strong>{activeArm.probes.network.status}</strong>
+                Network capture coverage: <strong>{countProbeStatusV3(activeArm.probes.network)}</strong>
                 {activeArm.probes.network.reason ? ` (${formatProbeReasonV3(activeArm.probes.network.reason)})` : ""}
                 {activeArm.probes.network.omittedCount
                   ? `, ${activeArm.probes.network.omittedCount} record(s) omitted or dropped.`
@@ -1186,7 +1162,7 @@ export function ReportViewV3({
             </p>
             {activeArm.beacons.length === 0 ? (
               <div className={styles.emptyState}>
-                {activeArm.probes.beacons.status === "complete" && activeVisit.measured && !activePartialNet
+                {activeArm.probes.beacons.status === "complete" && activeVisit.measured && !network.partial
                   ? "The scanner decoded no analytics or advertising beacons during this visit."
                   : "The scanner could not fully check for beacons during this visit."}
               </div>

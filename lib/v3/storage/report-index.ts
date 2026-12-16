@@ -19,12 +19,14 @@ import {
 } from "../entity-catalog";
 import { redactUrlV3, reportV3Digest, storedReportV3Digest } from "../redaction";
 import { V3ShareCapacityError } from "../share-retention";
+import { countProbeStatusV3 } from "../count-format";
+import { countThirdPartyTrackingRequestsV3 } from "../scanner/summary";
 import {
-  countIdentifiedParentOrgsV3,
-  countThirdPartyTrackingRequestsV3,
   extractAllArmEntitiesWithOwnershipV3,
+  indexedServiceRowsV3,
+  projectedServicesV3,
   type ArmEntityWithOwnershipV3
-} from "../scanner/summary";
+} from "../entity-evidence";
 import {
   countElevatedFingerprintKindsV3,
   DERIVED_COUNTS_VERSION_V3,
@@ -32,6 +34,7 @@ import {
   inferFirstPartySiteDomainV3,
   isAdblockListsUnavailableV3,
   isPreV31ScannerVersionV3,
+  isPreV34ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isTypingTestWithheldV3,
   TYPING_COUNTS_VERSION_V3,
@@ -424,6 +427,8 @@ const LIVE_SHARE_COUNT_SQL = `SELECT COUNT(*) FROM reports
 /** Use identical lead-visit rows in the live index and static catalog. */
 export function entityFootprintRowsV3(report: ScanReportV3): ArmEntityWithOwnershipV3[] {
   const { canonicalDomain, leadArm } = report;
+  const legacy = isPreV34ScannerVersionV3(report.provenance.scannerVersion);
+  if (!legacy) return indexedServiceRowsV3(report);
   if (leadArm.network.length > 0) {
     return extractAllArmEntitiesWithOwnershipV3({
       network: leadArm.network,
@@ -665,22 +670,15 @@ export class D1ReportIndexStoreV3 {
     const sgtmEndpointsCount = report.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
     const adblockListsStatus: ProbeCoverageStatus | null = isAdblockListsUnavailableV3(report.leadArm)
       ? "unavailable"
-      : (report.leadArm.probes.adblockLists?.status ?? null);
+      : (countProbeStatusV3(report.leadArm.probes.adblockLists) ?? null);
     const indexedTrackingRequests =
       adblockListsStatus === "unavailable"
         ? 0
         : report.leadArm.network.length > 0
           ? countThirdPartyTrackingRequestsV3(report.leadArm.network, siteDomain)
           : s.trackingRequests;
-    const indexedDistinctParentOrgs =
-      report.leadArm.network.length > 0 || report.leadArm.cnameCloaks.length > 0
-        ? countIdentifiedParentOrgsV3({
-            network: report.leadArm.network,
-            cnameCloaks: trackingCnameCloaks,
-            firstPartyDomain: siteDomain
-          })
-        : s.distinctParentOrgs;
     const entitiesToIndex = entityFootprintRowsV3(report);
+    const services = projectedServicesV3(report, report.leadArm, entitiesToIndex);
 
     // Last-wins deduplication matching the PRIMARY KEY constraints so expected
     // child-row counts and comparisons match what INSERT OR REPLACE stores.
@@ -752,8 +750,8 @@ export class D1ReportIndexStoreV3 {
       tracking_requests: indexedTrackingRequests,
       shields_blocked_standard: s.shieldsBlockedStandard,
       shields_blocked_aggressive: s.shieldsBlockedAggressive,
-      distinct_entities: s.distinctEntities,
-      distinct_parent_orgs: indexedDistinctParentOrgs,
+      distinct_entities: services.distinctEntities,
+      distinct_parent_orgs: services.distinctParentOrgs,
       cookies_total: s.cookiesTotal,
       third_party_cookies: s.thirdPartyCookies,
       long_lived_cookies: s.longLivedCookies,
@@ -767,8 +765,8 @@ export class D1ReportIndexStoreV3 {
       fingerprint_kinds_count: indexedFingerprintKindsCount,
       keystroke_leaks_count: indexedKeystrokeLeaksCount,
       keystroke_fields_typed: indexedKeystrokeFieldsTyped,
-      network_probe_status: report.leadArm.probes.network.status,
-      cookies_probe_status: report.leadArm.probes.cookies.status,
+      network_probe_status: countProbeStatusV3(report.leadArm.probes.network) ?? null,
+      cookies_probe_status: countProbeStatusV3(report.leadArm.probes.cookies) ?? null,
       adblock_lists_probe_status: adblockListsStatus,
       keystroke_probe_status: indexedKeystrokeProbeStatus,
       cname_probe_status: report.leadArm.probes.cname.status,

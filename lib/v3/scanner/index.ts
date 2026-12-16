@@ -69,6 +69,8 @@ export type ScanRequestV3 = {
 
 export type ScanSiteV3Deps = {
   browser?: Browser;
+  /** A planned study visit must retain a failed attempt rather than silently repeating it. */
+  disableBrowserRetry?: boolean;
   /** Optional override for the adblock engine (null simulates engine load failure). */
   adblockEngine?: Parameters<typeof checkAdblockDetailed>[0] | null;
   /** Explicit test-only escape hatch for scanning local 127.0.0.1 fixture servers without a proxy. */
@@ -211,7 +213,10 @@ function assertScanActive(signal: AbortSignal, deadlineAtMs: number): void {
   if (Date.now() >= deadlineAtMs) throw new PublicScanError(V3_SCAN_TIMEOUT_MESSAGE, 504);
 }
 
-async function acquireSharedBrowser(signal: AbortSignal, deadlineAtMs: number, replaceBrowser?: Browser): Promise<Browser> {
+async function acquireSharedBrowser(
+  signal: AbortSignal, deadlineAtMs: number, replaceBrowser?: Browser,
+  maxAttempts = MAX_SHARED_BROWSER_ACQUIRE_ATTEMPTS
+): Promise<Browser> {
   if (sharedBrowserIdleTimer) {
     clearTimeout(sharedBrowserIdleTimer);
     sharedBrowserIdleTimer = null;
@@ -220,7 +225,7 @@ async function acquireSharedBrowser(signal: AbortSignal, deadlineAtMs: number, r
   const previous = replaceBrowser && sharedBrowserOwners.get(replaceBrowser)?.launch;
   if (previous) invalidateSharedBrowser(previous);
 
-  for (let attempt = 0; attempt < MAX_SHARED_BROWSER_ACQUIRE_ATTEMPTS; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     assertScanActive(signal, deadlineAtMs);
     const launch = (sharedBrowserPromise ??= launchSharedBrowser());
     // The scan owns only its wait. Other scans can still need this launch.
@@ -369,7 +374,9 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     const borrow = async (previous?: Browser) => {
       if (borrowedBrowser) releaseSharedBrowser(borrowedBrowser);
       borrowedBrowser = undefined;
-      borrowedBrowser = await acquireSharedBrowser(effectiveSignal, wholeScanDeadlineAtMs, previous);
+      borrowedBrowser = await acquireSharedBrowser(
+        effectiveSignal, wholeScanDeadlineAtMs, previous, deps.disableBrowserRetry ? 1 : undefined
+      );
       return borrowedBrowser;
     };
     let browser = suppliedBrowser ?? await borrow();
@@ -491,7 +498,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
       // If the shared browser disconnected mid-scan (e.g. Chromium crashed or
       // restarted in the container) and the caller/deadline has not aborted,
       // relaunch once on a clean browser before failing the request.
-      if (!suppliedBrowser && !effectiveSignal.aborted && !browser.isConnected()) {
+      if (!deps.disableBrowserRetry && !suppliedBrowser && !effectiveSignal.aborted && !browser.isConnected()) {
         browser = await borrow(browser);
         armResults = await runArmBatches(browser);
       } else {

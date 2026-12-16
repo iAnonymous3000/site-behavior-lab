@@ -55,7 +55,7 @@ import {
   type BlobStoreV3
 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
-import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeRecordedVisitV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { validateReportEvidenceV3 } from "./v3/summary-evidence";
 import { loadTsxModule } from "./v3-test-render";
 
@@ -752,11 +752,12 @@ test("H3: getEntityFootprint deduplicates multi-entity parent orgs (prevalence <
   const { store, close } = await openNodeSqliteReportIndex(":memory:");
   try {
     const rep = minimalReport("20261125-cccccccccccccccccccccccccccccccc", "media.example");
-    rep.leadArm.summary.topEntities = [
+    rep.leadArm = makeRecordedVisitV3(rep.canonicalDomain, 4, [
       { entity: "Google Analytics", parentOrg: "Alphabet", category: "analytics", requests: 4, domains: 1 },
       { entity: "Google Ads / DoubleClick", parentOrg: "Alphabet", category: "advertising", requests: 6, domains: 2 },
       { entity: "Google Tag Manager", parentOrg: "Alphabet", category: "tag-manager", requests: 2, domains: 1 }
-    ];
+    ], rep.leadArm);
+    assert.deepEqual(validateReportEvidenceV3(rep), []);
     await store.indexReport(rep, { r2Key: "v3/reports/media.json", visibility: "corpus" });
 
     const fp = await store.getEntityFootprint("Alphabet");

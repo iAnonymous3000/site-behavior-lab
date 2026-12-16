@@ -198,7 +198,7 @@ function makeReport(overrides: {
       cnameCloaks: Array.from({ length: cnameCount }, (_, i) => ({
         host: `t${i}.${domain}`,
         cnameChain: [`t${i}.${domain}`, "collector.criteo.com"],
-        targetDomain: "criteo.com",
+        targetDomain: "collector.criteo.com",
         entity: {
           entity: "Criteo",
           parentOrg: "Criteo",

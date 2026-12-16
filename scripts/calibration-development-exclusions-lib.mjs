@@ -344,9 +344,11 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   // Do not classify the directory. A future plan, ledger or report needs its own review.
   "research/v3-fieldwork/PILOT.md": "proposed protocol without a target list, recorded visits or labels",
   "research/v3-fieldwork/README.md": "coverage counts over public/v3/reports, which is read",
+  "research/v3-fieldwork/acquire.ts": "single-visit CLI driver without a target list or recorded visits",
   "research/v3-fieldwork/attempt-ledger.ts": "offline validator without a target list or recorded visits",
   "research/v3-fieldwork/coverage.ts": "analysis code over public/v3/reports, which is read",
-  "research/v3-fieldwork/tsconfig.json": "compiler settings for the offline checks",
+  "research/v3-fieldwork/run.ts": "scheduler and loopback fixtures only, no field sites or observations",
+  "research/v3-fieldwork/tsconfig.json": "compiler settings for the fieldwork tools",
   "calibration/cname-uncloaking-*": "this study's own frame artifacts: reading them would make a rebuild exclude its own pilot",
   "calibration/pixel-events-pilot-2026-07-28/REPORT.md": "prose over frame.json, which is read",
   "calibration/pixel-events-pilot-2026-07-28/analysis.json": "rates; no site",

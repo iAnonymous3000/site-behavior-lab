@@ -1,5 +1,10 @@
-/** Counts based on retained visit observations, independent of the current entity catalog. */
-import { partyKey } from "../domain-utils";
+/** Check stored summaries against the observations they describe. */
+import {
+  extractThirdPartyRedirectHopsV3,
+  normalizeFirstPartyRegV3,
+  serviceEvidenceIssueV3,
+  visitFirstPartyV3
+} from "./entity-evidence";
 import {
   countElevatedFingerprintKindsV3,
   isPreV34ScannerVersionV3,
@@ -8,64 +13,6 @@ import {
   type ScanArmV3,
   type ScanReportV3
 } from "./schema";
-
-export function normalizeFirstPartyRegV3(
-  firstPartyDomain: string | null | undefined,
-  network: readonly NetworkRequestV3[]
-): string | null {
-  if (typeof firstPartyDomain === "string" && firstPartyDomain.trim()) {
-    return partyKey(firstPartyDomain.trim().toLowerCase()).toLowerCase();
-  }
-  for (const req of network) {
-    if (!req.thirdParty && req.registrableDomain) {
-      return req.registrableDomain.toLowerCase();
-    }
-  }
-  return null;
-}
-
-type ContactedRedirectHopV3 = {
-  host: string;
-  registrableDomain: string;
-};
-
-/**
- * Extract unique third-party hosts that were already contacted in a request's
- * redirect chain before the final hop (e.g., a third-party tracker GET/POST
- * that answered with a 302 redirect back to the first-party site).
- */
-export function extractThirdPartyRedirectHopsV3(
-  req: Pick<NetworkRequestV3, "domain" | "registrableDomain" | "thirdParty" | "redirectChain">,
-  firstPartyReg: string | null
-): ContactedRedirectHopV3[] {
-  if (!Array.isArray(req.redirectChain) || req.redirectChain.length === 0) return [];
-  const hops: ContactedRedirectHopV3[] = [];
-  const seenHosts = new Set<string>();
-  const finalHost = req.domain.toLowerCase();
-  for (const hopUrl of req.redirectChain) {
-    if (typeof hopUrl !== "string" || !hopUrl) continue;
-    let host = "";
-    try {
-      const parsed = new URL(hopUrl);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
-      host = parsed.hostname.toLowerCase();
-    } catch {
-      continue;
-    }
-    if (!host || seenHosts.has(host)) continue;
-    const reg = partyKey(host).toLowerCase();
-    if (!reg) continue;
-    const isThirdPartyHop = firstPartyReg
-      ? reg !== firstPartyReg
-      : !req.thirdParty
-        ? host !== finalHost && reg !== req.registrableDomain.toLowerCase()
-        : false;
-    if (!isThirdPartyHop) continue;
-    seenHosts.add(host);
-    hops.push({ host, registrableDomain: reg });
-  }
-  return hops;
-}
 
 /**
  * Recompute contacted network totals from stored request observations using
@@ -147,11 +94,7 @@ export function recordedVisitCountsV3(arm: RecordedRows) {
 }
 
 export function recordedNetworkCounts(arm: ScanArmV3, canonicalDomain: string) {
-  // A comparison visit can land on a different site from the lead visit.
-  // The scanner establishes first-party status separately in each visit.
-  const url = URL.canParse(arm.finalUrl) ? new URL(arm.finalUrl) : null;
-  const site = url && /^https?:$/.test(url.protocol) ? url.hostname : canonicalDomain;
-  return recomputeContactedNetworkCountsV3(arm.network, site);
+  return recomputeContactedNetworkCountsV3(arm.network, visitFirstPartyV3(arm, canonicalDomain));
 }
 
 const NETWORK_TOTALS = ["totalRequests", "thirdPartyRequests", "thirdPartyDomains"] as const;
@@ -181,13 +124,20 @@ export function summaryIssuesV3(report: ScanReportV3, format: "field" | "reader"
   const issues: string[] = [];
   for (const [i, arm] of [report.leadArm, ...report.comparisonArms].entries()) {
     const path = i === 0 ? "leadArm" : `comparisonArms[${i - 1}]`;
+    const visit = i === 0 ? "the lead visit" : `comparison visit ${i}`;
     const expected = { ...recordedNetworkCounts(arm, report.canonicalDomain), ...recordedVisitCountsV3(arm) };
     for (const key of Object.keys(expected) as (keyof typeof expected)[]) {
       if (arm.summary[key] !== expected[key]) {
         issues.push(format === "reader"
-          ? describeMismatch(i === 0 ? "the lead visit" : `comparison visit ${i}`, key, arm.summary[key], expected[key])
+          ? describeMismatch(visit, key, arm.summary[key], expected[key])
           : `${path}.summary.${key} must match the recorded observations (expected ${expected[key]}).`);
       }
+    }
+    const serviceIssue = serviceEvidenceIssueV3(report, arm);
+    if (serviceIssue) {
+      issues.push(format === "reader"
+        ? `The identified services or their counts for ${visit} do not match the recorded requests and aliases.`
+        : `${path}.${serviceIssue} must match the recorded service evidence.`);
     }
   }
   return issues;

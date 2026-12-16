@@ -10,6 +10,7 @@ import { sitePagesBasePath } from "@/lib/site-url";
 import { SiteChrome } from "../_components/site-chrome";
 import "@/app/_design/reading-imports";
 import "./methodology.css";
+import { ValidationResults } from "./validation-results";
 
 export const dynamic = "force-static";
 
@@ -83,7 +84,8 @@ export default function MethodologyPage() {
             We cannot tell its purpose from that check alone.{" "}
             {calibration.status === "eligible-studies-recorded"
               ? <a href="#detector-calibration">Check which detectors have published accuracy rates.</a>
-              : "We have no published accuracy rates for these detectors."}
+              : "We have no published accuracy rates for these detectors."}{" "}
+            <a href="#validation">See validation and reliability results.</a>
           </p>
           <details>
             <summary>What happens during a visit?</summary>
@@ -166,6 +168,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         <p className="eyebrow">Methodology</p>
         <h2>Technical reference</h2>
         <nav className="method-links" aria-label="Technical reference sections">
+          <a href="#validation">Validation and reliability</a>
           <a href="#v3-visit">Live scanner</a>
           <a href="#v3-recorded">Recorded evidence</a>
           <a href="#v3-comparisons">Comparisons</a>
@@ -199,6 +202,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           are not cryptographically attested.
         </p>
       </section>
+
+      <ValidationResults />
 
       <section className="legal-section" id="v3-visit">
         <h2>The live scanner: what a v3 visit does</h2>
@@ -469,6 +474,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           A consent comparison also requires evidence that the requested control was activated and the
           observed consent signals agree with the choice. Reports before <code>sbl-v3.6.0</code> lack the
           activation check, so the reader withholds consent comparisons on those reports.
+          From <code>sbl-v3.8.0</code>, when the scanner uses generic button labels, it only looks
+          for a second choice in the original banner or a panel linked to its settings button.
+          This can miss detached panels that lack a link. Older scans could mistake an unrelated
+          button with the same label for a consent control.
           The visit window runs from the start of the page load through the typing phase. It excludes the
           separate policy read.
           Missing evidence can prevent a specific metric, such as the cookie difference, from being shown.
@@ -493,6 +502,11 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           Blocking one script can prevent many later requests, so the change in total requests can differ
           from the number blocked. Some rules remove parameters from addresses. The scanner allows
           the main page navigation.
+        </p>
+        <p>
+          After a redirect, Chromium can follow the new address without giving the scanner another
+          chance to block the request. A rule can match that address even when the request goes
+          through. Only a recorded block counts as blocked.
         </p>
         <p>
           Aggressive mode applies blocking rules to eligible first-party and third-party requests.

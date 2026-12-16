@@ -1,8 +1,8 @@
 # Planning a v3 measurement study
 
 **No field study has been registered or collected here.** The coverage check
-reads the local v3 examples. A separate offline ledger measures variation
-across three visits supplied by the operator. The [pilot proposal](PILOT.md)
+reads the local v3 examples. The [runner](run.ts) rehearses three visits
+per site on loopback by default. The [pilot proposal](PILOT.md)
 describes how to test repeatability and detector validation separately. The earlier
 [repeatability design](../repeatability-2/PREREGISTRATION.md) specifies a
 different instrument. Its assumptions and thresholds do not transfer to v3.
@@ -20,7 +20,7 @@ NODE_PATH="$PWD/node_modules" node --test "$out/lib/v3-fieldwork.test.js" &&
 NODE_PATH="$PWD/node_modules" node "$out/research/v3-fieldwork/coverage.js"
 ```
 
-The [reader](coverage.ts) checks file bytes, stored report digests, unique
+The [reader](../../lib/v3/measurement-coverage.ts) checks file bytes, stored report digests, unique
 IDs, metadata and baseline summaries. It rejects mixed producer identities
 or visit conditions. The output binds the exact manifest and the canonical
 JSON pair of producer provenance and baseline conditions. These hashes help
@@ -58,6 +58,70 @@ the [production comparison reader](../../lib/v3/runtime/watch-diff.ts)
 about all three pairs. Even three comparable pairs share visits. They
 cannot establish independent observations or a repeatability rate.
 
+## Run a controlled rehearsal
+
+Install the pinned toolchain, dependencies and Playwright Chromium. From
+the repository root, use a new private output directory outside the checkout.
+
+```sh
+work=$(mktemp -d)
+npm run --silent test:v3:fieldwork -- --rehearse "$work/run"
+npm run --silent test:v3:fieldwork -- --audit "$work/run"
+```
+
+With no arguments, the command creates its own temporary output directory.
+The first command runs a separate local preflight, then six planned visits
+on two loopback hosts. One page contacts a local vendor and one stays
+first-party. A page marker checks that cookies, local storage and session
+storage start empty. The rehearsal shortens the three dwell settings to
+350 ms and the minimum gap between visits to 100 ms. It bypasses public DNS
+and the public scan proxy. The audit command reads the saved files offline.
+
+The runner records the exact plan, a ledger and each usable CLI report.
+Each slot gets one CLI process. Its receipt records the start and finish
+in Unix milliseconds, the CLI and Chromium PIDs, a SHA-256 hash of the
+temporary profile path, whether that directory was empty before launch
+and whether the browser exited. These are local observations. They cannot
+independently authenticate the operator or prove the process started fresh.
+The page storage signal is available only in rehearsal mode.
+
+The runner disables automatic browser retry for these visits. It saves
+each slot before advancing. A failed scan keeps its slot, an interrupted
+run leaves the remaining slots missing and an existing directory cannot
+be overwritten. The audit binds report bytes and receipts to the ordered
+plan, checks timing and isolation, and reports exclusions per site and
+probe. A run exits unsuccessfully if any site's network triplet is
+ineligible. A successful run makes no claim about accuracy or stability.
+
+## Run a permitted pilot
+
+Only use this mode for the [proposed pilot](PILOT.md) after the operator
+has obtained permission for the full baseline including typing and policy
+retrieval. Fix the study conditions, target permissions, stop rules and
+analysis before collection. Use a clean Git checkout. Keep an ordered JSON
+array of ten distinct, permitted HTTPS homepage URLs in `$work/targets.json`.
+Exclude development cases. The runner also rejects published example sites.
+
+```sh
+npm run --silent test:v3:fieldwork -- --prepare "$work/targets.json" "$work/plan.json"
+```
+
+Preparation makes a local preflight only. It prints the scanner provenance,
+visit settings and plan SHA-256. Preserve the plan and its digest separately
+before acquisition. Only the next command initiates external visits. Supply
+the previously recorded digest as `$PLAN_SHA256`.
+
+```sh
+npm run --silent test:v3:fieldwork -- --permitted-pilot "$work/plan.json" "$PLAN_SHA256" "$work/pilot"
+npm run --silent test:v3:fieldwork -- --audit "$work/pilot"
+```
+
+The runner checks the frozen plan and CLI identity before the first target.
+It schedules 30 single-visit slots, each starting at least five minutes
+after the previous one finishes. Allow over 145 minutes. Stop the run if
+permission is withdrawn. Keep the original output and record any deviations.
+Do not fill missing slots or substitute later runs.
+
 ## Rehearse the attempt ledger offline
 
 The [ledger reader](attempt-ledger.ts) accepts local files from a controlled
@@ -67,11 +131,14 @@ rehearsal. It never launches a browser. With the build above, run
 NODE_PATH="$PWD/node_modules" node "$out/research/v3-fieldwork/attempt-ledger.js" plan.json ledger.json
 ```
 
-Before the rehearsal, fix the exact bytes of both plan fields in a JSON
+For a hand-supplied rehearsal, fix the exact bytes of both plan fields in a JSON
 object. `targets` lists one canonical HTTPS homepage per site, in order.
 `producerAndConditionsSha256` hashes the canonical JSON array
 `[provenance, leadArm.conditions]` expected from the CLI. Keep the original
 plan independently. Each target owns three consecutive slots starting at 1.
+
+The executable runner adds `mode` and `minimumSpacingMs` to the plan and a
+`receipt` to each attempt. The original offline format remains readable.
 
 The ledger has two fields. `planSha256` hashes the entire original plan
 file. `attempts` lists the following records in increasing slot order.

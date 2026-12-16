@@ -122,6 +122,43 @@
   margin-top: var(--a-s4);
 }
 
+.da.da.da .method-bars {
+  padding: var(--a-s3) 0;
+  border-block: 1px solid var(--a-rule);
+  break-inside: avoid;
+}
+
+.da.da.da .method-bars > div {
+  display: grid;
+  grid-template-columns: min(46%, 11rem) 1fr;
+  column-gap: var(--a-s2);
+  align-items: center;
+  padding-block: var(--a-s1);
+}
+
+.da.da.da .method-bars :is(dt, dd) {
+  margin: 0;
+  font: 400 var(--a-t-body) / 1.4 var(--a-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.da.da.da .method-bars dd {
+  display: grid;
+  grid-template-columns: 1fr 4.75rem;
+  align-items: center;
+  text-align: right;
+}
+
+.da.da.da .method-bars dd span {
+  background: var(--a-bench);
+}
+
+.da.da.da .method-bars i {
+  display: block;
+  height: 0.55rem;
+  background: var(--a-prussian);
+}
+
 .da.da.da .methodology :where([id]) {
   scroll-margin-top: var(--a-s4);
 }

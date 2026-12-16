@@ -10,7 +10,7 @@ import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../com
 import { toPublicScanReportV3 } from "../public-report";
 import { snapshotRedactedReportV3 } from "../redaction";
 import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
-import { formatCountWithCoverageV3 } from "../scanner/summary";
+import { armCountDisplayV3, countProbeStatusV3 } from "../count-format";
 import {
   beaconDisplayNamesV3,
   beaconEndpointModeLabelV3,
@@ -18,7 +18,6 @@ import {
   formatProbeNameV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
-  isAdblockListsUnavailableV3,
   type ScanReportV3
 } from "../schema";
 import { pdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
@@ -65,8 +64,6 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
   const s = arm.summary;
   const computedHighlights = report.highlights;
   const comparison = describeVisitComparisonsV3(report);
-  const partialNetwork = comparison.baseline.partial || arm.loadOutcome === "timeout";
-  const partialCookies = arm.probes.cookies.status === "partial" || arm.loadOutcome === "timeout";
   const storageNote = describeUnknownStorageSizesV3(arm, report.provenance.scannerVersion);
   const excerpts = policyExcerptsV3(arm);
 
@@ -133,34 +130,19 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
           : `The typing test: complete (${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; no pre-submission transmission observed).`;
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
-    .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && entry[1].status !== "complete")
+    .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => Boolean(entry[1]) && countProbeStatusV3(entry[1]) !== "complete")
     .map(([name, p]) => {
       const reasonText = formatProbeReasonV3(p.reason);
-      return `<li>${esc(formatProbeNameV3(name))}: <strong>${esc(p.status)}</strong>${reasonText ? ` (${esc(reasonText)})` : ""}${p.omittedCount ? `, ${p.omittedCount} omitted` : ""}</li>`;
+      return `<li>${esc(formatProbeNameV3(name))}: <strong>${esc(countProbeStatusV3(p) ?? "unknown")}</strong>${reasonText ? ` (${esc(reasonText)})` : ""}${p.omittedCount ? `, ${p.omittedCount} omitted` : ""}</li>`;
     })
     .join("");
 
-  const adblockUnavailable = isAdblockListsUnavailableV3(arm);
-  const thirdPartyDomainsLabel =
-    arm.probes.network.status === "unavailable"
-      ? "Unavailable"
-      : !comparison.baseline.showCounts
-        ? "Not measured"
-        : formatCountWithCoverageV3(s.thirdPartyDomains, partialNetwork);
-  const requestsLabel =
-    arm.probes.network.status === "unavailable"
-      ? "Unavailable"
-      : !comparison.baseline.showCounts
-        ? "Not measured"
-        : adblockUnavailable
-          ? `Unavailable / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`
-          : `${formatCountWithCoverageV3(s.trackingRequests, partialNetwork)} / ${formatCountWithCoverageV3(s.totalRequests, partialNetwork)}`;
-  const cookiesLabel =
-    arm.probes.cookies.status === "unavailable"
-      ? "Unavailable"
-      : !comparison.baseline.showCounts || arm.probes.cookies.status === "skipped"
-        ? "Not measured"
-        : `${formatCountWithCoverageV3(s.cookiesTotal, partialCookies)} (${formatCountWithCoverageV3(s.longLivedCookies, partialCookies)} >30d)`;
+  const network = armCountDisplayV3(arm, "network");
+  const lists = armCountDisplayV3(arm, "adblockLists");
+  const cookies = armCountDisplayV3(arm, "cookies");
+  const thirdPartyDomainsLabel = network.format(s.thirdPartyDomains);
+  const requestsLabel = network.label ?? `${lists.format(s.trackingRequests)} / ${network.format(s.totalRequests)}`;
+  const cookiesLabel = cookies.label ?? `${cookies.format(s.cookiesTotal)} (${cookies.format(s.longLivedCookies)} >30d)`;
 
   return `<!doctype html>
 <html lang="en">

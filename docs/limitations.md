@@ -65,6 +65,9 @@ distinguishes a failed load from a measurement that did not run.
    catalogs, filter lists, region, device and visit conditions. A fresh
    browser context cannot control timing, site experiments or bot detection.
    List-based Shields simulation in Chromium can differ from native Brave.
+   After a redirect, Chromium can send the follow-up request without
+   giving the scanner another chance to block it. A filter rule can
+   match that destination even though the scanner did not block it.
 
 ### Gaps in a v3 recording
 

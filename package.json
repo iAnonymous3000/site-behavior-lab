@@ -66,6 +66,7 @@
     "runner:destruction:evidence": "node scripts/run-schema-cli.mjs runner-destruction-evidence",
     "test:v3:detectors": "node scripts/evaluate-v3-detectors.mjs",
     "test:v3:repeatability": "node scripts/v3-local-repeatability.mjs",
+    "test:v3:fieldwork": "node scripts/v3-fieldwork.mjs",
     "calibration:scaffold": "node scripts/run-schema-cli.mjs calibration-scaffold",
     "calibration:preflight": "node scripts/run-schema-cli.mjs calibration-preflight",
     "calibration:acquire": "node scripts/run-schema-cli.mjs calibration-acquire",
