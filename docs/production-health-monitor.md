@@ -17,10 +17,10 @@ relying on coverage.
 
 Create five private checks with distinct UUIDs at [Healthchecks.io](https://healthchecks.io/docs/configuring_checks/).
 Use the same UTC cron expression `4,19,34,49 * * * *` on each. Allow seven minutes
-of grace on the observer and 20 minutes on the other checks. That gives a
-pending GitHub run a second opportunity to finish while a missed observer
-tick alerts in its own interval. Configure and test both failure and recovery
-notifications to the operator.
+of grace on the observer and 20 minutes on the other checks. That allows
+one more 15-minute observation after a pending GitHub run or a refused
+GitHub read. A missed observer tick alerts in its own interval. Configure
+and test both failure and recovery notifications to the operator.
 
 | Worker secret | What must pass | First response |
 | --- | --- | --- |
@@ -64,10 +64,20 @@ and alert payloads unchanged. They show when checks were missing, without
 establishing whether the site was available between observations.
 
 The [receiver](https://healthchecks.io/docs/http_api/) gets up to five HTTPS
-POST requests per invocation. A failed or unverified check sends a failure
-signal with the affected checks, classifications and available timings. Only
-an all-clear sample sends a recovery signal. A pending run by itself sends a
-log event and keeps the incident state unchanged. A successful heartbeat
+POST requests per invocation. Each group sends a failure signal for failed
+or unverified checks, with two exceptions. A pending run or a GitHub API
+403 or 429 sends a log event if there is no other problem in the group.
+When GitHub refuses the production ref, the missing revision can wait only
+if Pages and the scanner both report the same valid commit. A mismatch,
+stale data, a site endpoint error or an overdue workflow still fails its
+group immediately.
+
+A log event cannot clear an incident or reset the missing-success timer.
+With the schedule above, two consecutive refused reads leave the check
+overdue 20 minutes after the first missed success. Only a fully verified
+sample recovers that group. The CLI still reports unverified evidence.
+Keep failure emails visible even for the deployment check, which covers
+both GitHub availability and real publication problems. A successful heartbeat
 means the observation was delivered, even if it recorded an incident.
 Unknown UUIDs and rate limits can return HTTP 200. The Worker also requires
 the exact acknowledgement body `OK`. Each acknowledgement has a five-second

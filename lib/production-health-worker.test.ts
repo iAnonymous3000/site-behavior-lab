@@ -173,6 +173,88 @@ function fixture() {
   return { endpoints, health, runs, delivery };
 }
 
+test("only refused GitHub reads can wait for grace, and a log never reports recovery", async () => {
+  const { endpoints, health, runs, delivery } = fixture();
+  const pages = "https://sitebehavior.org/deployment.json";
+  const snapshot = "https://sitebehavior.org/status/snapshot.json";
+  const manifest = "https://sitebehavior.org/v3/manifest.json";
+  const github = "https://api.github.com/repos/iAnonymous3000/site-behavior-lab";
+  const ref = github + "/git/ref/heads/production";
+  const workflow = github + "/actions/workflows/production-health.yml";
+  const listing = workflow + "/runs?event=schedule&branch=main&per_page=8";
+  const statuses = new Map<string, number>();
+  const messages = new Map<string, string>();
+  let dropLog = false;
+  const fetcher = (destination: string, init: RequestInit) => {
+    if (init.method === "GET") {
+      const key = destination.replace(/\?monitor=independent-\d+$/, "");
+      const status = statuses.get(key);
+      return status ? new Response(marker, { status }) : Response.json(endpoints[key]);
+    }
+    messages.set(destination, String(init.body));
+    return new Response(dropLog && destination === url("HC_PUBLICATION", "/log") ? "not OK" : "OK");
+  };
+  const tick = async (suffixes: Record<string, string>) => {
+    messages.clear();
+    const result = observe(Date.now(), bindings, { fetcher });
+    if (dropLog) await assert.rejects(result, /not all acknowledged/);
+    else await result;
+    assert.deepEqual([...messages.keys()].sort(), channels.map(name => url(name, suffixes[name])).sort());
+    for (const body of messages.values()) assert.ok(!body.includes(marker) && !body.includes("https:"));
+  };
+  runs.workflow_runs[0] = delivery(3, 1, true);
+  const wait = { HC_PUBLICATION: "/log", HC_SCHEDULE: "/log", HC_HOURLY: "/log" };
+  for (const status of [403, 429]) {
+    for (const key of [ref, workflow, listing]) statuses.set(key, status);
+    await tick(wait);
+    const { issues } = JSON.parse(messages.get(url("HC_PUBLICATION", "/log"))!);
+    assert.equal(issues.production.httpStatus, status);
+    assert.equal(issues.deployment.reason, "missing-revision");
+  }
+  // A concurrent problem must win, even when GitHub is inaccessible.
+  const publicationFailure = { ...wait, HC_PUBLICATION: "/fail" };
+  const commit = health.deployment;
+  for (const deployment of ["a".repeat(40), ""]) {
+    health.deployment = deployment;
+    await tick(publicationFailure);
+  }
+  health.deployment = commit;
+  for (const key of [pages, snapshot, manifest]) {
+    statuses.set(key, 403);
+    await tick(key === pages ? { ...publicationFailure, HC_SERVICE: "/fail" } : publicationFailure);
+    statuses.delete(key);
+  }
+  const data = endpoints[snapshot] as { filterFetchedAt: string };
+  const fetched = data.filterFetchedAt;
+  data.filterFetchedAt = "2020-01-01T00:00:00.000Z";
+  await tick(publicationFailure);
+  data.filterFetchedAt = fetched;
+  health.scansAvailable = false;
+  await tick({ ...wait, HC_SERVICE: "/fail" });
+  health.scansAvailable = true;
+  dropLog = true;
+  await tick({ ...wait, HC_OBSERVER: "/fail" });
+  assert.deepEqual(JSON.parse(messages.get(url("HC_OBSERVER", "/fail"))!).missing, ["HC_PUBLICATION"]);
+  dropLog = false;
+  statuses.delete(workflow);
+  const info = endpoints[workflow] as { state: string };
+  info.state = "disabled_manually";
+  await tick({ ...wait, HC_SCHEDULE: "/fail" });
+  info.state = "active";
+  statuses.set(workflow, 403);
+  statuses.delete(listing);
+  for (const run of [delivery(4, 100, true), { ...delivery(5, 1, true), conclusion: "failure" }]) {
+    runs.workflow_runs = [run];
+    runs.total_count = 1;
+    await tick({ HC_PUBLICATION: "/log", HC_SCHEDULE: "/fail", HC_HOURLY: "/fail" });
+  }
+  statuses.set(listing, 403);
+  await tick(wait);
+  statuses.clear();
+  runs.workflow_runs = [delivery(6, 1, true)];
+  await tick({});
+});
+
 test("workerd reports missing checks, pending work, independent service failure and recovery", { timeout: 60_000 }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "sbl-observer-"));
   let mf: Miniflare | undefined;
@@ -181,6 +263,7 @@ test("workerd reports missing checks, pending work, independent service failure 
       "node_modules/wrangler/bin/wrangler.js", "deploy", "--config", configPath, "--dry-run", "--outdir", dir
     ], { env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", WRANGLER_LOG_PATH: dir }, stdio: "pipe" });
     const { endpoints, health, runs, delivery } = fixture();
+    let githubDenied = false;
     const reads: string[] = [];
     const pings = new Map<string, string>();
     const headers: Headers[] = [];
@@ -193,6 +276,9 @@ test("workerd reports missing checks, pending work, independent service failure 
           const name = request.url.replace(/\?monitor=independent-\d+$/, "");
           reads.push(name);
           headers.push(new Headers(Object.fromEntries(request.headers)));
+          if (githubDenied && name.startsWith("https://api.github.com/")) {
+            return new WorkerResponse(marker, { status: 403 });
+          }
           return new WorkerResponse(JSON.stringify(endpoints[name]));
         }
         pings.set(request.method + " " + request.url, await request.text());
@@ -224,6 +310,13 @@ test("workerd reports missing checks, pending work, independent service failure 
     Object.assign(runs.workflow_runs[0], { conclusion: null, status: "in_progress" });
     await tick({ HC_SCHEDULE: "/log", HC_HOURLY: "/log" });
     runs.workflow_runs[0] = delivery(4, 1, true);
+    await tick({});
+    githubDenied = true;
+    await tick({ HC_PUBLICATION: "/log", HC_SCHEDULE: "/log", HC_HOURLY: "/log" });
+    health.scansAvailable = false;
+    await tick({ HC_SERVICE: "/fail", HC_PUBLICATION: "/log", HC_SCHEDULE: "/log", HC_HOURLY: "/log" });
+    githubDenied = false;
+    health.scansAvailable = true;
     await tick({});
     health.checks.v3ReportStore.maxAgeDays = 1;
     await tick({ HC_SERVICE: "/fail" });

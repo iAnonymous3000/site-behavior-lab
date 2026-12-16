@@ -48,13 +48,34 @@ async function ping(fetcher, id, suffix, body) {
   }
 }
 
+// A refused GitHub read says nothing about site availability. Let the next
+// quarter-hour observation resolve it within the receiver's 20-minute grace.
+// Never extend grace by sending a success for an unverified observation.
+function githubDenied(check) {
+  return check?.status === "unverified" && check.reason === "http-error" &&
+    (check.httpStatus === 403 || check.httpStatus === 429);
+}
+
+function waitForNextObservation(name, checks) {
+  const check = checks[name];
+  if (check?.status === "pending") return true;
+  if (name === "deployment") {
+    // Only the GitHub revision may be missing. An actual mismatch or a
+    // missing site receipt must still alert, even during a GitHub denial.
+    return check?.status === "unverified" && check.reason === "missing-revision" &&
+      githubDenied(checks.production) && Boolean(checks.pages?.commit) &&
+      checks.pages.commit === checks.scanner?.commit;
+  }
+  return ["production", "workflow", "scheduled", "hourly"].includes(name) && githubDenied(check);
+}
+
 function summarize(names, checks) {
   const issues = {};
   let failed = false;
   for (const name of names) {
     const check = checks[name];
     if (check?.status === "ok") continue;
-    if (check?.status !== "pending") failed = true;
+    if (!waitForNextObservation(name, checks)) failed = true;
     // A failed snapshot can leave the publication-dependent checks absent.
     // Send only classifications produced by the checker and bounded timings.
     issues[name] = check
@@ -62,8 +83,8 @@ function summarize(names, checks) {
           httpStatus: check.httpStatus, createdAt: check.createdAt, maxAgeMinutes: check.maxAgeMinutes }
       : { status: "unverified", reason: "missing-evidence" };
   }
-  // An in-progress Actions run supplies no final outcome. A log ping neither
-  // closes an incident nor resets the receiver's missing-success timer.
+  // A failure takes precedence over pending work and isolated GitHub denials.
+  // A log ping neither closes an incident nor resets the missing-success timer.
   return { issues, suffix: failed ? "/fail" : Object.keys(issues).length ? "/log" : "" };
 }
 
