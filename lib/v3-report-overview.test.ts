@@ -186,3 +186,37 @@ test("filtered request rows can be restored without resetting the visit", () => 
   assert.equal(finding(before), finding(after));
   view.unmount();
 });
+
+test("request search follows redacted redirects even when the final URL is first-party", () => {
+  const [doc] = makeSyntheticArmV3().network;
+  const leadArm = makeSyntheticArmV3({ network: [
+    { ...doc, redirectChain: ["https://shop.example/welcome"] },
+    { ...doc, id: 2, resourceType: "fetch", url: "https://shop.example/receipt",
+      redirectChain: ["https://relay.example/Start?key=private-query", "https://partner.example/Next#private-fragment"] }
+  ] });
+  const report = makeSyntheticReportV3({ leadArm });
+  const original = JSON.stringify(report);
+  const view = mountWithHooksV3(component, "ReportViewV3", { report, localOnly: true });
+  const initial = view.render();
+  assert.match(initial, /1 of 2 recorded rows match/);
+  assert.doesNotMatch(initial, /No third-party HTTP requests recorded|private-query|private-fragment|shop\.example\/welcome/);
+  const search = (value: string) => {
+    const input = view.findElement((type, props) => type === "input" && typeof props.value === "string");
+    (input.onChange as (event: unknown) => void)({ target: { value } });
+    return view.render();
+  };
+  for (const query of ["RELAY.EXAMPLE", "/nExT", "/receipt"]) {
+    const html = search(query);
+    assert.match(html, /1 of 2 recorded rows match/);
+    assert.match(html, /relay\.example\/Start[\s\S]*partner\.example\/Next/);
+    assert.ok(html.includes("https://shop.example/receipt"));
+    assert.doesNotMatch(html, /private-query|private-fragment/);
+  }
+  assert.match(search("private-query"), /0 of 2 recorded rows match/);
+  assert.match(search("welcome"), /0 of 2 recorded rows match/);
+  const reset = view.findElement((type, props) => type === "button" && props.children === "Show all requests");
+  (reset.onClick as (event: unknown) => void)({ currentTarget: { closest: () => null } });
+  assert.match(view.render(), /shop\.example\/welcome/);
+  assert.equal(JSON.stringify(report), original);
+  view.unmount();
+});

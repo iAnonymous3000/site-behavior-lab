@@ -25,6 +25,7 @@ import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits
 import { planV3ReportDownload, toPublicScanReportV3 } from "@/lib/v3/public-report";
 import {
   buildReportHighlightsV3,
+  extractThirdPartyRedirectHopsV3,
   formatArmProbeCountV3,
   formatCountWithCoverageV3,
   isPartialNetworkCoverageV3,
@@ -199,13 +200,10 @@ export function ReportViewV3({
     notRunLabel: "Not tested",
     forceNotRun: activeArm.keystrokes.fieldsTyped === 0
   });
+  const siteDomain = inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: activeArm.finalUrl });
   const activeCnameCloaks = useMemo(
-    () =>
-      filterTrackingCnameCloaksV3(
-        activeArm.cnameCloaks,
-        inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: activeArm.finalUrl })
-      ),
-    [activeArm.cnameCloaks, activeArm.finalUrl, report.canonicalDomain]
+    () => filterTrackingCnameCloaksV3(activeArm.cnameCloaks, siteDomain),
+    [activeArm.cnameCloaks, siteDomain]
   );
   const cookiesCount = formatArmProbeCountV3(activeArm, "cookies", activeArm.cookies.length);
   const storageCount = formatArmProbeCountV3(activeArm, "storage", activeArm.storage.length);
@@ -228,10 +226,17 @@ export function ReportViewV3({
     return { total: entries.length, complete, partial, skipped, unavailable, entries };
   }, [activeArm]);
 
+  // Keep one row per request. Search only the redacted URLs shown to the reader,
+  // including when the report was opened from a local file.
+  const requestRows = useMemo(() => activeArm.network.map((req) => ({
+    req,
+    redirects: (req.redirectChain ?? []).map((url) => redactUrlV3(url)).filter(Boolean),
+    hasThirdPartyRedirect: extractThirdPartyRedirectHopsV3(req, siteDomain).length > 0
+  })), [activeArm.network, siteDomain]);
   const filteredRequests = useMemo(() => {
     const q = reqQuery.trim().toLowerCase();
-    return activeArm.network.filter((req) => {
-      if (reqOnly3p && !req.thirdParty) return false;
+    return requestRows.filter(({ req, redirects, hasThirdPartyRedirect }) => {
+      if (reqOnly3p && !req.thirdParty && !hasThirdPartyRedirect) return false;
       if (reqOnlyShields && !req.shields.matched) return false;
       if (reqPhase !== "all" && req.phase !== reqPhase) return false;
       if (reqInitiatorFilter && rootInitiatorDomainV3(req) !== reqInitiatorFilter) {
@@ -241,12 +246,13 @@ export function ReportViewV3({
       return (
         req.domain.toLowerCase().includes(q) ||
         req.url.toLowerCase().includes(q) ||
+        redirects.some((url) => url.toLowerCase().includes(q)) ||
         (req.entity?.entity.toLowerCase().includes(q) ?? false) ||
         (req.entity?.parentOrg.toLowerCase().includes(q) ?? false) ||
         (req.shields.rule?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [activeArm, reqQuery, reqOnly3p, reqOnlyShields, reqPhase, reqInitiatorFilter]);
+  }, [requestRows, reqQuery, reqOnly3p, reqOnlyShields, reqPhase, reqInitiatorFilter]);
 
   const PAGE_SIZE = 25;
   const totalPages = Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE));
@@ -811,9 +817,9 @@ export function ReportViewV3({
           <div className={styles.emptyState}>
             {!activeVisit.showCounts || activePartialNet
               ? "Third-party request data is unavailable or incomplete for this visit."
-              : // The tree skips first-party rows and Shields-blocked rows, which were never sent.
-                // WebSocket connections are recorded apart from HTTP requests and never enter it.
-                "No third-party HTTP requests recorded during this visit."}
+              : requestRows.some(({ req, hasThirdPartyRedirect }) => !req.fromServiceWorker && hasThirdPartyRedirect)
+                ? "The request log shows third-party redirects. No initiator details are available for them."
+                : "No third-party HTTP requests recorded during this visit."}
           </div>
         ) : (
           <div className={styles.causalityGrid} style={{ marginTop: 12 }}>
@@ -982,7 +988,7 @@ export function ReportViewV3({
             )}
             <div className={styles.formGrid} style={{ marginBottom: 12 }}>
               <label className={styles.fieldLabel}>
-                Search host, path, entity, or Shields rule
+                Search host, path, redirect, entity, or Shields rule
                 <input
                   className={styles.input}
                   value={reqQuery}
@@ -1065,7 +1071,7 @@ export function ReportViewV3({
                   </tr>
                 </thead>
                 <tbody>
-                  {pageRequests.map((req) => (
+                  {pageRequests.map(({ req, redirects }) => (
                     <tr key={req.id}>
                       <td className={styles.mono}>
                         {req.method} {req.status ?? "-"}
@@ -1074,6 +1080,14 @@ export function ReportViewV3({
                       <td className={styles.mono}>
                         <strong>{req.domain}</strong>
                         <div style={{ color: "var(--a-slate)" }}>{req.url}</div>
+                        {redirects.length > 0 && (
+                          <div className={reportStyles.redirects}>
+                            Redirected from
+                            <ol>
+                              {redirects.map((url, index) => <li key={index}>{url}</li>)}
+                            </ol>
+                          </div>
+                        )}
                       </td>
                       <td>
                         {req.entity ? (
