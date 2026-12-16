@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import * as adblock from "./adblock-engine";
 import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
 import { R2_LIST_MAX_HEAD_CANDIDATES } from "./report-store-r2";
 import { runtimeStatus } from "./runtime-status";
@@ -765,6 +766,17 @@ test("runtimeStatus treats explicit open access as intentional, not a degradatio
   // The "public visitors can start scans" notice is suppressed when open access
   // is explicit, so the public scanner reads as "Live", not "Limited".
   assert.deepEqual(status.warnings, []);
+});
+
+test("Shields availability follows the detailed engine used by v3 scans", async t => {
+  process.env[ALLOW_UNAUTHENTICATED_SCANS_ENV] = "1";
+  t.mock.method(adblock, "getDetailedAdblockEngine", async () => null);
+
+  const status = await runtimeStatus();
+  assert.equal(status.scansAvailable, true);
+  assert.equal(status.checks.adblock.active, false);
+  assert.equal(status.capabilities.shieldsComparison, false);
+  assert.equal(status.capabilities.gpcComparison, true);
 });
 
 test("runtimeStatus degrades when Brave adblock cannot load", async () => {

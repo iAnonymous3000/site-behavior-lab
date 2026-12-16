@@ -1,7 +1,7 @@
 import { accessSync, constants as fsConstants, existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { adblockEngineStatus, type AdblockEngineStatus } from "./adblock-engine";
+import { adblockEngineStatus, getDetailedAdblockEngine, type AdblockEngineStatus } from "./adblock-engine";
 import { recordedBuildCommit } from "./build-provenance";
 import { scanAccessTokenConfigured } from "./access-control";
 import { chromiumSandboxEnabled } from "./chromium-sandbox";
@@ -153,7 +153,8 @@ export type RuntimeStatus = {
 };
 
 export async function runtimeStatus(
-  getAdblockStatus: () => Promise<RuntimeStatusAdblockCheck> = adblockEngineStatus
+  // The v3 scanner uses the detailed engine. The basic engine can load independently.
+  getAdblockStatus: () => Promise<RuntimeStatusAdblockCheck> = () => adblockEngineStatus(getDetailedAdblockEngine)
 ): Promise<RuntimeStatus> {
   const adblock = await getAdblockStatus();
   const capability = producerCapability("node");

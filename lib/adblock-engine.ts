@@ -296,9 +296,9 @@ export function adblockListMeta(): AdblockListMeta | null {
   }
 }
 
-export async function adblockEngineStatus(): Promise<AdblockEngineStatus> {
+export async function adblockEngineStatus(getEngine = getAdblockEngine): Promise<AdblockEngineStatus> {
   const meta = adblockListMeta();
-  const engine = await getAdblockEngine();
+  const engine = await getEngine();
   if (engine) {
     return {
       active: true,

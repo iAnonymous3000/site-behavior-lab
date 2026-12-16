@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test, type TestContext } from "node:test";
+import { scanTokenCost } from "./edge-scan-gate";
 import type { CorpusOverviewStatsV3, IndexedReportRowV3 } from "./v3/schema";
 import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 import { mountWithHooksV3 } from "./v3-test-hooks";
@@ -236,6 +237,60 @@ test("the advanced scanner explains unlisted access and only states the live sca
     view.unmount();
   }
 });
+
+for (const scenario of ["available", "unavailable", "unavailable after selecting aggressive", "engine unavailable"] as const) {
+  test(`advanced scan choices and quota match Shields availability: ${scenario}`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const health = Promise.withResolvers<Response>();
+    const requests: { comparisons: string[] }[] = [];
+    globalThis.fetch = async (input, init) => {
+      if (String(input).endsWith("/api/health")) return health.promise;
+      if (init?.method === "POST") requests.push(JSON.parse(String(init.body)));
+      return Response.json({});
+    };
+    const view = mountSearch(null);
+    t.after(() => view.unmount());
+    const choice = (label: string) => {
+      const { children } = view.findElement((tag, props) =>
+        tag === "label" && Array.isArray(props.children) && props.children.includes(label));
+      assert.ok(Array.isArray(children));
+      return children[0].props as { checked: boolean; disabled: boolean; onChange(): void };
+    };
+    const standard = "Brave Shields rules (standard)";
+    const aggressive = "Brave Shields rules (aggressive)";
+    const available = scenario === "available";
+    view.render();
+    changeScanInput(view, "url", "example.org");
+    if (scenario === "unavailable after selecting aggressive") {
+      choice(standard).onChange();
+      view.render();
+      assert.equal(choice(aggressive).disabled, false);
+      choice(aggressive).onChange();
+      view.render();
+      assert.equal(choice(aggressive).checked, true);
+    }
+    // An unrelated degradation alone must leave the Shields choices intact.
+    health.resolve(Response.json({
+      ok: true, scansAvailable: true, status: "degraded",
+      ...(scenario === "engine unavailable"
+        ? { checks: { adblock: { engine: "unavailable" } } }
+        : { capabilities: { shieldsComparison: available, gpcComparison: true, consentComparison: true } })
+    }));
+    const ready = await view.waitFor(m => m.includes("Run v3 Scan"), "available scanner");
+    assert.equal(ready.includes("Brave Shields comparisons are currently unavailable"), !available);
+    assert.match(ready, available ? /2 of 2 selected/ : /1 of 2 selected/);
+    assert.equal(choice(standard).checked, available);
+    assert.equal(choice(standard).disabled, !available);
+    assert.equal(choice(aggressive).checked, false);
+    assert.equal(choice(aggressive).disabled, true);
+    assert.equal(choice("Global Privacy Control (GPC)").checked, true);
+    assert.equal(choice("Try to reject all cookies").disabled, available);
+    await submitScan(view);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].comparisons, available ? ["shields-standard", "gpc"] : ["gpc"]);
+    assert.equal(scanTokenCost(requests[0]), available ? 3 : 2);
+  });
+}
 
 test("form submission by keyboard respects health, operator access and an in-flight scan", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

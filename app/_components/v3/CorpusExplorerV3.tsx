@@ -60,7 +60,7 @@ export function CorpusExplorerV3({
   const [scanUrl, setScanUrl] = useState("");
   const [device, setDevice] = useState<ScanDeviceV3>("desktop");
   const [region, setRegion] = useState<ScanRegionIdV3>("auto");
-  const [comparisons, setComparisons] = useState<ComparisonAxisV3[]>(["shields-standard", "gpc"]);
+  const [selectedComparisons, setSelectedComparisons] = useState<ComparisonAxisV3[]>(["shields-standard", "gpc"]);
   const [scanning, setScanning] = useState(false);
   const submitting = useRef(false);
   const urlInput = useRef<HTMLInputElement>(null);
@@ -83,7 +83,10 @@ export function CorpusExplorerV3({
   }
 
   // Edge health, Cloudflare Turnstile & optional operator token state
-  const [health, setHealth] = useState<(V3ScannerHealthSummary & { maxAgeDays: number | null }) | null>(null);
+  const [health, setHealth] = useState<(V3ScannerHealthSummary & {
+    maxAgeDays: number | null;
+    shieldsUnavailable: boolean;
+  }) | null>(null);
   const [healthStatus, setHealthStatus] = useState<"loading" | "ready" | "error">("loading");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileError, setTurnstileError] = useState<string | null>(null);
@@ -102,7 +105,13 @@ export function CorpusExplorerV3({
   const turnstileSiteKeyConfigured = Boolean(LIVE_SCAN_TURNSTILE_SITE_KEY);
   const awaitingTurnstile = turnstileRequired && turnstileSiteKeyConfigured && !turnstileToken;
   const turnstileUnavailable = turnstileRequired && !turnstileSiteKeyConfigured;
-  const maxComparisons = v3MaxComparisons(health?.authenticated === true);
+  // A choice can be made while health is loading. Use the same eligible list
+  // for the checkboxes, the selection limit and the visits charged on submit.
+  const comparisonAvailable = (axis: ComparisonAxisV3) =>
+    !health?.shieldsUnavailable || (axis !== "shields-standard" && axis !== "shields-aggressive");
+  const availableCount = comparisonChoices.filter(([axis]) => comparisonAvailable(axis)).length;
+  const maxComparisons = Math.min(v3MaxComparisons(health?.authenticated === true), availableCount);
+  const comparisons = selectedComparisons.filter(comparisonAvailable).slice(0, maxComparisons);
   const needsAccessToken = Boolean(health?.authenticated && !accessToken.trim());
   const scanBlocked = scanning || healthStatus !== "ready" || !health?.scansAvailable ||
     awaitingTurnstile || turnstileUnavailable || needsAccessToken;
@@ -128,9 +137,13 @@ export function CorpusExplorerV3({
         setHealthStatus("error");
         return;
       }
-      const next = parseV3ScannerHealth(data);
-      setHealth({ ...next, maxAgeDays: shareReportMaxAgeDays(data) });
-      setComparisons((prev) => prev.slice(0, v3MaxComparisons(next.authenticated)));
+      const adblock = data.checks?.adblock;
+      setHealth({
+        ...parseV3ScannerHealth(data),
+        maxAgeDays: shareReportMaxAgeDays(data),
+        shieldsUnavailable: data.capabilities?.shieldsComparison === false ||
+          adblock?.active === false || adblock?.engine === "unavailable"
+      });
       setHealthStatus("ready");
     } catch {
       if (!signal?.aborted) setHealthStatus("error");
@@ -145,10 +158,12 @@ export function CorpusExplorerV3({
   }, [loadHealth]);
 
   function toggleComparison(axis: ComparisonAxisV3) {
-    setComparisons((prev) => {
-      if (prev.includes(axis)) return prev.filter((a) => a !== axis);
-      if (prev.length >= maxComparisons) return prev;
-      return [...prev, axis];
+    if (!comparisonAvailable(axis)) return;
+    setSelectedComparisons((prev) => {
+      const current = prev.filter(comparisonAvailable);
+      if (current.includes(axis)) return current.filter((a) => a !== axis);
+      if (current.length >= maxComparisons) return current;
+      return [...current, axis];
     });
   }
 
@@ -180,7 +195,7 @@ export function CorpusExplorerV3({
             url: prepared.url,
             device,
             region,
-            comparisons: comparisons.slice(0, maxComparisons),
+            comparisons,
             turnstileToken: activeTurnstileToken
           })
         )
@@ -291,12 +306,13 @@ export function CorpusExplorerV3({
               <legend>Compare with the first visit</legend>
               <p id="scan-choices" className={formStyles.hint} aria-live="polite">
                 Each choice adds a separate visit. {comparisons.length} of {maxComparisons} selected.
-                {comparisons.length >= maxComparisons && maxComparisons < comparisonChoices.length && " Clear a choice to try another."}
+                {comparisons.length >= maxComparisons && maxComparisons < availableCount && " Clear a choice to try another."}
+                {health?.shieldsUnavailable && " Brave Shields comparisons are currently unavailable."}
               </p>
               <div className={styles.checkboxRow}>
                 {comparisonChoices.map(([axis, label]) => {
                   const checked = comparisons.includes(axis);
-                  const disabled = !checked && comparisons.length >= maxComparisons;
+                  const disabled = !comparisonAvailable(axis) || (!checked && comparisons.length >= maxComparisons);
                   return (
                     <label key={axis} className={styles.checkboxLabel}>
                       <input
