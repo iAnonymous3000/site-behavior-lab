@@ -88,7 +88,6 @@ function PublishedCoverage() {
       <nav className="method-links" aria-label="Validation sources">
         <a href={`${sitePagesBasePath()}/v3/manifest.json`}>Sample manifest</a>
         <a href="#detector-calibration">Accuracy study requirements</a>
-        <a href="#guide">Back to guide</a>
       </nav>
     </>
   );
