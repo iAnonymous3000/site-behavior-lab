@@ -352,6 +352,7 @@ export class CdpSessionCollectorV3 {
       incompleteBeaconPayload: this.hasIncompleteBeaconPayload(),
       websockets: this.buildWebSockets(),
       omittedWs: this.getOmittedWebSocketCount(),
+      omittedSocketTraffic: this.network.hasOmittedSocketTraffic(),
       serviceWorkers: this.buildServiceWorkers(),
       dedicatedWorkersObserved: this.getObservedDedicatedWorkerCount(),
       sharedWorkersObserved: this.getObservedSharedWorkerCount(),

@@ -211,6 +211,7 @@ export class CdpNetworkV3 {
   private nextWsSeq = 1;
   private omittedRequests = 0;
   private omittedWebSockets = 0;
+  private omittedSocketTraffic = false;
   private omittedActiveInputWsFrames = 0;
   private omittedUntrackedActiveInputWsFrames = 0;
   private omittedRedirectKeystrokeHops = 0;
@@ -334,6 +335,10 @@ export class CdpNetworkV3 {
 
   getOmittedWebSocketCount(): number {
     return this.omittedWebSockets;
+  }
+
+  hasOmittedSocketTraffic(): boolean {
+    return this.omittedSocketTraffic;
   }
 
   getOmittedActiveInputWsFrameCount(): number {
@@ -845,10 +850,11 @@ export class CdpNetworkV3 {
     const ws = this.websocketsById.get(id);
     const resp = params.response as Record<string, unknown> | undefined;
     if (!ws) {
-      // After the connection cap, count outgoing frames without retaining
-      // extra IDs or bodies. A missing payload cannot establish an empty send.
-      if (id && this.omittedWebSockets > 0 && dir === "sent" &&
-          this.phase() === "active-input" && resp?.payloadData !== "") {
+      if (!id || this.omittedWebSockets === 0) return;
+      // Either direction proves activity, but the omitted host is unknown.
+      // For typing, a missing payload cannot establish an empty send.
+      this.omittedSocketTraffic = true;
+      if (dir === "sent" && this.phase() === "active-input" && resp?.payloadData !== "") {
         this.omittedUntrackedActiveInputWsFrames += 1;
       }
       return;

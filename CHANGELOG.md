@@ -66,6 +66,17 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.11.0` reads Mixpanel form fields in any order and checks
+  tracking aliases seen only in WebSocket traffic. Incomplete beacon
+  decoding no longer supports a clean contact-data check or a claim that
+  a contact field is new. Comparisons across scanner versions are withheld.
+- The visit timeline and request initiators now count tracking redirects
+  consistently with the summary. PDF service totals and table counts
+  show lower bounds when the visit captured only part of the traffic.
+- Report verification checks tracking, alias and analytics endpoint totals
+  from `sbl-v3.4.0` onward. From `sbl-v3.6.0`, it also checks consent
+  judgments against recorded signals and requires a tested field for a
+  complete typing result.
 - Scanner `sbl-v3.10.0` marks typing checks partial when a capture limit
   prevents confirming a Base64 message, a send falls beyond the WebSocket
   connection limit or an incomplete payload coincides with an unresolved

@@ -19,8 +19,9 @@ import {
   buildPhaseTimelineV3
 } from "@/lib/v3/dev-mode";
 import { armCountDisplayV3, countProbeStatusV3 } from "@/lib/v3/count-format";
+import { normalizeFirstPartyRegV3 } from "@/lib/v3/entity-evidence";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
-import { planV3ReportDownload, toPublicScanReportV3 } from "@/lib/v3/public-report";
+import { planV3ReportDownload, reportSiteDomainV3, toPublicScanReportV3 } from "@/lib/v3/public-report";
 import {
   buildReportHighlightsV3,
   extractThirdPartyRedirectHopsV3,
@@ -37,7 +38,6 @@ import {
   formatProbeNameV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
-  inferFirstPartySiteDomainV3,
   isElevatedFingerprintDetectionV3,
   isPreV36ScannerVersionV3,
   isTypingTestWithheldV3,
@@ -181,10 +181,11 @@ export function ReportViewV3({
   const leadNetwork = armCountDisplayV3(report.leadArm, "network");
   const leadCookies = armCountDisplayV3(report.leadArm, "cookies");
 
-  const phaseTimeline = useMemo(() => buildPhaseTimelineV3(activeArm), [activeArm]);
+  const siteDomain = reportSiteDomainV3(report, activeArm);
+  const phaseTimeline = useMemo(() => buildPhaseTimelineV3(activeArm, siteDomain), [activeArm, siteDomain]);
   const causalityRoots = useMemo(
-    () => activeVisit.showCounts ? buildInitiatorCausalityTreeV3(activeArm) : [],
-    [activeArm, activeVisit.showCounts]
+    () => activeVisit.showCounts ? buildInitiatorCausalityTreeV3(activeArm, siteDomain) : [],
+    [activeArm, activeVisit.showCounts, siteDomain]
   );
   const selectedInitiator = causalityRoots.find((root) => root.rootId === reqInitiatorFilter);
   const devRules = useMemo(() => buildDeveloperRuleBreakdownV3(activeArm), [activeArm]);
@@ -197,7 +198,6 @@ export function ReportViewV3({
     notRunLabel: "Not tested",
     forceNotRun: activeArm.keystrokes.fieldsTyped === 0
   });
-  const siteDomain = inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: activeArm.finalUrl });
   const activeCnameCloaks = useMemo(
     () => filterTrackingCnameCloaksV3(activeArm.cnameCloaks, siteDomain),
     [activeArm.cnameCloaks, siteDomain]
@@ -225,11 +225,14 @@ export function ReportViewV3({
 
   // Keep one row per request. Search only the redacted URLs shown to the reader,
   // including when the report was opened from a local file.
-  const requestRows = useMemo(() => activeArm.network.map((req) => ({
-    req,
-    redirects: (req.redirectChain ?? []).map((url) => redactUrlV3(url)).filter(Boolean),
-    hasThirdPartyRedirect: extractThirdPartyRedirectHopsV3(req, siteDomain).length > 0
-  })), [activeArm.network, siteDomain]);
+  const requestRows = useMemo(() => {
+    const site = normalizeFirstPartyRegV3(siteDomain, activeArm.network);
+    return activeArm.network.map((req) => ({
+      req,
+      redirects: (req.redirectChain ?? []).map((url) => redactUrlV3(url)).filter(Boolean),
+      hasThirdPartyRedirect: extractThirdPartyRedirectHopsV3(req, site).length > 0
+    }));
+  }, [activeArm.network, siteDomain]);
   const filteredRequests = useMemo(() => {
     const q = reqQuery.trim().toLowerCase();
     // Start with the exact rows counted on the card, then apply the table filters.
@@ -796,9 +799,7 @@ export function ReportViewV3({
           <div className={styles.emptyState}>
             {!activeVisit.showCounts || network.partial
               ? "Third-party request data is unavailable or incomplete for this visit."
-              : requestRows.some(({ req, hasThirdPartyRedirect }) => !req.fromServiceWorker && hasThirdPartyRedirect)
-                ? "The request log shows third-party redirects. No initiator details are available for them."
-                : "No third-party HTTP requests recorded during this visit."}
+              : "No third-party HTTP requests recorded during this visit."}
           </div>
         ) : (
           <div className={styles.causalityGrid} style={{ marginTop: 12 }}>
@@ -1478,7 +1479,7 @@ export function ReportViewV3({
                         <td>
                           {c.entity.entity} ({c.entity.parentOrg})
                         </td>
-                        <td className={styles.num}>{c.requestCount}</td>
+                        <td className={styles.num}>{c.requestCount === 0 ? "WebSocket only" : c.requestCount}</td>
                       </tr>
                     ))}
                   </tbody>

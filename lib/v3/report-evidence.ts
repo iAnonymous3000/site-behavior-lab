@@ -15,6 +15,9 @@ export function describeConsentEvidenceV3(consent: ConsentSummaryV3): string {
     return "The result of the consent check is withheld for this scanner version.";
   }
   if (!interaction.clicked) return `The scanner recorded no activation of the ${control} control.`;
+  if (!interaction.attempted || !(interaction.layer === 1 || (interaction.layer === 2 && mode === "reject-all"))) {
+    return `The recorded details cannot confirm whether the scanner activated the ${control} control.`;
+  }
   const activated = `The scanner activated the ${control} control.`;
   if (isConsentClickTimeUnavailableV3(consent)) {
     return `${activated} The choice could not be verified because the click time could not be read.`;
@@ -22,12 +25,12 @@ export function describeConsentEvidenceV3(consent: ConsentSummaryV3): string {
   if (verification.reason === "recorded-by-older-scanner") {
     return `${activated} Consent verification is withheld for this scanner version.`;
   }
-  if (interaction.attempted && typeof interaction.clickedAtMs === "number" &&
-      checkedConsentSignalsV3(mode, verification, interaction.clickedAtMs)) {
-    return `${activated} The observed signals matched the choice. Whether the site registered it is unknown.`;
-  }
-  if (verification.consistency === "contradicted") {
-    return `${activated} The scanner flagged a conflict between the choice and the observed signals.`;
+  const verdict = verification.consistency;
+  if ((verdict === "verified" || verdict === "contradicted") && typeof interaction.clickedAtMs === "number" &&
+      checkedConsentSignalsV3(mode, verification, interaction.clickedAtMs, verdict)) {
+    return verdict === "verified"
+      ? `${activated} The observed signals matched the choice. Whether the site registered it is unknown.`
+      : `${activated} The scanner flagged a conflict between the choice and the observed signals.`;
   }
   return `${activated} The scanner could not establish whether the site registered the choice.`;
 }

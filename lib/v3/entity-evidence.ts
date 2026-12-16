@@ -1,6 +1,6 @@
 /** Shared service contacts for the scanner, verifier, public report and index. */
 import { partyKey } from "../domain-utils";
-import { cnameHostsForRequestV3 } from "./cname-hosts";
+import { cnameHostsForRequestV3, cnameHostsForWebSocketsV3 } from "./cname-hosts";
 import {
   attributeDomainV3,
   GLOBAL_ENTITY_CATALOG_V3_STATS,
@@ -12,6 +12,7 @@ import {
   filterTrackingCnameCloaksV3,
   isPreV34ScannerVersionV3,
   isPreV37ScannerVersionV3,
+  isPreV311ScannerVersionV3,
   isTrackingCnameCloakV3,
   SERVICE_CATEGORIES_V3,
   type CnameCloakV3,
@@ -276,7 +277,12 @@ function hostKey(host: string) {
   return host.trim().toLowerCase().replace(/^\.+|\.+$/g, "");
 }
 
-function attributionIssue(arm: ScanArmV3, matchingCatalog: boolean, firstParty: string): string | null {
+function attributionIssue(
+  arm: ScanArmV3,
+  matchingCatalog: boolean,
+  firstParty: string,
+  allowSocketAliases: boolean
+): string | null {
   for (const [i, req] of arm.network.entries()) {
     const field = `network[${i}].entity`;
     if (req.entity != null && !validIdentity(req.entity)) return field;
@@ -293,11 +299,17 @@ function attributionIssue(arm: ScanArmV3, matchingCatalog: boolean, firstParty: 
     if (!sameIdentity(req.entity, expected)) return field;
   }
   const hosts = new Set<string>();
+  let socketHosts: Set<string> | undefined;
   for (const [i, cloak] of arm.cnameCloaks.entries()) {
     const field = `cnameCloaks[${i}]`;
-    if (!Number.isSafeInteger(cloak.requestCount) || cloak.requestCount < 1) return field + ".requestCount";
+    if (!Number.isSafeInteger(cloak.requestCount) || cloak.requestCount < 0) return field + ".requestCount";
     if (!validIdentity(cloak.entity)) return field + ".entity";
     const host = hostKey(cloak.host);
+    if (cloak.requestCount === 0) {
+      if (!allowSocketAliases) return field + ".requestCount";
+      socketHosts ??= cnameHostsForWebSocketsV3(arm.websockets, firstParty);
+      if (!socketHosts.has(host)) return field + ".requestCount";
+    }
     const target = hostKey(cloak.targetDomain);
     if (hosts.has(host) || !isTrackingCnameCloakV3(cloak, firstParty)) return field + ".host";
     hosts.add(host);
@@ -345,7 +357,9 @@ function serviceSummaryIssue(
     const recorded = byName.get(item.entity);
     if (!validService(item) || seen.has(item.entity)) return field;
     seen.add(item.entity);
-    if (!Number.isSafeInteger(item.requests) || item.requests < 1 || item.requests > maxRequests ||
+    // Only an independently verified socket-only service can have zero HTTP requests.
+    const minimumRequests = recorded?.requests === 0 ? 0 : 1;
+    if (!Number.isSafeInteger(item.requests) || item.requests < minimumRequests || item.requests > maxRequests ||
         !Number.isSafeInteger(item.domains) || item.domains < 1 ||
         (i && item.requests > top[i - 1].requests)) return field;
     // Entries tied on request count can sort differently across locales,
@@ -404,7 +418,8 @@ export function indexedServiceRowsV3(report: ScanReportV3): ArmEntityWithOwnersh
 export function serviceEvidenceIssueV3(report: ScanReportV3, arm: ScanArmV3): string | null {
   const matchingCatalog = report.provenance.engineVersions.entityCatalogDigest === GLOBAL_ENTITY_CATALOG_V3_STATS.digest;
   const firstPartyDomain = visitFirstPartyV3(arm, report.canonicalDomain);
-  const invalid = attributionIssue(arm, matchingCatalog, firstPartyDomain);
+  const invalid = attributionIssue(arm, matchingCatalog, firstPartyDomain,
+    !isPreV311ScannerVersionV3(report.provenance.scannerVersion));
   if (invalid) return invalid;
   const unclassifiedRedirects = matchingCatalog ? undefined : { hosts: new Set<string>(), requests: new Set<number>() };
   const legacy = isPreV37ScannerVersionV3(report.provenance.scannerVersion);

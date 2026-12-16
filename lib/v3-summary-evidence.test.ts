@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { evaluateFailOnRulesV3, verifyReportV3Json } from "./v3/cli/formatters";
+import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
+import { buildArmSummaryV3 } from "./v3/scanner/summary";
 import { redactScanReportV3, reportV3Digest } from "./v3/redaction";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { SCANNER_V3_VERSION } from "./v3/scanner/version";
@@ -41,7 +43,8 @@ test("each modern visit must support its own counts, even without a comparison r
     "totalRequests", "thirdPartyRequests", "thirdPartyDomains", "shieldsMatchedRequests",
     "shieldsBlockedStandard", "shieldsBlockedAggressive", "cookiesTotal", "thirdPartyCookies",
     "longLivedCookies", "partitionedCookies", "storageKeysTotal", "websocketsTotal",
-    "serviceWorkersTotal", "beaconPlatforms", "fingerprintKindsCount", "keystrokeLeaksCount"
+    "serviceWorkersTotal", "beaconPlatforms", "fingerprintKindsCount", "keystrokeLeaksCount",
+    "trackingRequests", "cnameCloaksCount", "serverSideTaggingEndpoints"
   ] as const) {
     const copy = structuredClone(report);
     copy.comparisonArms[0].summary[field]++;
@@ -67,6 +70,22 @@ test("a comparison landing on another site uses that visit's first party for red
   assert.ok(errors.some(issue => issue.startsWith("comparisonArms[0].summary.thirdPartyDomains")));
 });
 
+test("only a different historical catalog can leave tracking attribution for a redirect unresolved", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  arm.network[0].redirectChain = ["https://www.google-analytics.com/", "https://criteo.com/"];
+  arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
+  assert.equal(arm.summary.trackingRequests, 2);
+  const trackingIssues = () => validateReportEvidenceV3(report).filter(issue => issue.includes("trackingRequests"));
+  for (const count of [0, 1, 2, 3]) {
+    arm.summary.trackingRequests = count;
+    report.provenance.engineVersions.entityCatalogDigest = "older-catalog";
+    assert.equal(trackingIssues().length, count === 1 || count === 2 ? 0 : 1);
+    report.provenance.engineVersions.entityCatalogDigest = GLOBAL_ENTITY_CATALOG_V3_STATS.digest;
+    assert.equal(trackingIssues().length, count === 2 ? 0 : 1);
+  }
+});
+
 test("persistence and readback reject a contradictory modern report without rewriting it", async () => {
   const report = makeSyntheticReportV3();
   report.leadArm.summary.totalRequests++;
@@ -83,9 +102,9 @@ test("persistence and readback reject a contradictory modern report without rewr
   assert.equal(JSON.stringify(report), original);
 });
 
-for (const previous of ["sbl-v3.6.0", "sbl-v3.7.0", "sbl-v3.8.0", "sbl-v3.9.0"]) {
+for (const previous of ["sbl-v3.6.0", "sbl-v3.7.0", "sbl-v3.8.0", "sbl-v3.9.0", "sbl-v3.10.0"]) {
   test(`a change in measurement rules cannot establish a site regression against ${previous}`, () => {
-    assert.equal(SCANNER_V3_VERSION, "sbl-v3.10.0");
+    assert.equal(SCANNER_V3_VERSION, "sbl-v3.11.0");
     const older = makeSyntheticReportV3();
     older.provenance.scannerVersion = previous;
     const current = makeSyntheticReportV3({ reportId: "20261216-1122334455667788" });

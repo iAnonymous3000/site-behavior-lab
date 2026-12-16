@@ -8,12 +8,13 @@
  */
 
 import dns from "node:dns/promises";
-import { cnameHostsForRequestV3 } from "../cname-hosts";
+import { cnameHostsForRequestV3, cnameHostsForWebSocketsV3 } from "../cname-hosts";
 import { attributeDomainV3 } from "../entity-catalog";
 import {
   isTrackingCnameCloakV3,
   type CnameCloakV3,
-  type NetworkRequestV3
+  type NetworkRequestV3,
+  type WebSocketRecordV3
 } from "../schema";
 
 export type CnameChainResultV3 = {
@@ -24,6 +25,7 @@ export type CnameChainResultV3 = {
 export type CnameResolverFnV3 = (hostname: string) => Promise<CnameChainResultV3>;
 
 export type CnameProbeOptionsV3 = {
+  websockets?: readonly WebSocketRecordV3[];
   maxHosts?: number;
   concurrency?: number;
   maxHops?: number;
@@ -101,6 +103,12 @@ export async function runCnameProbeV3(
     for (const host of cnameHostsForRequestV3(req, firstPartyReg, options.registrableDomain)) {
       requestCounts.set(host, (requestCounts.get(host) ?? 0) + 1);
     }
+  }
+
+  // Socket-only aliases share the same DNS limits and follow HTTP candidates.
+  // Neither the connection nor its frames add to the HTTP request count.
+  for (const host of cnameHostsForWebSocketsV3(options.websockets ?? [], firstPartyReg, options.registrableDomain)) {
+    if (!requestCounts.has(host)) requestCounts.set(host, 0);
   }
 
   // Prioritize subdomains by request count descending so the busiest endpoints are always checked.

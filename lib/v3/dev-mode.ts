@@ -4,8 +4,14 @@
  * Vendor Catalog / Impact Simulator.
  */
 
-import { GLOBAL_ENTITY_CATALOG_V3, GLOBAL_ENTITY_CATALOG_V3_STATS } from "./entity-catalog";
-import { isThirdPartyTrackingRequestV3 } from "./scanner/summary";
+import {
+  attributeDomainV3,
+  GLOBAL_ENTITY_CATALOG_V3,
+  GLOBAL_ENTITY_CATALOG_V3_STATS,
+  isTrackingCategoryV3
+} from "./entity-catalog";
+import { normalizeFirstPartyRegV3, visitFirstPartyV3 } from "./entity-evidence";
+import { contactedRequestV3, isFinalHopTrackingV3, isThirdPartyTrackingRequestV3 } from "./summary-evidence";
 import {
   isAdblockListsUnavailableV3,
   type EntityRegionV3,
@@ -122,7 +128,11 @@ export function rootInitiatorDomainV3(req: NetworkRequestV3): string {
  * parser initiator (or explicit unknown-initiator bucket when Chromium reported
  * no source domain or stack) so the Causality Graph and request filters agree.
  */
-export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNodeV3[] {
+export function buildInitiatorCausalityTreeV3(
+  arm: ScanArmV3,
+  firstPartyDomain: string | null = visitFirstPartyV3(arm, "")
+): CausalityRootNodeV3[] {
+  const site = normalizeFirstPartyRegV3(firstPartyDomain, arm.network);
   const adblockUnavailable = isAdblockListsUnavailableV3(arm);
   const byRoot = new Map<
     string,
@@ -143,8 +153,8 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
           entity: string;
           parentOrg: string;
           category: ServiceCategoryV3;
-          requests: number;
-          trackingRequests: number;
+          requests: Set<number>;
+          trackingRequests: Set<number>;
           domains: Set<string>;
         }
       >;
@@ -156,13 +166,14 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
   // the page's full host.
   const firstPartyReg =
     arm.network.find((r) => !r.thirdParty && r.registrableDomain)?.registrableDomain.toLowerCase() ?? "";
-  let firstPartyDomain = "";
+  let pageHost = "";
   try {
-    firstPartyDomain = new URL(arm.finalUrl).hostname.toLowerCase();
+    pageHost = new URL(arm.finalUrl).hostname.toLowerCase();
   } catch {}
 
   for (const [index, req] of arm.network.entries()) {
-    if (!req.thirdParty || req.shields.blocked) continue;
+    const contact = contactedRequestV3(req, site);
+    if (!contact?.thirdParty) continue;
 
     // Pick the outermost/first-party frame if present in the call stack, else top scriptUrl
     const init = req.initiator;
@@ -183,10 +194,10 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
       (attribution === "source" &&
         (firstPartyReg.length > 0
           ? scriptDomain === firstPartyReg || scriptDomain.endsWith(`.${firstPartyReg}`)
-          : firstPartyDomain.length > 0 &&
-            (scriptDomain === firstPartyDomain ||
-              firstPartyDomain.endsWith(`.${scriptDomain}`) ||
-              scriptDomain.endsWith(`.${firstPartyDomain}`))));
+          : pageHost.length > 0 &&
+            (scriptDomain === pageHost ||
+              pageHost.endsWith(`.${scriptDomain}`) ||
+              scriptDomain.endsWith(`.${pageHost}`))));
 
     // Scripts under the same build directory can share a long path prefix.
     // Only shorten the display label, never the grouping key.
@@ -224,29 +235,37 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
     }
 
     root.requestIndexes.push(index);
-    const isTracking = !adblockUnavailable && isThirdPartyTrackingRequestV3(req);
-    if (isTracking) root.trackingRequests += 1;
-    if (!adblockUnavailable && req.shields.matched) root.shieldsMatchedRequests += 1;
+    if (!adblockUnavailable && isThirdPartyTrackingRequestV3(req, site)) root.trackingRequests += 1;
+    if (contact.finalThirdPartyContact && !adblockUnavailable && req.shields.matched) root.shieldsMatchedRequests += 1;
 
-    const entityName = req.entity?.entity ?? req.registrableDomain;
-    const parentOrg = req.entity?.parentOrg ?? "Independent / Unattributed";
-    const category: ServiceCategoryV3 = req.entity?.category ?? "other";
-
-    let ent = root.entityMap.get(entityName);
-    if (!ent) {
-      ent = {
-        entity: entityName,
-        parentOrg,
-        category,
-        requests: 0,
-        trackingRequests: 0,
-        domains: new Set()
-      };
-      root.entityMap.set(entityName, ent);
+    // Count a row once per service, even when a redirect visits the same
+    // service twice. A tracking hop does not make the destination a tracker.
+    const entities = root.entityMap;
+    const addService = (host: string, domain: string, entity: NetworkRequestV3["entity"], tracking: boolean) => {
+      const name = entity?.entity ?? domain;
+      let service = entities.get(name);
+      if (!service) {
+        service = {
+          entity: name,
+          parentOrg: entity?.parentOrg ?? "Independent / Unattributed",
+          category: entity?.category ?? "other",
+          requests: new Set(),
+          trackingRequests: new Set(),
+          domains: new Set()
+        };
+        entities.set(name, service);
+      }
+      service.requests.add(index);
+      if (!adblockUnavailable && tracking) service.trackingRequests.add(index);
+      service.domains.add(host);
+    };
+    if (contact.finalThirdPartyContact) {
+      addService(req.domain, req.registrableDomain, req.entity, isFinalHopTrackingV3(req));
     }
-    ent.requests += 1;
-    if (isTracking) ent.trackingRequests += 1;
-    ent.domains.add(req.domain);
+    for (const hop of contact.redirectHops) {
+      const entity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain });
+      addService(hop.host, hop.registrableDomain, entity, Boolean(entity && isTrackingCategoryV3(entity.category)));
+    }
   }
 
   return [...byRoot.entries()]
@@ -256,8 +275,8 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
           entity: e.entity,
           parentOrg: e.parentOrg,
           category: e.category,
-          requests: e.requests,
-          trackingRequests: e.trackingRequests,
+          requests: e.requests.size,
+          trackingRequests: e.trackingRequests.size,
           domains: [...e.domains].sort()
         }))
         .sort((a, b) => b.requests - a.requests || a.entity.localeCompare(b.entity));
@@ -284,7 +303,11 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
 }
 
 /** Build phase-by-phase waterfall counts for the on-screen Phase Timeline visual. */
-export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
+export function buildPhaseTimelineV3(
+  arm: ScanArmV3,
+  firstPartyDomain: string | null = visitFirstPartyV3(arm, "")
+): PhaseWaterfallRowV3[] {
+  const site = normalizeFirstPartyRegV3(firstPartyDomain, arm.network);
   const adblockUnavailable = isAdblockListsUnavailableV3(arm);
   const reqByPhase = new Map<ScanPhaseName, NetworkRequestV3[]>();
   for (const req of arm.network) {
@@ -312,14 +335,13 @@ export function buildPhaseTimelineV3(arm: ScanArmV3): PhaseWaterfallRowV3[] {
     let trackingRequests = 0;
     let shieldsBlocked = 0;
     for (const r of reqs) {
-      if (r.shields.blocked) {
-        shieldsBlocked += 1;
-        continue;
-      }
+      if (!r.fromServiceWorker && r.shields.blocked) shieldsBlocked += 1;
+      const contact = contactedRequestV3(r, site);
+      if (!contact) continue;
       totalRequests += 1;
-      if (r.thirdParty) {
+      if (contact.thirdParty) {
         thirdPartyRequests += 1;
-        if (!adblockUnavailable && isThirdPartyTrackingRequestV3(r)) trackingRequests += 1;
+        if (!adblockUnavailable && isThirdPartyTrackingRequestV3(r, site)) trackingRequests += 1;
       }
     }
 

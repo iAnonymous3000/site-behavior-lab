@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildPhaseTimelineV3 } from "./v3/dev-mode";
+import { buildInitiatorCausalityTreeV3, buildPhaseTimelineV3 } from "./v3/dev-mode";
 import type { NetworkRequestV3, ScanArmV3 } from "./v3/schema";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { renderTsxComponent } from "./v3-test-render";
@@ -82,4 +82,42 @@ test("the phase waterfall draws each request in one segment and prints the same 
   // The printed numbers beside and on the bar.
   assert.match(row, /title="10 requests \(4 tracking\)"/);
   assert.match(row, />10 requests · 4 tracking</);
+});
+
+test("the waterfall and script cards count contacted redirects once and attribute tracking to the right service", () => {
+  const redirects = ["https://www.google-analytics.com/a", "https://region1.google-analytics.com/b"];
+  const returned = { ...FIRST_PARTY, initiator: TRACKING.initiator, redirectChain: redirects };
+  const blocked = {
+    ...TRACKING, ...NON_TRACKING_THIRD_PARTY,
+    domain: "blocked.example", registrableDomain: "blocked.example",
+    shields: { ...TRACKING.shields, blocked: true }
+  };
+  const arm = makeSyntheticArmV3({ network: [
+    request(FIRST_PARTY, 1),
+    request(returned, 2),
+    request(TRACKING, 3, { ...NON_TRACKING_THIRD_PARTY, redirectChain: redirects }),
+    request(blocked, 4, { redirectChain: redirects }),
+    request(blocked, 5),
+    request(returned, 6, { fromServiceWorker: true }),
+    request(blocked, 7, { redirectChain: ["https://cdn.shop.example/first"] }),
+    request(returned, 8, { redirectChain: ["https://relay.example/start"] })
+  ] });
+  const [phase] = buildPhaseTimelineV3(arm);
+  const [root] = buildInitiatorCausalityTreeV3(arm);
+  assert.equal(phase.totalRequests, 5);
+  assert.equal(phase.thirdPartyRequests, 4);
+  assert.equal(phase.trackingRequests, 3);
+  assert.equal(phase.shieldsBlocked, 3);
+  assert.deepEqual(root.requestIndexes, [1, 2, 3, 7]);
+  assert.equal(root.totalRequests, phase.thirdPartyRequests);
+  assert.equal(root.trackingRequests, phase.trackingRequests);
+  assert.deepEqual(root.entities.map(e => [e.entity, e.requests, e.trackingRequests]), [
+    ["Google Analytics", 3, 3], ["fonts.example", 1, 0], ["relay.example", 1, 0]
+  ]);
+  assert.deepEqual(root.entities[0].domains, ["region1.google-analytics.com", "www.google-analytics.com"]);
+  arm.probes.adblockLists = { status: "unavailable" };
+  for (const row of [buildPhaseTimelineV3(arm)[0], buildInitiatorCausalityTreeV3(arm)[0]]) {
+    assert.equal(row.trackingUnavailable, true);
+    assert.equal(row.trackingRequests, 0);
+  }
 });

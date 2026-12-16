@@ -109,7 +109,7 @@ function minimalReport(id: string, domain: string): ScanReportV3 {
         beacons: { status: "complete" },
         cname: { status: "complete" },
         fingerprinting: { status: "complete" },
-        keystrokes: { status: "complete" },
+        keystrokes: { status: "skipped", reason: "no-eligible-input-fields" },
         consent: { status: "complete" },
         policy: { status: "complete" }
       },
@@ -1194,6 +1194,8 @@ function historicalStorageReport() {
   const reportId = "20261211-aaaabbbbccccdddd1111222233334444";
   const historical = minimalReport(reportId, "shop.example");
   historical.provenance.scannerVersion = "sbl-v3.4.0";
+  // Preserve the original archive bytes, including the older typing status.
+  historical.leadArm.probes.keystrokes = { status: "complete" };
   historical.leadArm.storage.push({
     origin: "https://shop.example",
     domain: "shop.example",

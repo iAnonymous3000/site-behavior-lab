@@ -8,6 +8,7 @@
  * probe coverage.
  */
 
+import { resolveBeaconCoverageV3 } from "../count-format";
 import {
   armHasCacheDisableFailureV3,
   extractAllArmEntitiesV3,
@@ -501,7 +502,11 @@ export function evaluateDiffComparabilityV3(
     beacons: [
       ...cacheParityReasons,
       ...shieldsBlockingModeReasons,
-      ...evaluateProbePair("beacons", prevArm.probes.beacons, currArm.probes.beacons),
+      ...evaluateProbePair(
+        "beacons",
+        resolveBeaconCoverageV3(prevArm.probes.beacons, prevArm.beacons),
+        resolveBeaconCoverageV3(currArm.probes.beacons, currArm.beacons)
+      ),
       ...evaluateProbePair("network (required for beacons)", prevArm.probes.network, currArm.probes.network)
     ],
     fingerprinting: olderScannerReason

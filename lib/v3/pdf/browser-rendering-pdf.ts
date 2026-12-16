@@ -74,10 +74,13 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
     )
     .join("");
 
+  const network = armCountDisplayV3(arm, "network");
+  const entityCounts = network.label ??
+    `${network.format(s.distinctEntities)} entities / ${network.format(s.distinctParentOrgs)} parent orgs`;
   const entityRows = s.topEntities
     .map(
       (e) =>
-        `<tr><td>${esc(e.entity)}</td><td>${esc(e.parentOrg)}</td><td>${esc(e.category)}</td><td class="num">${e.requests}</td><td class="num">${e.domains}</td></tr>`
+        `<tr><td>${esc(e.entity)}</td><td>${esc(e.parentOrg)}</td><td>${esc(e.category)}</td><td class="num">${esc(network.format(e.requests))}</td><td class="num">${esc(network.format(e.domains))}</td></tr>`
     )
     .join("");
 
@@ -137,7 +140,6 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
     })
     .join("");
 
-  const network = armCountDisplayV3(arm, "network");
   const lists = armCountDisplayV3(arm, "adblockLists");
   const cookies = armCountDisplayV3(arm, "cookies");
   const thirdPartyDomainsLabel = network.format(s.thirdPartyDomains);
@@ -199,7 +201,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
 
   ${
     entityRows
-      ? `<h2>Top Entities &amp; Corporate Groups (${s.distinctEntities} entities / ${s.distinctParentOrgs} parent orgs)</h2>
+      ? `<h2>Top Entities &amp; Corporate Groups (${esc(entityCounts)})</h2>
   <table><thead><tr><th>Entity</th><th>Parent Org</th><th>Category</th><th class="num">Requests</th><th class="num">Domains</th></tr></thead><tbody>${entityRows}</tbody></table>`
       : ""
   }

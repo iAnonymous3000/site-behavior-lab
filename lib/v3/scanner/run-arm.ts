@@ -469,10 +469,12 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       const coverage = {
         omittedRequests: captured.omittedRequests,
         omittedWs: captured.omittedWs,
+        omittedSocketTraffic: captured.omittedSocketTraffic,
         omittedActiveInputWs: captured.omittedActiveInputWs,
         omittedUntrackedActiveInputWs: captured.omittedUntrackedActiveInputWs,
         omittedRedirectHops: captured.omittedRedirectHops,
         incompleteBeaconPayload: captured.incompleteBeaconPayload,
+        beacons: evidence.beacons,
         hasUnobservedWorkers,
         workerChannelUnavailable,
         cacheDisableFailed
@@ -803,6 +805,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // Even at the deadline, identify unresolved hosts without starting DNS.
     assertNotAborted();
     const cnameOutcome = await runCnameProbeV3(network, firstPartyHost, {
+      websockets: captured.websockets,
       registrableDomain: partyKey,
       deadlineAtMs: deadlineExceeded ? 0 : armDeadlineAtMs,
       resolveCnameChain: wrapSharedCnameResolver(options.resolveCnameChain, options.sharedCaches, stopped.signal),

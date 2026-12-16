@@ -10,6 +10,7 @@
  */
 
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
+import { resolveBeaconCoverageV3 } from "./count-format";
 import { extractAllArmEntitiesWithOwnershipV3, projectedServicesV3, visitFirstPartyV3 } from "./entity-evidence";
 import { MAX_HIGHLIGHT_DETAIL_CHARS_V3, MAX_HIGHLIGHT_TITLE_CHARS_V3 } from "./highlight-limits";
 import {
@@ -96,15 +97,22 @@ function sanitizeSummary(
 /** Arm ids whose label the scanner builds from the consent action (lib/v3/scanner/arm-result.ts). */
 const CONSENT_LABEL_ARM_IDS_V3: ReadonlySet<string> = new Set(["baseline", "consent-accept", "consent-reject"]);
 
+/** Use the same first party for a visit's summary, stage counts and request filters. */
+export function reportSiteDomainV3(
+  report: Pick<ScanReportV3, "canonicalDomain" | "provenance">,
+  arm: ScanArmV3
+): string | null {
+  return isPreV34ScannerVersionV3(report.provenance.scannerVersion)
+    ? inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })
+    : visitFirstPartyV3(arm, report.canonicalDomain);
+}
+
 function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "display"): ScanArmV3 {
-  const { canonicalDomain, provenance: { scannerVersion } } = report;
+  const { scannerVersion } = report.provenance;
   const olderScanner = isPreV31ScannerVersionV3(scannerVersion);
   const olderConsentVerification = isPreV32ScannerVersionV3(scannerVersion);
   const typingWithheld = isTypingTestWithheldV3(scannerVersion);
-  const legacy = isPreV34ScannerVersionV3(scannerVersion);
-  const siteDomain = legacy
-    ? inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: arm.finalUrl })
-    : visitFirstPartyV3(arm, canonicalDomain);
+  const siteDomain = reportSiteDomainV3(report, arm);
   const filteredCnameCloaks = filterTrackingCnameCloaksV3(arm.cnameCloaks, siteDomain);
   const services = projectedServicesV3(report, arm, extractAllArmEntitiesWithOwnershipV3({
     network: arm.network, cnameCloaks: filteredCnameCloaks, firstPartyDomain: siteDomain
@@ -138,12 +146,15 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
   // Keep published JSON verifiable against its manifest. Human-readable
   // views must never interpret a historical total as a visit-local loss.
   const network = arm.probes.network;
+  const beacons = view === "display"
+    ? resolveBeaconCoverageV3(arm.probes.beacons, arm.beacons) : arm.probes.beacons;
   const hideOmissions = network.status === "partial" && network.omittedCount !== undefined &&
     (isPreV36ScannerVersionV3(scannerVersion) ? view === "display" : network.reason !== "request-cap-reached");
   const probes =
-    olderScanner || typingWithheld || hideOmissions
+    olderScanner || typingWithheld || hideOmissions || beacons !== arm.probes.beacons
       ? {
           ...arm.probes,
+          beacons,
           ...(hideOmissions ? { network: { status: network.status, reason: network.reason } } : {}),
           ...(olderScanner
             ? { fingerprinting: { status: "unavailable" as const, reason: "recorded-by-older-scanner" } }

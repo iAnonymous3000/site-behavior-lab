@@ -5,14 +5,29 @@ import {
   serviceEvidenceIssueV3,
   visitFirstPartyV3
 } from "./entity-evidence";
+import { attributeDomainV3, GLOBAL_ENTITY_CATALOG_V3_STATS, isTrackingCategoryV3 } from "./entity-catalog";
+import { checkedConsentSignalsV3 } from "./probes/consent-probe";
 import {
   countElevatedFingerprintKindsV3,
+  filterTrackingCnameCloaksV3,
+  isServerSideTaggingBeaconV3,
   isPreV34ScannerVersionV3,
+  isPreV36ScannerVersionV3,
   validateScanReportV3,
   type NetworkRequestV3,
   type ScanArmV3,
   type ScanReportV3
 } from "./schema";
+
+/** A blocked destination can still have a contacted third-party redirect.
+ * A response fulfilled by a service worker is not a server contact. */
+export function contactedRequestV3(req: NetworkRequestV3, firstPartyReg: string | null) {
+  if (req.fromServiceWorker) return null;
+  const redirectHops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
+  if (req.shields.blocked && redirectHops.length === 0) return null;
+  const finalThirdPartyContact = !req.shields.blocked && req.thirdParty;
+  return { redirectHops, finalThirdPartyContact, thirdParty: finalThirdPartyContact || redirectHops.length > 0 };
+}
 
 /**
  * Recompute contacted network totals from stored request observations using
@@ -31,26 +46,78 @@ export function recomputeContactedNetworkCountsV3(
   let thirdPartyRequests = 0;
 
   for (const req of network) {
-    if (req.fromServiceWorker) continue;
-    const redirectHops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
-    if (req.shields.blocked && redirectHops.length === 0) continue;
+    const contact = contactedRequestV3(req, firstPartyReg);
+    if (!contact) continue;
     totalRequests += 1;
-    for (const hop of redirectHops) {
+    for (const hop of contact.redirectHops) {
       thirdPartyDomains.add(hop.registrableDomain);
     }
-    const finalThirdPartyContact = !req.shields.blocked && req.thirdParty;
-    if (finalThirdPartyContact) {
+    if (contact.finalThirdPartyContact) {
       thirdPartyDomains.add(req.registrableDomain);
     }
-    if (finalThirdPartyContact || redirectHops.length > 0) {
-      thirdPartyRequests += 1;
-    }
+    if (contact.thirdParty) thirdPartyRequests += 1;
   }
   return {
     totalRequests,
     thirdPartyRequests,
     thirdPartyDomains: thirdPartyDomains.size
   };
+}
+
+function hasTrackingRedirectHopV3(
+  req: NetworkRequestV3,
+  firstPartyReg: string | null
+): boolean {
+  const hops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
+  for (const hop of hops) {
+    const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain });
+    if (hopEntity && isTrackingCategoryV3(hopEntity.category)) return true;
+  }
+  return false;
+}
+
+export function isFinalHopTrackingV3(req: NetworkRequestV3): boolean {
+  return !req.fromServiceWorker && !req.shields.blocked && req.thirdParty &&
+    (req.shields.shouldBlockAggressive || Boolean(req.entity && isTrackingCategoryV3(req.entity.category)));
+}
+
+/** A request can contact a tracker before a first-party or blocked final hop. */
+export function isThirdPartyTrackingRequestV3(
+  req: NetworkRequestV3,
+  firstPartyReg?: string | null
+): boolean {
+  return !req.fromServiceWorker &&
+    (isFinalHopTrackingV3(req) || hasTrackingRedirectHopV3(req, firstPartyReg ?? null));
+}
+
+/** Count contacted third-party tracking requests, excluding first-party list matches. */
+export function countThirdPartyTrackingRequestsV3(
+  network: readonly NetworkRequestV3[],
+  firstPartyDomain?: string | null
+): number {
+  const firstPartyReg = normalizeFirstPartyRegV3(firstPartyDomain, network);
+  let trackingRequests = 0;
+  for (const req of network) {
+    if (isThirdPartyTrackingRequestV3(req, firstPartyReg)) trackingRequests += 1;
+  }
+  return trackingRequests;
+}
+
+// Final hops carry the recorded decision. Redirects carry only their URLs,
+// so after a catalog change they can widen the range by at most one per row.
+function trackingCountSupported(report: ScanReportV3, arm: ScanArmV3, site: string): boolean {
+  const count = arm.summary.trackingRequests;
+  if (!Number.isSafeInteger(count)) return false;
+  if (report.provenance.engineVersions.entityCatalogDigest === GLOBAL_ENTITY_CATALOG_V3_STATS.digest) {
+    return count === countThirdPartyTrackingRequestsV3(arm.network, site);
+  }
+  let known = 0;
+  let uncertain = 0;
+  for (const req of arm.network) {
+    if (isFinalHopTrackingV3(req)) known++;
+    else if (!req.fromServiceWorker && extractThirdPartyRedirectHopsV3(req, site).length) uncertain++;
+  }
+  return known <= count && count <= known + uncertain;
 }
 
 type RecordedRows = {
@@ -149,6 +216,33 @@ function cookieEvidenceIssue(arm: ScanArmV3): string | null {
   return null;
 }
 
+function consentEvidenceIssue(arm: ScanArmV3): string | null {
+  const { mode, interaction, verification } = arm.consent;
+  const { attempted, clicked, layer, clickedAtMs } = interaction;
+  if (mode !== arm.conditions.consentMode) return "consent.mode";
+  if ((mode === "observe" && attempted) ||
+      (clicked && (!attempted || !(layer === 1 || (mode === "reject-all" && layer === 2)))) ||
+      (!clicked && (layer !== null || clickedAtMs !== undefined)) ||
+      (clickedAtMs !== undefined && (!Number.isFinite(clickedAtMs) || clickedAtMs < 0 || clickedAtMs > arm.durationMs))) {
+    return "consent.interaction";
+  }
+  // A deadline can leave a witnessed click without a completed signal read.
+  // Only replay judgments actually recorded by the scanner.
+  if (verification.consistency === "unavailable") {
+    return verification.reason === "consent-click-time-unavailable" && (!clicked || clickedAtMs !== undefined)
+      ? "consent.verification.reason" : null;
+  }
+  return clicked && clickedAtMs !== undefined &&
+    checkedConsentSignalsV3(mode, verification, clickedAtMs, verification.consistency)
+    ? null : "consent.verification.consistency";
+}
+
+/** No eligible fields is a skipped test, not a completed inspection. */
+export function hasEmptyCompleteTypingV3(arm: ScanArmV3): boolean {
+  return arm.probes.keystrokes.status === "complete" &&
+    (!Number.isSafeInteger(arm.keystrokes.fieldsTyped) || arm.keystrokes.fieldsTyped < 1);
+}
+
 /** Only call on structurally valid reports, before any public projection. */
 export function summaryIssuesV3(report: ScanReportV3, format: "field" | "reader" = "field"): string[] {
   if (isPreV34ScannerVersionV3(report.provenance.scannerVersion)) return [];
@@ -156,11 +250,36 @@ export function summaryIssuesV3(report: ScanReportV3, format: "field" | "reader"
   for (const [i, arm] of [report.leadArm, ...report.comparisonArms].entries()) {
     const path = i === 0 ? "leadArm" : `comparisonArms[${i - 1}]`;
     const visit = i === 0 ? "the lead visit" : `comparison visit ${i}`;
+    // Version 3.6 introduced the current consent evidence rules. Earlier
+    // archives can also report complete typing coverage without a field.
+    if (!isPreV36ScannerVersionV3(report.provenance.scannerVersion)) {
+      const consentIssue = consentEvidenceIssue(arm);
+      if (consentIssue) issues.push(format === "reader"
+        ? `The consent result for ${visit} conflicts with the recorded choice or signals.`
+        : `${path}.${consentIssue} must match the recorded consent choice and signals.`);
+      if (hasEmptyCompleteTypingV3(arm)) {
+        issues.push(format === "reader"
+          ? `The typing test for ${visit} is marked complete without a valid count of tested fields.`
+          : `${path}.keystrokes.fieldsTyped must be a positive integer for a complete typing test.`);
+      }
+    }
     const cookieIssue = cookieEvidenceIssue(arm);
     if (cookieIssue) issues.push(format === "reader"
       ? `The cookie details for ${visit} conflict with the recorded observations.`
       : `${path}.${cookieIssue}.`);
-    const expected = { ...recordedNetworkCounts(arm, report.canonicalDomain), ...recordedVisitCountsV3(arm) };
+    const serviceIssue = serviceEvidenceIssueV3(report, arm);
+    if (serviceIssue) {
+      issues.push(format === "reader"
+        ? `The identified services or their counts for ${visit} do not match the recorded requests and aliases.`
+        : `${path}.${serviceIssue} must match the recorded service evidence.`);
+    }
+    const site = visitFirstPartyV3(arm, report.canonicalDomain);
+    const expected = {
+      ...recomputeContactedNetworkCountsV3(arm.network, site),
+      ...recordedVisitCountsV3(arm),
+      serverSideTaggingEndpoints: arm.beacons.filter(isServerSideTaggingBeaconV3).length,
+      cnameCloaksCount: filterTrackingCnameCloaksV3(arm.cnameCloaks, site).length
+    };
     for (const key of Object.keys(expected) as (keyof typeof expected)[]) {
       if (arm.summary[key] !== expected[key]) {
         issues.push(format === "reader"
@@ -168,11 +287,10 @@ export function summaryIssuesV3(report: ScanReportV3, format: "field" | "reader"
           : `${path}.summary.${key} must match the recorded observations (expected ${expected[key]}).`);
       }
     }
-    const serviceIssue = serviceEvidenceIssueV3(report, arm);
-    if (serviceIssue) {
+    if (!trackingCountSupported(report, arm, site)) {
       issues.push(format === "reader"
-        ? `The identified services or their counts for ${visit} do not match the recorded requests and aliases.`
-        : `${path}.${serviceIssue} must match the recorded service evidence.`);
+        ? `The tracking request count for ${visit} does not match the recorded requests and redirects.`
+        : `${path}.summary.trackingRequests must match the recorded requests and redirects.`);
     }
   }
   return issues;

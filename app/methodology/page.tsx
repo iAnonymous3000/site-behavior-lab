@@ -366,11 +366,16 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             The report keeps standard event names, generalizes custom ones,
             and records whether an identifier field such as email or phone carried a value. It never stores the
             value. A label such as Purchase does not verify a purchase or a successful delivery.
+            From <code>sbl-v3.11.0</code>, the scanner reads Mixpanel form fields in any order.
+            If a recognized message could not be decoded, the scanner can still report contact
+            fields it found, but it cannot rule out others or establish that a field is new.
           </li>
           <li>
             <strong>CNAME cloaking.</strong> The scanner checks first-party subdomains, including those
             that redirected the request, for aliases to known trackers. If a request carries the typing
             test value to a subdomain whose alias check could not finish, the typing result is partial.
+            From <code>sbl-v3.11.0</code>, the scanner also checks subdomains seen only in
+            WebSocket traffic. A socket that exchanged messages adds no HTTP requests to the count.
           </li>
           <li>
             <strong>Fingerprinting API use.</strong> Calls to canvas readback and canvas font measurement, WebGL,

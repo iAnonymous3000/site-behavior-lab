@@ -1,6 +1,7 @@
+import { resolveBeaconCoverageV3 } from "../count-format";
 import type { CnameProbeOutcomeV3 } from "../probes/cname-probe";
 import type { InPageTypingResultV3 } from "../probes/keystroke-probe";
-import type { ProbeCoverageV3, ScanArmV3, ScanPhaseRecordV3 } from "../schema";
+import type { BeaconEventSummaryV3, ProbeCoverageV3, ScanArmV3, ScanPhaseRecordV3 } from "../schema";
 import type { StorageReadCoverageV3 } from "./cdp-session";
 
 type Probes = ScanArmV3["probes"];
@@ -22,10 +23,12 @@ function isMeasured(probe: ProbeCoverageV3) {
 type NetworkCoverageInput = {
   omittedRequests: number;
   omittedWs: number;
+  omittedSocketTraffic?: boolean;
   omittedActiveInputWs: number;
   omittedUntrackedActiveInputWs?: number;
   omittedRedirectHops: number;
   incompleteBeaconPayload: boolean;
+  beacons?: readonly BeaconEventSummaryV3[];
   cacheDisableFailed: boolean;
   hasUnobservedWorkers: boolean;
   workerChannelUnavailable: boolean;
@@ -54,7 +57,9 @@ export function resolveNetworkCoverageV3(probes: Probes, input: NetworkCoverageI
   if (omittedWs > 0 && isMeasured(next.websockets)) {
     next.websockets = { status: "partial", reason: "websocket-cap-reached", omittedCount: omittedWs };
   }
+  if (input.omittedSocketTraffic) markIncomplete(next, ["cname"], "websocket-cap-reached");
   if (input.incompleteBeaconPayload) markIncomplete(next, ["beacons"], "payload-inspection-incomplete");
+  if (input.beacons) next.beacons = resolveBeaconCoverageV3(next.beacons, input.beacons);
   const untrackedFrames = input.omittedUntrackedActiveInputWs ?? 0;
   const omittedTyping = omittedActiveInputWs + untrackedFrames + omittedRedirectHops;
   if (input.fieldsTyped > 0 && omittedTyping > 0 && isMeasured(next.keystrokes)) {

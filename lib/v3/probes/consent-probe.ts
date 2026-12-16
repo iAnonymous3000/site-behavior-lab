@@ -524,12 +524,13 @@ function consentVerdictV3(
 export function checkedConsentSignalsV3(
   mode: ConsentModeV3,
   verification: ConsentVerificationV3,
-  clickedAtMs: number
+  clickedAtMs: number,
+  expected: Exclude<ConsentVerificationV3["consistency"], "unavailable"> = "verified"
 ): boolean {
-  return (mode === "accept-all" || mode === "reject-all") && verification?.consistency === "verified" &&
+  return (mode === "accept-all" || mode === "reject-all") && verification?.consistency === expected &&
     verification.reason === undefined && Array.isArray(verification.cmpCookies) &&
     Array.isArray(verification.googleConsentMode) &&
-    consentVerdictV3(mode, verification, clickedAtMs, CONSENT_POST_CLICK_SETTLE_MS) === "verified";
+    consentVerdictV3(mode, verification, clickedAtMs, CONSENT_POST_CLICK_SETTLE_MS) === expected;
 }
 
 /**

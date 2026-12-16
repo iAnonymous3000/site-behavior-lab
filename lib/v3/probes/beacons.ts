@@ -955,11 +955,9 @@ function decodeMixpanel(
   const ids = new Set<IdentifierCategoryV3>();
   let rawData = parsed.searchParams.get("data") ?? null;
   if (!rawData && postData) {
-    if (postData.trim().startsWith("data=")) {
-      rawData = new URLSearchParams(postData).get("data");
-    } else {
-      rawData = postData;
-    }
+    // A form can put flags before data. Do not mistake text inside a JSON
+    // event for a form parameter, and retain raw Base64 bodies.
+    rawData = looksLikeJson(postData) ? postData : new URLSearchParams(postData).get("data") ?? postData;
   }
   let json = safeParseJson(rawData);
   if (json === null && rawData && /^[A-Za-z0-9+/=_-]{16,}$/.test(rawData.trim())) {

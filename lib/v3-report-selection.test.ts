@@ -95,3 +95,33 @@ test("each script card selects only its counted requests, even on a shared host"
   assert.equal(script("app.js")["aria-pressed"], false);
   view.unmount();
 });
+
+test("a script card follows tracking redirects back to the visit site under the default third-party filter", () => {
+  const { network: [doc, hit] } = makeSyntheticArmV3();
+  const redirected = {
+    ...doc, url: "https://shop.example/receipt", initiator: hit.initiator,
+    redirectChain: ["https://www.google-analytics.com/track?private=removed"]
+  };
+  const leadArm = makeSyntheticArmV3({ network: [
+    redirected,
+    { ...redirected, id: 2, url: "https://shop.example/local", fromServiceWorker: true },
+    { ...doc, id: 3, url: "https://shop.example/sibling", redirectChain: ["https://cdn.shop.example/start"] }
+  ] });
+  leadArm.probes.adblockLists = { status: "complete" };
+  const view = mountWithHooksV3("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: makeSyntheticReportV3({ canonicalDomain: "google-analytics.com", leadArm })
+  });
+  const before = view.render();
+  assert.match(before, /1 request · 1 tracking/);
+  const card = view.findElement((type, { children }) => {
+    const label = (children as { props?: { children?: unknown } })?.props?.children;
+    return type === "button" && Array.isArray(label) && label.includes("shop.example/app.js");
+  });
+  (card.onClick as () => void)();
+  const selected = view.render();
+  assert.match(selected, /1 of 3 recorded rows match/);
+  assert.match(selected, /shop\.example\/receipt/);
+  assert.match(selected, /www\.google-analytics\.com\/track/);
+  assert.doesNotMatch(selected, /shop\.example\/(?:local|sibling)|private=removed/);
+  view.unmount();
+});

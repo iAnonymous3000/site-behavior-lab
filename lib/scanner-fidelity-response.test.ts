@@ -350,17 +350,20 @@ test("schema-valid contradictions in either arm or the public projection fail th
   report.comparisonArms[0].summary.distinctEntities++;
   await assert.rejects(evaluate(report, { mode: "shields" }), /comparisonArms\[0\]\.summary\.distinctEntities/);
   report.comparisonArms[0].summary.distinctEntities--;
-  // The independent full-summary check also catches classification drift.
   report.comparisonArms[0].summary.trackingRequests++;
-  report.comparisonArms[0].conditions.device = "mobile";
+  await assert.rejects(evaluate(report, { mode: "shields" }), /comparisonArms\[0\]\.summary\.trackingRequests/);
+  report.comparisonArms[0].summary.trackingRequests--;
   report.leadArm.keystrokes.fieldsTyped = 0;
+  await assert.rejects(evaluate(report, { mode: "shields" }), /leadArm\.keystrokes\.fieldsTyped/);
+  report.leadArm.keystrokes.fieldsTyped = 1;
+  report.comparisonArms[0].conditions.device = "mobile";
   report.leadArm.probes.storage.omittedCount = 2;
   report.leadArm.probes.network = { status: "partial", reason: "request-cap-reached" };
   report.leadArm.probes.policy = { status: "partial", reason: "arm-deadline-exceeded" };
   report.comparisons[0].requestsDelta = 9;
   report.highlights = [];
   const failures = (await evaluate(report, { mode: "shields" })).evaluation.failures.join();
-  for (const issue of ["summary", "comparison conditions", "typing", "storage", "comparison delta", "highlights", "deadline", "omitted requests"]) {
+  for (const issue of ["comparison conditions", "keystrokes", "storage", "comparison delta", "highlights", "deadline", "omitted requests"]) {
     assert.ok(failures.includes(issue), failures);
   }
   assert.match((await evaluate(fixture(), { mode: "gpc" })).evaluation.failures.join(), /number of comparison arms/);

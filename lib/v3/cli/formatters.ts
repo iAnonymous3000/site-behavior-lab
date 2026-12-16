@@ -4,10 +4,10 @@
  */
 
 import { sha256Hex } from "../../sha256";
-import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3 } from "../count-format";
+import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3, resolveBeaconCoverageV3 } from "../count-format";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
-import { toPublicScanReportV3 } from "../public-report";
+import { reportSiteDomainV3, toPublicScanReportV3 } from "../public-report";
 import {
   assertNoUnredactedSecretsV3,
   canonicalJsonV3,
@@ -20,7 +20,7 @@ import {
   isCompleteProbeV3,
   resolveArmComparisonsV3
 } from "../scanner/summary";
-import { networkSummaryMatchesV3, summaryIssuesV3 } from "../summary-evidence";
+import { hasEmptyCompleteTypingV3, networkSummaryMatchesV3, summaryIssuesV3 } from "../summary-evidence";
 import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
@@ -154,8 +154,12 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string)
       return gap(`Insufficient evidence to evaluate ${rule} because the scroll check did not finish.`);
     }
     for (const name of probes) {
-      const probe = arm.probes[name];
+      const probe = name === "beacons" ? resolveBeaconCoverageV3(arm.probes.beacons, arm.beacons) : arm.probes[name];
       if (isCompleteProbeV3(probe)) continue;
+      // A recognized endpoint is still inspectable when only its fields
+      // could not be decoded. Capture gaps still block both beacon gates.
+      if (rule === "sgtm" && name === "beacons" && probe?.status === "partial" &&
+          probe.reason === "beacon-decoding-incomplete" && !probe.omittedCount) continue;
       if (name === "keystrokes" && probe?.status === "skipped" && probe.reason === "no-eligible-input-fields" &&
           !probe.omittedCount) continue;
       const omitted = probe?.omittedCount;
@@ -171,6 +175,9 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string)
     case "keystrokes": {
       const count = arm.summary.keystrokeLeaksCount;
       if (count !== arm.keystrokes.leaks.length) return gap("The typing test count disagrees with the recorded findings.");
+      if (hasEmptyCompleteTypingV3(arm)) {
+        return gap("The typing test is marked complete without a valid count of tested fields.");
+      }
       return count > 0
         ? violation(`The typing test recorded transmitted input (${count} transmission${count === 1 ? "" : "s"}).`)
         : checkCoverage("keystrokes", "network");
@@ -430,7 +437,7 @@ export function formatReportMarkdownV3(
     }
   }
 
-  const roots = network.label ? [] : buildInitiatorCausalityTreeV3(arm).slice(0, 5);
+  const roots = network.label ? [] : buildInitiatorCausalityTreeV3(arm, reportSiteDomainV3(report, arm)).slice(0, 5);
   if (roots.length > 0) {
     lines.push("");
     lines.push("### Top Recorded Request Initiators");

@@ -73,6 +73,7 @@
   "lib/v3-report-expiry.test.ts": "uses a fixed clock and a literal expiry deadline to check the millisecond boundary in SQLite",
   "lib/v3-scan-deadline.test.ts": "mocks the process clock and timer queue to exercise competing scan and arm deadlines",
   "lib/v3-scanner-integration.test.ts": "launches Chromium through the v3 scanner against a live local HTTP fixture",
+  "lib/v3-websocket-cname.test.ts": "launches Chromium to check typing and WebSocket aliases against a loopback receiver",
   "lib/verify-published-report-fetch.test.ts": "asserts a 1 s settle watchdog",
   "lib/visit-setup-calls.test.ts": "launches Chromium through the scanner's shared browser and runs one check on its test timing under a 180 s timeout",
   "lib/worker-fingerprint-realm.test.ts": "launches Chromium and holds paused workers under install and readback watchdogs"

@@ -355,6 +355,11 @@ export function isPreV37ScannerVersionV3(scannerVersion: string | undefined | nu
   return isScannerVersionBeforeV3(scannerVersion, 7);
 }
 
+/** Earlier scanners only checked aliases discovered in HTTP traffic. */
+export function isPreV311ScannerVersionV3(scannerVersion: string | undefined | null): boolean {
+  return isScannerVersionBeforeV3(scannerVersion, 11);
+}
+
 /** A clean network trace alone does not establish that the planned interaction ran. */
 export function hasIncompleteScrollV3(arm: Pick<ScanArmV3, "conditions" | "phases">): boolean {
   if (!arm.conditions.scrollCheck) return false;
@@ -452,6 +457,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "websocket-cap-reached": "the per-visit WebSocket recording limit was reached",
   "websocket-frame-cap-reached": "the per-visit WebSocket frame capture limit was reached",
   "payload-inspection-incomplete": "the scanner could not inspect the full contents of some outgoing messages",
+  "beacon-decoding-incomplete": "the scanner could not decode all recorded analytics messages",
   "typing-dispatch-unconfirmed": "the scanner could not confirm whether the browser sent a request containing the test value",
   "typing-cname-unresolved": "the scanner could not determine whether a request carrying the test value went to a tracking alias",
   "cookie-cap-reached": "the per-visit cookie recording limit was reached",
@@ -1472,9 +1478,12 @@ function validateArm(
         !isPlainObjectV3(beacon) ||
         typeof beacon.platform !== "string" ||
         typeof beacon.endpointHost !== "string" ||
+        typeof beacon.firstPartyEndpoint !== "boolean" ||
+        typeof beacon.format !== "string" ||
+        typeof beacon.complete !== "boolean" ||
         !Array.isArray(beacon.identifierCategories)
       ) {
-        issues.push(`${prefix}.beacons[${i}] must include platform, endpointHost, and identifierCategories`);
+        issues.push(`${prefix}.beacons[${i}] must include platform, endpointHost, firstPartyEndpoint, format, complete, and identifierCategories`);
       }
     }
   }

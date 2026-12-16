@@ -1,6 +1,7 @@
 import {
   hasCurrentDerivedCountsV3,
   isAdblockListsUnavailableV3,
+  type BeaconEventSummaryV3,
   type IndexedReportRowV3,
   type ProbeCoverageStatus,
   type ProbeCoverageV3,
@@ -12,6 +13,18 @@ export function countProbeStatusV3(probe?: ProbeCoverageV3): ProbeCoverageStatus
   return probe?.status === "complete" && (probe.reason || (probe.omittedCount ?? 0) !== 0)
     ? "partial"
     : probe?.status;
+}
+
+/** A fully captured message can still be unreadable. Older reports recorded
+ * this only on the decoded row. Preserve the original report and prior gaps. */
+export function resolveBeaconCoverageV3(
+  probe: ProbeCoverageV3,
+  beacons: readonly BeaconEventSummaryV3[]
+): ProbeCoverageV3 {
+  if (probe?.status !== "complete" || probe.reason || probe.omittedCount) return probe;
+  return beacons.some(beacon => beacon.complete !== true)
+    ? { status: "partial", reason: "beacon-decoding-incomplete" }
+    : probe;
 }
 
 type Status = ProbeCoverageStatus | undefined;

@@ -270,6 +270,7 @@ function applyPolicy(
         if (arm) {
           if (arm.loadOutcome !== "ok" || hasIncompleteScrollV3(arm) || hasUnverifiedDocumentV3(arm)) return true;
           if (rule === "keystrokes" && result.properties?.keystrokesProbe) return true;
+          if (rule === "beacon-pii" && result.properties?.beaconsProbe) return true;
           if (isCompleteProbeV3(arm.probes.network)) return false;
           if (rule === "keystrokes") return isCompleteProbeV3(arm.probes.keystrokes);
           if (rule === "cname") return isCompleteProbeV3(arm.probes.cname);
@@ -397,8 +398,9 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
   const incompleteScroll = arm.loadOutcome === "ok" && hasIncompleteScrollV3(arm);
   const unverifiedDocument = hasUnverifiedDocumentV3(arm);
   const typingGap = typingTransmissionGap(arm);
+  const beaconGap = arm.probes.beacons.reason === "beacon-decoding-incomplete";
   const network = arm.probes.network;
-  if (arm.loadOutcome !== "ok" || !isCompleteProbeV3(network) || incompleteScroll || unverifiedDocument || typingGap) {
+  if (arm.loadOutcome !== "ok" || !isCompleteProbeV3(network) || incompleteScroll || unverifiedDocument || typingGap || beaconGap) {
     const gaps = [];
     if (arm.loadOutcome !== "ok") {
       gaps.push(`${formatLoadOutcomeV3(arm.loadOutcome)}${arm.httpStatus !== null ? ` (HTTP ${arm.httpStatus})` : ""}`);
@@ -411,6 +413,7 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
     if (unverifiedDocument) gaps.push("the observations could not be tied to one document");
     if (incompleteScroll) gaps.push("the scroll check did not finish");
     if (typingGap) gaps.push(`the typing test was partial because ${formatProbeReasonV3(typingGap.reason)}`);
+    if (beaconGap) gaps.push(formatProbeReasonV3(arm.probes.beacons.reason));
     results.push({
       ruleId: "SBL-INCOMPLETE-SCAN",
       level: "warning",
@@ -423,6 +426,7 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
         loadOutcome: arm.loadOutcome,
         httpStatus: arm.httpStatus,
         networkProbe: arm.probes.network,
+        ...(beaconGap ? { beaconsProbe: arm.probes.beacons } : {}),
         ...(typingGap ? { keystrokesProbe: typingGap } : {})
       }
     });
@@ -459,7 +463,8 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
       ruleId: "SBL-CNAME-CLOAK",
       level: "warning",
       message: {
-        text: `First-party host ${cloak.host} resolves via CNAME to ${cloak.entity.entity} (${cloak.targetDomain}) across ${cloak.requestCount} requests.`
+        text: `First-party host ${cloak.host} resolves via CNAME to ${cloak.entity.entity} (${cloak.targetDomain}) ` +
+          (cloak.requestCount === 0 ? "for WebSocket traffic." : `across ${cloak.requestCount} requests.`)
       },
       partialFingerprints: makeFingerprint("SBL-CNAME-CLOAK", `${report.canonicalDomain}:${cloak.host}:${cloak.targetDomain}`),
       locations: makeLocation(artifactUri),

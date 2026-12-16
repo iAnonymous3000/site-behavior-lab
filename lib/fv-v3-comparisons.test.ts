@@ -429,14 +429,17 @@ function roundTrips(serialize = serializeV3ReportForDownload) {
       const [visit] = r.comparisonArms;
       if (axis === "gpc") visit.loadOutcome = "timeout";
       else if (axis === "shields-standard" || axis === "shields-aggressive") visit.probes.adblockLists = { status: "unavailable" };
-      else visit.consent.interaction = { attempted: true, clicked: false, layer: null };
+      else {
+        visit.consent.interaction = { attempted: true, clicked: false, layer: null };
+        visit.consent.verification = makeSyntheticArmV3().consent.verification;
+      }
       rows.shift();
     });
     check("shared network loss", (r, rows) => { r.leadArm.probes.network = { status: "partial" }; rows.length = 0; });
     check("combined losses", (r, rows) => {
       r.leadArm.probes.cookies = { status: "unavailable" };
       r.comparisonArms[0].probes.network = { status: "complete", omittedCount: 1 };
-      r.comparisonArms[1].keystrokes.fieldsTyped = 0;
+      r.comparisonArms[1].probes.keystrokes = { status: "partial", reason: "input-readback-failed" };
       rows.shift();
       rows[0].cookiesDelta = rows[0].keystrokeLeaksDelta = null;
     });

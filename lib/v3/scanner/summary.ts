@@ -9,15 +9,19 @@
  */
 
 import {
+  countThirdPartyTrackingRequestsV3,
   recomputeContactedNetworkCountsV3,
   recordedVisitCountsV3,
   validNetworkTotalsV3
 } from "../summary-evidence";
-export { recomputeContactedNetworkCountsV3 } from "../summary-evidence";
+export {
+  countThirdPartyTrackingRequestsV3,
+  isThirdPartyTrackingRequestV3,
+  recomputeContactedNetworkCountsV3
+} from "../summary-evidence";
 import {
   extractAllArmEntitiesV3,
   extractAllArmEntitiesWithOwnershipV3,
-  extractThirdPartyRedirectHopsV3,
   normalizeFirstPartyRegV3,
   summarizeArmEntitiesV3
 } from "../entity-evidence";
@@ -26,9 +30,8 @@ export {
   extractThirdPartyRedirectHopsV3
 } from "../entity-evidence";
 import { MAX_HIGHLIGHT_DETAIL_CHARS_V3 } from "../highlight-limits";
-import { armCountDisplayV3, countProbeStatusV3 } from "../count-format";
+import { armCountDisplayV3, countProbeStatusV3, resolveBeaconCoverageV3 } from "../count-format";
 import { checkedConsentSignalsV3 } from "../probes/consent-probe";
-import { attributeDomainV3, isTrackingCategoryV3 } from "../entity-catalog";
 import {
   beaconDisplayNamesV3,
   countElevatedFingerprintKindsV3,
@@ -70,47 +73,6 @@ import {
   StorageRecordV3,
   WebSocketRecordV3
 } from "../schema";
-
-function hasTrackingRedirectHopV3(
-  req: NetworkRequestV3,
-  firstPartyReg: string | null
-): boolean {
-  const hops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
-  for (const hop of hops) {
-    const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain });
-    if (hopEntity && isTrackingCategoryV3(hopEntity.category)) return true;
-  }
-  return false;
-}
-
-/** Single canonical predicate for a contacted third-party tracking request. */
-export function isThirdPartyTrackingRequestV3(
-  req: NetworkRequestV3,
-  firstPartyReg?: string | null
-): boolean {
-  if (req.fromServiceWorker) return false;
-  if (!req.shields.blocked && req.thirdParty) {
-    if (req.entity) {
-      if (isTrackingCategoryV3(req.entity.category) || req.shields.shouldBlockAggressive) return true;
-    } else if (req.shields.shouldBlockAggressive) {
-      return true;
-    }
-  }
-  return hasTrackingRedirectHopV3(req, firstPartyReg ?? null);
-}
-
-/** Count contacted third-party tracking requests, excluding first-party list matches. */
-export function countThirdPartyTrackingRequestsV3(
-  network: readonly NetworkRequestV3[],
-  firstPartyDomain?: string | null
-): number {
-  const firstPartyReg = normalizeFirstPartyRegV3(firstPartyDomain, network);
-  let trackingRequests = 0;
-  for (const req of network) {
-    if (isThirdPartyTrackingRequestV3(req, firstPartyReg)) trackingRequests += 1;
-  }
-  return trackingRequests;
-}
 
 export function buildArmSummaryV3(input: {
   network: readonly NetworkRequestV3[];
@@ -170,7 +132,9 @@ export function areArmComparisonFamiliesComparableV3(
   }
   const complete = (name: ProbeName) => isCompleteProbeV3(baseline.probes[name]) && isCompleteProbeV3(variant.probes[name]);
   const cookies = complete("cookies");
-  const beacons = complete("network") && complete("beacons");
+  const beacons = complete("network") && [baseline, variant].every(arm =>
+    isCompleteProbeV3(resolveBeaconCoverageV3(arm.probes.beacons, arm.beacons))
+  );
   const fingerprinting = complete("fingerprinting");
   const keystrokes = complete("network") && complete("keystrokes") &&
     haveComparableTypingCountsV3(baseline.keystrokes, variant.keystrokes) &&
