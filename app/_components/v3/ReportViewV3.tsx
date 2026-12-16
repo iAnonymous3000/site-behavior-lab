@@ -1674,20 +1674,29 @@ export function ReportViewV3({
   );
 }
 
-function formatMissingPolicyNotice(probe: { status: string; reason?: string }): string {
+function formatMissingPolicyNotice(probe: ProbeCoverageV3): string {
+  if (probe.status === "skipped") {
+    return `Privacy policy check was skipped during this visit${probe.reason ? ` (${formatProbeReasonV3(probe.reason)})` : ""}.`;
+  }
+  if (probe.reason === "arm-deadline-exceeded") {
+    return "The visit reached its time limit before the privacy policy check could finish.";
+  }
+  if (probe.reason === "policy-link-timeout") {
+    return "The search for a privacy policy link timed out.";
+  }
+  if (probe.status === "unavailable" && probe.reason === "no-policy-link-found") {
+    return "The scanner found no privacy policy link among the links it checked.";
+  }
   if (probe.reason === "policy-fetch-failed") {
     return "A privacy policy link was discovered, but fetching the policy page failed during this visit.";
   }
   if (probe.reason === "policy-text-unreadable") {
     return "A privacy policy page was fetched, but readable policy text could not be extracted.";
   }
-  if (probe.status === "skipped") {
-    return `Privacy policy check was skipped during this visit${probe.reason ? ` (${formatProbeReasonV3(probe.reason)})` : ""}.`;
-  }
   if (probe.reason === "policy-probe-error") {
     return "Privacy policy inspection could not complete due to an error during this visit.";
   }
-  return "No privacy policy link was discovered on this page during this visit.";
+  return "No privacy policy result is available for this visit.";
 }
 
 function formatUtcTimestamp(iso: string): string {

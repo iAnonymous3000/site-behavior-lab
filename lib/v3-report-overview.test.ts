@@ -67,6 +67,36 @@ test("a policy name check does not count services as separate companies", () => 
   assert.equal(JSON.stringify(report), original);
 });
 
+test("the privacy policy tab distinguishes a timeout from an unsuccessful link search", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  function notice(probe: typeof arm.probes.policy) {
+    arm.probes.policy = probe;
+    const panel = render(report, "policy").split('id="v3-panel-policy"')[1];
+    assert.ok(panel);
+    return panel;
+  }
+
+  arm.loadOutcome = "timeout";
+  for (const status of ["partial", "unavailable"] as const) {
+    const panel = notice({ status, reason: "arm-deadline-exceeded" });
+    assert.match(panel, /visit reached its time limit before the privacy policy check could finish/i);
+    assert.doesNotMatch(panel, /no privacy policy link/i);
+  }
+  assert.match(notice({ status: "skipped", reason: "arm-deadline-exceeded" }), /skipped.*time limit/i);
+
+  arm.loadOutcome = "ok";
+  const unavailable = (reason?: string) => notice({ status: "unavailable", reason });
+  assert.match(unavailable("policy-link-timeout"), /search for a privacy policy link timed out/i);
+  assert.match(unavailable("no-policy-link-found"), /no privacy policy link/i);
+  assert.match(unavailable("policy-fetch-failed"), /fetching the policy page failed/i);
+  assert.match(unavailable("policy-text-unreadable"), /readable policy text could not be extracted/i);
+  assert.match(unavailable("policy-probe-error"), /error during this visit/i);
+  for (const reason of ["adblock-engine-unavailable", "unknown-reason", undefined]) {
+    assert.doesNotMatch(unavailable(reason), /no privacy policy link|unknown-reason/i);
+  }
+});
+
 test("network gaps prevent an empty capture from becoming a finding of absence", () => {
   const report = makeSyntheticReportV3({ leadArm: makeSyntheticArmV3({ network: [] }) });
   assert.match(finding(render(report)), /No third-party HTTP requests recorded during this visit/);

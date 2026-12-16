@@ -455,6 +455,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "proxy-non-public-target-blocked": "a non-public address target was blocked",
   "consent-probe-error": "the consent check stopped with an error",
   "input-probe-error": "the typing test stopped with an error",
+  "policy-link-timeout": "the search for a privacy policy link timed out",
   "policy-fetch-failed": "fetching the privacy policy page failed",
   "policy-text-unreadable": "readable text could not be extracted from the privacy policy page",
   "policy-text-truncated": "the privacy policy page exceeded the text inspection limit",

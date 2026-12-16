@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
 import { chromium, type Page } from "playwright";
-import { readPassivePageV3, runScanArmV3 } from "./v3/scanner/run-arm";
+import { findPolicyLinkV3, readPassivePageV3, runScanArmV3 } from "./v3/scanner/run-arm";
 import { canCompareArmsV3 } from "./v3/scanner/summary";
 
 function passivePage() {
@@ -121,6 +121,35 @@ test("ending a visit during text collection preserves only evidence from before 
     assert.equal((await p.observation).signal, early ? false : "read-timeout");
     assert.deepEqual(p.calls, ["signal", "title", "text"]);
   }
+});
+
+function policyPage(...reads: Array<() => Promise<{ href: string; text: string }[]>>) {
+  const frames = reads.map(evaluate => ({ evaluate }));
+  return { frames: () => frames, mainFrame: () => frames[0] } as unknown as Pick<Page, "frames" | "mainFrame">;
+}
+
+test("a policy link search that times out stays incomplete even if another frame is empty", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = policyPage(() => new Promise<never>(() => {}), async () => []);
+  const search = findPolicyLinkV3(page, "shop.example");
+  t.mock.timers.tick(4_000);
+  assert.deepEqual(await search, { selected: null, reason: "policy-link-timeout" });
+});
+
+test("a failed policy link search is distinct from a successful empty search", async () => {
+  const failed = policyPage(async () => { throw new Error("frame detached"); });
+  assert.deepEqual(await findPolicyLinkV3(failed, "shop.example"), { selected: null, reason: "policy-probe-error" });
+  const empty = policyPage(async () => []);
+  assert.deepEqual(await findPolicyLinkV3(empty, "shop.example"), { selected: null, reason: "no-policy-link-found" });
+});
+
+test("a policy link in an iframe survives a failed main frame search", async () => {
+  const url = "https://shop.example/privacy";
+  const page = policyPage(
+    async () => { throw new Error("frame unavailable"); },
+    async () => [{ href: url, text: "Privacy policy" }]
+  );
+  assert.deepEqual(await findPolicyLinkV3(page, "shop.example"), { selected: { url, fromIframe: true }, reason: null });
 });
 
 test("a replacement after a successful reading cannot borrow the previous document's GPC or HTTP status", async t => {

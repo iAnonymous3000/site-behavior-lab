@@ -1502,8 +1502,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     collector.setPhase("policy-check");
     if (options.conditions.policyCheck && loadOutcome === "ok" && !deadlineExceeded) {
       try {
-        const candidates = await collectPolicyLinkCandidates(page);
-        const selected = selectPrivacyPolicyUrlV3(candidates, firstPartyReg, partyKey);
+        const { selected, reason } = await findPolicyLinkV3(page, firstPartyReg);
         if (selected) {
           const fetched = await fetchPolicyTextShared(openPage, selected.url, options.sharedCaches);
           if (fetched) {
@@ -1561,7 +1560,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         } else {
           probes.policy = deadlineExceeded
             ? { status: "partial", reason: "arm-deadline-exceeded" }
-            : { status: "unavailable", reason: "no-policy-link-found" };
+            : { status: "unavailable", reason };
         }
         phases.push({
           name: "policy-check",
@@ -2109,8 +2108,9 @@ async function runConsentPhaseInPage(
   return result;
 }
 
-async function collectPolicyLinkCandidates(page: Page): Promise<PolicyLinkCandidateV3[]> {
-  const out: PolicyLinkCandidateV3[] = [];
+export async function findPolicyLinkV3(page: Pick<Page, "frames" | "mainFrame">, firstPartyReg: string) {
+  const candidates: PolicyLinkCandidateV3[] = [];
+  let failure: "policy-link-timeout" | "policy-probe-error" | undefined;
   for (const frame of page.frames()) {
     const isIframe = frame !== page.mainFrame();
     try {
@@ -2125,14 +2125,23 @@ async function collectPolicyLinkCandidates(page: Page): Promise<PolicyLinkCandid
           return res;
         }),
         4_000,
-        []
+        null
       );
-      for (const l of links) out.push({ ...l, fromIframe: isIframe });
+      if (links === null) {
+        failure = "policy-link-timeout";
+        continue;
+      }
+      for (const link of links) candidates.push({ ...link, fromIframe: isIframe });
     } catch {
-      // Skip inaccessible frame
+      failure ??= "policy-probe-error";
     }
   }
-  return out;
+  // A readable frame can still provide the policy. Only a finished search
+  // can support a negative result when no candidate qualifies.
+  const selected = selectPrivacyPolicyUrlV3(candidates, firstPartyReg, partyKey);
+  return selected
+    ? { selected, reason: null } as const
+    : { selected: null, reason: failure ?? "no-policy-link-found" } as const;
 }
 
 async function fetchPolicyTextShared(
