@@ -174,6 +174,37 @@ test("a failed request needs its own dispatch evidence before a typed value can 
   assert.deepEqual(redirect.collector.buildNetworkRequests(firstParty).map(r => r.domain), ["tracker.example"]);
 });
 
+test("early network evidence belongs only to the matching request and redirect hop", () => {
+  const early = capture();
+  const email = canary + "@example.invalid";
+  for (const requestId of ["a", "b"]) {
+    early.send("Network.requestWillBeSentExtraInfo", { requestId, headers: {} });
+    early.send("Network.responseReceivedExtraInfo", { requestId, statusCode: 200, headers: {} });
+  }
+  for (const requestId of ["b", "a"]) {
+    early.post(email, target, requestId);
+    early.send("Network.loadingFailed", {
+      requestId, errorText: "net::ERR_FAILED", corsErrorStatus: { corsError: "MissingAllowOriginHeader" }
+    });
+  }
+  assert.deepEqual(early.inspect().leaks.map(l => l.encoding), ["plain-email", "plain-email"]);
+  assert.equal(early.inspect().incomplete, false);
+  early.post(email, target, "pending");
+  assert.equal(early.inspect().leaks.length, 2);
+  assert.equal(early.inspect().incomplete, true);
+
+  const redirect = capture();
+  redirect.send("Network.requestWillBeSentExtraInfo", { requestId: "post", headers: {} });
+  redirect.send("Network.responseReceivedExtraInfo", { requestId: "post", statusCode: 307, headers: {} });
+  redirect.post(email);
+  redirect.post(email, "https://other.example/end", "post", true);
+  assert.deepEqual(redirect.inspect().leaks.map(l => l.domain), ["tracker.example"]);
+  assert.equal(redirect.inspect().incomplete, true);
+  redirect.send("Network.requestWillBeSentExtraInfo", { requestId: "post", headers: {} });
+  assert.equal(redirect.inspect().leaks.length, 2);
+  assert.equal(redirect.inspect().incomplete, false);
+});
+
 test("Chromium typing counts match receiver logs for refused, sent and repeated requests", async (t) => {
   let port: number;
   const receipts: { method: string; inUrl: boolean; inBody: boolean }[] = [];

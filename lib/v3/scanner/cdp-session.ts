@@ -293,6 +293,7 @@ export class CdpSessionCollectorV3 {
   private retainedPostDataBytes = 0;
   private incompleteRedirectBeacon = false;
   private readonly requestsByCdpId = new Map<string, MutableRequest>();
+  private readonly earlyExtraInfo = new Map<string, Pick<MutableRequest, "requestExtraInfoCount" | "responseExtraInfoCount">>();
   private readonly requestsByUrl = new Map<string, MutableRequest[]>();
   private readonly orderedRequests: MutableRequest[] = [];
   private readonly pendingRouteBlocks: Array<{ url: string; method?: string }> = [];
@@ -1014,6 +1015,8 @@ export class CdpSessionCollectorV3 {
         ? Math.max(0, Math.round((cdpTimestamp - this.cdpClockOriginSec) * 1000))
         : Math.max(0, Date.now() - this.startedAtEpochMs);
 
+    const early = this.earlyExtraInfo.get(requestId);
+    this.earlyExtraInfo.delete(requestId);
     const record: MutableRequest = {
       id: this.nextRequestSeq++,
       cdpRequestId: requestId,
@@ -1050,8 +1053,8 @@ export class CdpSessionCollectorV3 {
       blockedByRoute: false,
       fromServiceWorker: false,
       fromPageTarget: !workerType,
-      requestExtraInfoCount: 0,
-      responseExtraInfoCount: 0,
+      requestExtraInfoCount: early?.requestExtraInfoCount ?? 0,
+      responseExtraInfoCount: early?.responseExtraInfoCount ?? 0,
       priorExtraInfoPairs: 0
     };
 
@@ -1060,10 +1063,28 @@ export class CdpSessionCollectorV3 {
     this.orderedRequests.push(record);
   }
 
+  // On a busy page both ExtraInfo events can precede requestWillBeSent.
+  // They may be the only dispatch evidence when CORS hides the response.
+  // Keep bounded counts by session-scoped ID, never the early raw headers.
+  private countExtraInfo(id: string, key: "requestExtraInfoCount" | "responseExtraInfoCount"): MutableRequest | undefined {
+    const entry = this.requestsByCdpId.get(id);
+    if (entry) {
+      entry[key]++;
+      return entry;
+    }
+    if (!id || this.orderedRequests.length >= this.maxRequests) return;
+    let early = this.earlyExtraInfo.get(id);
+    if (!early) {
+      if (this.earlyExtraInfo.size >= this.maxRequests) return;
+      early = { requestExtraInfoCount: 0, responseExtraInfoCount: 0 };
+      this.earlyExtraInfo.set(id, early);
+    }
+    early[key]++;
+  }
+
   private onRequestExtraInfo(params: Record<string, unknown>): void {
-    const entry = this.requestsByCdpId.get(String(params.requestId ?? ""));
+    const entry = this.countExtraInfo(String(params.requestId ?? ""), "requestExtraInfoCount");
     if (!entry) return;
-    entry.requestExtraInfoCount++;
     const headers = normalizeHeaderMap(params.headers);
     // Redirects reuse a CDP request ID. ExtraInfo may arrive after the next
     // hop. Never use an unpaired header to prove GPC at the final destination.
@@ -1107,9 +1128,8 @@ export class CdpSessionCollectorV3 {
   }
 
   private onResponseExtraInfo(params: Record<string, unknown>): void {
-    const entry = this.requestsByCdpId.get(String(params.requestId ?? ""));
+    const entry = this.countExtraInfo(String(params.requestId ?? ""), "responseExtraInfoCount");
     if (!entry) return;
-    entry.responseExtraInfoCount++;
     const headers = normalizeHeaderMap(params.headers);
     const merged = extractAllowlistedResponseHeaders(headers);
     if (typeof headers["set-cookie"] === "string" && headers["set-cookie"].length > 0) {
