@@ -10,6 +10,7 @@ import {
   renderReportV3Pdf,
   renderReportV3PrintHtml
 } from "@/lib/v3/pdf/browser-rendering-pdf";
+import { isReportLiveV3 } from "@/lib/v3/report-expiry";
 import {
   getV3RuntimeContext,
   loadServableReportV3,
@@ -23,6 +24,13 @@ export const dynamic = "force-dynamic";
 
 export function OPTIONS(request: Request): Response {
   return corsPreflight(request);
+}
+
+function reportNotFound(): Response {
+  return NextResponse.json(
+    { ok: false, error: "Report not found." },
+    { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
+  );
 }
 
 export async function GET(
@@ -54,12 +62,7 @@ async function handleReportPdfV3(
 
     const ctx = await getV3RuntimeContext();
     const servable = await loadServableReportV3(ctx, id);
-    if (!servable) {
-      return NextResponse.json(
-        { ok: false, error: "Report not found." },
-        { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
-      );
-    }
+    if (!servable || !isReportLiveV3(servable.expiresAt, Date.now())) return reportNotFound();
 
     const { report, visibility, expiresAt } = servable;
     // Persistently cache PDFs only for permanent corpus reports so a process
@@ -67,16 +70,11 @@ async function handleReportPdfV3(
     const canCachePdfPersistently = visibility === "corpus" && expiresAt === null;
 
     if (isHtmlPreview) {
-      const nowMs = Date.now();
-      if (expiresAt !== null && !(Date.parse(expiresAt) > nowMs)) {
-        return NextResponse.json(
-          { ok: false, error: "Report not found." },
-          { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
-        );
-      }
       // Pass the stored report so `renderReportV3PrintHtml` projects the body through
       // `toPublicScanReportV3` while hashing the stored report for Canonical SHA-256.
       const html = renderReportV3PrintHtml(report);
+      const nowMs = Date.now();
+      if (!isReportLiveV3(expiresAt, nowMs)) return reportNotFound();
       return new NextResponse(html, {
         status: 200,
         headers: {
@@ -100,12 +98,7 @@ async function handleReportPdfV3(
     });
 
     const responseNowMs = Date.now();
-    if (expiresAt !== null && !(Date.parse(expiresAt) > responseNowMs)) {
-      return NextResponse.json(
-        { ok: false, error: "Report not found." },
-        { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
-      );
-    }
+    if (!isReportLiveV3(expiresAt, responseNowMs)) return reportNotFound();
 
     const safeDomain = report.canonicalDomain.replace(/[^a-z0-9.-]/gi, "_").slice(0, 120);
     return new NextResponse(Buffer.from(pdf), {

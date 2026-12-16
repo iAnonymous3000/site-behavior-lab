@@ -226,6 +226,51 @@ test("a failed rollback leaves a rejected save unreadable even when the cap is r
 type ReportParams = { params: Promise<{ id: string }> };
 type ReportRoute = { GET(req: Request, params: ReportParams): Promise<Response> };
 
+test("a share expiring during projection or rendering does not return its content or metadata", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const item = report(1);
+  const params = { params: Promise.resolve({ id: item.reportId }) };
+  const url = `https://example.test/api/v3/reports/${item.reportId}`;
+  let expiredOnRead = false;
+  let renders = 0;
+  const overrides = {
+    "@/lib/scan-limits": { clientKeyFromRequest: () => "test", assertReportReadRateLimit() {}, assertReportPdfRateLimit() {} },
+    "@/lib/v3/runtime/store-context": {
+      getV3RuntimeContext: async () => ({}),
+      loadServableReportV3: async () => ({
+        report: item, visibility: "unlisted", expiresAt: new Date(Date.now() + (expiredOnRead ? 0 : 1)).toISOString()
+      }),
+      reportResponseCacheControlV3
+    },
+    "@/lib/v3/public-report": { toPublicScanReportV3() { t.mock.timers.tick(1); return item; } },
+    "@/lib/v3/pdf/browser-rendering-pdf": {
+      renderReportV3PrintHtml() { t.mock.timers.tick(1); return "<p>print</p>"; },
+      async renderReportV3Pdf() {
+        renders++;
+        t.mock.timers.tick(1);
+        return { pdf: Buffer.from("%PDF-rendered"), source: "local-fallback" };
+      }
+    }
+  };
+  const json = loadTsxModule<ReportRoute>("app/api/v3/reports/[id]/route.ts", overrides);
+  const pdf = loadTsxModule<ReportRoute>("app/api/v3/reports/[id]/pdf/route.ts", overrides);
+  const page = loadTsxModule<{
+    generateMetadata(params: ReportParams): Promise<{ title: string }>;
+    default(params: ReportParams): Promise<ReactElement>;
+  }>("app/v3/reports/[id]/page.tsx", overrides);
+  for (const [route, suffix] of [[json, ""], [pdf, "/pdf?format=html"], [pdf, "/pdf"]] as const) {
+    const response = await route.GET(new Request(url + suffix), params);
+    assert.equal(response.status, 404, suffix);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+  }
+  assert.equal((await page.generateMetadata(params)).title, "Report not found");
+  await assert.rejects(page.default(params), /NEXT_NOT_FOUND/);
+  assert.equal(renders, 1);
+  expiredOnRead = true;
+  assert.equal((await pdf.GET(new Request(url + "/pdf"), params)).status, 404);
+  assert.equal(renders, 1, "do not start an expired render");
+});
+
 function readers(ctx: V3RuntimeContext, id: string) {
   const overrides = {
     "@/lib/scan-limits": { clientKeyFromRequest: () => "test", assertReportReadRateLimit() {}, assertReportPdfRateLimit() {} },

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
+import { isReportLiveV3 } from "@/lib/v3/report-expiry";
 import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
 import { diffScanReportsV3 } from "@/lib/v3/runtime/watch-diff";
 import { V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
@@ -59,7 +60,7 @@ async function handleDiffGet(request: Request): Promise<Response> {
     );
     // Either share can expire while reading its peer or serializing the diff.
     const responseNow = Date.now();
-    if ([previous, current].some(({ expiresAt }) => expiresAt !== null && !(Date.parse(expiresAt) > responseNow))) {
+    if ([previous, current].some(({ expiresAt }) => !isReportLiveV3(expiresAt, responseNow))) {
       return diffNotFound();
     }
     return response;

@@ -40,6 +40,11 @@ existing indexed share keeps its recorded deadline. At that instant the
 JSON, report page, printable HTML and PDF become unavailable. Readers get
 the same response as for a missing report. Downloaded copies can survive.
 
+New saves use UTC timestamps with milliseconds. The index, report readers
+and cleanup compare the same instant even when an older timestamp includes
+a numeric time-zone offset. An invalid deadline cannot authorize a read or
+prove that a report is safe to delete.
+
 The cap counts expiring public and unlisted shares, including unfinished
 index writes. The scanner refuses a new share with HTTP 503 when full.
 It checks before visiting a site and again when saving. A concurrent save

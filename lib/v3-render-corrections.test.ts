@@ -1705,7 +1705,7 @@ test("reader text maps internal load outcomes and probe reason tokens to plain s
   }>("app/v3/reports/[id]/page.tsx", {
     "@/lib/v3/runtime/store-context": {
       getV3RuntimeContext: async () => ({}),
-      loadServableReportV3: async () => ({ report: botReport, visibility: null })
+      loadServableReportV3: async () => ({ report: botReport, visibility: null, expiresAt: null })
     },
     "@/lib/v3/storage/blob-store": {
       V3_REPORT_ID_RE: /^20\d{6}-[a-f0-9]{32}$/

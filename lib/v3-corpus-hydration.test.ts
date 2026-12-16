@@ -8,7 +8,17 @@ import test, { type TestContext } from "node:test";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule, renderTsxElement } from "./v3-test-render";
 import { serializePublicSeedReportV3, storedReportV3Digest } from "./v3/redaction";
-import { getV3RuntimeContext, hydrateV3SeedCorpus, resetV3RuntimeContextForTests } from "./v3/runtime/store-context";
+import {
+  getV3RuntimeContext,
+  hydrateV3SeedCorpus,
+  loadServableReportV3,
+  maybePruneExpiredV3Reports,
+  openLocalV3RuntimeContext,
+  persistFreshReportV3,
+  resetV3ExpiredPruneForTests,
+  resetV3RuntimeContextForTests
+} from "./v3/runtime/store-context";
+import * as blobStore from "./v3/storage/blob-store";
 import {
   createFsBlobStoreV3,
   readSharedSeedWatermarkV3,
@@ -52,7 +62,12 @@ async function fixture(t: TestContext, count: number) {
   await writeFile(path.join(seedDir, "manifest.json"), JSON.stringify({
     schemaVersion: 1, generatedAt: generation, reports: seeds.map(({ entry }) => entry)
   }));
-  return { root, dbPath, store, primary, seedDir, seeds };
+  const env = {
+    SITE_BEHAVIOR_LAB_V3_DATA_DIR: path.join(root, "runtime"),
+    SITE_BEHAVIOR_LAB_V3_SEED_DIR: seedDir,
+    SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND: "filesystem"
+  };
+  return { env, dbPath, store, primary, seedDir, seeds };
 }
 
 test("cold SQLite hydration bounds primary reads and fences each transaction, then skips a verified warm index", async (t) => {
@@ -159,12 +174,7 @@ test("a failed batch rolls back parent rows, child rows and its generation and c
 });
 
 test("corpus GET and site history withhold partial results, then join concurrent retries on the same runtime", async (t) => {
-  const { root, seedDir, seeds } = await fixture(t, 3);
-  const env = {
-    SITE_BEHAVIOR_LAB_V3_DATA_DIR: path.join(root, "runtime"),
-    SITE_BEHAVIOR_LAB_V3_SEED_DIR: seedDir,
-    SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND: "filesystem"
-  };
+  const { env, seeds } = await fixture(t, 3);
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   await writeFile(seeds[1].file, "{}");
@@ -223,4 +233,175 @@ test("corpus GET and site history withhold partial results, then join concurrent
   } finally {
     await resetV3RuntimeContextForTests();
   }
+});
+
+test("a blocked seed manifest holds corpus reads and pruning while a scan can save and read a share", async (t) => {
+  const { env, seeds } = await fixture(t, 1);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const readManifest = blobStore.readSeedManifestV3;
+  const reads = t.mock.method(blobStore, "readSeedManifestV3", async (dir: string) => {
+    started.resolve();
+    await release.promise;
+    return readManifest(dir);
+  });
+  resetV3ExpiredPruneForTests();
+  const opening = getV3RuntimeContext(env);
+  try {
+    await started.promise;
+    const concurrent = getV3RuntimeContext(env);
+    const contexts = await Promise.race([
+      Promise.all([opening, concurrent]),
+      new Promise<null>((resolve) => setImmediate(() => resolve(null)))
+    ]);
+    assert.ok(contexts, "a pending manifest blocked unrelated runtime users");
+    const [ctx, cached] = contexts;
+    assert.equal(ctx, cached);
+    const prune = t.mock.method(ctx.reportIndex, "pruneExpiredReports");
+    let ready = false;
+    const listing = ctx.ensureSeedCorpus!().then((unavailable) => {
+      ready = true;
+      return unavailable;
+    });
+    const report = makeSyntheticReportV3();
+    await persistFreshReportV3(ctx, report, { visibility: "unlisted" });
+    const stored = await loadServableReportV3(ctx, report.reportId);
+    assert.equal(stored?.visibility, "unlisted");
+    void maybePruneExpiredV3Reports(ctx);
+    assert.equal(ready, false);
+    assert.equal(reads.mock.callCount(), 1);
+    assert.equal(prune.mock.callCount(), 0);
+    release.resolve();
+    assert.equal(await listing, null);
+    assert.equal(prune.mock.callCount(), 1);
+    assert.equal((await ctx.reportIndex.getCorpusOverviewStats()).distinctSites, 1);
+    assert.equal((await loadServableReportV3(ctx, seeds[0].entry.reportId))?.visibility, "corpus");
+  } finally {
+    release.resolve();
+    await resetV3RuntimeContextForTests();
+    resetV3ExpiredPruneForTests();
+  }
+});
+
+test("a cold correction refreshes existing corpus metadata while an unrelated lease stays readable", async (t) => {
+  const { env, seeds } = await fixture(t, 1);
+  const corrected = seeds[0].report;
+  const share = makeSyntheticReportV3({ scannedAt: generation });
+  const local = await openLocalV3RuntimeContext(env);
+  try {
+    await persistFreshReportV3(local, { ...corrected, finalUrl: "https://shop.example/old" }, { visibility: "corpus" });
+    await blobStore.saveReportV3(local.blobStore, share);
+    await local.blobStore.putJson(blobStore.expiringRetentionBlobKeyV3(share.reportId), JSON.stringify({
+      reportId: share.reportId, expiresAt: newer
+    }));
+  } finally {
+    await local.close();
+  }
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const read = blobStore.readVerifiedSeedReportJsonV3;
+  t.mock.method(blobStore, "readVerifiedSeedReportJsonV3", async (...args: Parameters<typeof read>) => {
+    started.resolve();
+    await release.promise;
+    return read(...args);
+  });
+  try {
+    const ctx = await getV3RuntimeContext(env);
+    await started.promise;
+    let settled = false;
+    const correction = loadServableReportV3(ctx, corrected.reportId).finally(() => { settled = true; });
+    const independent = await loadServableReportV3(ctx, share.reportId, Date.parse(generation));
+    assert.equal(independent?.visibility, null);
+    assert.equal(independent?.expiresAt, newer);
+    assert.equal(settled, false);
+    release.resolve();
+    assert.equal((await correction)?.report.finalUrl, corrected.finalUrl);
+  } finally {
+    release.resolve();
+    await resetV3RuntimeContextForTests();
+  }
+});
+
+test("a runtime replacement drains hydration before closing the old index and skips a late prune", async (t) => {
+  const { env } = await fixture(t, 1);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const read = blobStore.readSeedManifestV3;
+  t.mock.method(blobStore, "readSeedManifestV3", async (dir: string) => {
+    started.resolve();
+    await release.promise;
+    return read(dir);
+  });
+  resetV3ExpiredPruneForTests();
+  try {
+    const first = await getV3RuntimeContext(env);
+    await started.promise;
+    const prune = t.mock.method(first.reportIndex, "pruneExpiredReports");
+    const ready = first.ensureSeedCorpus!();
+    let replaced = false;
+    const second = getV3RuntimeContext({ ...env, SITE_BEHAVIOR_LAB_V3_SEED_DIR: "none" }).then(ctx => {
+      replaced = true;
+      return ctx;
+    });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(replaced, false);
+    release.resolve();
+    assert.equal(await ready, null);
+    assert.equal((await (await second).reportIndex.getCorpusOverviewStats()).distinctSites, 1);
+    assert.equal(prune.mock.callCount(), 0);
+  } finally {
+    release.resolve();
+    await resetV3RuntimeContextForTests();
+    resetV3ExpiredPruneForTests();
+  }
+});
+
+test("closing an active cleanup drains the pass before reopening the same store", async (t) => {
+  const { env } = await fixture(t, 0);
+  env.SITE_BEHAVIOR_LAB_V3_SEED_DIR = "none";
+  const release = Promise.withResolvers<number>();
+  try {
+    const first = await getV3RuntimeContext(env);
+    resetV3ExpiredPruneForTests();
+    t.mock.method(first.reportIndex, "pruneExpiredReports", () => release.promise);
+    const prune = maybePruneExpiredV3Reports(first);
+    let closed = false;
+    const closing = Promise.resolve(first.close()).then(() => { closed = true; });
+    const reopening = getV3RuntimeContext(env);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(closed, false);
+    release.resolve(1);
+    assert.equal(await prune, 1);
+    await closing;
+    const second = await reopening;
+    assert.notEqual(first, second);
+    assert.equal((await second.reportIndex.getCorpusOverviewStats()).distinctSites, 0);
+  } finally {
+    release.resolve(0);
+    await resetV3RuntimeContextForTests();
+    resetV3ExpiredPruneForTests();
+  }
+});
+
+test("a correction cannot clear the cleanup lease when a legacy corpus deadline is invalid", async (t) => {
+  const { dbPath, store, primary, seedDir, seeds } = await fixture(t, 1);
+  const { report, entry } = seeds[0];
+  const { reportId } = report;
+  const r2Key = reportBlobKeyV3(reportId);
+  const old = { ...report, finalUrl: "https://shop.example/old" };
+  await store.indexReport(old, { r2Key, visibility: "corpus" });
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.prepare("UPDATE reports SET expires_at = '' WHERE report_id = ?").run(reportId);
+  } finally {
+    db.close();
+  }
+  const leaseKey = blobStore.expiringRetentionBlobKeyV3(reportId);
+  const lease = JSON.stringify({ reportId, expiresAt: newer });
+  await primary.putJson(leaseKey, lease);
+  await primary.putJson(r2Key, JSON.stringify(old));
+  assert.deepEqual(await hydrateV3SeedCorpus(store, seedDir, primary), { hydrated: 0, skipped: 0, rejected: 1 });
+  assert.equal(await primary.getJson(leaseKey), lease);
+  assert.equal(await primary.getJson(blobStore.reportDigestBlobKeyV3(reportId, entry.reportDigest)), null);
+  assert.equal((await store.getReportMeta(reportId))?.expiresAt, "");
 });

@@ -113,7 +113,7 @@ async function evaluate(report: ScanReportV3, options: {
       }>("app/v3/reports/[id]/page.tsx", {
         "@/lib/v3/runtime/store-context": {
           getV3RuntimeContext: async () => ({}),
-          loadServableReportV3: async () => ({ report, visibility: "unlisted" })
+          loadServableReportV3: async () => ({ report, visibility: "unlisted", expiresAt: new Date(Date.now() + 86_400_000).toISOString() })
         }
       });
       const metadata = await page.generateMetadata({ params: Promise.resolve({ id: reportId }) });

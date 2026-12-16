@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
+import { isReportLiveV3 } from "@/lib/v3/report-expiry";
 import {
   getV3RuntimeContext,
   loadServableReportV3,
@@ -40,15 +41,10 @@ async function handleGetReportV3(
 
     const ctx = await getV3RuntimeContext();
     const servable = await loadServableReportV3(ctx, id);
-    if (!servable) {
-      return NextResponse.json(
-        { ok: false, error: "Report not found." },
-        { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
-      );
-    }
-
+    // Project and serialize before sampling the deadline for the response.
+    const body = servable ? JSON.stringify(toPublicScanReportV3(servable.report)) : null;
     const nowMs = Date.now();
-    if (servable.expiresAt !== null && !(Date.parse(servable.expiresAt) > nowMs)) {
+    if (!servable || !isReportLiveV3(servable.expiresAt, nowMs)) {
       return NextResponse.json(
         { ok: false, error: "Report not found." },
         { status: 404, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } }
@@ -57,9 +53,7 @@ async function handleGetReportV3(
 
     const cacheControl = reportResponseCacheControlV3(servable.visibility, servable.expiresAt, 300, nowMs);
 
-    const publicReport = toPublicScanReportV3(servable.report);
-
-    return new NextResponse(JSON.stringify(publicReport), {
+    return new NextResponse(body, {
       status: 200,
       headers: {
         "content-type": "application/json; charset=utf-8",

@@ -30,11 +30,6 @@ import {
 } from "../../devtools-worker-channel";
 import { partyKey } from "../../domain-utils";
 import {
-  SCANNER_CLEANUP_TIMEOUT_MS,
-  runScannerCleanupWithinDeadline,
-  withScannerOperationDeadline
-} from "../../scanner-resource-lifecycle";
-import {
   collectFingerprintObservationsWithCoverage,
   fingerprintObserverInitScript
 } from "../../fingerprint-observer";
@@ -67,8 +62,7 @@ import {
   buildSentinelEncodingsV3,
   createKeystrokeCanaryV3,
   detectFrameKeystrokeLeaksV3,
-  typeCanaryInDocument,
-  type InPageTypingResultV3
+  typeCanaryInDocument
 } from "../probes/keystroke-probe";
 import {
   analyzePolicyTextV3,
@@ -77,22 +71,47 @@ import {
   type PolicyLinkCandidateV3
 } from "../probes/policy-probe";
 import {
-  formatLoadOutcomeV3,
   type ArmConditionsV3,
   type ComparisonAxisV3,
   type ConsentSummaryV3,
   type GpcPageReadbackReasonV3,
   type PolicySummaryV3,
-  type ProbeCoverageV3,
   type ScanArmV3,
   type ScanDeviceV3,
   type ScanPhaseRecordV3,
   type ScrollTimeoutPointV3
 } from "../schema";
 import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
-import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS, releaseCdpSessionV3, type StorageReadCoverageV3 } from "./cdp-session";
-import { buildArmSummaryV3, extractThirdPartyRedirectHopsV3 } from "./summary";
+import { createArmLifecycleV3 } from "./arm-lifecycle";
+import { buildMeasuredArmV3, buildUnstartedArmV3, emptyArmEvidenceV3, interruptArmPhasesV3 } from "./arm-result";
+import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS, releaseCdpSessionV3 } from "./cdp-session";
+import {
+  decideTypingTestCoverageV3,
+  finishProbeCoverageV3,
+  resolveCnameCoverageV3,
+  resolveCookieProbeCoverageV3,
+  resolveFingerprintingProbeCoverageV3,
+  resolveNetworkCoverageV3,
+  resolveStorageProbeCoverageV3,
+  tallyTypingFrameOutcomeV3,
+  type TypingFrameOutcomeV3
+} from "./probe-coverage";
+import { extractThirdPartyRedirectHopsV3 } from "./summary";
 import { waitForScanOperationV3 } from "./wait-for-operation";
+
+export {
+  applyArmDeadlineSweepV3,
+  decideTypingTestCoverageV3,
+  resolveCookieProbeCoverageV3,
+  resolveFingerprintingProbeCoverageV3,
+  resolveStorageProbeCoverageV3,
+  tallyTypingFrameOutcomeV3,
+  type FingerprintingCoverageInputV3,
+  type TypingFrameOutcomeV3,
+  type TypingFrameTallyV3,
+  type TypingTestCoverageInputV3,
+  type TypingTestCoverageV3
+} from "./probe-coverage";
 
 type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
 
@@ -183,246 +202,6 @@ export function buildArmContextOptionsV3(options: {
   };
 }
 
-export type FingerprintingCoverageInputV3 = {
-  observerReadReturned: boolean;
-  unreadWorkerRealms: number;
-  unobservedServiceWorkers: number;
-  unreadableFrames: number;
-  canvasWithheldFrames: number;
-  workerChannelUnavailable: boolean;
-  droppedFingerprintEvents: number;
-  deadlineExceeded: boolean;
-};
-
-/**
- * Pure status and primary-reason resolver for the fingerprinting check.
- *
- * When `deadlineExceeded` is true, any time-dependent omission (observer read
- * timeout, unread worker realm, or unreadable frame) attributes the cause to
- * `arm-deadline-exceeded`, even when a service worker or canvas bound is also
- * present. Time-independent causes alone (service worker, canvas bound, worker
- * channel unavailable, event cap) keep their own reasons.
- */
-export function resolveFingerprintingProbeCoverageV3(
-  input: FingerprintingCoverageInputV3
-): ProbeCoverageV3 {
-  if (!input.observerReadReturned) {
-    return {
-      status: "partial",
-      reason: input.deadlineExceeded ? "arm-deadline-exceeded" : "observer-read-timeout"
-    };
-  }
-  const omittedCount =
-    input.unreadWorkerRealms +
-    input.unobservedServiceWorkers +
-    input.unreadableFrames +
-    input.canvasWithheldFrames;
-  const hasTimeDependentOmission = input.unreadWorkerRealms > 0 || input.unreadableFrames > 0;
-  if (omittedCount > 0) {
-    if (hasTimeDependentOmission && input.deadlineExceeded) {
-      return {
-        status: "partial",
-        reason: "arm-deadline-exceeded",
-        omittedCount
-      };
-    }
-    if (input.unreadWorkerRealms > 0 || input.unobservedServiceWorkers > 0) {
-      return {
-        status: "partial",
-        reason: "worker-fingerprinting-unobserved",
-        omittedCount
-      };
-    }
-    return {
-      status: "partial",
-      reason: input.canvasWithheldFrames > 0 ? "observer-summary-withheld" : "unreadable-frame",
-      omittedCount
-    };
-  }
-  if (input.workerChannelUnavailable) {
-    return {
-      status: "partial",
-      reason: "worker-channel-unavailable"
-    };
-  }
-  if (input.droppedFingerprintEvents > 0) {
-    return {
-      status: "partial",
-      reason: "event-cap-reached",
-      omittedCount: input.droppedFingerprintEvents
-    };
-  }
-  return { status: "complete" };
-}
-
-/**
- * Pure status and primary-reason resolver for the cookie jar probe.
- *
- * If the browser context closed because the arm deadline expired before the
- * final cookie read ran, attribute the incomplete read to
- * `arm-deadline-exceeded` rather than `cookie-read-failed`.
- */
-export function resolveCookieProbeCoverageV3(input: {
-  cookieReadSucceeded: boolean;
-  omittedCookies: number;
-  deadlineExceeded: boolean;
-}): ProbeCoverageV3 {
-  if (!input.cookieReadSucceeded) {
-    return input.deadlineExceeded
-      ? { status: "partial", reason: "arm-deadline-exceeded" }
-      : { status: "unavailable", reason: "cookie-read-failed" };
-  }
-  if (input.omittedCookies > 0) {
-    return { status: "partial", reason: "cookie-cap-reached", omittedCount: input.omittedCookies };
-  }
-  return { status: "complete" };
-}
-
-/**
- * Resolve browser storage probe coverage across all four storage families
- * (`localStorage`, `sessionStorage`, `indexedDB`, `cacheStorage`) so failed
- * frame/CDP reads never appear complete and empty while genuinely empty
- * origins still report `complete`.
- */
-export function resolveStorageProbeCoverageV3(input: {
-  storageCoverage: StorageReadCoverageV3;
-  omittedStorage: number;
-  deadlineExceeded: boolean;
-}): ProbeCoverageV3 {
-  const families = [
-    input.storageCoverage.localStorage,
-    input.storageCoverage.sessionStorage,
-    input.storageCoverage.indexedDB,
-    input.storageCoverage.cacheStorage
-  ];
-  const totalAttempted = families.reduce((sum, f) => sum + f.attempted, 0);
-  const totalSucceeded = families.reduce((sum, f) => sum + f.succeeded, 0);
-  const totalFailed = families.reduce((sum, f) => sum + f.failed, 0);
-
-  if (totalAttempted > 0 && totalSucceeded === 0 && totalFailed > 0) {
-    return input.deadlineExceeded
-      ? { status: "partial", reason: "arm-deadline-exceeded" }
-      : { status: "unavailable", reason: "storage-read-failed" };
-  }
-  if (totalFailed > 0) {
-    return {
-      status: "partial",
-      reason: input.deadlineExceeded ? "arm-deadline-exceeded" : "storage-read-failed",
-      ...(input.omittedStorage > 0 ? { omittedCount: input.omittedStorage } : {})
-    };
-  }
-  if (input.omittedStorage > 0) {
-    return { status: "partial", reason: "storage-cap-reached", omittedCount: input.omittedStorage };
-  }
-  return { status: "complete" };
-}
-
-/**
- * Pure end-of-arm deadline sweep: marks any probe still `complete` as
- * `partial` with `arm-deadline-exceeded`, leaving `unavailable`, `skipped`,
- * and existing `partial` reasons untouched.
- */
-export function applyArmDeadlineSweepV3(probes: ScanArmV3["probes"]): ScanArmV3["probes"] {
-  const swept: ScanArmV3["probes"] = { ...probes };
-  for (const probeName of Object.keys(swept) as (keyof ScanArmV3["probes"])[]) {
-    if (swept[probeName]?.status === "complete") {
-      swept[probeName] = { status: "partial", reason: "arm-deadline-exceeded" };
-    }
-  }
-  return swept;
-}
-
-/** One frame's typing test check: its result, or a check that timed out or threw. */
-export type TypingFrameOutcomeV3 = InPageTypingResultV3 | "timeout" | "error";
-
-/** How one frame's typing test check counts toward the arm's coverage. */
-export type TypingFrameTallyV3 = {
-  fieldsTyped: number;
-  readbackFailedFields: number;
-  /** The frame refused at least one test value, whether or not it kept another. */
-  readbackFailedFrame: boolean;
-  /** The frame's check timed out or threw, so its fields are unknown. */
-  uncheckedFrame: boolean;
-};
-
-export function tallyTypingFrameOutcomeV3(outcome: TypingFrameOutcomeV3): TypingFrameTallyV3 {
-  if (outcome === "timeout" || outcome === "error") {
-    return { fieldsTyped: 0, readbackFailedFields: 0, readbackFailedFrame: false, uncheckedFrame: true };
-  }
-  return {
-    fieldsTyped: outcome.fieldsTyped,
-    readbackFailedFields: outcome.readbackFailedFields,
-    readbackFailedFrame: outcome.readbackFailedFields > 0,
-    uncheckedFrame: false
-  };
-}
-
-export type TypingTestCoverageInputV3 = {
-  fieldsTyped: number;
-  deadlineExceeded: boolean;
-  readbackFailedFields: number;
-  readbackFailedFrames: number;
-  uncheckedFrames: number;
-};
-
-export type TypingTestCoverageV3 = {
-  /** The probe record to store, or null to keep the arm's starting `complete`. */
-  probe: ProbeCoverageV3 | null;
-  phaseStatus: ScanPhaseRecordV3["status"];
-  phaseReason?: string;
-};
-
-/**
- * Pure typing test coverage decision over the per-frame tallies. A refused
- * value or an unchecked frame anywhere keeps the test from reading complete,
- * and an unchecked frame never reads as a page with no eligible fields.
- */
-export function decideTypingTestCoverageV3(input: TypingTestCoverageInputV3): TypingTestCoverageV3 {
-  if (input.deadlineExceeded) {
-    return {
-      probe: { status: "partial", reason: "arm-deadline-exceeded" },
-      phaseStatus: "partial",
-      phaseReason: "arm-deadline-exceeded"
-    };
-  }
-  if (input.fieldsTyped > 0) {
-    if (input.readbackFailedFrames > 0) {
-      return {
-        probe: { status: "partial", reason: "input-readback-failed", omittedCount: input.readbackFailedFields },
-        phaseStatus: "partial",
-        phaseReason: "input-readback-failed"
-      };
-    }
-    if (input.uncheckedFrames > 0) {
-      return {
-        probe: { status: "partial", reason: "input-frame-unchecked" },
-        phaseStatus: "partial",
-        phaseReason: "input-frame-unchecked"
-      };
-    }
-    return { probe: null, phaseStatus: "completed" };
-  }
-  if (input.readbackFailedFields > 0) {
-    return {
-      probe: { status: "skipped", reason: "input-readback-failed", omittedCount: input.readbackFailedFields },
-      phaseStatus: "skipped",
-      phaseReason: "input-readback-failed"
-    };
-  }
-  if (input.uncheckedFrames > 0) {
-    return {
-      probe: { status: "partial", reason: "input-frame-unchecked" },
-      phaseStatus: "partial",
-      phaseReason: "input-frame-unchecked"
-    };
-  }
-  return {
-    probe: { status: "skipped", reason: "no-eligible-input-fields" },
-    phaseStatus: "skipped",
-    phaseReason: "no-eligible-input-fields"
-  };
-}
-
 type PageSignal = boolean | GpcPageReadbackReasonV3;
 
 /** Start one GPC read. A busy renderer may answer while we are already
@@ -503,225 +282,33 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     throw new Error("Scan arm aborted before browser context creation");
   }
 
-  // If a Shields visit was requested but the ad-block engine failed to load,
-  // refuse to run the arm unblocked and mark the visit unavailable.
+  const unstarted = (reason: "arm-deadline-exceeded" | "adblock-engine-unavailable"): RunArmResultV3 => ({
+    arm: buildUnstartedArmV3(options, probes, Math.max(0, Date.now() - startedAt), reason),
+    sentinelsUsed: []
+  });
   if (options.conditions.shieldsMode !== "off" && !options.adblockEngine) {
-    const reason = "adblock-engine-unavailable";
-    const unavailableProbes: ScanArmV3["probes"] = {
-      network: { status: "unavailable", reason },
-      websockets: { status: "unavailable", reason },
-      serviceWorkers: { status: "unavailable", reason },
-      cookies: { status: "unavailable", reason },
-      storage: { status: "unavailable", reason },
-      beacons: { status: "unavailable", reason },
-      cname: { status: "unavailable", reason },
-      fingerprinting: { status: "unavailable", reason },
-      keystrokes: options.conditions.activeInputProbe
-        ? { status: "unavailable", reason }
-        : { status: "skipped", reason: "probe-disabled" },
-      consent: { status: "unavailable", reason },
-      policy: options.conditions.policyCheck
-        ? { status: "unavailable", reason }
-        : { status: "skipped", reason: "probe-disabled" },
-      adblockLists: { status: "unavailable", reason }
-    };
-    const emptyConsent = emptyConsentSummaryV3(options.conditions.consentMode);
-    const emptyKeystrokes = {
-      fieldsTyped: 0,
-      iframeFieldsTyped: 0,
-      shadowDomFieldsTyped: 0,
-      fieldTypes: [],
-      leaks: []
-    };
-    return {
-      arm: {
-        armId: options.armId,
-        label: options.label,
-        conditions: options.conditions,
-        finalUrl: options.targetUrl,
-        httpStatus: null,
-        loadOutcome: "unavailable",
-        durationMs: Math.max(0, Date.now() - startedAt),
-        phases: [
-          {
-            name: "passive-load",
-            startedAtMs: 0,
-            endedAtMs: Math.max(0, Date.now() - startedAt),
-            status: "skipped",
-            reason
-          }
-        ],
-        probes: unavailableProbes,
-        network: [],
-        websockets: [],
-        serviceWorkers: [],
-        cookies: [],
-        storage: [],
-        beacons: [],
-        cnameCloaks: [],
-        fingerprinting: [],
-        keystrokes: emptyKeystrokes,
-        consent: emptyConsent,
-        policy: null,
-        summary: buildArmSummaryV3({
-          network: [],
-          websockets: [],
-          serviceWorkers: [],
-          cookies: [],
-          storage: [],
-          beacons: [],
-          cnameCloaks: [],
-          fingerprinting: [],
-          keystrokes: emptyKeystrokes,
-          consent: emptyConsent
-        })
-      },
-      sentinelsUsed: []
-    };
+    return unstarted("adblock-engine-unavailable");
   }
+  if (options.armDeadlineSignal?.aborted) return unstarted("arm-deadline-exceeded");
 
-  let context: BrowserContext | null = null;
   let collector: CdpSessionCollectorV3 | null = null;
   let workerRealmSession: DedicatedWorkerAttachSession | null = null;
   let serviceWorkerNetworkObserver: ServiceWorkerNetworkObserverV3 | null = null;
-  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   let deadlineExceeded = false;
-  const stopped = new AbortController();
-  const drainLimit = Promise.withResolvers<never>();
-  let drainTimer: ReturnType<typeof setTimeout> | undefined;
-  let drained = false;
-  const scanDeadlineAtMs = options.signal ? options.scanDeadlineAtMs : undefined;
-  const armDeadlineAtMs = Math.min(Date.now() + armDeadlineMs, scanDeadlineAtMs ?? Infinity);
-  const assertNotAborted = () => {
-    if (drained) throw stopped.signal.reason;
-    if (options.signal?.aborted) {
-      throw new Error("Scan arm aborted by caller");
-    }
-  };
-  // The abort listener starts cleanup and the finalizer joins that same
-  // close. Never let a lost browser reply hold a scan slot indefinitely.
-  let contextClose: Promise<void> | undefined;
-  const contextClosing = Promise.withResolvers<null>();
-  const disposeContext = (owned: BrowserContext) => withScannerOperationDeadline(
-    () => owned.close(),
-    { label: "Chromium context close", timeoutMs: SCANNER_CLEANUP_TIMEOUT_MS }
-  ).catch(() => options.onContextCloseFailure?.());
-  const closeContext = () => {
-    if (context && !contextClose) {
-      contextClosing.resolve(null);
-      contextClose = disposeContext(context);
-    }
-    return contextClose;
-  };
-  const stop = (reason: Error) => {
-    if (stopped.signal.aborted) return;
-    stopped.abort(reason);
-    void closeContext();
-    // Give an interrupted measurement time to return its partial evidence.
-    // Some Playwright operations never settle, even after context closure.
-    drainTimer = setTimeout(() => {
-      drained = true;
-      drainLimit.reject(reason);
-    }, SCANNER_CLEANUP_TIMEOUT_MS);
-  };
-  const onAbort = () => stop(new Error("Scan arm aborted by caller"));
-  const onDeadlineSignal = () => {
+  let checkpoint: (() => RunArmResultV3 | undefined) | undefined;
+  let interrupted: RunArmResultV3 | undefined;
+  const stopped = createArmLifecycleV3(options, armDeadlineMs, () => {
     deadlineExceeded = true;
-    stop(new Error("Scan arm deadline exceeded"));
-  };
-  options.signal?.addEventListener("abort", onAbort, { once: true });
-  if (options.armDeadlineSignal) {
-    if (options.armDeadlineSignal.aborted) deadlineExceeded = true;
-    else options.armDeadlineSignal.addEventListener("abort", onDeadlineSignal, { once: true });
-  }
-  // Keep the earlier bound for CNAME lookups. When the scan owns it, only
-  // its abort may end the visit. A competing arm timer can turn a 504 into
-  // a successful report of a partial visit.
-  if (armDeadlineAtMs !== scanDeadlineAtMs) {
-    deadlineTimer = setTimeout(onDeadlineSignal, armDeadlineMs);
-  }
-
+    interrupted = checkpoint?.();
+  });
+  const { assertNotAborted, armDeadlineAtMs, waitForSetup, openPage } = stopped;
   let httpStatus: number | null = null;
   let finalUrl = options.targetUrl;
   let pageSignal: PageSignal | null = null;
   let loadOutcome: ScanArmV3["loadOutcome"] = "ok";
 
-  const buildSetupTimeoutResult = (): RunArmResultV3 => {
-    const emptyKeystrokes: ScanArmV3["keystrokes"] = {
-      fieldsTyped: 0,
-      iframeFieldsTyped: 0,
-      shadowDomFieldsTyped: 0,
-      fieldTypes: [],
-      leaks: []
-    };
-    const emptyConsent = emptyConsentSummaryV3(options.conditions.consentMode);
-    const timeoutProbes: ScanArmV3["probes"] = {
-      network: { status: "unavailable", reason: "arm-deadline-exceeded" },
-      adblockLists: { status: "unavailable", reason: "arm-deadline-exceeded" },
-      websockets: { status: "unavailable", reason: "arm-deadline-exceeded" },
-      serviceWorkers: { status: "unavailable", reason: "arm-deadline-exceeded" },
-      cookies: { status: "unavailable", reason: "arm-deadline-exceeded" },
-      storage: { status: "unavailable", reason: "arm-deadline-exceeded" },
-      beacons: { status: "unavailable", reason: "arm-deadline-exceeded" },
-      cname: { status: "unavailable", reason: "arm-deadline-exceeded" },
-      fingerprinting: { status: "unavailable", reason: "arm-deadline-exceeded" },
-      keystrokes: { status: "unavailable", reason: "arm-deadline-exceeded" },
-      consent: { status: "unavailable", reason: "arm-deadline-exceeded" },
-      policy: { status: "unavailable", reason: "arm-deadline-exceeded" }
-    };
-    return {
-      arm: {
-        armId: options.armId,
-        label: options.label,
-        conditions: options.conditions,
-        finalUrl: options.targetUrl,
-        httpStatus: null,
-        loadOutcome: "timeout",
-        durationMs: Math.max(0, Date.now() - startedAt),
-        phases: [
-          {
-            name: "passive-load",
-            startedAtMs: 0,
-            endedAtMs: Math.max(0, Date.now() - startedAt),
-            status: "partial",
-            reason: "arm-deadline-exceeded"
-          }
-        ],
-        probes: timeoutProbes,
-        network: [],
-        websockets: [],
-        serviceWorkers: [],
-        cookies: [],
-        storage: [],
-        beacons: [],
-        cnameCloaks: [],
-        fingerprinting: [],
-        keystrokes: emptyKeystrokes,
-        consent: emptyConsent,
-        policy: null,
-        summary: buildArmSummaryV3({
-          network: [],
-          websockets: [],
-          serviceWorkers: [],
-          cookies: [],
-          storage: [],
-          beacons: [],
-          cnameCloaks: [],
-          fingerprinting: [],
-          keystrokes: emptyKeystrokes,
-          consent: emptyConsent
-        })
-      },
-      sentinelsUsed: []
-    };
-  };
-
   const runVisit = async (): Promise<RunArmResultV3> => {
     assertNotAborted();
-    if (deadlineExceeded) {
-      return buildSetupTimeoutResult();
-    }
-
     const contextPromise = options.browser.newContext(
       buildArmContextOptionsV3({
         device: options.conditions.device,
@@ -732,25 +319,13 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         allowLoopbackFixture: options.allowLoopbackFixture
       })
     );
-    const createdContext = await waitForScanOperationV3(contextPromise, stopped.signal, disposeContext);
-    context = createdContext;
-    // Cancellation may have run between resolving the handoff and this
-    // continuation, when the abort listener could not yet see the context.
-    assertNotAborted();
-    if (deadlineExceeded) return buildSetupTimeoutResult();
-
-    // A shutdown can interrupt any setup step or the handoff to the next.
-    const waitForSetup = async (start: () => Promise<unknown>) => {
-      stopped.signal.throwIfAborted();
-      await Promise.race([start(), contextClosing.promise]);
-      stopped.signal.throwIfAborted();
-    };
+    const context = await stopped.acquireContext(contextPromise);
     // Install the shared reference fingerprint observer first, then the v3
     // stack-attribution and v3-only probe wrapper outside it (plus GPC when enabled).
-    await waitForSetup(() => createdContext.addInitScript(fingerprintObserverInitScript, firstPartyReg));
-    await waitForSetup(() => createdContext.addInitScript(buildFingerprintInitScriptV3("main")));
+    await waitForSetup(() => context.addInitScript(fingerprintObserverInitScript, firstPartyReg));
+    await waitForSetup(() => context.addInitScript(buildFingerprintInitScriptV3("main")));
     if (options.conditions.gpcEnabled) {
-      await waitForSetup(() => createdContext.addInitScript(() => {
+      await waitForSetup(() => context.addInitScript(() => {
         try {
           Object.defineProperty(Navigator.prototype, "globalPrivacyControl", {
             get: () => true,
@@ -760,18 +335,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       }));
     }
 
-    // Playwright can leave newPage pending even after the context has closed.
-    // Stop waiting when teardown starts. The context owns any late page and
-    // the finalizer still waits for the original close to finish.
-    const openPage = async () => {
-      assertNotAborted();
-      if (deadlineExceeded) return null;
-      const created = await Promise.race([createdContext.newPage(), contextClosing.promise]);
-      assertNotAborted();
-      return deadlineExceeded ? null : created;
-    };
     const page = await openPage();
-    if (!page) return buildSetupTimeoutResult();
+    if (!page) return unstarted("arm-deadline-exceeded");
     stopped.signal.throwIfAborted();
     collector = new CdpSessionCollectorV3({
       page,
@@ -831,7 +396,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // separate privacy-policy page are also covered.
     if (options.conditions.shieldsMode !== "off" && options.adblockEngine) {
       const activeCollector = collector;
-      await waitForSetup(() => createdContext.route("**/*", async (route) => {
+      await waitForSetup(() => context.route("**/*", async (route) => {
         try {
           const req = route.request();
           const url = req.url();
@@ -889,9 +454,122 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       }
     };
 
+    const evidence = emptyArmEvidenceV3(options.conditions);
+    let consent = evidence.consent;
+    let fieldsTyped = 0;
+    let iframeFieldsTyped = 0;
+    let shadowDomFieldsTyped = 0;
+    const fieldTypeSet = new Set<string>();
+    const activeCollector = collector;
+    const captureNetwork = () => {
+      // Bind the reported destination to the end of the visit's network window.
+      // A reload can preserve both the URL and Playwright's main Frame object.
+      // A second committed document breaks the link to the first navigation
+      // header, even if the page reading itself completed immediately.
+      const documents = activeCollector.topLevelDocumentCount();
+      if (documents) recordDestination();
+      // A commit can precede Playwright's DOMContentLoaded reply. Only the
+      // status recorded for the committed loader can stand in for it.
+      if (documents !== null && (documents > 1 || (documents === 1 && deadlineExceeded && httpStatus === null))) {
+        httpStatus = activeCollector.topLevelDocumentStatus();
+        if (httpStatus !== null && httpStatus >= 400 && loadOutcome === "ok") loadOutcome = "http-error";
+      }
+
+      // Input can reach the wire before the frame acknowledges the field.
+      // Keep candidates transient. Detection still requires a typed frame.
+      const includeTyping = fieldsTyped > 0 || (deadlineExceeded && sentinelsUsed.length > 0);
+      const captured = activeCollector.snapshotNetworkEvidence(finalUrl, includeTyping);
+      const dedicatedWorkersObserved = Math.max(
+        dedicatedWorkerWitness.count(),
+        captured.dedicatedWorkersObserved
+      );
+      const sharedWorkersObserved =
+        (workerRealmSession?.discoveredSharedWorkerCount() ?? 0) + captured.sharedWorkersObserved;
+      const workerChannelUnavailable = !workerRealmSession || workerRealmSession.isChannelLost();
+      const hasUnobservedWorkers = workerNetworkInstaller.hasUnobservedWorkerTraffic({
+        dedicatedWitnessCount: dedicatedWorkersObserved,
+        sharedWorkerCount: sharedWorkersObserved,
+        serviceWorkerCount: captured.serviceWorkersObserved
+      });
+      const cacheDisableFailed =
+        captured.cacheDisableFailed ||
+        workerNetworkInstaller.hasCacheDisableFailure() ||
+        (serviceWorkerNetworkObserver?.hasCacheDisableFailure() ?? false);
+      evidence.network = captured.network;
+      evidence.websockets = captured.websockets;
+      evidence.serviceWorkers = captured.serviceWorkers;
+      evidence.beacons = summarizeBeaconEventsV3(captured.beaconInputs);
+      const coverage = {
+        omittedRequests: captured.omittedRequests,
+        omittedWs: captured.omittedWs,
+        omittedActiveInputWs: captured.omittedActiveInputWs,
+        omittedRedirectHops: captured.omittedRedirectHops,
+        incompleteBeaconPayload: captured.incompleteBeaconPayload,
+        hasUnobservedWorkers,
+        workerChannelUnavailable,
+        cacheDisableFailed
+      };
+      return { captured, documents, coverage };
+    };
+    let networkWindow: ReturnType<typeof captureNetwork> | undefined;
+    let documentsAtDeadline: number | null = null;
+    const freezeNetwork = () => networkWindow ??= captureNetwork();
+
+    const measuredResult = (
+      records: ScanPhaseRecordV3[],
+      coverage: ScanArmV3["probes"],
+      durationMs: number
+    ): RunArmResultV3 => {
+      // A later document invalidates the reading without relabeling the
+      // requests and destination already frozen at the network cutoff.
+      const documents = networkWindow?.documents;
+      const atCompletion = deadlineExceeded ? documentsAtDeadline : activeCollector.topLevelDocumentCount();
+      let signal = pageSignal;
+      if ((documents ?? 0) > 1 || (atCompletion ?? 0) > 1) {
+        signal = "document-changed";
+      } else if ((documents !== 1 || atCompletion !== 1) && signal !== null) {
+        signal = "document-unverified";
+      }
+      const arm = buildMeasuredArmV3(options, {
+        ...evidence,
+        consent,
+        keystrokes: {
+          countingUnit: "request-or-frame", fieldsTyped, iframeFieldsTyped, shadowDomFieldsTyped,
+          fieldTypes: [...fieldTypeSet].sort(), leaks: evidence.keystrokes.leaks
+        },
+        gpcPageReadback: typeof signal === "boolean" ? signal : null,
+        ...(typeof signal === "string" ? { gpcPageReadbackReason: signal } : {}),
+        finalUrl, httpStatus, loadOutcome: deadlineExceeded && loadOutcome === "ok" ? "timeout" : loadOutcome,
+        durationMs, phases: records, probes: coverage
+      }, firstPartyReg);
+      return { arm, sentinelsUsed };
+    };
+
+    // Freeze before abort detaches CDP. Prefer the normal finalization when
+    // interrupted reads settle, but never replace an observed visit with the
+    // empty setup result just because a browser command failed to answer.
+    let phaseStart: number | null = null;
+    checkpoint = () => {
+      documentsAtDeadline = activeCollector.topLevelDocumentCount();
+      if (!phases.length && httpStatus === null && !activeCollector.getRecordedRequestCount() &&
+          !documentsAtDeadline) return;
+      const durationMs = Math.max(0, Date.now() - startedAt);
+      const { phases: records, probes: pending } = interruptArmPhasesV3(phases, probes, phaseStart, durationMs);
+      const alreadyCaptured = Boolean(networkWindow);
+      const { coverage } = freezeNetwork();
+      const partial = finishProbeCoverageV3(
+        alreadyCaptured ? pending : resolveNetworkCoverageV3(pending, { ...coverage, fieldsTyped }),
+        { cacheDisableFailed: coverage.cacheDisableFailed, deadlineExceeded: true, loadOutcome }
+      );
+      // Only reportable fields and the separate redaction sentinels cross
+      // this boundary. Late replies cannot mutate the fallback result.
+      return structuredClone(measuredResult(records, partial, durationMs));
+    };
+
     // --- Phase 1: Passive load ---
     stopped.signal.throwIfAborted();
     const passiveStart = Date.now() - startedAt;
+    phaseStart = passiveStart;
     collector.setPhase("passive-load");
     try {
       const response = await page.goto(options.targetUrl, {
@@ -899,6 +577,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         timeout: navTimeoutMs
       });
       assertNotAborted();
+      if (deadlineExceeded) return interrupted ?? unstarted("arm-deadline-exceeded");
       httpStatus = response?.status() ?? null;
       recordDestination();
       if (httpStatus !== null && httpStatus >= 400) {
@@ -953,6 +632,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       });
     } catch (err) {
       assertNotAborted();
+      if (interrupted) return interrupted;
       const msg = err instanceof Error ? err.message : String(err);
       loadOutcome = deadlineExceeded || /timeout/i.test(msg) ? "timeout" : "navigation-error";
       phases.push({
@@ -967,8 +647,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     assertNotAborted();
 
     // --- Phase 2: Consent banner audit & optional 1st/2nd-layer interaction ---
-    let consent: ConsentSummaryV3 = emptyConsentSummaryV3(options.conditions.consentMode);
     const consentStart = Date.now() - startedAt;
+    phaseStart = consentStart;
     collector.setPhase("consent-choice");
     if (loadOutcome === "ok" && !deadlineExceeded) {
       let reason: string | undefined;
@@ -1008,6 +688,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     // --- Phase 3: Lightweight persisted scroll-interaction phase ---
     const scrollStart = Date.now() - startedAt;
+    phaseStart = scrollStart;
     collector.setPhase("scroll-interaction");
     if (options.conditions.scrollCheck && loadOutcome === "ok" && !deadlineExceeded) {
       let reason: string | undefined;
@@ -1042,14 +723,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     // --- Phase 4: The typing test ---
     const inputStart = Date.now() - startedAt;
+    phaseStart = inputStart;
     collector.setPhase("active-input");
-    let fieldsTyped = 0;
-    let iframeFieldsTyped = 0;
-    let shadowDomFieldsTyped = 0;
     let readbackFailedFields = 0;
     let readbackFailedFrames = 0;
     let uncheckedFrames = 0;
-    const fieldTypeSet = new Set<string>();
     const typedFrames: Array<{ canary: string; origin: string }> = [];
 
     if (options.conditions.activeInputProbe && loadOutcome === "ok" && !deadlineExceeded && probes.network.status !== "unavailable") {
@@ -1149,10 +827,23 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     assertNotAborted();
 
+    phaseStart = null;
     // --- Collect final CDP storage, cookies, fingerprint telemetry, and consent APIs ---
     if (collector.topLevelDocumentCount()) recordDestination();
     const collected = await collector.collectStorageCookiesAndTelemetry(stopped.signal);
     assertNotAborted();
+    evidence.cookies = collected.cookies;
+    evidence.storage = collected.storage;
+    probes.cookies = resolveCookieProbeCoverageV3({
+      cookieReadSucceeded: collected.cookieReadSucceeded,
+      omittedCookies: collected.omittedCookies,
+      deadlineExceeded
+    });
+    probes.storage = resolveStorageProbeCoverageV3({
+      storageCoverage: collected.storageCoverage,
+      omittedStorage: collected.omittedStorage,
+      deadlineExceeded
+    });
     const emptyApis = {
       tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
       gpp: { present: false, applicableSections: [], gppStringPresent: false },
@@ -1164,87 +855,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         : emptyApis;
     assertNotAborted();
 
-    // Bind the reported destination to the end of the visit's network window.
-    // A reload can preserve both the URL and Playwright's main Frame object.
-    // A second committed document breaks the link to the first navigation
-    // header, even if the page reading itself completed immediately.
-    const documents = collector.topLevelDocumentCount();
-    if (documents) recordDestination();
-    if (documents !== null && documents > 1) {
-      httpStatus = collector.topLevelDocumentStatus();
-      if (httpStatus !== null && httpStatus >= 400 && loadOutcome === "ok") loadOutcome = "http-error";
-    }
-
-    const captured = collector.snapshotNetworkEvidence(finalUrl, fieldsTyped > 0);
-    const { network, omittedRequests, websockets, omittedWs, serviceWorkers } = captured;
-    const dedicatedWorkersObserved = Math.max(
-      dedicatedWorkerWitness.count(),
-      captured.dedicatedWorkersObserved
-    );
-    const sharedWorkersObserved =
-      (workerRealmSession?.discoveredSharedWorkerCount() ?? 0) + captured.sharedWorkersObserved;
-    const workerChannelUnavailable = !workerRealmSession || workerRealmSession.isChannelLost();
-    const hasUnobservedWorkers = workerNetworkInstaller.hasUnobservedWorkerTraffic({
-      dedicatedWitnessCount: dedicatedWorkersObserved,
-      sharedWorkerCount: sharedWorkersObserved,
-      serviceWorkerCount: captured.serviceWorkersObserved
-    });
-    const cacheDisableFailed =
-      captured.cacheDisableFailed ||
-      workerNetworkInstaller.hasCacheDisableFailure() ||
-      (serviceWorkerNetworkObserver?.hasCacheDisableFailure() ?? false);
-    if (omittedRequests > 0 && probes.network.status !== "unavailable") {
-      probes.network = { status: "partial", reason: "request-cap-reached", omittedCount: omittedRequests };
-      if (probes.beacons.status === "complete") {
-        probes.beacons = { status: "partial", reason: "request-cap-reached" };
-      }
-      if (probes.cname.status === "complete") {
-        probes.cname = { status: "partial", reason: "request-cap-reached" };
-      }
-      if (probes.keystrokes.status === "complete") {
-        probes.keystrokes = { status: "partial", reason: "request-cap-reached" };
-      }
-    } else if (cacheDisableFailed && probes.network.status === "complete") {
-      probes.network = { status: "partial", reason: "cache-disable-failed" };
-      if (probes.beacons.status === "complete") {
-        probes.beacons = { status: "partial", reason: "cache-disable-failed" };
-      }
-      if (probes.cname.status === "complete") {
-        probes.cname = { status: "partial", reason: "cache-disable-failed" };
-      }
-      if (probes.keystrokes.status === "complete") {
-        probes.keystrokes = { status: "partial", reason: "cache-disable-failed" };
-      }
-    } else if ((hasUnobservedWorkers || workerChannelUnavailable) && probes.network.status === "complete") {
-      const workerNetReason = hasUnobservedWorkers ? "worker-requests-unobserved" : "worker-channel-unavailable";
-      probes.network = { status: "partial", reason: workerNetReason };
-      if (probes.beacons.status === "complete") {
-        probes.beacons = { status: "partial", reason: workerNetReason };
-      }
-      if (probes.cname.status === "complete") {
-        probes.cname = { status: "partial", reason: workerNetReason };
-      }
-      if (probes.keystrokes.status === "complete") {
-        probes.keystrokes = { status: "partial", reason: workerNetReason };
-      }
-    }
-    if (omittedWs > 0 && probes.websockets.status !== "unavailable") {
-      probes.websockets = { status: "partial", reason: "websocket-cap-reached", omittedCount: omittedWs };
-    }
-    probes.cookies = resolveCookieProbeCoverageV3({
-      cookieReadSucceeded: collected.cookieReadSucceeded,
-      omittedCookies: collected.omittedCookies,
-      deadlineExceeded
-    });
-    probes.storage = resolveStorageProbeCoverageV3({
-      storageCoverage: collected.storageCoverage,
-      omittedStorage: collected.omittedStorage,
-      deadlineExceeded
-    });
-    const beacons = summarizeBeaconEventsV3(captured.beaconInputs);
-    if (probes.beacons.status === "complete" && captured.incompleteBeaconPayload) {
-      probes.beacons = { status: "partial", reason: "payload-inspection-incomplete" };
-    }
+    const { captured, coverage } = freezeNetwork();
+    const { network, serviceWorkers } = captured;
+    const { cacheDisableFailed, workerChannelUnavailable } = coverage;
+    Object.assign(probes, resolveNetworkCoverageV3(probes, { ...coverage, fieldsTyped }));
+    const { beacons } = evidence;
     const resolvedWorkerReadout = await withEvalTimeout(
       fingerprintWorkerInstaller
         .readout({
@@ -1319,7 +934,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         recordRealmKinds(sharedFp.observations.detections, "shared-worker");
       }
     }
-    const fingerprinting = combineFingerprintDetectionsV3(
+    evidence.fingerprinting = combineFingerprintDetectionsV3(
       refFp?.observations.detections ?? [],
       collected.fingerprintEvents,
       realmsByRefKind
@@ -1393,31 +1008,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
           .shouldBlockAggressive
     });
     assertNotAborted();
-    const missingCnames = cnameOutcome.omittedCandidateCount + cnameOutcome.failedLookups;
-    if (probes.cname.status !== "unavailable" && (cnameOutcome.timedOut || missingCnames > 0)) {
-      probes.cname = {
-        status: "partial",
-        reason: cnameOutcome.timedOut
-          ? "arm-deadline-exceeded"
-          : cnameOutcome.failedLookups > 0 ? "dns-lookup-failures" : "host-cap-reached",
-        ...(missingCnames > 0 ? { omittedCount: missingCnames } : {})
-      };
-    } else if (!options.adblockEngine && probes.cname.status === "complete") {
-      probes.cname = { status: "partial", reason: "adblock-engine-unavailable" };
-    }
+    evidence.cnameCloaks = cnameOutcome.cloaks;
+    probes.cname = resolveCnameCoverageV3(probes.cname, cnameOutcome, Boolean(options.adblockEngine));
 
     // Typing test transmission detection across HTTP URL/body/gzip/beacon + WebSocket frames + CNAME cloaks
-    const { omittedActiveInputWs, omittedRedirectHops } = captured;
-    if (fieldsTyped > 0 && (omittedActiveInputWs > 0 || omittedRedirectHops > 0) && probes.keystrokes.status !== "unavailable") {
-      probes.keystrokes = {
-        status: "partial",
-        reason:
-          probes.keystrokes.reason ??
-          (omittedActiveInputWs > 0 ? "websocket-frame-cap-reached" : "request-cap-reached"),
-        omittedCount: (probes.keystrokes.omittedCount ?? 0) + omittedActiveInputWs + omittedRedirectHops
-      };
-    }
-    const keystrokeLeaks = (() => {
+    evidence.keystrokes.leaks = (() => {
       if (typedFrames.length === 0 || fieldsTyped === 0) return [];
       return detectFrameKeystrokeLeaksV3(
         typedFrames.map(tf => ({ encodings: buildSentinelEncodingsV3(tf.canary), typedFrameOrigin: tf.origin })),
@@ -1465,6 +1060,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // --- Phase 5: Multilingual / iframe-aware privacy policy check ---
     let policy: PolicySummaryV3 | null = null;
     const policyStart = Date.now() - startedAt;
+    phaseStart = policyStart;
     collector.setPhase("policy-check");
     if (options.conditions.policyCheck && loadOutcome === "ok" && !deadlineExceeded) {
       try {
@@ -1572,141 +1168,19 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     }
 
     assertNotAborted();
-    // Fingerprint collection and policy discovery can still read the main
-    // frame after network capture ends. Invalidate a mixed visit without
-    // relabeling the frozen requests with a later document's destination.
-    const atCompletion = collector.topLevelDocumentCount();
-    if ((documents ?? 0) > 1 || (atCompletion ?? 0) > 1) {
-      pageSignal = "document-changed";
-    } else if ((documents !== 1 || atCompletion !== 1) && pageSignal !== null) {
-      pageSignal = "document-unverified";
-    }
-    if (cacheDisableFailed) {
-      for (const probeKey of [
-        "network",
-        "beacons",
-        "cname",
-        "keystrokes",
-        "cookies",
-        "fingerprinting",
-        "consent"
-      ] as const) {
-        if (probes[probeKey].status === "complete") {
-          probes[probeKey] = { status: "partial", reason: "cache-disable-failed" };
-        }
-      }
-    }
-    if (deadlineExceeded) {
-      if (loadOutcome === "ok") loadOutcome = "timeout";
-      Object.assign(probes, applyArmDeadlineSweepV3(probes));
-    } else if (loadOutcome !== "ok") {
-      for (const probeName of Object.keys(probes) as (keyof ScanArmV3["probes"])[]) {
-        if (probes[probeName]?.status === "complete") {
-          probes[probeName] = { status: "partial", reason: loadOutcome };
-        }
-      }
-    }
-
-    const keystrokes = {
-      countingUnit: "request-or-frame" as const,
-      fieldsTyped,
-      iframeFieldsTyped,
-      shadowDomFieldsTyped,
-      fieldTypes: [...fieldTypeSet].sort(),
-      leaks: keystrokeLeaks
-    };
-
-    const summary = buildArmSummaryV3({
-      network,
-      websockets,
-      serviceWorkers,
-      cookies: collected.cookies,
-      storage: collected.storage,
-      beacons,
-      cnameCloaks: cnameOutcome.cloaks,
-      fingerprinting,
-      keystrokes,
-      consent,
-      firstPartyDomain: firstPartyReg
-    });
-
-    const isConsentLabelArm =
-      options.axis !== undefined
-        ? options.axis === "consent-accept" || options.axis === "consent-reject"
-        : options.armId === "baseline" ||
-          options.armId === "consent-accept" ||
-          options.armId === "consent-reject";
-    let effectiveLabel = options.label;
-    if (isConsentLabelArm && options.conditions.consentMode === "accept-all") {
-      effectiveLabel =
-        loadOutcome !== "ok"
-          ? `Consent: Accept All requested (${formatLoadOutcomeV3(loadOutcome)})`
-          : consent.interaction.clicked
-            ? "Consent: Accept All clicked"
-            : "Consent: Accept All requested (no accept control clicked)";
-    } else if (isConsentLabelArm && options.conditions.consentMode === "reject-all") {
-      effectiveLabel =
-        loadOutcome !== "ok"
-          ? `Consent: Reject All requested (${formatLoadOutcomeV3(loadOutcome)})`
-          : consent.interaction.clicked
-            ? "Consent: Reject All clicked"
-            : "Consent: Reject All requested (no reject control clicked)";
-    }
-
-    return {
-      arm: {
-        armId: options.armId,
-        label: effectiveLabel,
-        conditions: options.conditions,
-        gpcPageReadback: typeof pageSignal === "boolean" ? pageSignal : null,
-        ...(typeof pageSignal === "string" ? { gpcPageReadbackReason: pageSignal } : {}),
-        finalUrl,
-        httpStatus,
-        loadOutcome,
-        durationMs: Math.max(0, Date.now() - startedAt),
-        phases,
-        probes,
-        network,
-        websockets,
-        serviceWorkers,
-        cookies: collected.cookies,
-        storage: collected.storage,
-        beacons,
-        cnameCloaks: cnameOutcome.cloaks,
-        fingerprinting,
-        keystrokes,
-        consent,
-        policy,
-        summary
-      },
-      sentinelsUsed
-    };
+    evidence.policy = policy;
+    return measuredResult(
+      phases,
+      finishProbeCoverageV3(probes, { cacheDisableFailed, deadlineExceeded, loadOutcome }),
+      Math.max(0, Date.now() - startedAt)
+    );
   };
 
-  const cleanup = async () => {
-    if (deadlineTimer) clearTimeout(deadlineTimer);
-    if (drainTimer) clearTimeout(drainTimer);
-    options.signal?.removeEventListener("abort", onAbort);
-    options.armDeadlineSignal?.removeEventListener("abort", onDeadlineSignal);
-    await Promise.all([
-      runScannerCleanupWithinDeadline([
-        { label: "Worker session close", run: () => workerRealmSession?.close() },
-        { label: "Service worker observer close", run: () => serviceWorkerNetworkObserver?.close() },
-        { label: "CDP collector detach", run: () => collector?.detach() }
-      ]),
-      closeContext()
-    ]);
-  };
-  try {
-    return await Promise.race([runVisit(), drainLimit.promise]);
-  } catch (error) {
-    if (deadlineExceeded && !options.signal?.aborted && error === stopped.signal.reason) {
-      return buildSetupTimeoutResult();
-    }
-    throw error;
-  } finally {
-    await cleanup();
-  }
+  return stopped.run(runVisit, () => interrupted ?? unstarted("arm-deadline-exceeded"), [
+    { label: "Worker session close", run: () => workerRealmSession?.close() },
+    { label: "Service worker observer close", run: () => serviceWorkerNetworkObserver?.close() },
+    { label: "CDP collector detach", run: () => collector?.detach() }
+  ]);
 }
 
 class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {

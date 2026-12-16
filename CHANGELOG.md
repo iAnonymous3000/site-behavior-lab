@@ -66,6 +66,14 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- A browser command that stalls after a page loads no longer erases the
+  recorded status and requests at the visit deadline. The visit still
+  shows a timeout and remains ineligible for comparison.
+- Report reads and cleanup agree on expiry times with time-zone offsets.
+  Share links that expire during rendering also withhold the report and
+  its page metadata.
+- New scans and unlisted share reads can proceed while the published
+  catalog initializes. Catalog queries still wait for the index.
 - Scanner `sbl-v3.8.0` checks that generic consent controls belong to a
   consent banner or its settings panel before activating them. Comparisons
   across this measurement change remain unavailable.

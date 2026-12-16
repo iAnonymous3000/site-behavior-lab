@@ -18,6 +18,7 @@ import {
   isKnownCuratedParentOrgV3
 } from "../entity-catalog";
 import { redactUrlV3, reportV3Digest, storedReportV3Digest } from "../redaction";
+import { canonicalReportExpiryV3, isReportLiveV3, parseReportExpiryMsV3 } from "../report-expiry";
 import { V3ShareCapacityError } from "../share-retention";
 import { countProbeStatusV3 } from "../count-format";
 import { countThirdPartyTrackingRequestsV3 } from "../scanner/summary";
@@ -332,12 +333,37 @@ function supportedParentOrgSql(
   };
 }
 
+// Mirror parseReportExpiryMsV3 for pre-existing rows without rewriting the
+// index. SQLite alone accepts relative times and rolls invalid dates forward.
+// Return SQL NULL for malformed deadlines so neither comparison matches.
+const UTC_FORMAT = "'%Y-%m-%dT%H:%M:%fZ'";
+function expiryUtcSql(column: "expires_at" | "t.expires_at"): string {
+  const utc = `strftime(${UTC_FORMAT}, ${column}, '+0 seconds')`;
+  const local = `substr(${column}, 1, 19)`;
+  const suffixes = ["", ".[0-9]", ".[0-9][0-9]", ".[0-9][0-9][0-9]"].flatMap(fraction =>
+    ["Z", "[+-][01][0-9]:[0-5][0-9]"].map(zone => `substr(${column}, 20) GLOB '${fraction}${zone}'`)
+  );
+  return `CASE WHEN ${column} = ${utc} THEN ${column}
+    WHEN instr(${column}, char(0)) = 0
+      AND ${local} = strftime('%Y-%m-%dT%H:%M:%S', ${local}, '+0 seconds')
+      AND (${suffixes.join(" OR ")})
+      AND ${utc} GLOB '[0-9]*'
+    THEN ${utc} END`;
+}
+const EXPIRY_UTC = expiryUtcSql("expires_at");
+
+// Keep a raw range on idx_reports_expires_at for cleanup and capacity.
+// A zoned timestamp's calendar date can be one day either side of UTC.
+const EXPIRED_REPORT_SQL = `expires_at IS NOT NULL AND expires_at < date(?, '+2 days') AND ${EXPIRY_UTC} <= ?`;
+
 // Rows that have not expired and have finished committing all child rows
 // (live while expires_at is later than now and report_digest is neither empty
 // nor an in-flight `pending:<token>` marker). It filters expiry and write
 // completeness only: every read keeps its own visibility clauses. Each
 // statement binds its one "now" first.
-const LIVE_REPORTS_CTE = `live AS (SELECT * FROM reports WHERE (expires_at IS NULL OR expires_at > ?) AND report_digest != '' AND report_digest NOT LIKE 'pending:%')`;
+const LIVE_REPORTS_CTE = `live AS (SELECT * FROM reports
+  WHERE (expires_at IS NULL OR ${EXPIRY_UTC} > strftime(${UTC_FORMAT}, ?))
+    AND report_digest != '' AND report_digest NOT LIKE 'pending:%')`;
 
 /** True when a row's digest marks an unfinished transactionless write. */
 export function isPendingReportDigestV3(reportDigest: string): boolean {
@@ -359,11 +385,10 @@ export type IndexedReportStateV3 = {
 
 /**
  * The same rule as LIVE_REPORTS_CTE for one row already read: live while it
- * has no expiry or its expiry is later than now. Like the SQL, it compares ISO
- * strings, which every writer stores with toISOString().
+ * has no expiry or its expiry is later than now.
  */
 export function isLiveReportRowV3(expiresAt: string | null, nowIso: string): boolean {
-  return expiresAt === null || expiresAt > nowIso;
+  return isReportLiveV3(expiresAt, parseReportExpiryMsV3(nowIso));
 }
 
 type ReportIndexWriteV3 = {
@@ -421,8 +446,15 @@ function readPruneProgress(raw: string | null): PruneProgress {
 
 // Include pending D1 writes until they finish or expire. Permanent evidence
 // has no deadline and neither it nor the corpus consumes a share slot.
-const LIVE_SHARE_COUNT_SQL = `SELECT COUNT(*) FROM reports
-  WHERE expires_at > ? AND visibility IN ('unlisted', 'public')`;
+function shareCapacityGuard(maxCount: number) {
+  const now = new Date().toISOString();
+  return {
+    sql: `(SELECT COUNT(*) FROM reports
+      WHERE expires_at >= date(?, '-1 day') AND ${EXPIRY_UTC} > ?
+        AND visibility IN ('unlisted', 'public')) < ?`,
+    args: [now, now, maxCount]
+  };
+}
 
 /** Use identical lead-visit rows in the live index and static catalog. */
 export function entityFootprintRowsV3(report: ScanReportV3): ArmEntityWithOwnershipV3[] {
@@ -522,10 +554,8 @@ export class D1ReportIndexStoreV3 {
 
   /** Avoid starting an expensive scan when full. The INSERT checks again atomically. */
   async hasShareCapacity(maxCount: number): Promise<boolean> {
-    const row = await this.db.first<{ available: number }>(
-      `SELECT (${LIVE_SHARE_COUNT_SQL}) < ? AS available`,
-      [new Date().toISOString(), maxCount]
-    );
+    const guard = shareCapacityGuard(maxCount);
+    const row = await this.db.first<{ available: number }>(`SELECT ${guard.sql} AS available`, guard.args);
     return row?.available === 1;
   }
 
@@ -1007,6 +1037,7 @@ export class D1ReportIndexStoreV3 {
     meta: ReportIndexWriteV3,
     manifestFenceIso?: string
   ): Promise<boolean> {
+    const expiresAt = canonicalReportExpiryV3(meta.expiresAt);
     const prepared = this.prepareIndexedReportWrite(report, meta);
     const { digest, canonicalLower, entityRows, parentValues } = prepared;
     const transactionless = this.db.supportsTransactions === false;
@@ -1018,14 +1049,14 @@ export class D1ReportIndexStoreV3 {
 
     // On D1 the count and parent-row reservation must be one statement.
     // A separate read followed by an unconditional INSERT can oversubscribe.
-    const maxCount = meta.visibility !== "corpus" && meta.expiresAt ? meta.maxCount : null;
+    const maxCount = meta.visibility !== "corpus" && expiresAt !== null ? meta.maxCount : null;
     const guard = manifestFenceIso
       ? {
           sql: "NOT EXISTS (SELECT 1 FROM index_meta WHERE key = 'seed_manifest_generated_at' AND value > ?)",
           args: [manifestFenceIso]
         }
       : maxCount != null
-        ? { sql: `(${LIVE_SHARE_COUNT_SQL}) < ?`, args: [new Date().toISOString(), maxCount] }
+        ? shareCapacityGuard(maxCount)
         : null;
     const inserted = guard
       ? await this.db.run(
@@ -1043,7 +1074,7 @@ export class D1ReportIndexStoreV3 {
           )
           SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
           WHERE ${guard.sql}`,
-          [...parentValues, initialDigest, meta.expiresAt ?? null, ...guard.args]
+          [...parentValues, initialDigest, expiresAt, ...guard.args]
         )
       : await this.db.run(
           `INSERT OR REPLACE INTO reports (
@@ -1058,7 +1089,7 @@ export class D1ReportIndexStoreV3 {
             keystroke_probe_status, cname_probe_status, derived_counts_version, typing_counts_version,
             r2_key, report_digest, expires_at
           ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-          [...parentValues, initialDigest, meta.expiresAt ?? null]
+          [...parentValues, initialDigest, expiresAt]
         );
     if (manifestFenceIso && inserted.changes < 1) {
       return false;
@@ -1743,26 +1774,27 @@ export class D1ReportIndexStoreV3 {
 
   /** Clean up expired report metadata rows (blobs expire natively via R2 object lifecycle or `pruneExpiredReports`). */
   async deleteExpiredRows(nowIso = new Date().toISOString()): Promise<number> {
+    const nowMs = parseReportExpiryMsV3(nowIso);
+    if (!Number.isFinite(nowMs)) return 0;
+    const now = new Date(nowMs).toISOString();
+    const args = [now, now];
     return this.runSerializedWrite(async () => {
       await this.db.run(
         `INSERT INTO expired_corpus_reports (report_id, expires_at)
-         SELECT report_id, expires_at FROM reports
-         WHERE visibility = 'corpus' AND expires_at IS NOT NULL AND expires_at <= ?
+         SELECT report_id, ${EXPIRY_UTC} FROM reports
+         WHERE visibility = 'corpus' AND ${EXPIRED_REPORT_SQL}
          ON CONFLICT(report_id) DO UPDATE SET expires_at = excluded.expires_at`,
-        [nowIso]
+        args
       );
       await this.db.run(
-        `DELETE FROM report_entities WHERE report_id IN (SELECT report_id FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?)`,
-        [nowIso]
+        `DELETE FROM report_entities WHERE report_id IN (SELECT report_id FROM reports WHERE ${EXPIRED_REPORT_SQL})`,
+        args
       );
       await this.db.run(
-        `DELETE FROM report_beacons WHERE report_id IN (SELECT report_id FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?)`,
-        [nowIso]
+        `DELETE FROM report_beacons WHERE report_id IN (SELECT report_id FROM reports WHERE ${EXPIRED_REPORT_SQL})`,
+        args
       );
-      const res = await this.db.run(
-        `DELETE FROM reports WHERE expires_at IS NOT NULL AND expires_at <= ?`,
-        [nowIso]
-      );
+      const res = await this.db.run(`DELETE FROM reports WHERE ${EXPIRED_REPORT_SQL}`, args);
       return res.changes;
     });
   }
@@ -1787,7 +1819,7 @@ export class D1ReportIndexStoreV3 {
         await this.db.run(
           `INSERT INTO expired_corpus_reports (report_id, expires_at) VALUES (?, ?)
            ON CONFLICT(report_id) DO UPDATE SET expires_at = excluded.expires_at`,
-          [reportId, expiresAt]
+          [reportId, canonicalReportExpiryV3(expiresAt)]
         );
       }
       await this.db.run(`DELETE FROM report_entities WHERE report_id = ?`, [reportId]);
@@ -1807,8 +1839,9 @@ export class D1ReportIndexStoreV3 {
     nowIso = new Date().toISOString(),
     limit = 100
   ): Promise<number> {
-    const nowMs = Date.parse(nowIso);
+    const nowMs = parseReportExpiryMsV3(nowIso);
     if (!Number.isFinite(nowMs)) return 0;
+    const now = new Date(nowMs).toISOString();
     let remaining = Math.max(1, Math.min(500, Math.trunc(limit) || 1));
     let removed = 0;
     const saved = await this.db.first<{ value: string }>(
@@ -1854,9 +1887,9 @@ export class D1ReportIndexStoreV3 {
         report_digest: string;
       }>(
         `SELECT report_id, r2_key, visibility, expires_at, report_digest FROM reports
-         WHERE expires_at IS NOT NULL AND expires_at <= ? AND report_id > ?
+         WHERE ${EXPIRED_REPORT_SQL} AND report_id > ?
          ORDER BY report_id LIMIT ?`,
-        [nowIso, progress.indexedAfter ?? "", remaining + 1]
+        [now, now, progress.indexedAfter ?? "", remaining + 1]
       );
       progress.indexedAfter = undefined;
       if (rows.length > remaining) {
@@ -1937,7 +1970,7 @@ export class D1ReportIndexStoreV3 {
             if (!raw) continue;
             const lease = JSON.parse(raw) as { reportId?: unknown; expiresAt?: unknown };
             if (lease?.reportId !== reportId || typeof lease.expiresAt !== "string") continue;
-            const deadline = Date.parse(lease.expiresAt);
+            const deadline = parseReportExpiryMsV3(lease.expiresAt);
             if (!Number.isFinite(deadline) || deadline > nowMs) continue;
             await deleteUnindexed(reportId, false);
           } catch {
@@ -1957,10 +1990,10 @@ export class D1ReportIndexStoreV3 {
       if (!canList) return;
       const rows = await this.db.all<{ report_id: string }>(
         `SELECT t.report_id FROM expired_corpus_reports t
-         WHERE t.report_id > ? AND t.expires_at <= ?
+         WHERE t.report_id > ? AND ${expiryUtcSql("t.expires_at")} <= ?
            AND NOT EXISTS (SELECT 1 FROM reports r WHERE r.report_id = t.report_id)
          ORDER BY t.report_id LIMIT ?`,
-        [progress.tombstoneAfter ?? "", nowIso, LEASE_PAGE_SIZE + 1]
+        [progress.tombstoneAfter ?? "", now, LEASE_PAGE_SIZE + 1]
       );
       progress.tombstoneAfter = undefined;
       for (let i = 0; i < rows.length; i++) {

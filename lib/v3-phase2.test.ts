@@ -1730,6 +1730,7 @@ test("layered blob store & cold-start seed hydration verify digests and protect 
     });
     try {
       assert.equal(ctx.indexBackend, "sqlite");
+      assert.ok(await ctx.ensureSeedCorpus?.(), "the rejected seed leaves the corpus incomplete");
       const stats = await ctx.reportIndex.getCorpusOverviewStats();
       assert.equal(stats.distinctSites, 1);
       const fetched = await loadReportV3(ctx.blobStore, validReport.reportId);
@@ -4610,7 +4611,7 @@ test("F15 and F16: finite-expiry reports never write persistent PDF cache and bo
     const pdfRouteSrc = await readFile(path.join(process.cwd(), "app/api/v3/reports/[id]/pdf/route.ts"), "utf8");
     assert.match(pdfRouteSrc, /const canCachePdfPersistently = visibility === "corpus" && expiresAt === null;/);
     assert.match(pdfRouteSrc, /cacheStore:\s*canCachePdfPersistently \? ctx\.blobStore : undefined/);
-    assert.match(pdfRouteSrc, /if \(expiresAt !== null && !\(Date\.parse\(expiresAt\) > responseNowMs\)\)/);
+    assert.match(pdfRouteSrc, /if \(!isReportLiveV3\(expiresAt, responseNowMs\)\)/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -7,6 +7,7 @@ import { ReportViewV3 } from "@/app/_components/v3/ReportViewV3";
 import styles from "@/app/v3/v3.module.css";
 import { siteBaseUrl, siteUrl } from "@/lib/site-url";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
+import { isReportLiveV3 } from "@/lib/v3/report-expiry";
 import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
 import { armCountDisplayV3 } from "@/lib/v3/count-format";
 import { formatLoadOutcomeV3 } from "@/lib/v3/schema";
@@ -59,15 +60,21 @@ const loadCachedReportV3 = cache(async (id: string) => {
   if (!V3_REPORT_ID_RE.test(id)) return null;
   const ctx = await getV3RuntimeContext();
   const servable = await loadServableReportV3(ctx, id);
-  if (!servable || (servable.expiresAt != null && !(Date.parse(servable.expiresAt) > Date.now()))) return null;
+  if (!servable || !isReportLiveV3(servable.expiresAt, Date.now())) return null;
   return { report: toPublicScanReportV3(servable.report), expiresAt: servable.expiresAt };
 });
+
+// Metadata and page rendering can consume the same projection at different times.
+async function loadLiveReportV3(id: string) {
+  const saved = await loadCachedReportV3(id);
+  return saved && isReportLiveV3(saved.expiresAt, Date.now()) ? saved : null;
+}
 
 export async function generateMetadata(context: {
   params: Promise<{ id: string }>;
 }): Promise<Metadata> {
   const { id } = await context.params;
-  const report = (await loadCachedReportV3(id))?.report;
+  const report = (await loadLiveReportV3(id))?.report;
   if (!report) {
     return { title: "Report not found", alternates: { canonical: null }, robots: { index: false, follow: false } };
   }
@@ -102,8 +109,8 @@ export default async function V3ReportPage(context: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await context.params;
-  const saved = await loadCachedReportV3(id);
-  if (!saved || (saved.expiresAt != null && !(Date.parse(saved.expiresAt) > Date.now()))) notFound();
+  const saved = await loadLiveReportV3(id);
+  if (!saved) notFound();
   const { report, expiresAt } = saved;
 
   return (

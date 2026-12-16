@@ -286,6 +286,8 @@ async function runPublicSeed(opts, modules, targets) {
     if (opts.syncRuntime) {
       const ctx = await getV3RuntimeContext();
       try {
+        // Wait for any bundled seed writes before updating the same rows.
+        await ctx.ensureSeedCorpus?.();
         for (const item of staged) {
           const r2Key = await saveReportV3(ctx.blobStore, item.report);
           await deleteCachedReportPdfsV3(ctx.blobStore, item.report.reportId);
@@ -293,7 +295,7 @@ async function runPublicSeed(opts, modules, targets) {
         }
         console.log(`Synced ${staged.length} reports to runtime backend (${ctx.indexBackend}).`);
       } finally {
-        ctx.close();
+        await ctx.close();
       }
     }
 
@@ -369,6 +371,7 @@ async function main() {
   let failed = 0;
 
   try {
+    await ctx.ensureSeedCorpus?.();
     for (const url of targets) {
       const started = Date.now();
       try {
@@ -397,7 +400,7 @@ async function main() {
     }
   } finally {
     await closeSharedBrowserV3();
-    ctx.close();
+    await ctx.close();
   }
 
   console.log(
