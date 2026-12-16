@@ -1060,6 +1060,14 @@ const VALID_PHASE_NAMES_V3 = new Set<string>([
 
 const VALID_PHASE_STATUSES_V3 = new Set<string>(["completed", "skipped", "partial", "failed"]);
 
+function validCookiePartitionKey(value: unknown): boolean {
+  // Redaction can withhold the site. Never reconstruct it from a later URL.
+  if (value === null || value === "[invalid-origin]" || value === "[redacted-origin]") return true;
+  if (typeof value !== "string" || !URL.canParse(value)) return false;
+  const parsed = new URL(value);
+  return (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.origin === value;
+}
+
 const VALID_STORAGE_AREAS_V3 = new Set<string>([
   "localStorage",
   "sessionStorage",
@@ -1406,15 +1414,27 @@ function validateArm(
   if (!Array.isArray(arm.cookies)) issues.push(`${prefix}.cookies must be an array`);
   else {
     for (const [i, cookie] of arm.cookies.entries()) {
+      const field = `${prefix}.cookies[${i}]`;
       if (!isPlainObjectV3(cookie)) {
-        issues.push(`${prefix}.cookies[${i}] must be an object`);
+        issues.push(`${field} must be an object`);
         continue;
       }
-      if ("value" in cookie) {
-        issues.push(`${prefix}.cookies[${i}] must never persist cookie values`);
+      if ("value" in cookie) issues.push(`${field} must never persist cookie values`);
+      for (const key of ["name", "domain", "registrableDomain", "path", "sameSite"] as const) {
+        if (typeof cookie[key] !== "string" || !cookie[key]) issues.push(`${field}.${key} must be a nonempty string`);
       }
-      if (typeof cookie.name !== "string" || typeof cookie.domain !== "string" || typeof cookie.phase !== "string") {
-        issues.push(`${prefix}.cookies[${i}] must include name, domain, and phase`);
+      for (const key of ["secure", "httpOnly", "session", "thirdParty"] as const) {
+        if (typeof cookie[key] !== "boolean") issues.push(`${field}.${key} must be a boolean`);
+      }
+      if (!VALID_PHASE_NAMES_V3.has(cookie.phase)) issues.push(`${field}.phase must be a known visit phase`);
+      if (cookie.setVia !== "http" && cookie.setVia !== "js" && cookie.setVia !== "unknown") {
+        issues.push(`${field}.setVia must be http, js, or unknown`);
+      }
+      if (cookie.ttlDays !== null && (!Number.isFinite(cookie.ttlDays) || cookie.ttlDays < 0)) {
+        issues.push(`${field}.ttlDays must be a non-negative finite number or null`);
+      }
+      if (!validCookiePartitionKey(cookie.partitionKey)) {
+        issues.push(`${field}.partitionKey must be an HTTP(S) origin, redaction marker, or null`);
       }
     }
   }

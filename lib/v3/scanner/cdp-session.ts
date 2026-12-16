@@ -359,6 +359,7 @@ export class CdpSessionCollectorV3 {
       cacheDisableFailed: this.getCacheDisableFailed(),
       keystrokeCandidates: includeTyping ? this.buildKeystrokeCandidates() : [],
       omittedActiveInputWs: this.getOmittedActiveInputWsFrameCount(),
+      omittedUntrackedActiveInputWs: this.network.getOmittedUntrackedActiveInputWsFrameCount(),
       omittedRedirectHops: this.getOmittedRedirectKeystrokeHopCount()
     };
   }

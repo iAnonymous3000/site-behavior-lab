@@ -39,9 +39,16 @@ report readback and deletion checks.
 
 The CLI and observer check the active v3 store, including its seven-day
 limit and uncapped share count. The [production workflow](../.github/workflows/production-health.yml)
-also checks a public report against its indexed digest. Its synthetic scan
-compares the saved JSON with the fresh result and checks the expiry shown
-on the report page. Both probes read the site and report ID from the PDF.
+also checks a public report against its indexed digest. The synthetic scan
+checks that the fresh report names the expected production commit and
+scanner version. It compares the saved JSON with that result and checks the
+expiry shown on the report page. Both probes read the site and report ID
+from the PDF. Older published reports retain their original build identity.
+
+For a manual production check, run `npm run test:smoke:production-v3-synthetic`
+from the deployed checkout with `EXPECTED_PRODUCTION_SHA` set to its full
+40-character commit ID. The hosted workflow sets this from the production
+checkout, which can differ from the revision that started a scheduled run.
 
 The Worker requests eight scheduled runs to limit parsing work. The CLI
 requests 24. Both use creation times, so a retry cannot refresh an old run.

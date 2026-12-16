@@ -23,6 +23,7 @@ type NetworkCoverageInput = {
   omittedRequests: number;
   omittedWs: number;
   omittedActiveInputWs: number;
+  omittedUntrackedActiveInputWs?: number;
   omittedRedirectHops: number;
   incompleteBeaconPayload: boolean;
   cacheDisableFailed: boolean;
@@ -54,12 +55,15 @@ export function resolveNetworkCoverageV3(probes: Probes, input: NetworkCoverageI
     next.websockets = { status: "partial", reason: "websocket-cap-reached", omittedCount: omittedWs };
   }
   if (input.incompleteBeaconPayload) markIncomplete(next, ["beacons"], "payload-inspection-incomplete");
-  if (input.fieldsTyped > 0 && (omittedActiveInputWs > 0 || omittedRedirectHops > 0) && isMeasured(next.keystrokes)) {
+  const untrackedFrames = input.omittedUntrackedActiveInputWs ?? 0;
+  const omittedTyping = omittedActiveInputWs + untrackedFrames + omittedRedirectHops;
+  if (input.fieldsTyped > 0 && omittedTyping > 0 && isMeasured(next.keystrokes)) {
+    const omissionReason = omittedActiveInputWs > 0 ? "websocket-frame-cap-reached"
+      : untrackedFrames > 0 ? "websocket-cap-reached" : "request-cap-reached";
     next.keystrokes = {
       status: "partial",
-      reason: next.keystrokes.reason ??
-        (omittedActiveInputWs > 0 ? "websocket-frame-cap-reached" : "request-cap-reached"),
-      omittedCount: (next.keystrokes.omittedCount ?? 0) + omittedActiveInputWs + omittedRedirectHops
+      reason: next.keystrokes.reason ?? omissionReason,
+      omittedCount: (next.keystrokes.omittedCount ?? 0) + omittedTyping
     };
   }
   return next;

@@ -8,7 +8,7 @@
 // (`lib/production-synthetic.ts`), then verifies:
 //   1. Cross-origin CORS preflight (`OPTIONS /api/v3/scan` -> 204)
 //   2. Fresh v3 scan submission & unlisted persistence (`POST /api/v3/scan` -> 200)
-//   3. Honest probe-coverage reporting on the fresh scan
+//   3. Scanner identity and honest probe coverage on the fresh scan
 //   4. Persisted JSON readback equal to the submitted scan's report
 //   5. Dynamic SSR report render (`GET /v3/reports/<id>` -> 200 HTML)
 //   6. Readable PDF export identifying that same report and site
@@ -16,6 +16,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
 import { PRODUCTION_SYNTHETIC_TARGETS } from "../lib/production-synthetic.ts";
+import { SCANNER_V3_VERSION } from "../lib/v3/scanner/version.ts";
 import { validateScanReportV3 } from "../lib/v3/schema.ts";
 import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "../lib/v3/share-retention.ts";
 import { assertReportPdfV3 } from "./verify-report-pdf-v3.mjs";
@@ -100,6 +101,15 @@ if (!/^[\x21-\x7e]{32,256}$/.test(token)) {
 
 const { origin: baseUrl, loopback } = exactScannerOrigin(configuredBaseUrl);
 
+// A scheduled run's GITHUB_SHA can be ahead of production. The rollout gate
+// exports the commit of the same checkout that supplies SCANNER_V3_VERSION.
+const expectedBuild = process.env.EXPECTED_PRODUCTION_SHA;
+const localFixture = loopback && process.env.GITHUB_ACTIONS !== "true" && expectedBuild === undefined;
+const commitPattern = /^[0-9a-f]{40}$/;
+if (!localFixture && !commitPattern.test(expectedBuild ?? "")) {
+  fail("Set EXPECTED_PRODUCTION_SHA to the full production commit before running the synthetic.");
+}
+
 async function verifyCrossOriginPreflight() {
   await withHttpOperationDeadline({ timeoutMs: readTimeoutMs, label: "OPTIONS /api/v3/scan" }, async (signal) => {
     const response = await fetch(`${baseUrl}/api/v3/scan`, {
@@ -134,6 +144,14 @@ function assertFreshV3ReportContract(report, submissionStartedAt, targetUrl) {
   }
   if (validateScanReportV3(report).length > 0) {
     fail("v3 synthetic report failed schema validation.");
+  }
+  // A stale scanner is a deployment failure, even when its target timed out.
+  const { buildCommit, scannerVersion } = report.provenance;
+  const buildMatches = localFixture
+    ? buildCommit === "local-dev" || commitPattern.test(buildCommit)
+    : buildCommit === expectedBuild;
+  if (!buildMatches || scannerVersion !== SCANNER_V3_VERSION) {
+    fail("v3 synthetic report did not match the expected scanner build or version.");
   }
   const scannedAtMs = Date.parse(String(report.scannedAt || ""));
   if (!Number.isFinite(scannedAtMs) || scannedAtMs < submissionStartedAt - clockSkewMs || scannedAtMs > Date.now() + clockSkewMs) {

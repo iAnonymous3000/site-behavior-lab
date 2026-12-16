@@ -300,6 +300,10 @@ test("v3 scanner marks probes.keystrokes as skipped when a page has zero eligibl
   assert.equal(JSON.stringify(report).includes("Candidate9"), false);
 });
 
+// A scheduled workflow can run from main while production pins a different checkout.
+const productionCommit = "a".repeat(40);
+const workflowCommit = "b".repeat(40);
+
 function monitorReport(targetUrl: string) {
   const domain = new URL(targetUrl).hostname;
   const canonicalDomain = domain.replace(/^www\./, "");
@@ -337,7 +341,12 @@ async function syntheticMonitorFixture(t: TestContext) {
         const payload = JSON.parse(body);
         submitted.push(payload);
         report = monitorReport(payload.url);
-        if (fault === "timeout" && submitted.length === 1) report.leadArm.loadOutcome = "timeout";
+        report.provenance.buildCommit = productionCommit;
+        if (fault === "wrong-build" || fault === "wrong-build-timeout") report.provenance.buildCommit = workflowCommit;
+        if (fault === "local-build") report.provenance.buildCommit = "local-dev";
+        if (fault === "empty-build") report.provenance.buildCommit = "";
+        if (fault === "wrong-version") report.provenance.scannerVersion = "sbl-v3.8.0";
+        if ((fault === "timeout" || fault === "wrong-build-timeout") && submitted.length === 1) report.leadArm.loadOutcome = "timeout";
         if (fault === "wrong-target") report.targetUrl = "https://unrelated.example/";
         if (fault === "no-evidence") report.leadArm.network = [];
         if (fault === "dishonest") report.leadArm.probes.keystrokes = { status: "complete" };
@@ -392,13 +401,17 @@ async function syntheticMonitorFixture(t: TestContext) {
   const origin = `http://127.0.0.1:${addr.port}`;
   t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
 
-  async function run(scenario = "") {
+  async function run(scenario = "", overrides: NodeJS.ProcessEnv = {}) {
     submitted.length = 0;
     fault = scenario;
     return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
       const child = spawn(process.execPath, [path.join(process.cwd(), "scripts/smoke-production-v3-synthetic.mjs")], {
         env: {
           ...process.env,
+          GITHUB_ACTIONS: "true",
+          GITHUB_SHA: workflowCommit,
+          EXPECTED_PRODUCTION_SHA: productionCommit,
+          ...overrides,
           SCAN_BASE_URL: origin,
           PRODUCTION_SYNTHETIC_MONITOR_TOKEN: "production-v3-synthetic-test-token-123456"
         },
@@ -414,6 +427,30 @@ async function syntheticMonitorFixture(t: TestContext) {
   }
   return { run, submitted };
 }
+
+test("the production synthetic checks the pinned scanner build and version before trying another target", async (t) => {
+  const { run, submitted } = await syntheticMonitorFixture(t);
+  const current = await run();
+  assert.equal(current.code, 0, current.stderr);
+  for (const fault of ["wrong-build", "wrong-build-timeout", "local-build", "empty-build", "wrong-version"]) {
+    const bad = await run(fault);
+    assert.equal(bad.code, 1, fault);
+    assert.match(bad.stderr, /scanner build or version/, fault);
+    assert.doesNotMatch(bad.stderr, /b{40}|production-v3-synthetic-test-token/);
+    assert.equal(submitted.length, 1, fault);
+  }
+  for (const pin of [undefined, "", "local-dev", productionCommit.slice(0, 12)]) {
+    const bad = await run("", { EXPECTED_PRODUCTION_SHA: pin });
+    assert.equal(bad.code, 1);
+    assert.match(bad.stderr, /EXPECTED_PRODUCTION_SHA/);
+    assert.equal(submitted.length, 0, "a missing or invalid hosted pin must stop before submission");
+  }
+  const local = { GITHUB_ACTIONS: undefined, EXPECTED_PRODUCTION_SHA: undefined };
+  const standalone = await run("local-build", local);
+  assert.equal(standalone.code, 0, standalone.stderr);
+  assert.equal((await run("local-build", { GITHUB_ACTIONS: undefined })).code, 1);
+  assert.equal((await run("empty-build", local)).code, 1);
+});
 
 test("production v3 synthetic smoke verifies fresh POST /api/v3/scan, persistence, HTML, PDF, and probe coverage", async (t) => {
   const { run, submitted } = await syntheticMonitorFixture(t);

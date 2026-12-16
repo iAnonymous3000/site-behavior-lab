@@ -212,6 +212,7 @@ export class CdpNetworkV3 {
   private omittedRequests = 0;
   private omittedWebSockets = 0;
   private omittedActiveInputWsFrames = 0;
+  private omittedUntrackedActiveInputWsFrames = 0;
   private omittedRedirectKeystrokeHops = 0;
   private retainedPostDataBytes = 0;
   private incompleteRedirectBeacon = false;
@@ -337,6 +338,10 @@ export class CdpNetworkV3 {
 
   getOmittedActiveInputWsFrameCount(): number {
     return this.omittedActiveInputWsFrames;
+  }
+
+  getOmittedUntrackedActiveInputWsFrameCount(): number {
+    return this.omittedUntrackedActiveInputWsFrames;
   }
 
   getOmittedRedirectKeystrokeHopCount(): number {
@@ -838,8 +843,16 @@ export class CdpNetworkV3 {
   private onWebSocketFrame(params: Record<string, unknown>, dir: "sent" | "received"): void {
     const id = String(params.requestId ?? "");
     const ws = this.websocketsById.get(id);
-    if (!ws) return;
     const resp = params.response as Record<string, unknown> | undefined;
+    if (!ws) {
+      // After the connection cap, count outgoing frames without retaining
+      // extra IDs or bodies. A missing payload cannot establish an empty send.
+      if (id && this.omittedWebSockets > 0 && dir === "sent" &&
+          this.phase() === "active-input" && resp?.payloadData !== "") {
+        this.omittedUntrackedActiveInputWsFrames += 1;
+      }
+      return;
+    }
     const payload = typeof resp?.payloadData === "string" ? resp.payloadData : "";
     const bytes = measureWebSocketPayloadBytes(payload, resp?.opcode);
     if (dir === "sent") {

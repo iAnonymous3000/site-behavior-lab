@@ -118,6 +118,37 @@ function describeMismatch(visit: string, field: string, reported: number, expect
   return `The ${label} for ${visit} does not match the recorded observations. The summary says ${reported}, but the evidence supports ${expected}.`;
 }
 
+function cookieEvidenceIssue(arm: ScanArmV3): string | null {
+  if (!arm.cookies.length) return null;
+  // Each jar was classified against one site. The page can navigate between
+  // the snapshot and the reported final URL, so compare only within this jar.
+  const parties = new Map<string, boolean>();
+  const recorded = arm.loadOutcome === "ok" && arm.probes.cookies.status === "complete"
+    ? new Set(arm.phases.map(phase => phase.name)) : null;
+  for (const [i, cookie] of arm.cookies.entries()) {
+    // The final jar is read after input and before policy. CDP can use the
+    // current phase even when the interaction itself was skipped or partial.
+    if (cookie.phase === "policy-check" || (recorded && !recorded.has(cookie.phase))) {
+      return `cookies[${i}].phase must identify a visit phase at or before cookie collection`;
+    }
+    if (cookie.session !== (cookie.ttlDays === null)) {
+      return `cookies[${i}].ttlDays must be null exactly for session cookies`;
+    }
+    // Older scans also recorded script attribution for non-HttpOnly cookies.
+    // Only HttpOnly allowed either writer to attribute the setter to HTTP.
+    if (cookie.httpOnly !== (cookie.setVia === "http")) {
+      return `cookies[${i}].setVia conflicts with the recorded HttpOnly flag`;
+    }
+    const domain = cookie.registrableDomain;
+    if (domain.includes("redacted-sentinel")) continue;
+    if (parties.has(domain) && parties.get(domain) !== cookie.thirdParty) {
+      return `cookies[${i}].thirdParty conflicts with another cookie for the same site`;
+    }
+    parties.set(domain, cookie.thirdParty);
+  }
+  return null;
+}
+
 /** Only call on structurally valid reports, before any public projection. */
 export function summaryIssuesV3(report: ScanReportV3, format: "field" | "reader" = "field"): string[] {
   if (isPreV34ScannerVersionV3(report.provenance.scannerVersion)) return [];
@@ -125,6 +156,10 @@ export function summaryIssuesV3(report: ScanReportV3, format: "field" | "reader"
   for (const [i, arm] of [report.leadArm, ...report.comparisonArms].entries()) {
     const path = i === 0 ? "leadArm" : `comparisonArms[${i - 1}]`;
     const visit = i === 0 ? "the lead visit" : `comparison visit ${i}`;
+    const cookieIssue = cookieEvidenceIssue(arm);
+    if (cookieIssue) issues.push(format === "reader"
+      ? `The cookie details for ${visit} conflict with the recorded observations.`
+      : `${path}.${cookieIssue}.`);
     const expected = { ...recordedNetworkCounts(arm, report.canonicalDomain), ...recordedVisitCountsV3(arm) };
     for (const key of Object.keys(expected) as (keyof typeof expected)[]) {
       if (arm.summary[key] !== expected[key]) {

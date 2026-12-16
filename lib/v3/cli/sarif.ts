@@ -6,6 +6,7 @@
  */
 
 import { sha256Hex } from "../../sha256";
+import { countProbeStatusV3 } from "../count-format";
 import { toPublicScanReportV3 } from "../public-report";
 import { redactScanReportV3 } from "../redaction";
 import { REGRESSION_DIFF_FAMILIES_V3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
@@ -268,7 +269,7 @@ function applyPolicy(
         if (result.ruleId !== gapId) return false;
         if (arm) {
           if (arm.loadOutcome !== "ok" || hasIncompleteScrollV3(arm) || hasUnverifiedDocumentV3(arm)) return true;
-          if (rule === "keystrokes" && hasUnconfirmedTyping(arm)) return true;
+          if (rule === "keystrokes" && result.properties?.keystrokesProbe) return true;
           if (isCompleteProbeV3(arm.probes.network)) return false;
           if (rule === "keystrokes") return isCompleteProbeV3(arm.probes.keystrokes);
           if (rule === "cname") return isCompleteProbeV3(arm.probes.cname);
@@ -374,9 +375,20 @@ export function reportToSarifV3(
   return sarifLog(results, report.provenance.scannerVersion, policy);
 }
 
-function hasUnconfirmedTyping(arm: ScanArmV3): boolean {
-  return arm.probes.keystrokes.reason === "typing-dispatch-unconfirmed" ||
-    arm.probes.keystrokes.reason === "typing-cname-unresolved";
+// A passive payload or socket omission alone says nothing about typing.
+// Only the typing probe knows whether the gap affected an outgoing test.
+function typingTransmissionGap(arm: ScanArmV3) {
+  const probe = arm.probes.keystrokes;
+  if (countProbeStatusV3(probe) !== "partial") return;
+  const { reason, omittedCount } = probe;
+  switch (reason) {
+    case "typing-dispatch-unconfirmed":
+    case "typing-cname-unresolved":
+    case "payload-inspection-incomplete":
+    case "websocket-cap-reached":
+    case "websocket-frame-cap-reached":
+      return { status: "partial", reason, ...(omittedCount !== undefined ? { omittedCount } : {}) };
+  }
 }
 
 function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string): SarifResult[] {
@@ -384,9 +396,9 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
   const targetUri = arm.finalUrl || report.targetUrl;
   const incompleteScroll = arm.loadOutcome === "ok" && hasIncompleteScrollV3(arm);
   const unverifiedDocument = hasUnverifiedDocumentV3(arm);
-  const unconfirmedTyping = hasUnconfirmedTyping(arm);
+  const typingGap = typingTransmissionGap(arm);
   const network = arm.probes.network;
-  if (arm.loadOutcome !== "ok" || !isCompleteProbeV3(network) || incompleteScroll || unverifiedDocument || unconfirmedTyping) {
+  if (arm.loadOutcome !== "ok" || !isCompleteProbeV3(network) || incompleteScroll || unverifiedDocument || typingGap) {
     const gaps = [];
     if (arm.loadOutcome !== "ok") {
       gaps.push(`${formatLoadOutcomeV3(arm.loadOutcome)}${arm.httpStatus !== null ? ` (HTTP ${arm.httpStatus})` : ""}`);
@@ -398,7 +410,7 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
     }
     if (unverifiedDocument) gaps.push("the observations could not be tied to one document");
     if (incompleteScroll) gaps.push("the scroll check did not finish");
-    if (unconfirmedTyping) gaps.push(formatProbeReasonV3(arm.probes.keystrokes.reason));
+    if (typingGap) gaps.push(`the typing test was partial because ${formatProbeReasonV3(typingGap.reason)}`);
     results.push({
       ruleId: "SBL-INCOMPLETE-SCAN",
       level: "warning",
@@ -410,7 +422,8 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
       properties: {
         loadOutcome: arm.loadOutcome,
         httpStatus: arm.httpStatus,
-        networkProbe: arm.probes.network
+        networkProbe: arm.probes.network,
+        ...(typingGap ? { keystrokesProbe: typingGap } : {})
       }
     });
   }

@@ -225,6 +225,10 @@ test("a successful load requires a completed passive visit and a plausible HTTP 
   const report = fixture();
   report.leadArm.phases[0].status = "failed";
   assert.match((await evaluate(report)).evaluation.failures.join(), /passive visit/);
+  // A cookie attributed to a missing phase would stop at report validation
+  // before the fidelity checks can evaluate the visit and HTTP status.
+  report.leadArm.cookies = [];
+  report.leadArm.summary = buildArmSummaryV3({ ...report.leadArm, firstPartyDomain: report.canonicalDomain });
   report.leadArm.phases = [];
   report.leadArm.httpStatus = 0;
   const failures = (await evaluate(report)).evaluation.failures.join();

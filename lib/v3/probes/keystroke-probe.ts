@@ -160,6 +160,8 @@ function isSameFrameSite(candidateUrl: string, typedFrameOrigin: string): boolea
   }
 }
 
+const WITHHELD_ENVELOPE = Symbol("withheld Base64 envelope");
+
 // Match only a generated ASCII canary. A literal search cannot see mixed
 // percent escapes, or a value whose position in a base64 envelope shifts
 // its three-byte alignment. Neither search unwraps nested encodings.
@@ -177,18 +179,21 @@ function encodedCanaryMatcher(encodings: readonly SentinelEncodingV3[]) {
   // Only decode a matching envelope, then confirm every canary byte and
   // round-trip the encoding: Buffer.from alone tolerates malformed base64.
   const anchors = [0, 1, 2].map((i) => Buffer.from(canary.slice(i, i + 6)).toString("base64"));
-  return (raw: string, capturedBodyLength: number | undefined): string | null => {
+  return (raw: string, capturedBodyLength: number | undefined): string | typeof WITHHELD_ENVELOPE | null => {
     if (raw.includes("%") && escaped.test(raw)) return "url-encoded";
-    // Either CDP capture or post-decompression inspection can leave a prefix
-    // that round-trips as a complete envelope. Only use this fallback below both caps.
-    if (!capturedBodyLength || capturedBodyLength >= MAX_TRANSIENT_BODY_CHARS) return null;
-    if (raw.length >= MAX_INSPECTED_CHARS || !anchors.some((anchor) => raw.includes(anchor))) return null;
+    if (!capturedBodyLength || !anchors.some((anchor) => raw.includes(anchor))) return null;
     if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(raw)) return null;
     const bytes = Buffer.from(raw, "base64");
     if (!bytes.includes(canary)) return null;
     const standard = bytes.toString("base64");
-    if (raw === standard || raw === standard.replace(/=+$/, "")) return "base64";
-    return raw === bytes.toString("base64url") ? "base64url" : null;
+    const encoding = raw === standard || raw === standard.replace(/=+$/, "") ? "base64"
+      : raw === bytes.toString("base64url") ? "base64url" : null;
+    // At either limit a clipped prefix can round-trip as a whole envelope.
+    // Withhold that match while leaving unrelated bounded messages conclusive.
+    if (encoding && (capturedBodyLength >= MAX_TRANSIENT_BODY_CHARS || raw.length >= MAX_INSPECTED_CHARS)) {
+      return WITHHELD_ENVELOPE;
+    }
+    return encoding;
   };
 }
 
@@ -254,9 +259,8 @@ export function detectFrameKeystrokeLeaksV3(
     const domain = candidate.domain.toLowerCase().replace(/\.$/, "");
     const cnameTarget = options?.cloakTargetByHost?.get(domain);
     const effectivelyThirdParty = candidate.thirdParty || Boolean(cnameTarget);
-    // A lookup gap matters for typing only if this recipient saw the test
-    // value. Inspect the same payloads as for a confirmed alias, without
-    // treating a failed or omitted lookup as proof of third-party ownership.
+    // Unresolved aliases need the same inspection as confirmed ones. A fully
+    // read message with no match remains conclusive even when DNS failed.
     const unresolved = !effectivelyThirdParty && options?.unresolvedCnameHosts?.has(domain);
     if (!effectivelyThirdParty && !unresolved) continue;
     const eligible = cnameTarget || unresolved ? matchers : matchers.filter(frame =>
@@ -303,15 +307,17 @@ export function detectFrameKeystrokeLeaksV3(
       }
     }
 
-    if (incomplete && !unresolved && candidate.phase === "active-input") options?.onIncompleteActivePayload?.();
+    // Never decode a known body prefix as a whole Base64 message.
+    const capturedBodyLength = candidate.incompleteBody ? undefined : candidate.body?.length;
     const matches: KeystrokeMatchV3[] = [];
     for (const { transport, raw } of surfaces) {
       const lower = raw.toLowerCase();
       for (const { encodings, matchEncoded } of eligible) {
         const labels = literalMatches(raw, lower, encodings);
         if (labels.length === 0) {
-          const encoding = matchEncoded?.(raw, candidate.body?.length);
-          if (encoding) labels.push(encoding);
+          const encoding = matchEncoded?.(raw, capturedBodyLength);
+          if (encoding === WITHHELD_ENVELOPE) incomplete = true;
+          else if (encoding) labels.push(encoding);
         }
         for (const encoding of labels) {
           if (!matches.some(m => m.transport === transport && m.encoding === encoding)) {
@@ -319,6 +325,10 @@ export function detectFrameKeystrokeLeaksV3(
           }
         }
       }
+    }
+    // A known match at an unresolved host has a more specific reason below.
+    if (incomplete && candidate.phase === "active-input" && (!unresolved || !matches.length)) {
+      options?.onIncompleteActivePayload?.();
     }
     if (!matches.length) continue;
     if (candidate.dispatchUnconfirmed) {

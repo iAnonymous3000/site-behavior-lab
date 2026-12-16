@@ -470,6 +470,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         omittedRequests: captured.omittedRequests,
         omittedWs: captured.omittedWs,
         omittedActiveInputWs: captured.omittedActiveInputWs,
+        omittedUntrackedActiveInputWs: captured.omittedUntrackedActiveInputWs,
         omittedRedirectHops: captured.omittedRedirectHops,
         incompleteBeaconPayload: captured.incompleteBeaconPayload,
         hasUnobservedWorkers,

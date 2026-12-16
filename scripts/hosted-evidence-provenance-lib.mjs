@@ -399,6 +399,7 @@ function productionHealthRule() {
       "lib/report-pdf-limits.ts",
       "lib/strict-json.ts",
       "lib/v3/canonical-json.ts",
+      "lib/v3/scanner/version.ts",
       "lib/v3/schema.ts",
       "lib/v3/share-retention.ts",
       "package.json",

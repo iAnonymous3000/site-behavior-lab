@@ -66,6 +66,13 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.10.0` marks typing checks partial when a capture limit
+  prevents confirming a Base64 message, a send falls beyond the WebSocket
+  connection limit or an incomplete payload coincides with an unresolved
+  alias. SARIF reports these gaps, and confirmed transmissions still count.
+- Verification rejects contradictory cookie lifetimes, sources or phases
+  in saved reports from `sbl-v3.4.0` onward. The production scan check
+  also verifies which build and scanner version generated the fresh report.
 - Scanner `sbl-v3.9.0` reads each visit's own cookie jar, keeps partition
   keys and tracks when each cookie first appeared. Consent checks exclude
   cookies from other partitions. Comparisons across this change are withheld.
