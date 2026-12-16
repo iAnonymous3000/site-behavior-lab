@@ -60,6 +60,7 @@
   "lib/v1-release-contract.test.ts": "commits in fixture repos without disabling Git auto maintenance, which can race the fixture teardown",
   "lib/v3-accuracy-fixes.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 HTTP fixtures",
   "lib/v3-arm-deadline-evidence.test.ts": "uses a mock clock to distinguish the browser drain deadline from a completed partial visit",
+  "lib/v3-cookie-isolation.test.ts": "launches Chromium with isolated browser contexts and partitioned cookies",
   "lib/v3-coverage-boundary-differences.test.ts": "names the scanner's 45 s arm deadline as a methodology fact anchor (reads source text; no timer runs)",
   "lib/v3-detector-receipts.test.ts": "launches Chromium against loopback pages and compares independent server receipts",
   "lib/v3-document-evidence.test.ts": "launches Chromium to replace the main document during a local visit",

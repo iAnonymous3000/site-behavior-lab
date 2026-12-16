@@ -1,0 +1,193 @@
+import type { BrowserContext, CDPSession, Page } from "playwright";
+import {
+  buildFingerprintInitScriptV3,
+  FINGERPRINT_V3_GLOBAL_KEY,
+  type RawFingerprintEventV3,
+  type RawFingerprintSnapshotV3
+} from "../probes/fingerprint-probe";
+import type { FingerprintRealmV3, ServiceWorkerRecordV3 } from "../schema";
+import { raceTimeout, safeHostname } from "./cdp-read";
+
+type AttachedWorkerSession = {
+  sessionId: string;
+  targetType: string;
+  realm: FingerprintRealmV3;
+};
+
+/** Worker instrumentation, service worker registrations and their interception counts. */
+export class CdpWorkersV3 {
+  private readonly swScopeByRegistrationId = new Map<string, string>();
+  private readonly serviceWorkers = new Map<string, ServiceWorkerRecordV3>();
+  private readonly attachedWorkers = new Map<string, AttachedWorkerSession>();
+  private observedDedicatedWorkerCount = 0;
+  private observedSharedWorkerCount = 0;
+  private observedServiceWorkerCount = 0;
+  private readonly instrumentedWorkers = new WeakSet<object>();
+
+  constructor(
+    private readonly page: Page,
+    private readonly context: BrowserContext,
+    private readonly signal: AbortSignal
+  ) {}
+
+  bindPlaywrightWorkerHooks(): void {
+    const injectWorker = (
+      worker: { evaluate<R, A>(fn: string | ((arg: A) => R), arg?: A): Promise<R> },
+      realm: FingerprintRealmV3
+    ) => {
+      if (this.signal.aborted || this.instrumentedWorkers.has(worker)) return;
+      this.instrumentedWorkers.add(worker);
+      if (realm === "dedicated-worker") this.observedDedicatedWorkerCount += 1;
+      else if (realm === "shared-worker") this.observedSharedWorkerCount += 1;
+      else if (realm === "service-worker") this.observedServiceWorkerCount += 1;
+      void worker.evaluate(buildFingerprintInitScriptV3(realm)).catch(() => {});
+    };
+
+    for (const worker of this.page.workers()) {
+      injectWorker(worker, "dedicated-worker");
+    }
+    const onWorker = (worker: Parameters<typeof injectWorker>[0]) => injectWorker(worker, "dedicated-worker");
+    this.page.on("worker", onWorker);
+    for (const sw of this.context.serviceWorkers()) {
+      injectWorker(sw, "service-worker");
+    }
+    const onServiceWorker = (worker: Parameters<typeof injectWorker>[0]) => injectWorker(worker, "service-worker");
+    this.context.on("serviceworker", onServiceWorker);
+    this.signal.addEventListener("abort", () => {
+      this.page.off?.("worker", onWorker);
+      this.context.off?.("serviceworker", onServiceWorker);
+    }, { once: true });
+  }
+
+  bindTargetEvents(cdp: CDPSession, isCurrent: () => boolean): void {
+    // Track auto-attached child targets (OOPIFs + Dedicated / Shared / Service Workers).
+    // Note: With `flatten: true`, Chromium rejects legacy `Target.sendMessageToTarget`;
+    // worker instrumentation is performed via Playwright's native `page.on("worker")`
+    // and `context.on("serviceworker")` hooks in `bindPlaywrightWorkerHooks()`.
+    cdp.on("Target.attachedToTarget", (params) => {
+      if (!isCurrent()) return;
+      const type = String(params.targetInfo?.type ?? "");
+      const sessionId = String(params.sessionId ?? "");
+      if (!sessionId) return;
+      if (type === "worker" || type === "shared_worker" || type === "service_worker") {
+        const realm: FingerprintRealmV3 =
+          type === "shared_worker"
+            ? "shared-worker"
+            : type === "service_worker"
+              ? "service-worker"
+              : "dedicated-worker";
+        if (type === "shared_worker") this.observedSharedWorkerCount += 1;
+        else if (type === "service_worker") this.observedServiceWorkerCount += 1;
+        this.attachedWorkers.set(sessionId, { sessionId, targetType: type, realm });
+      }
+    });
+
+    cdp.on("Target.detachedFromTarget", (params) => {
+      if (!isCurrent()) return;
+      const sessionId = String(params.sessionId ?? "");
+      if (sessionId) this.attachedWorkers.delete(sessionId);
+    });
+  }
+
+  bindRegistrationEvents(cdp: CDPSession, isCurrent: () => boolean): void {
+    cdp.on("ServiceWorker.workerRegistrationUpdated", (params) => {
+      if (!isCurrent()) return;
+      const regs = Array.isArray(params.registrations) ? params.registrations : [];
+      for (const reg of regs) {
+        const rec = reg as unknown as Record<string, unknown>;
+        if (typeof rec.registrationId === "string" && typeof rec.scopeURL === "string") {
+          this.swScopeByRegistrationId.set(rec.registrationId, rec.scopeURL);
+        }
+      }
+    });
+
+    cdp.on("ServiceWorker.workerVersionUpdated", (params) => {
+      if (!isCurrent()) return;
+      const versions = Array.isArray(params.versions) ? params.versions : [];
+      for (const v of versions) {
+        const rec = v as unknown as Record<string, unknown>;
+        const scriptUrl = typeof rec.scriptURL === "string" ? rec.scriptURL : "";
+        if (!scriptUrl) continue;
+        const host = safeHostname(scriptUrl);
+        if (!host) continue;
+        const regId = typeof rec.registrationId === "string" ? rec.registrationId : "";
+        const scope = (regId && this.swScopeByRegistrationId.get(regId)) || new URL("./", scriptUrl).toString();
+        const existing = this.serviceWorkers.get(scriptUrl);
+        this.serviceWorkers.set(scriptUrl, {
+          scope,
+          scriptUrl,
+          domain: host,
+          state: typeof rec.status === "string" ? rec.status : "unknown",
+          interceptedRequests: existing?.interceptedRequests ?? 0
+        });
+      }
+    });
+  }
+
+  recordInterception(url: string): void {
+    let bestSw: ServiceWorkerRecordV3 | null = null;
+    for (const sw of this.serviceWorkers.values()) {
+      if (url.startsWith(sw.scope)) {
+        if (!bestSw || sw.scope.length > bestSw.scope.length) bestSw = sw;
+      }
+    }
+    if (bestSw) bestSw.interceptedRequests += 1;
+  }
+
+  getObservedWorkerCount(): number {
+    return (
+      this.observedDedicatedWorkerCount +
+      this.observedSharedWorkerCount +
+      this.observedServiceWorkerCount +
+      this.serviceWorkers.size
+    );
+  }
+
+  getObservedDedicatedWorkerCount(): number {
+    return this.observedDedicatedWorkerCount;
+  }
+
+  getObservedSharedWorkerCount(): number {
+    return this.observedSharedWorkerCount;
+  }
+
+  getObservedServiceWorkerCount(): number {
+    return this.observedServiceWorkerCount + this.serviceWorkers.size;
+  }
+
+  buildServiceWorkers(): ServiceWorkerRecordV3[] {
+    return [...this.serviceWorkers.values()].map(worker => ({ ...worker }))
+      .sort((a, b) => a.scriptUrl.localeCompare(b.scriptUrl));
+  }
+
+  async collectTelemetry(fingerprintEvents: RawFingerprintEventV3[], signal?: AbortSignal): Promise<number> {
+    let droppedFingerprintEvents = 0;
+    const allWorkers = signal?.aborted ? [] : [...this.page.workers(), ...this.context.serviceWorkers()];
+    for (let workerIdx = 0; workerIdx < allWorkers.length; workerIdx += 1) {
+      if (signal?.aborted) break;
+      const worker = allWorkers[workerIdx];
+      try {
+        const wSnap = await raceTimeout(
+          worker.evaluate(
+            (key: string) => (globalThis as Record<string, unknown>)[key] as RawFingerprintSnapshotV3 | undefined,
+            FINGERPRINT_V3_GLOBAL_KEY
+          ),
+          2_000,
+          undefined,
+          signal
+        );
+        if (wSnap?.events?.length) {
+          for (const ev of wSnap.events) {
+            if (ev.detail && ev.detail.cid !== undefined && ev.detail.ctx === undefined) {
+              fingerprintEvents.push({ ...ev, detail: { ...ev.detail, ctx: `worker:${workerIdx}` } });
+            } else {
+              fingerprintEvents.push(ev);
+            }
+          }
+          droppedFingerprintEvents += wSnap.droppedEvents ?? 0;
+        }
+      } catch {}
+    }
+    return droppedFingerprintEvents;
+  }
+}

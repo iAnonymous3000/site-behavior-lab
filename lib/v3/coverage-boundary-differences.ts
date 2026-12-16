@@ -45,7 +45,10 @@ export type CoverageBoundaryV3Difference = {
 };
 
 const RUN_ARM = "lib/v3/scanner/run-arm.ts";
+const SCROLL_PHASE = "lib/v3/scanner/scroll-phase.ts";
 const CDP_SESSION = "lib/v3/scanner/cdp-session.ts";
+const CDP_NETWORK = "lib/v3/scanner/cdp-network.ts";
+const CDP_WORKERS = "lib/v3/scanner/cdp-workers.ts";
 const FINGERPRINT_PROBE = "lib/v3/probes/fingerprint-probe.ts";
 const KEYSTROKE_PROBE = "lib/v3/probes/keystroke-probe.ts";
 
@@ -59,15 +62,15 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
     note:
       "After loading the page and handling any consent choice, a v3 visit normally requests scrolls to 35%, 70%, and 100% of the initial document height, pausing 200 milliseconds at each step, and then waits 1.2 seconds. The scroll phase groups requests by when they began. From sbl-v3.6.0, Chromium must confirm that a long page moved down to at least its original bottom or that a short page still fit. An incomplete scroll rules out a comparison. The scanner does not follow new content below the original target. A completed scroll cannot show that every section was visible or that all delayed content loaded. The visit does not hover. It can click consent controls and focus and type in form fields. Check the report conditions to see whether scrolling was requested and the phase list to see whether it completed.",
     evidence: [
-      { file: RUN_ARM, text: "const steps = [0.35, 0.7, 1.0];" },
-      { file: RUN_ARM, text: "window.scrollTo(0, Math.round(docHeight * frac));" },
-      { file: RUN_ARM, text: "await sleep(200, signal);" },
+      { file: SCROLL_PHASE, text: "const steps = [0.35, 0.7, 1.0];" },
+      { file: SCROLL_PHASE, text: "window.scrollTo(0, Math.round(docHeight * frac));" },
+      { file: SCROLL_PHASE, text: "await sleep(200, signal);" },
       { file: RUN_ARM, text: "const scrollDwellMs = options.scrollDwellMs ?? 1_200;" },
       { file: CDP_SESSION, text: 'cdp.send("Page.getLayoutMetrics")' },
-      { file: RUN_ARM, text: 'reason: "scroll-depth-unverified"' },
-      { file: RUN_ARM, text: 'collector.setPhase("scroll-interaction");' },
-      { file: RUN_ARM, text: 'if (options.conditions.scrollCheck && loadOutcome === "ok" && !deadlineExceeded) {' },
-      { file: RUN_ARM, text: 'name: "scroll-interaction",' },
+      { file: SCROLL_PHASE, text: 'reason: "scroll-depth-unverified"' },
+      { file: RUN_ARM, text: 'runScrollPhaseV3(startPhase("scroll-interaction"),' },
+      { file: RUN_ARM, text: "activeCollector.setPhase(name);" },
+      { file: SCROLL_PHASE, text: 'if (!enabled || phase.loadOutcome !== "ok" || phase.deadlineExceeded) {' },
       { file: KEYSTROKE_PROBE, text: "item.el.focus();" },
       { file: KEYSTROKE_PROBE, text: 'item.el.dispatchEvent(new Event("change", { bubbles: true, composed: true }));' }
     ]
@@ -77,10 +80,10 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
     note:
       "A v3 report records more of the initiator that Chromium reported for a request: its type, and for a request made by script the address and domain of the script and up to ten frames of its call stack, with the line, column, and function name of each frame. It also records the frame the request came from and, for a request made by a dedicated worker, that a worker made it. That is still attribution and not causation, for the reasons the entry gives: a script on the stack may have been told what to fetch by another script.",
     evidence: [
-      { file: CDP_SESSION, text: "function parseInitiator(raw: unknown, frameId?: string): RequestInitiatorV3 | null {" },
-      { file: CDP_SESSION, text: "while (stack && depth < 4 && frames.length < 10) {" },
-      { file: CDP_SESSION, text: "...(frames.length > 0 ? { callStack: frames } : {})," },
-      { file: CDP_SESSION, text: "return parsed ? { ...parsed, workerType } : { type: \"other\" as const, workerType };" }
+      { file: CDP_NETWORK, text: "function parseInitiator(raw: unknown, frameId?: string): RequestInitiatorV3 | null {" },
+      { file: CDP_NETWORK, text: "while (stack && depth < 4 && frames.length < 10) {" },
+      { file: CDP_NETWORK, text: "...(frames.length > 0 ? { callStack: frames } : {})," },
+      { file: CDP_NETWORK, text: "return parsed ? { ...parsed, workerType } : { type: \"other\" as const, workerType };" }
     ]
   },
   {
@@ -88,14 +91,14 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
     note:
       "A v3 report keeps a fixed allowlist of response-header facts for each request: how many Set-Cookie headers arrived; the Cache-Control, Access-Control-Allow-Origin, Referrer-Policy, and Clear-Site-Data values; and whether an ETag, an Access-Control-Allow-Credentials value of true, a Content-Security-Policy, a Permissions-Policy or Feature-Policy, and a Strict-Transport-Security header were present. It keeps no other response header. For Content-Security-Policy, Permissions-Policy, and Strict-Transport-Security it records presence only, so what such a policy allows is still not in a report.",
     evidence: [
-      { file: CDP_SESSION, text: "merged.setCookieCount = Math.max(merged.setCookieCount ?? 0, count);" },
-      { file: CDP_SESSION, text: 'if (headers["cache-control"]) out.cacheControl = headers["cache-control"].slice(0, 128);' },
-      { file: CDP_SESSION, text: 'if (headers["etag"]) out.etagPresent = true;' },
-      { file: CDP_SESSION, text: 'if (headers["content-security-policy"]) out.contentSecurityPolicyPresent = true;' },
-      { file: CDP_SESSION, text: 'if (headers["permissions-policy"] || headers["feature-policy"]) out.permissionsPolicyPresent = true;' },
-      { file: CDP_SESSION, text: 'if (headers["strict-transport-security"]) out.strictTransportSecurityPresent = true;' },
-      { file: CDP_SESSION, text: 'if (headers["referrer-policy"]) out.referrerPolicy = headers["referrer-policy"].slice(0, 64);' },
-      { file: CDP_SESSION, text: 'if (headers["clear-site-data"]) out.clearSiteData = headers["clear-site-data"].slice(0, 128);' }
+      { file: CDP_NETWORK, text: "merged.setCookieCount = Math.max(merged.setCookieCount ?? 0, count);" },
+      { file: CDP_NETWORK, text: 'if (headers["cache-control"]) out.cacheControl = headers["cache-control"].slice(0, 128);' },
+      { file: CDP_NETWORK, text: 'if (headers["etag"]) out.etagPresent = true;' },
+      { file: CDP_NETWORK, text: 'if (headers["content-security-policy"]) out.contentSecurityPolicyPresent = true;' },
+      { file: CDP_NETWORK, text: 'if (headers["permissions-policy"] || headers["feature-policy"]) out.permissionsPolicyPresent = true;' },
+      { file: CDP_NETWORK, text: 'if (headers["strict-transport-security"]) out.strictTransportSecurityPresent = true;' },
+      { file: CDP_NETWORK, text: 'if (headers["referrer-policy"]) out.referrerPolicy = headers["referrer-policy"].slice(0, 64);' },
+      { file: CDP_NETWORK, text: 'if (headers["clear-site-data"]) out.clearSiteData = headers["clear-site-data"].slice(0, 128);' }
     ]
   },
   {
@@ -103,10 +106,10 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
     note:
       "A v3 report records a redirected request as one row that ends at the final address and carries its redirect chain: the addresses it was redirected from, in order, up to 16. The row also carries the identifier of the frame the request came from. What still holds from the entry: recording stops at a fixed request cap, so hops can be missing from a capped visit.",
     evidence: [
-      { file: CDP_SESSION, text: "if (existing.redirectChain.length < 16) existing.redirectChain.push(existing.rawUrl);" },
-      { file: CDP_SESSION, text: "redirectChain: [...entry.redirectChain]," },
-      { file: CDP_SESSION, text: "...(frameId ? { frameId } : {})" },
-      { file: CDP_SESSION, text: "export const MAX_V3_REQUESTS = 1_500;" }
+      { file: CDP_NETWORK, text: "if (existing.redirectChain.length < 16) existing.redirectChain.push(existing.rawUrl);" },
+      { file: CDP_NETWORK, text: "redirectChain: [...entry.redirectChain]," },
+      { file: CDP_NETWORK, text: "...(frameId ? { frameId } : {})" },
+      { file: CDP_NETWORK, text: "export const MAX_V3_REQUESTS = 1_500;" }
     ]
   },
   {
@@ -120,8 +123,8 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
       },
       { file: FINGERPRINT_PROBE, text: "const ALLOWED_CLIENT_HINTS = new Set([" },
       { file: FINGERPRINT_PROBE, text: "if (requestedHints.some((h) => HIGH_ENTROPY_HINTS.has(h))) {" },
-      { file: CDP_SESSION, text: 'if (headers["sec-gpc"]) out.secGpc = headers["sec-gpc"].slice(0, 16);' },
-      { file: CDP_SESSION, text: 'if (headers["sec-fetch-mode"]) out.secFetchMode = headers["sec-fetch-mode"].slice(0, 32);' }
+      { file: CDP_NETWORK, text: 'if (headers["sec-gpc"]) out.secGpc = headers["sec-gpc"].slice(0, 16);' },
+      { file: CDP_NETWORK, text: 'if (headers["sec-fetch-mode"]) out.secFetchMode = headers["sec-fetch-mode"].slice(0, 32);' }
     ]
   },
   {
@@ -130,7 +133,7 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
       "A v3 visit lets Service Workers run, and the report lists each registration's scope, script address, and state. It does not hold a shared worker or read inside one. When a Service Worker or a shared worker ran, the visit marks its request evidence and its fingerprinting evidence partial, because work inside them may not have been seen.",
     evidence: [
       { file: RUN_ARM, text: 'serviceWorkers: "allow",' },
-      { file: CDP_SESSION, text: "buildServiceWorkers(): ServiceWorkerRecordV3[] {" },
+      { file: CDP_WORKERS, text: "buildServiceWorkers(): ServiceWorkerRecordV3[] {" },
       { file: RUN_ARM, text: "await waitForScanOperationV3(session.watchSharedWorkers(browserContextId), signal);" },
       { file: RUN_ARM, text: "if (counts.sharedWorkerCount > 0 || counts.serviceWorkerCount > 0) return true;" },
       { file: RUN_ARM, text: "const unobservedServiceWorkers = serviceWorkers.length;" }

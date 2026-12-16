@@ -70,7 +70,7 @@ for (const stage of ["newCDPSession", "Network.enable", "Performance.getMetrics"
 }
 
 test("an interrupted cookie read preserves earlier storage without trying a fallback after close", async () => {
-  const { controller, collector, page, context, calls, entered, pending } = fixture("Storage.getCookies");
+  const { controller, collector, page, context, calls, entered, pending } = fixture();
   Object.assign(page, {
     url: () => "https://example.test/",
     frames: () => [{
@@ -81,7 +81,13 @@ test("an interrupted cookie read preserves earlier storage without trying a fall
       })
     }]
   });
-  Object.assign(context, { cookies: async () => { calls.push("cookies"); return []; } });
+  Object.assign(context, { cookies: async (url?: string) => {
+    if (url) return [];
+    calls.push("cookies");
+    entered.resolve();
+    await pending.promise;
+    return [];
+  } });
   assert.ok(await collector.attach(controller.signal));
   const reading = collector.collectStorageCookiesAndTelemetry(controller.signal);
   await entered.promise;
@@ -92,6 +98,7 @@ test("an interrupted cookie read preserves earlier storage without trying a fall
   assert.deepEqual(partial.storage.map(item => item.keyOrStore), ["observed"]);
   assert.equal(partial.cookieReadSucceeded, false);
   assert.equal(calls.filter(method => method === "cookies").length, 1);
+  assert.ok(!calls.includes("Storage.getCookies"), "a page-target read could select a different cookie jar");
 });
 
 test("an aborted visit observes a late failure and a failed late cleanup", async () => {

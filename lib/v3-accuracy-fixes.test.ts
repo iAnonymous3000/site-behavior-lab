@@ -3634,9 +3634,7 @@ test("a consent-platform cookie past the stored-cookie cap still reaches the con
   });
   const fakeCdp = {
     on() {},
-    async send(method: string) {
-      return method === "Storage.getCookies" ? { cookies: jar } : {};
-    },
+    async send() { return {}; },
     async detach() {}
   };
   const fakePage = {
@@ -3648,7 +3646,7 @@ test("a consent-platform cookie past the stored-cookie cap still reaches the con
   const fakeContext = {
     serviceWorkers: () => [],
     on() {},
-    cookies: async () => [],
+    cookies: async () => jar,
     newCDPSession: async () => fakeCdp
   } as unknown as BrowserContext;
   const collector = new CdpSessionCollectorV3({
@@ -3842,7 +3840,7 @@ test("blocking one request never marks an already-completed HTTP 200 request to 
   assert.equal(collector.buildBeaconInputs().length, 1, "completed GET must stay in beacon analysis");
 });
 
-test("cookie read failures report cookieReadSucceeded=false and missing CDP SameSite emits Unspecified", async () => {
+test("cookie read failures report cookieReadSucceeded=false and missing SameSite emits Unspecified", async () => {
   const failingCdp = {
     on() {},
     async send(method: string) {
@@ -3873,26 +3871,14 @@ test("cookie read failures report cookieReadSucceeded=false and missing CDP Same
   assert.equal(failedCollected.cookieReadSucceeded, false);
   assert.equal(failedCollected.cookies.length, 0);
 
-  const sameSiteCdp = {
-    on() {},
-    async send(method: string) {
-      if (method === "Storage.getCookies") {
-        return {
-          cookies: [
-            { name: "no_samesite", value: "x", domain: "shop.example", path: "/", expires: -1, session: true },
-            { name: "explicit_none", value: "y", domain: "shop.example", path: "/", expires: -1, session: true, sameSite: "None", secure: true }
-          ]
-        };
-      }
-      return {};
-    },
-    async detach() {}
-  };
   const okContext = {
     serviceWorkers: () => [],
     on() {},
-    cookies: async () => [],
-    newCDPSession: async () => sameSiteCdp
+    cookies: async () => [
+      { name: "no_samesite", value: "x", domain: "shop.example", path: "/", expires: -1 },
+      { name: "explicit_none", value: "y", domain: "shop.example", path: "/", expires: -1, sameSite: "None", secure: true }
+    ],
+    newCDPSession: async () => failingCdp
   } as unknown as BrowserContext;
   const okCollector = new CdpSessionCollectorV3({
     page: fakePage,

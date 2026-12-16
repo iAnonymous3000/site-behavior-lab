@@ -69,8 +69,16 @@ test("the boundary's absence claims hold for the v3 scanner too, or a difference
   const sources = v3ScannerSources();
   // If the walk stops finding the scanner, the check below passes on nothing.
   for (const required of [
-    "lib/v3/scanner/run-arm.ts",
-    "lib/v3/scanner/cdp-session.ts",
+    RUN_ARM_FILE,
+    CDP_SESSION_FILE,
+    CONSENT_PHASE_FILE,
+    SCROLL_PHASE_FILE,
+    TYPING_PHASE_FILE,
+    POLICY_PHASE_FILE,
+    CDP_NETWORK_FILE,
+    CDP_COOKIES_FILE,
+    CDP_STORAGE_FILE,
+    "lib/v3/scanner/cdp-workers.ts",
     "lib/v3/probes/fingerprint-probe.ts",
     "lib/v3/probes/keystroke-probe.ts"
   ]) {
@@ -170,6 +178,13 @@ function methodologyProblems(
 const RUN_ARM_FILE = "lib/v3/scanner/run-arm.ts";
 const SCANNER_FILE = "lib/v3/scanner/index.ts";
 const CDP_SESSION_FILE = "lib/v3/scanner/cdp-session.ts";
+const CONSENT_PHASE_FILE = "lib/v3/scanner/consent-phase.ts";
+const SCROLL_PHASE_FILE = "lib/v3/scanner/scroll-phase.ts";
+const TYPING_PHASE_FILE = "lib/v3/scanner/typing-phase.ts";
+const POLICY_PHASE_FILE = "lib/v3/scanner/policy-phase.ts";
+const CDP_NETWORK_FILE = "lib/v3/scanner/cdp-network.ts";
+const CDP_COOKIES_FILE = "lib/v3/scanner/cdp-cookies.ts";
+const CDP_STORAGE_FILE = "lib/v3/scanner/cdp-storage.ts";
 const CAPTURE_LIMITS_FILE = "lib/v3/capture-limits.ts";
 const DISPATCH_FILE = "lib/v3/runtime/worker-dispatch.ts";
 const FINGERPRINT_FILE = "lib/v3/probes/fingerprint-probe.ts";
@@ -214,20 +229,20 @@ const METHODOLOGY_FACTS: {
     },
     {
       statement: /\bin up to eight of\s+its frames\b/,
-      file: RUN_ARM_FILE,
+      file: CONSENT_PHASE_FILE,
       text: "const frameLimit = 8;\n  const candidateFrames = [main, ...children.slice(0, frameLimit)];",
       label: "consent frame limit"
     },
     {
       statement: /\bAfter a click the scanner waits 1\.2 seconds\b/,
-      file: RUN_ARM_FILE,
-      text: "if (consent.interaction.clicked) {\n          await sleep(1_200, stopped.signal);",
+      file: CONSENT_PHASE_FILE,
+      text: "if (consent.interaction.clicked) {\n      await sleep(1_200, phase.signal);",
       label: "wait after a consent click"
     },
-    { statement: /\b35%, 70%, and 100%/, file: RUN_ARM_FILE, text: "const steps = [0.35, 0.7, 1.0];", label: "scroll steps" },
+    { statement: /\b35%, 70%, and 100%/, file: SCROLL_PHASE_FILE, text: "const steps = [0.35, 0.7, 1.0];", label: "scroll steps" },
     {
       statement: /\bpausing 200 milliseconds at each step, and then waits 1\.2 seconds\b/,
-      file: RUN_ARM_FILE,
+      file: SCROLL_PHASE_FILE,
       text: "await sleep(200, signal);",
       label: "scroll pause"
     },
@@ -239,13 +254,13 @@ const METHODOLOGY_FACTS: {
     },
     {
       statement: /\ba final check within five seconds\b/,
-      file: RUN_ARM_FILE,
+      file: SCROLL_PHASE_FILE,
       text: "const timeoutMs = 5_000;",
       label: "scroll command deadline"
     },
     {
       statement: /\bthe original document must acknowledge all three commands and a final check\b/,
-      file: RUN_ARM_FILE,
+      file: SCROLL_PHASE_FILE,
       text: "const acknowledged = await step.evaluate(() => true);",
       label: "final acknowledgement from the original document"
     },
@@ -257,20 +272,20 @@ const METHODOLOGY_FACTS: {
     },
     {
       statement: /\bunverified final position leaves the scroll partial and rules out a comparison\b/,
-      file: RUN_ARM_FILE,
+      file: SCROLL_PHASE_FILE,
       text: 'reason: "scroll-depth-unverified"',
       label: "incomplete scroll when the endpoint cannot be confirmed"
     },
     {
       statement: /\bIn each frame it tries only as many fields as are still needed to reach six that accepted it, so at most six fields accept it\b/,
-      file: RUN_ARM_FILE,
+      file: TYPING_PHASE_FILE,
       text: "maxFields: 6 - fieldsTyped",
       label: "typing-test field limit per frame"
     },
     {
       statement: /\bso at most six fields accept it\b/,
-      file: RUN_ARM_FILE,
-      text: "if (fieldsTyped >= 6 || stopped.signal.aborted) break;",
+      file: TYPING_PHASE_FILE,
+      text: "if (fieldsTyped >= 6 || phase.signal.aborted) break;",
       label: "typing-test field limit across frames"
     },
     {
@@ -281,35 +296,35 @@ const METHODOLOGY_FACTS: {
     },
     {
       statement: /\bfor up to 10 seconds, and reads up to 250,000 characters\b/,
-      file: RUN_ARM_FILE,
+      file: POLICY_PHASE_FILE,
       text: 'const resp = await policyPage.goto(url, { waitUntil: "domcontentloaded", timeout: 10_000 });',
       label: "policy page load limit"
     },
     {
       statement: /\bfor up to 10 seconds, and reads up to 250,000 characters\b/,
-      file: RUN_ARM_FILE,
+      file: POLICY_PHASE_FILE,
       text: "text: fullText.slice(0, 250_000),",
       label: "policy text limit"
     },
-    { statement: /\bUp to 1,500 requests\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_REQUESTS = 1_500;", label: "request cap" },
-    { statement: /\bUp to 64 WebSocket connections\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_WEBSOCKETS = 64;", label: "WebSocket cap" },
-    { statement: /\bUp to 500 cookies\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_COOKIES = 500;", label: "cookie cap" },
+    { statement: /\bUp to 1,500 requests\b/, file: CDP_NETWORK_FILE, text: "export const MAX_V3_REQUESTS = 1_500;", label: "request cap" },
+    { statement: /\bUp to 64 WebSocket connections\b/, file: CDP_NETWORK_FILE, text: "export const MAX_V3_WEBSOCKETS = 64;", label: "WebSocket cap" },
+    { statement: /\bUp to 500 cookies\b/, file: CDP_COOKIES_FILE, text: "export const MAX_V3_COOKIES = 500;", label: "cookie cap" },
     {
       statement: /\bknown only for HttpOnly cookies\b/,
-      file: CDP_SESSION_FILE,
+      file: CDP_COOKIES_FILE,
       text: 'const setVia: CookieRecordV3["setVia"] = httpOnly ? "http" : "unknown";',
       label: "rule for attributing an HttpOnly cookie without inferring a setter from its name"
     },
-    { statement: /\bUp to 1,000 storage records\b/, file: CDP_SESSION_FILE, text: "export const MAX_V3_STORAGE = 1_000;", label: "storage cap" },
+    { statement: /\bUp to 1,000 storage records\b/, file: CDP_STORAGE_FILE, text: "export const MAX_V3_STORAGE = 1_000;", label: "storage cap" },
     ...["local", "session"].map((area) => ({
       statement: /\bUTF-8 byte size of each measured value\b/,
-      file: CDP_SESSION_FILE,
+      file: CDP_STORAGE_FILE,
       text: `${area}.push({ key: k, bytes: encoder.encode(v).byteLength });`,
       label: `UTF-8 length for ${area} storage`
     })),
     ...[["indexedDB", "dbName"], ["cacheStorage", "cacheName"]].map(([area, key]) => ({
       statement: /\bwe record names per frame origin and leave size unmeasured\b/,
-      file: CDP_SESSION_FILE,
+      file: CDP_STORAGE_FILE,
       text: `area: "${area}",\n                  keyOrStore: ${key},\n                  valueBytes: null,`,
       label: `absence of value size measurements for ${area}`
     })),
@@ -339,19 +354,19 @@ const METHODOLOGY_FACTS: {
     },
     {
       statement: /\bbodies stop being kept once a visit holds 12 MiB of them\b/,
-      file: CDP_SESSION_FILE,
+      file: CDP_NETWORK_FILE,
       text: "const MAX_TOTAL_POST_DATA_BYTES = 12 * 1024 * 1024;",
       label: "request body total per visit"
     },
     {
       statement: /\bup to 200 outgoing frames during the typing phase\b/,
-      file: CDP_SESSION_FILE,
+      file: CDP_NETWORK_FILE,
       text: "if (this.wsActiveInputKeystrokeCandidates.length < 200) {",
       label: "WebSocket frame limit during typing"
     },
     {
       statement: /\bup to 200 more across all other phases combined\b/,
-      file: CDP_SESSION_FILE,
+      file: CDP_NETWORK_FILE,
       text: "if (payload && this.wsKeystrokeCandidates.length < 200) {",
       label: "WebSocket frame limit outside typing"
     },
@@ -560,7 +575,7 @@ test("the methodology guard fires on a wrong number, an unbacked surface, and a 
   );
   // The scanner changes under a stated fact.
   const read = (file: string) =>
-    file === RUN_ARM_FILE ? readSource(file)?.replace("maxFields: 6 - fieldsTyped", "maxFields: 8 - fieldsTyped") : readSource(file);
+    file === TYPING_PHASE_FILE ? readSource(file)?.replace("maxFields: 6 - fieldsTyped", "maxFields: 8 - fieldsTyped") : readSource(file);
   assert.equal(methodologyProblems(v3Part, METHODOLOGY_FACTS, read).length, 1);
 });
 

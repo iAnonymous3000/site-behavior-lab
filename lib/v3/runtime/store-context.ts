@@ -20,45 +20,34 @@
 
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { PublicFacingError } from "../../public-errors";
 import type { CloudflareBrowserRenderingConfig } from "../pdf/browser-rendering-pdf";
-import { assertNoUnredactedSecretsV3, redactScanReportV3, storedReportV3Digest } from "../redaction";
+import { redactScanReportV3 } from "../redaction";
 import type { ScanReportV3 } from "../schema";
 import { resolveV3SharePolicy, type V3SharePolicy } from "../share-retention";
 import {
   createFsBlobStoreV3,
-  createLayeredBlobStoreV3,
-  createReadOnlySeedBlobStoreV3,
   createS3R2BlobStoreV3,
   expiringRetentionBlobKeyV3,
-  isValidReportBlobKeyForIdV3,
-  loadReportAtKeyV3,
-  loadReportV3,
-  readSeedManifestV3,
-  readSharedSeedWatermarkV3,
   reportBlobKeyV3,
-  reportDigestBlobKeyV3,
   saveReportV3,
-  V3_REPORT_RETENTION_MS,
-  type BlobStoreV3,
-  type SharedSeedManifestWatermarkV3,
-  type V3SeedManifestEntryV3,
-  type V3SeedManifestV3
+  type BlobStoreV3
 } from "../storage/blob-store";
-import { canonicalReportExpiryV3, isReportLiveV3, parseReportExpiryMsV3 } from "../report-expiry";
+import { canonicalReportExpiryV3 } from "../report-expiry";
 import {
-  isPendingReportDigestV3,
   openCloudflareD1HttpReportIndex,
   openNodeSqliteReportIndex,
   type CloudflareD1HttpConfigV3,
   type D1ReportIndexStoreV3,
   type IndexedReportVisibilityV3
 } from "../storage/report-index";
-import { resolveManifestEffectiveTimeMsV3, runSeedHydration } from "./seed-corpus";
+import { createReportReaderV3 } from "./report-reader";
+import { runSeedHydration } from "./seed-corpus";
+import { withVerifiedSeedFallbackV3 } from "./seed-freshness";
 import type { RegionalWorkerUpstreamConfigV3 } from "./worker-dispatch";
 
+export { V3_REPORT_RETENTION_MS, type V3SeedManifestEntryV3, type V3SeedManifestV3 } from "../storage/blob-store";
+export { reportResponseCacheControlV3, type ServableReportV3 } from "./report-reader";
 export { hydrateV3SeedCorpus } from "./seed-corpus";
-export type { V3SeedManifestEntryV3, V3SeedManifestV3 };
 
 export type V3RuntimeContext = {
   blobStore: BlobStoreV3;
@@ -189,309 +178,7 @@ export async function persistFreshReportV3(
   return r2Key;
 }
 
-export { V3_REPORT_RETENTION_MS };
-
-// v1.0.0 already wrote an expiry lease for every live share. Only older
-// reports can legitimately need the unleased seven-day fallback. Without
-// this boundary an incomplete restore can resurrect a short or refused save.
-const LEASE_REQUIRED_FROM_UTC_DAY = "20261212";
-
-export type ServableReportV3 = {
-  report: ScanReportV3;
-  /** The index row's visibility; corpus for a committed seed read with no row; null for any other read with no row. */
-  visibility: IndexedReportVisibilityV3 | null;
-  /** Effective finite expiry timestamp (ISO-8601), or null for permanent reports. */
-  expiresAt: string | null;
-};
-
-/**
- * Compute `Cache-Control` for a v3 report response so shared caches never serve
- * an expiring public report past its retention deadline.
- */
-export function reportResponseCacheControlV3(
-  visibility: IndexedReportVisibilityV3 | null,
-  expiresAt: string | null,
-  permanentMaxAgeSec: number,
-  nowMs = Date.now()
-): string {
-  const isPublic = visibility === "corpus" || visibility === "public";
-  if (!isPublic) return "private, no-store";
-  if (expiresAt === null) {
-    return `public, max-age=${permanentMaxAgeSec}`;
-  }
-  const expiresAtMs = parseReportExpiryMsV3(expiresAt);
-  if (!Number.isFinite(expiresAtMs)) return "private, no-store";
-  const remainingSec = Math.floor((expiresAtMs - nowMs) / 1_000);
-  if (remainingSec <= 0) return "private, no-store";
-  const boundedMaxAge = Math.min(permanentMaxAgeSec, remainingSec);
-  return `public, max-age=${boundedMaxAge}, must-revalidate`;
-}
-
-/**
- * The one rule for what a read by report id may serve. With an index row: the
- * stored report while the row is live. With no row, because the index write
- * never finished or the index itself was lost (an index on a container's own
- * disk keeps no row across containers; each new one indexes only the committed
- * seed reports, best effort): a committed seed report, read
- * from the seed files and checked against the manifest's digest, or else a
- * stored report inside both its saved lease and the scan-time fallback window.
- * Capped shares require a committed row for admission.
- * Anything else is not found. An index or storage read error rejects.
- */
-async function inspectLocalSeedManifestFreshnessV3(
-  seedDir: string,
-  reportId: string,
-  sources: {
-    reportIndex?: Pick<D1ReportIndexStoreV3, "getSeedManifestWatermark">;
-    blobStore?: Pick<BlobStoreV3, "getJson"> & Partial<Pick<BlobStoreV3, "listKeys">>;
-  }
-): Promise<{
-  localManifest: V3SeedManifestV3 | null;
-  retiredBySharedWatermark: boolean;
-  supersededForReport: boolean;
-  manifestOlder: boolean;
-  sharedExpectedDigest: string | null;
-}> {
-  const localManifest = await readSeedManifestV3(seedDir);
-  if (!localManifest) {
-    return {
-      localManifest,
-      retiredBySharedWatermark: false,
-      supersededForReport: false,
-      manifestOlder: false,
-      sharedExpectedDigest: null
-    };
-  }
-  const inLocalManifest = localManifest.reports.some(
-    (entry) => Boolean(entry) && typeof entry.reportId === "string" && entry.reportId === reportId
-  );
-  const localEffectiveMs = resolveManifestEffectiveTimeMsV3(localManifest);
-  if (!Number.isFinite(localEffectiveMs)) {
-    return {
-      localManifest,
-      retiredBySharedWatermark: false,
-      supersededForReport: false,
-      manifestOlder: false,
-      sharedExpectedDigest: null
-    };
-  }
-
-  let sharedWatermark: SharedSeedManifestWatermarkV3 | null = null;
-  let indexWatermarkIso: string | null = null;
-  try {
-    if (sources.blobStore) {
-      sharedWatermark = await readSharedSeedWatermarkV3(sources.blobStore, { requireComplete: true });
-    }
-    if (typeof sources.reportIndex?.getSeedManifestWatermark === "function") {
-      indexWatermarkIso = await sources.reportIndex.getSeedManifestWatermark();
-    }
-  } catch {
-    // A valid local digest proves the bytes, not that this seed is still
-    // published. Independent reports do not rely on a local seed fallback.
-    if (inLocalManifest) {
-      throw new PublicFacingError("The current version of this report could not be verified. Try again later.", 503);
-    }
-  }
-  const sharedMs = sharedWatermark ? Date.parse(sharedWatermark.effectiveAt) : Number.NaN;
-  const indexMs = indexWatermarkIso ? Date.parse(indexWatermarkIso) : Number.NaN;
-
-  const sharedNewer = Number.isFinite(sharedMs) && sharedMs > localEffectiveMs;
-  const indexNewer = Number.isFinite(indexMs) && indexMs > localEffectiveMs;
-  const manifestOlder = sharedNewer || indexNewer;
-  // A newer shared seed manifest can retire a report only when that report
-  // belonged to our older local seed manifest; operator-published corpus
-  // reports that never belonged to either seed manifest stay servable.
-  const retiredBySharedWatermark =
-    inLocalManifest && sharedNewer && !sharedWatermark!.manifestReportIds.includes(reportId);
-  const rawSharedDigest = sharedNewer ? sharedWatermark?.manifestReportDigests?.[reportId] : undefined;
-  const sharedExpectedDigest =
-    typeof rawSharedDigest === "string" && /^[a-f0-9]{64}$/i.test(rawSharedDigest)
-      ? rawSharedDigest.toLowerCase()
-      : null;
-  const supersededForReport = sharedNewer ? retiredBySharedWatermark : indexNewer;
-
-  return {
-    localManifest,
-    retiredBySharedWatermark,
-    supersededForReport,
-    manifestOlder,
-    sharedExpectedDigest
-  };
-}
-
-async function loadIndexedPrimaryReportV3(
-  blobStore: BlobStoreV3,
-  reportId: string,
-  r2Key: string
-): Promise<ScanReportV3 | null> {
-  const legacyKey = reportBlobKeyV3(reportId);
-  if (r2Key && r2Key !== legacyKey && isValidReportBlobKeyForIdV3(reportId, r2Key)) {
-    const atDigestKey = await loadReportAtKeyV3(blobStore, reportId, r2Key);
-    if (atDigestKey !== null) return atDigestKey;
-  }
-  return loadReportV3(blobStore, reportId);
-}
-
-export async function loadServableReportV3(
-  ctx: Pick<V3RuntimeContext, "blobStore" | "reportIndex" | "seedDir"> & Partial<Pick<V3RuntimeContext, "sharePolicy">>,
-  reportId: string,
-  nowMs = Date.now()
-): Promise<ServableReportV3 | null> {
-  const stored = await loadVerifiedReportV3(ctx, reportId, nowMs);
-  if (!stored) return null;
-  // Apply current privacy rules to every read, including older and unindexed
-  // reports, only after checking the original payload and retention metadata.
-  const report = redactScanReportV3(stored.report);
-  assertNoUnredactedSecretsV3(report);
-  return { ...stored, report };
-}
-
-async function loadVerifiedReportV3(
-  ctx: Pick<V3RuntimeContext, "blobStore" | "reportIndex" | "seedDir"> & Partial<Pick<V3RuntimeContext, "sharePolicy">>,
-  reportId: string,
-  nowMs: number
-): Promise<ServableReportV3 | null> {
-  const nowIso = new Date(nowMs).toISOString();
-  const state = maintenance.get(ctx.reportIndex);
-  const beforeRead = state?.seedPass;
-  let meta = await ctx.reportIndex.getReportMeta(reportId);
-  const pending = beforeRead ?? state?.seedPass;
-  if (meta?.visibility === "corpus" && pending) {
-    // Hydration may replace this digest or withdraw this row. Independent
-    // indexed shares and unindexed reads keep their own verification below.
-    await pending;
-    meta = await ctx.reportIndex.getReportMeta(reportId);
-  }
-  if (meta) {
-    if (!isReportLiveV3(meta.expiresAt, nowMs)) return null;
-    if (meta.visibility === "corpus" && ctx.seedDir) {
-      // A manifest-verified committed seed file is the canonical copy for a live
-      // corpus row when it matches the indexed digest (or when our local manifest
-      // is current and primary storage is unavailable/stale). Never serve an older
-      // container's local seed file over a newer promoted digest for the same ID.
-      const freshness = await inspectLocalSeedManifestFreshnessV3(ctx.seedDir, reportId, {
-        reportIndex: ctx.reportIndex,
-        blobStore: ctx.blobStore
-      });
-      if (freshness.retiredBySharedWatermark) {
-        return null;
-      }
-      // If a newer shared manifest corrected this same reportId while our local
-      // SQLite index still holds the older digest, read the newer digest-addressed
-      // bytes from shared storage and verify against the newer shared digest
-      // instead of serving stale local seed bytes.
-      if (freshness.sharedExpectedDigest && freshness.sharedExpectedDigest !== meta.reportDigest) {
-        const authoritativeKey = reportDigestBlobKeyV3(reportId, freshness.sharedExpectedDigest);
-        const storedNewer = await loadIndexedPrimaryReportV3(ctx.blobStore, reportId, authoritativeKey);
-        if (
-          storedNewer &&
-          storedNewer.reportId === reportId &&
-          storedReportV3Digest(storedNewer) === freshness.sharedExpectedDigest
-        ) {
-          return { report: storedNewer, visibility: "corpus", expiresAt: meta.expiresAt };
-        }
-        if (storedNewer) {
-          throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against newer shared watermark.`);
-        }
-        return null;
-      }
-      const seed = !freshness.supersededForReport
-        ? await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir, freshness.localManifest), reportId)
-        : null;
-      if (seed && !isPendingReportDigestV3(meta.reportDigest) && storedReportV3Digest(seed) === meta.reportDigest) {
-        return { report: seed, visibility: "corpus", expiresAt: meta.expiresAt };
-      }
-      if (!isPendingReportDigestV3(meta.reportDigest)) {
-        try {
-          const stored = await loadIndexedPrimaryReportV3(ctx.blobStore, reportId, meta.r2Key);
-          if (stored && stored.reportId === reportId && storedReportV3Digest(stored) === meta.reportDigest) {
-            return { report: stored, visibility: "corpus", expiresAt: meta.expiresAt };
-          }
-          if (seed && !freshness.manifestOlder) {
-            return { report: seed, visibility: "corpus", expiresAt: meta.expiresAt };
-          }
-          if (stored) {
-            throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against index metadata.`);
-          }
-        } catch (err) {
-          if (seed && !freshness.manifestOlder) {
-            return { report: seed, visibility: "corpus", expiresAt: meta.expiresAt };
-          }
-          throw err;
-        }
-        return null;
-      }
-      if (seed && !freshness.manifestOlder) {
-        return { report: seed, visibility: "corpus", expiresAt: meta.expiresAt };
-      }
-      return null;
-    }
-    if (isPendingReportDigestV3(meta.reportDigest)) return null;
-    const stored = await loadIndexedPrimaryReportV3(ctx.blobStore, reportId, meta.r2Key);
-    if (!stored) return null;
-    if (stored.reportId !== reportId || storedReportV3Digest(stored) !== meta.reportDigest) {
-      throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against index metadata.`);
-    }
-    return { report: stored, visibility: meta.visibility, expiresAt: meta.expiresAt };
-  }
-  if (
-    typeof ctx.reportIndex.isCorpusReportExpired === "function" &&
-    (await ctx.reportIndex.isCorpusReportExpired(reportId, nowIso))
-  ) {
-    return null;
-  }
-  if (ctx.seedDir) {
-    const freshness = await inspectLocalSeedManifestFreshnessV3(ctx.seedDir, reportId, {
-      reportIndex: ctx.reportIndex,
-      blobStore: ctx.blobStore
-    });
-    if (freshness.retiredBySharedWatermark) {
-      return null;
-    }
-    if (freshness.sharedExpectedDigest) {
-      const authoritativeKey = reportDigestBlobKeyV3(reportId, freshness.sharedExpectedDigest);
-      const storedNewer = await loadIndexedPrimaryReportV3(ctx.blobStore, reportId, authoritativeKey);
-      if (
-        storedNewer &&
-        storedNewer.reportId === reportId &&
-        storedReportV3Digest(storedNewer) === freshness.sharedExpectedDigest
-      ) {
-        return { report: storedNewer, visibility: "corpus", expiresAt: null };
-      }
-      if (storedNewer) {
-        throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against newer shared watermark.`);
-      }
-      return null;
-    }
-    if (!freshness.supersededForReport && !freshness.manifestOlder) {
-      const seed = await loadReportV3(createReadOnlySeedBlobStoreV3(ctx.seedDir, freshness.localManifest), reportId);
-      if (seed) return { report: seed, visibility: "corpus", expiresAt: null };
-    }
-  }
-  // An unindexed share is outside the count and may be an unfinished save.
-  if (ctx.sharePolicy?.maxCount != null) return null;
-  // Cleanup removes JSON before its lease. Read the lease first so a
-  // concurrent cleanup cannot make a short-lived report look unleased.
-  let leaseExpiryMs = Infinity;
-  const rawLease = await ctx.blobStore.getJson(expiringRetentionBlobKeyV3(reportId));
-  if (rawLease === null && reportId.slice(0, 8) >= LEASE_REQUIRED_FROM_UTC_DAY) return null;
-  if (rawLease !== null) {
-    let lease: { reportId?: unknown; requiresIndex?: unknown; expiresAt?: unknown } | null;
-    try {
-      lease = JSON.parse(rawLease);
-    } catch {
-      return null;
-    }
-    if (lease?.reportId !== reportId || lease.requiresIndex !== undefined || typeof lease.expiresAt !== "string") return null;
-    leaseExpiryMs = parseReportExpiryMsV3(lease.expiresAt);
-    if (!(leaseExpiryMs > nowMs)) return null;
-  }
-  const stored = await loadReportV3(ctx.blobStore, reportId);
-  if (!stored) return null;
-  const servedUntilMs = Math.min(leaseExpiryMs, Date.parse(stored.scannedAt) + V3_REPORT_RETENTION_MS);
-  if (!(servedUntilMs > nowMs)) return null;
-  return { report: stored, visibility: null, expiresAt: new Date(servedUntilMs).toISOString() };
-}
+export const loadServableReportV3 = createReportReaderV3(index => maintenance.get(index));
 
 export function resolveV3DataDir(env: NodeJS.ProcessEnv = process.env): string {
   const configured = env.SITE_BEHAVIOR_LAB_V3_DATA_DIR?.trim();
@@ -715,19 +402,7 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
       ? await openCloudflareD1HttpReportIndex(d1Config)
       : await openNodeSqliteReportIndex(path.join(dataDir, "v3-index.sqlite"));
 
-    const blobStore = seedDir
-      ? createLayeredBlobStoreV3(primaryBlobStore, createReadOnlySeedBlobStoreV3(seedDir), {
-          shouldSuppressFallback: async (key) => {
-            const m = /^v3\/reports\/(\d{8}-[a-f0-9]{16,64})(?:\.[a-f0-9]{64})?\.json$/.exec(key);
-            if (!m) return false;
-            const freshness = await inspectLocalSeedManifestFreshnessV3(seedDir, m[1], {
-              reportIndex,
-              blobStore: primaryBlobStore
-            });
-            return freshness.supersededForReport || freshness.manifestOlder;
-          }
-        })
-      : primaryBlobStore;
+    const blobStore = seedDir ? withVerifiedSeedFallbackV3(primaryBlobStore, reportIndex, seedDir) : primaryBlobStore;
 
     const state: RuntimeMaintenance = { prunes: new Set() };
     maintenance.set(reportIndex, state);

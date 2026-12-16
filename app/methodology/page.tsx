@@ -334,7 +334,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             once more before the policy check. The report records names, domains, paths, flags, lifetimes,
             partition keys and the first phase in which each cookie appeared. An HTTP source is known only for
             HttpOnly cookies. A script can try to write a cookie without changing it. The same name can also
-            occur on several domains or paths, so a name match cannot identify the setter.
+            occur on several domains, paths or partitions, so a name match cannot identify the setter.
+            From <code>sbl-v3.9.0</code>, each visit reads its own cookie jar and tracks the first
+            observation separately for each partition. Earlier reports can omit a partition key
+            or show a cookie in an earlier phase than when it appeared.
             Cookie values are never stored.
           </li>
           <li>

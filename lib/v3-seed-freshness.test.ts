@@ -6,7 +6,12 @@ import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { serializePublicSeedReportV3, storedReportV3Digest } from "./v3/redaction";
-import { hydrateV3SeedCorpus, loadServableReportV3 } from "./v3/runtime/store-context";
+import {
+  getV3RuntimeContext,
+  hydrateV3SeedCorpus,
+  loadServableReportV3,
+  resetV3RuntimeContextForTests
+} from "./v3/runtime/store-context";
 import {
   createFsBlobStoreV3, createLayeredBlobStoreV3, createReadOnlySeedBlobStoreV3,
   reportBlobKeyV3, reportDigestBlobKeyV3, SEED_MANIFEST_WATERMARK_BLOB_KEY_V3,
@@ -40,6 +45,41 @@ async function fixture(t: TestContext) {
 }
 
 for (const indexed of [true, false]) {
+  test(`a shared correction must verify before serving and keeps the indexed deadline (indexed=${indexed})`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse(newer) });
+    const { seedDir, report, reportId } = await fixture(t);
+    const ctx = await getV3RuntimeContext({
+      SITE_BEHAVIOR_LAB_V3_DATA_DIR: path.join(seedDir, "runtime"),
+      SITE_BEHAVIOR_LAB_V3_SEED_DIR: seedDir,
+      SITE_BEHAVIOR_LAB_REPORT_STORE_BACKEND: "filesystem"
+    });
+    try {
+      assert.equal(await ctx.ensureSeedCorpus?.(), null);
+      const r2Key = reportBlobKeyV3(reportId);
+      const expiresAt = "2026-11-28T01:00:00.000Z";
+      if (indexed) await ctx.reportIndex.indexReport(report, { visibility: "corpus", r2Key, expiresAt });
+      else await ctx.reportIndex.deleteReportRows(reportId);
+      const read = () => loadServableReportV3(ctx, reportId);
+      assert.equal((await read())?.report.finalUrl, report.finalUrl);
+
+      const replacement = serializePublicSeedReportV3({ ...report, finalUrl: "https://shop.example/replacement" });
+      const digest = storedReportV3Digest(replacement.report);
+      const key = reportDigestBlobKeyV3(reportId, digest);
+      assert.ok(await writeSharedSeedWatermarkV3(ctx.blobStore, newer, [reportId], { [reportId]: digest }));
+      assert.equal(await ctx.blobStore.getJson(r2Key), null, "the layered store must suppress the superseded file");
+      assert.equal(await read(), null, "missing corrected bytes cannot revive the old seed");
+      await ctx.blobStore.putJson(key, JSON.stringify(report));
+      await assert.rejects(read(), /integrity mismatch against newer shared watermark/);
+      await ctx.blobStore.putJson(key, replacement.serialized);
+      const current = await read();
+      assert.equal(current?.report.finalUrl, replacement.report.finalUrl);
+      assert.equal(current?.expiresAt, indexed ? expiresAt : null);
+      if (indexed) assert.equal(await loadServableReportV3(ctx, reportId, Date.parse(expiresAt)), null);
+    } finally {
+      await resetV3RuntimeContextForTests();
+    }
+  });
+
   test(`a retired seed stays unavailable through missing shared reads and recovery (indexed=${indexed})`, async (t) => {
     const { primary, reportIndex, report, reportId, read } = await fixture(t);
     if (indexed) await reportIndex.indexReport(report, { visibility: "corpus", r2Key: reportBlobKeyV3(reportId) });

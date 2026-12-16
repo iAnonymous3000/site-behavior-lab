@@ -66,6 +66,9 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.9.0` reads each visit's own cookie jar, keeps partition
+  keys and tracks when each cookie first appeared. Consent checks exclude
+  cookies from other partitions. Comparisons across this change are withheld.
 - A browser command that stalls after a page loads no longer erases the
   recorded status and requests at the visit deadline. The visit still
   shows a timeout and remains ineligible for comparison.

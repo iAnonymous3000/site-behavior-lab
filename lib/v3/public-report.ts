@@ -93,7 +93,7 @@ function sanitizeSummary(
   };
 }
 
-/** Arm ids whose label the scanner builds from the consent action (lib/v3/scanner/run-arm.ts). */
+/** Arm ids whose label the scanner builds from the consent action (lib/v3/scanner/arm-result.ts). */
 const CONSENT_LABEL_ARM_IDS_V3: ReadonlySet<string> = new Set(["baseline", "consent-accept", "consent-reject"]);
 
 function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "display"): ScanArmV3 {

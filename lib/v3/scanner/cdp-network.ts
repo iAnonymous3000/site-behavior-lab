@@ -1,0 +1,1156 @@
+import type { CDPSession } from "playwright";
+import { checkAdblockDetailed, mapRequestType, shortFilterListName } from "../../adblock-engine";
+import { partyKey } from "../../domain-utils";
+import { MAX_TRANSIENT_BODY_CHARS } from "../capture-limits";
+import { attributeDomainV3 } from "../entity-catalog";
+import type { BeaconInputV3 } from "../probes/beacons";
+import type { KeystrokePayloadCandidateV3 } from "../probes/keystroke-probe";
+import type {
+  AllowlistedRequestHeadersV3,
+  AllowlistedResponseHeadersV3,
+  CallStackFrameV3,
+  NetworkRequestV3,
+  RequestInitiatorV3,
+  ScanPhaseName,
+  ShieldsModeV3,
+  WebSocketRecordV3
+} from "../schema";
+import { safeHostname } from "./cdp-read";
+import type { CdpWorkersV3 } from "./cdp-workers";
+
+export const MAX_V3_REQUESTS = 1_500;
+export const MAX_V3_WEBSOCKETS = 64;
+const MAX_TOTAL_POST_DATA_BYTES = 12 * 1024 * 1024;
+/** Redirect hops kept with the hop that received them, for the typing test and beacons. */
+const MAX_REDIRECT_HOP_CANDIDATES = 500;
+
+type AdblockEngineArg = Parameters<typeof checkAdblockDetailed>[0];
+
+const PRECONNECTION_FAILURE_ERRORS_V3 = new Set<string>([
+  "net::ERR_NAME_NOT_RESOLVED",
+  "net::ERR_NAME_RESOLUTION_FAILED",
+  "net::ERR_ADDRESS_UNREACHABLE",
+  "net::ERR_ADDRESS_INVALID",
+  "net::ERR_INTERNET_DISCONNECTED",
+  "net::ERR_CONNECTION_REFUSED",
+  "net::ERR_CONNECTION_TIMED_OUT",
+  "net::ERR_CONNECTION_FAILED",
+  "net::ERR_NETWORK_ACCESS_DENIED",
+  "net::ERR_NETWORK_CHANGED",
+  "net::ERR_PROXY_CONNECTION_FAILED",
+  "net::ERR_TUNNEL_CONNECTION_FAILED",
+  "net::ERR_CERT_AUTHORITY_INVALID",
+  "net::ERR_CERT_COMMON_NAME_INVALID",
+  "net::ERR_CERT_DATE_INVALID",
+  "net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH",
+  "net::ERR_SSL_PROTOCOL_ERROR",
+  "net::ERR_BLOCKED_BY_CSP",
+  "net::ERR_BLOCKED_BY_CLIENT",
+  "net::ERR_BLOCKED_BY_ADMINISTRATOR",
+  "net::ERR_UNSAFE_PORT",
+  "net::ERR_UNSAFE_REDIRECT",
+  "net::ERR_INVALID_URL",
+  "net::ERR_DISALLOWED_URL_SCHEME",
+  "net::ERR_UNKNOWN_URL_SCHEME"
+]);
+
+/**
+ * CDP `Network.BlockedReason` values that Blink/Chromium enforces locally
+ * before sending any HTTP request over the network (never CORS/CORP/COEP/ORB
+ * response blocks, where the server already received the request).
+ */
+const PRECONNECTION_BLOCKED_REASONS_V3 = new Set<string>([
+  "csp",
+  "mixed-content",
+  "subresource-filter",
+  "inspector",
+  "collapsed-by-client"
+]);
+
+// Chromium reports the proposed request before checking CORS permission.
+// Only a preflight refusal rules out that request. The OPTIONS request has
+// its own ID and may itself have carried a typed value in its URL.
+const CORS_PREFLIGHT_FAILURES = new Set([
+  "PreflightInvalidStatus",
+  "PreflightDisallowedRedirect",
+  "PreflightWildcardOriginNotAllowed",
+  "PreflightMissingAllowOriginHeader",
+  "PreflightMultipleAllowOriginValues",
+  "PreflightInvalidAllowOriginValue",
+  "PreflightAllowOriginMismatch",
+  "PreflightInvalidAllowCredentials",
+  "PreflightMissingAllowExternal",
+  "PreflightInvalidAllowExternal",
+  "InvalidAllowMethodsPreflightResponse",
+  "InvalidAllowHeadersPreflightResponse",
+  "MethodDisallowedByPreflightResponse",
+  "HeaderDisallowedByPreflightResponse"
+]);
+
+export function isConfirmedPreconnectionFailureV3(
+  errorText?: string | null,
+  blockedReason?: string | null,
+  corsError?: string
+): boolean {
+  if (corsError && CORS_PREFLIGHT_FAILURES.has(corsError)) return true;
+  if (typeof errorText === "string" && errorText.trim() && PRECONNECTION_FAILURE_ERRORS_V3.has(errorText.trim())) {
+    return true;
+  }
+  if (typeof blockedReason === "string" && blockedReason.trim()) {
+    return PRECONNECTION_BLOCKED_REASONS_V3.has(blockedReason.trim().toLowerCase());
+  }
+  return false;
+}
+
+export type AttemptedFailedRequestV3 = {
+  id: number;
+  phase: ScanPhaseName;
+  url: string;
+  domain: string;
+  registrableDomain: string;
+  method: string;
+  resourceType: string;
+  thirdParty: boolean;
+  errorText: string;
+};
+
+type RedirectedHopSnapshot = {
+  rawUrl: string;
+  domain: string;
+  registrableDomain: string;
+  thirdParty: boolean;
+  method: string;
+  status: number | null;
+  protocol: string | null;
+  requestHeaders: AllowlistedRequestHeadersV3;
+  responseHeaders: AllowlistedResponseHeadersV3;
+  recordedKeystrokeHop: boolean;
+  recordedBeaconHop: boolean;
+};
+
+type MutableRequest = {
+  id: number;
+  cdpRequestId: string;
+  phase: ScanPhaseName;
+  rawUrl: string;
+  domain: string;
+  registrableDomain: string;
+  method: string;
+  resourceType: string;
+  status: number | null;
+  completed: boolean;
+  failedReason: string | null;
+  preconnectionFailed: boolean;
+  lastRedirectedHop: RedirectedHopSnapshot | null;
+  rolledBackKeystrokeHop: boolean;
+  rolledBackBeaconHop: boolean;
+  thirdParty: boolean;
+  protocol: string | null;
+  encodedBytes: number;
+  startedAtMs: number;
+  cdpTimestamp: number;
+  durationMs: number | null;
+  redirectChain: string[];
+  responseHeaders: AllowlistedResponseHeadersV3;
+  requestHeaders: AllowlistedRequestHeadersV3;
+  initiator: RequestInitiatorV3 | null;
+  rawPostData: string | null;
+  incompleteBody: boolean;
+  rawContentType: string | null;
+  rawContentEncoding: string | null;
+  blockedByRoute: boolean;
+  fromServiceWorker: boolean;
+  fromPageTarget: boolean;
+  requestExtraInfoCount: number;
+  responseExtraInfoCount: number;
+  priorExtraInfoPairs: number;
+};
+
+function hasDispatchEvidence(entry: MutableRequest): boolean {
+  return entry.completed || entry.status !== null ||
+    entry.requestExtraInfoCount > entry.priorExtraInfoPairs ||
+    entry.responseExtraInfoCount > entry.priorExtraInfoPairs;
+}
+
+type MutableWebSocket = {
+  id: number;
+  phase: ScanPhaseName;
+  rawUrl: string;
+  domain: string;
+  registrableDomain: string;
+  thirdParty: boolean;
+  framesSent: number;
+  framesReceived: number;
+  bytesSent: number;
+  bytesReceived: number;
+  startedAtMs: number;
+  closedAtMs: number | null;
+};
+
+export type CdpNetworkOptionsV3 = {
+  firstPartyHost: string;
+  shieldsMode: ShieldsModeV3;
+  adblockEngine: AdblockEngineArg;
+  startedAtEpochMs: number;
+  /** Optional override for the per-arm request cap (defaults to MAX_V3_REQUESTS). */
+  maxRequests?: number;
+};
+
+/** One ordered request log for page and worker events, including transient payloads. */
+export class CdpNetworkV3 {
+  private firstPartyReg: string;
+  private readonly shieldsMode: ShieldsModeV3;
+  private readonly adblockEngine: AdblockEngineArg;
+  private readonly startedAtEpochMs: number;
+  private readonly maxRequests: number;
+  private cdpClockOriginSec: number | null = null;
+  private mainFrameId: string | null = null;
+  private committedLoaderId: string | null = null;
+  private readonly documentStatuses = new Map<string, number>();
+  private nextRequestSeq = 1;
+  private nextWsSeq = 1;
+  private omittedRequests = 0;
+  private omittedWebSockets = 0;
+  private omittedActiveInputWsFrames = 0;
+  private omittedRedirectKeystrokeHops = 0;
+  private retainedPostDataBytes = 0;
+  private incompleteRedirectBeacon = false;
+  private readonly requestsByCdpId = new Map<string, MutableRequest>();
+  private readonly earlyExtraInfo = new Map<string, Pick<MutableRequest, "requestExtraInfoCount" | "responseExtraInfoCount">>();
+  private readonly requestsByUrl = new Map<string, MutableRequest[]>();
+  private readonly orderedRequests: MutableRequest[] = [];
+  private readonly pendingRouteBlocks: Array<{ url: string; method?: string }> = [];
+  private readonly websocketsById = new Map<string, MutableWebSocket>();
+  private readonly wsKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
+  private readonly wsActiveInputKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
+  private readonly redirectHopKeystrokeCandidates: KeystrokePayloadCandidateV3[] = [];
+  private readonly redirectHopBeaconInputs: BeaconInputV3[] = [];
+
+  constructor(
+    options: CdpNetworkOptionsV3,
+    private readonly workers: Pick<CdpWorkersV3, "recordInterception" | "getObservedServiceWorkerCount">,
+    private readonly phase: () => ScanPhaseName,
+    private readonly signal: AbortSignal
+  ) {
+    this.firstPartyReg = partyKey(options.firstPartyHost.toLowerCase()).toLowerCase();
+    this.shieldsMode = options.shieldsMode;
+    this.adblockEngine = options.adblockEngine;
+    this.startedAtEpochMs = options.startedAtEpochMs;
+    this.maxRequests =
+      typeof options.maxRequests === "number" && Number.isFinite(options.maxRequests) && options.maxRequests >= 1
+        ? Math.floor(options.maxRequests)
+        : MAX_V3_REQUESTS;
+  }
+
+  getFirstPartyReg(): string {
+    return this.firstPartyReg;
+  }
+
+  /** Recompute first-party classification when initial navigation redirects to a new domain. */
+  updateFirstPartyHost(newHost: string): void {
+    const normalized = newHost.toLowerCase();
+    const newReg = partyKey(normalized).toLowerCase();
+    if (!newReg || newReg === this.firstPartyReg) return;
+    this.firstPartyReg = newReg;
+    for (const req of this.orderedRequests) {
+      req.thirdParty = req.registrableDomain !== this.firstPartyReg;
+    }
+    for (const ws of this.websocketsById.values()) {
+      ws.thirdParty = ws.registrableDomain !== this.firstPartyReg;
+    }
+    for (const cand of this.wsKeystrokeCandidates) {
+      cand.thirdParty = cand.registrableDomain !== this.firstPartyReg;
+    }
+    for (const cand of this.wsActiveInputKeystrokeCandidates) {
+      cand.thirdParty = cand.registrableDomain !== this.firstPartyReg;
+    }
+    for (const cand of this.redirectHopKeystrokeCandidates) {
+      cand.thirdParty = cand.registrableDomain !== this.firstPartyReg;
+    }
+    for (const hop of this.redirectHopBeaconInputs) {
+      const host = safeHostname(hop.url);
+      if (host) hop.thirdParty = partyKey(host).toLowerCase() !== this.firstPartyReg;
+    }
+  }
+
+  commitDocument(frameId: string, loaderId: string): void {
+    this.mainFrameId = frameId;
+    this.committedLoaderId = loaderId;
+  }
+
+  topLevelDocumentStatus(): number | null {
+    if (!this.mainFrameId || !this.committedLoaderId) return null;
+    return this.documentStatuses.get(JSON.stringify([this.mainFrameId, this.committedLoaderId])) ?? null;
+  }
+
+  setClockOrigin(originSec: number): void {
+    this.cdpClockOriginSec = originSec;
+  }
+
+  relativeTimestampMs(ts: number): number {
+    if (this.cdpClockOriginSec === null) this.cdpClockOriginSec = ts;
+    return Math.max(0, Math.round((ts - this.cdpClockOriginSec) * 1000));
+  }
+
+  markRouteBlocked(url: string, method?: string): void {
+    if (this.signal.aborted) return;
+    const normalizedMethod = typeof method === "string" && method.trim() ? method.trim().toUpperCase() : undefined;
+    const matched = this.requestsByUrl.get(url);
+    if (matched) {
+      // Mark ONLY a single in-flight/uncompleted request matching this URL
+      // (preferring matching HTTP method when provided) so completed HTTP 200
+      // responses sharing the URL are never retroactively marked blocked.
+      for (let i = matched.length - 1; i >= 0; i -= 1) {
+        const req = matched[i];
+        if (req.completed || req.status !== null || req.blockedByRoute) continue;
+        if (normalizedMethod && req.method !== normalizedMethod) continue;
+        req.blockedByRoute = true;
+        req.preconnectionFailed = false;
+        return;
+      }
+      if (normalizedMethod) {
+        for (let i = matched.length - 1; i >= 0; i -= 1) {
+          const req = matched[i];
+          if (req.completed || req.status !== null || req.blockedByRoute) continue;
+          req.blockedByRoute = true;
+          req.preconnectionFailed = false;
+          return;
+        }
+      }
+    }
+    if (this.pendingRouteBlocks.length < 512) {
+      this.pendingRouteBlocks.push({ url, ...(normalizedMethod ? { method: normalizedMethod } : {}) });
+    }
+  }
+
+  getOmittedRequestCount(): number {
+    return this.omittedRequests;
+  }
+
+  getRecordedRequestCount(): number {
+    return this.orderedRequests.length;
+  }
+
+  getOmittedWebSocketCount(): number {
+    return this.omittedWebSockets;
+  }
+
+  getOmittedActiveInputWsFrameCount(): number {
+    return this.omittedActiveInputWsFrames;
+  }
+
+  getOmittedRedirectKeystrokeHopCount(): number {
+    return this.omittedRedirectKeystrokeHops;
+  }
+
+  hasIncompleteBeaconPayload(): boolean {
+    return this.incompleteRedirectBeacon || this.orderedRequests.some((entry) =>
+      entry.incompleteBody && !entry.rolledBackBeaconHop && this.canInspectPayload(entry)
+    );
+  }
+
+  /**
+   * Ingest a `Network.*` CDP event emitted from an attached worker session on
+   * the flat-protocol DevTools worker channel, namespacing `requestId` by
+   * `sessionId` so worker requests never collide with page requests.
+   */
+  handleWorkerNetworkEvent(
+    sessionId: string,
+    workerType: "dedicated" | "shared" | "service",
+    method: string,
+    params: Record<string, unknown>
+  ): void {
+    if (this.signal.aborted) return;
+    const rawReqId = params.requestId;
+    const scopedParams =
+      typeof rawReqId === "string" && rawReqId.length > 0
+        ? { ...params, requestId: `${sessionId}:${rawReqId}` }
+        : params;
+
+    if (method === "Network.requestWillBeSent") {
+      this.onRequestWillBeSent(scopedParams, workerType);
+    } else if (method === "Network.requestWillBeSentExtraInfo") {
+      this.onRequestExtraInfo(scopedParams);
+    } else if (method === "Network.responseReceived") {
+      this.onResponseReceived(scopedParams);
+    } else if (method === "Network.responseReceivedExtraInfo") {
+      this.onResponseExtraInfo(scopedParams);
+    } else if (method === "Network.loadingFinished") {
+      this.onLoadingFinished(scopedParams);
+    } else if (method === "Network.loadingFailed") {
+      this.onLoadingFailed(scopedParams);
+    } else if (method === "Network.webSocketCreated") {
+      this.onWebSocketCreated(scopedParams);
+    } else if (method === "Network.webSocketFrameSent") {
+      this.onWebSocketFrame(scopedParams, "sent");
+    } else if (method === "Network.webSocketFrameReceived") {
+      this.onWebSocketFrame(scopedParams, "received");
+    } else if (method === "Network.webSocketClosed") {
+      const id = String(scopedParams.requestId ?? "");
+      const ws = this.websocketsById.get(id);
+      if (ws) ws.closedAtMs = Math.max(0, Date.now() - this.startedAtEpochMs);
+    }
+  }
+
+  bindEvents(cdp: CDPSession, isCurrent: () => boolean): void {
+    cdp.on("Network.requestWillBeSent", (params) => {
+      if (!isCurrent()) return;
+      if (params.type === "Document" && params.frameId === this.mainFrameId && params.loaderId !== this.committedLoaderId) {
+        this.committedLoaderId = null;
+      }
+      this.onRequestWillBeSent(params as Record<string, unknown>);
+    });
+    cdp.on("Network.requestWillBeSentExtraInfo", (params) => {
+      if (!isCurrent()) return;
+      this.onRequestExtraInfo(params as Record<string, unknown>);
+    });
+    cdp.on("Network.responseReceived", (params) => {
+      if (!isCurrent()) return;
+      // The response can precede the commit. Never fall back to another
+      // loader's status, even if both navigations reached the same URL.
+      if (params.type === "Document" && params.frameId && params.loaderId &&
+          this.documentStatuses.size < this.maxRequests && Number.isInteger(params.response?.status)) {
+        this.documentStatuses.set(JSON.stringify([params.frameId, params.loaderId]), params.response.status);
+      }
+      this.onResponseReceived(params as Record<string, unknown>);
+    });
+    cdp.on("Network.responseReceivedExtraInfo", (params) => {
+      if (!isCurrent()) return;
+      this.onResponseExtraInfo(params as Record<string, unknown>);
+    });
+    cdp.on("Network.loadingFinished", (params) => {
+      if (!isCurrent()) return;
+      this.onLoadingFinished(params as Record<string, unknown>);
+    });
+    cdp.on("Network.loadingFailed", (params) => {
+      if (!isCurrent()) return;
+      this.onLoadingFailed(params as Record<string, unknown>);
+    });
+
+    // WebSockets
+    cdp.on("Network.webSocketCreated", (params) => {
+      if (!isCurrent()) return;
+      this.onWebSocketCreated(params as Record<string, unknown>);
+    });
+    cdp.on("Network.webSocketFrameSent", (params) => {
+      if (!isCurrent()) return;
+      this.onWebSocketFrame(params as Record<string, unknown>, "sent");
+    });
+    cdp.on("Network.webSocketFrameReceived", (params) => {
+      if (!isCurrent()) return;
+      this.onWebSocketFrame(params as Record<string, unknown>, "received");
+    });
+    cdp.on("Network.webSocketClosed", (params) => {
+      if (!isCurrent()) return;
+      const id = String(params.requestId ?? "");
+      const ws = this.websocketsById.get(id);
+      if (ws) ws.closedAtMs = Math.max(0, Date.now() - this.startedAtEpochMs);
+    });
+  }
+
+  private indexRequestByUrl(url: string, record: MutableRequest): void {
+    const existing = this.requestsByUrl.get(url);
+    if (existing) {
+      if (existing.length < 32) existing.push(record);
+    } else {
+      this.requestsByUrl.set(url, [record]);
+    }
+  }
+
+  /** A request body clipped for transient inspection, or null once the visit's budget for bodies is spent. */
+  private retainPostData(postData: string): string | null {
+    if (this.retainedPostDataBytes >= MAX_TOTAL_POST_DATA_BYTES) return null;
+    const clipped = postData.slice(0, MAX_TRANSIENT_BODY_CHARS);
+    const byteLen = Buffer.byteLength(clipped, "utf8");
+    if (this.retainedPostDataBytes + byteLen > MAX_TOTAL_POST_DATA_BYTES) return null;
+    this.retainedPostDataBytes += byteLen;
+    return clipped;
+  }
+
+  private captureBody(req: Record<string, unknown> | undefined) {
+    const body = req?.postData;
+    if (typeof body !== "string") return { rawPostData: null, incompleteBody: req?.hasPostData === true };
+    const rawPostData = this.retainPostData(body);
+    return { rawPostData, incompleteBody: rawPostData !== body };
+  }
+
+  private replaceRedirectBody(entry: MutableRequest, req: Record<string, unknown> | undefined, headers: Record<string, string>): void {
+    // A missing redirected body cannot establish that this new recipient
+    // saw any of the bytes retained for the previous hop.
+    const body = this.captureBody(req);
+    entry.rawPostData = body.rawPostData;
+    entry.incompleteBody = body.incompleteBody;
+    entry.rawContentType = headers["content-type"] ?? (body.rawPostData !== null ? entry.rawContentType : null);
+    entry.rawContentEncoding = headers["content-encoding"] ?? (body.rawPostData !== null ? entry.rawContentEncoding : null);
+  }
+
+  private onRequestWillBeSent(
+    params: Record<string, unknown>,
+    workerType?: "dedicated" | "shared" | "service"
+  ): void {
+    const requestId = String(params.requestId ?? "");
+    const req = params.request as Record<string, unknown> | undefined;
+    const rawUrl = typeof req?.url === "string" ? req.url : "";
+    if (!requestId || !rawUrl || (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://"))) return;
+
+    const existing = this.requestsByCdpId.get(requestId);
+    const redirectResponse = params.redirectResponse as Record<string, unknown> | undefined;
+    if (existing && redirectResponse) {
+      // ExtraInfo events share the redirect chain's ID and can arrive late.
+      // Reserve the previous hop's pair before judging the new destination.
+      if (params.redirectHasExtraInfo !== false) existing.priorExtraInfoPairs++;
+      const redirectFromSw = redirectResponse.fromServiceWorker === true;
+      if (redirectFromSw) {
+        // A Service Worker locally synthesized this redirect; the named hop
+        // never received an upstream HTTP request on this page session.
+        existing.rawUrl = rawUrl;
+        this.indexRequestByUrl(rawUrl, existing);
+        const host = safeHostname(rawUrl);
+        if (host) {
+          existing.domain = host;
+          existing.registrableDomain = partyKey(host).toLowerCase();
+          existing.thirdParty = existing.registrableDomain !== this.firstPartyReg;
+        }
+        if (typeof req?.method === "string") existing.method = req.method.toUpperCase();
+        const hopHeaders = normalizeHeaderMap(req?.headers);
+        existing.requestHeaders = extractAllowlistedRequestHeaders(hopHeaders);
+        this.replaceRedirectBody(existing, req, hopHeaders);
+        return;
+      }
+      if (existing.redirectChain.length < 16) existing.redirectChain.push(existing.rawUrl);
+      const redirectHeaders = normalizeHeaderMap(redirectResponse.headers);
+      // Every unblocked redirect hop (both GET query URLs and POST bodies)
+      // reached the hop that answered with the redirect, not only the final
+      // destination this record is about to name. Keep it with that hop for
+      // the typing test and beacon decoding.
+      let recordedKeystrokeHop = false;
+      let recordedBeaconHop = false;
+      if (!(this.shieldsMode !== "off" && existing.blockedByRoute)) {
+        if (existing.incompleteBody) this.incompleteRedirectBeacon = true;
+        if (this.redirectHopKeystrokeCandidates.length < MAX_REDIRECT_HOP_CANDIDATES) {
+          this.redirectHopKeystrokeCandidates.push({
+            domain: existing.domain,
+            registrableDomain: existing.registrableDomain,
+            thirdParty: existing.thirdParty,
+            url: existing.rawUrl,
+            body: existing.rawPostData,
+            incompleteBody: existing.incompleteBody,
+            contentEncoding: existing.rawContentEncoding,
+            resourceType: existing.resourceType,
+            isWebSocketFrame: false,
+            phase: existing.phase
+          });
+          recordedKeystrokeHop = true;
+        } else if (existing.phase === "active-input") {
+          this.omittedRedirectKeystrokeHops += 1;
+        }
+        if (this.redirectHopBeaconInputs.length < MAX_REDIRECT_HOP_CANDIDATES) {
+          this.redirectHopBeaconInputs.push({
+            url: existing.rawUrl,
+            method: existing.method,
+            postData: existing.rawPostData,
+            incompleteBody: existing.incompleteBody,
+            contentType: existing.rawContentType,
+            thirdParty: existing.thirdParty,
+            phase: existing.phase,
+            startedAtMs: existing.startedAtMs
+          });
+          recordedBeaconHop = true;
+        }
+      }
+      existing.lastRedirectedHop = {
+        requestHeaders: existing.requestHeaders,
+        rawUrl: existing.rawUrl,
+        domain: existing.domain,
+        registrableDomain: existing.registrableDomain,
+        thirdParty: existing.thirdParty,
+        method: existing.method,
+        status: typeof redirectResponse.status === "number" ? redirectResponse.status : existing.status,
+        protocol: typeof redirectResponse.protocol === "string" ? redirectResponse.protocol : existing.protocol,
+        responseHeaders: {
+          ...existing.responseHeaders,
+          ...extractAllowlistedResponseHeaders(redirectHeaders)
+        },
+        recordedKeystrokeHop,
+        recordedBeaconHop
+      };
+      existing.rolledBackKeystrokeHop = false;
+      existing.rolledBackBeaconHop = false;
+      existing.rawUrl = rawUrl;
+      this.indexRequestByUrl(rawUrl, existing);
+      const host = safeHostname(rawUrl);
+      if (host) {
+        existing.domain = host;
+        existing.registrableDomain = partyKey(host).toLowerCase();
+        existing.thirdParty = existing.registrableDomain !== this.firstPartyReg;
+      }
+      // The next hop is a request of its own. After a 301, 302 or 303 the
+      // browser sends a POST on as a GET with no body; after a 307 or 308 it
+      // sends the method and the body again. Chromium reports which in the
+      // redirected request, so the record takes its method and body from there.
+      if (typeof req?.method === "string") existing.method = req.method.toUpperCase();
+      const hopHeaders = normalizeHeaderMap(req?.headers);
+      existing.requestHeaders = extractAllowlistedRequestHeaders(hopHeaders);
+      this.replaceRedirectBody(existing, req, hopHeaders);
+      return;
+    }
+
+    if (this.orderedRequests.length >= this.maxRequests) {
+      this.omittedRequests += 1;
+      return;
+    }
+
+    const host = safeHostname(rawUrl);
+    if (!host) return;
+    const reg = partyKey(host).toLowerCase();
+    const headers = normalizeHeaderMap(req?.headers);
+    const frameId = typeof params.frameId === "string" ? params.frameId : undefined;
+    const resourceType = normalizeCdpResourceType(typeof params.type === "string" ? params.type : "other");
+    if (!this.mainFrameId && resourceType === "document" && frameId) {
+      this.mainFrameId = frameId;
+    }
+
+    const cdpTimestamp =
+      typeof params.timestamp === "number" && Number.isFinite(params.timestamp) && params.timestamp > 0
+        ? params.timestamp
+        : 0;
+    const startedAtMs = cdpTimestamp > 0
+      ? this.relativeTimestampMs(cdpTimestamp)
+      : Math.max(0, Date.now() - this.startedAtEpochMs);
+
+    const early = this.earlyExtraInfo.get(requestId);
+    this.earlyExtraInfo.delete(requestId);
+    const record: MutableRequest = {
+      id: this.nextRequestSeq++,
+      cdpRequestId: requestId,
+      phase: this.phase(),
+      rawUrl,
+      domain: host,
+      registrableDomain: reg,
+      method: typeof req?.method === "string" ? req.method.toUpperCase() : "GET",
+      resourceType,
+      status: null,
+      completed: false,
+      failedReason: null,
+      preconnectionFailed: false,
+      lastRedirectedHop: null,
+      rolledBackKeystrokeHop: false,
+      rolledBackBeaconHop: false,
+      thirdParty: reg !== this.firstPartyReg,
+      protocol: null,
+      encodedBytes: 0,
+      startedAtMs,
+      cdpTimestamp,
+      durationMs: null,
+      redirectChain: [],
+      responseHeaders: {},
+      requestHeaders: extractAllowlistedRequestHeaders(headers),
+      initiator: (() => {
+        const parsed = parseInitiator(params.initiator, frameId);
+        if (!workerType) return parsed;
+        return parsed ? { ...parsed, workerType } : { type: "other" as const, workerType };
+      })(),
+      ...this.captureBody(req),
+      rawContentType: headers["content-type"] ?? null,
+      rawContentEncoding: headers["content-encoding"] ?? null,
+      blockedByRoute: false,
+      fromServiceWorker: false,
+      fromPageTarget: !workerType,
+      requestExtraInfoCount: early?.requestExtraInfoCount ?? 0,
+      responseExtraInfoCount: early?.responseExtraInfoCount ?? 0,
+      priorExtraInfoPairs: 0
+    };
+
+    this.requestsByCdpId.set(requestId, record);
+    this.indexRequestByUrl(rawUrl, record);
+    this.orderedRequests.push(record);
+  }
+
+  // On a busy page both ExtraInfo events can precede requestWillBeSent.
+  // They may be the only dispatch evidence when CORS hides the response.
+  // Keep bounded counts by session-scoped ID, never the early raw headers.
+  private countExtraInfo(id: string, key: "requestExtraInfoCount" | "responseExtraInfoCount"): MutableRequest | undefined {
+    const entry = this.requestsByCdpId.get(id);
+    if (entry) {
+      entry[key]++;
+      return entry;
+    }
+    if (!id || this.orderedRequests.length >= this.maxRequests) return;
+    let early = this.earlyExtraInfo.get(id);
+    if (!early) {
+      if (this.earlyExtraInfo.size >= this.maxRequests) return;
+      early = { requestExtraInfoCount: 0, responseExtraInfoCount: 0 };
+      this.earlyExtraInfo.set(id, early);
+    }
+    early[key]++;
+  }
+
+  private onRequestExtraInfo(params: Record<string, unknown>): void {
+    const entry = this.countExtraInfo(String(params.requestId ?? ""), "requestExtraInfoCount");
+    if (!entry) return;
+    const headers = normalizeHeaderMap(params.headers);
+    // Redirects reuse a CDP request ID. ExtraInfo may arrive after the next
+    // hop. Never use an unpaired header to prove GPC at the final destination.
+    if (!entry.redirectChain.length && !entry.lastRedirectedHop) {
+      entry.requestHeaders = {
+        ...entry.requestHeaders,
+        ...extractAllowlistedRequestHeaders(headers)
+      };
+    }
+    if (headers["content-type"] && !entry.rawContentType) entry.rawContentType = headers["content-type"];
+    if (headers["content-encoding"] && !entry.rawContentEncoding) entry.rawContentEncoding = headers["content-encoding"];
+  }
+
+  private onResponseReceived(params: Record<string, unknown>): void {
+    const entry = this.requestsByCdpId.get(String(params.requestId ?? ""));
+    if (!entry) return;
+    const resp = params.response as Record<string, unknown> | undefined;
+    if (!resp) return;
+    if (typeof resp.status === "number") {
+      entry.status = resp.status;
+      entry.completed = true;
+      entry.blockedByRoute = false;
+      entry.preconnectionFailed = false;
+    }
+    if (typeof resp.protocol === "string") entry.protocol = resp.protocol;
+    if (resp.fromServiceWorker === true) {
+      entry.fromServiceWorker = true;
+      this.workers.recordInterception(entry.rawUrl);
+    }
+    const headers = normalizeHeaderMap(resp.headers);
+    entry.responseHeaders = {
+      ...entry.responseHeaders,
+      ...extractAllowlistedResponseHeaders(headers)
+    };
+  }
+
+  private onResponseExtraInfo(params: Record<string, unknown>): void {
+    const entry = this.countExtraInfo(String(params.requestId ?? ""), "responseExtraInfoCount");
+    if (!entry) return;
+    const headers = normalizeHeaderMap(params.headers);
+    const merged = extractAllowlistedResponseHeaders(headers);
+    if (typeof headers["set-cookie"] === "string" && headers["set-cookie"].length > 0) {
+      const count = headers["set-cookie"].split("\n").filter((l) => l.trim().length > 0).length;
+      merged.setCookieCount = Math.max(merged.setCookieCount ?? 0, count);
+    }
+    entry.responseHeaders = { ...entry.responseHeaders, ...merged };
+  }
+
+  private onLoadingFinished(params: Record<string, unknown>): void {
+    const entry = this.requestsByCdpId.get(String(params.requestId ?? ""));
+    if (!entry) return;
+    entry.completed = true;
+    entry.preconnectionFailed = false;
+    if (typeof params.encodedDataLength === "number" && Number.isFinite(params.encodedDataLength)) {
+      entry.encodedBytes = Math.max(0, Math.round(params.encodedDataLength));
+    }
+    if (typeof params.timestamp === "number" && entry.cdpTimestamp > 0) {
+      entry.durationMs = Math.max(0, Math.round((params.timestamp - entry.cdpTimestamp) * 1000));
+    }
+  }
+
+  private onLoadingFailed(params: Record<string, unknown>): void {
+    // Do NOT blindly attribute CORS/CSP/ORB network failures to Brave Shields;
+    // only mark Shields blocks when explicitly aborted by our Shields route handler.
+    const id = String(params.requestId ?? "");
+    const entry = this.requestsByCdpId.get(id);
+    if (!entry) return;
+    const errorText = typeof params.errorText === "string" ? params.errorText.trim() : "";
+    const blockedReason = typeof params.blockedReason === "string" ? params.blockedReason.trim().toLowerCase() : "";
+    if (errorText) entry.failedReason = errorText;
+    else if (blockedReason) entry.failedReason = `blocked:${blockedReason}`;
+    if (entry.completed || entry.status !== null) return;
+
+    if (this.shieldsMode !== "off" && !entry.blockedByRoute) {
+      let idx = this.pendingRouteBlocks.findIndex(
+        (pending) => pending.url === entry.rawUrl && (!pending.method || pending.method === entry.method)
+      );
+      if (idx < 0) {
+        idx = this.pendingRouteBlocks.findIndex((pending) => pending.url === entry.rawUrl && !pending.method);
+      }
+      if (idx >= 0) {
+        this.pendingRouteBlocks.splice(idx, 1);
+        entry.blockedByRoute = true;
+        entry.preconnectionFailed = false;
+        return;
+      }
+    }
+
+    const cors = params.corsErrorStatus as { corsError?: string } | undefined;
+    if (!entry.blockedByRoute && isConfirmedPreconnectionFailureV3(errorText, blockedReason, cors?.corsError)) {
+      if (entry.redirectChain.length === 0) {
+        entry.preconnectionFailed = true;
+      } else if (entry.lastRedirectedHop) {
+        // The earlier redirect hop(s) already reached their server(s), while
+        // the next hop was blocked before connecting. Roll back to the last
+        // contacted hop so the never-reached final URL is not attributed as
+        // contacted or leaked to, while preserving the earlier hop(s).
+        const prev = entry.lastRedirectedHop;
+        if (entry.redirectChain[entry.redirectChain.length - 1] === prev.rawUrl) {
+          entry.redirectChain.pop();
+        }
+        entry.rawUrl = prev.rawUrl;
+        entry.domain = prev.domain;
+        entry.registrableDomain = prev.registrableDomain;
+        entry.thirdParty = prev.thirdParty;
+        entry.method = prev.method;
+        entry.status = prev.status;
+        entry.protocol = prev.protocol;
+        entry.requestHeaders = prev.requestHeaders;
+        entry.responseHeaders = prev.responseHeaders;
+        entry.completed = true;
+        entry.rawPostData = null;
+        entry.incompleteBody = false;
+        entry.rawContentType = null;
+        entry.rawContentEncoding = null;
+        entry.rolledBackKeystrokeHop = prev.recordedKeystrokeHop;
+        entry.rolledBackBeaconHop = prev.recordedBeaconHop;
+      }
+    }
+  }
+
+  private onWebSocketCreated(params: Record<string, unknown>): void {
+    if (this.websocketsById.size >= MAX_V3_WEBSOCKETS) {
+      this.omittedWebSockets += 1;
+      return;
+    }
+    const id = String(params.requestId ?? "");
+    const rawUrl = typeof params.url === "string" ? params.url : "";
+    const host = safeHostname(rawUrl);
+    if (!id || !host) return;
+    const reg = partyKey(host).toLowerCase();
+    this.websocketsById.set(id, {
+      id: this.nextWsSeq++,
+      phase: this.phase(),
+      rawUrl,
+      domain: host,
+      registrableDomain: reg,
+      thirdParty: reg !== this.firstPartyReg,
+      framesSent: 0,
+      framesReceived: 0,
+      bytesSent: 0,
+      bytesReceived: 0,
+      startedAtMs: Math.max(0, Date.now() - this.startedAtEpochMs),
+      closedAtMs: null
+    });
+  }
+
+  private onWebSocketFrame(params: Record<string, unknown>, dir: "sent" | "received"): void {
+    const id = String(params.requestId ?? "");
+    const ws = this.websocketsById.get(id);
+    if (!ws) return;
+    const resp = params.response as Record<string, unknown> | undefined;
+    const payload = typeof resp?.payloadData === "string" ? resp.payloadData : "";
+    const bytes = measureWebSocketPayloadBytes(payload, resp?.opcode);
+    if (dir === "sent") {
+      ws.framesSent += 1;
+      ws.bytesSent += bytes;
+      if (this.phase() === "active-input") {
+        const missing = typeof resp?.payloadData !== "string";
+        if (payload || missing) {
+          if (this.wsActiveInputKeystrokeCandidates.length < 200) {
+            this.wsActiveInputKeystrokeCandidates.push({
+              domain: ws.domain,
+              registrableDomain: ws.registrableDomain,
+              thirdParty: ws.thirdParty,
+              url: ws.rawUrl,
+              body: payload.slice(0, MAX_TRANSIENT_BODY_CHARS),
+              incompleteBody: missing || payload.length > MAX_TRANSIENT_BODY_CHARS,
+              isWebSocketFrame: true,
+              isCdpBinaryFrame: resp?.opcode === 2,
+              phase: this.phase()
+            });
+          } else {
+            this.omittedActiveInputWsFrames += 1;
+          }
+        }
+      } else if (payload && this.wsKeystrokeCandidates.length < 200) {
+        this.wsKeystrokeCandidates.push({
+          domain: ws.domain,
+          registrableDomain: ws.registrableDomain,
+          thirdParty: ws.thirdParty,
+          url: ws.rawUrl,
+          body: payload.slice(0, MAX_TRANSIENT_BODY_CHARS),
+          isWebSocketFrame: true,
+          isCdpBinaryFrame: resp?.opcode === 2,
+          phase: this.phase()
+        });
+      }
+    } else {
+      ws.framesReceived += 1;
+      ws.bytesReceived += bytes;
+    }
+  }
+
+  /**
+   * True when a page-level request is still unresolved at scan end while a
+   * Service Worker is active and Chromium never emitted a wire-dispatch signal
+   * (`Network.requestWillBeSentExtraInfo`, non-SW `responseReceived`, or
+   * redirect hop). Such a request may be held locally by the Service Worker
+   * and must not be reported as a confirmed network contact or typing recipient;
+   * any request the Service Worker actually forwards upstream is captured on
+   * the Service Worker's own target (`fromPageTarget: false`).
+   */
+  private isUnconfirmedServiceWorkerInterception(entry: MutableRequest): boolean {
+    if (entry.fromServiceWorker) return true;
+    // Explicitly Shields-blocked requests were aborted before wire dispatch by
+    // our route handler and must remain in the network log marked `blocked`
+    // (while staying excluded from beacons, typing leaks, and confirmed contacts).
+    if (this.shieldsMode !== "off" && entry.blockedByRoute) return false;
+    if (!entry.fromPageTarget) return false;
+    if (hasDispatchEvidence(entry)) return false;
+    if (entry.redirectChain.length > 0) return false;
+    return this.workers.getObservedServiceWorkerCount() > 0;
+  }
+
+  /** Produce finalized NetworkRequestV3[] with Shields BlockerResult + Entity attribution. */
+  buildNetworkRequests(sourcePageUrl: string): NetworkRequestV3[] {
+    return this.orderedRequests
+      .filter((entry) => !entry.preconnectionFailed && (entry.fromServiceWorker || !this.isUnconfirmedServiceWorkerInterception(entry)))
+      .map((entry) => {
+      const subFrame = Boolean(this.mainFrameId && entry.initiator?.frameId && entry.initiator.frameId !== this.mainFrameId);
+      const adblockType = mapRequestType(entry.resourceType, { subFrame });
+      const shieldsResult = checkAdblockDetailed(
+        this.adblockEngine,
+        entry.rawUrl,
+        sourcePageUrl,
+        adblockType,
+        entry.method
+      );
+      const blocked = Boolean(this.shieldsMode !== "off" && entry.blockedByRoute);
+      const entity = attributeDomainV3(entry.domain, {
+        shieldsMatched: shieldsResult.shouldBlockAggressive,
+        registrableDomain: entry.registrableDomain
+      });
+
+      return {
+        id: entry.id,
+        phase: entry.phase,
+        url: entry.rawUrl,
+        domain: entry.domain,
+        registrableDomain: entry.registrableDomain,
+        method: entry.method,
+        resourceType: entry.resourceType,
+        status: entry.status,
+        thirdParty: entry.thirdParty,
+        protocol: entry.protocol,
+        encodedBytes: entry.encodedBytes,
+        startedAtMs: entry.startedAtMs,
+        durationMs: entry.durationMs,
+        redirectChain: [...entry.redirectChain],
+        responseHeaders: { ...entry.responseHeaders },
+        requestHeaders: { ...entry.requestHeaders },
+        entity,
+        shields: {
+          matched: shieldsResult.matched,
+          shouldBlockStandard: shieldsResult.shouldBlockStandard,
+          shouldBlockAggressive: shieldsResult.shouldBlockAggressive,
+          blocked,
+          rule: shieldsResult.filter,
+          list: shortFilterListName(shieldsResult.filterList),
+          exception: shieldsResult.exception,
+          redirect: shieldsResult.redirect,
+          rewrittenUrl: shieldsResult.rewrittenUrl,
+          important: shieldsResult.important
+        },
+        initiator: entry.initiator && structuredClone(entry.initiator),
+        ...(entry.fromServiceWorker ? { fromServiceWorker: true } : {})
+      };
+    });
+  }
+
+  /** Separate record of requests that failed before connecting (e.g. DNS failure) and were excluded from contacts. */
+  buildAttemptedFailedRequests(): AttemptedFailedRequestV3[] {
+    return this.orderedRequests
+      .filter((entry) => entry.preconnectionFailed)
+      .map((entry) => ({
+        id: entry.id,
+        phase: entry.phase,
+        url: entry.rawUrl,
+        domain: entry.domain,
+        registrableDomain: entry.registrableDomain,
+        method: entry.method,
+        resourceType: entry.resourceType,
+        thirdParty: entry.thirdParty,
+        errorText: entry.failedReason ?? "net::ERR_FAILED"
+      }));
+  }
+
+  private canInspectPayload(entry: MutableRequest): boolean {
+    return !entry.preconnectionFailed && !this.isUnconfirmedServiceWorkerInterception(entry) &&
+      !(this.shieldsMode !== "off" && entry.blockedByRoute);
+  }
+
+  buildBeaconInputs(): BeaconInputV3[] {
+    const finalInputs: BeaconInputV3[] = this.orderedRequests
+      .filter((entry) => this.canInspectPayload(entry) && !entry.rolledBackBeaconHop)
+      .map((entry) => ({
+        url: entry.rawUrl,
+        method: entry.method,
+        postData: entry.rawPostData,
+        incompleteBody: entry.incompleteBody,
+        contentType: entry.rawContentType,
+        thirdParty: entry.thirdParty,
+        phase: entry.phase,
+        startedAtMs: entry.startedAtMs
+      }));
+    return [...finalInputs, ...this.redirectHopBeaconInputs.map(hop => ({ ...hop }))];
+  }
+
+  buildKeystrokeCandidates(): KeystrokePayloadCandidateV3[] {
+    const httpCandidates: KeystrokePayloadCandidateV3[] = this.orderedRequests
+      .filter((entry) => this.canInspectPayload(entry) && !entry.rolledBackKeystrokeHop)
+      .map((entry) => ({
+        domain: entry.domain,
+        registrableDomain: entry.registrableDomain,
+        thirdParty: entry.thirdParty,
+        url: entry.rawUrl,
+        body: entry.rawPostData,
+        dispatchUnconfirmed: !hasDispatchEvidence(entry),
+        incompleteBody: entry.incompleteBody,
+        contentEncoding: entry.rawContentEncoding,
+        resourceType: entry.resourceType,
+        isWebSocketFrame: false,
+        phase: entry.phase
+      }));
+    return [
+      ...httpCandidates,
+      ...this.redirectHopKeystrokeCandidates.map(hop => ({ ...hop })),
+      ...this.wsKeystrokeCandidates.map(frame => ({ ...frame })),
+      ...this.wsActiveInputKeystrokeCandidates.map(frame => ({ ...frame }))
+    ];
+  }
+
+  buildWebSockets(): WebSocketRecordV3[] {
+    return [...this.websocketsById.values()].map((ws) => ({
+      id: ws.id,
+      phase: ws.phase,
+      url: ws.rawUrl,
+      domain: ws.domain,
+      registrableDomain: ws.registrableDomain,
+      thirdParty: ws.thirdParty,
+      framesSent: ws.framesSent,
+      framesReceived: ws.framesReceived,
+      bytesSent: ws.bytesSent,
+      bytesReceived: ws.bytesReceived,
+      entity: attributeDomainV3(ws.domain, { registrableDomain: ws.registrableDomain }),
+      startedAtMs: ws.startedAtMs,
+      closedAtMs: ws.closedAtMs
+    }));
+  }
+}
+
+function measureWebSocketPayloadBytes(payload: string, opcode: unknown): number {
+  if (!payload) return 0;
+  if (opcode === 2) {
+    // CDP delivers binary WebSocket frames (opcode 2) base64-encoded.
+    const stripped = payload.replace(/\s+/g, "");
+    const padding = stripped.endsWith("==") ? 2 : stripped.endsWith("=") ? 1 : 0;
+    return Math.max(0, Math.floor((stripped.length * 3) / 4) - padding);
+  }
+  return Buffer.byteLength(payload, "utf8");
+}
+
+function normalizeHeaderMap(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === "string") out[k.toLowerCase()] = v;
+  }
+  return out;
+}
+
+function extractAllowlistedRequestHeaders(headers: Record<string, string>): AllowlistedRequestHeadersV3 {
+  const out: AllowlistedRequestHeadersV3 = {};
+  if (headers["sec-gpc"]) out.secGpc = headers["sec-gpc"].slice(0, 16);
+  if (headers["dnt"]) out.dnt = headers["dnt"].slice(0, 16);
+  if (headers["origin"]) out.origin = headers["origin"].slice(0, 256);
+  if (headers["referer"]) {
+    try {
+      out.refererOrigin = new URL(headers["referer"]).origin;
+    } catch {}
+  }
+  if (headers["sec-fetch-site"]) out.secFetchSite = headers["sec-fetch-site"].slice(0, 32);
+  if (headers["sec-fetch-mode"]) out.secFetchMode = headers["sec-fetch-mode"].slice(0, 32);
+  return out;
+}
+
+function extractAllowlistedResponseHeaders(headers: Record<string, string>): AllowlistedResponseHeadersV3 {
+  const out: AllowlistedResponseHeadersV3 = {};
+  if (headers["cache-control"]) out.cacheControl = headers["cache-control"].slice(0, 128);
+  if (headers["etag"]) out.etagPresent = true;
+  if (headers["access-control-allow-origin"]) {
+    out.accessControlAllowOrigin = headers["access-control-allow-origin"].slice(0, 128);
+  }
+  if (headers["access-control-allow-credentials"]?.toLowerCase() === "true") {
+    out.accessControlAllowCredentials = true;
+  }
+  if (headers["content-security-policy"]) out.contentSecurityPolicyPresent = true;
+  if (headers["permissions-policy"] || headers["feature-policy"]) out.permissionsPolicyPresent = true;
+  if (headers["strict-transport-security"]) out.strictTransportSecurityPresent = true;
+  if (headers["referrer-policy"]) out.referrerPolicy = headers["referrer-policy"].slice(0, 64);
+  if (headers["clear-site-data"]) out.clearSiteData = headers["clear-site-data"].slice(0, 128);
+  return out;
+}
+
+function normalizeCdpResourceType(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower === "xhr") return "xhr";
+  if (lower === "fetch") return "fetch";
+  if (lower === "document") return "document";
+  if (lower === "stylesheet") return "stylesheet";
+  if (lower === "image") return "image";
+  if (lower === "media") return "media";
+  if (lower === "font") return "font";
+  if (lower === "script") return "script";
+  if (lower === "ping") return "ping";
+  if (lower === "websocket") return "websocket";
+  if (lower === "eventsource") return "eventsource";
+  if (lower === "manifest") return "manifest";
+  return "other";
+}
+
+function parseInitiator(raw: unknown, frameId?: string): RequestInitiatorV3 | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const rawType = typeof rec.type === "string" ? rec.type.toLowerCase() : "other";
+  const type: RequestInitiatorV3["type"] =
+    rawType === "parser" || rawType === "script" || rawType === "preload" || rawType === "preflight"
+      ? rawType
+      : "other";
+
+  const frames: CallStackFrameV3[] = [];
+  let stack = rec.stack as Record<string, unknown> | undefined;
+  let depth = 0;
+  while (stack && depth < 4 && frames.length < 10) {
+    const callFrames = Array.isArray(stack.callFrames) ? stack.callFrames : [];
+    for (const f of callFrames) {
+      if (frames.length >= 10) break;
+      const frame = f as Record<string, unknown>;
+      const url = typeof frame.url === "string" ? frame.url : "";
+      if (!url || (!url.startsWith("http://") && !url.startsWith("https://"))) continue;
+      const domain = safeHostname(url);
+      if (!domain) continue;
+      frames.push({
+        url,
+        domain,
+        ...(typeof frame.lineNumber === "number" ? { line: frame.lineNumber + 1 } : {}),
+        ...(typeof frame.columnNumber === "number" ? { column: frame.columnNumber + 1 } : {}),
+        ...(typeof frame.functionName === "string" && frame.functionName ? { functionName: frame.functionName.slice(0, 64) } : {})
+      });
+    }
+    stack = stack.parent as Record<string, unknown> | undefined;
+    depth += 1;
+  }
+
+  const directUrl = typeof rec.url === "string" && rec.url.startsWith("http") ? rec.url : frames[0]?.url;
+  const directDomain = directUrl ? safeHostname(directUrl) : frames[0]?.domain;
+
+  return {
+    type,
+    ...(directUrl ? { scriptUrl: directUrl } : {}),
+    ...(directDomain ? { scriptDomain: directDomain } : {}),
+    ...(frames.length > 0 ? { callStack: frames } : {}),
+    ...(frameId ? { frameId } : {})
+  };
+}

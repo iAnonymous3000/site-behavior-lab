@@ -1,0 +1,113 @@
+import { PublicFacingError } from "../../public-errors";
+import {
+  createLayeredBlobStoreV3,
+  createReadOnlySeedBlobStoreV3,
+  readSeedManifestV3,
+  readSharedSeedWatermarkV3,
+  type BlobStoreV3,
+  type SharedSeedManifestWatermarkV3,
+  type V3SeedManifestV3
+} from "../storage/blob-store";
+import type { D1ReportIndexStoreV3 } from "../storage/report-index";
+import { resolveManifestEffectiveTimeMsV3 } from "./seed-corpus";
+
+/** Verify the generation on each read, even when the local file digest matches. */
+export async function inspectLocalSeedManifestFreshnessV3(
+  seedDir: string,
+  reportId: string,
+  sources: {
+    reportIndex?: Pick<D1ReportIndexStoreV3, "getSeedManifestWatermark">;
+    blobStore?: Pick<BlobStoreV3, "getJson"> & Partial<Pick<BlobStoreV3, "listKeys">>;
+  }
+): Promise<{
+  localManifest: V3SeedManifestV3 | null;
+  retiredBySharedWatermark: boolean;
+  supersededForReport: boolean;
+  manifestOlder: boolean;
+  sharedExpectedDigest: string | null;
+}> {
+  const localManifest = await readSeedManifestV3(seedDir);
+  if (!localManifest) {
+    return {
+      localManifest,
+      retiredBySharedWatermark: false,
+      supersededForReport: false,
+      manifestOlder: false,
+      sharedExpectedDigest: null
+    };
+  }
+  const inLocalManifest = localManifest.reports.some(
+    (entry) => Boolean(entry) && typeof entry.reportId === "string" && entry.reportId === reportId
+  );
+  const localEffectiveMs = resolveManifestEffectiveTimeMsV3(localManifest);
+  if (!Number.isFinite(localEffectiveMs)) {
+    return {
+      localManifest,
+      retiredBySharedWatermark: false,
+      supersededForReport: false,
+      manifestOlder: false,
+      sharedExpectedDigest: null
+    };
+  }
+
+  let sharedWatermark: SharedSeedManifestWatermarkV3 | null = null;
+  let indexWatermarkIso: string | null = null;
+  try {
+    if (sources.blobStore) {
+      sharedWatermark = await readSharedSeedWatermarkV3(sources.blobStore, { requireComplete: true });
+    }
+    if (typeof sources.reportIndex?.getSeedManifestWatermark === "function") {
+      indexWatermarkIso = await sources.reportIndex.getSeedManifestWatermark();
+    }
+  } catch {
+    // A valid local digest proves the bytes, not that this seed is still
+    // published. Independent reports do not rely on a local seed fallback.
+    if (inLocalManifest) {
+      throw new PublicFacingError("The current version of this report could not be verified. Try again later.", 503);
+    }
+  }
+  const sharedMs = sharedWatermark ? Date.parse(sharedWatermark.effectiveAt) : Number.NaN;
+  const indexMs = indexWatermarkIso ? Date.parse(indexWatermarkIso) : Number.NaN;
+
+  const sharedNewer = Number.isFinite(sharedMs) && sharedMs > localEffectiveMs;
+  const indexNewer = Number.isFinite(indexMs) && indexMs > localEffectiveMs;
+  const manifestOlder = sharedNewer || indexNewer;
+  // A newer shared seed manifest can retire a report only when that report
+  // belonged to our older local seed manifest; operator-published corpus
+  // reports that never belonged to either seed manifest stay servable.
+  const retiredBySharedWatermark =
+    inLocalManifest && sharedNewer && !sharedWatermark!.manifestReportIds.includes(reportId);
+  const rawSharedDigest = sharedNewer ? sharedWatermark?.manifestReportDigests?.[reportId] : undefined;
+  const sharedExpectedDigest =
+    typeof rawSharedDigest === "string" && /^[a-f0-9]{64}$/i.test(rawSharedDigest)
+      ? rawSharedDigest.toLowerCase()
+      : null;
+  const supersededForReport = sharedNewer ? retiredBySharedWatermark : indexNewer;
+
+  return {
+    localManifest,
+    retiredBySharedWatermark,
+    supersededForReport,
+    manifestOlder,
+    sharedExpectedDigest
+  };
+}
+
+/** Layered blob reads use the same withdrawal and correction checks as direct reads. */
+export function withVerifiedSeedFallbackV3(
+  primaryBlobStore: BlobStoreV3,
+  reportIndex: Pick<D1ReportIndexStoreV3, "getSeedManifestWatermark">,
+  seedDir: string
+): BlobStoreV3 {
+  return createLayeredBlobStoreV3(primaryBlobStore, createReadOnlySeedBlobStoreV3(seedDir), {
+    shouldSuppressFallback: async (key) => {
+      const m = /^v3\/reports\/(\d{8}-[a-f0-9]{16,64})(?:\.[a-f0-9]{64})?\.json$/.exec(key);
+      if (!m) return false;
+      const freshness = await inspectLocalSeedManifestFreshnessV3(seedDir, m[1], {
+        reportIndex,
+        blobStore: primaryBlobStore
+      });
+      return freshness.supersededForReport || freshness.manifestOlder;
+    }
+  });
+}

@@ -1,0 +1,143 @@
+import type { Cookie } from "playwright";
+import { partyKey, partyRegistrableDomain } from "../../domain-utils";
+import { attributeDomainV3 } from "../entity-catalog";
+import { CMP_COOKIE_NAMES_V3, type RawCmpCookieV3 } from "../probes/consent-probe";
+import type { CookieRecordV3, ScanPhaseName } from "../schema";
+import { raceTimeout, type CdpReadSourceV3 } from "./cdp-read";
+import { waitForScanOperationV3 } from "./wait-for-operation";
+
+export const MAX_V3_COOKIES = 500;
+
+// Chromium can keep a partitioned cookie and an ordinary cookie with the
+// same domain, path and name. The leading dot distinguishes a domain cookie
+// from a host-only cookie. Neither the value nor a change of value is an ID.
+function crossSiteAncestor(cookie: Cookie) {
+  // Chromium supplies this partition bit through Playwright. If it is
+  // absent, a partitioned cookie cannot prove consent on the top page.
+  return "_crHasCrossSiteAncestor" in cookie ? cookie._crHasCrossSiteAncestor : undefined;
+}
+
+function cookieKey(cookie: Cookie): string {
+  return JSON.stringify([
+    cookie.domain.toLowerCase(), cookie.path, cookie.name,
+    cookie.partitionKey, crossSiteAncestor(cookie)
+  ]);
+}
+
+/** Tracks first observations across phases. Raw CMP values only feed consent verification. */
+export class CdpCookiesV3 {
+  private readonly firstSeenCookiePhase = new Map<string, ScanPhaseName>();
+
+  constructor(private readonly source: Pick<CdpReadSourceV3, "page" | "context" | "firstPartyReg" | "currentPhase">) {}
+
+  async snapshotPhase(phase: ScanPhaseName, isCurrent: () => boolean): Promise<boolean> {
+    // A page-target Storage.getCookies can return the default browser
+    // context. Use the visit's context for every snapshot and the final jar.
+    let cookies: Cookie[];
+    try {
+      cookies = await raceTimeout(this.source.context.cookies(), 1_500, []);
+    } catch {
+      return isCurrent();
+    }
+    if (!isCurrent()) return false;
+    for (const cookie of cookies.slice(0, MAX_V3_COOKIES)) {
+      if (!cookie.name || !cookie.domain) continue;
+      const key = cookieKey(cookie);
+      if (!this.firstSeenCookiePhase.has(key)) {
+        this.firstSeenCookiePhase.set(key, phase);
+      }
+    }
+    return true;
+  }
+
+  async collect(signal?: AbortSignal) {
+    const nowSec = Date.now() / 1000;
+    const rawCmpCookies: RawCmpCookieV3[] = [];
+    const cookies: CookieRecordV3[] = [];
+
+    // Playwright checks domain, path and secure scope for a URL, but can
+    // include cookies from other top-level sites. Check the partition too.
+    let cmpCookiePageHostname: string | null = null;
+    const applicableCmpCookieKeys = new Set<string>();
+    try {
+      signal?.throwIfAborted();
+      const pageUrl = new URL(this.source.page.url());
+      if (pageUrl.protocol === "http:" || pageUrl.protocol === "https:") {
+        const applicable = await waitForScanOperationV3(this.source.context.cookies(pageUrl.toString()), signal);
+        const site = partyRegistrableDomain(pageUrl.hostname) ?? pageUrl.hostname;
+        const topLevelSite = `${pageUrl.protocol}//${site}`;
+        for (const c of applicable) {
+          if (!CMP_COOKIE_NAMES_V3.has(c.name)) continue;
+          if (c.partitionKey && (c.partitionKey !== topLevelSite || crossSiteAncestor(c) !== false)) continue;
+          applicableCmpCookieKeys.add(cookieKey(c));
+        }
+        cmpCookiePageHostname = pageUrl.hostname;
+      }
+    } catch {
+      cmpCookiePageHostname = null;
+      applicableCmpCookieKeys.clear();
+    }
+
+    let jar: Cookie[];
+    try {
+      signal?.throwIfAborted();
+      jar = await waitForScanOperationV3(this.source.context.cookies(), signal);
+    } catch {
+      return { cookies, cookieReadSucceeded: false, rawCmpCookies, cmpCookiePageHostname, omittedCookies: 0 };
+    }
+
+    // A consent cookie can fall beyond the stored slice. Scan the full
+    // jar for these cookies and bound the transient set separately.
+    for (const raw of jar) {
+      if (rawCmpCookies.length >= MAX_V3_COOKIES) break;
+      const { name, domain, path, value } = raw;
+      if (!name || !domain) continue;
+      if (CMP_COOKIE_NAMES_V3.has(name) && typeof raw.value === "string") {
+        rawCmpCookies.push({
+          name,
+          value,
+          domain,
+          path,
+          appliesToPage: applicableCmpCookieKeys.has(cookieKey(raw))
+        });
+      }
+    }
+
+    const omittedCookies = Math.max(0, jar.length - MAX_V3_COOKIES);
+    for (const raw of jar.slice(0, MAX_V3_COOKIES)) {
+      const name = String(raw.name ?? "");
+      const domain = String(raw.domain ?? "").replace(/^\./, "").toLowerCase();
+      if (!name || !domain) continue;
+      const reg = partyKey(domain).toLowerCase();
+      const thirdParty = reg !== this.source.firstPartyReg;
+      const expires = typeof raw.expires === "number" ? raw.expires : -1;
+      const isSession = expires <= 0;
+      const ttlDays = isSession ? null : Math.max(0, Math.round(((expires - nowSec) / 86_400) * 10) / 10);
+      const httpOnly = Boolean(raw.httpOnly);
+      // A setter call can fail, delete a cookie or target another domain,
+      // path or partition. Only HttpOnly rules out a script setter here.
+      const setVia: CookieRecordV3["setVia"] = httpOnly ? "http" : "unknown";
+
+      const cookiePath = typeof raw.path === "string" ? raw.path : "/";
+      cookies.push({
+        name,
+        domain,
+        registrableDomain: reg,
+        path: cookiePath,
+        sameSite:
+          typeof raw.sameSite === "string" && raw.sameSite.trim().length > 0 ? raw.sameSite.trim() : "Unspecified",
+        secure: Boolean(raw.secure),
+        httpOnly,
+        session: isSession,
+        thirdParty,
+        ttlDays,
+        partitionKey: raw.partitionKey || null,
+        setVia,
+        phase: this.firstSeenCookiePhase.get(cookieKey(raw)) ?? this.source.currentPhase,
+        entity: attributeDomainV3(domain, { registrableDomain: reg })
+      });
+    }
+
+    return { cookies, cookieReadSucceeded: true, rawCmpCookies, cmpCookiePageHostname, omittedCookies };
+  }
+}

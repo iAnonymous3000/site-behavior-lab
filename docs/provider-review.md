@@ -61,7 +61,7 @@ was configured. [R2 lifecycle deletion is asynchronous](https://developers.cloud
 Each object has its own creation time. A PDF can be created later than the
 JSON. A failed read after expiry cannot establish when either was erased.
 
-Check [cleanup and recovery](../lib/v3/storage/report-index.ts) separately,
+Check [cleanup and recovery](../lib/v3/storage/report-index-retention.ts) separately,
 including expiry bookkeeping under `v3/retention/expiring/`. The observed
 rules do not establish retention for that prefix. The
 [published sample](../public/v3/manifest.json) has a separate publication
