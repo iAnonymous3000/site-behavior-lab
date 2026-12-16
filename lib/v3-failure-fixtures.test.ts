@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { test, type TestContext } from "node:test";
 import { chromium, type Browser } from "playwright";
-import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
+import { evaluateFailOnRulesV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { runCnameProbeV3 } from "./v3/probes/cname-probe";
+import { prepareConsentControlsInPage } from "./v3/probes/consent-probe";
 import * as armRunner from "./v3/scanner/run-arm";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import {
@@ -349,6 +350,42 @@ test("v3 failure fixture: unattached worker marks network coverage partial while
   assert.equal(unobservedReport.leadArm.probes.network.reason, "worker-requests-unobserved");
   assert.equal(unobservedReport.leadArm.probes.beacons.status, "partial");
   assert.equal(unobservedReport.leadArm.probes.cname.status, "partial");
+});
+
+test("v3 failure fixture: a rejected consent search leaves the loaded page's controls unchecked", async (t) => {
+  const fixture = await startFixtureServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><div id="onetrust-banner-sdk" role="dialog">
+      <p>We use cookies.</p><button id="onetrust-accept-btn-handler">Accept All</button>
+    </div>`);
+  });
+  t.after(() => fixture.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  let rejected = false;
+  browser.on("context", context => context.once("page", page => {
+    const frame = page.mainFrame();
+    const evaluateHandle = frame.evaluateHandle;
+    t.mock.method(frame, "evaluateHandle", async (fn: unknown, ...args: unknown[]) => {
+      if (fn !== prepareConsentControlsInPage) return Reflect.apply(evaluateHandle, frame, [fn, ...args]);
+      rejected = true;
+      throw new Error("Simulated consent inspection failure");
+    });
+  }));
+
+  const report = await scanSiteV3(
+    { url: `http://127.0.0.1:${fixture.port}/`, scrollCheck: false, activeInputProbe: false, policyCheck: false },
+    { browser, allowLoopbackFixture: true, passiveDwellMs: 100, resolveCnameChain: NO_CNAME }
+  );
+  const arm = report.leadArm;
+  assert.equal(rejected, true);
+  assert.equal(arm.loadOutcome, "ok");
+  assert.equal(arm.probes.consent.status, "partial");
+  assert.equal(arm.probes.consent.reason, "consent-probe-error");
+  const phase = arm.phases.find(p => p.name === "consent-choice");
+  assert.equal(phase?.status, "partial");
+  assert.equal(phase?.reason, "consent-probe-error");
+  assert.match(formatReportMarkdownV3(report), /^\| Consent controls \| Check did not finish \|$/m);
 });
 
 test("v3 failure fixture: second-layer modal with only a save button is never treated as reject-all", async (t) => {

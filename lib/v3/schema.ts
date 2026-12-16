@@ -454,6 +454,8 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "proxy-upstream-failure": "the network proxy hit an upstream connection failure",
   "proxy-non-public-target-blocked": "a non-public address target was blocked",
   "consent-probe-error": "the consent check stopped with an error",
+  "consent-probe-timeout": "the consent check timed out",
+  "consent-frame-limit": "the scanner reached its frame limit before checking all frames for consent controls",
   "input-probe-error": "the typing test stopped with an error",
   "policy-link-timeout": "the search for a privacy policy link timed out",
   "policy-fetch-failed": "fetching the privacy policy page failed",

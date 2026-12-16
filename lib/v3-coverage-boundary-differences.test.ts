@@ -215,7 +215,7 @@ const METHODOLOGY_FACTS: {
     {
       statement: /\bin up to eight of\s+its frames\b/,
       file: RUN_ARM_FILE,
-      text: "const candidateFrames = [page.mainFrame(), ...page.frames().filter((f) => f !== page.mainFrame()).slice(0, 8)];",
+      text: "const frameLimit = 8;\n  const candidateFrames = [main, ...children.slice(0, frameLimit)];",
       label: "consent frame limit"
     },
     {

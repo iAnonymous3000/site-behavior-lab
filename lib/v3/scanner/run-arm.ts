@@ -976,33 +976,28 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const consentStart = Date.now() - startedAt;
     collector.setPhase("consent-choice");
     if (loadOutcome === "ok" && !deadlineExceeded) {
+      let reason: string | undefined;
       try {
-        consent = await runConsentPhaseInPage(page, options.conditions.consentMode, () => collector!.nowCdpTimestampMs());
+        const outcome = await runConsentPhaseInPage(page, options.conditions.consentMode, () => collector!.nowCdpTimestampMs());
+        consent = outcome.consent;
+        reason = outcome.reason;
         if (consent.interaction.clicked) {
           await sleep(1_200);
           await collector.snapshotPhaseState();
         }
-        phases.push({
-          name: "consent-choice",
-          startedAtMs: consentStart,
-          endedAtMs: Date.now() - startedAt,
-          status: deadlineExceeded ? "partial" : "completed",
-          ...(deadlineExceeded ? { reason: "arm-deadline-exceeded" } : {})
-        });
       } catch {
         assertNotAborted();
-        probes.consent = {
-          status: "partial",
-          reason: deadlineExceeded ? "arm-deadline-exceeded" : "consent-probe-error"
-        };
-        phases.push({
-          name: "consent-choice",
-          startedAtMs: consentStart,
-          endedAtMs: Date.now() - startedAt,
-          status: "partial",
-          ...(deadlineExceeded ? { reason: "arm-deadline-exceeded" } : {})
-        });
+        reason ??= "consent-probe-error";
       }
+      if (deadlineExceeded) reason = "arm-deadline-exceeded";
+      if (reason) probes.consent = { status: "partial", reason };
+      phases.push({
+        name: "consent-choice",
+        startedAtMs: consentStart,
+        endedAtMs: Date.now() - startedAt,
+        status: reason ? "partial" : "completed",
+        ...(reason ? { reason } : {})
+      });
     } else {
       probes.consent = { status: "skipped", reason: deadlineExceeded ? "arm-deadline-exceeded" : loadOutcome };
       phases.push({
@@ -2049,54 +2044,83 @@ async function consentPointExposed(frame: Frame, point: { x: number; y: number }
   return !frame.isDetached();
 }
 
-async function runConsentPhaseInPage(
-  page: Page,
+type ConsentPhaseResultV3 = {
+  consent: ConsentSummaryV3;
+  reason?: "consent-probe-error" | "consent-probe-timeout" | "consent-frame-limit";
+};
+
+export async function runConsentPhaseInPage(
+  page: Pick<Page, "mainFrame" | "frames">,
   mode: ConsentSummaryV3["mode"],
   sampleClickClockMs: () => Promise<number | null>
-): Promise<ConsentSummaryV3> {
-  const result = emptyConsentSummaryV3(mode);
-  const candidateFrames = [page.mainFrame(), ...page.frames().filter((f) => f !== page.mainFrame()).slice(0, 8)];
-  for (const frame of candidateFrames) {
-    if (frame !== page.mainFrame() && !/^https?:\/\//.test(frame.url())) continue;
-    const probe = await withEvalTimeout(
-      frame.evaluateHandle(prepareConsentControlsInPage, { rules: CMP_RULES_V3, mode }),
-      4_000,
-      null
-    ).catch(() => null);
-    if (!probe) continue;
+): Promise<ConsentPhaseResultV3> {
+  const consent = emptyConsentSummaryV3(mode);
+  const result: ConsentPhaseResultV3 = { consent };
+
+  // False, null and an empty list can all be successful observations. Keep
+  // failures separate so a later read cannot turn them into a clean absence.
+  async function read<T>(pending: Promise<T>, ms: number): Promise<T | undefined> {
     try {
-      const metrics = await withEvalTimeout(probe.evaluate((p) => p.metrics), 1_000, null);
+      const value = await withEvalTimeout<T | undefined>(pending, ms, undefined);
+      if (value !== undefined) return value;
+      result.reason ??= "consent-probe-timeout";
+    } catch {
+      result.reason ??= "consent-probe-error";
+    }
+  }
+
+  const main = page.mainFrame();
+  const children = page.frames().filter((frame) => frame !== main);
+  const eligible = (frame: Frame) => /^https?:\/\//.test(frame.url());
+  const frameLimit = 8;
+  const candidateFrames = [main, ...children.slice(0, frameLimit)];
+  for (const frame of candidateFrames) {
+    if (frame !== main && !eligible(frame)) continue;
+    const pending = frame.evaluateHandle(prepareConsentControlsInPage, { rules: CMP_RULES_V3, mode });
+    const probe = await read(pending, 4_000);
+    if (!probe) {
+      // A handle can still arrive after the timeout.
+      void pending.then((late) => late.dispose()).catch(() => {});
+      continue;
+    }
+    try {
+      const metrics = await read(probe.evaluate((p) => p.metrics), 1_000);
       if (!metrics?.detected) continue;
       if (frame.parentFrame()) {
         // An iframe can have internally visible controls even when a top-level
         // overlay hides it. Apply the same test to observations and actions.
-        const points = await withEvalTimeout(probe.evaluate((p) => p.controlPoints()), 1_000, []);
+        const points = await read(probe.evaluate((p) => p.controlPoints()), 1_000);
+        if (!points) continue;
         const visible = await Promise.all(points.map((pt) =>
-          pt ? withEvalTimeout(consentPointExposed(frame, pt), 1_000, false) : false));
+          pt ? read(consentPointExposed(frame, pt), 1_000) : false));
         if (!visible.some(Boolean)) continue;
-        [metrics.hasFirstLayerAccept, metrics.hasFirstLayerReject, metrics.hasSettingsEntry] = visible;
+        [metrics.hasFirstLayerAccept, metrics.hasFirstLayerReject, metrics.hasSettingsEntry] = visible.map(Boolean);
       }
-      result.banner = buildConsentBannerFactsV3(metrics);
+      consent.banner = buildConsentBannerFactsV3(metrics);
       if (mode === "observe") return result;
 
+      // Keep the observed banner even if the action fails. An uncertain click
+      // must never be retried on a different frame.
       for (const layer of [1, 2] as const) {
-        const action = await withEvalTimeout(probe.evaluate((p, second) => p.select(second), layer === 2), 2_000, null);
-        const exposed = action && await withEvalTimeout(consentPointExposed(frame, action.point), 1_000, false);
-        if (layer === 2) result.banner.secondLayerRejectDetected = Boolean(exposed);
+        const action = await read(probe.evaluate((p, second) => p.select(second), layer === 2), 2_000);
+        if (action === undefined) break;
+        const exposed = action ? await read(consentPointExposed(frame, action.point), 1_000) : false;
+        if (exposed === undefined) break;
+        if (layer === 2) consent.banner.secondLayerRejectDetected = exposed;
         if (!action || !exposed) break;
-        const witnessed = await withEvalTimeout(probe.evaluate((p, pt) => p.activate(pt), action.point), 1_000, false);
+        const witnessed = await read(probe.evaluate((p, pt) => p.activate(pt), action.point), 1_000);
         if (!witnessed) break;
         if (action.settings) {
           await sleep(500);
           continue;
         }
         const clickedAtMs = await sampleClickClockMs();
-        result.interaction = {
+        consent.interaction = {
           attempted: true, clicked: true, layer,
           ...(clickedAtMs !== null ? { clickedAtMs } : {}),
           ...(action.selector ? { selector: action.selector } : {}),
           matchedText: action.label,
-          ...(frame !== page.mainFrame() && frame.url() ? { frameUrl: frame.url() } : {})
+          ...(frame !== main && frame.url() ? { frameUrl: frame.url() } : {})
         };
         break;
       }
@@ -2104,6 +2128,9 @@ async function runConsentPhaseInPage(
     } finally {
       await probe.dispose().catch(() => {});
     }
+  }
+  if (children.slice(frameLimit).some(eligible)) {
+    result.reason ??= "consent-frame-limit";
   }
   return result;
 }

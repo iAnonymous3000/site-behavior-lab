@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
 import { chromium, type Page } from "playwright";
-import { findPolicyLinkV3, readPassivePageV3, runScanArmV3 } from "./v3/scanner/run-arm";
+import { findPolicyLinkV3, readPassivePageV3, runConsentPhaseInPage, runScanArmV3 } from "./v3/scanner/run-arm";
 import { canCompareArmsV3 } from "./v3/scanner/summary";
 
 function passivePage() {
@@ -121,6 +121,68 @@ test("ending a visit during text collection preserves only evidence from before 
     assert.equal((await p.observation).signal, early ? false : "read-timeout");
     assert.deepEqual(p.calls, ["signal", "title", "text"]);
   }
+});
+
+function consentPage(...reads: Array<() => Promise<unknown>>) {
+  const frames = reads.map(evaluateHandle => ({
+    evaluateHandle, url: () => "https://shop.example/", parentFrame: () => null, isDetached: () => false
+  }));
+  return { frames: () => frames, mainFrame: () => frames[0] } as unknown as Pick<Page, "frames" | "mainFrame">;
+}
+
+test("a timed-out consent search discards a late handle and keeps the incomplete result", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const late = Promise.withResolvers<unknown>();
+  const search = runConsentPhaseInPage(consentPage(() => late.promise), "observe", async () => null);
+  t.mock.timers.tick(4_000);
+  const result = await search;
+  assert.equal(result.reason, "consent-probe-timeout");
+  const disposed = Promise.withResolvers<void>();
+  late.resolve({ dispose: disposed.resolve });
+  await disposed.promise;
+  assert.equal(result.consent.banner.detected, false);
+});
+
+test("an empty consent search is complete only if all eligible frames fit within the limit", async () => {
+  let inspected = 0;
+  const empty = async () => {
+    inspected++;
+    return { evaluate: async () => ({ detected: false }), dispose: async () => {} };
+  };
+  for (const children of [8, 9]) {
+    inspected = 0;
+    const page = consentPage(empty, ...Array.from({ length: children }, () => empty));
+    const result = await runConsentPhaseInPage(page, "observe", async () => null);
+    assert.equal(inspected, 9);
+    assert.equal(result.reason, children === 8 ? undefined : "consent-frame-limit");
+    assert.equal(result.consent.banner.detected, false);
+  }
+});
+
+test("a lost consent click response preserves the banner and never retries in another frame", async () => {
+  let activations = 0;
+  let framesRead = 0;
+  const banner = async () => {
+    framesRead++;
+    const controls = {
+      metrics: { detected: true, cmp: "OneTrust", hasFirstLayerAccept: true },
+      select: () => ({ point: { x: 1, y: 1 }, label: "Accept All" }),
+      activate() {
+        activations++;
+        throw new Error("document closed");
+      }
+    };
+    return {
+      evaluate: async (fn: (p: typeof controls) => unknown) => fn(controls),
+      dispose: async () => {}
+    };
+  };
+  const result = await runConsentPhaseInPage(consentPage(banner, banner), "accept-all", async () => 100);
+  assert.equal(result.reason, "consent-probe-error");
+  assert.ok(result.consent.banner.detected && result.consent.banner.hasFirstLayerAccept);
+  assert.equal(result.consent.interaction.clicked, false);
+  assert.equal(activations, 1);
+  assert.equal(framesRead, 1);
 });
 
 function policyPage(...reads: Array<() => Promise<{ href: string; text: string }[]>>) {
