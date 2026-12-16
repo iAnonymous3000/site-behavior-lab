@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeLegacyStoredReportV3 } from "./v3-test-fixtures";
+import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { mountWithHooksV3 } from "./v3-test-hooks";
 
 for (const duplicateOf of ["variant", "lead"] as const) {
@@ -38,3 +38,60 @@ for (const duplicateOf of ["variant", "lead"] as const) {
     view.unmount();
   });
 }
+
+test("each script card selects only its counted requests, even on a shared host", () => {
+  const { network: [doc, hit], conditions } = makeSyntheticArmV3();
+  assert.ok(hit.initiator);
+  const network = [
+    doc,
+    hit,
+    { ...hit, id: 3, url: "https://www.google-analytics.com/page-view" },
+    {
+      ...hit, id: 4, url: "https://www.google-analytics.com/checkout",
+      initiator: { ...hit.initiator, scriptUrl: "https://shop.example/cart.js" }
+    },
+    {
+      ...hit, id: 5, url: "https://www.google-analytics.com/blocked", status: null,
+      shields: { ...hit.shields, blocked: true }
+    },
+    { ...doc, id: 6, resourceType: hit.resourceType, url: "https://shop.example/products", initiator: hit.initiator }
+  ];
+  const leadArm = makeSyntheticArmV3({ network, conditions: { ...conditions, shieldsMode: "standard" } });
+  const view = mountWithHooksV3("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: makeSyntheticReportV3({
+      leadArm,
+      comparisonArms: [makeSyntheticArmV3({ armId: "comparison", label: "Other visit" })]
+    })
+  });
+  const script = (file: string) => view.findElement((type, { children }) => {
+    const label = (children as { props?: { children?: unknown } })?.props?.children;
+    return type === "button" && Array.isArray(label) && label.includes(`shop.example/${file}`);
+  });
+  function select(file: string, expected: number[]) {
+    (script(file).onClick as () => void)();
+    const html = view.render();
+    assert.deepEqual(network.slice(1).filter((row) => html.includes(row.url)).map((row) => row.id), expected);
+  }
+  view.render();
+  // Show first-party rows too, so the default filter cannot mask an incorrect selection.
+  const reset = view.findElement((type, props) => type === "button" && props.children === "Show all requests");
+  (reset.onClick as (event: unknown) => void)({ currentTarget: { closest: () => null } });
+  view.render();
+  select("app.js", [2, 3]);
+  assert.equal(script("app.js")["aria-pressed"], true);
+  assert.equal(script("cart.js")["aria-pressed"], false);
+  select("cart.js", [4]);
+  assert.equal(script("app.js")["aria-pressed"], false);
+  assert.equal(script("cart.js")["aria-pressed"], true);
+  select("cart.js", [2, 3, 4, 5, 6]);
+  assert.equal(script("cart.js")["aria-pressed"], false);
+
+  select("app.js", [2, 3]);
+  const visit = view.findElement((type, { children }) =>
+    type === "button" && Array.isArray(children) && children[0]?.props?.children === "Other visit"
+  );
+  (visit.onClick as () => void)();
+  assert.doesNotMatch(view.render(), /Clear initiator filter/);
+  assert.equal(script("app.js")["aria-pressed"], false);
+  view.unmount();
+});

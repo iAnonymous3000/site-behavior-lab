@@ -38,6 +38,8 @@ export type CausalityRootNodeV3 = {
   initiatorType: string;
   attribution: InitiatorAttributionKindV3;
   isFirstPartyScript: boolean;
+  /** Positions in this visit's network log, in the original request order. */
+  requestIndexes: readonly number[];
   totalRequests: number;
   trackingRequests: number;
   trackingUnavailable?: boolean;
@@ -98,9 +100,7 @@ const PHASE_LABELS: Record<ScanPhaseName, string> = {
 };
 
 /**
- * Resolve the root originating initiator key for a network request, preferring
- * the outermost frame of its initiator call stack so both the Causality Graph
- * and request log filtering stay 100% consistent.
+ * Resolve the source domain, preferring the outermost frame of the call stack.
  *
  * Parser attribution (`"document-parser"`) is reserved strictly for explicit
  * `initiator.type === "parser"` evidence when no script/document domain is
@@ -134,7 +134,7 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
       initiatorType: string;
       attribution: InitiatorAttributionKindV3;
       isFirstPartyScript: boolean;
-      totalRequests: number;
+      requestIndexes: number[];
       trackingRequests: number;
       shieldsMatchedRequests: number;
       entityMap: Map<
@@ -161,7 +161,7 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
     firstPartyDomain = new URL(arm.finalUrl).hostname.toLowerCase();
   } catch {}
 
-  for (const req of arm.network) {
+  for (const [index, req] of arm.network.entries()) {
     if (!req.thirdParty || req.shields.blocked) continue;
 
     // Pick the outermost/first-party frame if present in the call stack, else top scriptUrl
@@ -188,23 +188,24 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
               firstPartyDomain.endsWith(`.${scriptDomain}`) ||
               scriptDomain.endsWith(`.${firstPartyDomain}`))));
 
-    const rootKey =
-      attribution === "unknown"
-        ? UNKNOWN_INITIATOR_KEY_V3
-        : attribution === "parser"
-          ? PARSER_INITIATOR_KEY_V3
-          : scriptUrl
-            ? `${scriptDomain}|${truncatePath(scriptUrl)}`
-            : `${initType}|${scriptDomain}`;
+    // Scripts under the same build directory can share a long path prefix.
+    // Only shorten the display label, never the grouping key.
+    const path = attribution === "source" && scriptUrl ? scriptPath(scriptUrl) : null;
+    const rootKey = attribution !== "source"
+      ? scriptDomain
+      : path
+        ? `${scriptDomain}|${path}`
+        : `${initType}|${scriptDomain}`;
     let root = byRoot.get(rootKey);
     if (!root) {
+      const displayPath = path && path.length > 42 ? `${path.slice(0, 15)}...${path.slice(-24)}` : path;
       const label =
         attribution === "parser"
           ? "HTML Document Parser"
           : attribution === "unknown"
             ? "Unknown initiator (no source recorded)"
-            : scriptUrl
-              ? `${scriptDomain}${truncatePath(scriptUrl)}`
+            : displayPath
+              ? `${scriptDomain}${displayPath}`
               : `${scriptDomain} (${initType})`;
       root = {
         label,
@@ -214,7 +215,7 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
         initiatorType: initType,
         attribution,
         isFirstPartyScript,
-        totalRequests: 0,
+        requestIndexes: [],
         trackingRequests: 0,
         shieldsMatchedRequests: 0,
         entityMap: new Map()
@@ -222,7 +223,7 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
       byRoot.set(rootKey, root);
     }
 
-    root.totalRequests += 1;
+    root.requestIndexes.push(index);
     const isTracking = !adblockUnavailable && isThirdPartyTrackingRequestV3(req);
     if (isTracking) root.trackingRequests += 1;
     if (!adblockUnavailable && req.shields.matched) root.shieldsMatchedRequests += 1;
@@ -270,7 +271,8 @@ export function buildInitiatorCausalityTreeV3(arm: ScanArmV3): CausalityRootNode
         initiatorType: node.initiatorType,
         attribution: node.attribution,
         isFirstPartyScript: node.isFirstPartyScript,
-        totalRequests: node.totalRequests,
+        requestIndexes: node.requestIndexes,
+        totalRequests: node.requestIndexes.length,
         trackingRequests: node.trackingRequests,
         ...(adblockUnavailable ? { trackingUnavailable: true } : {}),
         shieldsMatchedRequests: node.shieldsMatchedRequests,
@@ -477,12 +479,10 @@ export function getCatalogDirectoryV3(): {
   };
 }
 
-function truncatePath(rawUrl: string): string {
+function scriptPath(rawUrl: string): string {
   try {
-    const u = new URL(rawUrl);
-    const p = u.pathname || "/";
-    return p.length > 42 ? `${p.slice(0, 39)}...` : p;
+    return new URL(rawUrl).pathname || "/";
   } catch {
-    return rawUrl.slice(0, 42);
+    return rawUrl.split(/[?#]/, 1)[0];
   }
 }

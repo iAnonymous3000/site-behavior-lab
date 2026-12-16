@@ -16,10 +16,7 @@ import {
 import {
   buildDeveloperRuleBreakdownV3,
   buildInitiatorCausalityTreeV3,
-  buildPhaseTimelineV3,
-  PARSER_INITIATOR_KEY_V3,
-  rootInitiatorDomainV3,
-  UNKNOWN_INITIATOR_KEY_V3
+  buildPhaseTimelineV3
 } from "@/lib/v3/dev-mode";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
 import { planV3ReportDownload, toPublicScanReportV3 } from "@/lib/v3/public-report";
@@ -190,6 +187,7 @@ export function ReportViewV3({
     () => activeVisit.showCounts ? buildInitiatorCausalityTreeV3(activeArm) : [],
     [activeArm, activeVisit.showCounts]
   );
+  const selectedInitiator = causalityRoots.find((root) => root.rootId === reqInitiatorFilter);
   const devRules = useMemo(() => buildDeveloperRuleBreakdownV3(activeArm), [activeArm]);
   const computedHighlights = useMemo(
     () => activeArmIndex === 0 ? report.highlights : buildReportHighlightsV3(activeArm, report.canonicalDomain),
@@ -235,13 +233,14 @@ export function ReportViewV3({
   })), [activeArm.network, siteDomain]);
   const filteredRequests = useMemo(() => {
     const q = reqQuery.trim().toLowerCase();
-    return requestRows.filter(({ req, redirects, hasThirdPartyRedirect }) => {
+    // Start with the exact rows counted on the card, then apply the table filters.
+    const rows = selectedInitiator
+      ? selectedInitiator.requestIndexes.map((index) => requestRows[index])
+      : requestRows;
+    return rows.filter(({ req, redirects, hasThirdPartyRedirect }) => {
       if (reqOnly3p && !req.thirdParty && !hasThirdPartyRedirect) return false;
       if (reqOnlyShields && !req.shields.matched) return false;
       if (reqPhase !== "all" && req.phase !== reqPhase) return false;
-      if (reqInitiatorFilter && rootInitiatorDomainV3(req) !== reqInitiatorFilter) {
-        return false;
-      }
       if (!q) return true;
       return (
         req.domain.toLowerCase().includes(q) ||
@@ -252,13 +251,19 @@ export function ReportViewV3({
         (req.shields.rule?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [requestRows, reqQuery, reqOnly3p, reqOnlyShields, reqPhase, reqInitiatorFilter]);
+  }, [requestRows, reqQuery, reqOnly3p, reqOnlyShields, reqPhase, selectedInitiator]);
 
   const PAGE_SIZE = 25;
   const totalPages = Math.max(1, Math.ceil(filteredRequests.length / PAGE_SIZE));
   const currentPage = Math.min(reqPage, totalPages);
   const pageRequests = filteredRequests.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
-  const filtersApplied = Boolean(reqQuery.trim() || reqOnly3p || reqOnlyShields || reqPhase !== "all" || reqInitiatorFilter);
+  const filtersApplied = Boolean(reqQuery.trim() || reqOnly3p || reqOnlyShields || reqPhase !== "all" || selectedInitiator);
+
+  function selectVisit(index: number) {
+    if (index !== activeArmIndex) setReqInitiatorFilter("");
+    setSelectedArmIndex(index);
+    setReqPage(1);
+  }
 
   function clearRequestFilters() {
     setReqQuery("");
@@ -631,10 +636,7 @@ export function ReportViewV3({
               type="button"
               aria-pressed={activeArmIndex === 0}
               className={`${styles.interventionCard} ${activeArmIndex === 0 ? styles.interventionCardActive : ""}`}
-              onClick={() => {
-                setSelectedArmIndex(0);
-                setReqPage(1);
-              }}
+              onClick={() => selectVisit(0)}
             >
               <strong>{report.leadArm.label}</strong>
               <div className={styles.highlightDetail}>Baseline · {comparison.baseline.description}</div>
@@ -669,10 +671,7 @@ export function ReportViewV3({
                 type="button"
                 aria-pressed={activeArmIndex === index + 1}
                 className={`${styles.interventionCard} ${activeArmIndex === index + 1 ? styles.interventionCardActive : ""}`}
-                onClick={() => {
-                  setSelectedArmIndex(index + 1);
-                  setReqPage(1);
-                }}
+                onClick={() => selectVisit(index + 1)}
               >
                 <strong>{arm.label}</strong>
                 <div className={styles.highlightDetail}>Visit {index + 2} · {visit.description}</div>
@@ -800,15 +799,16 @@ export function ReportViewV3({
               </p>
             )}
           </div>
-          {reqInitiatorFilter && (
-            <button type="button" className={styles.btn} onClick={() => setReqInitiatorFilter("")}>
-              Clear initiator filter (
-              {reqInitiatorFilter === UNKNOWN_INITIATOR_KEY_V3
-                ? "Unknown initiator"
-                : reqInitiatorFilter === PARSER_INITIATOR_KEY_V3
-                  ? "HTML Document Parser"
-                  : reqInitiatorFilter}
-              )
+          {selectedInitiator && (
+            <button
+              type="button"
+              className={`${styles.btn} ${reportStyles.initiatorButton}`}
+              onClick={() => {
+                setReqInitiatorFilter("");
+                setReqPage(1);
+              }}
+            >
+              Clear initiator filter ({selectedInitiator.label})
             </button>
           )}
         </div>
@@ -829,9 +829,10 @@ export function ReportViewV3({
                   <div>
                     <button
                       type="button"
-                      className={`${styles.btn} ${reqInitiatorFilter === root.scriptDomain ? styles.btnActive : ""}`}
+                      aria-pressed={selectedInitiator === root}
+                      className={`${styles.btn} ${reportStyles.initiatorButton} ${selectedInitiator === root ? styles.btnActive : ""}`}
                       onClick={() => {
-                        setReqInitiatorFilter((cur) => (cur === root.scriptDomain ? "" : root.scriptDomain));
+                        setReqInitiatorFilter(selectedInitiator === root ? "" : root.rootId);
                         setActiveTab("requests");
                         setReqPage(1);
                       }}

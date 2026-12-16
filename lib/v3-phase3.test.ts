@@ -266,6 +266,24 @@ test("buildInitiatorCausalityTreeV3 attributes downstream trackers to their orig
   );
 });
 
+test("script cards distinguish files under the same long path and ignore query strings and fragments", () => {
+  const arm = makeSampleArm();
+  const directory = "https://publisher.example/assets/releases/2026-12-12/production/chunks/";
+  const hit = arm.network[2];
+  const { initiator } = hit;
+  assert.ok(initiator);
+  arm.network = ["app.js?v=1", "cart.js", "app.js#section"].map((file, index) => ({
+    ...hit,
+    id: index + 1,
+    initiator: { ...initiator, scriptUrl: directory + file }
+  }));
+
+  const roots = buildInitiatorCausalityTreeV3(arm);
+  assert.deepEqual(roots.map((root) => root.requestIndexes), [[0, 2], [1]]);
+  assert.match(roots[0].label, /app\.js$/);
+  assert.match(roots[1].label, /cart\.js$/);
+});
+
 test("buildInitiatorCausalityTreeV3 shows delivered requests only and carries no per-entity blocked count", () => {
   const arm = makeSampleArm();
   const without = buildInitiatorCausalityTreeV3(arm);
@@ -465,15 +483,9 @@ test("v3 initiator attribution preserves unknown initiators, reserves parser for
   assert.equal(unknownNode.isFirstPartyScript, false);
   assert.equal(unknownNode.totalRequests, 1);
 
-  // Graph node counts and request filter agree 1:1
-  for (const node of tree) {
-    const filteredCount = arm.network.filter(
-      (r) => r.thirdParty && rootInitiatorDomainV3(r) === node.scriptDomain
-    ).length;
-    if (node.attribution !== "source") {
-      assert.equal(filteredCount, node.totalRequests);
-    }
-  }
+  assert.deepEqual(scriptNode.requestIndexes.map((i) => arm.network[i].id), [2, 3]);
+  assert.deepEqual(parserNode.requestIndexes.map((i) => arm.network[i].id), [10]);
+  assert.deepEqual(unknownNode.requestIndexes.map((i) => arm.network[i].id), [11]);
 
   // Developer rule breakdown does not misattribute unknown initiator to parser
   const devRules = buildDeveloperRuleBreakdownV3(arm);
@@ -544,7 +556,5 @@ test("v3 initiator attribution preserves unknown initiators, reserves parser for
   assert.equal(unknownOnlyNode.isFirstPartyScript, false);
   assert.equal(unknownOnlyNode.totalRequests, 49);
 
-  // Request filter using rootInitiatorDomainV3 agrees 1:1 with the graph count
-  const filteredUnknown = thirdPartyReqs.filter((r) => rootInitiatorDomainV3(r) === UNKNOWN_INITIATOR_KEY_V3);
-  assert.equal(filteredUnknown.length, unknownOnlyNode.totalRequests);
+  assert.deepEqual(unknownOnlyNode.requestIndexes.map((i) => unattributedArm.network[i]), otherNoSource);
 });

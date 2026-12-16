@@ -38,6 +38,11 @@
   min-width: 0;
 }
 
+button.initiatorButton {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .redirects {
   min-inline-size: 180px;
   margin-top: 6px;
