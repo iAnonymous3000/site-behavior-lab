@@ -3,6 +3,8 @@ import http from "node:http";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
 import type { BrowserContext, Page } from "playwright";
+import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
+import { reportToSarifV3 } from "./v3/cli/sarif";
 import { summarizeBeaconEventsV3 } from "./v3/probes/beacons";
 import {
   buildSentinelEncodingsV3,
@@ -30,12 +32,14 @@ function capture() {
   const post = (postData?: string, url = target, requestId = "post", redirected = false) =>
     send("Network.requestWillBeSent", {
       requestId, request: { url, method: "POST", hasPostData: true, postData },
-      ...(redirected ? { redirectResponse: { status: 307 } } : {}), type: "Fetch", timestamp: 1
+      ...(redirected ? { redirectResponse: { status: 307 }, redirectHasExtraInfo: true } : {}), type: "Fetch", timestamp: 1
     });
   function inspect(origin = firstParty, cloakTargetByHost = new Map<string, string>()) {
     let incomplete = false;
     const leaks = detectKeystrokeLeaksV3(encodings, collector.buildKeystrokeCandidates(), {
-      typedFrameOrigin: origin, cloakTargetByHost, onIncompleteActivePayload: () => { incomplete = true; }
+      typedFrameOrigin: origin, cloakTargetByHost,
+      onIncompleteActivePayload: () => { incomplete = true; },
+      onUnconfirmedDispatch: () => { incomplete = true; }
     });
     return { incomplete, leaks };
   }
@@ -89,6 +93,7 @@ test("a missing redirect body stays with its recipient, and an earlier body is n
 test("per-body clipping retains prefix observations and the total UTF-8 budget stays bounded", () => {
   const prefix = capture();
   prefix.post(canary + "x".repeat(MAX_TRANSIENT_BODY_CHARS));
+  prefix.send("Network.requestWillBeSentExtraInfo", { requestId: "post", headers: {} });
   assert.equal(prefix.collector.buildBeaconInputs()[0].postData?.length, MAX_TRANSIENT_BODY_CHARS);
   assert.equal(prefix.inspect().leaks.length, 1);
   assert.equal(prefix.inspect().incomplete, true);
@@ -133,6 +138,104 @@ test("eligible typing payloads expose failed decompression and inspection limits
   assert.deepEqual(inspect(gzipSync("x".repeat(MAX_DECOMPRESSED_BODY_BYTES + 1))), { incomplete: true, hits: 0 });
   assert.deepEqual(inspect(Buffer.from("invalid gzip")), { incomplete: true, hits: 0 });
   assert.deepEqual(inspect(gzipSync("ok"), target + "x".repeat(MAX_INSPECTED_CHARS)), { incomplete: true, hits: 0 });
+});
+
+test("a failed request needs its own dispatch evidence before a typed value can count", () => {
+  const failed = capture();
+  failed.post(canary);
+  failed.send("Network.loadingFailed", { requestId: "post", errorText: "net::ERR_FAILED" });
+  assert.deepEqual(failed.inspect(), { incomplete: true, leaks: [] });
+  assert.deepEqual(failed.inspect("https://tracker.example"), { incomplete: false, leaks: [] });
+  // Chromium can deliver the response headers after the failure event.
+  failed.send("Network.responseReceivedExtraInfo", { requestId: "post", statusCode: 403, headers: {} });
+  assert.equal(failed.inspect().leaks.length, 1);
+
+  const mixed = capture();
+  mixed.post(canary, target, "confirmed");
+  mixed.send("Network.requestWillBeSentExtraInfo", { requestId: "confirmed", headers: {} });
+  mixed.send("Network.loadingFailed", { requestId: "confirmed", errorText: "net::ERR_EMPTY_RESPONSE" });
+  mixed.post(canary, "https://other.example/pending");
+  assert.equal(mixed.inspect().incomplete, true);
+  assert.deepEqual(mixed.inspect().leaks.map(l => l.domain), ["tracker.example"]);
+
+  const redirect = capture();
+  redirect.post(canary);
+  redirect.post(canary, "https://other.example/end", "post", true);
+  redirect.send("Network.requestWillBeSentExtraInfo", { requestId: "post", headers: {} });
+  redirect.send("Network.responseReceivedExtraInfo", { requestId: "post", statusCode: 307, headers: {} });
+  assert.equal(redirect.inspect().incomplete, true);
+  assert.deepEqual(redirect.inspect().leaks.map(l => l.domain), ["tracker.example"]);
+  redirect.send("Network.loadingFailed", {
+    requestId: "post", errorText: "net::ERR_FAILED",
+    corsErrorStatus: { corsError: "HeaderDisallowedByPreflightResponse" }
+  });
+  assert.equal(redirect.inspect().incomplete, false);
+  assert.deepEqual(redirect.inspect().leaks.map(l => l.domain), ["tracker.example"]);
+  assert.deepEqual(redirect.collector.buildNetworkRequests(firstParty).map(r => r.domain), ["tracker.example"]);
+});
+
+test("Chromium distinguishes a refused preflight from a blocked response after sending typed input", async (t) => {
+  let port: number;
+  const receipts: { method: string; inUrl: boolean; inBody: boolean }[] = [];
+  const server = http.createServer((req, res) => {
+    if (req.url?.startsWith("/receive")) {
+      let body = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk) => { body += chunk; });
+      req.on("end", () => {
+        receipts.push({ method: req.method!, inUrl: req.url!.includes("sblcanary"), inBody: body.includes("sblcanary") });
+        if (req.url === "/receive/pending") return;
+        // No CORS permission. Only a simple POST can reach this endpoint with a body.
+        res.writeHead(200).end("ok");
+      });
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(`<!doctype html><h1>Contact</h1><input type="text">
+      <script>
+        document.querySelector("input").addEventListener("input", ({ target }) => {
+          const query = location.pathname === "/query";
+          fetch("http://localhost:${port}/receive" + location.pathname + (query ? "?value=" + target.value : ""), {
+            method: "POST", body: query ? "{}" : target.value,
+            headers: { "Content-Type": location.pathname === "/simple" ? "text/plain" : "application/json" }
+          }).catch(() => {});
+        }, { once: true });
+      </script>`);
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  port = (server.address() as { port: number }).port;
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  for (const [path, method, transport] of [
+    ["refused", "OPTIONS", null],
+    ["simple", "POST", "http-body"],
+    ["query", "OPTIONS", "http-url"],
+    ["pending", "OPTIONS", null]
+  ] as const) {
+    const report = await scanSiteV3(
+      { url: `http://127.0.0.1:${port}/${path}`, scrollCheck: false, activeInputProbe: true, policyCheck: false },
+      { allowLoopbackFixture: true, passiveDwellMs: 400, inputDwellMs: 500, resolveCnameChain: async () => ({ chain: [], terminated: true }) }
+    );
+    const arm = report.leadArm;
+    assert.deepEqual(receipts.splice(0), [{ method, inUrl: path === "query", inBody: path === "simple" }], path);
+    assert.equal(arm.keystrokes.fieldsTyped, 1);
+    const checks = evaluateFailOnRulesV3(report, null, ["keystrokes"]);
+    if (path === "pending") {
+      assert.deepEqual(arm.probes.keystrokes, { status: "partial", reason: "typing-dispatch-unconfirmed" });
+      assert.deepEqual(arm.keystrokes.leaks, []);
+      assert.deepEqual(checks.map(check => check.kind), ["insufficient-evidence"]);
+      const results = reportToSarifV3(report).runs[0].results;
+      assert.ok(results.some(r => r.ruleId === "SBL-INCOMPLETE-SCAN"));
+      assert.ok(!results.some(r => r.ruleId === "SBL-KEYSTROKE-EXFIL"));
+      continue;
+    }
+    assert.deepEqual(arm.network.filter(r => r.domain === "localhost").map(r => r.method), [method], path);
+    assert.deepEqual(arm.keystrokes.leaks.map(l => [l.domain, l.transport]), transport ? [["localhost", transport]] : [], path);
+    assert.deepEqual(checks.map(check => check.kind), transport ? ["policy-violation"] : [], path);
+  }
 });
 
 test("Chromium sends a canary beyond CDP capture, so the negative is partial and a separate hit survives", async (t) => {

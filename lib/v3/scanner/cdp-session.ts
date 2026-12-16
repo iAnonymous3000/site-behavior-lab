@@ -101,10 +101,32 @@ const PRECONNECTION_BLOCKED_REASONS_V3 = new Set<string>([
   "collapsed-by-client"
 ]);
 
+// Chromium reports the proposed request before checking CORS permission.
+// Only a preflight refusal rules out that request. The OPTIONS request has
+// its own ID and may itself have carried a typed value in its URL.
+const CORS_PREFLIGHT_FAILURES = new Set([
+  "PreflightInvalidStatus",
+  "PreflightDisallowedRedirect",
+  "PreflightWildcardOriginNotAllowed",
+  "PreflightMissingAllowOriginHeader",
+  "PreflightMultipleAllowOriginValues",
+  "PreflightInvalidAllowOriginValue",
+  "PreflightAllowOriginMismatch",
+  "PreflightInvalidAllowCredentials",
+  "PreflightMissingAllowExternal",
+  "PreflightInvalidAllowExternal",
+  "InvalidAllowMethodsPreflightResponse",
+  "InvalidAllowHeadersPreflightResponse",
+  "MethodDisallowedByPreflightResponse",
+  "HeaderDisallowedByPreflightResponse"
+]);
+
 export function isConfirmedPreconnectionFailureV3(
   errorText?: string | null,
-  blockedReason?: string | null
+  blockedReason?: string | null,
+  corsError?: string
 ): boolean {
+  if (corsError && CORS_PREFLIGHT_FAILURES.has(corsError)) return true;
   if (typeof errorText === "string" && errorText.trim() && PRECONNECTION_FAILURE_ERRORS_V3.has(errorText.trim())) {
     return true;
   }
@@ -173,8 +195,16 @@ type MutableRequest = {
   blockedByRoute: boolean;
   fromServiceWorker: boolean;
   fromPageTarget: boolean;
-  sawNetworkDispatch: boolean;
+  requestExtraInfoCount: number;
+  responseExtraInfoCount: number;
+  priorExtraInfoPairs: number;
 };
+
+function hasDispatchEvidence(entry: MutableRequest): boolean {
+  return entry.completed || entry.status !== null ||
+    entry.requestExtraInfoCount > entry.priorExtraInfoPairs ||
+    entry.responseExtraInfoCount > entry.priorExtraInfoPairs;
+}
 
 type MutableWebSocket = {
   id: number;
@@ -858,6 +888,9 @@ export class CdpSessionCollectorV3 {
     const existing = this.requestsByCdpId.get(requestId);
     const redirectResponse = params.redirectResponse as Record<string, unknown> | undefined;
     if (existing && redirectResponse) {
+      // ExtraInfo events share the redirect chain's ID and can arrive late.
+      // Reserve the previous hop's pair before judging the new destination.
+      if (params.redirectHasExtraInfo !== false) existing.priorExtraInfoPairs++;
       const redirectFromSw = redirectResponse.fromServiceWorker === true;
       if (redirectFromSw) {
         // A Service Worker locally synthesized this redirect; the named hop
@@ -1017,7 +1050,9 @@ export class CdpSessionCollectorV3 {
       blockedByRoute: false,
       fromServiceWorker: false,
       fromPageTarget: !workerType,
-      sawNetworkDispatch: false
+      requestExtraInfoCount: 0,
+      responseExtraInfoCount: 0,
+      priorExtraInfoPairs: 0
     };
 
     this.requestsByCdpId.set(requestId, record);
@@ -1028,7 +1063,7 @@ export class CdpSessionCollectorV3 {
   private onRequestExtraInfo(params: Record<string, unknown>): void {
     const entry = this.requestsByCdpId.get(String(params.requestId ?? ""));
     if (!entry) return;
-    entry.sawNetworkDispatch = true;
+    entry.requestExtraInfoCount++;
     const headers = normalizeHeaderMap(params.headers);
     // Redirects reuse a CDP request ID. ExtraInfo may arrive after the next
     // hop. Never use an unpaired header to prove GPC at the final destination.
@@ -1063,8 +1098,6 @@ export class CdpSessionCollectorV3 {
         }
       }
       if (bestSw) bestSw.interceptedRequests += 1;
-    } else {
-      entry.sawNetworkDispatch = true;
     }
     const headers = normalizeHeaderMap(resp.headers);
     entry.responseHeaders = {
@@ -1076,7 +1109,7 @@ export class CdpSessionCollectorV3 {
   private onResponseExtraInfo(params: Record<string, unknown>): void {
     const entry = this.requestsByCdpId.get(String(params.requestId ?? ""));
     if (!entry) return;
-    entry.sawNetworkDispatch = true;
+    entry.responseExtraInfoCount++;
     const headers = normalizeHeaderMap(params.headers);
     const merged = extractAllowlistedResponseHeaders(headers);
     if (typeof headers["set-cookie"] === "string" && headers["set-cookie"].length > 0) {
@@ -1126,7 +1159,8 @@ export class CdpSessionCollectorV3 {
       }
     }
 
-    if (!entry.blockedByRoute && isConfirmedPreconnectionFailureV3(errorText, blockedReason)) {
+    const cors = params.corsErrorStatus as { corsError?: string } | undefined;
+    if (!entry.blockedByRoute && isConfirmedPreconnectionFailureV3(errorText, blockedReason, cors?.corsError)) {
       if (entry.redirectChain.length === 0) {
         entry.preconnectionFailed = true;
       } else if (entry.lastRedirectedHop) {
@@ -1247,8 +1281,7 @@ export class CdpSessionCollectorV3 {
     // (while staying excluded from beacons, typing leaks, and confirmed contacts).
     if (this.shieldsMode !== "off" && entry.blockedByRoute) return false;
     if (!entry.fromPageTarget) return false;
-    if (entry.completed || entry.status !== null) return false;
-    if (entry.sawNetworkDispatch) return false;
+    if (hasDispatchEvidence(entry)) return false;
     if (entry.redirectChain.length > 0) return false;
     return this.getObservedServiceWorkerCount() > 0;
   }
@@ -1356,6 +1389,7 @@ export class CdpSessionCollectorV3 {
         thirdParty: entry.thirdParty,
         url: entry.rawUrl,
         body: entry.rawPostData,
+        dispatchUnconfirmed: !hasDispatchEvidence(entry),
         incompleteBody: entry.incompleteBody,
         contentEncoding: entry.rawContentEncoding,
         resourceType: entry.resourceType,

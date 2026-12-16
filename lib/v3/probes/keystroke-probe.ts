@@ -32,6 +32,8 @@ export type KeystrokePayloadCandidateV3 = {
   thirdParty: boolean;
   url: string;
   body?: string | Buffer | null;
+  /** Chromium announced the HTTP request but has not confirmed sending it. */
+  dispatchUnconfirmed?: boolean;
   incompleteBody?: boolean;
   contentEncoding?: string | null;
   resourceType?: string;
@@ -211,6 +213,7 @@ export function detectKeystrokeLeaksV3(
     cloakTargetByHost?: ReadonlyMap<string, string>;
     typedFrameOrigin?: string;
     onIncompleteActivePayload?: () => void;
+    onUnconfirmedDispatch?: () => void;
   }
 ): KeystrokeLeakV3[] {
   const leaks: KeystrokeLeakV3[] = [];
@@ -279,6 +282,10 @@ export function detectKeystrokeLeaksV3(
       if (matches.length === 0) {
         const encoding = matchEncoded?.(raw, candidate.body?.length);
         if (encoding) matches.push(encoding);
+      }
+      if (matches.length && candidate.dispatchUnconfirmed) {
+        options?.onUnconfirmedDispatch?.();
+        continue;
       }
       for (const encoding of matches) {
         const key = `${domain}|${transport}|${encoding}|${candidate.phase}`;

@@ -1082,12 +1082,16 @@ test("a redirected request takes its method and body from the hop it names, and 
     });
     requestWillBeSent({
       requestId: "r-1",
+      redirectHasExtraInfo: true,
       redirectResponse: { status, url: first.url },
       request: { url: next.url, method: next.method, headers: {}, ...(next.postData ? { postData: next.postData } : {}) },
       type: "Fetch",
       timestamp: 10.1
     });
     handlers.get("Network.requestWillBeSentExtraInfo")?.({ requestId: "r-1", headers: { "Sec-GPC": "1" } });
+    // The extra headers can belong to the first hop. The final response
+    // independently confirms that Chromium sent the redirected request.
+    handlers.get("Network.responseReceived")!({ requestId: "r-1", response: { status: 200 } });
     const rows = collector.buildNetworkRequests("https://shop.example/");
     assert.equal(rows.length, 1);
     assert.equal(rows[0].requestHeaders.secGpc, undefined, "a previous hop cannot attest to a signal at the next hop");
@@ -4074,6 +4078,7 @@ function collectTypingPayload(payload: string, opcode = 1) {
       type: "Fetch",
       timestamp: 1
     });
+    send("Network.loadingFinished", { requestId: "http" });
   }
   return collector.buildKeystrokeCandidates();
 }

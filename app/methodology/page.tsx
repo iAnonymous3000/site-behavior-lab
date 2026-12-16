@@ -378,7 +378,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             WebSocket frames within the limits above. Request bodies stop being kept once a visit holds 12 MiB of them.
             Chromium can omit a longer body. From <code>sbl-v3.6.0</code>, a known inspection gap in an
             eligible outgoing message during typing marks the test partial. A match in another message
-            remains visible. The test checks plain, URL-encoded, hexadecimal, Base64, MD5, SHA-1, and SHA-256 forms.
+            remains visible. If a server refuses the browser&apos;s permission check (CORS preflight), the scanner
+            still checks the URL of that request but excludes the body the browser never sent. If Chromium
+            reports a request containing the test value and the scanner cannot confirm that it went out, the
+            typing result is partial. The test checks plain, URL-encoded, hexadecimal, Base64, MD5, SHA-1, and SHA-256 forms.
             The scanner ignores a transfer to the site of the frame where it entered the value, except when
             the recipient aliases to a tracker. If no field kept the value, check the coverage status to see
             whether the scanner found no eligible fields or could not finish the test.

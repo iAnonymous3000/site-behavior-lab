@@ -232,7 +232,8 @@ export function reportToSarifV3(
 
   const incompleteScroll = arm.loadOutcome === "ok" && hasIncompleteScrollV3(arm);
   const unverifiedDocument = hasUnverifiedDocumentV3(arm);
-  if (arm.loadOutcome !== "ok" || arm.probes.network.status !== "complete" || incompleteScroll || unverifiedDocument) {
+  const unconfirmedTyping = arm.probes.keystrokes.reason === "typing-dispatch-unconfirmed";
+  if (arm.loadOutcome !== "ok" || arm.probes.network.status !== "complete" || incompleteScroll || unverifiedDocument || unconfirmedTyping) {
     usedRuleIds.add("SBL-INCOMPLETE-SCAN");
     const gaps = [];
     if (arm.loadOutcome !== "ok") {
@@ -242,6 +243,7 @@ export function reportToSarifV3(
     }
     if (unverifiedDocument) gaps.push("the observations could not be tied to one document");
     if (incompleteScroll) gaps.push("the scroll check did not finish");
+    if (unconfirmedTyping) gaps.push(formatProbeReasonV3(arm.probes.keystrokes.reason));
     results.push({
       ruleId: "SBL-INCOMPLETE-SCAN",
       level: "warning",

@@ -445,6 +445,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "websocket-cap-reached": "the per-visit WebSocket recording limit was reached",
   "websocket-frame-cap-reached": "the per-visit WebSocket frame capture limit was reached",
   "payload-inspection-incomplete": "the scanner could not inspect the full contents of some outgoing messages",
+  "typing-dispatch-unconfirmed": "the scanner could not confirm whether the browser sent a request containing the test value",
   "cookie-cap-reached": "the per-visit cookie recording limit was reached",
   "cookie-read-failed": "the browser cookie jar could not be read",
   "storage-cap-reached": "the per-visit storage recording limit was reached",

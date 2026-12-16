@@ -1457,6 +1457,11 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         const found = detectKeystrokeLeaksV3(buildSentinelEncodingsV3(tf.canary), candidates, {
           cloakTargetByHost: cnameOutcome.cloakTargetByHost,
           typedFrameOrigin: tf.origin,
+          onUnconfirmedDispatch: () => {
+            if (probes.keystrokes.status === "complete") {
+              probes.keystrokes = { status: "partial", reason: "typing-dispatch-unconfirmed" };
+            }
+          },
           onIncompleteActivePayload: () => {
             if (probes.keystrokes.status === "complete") {
               probes.keystrokes = { status: "partial", reason: "payload-inspection-incomplete" };
