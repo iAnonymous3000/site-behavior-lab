@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -296,22 +296,27 @@ function recordedPilot(slots = 3) {
     targets: ["https://shop.example/", ...Array.from({ length: 9 }, (_, i) => `https://other${i}.example/`)],
     producerAndConditionsSha256: visitIdentity(visits[0])
   };
+  const { receipts, run } = recordedLedger(visits, plan);
+  return { plan, visits, receipts, run: (failure = false) => run(failure ? 2 : 0) };
+}
+
+function recordedLedger(visits: ScanReportV3[], plan: object) {
   const receipts: VisitReceipt[] = visits.map((report, i) => ({
     startedMs: Date.parse(report.scannedAt) - 5000, finishedMs: Date.parse(report.scannedAt) + 1000,
     cliPid: 10 + i, browserPid: 100 + i, profileSha256: String(i).padStart(64, "0"),
     emptyProfile: true, browserExited: true, freshStorageSignal: null
   }));
-  const run = (failure = false) => {
+  const run = (failedSlot = 0, missingSlot = 0) => {
     const { reports, files } = bundle(visits);
     const bytes = Buffer.from(JSON.stringify(plan));
     const attempts = reports.map(({ reportId, sha256 }, i) => {
       const slot = i + 1, receipt = receipts[i];
-      return failure && i === 1 ? { slot, receipt, failure: "timeout" } : { slot, receipt, reportId, sha256 };
-    });
+      return slot === failedSlot ? { slot, receipt, failure: "timeout" } : { slot, receipt, reportId, sha256 };
+    }).filter(row => row.slot !== missingSlot);
     const ledger = { planSha256: createHash("sha256").update(bytes).digest("hex"), attempts };
     return auditAttemptLedger(bytes, Buffer.from(JSON.stringify(ledger)), file => files.get(file)!);
   };
-  return { plan, visits, receipts, run };
+  return { receipts, run };
 }
 
 test("the whole baseline must fit between CLI launch and the report timestamp", () => {
@@ -513,4 +518,140 @@ test("short rehearsal plans accept only distinct controlled loopback origins", (
   assert.throws(parse, /canonical homepage/);
   local.targets[1] = "https://shop.example/";
   assert.throws(parse, /canonical homepage/);
+});
+
+function recordedExamples() {
+  const targets = ["https://shop.example/", "https://books.example/"];
+  // Three minutes between starts, six between visits to the same site.
+  const visits = Array.from({ length: 6 }, (_, i) => {
+    const report = contacts(1 + 3 * i, ...(i % 2 ? [] : ["vendor.example"]));
+    const arm = report.leadArm;
+    report.targetUrl = report.finalUrl = arm.finalUrl = targets[i % 2];
+    const domain = new URL(report.targetUrl).hostname;
+    report.canonicalDomain = domain;
+    Object.assign(arm.network[0], { url: report.targetUrl, domain, registrableDomain: domain });
+    arm.cookies = [];
+    arm.conditions.activeInputProbe = arm.conditions.policyCheck = false;
+    arm.policy = null;
+    arm.keystrokes.fieldsTyped = 0;
+    arm.keystrokes.fieldTypes = [];
+    for (const probe of ["keystrokes", "policy"] as const) {
+      arm.probes[probe] = { status: "skipped", reason: "probe-disabled" };
+    }
+    for (const phase of arm.phases.slice(3)) {
+      phase.status = "skipped";
+      phase.reason = "probe-disabled";
+    }
+    arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: domain });
+    return report;
+  });
+  const plan = {
+    mode: "examples", minimumSpacingMs: 300_000, manifestSha256: "4".repeat(64),
+    targets, producerAndConditionsSha256: visitIdentity(visits[0])
+  };
+  return { visits, plan, ...recordedLedger(visits, plan) };
+}
+
+test("published examples keep round-robin slots in each visit and each network pair", () => {
+  const audit = recordedExamples().run();
+  assert.deepEqual([audit.planned, audit.reports, audit.networkEligibleSites], [6, 6, 2]);
+  for (const [i, site] of audit.sites.entries()) {
+    const slots = i === 0 ? [1, 3, 5] : [2, 4, 6];
+    assert.equal(site.firstSlot, slots[0]);
+    assert.deepEqual(site.attempts.map(row => row.slot), slots);
+    const { visits, pairs } = site.network.metrics!;
+    assert.deepEqual(visits.map(row => row.slot), slots);
+    assert.ok(visits.every(row => row.thirdPartyDomains === (i === 0 ? 1 : 0)));
+    assert.deepEqual(pairs.map(pair => [pair.fromSlot, pair.toSlot]), [
+      [slots[0], slots[1]], [slots[0], slots[2]], [slots[1], slots[2]]
+    ]);
+    assert.ok(pairs.every(pair => pair.bothEmpty === (i === 1)));
+  }
+});
+
+test("offline examples allow one site but require a manifest, full spacing and at least one target", () => {
+  const { plan, visits } = recordedExamples();
+  plan.targets = plan.targets.slice(0, 1);
+  const { run } = recordedLedger(visits.filter((_, i) => i % 2 === 0), plan);
+  assert.equal(run().networkEligibleSites, 1);
+  for (const patch of [{ minimumSpacingMs: 299_999 }, { manifestSha256: "bad" }, { manifestSha256: undefined }, { targets: [] }]) {
+    assert.throws(() => readPlan(Buffer.from(JSON.stringify({ ...plan, ...patch }))), /plan|spacing/i);
+  }
+});
+
+test("examples require five minutes per site and forbid overlapping visits even across sites", () => {
+  const { receipts, run } = recordedExamples();
+  receipts[2].startedMs = receipts[0].finishedMs + 300_000;
+  assert.equal(run().networkEligibleSites, 2);
+  receipts[2].startedMs--;
+  assert.throws(() => run(1), /spacing|timing/);
+  receipts[2].startedMs++;
+  receipts[1].startedMs = receipts[0].finishedMs - 1;
+  assert.throws(() => run(), /spacing|timing|overlap/);
+  for (const key of ["cliPid", "browserPid", "profileSha256"] as const) {
+    const sample = recordedExamples();
+    Object.assign(sample.receipts[1], { [key]: sample.receipts[0][key] });
+    assert.throws(() => sample.run(), /reused/);
+  }
+});
+
+test("example failures and exclusions stay in the assigned round without displacing the other site", () => {
+  const { visits, receipts, run } = recordedExamples();
+  const audit = run(4, 6);
+  assert.deepEqual([audit.planned, audit.reports, audit.failed, audit.missing], [6, 4, 1, 1]);
+  assert.deepEqual(audit.sites[1].attempts.map(row => [row.slot, row.status]), [
+    [2, "recorded"], [4, "timeout"], [6, "missing"]
+  ]);
+  assert.equal(audit.sites[0].network.eligible, true);
+  assert.equal(audit.sites[1].network.metrics, null);
+  receipts[4].emptyProfile = false;
+  assert.equal(run().sites[0].attempts[2].status, "isolation-unconfirmed");
+  receipts[4].emptyProfile = true;
+  visits[2].targetUrl = "https://books.example/";
+  assert.equal(run().sites[0].attempts[1].status, "target-changed");
+  visits[2].targetUrl = "https://shop.example/";
+  const moved = visits[3];
+  moved.finalUrl = moved.leadArm.finalUrl = "https://elsewhere.example/";
+  moved.canonicalDomain = "elsewhere.example";
+  Object.assign(moved.leadArm.network[0], { url: moved.finalUrl, domain: moved.canonicalDomain, registrableDomain: moved.canonicalDomain });
+  moved.leadArm.summary = buildArmSummaryV3({ ...moved.leadArm, firstPartyDomain: moved.canonicalDomain });
+  const site = run().sites[1];
+  assert.equal(site.attempts[1].status, "off-site-destination");
+  assert.equal(site.network.metrics, null);
+});
+
+test("examples reject typing, policy retrieval or missing scroll even in a matching frozen plan", () => {
+  for (const key of ["activeInputProbe", "policyCheck", "scrollCheck"] as const) {
+    const { plan, visits, run } = recordedExamples();
+    for (const report of visits) report.leadArm.conditions[key] = key !== "scrollCheck";
+    plan.producerAndConditionsSha256 = visitIdentity(visits[0]);
+    const audit = run();
+    assert.equal(audit.networkEligibleSites, 0, key);
+    assert.equal(audit.sites[0].attempts[0].status, "nonstandard-baseline", key);
+  }
+});
+
+test("example commands bind the frozen plan to the current manifest and target order before browser work", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "sbl-examples-input-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const input = join(directory, "plan.json");
+  const output = join(directory, "unused");
+  t.mock.method(childProcess, "execFileSync", () => { throw new Error("reached checkout check"); });
+  await assert.rejects(runFieldwork(["--prepare-examples", input]), /reached checkout check/);
+  const { plan } = recordedExamples();
+  const repeat = (digest?: string) => {
+    const bytes = Buffer.from(JSON.stringify(plan));
+    writeFileSync(input, bytes);
+    return runFieldwork(["--repeat-examples", input, digest ?? createHash("sha256").update(bytes).digest("hex"), output]);
+  };
+  const manifest = readFileSync("public/v3/manifest.json");
+  plan.targets = JSON.parse(manifest.toString()).reports.map(({ file }: { file: string }) =>
+    JSON.parse(readFileSync(join("public/v3", file), "utf8")).targetUrl);
+  await assert.rejects(repeat("0".repeat(64)), /Frozen plan digest mismatch/);
+  await assert.rejects(repeat(), /example manifest/i);
+  plan.manifestSha256 = createHash("sha256").update(manifest).digest("hex");
+  await assert.rejects(repeat(), /reached checkout check/);
+  if (plan.targets.length > 1) plan.targets.reverse();
+  else plan.targets[0] = "https://different.example/";
+  await assert.rejects(repeat(), /example manifest/i);
 });

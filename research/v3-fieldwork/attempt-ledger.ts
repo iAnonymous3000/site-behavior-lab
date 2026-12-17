@@ -1,4 +1,4 @@
-// Offline rehearsal. An ordered list of targets assigns three consecutive
+// The examples run in three rounds. Other modes assign three consecutive
 // slots to each target. Derive every denominator from that list, never from
 // the reports that survived acquisition.
 import { readFileSync } from "node:fs";
@@ -15,12 +15,12 @@ function exact(value: unknown, ...keys: string[]): value is Record<string, unkno
     isDeepStrictEqual(Object.keys(value).sort(), keys.sort());
 }
 
-export const spacingMs = { rehearsal: 100, pilot: 300_000 } as const;
+export const spacingMs = { rehearsal: 100, pilot: 300_000, examples: 300_000 } as const;
 export type ExecutionMode = keyof typeof spacingMs;
 
 export function readPlanTargets(value: unknown, mode?: ExecutionMode): string[] {
   if (!Array.isArray(value) || !value.length) throw new Error("Missing planned targets");
-  if (mode && value.length !== (mode === "pilot" ? 10 : 2)) throw new Error("Wrong number of planned targets");
+  if (mode && mode !== "examples" && value.length !== (mode === "pilot" ? 10 : 2)) throw new Error("Wrong number of planned targets");
   const sites = new Set<string>();
   for (const address of value) {
     if (typeof address !== "string" || !URL.canParse(address)) throw new Error("Invalid target");
@@ -42,7 +42,15 @@ export function readPlanTargets(value: unknown, mode?: ExecutionMode): string[] 
 export function readPlan(bytes: Buffer) {
   const plan = parse(bytes, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES);
   let mode: ExecutionMode | undefined;
-  if (exact(plan, "targets", "producerAndConditionsSha256", "mode", "minimumSpacingMs")) {
+  let manifestSha256: string | undefined;
+  if (exact(plan, "targets", "producerAndConditionsSha256", "mode", "minimumSpacingMs", "manifestSha256")) {
+    if (plan.mode !== "examples" || plan.minimumSpacingMs !== spacingMs.examples ||
+        typeof plan.manifestSha256 !== "string" || !/^[a-f0-9]{64}$/.test(plan.manifestSha256)) {
+      throw new Error("Invalid published example plan");
+    }
+    mode = "examples";
+    manifestSha256 = plan.manifestSha256;
+  } else if (exact(plan, "targets", "producerAndConditionsSha256", "mode", "minimumSpacingMs")) {
     if ((plan.mode !== "rehearsal" && plan.mode !== "pilot") || plan.minimumSpacingMs !== spacingMs[plan.mode]) {
       throw new Error("Invalid execution mode or spacing");
     }
@@ -53,7 +61,7 @@ export function readPlan(bytes: Buffer) {
   if (typeof plan.producerAndConditionsSha256 !== "string" || !/^[a-f0-9]{64}$/.test(plan.producerAndConditionsSha256)) {
     throw new Error("Invalid visit plan identity");
   }
-  return { mode, targets: readPlanTargets(plan.targets, mode), producerAndConditionsSha256: plan.producerAndConditionsSha256 };
+  return { mode, manifestSha256, targets: readPlanTargets(plan.targets, mode), producerAndConditionsSha256: plan.producerAndConditionsSha256 };
 }
 
 export type VisitReceipt = {
@@ -67,19 +75,29 @@ export type VisitReceipt = {
   freshStorageSignal: boolean | null;
 };
 
-function checkReceipts(mode: ExecutionMode) {
+// A shared mapping keeps scheduler and reader in agreement, including
+// missing slots. Never renumber a failed visit.
+export function siteIndex(slot: number, count: number, mode: ExecutionMode) {
+  return mode === "examples" ? (slot - 1) % count : Math.floor((slot - 1) / 3);
+}
+
+function checkReceipts(mode: ExecutionMode, count: number) {
   const pids = new Set<number>();
   const profiles = new Set<string>();
   let previousFinish = 0;
-  return (raw: unknown, failed: boolean) => {
+  const finishes = new Map<number, number>();
+  return (slot: number, raw: unknown, failed: boolean) => {
     if (!exact(raw, "startedMs", "finishedMs", "cliPid", "browserPid", "profileSha256", "emptyProfile",
       "browserExited", "freshStorageSignal")) throw new Error("Missing visit receipt");
     const receipt = raw as VisitReceipt;
     const { startedMs, finishedMs, cliPid, browserPid, profileSha256, emptyProfile, browserExited, freshStorageSignal } = receipt;
+    const site = siteIndex(slot, count, mode);
+    const after = mode === "examples" ? finishes.get(site) ?? 0 : previousFinish;
     if (!Number.isSafeInteger(startedMs) || !Number.isSafeInteger(finishedMs) ||
-        startedMs - previousFinish < spacingMs[mode] || finishedMs < startedMs) {
+        startedMs < previousFinish || startedMs - after < spacingMs[mode] || finishedMs < startedMs) {
       throw new Error("Invalid visit timing or spacing");
     }
+    finishes.set(site, finishedMs);
     previousFinish = finishedMs;
     for (const pid of [cliPid, browserPid]) {
       if (failed && pid === null) continue;
@@ -93,7 +111,7 @@ function checkReceipts(mode: ExecutionMode) {
       profiles.add(profileSha256);
     }
     if (typeof emptyProfile !== "boolean" || typeof browserExited !== "boolean" ||
-        (mode === "pilot" ? freshStorageSignal !== null : typeof freshStorageSignal !== "boolean")) {
+        (mode !== "rehearsal" ? freshStorageSignal !== null : typeof freshStorageSignal !== "boolean")) {
       throw new Error("Invalid isolation record");
     }
     return receipt;
@@ -136,16 +154,16 @@ function contactedDomains(report: ScanReportV3) {
   return domains;
 }
 
-function measureNetwork(group: ScanReportV3[], firstSlot: number) {
+function measureNetwork(group: ScanReportV3[], slots: number[]) {
   const visits = group.map(({ leadArm: { summary } }, i) => ({
-    slot: firstSlot + i, totalRequests: summary.totalRequests,
+    slot: slots[i], totalRequests: summary.totalRequests,
     thirdPartyRequests: summary.thirdPartyRequests, thirdPartyDomains: summary.thirdPartyDomains
   }));
   const range = (key: "totalRequests" | "thirdPartyRequests" | "thirdPartyDomains") => {
     const values = visits.map(visit => visit[key]);
     return Math.max(...values) - Math.min(...values);
   };
-  const sets = group.map((report, i) => ({ slot: firstSlot + i, domains: contactedDomains(report) }));
+  const sets = group.map((report, i) => ({ slot: slots[i], domains: contactedDomains(report) }));
   const pairs = visitPairs(sets).map(([before, after]) => {
     const common = before.domains.intersection(after.domains).size;
     const added = after.domains.size - common, removed = before.domains.size - common;
@@ -174,7 +192,7 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
   const planned = targets.length * 3;
   const slots = new Map<number, Record<string, unknown>>();
   const receipts = new Map<number, VisitReceipt>();
-  const validate = mode && checkReceipts(mode);
+  const validate = mode && checkReceipts(mode, targets.length);
   const extra = mode ? ["receipt"] : [];
   let previous = 0;
   for (const entry of ledger.attempts) {
@@ -182,17 +200,17 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
         typeof entry.slot !== "number" || !Number.isSafeInteger(entry.slot) || entry.slot <= previous || entry.slot > planned) {
       throw new Error("Invalid, repeated or out-of-order attempt slot");
     }
-    if (validate) receipts.set(entry.slot, validate(entry.receipt, "failure" in entry));
+    if (validate) receipts.set(entry.slot, validate(entry.slot, entry.receipt, "failure" in entry));
     slots.set(entry.slot, entry);
     previous = entry.slot;
   }
 
   const seen = new Set<string>();
-  let lastScan = "";
+  const scanTimes = new Map<number, string>();
   const sites = targets.map((target, index) => {
     const group: ScanReportV3[] = [];
-    const attempts = [1, 2, 3].map(repeat => {
-      const slot = index * 3 + repeat;
+    const siteSlots = [0, 1, 2].map(i => mode === "examples" ? i * targets.length + index + 1 : index * 3 + i + 1);
+    const attempts = siteSlots.map(slot => {
       const entry = slots.get(slot);
       if (!entry) return { slot, status: "missing" };
       if ("failure" in entry) {
@@ -211,10 +229,10 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
       if (sha256(bytes) !== entry.sha256) throw new Error("Report digest mismatch");
       const report = parse(bytes, SERVER_STORED_REPORT_JSON_MAX_BYTES) as ScanReportV3;
       if (validateScanReportV3(report).length || report.reportId !== id ||
-          new Date(report.scannedAt).toISOString() !== report.scannedAt || report.scannedAt <= lastScan) {
+          new Date(report.scannedAt).toISOString() !== report.scannedAt) {
         throw new Error("Invalid or out-of-order report");
       }
-      lastScan = report.scannedAt;
+      scanTimes.set(slot, report.scannedAt);
       const receipt = receipts.get(slot);
       if (receipt) {
         const scanned = Date.parse(report.scannedAt);
@@ -235,11 +253,15 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
       checkBaseline(report, "cli");
       // checkBaseline verified the canonical domain against the final URL.
       // Distinct planned sites can all redirect to the same landing page.
-      if (mode === "pilot" && report.canonicalDomain !== partyKey(new URL(target).hostname)) {
+      if ((mode === "pilot" || mode === "examples") && report.canonicalDomain !== partyKey(new URL(target).hostname)) {
         return { slot, status: "off-site-destination" };
       }
       const c = report.leadArm.conditions;
-      if (mode && (c.device !== "desktop" || !c.scrollCheck || !c.activeInputProbe || !c.policyCheck)) {
+      const full = mode !== "examples";
+      if (mode === "examples" && (report.leadArm.keystrokes.fieldsTyped !== 0 || report.leadArm.policy ||
+          report.leadArm.phases.some(phase => (phase.name === "active-input" || phase.name === "policy-check") &&
+            phase.status === "completed"))) return { slot, status: "nonstandard-baseline" };
+      if (mode && (c.device !== "desktop" || !c.scrollCheck || c.activeInputProbe !== full || c.policyCheck !== full)) {
         return { slot, status: "nonstandard-baseline" };
       }
       group.push(report);
@@ -254,7 +276,7 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
     const comparable = families.filter(family => !reason &&
       attempts.every(row => !row.excluded?.some(item => item.family === family)) &&
       pairs.every(pair => pair.families[family].status === "comparable"));
-    const firstSlot = index * 3 + 1;
+    const firstSlot = siteSlots[0];
     const eligible = comparable.includes("network");
     const reasons = [...new Set([
       ...(reason ? [reason] : []),
@@ -262,9 +284,16 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
         ? row.excluded?.find(item => item.family === "network")?.missing ?? [] : [row.status]),
       ...pairs.flatMap(pair => pair.families.network.reasons)
     ])];
-    const network = { eligible, reasons, metrics: eligible ? measureNetwork(group, firstSlot) : null };
+    const network = { eligible, reasons, metrics: eligible ? measureNetwork(group, siteSlots) : null };
     return { firstSlot, attempts, reason, comparable, network };
   });
+  let lastScan = "";
+  for (const slot of slots.keys()) {
+    const time = scanTimes.get(slot);
+    if (!time) continue;
+    if (time <= lastScan) throw new Error("Invalid or out-of-order report");
+    lastScan = time;
+  }
   return {
     mode: mode ?? "offline",
     scope: "Self-recorded observations only. No proof of freshness, preregistration, independent visits or repeatability.",

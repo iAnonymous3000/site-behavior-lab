@@ -7,13 +7,13 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { partyKey } from "../../lib/domain-utils";
 import { SERVER_STORED_REPORT_JSON_MAX_BYTES, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES } from "../../lib/report-resource-limits";
 import { validateScanReportV3, type ScanReportV3 } from "../../lib/v3/schema";
 import { assertPublicHttpUrlShape } from "../../lib/url-safety";
-import { auditAttemptLedger, readPlan, readPlanTargets, spacingMs, type ExecutionMode, type VisitReceipt } from "./attempt-ledger";
-import { checkBaseline, parse, sha256, visitIdentity } from "../../lib/v3/measurement-coverage";
+import { auditAttemptLedger, readPlan, readPlanTargets, siteIndex, spacingMs, type ExecutionMode, type VisitReceipt } from "./attempt-ledger";
+import { auditV3Coverage, checkBaseline, parse, sha256, visitIdentity } from "../../lib/v3/measurement-coverage";
 
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
 const writeNew = (file: string, bytes: Buffer) => writeFileSync(file, bytes, { flag: "wx", mode: 0o600 });
@@ -44,11 +44,12 @@ async function fixtures() {
   };
 }
 
-async function visit(url: string, file: string, fixture?: Awaited<ReturnType<typeof fixtures>>) {
+async function visit(url: string, file: string, mode: ExecutionMode, fixture?: Awaited<ReturnType<typeof fixtures>>) {
   fixture?.reset();
   const startedMs = Date.now();
+  const childMode = fixture ? (mode === "examples" ? "examples-preflight" : "rehearsal") : mode;
   const task = promisify(execFile)(process.execPath, [
-    path.join(__dirname, "acquire.js"), fixture ? "rehearsal" : "pilot", url, file
+    path.join(__dirname, "acquire.js"), childMode, url, file
   ], { timeout: 210_000 });
   let result;
   try {
@@ -94,25 +95,48 @@ function checkPilotTargets(targets: string[]) {
   }
 }
 
+// Development only. The executable examples mode accepts no operator URL
+// list. Bind the entire current publication and its order before preflight.
+function publishedExamples() {
+  const targets: string[] = [];
+  const manifest = readFileSync("public/v3/manifest.json");
+  const coverage = auditV3Coverage(manifest, file => {
+    const bytes = readFileSync(path.join("public/v3", file));
+    const report = parse(bytes, SERVER_STORED_REPORT_JSON_MAX_BYTES) as ScanReportV3;
+    const url = new URL(report.targetUrl);
+    assertPublicHttpUrlShape(url);
+    if (partyKey(url.hostname) !== report.canonicalDomain) throw new Error("Off-site example manifest entry");
+    targets.push(report.targetUrl);
+    return bytes;
+  });
+  return { manifestSha256: coverage.manifestSha256, targets: readPlanTargets(targets, "examples") };
+}
+
 export async function runFieldwork(args: string[]) {
   const [action, input, planPathOrDigest, output] = args;
   if (action === "--audit" && args.length === 2) return audit(input);
-  const prepare = action === "--prepare" && args.length === 3;
+  const preparePilot = action === "--prepare" && args.length === 3;
+  const prepareExamples = action === "--prepare-examples" && args.length === 2;
   const pilot = action === "--permitted-pilot" && args.length === 4;
-  if (!prepare && !pilot && args.length && !(action === "--rehearse" && args.length === 2)) {
-    throw new Error("Usage: v3-fieldwork.mjs [--rehearse DIR | --audit DIR | --prepare TARGETS PLAN | --permitted-pilot PLAN SHA256 DIR]");
+  const repeat = action === "--repeat-examples" && args.length === 4;
+  if (!preparePilot && !prepareExamples && !pilot && !repeat && args.length &&
+      !(action === "--rehearse" && args.length === 2)) {
+    throw new Error("Usage: v3-fieldwork.mjs [--rehearse DIR | --audit DIR | --prepare TARGETS PLAN | --permitted-pilot PLAN SHA256 DIR | --prepare-examples PLAN | --repeat-examples PLAN SHA256 DIR]");
   }
-  const mode: ExecutionMode = prepare || pilot ? "pilot" : "rehearsal";
-  const supplied = pilot ? readFileSync(input) : null;
+  const mode: ExecutionMode = prepareExamples || repeat ? "examples" : preparePilot || pilot ? "pilot" : "rehearsal";
+  const supplied = pilot || repeat ? readFileSync(input) : null;
   if (supplied && sha256(supplied) !== planPathOrDigest) throw new Error("Frozen plan digest mismatch");
   const frozen = supplied && readPlan(supplied);
-  if (frozen && frozen.mode !== "pilot") throw new Error("Expected a pilot plan");
-  const pilotTargets = prepare
+  if (frozen && frozen.mode !== mode) throw new Error("Unexpected fieldwork plan mode");
+  const examples = mode === "examples" ? publishedExamples() : null;
+  if (examples && frozen && (examples.manifestSha256 !== frozen.manifestSha256 ||
+      !isDeepStrictEqual(examples.targets, frozen.targets))) throw new Error("Published example manifest mismatch");
+  const plannedTargets = preparePilot
     ? readPlanTargets(parse(readFileSync(input), STATIC_REPORT_MANIFEST_JSON_MAX_BYTES), "pilot")
-    : frozen?.targets;
-  if (pilotTargets) checkPilotTargets(pilotTargets);
+    : examples?.targets ?? frozen?.targets;
+  if (mode === "pilot" && plannedTargets) checkPilotTargets(plannedTargets);
   const git = (...argv: string[]) => execFileSync("git", argv, { encoding: "utf8" }).trim();
-  if (mode === "pilot" && git("status", "--porcelain")) throw new Error("Prepare and run the pilot from a clean commit");
+  if (mode !== "rehearsal" && git("status", "--porcelain")) throw new Error("Prepare and run fieldwork from a clean commit");
   const commit = (mode === "rehearsal" && process.env.SITE_BEHAVIOR_LAB_BUILD_COMMIT) || git("rev-parse", "HEAD");
   if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error("Expected a full source revision");
   process.env.SITE_BEHAVIOR_LAB_BUILD_COMMIT = commit;
@@ -121,25 +145,26 @@ export async function runFieldwork(args: string[]) {
   try {
     // Determine the CLI identity before locking the plan or contacting a target.
     // This separate local check is never used as one of the planned attempts.
-    const probe = await visit(fixture.targets[0], path.join(__dirname, "preflight.json"), fixture);
+    const probe = await visit(fixture.targets[0], path.join(__dirname, "preflight.json"), mode, fixture);
     if (!probe.report || !probe.receipt.emptyProfile || !probe.receipt.browserExited || !probe.receipt.freshStorageSignal) {
       throw new Error("Local CLI isolation check failed");
     }
     checkBaseline(probe.report, "cli");
     const identity = visitIdentity(probe.report);
     if (frozen && frozen.producerAndConditionsSha256 !== identity) throw new Error("CLI identity differs from the frozen plan");
-    const targets = pilotTargets ?? fixture.targets;
-    const bytes = supplied ?? json({ mode, minimumSpacingMs: spacingMs[mode], targets, producerAndConditionsSha256: identity });
+    const targets = plannedTargets ?? fixture.targets;
+    const bytes = supplied ?? json({ mode, minimumSpacingMs: spacingMs[mode], targets,
+      ...(examples && { manifestSha256: examples.manifestSha256 }), producerAndConditionsSha256: identity });
     const plan = frozen ?? readPlan(bytes);
     const planSha256 = sha256(bytes);
-    if (prepare) {
-      writeNew(planPathOrDigest, bytes);
+    if (preparePilot || prepareExamples) {
+      writeNew(prepareExamples ? input : planPathOrDigest, bytes);
       console.log(JSON.stringify({ planSha256, conditions: probe.report.leadArm.conditions, provenance: probe.report.provenance }));
       return;
     }
 
-    if (pilot) fixture.close();
-    const requested = pilot ? output : input;
+    if (mode !== "rehearsal") fixture.close();
+    const requested = mode === "rehearsal" ? input : output;
     const directory = requested ? path.resolve(requested) : mkdtempSync(path.join(tmpdir(), "sbl-rehearsal-"));
     if (requested) mkdirSync(directory, { mode: 0o700 });
     mkdirSync(path.join(directory, "reports"));
@@ -152,23 +177,35 @@ export async function runFieldwork(args: string[]) {
     };
     persist();
     console.error(`${mode}: ${directory}`);
-    for (const url of plan.targets) {
-      for (let i = 0; i < 3; i++) {
-        const slot = attempts.length + 1;
-        if (slot > 1) await sleep(spacingMs[mode] + 1);
-        const file = path.join(__dirname, "slot-" + slot + ".json");
-        const result = await visit(url, file, mode === "rehearsal" ? fixture : undefined);
-        const { receipt, report } = result;
-        if (report) {
-          const reportId = report.reportId;
-          writeNew(path.join(directory, "reports", reportId + ".json"), result.bytes);
-          attempts.push({ slot, receipt, reportId, sha256: sha256(result.bytes) });
-        } else {
-          attempts.push({ slot, receipt, failure: result.failure });
-        }
-        persist();
-        console.error(`Recorded slot ${slot} of ${plan.targets.length * 3}`);
+    const finished = new Map<number, number>();
+    const stopped = new Set<number>();
+    for (let slot = 1; slot <= plan.targets.length * 3; slot++) {
+      const index = siteIndex(slot, plan.targets.length, mode);
+      if (stopped.has(index)) {
+        console.error(`Leaving slot ${slot} missing after an earlier refusal`);
+        continue;
       }
+      const key = mode === "examples" ? index : 0;
+      const earliest = (finished.get(key) ?? 0) + spacingMs[mode];
+      while (Date.now() < earliest) await sleep(earliest - Date.now() + 1);
+      const file = path.join(__dirname, "slot-" + slot + ".json");
+      const result = await visit(plan.targets[index], file, mode, mode === "rehearsal" ? fixture : undefined);
+      const { receipt, report } = result;
+      finished.set(key, receipt.finishedMs);
+      if (report) {
+        // Respect a refusal. Leave later slots missing, without retries
+        // or counting an unattempted visit as another observed refusal.
+        const { httpStatus, loadOutcome } = report.leadArm;
+        if (mode === "examples" && ([401, 403, 429, 451].includes(httpStatus ?? 0) ||
+            loadOutcome === "bot-wall" || loadOutcome === "consent-wall")) stopped.add(index);
+        const reportId = report.reportId;
+        writeNew(path.join(directory, "reports", reportId + ".json"), result.bytes);
+        attempts.push({ slot, receipt, reportId, sha256: sha256(result.bytes) });
+      } else {
+        attempts.push({ slot, receipt, failure: result.failure });
+      }
+      persist();
+      console.error(`Recorded slot ${slot} of ${plan.targets.length * 3}`);
     }
     audit(directory);
   } finally {

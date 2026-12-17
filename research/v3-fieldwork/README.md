@@ -1,6 +1,6 @@
 # Planning a v3 measurement study
 
-**No field study has been registered or collected here.** The coverage check
+**The proposed ten-site pilot has not been run.** The coverage check
 reads the local v3 examples. The [runner](run.ts) rehearses three visits
 per site on loopback by default. The [pilot proposal](PILOT.md)
 describes how to test repeatability and detector validation separately. The earlier
@@ -105,6 +105,52 @@ plan, checks timing and isolation, and reports exclusions per site and
 probe. A run exits unsuccessfully if any site's network triplet is
 ineligible. A successful run makes no claim about accuracy or stability.
 
+## December 17, 2026 development sample
+
+This is a separate, descriptive network check on previously published
+sites. The full [ten-site protocol](PILOT.md) still requires a separate
+permitted sample. The older A/A release study uses another instrument.
+
+**Plan fixed before collection.** Use every homepage in the December 17
+manifest (SHA-256 `941317ca8f00f3b7e59e81ce13a278e52dfcf441619a9c487c44e55f412df810`).
+The 27 sites already passed the publication selection process. Keep them
+as development cases, excluded from independent evaluation. Plan three
+rounds in manifest order, one browser at a time. Site 1 has slots 1, 28
+and 55. Wait at least five minutes after a visit finishes before that
+site's next visit. Stop at 81 slots. Keep failed or missing attempts. After
+an HTTP 401, 403, 429 or 451, a bot wall or a consent wall, leave later
+slots for that site missing. Never substitute another site or retry.
+
+Use a clean source commit, the pinned Node and npm versions and Playwright
+Chromium from the lockfile, on one local Mac with unchanged network settings.
+Each visit has a fresh process and profile. Keep the scanner's default
+limits, desktop profile, en-US locale, America/New_York browser time zone,
+passive and scroll waits (2,200 and 1,200 ms), public proxy, Shields and GPC
+off, observe-only consent, no synthetic inputs and no policy retrieval.
+A loopback preflight binds the producer and settings. It never counts as a
+field visit. Store the plan digest before any public visit.
+
+```sh
+work=$(mktemp -d)
+npm run --silent test:v3:fieldwork -- --prepare-examples "$work/plan.json" > "$work/identity.json"
+digest=$(node -p 'require(process.argv[1]).planSha256' "$work/identity.json")
+npm run --silent test:v3:fieldwork -- --repeat-examples "$work/plan.json" "$digest" "$work/run"
+npm run --silent test:v3:fieldwork -- --audit "$work/run"
+```
+
+Use one site as the unit. Require all three visits to pass the receipt,
+identity, destination and network checks, and all three network pairs
+to qualify. Retain the denominator of 27 even if the command exits 1 for
+excluded sites. Report exact agreement separately for request counts
+(range zero) and recorded third-party domain sets (minimum Jaccard 1).
+Show sites with three empty sets separately. Do not treat a recorded request
+as confirmation of delivery. Variation can arise from the site, browser,
+network or scanner. There is no pass threshold or general accuracy claim.
+
+Keep individual reports and process receipts private. Publish only the
+planned domains, slot outcomes, network counts, pair statistics and hashes.
+Keep the frozen plan and private run outside the checkout for the audit.
+
 ## Run a permitted pilot
 
 Only use this mode for the [proposed pilot](PILOT.md) after the operator
@@ -157,9 +203,10 @@ For a hand-supplied rehearsal, fix the exact bytes of both plan fields in a JSON
 object. `targets` lists one canonical HTTPS homepage per site, in order.
 `producerAndConditionsSha256` hashes the canonical JSON array
 `[provenance, leadArm.conditions]` expected from the CLI. Keep the original
-plan independently. Each target owns three consecutive slots starting at 1.
+plan independently. Each target owns three consecutive slots starting at 1 in this offline format.
 
-The executable runner adds `mode` and `minimumSpacingMs` to the plan and a
+The executable runner adds `mode` and `minimumSpacingMs` to the plan (also
+`manifestSha256` for published examples) and a
 `receipt` to each attempt. The original offline format remains readable.
 
 The ledger has two fields. `planSha256` hashes the entire original plan

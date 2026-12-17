@@ -9,9 +9,10 @@ import { sha256 } from "../../lib/v3/measurement-coverage";
 
 async function acquire() {
   const [mode, url, destination] = process.argv.slice(2);
-  const local = mode === "rehearsal";
+  const examples = mode === "examples" || mode === "examples-preflight";
+  const local = mode === "rehearsal" || mode === "examples-preflight";
   if (local ? !/^http:\/\/(north|south)\.localhost:\d+\/$/.test(url)
-    : mode !== "pilot" || !url.startsWith("https://")) throw new Error("Unexpected visit");
+    : (mode !== "pilot" && !examples) || !url.startsWith("https://")) throw new Error("Unexpected visit");
 
   const observation = {
     browserPid: null as number | null, profileSha256: null as string | null,
@@ -33,7 +34,9 @@ async function acquire() {
   });
 
   const result = await runSblCli(["scan", url, "--format", "json", "--output", destination], {
-    scanImpl: (request) => scanSiteV3(request, {
+    scanImpl: (request) => scanSiteV3(examples ? {
+      ...request, activeInputProbe: false, policyCheck: false, consentMode: "observe", comparisons: []
+    } : request, {
       disableBrowserRetry: true,
       ...(local ? {
         allowLoopbackFixture: true,
