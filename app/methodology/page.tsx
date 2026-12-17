@@ -369,6 +369,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             From <code>sbl-v3.11.0</code>, the scanner reads Mixpanel form fields in any order.
             If a recognized message could not be decoded, the scanner can still report contact
             fields it found, but it cannot rule out others or establish that a field is new.
+            From <code>sbl-v3.12.0</code>, a list of blank or missing values does not count as
+            contact data. The scanner also checks populated identifiers in Adobe identity maps
+            and contact fields in Mixpanel and PostHog profile updates.
           </li>
           <li>
             <strong>CNAME cloaking.</strong> The scanner checks first-party subdomains, including those
@@ -399,6 +402,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             complete at the inspection limit, and an unreadable body sent to a possible tracking
             alias whose DNS lookup did not finish successfully. Earlier reports could show a
             complete typing test in these cases.
+            From <code>sbl-v3.12.0</code>, the scanner checks individual query and form values
+            for Base64 messages containing the test value. The same capture limits apply.
             If a server refuses the browser&apos;s permission check (CORS preflight), the scanner
             still checks the URL of that request but excludes the body the browser never sent. If Chromium
             reports a request containing the test value and the scanner cannot confirm that it went out, the

@@ -16,6 +16,71 @@ const recipient: KeystrokePayloadCandidateV3 = {
 };
 const gap = { status: "partial", reason: "payload-inspection-incomplete" };
 
+function parameterEnvelope(format: "base64" | "base64url", value = frame.canary) {
+  return Buffer.from(JSON.stringify({ email: value + "@example.invalid", meta: "???~~~" })).toString(format);
+}
+
+test("complete query and form envelopes prove exact canary bytes without storing values or duplicating sends", () => {
+  for (const format of ["base64", "base64url"] as const) {
+    const encoded = parameterEnvelope(format);
+    const escaped = encodeURIComponent(encoded).replace(/[a-z]/g, c => "%" + c.charCodeAt(0).toString(16));
+    const pairs = `empty=&data=${escaped}&data=${encodeURIComponent(encoded)}`;
+    const url = recipient.url + "?" + pairs;
+    for (const [candidate, transport] of [
+      [{ ...recipient, url }, "http-url"],
+      [{ ...recipient, body: pairs }, "http-body"],
+      [{ ...recipient, body: gzipSync(pairs), contentEncoding: "gzip" }, "http-body-gzip"],
+      [{ ...recipient, body: pairs, resourceType: "ping" }, "beacon"]
+    ] as const) {
+      const leaks = detectTypedTransmissionsV3([frame], [candidate], {
+        cloakTargetByHost: new Map(), unresolvedHosts: new Set()
+      }, makeSyntheticReportV3().leadArm.probes);
+      assert.deepEqual(leaks.map(l => [l.transport, l.encoding, l.additionalMatches]), [[transport, format, undefined]]);
+      assert.ok(!JSON.stringify(leaks).includes(encoded));
+    }
+    const both = { ...recipient, url, body: pairs };
+    assert.deepEqual(inspect([both]).recipients, [recipient.domain]);
+    assert.deepEqual(inspect([both, { ...both }]).recipients, [recipient.domain, recipient.domain]);
+  }
+});
+
+test("parameter inspection rejects malformed, nested and unrelated data and keeps delivery checks", () => {
+  const encoded = parameterEnvelope("base64");
+  const query = (value: string) => ({ ...recipient, url: recipient.url + "?data=" + value });
+  const direct = Buffer.from(frame.canary + "@example.invalid").toString("base64");
+  assert.equal(inspect([query(encodeURIComponent(direct))]).gate, "policy-violation");
+  for (const ignored of [
+    encodeURIComponent(encoded) + "!", encodeURIComponent(encoded) + "=", encodeURIComponent(encoded) + "%",
+    encodeURIComponent(parameterEnvelope("base64", frame.canary.slice(0, -1))),
+    Buffer.from(encoded).toString("base64"), encodeURIComponent(encodeURIComponent(encoded)),
+    "X" + direct, direct + "!", direct + "=", "prefix%26data%3D" + direct
+  ]) {
+    assert.equal(inspect([query(ignored), { ...recipient, body: "data=" + ignored }]).gate, "pass");
+  }
+  const valid = query(encodeURIComponent(encoded));
+  assert.equal(inspect([{ ...valid, dispatchUnconfirmed: true }]).coverage.reason, "typing-dispatch-unconfirmed");
+  assert.equal(inspect([{ ...valid, thirdParty: false }]).gate, "pass");
+  assert.equal(inspect([{ ...valid, thirdParty: false }], new Set([recipient.domain])).coverage.reason,
+    "typing-cname-unresolved");
+  assert.equal(inspect([{ ...recipient, url: "https://clients1.google.com/complete/search?q=" + direct }]).gate, "pass");
+  assert.equal(inspect([{ ...recipient, url: recipient.url + "#?data=" + direct }]).gate, "pass");
+  assert.equal(inspect([{ ...recipient, body: "data=" + encodeURIComponent(encoded), contentType: "application/json" }]).gate, "pass");
+});
+
+test("a clipped final parameter is inconclusive while an earlier complete parameter remains visible", () => {
+  const encoded = parameterEnvelope("base64url");
+  for (const [prefix, limit] of [["x=", MAX_TRANSIENT_BODY_CHARS], [recipient.url + "?x=", MAX_INSPECTED_CHARS]] as const) {
+    const candidate = (message: string) => prefix === "x=" ? { ...recipient, body: message } : { ...recipient, url: message };
+    const capped = prefix + ".".repeat(limit - prefix.length - encoded.length - 6) + "&data=" + encoded;
+    assert.deepEqual(inspect([candidate(capped)]), { coverage: gap, recipients: [], gate: "insufficient-evidence" });
+    const complete = prefix + encoded + "&pad=" + ".".repeat(limit);
+    assert.deepEqual(inspect([candidate(complete)]).recipients, [recipient.domain]);
+  }
+  const incomplete = { ...recipient, body: "data=" + encoded, incompleteBody: true };
+  assert.equal(inspect([incomplete]).gate, "insufficient-evidence");
+  assert.equal(inspect([{ ...incomplete, url: recipient.url + "?data=" + encoded }]).gate, "policy-violation");
+});
+
 function inspect(candidates: KeystrokePayloadCandidateV3[], unresolvedHosts = new Set<string>()) {
   const report = makeSyntheticReportV3();
   const arm = report.leadArm;

@@ -208,6 +208,11 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
       if (visitIdentity(report) !== plan.producerAndConditionsSha256) return { slot, status: "producer-or-conditions-changed" };
       if (report.comparisonArms.length || report.comparisons.length) return { slot, status: "multiple-arms" };
       checkBaseline(report, "cli");
+      // checkBaseline verified the canonical domain against the final URL.
+      // Distinct planned sites can all redirect to the same landing page.
+      if (mode === "pilot" && report.canonicalDomain !== partyKey(new URL(target).hostname)) {
+        return { slot, status: "off-site-destination" };
+      }
       const c = report.leadArm.conditions;
       if (mode && (c.device !== "desktop" || !c.scrollCheck || !c.activeInputProbe || !c.policyCheck)) {
         return { slot, status: "nonstandard-baseline" };

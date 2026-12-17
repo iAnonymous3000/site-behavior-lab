@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { renderTsxComponent } from "./v3-test-render";
 import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { formatIndexedCountV3 } from "./v3/count-format";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
-import type { ProbeCoverageV3, ScanReportV3 } from "./v3/schema";
+import type { IndexedReportRowV3, ProbeCoverageV3, ScanReportV3 } from "./v3/schema";
 import { reportBlobKeyV3 } from "./v3/storage/blob-store";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
@@ -111,4 +111,53 @@ test("a skipped check stays unmeasured during a timeout and a failed visit never
   assert.equal(failed.card, "Not measured");
   assert.equal(failed.printed, "Not measured");
   assert.equal(failed.summary, "| Tracking / total requests | Not measured |");
+});
+
+test("corpus badges qualify partial and unknown coverage without inferring fingerprint coverage from the network", () => {
+  const row = makeIndexedRowV3({
+    cnameCloaksCount: 1, cnameProbeStatus: "complete",
+    keystrokeLeaksCount: 2, keystrokeProbeStatus: "complete",
+    fingerprintKindsCount: 3
+  });
+  const badges = (changes: Partial<IndexedReportRowV3> = {}) => renderTsxComponent(
+    "app/_components/v3/CorpusSignalsV3.tsx", "CorpusSignalsV3", { row: { ...row, ...changes }, marginTop: 0 }
+  );
+  assert.match(badges(), />1 CNAME</);
+  assert.match(badges(), />2 typing test transmissions</);
+  for (const changes of [
+    {}, { networkProbeStatus: "partial" }, { networkProbeStatus: undefined }, { loadOutcome: "timeout" }
+  ] as const) {
+    assert.match(badges(changes), />3 elevated FP signals observed</);
+    if (Object.keys(changes).length) {
+      assert.match(badges(changes), />at least 1 CNAME</);
+      assert.match(badges(changes), />at least 2 typing test transmissions</);
+    }
+  }
+  for (const status of ["partial", undefined] as const) {
+    assert.match(badges({ cnameProbeStatus: status }), />at least 1 CNAME</);
+    assert.match(badges({ keystrokeProbeStatus: status }), />at least 2 typing test transmissions</);
+  }
+  for (const status of ["unavailable", "skipped"] as const) {
+    assert.doesNotMatch(badges({ cnameProbeStatus: status }), /CNAME/);
+    assert.doesNotMatch(badges({ keystrokeProbeStatus: status }), /typing test/);
+    assert.doesNotMatch(badges({ networkProbeStatus: status }), /typing test|CNAME/);
+    assert.match(badges({ networkProbeStatus: status }), /3 elevated FP signals observed/);
+  }
+  assert.equal(badges({ derivedCountsVersion: undefined }), "");
+  assert.equal(badges({ loadOutcome: "bot-wall" }), "");
+  assert.doesNotMatch(badges({ typingCountsVersion: undefined }), /typing test/);
+});
+
+test("the index preserves omissions and coverage reasons for CNAME and typing checks", async t => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  t.after(close);
+  const report = makeSyntheticReportV3();
+  const { probes } = report.leadArm;
+  probes.cname = { status: "complete", omittedCount: 1 };
+  probes.keystrokes = { status: "complete", reason: "input-frame-unchecked" };
+  await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
+  const row = await store.getReportMeta(report.reportId);
+  assert.equal(row?.cnameProbeStatus, "partial");
+  assert.equal(row?.keystrokeProbeStatus, "partial");
+  assert.equal(row?.networkProbeStatus, "complete");
 });

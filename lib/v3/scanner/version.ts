@@ -1,3 +1,3 @@
-// The scanner now checks WebSocket-only aliases and accounts for incomplete
-// beacon decoding. Earlier measurements cannot establish a site change.
-export const SCANNER_V3_VERSION = "sbl-v3.11.0";
+// Parameter decoding and analytics contact classification changed together.
+// Do not attribute differences across these rules to the measured site.
+export const SCANNER_V3_VERSION = "sbl-v3.12.0";

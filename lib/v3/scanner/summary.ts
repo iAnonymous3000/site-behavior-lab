@@ -34,6 +34,7 @@ import { armCountDisplayV3, countProbeStatusV3, resolveBeaconCoverageV3 } from "
 import { checkedConsentSignalsV3 } from "../probes/consent-probe";
 import {
   beaconDisplayNamesV3,
+  beaconEvidenceIssueV3,
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   formatLoadOutcomeV3,
@@ -580,7 +581,8 @@ export function buildReportHighlightsV3(
   }
 
   if (leadArm.probes.beacons.status !== "unavailable" && leadArm.probes.beacons.status !== "skipped") {
-    const piiBeacons = leadArm.beacons.filter(
+    const supported = leadArm.beacons.filter(b => !beaconEvidenceIssueV3(b));
+    const piiBeacons = supported.filter(
       (b) => getContactIdentifierCategoriesV3(b.identifierCategories).length > 0
     );
     if (piiBeacons.length > 0) {
@@ -596,7 +598,7 @@ export function buildReportHighlightsV3(
       });
     }
 
-    const sgtmBeacons = leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b));
+    const sgtmBeacons = supported.filter(isServerSideTaggingBeaconV3);
     if (sgtmBeacons.length > 0) {
       highlights.push(historicalJson ? {
         id: "server-side-tagging",

@@ -43,6 +43,7 @@ import { GA4_STANDARD_EVENT_NAMES } from "../../analytics-event-vocabulary";
 import { scrollDepthPercent } from "../../analytics-events";
 import {
   beaconDisplayNamesV3,
+  IDENTIFIER_CATEGORIES_V3 as FIELD_ORDER,
   type BeaconEventSummaryV3,
   type GoogleConsentModeSignalV3,
   type IdentifierCategoryV3,
@@ -127,35 +128,42 @@ const REDDIT_EVENTS = buildEventVocabulary([
   "Custom"
 ]);
 
-const IDENTIFIER_KEY_MAP: Readonly<Record<string, IdentifierCategoryV3>> = {
-  em: "email",
+type IdentifierKeys = Readonly<Record<string, IdentifierCategoryV3>>;
+
+const PROFILE_KEYS: IdentifierKeys = {
   email: "email",
   user_email: "email",
   hashed_email: "email",
-  u_em: "email",
-  ph: "phone",
   phone: "phone",
   phone_number: "phone",
-  u_pn: "phone",
-  fn: "name",
-  ln: "name",
   first_name: "name",
   last_name: "name",
   street_address: "address",
   address: "address"
 };
 
-export { CONTACT_IDENTIFIER_CATEGORIES, getContactIdentifierCategoriesV3 } from "../schema";
+const IDENTIFIER_KEY_MAP: IdentifierKeys = {
+  ...PROFILE_KEYS,
+  em: "email",
+  u_em: "email",
+  ph: "phone",
+  u_pn: "phone",
+  fn: "name",
+  ln: "name"
+};
 
-const FIELD_ORDER: readonly IdentifierCategoryV3[] = [
-  "email",
-  "phone",
-  "name",
-  "address",
-  "date_of_birth",
-  "gender",
-  "external_id"
-];
+// Reserved Mixpanel profile properties have meaning only in a profile write.
+const MIXPANEL_PROFILE_KEYS: IdentifierKeys = {
+  ...PROFILE_KEYS,
+  $email: "email",
+  $phone: "phone",
+  $name: "name",
+  $first_name: "name",
+  $last_name: "name"
+};
+const MIXPANEL_SET_KEYS: IdentifierKeys = { ...IDENTIFIER_KEY_MAP, ...MIXPANEL_PROFILE_KEYS };
+
+export { CONTACT_IDENTIFIER_CATEGORIES, getContactIdentifierCategoriesV3 } from "../schema";
 
 /**
  * Parse Google Consent Mode `gcs` (e.g. `G111`, `G100`, `G101`, `G110`) and
@@ -755,7 +763,7 @@ function decodeAdobeWebSdk(
           else if (eventType.includes("linkClicks")) events.push("link_click");
           else if (eventType.includes("purchases")) events.push("purchase");
           else if (eventType) events.push(CUSTOM_EVENT_LABEL);
-          extractIdentifiersFromObject(rec.identityMap, ids);
+          extractAdobeIdentities(rec.identityMap, ids);
         }
       }
     }
@@ -967,6 +975,7 @@ function decodeMixpanel(
     } catch {}
   }
   const items = Array.isArray(json) ? json : json && typeof json === "object" ? [json] : [];
+  const profileUpdate = matchesEndpoint(pathLower, "/engage");
   for (const item of items) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
     const rec = item as Record<string, unknown>;
@@ -974,7 +983,8 @@ function decodeMixpanel(
     if (name === "$mp_web_page_view" || name === "Page View") events.push("page_view");
     else if (name) events.push(CUSTOM_EVENT_LABEL);
     extractIdentifiersFromObject(rec.properties, ids);
-    extractIdentifiersFromObject(rec.$set, ids);
+    extractIdentifiersFromObject(rec.$set, ids, profileUpdate ? MIXPANEL_SET_KEYS : IDENTIFIER_KEY_MAP);
+    if (profileUpdate) extractIdentifiersFromObject(rec.$set_once, ids, MIXPANEL_PROFILE_KEYS);
   }
   if (events.length === 0) events.push(pathLower.startsWith("/engage") ? "identify" : CUSTOM_EVENT_LABEL);
   return {
@@ -1001,6 +1011,7 @@ function decodePostHog(
   const events: string[] = [];
   const ids = new Set<IdentifierCategoryV3>();
   const json = safeParseJson(postData);
+  const eventEndpoint = ["/e", "/capture", "/batch"].some(path => matchesEndpoint(pathLower, path));
   const items = Array.isArray(json)
     ? json
     : json && typeof json === "object" && Array.isArray((json as Record<string, unknown>).batch)
@@ -1019,6 +1030,11 @@ function decodePostHog(
     else if (name === "$snapshot") events.push("session_replay");
     else if (name) events.push(CUSTOM_EVENT_LABEL);
     extractIdentifiersFromObject(rec.properties, ids);
+    if (eventEndpoint && rec.properties && typeof rec.properties === "object" && !Array.isArray(rec.properties)) {
+      const properties = rec.properties as Record<string, unknown>;
+      extractIdentifiersFromObject(properties.$set, ids, PROFILE_KEYS);
+      extractIdentifiersFromObject(properties.$set_once, ids, PROFILE_KEYS);
+    }
   }
   if (events.length === 0) events.push(pathLower.startsWith("/s/") ? "session_replay" : "capture");
   return {
@@ -1085,9 +1101,9 @@ function matchesEndpoint(path: string, endpoint: string): boolean {
   return path === endpoint || path === `${endpoint}/`;
 }
 
-function lookupIdentifierKey(key: string): IdentifierCategoryV3 | undefined {
+function lookupIdentifierKey(key: string, keys: IdentifierKeys = IDENTIFIER_KEY_MAP): IdentifierCategoryV3 | undefined {
   const lower = key.trim().toLowerCase();
-  return Object.hasOwn(IDENTIFIER_KEY_MAP, lower) ? IDENTIFIER_KEY_MAP[lower] : undefined;
+  return Object.hasOwn(keys, lower) ? keys[lower] : undefined;
 }
 
 function extractIdentifiersFromParams(params: URLSearchParams): IdentifierCategoryV3[] {
@@ -1100,15 +1116,27 @@ function extractIdentifiersFromParams(params: URLSearchParams): IdentifierCatego
   return [...ids];
 }
 
-function extractIdentifiersFromObject(obj: unknown, out: Set<IdentifierCategoryV3>): void {
+function populatedString(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function extractIdentifiersFromObject(obj: unknown, out: Set<IdentifierCategoryV3>, keys?: IdentifierKeys): void {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return;
   for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
+    const mapped = lookupIdentifierKey(key, keys);
+    if (mapped && (populatedString(value) || (Array.isArray(value) && value.some(populatedString)))) {
+      out.add(mapped);
+    }
+  }
+}
+
+/** A namespace entry can contain only metadata, such as authenticatedState. */
+function extractAdobeIdentities(map: unknown, out: Set<IdentifierCategoryV3>): void {
+  if (!map || typeof map !== "object" || Array.isArray(map)) return;
+  for (const [key, entries] of Object.entries(map as Record<string, unknown>)) {
     const mapped = lookupIdentifierKey(key);
-    if (!mapped) continue;
-    if (
-      (typeof value === "string" && value.trim().length > 0) ||
-      (Array.isArray(value) && value.length > 0)
-    ) {
+    if (!mapped || !Array.isArray(entries)) continue;
+    if (entries.some(entry => entry && typeof entry === "object" && populatedString(entry.id))) {
       out.add(mapped);
     }
   }

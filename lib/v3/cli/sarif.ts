@@ -271,6 +271,8 @@ function applyPolicy(
           if (arm.loadOutcome !== "ok" || hasIncompleteScrollV3(arm) || hasUnverifiedDocumentV3(arm)) return true;
           if (rule === "keystrokes" && result.properties?.keystrokesProbe) return true;
           if (rule === "beacon-pii" && result.properties?.beaconsProbe) return true;
+          if (rule === "sgtm" && result.properties?.beaconsProbe &&
+              arm.probes.beacons.reason === "beacon-evidence-invalid") return true;
           if (isCompleteProbeV3(arm.probes.network)) return false;
           if (rule === "keystrokes") return isCompleteProbeV3(arm.probes.keystrokes);
           if (rule === "cname") return isCompleteProbeV3(arm.probes.cname);
@@ -398,7 +400,8 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
   const incompleteScroll = arm.loadOutcome === "ok" && hasIncompleteScrollV3(arm);
   const unverifiedDocument = hasUnverifiedDocumentV3(arm);
   const typingGap = typingTransmissionGap(arm);
-  const beaconGap = arm.probes.beacons.reason === "beacon-decoding-incomplete";
+  const beaconGap = arm.probes.beacons.reason === "beacon-decoding-incomplete" ||
+    arm.probes.beacons.reason === "beacon-evidence-invalid";
   const network = arm.probes.network;
   if (arm.loadOutcome !== "ok" || !isCompleteProbeV3(network) || incompleteScroll || unverifiedDocument || typingGap || beaconGap) {
     const gaps = [];

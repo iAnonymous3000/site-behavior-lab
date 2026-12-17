@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { partyKey } from "./domain-utils";
 import { makeCompleteProbesV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { evaluatePolicyGatesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
@@ -23,10 +24,11 @@ const form = (params: Record<string, string>): BeaconInputV3 => ({
 const unreadable = form({ data: "unreadable" });
 const observed = form({ data, verbose: "1" });
 
-function visit(beacons: BeaconEventSummaryV3[], probe: ProbeCoverageV3 = { status: "complete" }) {
+function visit(beacons: BeaconEventSummaryV3[], probe: ProbeCoverageV3 = { status: "complete" }, url = mixpanel.url) {
   const [document, request] = makeSyntheticArmV3().network;
+  const domain = new URL(url).hostname;
   const requests = Array.from({ length: beacons[0].requests }, (_, i) => ({
-    ...request, id: i + 2, url: mixpanel.url, domain: "api.mixpanel.com", registrableDomain: "mixpanel.com", entity: null
+    ...request, id: i + 2, url, domain, registrableDomain: partyKey(domain), entity: null
   }));
   const arm = makeSyntheticArmV3({
     network: [document, ...requests], beacons, probes: makeCompleteProbesV3({ beacons: probe }),
@@ -119,4 +121,84 @@ test("an incomplete saved beacon cannot supply the negative side of a new contac
   assert.equal(JSON.stringify(saved), bytes);
   const clean = visit(summarizeBeaconEventsV3([form({ data: JSON.stringify({ event: "Page View" }) })]));
   assert.deepEqual(diffScanReportsV3(clean, current).regressions.map(r => r.kind), ["new-beacon-identifiers"]);
+});
+
+function checkContacts(url: string, body: unknown, expected: string[]) {
+  const input: BeaconInputV3 = {
+    url, method: "POST", phase: "passive-load", thirdParty: true, contentType: "application/json",
+    postData: JSON.stringify(body)
+  };
+  const rows = summarizeBeaconEventsV3([input]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].complete, true);
+  assert.deepEqual(rows[0].identifierCategories, expected);
+  const report = visit(rows, coverage(rows).beacons, url);
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+  const policy = evaluatePolicyGatesV3(report, null, ["beacon-pii"]);
+  assert.equal(policy.decisions[0].kind, expected.length ? "policy-violation" : "pass");
+  const sarif = reportToSarifV3(report, null, undefined, policy);
+  assert.deepEqual(sarif.runs[0].results.map(r => r.ruleId), expected.length ? ["SBL-BEACON-PII"] : []);
+  const serialized = JSON.stringify({ report, policy, sarif });
+  for (const value of [email, "fixture-phone", "fixture-name"]) assert.equal(serialized.includes(value), false);
+  return report;
+}
+
+function contactChanges(before: ReturnType<typeof visit>, after: ReturnType<typeof visit>) {
+  const diff = diffScanReportsV3(before, {
+    ...after, reportId: "20261127-11112222333344445555666677778888", scannedAt: "2026-11-27T12:00:00.000Z"
+  });
+  assert.equal(diff.comparability.families.beacons.status, "comparable");
+  return diff.regressions.map(r => r.kind);
+}
+
+test("a contact array requires a populated value before it can trigger a finding or regression", () => {
+  const pixel = (value: unknown, expected: string[]) => checkContacts(
+    "https://analytics.tiktok.com/api/v2/pixel", { event: "PageView", user: { email: value } }, expected
+  );
+  const empty = pixel([], []);
+  const blank = pixel(["", "  ", null], []);
+  const populated = pixel([null, "", email], ["email"]);
+  assert.deepEqual(contactChanges(empty, blank), []);
+  assert.deepEqual(contactChanges(blank, populated), ["new-beacon-identifiers"]);
+  checkContacts("https://api.segment.io/v1/i", {
+    type: "identify", traits: { email: [null], phone: [{}], first_name: [{ id: "metadata" }], address: [false, []] }
+  }, []);
+});
+
+test("Adobe identity maps require a populated ID, even when an entry has other metadata", () => {
+  const adobe = (entries: unknown[], expected: string[]) => checkContacts("https://edge.adobedc.net/ee/v1/interact", {
+    events: [{ xdm: { eventType: "web.webpagedetails.pageViews", identityMap: { email: entries } } }]
+  }, expected);
+  const blank = adobe([null, {}, { id: null }, { id: " ", authenticatedState: "ambiguous" }], []);
+  adobe([{ metadata: { id: email } }, { authenticatedState: "authenticated" }], []);
+  assert.deepEqual(contactChanges(adobe([], []), blank), []);
+  assert.deepEqual(contactChanges(blank, adobe([{ id: "" }, { id: email }], ["email"])), ["new-beacon-identifiers"]);
+});
+
+test("Mixpanel contact keys on profile updates agree with direct email fields without scanning unrelated data", () => {
+  const url = "https://api.mixpanel.com/engage/";
+  const profile = { $token: "sample", $distinct_id: "demo" };
+  const reserved = checkContacts(url, { ...profile, $set: { $email: email } }, ["email"]);
+  const direct = checkContacts(url, { ...profile, $set: { email } }, ["email"]);
+  assert.deepEqual(contactChanges(reserved, direct), []);
+  checkContacts(url, [{ ...profile, $set_once: { $email: email, $phone: "fixture-phone", $first_name: "fixture-name" } }],
+    ["email", "phone", "name"]);
+  checkContacts(url, { ...profile, $set: { $name: "fixture-name" } }, ["name"]);
+  checkContacts(url, { ...profile, $set: { $last_name: "fixture-name" } }, ["name"]);
+  checkContacts(url, { ...profile, $set: { $email: " ", $phone: [null] }, $unset: ["$email"], metadata: { $email: email } }, []);
+  checkContacts(mixpanel.url, { event: "Page View", properties: { $name: "fixture-name" }, $set: { $email: email } }, []);
+});
+
+test("PostHog profile writes in individual and batched messages agree with direct contact fields", () => {
+  const url = "https://us.i.posthog.com/capture/";
+  const event = { api_key: "phc_example", event: "$identify" };
+  const nested = checkContacts(url, { ...event, properties: { $set: { email } } }, ["email"]);
+  const direct = checkContacts(url, { ...event, properties: { email } }, ["email"]);
+  assert.deepEqual(contactChanges(nested, direct), []);
+  checkContacts("https://us.i.posthog.com/batch/", {
+    batch: [{ ...event, properties: { $set_once: { email, phone: "fixture-phone" } } }]
+  }, ["email", "phone"]);
+  checkContacts(url, { ...event, properties: { $set: { email: [] }, nested: { email }, $unset: ["email"] } }, []);
+  checkContacts(url, { ...event, properties: { $set: {} } }, []);
+  checkContacts("https://us.i.posthog.com/s/", { event: "$snapshot", properties: { $set: { email } } }, []);
 });

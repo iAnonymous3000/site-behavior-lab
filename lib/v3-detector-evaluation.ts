@@ -14,7 +14,7 @@ import {
 } from "./v3/probes/keystroke-probe";
 
 type Signal = "present" | "absent" | "unknown";
-type Detector = "typing" | "beacon";
+type Detector = "typing" | "beacon" | "contact";
 type Group = "control" | "challenge" | "limited";
 type Observation = {
   id: string;
@@ -111,6 +111,13 @@ function typingCases(): Observation[] {
   pair("base64-json", (value) => ({
     url: receiver, body: Buffer.from(JSON.stringify({ value })).toString("base64")
   }), "challenge");
+  const form = (value: string) => new URLSearchParams({
+    v: "1", data: Buffer.from(JSON.stringify({ email: value + "@example.invalid" })).toString("base64")
+  }).toString();
+  pair("base64-query-field", value => ({ url: receiver + "?" + form(value) }), "challenge");
+  pair("base64-form-field", value => ({
+    url: receiver, contentType: "application/x-www-form-urlencoded", body: form(value)
+  }), "challenge");
   pair("percent-bytes", (value) => ({
     url: receiver + "?q=" + Array.from(Buffer.from(value), (byte: number) => "%" + byte.toString(16)).join("")
   }), "challenge");
@@ -174,9 +181,39 @@ function beaconCases(): Observation[] {
   ];
 }
 
+// Event recognition alone does not show whether a contact field was populated.
+// Use the same event in each pair, varying only the sender's field value.
+function contactCases(): Observation[] {
+  const results: Observation[] = [];
+  function pair(id: string, url: string, message: (email: string) => unknown) {
+    for (const [expected, email] of [["present", "fixture@example.invalid"], ["absent", "  "]] as const) {
+      const rows = summarizeBeaconEventsV3([{
+        url, method: "POST", postData: JSON.stringify(message(email)),
+        contentType: "application/json", phase: "passive-load", thirdParty: true
+      }]);
+      const labels = rows.flatMap(row => row.identifierCategories);
+      results.push({
+        id: id + "-" + expected, detector: "contact", group: "challenge", expected,
+        ...(expected === "present" ? { expectedLabel: "email" } : {}),
+        observed: labels.length ? "present" : rows.length && rows.every(row => row.complete) ? "absent" : "unknown",
+        labels
+      });
+    }
+  }
+  pair("adobe-identity", "https://edge.adobedc.net/ee/v1/interact", email => ({
+    events: [{ xdm: { identityMap: { email: [{ id: email, authenticatedState: "ambiguous" }] } } }]
+  }));
+  pair("segment-array", "https://api.segment.io/v1/i", email => ({ traits: { email: [null, email] } }));
+  pair("mixpanel-profile", "https://api.mixpanel.com/engage", email => [{ $set: { $email: email } }]);
+  pair("posthog-profile", "https://us.i.posthog.com/capture/", email => ({
+    event: "$identify", properties: { $set: { email } }
+  }));
+  return results;
+}
+
 export function evaluateV3Detectors() {
-  const cases = [...typingCases(), ...beaconCases()];
-  const summaries = (["typing", "beacon"] as const).map((detector) => {
+  const cases = [...typingCases(), ...beaconCases(), ...contactCases()];
+  const summaries = (["typing", "beacon", "contact"] as const).map((detector) => {
     const rows = cases.filter((row) => row.detector === detector);
     return {
       detector,
@@ -193,6 +230,7 @@ export function evaluateV3Detectors() {
     scope: "Offline constructed requests only. No browser, delivery observation, human labels or site population estimates.",
     typing: "Does a synthetic typed value reach an external recipient in the supplied payload, including an assigned CNAME target?",
     beacon: "Does the request carry an analytics or advertising event? Event label agreement is checked separately.",
+    contact: "Does a recognized analytics message contain a populated email field?",
     scoring: "Each request counts once. Unknown reference takes precedence over unknown prediction. Limited cases are reported separately.",
     summaries,
     cases

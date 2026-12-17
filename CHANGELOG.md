@@ -66,6 +66,17 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.12.0` checks Base64 values in query strings and form
+  fields. It recognizes contact data in Mixpanel and PostHog profile
+  updates and ignores empty contact fields, including blank Adobe identity
+  entries. Comparisons across scanner versions remain withheld.
+- Verification rejects analytics groups with impossible request counts
+  or unknown identifier categories. Results keep independently supported
+  findings when another group lacks usable evidence.
+- Public summaries qualify counts when capture is incomplete and
+  distinguish a failed typing attempt from a test that never ran.
+- The repeatability pilot retains visits that land on another site in
+  the attempt log and excludes them from the comparison.
 - Scanner `sbl-v3.11.0` reads Mixpanel form fields in any order and checks
   tracking aliases seen only in WebSocket traffic. Incomplete beacon
   decoding no longer supports a clean contact-data check or a claim that

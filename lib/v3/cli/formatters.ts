@@ -22,6 +22,7 @@ import {
 } from "../scanner/summary";
 import { hasEmptyCompleteTypingV3, networkSummaryMatchesV3, summaryIssuesV3 } from "../summary-evidence";
 import {
+  beaconEvidenceIssueV3,
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   formatDiffFamilyNameV3,
@@ -191,23 +192,23 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string)
         ? violation(`CNAME uncloaking linked first-party subdomains to third-party tracking hosts (${count} host${count === 1 ? "" : "s"}).`)
         : checkCoverage("cname", "network");
     }
-    case "sgtm": {
-      const count = arm.beacons.filter(b => isServerSideTaggingBeaconV3(b)).length;
-      return count > 0
-        ? violation(`First-party analytics pattern matches (${count}).`)
-        : checkCoverage("beacons", "network");
+    case "sgtm":
+    case "beacon-pii": {
+      const supported = arm.beacons.filter(b => !beaconEvidenceIssueV3(b));
+      if (rule === "sgtm") {
+        const count = supported.filter(isServerSideTaggingBeaconV3).length;
+        if (count) return violation(`First-party analytics pattern matches (${count}).`);
+      } else {
+        const categories = supported.flatMap(b => getContactIdentifierCategoriesV3(b.identifierCategories));
+        if (categories.length) return violation(`Beacons transmitted personal-identifier fields (${[...new Set(categories)].join(", ")}).`);
+      }
+      return checkCoverage("beacons", "network");
     }
     case "fingerprinting": {
       const count = countElevatedFingerprintKindsV3(arm.fingerprinting);
       return count > 0
         ? violation(`Fingerprinting or DOM-replay signals detected (${count} kinds).`)
         : checkCoverage("fingerprinting");
-    }
-    case "beacon-pii": {
-      const categories = arm.beacons.flatMap(b => getContactIdentifierCategoriesV3(b.identifierCategories));
-      return categories.length > 0
-        ? violation(`Beacons transmitted personal-identifier fields (${[...new Set(categories)].join(", ")}).`)
-        : checkCoverage("beacons", "network");
     }
     default: {
       if (!rule.startsWith("third-parties>")) return decision("invalid-rule", `Unknown --fail-on policy rule: "${rule}".`);

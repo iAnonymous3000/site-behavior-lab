@@ -243,14 +243,11 @@ export type StorageRecordV3 = {
   entity: EntityAttributionV3 | null;
 };
 
-export type IdentifierCategoryV3 =
-  | "email"
-  | "phone"
-  | "name"
-  | "address"
-  | "date_of_birth"
-  | "gender"
-  | "external_id";
+/** Wire vocabulary in the order emitted by the beacon decoder. */
+export const IDENTIFIER_CATEGORIES_V3 = [
+  "email", "phone", "name", "address", "date_of_birth", "gender", "external_id"
+] as const;
+export type IdentifierCategoryV3 = (typeof IDENTIFIER_CATEGORIES_V3)[number];
 
 /** Only direct contact-data categories are labeled as personal-identifier fields. */
 export const CONTACT_IDENTIFIER_CATEGORIES: ReadonlySet<IdentifierCategoryV3> = new Set([
@@ -458,6 +455,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "websocket-frame-cap-reached": "the per-visit WebSocket frame capture limit was reached",
   "payload-inspection-incomplete": "the scanner could not inspect the full contents of some outgoing messages",
   "beacon-decoding-incomplete": "the scanner could not decode all recorded analytics messages",
+  "beacon-evidence-invalid": "a beacon has an invalid request count or identifier category",
   "typing-dispatch-unconfirmed": "the scanner could not confirm whether the browser sent a request containing the test value",
   "typing-cname-unresolved": "the scanner could not determine whether a request carrying the test value went to a tracking alias",
   "cookie-cap-reached": "the per-visit cookie recording limit was reached",
@@ -556,6 +554,19 @@ export type BeaconEventSummaryV3 = {
   requests: number;
   complete: boolean;
 };
+
+/** Each group starts with one decoded request. Redirects can contribute
+ * additional requests even when the stored network row is a single chain. */
+export function beaconEvidenceIssueV3(beacon: BeaconEventSummaryV3): string | null {
+  if (!Number.isSafeInteger(beacon.requests) || beacon.requests < 1) {
+    return "requests must be a positive safe integer";
+  }
+  if (!Array.isArray(beacon.identifierCategories) ||
+      !beacon.identifierCategories.every(category => IDENTIFIER_CATEGORIES_V3.includes(category))) {
+    return "identifierCategories must be an array of known identifier categories";
+  }
+  return null;
+}
 
 /** Wire names are retained for compatibility. Request shape cannot establish server behavior. */
 export const SERVER_SIDE_TAGGING_FORMATS_V3: ReadonlySet<string> = new Set([
@@ -1480,11 +1491,13 @@ function validateArm(
         typeof beacon.endpointHost !== "string" ||
         typeof beacon.firstPartyEndpoint !== "boolean" ||
         typeof beacon.format !== "string" ||
-        typeof beacon.complete !== "boolean" ||
-        !Array.isArray(beacon.identifierCategories)
+        typeof beacon.complete !== "boolean"
       ) {
-        issues.push(`${prefix}.beacons[${i}] must include platform, endpointHost, firstPartyEndpoint, format, complete, and identifierCategories`);
+        issues.push(`${prefix}.beacons[${i}] must include platform, endpointHost, firstPartyEndpoint, format, and complete`);
+        continue;
       }
+      const issue = beaconEvidenceIssueV3(beacon);
+      if (issue) issues.push(`${prefix}.beacons[${i}].${issue}`);
     }
   }
   if (!Array.isArray(arm.cnameCloaks)) {

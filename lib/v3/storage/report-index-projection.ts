@@ -76,7 +76,7 @@ export function prepareIndexedReportWrite(
   const indexedKeystrokeFieldsTyped = typingWithheld ? 0 : report.leadArm.keystrokes.fieldsTyped;
   const indexedKeystrokeProbeStatus: ProbeCoverageStatus | null = typingWithheld
     ? null
-    : (report.leadArm.probes.keystrokes?.status ?? null);
+    : (countProbeStatusV3(report.leadArm.probes.keystrokes) ?? null);
   const indexedDerivedCountsVersion = olderScanner ? null : DERIVED_COUNTS_VERSION_V3;
   const indexedTypingCountsVersion = typingWithheld ? null : TYPING_COUNTS_VERSION_V3;
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(report.leadArm.cnameCloaks, siteDomain);
@@ -182,7 +182,7 @@ export function prepareIndexedReportWrite(
     cookies_probe_status: countProbeStatusV3(report.leadArm.probes.cookies) ?? null,
     adblock_lists_probe_status: adblockListsStatus,
     keystroke_probe_status: indexedKeystrokeProbeStatus,
-    cname_probe_status: report.leadArm.probes.cname.status,
+    cname_probe_status: countProbeStatusV3(report.leadArm.probes.cname) ?? null,
     derived_counts_version: indexedDerivedCountsVersion,
     typing_counts_version: indexedTypingCountsVersion,
     r2_key: meta.r2Key

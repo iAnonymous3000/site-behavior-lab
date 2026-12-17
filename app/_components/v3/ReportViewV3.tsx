@@ -587,13 +587,7 @@ export function ReportViewV3({
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>{typingCount}</div>
           <div className={styles.kpiLabel}>Typing test transmissions</div>
-          <div className={styles.kpiSub}>
-            {activeArm.probes.keystrokes.reason === "recorded-by-older-scanner"
-              ? "The typing test: withheld (older or unrecognized scanner version)"
-              : activeArm.keystrokes.fieldsTyped === 0
-                ? "The typing test: 0 fields (not run)"
-                : `Checks whether test data leaves the page before submission. Fields tested: ${activeArm.keystrokes.fieldsTyped}.`}
-          </div>
+          <div className={styles.kpiSub}>{typingTestNote(activeArm)}</div>
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>{formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}</div>
@@ -1547,6 +1541,8 @@ export function ReportViewV3({
               <strong>
                 {activeArm.probes.keystrokes.reason === "recorded-by-older-scanner" ? (
                   "The typing test (withheld)"
+                ) : activeArm.keystrokes.fieldsTyped === 0 && activeArm.probes.keystrokes.reason === "input-readback-failed" ? (
+                  "The typing test (values not retained)"
                 ) : (
                   <>
                     The typing test ({activeArm.keystrokes.fieldsTyped}{" "}
@@ -1656,6 +1652,22 @@ export function ReportViewV3({
       </section>
     </>
   );
+}
+
+function typingTestNote(arm: ScanArmV3): string {
+  const { fieldsTyped } = arm.keystrokes;
+  const { reason } = arm.probes.keystrokes;
+  if (reason === "recorded-by-older-scanner") return "The typing test: withheld (older or unrecognized scanner version)";
+  if (reason === "input-readback-failed") {
+    return fieldsTyped === 0
+      ? "The test could not finish because the form did not keep the typed values."
+      : `Tested ${fieldsTyped} ${fieldsTyped === 1 ? "field" : "fields"}. Other fields did not keep the typed values.`;
+  }
+  if (fieldsTyped === 0) {
+    if (reason === "no-eligible-input-fields") return "The scanner found no eligible input fields.";
+    return reason ? `No fields were tested (${formatProbeReasonV3(reason)}).` : "No fields were tested.";
+  }
+  return `Checks whether test data leaves the page before submission. Fields tested: ${fieldsTyped}.`;
 }
 
 function formatMissingPolicyNotice(probe: ProbeCoverageV3): string {

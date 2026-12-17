@@ -250,3 +250,23 @@ test("request search follows redacted redirects even when the final URL is first
   assert.equal(JSON.stringify(report), original);
   view.unmount();
 });
+
+test("the typing summary distinguishes failed readback from an unattempted test and preserves successful fields", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  arm.keystrokes.fieldsTyped = 0;
+  arm.probes.keystrokes = { status: "skipped", reason: "input-readback-failed", omittedCount: 2 };
+  const failed = render(report, "privacy-signals");
+  assert.match(failed, />Not tested<\/div><div class="kpiLabel">Typing test transmissions/);
+  assert.match(failed, /The test could not finish because the form did not keep the typed values/);
+  assert.doesNotMatch(failed, /0 fields \(not run\)|0 fields typed|no eligible input fields/i);
+
+  arm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
+  assert.match(render(report), /The scanner found no eligible input fields/);
+  arm.probes.keystrokes = { status: "partial", reason: "input-frame-unchecked" };
+  assert.match(render(report), /No fields were tested \(one or more frames/);
+
+  arm.keystrokes.fieldsTyped = 1;
+  arm.probes.keystrokes = { status: "partial", reason: "input-readback-failed", omittedCount: 1 };
+  assert.match(render(report), /Tested 1 field\. Other fields did not keep the typed values/);
+});

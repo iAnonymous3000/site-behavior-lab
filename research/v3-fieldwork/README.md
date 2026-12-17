@@ -122,6 +122,14 @@ after the previous one finishes. Allow over 145 minutes. Stop the run if
 permission is withdrawn. Keep the original output and record any deviations.
 Do not fill missing slots or substitute later runs.
 
+For a pilot, the audit checks each final destination against the planned
+site using the same registrable-domain rule that distinguishes the ten
+targets. A redirect between the homepage and its `www` host can qualify.
+If a visit ends on another site, the audit keeps the report and marks its
+slot `off-site-destination`. It excludes all three visits for that target
+from measurements, even if every visit reached the same page. This check
+runs after acquisition and does not restrict browser navigation.
+
 ## Rehearse the attempt ledger offline
 
 The [ledger reader](attempt-ledger.ts) accepts local files from a controlled

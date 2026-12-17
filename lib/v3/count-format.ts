@@ -1,5 +1,7 @@
 import {
+  beaconEvidenceIssueV3,
   hasCurrentDerivedCountsV3,
+  hasCurrentTypingCountsV3,
   isAdblockListsUnavailableV3,
   type BeaconEventSummaryV3,
   type IndexedReportRowV3,
@@ -21,6 +23,12 @@ export function resolveBeaconCoverageV3(
   probe: ProbeCoverageV3,
   beacons: readonly BeaconEventSummaryV3[]
 ): ProbeCoverageV3 {
+  // An invalid group cannot even establish its endpoint. Ordinary decoder
+  // gaps, by contrast, can still support the endpoint check.
+  if ((probe?.status === "complete" || (probe?.status === "partial" && probe.reason === "beacon-decoding-incomplete")) &&
+      beacons.some(beaconEvidenceIssueV3)) {
+    return { ...probe, status: "partial", reason: "beacon-evidence-invalid" };
+  }
   if (probe?.status !== "complete" || probe.reason || probe.omittedCount) return probe;
   return beacons.some(beacon => beacon.complete !== true)
     ? { status: "partial", reason: "beacon-decoding-incomplete" }
@@ -76,6 +84,26 @@ export function formatIndexedCountV3(
   // They support a floor, but never an exact total.
   const status = family === "network" ? networkProbeStatus : cookiesProbeStatus;
   return countDisplay(loadOutcome, status ?? "partial").format(count, options?.formatNumber);
+}
+
+/** Shared by corpus badges and the published visit on each site profile. */
+export function indexedSignalsV3(row: IndexedReportRowV3) {
+  if (!hasCurrentDerivedCountsV3(row) || (row.loadOutcome !== "ok" && row.loadOutcome !== "timeout")) return null;
+
+  // Missing coverage in older rows supports only a lower bound. An explicit
+  // skipped or unavailable check cannot establish a measurement.
+  const network = row.networkProbeStatus ?? "partial";
+  function positiveCount(value: number, status: Status) {
+    const display = countDisplay(row.loadOutcome, network, status ?? "partial");
+    return value > 0 && !display.label ? display.format(value) : null;
+  }
+  const typing = hasCurrentTypingCountsV3(row) ? positiveCount(row.keystrokeLeaksCount, row.keystrokeProbeStatus) : null;
+  const cname = positiveCount(row.cnameCloaksCount, row.cnameProbeStatus);
+  const analytics = row.serverSideTaggingEndpoints > 0 && !countDisplay(row.loadOutcome, network).label;
+  // The index has no fingerprinting coverage flag. Report only observations,
+  // since network coverage cannot tell us how many scripts were inspected.
+  const fingerprinting = row.fingerprintKindsCount > 0 ? row.fingerprintKindsCount : null;
+  return typing || cname || analytics || fingerprinting ? { typing, cname, analytics, fingerprinting } : null;
 }
 
 export function formatDeltaV3(value: number | null): string {

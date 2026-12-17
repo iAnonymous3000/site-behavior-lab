@@ -265,8 +265,8 @@ test("A/A rehearsal binds plan and report bytes, slot order, observation order a
   assert.throws(() => rehearsal([trial(2), trial(1)]).run(), /out-of-order report/);
 });
 
-function recordedPilot() {
-  const visits = [trial(1), trial(7), trial(13)];
+function recordedPilot(slots = 3) {
+  const visits = Array.from({ length: slots }, (_, i) => trial(1 + 6 * i));
   const plan = {
     mode: "pilot", minimumSpacingMs: 300_000,
     targets: ["https://shop.example/", ...Array.from({ length: 9 }, (_, i) => `https://other${i}.example/`)],
@@ -274,7 +274,7 @@ function recordedPilot() {
   };
   const receipts: VisitReceipt[] = visits.map((report, i) => ({
     startedMs: Date.parse(report.scannedAt) - 5000, finishedMs: Date.parse(report.scannedAt) + 1000,
-    cliPid: 10 + i, browserPid: 20 + i, profileSha256: String(i).repeat(64),
+    cliPid: 10 + i, browserPid: 100 + i, profileSha256: String(i).padStart(64, "0"),
     emptyProfile: true, browserExited: true, freshStorageSignal: null
   }));
   const run = (failure = false) => {
@@ -289,6 +289,52 @@ function recordedPilot() {
   };
   return { plan, visits, receipts, run };
 }
+
+function redirectToShop(report: ScanReportV3, target: string) {
+  report.targetUrl = target;
+  const arm = report.leadArm;
+  arm.network[0].redirectChain = [target];
+  arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
+}
+
+test("ten pilot targets that all redirect to one unplanned site supply no eligible triplets", () => {
+  const { plan, visits, run } = recordedPilot(30);
+  plan.targets[0] = "https://other9.example/";
+  visits.forEach((report, i) => redirectToShop(report, plan.targets[Math.floor(i / 3)]));
+  const audit = run();
+  assert.equal(audit.networkEligibleSites, 0);
+  assert.deepEqual([audit.planned, audit.reports, audit.missing, audit.failed], [30, 30, 0, 0]);
+  for (const site of audit.sites) {
+    assert.ok(site.attempts.every(row => row.status === "off-site-destination"));
+    assert.deepEqual(site.comparable, []);
+    assert.deepEqual(site.network, { eligible: false, reasons: ["incomplete", "off-site-destination"], metrics: null });
+  }
+});
+
+test("a stable www redirect stays eligible, but a single off-site pilot visit excludes the triplet", () => {
+  const { plan, visits, run } = recordedPilot();
+  plan.targets[0] = "https://www.shop.example/";
+  for (const report of visits) redirectToShop(report, plan.targets[0]);
+  assert.equal(run().networkEligibleSites, 1);
+  const changed = visits[1];
+  changed.finalUrl = changed.leadArm.finalUrl = "https://somewhere.example/";
+  changed.canonicalDomain = "somewhere.example";
+  const document = changed.leadArm.network[0];
+  document.url = changed.finalUrl;
+  document.domain = document.registrableDomain = changed.canonicalDomain;
+  changed.leadArm.summary = buildArmSummaryV3({ ...changed.leadArm, firstPartyDomain: changed.canonicalDomain });
+  const site = run().sites[0];
+  assert.deepEqual(site.attempts.map(row => row.status), ["recorded", "off-site-destination", "recorded"]);
+  assert.equal(site.network.metrics, null);
+  assert.deepEqual(site.comparable, []);
+});
+
+test("the original offline ledger still measures a stable cross-site redirect", () => {
+  const { visits } = recordedPilot();
+  const target = "https://other.example/";
+  for (const report of visits) redirectToShop(report, target);
+  assert.equal(rehearsal(visits, [target]).run().networkEligibleSites, 1);
+});
 
 test("a pilot requires ten sites, full spacing and a fresh CLI, Chromium and profile per slot", () => {
   const { plan, receipts, run } = recordedPilot();

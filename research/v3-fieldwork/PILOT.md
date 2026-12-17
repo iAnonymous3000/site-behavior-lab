@@ -21,11 +21,13 @@ decision or a population estimate.
    profile. Log actual times, process and storage checks, and deviations
    separately. Stop after the 30 slots. Keep failures, missing visits and
    partial reports in their original positions. Never substitute a retry.
-3. Run the offline ledger. Report the eligible count out of ten, every
-   exclusion, each site's request ranges, lowest pairwise domain Jaccard
-   score and number of both-empty pairs. Inspect deviations before drawing
-   conclusions. The three pairs share visits and count as one site. A
-   changed site and an unstable instrument can produce the same variation.
+3. Run the offline ledger. If any visit finishes outside its planned
+   registrable domain, retain the slot and exclude that site's triplet.
+   Report the eligible count out of ten and every exclusion. For each
+   eligible site, report request ranges, the lowest pairwise domain Jaccard
+   score and the number of both-empty pairs. Inspect deviations before
+   drawing conclusions. The three pairs share visits and count as one site.
+   A changed site and an unstable instrument can produce the same variation.
 
 ## First-layer consent visibility on twelve separate cases
 

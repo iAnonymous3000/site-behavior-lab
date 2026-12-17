@@ -20,8 +20,8 @@ import { siteNameStep } from "@/lib/site-name-size";
 import { formatEvidenceDate as formatDate } from "@/lib/site-evidence-row";
 import { publishedObservation } from "../published-observation";
 import { findSeededV3SiteSnapshot } from "@/lib/v3/public-seed-snapshot";
-import { formatIndexedCountV3 } from "@/lib/v3/count-format";
-import { formatLoadOutcomeV3, hasCurrentDerivedCountsV3, hasCurrentTypingCountsV3 } from "@/lib/v3/schema";
+import { formatIndexedCountV3, indexedSignalsV3 } from "@/lib/v3/count-format";
+import { formatLoadOutcomeV3 } from "@/lib/v3/schema";
 import { RecordLimits } from "@/app/_design/front-page-record";
 import { RequestFigure } from "@/app/_design/request-figure";
 import { SiteNameText } from "@/app/_design/site-name";
@@ -136,6 +136,7 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
   const nameStep = siteNameStep(siteName);
   const { observation } = profile;
   const deepSnapshot = observation?.snapshot;
+  const signals = deepSnapshot && indexedSignalsV3(deepSnapshot);
   const archivePath = `${reportPagePath(latest.id)}/`;
   const publishedVisit = deepSnapshot && observation && (
     <section className="site-profile-section" aria-labelledby="deep-inspection-title">
@@ -147,10 +148,10 @@ export default async function SiteProfilePage({ params }: { params: Promise<{ do
       </h2>
       <p className="site-profile-visit">
         Measured {formatDate(deepSnapshot.scannedAt)} · {deepSnapshot.egressRegion} · {deepSnapshot.device}
-        {hasCurrentTypingCountsV3(deepSnapshot) && deepSnapshot.keystrokeLeaksCount > 0 ? ` · ${deepSnapshot.keystrokeLeaksCount} typing test transmission(s)` : ""}
-        {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.cnameCloaksCount > 0 ? ` · ${deepSnapshot.cnameCloaksCount} CNAME cloak(s)` : ""}
-        {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.serverSideTaggingEndpoints > 0 ? " · First-party analytics pattern observed" : ""}
-        {hasCurrentDerivedCountsV3(deepSnapshot) && deepSnapshot.fingerprintKindsCount > 0 ? ` · ${deepSnapshot.fingerprintKindsCount} elevated fingerprinting signal(s)` : ""}
+        {signals?.typing ? ` · ${signals.typing} typing test transmission(s)` : ""}
+        {signals?.cname ? ` · ${signals.cname} CNAME cloak(s)` : ""}
+        {signals?.analytics ? " · First-party analytics pattern observed" : ""}
+        {signals?.fingerprinting ? ` · ${signals.fingerprinting} elevated fingerprinting signal(s) observed` : ""}
       </p>
       <dl className="site-profile-metrics">
         <div>

@@ -19,6 +19,7 @@ import {
   resolveArmComparisonsV3
 } from "./scanner/summary";
 import {
+  beaconEvidenceIssueV3,
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
   inferFirstPartySiteDomainV3,
@@ -56,6 +57,7 @@ function sanitizeSummary(
     distinctEntities: number;
     topEntities: ArmSummaryV3["topEntities"];
     distinctParentOrgs: number;
+    beaconPlatforms: number;
     serverSideTaggingEndpoints: number;
     cnameCloaksCount: number;
     fingerprintKindsCount: number;
@@ -79,7 +81,7 @@ function sanitizeSummary(
     storageKeysTotal: summary.storageKeysTotal,
     websocketsTotal: summary.websocketsTotal,
     serviceWorkersTotal: summary.serviceWorkersTotal,
-    beaconPlatforms: summary.beaconPlatforms,
+    beaconPlatforms: derived.beaconPlatforms,
     serverSideTaggingEndpoints: derived.serverSideTaggingEndpoints,
     cnameCloaksCount: derived.cnameCloaksCount,
     fingerprintKindsCount: derived.fingerprintKindsCount,
@@ -117,7 +119,10 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
   const services = projectedServicesV3(report, arm, extractAllArmEntitiesWithOwnershipV3({
     network: arm.network, cnameCloaks: filteredCnameCloaks, firstPartyDomain: siteDomain
   }));
-  const projectedBeacons = arm.beacons.map((b) => ({
+  // Keep the original rows verifiable in JSON. Display readers use only
+  // supported groups, with coverage derived from all rows below.
+  const rows = view === "display" ? arm.beacons.filter(b => !beaconEvidenceIssueV3(b)) : arm.beacons;
+  const projectedBeacons = rows.map((b) => ({
     platform: b.platform,
     product: b.product,
     format: b.format,
@@ -237,6 +242,7 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
       distinctEntities: services.distinctEntities,
       distinctParentOrgs: services.distinctParentOrgs,
       topEntities: services.topEntities,
+      beaconPlatforms: rows.length === arm.beacons.length ? arm.summary.beaconPlatforms : new Set(rows.map(b => b.platform)).size,
       serverSideTaggingEndpoints: projectedBeacons.filter((b) => b.serverSideTagging).length,
       cnameCloaksCount: filteredCnameCloaks.length,
       fingerprintKindsCount: olderScanner ? 0 : countElevatedFingerprintKindsV3(arm.fingerprinting),

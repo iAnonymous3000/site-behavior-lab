@@ -35,6 +35,7 @@ export type KeystrokePayloadCandidateV3 = {
   /** Chromium announced the HTTP request but has not confirmed sending it. */
   dispatchUnconfirmed?: boolean;
   incompleteBody?: boolean;
+  contentType?: string | null;
   contentEncoding?: string | null;
   resourceType?: string;
   isWebSocketFrame?: boolean;
@@ -160,8 +161,6 @@ function isSameFrameSite(candidateUrl: string, typedFrameOrigin: string): boolea
   }
 }
 
-const WITHHELD_ENVELOPE = Symbol("withheld Base64 envelope");
-
 // Match only a generated ASCII canary. A literal search cannot see mixed
 // percent escapes, or a value whose position in a base64 envelope shifts
 // its three-byte alignment. Neither search unwraps nested encodings.
@@ -179,22 +178,47 @@ function encodedCanaryMatcher(encodings: readonly SentinelEncodingV3[]) {
   // Only decode a matching envelope, then confirm every canary byte and
   // round-trip the encoding: Buffer.from alone tolerates malformed base64.
   const anchors = [0, 1, 2].map((i) => Buffer.from(canary.slice(i, i + 6)).toString("base64"));
-  return (raw: string, capturedBodyLength: number | undefined): string | typeof WITHHELD_ENVELOPE | null => {
-    if (raw.includes("%") && escaped.test(raw)) return "url-encoded";
-    if (!capturedBodyLength || !anchors.some((anchor) => raw.includes(anchor))) return null;
+  const envelope = (raw: string): string | null => {
+    if (!anchors.some((anchor) => raw.includes(anchor))) return null;
     if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(raw)) return null;
     const bytes = Buffer.from(raw, "base64");
     if (!bytes.includes(canary)) return null;
     const standard = bytes.toString("base64");
-    const encoding = raw === standard || raw === standard.replace(/=+$/, "") ? "base64"
-      : raw === bytes.toString("base64url") ? "base64url" : null;
-    // At either limit a clipped prefix can round-trip as a whole envelope.
-    // Withhold that match while leaving unrelated bounded messages conclusive.
-    if (encoding && (capturedBodyLength >= MAX_TRANSIENT_BODY_CHARS || raw.length >= MAX_INSPECTED_CHARS)) {
-      return WITHHELD_ENVELOPE;
-    }
-    return encoding;
+    if (raw === standard || raw === standard.replace(/=+$/, "")) return "base64";
+    const safe = standard.replaceAll("+", "-").replaceAll("/", "_");
+    return raw === safe || raw === safe.replace(/=+$/, "") ? "base64url" : null;
   };
+  return { escaped, envelope };
+}
+
+// Split the bounded capture before decoding. An escaped '&' or '=' is data,
+// never a new field. Inspect values one at a time without holding a decoded map.
+function* parameterValues(raw: string, start: number) {
+  while (start < raw.length) {
+    const separator = raw.indexOf("&", start);
+    const stop = separator < 0 ? raw.length : separator;
+    const pair = raw.slice(start, stop);
+    start = stop + 1;
+    const equals = pair.indexOf("=");
+    if (equals < 0) continue;
+    const value = pair.slice(equals + 1);
+    // A raw '+' means a space in URL-encoded fields. Only %2B encodes '+'.
+    if (!value || value.includes("+")) continue;
+    const decoded = value.includes("%")
+      ? value.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+      : value;
+    yield { decoded, atEnd: stop === raw.length };
+  }
+}
+
+function parameterStart(raw: string, query: boolean, form: boolean): number {
+  if (query) {
+    const question = raw.indexOf("?");
+    return question < 0 ? -1 : question + 1;
+  }
+  // A plain body may itself be a padded envelope or a JSON document.
+  if (!form || !raw.includes("=") || /^\s*[{[]/.test(raw) || /^[A-Za-z0-9+/_-]+={1,2}$/.test(raw)) return -1;
+  return 0;
 }
 
 // CDP transports binary WebSocket frames as standard base64. Inspect only
@@ -271,7 +295,7 @@ export function detectFrameKeystrokeLeaksV3(
     // Check coverage only after applying the very same recipient filters as
     // for positive observations. Never repeat decoding just to check limits.
     let incomplete = candidate.incompleteBody === true;
-    const surfaces: { transport: KeystrokeTransportV3; raw: string }[] = [];
+    const surfaces: { transport: KeystrokeTransportV3; raw: string; query?: boolean }[] = [];
     if (candidate.isWebSocketFrame) {
       if (candidate.isCdpBinaryFrame) {
         const text = readCdpBinaryFrame(candidate.body);
@@ -287,7 +311,8 @@ export function detectFrameKeystrokeLeaksV3(
         if (candidate.url.length > MAX_INSPECTED_CHARS) incomplete = true;
         surfaces.push({
           transport: candidate.resourceType === "ping" ? "beacon" : "http-url",
-          raw: candidate.url.slice(0, MAX_INSPECTED_CHARS)
+          query: true,
+          raw: candidate.url.slice(0, MAX_INSPECTED_CHARS).split("#", 1)[0]
         });
       }
       if (candidate.body) {
@@ -307,18 +332,50 @@ export function detectFrameKeystrokeLeaksV3(
       }
     }
 
-    // Never decode a known body prefix as a whole Base64 message.
-    const capturedBodyLength = candidate.incompleteBody ? undefined : candidate.body?.length;
+    const mediaType = candidate.contentType?.split(";", 1)[0].trim().toLowerCase();
+    const form = !candidate.isWebSocketFrame &&
+      (!mediaType || mediaType === "application/x-www-form-urlencoded" || mediaType === "text/plain");
     const matches: KeystrokeMatchV3[] = [];
-    for (const { transport, raw } of surfaces) {
+    for (const { transport, raw, query = false } of surfaces) {
       const lower = raw.toLowerCase();
-      for (const { encodings, matchEncoded } of eligible) {
-        const labels = literalMatches(raw, lower, encodings);
-        if (labels.length === 0) {
-          const encoding = matchEncoded?.(raw, capturedBodyLength);
-          if (encoding === WITHHELD_ENVELOPE) incomplete = true;
-          else if (encoding) labels.push(encoding);
+      // Even a clipped prefix can round-trip. Only a captured field boundary
+      // proves the value is complete at either inspection limit.
+      const uncertainEnd = raw.length >= MAX_INSPECTED_CHARS ||
+        (!query && (candidate.incompleteBody || (candidate.body?.length ?? 0) >= MAX_TRANSIENT_BODY_CHARS));
+      const start = parameterStart(raw, query, form);
+      const prefix = start < 0 ? raw : raw.slice(0, start);
+      const checks = eligible.map(({ encodings, matchEncoded }) => {
+        // A literal Base64 substring can be out of alignment inside a
+        // parameter. Require a full round trip there even for a direct hit.
+        const literal = start < 0 ? encodings : encodings.filter(e =>
+          !e.encoding.startsWith("base64") || prefix.includes(e.value));
+        const labels = literalMatches(raw, lower, literal);
+        if (!labels.length && matchEncoded) {
+          if (raw.includes("%") && matchEncoded.escaped.test(raw)) labels.push("url-encoded");
+          const whole = !query && start < 0 && !candidate.incompleteBody && matchEncoded.envelope(raw);
+          if (whole) {
+            if (uncertainEnd) incomplete = true;
+            else labels.push(whole);
+          }
         }
+        return { encodings, matchEncoded, labels };
+      });
+      if (start >= 0) {
+        for (const { decoded, atEnd } of parameterValues(raw, start)) {
+          for (const { encodings, matchEncoded, labels } of checks) {
+            const encoding = matchEncoded?.envelope(decoded);
+            if (!encoding) continue;
+            if (atEnd && uncertainEnd) {
+              incomplete = true;
+              continue;
+            }
+            const exact = decoded.replace(/=+$/, "");
+            const label = encodings.find(e => e.encoding.startsWith("base64") && e.value === exact)?.encoding ?? encoding;
+            if (!labels.includes(label)) labels.push(label);
+          }
+        }
+      }
+      for (const { labels } of checks) {
         for (const encoding of labels) {
           if (!matches.some(m => m.transport === transport && m.encoding === encoding)) {
             matches.push({ transport, encoding });
