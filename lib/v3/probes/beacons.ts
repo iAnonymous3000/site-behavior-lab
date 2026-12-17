@@ -41,6 +41,7 @@ import {
 } from "../../pixel-events";
 import { GA4_STANDARD_EVENT_NAMES } from "../../analytics-event-vocabulary";
 import { scrollDepthPercent } from "../../analytics-events";
+import { isRecord } from "../../guards";
 import {
   beaconDisplayNamesV3,
   IDENTIFIER_CATEGORIES_V3 as FIELD_ORDER,
@@ -162,6 +163,11 @@ const MIXPANEL_PROFILE_KEYS: IdentifierKeys = {
   $last_name: "name"
 };
 const MIXPANEL_SET_KEYS: IdentifierKeys = { ...IDENTIFIER_KEY_MAP, ...MIXPANEL_PROFILE_KEYS };
+
+// These are person traits on an Identify call. A page or group name is not.
+const SEGMENT_IDENTIFY_KEYS: IdentifierKeys = {
+  ...IDENTIFIER_KEY_MAP, firstname: "name", lastname: "name", name: "name"
+};
 
 export { CONTACT_IDENTIFIER_CATEGORIES, getContactIdentifierCategoriesV3 } from "../schema";
 
@@ -288,10 +294,13 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
     return decodeMeta(host, params, input);
   }
 
-  // 5. TikTok Pixel (host or `/api/v2/pixel`)
+  // 5. TikTok Pixel. A neighboring route such as /pixel-settings can
+  // carry ordinary account data without being an analytics request.
   const isTikTokHost = hostMatches(host, "analytics.tiktok.com") || hostMatches(host, "business-api.tiktok.com");
-  if (pathLower.startsWith("/api/v2/pixel") && (isTikTokHost || looksLikeJson(input.postData))) {
-    return decodeTikTok(host, input.postData, firstPartyEndpoint, !isTikTokHost && firstPartyEndpoint);
+  const pixelPath = matchesEndpoint(pathLower, "/api/v2/pixel") ||
+    matchesEndpoint(pathLower, "/api/v2/pixel/batch") || matchesEndpoint(pathLower, "/api/v2/pixel/track");
+  if (pixelPath && (input.method === undefined || input.method.toUpperCase() === "POST")) {
+    return decodeTikTok(host, input.postData, firstPartyEndpoint, isTikTokHost);
   }
 
   // 6. X (Twitter) Pixel
@@ -651,12 +660,11 @@ function decodeTikTok(
   host: string,
   postData: string | null | undefined,
   firstPartyEndpoint: boolean,
-  serverSideTagging: boolean
-): DecodedBeacon {
+  isTikTokHost: boolean
+): DecodedBeacon | null {
   const events: string[] = [];
   const ids = new Set<IdentifierCategoryV3>();
   const parsed = safeParseJson(postData);
-  let complete = parsed !== null;
 
   const inspectObj = (obj: unknown, depth = 0) => {
     if (depth > 4 || !obj || typeof obj !== "object") return;
@@ -665,19 +673,21 @@ function decodeTikTok(
       return;
     }
     const rec = obj as Record<string, unknown>;
-    const rawName = firstString(rec, ["event", "event_type", "type"]);
-    if (rawName) {
-      events.push(isSafeEventToken(rawName) ? catalogEventName(rawName, TIKTOK_STANDARD_EVENTS) : CUSTOM_EVENT_LABEL);
-    }
-    extractIdentifiersFromObject(rec.user, ids);
-    if (rec.context && typeof rec.context === "object") {
-      extractIdentifiersFromObject((rec.context as Record<string, unknown>).user, ids);
+    const rawName = firstString(rec, isTikTokHost ? ["event", "event_type", "type"] : ["event", "event_type"]);
+    const label = rawName && isSafeEventToken(rawName) ? catalogEventName(rawName, TIKTOK_STANDARD_EVENTS) : CUSTOM_EVENT_LABEL;
+    // Outside TikTok's hosts, require a standard event or a named event
+    // with its own pixel code. A sibling in a batch cannot supply the match.
+    if (isTikTokHost || (rawName && (label !== CUSTOM_EVENT_LABEL || populatedString(rec.pixel_code)))) {
+      if (rawName) events.push(label);
+      extractIdentifiersFromObject(rec.user, ids);
+      if (isRecord(rec.context)) extractIdentifiersFromObject(rec.context.user, ids);
     }
     for (const batchKey of ["batch", "events", "data", "messages"]) {
       if (Array.isArray(rec[batchKey])) inspectObj(rec[batchKey], depth + 1);
     }
   };
   if (parsed !== null) inspectObj(parsed);
+  if (!isTikTokHost && events.length === 0) return null;
 
   return {
     platform: "TikTok",
@@ -685,12 +695,12 @@ function decodeTikTok(
     format: "tiktok-pixel",
     endpointHost: host,
     firstPartyEndpoint,
-    serverSideTagging,
+    serverSideTagging: !isTikTokHost && firstPartyEndpoint,
     events,
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete
+    complete: parsed !== null
   };
 }
 
@@ -848,6 +858,8 @@ function decodeSegment(
 ): DecodedBeacon | null {
   const parsed = safeParseJson(postData);
   const isSegmentHost = hostMatches(host, "segment.io") || hostMatches(host, "segment.com");
+  const endpointType = /\/(?:i|identify)$/.test(pathLower) ? "identify"
+    : /\/(?:p|page)$/.test(pathLower) ? "page" : "track";
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     if (!isSegmentHost) return null;
     return {
@@ -857,7 +869,7 @@ function decodeSegment(
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: [pathLower.endsWith("/p") ? "page" : pathLower.endsWith("/i") ? "identify" : "track"],
+      events: [endpointType],
       scrollDepths: [],
       consentModeSignals: [],
       identifierCategories: [],
@@ -872,10 +884,13 @@ function decodeSegment(
   const events: string[] = [];
   const ids = new Set<IdentifierCategoryV3>();
   const inspect = (msg: Record<string, unknown>) => {
-    const type = typeof msg.type === "string" ? msg.type : pathLower.endsWith("/p") ? "page" : pathLower.endsWith("/i") ? "identify" : "track";
+    const type = typeof msg.type === "string" ? msg.type : endpointType;
     events.push(["page", "identify", "track", "screen", "group", "alias"].includes(type) ? type : CUSTOM_EVENT_LABEL);
     if (typeof msg.userId === "string" && msg.userId.trim()) ids.add("external_id");
-    extractIdentifiersFromObject(msg.traits, ids);
+    extractIdentifiersFromObject(msg.traits, ids, type === "identify" ? SEGMENT_IDENTIFY_KEYS : IDENTIFIER_KEY_MAP);
+    if (type === "identify" && isRecord(msg.traits) && isRecord(msg.traits.address) && populatedString(msg.traits.address.street)) {
+      ids.add("address");
+    }
   };
   if (Array.isArray(rec.batch)) {
     for (const item of rec.batch) {
@@ -933,9 +948,14 @@ function decodeAmplitude(
     const ev = item as Record<string, unknown>;
     const evType = typeof ev.event_type === "string" ? ev.event_type : "";
     if (evType === "[Amplitude] Page Viewed" || evType === "page_view") events.push("page_view");
+    else if (evType === "$identify") events.push("identify");
     else if (evType === "session_start" || evType === "session_end") events.push(evType);
     else if (evType) events.push(CUSTOM_EVENT_LABEL);
     extractIdentifiersFromObject(ev.user_properties, ids);
+    if (evType === "$identify" && isRecord(ev.user_properties)) {
+      extractIdentifiersFromObject(ev.user_properties.$set, ids, PROFILE_KEYS);
+      extractIdentifiersFromObject(ev.user_properties.$setOnce, ids, PROFILE_KEYS);
+    }
   }
   return {
     platform: "Amplitude",

@@ -399,6 +399,16 @@ export function formatLoadOutcomeV3(outcome: string): string {
   return LOAD_OUTCOME_LABELS_V3[outcome] ?? "visit did not complete";
 }
 
+// A navigation can finish without a response. Preserve nonstandard three-digit
+// status codes as evidence, but an error response cannot prove a clean load.
+function isHttpStatusV3(value: unknown): boolean {
+  return value === null || (typeof value === "number" && Number.isInteger(value) && value >= 100 && value <= 999);
+}
+
+export function hasInconsistentLoadV3({ httpStatus, loadOutcome }: Pick<ScanArmV3, "httpStatus" | "loadOutcome">): boolean {
+  return !isHttpStatusV3(httpStatus) || (loadOutcome === "ok" && httpStatus !== null && httpStatus >= 400);
+}
+
 // Keep page values and exception messages out of diagnostic fields and reader copy.
 const GPC_PAGE_READBACK_REASONS_V3 = {
   "read-timeout": "The page GPC check timed out.",
@@ -1342,6 +1352,9 @@ function validateArm(
   }
   if (typeof arm.loadOutcome !== "string" || !VALID_LOAD_OUTCOMES.has(arm.loadOutcome)) {
     issues.push(`${prefix}.loadOutcome must be one of: ${LOAD_OUTCOMES_V3.join(", ")}`);
+  }
+  if (!isHttpStatusV3(arm.httpStatus)) {
+    issues.push(`${prefix}.httpStatus must be a three-digit HTTP status or null`);
   }
   if (!isPlainObjectV3(arm.probes)) {
     issues.push(`${prefix}.probes is required`);

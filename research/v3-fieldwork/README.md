@@ -26,6 +26,11 @@ or visit conditions. The output binds the exact manifest and the canonical
 JSON pair of producer provenance and baseline conditions. These hashes help
 compare runs. They cannot authenticate how a visit was made.
 
+The reader keeps raw probe counts for every visit. If the scanner reports
+`document-changed` or `document-unverified`, it could not tie all observations
+to one document. The reader excludes that visit from all seven coverage
+counts and records the reason in the pilot ledger audit, even with GPC off.
+
 ### December 12, 2026 example
 
 The [v1.0.0 manifest](https://github.com/iAnonymous3000/site-behavior-lab/blob/v1.0.0/public/v3/manifest.json)

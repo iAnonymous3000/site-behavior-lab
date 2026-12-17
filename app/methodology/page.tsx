@@ -372,6 +372,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             From <code>sbl-v3.12.0</code>, a list of blank or missing values does not count as
             contact data. The scanner also checks populated identifiers in Adobe identity maps
             and contact fields in Mixpanel and PostHog profile updates.
+            From <code>sbl-v3.13.0</code>, the scanner checks Amplitude profile updates and
+            recognizes Segment name and street address fields. On other sites, a TikTok Pixel
+            match requires both a supported endpoint and evidence of a pixel event.
           </li>
           <li>
             <strong>CNAME cloaking.</strong> The scanner checks first-party subdomains, including those
@@ -403,7 +406,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             alias whose DNS lookup did not finish successfully. Earlier reports could show a
             complete typing test in these cases.
             From <code>sbl-v3.12.0</code>, the scanner checks individual query and form values
-            for Base64 messages containing the test value. The same capture limits apply.
+            for Base64 messages containing the test value. From <code>sbl-v3.13.0</code>,
+            this includes strings in JSON and text fields in multipart forms. The same capture limits apply.
             If a server refuses the browser&apos;s permission check (CORS preflight), the scanner
             still checks the URL of that request but excludes the body the browser never sent. If Chromium
             reports a request containing the test value and the scanner cannot confirm that it went out, the

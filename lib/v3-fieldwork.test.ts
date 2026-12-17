@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { auditAttemptLedger, readPlan, type VisitReceipt } from "../research/v3-fieldwork/attempt-ledger";
-import { auditV3Coverage, visitIdentity } from "./v3/measurement-coverage";
+import { auditV3Coverage, families, visitIdentity } from "./v3/measurement-coverage";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { storedReportV3Digest } from "./v3/redaction";
 import { buildArmSummaryV3 } from "./v3/scanner/summary";
@@ -57,6 +57,25 @@ test("v3 coverage separates reported completeness from support for each measurem
     assert.equal(row.coveredBaselines, independent ? 3 : 2);
     assert.equal(row.comparableTriplets, independent ? 1 : 0);
     assert.deepEqual(row.excluded, independent ? [] : [{ reportId: partial.reportId, missing: ["network"] }]);
+  }
+});
+
+test("document uncertainty preserves raw counts but excludes the baseline from every measurement", () => {
+  const changed = visit(2), unverified = visit(3);
+  changed.leadArm.gpcPageReadback = unverified.leadArm.gpcPageReadback = null;
+  changed.leadArm.gpcPageReadbackReason = "document-changed";
+  unverified.leadArm.gpcPageReadbackReason = "document-unverified";
+  const result = bundle([visit(1), changed, unverified]).run();
+  assert.equal(result.baselines, 3);
+  assert.equal(result.coverage.length, 7);
+  for (const row of result.coverage) {
+    assert.equal(row.reported.complete, 3, row.family);
+    assert.equal(row.coveredBaselines, 1, row.family);
+    assert.equal(row.comparableTriplets, 0, row.family);
+    assert.deepEqual(row.excluded, [
+      { reportId: changed.reportId, missing: ["document-changed"] },
+      { reportId: unverified.reportId, missing: ["document-unverified"] }
+    ]);
   }
 });
 
@@ -289,6 +308,26 @@ function recordedPilot(slots = 3) {
   };
   return { plan, visits, receipts, run };
 }
+
+test("a pilot records document gaps at the affected slot even with GPC off", () => {
+  const { visits, run } = recordedPilot();
+  const arm = visits[1].leadArm;
+  arm.gpcPageReadback = null;
+  arm.gpcPageReadbackReason = "read-timeout";
+  assert.equal(run().networkEligibleSites, 1);
+  for (const reason of ["document-changed", "document-unverified"] as const) {
+    arm.gpcPageReadbackReason = reason;
+    const audit = run();
+    assert.equal(audit.networkEligibleSites, 0);
+    assert.equal(audit.reports, 3);
+    const site = audit.sites[0];
+    assert.equal(site.network.metrics, null);
+    assert.deepEqual(site.comparable, []);
+    assert.deepEqual(site.attempts[1], {
+      slot: 2, status: "recorded", excluded: families.map(family => ({ family, missing: [reason] }))
+    });
+  }
+});
 
 function redirectToShop(report: ScanReportV3, target: string) {
   report.targetUrl = target;

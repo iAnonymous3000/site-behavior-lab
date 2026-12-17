@@ -18,7 +18,7 @@ import {
   matchesConsentChoiceV3,
   sameFinalPageV3
 } from "../scanner/summary";
-import { networkSummaryMatchesV3, recordedCookieCountsV3, recordedNetworkCounts } from "../summary-evidence";
+import { networkPartyIssueV3, networkSummaryMatchesV3, recordedCookieCountsV3, recordedNetworkCounts } from "../summary-evidence";
 import {
   beaconDisplayNamesV3,
   countElevatedFingerprintKindsV3,
@@ -27,6 +27,7 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
+  hasInconsistentLoadV3,
   hasUnverifiedDocumentV3,
   haveComparableTypingCountsV3,
   inferFirstPartySiteDomainV3,
@@ -265,7 +266,9 @@ export function evaluateDiffComparabilityV3(
     );
   }
 
-  if (prevArm.loadOutcome !== "ok" || currArm.loadOutcome !== "ok") {
+  if (hasInconsistentLoadV3(prevArm) || hasInconsistentLoadV3(currArm)) {
+    globalReasons.push("Insufficient evidence because a visit's HTTP status conflicts with its recorded outcome.");
+  } else if (prevArm.loadOutcome !== "ok" || currArm.loadOutcome !== "ok") {
     globalReasons.push(
       `Insufficient evidence: both visits must load cleanly to compare changes (baseline: ${formatLoadOutcomeV3(prevArm.loadOutcome)}; current: ${formatLoadOutcomeV3(currArm.loadOutcome)}).`
     );
@@ -482,6 +485,11 @@ export function evaluateDiffComparabilityV3(
     );
   }
 
+  // Party labels determine which services are counted and checked against the
+  // policy. A mismatched numerical total alone does not invalidate those names.
+  const partyReasons = [previous, current].some(report =>
+    !isPreV34ScannerVersionV3(report.provenance.scannerVersion) && networkPartyIssueV3(report.leadArm))
+    ? ["Insufficient evidence because the first-party and third-party request labels conflict."] : [];
   const perFamilyReasons: Record<DiffFamilyNameV3, string[]> = {
     keystrokes: typingWithheld
       ? [olderConsentAndTypingReason]
@@ -542,6 +550,7 @@ export function evaluateDiffComparabilityV3(
     ],
     entities: [
       ...cacheParityReasons,
+      ...partyReasons,
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
       ...shieldsListEntitiesReasons,
       ...evaluateProbePair("network capture (required for entity attribution)", prevArm.probes.network, currArm.probes.network),
@@ -549,6 +558,7 @@ export function evaluateDiffComparabilityV3(
     ],
     policy: [
       ...cacheParityReasons,
+      ...partyReasons,
       ...(entityCatalogChangedReason ? [entityCatalogChangedReason] : []),
       ...shieldsListEntitiesReasons,
       ...evaluatePolicyComparability(prevArm, currArm)

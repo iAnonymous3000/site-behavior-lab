@@ -35,8 +35,8 @@ function DetectorChecks() {
       <p>
         The typing and analytics detectors matched the expected results in{" "}
         <strong>{matched} of {controls.length} examples</strong>. We supplied messages with known
-        contents, including Base64 form and query values, profile updates, and blank contact
-        fields that should produce no match.
+        contents, including Base64 values in JSON and multipart forms, profile updates, blank
+        contact fields and ordinary settings requests that resemble tracking messages.
       </p>
       <p>
         We separately tested {limits.length} large or incomplete messages.{" "}

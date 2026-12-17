@@ -13,6 +13,7 @@ import { canonicalJsonV3, storedReportV3Digest } from "./redaction";
 import { evaluateDiffComparabilityV3 } from "./runtime/watch-diff";
 import { buildArmSummaryV3 } from "./scanner/summary";
 import {
+  hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
   isPreV34ScannerVersionV3,
   validateScanReportV3,
@@ -50,6 +51,7 @@ export function gaps(report: ScanReportV3, family: Family) {
     }
   };
   if (arm.loadOutcome !== "ok" || arm.httpStatus !== 200 || !completed(arm, "passive-load")) reasons.push("load");
+  if (arm.gpcPageReadbackReason && hasUnverifiedDocumentV3(arm)) reasons.push(arm.gpcPageReadbackReason);
   if (!arm.network.length) reasons.push("no-requests");
   if (arm.conditions.scrollCheck && !completed(arm, "scroll-interaction")) reasons.push("scroll");
   if (Object.values(arm.probes).some(probe => probe.reason === "cache-disable-failed")) reasons.push("cache");

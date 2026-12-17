@@ -198,6 +198,11 @@ export function ReportViewV3({
     notRunLabel: "Not tested",
     forceNotRun: activeArm.keystrokes.fieldsTyped === 0
   });
+  const fingerprinting = activeArm.probes.fingerprinting;
+  const fingerprintStatus = countProbeStatusV3(fingerprinting);
+  // Other omissions can count unread frames and worker contexts together.
+  // Their event totals are unknown.
+  const droppedEvents = fingerprinting.reason === "event-cap-reached" ? fingerprinting.omittedCount ?? 0 : 0;
   const activeCnameCloaks = useMemo(
     () => filterTrackingCnameCloaksV3(activeArm.cnameCloaks, siteDomain),
     [activeArm.cnameCloaks, siteDomain]
@@ -1525,14 +1530,12 @@ export function ReportViewV3({
               </div>
             )}
 
-            {activeArm.probes.fingerprinting.status !== "complete" && (
+            {fingerprintStatus !== "complete" && (
               <div className={styles.highlightItem}>
-                Fingerprinting check {activeArm.probes.fingerprinting.status}
-                {activeArm.probes.fingerprinting.reason
-                  ? ` (${formatProbeReasonV3(activeArm.probes.fingerprinting.reason)})`
-                  : ""}
-                {activeArm.probes.fingerprinting.omittedCount
-                  ? `, ${activeArm.probes.fingerprinting.omittedCount} event(s) omitted.`
+                Fingerprinting check {fingerprintStatus}
+                {fingerprinting.reason ? ` (${formatProbeReasonV3(fingerprinting.reason)})` : ""}
+                {fingerprintStatus === "partial" && Number.isSafeInteger(droppedEvents) && droppedEvents > 0
+                  ? `, ${droppedEvents} ${droppedEvents === 1 ? "event" : "events"} omitted.`
                   : "."}
               </div>
             )}

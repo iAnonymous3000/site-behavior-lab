@@ -31,6 +31,7 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
+  hasInconsistentLoadV3,
   hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
   isPreV31ScannerVersionV3,
@@ -143,6 +144,10 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string)
     ({ armId: arm.armId, rule, kind, message });
   const violation = (message: string) => decision("policy-violation", message);
   const gap = (message: string) => decision("insufficient-evidence", message);
+
+  if (hasInconsistentLoadV3(arm)) {
+    return gap(`Insufficient evidence to evaluate ${rule} because the HTTP status conflicts with the visit outcome.`);
+  }
 
   function checkCoverage(...probes: (keyof ScanArmV3["probes"])[]): PolicyGateDecisionV3 {
     if (arm.loadOutcome !== "ok") {

@@ -10,6 +10,7 @@ import { checkedConsentSignalsV3 } from "./probes/consent-probe";
 import {
   countElevatedFingerprintKindsV3,
   filterTrackingCnameCloaksV3,
+  hasInconsistentLoadV3,
   isServerSideTaggingBeaconV3,
   isPreV34ScannerVersionV3,
   isPreV36ScannerVersionV3,
@@ -166,8 +167,21 @@ export function recordedNetworkCounts(arm: ScanArmV3, canonicalDomain: string) {
 
 const NETWORK_TOTALS = ["totalRequests", "thirdPartyRequests", "thirdPartyDomains"] as const;
 
+// The collector reclassifies every request against one site on navigation.
+// Use the recorded keys within this visit, never the requested URL or today's
+// domain rules. Redaction can collapse distinct sites to the same placeholder.
+export function networkPartyIssueV3(arm: ScanArmV3): string | null {
+  const usable = (key: string) => key && !key.includes("redacted-sentinel");
+  const first = arm.network.find(req => !req.thirdParty && usable(req.registrableDomain))?.registrableDomain;
+  if (!first) return null;
+  const conflict = arm.network.findIndex(({ registrableDomain: key, thirdParty }) =>
+    usable(key) && thirdParty !== (key !== first));
+  return conflict < 0 ? null : `network[${conflict}].thirdParty conflicts with the recorded first-party site`;
+}
+
 export function validNetworkTotalsV3(arm: ScanArmV3, canonicalDomain: string, legacy: boolean) {
   // Pre-3.4 reports used another redirect rule and can lack individual rows.
+  if (!legacy && networkPartyIssueV3(arm)) return false;
   const expected = legacy ? arm.summary : recordedNetworkCounts(arm, canonicalDomain);
   return NETWORK_TOTALS.every(key => Number.isSafeInteger(arm.summary[key]) &&
     arm.summary[key] >= 0 && arm.summary[key] === expected[key]);
@@ -245,11 +259,19 @@ export function hasEmptyCompleteTypingV3(arm: ScanArmV3): boolean {
 
 /** Only call on structurally valid reports, before any public projection. */
 export function summaryIssuesV3(report: ScanReportV3, format: "field" | "reader" = "field"): string[] {
-  if (isPreV34ScannerVersionV3(report.provenance.scannerVersion)) return [];
+  const legacy = isPreV34ScannerVersionV3(report.provenance.scannerVersion);
   const issues: string[] = [];
   for (const [i, arm] of [report.leadArm, ...report.comparisonArms].entries()) {
     const path = i === 0 ? "leadArm" : `comparisonArms[${i - 1}]`;
     const visit = i === 0 ? "the lead visit" : `comparison visit ${i}`;
+    if (hasInconsistentLoadV3(arm)) issues.push(format === "reader"
+      ? `The page returned HTTP ${arm.httpStatus} during ${visit}, but the visit is marked successful.`
+      : `${path}.loadOutcome cannot be ok with HTTP ${arm.httpStatus}.`);
+    if (legacy) continue;
+    const partyIssue = networkPartyIssueV3(arm);
+    if (partyIssue) issues.push(format === "reader"
+      ? `The first-party and third-party labels for ${visit} conflict with each other.`
+      : `${path}.${partyIssue}.`);
     // Version 3.6 introduced the current consent evidence rules. Earlier
     // archives can also report complete typing coverage without a field.
     if (!isPreV36ScannerVersionV3(report.provenance.scannerVersion)) {

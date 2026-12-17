@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ScanReportV3 } from "./v3/schema";
+import type { ProbeCoverageV3, ScanReportV3 } from "./v3/schema";
+import { resolveFingerprintingProbeCoverageV3 } from "./v3/scanner/probe-coverage";
 import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { mountWithHooksV3 } from "./v3-test-hooks";
 import { renderTsxComponent } from "./v3-test-render";
@@ -269,4 +270,34 @@ test("the typing summary distinguishes failed readback from an unattempted test 
   arm.keystrokes.fieldsTyped = 1;
   arm.probes.keystrokes = { status: "partial", reason: "input-readback-failed", omittedCount: 1 };
   assert.match(render(report), /Tested 1 field\. Other fields did not keep the typed values/);
+});
+
+test("the privacy tab distinguishes unread frames and workers from dropped fingerprinting events", () => {
+  const report = makeSyntheticReportV3();
+  const input = {
+    observerReadReturned: true, unreadWorkerRealms: 0, unobservedServiceWorkers: 0, unreadableFrames: 0,
+    canvasWithheldFrames: 0, workerChannelUnavailable: false, droppedFingerprintEvents: 0, deadlineExceeded: false
+  };
+  function note(probe: ProbeCoverageV3) {
+    report.leadArm.probes.fingerprinting = probe;
+    const html = render(report, "privacy-signals");
+    return html.match(/Fingerprinting check [^<]+/)?.[0] ?? "";
+  }
+  for (const [changes, reason] of [
+    [{ unreadWorkerRealms: 1, unobservedServiceWorkers: 1 }, /background workers/],
+    [{ canvasWithheldFrames: 2 }, /a frame produced/],
+    [{ unreadableFrames: 1 }, /frames could not be read/],
+    [{ unreadableFrames: 1, deadlineExceeded: true }, /time limit/]
+  ] as const) {
+    const message = note(resolveFingerprintingProbeCoverageV3({ ...input, ...changes }));
+    assert.match(message, reason);
+    assert.doesNotMatch(message, /[0-9]+ event/);
+  }
+  assert.doesNotMatch(note({ status: "partial", omittedCount: 3 }), /3 event/);
+  for (const omittedCount of [undefined, 0, -1, 1.5]) {
+    assert.doesNotMatch(note({ status: "partial", reason: "event-cap-reached", omittedCount }), /event[s]? omitted/);
+  }
+  assert.match(note(resolveFingerprintingProbeCoverageV3({ ...input, droppedFingerprintEvents: 1 })), /1 event omitted/);
+  assert.match(note(resolveFingerprintingProbeCoverageV3({ ...input, droppedFingerprintEvents: 4 })), /4 events omitted/);
+  assert.equal(note(resolveFingerprintingProbeCoverageV3(input)), "");
 });

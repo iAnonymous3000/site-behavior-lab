@@ -573,16 +573,15 @@ test("upgrading an affected corpus report updates public JSON, canonical index d
 
   const oldReport = makeSyntheticReportV3({
     reportId: affectedId,
-    canonicalDomain: "upgrade-corpus.example",
     scannedAt: "2026-12-04T15:08:54.925Z"
   });
   oldReport.leadArm.network.push(
     {
       id: 101,
       phase: "passive-load",
-      url: `https://upgrade-corpus.example/sites/default/files/css/css_${oldAssetToken}.css`,
-      domain: "upgrade-corpus.example",
-      registrableDomain: "upgrade-corpus.example",
+      url: `https://${oldReport.canonicalDomain}/sites/default/files/css/css_${oldAssetToken}.css`,
+      domain: oldReport.canonicalDomain,
+      registrableDomain: oldReport.canonicalDomain,
       method: "GET",
       resourceType: "stylesheet",
       status: 200,

@@ -111,12 +111,19 @@ function typingCases(): Observation[] {
   pair("base64-json", (value) => ({
     url: receiver, body: Buffer.from(JSON.stringify({ value })).toString("base64")
   }), "challenge");
-  const form = (value: string) => new URLSearchParams({
-    v: "1", data: Buffer.from(JSON.stringify({ email: value + "@example.invalid" })).toString("base64")
-  }).toString();
+  const encodedEmail = (value: string) =>
+    Buffer.from(JSON.stringify({ email: value + "@example.invalid" })).toString("base64");
+  const form = (value: string) => new URLSearchParams({ v: "1", data: encodedEmail(value) }).toString();
   pair("base64-query-field", value => ({ url: receiver + "?" + form(value) }), "challenge");
   pair("base64-form-field", value => ({
     url: receiver, contentType: "application/x-www-form-urlencoded", body: form(value)
+  }), "challenge");
+  pair("base64-json-field", value => ({
+    url: receiver, contentType: "application/json", body: JSON.stringify({ data: encodedEmail(value) })
+  }), "challenge");
+  pair("base64-multipart-field", value => ({
+    url: receiver, contentType: "multipart/form-data; boundary=fixture",
+    body: ['--fixture', 'Content-Disposition: form-data; name="data"', '', encodedEmail(value), '--fixture--', ''].join("\r\n")
   }), "challenge");
   pair("percent-bytes", (value) => ({
     url: receiver + "?q=" + Array.from(Buffer.from(value), (byte: number) => "%" + byte.toString(16)).join("")
@@ -153,6 +160,10 @@ function beaconCases(): Observation[] {
     ["library", null, "https://www.facebook.com/assets/client.js"]
   ];
   const challenges: Message[] = [
+    ["pixel-settings", null, "https://shop.example/api/v2/pixel-settings", '{"user":{"email":"fixture@example.invalid"}}'],
+    ["pixel-no-event", null, "https://shop.example/api/v2/pixel", '{"viewMode":"compact"}'],
+    ["segment-identify", "segment:identify", "https://api.segment.io/v1/identify", '{"anonymousId":"fixture","traits":{}}'],
+    ["segment-page", "segment:page", "https://api.segment.io/v1/page", '{"anonymousId":"fixture","name":"Home"}'],
     ["meta-proxy-form", "meta-pixel:Purchase", "https://shop.example/tr/", "id=123&ev=Purchase"],
     ["linkedin-collection", null, "https://www.linkedin.com/collections/reading"],
     ["x-help", null, "https://analytics.twitter.com/i/adsct-help.html"],
@@ -169,7 +180,9 @@ function beaconCases(): Observation[] {
       id, detector: "beacon", group,
       expected: unknown ? "unknown" : event ? "present" : "absent",
       ...(event ? { expectedLabel: event } : {}),
-      observed: labels.length ? "present" : rows.some((row) => !row.complete) ? "unknown" : "absent",
+      // An endpoint classification alone can trigger a policy violation.
+      // Count that false alarm even when there is no event name.
+      observed: labels.length || rows.some(row => row.complete) ? "present" : rows.length ? "unknown" : "absent",
       labels
     };
   }
@@ -185,16 +198,17 @@ function beaconCases(): Observation[] {
 // Use the same event in each pair, varying only the sender's field value.
 function contactCases(): Observation[] {
   const results: Observation[] = [];
-  function pair(id: string, url: string, message: (email: string) => unknown) {
-    for (const [expected, email] of [["present", "fixture@example.invalid"], ["absent", "  "]] as const) {
+  function pair(id: string, url: string, message: (value: string) => unknown, category: "email" | "name" | "address" = "email") {
+    const sample = { email: "fixture@example.invalid", name: "Taylor", address: "1 Example Lane" }[category];
+    for (const [expected, value] of [["present", sample], ["absent", "  "]] as const) {
       const rows = summarizeBeaconEventsV3([{
-        url, method: "POST", postData: JSON.stringify(message(email)),
+        url, method: "POST", postData: JSON.stringify(message(value)),
         contentType: "application/json", phase: "passive-load", thirdParty: true
       }]);
       const labels = rows.flatMap(row => row.identifierCategories);
       results.push({
         id: id + "-" + expected, detector: "contact", group: "challenge", expected,
-        ...(expected === "present" ? { expectedLabel: "email" } : {}),
+        ...(expected === "present" ? { expectedLabel: category } : {}),
         observed: labels.length ? "present" : rows.length && rows.every(row => row.complete) ? "absent" : "unknown",
         labels
       });
@@ -204,6 +218,17 @@ function contactCases(): Observation[] {
     events: [{ xdm: { identityMap: { email: [{ id: email, authenticatedState: "ambiguous" }] } } }]
   }));
   pair("segment-array", "https://api.segment.io/v1/i", email => ({ traits: { email: [null, email] } }));
+  pair("segment-name", "https://api.segment.io/v1/identify", firstName => ({
+    anonymousId: "fixture", traits: { firstName }
+  }), "name");
+  pair("segment-street", "https://api.segment.io/v1/identify", street => ({
+    anonymousId: "fixture", traits: { address: { street } }
+  }), "address");
+  for (const operation of ["$set", "$setOnce"]) {
+    pair("amplitude-" + operation.slice(1), "https://api2.amplitude.com/2/httpapi", email => ({
+      api_key: "fixture", events: [{ event_type: "$identify", user_id: "fixture", user_properties: { [operation]: { email } } }]
+    }));
+  }
   pair("mixpanel-profile", "https://api.mixpanel.com/engage", email => [{ $set: { $email: email } }]);
   pair("posthog-profile", "https://us.i.posthog.com/capture/", email => ({
     event: "$identify", properties: { $set: { email } }
@@ -229,8 +254,8 @@ export function evaluateV3Detectors() {
   return {
     scope: "Offline constructed requests only. No browser, delivery observation, human labels or site population estimates.",
     typing: "Does a synthetic typed value reach an external recipient in the supplied payload, including an assigned CNAME target?",
-    beacon: "Does the request carry an analytics or advertising event? Event label agreement is checked separately.",
-    contact: "Does a recognized analytics message contain a populated email field?",
+    beacon: "Was the request classified as analytics or advertising? Event label agreement is checked separately.",
+    contact: "Does a recognized analytics message contain the expected populated contact field?",
     scoring: "Each request counts once. Unknown reference takes precedence over unknown prediction. Limited cases are reported separately.",
     summaries,
     cases

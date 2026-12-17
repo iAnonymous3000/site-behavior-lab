@@ -12,6 +12,7 @@ import { redactScanReportV3 } from "../redaction";
 import { REGRESSION_DIFF_FAMILIES_V3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import { buildReportHighlightsV3, isCompleteProbeV3 } from "../scanner/summary";
 import { SCANNER_V3_VERSION } from "../scanner/version";
+import { networkPartyIssueV3 } from "../summary-evidence";
 import type { PolicyGateDecisionV3, PolicyGateEvaluationV3 } from "./formatters";
 import {
   beaconDisplayNamesV3,
@@ -20,10 +21,12 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
+  hasInconsistentLoadV3,
   hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
   isElevatedFingerprintDetectionV3,
   isPreV31ScannerVersionV3,
+  isPreV34ScannerVersionV3,
   isServerSideTaggingBeaconV3,
   isSingleWebgpuProbeOnlyV3,
   isTypingTestWithheldV3,
@@ -268,7 +271,8 @@ function applyPolicy(
       if (gap) {
         if (result.ruleId !== gapId) return false;
         if (arm) {
-          if (arm.loadOutcome !== "ok" || hasIncompleteScrollV3(arm) || hasUnverifiedDocumentV3(arm)) return true;
+          if (arm.loadOutcome !== "ok" || hasInconsistentLoadV3(arm) || hasIncompleteScrollV3(arm) || hasUnverifiedDocumentV3(arm)) return true;
+          if (rule.startsWith("third-parties>") && result.properties?.partyConflict) return true;
           if (rule === "keystrokes" && result.properties?.keystrokesProbe) return true;
           if (rule === "beacon-pii" && result.properties?.beaconsProbe) return true;
           if (rule === "sgtm" && result.properties?.beaconsProbe &&
@@ -403,9 +407,14 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
   const beaconGap = arm.probes.beacons.reason === "beacon-decoding-incomplete" ||
     arm.probes.beacons.reason === "beacon-evidence-invalid";
   const network = arm.probes.network;
-  if (arm.loadOutcome !== "ok" || !isCompleteProbeV3(network) || incompleteScroll || unverifiedDocument || typingGap || beaconGap) {
+  const invalidLoad = hasInconsistentLoadV3(arm);
+  const partyConflict = !isPreV34ScannerVersionV3(report.provenance.scannerVersion) && !!networkPartyIssueV3(arm);
+  if (invalidLoad || partyConflict || arm.loadOutcome !== "ok" || !isCompleteProbeV3(network) || incompleteScroll || unverifiedDocument || typingGap || beaconGap) {
     const gaps = [];
-    if (arm.loadOutcome !== "ok") {
+    if (partyConflict) gaps.push("the first-party and third-party labels conflict");
+    if (invalidLoad) {
+      gaps.push("the HTTP status conflicts with the visit outcome");
+    } else if (arm.loadOutcome !== "ok") {
       gaps.push(`${formatLoadOutcomeV3(arm.loadOutcome)}${arm.httpStatus !== null ? ` (HTTP ${arm.httpStatus})` : ""}`);
     } else if (!isCompleteProbeV3(network)) {
       const status = network.status === "complete" ? "incomplete" : network.status;
@@ -428,6 +437,7 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
       properties: {
         loadOutcome: arm.loadOutcome,
         httpStatus: arm.httpStatus,
+        ...(partyConflict ? { partyConflict } : {}),
         networkProbe: arm.probes.network,
         ...(beaconGap ? { beaconsProbe: arm.probes.beacons } : {}),
         ...(typingGap ? { keystrokesProbe: typingGap } : {})

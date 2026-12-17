@@ -3130,6 +3130,14 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
       const [doc, auxiliary] = arm.network;
       if (doc?.resourceType !== "document" || !auxiliary) fail("missing navigation or auxiliary fixture row");
       Object.assign(doc, { url: report.finalUrl, domain, registrableDomain: domain });
+      // The seed's first-party script moves with the document. Keep its
+      // path and the exact-size padding separate from navigation evidence.
+      for (const row of arm.network.slice(1)) {
+        if (row.thirdParty) continue;
+        const url = new URL(row.url);
+        url.hostname = domain;
+        Object.assign(row, { url: url.href, domain, registrableDomain: domain });
+      }
     }
     return report;
   };

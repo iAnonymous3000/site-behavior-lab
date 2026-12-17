@@ -225,15 +225,23 @@ test("a successful load requires a completed passive visit and a plausible HTTP 
   const report = fixture();
   report.leadArm.phases[0].status = "failed";
   assert.match((await evaluate(report)).evaluation.failures.join(), /passive visit/);
-  // A cookie attributed to a missing phase would stop at report validation
-  // before the fidelity checks can evaluate the visit and HTTP status.
+  // Remove cookies attributed to the missing phase so the fidelity check
+  // reaches the passive visit assertion.
   report.leadArm.cookies = [];
   report.leadArm.summary = buildArmSummaryV3({ ...report.leadArm, firstPartyDomain: report.canonicalDomain });
   report.leadArm.phases = [];
-  report.leadArm.httpStatus = 0;
-  const failures = (await evaluate(report)).evaluation.failures.join();
-  assert.match(failures, /passive visit/);
-  assert.match(failures, /invalid HTTP status/);
+  assert.match((await evaluate(report)).evaluation.failures.join(), /passive visit/);
+});
+
+test("an invalid HTTP status or a successful visit with an error response stops at client validation", async () => {
+  for (const httpStatus of [0, 403]) {
+    const report = fixture();
+    report.leadArm.httpStatus = httpStatus;
+    await assert.rejects(scanFidelityV3({
+      ...base, mode: "single",
+      fetchImpl: async () => Response.json({ ok: true, reportId: report.reportId, report })
+    }), httpStatus === 0 ? /failed validation.*httpStatus/ : /failed validation.*HTTP 403/);
+  }
 });
 
 test("the canonical domain follows cross-site redirects and cannot be supplied by an unrelated report", async () => {

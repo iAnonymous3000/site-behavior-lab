@@ -20,6 +20,89 @@ function parameterEnvelope(format: "base64" | "base64url", value = frame.canary)
   return Buffer.from(JSON.stringify({ email: value + "@example.invalid", meta: "???~~~" })).toString(format);
 }
 
+test("JSON and multipart text values carry one confirmed transmission across repeated fields", async () => {
+  for (const format of ["base64", "base64url"] as const) {
+    const encoded = parameterEnvelope(format);
+    const form = new FormData();
+    form.append("data", encoded);
+    form.append("data", encoded);
+    const request = new Request(recipient.url, { method: "POST", body: form });
+    const received = await request.clone().formData();
+    assert.deepEqual(received.getAll("data"), [encoded, encoded]);
+    assert.equal(JSON.parse(Buffer.from(encoded, "base64").toString()).email, frame.canary + "@example.invalid");
+    const json = JSON.stringify({ events: [{ data: encoded }, { data: encoded }] });
+    for (const [candidate, transport] of [
+      [{ ...recipient, body: await request.text(), contentType: request.headers.get("content-type") }, "http-body"],
+      [{ ...recipient, body: json, contentType: "application/json; charset=utf-8" }, "http-body"],
+      [{ ...recipient, body: gzipSync(json), contentEncoding: "gzip", contentType: "application/report+json" }, "http-body-gzip"],
+      [{ ...recipient, body: json, isWebSocketFrame: true }, "websocket"]
+    ] as const) {
+      const leaks = detectTypedTransmissionsV3([frame], [candidate], {
+        cloakTargetByHost: new Map(), unresolvedHosts: new Set()
+      }, makeSyntheticReportV3().leadArm.probes);
+      assert.deepEqual(leaks.map(l => [l.transport, l.encoding, l.additionalMatches]), [[transport, format, undefined]]);
+      assert.ok(!JSON.stringify(leaks).includes(encoded));
+      assert.equal(inspect([{ ...candidate, dispatchUnconfirmed: true }]).coverage.reason, "typing-dispatch-unconfirmed");
+      assert.equal(inspect([{ ...candidate, thirdParty: false }]).gate, "pass");
+      assert.equal(inspect([{ ...candidate, thirdParty: false }], new Set([recipient.domain])).coverage.reason,
+        "typing-cname-unresolved");
+      const closedParts = "contentType" in candidate && candidate.contentType?.startsWith("multipart/");
+      assert.deepEqual(inspect([{ ...candidate, incompleteBody: true }]), closedParts
+        ? { coverage: gap, recipients: [recipient.domain], gate: "policy-violation" }
+        : { coverage: gap, recipients: [], gate: "insufficient-evidence" });
+    }
+  }
+});
+
+test("a closed multipart text field stays visible before a file or a truncated second part", async () => {
+  const form = new FormData();
+  form.set("field", parameterEnvelope("base64"));
+  form.set("file", new Blob(["unread file data"]), "test.txt");
+  const request = new Request(recipient.url, { method: "POST", body: form });
+  const contentType = request.headers.get("content-type");
+  const body = await request.text();
+  const expected = { coverage: gap, recipients: [recipient.domain], gate: "policy-violation" };
+  assert.deepEqual(inspect([{ ...recipient, contentType, body }]), expected);
+  assert.deepEqual(inspect([{
+    ...recipient, contentType, body: body.slice(0, body.indexOf("unread file")), incompleteBody: true
+  }]), expected);
+  const damaged = body.replace(/(\r\n--[^\r]+)\r\n/, "$1invalid!");
+  assert.deepEqual(inspect([{ ...recipient, contentType, body: damaged }]), {
+    coverage: gap, recipients: [], gate: "insufficient-evidence"
+  });
+  assert.deepEqual(inspect([{
+    ...recipient, body: JSON.stringify({ value: frame.canary }), incompleteBody: true
+  }]), expected);
+});
+
+test("structured inspection excludes names, file data, invalid envelopes and unfinished values", async () => {
+  const direct = Buffer.from(frame.canary).toString("base64");
+  const json = (body: string) => ({ ...recipient, contentType: "application/json", body });
+  const other = parameterEnvelope("base64", frame.canary.slice(0, -1));
+  for (const value of [other, "X" + direct, direct + "!", Buffer.from(direct).toString("base64")]) {
+    assert.equal(inspect([json(JSON.stringify({ [direct]: value }))]).gate, "pass");
+  }
+  const file = new FormData();
+  file.append(direct, "unrelated");
+  file.append("attachment", new Blob([direct]), "input.txt");
+  const request = new Request(recipient.url, { method: "POST", body: file });
+  const contentType = request.headers.get("content-type");
+  const body = await request.text();
+  const malformed = new FormData();
+  malformed.append("data", direct);
+  const truncated = new Request(recipient.url, { method: "POST", body: malformed });
+  for (const candidate of [
+    { ...recipient, body, contentType },
+    { ...recipient, body: (await truncated.text()).slice(0, -8), contentType: truncated.headers.get("content-type") },
+    json(`{"data":"${direct}"`),
+    json(`{"data":"${direct}","data":"other"}`),
+    json("[".repeat(150) + JSON.stringify(direct) + "]".repeat(150)),
+    json(JSON.stringify({ data: direct }).padEnd(MAX_TRANSIENT_BODY_CHARS))
+  ]) {
+    assert.deepEqual(inspect([candidate]), { coverage: gap, recipients: [], gate: "insufficient-evidence" });
+  }
+});
+
 test("complete query and form envelopes prove exact canary bytes without storing values or duplicating sends", () => {
   for (const format of ["base64", "base64url"] as const) {
     const encoded = parameterEnvelope(format);

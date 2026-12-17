@@ -10,6 +10,7 @@
 
 import {
   countThirdPartyTrackingRequestsV3,
+  networkPartyIssueV3,
   recomputeContactedNetworkCountsV3,
   recordedVisitCountsV3,
   validNetworkTotalsV3
@@ -41,6 +42,7 @@ import {
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
+  hasInconsistentLoadV3,
   hasUnverifiedDocumentV3,
   haveComparableTypingCountsV3,
   inferFirstPartySiteDomainV3,
@@ -212,7 +214,7 @@ export function isPartialNetworkCoverageV3(arm: ScanArmV3): boolean {
 }
 
 export function isVisitMeasuredV3(arm: ScanArmV3): boolean {
-  return arm.loadOutcome === "ok" && armCountDisplayV3(arm, "network").label === null;
+  return arm.loadOutcome === "ok" && !hasInconsistentLoadV3(arm) && armCountDisplayV3(arm, "network").label === null;
 }
 
 export function formatCountWithCoverageV3(count: number, incomplete: boolean): string {
@@ -273,6 +275,7 @@ export function gpcObservedV3(arm: ScanArmV3, historical = false): boolean {
 
 /** A failed load preempts checks that may never have run. Otherwise keep independent blockers. */
 function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, historical: boolean): string | null {
+  if (hasInconsistentLoadV3(baseline) || hasInconsistentLoadV3(variant)) return "inconsistent HTTP status";
   if (variant.loadOutcome !== "ok") return formatLoadOutcomeV3(variant.loadOutcome);
   if (baseline.loadOutcome !== "ok") return formatLoadOutcomeV3(baseline.loadOutcome);
 
@@ -308,6 +311,7 @@ function armComparisonBlockerV3(baseline: ScanArmV3, variant: ScanArmV3, histori
 
 export function canCompareArmsV3(baseline: ScanArmV3, variant: ScanArmV3, axis?: ComparisonAxisV3): boolean {
   return armComparisonBlockerV3(baseline, variant, false) === null &&
+    !networkPartyIssueV3(baseline) && !networkPartyIssueV3(variant) &&
     (axis === undefined || matchesIntervention(baseline, variant, axis));
 }
 
@@ -453,6 +457,17 @@ export function buildReportHighlightsV3(
       category: "third-parties",
       title: "Brave Shields filter-list matching was unavailable for this visit",
       detail: "The Brave Shields filter lists did not load, so this Brave Shields visit did not run and nothing is reported as absent."
+    });
+    return highlights;
+  }
+
+  if (hasInconsistentLoadV3(leadArm) || networkPartyIssueV3(leadArm)) {
+    highlights.push({
+      id: "visit-incomplete",
+      severity: "info",
+      category: "third-parties",
+      title: "The recorded visit contains conflicting evidence",
+      detail: "The visit outcome or network labels could not be verified. Run a new scan before drawing conclusions."
     });
     return highlights;
   }

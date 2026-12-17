@@ -66,6 +66,16 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.13.0` checks Base64 messages in JSON strings and multipart
+  text fields. It distinguishes TikTok Pixel events from unrelated settings
+  requests and recognizes contact fields in Amplitude and Segment profiles.
+  Comparisons across scanner versions remain withheld.
+- Report verification rejects successful visits with error responses and
+  contradictory first-party classifications. A failed subresource alone
+  does not invalidate a successful page load.
+- Fingerprinting warnings give a missing event count only when the scanner
+  recorded how many events it dropped. Research coverage excludes visits
+  that could not be tied to a single document.
 - Scanner `sbl-v3.12.0` checks Base64 values in query strings and form
   fields. It recognizes contact data in Mixpanel and PostHog profile
   updates and ignores empty contact fields, including blank Adobe identity

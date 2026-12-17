@@ -27,8 +27,8 @@ const observed = form({ data, verbose: "1" });
 function visit(beacons: BeaconEventSummaryV3[], probe: ProbeCoverageV3 = { status: "complete" }, url = mixpanel.url) {
   const [document, request] = makeSyntheticArmV3().network;
   const domain = new URL(url).hostname;
-  const requests = Array.from({ length: beacons[0].requests }, (_, i) => ({
-    ...request, id: i + 2, url, domain, registrableDomain: partyKey(domain), entity: null
+  const requests = Array.from({ length: beacons[0]?.requests ?? 1 }, (_, i) => ({
+    ...request, id: i + 2, url, domain, registrableDomain: partyKey(domain), thirdParty: domain !== "shop.example", entity: null
   }));
   const arm = makeSyntheticArmV3({
     network: [document, ...requests], beacons, probes: makeCompleteProbesV3({ beacons: probe }),
@@ -201,4 +201,101 @@ test("PostHog profile writes in individual and batched messages agree with direc
   checkContacts(url, { ...event, properties: { $set: { email: [] }, nested: { email }, $unset: ["email"] } }, []);
   checkContacts(url, { ...event, properties: { $set: {} } }, []);
   checkContacts("https://us.i.posthog.com/s/", { event: "$snapshot", properties: { $set: { email } } }, []);
+});
+
+function pixelRequest(path: string, body: unknown, method = "POST") {
+  const url = "https://shop.example/api/v2/" + path;
+  const rows = summarizeBeaconEventsV3([{
+    url, method, phase: "passive-load", thirdParty: false, contentType: "application/json", postData: JSON.stringify(body)
+  }]);
+  const report = visit(rows, coverage(rows).beacons, url);
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+  const policy = evaluatePolicyGatesV3(report, null, ["sgtm", "beacon-pii"]);
+  const rules = reportToSarifV3(report, null, undefined, policy).runs[0].results.map(r => r.ruleId);
+  return { rows, rules, decisions: policy.decisions.map(d => d.kind) };
+}
+
+test("similar routes and unrelated JSON cannot establish a first-party TikTok event or contact field", () => {
+  const negative = { rows: [], rules: [], decisions: ["pass", "pass"] };
+  for (const path of ["pixel-settings", "pixels", "pixelated", "pixel/batch-backup", "pixel/preferences"]) {
+    assert.deepEqual(pixelRequest(path, { event: "AddToCart", user: { email } }), negative, path);
+  }
+  for (const body of [
+    {}, { user: { email } }, { type: "Contact", user: { email } }, { batch: [{ event: "SaveAccount" }] },
+    { event: "SaveAccount", pixel_code: " " }
+  ]) {
+    assert.deepEqual(pixelRequest("pixel", body), negative);
+  }
+  assert.deepEqual(pixelRequest("pixel", { event: "AddToCart" }, "PUT"), negative);
+});
+
+test("supported TikTok events retain their contact evidence without borrowing fields from an unrelated batch item", () => {
+  for (const [path, body] of [
+    ["pixel", { event: "AddToCart" }],
+    ["pixel/", { data: [{ event_type: "AddToCart" }] }],
+    ["pixel/batch/", { batch: [{ event: "AddToCart" }, { type: "settings", user: { email } }] }],
+    ["pixel/track", [{ event: "AddToCart" }]]
+  ] as const) {
+    const { rows, rules, decisions } = pixelRequest(path, body);
+    assert.deepEqual(rows.map(r => r.events), [["AddToCart"]]);
+    assert.deepEqual(rules, ["SBL-SGTM-ENDPOINT"]);
+    assert.deepEqual(decisions, ["policy-violation", "pass"]);
+  }
+  const tracked = pixelRequest("pixel/batch", { batch: [{ event: "ViewContent", context: { user: { email } } }] });
+  assert.deepEqual(tracked.decisions, ["policy-violation", "policy-violation"]);
+  assert.equal(JSON.stringify(tracked).includes(email), false);
+  const custom = pixelRequest("pixel", { event: "UnlistedEvent", pixel_code: "fixture-pixel" });
+  assert.deepEqual(custom.rows[0].events, ["custom event"]);
+  assert.doesNotMatch(JSON.stringify(custom), /UnlistedEvent|fixture-pixel/);
+  const direct = checkContacts("https://analytics.tiktok.com/api/v2/pixel/batch", {
+    events: [{ event: "UnlistedEvent", user: { email } }]
+  }, ["email"]);
+  assert.deepEqual(direct.leadArm.beacons[0].events, ["custom event"]);
+});
+
+test("Amplitude identify operations retain populated profile fields and ignore removals and metadata", () => {
+  const identify = (user_properties: unknown, expected: string[], event_type = "$identify") => checkContacts(
+    "https://api2.amplitude.com/2/httpapi", { api_key: "fixture", events: [{ device_id: "sample", event_type, user_properties }] },
+    expected
+  );
+  const direct = identify({ email }, ["email"]);
+  assert.deepEqual(direct.leadArm.beacons[0].events, ["identify"]);
+  for (const key of ["$set", "$setOnce"]) {
+    const write = identify({ [key]: { email } }, ["email"]);
+    assert.deepEqual(contactChanges(write, direct), []);
+    identify({ [key]: { email: " ", phone: [null] } }, []);
+  }
+  identify({ $unset: { email: "-" }, metadata: { email } }, []);
+  identify({ $set: { email } }, [], "Unrelated");
+});
+
+test("Segment identify traits retain camel-case names and street addresses in direct and batched writes", () => {
+  const profile = { firstName: "fixture-name", lastName: "fixture-name", address: { street: "fixture-street" } };
+  const direct = checkContacts("https://api.segment.io/v1/identify", {
+    anonymousId: "sample", traits: profile
+  }, ["name", "address"]);
+  const existing = checkContacts("https://api.segment.io/v1/i", {
+    anonymousId: "sample", traits: { first_name: "fixture-name", street_address: "fixture-street" }
+  }, ["name", "address"]);
+  assert.deepEqual(contactChanges(direct, existing), []);
+  checkContacts("https://api.segment.io/v1/batch", {
+    batch: [{ type: "identify", anonymousId: "sample", traits: profile }]
+  }, ["name", "address"]);
+  for (const field of ["lastName", "name"]) {
+    checkContacts("https://api.segment.io/v1/i", { anonymousId: "sample", traits: { [field]: "fixture-name" } }, ["name"]);
+  }
+  checkContacts("https://api.segment.io/v1/identify", {
+    anonymousId: "sample", traits: { firstName: "", lastName: " ", address: { street: " ", country: "US" } }
+  }, []);
+  checkContacts("https://api.segment.io/v1/b", {
+    batch: [{ type: "group", traits: { name: "Example Group" } }, { type: "track", properties: profile }]
+  }, []);
+  assert.equal(JSON.stringify(direct).includes("fixture-street"), false);
+});
+
+test("Segment short and long endpoint names supply matching event labels when the body omits type", () => {
+  for (const [path, expected] of [["i", "identify"], ["identify", "identify"], ["p", "page"], ["page", "page"]]) {
+    const report = checkContacts("https://api.segment.io/v1/" + path, { anonymousId: "sample", name: "Cart" }, []);
+    assert.deepEqual(report.leadArm.beacons[0].events, [expected]);
+  }
 });
