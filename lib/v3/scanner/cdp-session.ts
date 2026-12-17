@@ -1,9 +1,9 @@
 /**
- * Page-level and dedicated-worker CDP telemetry collector for Site Behavior Lab v3.
+ * Page and worker CDP telemetry collector for Site Behavior Lab v3.
  *
  * Uses one Playwright page `CDPSession` plus optional flat-protocol DevTools
- * `Network.enable` sessions on paused dedicated worker targets to observe:
- *  - Page and dedicated-worker network requests, redirects, allowlisted headers,
+ * `Network.enable` sessions on worker targets to observe:
+ *  - Page and worker network requests, redirects, allowlisted headers,
  *    and initiator call stacks
  *  - WebSocket connections, frame counts, byte totals, and transient outgoing
  *    frames for the typing test
@@ -13,10 +13,8 @@
  *  - CDP `IndexedDB` and `CacheStorage` inventories across accessible frame origins
  *  - Document and Playwright-accessible worker telemetry snapshots
  *
- * SharedWorkers, Service Workers, and any dedicated worker whose flat-protocol
- * `Network.enable` attach could not complete before its first statement are
- * reported as unobserved so the scanner marks network coverage partial
- * (`worker-requests-unobserved`).
+ * BackgroundWorkerNetworkV3 verifies service worker startup and request
+ * coverage. Shared worker traffic may be missing before attachment.
  */
 
 import type { BrowserContext, CDPSession, Page } from "playwright";
@@ -358,6 +356,9 @@ export class CdpSessionCollectorV3 {
       dedicatedWorkersObserved: this.getObservedDedicatedWorkerCount(),
       sharedWorkersObserved: this.getObservedSharedWorkerCount(),
       serviceWorkersObserved: this.getObservedServiceWorkerCount(),
+      serviceWorkerTargetIds: new Set(this.workers.serviceWorkerTargetIds),
+      serviceWorkerLaunches: this.workers.serviceWorkerLaunches,
+      unresolvedServiceInterception: this.network.hasUnresolvedServiceInterception(),
       cacheDisableFailed: this.getCacheDisableFailed(),
       keystrokeCandidates: includeTyping ? this.buildKeystrokeCandidates() : [],
       omittedActiveInputWs: this.getOmittedActiveInputWsFrameCount(),

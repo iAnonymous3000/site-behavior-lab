@@ -62,17 +62,35 @@ test("a request cap wins over cache and worker gaps while each probe keeps its o
 });
 
 test("worker and cache gaps reach only dependent probes, in precedence order", () => {
-  for (const [flags, reason] of [
-    [{ workerChannelUnavailable: true }, "worker-channel-unavailable"],
-    [{ workerChannelUnavailable: true, hasUnobservedWorkers: true }, "worker-requests-unobserved"],
-    [{ hasUnobservedWorkers: true, cacheDisableFailed: true }, "cache-disable-failed"]
+  for (const [flags, reason, socketReason] of [
+    [{ workerChannelUnavailable: true }, "worker-channel-unavailable", "worker-channel-unavailable"],
+    [{ hasUnobservedWorkers: true }, "worker-requests-unobserved", "worker-requests-unobserved"],
+    [{ workerChannelUnavailable: true, hasUnobservedWorkers: true }, "worker-requests-unobserved", "worker-requests-unobserved"],
+    [{ hasUnobservedWorkers: true, cacheDisableFailed: true }, "cache-disable-failed", "worker-requests-unobserved"],
+    [{ unresolvedServiceInterception: true }, "service-worker-response-unresolved", undefined],
+    [{ cacheDisableFailed: true }, "cache-disable-failed", undefined]
   ] as const) {
     const captured = resolveNetworkCoverageV3(makeCompleteProbesV3(), { ...clean, ...flags });
     const partial = { status: "partial", reason } as const;
     assert.deepEqual(captured, makeCompleteProbesV3({
-      network: partial, beacons: partial, cname: partial, keystrokes: partial
+      network: partial, beacons: partial, cname: partial, keystrokes: partial,
+      websockets: socketReason ? { status: "partial", reason: socketReason } : { status: "complete" }
     }));
   }
+});
+
+test("the HTTP request cap neither hides a worker socket gap nor implies one", () => {
+  const capped = { ...clean, omittedRequests: 3 };
+  const probes = makeCompleteProbesV3();
+  assert.deepEqual(resolveNetworkCoverageV3(probes, capped).websockets, { status: "complete" });
+  const gap = { ...capped, hasUnobservedWorkers: true };
+  const captured = resolveNetworkCoverageV3(probes, gap);
+  assert.deepEqual(captured.network, { status: "partial", reason: "request-cap-reached", omittedCount: 3 });
+  assert.deepEqual(captured.websockets, { status: "partial", reason: "worker-requests-unobserved" });
+  const prior = makeCompleteProbesV3({
+    websockets: { status: "partial", reason: "websocket-cap-reached", omittedCount: 2 }
+  });
+  assert.deepEqual(resolveNetworkCoverageV3(prior, gap).websockets, prior.websockets);
 });
 
 test("missing network data, disabled typing and specific probe failures survive load errors", () => {

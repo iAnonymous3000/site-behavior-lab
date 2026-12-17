@@ -33,16 +33,21 @@ type NetworkCoverageInput = {
   cacheDisableFailed: boolean;
   hasUnobservedWorkers: boolean;
   workerChannelUnavailable: boolean;
+  unresolvedServiceInterception?: boolean;
   fieldsTyped: number;
 };
+
+function workerGap(input: NetworkCoverageInput): string | undefined {
+  if (input.hasUnobservedWorkers) return "worker-requests-unobserved";
+  if (input.workerChannelUnavailable) return "worker-channel-unavailable";
+}
 
 function networkGap(current: ProbeCoverageV3, input: NetworkCoverageInput): string | undefined {
   if (!isMeasured(current)) return;
   if (input.omittedRequests > 0) return "request-cap-reached";
   if (current.status !== "complete") return;
   if (input.cacheDisableFailed) return "cache-disable-failed";
-  if (input.hasUnobservedWorkers) return "worker-requests-unobserved";
-  if (input.workerChannelUnavailable) return "worker-channel-unavailable";
+  return workerGap(input) ?? (input.unresolvedServiceInterception ? "service-worker-response-unresolved" : undefined);
 }
 
 /** Propagate the network gap before more specific beacon and typing checks run. */
@@ -58,6 +63,9 @@ export function resolveNetworkCoverageV3(probes: Probes, input: NetworkCoverageI
   if (omittedWs > 0 && isMeasured(next.websockets)) {
     next.websockets = { status: "partial", reason: "websocket-cap-reached", omittedCount: omittedWs };
   }
+  // Worker channels carry socket events too, independently of HTTP limits and cache state.
+  const socketGap = workerGap(input);
+  if (socketGap) markIncomplete(next, ["websockets"], socketGap);
   if (input.omittedSocketTraffic) markIncomplete(next, ["cname"], "websocket-cap-reached");
   if (input.incompleteBeaconPayload) markIncomplete(next, ["beacons"], "payload-inspection-incomplete");
   if (input.beacons) next.beacons = resolveBeaconCoverageV3(next.beacons, input.beacons);

@@ -461,6 +461,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "probe-disabled": "this check was disabled for this visit",
   "request-cap-reached": "the per-visit request recording limit was reached",
   "worker-requests-unobserved": "one or more background workers ran outside network capture",
+  "service-worker-response-unresolved": "the browser could not confirm whether a service worker handled a page request locally",
   "worker-fingerprinting-unobserved": "one or more background workers could not be inspected for fingerprinting",
   "worker-channel-unavailable": "the scanner could not watch background workers for the whole visit, so worker activity may be missing",
   "arm-deadline-exceeded": "the visit reached its time limit before finishing",

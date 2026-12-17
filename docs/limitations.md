@@ -78,8 +78,16 @@ distinguishes a failed load from a measurement that did not run.
   field and any corresponding loss count in older JSON highlights.
   A partial visit still gives a lower bound. The original JSON remains
   available for verification against its manifest.
-  Service Workers may register. If a Service Worker or shared worker runs,
-  network coverage is partial because some requests may be missing.
+  Service Workers may register. Before `sbl-v3.16.0`, their presence always
+  made network coverage partial. The scanner now requires the startup script,
+  matching worker identities and agreement between Chromium and Playwright
+  on each service worker's requests, including repeated sends. These two
+  observations come from the same browser. They cannot prove delivery.
+  A page request omitted because the browser could not resolve a possible
+  local interception also keeps HTTP coverage partial. Shared worker traffic
+  is recorded only after attachment. Shared workers and missed worker
+  sessions keep HTTP and WebSocket coverage partial. A complete network
+  record does not establish complete fingerprinting coverage.
   WebSocket observations include frame counts and bytes in each direction
   without message contents. They are separate from HTTP totals. A request
   row alone does not show delivery. First-party analytics request patterns

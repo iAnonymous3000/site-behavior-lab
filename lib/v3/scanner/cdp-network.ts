@@ -945,6 +945,11 @@ export class CdpNetworkV3 {
     return this.workers.getObservedServiceWorkerCount() > 0;
   }
 
+  hasUnresolvedServiceInterception(): boolean {
+    return this.orderedRequests.some(entry => !entry.preconnectionFailed && !entry.fromServiceWorker &&
+      this.isUnconfirmedServiceWorkerInterception(entry));
+  }
+
   /** Produce finalized NetworkRequestV3[] with Shields BlockerResult + Entity attribution. */
   buildNetworkRequests(sourcePageUrl: string): NetworkRequestV3[] {
     return this.orderedRequests

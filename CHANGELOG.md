@@ -69,6 +69,10 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.16.0` records service worker startup scripts and checks
+  worker requests against a second browser log. It also records shared
+  worker traffic after attachment. Shared workers keep request and
+  WebSocket coverage partial because their earliest activity can be missed.
 - Scanner `sbl-v3.15.0` checks WebSocket opening URLs separately from outgoing
   messages. It excludes Google Ads library downloads and Adobe preflight
   requests from event counts and recognizes Adobe Edge collection messages.

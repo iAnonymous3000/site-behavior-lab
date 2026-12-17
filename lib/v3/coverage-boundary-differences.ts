@@ -130,12 +130,14 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
   {
     entryId: "cross-realm-canvas",
     note:
-      "A v3 visit lets Service Workers run, and the report lists each registration's scope, script address, and state. It does not hold a shared worker or read inside one. When a Service Worker or a shared worker ran, the visit marks its request evidence and its fingerprinting evidence partial, because work inside them may not have been seen.",
+      "A v3 visit lets service workers run and lists each registration's scope, script address and state. The scanner checks service worker startup and compares two browser records of the requests. Shared worker traffic is visible only after attachment, so its coverage stays partial. Neither check establishes complete fingerprinting coverage.",
     evidence: [
       { file: RUN_ARM, text: 'serviceWorkers: "allow",' },
       { file: CDP_WORKERS, text: "buildServiceWorkers(): ServiceWorkerRecordV3[] {" },
       { file: RUN_ARM, text: "await waitForScanOperationV3(session.watchSharedWorkers(browserContextId), signal);" },
-      { file: RUN_ARM, text: "if (counts.sharedWorkerCount > 0 || counts.serviceWorkerCount > 0) return true;" },
+      { file: RUN_ARM, text: "if (counts.sharedWorkerCount > 0) return true;" },
+      { file: "lib/v3/scanner/background-worker-network.ts", text: "this.count(worker.url(), request.method(), request.url(), -1);" },
+      { file: "lib/v3/scanner/background-worker-network.ts", text: "if (!target.enabled || !target.cacheDisabled || !target.bootstrap ||" },
       { file: RUN_ARM, text: "const unobservedServiceWorkers = serviceWorkers.length;" }
     ]
   },

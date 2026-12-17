@@ -320,10 +320,16 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             Chromium reported, with the script and call stack for a request made by script.
           </li>
           <li>
-            <strong>Workers.</strong> Requests made by dedicated workers are recorded. Service Workers are allowed
-            to run, and the report lists each registration&apos;s scope, script address, and state. When a Service
-            Worker or shared worker ran, or a dedicated worker could not be attached, the visit marks its request
-            evidence partial, because some of that worker&apos;s traffic may not have been seen.
+            <strong>Workers.</strong> The scanner records requests from dedicated workers. Service Workers are allowed
+            to run, and the report lists each registration&apos;s scope, script address and state.
+            From <code>sbl-v3.16.0</code>, the scanner checks that it saw each service worker load its script
+            and that its request log agrees with the browser&apos;s. If those checks fail, request coverage
+            stays partial. The scanner starts watching shared workers after they appear, so it can miss
+            early traffic. Shared workers always make request and WebSocket coverage partial.
+            Fingerprinting coverage is assessed separately.
+          </li>
+          <li>
+            <strong>Proxy limits.</strong>{" "}
             A shared proxy failure can also make several visits partial. Its impact on a single visit is
             unknown. Earlier reports can overstate per-visit loss counts.
           </li>

@@ -22,6 +22,8 @@ export class CdpWorkersV3 {
   private observedDedicatedWorkerCount = 0;
   private observedSharedWorkerCount = 0;
   private observedServiceWorkerCount = 0;
+  readonly serviceWorkerTargetIds = new Set<string>();
+  serviceWorkerLaunches = 0;
   private readonly instrumentedWorkers = new WeakSet<object>();
 
   constructor(
@@ -39,7 +41,10 @@ export class CdpWorkersV3 {
       this.instrumentedWorkers.add(worker);
       if (realm === "dedicated-worker") this.observedDedicatedWorkerCount += 1;
       else if (realm === "shared-worker") this.observedSharedWorkerCount += 1;
-      else if (realm === "service-worker") this.observedServiceWorkerCount += 1;
+      else if (realm === "service-worker") {
+        this.observedServiceWorkerCount++;
+        this.serviceWorkerLaunches++;
+      }
       void worker.evaluate(buildFingerprintInitScriptV3(realm)).catch(() => {});
     };
 
@@ -77,7 +82,10 @@ export class CdpWorkersV3 {
               ? "service-worker"
               : "dedicated-worker";
         if (type === "shared_worker") this.observedSharedWorkerCount += 1;
-        else if (type === "service_worker") this.observedServiceWorkerCount += 1;
+        else if (type === "service_worker") {
+          this.observedServiceWorkerCount++;
+          this.serviceWorkerTargetIds.add(String(params.targetInfo.targetId ?? ""));
+        }
         this.attachedWorkers.set(sessionId, { sessionId, targetType: type, realm });
       }
     });
@@ -106,6 +114,7 @@ export class CdpWorkersV3 {
       const versions = Array.isArray(params.versions) ? params.versions : [];
       for (const v of versions) {
         const rec = v as unknown as Record<string, unknown>;
+        if (typeof rec.targetId === "string" && rec.targetId) this.serviceWorkerTargetIds.add(rec.targetId);
         const scriptUrl = typeof rec.scriptURL === "string" ? rec.scriptURL : "";
         if (!scriptUrl) continue;
         const host = safeHostname(scriptUrl);

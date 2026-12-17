@@ -71,6 +71,7 @@ import {
   resolveNetworkCoverageV3,
   resolveStorageProbeCoverageV3
 } from "./probe-coverage";
+import { BackgroundWorkerNetworkV3 } from "./background-worker-network";
 import { runScrollPhaseV3 } from "./scroll-phase";
 import { detectTypedTransmissionsV3, runTypingPhaseV3 } from "./typing-phase";
 import { waitForScanOperationV3 } from "./wait-for-operation";
@@ -263,7 +264,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
   let collector: CdpSessionCollectorV3 | null = null;
   let workerRealmSession: DedicatedWorkerAttachSession | null = null;
-  let serviceWorkerNetworkObserver: ServiceWorkerNetworkObserverV3 | null = null;
+  let serviceWorkerNetworkObserver: BackgroundWorkerNetworkV3 | null = null;
   let deadlineExceeded = false;
   let checkpoint: (() => RunArmResultV3 | undefined) | undefined;
   let interrupted: RunArmResultV3 | undefined;
@@ -455,9 +456,8 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       const workerChannelUnavailable = !workerRealmSession || workerRealmSession.isChannelLost();
       const hasUnobservedWorkers = workerNetworkInstaller.hasUnobservedWorkerTraffic({
         dedicatedWitnessCount: dedicatedWorkersObserved,
-        sharedWorkerCount: sharedWorkersObserved,
-        serviceWorkerCount: captured.serviceWorkersObserved
-      });
+        sharedWorkerCount: sharedWorkersObserved
+      }) || (serviceWorkerNetworkObserver?.hasGap(captured) ?? captured.serviceWorkersObserved > 0);
       const cacheDisableFailed =
         captured.cacheDisableFailed ||
         workerNetworkInstaller.hasCacheDisableFailure() ||
@@ -477,7 +477,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         incompleteBeaconPayload: captured.incompleteBeaconPayload,
         beacons: evidence.beacons,
         hasUnobservedWorkers,
-        workerChannelUnavailable,
+        workerChannelUnavailable: workerChannelUnavailable || !serviceWorkerNetworkObserver ||
+          serviceWorkerNetworkObserver.isChannelLost(),
+        unresolvedServiceInterception: captured.unresolvedServiceInterception,
         cacheDisableFailed
       };
       return { captured, documents, coverage };
@@ -664,7 +666,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     const { captured, coverage } = freezeNetwork();
     const { network, serviceWorkers } = captured;
-    const { cacheDisableFailed, workerChannelUnavailable } = coverage;
+    const { cacheDisableFailed } = coverage;
     Object.assign(probes, resolveNetworkCoverageV3(probes, { ...coverage, fieldsTyped: keystrokes.fieldsTyped }));
     const resolvedWorkerReadout = await withEvalTimeout(
       fingerprintWorkerInstaller
@@ -795,7 +797,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       unobservedServiceWorkers,
       unreadableFrames: refFp ? Math.max(0, refFp.attemptedFrames - refFp.readableFrames) : 0,
       canvasWithheldFrames,
-      workerChannelUnavailable,
+      workerChannelUnavailable: !workerRealmSession || workerRealmSession.isChannelLost(),
       droppedFingerprintEvents: collected.droppedFingerprintEvents,
       deadlineExceeded: deadlineExceededAtObserverRead
     });
@@ -912,108 +914,10 @@ class WorkerNetworkCaptureInstallerV3 implements WorkerRealmInstaller {
   hasUnobservedWorkerTraffic(counts: {
     dedicatedWitnessCount: number;
     sharedWorkerCount: number;
-    serviceWorkerCount: number;
   }): boolean {
-    if (counts.sharedWorkerCount > 0 || counts.serviceWorkerCount > 0) return true;
+    if (counts.sharedWorkerCount > 0) return true;
     if (this.failedSessions.size > 0 || this.channelLostWithLiveWorker) return true;
     return this.capturedSessions.size < counts.dedicatedWitnessCount;
-  }
-}
-
-/**
- * Lightweight browser-level DevTools observer scoped strictly to one arm's
- * `browserContextId` that attaches to `service_worker` targets, enables
- * `Network.enable`, and routes actual outbound Service Worker fetches to
- * `collector.handleWorkerNetworkEvent(..., "service", ...)` so forwarded
- * requests report their real upstream recipient and payload instead of
- * trusting page-level `fromServiceWorker: true` guesses.
- */
-class ServiceWorkerNetworkObserverV3 {
-  private readonly channel: DevtoolsChannel;
-  private readonly browserContextId: string;
-  private readonly collector: CdpSessionCollectorV3;
-  private readonly attachedTargetIds = new Set<string>();
-  private readonly sessionIds = new Set<string>();
-  private closed = false;
-  private cacheDisableFailed = false;
-
-  constructor(channel: DevtoolsChannel, browserContextId: string, collector: CdpSessionCollectorV3) {
-    this.channel = channel;
-    this.browserContextId = browserContextId;
-    this.collector = collector;
-    this.channel.onEvent((event) => {
-      this.onEvent(event);
-    });
-    this.channel.onClose(() => {
-      this.closed = true;
-      this.sessionIds.clear();
-    });
-  }
-
-  async start(): Promise<void> {
-    await this.channel.send("Target.setDiscoverTargets", {
-      discover: true,
-      filter: [{ type: "service_worker" }]
-    });
-  }
-
-  private onEvent(event: DevtoolsEvent): void {
-    if (this.closed) return;
-    if (event.method === "Target.targetCreated" || event.method === "Target.targetInfoChanged") {
-      const info = event.params.targetInfo as Record<string, unknown> | undefined;
-      if (
-        info?.type === "service_worker" &&
-        info?.browserContextId === this.browserContextId &&
-        typeof info?.targetId === "string" &&
-        info.targetId.length > 0 &&
-        !this.attachedTargetIds.has(info.targetId)
-      ) {
-        this.attachedTargetIds.add(info.targetId);
-        void this.attachToServiceWorker(info.targetId);
-      }
-      return;
-    }
-    if (event.method === "Target.detachedFromTarget") {
-      const sid = typeof event.params.sessionId === "string" ? event.params.sessionId : "";
-      if (sid) this.sessionIds.delete(sid);
-      return;
-    }
-    if (event.sessionId && this.sessionIds.has(event.sessionId) && event.method.startsWith("Network.")) {
-      this.collector.handleWorkerNetworkEvent(event.sessionId, "service", event.method, event.params);
-    }
-  }
-
-  private async attachToServiceWorker(targetId: string): Promise<void> {
-    if (this.closed) return;
-    try {
-      const attached = await this.channel.send("Target.attachToTarget", {
-        targetId,
-        flatten: true
-      });
-      const sessionId = typeof attached.sessionId === "string" ? attached.sessionId : "";
-      if (!sessionId || this.closed) return;
-      this.sessionIds.add(sessionId);
-      const [, cacheRes] = await Promise.allSettled([
-        this.channel.send("Network.enable", { maxPostDataSize: MAX_TRANSIENT_BODY_CHARS }, sessionId),
-        this.channel.send("Network.setCacheDisabled", { cacheDisabled: true }, sessionId)
-      ]);
-      if (!this.closed && cacheRes.status === "rejected") {
-        this.cacheDisableFailed = true;
-      }
-    } catch {
-      // Service worker may have stopped before attach; fail-closed partial coverage still applies.
-    }
-  }
-
-  hasCacheDisableFailure(): boolean {
-    return this.cacheDisableFailed;
-  }
-
-  close(): void {
-    if (this.closed) return;
-    this.closed = true;
-    this.sessionIds.clear();
-    this.channel.close();
   }
 }
 
@@ -1026,7 +930,7 @@ export async function establishWorkerRealmSessionV3(
   signal?: AbortSignal
 ): Promise<{
   session: DedicatedWorkerAttachSession;
-  serviceWorkerObserver: ServiceWorkerNetworkObserverV3 | null;
+  serviceWorkerObserver: BackgroundWorkerNetworkV3 | null;
 }> {
   signal?.throwIfAborted();
   const targetSession = await waitForScanOperationV3(context.newCDPSession(page), signal, releaseCdpSessionV3);
@@ -1058,7 +962,7 @@ export async function establishWorkerRealmSessionV3(
   };
   const channel = await openChannel();
   const session = new DedicatedWorkerAttachSession(channel, installers);
-  let serviceWorkerObserver: ServiceWorkerNetworkObserverV3 | null = null;
+  let serviceWorkerObserver: BackgroundWorkerNetworkV3 | null = null;
   try {
     signal?.throwIfAborted();
     await waitForScanOperationV3(session.watchSharedWorkers(browserContextId), signal);
@@ -1066,7 +970,7 @@ export async function establishWorkerRealmSessionV3(
     await waitForScanOperationV3(session.attachToPage(pageTargetId), signal);
     try {
       const swChannel = await openChannel();
-      serviceWorkerObserver = new ServiceWorkerNetworkObserverV3(swChannel, browserContextId, collector);
+      serviceWorkerObserver = new BackgroundWorkerNetworkV3(channel, swChannel, context, browserContextId, collector);
       signal?.throwIfAborted();
       await waitForScanOperationV3(serviceWorkerObserver.start(), signal);
       signal?.throwIfAborted();
