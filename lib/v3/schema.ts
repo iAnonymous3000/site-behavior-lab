@@ -192,6 +192,8 @@ export type WebSocketRecordV3 = {
   domain: string;
   registrableDomain: string;
   thirdParty: boolean;
+  /** Chromium confirmed the upgrade even though no frames were observed. */
+  handshakeConfirmed?: true;
   framesSent: number;
   framesReceived: number;
   bytesSent: number;
@@ -200,6 +202,18 @@ export type WebSocketRecordV3 = {
   startedAtMs: number;
   closedAtMs: number | null;
 };
+
+/** Creation alone is not evidence that a socket reached this recipient. */
+export function confirmedWebSocketHostV3(socket: WebSocketRecordV3): string | null {
+  if (!Number.isSafeInteger(socket.framesSent) || socket.framesSent < 0 ||
+      !Number.isSafeInteger(socket.framesReceived) || socket.framesReceived < 0 ||
+      !(socket.handshakeConfirmed === true || socket.framesSent || socket.framesReceived) ||
+      !URL.canParse(socket.url)) return null;
+  const url = new URL(socket.url);
+  if (url.protocol !== "ws:" && url.protocol !== "wss:") return null;
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  return host && host === socket.domain.toLowerCase().replace(/\.$/, "") ? host : null;
+}
 
 export type ServiceWorkerRecordV3 = {
   scope: string;
@@ -768,6 +782,7 @@ export type KeystrokeTransportV3 =
   | "http-body"
   | "http-body-gzip"
   | "websocket"
+  | "websocket-url"
   | "beacon";
 
 export type KeystrokeMatchV3 = {
@@ -780,7 +795,7 @@ export type KeystrokeLeakV3 = KeystrokeMatchV3 & {
   registrableDomain: string;
   thirdParty: boolean;
   cnameTarget?: string;
-  /** Other representations in the same HTTP request or outgoing WebSocket frame. */
+  /** Other representations in the same request, opening URL or outgoing WebSocket frame. */
   additionalMatches?: KeystrokeMatchV3[];
   phase: ScanPhaseName;
 };
@@ -1187,21 +1202,17 @@ export function validateScanReportV3(value: unknown): string[] {
       }
     }
   }
-  const olderScanner = isPreV31ScannerVersionV3(report.provenance?.scannerVersion);
-  const olderConsentVerification = isPreV32ScannerVersionV3(report.provenance?.scannerVersion);
-  const typingWithheld = isTypingTestWithheldV3(report.provenance?.scannerVersion);
+  const scannerVersion = report.provenance?.scannerVersion;
   if (!isPlainObjectV3(report.leadArm)) {
     issues.push("leadArm is required");
   } else {
-    issues.push(...validateArm(report.leadArm, "leadArm", olderScanner, olderConsentVerification, typingWithheld));
+    issues.push(...validateArm(report.leadArm, "leadArm", scannerVersion));
   }
   if (!Array.isArray(report.comparisonArms)) {
     issues.push("comparisonArms must be an array");
   } else {
     for (const [idx, arm] of report.comparisonArms.entries()) {
-      issues.push(
-        ...validateArm(arm, `comparisonArms[${idx}]`, olderScanner, olderConsentVerification, typingWithheld)
-      );
+      issues.push(...validateArm(arm, `comparisonArms[${idx}]`, scannerVersion));
     }
   }
   if (!Array.isArray(report.comparisons)) {
@@ -1305,14 +1316,16 @@ function isStringArrayV3(value: unknown): value is string[] {
 function validateArm(
   value: unknown,
   prefix: string,
-  olderScanner: boolean,
-  olderConsentVerification: boolean,
-  typingWithheld: boolean
+  scannerVersion: string | undefined
 ): string[] {
   if (!isPlainObjectV3(value)) {
     return [`${prefix} must be an object`];
   }
   const arm = value as Partial<ScanArmV3>;
+  const olderScanner = isPreV31ScannerVersionV3(scannerVersion);
+  const olderConsentVerification = isPreV32ScannerVersionV3(scannerVersion);
+  const typingWithheld = isTypingTestWithheldV3(scannerVersion);
+  const recordedOpenings = !isScannerVersionBeforeV3(scannerVersion, 15);
   const issues: string[] = [];
   if (typeof arm.armId !== "string" || !arm.armId) issues.push(`${prefix}.armId is required`);
   if (typeof arm.label !== "string") issues.push(`${prefix}.label must be a string`);
@@ -1412,6 +1425,8 @@ function validateArm(
       }
     }
   }
+  // An opening URL can account for at most one finding per confirmed socket.
+  const openings = new Map<string, number>();
   if (!Array.isArray(arm.websockets)) {
     issues.push(`${prefix}.websockets must be an array`);
   } else {
@@ -1423,6 +1438,15 @@ function validateArm(
         typeof ws.phase !== "string"
       ) {
         issues.push(`${prefix}.websockets[${i}] must include url, domain, and phase`);
+        continue;
+      }
+      const host = recordedOpenings ? confirmedWebSocketHostV3(ws) : null;
+      if (ws.handshakeConfirmed !== undefined && (ws.handshakeConfirmed !== true || !host)) {
+        issues.push(`${prefix}.websockets[${i}].handshakeConfirmed requires true and a matching WebSocket endpoint`);
+      }
+      if (host && ws.phase === "active-input" && typeof ws.thirdParty === "boolean") {
+        const key = `${ws.thirdParty}:${host}`;
+        openings.set(key, (openings.get(key) ?? 0) + 1);
       }
     }
   }
@@ -1592,6 +1616,19 @@ function validateArm(
           )
         )) {
           issues.push(`${prefix}.keystrokes.leaks[${i}].additionalMatches must contain transport and encoding pairs`);
+        } else if (leak.additionalMatches?.some(m => (m.transport === "websocket-url") !== (leak.transport === "websocket-url"))) {
+          issues.push(`${prefix}.keystrokes.leaks[${i}] cannot combine a WebSocket opening with other transports`);
+        } else if (leak.transport === "websocket-url") {
+          const key = `${leak.thirdParty === true}:${leak.domain}`;
+          const remaining = openings.get(key) ?? 0;
+          const recipient = leak.thirdParty === true ? !leak.cnameTarget :
+            leak.thirdParty === false && !!leak.cnameTarget && Array.isArray(arm.cnameCloaks) &&
+            arm.cnameCloaks.some(c => c?.host === leak.domain && c.targetDomain === leak.cnameTarget);
+          if (!remaining || leak.phase !== "active-input" || !recipient) {
+            issues.push(`${prefix}.keystrokes.leaks[${i}] requires a matching confirmed WebSocket opening`);
+          } else {
+            openings.set(key, remaining - 1);
+          }
         }
       }
     }

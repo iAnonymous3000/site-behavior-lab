@@ -35,8 +35,9 @@ function DetectorChecks() {
       <p>
         The typing and analytics detectors matched the expected results in{" "}
         <strong>{matched} of {controls.length} examples</strong>. We supplied messages with known
-        contents, including Base64-encoded SHA-256 hashes, Meta Pixel multipart forms, profile updates, blank
-        contact fields and ordinary settings requests that resemble tracking messages.
+        contents, including WebSocket opening URLs, Base64-encoded SHA-256 hashes, Meta Pixel multipart
+        forms and Adobe Edge events. We also tested blank contact fields, Google Ads script downloads
+        and browser permission checks that resemble tracking messages.
       </p>
       <p>
         We separately tested {limits.length} large or incomplete messages.{" "}

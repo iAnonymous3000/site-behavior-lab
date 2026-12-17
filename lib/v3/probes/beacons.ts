@@ -9,7 +9,7 @@
  *   4. TikTok Pixel (`/api/v2/pixel`, JSON batches)
  *   5. X (Twitter) Pixel (`/i/adsct`)
  *   6. Adobe Analytics Classic (`/b/ss/`)
- *   7. Adobe Experience Platform Web SDK (`/ee/.../interact`)
+ *   7. Adobe Experience Platform Edge Network (`/ee/.../interact`, `/ee/v2/collect`)
  *   8. LinkedIn Insight Tag (`/collect` with `pid=` / `px.ads.linkedin.com`)
  *   9. Snap Pixel (`/p` on `tr.snapchat.com` or `sc-static` payload)
  *  10. Pinterest Tag (`/v3/` on `ct.pinterest.com` with `event=` / `ed=`)
@@ -268,10 +268,12 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
     }
   }
 
-  // 3. Google Ads conversion
+  // 3. Google Ads. The library conversion_async.js and an actual
+  // viewthroughconversion request can both load as scripts.
   if (
     (hostMatches(host, "googleadservices.com") || hostMatches(host, "doubleclick.net") || hostMatches(host, "google.com")) &&
-    (pathLower.includes("/pagead/conversion") || pathLower.includes("/pagead/1p-conversion") || pathLower.includes("/pagead/viewthroughconversion"))
+    /^\/pagead\/(?:conversion|1p-conversion|viewthroughconversion)\/\d+\/?$/.test(pathLower) &&
+    input.method?.toUpperCase() !== "OPTIONS"
   ) {
     const gcm = parseGoogleConsentMode(params);
     const ids = extractIdentifiersFromParams(params);
@@ -328,9 +330,13 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
     return decodeAdobeClassic(host, parsed, input.postData, firstPartyEndpoint);
   }
 
-  // 8. Adobe Experience Platform Web SDK (`/ee/.../interact` — host-agnostic)
-  if (/\/ee\/(?:[a-z0-9_-]+\/)?v\d+\/interact\b/i.test(pathLower)) {
-    return decodeAdobeWebSdk(host, input.postData, firstPartyEndpoint);
+  // 8. Adobe Edge. The browser's OPTIONS preflight carries no event.
+  const adobeCollect = matchesEndpoint(pathLower, "/ee/v2/collect");
+  if (
+    (adobeCollect || /^\/ee\/(?:[a-z0-9_-]+\/)?v\d+\/interact\/?$/.test(pathLower)) &&
+    (input.method === undefined || input.method.toUpperCase() === "POST")
+  ) {
+    return decodeAdobeWebSdk(host, input.postData, firstPartyEndpoint, adobeCollect ? "collect" : "interact");
   }
 
   // 9. LinkedIn Insight Tag
@@ -767,30 +773,31 @@ function decodeAdobeClassic(
 function decodeAdobeWebSdk(
   host: string,
   postData: string | null | undefined,
-  firstPartyEndpoint: boolean
-): DecodedBeacon {
+  firstPartyEndpoint: boolean,
+  endpoint: "collect" | "interact"
+): DecodedBeacon | null {
   const parsed = safeParseJson(postData);
+  const list = isRecord(parsed) && Array.isArray(parsed.events) ? parsed.events : null;
+  const adobeHost = hostMatches(host, "adobedc.net") || hostMatches(host, "adobedc.demdex.net");
+  // An Adobe host identifies the endpoint even when the body was clipped.
+  // Elsewhere require XDM or an empty interaction envelope.
+  if (!adobeHost && !(endpoint === "interact" && list?.length === 0) &&
+      !list?.some(item => isRecord(item) && isRecord(item.xdm))) return null;
+
   const events: string[] = [];
   const ids = new Set<IdentifierCategoryV3>();
-  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-    const list = (parsed as Record<string, unknown>).events;
-    if (Array.isArray(list)) {
-      for (const item of list) {
-        if (!item || typeof item !== "object") continue;
-        const xdm = (item as Record<string, unknown>).xdm;
-        if (xdm && typeof xdm === "object") {
-          const rec = xdm as Record<string, unknown>;
-          const eventType = typeof rec.eventType === "string" ? rec.eventType : "";
-          if (eventType.includes("pageViews")) events.push("page_view");
-          else if (eventType.includes("linkClicks")) events.push("link_click");
-          else if (eventType.includes("purchases")) events.push("purchase");
-          else if (eventType) events.push(CUSTOM_EVENT_LABEL);
-          extractAdobeIdentities(rec.identityMap, ids);
-        }
-      }
+  for (const item of list ?? []) {
+    if (!isRecord(item) || !isRecord(item.xdm)) continue;
+    const { eventType, identityMap } = item.xdm;
+    if (typeof eventType === "string" && eventType) {
+      if (eventType.includes("pageViews")) events.push("page_view");
+      else if (eventType.includes("linkClicks")) events.push("link_click");
+      else if (eventType.includes("purchases")) events.push("purchase");
+      else events.push(CUSTOM_EVENT_LABEL);
     }
+    extractAdobeIdentities(identityMap, ids);
   }
-  if (events.length === 0) events.push("interact");
+  if (events.length === 0) events.push(endpoint);
 
   return {
     platform: "Adobe Experience Platform",
@@ -803,7 +810,7 @@ function decodeAdobeWebSdk(
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete: parsed !== null
+    complete: list !== null
   };
 }
 

@@ -63,7 +63,8 @@ type Payload = Pick<KeystrokePayloadCandidateV3, "url"> & Partial<KeystrokePaylo
 function typingCases(): Observation[] {
   const results: Observation[] = [];
   function send(
-    id: string, expected: Signal, payload: Payload, group: Group = "control", cnameTarget?: string, canary = typed
+    id: string, expected: Signal, payload: Payload, group: Group = "control", cnameTarget?: string, canary = typed,
+    expectedLabel?: string
   ) {
     const domain = new URL(payload.url).hostname;
     const candidate: KeystrokePayloadCandidateV3 = {
@@ -77,6 +78,7 @@ function typingCases(): Observation[] {
     });
     results.push({
       id, detector: "typing", group, expected,
+      ...(expectedLabel ? { expectedLabel } : {}),
       // Keep known misses in the scored set even when the report correctly
       // warns that a payload could not be inspected completely.
       incompleteInspection,
@@ -85,15 +87,24 @@ function typingCases(): Observation[] {
     });
   }
 
-  function pair(id: string, encode: (value: string) => Payload, group: Group = "control") {
-    send(`${id}-sent`, "present", encode(typed), group);
+  function pair(id: string, encode: (value: string) => Payload, group: Group = "control", label?: string) {
+    send(`${id}-sent`, "present", encode(typed), group, undefined, typed, label);
     send(`${id}-other`, "absent", encode(unrelated), group);
   }
 
   pair("url", (value) => ({ url: `${receiver}?q=${value}` }));
   pair("email-form", (value) => ({ url: receiver, body: new URLSearchParams({ email: `${value}@example.invalid` }).toString() }));
   pair("beacon", (value) => ({ url: receiver, resourceType: "ping", body: JSON.stringify({ value }) }));
-  pair("websocket", (value) => ({ url: "wss://collector.example/socket", isWebSocketFrame: true, body: value }));
+  pair("websocket", (value) => ({ url: "wss://collector.example/socket", isWebSocketFrame: true, body: value }),
+    "control", "websocket:plain");
+  pair("websocket-opening", value => ({
+    url: "wss://collector.example/socket?email=" + encodeURIComponent(value + "@example.invalid"),
+    isWebSocketHandshake: true
+  }), "challenge", "websocket-url:url-encoded-email");
+  // A later frame carries the same socket URL as context, not as a second send.
+  send("websocket-frame-after-opening", "absent", {
+    url: `wss://collector.example/socket?email=${typed}`, isWebSocketFrame: true, body: "ping"
+  }, "challenge");
   pair("hex", (value) => ({ url: receiver, body: Buffer.from(value).toString("hex") }));
   pair("base64", (value) => ({ url: receiver, body: Buffer.from(value).toString("base64") }));
   pair("email-sha256", (value) => ({
@@ -155,6 +166,7 @@ function typingCases(): Observation[] {
 }
 
 const metaUrl = "https://www.facebook.com/tr/";
+const adobeCollect = "https://edge.adobedc.net/ee/v2/collect?datastreamId=fixture";
 const multipartType = "multipart/form-data; boundary=fixture";
 const nestedLink = "https://shop.example/?v=1&ev=Lead&ud[ph]=fixture-phone&source=page";
 
@@ -168,7 +180,7 @@ function beaconCases(): Observation[] {
   // The sender stipulates a protocol and event independently of the decoder.
   // null denotes an ordinary resource with no event. Missing evidence has its
   // own row. Domain names are inert strings, never destinations for I/O.
-  type Message = [id: string, event: string | null, url: string, body?: string, contentType?: string];
+  type Message = [id: string, event: string | null, url: string, body?: string, contentType?: string, method?: string];
   const controls: Message[] = [
     ["ga4-query", "ga4:page_view", "https://www.google-analytics.com/g/collect?v=2&tid=G-123&en=page_view"],
     ["ga4-proxy", "ga4:purchase", "https://shop.example/g/collect?v=2&tid=G-123", "en=purchase"],
@@ -189,6 +201,14 @@ function beaconCases(): Observation[] {
     ["library", null, "https://www.facebook.com/assets/client.js"]
   ];
   const challenges: Message[] = [
+    ["google-library", null, "https://www.googleadservices.com/pagead/conversion.js"],
+    ["google-async-library", null, "https://www.googleadservices.com/pagead/conversion_async.js"],
+    ["google-conversion", "google-ads:Conversion", "https://www.googleadservices.com/pagead/conversion/123/?label=Lead"],
+    ["google-viewthrough", "google-ads:Remarketing", "https://googleads.g.doubleclick.net/pagead/viewthroughconversion/123/"],
+    ["adobe-collect", "adobe-web-sdk:page_view", adobeCollect,
+      '{"events":[{"xdm":{"eventType":"web.webpagedetails.pageViews"}}]}'],
+    ["adobe-preflight", null, "https://edge.adobedc.net/ee/v2/interact", undefined, undefined, "OPTIONS"],
+    ["unrelated-collect", null, "https://shop.example/ee/v2/collect", '{"events":[{"name":"open"}]}'],
     ["pixel-settings", null, "https://shop.example/api/v2/pixel-settings", '{"user":{"email":"fixture@example.invalid"}}'],
     ["pixel-no-event", null, "https://shop.example/api/v2/pixel", '{"viewMode":"compact"}'],
     ["segment-identify", "segment:identify", "https://api.segment.io/v1/identify", '{"anonymousId":"fixture","traits":{}}'],
@@ -201,9 +221,9 @@ function beaconCases(): Observation[] {
     ["x-help", null, "https://analytics.twitter.com/i/adsct-help.html"],
     ["reddit-backup", null, "https://alb.reddit.com/rp.gif.txt"]
   ];
-  function observe([id, event, url, postData, contentType]: Message, group: Group, unknown = false): Observation {
+  function observe([id, event, url, postData, contentType, method]: Message, group: Group, unknown = false): Observation {
     const rows = summarizeBeaconEventsV3([{
-      url, postData, method: postData ? "POST" : "GET",
+      url, postData, method: method ?? (postData ? "POST" : "GET"),
       contentType: contentType ?? (!postData ? null : postData.startsWith("{") ? "application/json" : "application/x-www-form-urlencoded"),
       phase: "passive-load", thirdParty: new URL(url).hostname !== "shop.example"
     }]);
@@ -252,6 +272,9 @@ function contactCases(): Observation[] {
   }
   pair("adobe-identity", "https://edge.adobedc.net/ee/v1/interact", email => ({
     events: [{ xdm: { identityMap: { email: [{ id: email, authenticatedState: "ambiguous" }] } } }]
+  }));
+  pair("adobe-collect-identity", adobeCollect, email => ({
+    events: [{ xdm: { eventType: "web.webpagedetails.pageViews", identityMap: { email: [{ id: email }] } } }]
   }));
   pair("segment-array", "https://api.segment.io/v1/i", email => ({ traits: { email: [null, email] } }));
   pair("segment-name", "https://api.segment.io/v1/identify", firstName => ({

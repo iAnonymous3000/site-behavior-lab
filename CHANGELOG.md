@@ -69,6 +69,13 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.15.0` checks WebSocket opening URLs separately from outgoing
+  messages. It excludes Google Ads library downloads and Adobe preflight
+  requests from event counts and recognizes Adobe Edge collection messages.
+  Comparisons across scanner versions remain withheld.
+- Reports flag requests where the final server's receipt is uncertain.
+  Historical counts stay unchanged. The research pilot excludes visits with
+  contradictory durations or phase timings from repeatability estimates.
 - Scanner `sbl-v3.14.0` reads Meta Pixel multipart contact fields and ignores
   contact parameters embedded in links in those forms. The typing test recognizes
   SHA-256 hashes sent as Base64 or URL-safe Base64 values in JSON and forms.

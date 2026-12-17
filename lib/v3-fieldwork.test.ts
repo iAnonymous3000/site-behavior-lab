@@ -314,6 +314,60 @@ function recordedPilot(slots = 3) {
   return { plan, visits, receipts, run };
 }
 
+test("the whole baseline must fit between CLI launch and the report timestamp", () => {
+  const { visits, receipts, run } = recordedPilot();
+  const scanned = Date.parse(visits[1].scannedAt);
+  const receipt = receipts[1];
+  receipt.startedMs = scanned - visits[1].leadArm.durationMs;
+  receipt.finishedMs = scanned;
+  assert.equal(run().networkEligibleSites, 1);
+
+  // Extra time spent writing the report cannot account for an earlier measurement.
+  for (const [start, finish] of [[receipt.startedMs + 1, scanned + 5000], [scanned, scanned]]) {
+    receipt.startedMs = start;
+    receipt.finishedMs = finish;
+    const audit = run();
+    assert.equal(audit.networkEligibleSites, 0);
+    assert.deepEqual([audit.reports, audit.failed, audit.missing], [3, 0, 27]);
+    assert.equal(audit.sites[0].attempts[1].status, "visit-duration-inconsistent");
+    assert.equal(audit.sites[0].network.metrics, null);
+  }
+  assert.equal(run(true).sites[0].attempts[1].status, "timeout");
+});
+
+test("a backwards, overlapping, overlong or reordered phase excludes its triplet", () => {
+  for (const problem of ["backwards", "overlap", "overrun", "order"]) {
+    const { visits, run } = recordedPilot();
+    const { phases, durationMs } = visits[1].leadArm;
+    if (problem === "backwards") phases[1].endedAtMs = phases[1].startedAtMs - 1;
+    if (problem === "overlap") phases[1].startedAtMs = phases[0].endedAtMs - 1;
+    if (problem === "overrun") phases[4].endedAtMs = durationMs + 1;
+    if (problem === "order") [phases[1].name, phases[2].name] = [phases[2].name, phases[1].name];
+    const site = run().sites[0];
+    assert.equal(site.attempts[1].status, "phase-timing-inconsistent", problem);
+    assert.deepEqual(site.comparable, []);
+    assert.equal(site.network.metrics, null);
+  }
+});
+
+test("setup time, phase gaps, zero-length skips and overlapping requests are legitimate", () => {
+  const { visits, run } = recordedPilot();
+  const arm = visits[1].leadArm;
+  arm.phases[0].startedAtMs = 50;
+  const input = arm.phases[3];
+  input.status = "skipped";
+  input.endedAtMs = input.startedAtMs;
+  input.reason = "no-eligible-input-fields";
+  arm.probes.keystrokes = { status: "skipped", reason: input.reason };
+  arm.keystrokes.fieldsTyped = 0;
+  arm.keystrokes.fieldTypes = [];
+  arm.network[0].startedAtMs = 50;
+  arm.network[0].durationMs = 2000;
+  const site = run().sites[0];
+  assert.equal(site.network.eligible, true);
+  assert.ok(!site.comparable.includes("keystrokes"));
+});
+
 test("a pilot records document gaps at the affected slot even with GPC off", () => {
   const { visits, run } = recordedPilot();
   const arm = visits[1].leadArm;

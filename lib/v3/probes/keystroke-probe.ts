@@ -6,7 +6,7 @@
  *    Shadow DOM form fields (never submitting forms).
  *  - Decompresses gzip / deflate / brotli POST bodies (capped at 1 MiB) before
  *    matching sentinel encodings.
- *  - Inspects outgoing WebSocket frames (`transport: "websocket"`).
+ *  - Inspects each WebSocket opening URL separately from outgoing frames.
  *  - Catches CNAME-cloaked first-party collectors (`cloakTargetByHost`), not
  *    only raw third-party hosts!
  */
@@ -34,12 +34,13 @@ export type KeystrokePayloadCandidateV3 = {
   thirdParty: boolean;
   url: string;
   body?: string | Buffer | null;
-  /** Chromium announced the HTTP request but has not confirmed sending it. */
+  /** Chromium announced a request or socket without confirming dispatch. */
   dispatchUnconfirmed?: boolean;
   incompleteBody?: boolean;
   contentType?: string | null;
   contentEncoding?: string | null;
   resourceType?: string;
+  isWebSocketHandshake?: boolean;
   isWebSocketFrame?: boolean;
   isCdpBinaryFrame?: boolean;
   phase: ScanPhaseName;
@@ -337,7 +338,7 @@ export function detectKeystrokeLeaksV3(
   return detectFrameKeystrokeLeaksV3([{ encodings, typedFrameOrigin: options?.typedFrameOrigin }], candidates, options);
 }
 
-/** Each captured request hop or sent frame is one transmission, even when
+/** Count each request hop, socket opening or sent frame once, even when
  * it carries several encodings or values from more than one form frame. */
 export function detectFrameKeystrokeLeaksV3(
   frames: readonly TypingFrame[],
@@ -406,12 +407,12 @@ export function detectFrameKeystrokeLeaksV3(
       if (candidate.url && (cnameTarget || unresolved || !isKnownSearchAutocompleteUrl(candidate.url))) {
         if (candidate.url.length > MAX_INSPECTED_CHARS) incomplete = true;
         surfaces.push({
-          transport: candidate.resourceType === "ping" ? "beacon" : "http-url",
+          transport: candidate.isWebSocketHandshake ? "websocket-url" : candidate.resourceType === "ping" ? "beacon" : "http-url",
           query: true,
           raw: candidate.url.slice(0, MAX_INSPECTED_CHARS).split("#", 1)[0]
         });
       }
-      if (candidate.body) {
+      if (!candidate.isWebSocketHandshake && candidate.body) {
         const { text, wasCompressed, incomplete: clipped } = tryDecompressBodyV3(candidate.body, candidate.contentEncoding);
         if (clipped) incomplete = true;
         if (text) {

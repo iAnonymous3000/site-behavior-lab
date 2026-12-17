@@ -205,7 +205,7 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string)
         if (count) return violation(`First-party analytics pattern matches (${count}).`);
       } else {
         const categories = supported.flatMap(b => getContactIdentifierCategoriesV3(b.identifierCategories));
-        if (categories.length) return violation(`Beacons transmitted personal-identifier fields (${[...new Set(categories)].join(", ")}).`);
+        if (categories.length) return violation(`Beacon requests included personal-identifier fields (${[...new Set(categories)].join(", ")}).`);
       }
       return checkCoverage("beacons", "network");
     }

@@ -868,12 +868,14 @@ test("PDF cache key includes renderer version so stale pre-fix cached PDFs are n
   const oldKey = `v3/pdfs/${report.reportId}.pdf`;
   const v8Key = pdfBlobKeyV3(report.reportId, undefined, "v8", reportV3Digest(report));
   const v10Key = pdfBlobKeyV3(report.reportId, undefined, "v10", reportV3Digest(report));
+  const v11Key = pdfBlobKeyV3(report.reportId, undefined, "v11", reportV3Digest(report));
   const currentKey = pdfBlobKeyV3(report.reportId, undefined, PDF_RENDERER_VERSION_V3, reportV3Digest(report));
   assert.notEqual(currentKey, oldKey, "pdfBlobKeyV3 must include a renderer version token");
 
   await store.putBinary(oldKey, new Uint8Array(Buffer.from("%PDF-1.4\nSTALE_SCORE_75")), "application/pdf");
   await store.putBinary(v8Key, new Uint8Array(Buffer.from("%PDF-1.7\n123 omitted")), "application/pdf");
   await store.putBinary(v10Key, new Uint8Array(Buffer.from("%PDF-1.7\nSTALE_EXACT_COUNTS")), "application/pdf");
+  await store.putBinary(v11Key, new Uint8Array(Buffer.from("%PDF-1.7\nSTALE_CONTACT_CLAIM")), "application/pdf");
 
   let renderCalls = 0;
   const first = await renderReportV3Pdf(report, {
@@ -3109,6 +3111,31 @@ test("PDF entity totals and per-service request and domain counts reflect networ
   check("at least 1 entities / at least 1 parent orgs", "at least 1");
 });
 
+test("PDF and local print qualify delivery on the affected visit without changing the saved report", () => {
+  const { renderLocalSummaryHtmlV3 } = loadTsxModule<{
+    renderLocalSummaryHtmlV3: (report: ScanReportV3, arm: ScanArmV3, highlights: ScanReportV3["highlights"]) => string;
+  }>("app/_components/v3/ReportViewV3.tsx");
+  const report = makeLegacyStoredReportV3();
+  const visit = report.comparisonArms[0];
+  const note = /delivery to the final server is unconfirmed/i;
+  const print = (arm: ScanArmV3) => renderLocalSummaryHtmlV3(report, arm, buildReportHighlightsV3(arm, report.canonicalDomain));
+  assertPageNoMatchV3(renderReportV3PrintHtml(report), /unconfirmed/i);
+  visit.network[1].status = null;
+  for (const html of [renderReportV3PrintHtml(report), print(report.leadArm)]) {
+    assertPageNoMatchV3(html, note);
+    assertPageMatchV3(html, /Visit 2[^<]*<\/strong>[^<]*Delivery unconfirmed for some requests/);
+  }
+  assertPageMatchV3(print(visit), note);
+  report.leadArm.network[1].status = null;
+  const original = JSON.stringify(report);
+  for (const html of [renderReportV3PrintHtml(report), print(report.leadArm)]) {
+    assertPageMatchV3(html, note);
+    assertPageMatchV3(html, /Recorded requests to 1 third-party domain/);
+    assertPageNoMatchV3(html, /Contacted 1 third-party domain|contacted requests/);
+  }
+  assert.equal(JSON.stringify(report), original);
+});
+
 test("PDF renderer HTML drift guard fails if print HTML changes without bumping PDF_RENDERER_VERSION_V3", () => {
   const fixtureAt = (reportId: string, scannerVersion: string) =>
     makeSyntheticReportV3({
@@ -3150,6 +3177,9 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   const partialNetworkFixture = fixtureAt("20261126-f1000000000000000000000000000004", "sbl-v3.5.0");
   partialNetworkFixture.leadArm.probes.network = { status: "partial", reason: "worker-requests-unobserved" };
   const partialNetworkHtml = renderReportV3PrintHtml(partialNetworkFixture);
+  const unconfirmedFixture = fixtureAt("20261126-f1000000000000000000000000000006", "sbl-v3.14.0");
+  unconfirmedFixture.leadArm.network[1].status = null;
+  const unconfirmedHtml = renderReportV3PrintHtml(unconfirmedFixture);
   const multiVisitFixture = makeLegacyStoredReportV3();
   multiVisitFixture.provenance.scannerVersion = "sbl-v3.4.0";
   multiVisitFixture.comparisonArms[0].probes.cookies = { status: "unavailable", reason: "cookie-read-failed" };
@@ -3185,6 +3215,7 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // canonical JSON used for both preview and PDF.
   // v10 separates filter-list coverage from the total request count.
   // v11 marks lower bounds in the entity heading and table for partial captures.
+  // v12 qualifies totals when a recorded request lacks evidence of delivery.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
@@ -3195,7 +3226,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v8: "27bc630a8e465a432a79bdf03b1eb3be3bb41532403f969442508c401a64f201",
     v9: "0d0a60d94088a6323d2d6c10a62362863b16e0a39f43fd1732c0e51a3abb3dbd",
     v10: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60",
-    v11: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60"
+    v11: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60",
+    v12: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
@@ -3205,7 +3237,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v8: "2681516ce710dcfc87f19ab150401245daa8770d280f4c1d7c62f2dbb67f27e9",
     v9: "2df85a0012c0ba28fe574c9885f11e00b7a658f4e87c861763fd490a27a2df91",
     v10: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
-    v11: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33"
+    v11: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
+    v12: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
@@ -3213,16 +3246,22 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v8: "48d80e57d716163433ea7cfef44207352b710492c2c91682dfe702c408777fc2",
     v9: "a6dab8591e3f1fb81dddea3694177f13293f32fb8dbb80e0354678ab60f9e73a",
     v10: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
-    v11: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93"
+    v11: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
+    v12: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93"
   };
   const PINNED_PARTIAL_NETWORK_PDF_HTML_BY_VERSION: Record<string, string> = {
-    v11: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e"
+    v11: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
+    v12: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e"
+  };
+  const PINNED_UNCONFIRMED_PDF_HTML_BY_VERSION: Record<string, string> = {
+    v12: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e"
   };
   const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd",
     v9: "2c92604bcaedc44d1195915ecc57221ba3dc21c4980738935a637a4408c41c86",
     v10: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe",
-    v11: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe"
+    v11: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe",
+    v12: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.
@@ -3249,6 +3288,11 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     sha256(partialNetworkHtml),
     PINNED_PARTIAL_NETWORK_PDF_HTML_BY_VERSION[PDF_RENDERER_VERSION_V3],
     `Partial-network PDF HTML changed while PDF_RENDERER_VERSION_V3 stayed ${PDF_RENDERER_VERSION_V3}; bump PDF_RENDERER_VERSION_V3 and update the pin`
+  );
+  assert.equal(
+    sha256(unconfirmedHtml),
+    PINNED_UNCONFIRMED_PDF_HTML_BY_VERSION[PDF_RENDERER_VERSION_V3],
+    `Unconfirmed-delivery PDF HTML changed under renderer ${PDF_RENDERER_VERSION_V3}`
   );
   assert.equal(
     sha256(multiVisitHtml),

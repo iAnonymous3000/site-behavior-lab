@@ -353,6 +353,7 @@ export class CdpSessionCollectorV3 {
       websockets: this.buildWebSockets(),
       omittedWs: this.getOmittedWebSocketCount(),
       omittedSocketTraffic: this.network.hasOmittedSocketTraffic(),
+      omittedActiveInputWsOpenings: this.network.getOmittedActiveInputWsOpeningCount(),
       serviceWorkers: this.buildServiceWorkers(),
       dedicatedWorkersObserved: this.getObservedDedicatedWorkerCount(),
       sharedWorkersObserved: this.getObservedSharedWorkerCount(),

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProbeCoverageV3, ScanReportV3 } from "./v3/schema";
 import { resolveFingerprintingProbeCoverageV3 } from "./v3/scanner/probe-coverage";
+import { toPublicScanReportV3 } from "./v3/public-report";
 import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { mountWithHooksV3 } from "./v3-test-hooks";
 import { renderTsxComponent } from "./v3-test-render";
@@ -17,6 +18,57 @@ function finding(html: string) {
   assert.ok(start >= 0 && start < html.indexOf("Developer Mode"), "the finding precedes the actions");
   return html.slice(start, html.indexOf("</div>", start));
 }
+
+test("a request without a recorded response counts without implying delivery or failure", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.probes.adblockLists = { status: "complete" };
+  const request = report.leadArm.network[1];
+  Object.assign(request, { status: null, protocol: null, durationMs: null });
+  const original = JSON.stringify(report);
+  const html = render(report);
+  assert.match(html, /Recorded requests to 1 third-party domain/);
+  assert.match(html, /1 of 2 recorded requests/);
+  assert.match(finding(html), /delivery to the final server is unconfirmed/);
+  assert.match(html, /POST .*?Delivery unconfirmed/);
+  assert.doesNotMatch(html, /that reached a server|Contacted 1 third-party|contacted requests|Delivery failed/);
+  assert.equal(JSON.stringify(report), original);
+  assert.deepEqual(toPublicScanReportV3(report, "display").leadArm.summary, report.leadArm.summary);
+
+  report.provenance.acquisition = "ci-corpus";
+  report.provenance.scannerVersion = "sbl-v3.5.0";
+  const footprint = (view: "json" | "display") =>
+    toPublicScanReportV3(report, view).highlights.find(h => h.id === "third-party-footprint");
+  assert.match(footprint("json")!.title, /Contacted 1 third-party domain/);
+  assert.match(footprint("display")!.title, /Recorded requests to 1 third-party domain/);
+});
+
+test("the delivery note follows the final hop and excludes blocked or locally served requests", () => {
+  const report = makeSyntheticReportV3();
+  const request = report.leadArm.network[1];
+  request.redirectChain = ["https://ads.example/start"];
+  request.status = null;
+  request.responseHeaders = { cacheControl: "private" };
+  assert.match(render(report), /Delivery unconfirmed/);
+  for (const change of [
+    { status: 204 }, { encodedBytes: 42 }, { redirectChain: [] },
+    { fromServiceWorker: true }, { shields: { ...request.shields, blocked: true } }
+  ]) {
+    const copy = structuredClone(report);
+    Object.assign(copy.leadArm.network[1], change);
+    assert.doesNotMatch(render(copy), /Delivery unconfirmed|delivery to the final server is unconfirmed/);
+  }
+});
+
+test("only the affected visit and its comparison card carry a delivery caveat", () => {
+  const report = makeLegacyStoredReportV3();
+  const variant = report.comparisonArms[0];
+  variant.network[1].status = null;
+  for (const arm of [report.leadArm, variant]) {
+    const html = renderTsxComponent(component, "ReportViewV3", { report, initialArmId: arm.armId });
+    assert.equal(html.match(/Delivery unconfirmed for some requests/g)?.length, 1);
+    assert.equal(finding(html).includes("delivery to the final server is unconfirmed"), arm === variant);
+  }
+});
 
 test("visit overview follows the selected conditions and presents the leading finding once", () => {
   const report = makeLegacyStoredReportV3();

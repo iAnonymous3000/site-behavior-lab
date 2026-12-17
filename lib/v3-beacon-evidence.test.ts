@@ -25,6 +25,25 @@ function visit(...hosts: string[]) {
 
 const rules = ["sgtm", "beacon-pii"];
 
+test("CLI and SARIF report beacon fields without asserting delivery", () => {
+  const report = visit("metrics.shop.example");
+  const finding = () => {
+    const gate = evaluatePolicyGatesV3(report, null, ["beacon-pii"]);
+    assert.equal(gate.decisions[0].kind, "policy-violation");
+    assert.equal(gate.decisions[0].message, "Beacon requests included personal-identifier fields (email).");
+    const [run] = reportToSarifV3(report, null, undefined, gate).runs;
+    const rule = run.tool.driver.rules.find(row => row.id === "SBL-BEACON-PII");
+    assert.equal(rule?.shortDescription.text, "Tracking beacon request includes personal-identifier fields");
+    const matches = run.results.filter(row => row.ruleId === "SBL-BEACON-PII");
+    assert.equal(matches.length, 1);
+    return matches[0].partialFingerprints;
+  };
+  const responded = finding();
+  Object.assign(report.leadArm.network[1], { status: null, protocol: null, durationMs: null });
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+  assert.deepEqual(finding(), responded);
+});
+
 test("a matching file digest cannot establish a beacon without a positive request count", () => {
   const report = visit("metrics.shop.example");
   const beacon = report.leadArm.beacons[0];

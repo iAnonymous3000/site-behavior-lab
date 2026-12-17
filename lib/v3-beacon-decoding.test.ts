@@ -5,7 +5,7 @@ import { makeCompleteProbesV3, makeSyntheticArmV3, makeSyntheticReportV3 } from 
 import { evaluatePolicyGatesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { toPublicScanReportV3 } from "./v3/public-report";
-import { summarizeBeaconEventsV3, type BeaconInputV3 } from "./v3/probes/beacons";
+import { MAX_BEACON_BODY_CHARS, summarizeBeaconEventsV3, type BeaconInputV3 } from "./v3/probes/beacons";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { resolveNetworkCoverageV3 } from "./v3/scanner/probe-coverage";
 import type { BeaconEventSummaryV3, ProbeCoverageV3 } from "./v3/schema";
@@ -240,6 +240,86 @@ test("a contact array requires a populated value before it can trigger a finding
   checkContacts("https://api.segment.io/v1/i", {
     type: "identify", traits: { email: [null], phone: [{}], first_name: [{ id: "metadata" }], address: [false, []] }
   }, []);
+});
+
+test("Google Ads scripts can deliver a conversion beacon or just load the library", () => {
+  const script = (url: string) => ({ url, method: "GET", resourceType: "script", phase: "passive-load" as const, thirdParty: true });
+  const base = "https://www.googleadservices.com/pagead/";
+  for (const path of ["conversion_async.js", "conversion.js?label=Lead&email=fixture", "conversion-help",
+    "conversion/123.js", "1p-conversion/docs", "viewthroughconversion/123/help"]) {
+    assert.deepEqual(summarizeBeaconEventsV3([script(base + path)]), [], path);
+  }
+  const rows = summarizeBeaconEventsV3([
+    script(base + "conversion_async.js"),
+    { ...script(base + "conversion/123/"), method: "OPTIONS" },
+    script("https://www.googleadservices.com.example/pagead/conversion/123/"),
+    script("https://googleads.g.doubleclick.net/pagead/viewthroughconversion/971225648/")
+  ]);
+  assert.deepEqual(rows.map(r => [r.endpointHost, r.events]), [["googleads.g.doubleclick.net", ["Remarketing"]]]);
+  for (const url of [base + "conversion/123?label=Lead", "https://www.google.com/pagead/1p-conversion/123/?label=Lead"]) {
+    const [row] = summarizeBeaconEventsV3([{ ...script(url), method: "POST" }]);
+    assert.deepEqual(row.events, ["Conversion"]);
+  }
+});
+
+const adobeHost = "https://edge.adobedc.net";
+const adobeEvent = (id: string) => ({ xdm: { eventType: "web.webpagedetails.pageViews", identityMap: { email: [{ id }] } } });
+const adobeRequest = (path: string, postData: string, host = adobeHost): BeaconInputV3 => ({
+  url: host + path, thirdParty: host === adobeHost, method: "POST", phase: "passive-load", contentType: "application/json", postData
+});
+
+test("Adobe Edge collect and interact recognize the same XDM fields and event labels", () => {
+  const positive = { events: [adobeEvent(email), { xdm: { eventType: "web.webinteraction.linkClicks" } }] };
+  const collected = checkContacts(adobeHost + "/ee/v2/collect", positive, ["email"]);
+  assert.deepEqual(collected.leadArm.beacons[0].events, ["link_click", "page_view"]);
+  const interacted = checkContacts(adobeHost + "/ee/va6/v1/interact", positive, ["email"]);
+  assert.deepEqual(contactChanges(collected, interacted), []);
+  const empty = checkContacts(adobeHost + "/ee/v2/collect/", { events: [adobeEvent(" ")] }, []);
+  assert.deepEqual(contactChanges(empty, collected), ["new-beacon-identifiers"]);
+});
+
+test("a preflight never adds a second Adobe request or an incomplete event", () => {
+  for (const path of ["/ee/v1/interact", "/ee/va6/v1/interact", "/ee/v2/collect"]) {
+    const post = adobeRequest(path, JSON.stringify({ events: [adobeEvent("")] }));
+    const options = { ...post, method: "OPTIONS", postData: undefined };
+    const rows = summarizeBeaconEventsV3([options, post]);
+    assert.deepEqual(rows.map(row => [row.requests, row.events, row.complete]), [[1, ["page_view"], true]]);
+    assert.deepEqual(coverage(rows).beacons, { status: "complete" });
+    assert.deepEqual(summarizeBeaconEventsV3([options, { ...post, method: "GET" }]), []);
+  }
+});
+
+test("Adobe proxy detection requires a matching path and payload", () => {
+  const proxy = (path: string, body: unknown) => summarizeBeaconEventsV3([
+    adobeRequest(path, JSON.stringify(body), "https://shop.example")
+  ]);
+  const event = { events: [adobeEvent(email)] };
+  for (const path of ["/ee/v2/collect-data", "/ee/v1/interact-settings", "/ee/v2/interact/help", "/docs/ee/v1/interact"]) {
+    assert.deepEqual(proxy(path, event), [], path);
+  }
+  for (const path of ["/ee/v2/collect", "/ee/v1/interact"]) {
+    assert.deepEqual(proxy(path, { user: { email } }), []);
+    assert.deepEqual(proxy(path, { events: [{ type: "settings" }] }), []);
+    assert.deepEqual(proxy(path, event)[0].identifierCategories, ["email"]);
+  }
+});
+
+test("unreadable Adobe Edge collection data cannot establish a clean contact verdict", () => {
+  for (const postData of ['{"events":[', JSON.stringify({ pad: "x".repeat(MAX_BEACON_BODY_CHARS), events: [adobeEvent(email)] })]) {
+    const input = adobeRequest("/ee/v2/collect", postData);
+    const rows = summarizeBeaconEventsV3([input]);
+    assert.equal(rows[0]?.complete, false);
+    assert.deepEqual(rows[0].identifierCategories, []);
+    assert.ok(!rows[0].events.includes("interact"));
+    const report = visit(rows, coverage(rows).beacons, input.url);
+    assert.equal(evaluatePolicyGatesV3(report, null, ["beacon-pii"]).decisions[0].kind, "insufficient-evidence");
+  }
+  const retained = adobeRequest("/ee/v2/collect", JSON.stringify({ events: [adobeEvent(email)] }));
+  const rows = summarizeBeaconEventsV3([{ ...retained, incompleteBody: true }]);
+  assert.equal(rows[0].complete, false);
+  assert.deepEqual(rows[0].identifierCategories, ["email"]);
+  const report = visit(rows, coverage(rows).beacons, retained.url);
+  assert.equal(evaluatePolicyGatesV3(report, null, ["beacon-pii"]).decisions[0].kind, "policy-violation");
 });
 
 test("Adobe identity maps require a populated ID, even when an entry has other metadata", () => {

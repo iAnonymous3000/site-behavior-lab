@@ -10,6 +10,7 @@
 
 import {
   countThirdPartyTrackingRequestsV3,
+  hasUnconfirmedDeliveryV3,
   networkPartyIssueV3,
   recomputeContactedNetworkCountsV3,
   recordedVisitCountsV3,
@@ -705,16 +706,19 @@ export function buildReportHighlightsV3(
       identifiedParentOrgs > 0
         ? ` across ${orgCount} corporate ${plural(identifiedParentOrgs, "group")}`
         : " (no identified corporate groups)";
+    // Preserve archived JSON. A missing response can support a recorded
+    // request count without establishing that the final server received it.
+    const unconfirmed = !historicalJson && leadArm.network.some(hasUnconfirmedDeliveryV3);
     highlights.push({
       id: "third-party-footprint",
       severity: s.thirdPartyDomains >= 25 ? "medium" : "info",
       category: "third-parties",
-      title: `Contacted ${domainCount} third-party ${plural(s.thirdPartyDomains, "domain")}${ownershipSuffix}`,
+      title: `${unconfirmed ? "Recorded requests to" : "Contacted"} ${domainCount} third-party ${plural(s.thirdPartyDomains, "domain")}${ownershipSuffix}`,
       detail: adblockUnavailable
         ? `Recorded ${totalCount} total requests; Brave Shields filter-list matching was unavailable during this visit.`
         : !historicalJson && lists.label
           ? `Recorded ${totalCount} total requests. Brave Shields filter-list matching: ${lists.label.toLowerCase()}.`
-          : `${trackingCount} of ${totalCount} contacted requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${standardCount} standard / ${aggressiveCount} aggressive of the third-party requests).`
+          : `${trackingCount} of ${totalCount} ${unconfirmed ? "recorded" : "contacted"} requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${standardCount} standard / ${aggressiveCount} aggressive of the third-party requests).`
     });
   } else if (isCompleteProbeV3(leadArm.probes.network) && !incompleteScroll && !unverifiedDocument) {
     const cookieStatus = historicalJson ? leadArm.probes.cookies.status : countProbeStatusV3(leadArm.probes.cookies);

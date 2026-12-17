@@ -1,6 +1,7 @@
 import { armCountDisplayV3, formatDeltaV3 } from "./count-format";
 import { resolveArmComparisonsV3 } from "./scanner/summary";
 import { describeConsentEvidenceV3 } from "./report-evidence";
+import { hasUnconfirmedDeliveryV3 } from "./summary-evidence";
 import {
   formatGpcPageReadbackReasonV3,
   formatLoadOutcomeV3,
@@ -61,6 +62,7 @@ function describeVisit(arm: ScanArmV3) {
     : partial ? "partial network capture" : "complete network capture";
   const reason = formatProbeReasonV3(network.reason);
   return { measured, showCounts, partial, gpcEvidence: describeGpcEvidenceV3(arm),
+    deliveryUnconfirmed: showCounts && arm.network.some(hasUnconfirmedDeliveryV3),
     description: `${settings} · ${status}${reason && reason !== status ? ` (${reason})` : ""}${visitWindow(arm)}` +
       (showCounts ? shieldsRedirectNote(arm) : "") };
 }
@@ -107,8 +109,10 @@ export function renderVisitComparisonsHtmlV3(
   escape: (value: string) => string
 ): string {
   if (!comparison.rows.length) return "";
+  const delivery = (visit: typeof comparison.baseline) =>
+    visit.deliveryUnconfirmed ? " Delivery unconfirmed for some requests." : "";
   const visits = comparison.rows.map(({ heading, visit, note, arm }) =>
-    `<li><strong>${escape(heading)}</strong> · ${escape(visit.description)} ${escape(visit.gpcEvidence)}` +
+    `<li><strong>${escape(heading)}</strong> · ${escape(visit.description)} ${escape(visit.gpcEvidence)}${delivery(visit)}` +
     (arm.consent.mode !== "observe" ? ` ${escape(describeConsentEvidenceV3(arm.consent))}` : "") +
     `${note ? `<br />${escape(note)}` : ""}</li>`
   ).join("");
@@ -119,7 +123,7 @@ export function renderVisitComparisonsHtmlV3(
   return `<section class="comparisons">
     <h2>Visit comparisons</h2>
     <p><strong>${escape(comparison.summary)}</strong> ${escape(comparison.limits)}</p>
-    <ul><li><strong>Baseline</strong> · ${escape(comparison.baseline.description)} ${escape(comparison.baseline.gpcEvidence)}</li>${visits}</ul>
+    <ul><li><strong>Baseline</strong> · ${escape(comparison.baseline.description)} ${escape(comparison.baseline.gpcEvidence)}${delivery(comparison.baseline)}</li>${visits}</ul>
     ${rows ? `<table><caption>Differences from baseline and requests blocked by Shields during each comparison visit</caption>
     <thead><tr><th>Setting</th><th class="num">Requests Δ</th><th class="num">Third-party domains Δ</th><th class="num">Cookies Δ</th><th class="num">Shields blocked</th></tr></thead>
     <tbody>${rows}</tbody></table>` : ""}

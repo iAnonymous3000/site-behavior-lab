@@ -20,6 +20,16 @@ import {
   type ScanReportV3
 } from "./schema";
 
+export const UNCONFIRMED_DELIVERY_NOTE_V3 =
+  "The totals include requests for which delivery to the final server is unconfirmed.";
+
+/** A request can lack a recorded response even if it was sent. On a
+ * redirect chain the saved headers can belong to an earlier response. */
+export function hasUnconfirmedDeliveryV3(req: NetworkRequestV3): boolean {
+  return !req.shields.blocked && !req.fromServiceWorker && !req.status &&
+    !req.encodedBytes && (Boolean(req.redirectChain?.length) || Object.keys(req.responseHeaders ?? {}).length === 0);
+}
+
 /** A blocked destination can still have a contacted third-party redirect.
  * A response fulfilled by a service worker is not a server contact. */
 export function contactedRequestV3(req: NetworkRequestV3, firstPartyReg: string | null) {

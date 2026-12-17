@@ -310,6 +310,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             addresses. HTTP totals exclude WebSocket traffic. Starting with scanner sbl-v3.4.0,
             third-party totals include earlier third-party
             contacts in that chain, even when the final address is first-party. The request counts once.
+            A request can count even if Chromium recorded no response from the final server.
+            In those cases the report cannot confirm delivery.
             Older reports keep their recorded totals. When counting rules may differ, site history uses
             the same rule for both visits if both have the underlying request records.
             Each row keeps a fixed allowlist of request and response header facts and the initiator
@@ -327,7 +329,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             <strong>WebSockets.</strong> Up to 64 WebSocket connections per visit: the address, and how many frames
             and bytes went each way. The typing test checks up to 200 outgoing frames during the typing phase and
             up to 200 more across all other phases combined. Earlier traffic cannot use up the typing phase’s
-            allowance. No frame content is stored in the report.
+            allowance. From <code>sbl-v3.15.0</code>, the typing test also checks the address used
+            to open each connection. Reports omit the query string and frame contents.
           </li>
           <li>
             <strong>Cookies.</strong> Up to 500 cookies per visit, read from the browser after several phases and
@@ -377,6 +380,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             match requires both a supported endpoint and evidence of a pixel event.
             From <code>sbl-v3.14.0</code>, the scanner reads contact fields in multipart
             Meta Pixel forms and excludes parameters inside links in those forms.
+            From <code>sbl-v3.15.0</code>, the scanner distinguishes Google Ads script downloads
+            from conversion requests. It checks Adobe Edge collection messages and excludes
+            the browser&apos;s permission checks from Adobe event counts.
           </li>
           <li>
             <strong>CNAME cloaking.</strong> The scanner checks first-party subdomains, including those
@@ -416,8 +422,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             still checks the URL of that request but excludes the body the browser never sent. If Chromium
             reports a request containing the test value and the scanner cannot confirm that it went out, the
             typing result is partial. The test checks plain, URL-encoded, hexadecimal, Base64, MD5, SHA-1, and SHA-256 forms.
-            Each HTTP request or outgoing WebSocket frame counts once, even when it contains several forms
-            of the test value. Sending the same value again counts as another transmission.
+            Each HTTP request, WebSocket opening URL or outgoing frame counts once, even when it
+            contains several forms of the test value. Sending the same value again counts as another transmission.
             The scanner ignores a transfer to the site of the frame where it entered the value, except when
             the recipient aliases to a tracker. If no field kept the value, check the coverage status to see
             whether the scanner found no eligible fields or could not finish the test.

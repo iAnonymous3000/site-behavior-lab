@@ -179,6 +179,7 @@ type MutableWebSocket = {
   domain: string;
   registrableDomain: string;
   thirdParty: boolean;
+  handshakeConfirmed?: true;
   framesSent: number;
   framesReceived: number;
   bytesSent: number;
@@ -211,6 +212,7 @@ export class CdpNetworkV3 {
   private nextWsSeq = 1;
   private omittedRequests = 0;
   private omittedWebSockets = 0;
+  private omittedActiveInputWsOpenings = 0;
   private omittedSocketTraffic = false;
   private omittedActiveInputWsFrames = 0;
   private omittedUntrackedActiveInputWsFrames = 0;
@@ -341,6 +343,10 @@ export class CdpNetworkV3 {
     return this.omittedSocketTraffic;
   }
 
+  getOmittedActiveInputWsOpeningCount(): number {
+    return this.omittedActiveInputWsOpenings;
+  }
+
   getOmittedActiveInputWsFrameCount(): number {
     return this.omittedActiveInputWsFrames;
   }
@@ -391,6 +397,8 @@ export class CdpNetworkV3 {
       this.onLoadingFailed(scopedParams);
     } else if (method === "Network.webSocketCreated") {
       this.onWebSocketCreated(scopedParams);
+    } else if (method === "Network.webSocketHandshakeResponseReceived") {
+      this.onWebSocketHandshake(scopedParams);
     } else if (method === "Network.webSocketFrameSent") {
       this.onWebSocketFrame(scopedParams, "sent");
     } else if (method === "Network.webSocketFrameReceived") {
@@ -441,6 +449,10 @@ export class CdpNetworkV3 {
     cdp.on("Network.webSocketCreated", (params) => {
       if (!isCurrent()) return;
       this.onWebSocketCreated(params as Record<string, unknown>);
+    });
+    cdp.on("Network.webSocketHandshakeResponseReceived", params => {
+      if (!isCurrent()) return;
+      this.onWebSocketHandshake(params);
     });
     cdp.on("Network.webSocketFrameSent", (params) => {
       if (!isCurrent()) return;
@@ -823,6 +835,7 @@ export class CdpNetworkV3 {
   private onWebSocketCreated(params: Record<string, unknown>): void {
     if (this.websocketsById.size >= MAX_V3_WEBSOCKETS) {
       this.omittedWebSockets += 1;
+      if (this.phase() === "active-input") this.omittedActiveInputWsOpenings += 1;
       return;
     }
     const id = String(params.requestId ?? "");
@@ -844,6 +857,15 @@ export class CdpNetworkV3 {
       startedAtMs: Math.max(0, Date.now() - this.startedAtEpochMs),
       closedAtMs: null
     });
+  }
+
+  private onWebSocketHandshake(params: Record<string, unknown>): void {
+    const id = String(params.requestId ?? "");
+    const response = params.response as { status?: number } | undefined;
+    if (!id || response?.status !== 101) return;
+    const ws = this.websocketsById.get(id);
+    if (ws) ws.handshakeConfirmed = true;
+    else if (this.omittedWebSockets > 0) this.omittedSocketTraffic = true;
   }
 
   private onWebSocketFrame(params: Record<string, unknown>, dir: "sent" | "received"): void {
@@ -1034,9 +1056,25 @@ export class CdpNetworkV3 {
         isWebSocketFrame: false,
         phase: entry.phase
       }));
+    // A successful upgrade or observed traffic confirms the opening URL.
+    // Keep one candidate per connection, independent of its frame budget.
+    const openings: KeystrokePayloadCandidateV3[] = [];
+    for (const ws of this.websocketsById.values()) {
+      if (ws.phase !== "active-input") continue;
+      openings.push({
+        domain: ws.domain,
+        registrableDomain: ws.registrableDomain,
+        thirdParty: ws.thirdParty,
+        url: ws.rawUrl,
+        phase: ws.phase,
+        isWebSocketHandshake: true,
+        dispatchUnconfirmed: !ws.handshakeConfirmed && !ws.framesSent && !ws.framesReceived
+      });
+    }
     return [
       ...httpCandidates,
       ...this.redirectHopKeystrokeCandidates.map(hop => ({ ...hop })),
+      ...openings,
       ...this.wsKeystrokeCandidates.map(frame => ({ ...frame })),
       ...this.wsActiveInputKeystrokeCandidates.map(frame => ({ ...frame }))
     ];
@@ -1050,6 +1088,7 @@ export class CdpNetworkV3 {
       domain: ws.domain,
       registrableDomain: ws.registrableDomain,
       thirdParty: ws.thirdParty,
+      ...(ws.handshakeConfirmed && !ws.framesSent && !ws.framesReceived ? { handshakeConfirmed: true as const } : {}),
       framesSent: ws.framesSent,
       framesReceived: ws.framesReceived,
       bytesSent: ws.bytesSent,

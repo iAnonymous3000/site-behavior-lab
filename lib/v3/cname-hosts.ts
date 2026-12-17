@@ -1,5 +1,5 @@
 import { partyKey } from "../domain-utils";
-import { isExcludedCnameHostV3, type NetworkRequestV3, type WebSocketRecordV3 } from "./schema";
+import { confirmedWebSocketHostV3, isExcludedCnameHostV3, type NetworkRequestV3, type WebSocketRecordV3 } from "./schema";
 
 function aliasHost(
   hostname: string,
@@ -40,7 +40,7 @@ export function cnameHostsForRequestV3(
   return hosts;
 }
 
-/** A socket creation alone may be a failed handshake. Require traffic at the recorded host. */
+/** A socket creation alone may fail. Require a confirmed upgrade or traffic. */
 export function cnameHostsForWebSocketsV3(
   sockets: readonly WebSocketRecordV3[],
   firstPartyReg: string,
@@ -48,15 +48,10 @@ export function cnameHostsForWebSocketsV3(
 ): Set<string> {
   const hosts = new Set<string>();
   for (const socket of sockets) {
-    if (socket.thirdParty !== false || !firstPartyReg ||
-        !Number.isSafeInteger(socket.framesSent) || socket.framesSent < 0 ||
-        !Number.isSafeInteger(socket.framesReceived) || socket.framesReceived < 0 ||
-        !(socket.framesSent || socket.framesReceived)) continue;
-    if (!URL.canParse(socket.url)) continue;
-    const url = new URL(socket.url);
-    if (url.protocol !== "ws:" && url.protocol !== "wss:") continue;
-    const host = aliasHost(url.hostname, firstPartyReg, registrableDomain);
-    if (host && host === socket.domain.toLowerCase().replace(/\.$/, "")) hosts.add(host);
+    if (socket.thirdParty !== false || !firstPartyReg) continue;
+    const endpoint = confirmedWebSocketHostV3(socket);
+    const host = endpoint && aliasHost(endpoint, firstPartyReg, registrableDomain);
+    if (host) hosts.add(host);
   }
   return hosts;
 }

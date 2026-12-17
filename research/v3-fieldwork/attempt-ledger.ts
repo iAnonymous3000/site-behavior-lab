@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { partyKey } from "../../lib/domain-utils";
 import { SERVER_STORED_REPORT_JSON_MAX_BYTES, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES } from "../../lib/report-resource-limits";
 import { extractThirdPartyRedirectHopsV3 } from "../../lib/v3/scanner/summary";
-import { validateScanReportV3, type ScanReportV3 } from "../../lib/v3/schema";
+import { validateScanReportV3, type ScanArmV3, type ScanPhaseName, type ScanReportV3 } from "../../lib/v3/schema";
 import { candidateTriplet, checkBaseline, compareTriplet, families, gaps, parse, sha256, visitIdentity, visitPairs } from "../../lib/v3/measurement-coverage";
 
 function exact(value: unknown, ...keys: string[]): value is Record<string, unknown> {
@@ -98,6 +98,25 @@ function checkReceipts(mode: ExecutionMode) {
     }
     return receipt;
   };
+}
+
+const phaseOrder: readonly ScanPhaseName[] = [
+  "passive-load", "consent-choice", "scroll-interaction", "active-input", "policy-check"
+];
+
+// The arm awaits each phase in turn. Skips can take zero time and telemetry
+// can leave a gap. Network requests can overlap or outlive their start phase.
+function consistentPhaseTiming(arm: ScanArmV3) {
+  let previousPhase = -1;
+  let previousEnd = 0;
+  for (const { name, startedAtMs, endedAtMs } of arm.phases) {
+    const phase = phaseOrder.indexOf(name);
+    if (phase <= previousPhase || startedAtMs < previousEnd ||
+        endedAtMs < startedAtMs || endedAtMs > arm.durationMs) return false;
+    previousPhase = phase;
+    previousEnd = endedAtMs;
+  }
+  return true;
 }
 
 // checkBaseline already recomputed the counts. Recover just the set membership
@@ -203,6 +222,12 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
         if (!receipt.emptyProfile || !receipt.browserExited || receipt.freshStorageSignal === false) {
           return { slot, status: "isolation-unconfirmed" };
         }
+        // The scanner timestamps the report after the arm finishes. CLI
+        // serialization and shutdown after that timestamp add no visit time.
+        if (report.leadArm.durationMs > scanned - receipt.startedMs) {
+          return { slot, status: "visit-duration-inconsistent" };
+        }
+        if (!consistentPhaseTiming(report.leadArm)) return { slot, status: "phase-timing-inconsistent" };
       }
       if (report.targetUrl !== target) return { slot, status: "target-changed" };
       if (visitIdentity(report) !== plan.producerAndConditionsSha256) return { slot, status: "producer-or-conditions-changed" };

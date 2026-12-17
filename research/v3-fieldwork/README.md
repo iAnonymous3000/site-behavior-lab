@@ -90,6 +90,13 @@ and whether the browser exited. These are local observations. They cannot
 independently authenticate the operator or prove the process started fresh.
 The page storage signal is available only in rehearsal mode.
 
+For runs with receipts, the baseline must fit between CLI launch and the
+report timestamp. The audit marks a longer visit `visit-duration-inconsistent`.
+It marks phases that run backwards, overlap, occur out of order or exceed
+the visit duration `phase-timing-inconsistent`. Either finding keeps the
+slot and report but excludes the triplet. Gaps between phases, zero-length
+skips and overlapping network requests are allowed.
+
 The runner disables automatic browser retry for these visits. It saves
 each slot before advancing. A failed scan keeps its slot, an interrupted
 run leaves the remaining slots missing and an existing directory cannot

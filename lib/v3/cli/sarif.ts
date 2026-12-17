@@ -119,7 +119,7 @@ const RULES: Record<string, SarifRule> = {
   "SBL-BEACON-PII": {
     id: "SBL-BEACON-PII",
     name: "BeaconPersonalIdentifiers",
-    shortDescription: { text: "Tracking beacon transmits personal-identifier contact parameters" },
+    shortDescription: { text: "Tracking beacon request includes personal-identifier fields" },
     fullDescription: { text: "A decoded tracking beacon included populated contact-data parameters (such as email, phone, name, or street address)." },
     help: { text: "Strip personal contact data from tracking requests or ensure explicit prior user consent." },
     defaultConfiguration: { level: "error" },

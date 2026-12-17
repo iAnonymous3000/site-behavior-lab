@@ -21,6 +21,7 @@ import {
 } from "@/lib/v3/dev-mode";
 import { armCountDisplayV3, countProbeStatusV3 } from "@/lib/v3/count-format";
 import { normalizeFirstPartyRegV3 } from "@/lib/v3/entity-evidence";
+import { hasUnconfirmedDeliveryV3, UNCONFIRMED_DELIVERY_NOTE_V3 } from "@/lib/v3/summary-evidence";
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "@/lib/report-resource-limits";
 import { planV3ReportDownload, reportSiteDomainV3, toPublicScanReportV3 } from "@/lib/v3/public-report";
 import {
@@ -390,6 +391,7 @@ export function ReportViewV3({
                   : findings.detail}
               </p>
               <p className={styles.subtitle}>{activeVisit.description.replace("GPC ", "Global Privacy Control ")}</p>
+              {activeVisit.deliveryUnconfirmed && <p className={styles.subtitle}>{UNCONFIRMED_DELIVERY_NOTE_V3}</p>}
             </div>
             {findings.explainContacts && (
               <details className={reportStyles.counts}>
@@ -661,6 +663,7 @@ export function ReportViewV3({
             >
               <strong>{report.leadArm.label}</strong>
               <div className={styles.highlightDetail}>Baseline · {comparison.baseline.description}</div>
+              {comparison.baseline.deliveryUnconfirmed && <div className={styles.highlightDetail}>Delivery unconfirmed for some requests.</div>}
               {allArms.some((a) => a.conditions.gpcEnabled) && (
                 <div className={styles.highlightDetail}>{comparison.baseline.gpcEvidence}</div>
               )}
@@ -696,6 +699,7 @@ export function ReportViewV3({
               >
                 <strong>{arm.label}</strong>
                 <div className={styles.highlightDetail}>Visit {index + 2} · {visit.description}</div>
+                {visit.deliveryUnconfirmed && <div className={styles.highlightDetail}>Delivery unconfirmed for some requests.</div>}
                 {(arm.conditions.gpcEnabled || report.leadArm.conditions.gpcEnabled) && (
                   <div className={styles.highlightDetail}>{visit.gpcEvidence}</div>
                 )}
@@ -984,8 +988,9 @@ export function ReportViewV3({
         {activeTab === "requests" && (
           <>
             <p className={reportStyles.evidenceIntro}>
-              The log includes attempts the browser blocked or handled locally. The totals above count requests
-              that reached a server, including contacts made through redirects.
+              The log includes attempts the browser blocked or handled locally. The totals above exclude those
+              destinations but include earlier third-party redirects.
+              {activeVisit.deliveryUnconfirmed && " “Delivery unconfirmed” means the scanner could not verify a response from the final server. The request may still have arrived."}
               {" "}A rule match alone does not show that Shields blocked a request.
               {!lists.label && activeVisit.showCounts && unmatchedBlocks > 0 && (
                 <> {unmatchedBlocks} recorded {unmatchedBlocks === 1 ? "row matched" : "rows matched"} the {shields} rules without a recorded block.</>
@@ -1089,6 +1094,7 @@ export function ReportViewV3({
                     <tr key={req.id}>
                       <td className={styles.mono}>
                         {req.method} {req.status ?? "-"}
+                        {hasUnconfirmedDeliveryV3(req) && <div>Delivery unconfirmed</div>}
                         <div style={{ color: "var(--a-slate)" }}>{req.resourceType}</div>
                       </td>
                       <td className={styles.mono}>
@@ -1757,6 +1763,7 @@ export function renderLocalSummaryHtmlV3(
   highlights: readonly { title: string; detail: string }[]
 ): string {
   const comparison = describeVisitComparisonsV3(toPublicScanReportV3(report, "display"));
+  const deliveryUnconfirmed = !armCountDisplayV3(arm, "network").label && arm.network.some(hasUnconfirmedDeliveryV3);
   const thirdPartyDomainsText = formatArmProbeCountV3(arm, "network", arm.summary.thirdPartyDomains);
   const totalRequestsText = formatArmProbeCountV3(arm, "network", arm.summary.totalRequests);
   const cookiesText = formatArmProbeCountV3(arm, "cookies", arm.summary.cookiesTotal);
@@ -1800,7 +1807,7 @@ export function renderLocalSummaryHtmlV3(
     <div class="card"><span>Total Requests</span><strong>${escapeLocalHtml(totalRequestsText)}</strong></div>
     <div class="card"><span>Cookies</span><strong>${escapeLocalHtml(cookiesText)}</strong></div>
     <div class="card"><span>Entities</span><strong>${escapeLocalHtml(entitiesText)}</strong></div>
-  </div>
+  </div>${deliveryUnconfirmed ? `<p>${escapeLocalHtml(UNCONFIRMED_DELIVERY_NOTE_V3)}</p>` : ""}
   <h2>Key Observed Behaviors</h2>
   <ul>${highlightItems}</ul>
   ${renderVisitComparisonsHtmlV3(comparison, escapeLocalHtml)}
