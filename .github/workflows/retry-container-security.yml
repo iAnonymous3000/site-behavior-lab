@@ -1,0 +1,70 @@
+name: Retry CI after a Trivy database update
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+
+permissions: {}
+
+concurrency:
+  group: retry-container-security
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: github.repository == 'iAnonymous3000/site-behavior-lab' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.select.outputs.run_id }}
+      attempt: ${{ steps.select.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            .github
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+          package-manager-cache: false
+      - name: Check the current main failure and Trivy publication time
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/trivy-retry.mjs
+
+  # No checkout, third-party code, artifacts or deployment credentials.
+  retry:
+    needs: inspect
+    if: needs.inspect.outputs.run_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Recheck the revision and rerun CI for the same commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.inspect.outputs.run_id }}
+          ATTEMPT: ${{ needs.inspect.outputs.attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[1-9][0-9]+$ && "$ATTEMPT" =~ ^[12]$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/$RUN_ID"
+          gh api "$run" | jq -e '
+            .repository.full_name == env.GITHUB_REPOSITORY and
+            .head_repository.full_name == env.GITHUB_REPOSITORY and
+            .head_sha == env.GITHUB_SHA and .head_branch == "main" and
+            .event == "push" and .path == ".github/workflows/ci.yml" and
+            .status == "completed" and .conclusion == "failure" and
+            .run_attempt == (env.ATTEMPT | tonumber)' >/dev/null || exit 0
+          [[ "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" == "$GITHUB_SHA" ]] || exit 0
+          # Production verifies all required jobs for a single attempt.
+          gh api --method POST "$run/rerun"

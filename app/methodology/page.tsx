@@ -375,6 +375,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             From <code>sbl-v3.13.0</code>, the scanner checks Amplitude profile updates and
             recognizes Segment name and street address fields. On other sites, a TikTok Pixel
             match requires both a supported endpoint and evidence of a pixel event.
+            From <code>sbl-v3.14.0</code>, the scanner reads contact fields in multipart
+            Meta Pixel forms and excludes parameters inside links in those forms.
           </li>
           <li>
             <strong>CNAME cloaking.</strong> The scanner checks first-party subdomains, including those
@@ -408,6 +410,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             From <code>sbl-v3.12.0</code>, the scanner checks individual query and form values
             for Base64 messages containing the test value. From <code>sbl-v3.13.0</code>,
             this includes strings in JSON and text fields in multipart forms. The same capture limits apply.
+            From <code>sbl-v3.14.0</code>, the scanner also recognizes a SHA-256 digest
+            sent as a complete Base64 or URL-safe Base64 value in JSON or form data.
             If a server refuses the browser&apos;s permission check (CORS preflight), the scanner
             still checks the URL of that request but excludes the body the browser never sent. If Chromium
             reports a request containing the test value and the scanner cannot confirm that it went out, the

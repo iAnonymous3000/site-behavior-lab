@@ -43,6 +43,40 @@ button.initiatorButton {
   overflow-wrap: anywhere;
 }
 
+/* Long filters and newly revealed URLs must not squeeze adjacent columns. */
+.ruleTable {
+  table-layout: fixed;
+  min-width: 64rem;
+  overflow-wrap: anywhere;
+}
+
+.ruleTable th:nth-child(1) { width: 21%; }
+.ruleTable th:nth-child(2) { width: 13%; }
+.ruleTable th:nth-child(3) { width: 10%; }
+.ruleTable th:nth-child(4) { width: 7%; }
+.ruleTable th:nth-child(5) { width: 21%; }
+
+button.ruleToggle {
+  display: block;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 600 var(--a-t-fine) / 1.4 var(--a-sans);
+  cursor: pointer;
+}
+
+button.ruleToggle:focus-visible {
+  outline: 3px solid var(--a-focus);
+  outline-offset: 2px;
+}
+
+.ruleToggle + ul {
+  margin: 0;
+  padding-inline-start: 1.25em;
+  list-style: disc;
+}
+
 .redirects {
   min-inline-size: 180px;
   margin-top: 6px;

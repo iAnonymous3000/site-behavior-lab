@@ -125,3 +125,44 @@ test("a script card follows tracking redirects back to the visit site under the 
   assert.doesNotMatch(selected, /shop\.example\/(?:local|sibling)|private=removed/);
   view.unmount();
 });
+
+test("Developer Mode reveals the remaining rule hosts and initiators independently and only on demand", () => {
+  const { network: [, hit] } = makeSyntheticArmV3();
+  const request = (id: number) => ({
+    ...hit, id, domain: `host-${id}.example`,
+    initiator: { type: "script" as const, scriptUrl: `https://shop.example/${id}.js`, scriptDomain: "shop.example" }
+  });
+  const network = [8, 4, 7, 2, 1, 3, 6, 5].map(request);
+  network.push({ ...request(7), id: 9 });
+  const leadArm = makeSyntheticArmV3({ network });
+  const report = makeSyntheticReportV3({
+    leadArm, comparisonArms: [{ ...leadArm, armId: "second", label: "Other visit" }]
+  });
+  const original = JSON.stringify(report);
+  const view = mountWithHooksV3("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report, initialDevMode: true });
+  const panel = () => view.render().split("Developer Mode: Exact")[1].split("</table>")[0];
+  const button = (kind: string) => view.findElement((type, props) =>
+    type === "button" && String(props["aria-label"]).includes(`${kind} for ${hit.shields.rule} in ${hit.shields.list}`)
+  );
+  assert.doesNotMatch(panel(), /host-7\.example|shop\.example\/5\.js/);
+  assert.equal(button("target hosts").children, "+2 more");
+  assert.equal(button("recorded initiators").children, "+4 more");
+  assert.equal(button("target hosts")["aria-expanded"], false);
+  (button("target hosts").onClick as () => void)();
+  const hosts = panel();
+  assert.match(hosts, /host-7\.example[\s\S]*host-8\.example/);
+  assert.doesNotMatch(hosts, /shop\.example\/5\.js/);
+  assert.equal(button("target hosts")["aria-expanded"], true);
+  (button("recorded initiators").onClick as () => void)();
+  assert.match(panel(), /shop\.example\/5\.js[\s\S]*shop\.example\/8\.js/);
+  (button("target hosts").onClick as () => void)();
+  assert.doesNotMatch(panel(), /host-7\.example/);
+  assert.equal(button("recorded initiators")["aria-expanded"], true);
+  const visit = view.findElement((type, { children }) =>
+    type === "button" && Array.isArray(children) && children[0]?.props?.children === "Other visit"
+  );
+  (visit.onClick as () => void)();
+  assert.doesNotMatch(panel(), /host-7\.example|shop\.example\/5\.js/);
+  assert.equal(JSON.stringify(report), original);
+  view.unmount();
+});

@@ -884,6 +884,54 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "proof=$proof" >> "$GITHUB_OUTPUT"
 
+      # Cache the commit-independent runner-base package layer under its own
+      # scope alongside the deps cache (scanner-amd64-v2). It depends only on
+      # the pinned base, snapshot timestamp, and package pins, never on source
+      # or build commit, so subsequent commits and PRs reuse it without hitting
+      # snapshot.ubuntu.com while smoke, Trivy, package-evidence, and
+      # exact-source checks still run on every deployable image.
+      - name: Refresh the runner-base layer cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          target: runner-base
+          load: true
+          tags: site-behavior-lab:runner-base
+          push: false
+          provenance: false
+          cache-from: |
+            type=gha,scope=scanner-runner-base-amd64-v2,version=2
+            type=gha,scope=scanner-amd64-v2,version=2
+          cache-to: type=gha,scope=scanner-runner-base-amd64-v2,version=2,mode=max
+
+      - name: Scan runner OS packages before compiling the application
+        id: trivy_base
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          scan-type: image
+          image-ref: site-behavior-lab:runner-base
+          scanners: vuln
+          vuln-type: os
+          format: json
+          output: ${{ runner.temp }}/trivy-runner-base.json
+          exit-code: "1"
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "false"
+          cache: "false"
+          cache-dir: ${{ runner.temp }}/trivy-base-cache
+
+      - name: Preserve failed runner scan
+        id: base_report_upload
+        if: failure() && steps.trivy_base.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: runner-security-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trivy-runner-base.json
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Download the exact source image
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -921,25 +969,6 @@ jobs:
       - name: Check the compiled image sits on the exact source image
         id: compiled_image
         run: node scripts/split-image.mjs prefix "$RUNNER_TEMP/source-oci" "$RUNNER_TEMP/compiled-oci" >> "$GITHUB_OUTPUT"
-
-      # Cache the commit-independent runner-base package layer under its own
-      # scope alongside the deps cache (scanner-amd64-v2). It depends only on
-      # the pinned base, snapshot timestamp, and package pins, never on source
-      # or build commit, so subsequent commits and PRs reuse it without hitting
-      # snapshot.ubuntu.com while smoke, Trivy, package-evidence, and
-      # exact-source checks still run on every deployable image.
-      - name: Refresh the runner-base layer cache
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          target: runner-base
-          push: false
-          provenance: false
-          cache-from: |
-            type=gha,scope=scanner-runner-base-amd64-v2,version=2
-            type=gha,scope=scanner-amd64-v2,version=2
-          cache-to: type=gha,scope=scanner-runner-base-amd64-v2,version=2,mode=max
 
       # Smoke and fresh Trivy scans use this local image; only trusted main may
       # publish it after the gates. Its build stage is the compiled image
@@ -1013,7 +1042,7 @@ jobs:
 
       - name: Validate Trivy container machine-readable report
         id: trivy_image_report
-        if: always()
+        if: always() && steps.trivy_base.outcome == 'success'
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -1046,7 +1075,7 @@ jobs:
 
       - name: Validate Trivy container license inventory report
         id: trivy_image_license_report
-        if: always()
+        if: always() && steps.trivy_base.outcome == 'success'
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -1083,7 +1112,7 @@ jobs:
 
       - name: Verify exact-image package review coverage
         id: container_package_reviews
-        if: always()
+        if: always() && steps.trivy_base.outcome == 'success'
         continue-on-error: true
         run: >-
           npm run supply-chain:container-reviews:check --
@@ -1122,7 +1151,7 @@ jobs:
 
       - name: Preserve raw container security reports
         id: trivy_image_report_upload
-        if: always()
+        if: always() && steps.trivy_base.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: container-security-${{ github.sha }}
@@ -1134,7 +1163,7 @@ jobs:
           retention-days: 90
 
       - name: Enforce container security and package-evidence gates
-        if: always()
+        if: always() && steps.trivy_base.outcome == 'success'
         env:
           TRIVY_IMAGE_SCAN_OUTCOME: ${{ steps.trivy_image_scan.outcome }}
           TRIVY_IMAGE_REPORT_OUTCOME: ${{ steps.trivy_image_report.outcome }}
@@ -1192,6 +1221,35 @@ jobs:
           path: ${{ runner.temp }}/site-behavior-lab-published-container-evidence.json
           if-no-files-found: error
           retention-days: 90
+
+      # The failed scan stays failed. No scanner report or advisory can
+      # grant publication rights. The scheduler sees only a named step result.
+      - name: Compare installed packages with Ubuntu releases
+        id: ubuntu_status
+        if: >-
+          failure() && (steps.trivy_base.outcome == 'failure' ||
+          (steps.trivy_image_scan.outcome == 'failure' && steps.trivy_image_report.outcome == 'success'))
+        env:
+          BASE_OUTCOME: ${{ steps.trivy_base.outcome }}
+        run: |
+          if [[ "$BASE_OUTCOME" == failure ]]; then
+            node scripts/trivy-ubuntu-status.mjs "$RUNNER_TEMP/trivy-runner-base.json" site-behavior-lab:runner-base
+          else
+            node scripts/trivy-ubuntu-status.mjs "$RUNNER_TEMP/trivy-container-image.json" site-behavior-lab:smoke
+          fi
+
+      - name: Confirm Ubuntu fix pending fresh Trivy data
+        if: >-
+          failure() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+          steps.ubuntu_status.outputs.eligible == 'true' &&
+          (steps.base_report_upload.outcome == 'success' ||
+          (steps.trivy_image_license_scan.outcome == 'success' &&
+          steps.trivy_image_license_report.outcome == 'success' &&
+          steps.container_package_inventory.outcome == 'success' &&
+          steps.container_package_reviews.outcome == 'success' &&
+          steps.container_evidence_upload.outcome == 'success' &&
+          steps.trivy_image_report_upload.outcome == 'success'))
+        run: echo "::notice::A newer Trivy database may warrant another CI attempt. Promotion remains blocked."
 
   # This job never checks out or executes candidate code. OIDC and attestation
   # writes are isolated here and are unavailable to pull-request code. The

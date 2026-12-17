@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { auditAttemptLedger, readPlan, type VisitReceipt } from "../research/v3-fieldwork/attempt-ledger";
+import { runFieldwork } from "../research/v3-fieldwork/run";
 import { auditV3Coverage, families, visitIdentity } from "./v3/measurement-coverage";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { storedReportV3Digest } from "./v3/redaction";
@@ -415,6 +420,31 @@ test("unconfirmed isolation and changed CLI conditions cannot produce pilot meas
   assert.equal(run().sites[0].attempts[0].status, "producer-or-conditions-changed");
   plan.producerAndConditionsSha256 = visitIdentity(visits[0]);
   assert.equal(run().sites[0].attempts[0].status, "nonstandard-baseline");
+});
+
+test("both pilot commands check every target against scanner URL rules before local preflight", async t => {
+  const directory = mkdtempSync(join(tmpdir(), "sbl-pilot-input-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const input = join(directory, "input.json");
+  const output = join(directory, "unused");
+  // Stop valid input at the clean-checkout check. No Git, DNS or browser work.
+  t.mock.method(childProcess, "execFileSync", () => { throw new Error("reached checkout check"); });
+  const { plan, run } = recordedPilot();
+  for (const [target, expected] of [
+    ["https://other8.example/", /reached checkout check/],
+    ["https://other8.example:8443/", /standard HTTP and HTTPS ports/],
+    ["https://127.0.0.1/", /Local and private network targets/],
+    ["https://other8.internal/", /Local and private network targets/]
+  ] as const) {
+    plan.targets[9] = target;
+    writeFileSync(input, JSON.stringify(plan.targets));
+    await assert.rejects(runFieldwork(["--prepare", input, output]), expected);
+    const bytes = Buffer.from(JSON.stringify(plan));
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(input, bytes);
+    await assert.rejects(runFieldwork(["--permitted-pilot", input, digest, output]), expected);
+    assert.equal(run().planned, 30, "historical ledgers remain readable");
+  }
 });
 
 test("short rehearsal plans accept only distinct controlled loopback origins", () => {

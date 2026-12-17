@@ -87,6 +87,9 @@ export type DeveloperShieldsRuleRowV3 = {
   matchedRequests: number;
   sampleDomains: string[];
   initiatorScripts: string[];
+  /** Remaining distinct values in the same order as the visible samples. */
+  additionalDomains?: string[];
+  additionalInitiators?: string[];
 };
 
 const PHASE_ORDER_V3: readonly ScanPhaseName[] = [
@@ -439,19 +442,17 @@ export function buildDeveloperRuleBreakdownV3(arm: ScanArmV3): DeveloperShieldsR
   }
 
   return [...byRule.values()]
-    .map((r) => ({
-      rule: r.rule,
-      list: r.list,
-      exception: r.exception,
-      redirect: r.redirect,
-      hasUrlRewrite: r.hasUrlRewrite,
-      important: r.important,
-      shouldBlockStandard: r.shouldBlockStandard,
-      shouldBlockAggressive: r.shouldBlockAggressive,
-      matchedRequests: r.matchedRequests,
-      sampleDomains: [...r.domains].sort().slice(0, 6),
-      initiatorScripts: [...r.initiators].sort().slice(0, 4)
-    }))
+    .map(({ domains, initiators, ...rule }) => {
+      const hosts = [...domains].sort();
+      const scripts = [...initiators].sort();
+      return {
+        ...rule,
+        sampleDomains: hosts.slice(0, 6),
+        initiatorScripts: scripts.slice(0, 4),
+        ...(hosts.length > 6 ? { additionalDomains: hosts.slice(6) } : {}),
+        ...(scripts.length > 4 ? { additionalInitiators: scripts.slice(4) } : {})
+      };
+    })
     .sort((a, b) => b.matchedRequests - a.matchedRequests || a.rule.localeCompare(b.rule));
 }
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, webcrypto } from "node:crypto";
 import { test } from "node:test";
 import { gzipSync } from "node:zlib";
 import { partyKey } from "./domain-utils";
@@ -15,6 +16,60 @@ const recipient: KeystrokePayloadCandidateV3 = {
   url: "https://tracker.example/send", thirdParty: true, phase: "active-input"
 };
 const gap = { status: "partial", reason: "payload-inspection-incomplete" };
+
+test("complete SHA-256 values in either Base64 alphabet count once per send without exposing the digest", async () => {
+  // Both digests use '/' in standard Base64 and '_' in its URL-safe equivalent.
+  const typed = { ...frame, canary: "sblcanary0000000000000001" };
+  for (const suffix of ["", "-email"]) {
+    const input = typed.canary + (suffix ? "@example.invalid" : "");
+    const digest = await webcrypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+    const standard = btoa(String.fromCharCode(...new Uint8Array(digest)));
+    const safe = standard.replaceAll("+", "-").replaceAll("/", "_");
+    assert.notEqual(standard, safe);
+    for (const value of [standard, safe, standard.slice(0, -1), safe.slice(0, -1)]) {
+      const encoding = `sha256-${value.includes("_") ? "base64url" : "base64"}${suffix}`;
+      const json = JSON.stringify({ hash: value, repeated: [value] });
+      const form = new URLSearchParams({ hash: value, copy: value }).toString();
+      for (const [candidate, transport] of [
+        [{ ...recipient, body: json, contentType: "application/json" }, "http-body"],
+        [{ ...recipient, body: form, contentType: "application/x-www-form-urlencoded" }, "http-body"],
+        [{ ...recipient, url: recipient.url + "?" + form }, "http-url"],
+        [{ ...recipient, body: gzipSync(json), contentEncoding: "gzip" }, "http-body-gzip"],
+        [{ ...recipient, body: value, isWebSocketFrame: true }, "websocket"],
+        [{ ...recipient, body: value, resourceType: "ping" }, "beacon"]
+      ] as const) {
+        const leaks = detectTypedTransmissionsV3([typed], [candidate], {
+          cloakTargetByHost: new Map(), unresolvedHosts: new Set()
+        }, makeSyntheticReportV3().leadArm.probes);
+        assert.deepEqual(leaks.map(l => [l.transport, l.encoding, l.additionalMatches]), [[transport, encoding, undefined]]);
+        assert.ok(!JSON.stringify(leaks).includes(value));
+      }
+    }
+  }
+});
+
+test("Base64 hashes need exact bytes, a complete field and confirmed third-party dispatch", () => {
+  const digest = createHash("sha256").update(frame.canary).digest("base64");
+  const hash = digest.slice(0, -1);
+  assert.ok(digest.includes("+"));
+  const query = (value: string) => ({ ...recipient, url: recipient.url + "?" + new URLSearchParams({ hash: value }) });
+  for (const invalid of [
+    digest.toLowerCase(), hash + "==", "x" + digest, digest + "!", hash.slice(0, -1),
+    hash.slice(0, -1) + "Z", createHash("sha256").update(frame.canary + "x").digest("base64")
+  ]) {
+    assert.equal(inspect([query(invalid), { ...recipient, body: JSON.stringify({ hash: invalid }) }]).gate, "pass");
+  }
+  assert.equal(inspect([{ ...recipient, body: JSON.stringify({ [digest]: "key" }) }]).gate, "pass");
+  assert.equal(inspect([{ ...recipient, body: "hash=" + digest }]).gate, "pass");
+  const hit = query(digest);
+  assert.equal(inspect([{ ...hit, dispatchUnconfirmed: true }]).coverage.reason, "typing-dispatch-unconfirmed");
+  assert.equal(inspect([{ ...hit, thirdParty: false }]).gate, "pass");
+  assert.equal(inspect([{ ...hit, thirdParty: false }], new Set([hit.domain])).coverage.reason, "typing-cname-unresolved");
+  const capped = { ...recipient, body: "hash=" + encodeURIComponent(digest), incompleteBody: true };
+  assert.deepEqual(inspect([capped]), { coverage: gap, recipients: [], gate: "insufficient-evidence" });
+  assert.equal(inspect([hit, capped]).gate, "policy-violation");
+  assert.deepEqual(inspect([{ ...hit, body: JSON.stringify({ hash }) }]).recipients, [recipient.domain]);
+});
 
 function parameterEnvelope(format: "base64" | "base64url", value = frame.canary) {
   return Buffer.from(JSON.stringify({ email: value + "@example.invalid", meta: "???~~~" })).toString(format);

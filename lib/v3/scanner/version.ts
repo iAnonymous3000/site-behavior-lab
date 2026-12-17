@@ -1,3 +1,3 @@
-// Structured payload detection and analytics attribution changed together.
+// Meta form parsing and SHA-256 typing detection changed together.
 // Do not attribute differences across these rules to the measured site.
-export const SCANNER_V3_VERSION = "sbl-v3.13.0";
+export const SCANNER_V3_VERSION = "sbl-v3.14.0";

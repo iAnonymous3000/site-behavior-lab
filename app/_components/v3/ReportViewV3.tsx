@@ -16,7 +16,8 @@ import {
 import {
   buildDeveloperRuleBreakdownV3,
   buildInitiatorCausalityTreeV3,
-  buildPhaseTimelineV3
+  buildPhaseTimelineV3,
+  type DeveloperShieldsRuleRowV3
 } from "@/lib/v3/dev-mode";
 import { armCountDisplayV3, countProbeStatusV3 } from "@/lib/v3/count-format";
 import { normalizeFirstPartyRegV3 } from "@/lib/v3/entity-evidence";
@@ -131,6 +132,7 @@ export function ReportViewV3({
   );
   const [scopeOpen, setScopeOpen] = useState(initialScopeOpen);
   const [devMode, setDevMode] = useState(initialDevMode);
+  const [expandedRuleCells, setExpandedRuleCells] = useState<ReadonlySet<string>>(() => new Set());
   const [activeTab, setActiveTab] = useState<EvidenceTab>(initialTab);
   const connectEvidenceTabs = useCallback((list: HTMLDivElement | null) => {
     // Only a server-rendered permalink installs this one-shot handoff. Focus
@@ -188,7 +190,7 @@ export function ReportViewV3({
     [activeArm, activeVisit.showCounts, siteDomain]
   );
   const selectedInitiator = causalityRoots.find((root) => root.rootId === reqInitiatorFilter);
-  const devRules = useMemo(() => buildDeveloperRuleBreakdownV3(activeArm), [activeArm]);
+  const devRules = useMemo(() => devMode ? buildDeveloperRuleBreakdownV3(activeArm) : [], [activeArm, devMode]);
   const computedHighlights = useMemo(
     () => activeArmIndex === 0 ? report.highlights : buildReportHighlightsV3(activeArm, report.canonicalDomain),
     [activeArmIndex, activeArm, report]
@@ -267,9 +269,43 @@ export function ReportViewV3({
   const filtersApplied = Boolean(reqQuery.trim() || reqOnly3p || reqOnlyShields || reqPhase !== "all" || selectedInitiator);
 
   function selectVisit(index: number) {
-    if (index !== activeArmIndex) setReqInitiatorFilter("");
+    if (index !== activeArmIndex) {
+      setReqInitiatorFilter("");
+      setExpandedRuleCells(new Set());
+    }
     setSelectedArmIndex(index);
     setReqPage(1);
+  }
+
+  function ruleCell(row: DeveloperShieldsRuleRowV3, kind: "target hosts" | "recorded initiators") {
+    const hosts = kind === "target hosts";
+    const sample = hosts ? row.sampleDomains : row.initiatorScripts;
+    const more = hosts ? row.additionalDomains : row.additionalInitiators;
+    if (!more?.length) return <td className={styles.mono}>{sample.join(", ")}</td>;
+
+    const key = JSON.stringify([row.list, row.rule, row.exception, kind]);
+    const expanded = expandedRuleCells.has(key);
+    const label = expanded ? "Show fewer" : `+${more.length} more`;
+    return (
+      <td className={styles.mono}>
+        {sample.join(", ")}
+        <button
+          type="button"
+          className={`${styles.link} ${reportStyles.ruleToggle}`}
+          aria-expanded={expanded}
+          aria-label={`${label} ${kind} for ${row.rule} in ${row.list}`}
+          onClick={() => setExpandedRuleCells(current => {
+            const next = new Set(current);
+            if (next.has(key)) next.delete(key);
+            else next.add(key);
+            return next;
+          })}
+        >
+          {label}
+        </button>
+        {expanded && <ul>{more.map(value => <li key={value}>{value}</li>)}</ul>}
+      </td>
+    );
   }
 
   function clearRequestFilters() {
@@ -867,7 +903,7 @@ export function ReportViewV3({
             </div>
           ) : (
             <div className={styles.tableWrap}>
-              <table className={styles.table}>
+              <table className={`${styles.table} ${reportStyles.ruleTable}`}>
                 <thead>
                   <tr>
                     <th>Filter Rule</th>
@@ -897,8 +933,8 @@ export function ReportViewV3({
                         {r.redirect ? ` · redirect:${r.redirect}` : ""}
                       </td>
                       <td className={styles.num}>{lists.format(r.matchedRequests)}</td>
-                      <td className={styles.mono}>{r.sampleDomains.join(", ")}</td>
-                      <td className={styles.mono}>{r.initiatorScripts.join(", ") || "unknown initiator"}</td>
+                      {ruleCell(r, "target hosts")}
+                      {ruleCell(r, "recorded initiators")}
                     </tr>
                   ))}
                 </tbody>

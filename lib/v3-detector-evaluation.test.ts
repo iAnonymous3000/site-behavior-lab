@@ -15,8 +15,8 @@ test("the complete reference and prediction table counts each observation exactl
 
 test("the current detectors recognize the labeled requests and reject their near misses", () => {
   const report = evaluateV3Detectors();
-  assert.equal(new Set(report.cases.map((row) => row.id)).size, 79);
-  assert.equal(report.cases.length, 79);
+  assert.equal(new Set(report.cases.map((row) => row.id)).size, 92);
+  assert.equal(report.cases.length, 92);
   assert.deepEqual(report.cases.find(row => row.id === "email-form-sent")?.labels, ["http-body:url-encoded-email"]);
   const covered = report.cases.filter((row) => row.group !== "limited");
   assert.deepEqual(covered.filter((row) => row.observed !== row.expected), []);
@@ -25,11 +25,28 @@ test("the current detectors recognize the labeled requests and reject their near
   }
   for (const summary of report.summaries) {
     const counts = countDetectorCases(covered.filter((row) => row.detector === summary.detector));
-    const expected = { typing: [17, 17], beacon: [13, 12], contact: [8, 8] };
+    const expected = { typing: [21, 21], beacon: [15, 12], contact: [9, 10] };
     assert.deepEqual([counts.truePositive, counts.trueNegative], expected[summary.detector]);
     assert.deepEqual(summary.wrongLabels, []);
   }
   assert.doesNotMatch(JSON.stringify(report), /sblcanary|@example\.invalid|https?:\/\//);
+});
+
+test("digest formats, Meta events and populated contact categories have distinct references", () => {
+  const cases = new Map(evaluateV3Detectors().cases.map(row => [row.id, row]));
+  for (const format of ["base64", "base64url"]) {
+    for (const body of ["json", "form"]) {
+      const prefix = `email-sha256-${format}-${body}`;
+      assert.deepEqual(cases.get(prefix + "-sent")?.labels, [`http-body:sha256-${format}-email`]);
+      assert.deepEqual(cases.get(prefix + "-other")?.labels, []);
+    }
+  }
+  for (const id of ["meta-multipart", "meta-multipart-link"]) {
+    assert.deepEqual(cases.get(id)?.labels, ["meta-pixel:Purchase"]);
+  }
+  assert.deepEqual(cases.get("meta-multipart-email")?.labels, ["email"]);
+  assert.deepEqual(cases.get("meta-multipart-blank")?.labels, []);
+  assert.deepEqual(cases.get("meta-multipart-nested-link")?.labels, []);
 });
 
 test("missing captures, incomplete decoding and bounded inspection remain distinct from observed negatives", () => {
@@ -56,8 +73,8 @@ test("disabling both production probes loses every in-scope positive without cha
   const disabled = evaluateV3Detectors();
   assert.deepEqual(reference(disabled), reference(before));
   const counts = countDetectorCases(disabled.cases.filter((row) => row.group !== "limited"));
-  assert.equal(counts.falseNegative, 30);
-  assert.equal(counts.unknownPrediction, 16, "No decoded messages give no evidence about their contact fields");
+  assert.equal(counts.falseNegative, 36);
+  assert.equal(counts.unknownPrediction, 19, "No decoded messages give no evidence about their contact fields");
   assert.equal(counts.truePositive, 0);
 });
 
@@ -68,11 +85,20 @@ test("fabricated positive responses create false alarms and cannot pass the even
   }]);
   const report = evaluateV3Detectors();
   const counts = countDetectorCases(report.cases.filter((row) => row.group !== "limited"));
-  assert.equal(counts.falsePositive, 37);
+  assert.equal(counts.falsePositive, 43);
   assert.equal(counts.trueNegative, 0);
   const wrongLabels = report.summaries.find((row) => row.detector === "beacon")?.wrongLabels;
-  assert.equal(wrongLabels?.length, 14, "13 ordinary events plus the fabricated label on an over-limit body");
+  assert.equal(wrongLabels?.length, 16, "15 ordinary events plus the fabricated label on an over-limit body");
   assert.ok(wrongLabels?.includes("over-limit"));
+});
+
+test("an extra nested event is a wrong label and external IDs alone are not contact fields", t => {
+  t.mock.method(beacons, "summarizeBeaconEventsV3", () => [{
+    format: "meta-pixel", events: ["Purchase", "Lead"], complete: true, identifierCategories: ["external_id"]
+  }]);
+  const report = evaluateV3Detectors();
+  assert.ok(report.summaries.find(row => row.detector === "beacon")?.wrongLabels.includes("meta-multipart-link"));
+  assert.equal(report.cases.find(row => row.id === "meta-multipart-email")?.observed, "absent");
 });
 
 test("an unrelated endpoint misclassified without a named event still counts as a false alarm", (t) => {

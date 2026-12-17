@@ -11,7 +11,8 @@ import { promisify } from "node:util";
 import { partyKey } from "../../lib/domain-utils";
 import { SERVER_STORED_REPORT_JSON_MAX_BYTES, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES } from "../../lib/report-resource-limits";
 import { validateScanReportV3, type ScanReportV3 } from "../../lib/v3/schema";
-import { auditAttemptLedger, readPlan, spacingMs, type ExecutionMode, type VisitReceipt } from "./attempt-ledger";
+import { assertPublicHttpUrlShape } from "../../lib/url-safety";
+import { auditAttemptLedger, readPlan, readPlanTargets, spacingMs, type ExecutionMode, type VisitReceipt } from "./attempt-ledger";
 import { checkBaseline, parse, sha256, visitIdentity } from "../../lib/v3/measurement-coverage";
 
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
@@ -81,15 +82,16 @@ function audit(directory: string) {
   if (audit.networkEligibleSites !== audit.sites.length) process.exitCode = 1;
 }
 
-function pilotPlan(bytes: Buffer) {
-  const plan = readPlan(bytes);
-  if (plan.mode !== "pilot") throw new Error("Expected a pilot plan");
+// Check the entire sample before any browser work. DNS stays with each visit.
+// Historical audits and loopback rehearsals do not use today's public URL rules.
+function checkPilotTargets(targets: string[]) {
   const manifest = JSON.parse(readFileSync("public/v3/manifest.json", "utf8"));
   const examples = new Set(manifest.reports.map((row: { canonicalDomain: string }) => row.canonicalDomain));
-  if (plan.targets.some(url => examples.has(partyKey(new URL(url).hostname)))) {
-    throw new Error("Published examples are excluded from the pilot");
+  for (const target of targets) {
+    const url = new URL(target);
+    assertPublicHttpUrlShape(url);
+    if (examples.has(partyKey(url.hostname))) throw new Error("Published examples are excluded from the pilot");
   }
-  return plan;
 }
 
 export async function runFieldwork(args: string[]) {
@@ -103,7 +105,12 @@ export async function runFieldwork(args: string[]) {
   const mode: ExecutionMode = prepare || pilot ? "pilot" : "rehearsal";
   const supplied = pilot ? readFileSync(input) : null;
   if (supplied && sha256(supplied) !== planPathOrDigest) throw new Error("Frozen plan digest mismatch");
-  const frozen = supplied && pilotPlan(supplied);
+  const frozen = supplied && readPlan(supplied);
+  if (frozen && frozen.mode !== "pilot") throw new Error("Expected a pilot plan");
+  const pilotTargets = prepare
+    ? readPlanTargets(parse(readFileSync(input), STATIC_REPORT_MANIFEST_JSON_MAX_BYTES), "pilot")
+    : frozen?.targets;
+  if (pilotTargets) checkPilotTargets(pilotTargets);
   const git = (...argv: string[]) => execFileSync("git", argv, { encoding: "utf8" }).trim();
   if (mode === "pilot" && git("status", "--porcelain")) throw new Error("Prepare and run the pilot from a clean commit");
   const commit = (mode === "rehearsal" && process.env.SITE_BEHAVIOR_LAB_BUILD_COMMIT) || git("rev-parse", "HEAD");
@@ -121,9 +128,9 @@ export async function runFieldwork(args: string[]) {
     checkBaseline(probe.report, "cli");
     const identity = visitIdentity(probe.report);
     if (frozen && frozen.producerAndConditionsSha256 !== identity) throw new Error("CLI identity differs from the frozen plan");
-    const targets = prepare ? parse(readFileSync(input), STATIC_REPORT_MANIFEST_JSON_MAX_BYTES) : fixture.targets;
+    const targets = pilotTargets ?? fixture.targets;
     const bytes = supplied ?? json({ mode, minimumSpacingMs: spacingMs[mode], targets, producerAndConditionsSha256: identity });
-    const plan = mode === "pilot" ? pilotPlan(bytes) : readPlan(bytes);
+    const plan = frozen ?? readPlan(bytes);
     const planSha256 = sha256(bytes);
     if (prepare) {
       writeNew(planPathOrDigest, bytes);

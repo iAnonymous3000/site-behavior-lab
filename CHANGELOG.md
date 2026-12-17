@@ -69,6 +69,12 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.14.0` reads Meta Pixel multipart contact fields and ignores
+  contact parameters embedded in links in those forms. The typing test recognizes
+  SHA-256 hashes sent as Base64 or URL-safe Base64 values in JSON and forms.
+  Comparisons across scanner versions remain withheld.
+- Developer mode can show all recorded hosts and initiators for a matched rule.
+  The pilot planner rejects unsupported URLs before creating a plan.
 - Scanner `sbl-v3.13.0` checks Base64 messages in JSON strings and multipart
   text fields. It distinguishes TikTok Pixel events from unrelated settings
   requests and recognizes contact fields in Amplitude and Segment profiles.

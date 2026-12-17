@@ -18,7 +18,7 @@ function exact(value: unknown, ...keys: string[]): value is Record<string, unkno
 export const spacingMs = { rehearsal: 100, pilot: 300_000 } as const;
 export type ExecutionMode = keyof typeof spacingMs;
 
-function targetsOf(value: unknown, mode?: ExecutionMode): string[] {
+export function readPlanTargets(value: unknown, mode?: ExecutionMode): string[] {
   if (!Array.isArray(value) || !value.length) throw new Error("Missing planned targets");
   if (mode && value.length !== (mode === "pilot" ? 10 : 2)) throw new Error("Wrong number of planned targets");
   const sites = new Set<string>();
@@ -53,7 +53,7 @@ export function readPlan(bytes: Buffer) {
   if (typeof plan.producerAndConditionsSha256 !== "string" || !/^[a-f0-9]{64}$/.test(plan.producerAndConditionsSha256)) {
     throw new Error("Invalid visit plan identity");
   }
-  return { mode, targets: targetsOf(plan.targets, mode), producerAndConditionsSha256: plan.producerAndConditionsSha256 };
+  return { mode, targets: readPlanTargets(plan.targets, mode), producerAndConditionsSha256: plan.producerAndConditionsSha256 };
 }
 
 export type VisitReceipt = {

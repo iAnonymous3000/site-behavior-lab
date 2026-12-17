@@ -151,6 +151,83 @@ function contactChanges(before: ReturnType<typeof visit>, after: ReturnType<type
   return diff.regressions.map(r => r.kind);
 }
 
+const meta: BeaconInputV3 = {
+  url: "https://www.facebook.com/tr/", method: "POST", phase: "passive-load",
+  thirdParty: true, contentType: "multipart/form-data; boundary=fixture"
+};
+const metaPart = (name: string, value: string) =>
+  `--fixture\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+const metaEvent = metaPart("id", "123") + metaPart("ev", "Purchase");
+const metaEmail = metaPart("ud[em]", email);
+const endForm = "--fixture--\r\n";
+
+function metaVisit(postData: string, options: Partial<BeaconInputV3> = {}) {
+  const input = { ...meta, postData, ...options };
+  const rows = summarizeBeaconEventsV3([input]);
+  const report = visit(rows, coverage(rows).beacons, input.url);
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+  const gate = evaluatePolicyGatesV3(report, null, ["beacon-pii"]);
+  const sarif = reportToSarifV3(report, null, undefined, gate);
+  assert.doesNotMatch(JSON.stringify({ report, gate, sarif }), /fixture@example|fixture-phone/);
+  return { report, rows, decision: gate.decisions[0].kind, rules: sarif.runs[0].results.map(r => r.ruleId) };
+}
+
+test("Meta multipart and URL-encoded fields give the same events, contact verdict and comparison", () => {
+  const encoded = metaVisit(new URLSearchParams({ id: "123", ev: "Purchase", "ud[em]": email }).toString(),
+    { contentType: "application/x-www-form-urlencoded" });
+  for (const contentType of [meta.contentType, null, 'Multipart/Form-Data; boundary="fixture"', "text/plain"]) {
+    const actual = metaVisit(metaEvent + metaEmail + endForm, { contentType });
+    assert.deepEqual(actual.rows, encoded.rows);
+    assert.equal(actual.decision, "policy-violation");
+    assert.deepEqual(actual.rules, ["SBL-BEACON-PII"]);
+    assert.deepEqual(contactChanges(actual.report, encoded.report), []);
+  }
+});
+
+test("Meta multipart values cannot supply additional events or contact fields from a nested URL", () => {
+  const link = metaPart("dl", "https://shop.example/?q=1&ev=Lead&ud[ph]=fixture-phone");
+  const clean = metaVisit(metaEvent + link + metaPart("ud[em]", " ") + endForm);
+  assert.equal(clean.decision, "pass");
+  assert.deepEqual(clean.rules, []);
+  assert.deepEqual(clean.rows[0].events, ["Purchase"]);
+  const actual = metaVisit(metaEvent + link + metaEmail + endForm);
+  assert.deepEqual(actual.rows[0].identifierCategories, ["email"]);
+  assert.deepEqual(contactChanges(clean.report, actual.report), ["new-beacon-identifiers"]);
+});
+
+test("incomplete Meta multipart bodies retain closed fields and withhold unsupported negative verdicts", () => {
+  const cut = metaVisit(metaEvent + metaEmail + "--fixture-");
+  assert.equal(cut.decision, "insufficient-evidence");
+  assert.deepEqual(cut.rules, ["SBL-INCOMPLETE-SCAN"]);
+  assert.deepEqual(cut.rows[0].events, ["Purchase"]);
+  assert.deepEqual(cut.rows[0].identifierCategories, []);
+  const positive = metaVisit(metaEvent + metaEmail + metaPart("ud[ph]", "fixture-phone"));
+  assert.equal(positive.rows[0].complete, false);
+  assert.deepEqual(positive.rows[0].identifierCategories, ["email"]);
+  assert.equal(positive.decision, "policy-violation");
+  const file = metaPart("ud[ph]", "fixture-phone").replace('name="ud[ph]"', 'name="ud[ph]"; filename="test.txt"');
+  const unsupported = metaVisit(metaEvent + file + metaEmail + endForm);
+  assert.equal(unsupported.rows[0].complete, false);
+  assert.deepEqual(unsupported.rows[0].identifierCategories, ["email"]);
+  assert.equal(unsupported.decision, "policy-violation");
+  for (const contentType of ["multipart/form-data", "multipart/form-data; boundary=other"]) {
+    assert.equal(metaVisit(metaEvent + metaEmail + endForm, { contentType }).decision, "insufficient-evidence");
+  }
+});
+
+test("multipart fields require a recognized Meta endpoint and cannot establish a proxy on their own", () => {
+  const body = metaEvent + metaPart("dl", "https://shop.example/?q=1&id=123&ev=Lead&q=2") + metaEmail + endForm;
+  for (const contentType of [meta.contentType, null]) {
+    const proxy = { ...meta, thirdParty: false, contentType, postData: body };
+    for (const url of ["https://shop.example/tr", "https://shop.example/tr?id=123"]) {
+      assert.deepEqual(summarizeBeaconEventsV3([{ ...proxy, url }]), []);
+    }
+    const [matched] = summarizeBeaconEventsV3([{ ...proxy, url: "https://shop.example/tr?id=123&ev=Purchase" }]);
+    assert.equal(matched.serverSideTagging, true);
+    assert.deepEqual(matched.identifierCategories, ["email"]);
+  }
+});
+
 test("a contact array requires a populated value before it can trigger a finding or regression", () => {
   const pixel = (value: unknown, expected: string[]) => checkContacts(
     "https://analytics.tiktok.com/api/v2/pixel", { event: "PageView", user: { email: value } }, expected

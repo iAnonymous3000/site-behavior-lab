@@ -12,6 +12,7 @@ import {
   detectKeystrokeLeaksV3,
   type KeystrokePayloadCandidateV3
 } from "./v3/probes/keystroke-probe";
+import { getContactIdentifierCategoriesV3 } from "./v3/schema";
 
 type Signal = "present" | "absent" | "unknown";
 type Detector = "typing" | "beacon" | "contact";
@@ -61,14 +62,15 @@ type Payload = Pick<KeystrokePayloadCandidateV3, "url"> & Partial<KeystrokePaylo
 
 function typingCases(): Observation[] {
   const results: Observation[] = [];
-  const encodings = buildSentinelEncodingsV3(typed);
-  function send(id: string, expected: Signal, payload: Payload, group: Group = "control", cnameTarget?: string) {
+  function send(
+    id: string, expected: Signal, payload: Payload, group: Group = "control", cnameTarget?: string, canary = typed
+  ) {
     const domain = new URL(payload.url).hostname;
     const candidate: KeystrokePayloadCandidateV3 = {
       domain, registrableDomain: domain, thirdParty: true, phase: "active-input", ...payload
     };
     let incompleteInspection = false;
-    const matches = detectKeystrokeLeaksV3(encodings, [candidate], {
+    const matches = detectKeystrokeLeaksV3(buildSentinelEncodingsV3(canary), [candidate], {
       typedFrameOrigin: "https://shop.example",
       onIncompleteActivePayload: () => { incompleteInspection = true; },
       cloakTargetByHost: cnameTarget ? new Map([[domain, cnameTarget]]) : undefined
@@ -128,6 +130,23 @@ function typingCases(): Observation[] {
   pair("percent-bytes", (value) => ({
     url: receiver + "?q=" + Array.from(Buffer.from(value), (byte: number) => "%" + byte.toString(16)).join("")
   }), "challenge");
+  // The usual fixture's email digest uses only letters and digits. Both
+  // members of this adjacent pair exercise the distinct '/' and '_' alphabets.
+  const hashCanary = "sblcanary0000000000000001";
+  for (const [suffix, expected, value] of [
+    ["sent", "present", hashCanary], ["other", "absent", "sblcanary0000000000000002"]
+  ] as const) {
+    const digest = createHash("sha256").update(value + "@example.invalid").digest();
+    for (const format of ["base64", "base64url"] as const) {
+      const fields = { email_sha256: digest.toString(format) };
+      send(`email-sha256-${format}-json-${suffix}`, expected, {
+        url: receiver, contentType: "application/json", body: JSON.stringify(fields)
+      }, "challenge", undefined, hashCanary);
+      send(`email-sha256-${format}-form-${suffix}`, expected, {
+        url: receiver, contentType: "application/x-www-form-urlencoded", body: new URLSearchParams(fields).toString()
+      }, "challenge", undefined, hashCanary);
+    }
+  }
   // Keep known sends beyond a capture bound visible as misses, distinct
   // from unscored cases where the fixture does not supply the payload.
   send("late-body", "present", { url: receiver, body: "x".repeat(130_000) + typed }, "limited");
@@ -135,11 +154,21 @@ function typingCases(): Observation[] {
   return results;
 }
 
+const metaUrl = "https://www.facebook.com/tr/";
+const multipartType = "multipart/form-data; boundary=fixture";
+const nestedLink = "https://shop.example/?v=1&ev=Lead&ud[ph]=fixture-phone&source=page";
+
+function multipartBody(fields: Record<string, string>) {
+  const parts = Object.entries(fields).map(([key, value]) =>
+    `--fixture\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${value}\r\n`);
+  return parts.join("") + "--fixture--\r\n";
+}
+
 function beaconCases(): Observation[] {
   // The sender stipulates a protocol and event independently of the decoder.
   // null denotes an ordinary resource with no event. Missing evidence has its
   // own row. Domain names are inert strings, never destinations for I/O.
-  type Message = [id: string, event: string | null, url: string, body?: string];
+  type Message = [id: string, event: string | null, url: string, body?: string, contentType?: string];
   const controls: Message[] = [
     ["ga4-query", "ga4:page_view", "https://www.google-analytics.com/g/collect?v=2&tid=G-123&en=page_view"],
     ["ga4-proxy", "ga4:purchase", "https://shop.example/g/collect?v=2&tid=G-123", "en=purchase"],
@@ -165,14 +194,17 @@ function beaconCases(): Observation[] {
     ["segment-identify", "segment:identify", "https://api.segment.io/v1/identify", '{"anonymousId":"fixture","traits":{}}'],
     ["segment-page", "segment:page", "https://api.segment.io/v1/page", '{"anonymousId":"fixture","name":"Home"}'],
     ["meta-proxy-form", "meta-pixel:Purchase", "https://shop.example/tr/", "id=123&ev=Purchase"],
+    ["meta-multipart", "meta-pixel:Purchase", metaUrl, multipartBody({ id: "123", ev: "Purchase" }), multipartType],
+    ["meta-multipart-link", "meta-pixel:Purchase", metaUrl,
+      multipartBody({ id: "123", ev: "Purchase", dl: nestedLink }), multipartType],
     ["linkedin-collection", null, "https://www.linkedin.com/collections/reading"],
     ["x-help", null, "https://analytics.twitter.com/i/adsct-help.html"],
     ["reddit-backup", null, "https://alb.reddit.com/rp.gif.txt"]
   ];
-  function observe([id, event, url, postData]: Message, group: Group, unknown = false): Observation {
+  function observe([id, event, url, postData, contentType]: Message, group: Group, unknown = false): Observation {
     const rows = summarizeBeaconEventsV3([{
       url, postData, method: postData ? "POST" : "GET",
-      contentType: !postData ? null : postData.startsWith("{") ? "application/json" : "application/x-www-form-urlencoded",
+      contentType: contentType ?? (!postData ? null : postData.startsWith("{") ? "application/json" : "application/x-www-form-urlencoded"),
       phase: "passive-load", thirdParty: new URL(url).hostname !== "shop.example"
     }]);
     const labels = rows.flatMap((row) => row.events.map((name) => `${row.format}:${name}`));
@@ -198,20 +230,24 @@ function beaconCases(): Observation[] {
 // Use the same event in each pair, varying only the sender's field value.
 function contactCases(): Observation[] {
   const results: Observation[] = [];
+  function observe(
+    id: string, expected: "present" | "absent", category: string, url: string, postData: string, contentType: string
+  ) {
+    const rows = summarizeBeaconEventsV3([{
+      url, method: "POST", postData, contentType, phase: "passive-load", thirdParty: true
+    }]);
+    const labels = rows.flatMap(row => getContactIdentifierCategoriesV3(row.identifierCategories));
+    results.push({
+      id, detector: "contact", group: "challenge", expected,
+      ...(expected === "present" ? { expectedLabel: category } : {}),
+      observed: labels.length ? "present" : rows.length && rows.every(row => row.complete) ? "absent" : "unknown",
+      labels
+    });
+  }
   function pair(id: string, url: string, message: (value: string) => unknown, category: "email" | "name" | "address" = "email") {
     const sample = { email: "fixture@example.invalid", name: "Taylor", address: "1 Example Lane" }[category];
     for (const [expected, value] of [["present", sample], ["absent", "  "]] as const) {
-      const rows = summarizeBeaconEventsV3([{
-        url, method: "POST", postData: JSON.stringify(message(value)),
-        contentType: "application/json", phase: "passive-load", thirdParty: true
-      }]);
-      const labels = rows.flatMap(row => row.identifierCategories);
-      results.push({
-        id: id + "-" + expected, detector: "contact", group: "challenge", expected,
-        ...(expected === "present" ? { expectedLabel: category } : {}),
-        observed: labels.length ? "present" : rows.length && rows.every(row => row.complete) ? "absent" : "unknown",
-        labels
-      });
+      observe(id + "-" + expected, expected, category, url, JSON.stringify(message(value)), "application/json");
     }
   }
   pair("adobe-identity", "https://edge.adobedc.net/ee/v1/interact", email => ({
@@ -233,6 +269,13 @@ function contactCases(): Observation[] {
   pair("posthog-profile", "https://us.i.posthog.com/capture/", email => ({
     event: "$identify", properties: { $set: { email } }
   }));
+  const event = { id: "456", ev: "PageView" };
+  observe("meta-multipart-email", "present", "email", metaUrl,
+    multipartBody({ ...event, "ud[em]": "fixture@example.invalid" }), multipartType);
+  observe("meta-multipart-blank", "absent", "email", metaUrl,
+    multipartBody({ ...event, "ud[em]": "  " }), multipartType);
+  observe("meta-multipart-nested-link", "absent", "email", metaUrl,
+    multipartBody({ ...event, dl: nestedLink }), multipartType);
   return results;
 }
 
@@ -247,7 +290,7 @@ export function evaluateV3Detectors() {
         group, ...countDetectorCases(rows.filter((row) => row.group === group))
       })),
       wrongLabels: rows.filter((row) =>
-        row.expectedLabel && row.observed === "present" && !row.labels.includes(row.expectedLabel)
+        row.expectedLabel && row.observed === "present" && (row.labels.length !== 1 || row.labels[0] !== row.expectedLabel)
       ).map((row) => row.id)
     };
   });

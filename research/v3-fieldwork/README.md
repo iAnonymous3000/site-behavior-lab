@@ -104,8 +104,10 @@ Only use this mode for the [proposed pilot](PILOT.md) after the operator
 has obtained permission for the full baseline including typing and policy
 retrieval. Fix the study conditions, target permissions, stop rules and
 analysis before collection. Use a clean Git checkout. Keep an ordered JSON
-array of ten distinct, permitted HTTPS homepage URLs in `$work/targets.json`.
-Exclude development cases. The runner also rejects published example sites.
+array of ten distinct, permitted public HTTPS homepage URLs on the standard
+port in `$work/targets.json`. Exclude development cases. Before starting a
+browser, both pilot commands reject published example sites and addresses
+that fail the scanner's local URL checks. DNS checks run during each visit.
 
 ```sh
 npm run --silent test:v3:fieldwork -- --prepare "$work/targets.json" "$work/plan.json"

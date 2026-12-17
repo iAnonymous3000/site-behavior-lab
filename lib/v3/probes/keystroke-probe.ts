@@ -176,13 +176,33 @@ function encodedCanaryMatcher(encodings: readonly SentinelEncodingV3[]) {
     "(?:" + [...new Set([c, hex(c), hex(c.toUpperCase())])].join("|") + ")"
   ).join(""), "i");
 
+  // A SHA-256 digest is exactly 32 bytes. Compare complete canonical fields
+  // against the same bytes as the existing hex checks, never substrings.
+  const digests = new Map<string, string>();
+  for (const { encoding, value } of encodings) {
+    if (encoding !== "sha256" && encoding !== "sha256-email") continue;
+    const suffix = encoding === "sha256-email" ? "-email" : "";
+    const bytes = Buffer.from(value, "hex");
+    const standard = bytes.toString("base64").slice(0, -1);
+    const safe = bytes.toString("base64url");
+    digests.set(standard, `sha256-base64${suffix}`);
+    if (safe !== standard) digests.set(safe, `sha256-base64url${suffix}`);
+  }
+
   // Some six-byte slice starting at offset 0, 1 or 2 is always aligned.
   // Only decode a matching envelope, then confirm every canary byte and
   // round-trip the encoding: Buffer.from alone tolerates malformed base64.
   const anchors = [0, 1, 2].map((i) => Buffer.from(canary.slice(i, i + 6)).toString("base64"));
-  const hasAnchor = (raw: string) => anchors.some(anchor => raw.includes(anchor));
+  const digestTokens = [...digests.keys()];
+  const hasAnchor = (raw: string) =>
+    anchors.some(anchor => raw.includes(anchor)) || digestTokens.some(token => raw.includes(token));
   const envelope = (raw: string): string | null => {
-    if (!hasAnchor(raw)) return null;
+    // Standard and URL-safe encoders can omit the single padding byte.
+    if (raw.length === 43 || (raw.length === 44 && raw.endsWith("="))) {
+      const label = digests.get(raw.slice(0, 43));
+      if (label) return label;
+    }
+    if (!anchors.some(anchor => raw.includes(anchor))) return null;
     if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(raw)) return null;
     const bytes = Buffer.from(raw, "base64");
     if (!bytes.includes(canary)) return null;

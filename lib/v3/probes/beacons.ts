@@ -5,7 +5,7 @@
  * Protocols covered (16+):
  *   1. GA4 (`/g/collect`, `v=2`) + Google Consent Mode (`gcs` / `gcd`)
  *   2. Google Ads conversion (`/pagead/1p-conversion/`, `/pagead/conversion/`, `tid=AW-*`)
- *   3. Meta Pixel (`/tr`, `ev=`, `ud[*]`, bounded form payloads)
+ *   3. Meta Pixel (`/tr`, `ev=`, `ud[*]`, bounded URL-encoded and multipart forms)
  *   4. TikTok Pixel (`/api/v2/pixel`, JSON batches)
  *   5. X (Twitter) Pixel (`/i/adsct`)
  *   6. Adobe Analytics Classic (`/b/ss/`)
@@ -42,6 +42,7 @@ import {
 import { GA4_STANDARD_EVENT_NAMES } from "../../analytics-event-vocabulary";
 import { scrollDepthPercent } from "../../analytics-events";
 import { isRecord } from "../../guards";
+import { multipartBoundary, parseMultipartFormData } from "../../multipart-form-data";
 import {
   beaconDisplayNamesV3,
   IDENTIFIER_CATEGORIES_V3 as FIELD_ORDER,
@@ -603,8 +604,12 @@ function decodeMeta(host: string, query: URLSearchParams, input: BeaconInputV3):
   const firstPartyEndpoint = !input.thirdParty;
   const serverSideTagging = !isMetaHost && firstPartyEndpoint;
   const body = input.postData;
-  const complete = !body || body.length <= MAX_BEACON_BODY_CHARS;
-  const form = body && complete && !looksLikeJson(body) && body.includes("=") ? new URLSearchParams(body) : null;
+  let complete = !body || body.length <= MAX_BEACON_BODY_CHARS;
+  // A multipart value can itself be a URL. Read only its enclosing field
+  // and never use multipart content alone to identify a first-party proxy.
+  const boundary = complete ? multipartBoundary(input.contentType, body ?? "") : undefined;
+  const form = body && complete && boundary === undefined && !looksLikeJson(body) && body.includes("=")
+    ? new URLSearchParams(body) : null;
   if (!isMetaHost && !(query.get("ev")?.trim() && query.get("id")?.trim())) {
     // A form alone is weaker evidence than a known vendor host. Require a
     // first-party POST with an unambiguous pixel ID and a standard event in
@@ -627,6 +632,13 @@ function decodeMeta(host: string, query: URLSearchParams, input: BeaconInputV3):
 
   const params = new URLSearchParams(query);
   form?.forEach((value, key) => params.append(key, value));
+  if (boundary !== undefined) {
+    const parts = boundary && body
+      ? parseMultipartFormData(body, boundary, { requireClosedParts: true })
+      : { fields: [], complete: false };
+    for (const [name, value] of parts.fields) params.append(name, value);
+    complete = parts.complete;
+  }
   const events: string[] = [];
   for (const token of params.getAll("ev")) {
     if (!token.trim()) continue;

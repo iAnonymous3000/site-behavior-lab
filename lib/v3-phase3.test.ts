@@ -558,3 +558,23 @@ test("v3 initiator attribution preserves unknown initiators, reserves parser for
 
   assert.deepEqual(unknownOnlyNode.requestIndexes.map((i) => unattributedArm.network[i]), otherNoSource);
 });
+
+test("rule samples remain sorted and exclude duplicate values when the two limits differ", () => {
+  const arm = makeSampleArm();
+  const hit = arm.network.find(req => req.shields.matched)!;
+  arm.network = [6, 4, 1, 3, 5, 2, 2].map((id, i) => ({
+    ...hit, id: i + 1, domain: `host-${id}.example`,
+    initiator: { type: "script" as const, scriptUrl: `https://publisher.example/${id % 4}.js` }
+  }));
+  const [atLimit] = buildDeveloperRuleBreakdownV3(arm);
+  assert.equal(atLimit.matchedRequests, 7);
+  assert.deepEqual(atLimit.sampleDomains, [1, 2, 3, 4, 5, 6].map(id => `host-${id}.example`));
+  assert.deepEqual(atLimit.initiatorScripts, [0, 1, 2, 3].map(id => `https://publisher.example/${id}.js`));
+  assert.equal(atLimit.additionalDomains, undefined);
+  assert.equal(atLimit.additionalInitiators, undefined);
+  arm.network.push({ ...arm.network[0], id: 8, domain: "host-7.example" });
+  const [over] = buildDeveloperRuleBreakdownV3(arm);
+  assert.deepEqual(over.sampleDomains, atLimit.sampleDomains);
+  assert.deepEqual(over.additionalDomains, ["host-7.example"]);
+  assert.equal(over.additionalInitiators, undefined);
+});

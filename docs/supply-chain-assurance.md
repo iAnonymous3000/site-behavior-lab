@@ -33,7 +33,9 @@ CI uses Node 26.15.0 and npm 11.21.3.
   audits fail on vulnerabilities and yanked crates. Their JSON reports
   retain maintenance and soundness warnings for review.
 - Trivy v0.77.0 runs through the pinned v0.36.0 action over the repository,
-  lockfiles, secrets and configuration. The Docker job scans the exact
+  lockfiles, secrets and configuration. Before compiling the application,
+  the Docker job scans the pinned runner base for OS vulnerabilities. It
+  uses a separate fresh database to scan the exact
   `site-behavior-lab:smoke` image after both runtime smoke tests. It then
   records license evidence for every OS package in that same image.
 - Both Docker jobs use Buildx v0.39.1 and a digest-pinned BuildKit v0.35.2.
@@ -47,6 +49,18 @@ a blocking result. Action caches are disabled and database updates are
 mandatory. The first real GitHub run still has to prove outbound advisory/DB
 access and the current absence of findings; static workflow tests cannot supply
 that receipt.
+
+When an Ubuntu scan fails, CI compares the image's installed package versions
+with Canonical's releases for Ubuntu 24.04. An outdated package requires an
+image update. If every blocking finding lacks a Trivy fix version and the
+image already contains every published fix, CI records possible database lag.
+Uncertain results keep the gate closed and do not request a retry.
+
+An hourly check considers only the latest push to the current main commit.
+It requires the Docker job to be the only failure and a Trivy database
+published after that failure. A separate job with no checkout can rerun that
+same CI run up to twice within 20 hours of its creation. Each attempt must
+pass the full scan, attestation and promotion checks.
 
 The [Node security release](https://nodejs.org/en/blog/release/v26.15.0)
 applies to the image as well as the build host. The Dockerfile checks the

@@ -401,6 +401,40 @@ test("all machine-readable reports upload on failure before outcomes are enforce
   assert.match(steps, /exit "\$failed"/);
 });
 
+test("runner OS findings stop the Docker job before application compilation", () => {
+  const refresh = dockerJob.indexOf("- name: Refresh the runner-base layer cache");
+  const scan = dockerJob.indexOf("id: trivy_base");
+  const upload = dockerJob.indexOf("- name: Preserve failed runner scan");
+  const download = dockerJob.indexOf("- name: Download the exact source image");
+  const compile = dockerJob.indexOf("- name: Build the compiled stage");
+  assert.ok(0 < refresh && refresh < scan && scan < upload && upload < download && download < compile);
+  assert.match(dockerJob.slice(refresh, scan), /target: runner-base\s+load: true\s+tags: site-behavior-lab:runner-base\s+push: false/);
+  const check = dockerJob.slice(scan, upload);
+  assert.doesNotMatch(check, /continue-on-error|skip-db-update/);
+  assert.match(check, /version: v0\.77\.0\s+scan-type: image\s+image-ref: site-behavior-lab:runner-base\s+scanners: vuln\s+vuln-type: os/);
+  assert.match(check, /trivy-runner-base\.json\s+exit-code: "1"\s+severity: HIGH,CRITICAL\s+ignore-unfixed: "false"\s+cache: "false"/);
+  assert.match(check, /cache-dir: \$\{\{ runner\.temp \}\}\/trivy-base-cache/);
+  assert.match(dockerJob.slice(upload, download), /failure\(\) && steps.trivy_base.outcome == 'failure'[\s\S]+trivy-runner-base\.json/);
+  assert.equal(dockerJob.split("if: always() && steps.trivy_base.outcome == 'success'").length - 1, 5);
+});
+
+test("a failed Ubuntu scan can only request a new CI attempt through an isolated job", () => {
+  const proof = dockerJob.slice(dockerJob.indexOf("- name: Compare installed packages with Ubuntu releases"));
+  assert.match(proof, /failure\(\) && \(steps.trivy_base.outcome == 'failure'[\s\S]+steps.trivy_image_scan.outcome == 'failure'/);
+  assert.match(proof, /trivy-ubuntu-status\.mjs "\$RUNNER_TEMP\/trivy-runner-base\.json" site-behavior-lab:runner-base/);
+  assert.match(proof, /trivy-ubuntu-status\.mjs "\$RUNNER_TEMP\/trivy-container-image\.json" site-behavior-lab:smoke/);
+  assert.match(proof, /Confirm Ubuntu fix pending fresh Trivy data\s+if: >-\s+failure\(\) && github.event_name == 'push' && github.ref == 'refs\/heads\/main' &&\s+steps.ubuntu_status.outputs.eligible == 'true'/);
+  assert.doesNotMatch(proof, /uses:|secrets\.|actions: write/);
+  const retry = readFileSync(".github/workflows/retry-container-security.yml", "utf8");
+  const [inspect, write] = retry.split("\n  retry:");
+  assert.match(inspect, /actions: read[\s\S]+persist-credentials: false[\s\S]+node scripts\/trivy-retry\.mjs/);
+  assert.doesNotMatch(inspect, /actions: write/);
+  assert.match(write, /needs: inspect\s+if: needs.inspect.outputs.run_id != ''/);
+  assert.match(write, /actions: write[\s\S]+\.run_attempt == \(env.ATTEMPT \| tonumber\)[\s\S]+git\/ref\/heads\/main[\s\S]+gh api --method POST "\$run\/rerun"/);
+  assert.doesNotMatch(write, /uses:|checkout|artifact|node |git push/);
+  assert.doesNotMatch(retry, /secrets\.|contents: write|pull_request|workflow_dispatch/);
+});
+
 test("the smoke-tested container image keeps its fresh blocking vulnerability gate", () => {
   const smoke = dockerJob.indexOf("npm run test:smoke:docker");
   const scanStart = dockerJob.indexOf("- name: Scan smoke-tested container image with Trivy");
@@ -432,7 +466,7 @@ test("the smoke-tested container image keeps its fresh blocking vulnerability ga
   assert.match(scan, /cache: "false"/);
   assert.match(scan, /cache-dir: \$\{\{ runner\.temp \}\}\/trivy-cache/);
   assert.match(dockerJob, /Both[\s\S]*fixed and unfixed HIGH\/CRITICAL findings are blocking/);
-  assert.match(report, /id: trivy_image_report\n\s+if: always\(\)\n\s+continue-on-error: true/);
+  assert.match(report, /id: trivy_image_report\n\s+if: always\(\) && steps\.trivy_base\.outcome == 'success'\n\s+continue-on-error: true/);
 });
 
 test("exact-image OS licenses are normalized, review-bound, preserved, and independently attested", () => {
@@ -470,7 +504,7 @@ test("exact-image OS licenses are normalized, review-bound, preserved, and indep
         /uses: aquasecurity\/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0\.36\.0/g
       ) ?? []
     ).length,
-    2
+    3
   );
   assert.match(licenseScan, /id: trivy_image_license_scan\n\s+continue-on-error: true/);
   assert.match(licenseScan, /version: v0\.77\.0\n/);
@@ -494,7 +528,7 @@ test("exact-image OS licenses are normalized, review-bound, preserved, and indep
   );
   assert.match(
     licenseReport,
-    /id: trivy_image_license_report\n\s+if: always\(\)\n\s+continue-on-error: true/
+    /id: trivy_image_license_report\n\s+if: always\(\) && steps\.trivy_base\.outcome == 'success'\n\s+continue-on-error: true/
   );
   assert.match(
     dockerJob,
