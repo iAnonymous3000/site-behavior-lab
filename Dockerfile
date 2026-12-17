@@ -68,7 +68,7 @@ FROM playwright-base AS deps
 # fails the step. The https source both deps and runner read is Ubuntu's
 # snapshot of its archive at one fixed time, which also makes the unzip this
 # stage installs the same in every build.
-RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261212T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
+RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261217T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
   && ! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d \
   && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update \
   && apt-get -o Acquire::Retries=3 install -y --no-install-recommends unzip \
@@ -151,9 +151,9 @@ FROM playwright-base AS runner-base
 # above still uses the base's npm; this stage must end with no package manager
 # at all, and container release evidence independently asserts that absence.
 #
-# Pin the security updates from the fixed Ubuntu snapshot. Keep the nine
-# glibc and D-Bus pins for CVE-2026-136270 and CVE-2026-143951 first. The
-# remaining pins cover packages with fixes in the December 12 OS scan.
+# Pin security updates from the fixed Ubuntu snapshot. The glibc and D-Bus
+# versions address CVE-2026-136270 and CVE-2026-143951. Both packages from
+# shadow (login and passwd) must include the USN-9867-1 fix.
 # This stage has no application inputs, so the package layer can be cached.
 #
 # Use one list for apt and the final installed-version checks. --only-upgrade
@@ -161,7 +161,7 @@ FROM playwright-base AS runner-base
 # after the purge. A second architecture would add a second dpkg-query row.
 # Keep independent minimum checks for the original high-severity fixes and
 # for packages the base already provides. Both apt steps verify their origin.
-RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261212T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
+RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261217T000000Z/|' /etc/apt/sources.list.d/ubuntu.sources \
   && ! grep -rqsE '^[^#]*http://' /etc/apt/sources.list /etc/apt/sources.list.d \
   && apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update \
   && set -- \
@@ -169,6 +169,7 @@ RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261212T000000
     dbus=1.14.10-4ubuntu4.2 dbus-bin=1.14.10-4ubuntu4.2 dbus-daemon=1.14.10-4ubuntu4.2 \
     dbus-session-bus-common=1.14.10-4ubuntu4.2 dbus-system-bus-common=1.14.10-4ubuntu4.2 \
     dbus-user-session=1.14.10-4ubuntu4.2 libdbus-1-3=1.14.10-4ubuntu4.2 \
+    login=1:4.13+dfsg1-4ubuntu3.4 passwd=1:4.13+dfsg1-4ubuntu3.4 \
     bsdutils=1:2.39.3-9ubuntu6.7 gcc-14-base=14.2.0-4ubuntu2~24.04.2 \
     git=1:2.43.0-1ubuntu7.5 git-man=1:2.43.0-1ubuntu7.5 \
     gstreamer1.0-plugins-base=1.24.2-1ubuntu0.8 \
@@ -256,7 +257,13 @@ RUN sed -i 's|^URIs: .*|URIs: https://snapshot.ubuntu.com/ubuntu/20261212T000000
   && dpkg --compare-versions "$v" ge 1.14.10-4ubuntu4.2 \
   && test "$(dpkg-query -W -f='${db:Status-Status}' libdbus-1-3)" = installed \
   && v=$(dpkg-query -W -f='${Version}' libdbus-1-3) \
-  && dpkg --compare-versions "$v" ge 1.14.10-4ubuntu4.2
+  && dpkg --compare-versions "$v" ge 1.14.10-4ubuntu4.2 \
+  && test "$(dpkg-query -W -f='${db:Status-Status}' login)" = installed \
+  && v=$(dpkg-query -W -f='${Version}' login) \
+  && dpkg --compare-versions "$v" ge 1:4.13+dfsg1-4ubuntu3.4 \
+  && test "$(dpkg-query -W -f='${db:Status-Status}' passwd)" = installed \
+  && v=$(dpkg-query -W -f='${Version}' passwd) \
+  && dpkg --compare-versions "$v" ge 1:4.13+dfsg1-4ubuntu3.4
 
 FROM runner-base AS runner
 

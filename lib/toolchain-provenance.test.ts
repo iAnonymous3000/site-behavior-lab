@@ -205,6 +205,7 @@ test("the runner stage fails the build unless every advisory-named package is at
   // Check each exact revision after the purge. Retain independent minimums
   // for high-severity fixes even if a future base already ships them.
   const criticalPins = new Map([
+    ...["login", "passwd"].map((name) => [name, "1:4.13+dfsg1-4ubuntu3.4"] as const),
     ...["libssl3t64", "openssl"].map((name) => [name, "3.0.13-0ubuntu3.18"] as const),
     ...["libc-bin", "libc6"].map((name) => [name, "2.39-0ubuntu8.13"] as const),
     ...["dbus", "dbus-bin", "dbus-daemon", "dbus-session-bus-common", "dbus-system-bus-common",
@@ -229,7 +230,7 @@ test("the runner stage fails the build unless every advisory-named package is at
     assert.ok(!pinned.has(match[1]), "each package must be pinned once");
     pinned.set(match[1], match[2]);
   }
-  assert.equal(pinned.size, 68);
+  assert.equal(pinned.size, 70);
   for (const [name, version] of criticalPins) assert.equal(pinned.get(name), version, name);
   for (const name of fixedInBase.keys()) {
     assert.ok(!pinned.has(name), `${name} is pinned and also listed as fixed in the base`);
