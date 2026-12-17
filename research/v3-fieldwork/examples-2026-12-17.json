@@ -1,0 +1,1877 @@
+{
+  "schemaVersion": 1,
+  "scannerVersion": "sbl-v3.15.0",
+  "buildCommit": "10dc5829f0a5110ace4fd813f575cd38a3375bcc",
+  "startedAt": "2026-12-17T22:24:45.973Z",
+  "finishedAt": "2026-12-17T22:38:29.358Z",
+  "manifestSha256": "941317ca8f00f3b7e59e81ce13a278e52dfcf441619a9c487c44e55f412df810",
+  "planSha256": "077957e5d12dcbfe0ee89d3eacc95d9e430bc39d6d709e1cf885b7df2b348c3c",
+  "ledgerSha256": "e0830f2855370af4b3199fbe63f9ac2a829ec0ff68bbe5fcbf901c360d233844",
+  "producerAndConditionsSha256": "ddbfad3b80e958604beb83f01be5fe62bbf02b3692e49fac3f2d3dad9bf5136d",
+  "sites": [
+    {
+      "domain": "example.com",
+      "attempts": [
+        {
+          "slot": 1,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 28,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 55,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 1,
+              "totalRequests": 2,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 28,
+              "totalRequests": 2,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 55,
+              "totalRequests": 2,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 1,
+              "toSlot": 28,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 1,
+              "toSlot": 55,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 28,
+              "toSlot": 55,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "mozilla.org",
+      "attempts": [
+        {
+          "slot": 2,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 29,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 56,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        }
+      ],
+      "network": {
+        "eligible": false,
+        "reasons": [
+          "network"
+        ],
+        "metrics": null
+      }
+    },
+    {
+      "domain": "wikipedia.org",
+      "attempts": [
+        {
+          "slot": 3,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 30,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 57,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 3,
+              "totalRequests": 5,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 30,
+              "totalRequests": 5,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 57,
+              "totalRequests": 5,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 3,
+              "toSlot": 30,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 3,
+              "toSlot": 57,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 30,
+              "toSlot": 57,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "duckduckgo.com",
+      "attempts": [
+        {
+          "slot": 4,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 31,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 58,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 4,
+              "totalRequests": 73,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 31,
+              "totalRequests": 73,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 58,
+              "totalRequests": 73,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 4,
+              "toSlot": 31,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 4,
+              "toSlot": 58,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 31,
+              "toSlot": 58,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "theguardian.com",
+      "attempts": [
+        {
+          "slot": 5,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 32,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 59,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 5,
+              "totalRequests": 124,
+              "thirdPartyRequests": 99,
+              "thirdPartyDomains": 2
+            },
+            {
+              "slot": 32,
+              "totalRequests": 124,
+              "thirdPartyRequests": 99,
+              "thirdPartyDomains": 2
+            },
+            {
+              "slot": 59,
+              "totalRequests": 124,
+              "thirdPartyRequests": 99,
+              "thirdPartyDomains": 2
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 5,
+              "toSlot": 32,
+              "common": 2,
+              "added": 0,
+              "removed": 0,
+              "union": 2,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 5,
+              "toSlot": 59,
+              "common": 2,
+              "added": 0,
+              "removed": 0,
+              "union": 2,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 32,
+              "toSlot": 59,
+              "common": 2,
+              "added": 0,
+              "removed": 0,
+              "union": 2,
+              "bothEmpty": false,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "bbc.com",
+      "attempts": [
+        {
+          "slot": 6,
+          "status": "recorded",
+          "reasons": [
+            "scroll"
+          ]
+        },
+        {
+          "slot": 33,
+          "status": "recorded",
+          "reasons": [
+            "scroll"
+          ]
+        },
+        {
+          "slot": 60,
+          "status": "recorded",
+          "reasons": [
+            "scroll"
+          ]
+        }
+      ],
+      "network": {
+        "eligible": false,
+        "reasons": [
+          "scroll"
+        ],
+        "metrics": null
+      }
+    },
+    {
+      "domain": "npr.org",
+      "attempts": [
+        {
+          "slot": 7,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 34,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 61,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 7,
+              "totalRequests": 321,
+              "thirdPartyRequests": 266,
+              "thirdPartyDomains": 65
+            },
+            {
+              "slot": 34,
+              "totalRequests": 341,
+              "thirdPartyRequests": 288,
+              "thirdPartyDomains": 68
+            },
+            {
+              "slot": 61,
+              "totalRequests": 391,
+              "thirdPartyRequests": 342,
+              "thirdPartyDomains": 76
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 7,
+              "toSlot": 34,
+              "common": 57,
+              "added": 11,
+              "removed": 8,
+              "union": 76,
+              "bothEmpty": false,
+              "jaccard": 0.75
+            },
+            {
+              "fromSlot": 7,
+              "toSlot": 61,
+              "common": 58,
+              "added": 18,
+              "removed": 7,
+              "union": 83,
+              "bothEmpty": false,
+              "jaccard": 0.6987951807228916
+            },
+            {
+              "fromSlot": 34,
+              "toSlot": 61,
+              "common": 62,
+              "added": 14,
+              "removed": 6,
+              "union": 82,
+              "bothEmpty": false,
+              "jaccard": 0.7560975609756098
+            }
+          ],
+          "minimumJaccard": 0.6987951807228916,
+          "ranges": {
+            "totalRequests": 70,
+            "thirdPartyRequests": 76,
+            "thirdPartyDomains": 11
+          }
+        }
+      }
+    },
+    {
+      "domain": "usatoday.com",
+      "attempts": [
+        {
+          "slot": 8,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 35,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 62,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 8,
+              "totalRequests": 290,
+              "thirdPartyRequests": 234,
+              "thirdPartyDomains": 34
+            },
+            {
+              "slot": 35,
+              "totalRequests": 296,
+              "thirdPartyRequests": 240,
+              "thirdPartyDomains": 32
+            },
+            {
+              "slot": 62,
+              "totalRequests": 349,
+              "thirdPartyRequests": 292,
+              "thirdPartyDomains": 39
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 8,
+              "toSlot": 35,
+              "common": 28,
+              "added": 4,
+              "removed": 6,
+              "union": 38,
+              "bothEmpty": false,
+              "jaccard": 0.7368421052631579
+            },
+            {
+              "fromSlot": 8,
+              "toSlot": 62,
+              "common": 30,
+              "added": 9,
+              "removed": 4,
+              "union": 43,
+              "bothEmpty": false,
+              "jaccard": 0.6976744186046512
+            },
+            {
+              "fromSlot": 35,
+              "toSlot": 62,
+              "common": 29,
+              "added": 10,
+              "removed": 3,
+              "union": 42,
+              "bothEmpty": false,
+              "jaccard": 0.6904761904761905
+            }
+          ],
+          "minimumJaccard": 0.6904761904761905,
+          "ranges": {
+            "totalRequests": 59,
+            "thirdPartyRequests": 58,
+            "thirdPartyDomains": 7
+          }
+        }
+      }
+    },
+    {
+      "domain": "cnn.com",
+      "attempts": [
+        {
+          "slot": 9,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 36,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 63,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 9,
+              "totalRequests": 179,
+              "thirdPartyRequests": 81,
+              "thirdPartyDomains": 13
+            },
+            {
+              "slot": 36,
+              "totalRequests": 179,
+              "thirdPartyRequests": 81,
+              "thirdPartyDomains": 13
+            },
+            {
+              "slot": 63,
+              "totalRequests": 179,
+              "thirdPartyRequests": 81,
+              "thirdPartyDomains": 13
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 9,
+              "toSlot": 36,
+              "common": 13,
+              "added": 0,
+              "removed": 0,
+              "union": 13,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 9,
+              "toSlot": 63,
+              "common": 13,
+              "added": 0,
+              "removed": 0,
+              "union": 13,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 36,
+              "toSlot": 63,
+              "common": 13,
+              "added": 0,
+              "removed": 0,
+              "union": 13,
+              "bothEmpty": false,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "webmd.com",
+      "attempts": [
+        {
+          "slot": 10,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 37,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 64,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 10,
+              "totalRequests": 465,
+              "thirdPartyRequests": 447,
+              "thirdPartyDomains": 94
+            },
+            {
+              "slot": 37,
+              "totalRequests": 352,
+              "thirdPartyRequests": 334,
+              "thirdPartyDomains": 81
+            },
+            {
+              "slot": 64,
+              "totalRequests": 467,
+              "thirdPartyRequests": 447,
+              "thirdPartyDomains": 93
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 10,
+              "toSlot": 37,
+              "common": 77,
+              "added": 4,
+              "removed": 17,
+              "union": 98,
+              "bothEmpty": false,
+              "jaccard": 0.7857142857142857
+            },
+            {
+              "fromSlot": 10,
+              "toSlot": 64,
+              "common": 88,
+              "added": 5,
+              "removed": 6,
+              "union": 99,
+              "bothEmpty": false,
+              "jaccard": 0.8888888888888888
+            },
+            {
+              "fromSlot": 37,
+              "toSlot": 64,
+              "common": 79,
+              "added": 14,
+              "removed": 2,
+              "union": 95,
+              "bothEmpty": false,
+              "jaccard": 0.8315789473684211
+            }
+          ],
+          "minimumJaccard": 0.7857142857142857,
+          "ranges": {
+            "totalRequests": 115,
+            "thirdPartyRequests": 113,
+            "thirdPartyDomains": 13
+          }
+        }
+      }
+    },
+    {
+      "domain": "healthline.com",
+      "attempts": [
+        {
+          "slot": 11,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 38,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 65,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        }
+      ],
+      "network": {
+        "eligible": false,
+        "reasons": [
+          "network"
+        ],
+        "metrics": null
+      }
+    },
+    {
+      "domain": "clevelandclinic.org",
+      "attempts": [
+        {
+          "slot": 12,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 39,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 66,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 12,
+              "totalRequests": 93,
+              "thirdPartyRequests": 38,
+              "thirdPartyDomains": 12
+            },
+            {
+              "slot": 39,
+              "totalRequests": 92,
+              "thirdPartyRequests": 38,
+              "thirdPartyDomains": 12
+            },
+            {
+              "slot": 66,
+              "totalRequests": 92,
+              "thirdPartyRequests": 38,
+              "thirdPartyDomains": 12
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 12,
+              "toSlot": 39,
+              "common": 12,
+              "added": 0,
+              "removed": 0,
+              "union": 12,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 12,
+              "toSlot": 66,
+              "common": 12,
+              "added": 0,
+              "removed": 0,
+              "union": 12,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 39,
+              "toSlot": 66,
+              "common": 12,
+              "added": 0,
+              "removed": 0,
+              "union": 12,
+              "bothEmpty": false,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 1,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "cdc.gov",
+      "attempts": [
+        {
+          "slot": 13,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 40,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 67,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 13,
+              "totalRequests": 50,
+              "thirdPartyRequests": 3,
+              "thirdPartyDomains": 3
+            },
+            {
+              "slot": 40,
+              "totalRequests": 51,
+              "thirdPartyRequests": 4,
+              "thirdPartyDomains": 3
+            },
+            {
+              "slot": 67,
+              "totalRequests": 52,
+              "thirdPartyRequests": 5,
+              "thirdPartyDomains": 3
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 13,
+              "toSlot": 40,
+              "common": 3,
+              "added": 0,
+              "removed": 0,
+              "union": 3,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 13,
+              "toSlot": 67,
+              "common": 3,
+              "added": 0,
+              "removed": 0,
+              "union": 3,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 40,
+              "toSlot": 67,
+              "common": 3,
+              "added": 0,
+              "removed": 0,
+              "union": 3,
+              "bothEmpty": false,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 2,
+            "thirdPartyRequests": 2,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "nasa.gov",
+      "attempts": [
+        {
+          "slot": 14,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 41,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 68,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        }
+      ],
+      "network": {
+        "eligible": false,
+        "reasons": [
+          "network"
+        ],
+        "metrics": null
+      }
+    },
+    {
+      "domain": "weather.gov",
+      "attempts": [
+        {
+          "slot": 15,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 42,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 69,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 15,
+              "totalRequests": 48,
+              "thirdPartyRequests": 9,
+              "thirdPartyDomains": 4
+            },
+            {
+              "slot": 42,
+              "totalRequests": 48,
+              "thirdPartyRequests": 9,
+              "thirdPartyDomains": 4
+            },
+            {
+              "slot": 69,
+              "totalRequests": 48,
+              "thirdPartyRequests": 9,
+              "thirdPartyDomains": 4
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 15,
+              "toSlot": 42,
+              "common": 4,
+              "added": 0,
+              "removed": 0,
+              "union": 4,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 15,
+              "toSlot": 69,
+              "common": 4,
+              "added": 0,
+              "removed": 0,
+              "union": 4,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 42,
+              "toSlot": 69,
+              "common": 4,
+              "added": 0,
+              "removed": 0,
+              "union": 4,
+              "bothEmpty": false,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "medicare.gov",
+      "attempts": [
+        {
+          "slot": 16,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 43,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 70,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        }
+      ],
+      "network": {
+        "eligible": false,
+        "reasons": [
+          "network"
+        ],
+        "metrics": null
+      }
+    },
+    {
+      "domain": "target.com",
+      "attempts": [
+        {
+          "slot": 17,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 44,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 71,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        }
+      ],
+      "network": {
+        "eligible": false,
+        "reasons": [
+          "network"
+        ],
+        "metrics": null
+      }
+    },
+    {
+      "domain": "khanacademy.org",
+      "attempts": [
+        {
+          "slot": 18,
+          "status": "recorded",
+          "reasons": [
+            "document-changed",
+            "scroll"
+          ]
+        },
+        {
+          "slot": 45,
+          "status": "recorded",
+          "reasons": [
+            "document-changed",
+            "scroll"
+          ]
+        },
+        {
+          "slot": 72,
+          "status": "recorded",
+          "reasons": [
+            "document-changed",
+            "scroll"
+          ]
+        }
+      ],
+      "network": {
+        "eligible": false,
+        "reasons": [
+          "document-changed",
+          "scroll"
+        ],
+        "metrics": null
+      }
+    },
+    {
+      "domain": "pbskids.org",
+      "attempts": [
+        {
+          "slot": 19,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 46,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        },
+        {
+          "slot": 73,
+          "status": "recorded",
+          "reasons": [
+            "network"
+          ]
+        }
+      ],
+      "network": {
+        "eligible": false,
+        "reasons": [
+          "network"
+        ],
+        "metrics": null
+      }
+    },
+    {
+      "domain": "debian.org",
+      "attempts": [
+        {
+          "slot": 20,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 47,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 74,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 20,
+              "totalRequests": 23,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 47,
+              "totalRequests": 23,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 74,
+              "totalRequests": 23,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 20,
+              "toSlot": 47,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 20,
+              "toSlot": 74,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 47,
+              "toSlot": 74,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "python.org",
+      "attempts": [
+        {
+          "slot": 21,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 48,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 75,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 21,
+              "totalRequests": 32,
+              "thirdPartyRequests": 4,
+              "thirdPartyDomains": 2
+            },
+            {
+              "slot": 48,
+              "totalRequests": 32,
+              "thirdPartyRequests": 4,
+              "thirdPartyDomains": 2
+            },
+            {
+              "slot": 75,
+              "totalRequests": 32,
+              "thirdPartyRequests": 4,
+              "thirdPartyDomains": 2
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 21,
+              "toSlot": 48,
+              "common": 2,
+              "added": 0,
+              "removed": 0,
+              "union": 2,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 21,
+              "toSlot": 75,
+              "common": 2,
+              "added": 0,
+              "removed": 0,
+              "union": 2,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 48,
+              "toSlot": 75,
+              "common": 2,
+              "added": 0,
+              "removed": 0,
+              "union": 2,
+              "bothEmpty": false,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "eff.org",
+      "attempts": [
+        {
+          "slot": 22,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 49,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 76,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 22,
+              "totalRequests": 49,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 49,
+              "totalRequests": 49,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 76,
+              "totalRequests": 49,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 22,
+              "toSlot": 49,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 22,
+              "toSlot": 76,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 49,
+              "toSlot": 76,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "creativecommons.org",
+      "attempts": [
+        {
+          "slot": 23,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 50,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 77,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 23,
+              "totalRequests": 44,
+              "thirdPartyRequests": 10,
+              "thirdPartyDomains": 3
+            },
+            {
+              "slot": 50,
+              "totalRequests": 44,
+              "thirdPartyRequests": 10,
+              "thirdPartyDomains": 3
+            },
+            {
+              "slot": 77,
+              "totalRequests": 44,
+              "thirdPartyRequests": 10,
+              "thirdPartyDomains": 3
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 23,
+              "toSlot": 50,
+              "common": 3,
+              "added": 0,
+              "removed": 0,
+              "union": 3,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 23,
+              "toSlot": 77,
+              "common": 3,
+              "added": 0,
+              "removed": 0,
+              "union": 3,
+              "bothEmpty": false,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 50,
+              "toSlot": 77,
+              "common": 3,
+              "added": 0,
+              "removed": 0,
+              "union": 3,
+              "bothEmpty": false,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "gutenberg.org",
+      "attempts": [
+        {
+          "slot": 24,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 51,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 78,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 24,
+              "totalRequests": 31,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 51,
+              "totalRequests": 31,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 78,
+              "totalRequests": 31,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 24,
+              "toSlot": 51,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 24,
+              "toSlot": 78,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 51,
+              "toSlot": 78,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "ietf.org",
+      "attempts": [
+        {
+          "slot": 25,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 52,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 79,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 25,
+              "totalRequests": 18,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 52,
+              "totalRequests": 18,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 79,
+              "totalRequests": 18,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 25,
+              "toSlot": 52,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 25,
+              "toSlot": 79,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 52,
+              "toSlot": 79,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "www.gov.uk",
+      "attempts": [
+        {
+          "slot": 26,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 53,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 80,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 26,
+              "totalRequests": 16,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 53,
+              "totalRequests": 16,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 80,
+              "totalRequests": 16,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 26,
+              "toSlot": 53,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 26,
+              "toSlot": 80,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 53,
+              "toSlot": 80,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    },
+    {
+      "domain": "xkcd.com",
+      "attempts": [
+        {
+          "slot": 27,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 54,
+          "status": "recorded",
+          "reasons": []
+        },
+        {
+          "slot": 81,
+          "status": "recorded",
+          "reasons": []
+        }
+      ],
+      "network": {
+        "eligible": true,
+        "reasons": [],
+        "metrics": {
+          "visits": [
+            {
+              "slot": 27,
+              "totalRequests": 6,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 54,
+              "totalRequests": 6,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            },
+            {
+              "slot": 81,
+              "totalRequests": 6,
+              "thirdPartyRequests": 0,
+              "thirdPartyDomains": 0
+            }
+          ],
+          "pairs": [
+            {
+              "fromSlot": 27,
+              "toSlot": 54,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 27,
+              "toSlot": 81,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            },
+            {
+              "fromSlot": 54,
+              "toSlot": 81,
+              "common": 0,
+              "added": 0,
+              "removed": 0,
+              "union": 0,
+              "bothEmpty": true,
+              "jaccard": 1
+            }
+          ],
+          "minimumJaccard": 1,
+          "ranges": {
+            "totalRequests": 0,
+            "thirdPartyRequests": 0,
+            "thirdPartyDomains": 0
+          }
+        }
+      }
+    }
+  ]
+}

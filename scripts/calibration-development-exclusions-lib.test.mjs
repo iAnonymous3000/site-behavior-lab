@@ -30,6 +30,7 @@ import { V1_BINDING_PATH } from "./v1-release-contract.mjs";
 const moduleDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(moduleDir, "..");
 const BUILD_CLI = path.join(moduleDir, "calibration-candidate-universe-build.mjs");
+const REPEATED_EXAMPLES = "research/v3-fieldwork/examples-2026-12-17.json";
 
 // ---------------------------------------------------------------------------
 // END-TO-END against the real tree. The defect these pin: the builder read a
@@ -77,6 +78,7 @@ function derivedProbes() {
     // Every site of the v3 seed corpus, read from its manifest's own field.
     // A seed refresh replaces the set, so the probe follows it.
     v3Seed: v3SeedDomains(),
+    repeatedExamples: catalogDomains(REPEATED_EXAMPLES),
     // The hosts the hourly production synthetic scans, read from the real
     // constant rather than by the library's own literal parser.
     // The GPC worker watch page's host joins them, read from the module where
@@ -175,6 +177,10 @@ test("every corpus seed catalog site is excluded", () => {
 
 test("every v3 seed corpus site is excluded", () => {
   assertExcluded(PROBES.v3Seed);
+});
+
+test("every subject of the December 17 example repeats is excluded", () => {
+  assertExcluded(PROBES.repeatedExamples, PINNED_RECORD);
 });
 
 test("the pixel-events screening rows are excluded, both the main and the TCF set", () => {
@@ -308,6 +314,7 @@ const SURFACE_PROBES = {
   "public/reports": "v1-comparison-subject.example",
   "public/reports/index.json": "index-row.example",
   "public/v3/reports": "v3-seed-subject.example",
+  [REPEATED_EXAMPLES]: "former-v3-subject.example",
   "test-fixtures/reports": "fixture-report.example",
   "public/featured-sites.json": "featured-deferred.example",
   "public/corpus-seed-sites.json": "seed-entry.example",
@@ -391,6 +398,10 @@ function syntheticTree() {
     },
     comparisonArms: [{ finalUrl: "https://v3-arm-landing.example/" }]
   });
+  // Neither subject appears in the current publication. Keep failed slots too.
+  w(REPEATED_EXAMPLES, {
+    sites: [{ domain: p[REPEATED_EXAMPLES] }, { domain: "failed-v3-subject.example", eligible: false }]
+  });
   w("public/reports/index.json", { reports: [{ domain: p["public/reports/index.json"], requestedUrl: `https://${p["public/reports/index.json"]}/` }] });
   w("test-fixtures/reports/20260625-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.json", {
     schemaVersion: 1,
@@ -461,6 +472,9 @@ test("every declared surface contributes its own domain, by the shape that surfa
     // Every synthetic target, not only the first: the real constant lists
     // more than one host.
     assert.ok(domains.includes("second-synthetic-target.example"), "a later synthetic target was not read");
+    assert.ok(domains.includes("failed-v3-subject.example"));
+    assert.deepEqual(surfaces.find(surface => surface.path === REPEATED_EXAMPLES),
+      { path: REPEATED_EXAMPLES, records: 2, domains: 2 });
     for (const subject of [
       "v2-comparison.example",
       "v2-single.example",
@@ -506,6 +520,11 @@ test("this study's own pilot artifacts never feed the exclusion set", () => {
 
 test("the derivation fails closed: a missing, unparseable, or reshaped surface refuses", () => {
   const cases = [
+    {
+      name: "example visit missing its subject",
+      mutate: (rootDir) => writeTreeFile(rootDir, REPEATED_EXAMPLES, { sites: [{ url: "https://other.example/" }] }),
+      refusal: /examples-2026-12-17\.json sites\[0\] names no domain/
+    },
     {
       name: "missing declared surface",
       mutate: (rootDir) => rmSync(path.join(rootDir, "public/corpus-seed-sites.json")),

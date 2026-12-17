@@ -105,9 +105,10 @@ a new scan.
    can be a wrapper acting on behalf of other code.
 4. **Corroborate findings.** Reports support investigation. They provide no
    privacy score, legal determination or standalone court exhibit. Detector
-   error rates and field repeatability remain unmeasured. See the
-   [local controls and public sample](docs/post-rc1-checks.md) and
-   [v3 study planning](research/v3-fieldwork/README.md).
+   error rates remain unmeasured. Our [December 17 repeat visits](research/v3-fieldwork/README.md#december-17-2026-results)
+   show how request counts and third-party domains varied on a fixed
+   sample. The [local controls](docs/post-rc1-checks.md) test the scanner
+   against known page behavior.
 
 For each limit, the [catalog page](https://sitebehavior.org/catalog/) says
 whether a test enforces it against the scanner source or it rests on review.

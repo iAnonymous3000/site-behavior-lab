@@ -206,3 +206,42 @@
     margin-top: var(--a-s2);
   }
 }
+
+.da.da.da .method-repeats {
+  margin-block: var(--a-s4);
+  border-block: 1px solid var(--a-rule);
+}
+
+.da.da.da .method-repeats summary {
+  padding-block: var(--a-s3);
+  min-height: 44px;
+  color: var(--a-prussian);
+  cursor: pointer;
+}
+
+.da.da.da .method-repeats table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font: 400 var(--a-t-limit) / 1.4 var(--a-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+
+.da.da.da .method-repeats caption {
+  padding-bottom: var(--a-s3);
+  color: var(--a-slate);
+  text-align: left;
+}
+
+.da.da.da .method-repeats :is(th, td) {
+  padding: var(--a-s2) var(--a-s1);
+  border-top: 1px solid var(--a-rule);
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.da.da.da .method-repeats th:first-child {
+  width: 38%;
+}

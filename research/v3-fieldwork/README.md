@@ -1,7 +1,8 @@
-# Planning a v3 measurement study
+# Repeated visits and coverage in v3
 
-**The proposed ten-site pilot has not been run.** The coverage check
-reads the local v3 examples. The [runner](run.ts) rehearses three visits
+The [December 17 results](#december-17-2026-results) describe repeat visits
+to the public examples. The proposed ten-site pilot remains uncollected.
+The coverage check reads the local v3 examples. The [runner](run.ts) rehearses three visits
 per site on loopback by default. The [pilot proposal](PILOT.md)
 describes how to test repeatability and detector validation separately. The earlier
 [repeatability design](../repeatability-2/PREREGISTRATION.md) specifies a
@@ -105,6 +106,49 @@ plan, checks timing and isolation, and reports exclusions per site and
 probe. A run exits unsuccessfully if any site's network triplet is
 ineligible. A successful run makes no claim about accuracy or stability.
 
+## December 17, 2026 results
+
+The [site results](examples-2026-12-17.json) cover the same 27 homepages as
+the published examples. Their earlier comparison visits changed Shields
+or GPC. We collected a separate set of visits to see how much could vary
+with both settings held constant.
+
+**All 81 visits returned reports.** From 22:24 to 22:38 UTC, the runner
+recorded 81 distinct browser profiles and a minimum return gap of 300.002
+seconds. We could compare all three visits on **19 of 27 sites**.
+
+| Measure across three visits | Sites |
+| --- | ---: |
+| Same number of requests | 14 |
+| Different request totals | 5 |
+| Same nonempty set of third-party domains | 7 |
+| No third-party domains recorded on any visit | 9 |
+| Different sets of third-party domains | 3 |
+
+The first two rows divide the 19 sites by request count. The last three
+divide the same sites by domain set. The domain set changed on NPR, USA
+Today and WebMD. Cleveland Clinic and CDC varied by one and two requests
+respectively while their domain sets stayed the same.
+
+**Eight sites were excluded on all three visits.** The browser may have
+missed worker requests on five sites. NASA reached the proxy capture limit. The scanner
+could not confirm the scroll on BBC or Khan Academy. The document also
+changed during the Khan Academy visits. The command returned exit code 1
+for these exclusions. No attempts were missing, retried or replaced.
+
+On NPR the scanner recorded 321, 341 and 391 requests with GPC off.
+On WebMD it recorded 465, 352 and 467. Differences between two scans alone cannot show
+that changing a privacy setting caused the difference. The request log
+includes attempts without confirmed delivery.
+
+We fixed the [plan](#december-17-2026-development-sample) locally before
+collection and pushed the protocol and results together. There was no
+independent registration. The CLI ran on one Mac with Node 26.15.0,
+Playwright 1.65.1, Chromium 159.0.8154.6 and scanner `sbl-v3.15.0`.
+These observations describe one sample at one time. They cannot isolate
+scanner error from changes in the sites, browser timing or the network.
+They provide no estimate of detector accuracy.
+
 ## December 17, 2026 development sample
 
 This is a separate, descriptive network check on previously published
@@ -151,6 +195,39 @@ Keep individual reports and process receipts private. Publish only the
 planned domains, slot outcomes, network counts, pair statistics and hashes.
 Keep the frozen plan and private run outside the checkout for the audit.
 
+## Check the published measurements
+
+With the pinned toolchain, compile the reader and check the public arithmetic
+without running the scanner or contacting any site.
+
+```sh
+out=$(mktemp -d)
+node node_modules/typescript/bin/tsc -p research/v3-fieldwork --outDir "$out"
+node -e 'const {summarizeRepeatabilitySnapshot} = require(process.argv[1]);
+  console.log(summarizeRepeatabilitySnapshot(require("./research/v3-fieldwork/examples-2026-12-17.json")))' \
+  "$out/lib/v3-repeatability-snapshot.js"
+```
+
+The [reader](../../lib/v3-repeatability-snapshot.ts) checks the slot order,
+site denominator, exclusion flags, three pairs and range calculations. It
+cannot authenticate the private measurements. Each site's `attempts` lists
+its three assigned slots. A network gap, changed destination or missing
+visit excludes the site. Excluded sites have no metrics. A zero in a
+measured row means the scanner actually recorded a zero.
+
+The operator can reproduce the [published JSON](examples-2026-12-17.json)
+from the retained run with the matching example manifest and the reader
+from this results commit. The run itself used the
+[frozen acquisition code](https://github.com/iAnonymous3000/site-behavior-lab/tree/10dc5829f0a5110ace4fd813f575cd38a3375bcc/research/v3-fieldwork).
+The private reports can contain page paths and request metadata. The
+public projection excludes these, the report IDs, browser process IDs and
+profile hashes.
+
+```sh
+npm run --silent test:v3:fieldwork -- --summarize-examples "$work/run" > "$work/summary.json"
+cmp "$work/summary.json" research/v3-fieldwork/examples-2026-12-17.json
+```
+
 ## Run a permitted pilot
 
 Only use this mode for the [proposed pilot](PILOT.md) after the operator
@@ -159,7 +236,8 @@ retrieval. Fix the study conditions, target permissions, stop rules and
 analysis before collection. Use a clean Git checkout. Keep an ordered JSON
 array of ten distinct, permitted public HTTPS homepage URLs on the standard
 port in `$work/targets.json`. Exclude development cases. Before starting a
-browser, both pilot commands reject published example sites and addresses
+browser, both pilot commands reject current examples, the December 17
+repeat visit sites even after the examples rotate, and addresses
 that fail the scanner's local URL checks. DNS checks run during each visit.
 
 ```sh

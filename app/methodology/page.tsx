@@ -59,7 +59,8 @@ export default function MethodologyPage() {
           </p>
           <p className="method-note">
             This scan recorded the settings. It did not check the signal in the page’s JavaScript.
-            We excluded a third visit because the browser may have missed requests from a background worker.
+            We excluded a third visit because the browser may have missed requests from a background worker.{" "}
+            <a href="#repeatability">See what varied when we kept settings the same.</a>
           </p>
         </figure>
 
@@ -169,6 +170,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         <h2>Technical reference</h2>
         <nav className="method-links" aria-label="Technical reference sections">
           <a href="#validation">Validation and reliability</a>
+          <a href="#repeatability">Repeat visits</a>
           <a href="#v3-visit">Live scanner</a>
           <a href="#v3-recorded">Recorded evidence</a>
           <a href="#v3-comparisons">Comparisons</a>

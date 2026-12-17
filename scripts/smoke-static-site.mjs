@@ -152,12 +152,23 @@ async function checkMethodologyGuide(browser, baseUrl) {
     if (await reference.isVisible() || (await guide.innerText()).trim().split(/\s+/).length > 300) {
       fail("methodology must open on the short guide with the technical reference available on request");
     }
-    const controls = guide.locator("details > summary");
+    const controls = guide.locator("#details details > summary");
     if (await controls.count() !== 4) fail("methodology is missing one of the four reader questions");
     for (const control of await controls.all()) {
       await control.press("Enter");
       if (!await control.evaluate((el) => el.parentElement.open)) fail("methodology answer did not open by keyboard");
     }
+    await guide.locator('.method-example a[href="#repeatability"]').click();
+    const repeats = page.locator("#repeatability");
+    if (!await repeats.isVisible()) fail("the guide does not reach the repeat visit results");
+    await repeats.locator("details > summary").press("Enter");
+    if (!await repeats.locator("table").isVisible() || await repeats.locator("tbody tr").count() !== 27) {
+      fail("the December repeat visit table must include all 27 planned sites without JavaScript");
+    }
+    if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) {
+      fail("expanded repeat visit results overflow a 320px screen");
+    }
+    await reference.locator('a[href="#guide"]').click();
     await guide.locator('a[href="#technical-reference"]').click();
     if (!await reference.isVisible()) fail("full methodology reference did not open");
     if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) {
@@ -167,7 +178,7 @@ async function checkMethodologyGuide(browser, baseUrl) {
     if (await reference.isVisible()) fail("returning to the guide left the reference open");
 
     for (const id of [
-      "validation", "v3-visit", "v3-recorded", "v3-comparisons", "v3-shields", "v3-retention",
+      "validation", "repeatability", "v3-visit", "v3-recorded", "v3-comparisons", "v3-shields", "v3-retention",
       "historical-scanner", "comparisons", "corpus", "trust-boundaries", "detector-calibration", "schema-errata"
     ]) {
       await page.goto("about:blank");

@@ -12,7 +12,7 @@ import { partyKey } from "../../lib/domain-utils";
 import { SERVER_STORED_REPORT_JSON_MAX_BYTES, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES } from "../../lib/report-resource-limits";
 import { validateScanReportV3, type ScanReportV3 } from "../../lib/v3/schema";
 import { assertPublicHttpUrlShape } from "../../lib/url-safety";
-import { auditAttemptLedger, readPlan, readPlanTargets, siteIndex, spacingMs, type ExecutionMode, type VisitReceipt } from "./attempt-ledger";
+import { auditAttemptLedger, exampleSnapshot, readPlan, readPlanTargets, siteIndex, spacingMs, type ExecutionMode, type VisitReceipt } from "./attempt-ledger";
 import { auditV3Coverage, checkBaseline, parse, sha256, visitIdentity } from "../../lib/v3/measurement-coverage";
 
 const json = (value: unknown) => Buffer.from(JSON.stringify(value, null, 2) + "\n");
@@ -88,10 +88,15 @@ function audit(directory: string) {
 function checkPilotTargets(targets: string[]) {
   const manifest = JSON.parse(readFileSync("public/v3/manifest.json", "utf8"));
   const examples = new Set(manifest.reports.map((row: { canonicalDomain: string }) => row.canonicalDomain));
+  // The live examples rotate. The sites we measured here stay development cases.
+  const study: ReturnType<typeof exampleSnapshot> = JSON.parse(readFileSync("research/v3-fieldwork/examples-2026-12-17.json", "utf8"));
+  const repeated = new Set(study.sites.map(site => site.domain));
   for (const target of targets) {
     const url = new URL(target);
     assertPublicHttpUrlShape(url);
-    if (examples.has(partyKey(url.hostname))) throw new Error("Published examples are excluded from the pilot");
+    const domain = partyKey(url.hostname);
+    if (repeated.has(domain)) throw new Error("Repeat visit sites are excluded from the pilot");
+    if (examples.has(domain)) throw new Error("Published examples are excluded from the pilot");
   }
 }
 
@@ -115,13 +120,24 @@ function publishedExamples() {
 export async function runFieldwork(args: string[]) {
   const [action, input, planPathOrDigest, output] = args;
   if (action === "--audit" && args.length === 2) return audit(input);
+  if (action === "--summarize-examples" && args.length === 2) {
+    const read = (file: string) => readFileSync(path.join(input, file));
+    const planBytes = read("plan.json");
+    const plan = readPlan(planBytes);
+    const frame = publishedExamples();
+    if (plan.manifestSha256 !== frame.manifestSha256 || !isDeepStrictEqual(plan.targets, frame.targets)) {
+      throw new Error("Published example manifest mismatch");
+    }
+    process.stdout.write(json(exampleSnapshot(planBytes, read("ledger.json"), read)));
+    return;
+  }
   const preparePilot = action === "--prepare" && args.length === 3;
   const prepareExamples = action === "--prepare-examples" && args.length === 2;
   const pilot = action === "--permitted-pilot" && args.length === 4;
   const repeat = action === "--repeat-examples" && args.length === 4;
   if (!preparePilot && !prepareExamples && !pilot && !repeat && args.length &&
       !(action === "--rehearse" && args.length === 2)) {
-    throw new Error("Usage: v3-fieldwork.mjs [--rehearse DIR | --audit DIR | --prepare TARGETS PLAN | --permitted-pilot PLAN SHA256 DIR | --prepare-examples PLAN | --repeat-examples PLAN SHA256 DIR]");
+    throw new Error("Usage: v3-fieldwork.mjs [--rehearse DIR | --audit DIR | --prepare TARGETS PLAN | --permitted-pilot PLAN SHA256 DIR | --prepare-examples PLAN | --repeat-examples PLAN SHA256 DIR | --summarize-examples DIR]");
   }
   const mode: ExecutionMode = prepareExamples || repeat ? "examples" : preparePilot || pilot ? "pilot" : "rehearsal";
   const supplied = pilot || repeat ? readFileSync(input) : null;

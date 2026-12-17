@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { auditAttemptLedger, readPlan, type VisitReceipt } from "../research/v3-fieldwork/attempt-ledger";
+import { auditAttemptLedger, exampleSnapshot, readPlan, type VisitReceipt } from "../research/v3-fieldwork/attempt-ledger";
 import { runFieldwork } from "../research/v3-fieldwork/run";
 import { auditV3Coverage, families, visitIdentity } from "./v3/measurement-coverage";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
@@ -306,7 +306,7 @@ function recordedLedger(visits: ScanReportV3[], plan: object) {
     cliPid: 10 + i, browserPid: 100 + i, profileSha256: String(i).padStart(64, "0"),
     emptyProfile: true, browserExited: true, freshStorageSignal: null
   }));
-  const run = (failedSlot = 0, missingSlot = 0) => {
+  const inputs = (failedSlot = 0, missingSlot = 0) => {
     const { reports, files } = bundle(visits);
     const bytes = Buffer.from(JSON.stringify(plan));
     const attempts = reports.map(({ reportId, sha256 }, i) => {
@@ -314,9 +314,10 @@ function recordedLedger(visits: ScanReportV3[], plan: object) {
       return slot === failedSlot ? { slot, receipt, failure: "timeout" } : { slot, receipt, reportId, sha256 };
     }).filter(row => row.slot !== missingSlot);
     const ledger = { planSha256: createHash("sha256").update(bytes).digest("hex"), attempts };
-    return auditAttemptLedger(bytes, Buffer.from(JSON.stringify(ledger)), file => files.get(file)!);
+    return [bytes, Buffer.from(JSON.stringify(ledger)), (file: string) => files.get(file)!] as const;
   };
-  return { receipts, run };
+  const run = (failedSlot = 0, missingSlot = 0) => auditAttemptLedger(...inputs(failedSlot, missingSlot));
+  return { receipts, run, inputs };
 }
 
 test("the whole baseline must fit between CLI launch and the report timestamp", () => {
@@ -491,6 +492,7 @@ test("both pilot commands check every target against scanner URL rules before lo
   const { plan, run } = recordedPilot();
   for (const [target, expected] of [
     ["https://other8.example/", /reached checkout check/],
+    ["https://www.npr.org/", /Repeat visit sites are excluded/],
     ["https://other8.example:8443/", /standard HTTP and HTTPS ports/],
     ["https://127.0.0.1/", /Local and private network targets/],
     ["https://other8.internal/", /Local and private network targets/]
@@ -654,4 +656,23 @@ test("example commands bind the frozen plan to the current manifest and target o
   if (plan.targets.length > 1) plan.targets.reverse();
   else plan.targets[0] = "https://different.example/";
   await assert.rejects(repeat(), /example manifest/i);
+});
+
+test("the examples snapshot publishes only aggregate evidence after verifying the private ledger", () => {
+  const { inputs, visits, receipts, plan } = recordedExamples();
+  const result = exampleSnapshot(...inputs(4, 6));
+  assert.equal(result.sites.length, 2);
+  assert.equal(result.sites[0].domain, "shop.example");
+  assert.equal(result.sites[0].network.metrics?.minimumJaccard, 1);
+  assert.equal(result.sites[1].network.metrics, null);
+  assert.deepEqual(result.sites[1].attempts.map(row => row.status), ["recorded", "timeout", "missing"]);
+  const wire = JSON.stringify(result);
+  assert.doesNotMatch(wire, /https?:|Pid|profileSha256|reportId|vendor\.example|directory|headers|receipt/);
+  assert.ok(!wire.includes(visits[0].reportId));
+  assert.equal(result.startedAt, new Date(receipts[0].startedMs).toISOString());
+  assert.equal(result.finishedAt, new Date(receipts[4].finishedMs).toISOString());
+  const [bytes, ledger] = inputs();
+  assert.throws(() => exampleSnapshot(bytes, ledger, () => Buffer.from("changed")), /digest/);
+  plan.producerAndConditionsSha256 = "2".repeat(64);
+  assert.throws(() => exampleSnapshot(...inputs()), /No report matches/);
 });

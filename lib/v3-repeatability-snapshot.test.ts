@@ -46,9 +46,11 @@ test("ineligible triplets retain every slot without contributing a measured zero
     ...site(i + 1, 3), network: { eligible: false, reasons: [reason], metrics: null }
   }));
   sites[0].attempts.forEach((row, i) => { row.status = ["missing", "timeout", "refused"][i]; });
+  sites[0].network.reasons.push("missing", "timeout", "refused");
   sites[1].attempts[0].status = "scan-failed";
   sites[1].attempts[1].reasons = ["network"];
   sites[1].attempts[2].status = "isolation-unconfirmed";
+  sites[1].network.reasons.push("scan-failed", "isolation-unconfirmed", "incomplete");
   assert.deepEqual(summarize({ ...header, sites }), {
     sites: 3, planned: 9, recorded: 4, eligible: 0, failed: 3, missing: 1,
     stableRequests: 0, changedRequests: 0, largestRange: 0, stableDomains: 0,
@@ -56,6 +58,21 @@ test("ineligible triplets retain every slot without contributing a measured zero
   });
   sites[0].attempts[0].reasons = ["network"];
   assert.throws(() => summarize({ ...header, sites }));
+});
+
+test("the published exclusions must explain the slots without passing through diagnostic text", () => {
+  const row = site();
+  row.attempts[0].reasons = ["scroll"];
+  const check = (reasons: string[]) => summarize({ ...header, sites: [
+    { ...row, network: { eligible: false, reasons, metrics: null } }
+  ] });
+  assert.equal(check(["scroll"]).eligible, 0);
+  for (const reasons of [["load"], ["incomplete"], ["scroll", "private detail"], ["pair-incomparable"]]) {
+    assert.throws(() => check(reasons), /site reasons/);
+  }
+  const empty = site(1, 1, 0);
+  empty.network.metrics.visits.forEach(visit => { visit.totalRequests = 0; });
+  assert.throws(() => summarize({ ...header, sites: [empty] }), /visit/);
 });
 
 test("every stored range, intersection, difference, union and score must agree", () => {

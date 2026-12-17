@@ -44,7 +44,7 @@ function verifyMetrics(value: unknown, slots: number[]) {
     const thirdPartyRequests = count(row.thirdPartyRequests);
     const thirdPartyDomains = count(row.thirdPartyDomains);
     // One request can visit more than one third-party domain through redirects.
-    check(row.slot === slots[index] && thirdPartyRequests <= totalRequests &&
+    check(row.slot === slots[index] && totalRequests > 0 && thirdPartyRequests <= totalRequests &&
       (thirdPartyRequests === 0) === (thirdPartyDomains === 0), "visit");
     return { totalRequests, thirdPartyRequests, thirdPartyDomains };
   });
@@ -93,8 +93,11 @@ export function summarizeRepeatabilitySnapshot(value: unknown) {
       domain.split(".").every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) && !domains.has(domain), "domain");
     domains.add(domain);
     const network = fields(site.network, "eligible", "reasons", "metrics");
-    const excluded = reasons(network.reasons).length > 0;
+    const siteReasons = reasons(network.reasons);
+    const excluded = siteReasons.length > 0;
     check(network.eligible === !excluded && (network.metrics === null) === excluded, "network eligibility");
+    const visitReasons = new Set<string>();
+    let incomplete = false;
     const slots = triplet(site.attempts).map((attempt, round) => {
       const { slot, status, reasons: gaps } = fields(attempt, "slot", "status", "reasons");
       const expected = round * sites + index + 1;
@@ -102,13 +105,24 @@ export function summarizeRepeatabilitySnapshot(value: unknown) {
       const issues = reasons(gaps);
       check(issues.every(reason => networkGaps.has(reason)) && (status === "recorded" || !issues.length), "network gaps");
       check(excluded || (status === "recorded" && !issues.length), "ineligible attempt");
+      if (status !== "recorded") {
+        incomplete = true;
+        visitReasons.add(status);
+      }
+      for (const issue of issues) visitReasons.add(issue);
       if (status === "recorded") recorded++;
       else if (status === "missing") missing++;
       else if (failures.has(status)) failed++;
       else check(exclusions.has(status), "status");
       return expected;
     });
-    if (excluded) continue;
+    if (excluded) {
+      if (incomplete) visitReasons.add("incomplete");
+      else if (siteReasons.includes("destination-changed")) visitReasons.add("destination-changed");
+      else if (!visitReasons.size) visitReasons.add("pair-incomparable");
+      check(siteReasons.length === visitReasons.size && siteReasons.every(reason => visitReasons.has(reason)), "site reasons");
+      continue;
+    }
     const { range, stable, empty } = verifyMetrics(network.metrics, slots);
     eligible++;
     if (!range) stableRequests++;

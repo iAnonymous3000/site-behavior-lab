@@ -85,8 +85,13 @@ The visits were sequential on one machine with short dwell times and
 loopback routing. They do not exercise public DNS, the production proxy or
 the policy and typing phases. Keep the [original correction](../research/repeatability/RESULT.md)
 and the [uncollected successor study](../research/repeatability-2/PREREGISTRATION.md)
-separate. Before collecting field data, fix the sample, instrument, allowed
-targets, exclusion rules and analysis in advance.
+separate.
+
+The [December 17 repeat visits](../research/v3-fieldwork/README.md#december-17-2026-results)
+measured request counts and domain sets on the published homepages in
+fresh browsers. That exercise uses the public proxy and real websites.
+The sites can change between visits, so it cannot isolate scanner variance
+the way the fixed loopback pages can.
 
 ## Public examples
 

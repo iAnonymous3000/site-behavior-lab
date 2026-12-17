@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { summarizeRepeatabilitySnapshot } from "../../lib/v3-repeatability-snapshot";
 import { partyKey } from "../../lib/domain-utils";
 import { SERVER_STORED_REPORT_JSON_MAX_BYTES, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES } from "../../lib/report-resource-limits";
 import { extractThirdPartyRedirectHopsV3 } from "../../lib/v3/scanner/summary";
@@ -207,6 +208,7 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
 
   const seen = new Set<string>();
   const scanTimes = new Map<number, string>();
+  let producer: Pick<ScanReportV3["provenance"], "scannerVersion" | "buildCommit"> | undefined;
   const sites = targets.map((target, index) => {
     const group: ScanReportV3[] = [];
     const siteSlots = [0, 1, 2].map(i => mode === "examples" ? i * targets.length + index + 1 : index * 3 + i + 1);
@@ -264,6 +266,10 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
       if (mode && (c.device !== "desktop" || !c.scrollCheck || c.activeInputProbe !== full || c.policyCheck !== full)) {
         return { slot, status: "nonstandard-baseline" };
       }
+      if (mode === "examples" && !producer) {
+        const { scannerVersion, buildCommit } = report.provenance;
+        producer = { scannerVersion, buildCommit };
+      }
       group.push(report);
       const excluded = families.flatMap(family => {
         const missing = gaps(report, family);
@@ -295,12 +301,46 @@ export function auditAttemptLedger(planBytes: Buffer, ledgerBytes: Buffer, read:
     lastScan = time;
   }
   return {
-    mode: mode ?? "offline",
+    mode: mode ?? "offline", ...(producer && { producer }),
     scope: "Self-recorded observations only. No proof of freshness, preregistration, independent visits or repeatability.",
     planSha256: ledger.planSha256, ledgerSha256: sha256(ledgerBytes), planned,
     missing: planned - slots.size, failed: slots.size - seen.size, reports: seen.size,
     networkEligibleSites: sites.filter(site => site.network.eligible).length, sites
   };
+}
+
+// Read the private ledger through the same verifier as --audit. Publish only
+// counts, fixed categories and commitments. Never forward arbitrary diagnostic
+// strings from the comparison reader, browser receipts or individual reports.
+export function exampleSnapshot(planBytes: Buffer, ledgerBytes: Buffer, read: (file: string) => Buffer) {
+  const plan = readPlan(planBytes);
+  if (plan.mode !== "examples") throw new Error("Expected an examples plan");
+  const audit = auditAttemptLedger(planBytes, ledgerBytes, read);
+  const { producer } = audit;
+  if (!producer) throw new Error("No report matches the planned producer");
+  const { attempts } = parse(ledgerBytes, STATIC_REPORT_MANIFEST_JSON_MAX_BYTES) as { attempts: { receipt: VisitReceipt }[] };
+  const snapshot = {
+    schemaVersion: 1, ...producer,
+    startedAt: new Date(attempts[0].receipt.startedMs).toISOString(),
+    finishedAt: new Date(attempts[attempts.length - 1].receipt.finishedMs).toISOString(),
+    manifestSha256: plan.manifestSha256, planSha256: audit.planSha256, ledgerSha256: audit.ledgerSha256,
+    producerAndConditionsSha256: plan.producerAndConditionsSha256,
+    sites: audit.sites.map((site, index) => {
+      const attempts = site.attempts.map(row => ({
+        slot: row.slot, status: row.status,
+        reasons: row.excluded?.find(item => item.family === "network")?.missing ?? []
+      }));
+      const reasons = new Set(attempts.flatMap(row => row.status === "recorded" ? row.reasons : [row.status]));
+      if (site.reason) reasons.add(site.reason);
+      if (!site.network.eligible && !reasons.size) reasons.add("pair-incomparable");
+      return {
+        domain: partyKey(new URL(plan.targets[index]).hostname), attempts,
+        network: { eligible: site.network.eligible, reasons: [...reasons], metrics: site.network.metrics }
+      };
+    })
+  };
+  summarizeRepeatabilitySnapshot(snapshot);
+  return snapshot;
 }
 
 if (require.main === module) {

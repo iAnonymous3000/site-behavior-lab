@@ -195,6 +195,8 @@ export const DEVELOPMENT_EXCLUSION_SURFACES = Object.freeze([
   // visit by the v3 scanner. Each refresh replaces the files, whose names
   // carry the scan date, so the directory is the surface.
   reportDirectory("public/v3/reports"),
+  // These development visits remain excluded after the public examples rotate.
+  jsonEntries("research/v3-fieldwork/examples-2026-12-17.json", "sites", ["domain"]),
   // Real scanner reports kept as test fixtures (two are no longer published).
   reportDirectory("test-fixtures/reports"),
   // The featured gallery catalog, including entries deferred by
@@ -343,11 +345,11 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
     "prose, not collected; every roster site is the subject of committed reports, which are read",
   // Do not classify the directory. A future plan, ledger or report needs its own review.
   "research/v3-fieldwork/PILOT.md": "proposed protocol without a target list, recorded visits or labels",
-  "research/v3-fieldwork/README.md": "coverage counts over public/v3/reports, which is read",
+  "research/v3-fieldwork/README.md": "prose over public reports and the dated fieldwork JSON, both read",
   "research/v3-fieldwork/acquire.ts": "single-visit CLI driver without a target list or recorded visits",
   "research/v3-fieldwork/attempt-ledger.ts": "offline validator without a target list or recorded visits",
   "research/v3-fieldwork/coverage.ts": "analysis code over public/v3/reports, which is read",
-  "research/v3-fieldwork/run.ts": "scheduler and loopback fixtures only, no field sites or observations",
+  "research/v3-fieldwork/run.ts": "visit scheduler and loopback fixtures, no embedded field sites or observations",
   "research/v3-fieldwork/tsconfig.json": "compiler settings for the fieldwork tools",
   "calibration/cname-uncloaking-*": "this study's own frame artifacts: reading them would make a rebuild exclude its own pilot",
   "calibration/pixel-events-pilot-2026-07-28/REPORT.md": "prose over frame.json, which is read",
