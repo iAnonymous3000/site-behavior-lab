@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { spawnSyncBounded } from "./bounded-spawn";
 import { gitFixtureEnv, initFixtureRepo, removeFixtureTree, runFixtureGit } from "./git-fixture";
-import { requireIndex, sliceBetween } from "./source-markers";
+import { requireIndex, sliceBetween, sliceToNext } from "./source-markers";
 import { storedReportV3Digest } from "./v3/redaction";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { makeTestPdfV3 } from "./v3-test-pdf";
@@ -254,6 +254,49 @@ test("production health supports independent dispatch and reconciles failures in
   assert.match(workflow, /gh issue reopen/);
   assert.match(workflow, /gh issue close/);
   assert.match(workflow, /- name: Preserve production-health failure[\s\S]*?exit 1/);
+});
+
+test("backup checks require main and cannot supply deployment evidence", () => {
+  const input = sliceBetween(workflow, "      backup:\n", "  repository_dispatch:", WORKFLOW);
+  assert.match(input, /required: false\s+type: choice\s+default: none\s+options: \[none, posture, deep\]/);
+  const guard = sliceBetween(workflow, "- name: Mark hourly deep-health sample", "- name: Resolve expected production revision", WORKFLOW);
+  assert.match(guard, /if: github.event_name == 'schedule' && github.event.schedule == '7 \* \* \* \*'/);
+  assert.match(guard, /id: backup_dispatch\s+if: github.event_name == 'workflow_dispatch' && inputs.backup != '' && inputs.backup != 'none'/);
+  assert.match(guard, /BACKUP: \$\{\{ inputs.backup \}\}\s+REQUESTED_SHA: \$\{\{ inputs.expected_sha \}\}\s+DEPLOY_RUN: \$\{\{ inputs.deploy_run \}\}/);
+  const shell = workflowStepShell("Validate backup dispatch");
+  for (const [backup, ref, sha, deploy, expected] of [
+    ["posture", "refs/heads/main", "", "", 0],
+    ["deep", "refs/heads/main", "", "", 0],
+    ["other", "refs/heads/main", "", "", 1],
+    ["posture", "refs/heads/production", "", "", 1],
+    ["deep", "refs/tags/main", "", "", 1],
+    ["posture", "refs/heads/main", "a".repeat(40), "", 1],
+    ["deep", "refs/heads/main", "", "123", 1]
+  ] as const) {
+    const result = spawnSyncBounded("bash", ["--noprofile", "--norc", "-c", shell], {
+      encoding: "utf8", env: { BACKUP: backup, GITHUB_REF: ref, REQUESTED_SHA: sha, DEPLOY_RUN: deploy }
+    });
+    assert.equal(result.status, expected, `${backup} on ${ref} with ${sha}/${deploy}: ${result.stderr}`);
+  }
+  const marker = sliceBetween(workflow, "- name: Confirm production deployment", "- name: Wait for exact scanner", WORKFLOW);
+  assert.match(marker, /\(inputs.backup == '' \|\| inputs.backup == 'none'\) && inputs.deploy_run != '' && inputs.expected_sha == github.sha/);
+  assert.match(workflow, /if: always\(\) && steps.backup_dispatch.outcome != 'failure'/);
+});
+
+test("backup checks keep distinct titles and only deep backups request both privileged probes", () => {
+  const names = sliceBetween(workflow, "run-name: >-", "\non:", WORKFLOW).replace(/\s+/g, " ");
+  for (const mode of ["posture", "deep"]) {
+    assert.ok(names.includes(`github.event_name == 'workflow_dispatch' && inputs.backup == '${mode}' && 'production-health/backup-${mode}-v1'`));
+  }
+  assert.ok(names.includes("github.event_name == 'schedule' && github.event.schedule == '7 * * * *' && 'production-health/deep-hourly-v1'"));
+  assert.ok(names.includes("github.event_name == 'schedule' && 'production-health/shallow-quarter-hour-v1'"));
+  assert.ok(names.includes("|| 'production-health/manual-or-dispatch-v1' }}"));
+  for (const id of ["synthetic_monitor", "r2_delete_canary"]) {
+    const gate = sliceToNext(workflow, `id: ${id}\n`, "        env:", WORKFLOW).trim().replace(/\s+/g, " ");
+    assert.equal(gate, `id: ${id} if: >- steps.rollout.outputs.pending != 'true' && ` +
+      "((github.event_name == 'workflow_dispatch' && inputs.backup != 'posture') || " +
+      "github.event.schedule == '7 * * * *' || github.event.client_payload.synthetic == true)");
+  }
 });
 
 test("the activated production synthetic proves v3 scan execution plus remote report readback", () => {

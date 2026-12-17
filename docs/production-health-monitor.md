@@ -149,3 +149,73 @@ To retire the observer, establish replacement coverage first. Remove the
 dedicated trigger, confirm the expected absence alert, then retire the
 receiver checks and revoke their secrets. Leave the production workflow and
 deployment settings intact.
+
+## Back up missed checks
+
+The [backup scheduler](../cloudflare/production-health-backup.mjs) is a
+separate cron-only Worker. It checks GitHub five minutes after each requested
+native run, at 12, 27, 42 and 57 minutes past the hour UTC. It can send
+one `workflow_dispatch` to Production Health on `main` per tick. The
+[configuration](../wrangler.production-backup.jsonc) gives it no public
+route, scanner token, storage or access to the five observer receivers.
+Both schedulers still depend on GitHub Actions to execute the workflow.
+
+The [coverage check](../scripts/production-health-coverage.mjs) inspects the
+latest 24 deliveries and up to eight matching attempts. It verifies the
+repository, job, revision, timestamps and individual step results. Posture
+includes ingress, availability, the public report and PDF. Deep coverage
+also requires the scan, report readback and isolated R2 deletion. The last
+successful samples identify their source and run ID. Deployment and manual
+checks can avoid duplicate work. Only native schedule events count toward
+the original observer's cadence and the release soak. A backup title
+identifies a dispatch mode, not proof of who started the Worker. Match the
+request receipt to the run ID to attribute a particular tick.
+
+- While a check is active or the latest production push deployments have
+  not both succeeded at the same revision, the scheduler waits. Unknown
+  or contradictory GitHub evidence prevents dispatch.
+- A recent request gives the same lane 12 minutes to settle. A real deep
+  attempt, including a failed probe, suppresses another deep request for
+  55 minutes. A skipped scan cannot renew that cooldown. A shallow run
+  alone cannot postpone an overdue deep check.
+- The backup requests `backup=posture` or `backup=deep`. It never supplies
+  deployment inputs, dispatches to the production branch or retries a POST
+  after an uncertain response. The ordinary manual dispatch still runs both
+  deep probes. The existing failure issue only closes on verified recovery.
+
+### Enable and verify the backup
+
+1. Create a separate Healthchecks.io check named **Site Behavior Lab backup
+   and probe coverage** with cron `12,27,42,57 * * * *` UTC, 20 minutes of
+   grace and the existing operator alert integration. Keep all original
+   alerts. A missed native schedule can still alert while backup probes pass.
+2. Use a dedicated fine-grained GitHub token restricted to
+   `iAnonymous3000/site-behavior-lab`, owned by the maintainer. Select only
+   [Actions read and write](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)
+   and GitHub's mandatory read-only metadata. GitHub grants that permission
+   across repository workflows. Rotate it before expiry, at most every 90
+   days. Never substitute a deployment credential or give it to the observer.
+3. From the verified production checkout use the pinned Wrangler and
+   `wrangler.production-backup.jsonc`. Supply only `GITHUB_HEALTH_TOKEN` and
+   `HC_BACKUP` (the new bare check UUID) as encrypted Worker secrets. Keep
+   previews, HTTP routes and logging disabled. Verify the bundle, bindings
+   and trigger after deployment. Allow up to 15 minutes for
+   [trigger propagation](https://developers.cloudflare.com/workers/configuration/cron-triggers/).
+4. Compare two consecutive receiver events with the
+   [Actions history](https://github.com/iAnonymous3000/site-behavior-lab/actions/workflows/production-health.yml).
+   A request ID proves acceptance only. The next observation must read back
+   the completed job and steps. Check the recorded source, attempt and UTC
+   completion times. For a local rehearsal include
+   `.unit-test-dist/lib/production-health-{coverage,backup}.test.js` in the
+   test command above.
+
+A backup signal fails if verified posture is missing within 45 minutes,
+deep work is missing within 90 minutes, or a dispatch or credential cannot
+be verified. A refused read (403 or 429) sends a log event, allowing the
+receiver's absence timer to catch persistent denial. Failure to deliver the
+signal leaves the same timer active. An alert identifies a monitoring gap.
+Check the independent service signal before concluding the site was down.
+
+To stop the backup, remove its cron trigger and revoke its dedicated token.
+Confirm absence detection before retiring only the backup receiver. Leave
+the original observer, workflow schedules and deployment checks in place.

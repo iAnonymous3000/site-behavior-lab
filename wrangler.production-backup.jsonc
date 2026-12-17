@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "site-behavior-lab-health-backup",
+  "main": "cloudflare/production-health-backup.mjs",
+  "compatibility_date": "2026-07-21",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "triggers": { "crons": ["12,27,42,57 * * * *"] },
+  "secrets": { "required": ["GITHUB_HEALTH_TOKEN", "HC_BACKUP"] }
+}

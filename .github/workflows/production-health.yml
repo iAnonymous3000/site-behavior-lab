@@ -6,6 +6,10 @@ run-name: >-
   'production-health/deep-hourly-v1' ||
   github.event_name == 'schedule' &&
   'production-health/shallow-quarter-hour-v1' ||
+  github.event_name == 'workflow_dispatch' && inputs.backup == 'posture' &&
+  'production-health/backup-posture-v1' ||
+  github.event_name == 'workflow_dispatch' && inputs.backup == 'deep' &&
+  'production-health/backup-deep-v1' ||
   'production-health/manual-or-dispatch-v1' }}
 
 on:
@@ -27,6 +31,12 @@ on:
         description: The deploy run that requested this verification
         required: false
         default: ""
+      backup:
+        description: Use none for ordinary manual or deployment checks. Backups require main.
+        required: false
+        type: choice
+        default: none
+        options: [none, posture, deep]
   # An independent scheduler may dispatch this event when tighter delivery
   # guarantees are required than GitHub's best-effort cron provides.
   repository_dispatch:
@@ -66,6 +76,21 @@ jobs:
         run: |
           set -euo pipefail
           echo "Hourly deep-health sample delivered."
+
+      - name: Validate backup dispatch
+        id: backup_dispatch
+        if: github.event_name == 'workflow_dispatch' && inputs.backup != '' && inputs.backup != 'none'
+        env:
+          BACKUP: ${{ inputs.backup }}
+          REQUESTED_SHA: ${{ inputs.expected_sha }}
+          DEPLOY_RUN: ${{ inputs.deploy_run }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" != refs/heads/main || -n "$REQUESTED_SHA" || -n "$DEPLOY_RUN" ||
+                ( "$BACKUP" != posture && "$BACKUP" != deep ) ]]; then
+            echo "::error::Backup checks require main, posture or deep, and no deployment inputs."
+            exit 1
+          fi
 
       - name: Resolve expected production revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -188,7 +213,7 @@ jobs:
       - name: Confirm production deployment ${{ inputs.deploy_run }} at ${{ inputs.expected_sha }}
         if: >-
           github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' &&
-          inputs.deploy_run != '' && inputs.expected_sha == github.sha &&
+          (inputs.backup == '' || inputs.backup == 'none') && inputs.deploy_run != '' && inputs.expected_sha == github.sha &&
           env.EXPECTED_PRODUCTION_SHA == github.sha
         env:
           DEPLOY_RUN: ${{ inputs.deploy_run }}
@@ -810,7 +835,7 @@ jobs:
         id: synthetic_monitor
         if: >-
           steps.rollout.outputs.pending != 'true' &&
-          (github.event_name == 'workflow_dispatch' ||
+          ((github.event_name == 'workflow_dispatch' && inputs.backup != 'posture') ||
           github.event.schedule == '7 * * * *' ||
           github.event.client_payload.synthetic == true)
         env:
@@ -844,7 +869,7 @@ jobs:
         id: r2_delete_canary
         if: >-
           steps.rollout.outputs.pending != 'true' &&
-          (github.event_name == 'workflow_dispatch' ||
+          ((github.event_name == 'workflow_dispatch' && inputs.backup != 'posture') ||
           github.event.schedule == '7 * * * *' ||
           github.event.client_payload.synthetic == true)
         env:
@@ -884,7 +909,7 @@ jobs:
 
       - name: Prepare public-safe production-health alert
         id: production_health_alert
-        if: always()
+        if: always() && steps.backup_dispatch.outcome != 'failure'
         env:
           HEALTH_JOB_STATUS: ${{ job.status }}
           HEALTH_REPORT_FILE: ${{ runner.temp }}/production-health-alert.md

@@ -79,7 +79,9 @@ scan, saved JSON, report rendering and PDF retrieval. The separate
 authenticated R2 delete canary is also active and required. A run can defer
 steps during rollout. Inspect the individual steps before citing a successful
 run. Workflow alerting can report delivered failures, but it cannot detect a
-run that never arrived.
+run that never arrived. The [backup scheduler](production-health-monitor.md#back-up-missed-checks)
+checks for missing probes from a separate Cloudflare cron trigger. Its
+dispatches remain separate from native schedule and release evidence.
 
 During a promotion, check the creation time of the Pages **push** run
 for that exact production SHA. That starts the 45-minute rollout window.
