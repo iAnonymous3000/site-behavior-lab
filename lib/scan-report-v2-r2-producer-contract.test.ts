@@ -68,6 +68,7 @@ import {
   HISTORICAL_R2_LISTS_2026_11_16_ADBLOCK_0_13_5_IDENTITY,
   HISTORICAL_R2_LISTS_2026_11_23_ADBLOCK_0_13_5_IDENTITY,
   HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_5_IDENTITY,
+  HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_7_IDENTITY,
   NODE_R2_CURRENT_ADBLOCK_IDENTITY,
   NODE_R2_PRODUCER_TUPLES,
   NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
@@ -91,7 +92,8 @@ import {
 import type { ScanRunV2R2 } from "./scan-report-v2-r2";
 
 const V35_DECEMBER_LIST_ROW = "node-v35-toolchain-2027-01-active-lists-2026-12-12";
-const CURRENT_NODE_LIST_ROW = "node-v36-toolchain-2027-02-active-lists-2026-12-12";
+const V36_DECEMBER_12_LIST_ROW = "node-v36-toolchain-2027-02-active-lists-2026-12-12";
+const CURRENT_NODE_LIST_ROW = "node-v36-toolchain-2027-02-active-lists-2026-12-17";
 const CURRENT_NODE_BARE_ROW = "node-v36-toolchain-2027-02-active-no-adblock";
 const CURRENT_PAGEGRAPH_ROW = "pagegraph-v4-tldts768-active";
 const V4_PREFIX =
@@ -273,6 +275,7 @@ test("Node producer rows are complete, immutable, and individually replayable", 
       "node-v35-toolchain-2027-01-active-lists-2026-12-12",
       "node-v35-toolchain-2027-01-active-no-adblock",
       "node-v36-toolchain-2027-02-active-lists-2026-12-12",
+      "node-v36-toolchain-2027-02-active-lists-2026-12-17",
       "node-v36-toolchain-2027-02-active-no-adblock"
   ];
   assert.deepEqual(NODE_R2_PRODUCER_TUPLES.map((tuple) => tuple.id), expectedTupleIds);
@@ -3778,6 +3781,7 @@ test("closed v30 reports keep their exact identity when v31 moves the ad-block e
     "node-v34-detectors-v27-active-no-adblock"
   ]);
   assert.deepEqual(rowsNaming(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION), [
+    V36_DECEMBER_12_LIST_ROW,
     nowLive.id,
     nowLiveBare.id
   ]);
@@ -4437,7 +4441,7 @@ test("v35 reads both November snapshots after the December 12 list adoption", ()
 // Full-table hashes from 4dc3831c. The previous list and no-list rows and the
 // PageGraph producer retain the exact wire identities they published.
 test("the 2027-02 toolchain appends two Node producers and one PageGraph producer without rewriting history", () => {
-  const priorNode = NODE_R2_PRODUCER_TUPLES.slice(0, -2);
+  const priorNode = NODE_R2_PRODUCER_TUPLES.slice(0, 108);
   const priorPageGraph = PAGEGRAPH_R2_PRODUCER_TUPLES.slice(0, -1);
   assert.equal(priorNode.length, 108);
   assert.equal(priorPageGraph.length, 23);
@@ -4463,15 +4467,15 @@ test("the 2027-02 toolchain appends two Node producers and one PageGraph produce
 });
 
 test("v36 accepts the complete measurement stack and rejects mixed v35 identities", () => {
-  const [oldLists, oldBare, newLists, newBare] = NODE_R2_PRODUCER_TUPLES.slice(-4);
-  assert.equal(oldLists.id, V35_DECEMBER_LIST_ROW);
-  assert.equal(oldBare.id, "node-v35-toolchain-2027-01-active-no-adblock");
-  assert.equal(newLists.id, CURRENT_NODE_LIST_ROW);
-  assert.equal(newBare.id, CURRENT_NODE_BARE_ROW);
+  const oldLists = NODE_R2_PRODUCER_TUPLES.find(tuple => tuple.id === V35_DECEMBER_LIST_ROW);
+  const oldBare = NODE_R2_PRODUCER_TUPLES.find(tuple => tuple.id === "node-v35-toolchain-2027-01-active-no-adblock");
+  const newLists = NODE_R2_PRODUCER_TUPLES.find(tuple => tuple.id === V36_DECEMBER_12_LIST_ROW);
+  const newBare = NODE_R2_PRODUCER_TUPLES.find(tuple => tuple.id === CURRENT_NODE_BARE_ROW);
+  assert.ok(oldLists && oldBare && newLists && newBare);
   assert.equal(NODE_PLAYWRIGHT_VERSION, "1.65.1");
   assert.equal(NODE_ADBLOCK_ENGINE_VERSION, "adblock-rust-0.13.7");
   assert.equal(PUBLIC_SUFFIX_ENGINE_VERSION, "tldts@7.6.8");
-  assert.equal(newLists.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
+  assert.equal(newLists.adblockIdentity, HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_7_IDENTITY);
   assert.equal(newBare.adblockIdentity, null);
   for (const [before, after] of [[oldLists, newLists], [oldBare, newBare]] as const) {
     assert.deepEqual(after, {
@@ -4524,4 +4528,38 @@ test("v36 accepts the complete measurement stack and rejects mixed v35 identitie
     assert.equal(verdict.eligible, false, family);
     assert.ok(verdict.reasons.includes("dependency-version-mismatch:environment"), family);
   }
+});
+
+// Full tables at d3fb2328, including the v36 producer without lists.
+test("the December 17 refresh adds one v36 list identity and preserves all prior producer identities", () => {
+  const previous = NODE_R2_PRODUCER_TUPLES.filter(tuple => tuple.id !== CURRENT_NODE_LIST_ROW);
+  assert.equal(previous.length, 110);
+  assert.equal(sha256Hex(canonicalJson(previous)), "01a221ea249dcf5bca2263415c6de9bdb26919e69cfadbacfa59f1395d67f011");
+  assert.equal(sha256Hex(canonicalJson(PAGEGRAPH_R2_PRODUCER_TUPLES)), "d9ac625cafe545c2de9ac311be374212d2e0dada7aa9289246dcb037ba2a3f52");
+
+  const december12 = previous.find(tuple => tuple.id === V36_DECEMBER_12_LIST_ROW);
+  const december17 = NODE_R2_PRODUCER_TUPLES.find(tuple => tuple.id === CURRENT_NODE_LIST_ROW);
+  assert.ok(december12?.adblockIdentity && december17?.adblockIdentity);
+  assert.notEqual(december12.detectorRegistry, december17.detectorRegistry);
+  assert.notEqual(december12.detectorVersions, december17.detectorVersions);
+  assert.equal(december17.adblockIdentity, NODE_R2_CURRENT_ADBLOCK_IDENTITY);
+  assert.deepEqual(december17, {
+    ...december12,
+    id: CURRENT_NODE_LIST_ROW,
+    adblockIdentity: {
+      ...december12.adblockIdentity,
+      fetchedAt: "2026-12-17T18:23:56.931Z",
+      manifestDigest: "4e4618b4ee17ffb11d128f704541da5e3274a23dadb0e9a8c54b39295736efef"
+    }
+  });
+  for (const row of [december12, december17]) {
+    assert.doesNotThrow(() => assertR2ProducerContract(runForTuple(row)));
+  }
+
+  // The v35 engine used the December 12 rules but never the December 17 rules.
+  const v35 = previous.find(tuple => tuple.id === V35_DECEMBER_LIST_ROW);
+  assert.ok(v35?.adblockIdentity);
+  const mixed = runForTuple(v35);
+  mixed.toolchain.adblock = { ...december17.adblockIdentity, engineVersion: v35.adblockIdentity.engineVersion };
+  assert.throws(() => assertR2ProducerContract(mixed), R2ProducerContractError);
 });

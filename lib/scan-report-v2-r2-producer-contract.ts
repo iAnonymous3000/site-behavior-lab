@@ -700,8 +700,8 @@ export const HISTORICAL_NODE_R2_V4_ADBLOCK_IDENTITY = Object.freeze({
 export const NODE_R2_CURRENT_ADBLOCK_IDENTITY = Object.freeze({
   source: "Brave default ad-block lists",
   lists: 31,
-  fetchedAt: "2026-12-12T10:51:01.393Z",
-  manifestDigest: "4ed57f0a7ff1c31d7c276cab1d888f30388a87a8e9eb893a28288ddced6199d5",
+  fetchedAt: "2026-12-17T18:23:56.931Z",
+  manifestDigest: "4e4618b4ee17ffb11d128f704541da5e3274a23dadb0e9a8c54b39295736efef",
   engineVersion: NODE_ADBLOCK_ENGINE_VERSION
 } satisfies NonNullable<Toolchain["adblock"]>);
 
@@ -853,6 +853,15 @@ export const HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_5_IDENTITY = Object.fre
   fetchedAt: "2026-12-12T10:51:01.393Z",
   manifestDigest: "4ed57f0a7ff1c31d7c276cab1d888f30388a87a8e9eb893a28288ddced6199d5",
   engineVersion: "adblock-rust-0.13.5"
+} satisfies NonNullable<Toolchain["adblock"]>);
+
+/** The same December 12 rules under the v36 engine at d3fb2328. */
+export const HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_7_IDENTITY = Object.freeze({
+  source: "Brave default ad-block lists",
+  lists: 31,
+  fetchedAt: "2026-12-12T10:51:01.393Z",
+  manifestDigest: "4ed57f0a7ff1c31d7c276cab1d888f30388a87a8e9eb893a28288ddced6199d5",
+  engineVersion: "adblock-rust-0.13.7"
 } satisfies NonNullable<Toolchain["adblock"]>);
 
 export const PAGEGRAPH_R2_DETECTOR_VERSION = "pagegraph-import-unsupported@1" as const;
@@ -2185,6 +2194,22 @@ const HISTORICAL_NODE_V27_FIELDS: NodeTupleFields = Object.freeze({
   phaseOmissionContractVersion: "phase-omission-v2",
 });
 
+// Freeze the producer that used the December 12 lists before this refresh.
+// Only the registry and privacy policy detector changed from v27.
+const HISTORICAL_NODE_V36_METHODOLOGY = "shields-request-context-v2-adblock-rust-0.13.7-request-method-v1-playwright-1.65.1+subject-validity-v4+detector-coverage-v2+fingerprint-surface-v2+phase-kernel-v2+boundary-state-v1+consent-r2-v5+resource-budget-v2+proxy-traffic-v1+service-worker-block-v1+detector-accountability-v1+service-role-taxonomy-v1+gpc-worker-application-v3+active-probe-v3+auxiliary-context-block-v1+worker-fingerprint-v1";
+const HISTORICAL_NODE_V36_NORMALIZATION = "redaction-v4+allowlists-v3:269f631f04090ce582644ee3cf0e5c5b6bb425dc4929bc283607b808bc9322a9+public-string-policy-v4:3a2328d7af1e870389650de03af6f4a0cc06561258ee8bd2b42ad6dba27ba1a1+tldts@7.6.8+node-evidence-policy-v1+r2-http-status-compat-v1";
+const HISTORICAL_NODE_V28_FIELDS: NodeTupleFields = Object.freeze({
+  ...HISTORICAL_NODE_V27_FIELDS,
+  detectorRegistry: Object.freeze({
+    version: "node-detectors-v28",
+    digest: "67e4acc9b9b0d7959ee2307ae9a2e031124f37c812ae35912da62ece4fe7f0a4"
+  }),
+  detectorVersions: Object.freeze({
+    ...HISTORICAL_NODE_V27_FIELDS.detectorVersions,
+    "privacy-policy": "policy-text-cross-check@15"
+  })
+});
+
 const ACTIVE_DETECTOR_STATUS_CONTRACT_VERSION: DetectorStatusContractVersion =
   isDetectorReasonCode("evidence-cap-reached") ? "detector-status-v2" : "detector-status-v1";
 const ACTIVE_NODE_FIELDS: NodeTupleFields = Object.freeze({
@@ -2223,7 +2248,7 @@ function nodeTuple(
 }
 
 // The 2027-02 toolchain moves adblock-rust, tldts and the policy detector
-// together. Playwright 1.65.1 and the December 12 list bytes stay fixed.
+// together. The December 17 refresh changes only the list identity.
 const ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT =
   String(NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION) !== HISTORICAL_NODE_V35_METHODOLOGY ||
   String(NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION) !== HISTORICAL_NODE_V35_NORMALIZATION ||
@@ -2232,7 +2257,7 @@ const ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT =
 const ACTIVE_NODE_TUPLES: readonly NodeR2ProducerTuple[] = ACTIVE_NODE_WIRE_IDENTITY_IS_DISTINCT
   ? Object.freeze([
       nodeTuple(
-        "node-v36-toolchain-2027-02-active-lists-2026-12-12",
+        "node-v36-toolchain-2027-02-active-lists-2026-12-17",
         NODE_SCAN_REPORT_V2_R2_NORMALIZATION_VERSION,
         NODE_SCAN_REPORT_V2_R2_METHODOLOGY_VERSION,
         ACTIVE_NODE_FIELDS,
@@ -2933,6 +2958,10 @@ export const NODE_R2_PRODUCER_TUPLES: readonly NodeR2ProducerTuple[] = Object.fr
   nodeTuple("node-v35-toolchain-2027-01-active-no-adblock",
     HISTORICAL_NODE_V35_NORMALIZATION, HISTORICAL_NODE_V35_METHODOLOGY,
     HISTORICAL_NODE_V27_FIELDS, null
+  ),
+  nodeTuple("node-v36-toolchain-2027-02-active-lists-2026-12-12",
+    HISTORICAL_NODE_V36_NORMALIZATION, HISTORICAL_NODE_V36_METHODOLOGY,
+    HISTORICAL_NODE_V28_FIELDS, HISTORICAL_R2_LISTS_2026_12_12_ADBLOCK_0_13_7_IDENTITY
   ),
   ...ACTIVE_NODE_TUPLES
 ]);
