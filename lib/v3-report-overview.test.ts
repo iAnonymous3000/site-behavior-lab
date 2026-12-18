@@ -333,6 +333,8 @@ test("unavailable comparisons explain why and preserve access to each visit", ()
   const report = makeSyntheticReportV3({ comparisonArms: [variant] });
   const html = render(report);
   assert.match(html, /Why comparisons were withheld/);
+  const destination = html.slice(html.indexOf('id="v3-visits"'));
+  assert.match(destination.slice(0, destination.indexOf("cause and effect")), /Not compared \(.+?\)/);
   assert.match(html, /Changed page/);
   assert.match(html, /0 of 1 comparison available/);
   assert.doesNotMatch(html, />Compare visits</);

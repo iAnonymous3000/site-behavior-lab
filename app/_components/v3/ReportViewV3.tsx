@@ -705,6 +705,12 @@ export function ReportViewV3({
       {allArms.length > 1 && (
         <section className={styles.panel} id="v3-visits" tabIndex={-1}>
           <h2 className={styles.sectionTitle}>Visit comparisons</h2>
+          {comparison.available === 0 && (
+            <p className={styles.highlightDetail}>
+              <strong>{[...new Set(comparison.rows.map(row => row.note))].join(". ")}.</strong>{" "}
+              Select a visit below to inspect its evidence and limits.
+            </p>
+          )}
           <p className={styles.subtitle}>
             {comparison.limits}
             {comparison.available > 0 ? " Differences are relative to the baseline. Blocked counts are totals for each visit." : ""}
