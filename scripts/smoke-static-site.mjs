@@ -382,25 +382,7 @@ async function main() {
       if ((await page.locator(".run-mode-unavailable").count()) !== 0) fail("a comparison reads unavailable although health offered it");
       pass("run modes show checking until health answers, never a premature unavailable");
       if (scannerFixture) {
-        if (await page.locator(".turnstile-row, #run-mode-consent-description").count()) {
-          fail("lookup loaded the browser challenge or offered automatic consent");
-        }
-        await page.locator("#url").fill("unlisted.example");
-        await page.locator("#url").press("Enter");
-        await page.locator("#visit-heading:focus").waitFor({ timeout: 10_000 });
-        const check = page.locator("#scan-check-note");
-        if (await page.locator(".turnstile-row").count()) {
-          await expectText(check, "Complete the browser check above to enable scanning.");
-          if (!(await check.isVisible()) || !(await page.locator("#url").getAttribute("aria-describedby"))?.split(/\s+/).includes("scan-check-note")) {
-            fail("the required browser check must be visible and describe the address field");
-          }
-        } else {
-          await expectText(page.locator(".scan-panel [role=alert]"), "The required browser check is unavailable on this page.");
-        }
-        if (await page.getByRole("button", { name: "Start 1 visit", exact: true }).isEnabled()) fail("browser check not enforced");
-        await page.getByRole("button", { name: "Back to address" }).click();
-        await page.locator("#url:focus").waitFor({ timeout: 10_000 });
-        await page.locator("#url").fill("");
+        await assertChallengeBeforeConfirmation(context, baseUrl);
         await assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, publishedRows, publishedHref);
         await assertModeLinkWaitsForHealth(browser, baseUrl, manifest);
         await assertHomepageLiveV3ScanFlow(browser, baseUrl);
@@ -2673,6 +2655,41 @@ async function assertLookCloserViewsLand(context, baseUrl, manifest) {
 }
 
 const scanPhoneViewports = [{ width: 320, height: 900 }, { width: 390, height: 844 }];
+
+async function assertChallengeBeforeConfirmation(context, baseUrl) {
+  // Isolate this focus-changing journey from the initial Tab-order check.
+  const page = await context.newPage();
+  try {
+    await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
+    if (await page.locator(".turnstile-row, #run-mode-consent-description").count()) {
+      fail("lookup loaded the browser challenge or offered automatic consent");
+    }
+    await page.locator("#url").fill("unlisted.example");
+    await page.locator("#url").press("Enter");
+    await page.locator("#visit-heading:focus").waitFor({ timeout: 10_000 });
+    const check = page.locator("#scan-check-note");
+    if (await page.locator(".turnstile-row").count()) {
+      await expectText(check, "Complete the browser check above to enable scanning.");
+      if (!(await check.isVisible()) || !(await page.locator("#url").getAttribute("aria-describedby"))?.split(/\s+/).includes("scan-check-note")) {
+        fail("the required browser check must be visible and describe the address field");
+      }
+    } else {
+      await expectText(page.locator(".scan-panel [role=alert]"), "The required browser check is unavailable on this page.");
+    }
+    if (await page.getByRole("button", { name: "Start 1 visit", exact: true }).isEnabled()) fail("browser check not enforced");
+    await page.getByRole("button", { name: "Back to address" }).click();
+    await page.locator("#url:focus").waitFor({ timeout: 10_000 });
+    await page.locator("#url").fill("");
+    const theme = page.getByRole("button", { name: /Switch (?:to (?:light|dark) )?colour theme/ });
+    for (let step = 0; step < 10; step++) {
+      await page.keyboard.press("Shift+Tab");
+      if (await theme.evaluate(button => button.matches(":focus-visible"))) return;
+    }
+    fail("the theme control cannot be reached from the address after closing the visit plan");
+  } finally {
+    await page.close();
+  }
+}
 
 async function assertScanNotice(page, { days = null, comparison = false, known = false } = {}) {
   const panel = page.locator(".scan-panel");

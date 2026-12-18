@@ -107,7 +107,11 @@ test("a complete typing test needs an exercised field in each modern visit", () 
   assert.match(validateReportEvidenceV3(pair, "reader")[0], /typing test for comparison visit 1/);
   arm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
   assert.deepEqual(verify(report).issues, []);
-  assert.equal(gate(), "pass");
+  const ifPresent = () => evaluatePolicyGatesV3(report, null, ["keystrokes-if-present"]).decisions[0].kind;
+  assert.equal(gate(), "insufficient-evidence");
+  assert.equal(ifPresent(), "pass");
   arm.probes.keystrokes = { status: "partial", reason: "input-frame-unchecked" };
   assert.deepEqual(verify(report).issues, []);
+  assert.equal(gate(), "insufficient-evidence");
+  assert.equal(ifPresent(), "insufficient-evidence");
 });

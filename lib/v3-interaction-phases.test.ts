@@ -95,7 +95,15 @@ test("the next typing frame sees the remaining budget while prior results and al
   assert.deepEqual(records, []);
   deadline.abort();
   pending.reject(new Error("frame closed"));
-  assert.deepEqual(await run, [{ canary: sentinelsUsed[0], origin: "https://shop.example" }]);
+  // The frame may already have sent its value when the browser stopped
+  // answering. Retain its matcher without crediting another exercised field.
+  assert.deepEqual(await run, [
+    { canary: sentinelsUsed[0], origin: "https://shop.example" },
+    { canary: sentinelsUsed[1], origin: "https://frame.example" }
+  ]);
+  assert.equal(keystrokes.fieldsTyped, 2);
+  assert.equal(keystrokes.iframeFieldsTyped, 0);
+  assert.deepEqual(keystrokes.discovery?.limits, ["input-frame-unchecked"]);
   assert.deepEqual(records, [{ status: "partial", reason: "arm-deadline-exceeded" }]);
   assert.deepEqual(probes.keystrokes, records[0]);
   for (const value of sentinelsUsed) assert.equal(JSON.stringify(keystrokes).includes(value), false);

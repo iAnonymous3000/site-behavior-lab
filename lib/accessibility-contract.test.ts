@@ -151,7 +151,10 @@ test("essential explanations and errors do not depend on pointer-only title tool
   const scanControls = source("app/_components/scan-controls.tsx");
   assert.match(scanControls, /id="url-error" role="alert"/);
   assert.match(scanControls, /id="gpc-signal-description"/);
-  for (const mode of ["single", "gpc", "shields", "consent"]) {
+  assert.doesNotMatch(scanControls, /run-mode-consent-description|Consent, experimental/);
+  assert.match(scanControls, /aria-describedby="typing-help"/);
+  assert.match(scanControls, /id="typing-help"/);
+  for (const mode of ["single", "gpc", "shields"]) {
     assert.match(scanControls, new RegExp(`aria-describedby="run-mode-${mode}-description"`));
   }
 });

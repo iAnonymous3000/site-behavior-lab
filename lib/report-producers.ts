@@ -26,7 +26,7 @@ export const REPORT_PRODUCER_CAPABILITIES: readonly ReportProducerCapability[] =
     gpcComparison: true,
     shieldsComparison: true,
     consentComparison: false,
-    asyncJobs: true,
+    asyncJobs: false,
     dnsGuard: "node-connect-time-proxy",
     trackerCatalog: "hand-curated-service-catalog",
     reportStore: "filesystem-or-r2"
