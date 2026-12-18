@@ -84,9 +84,22 @@ function checkMeaning(text, id, surface) {
   }
 }
 
+export async function openV3Exports(page) {
+  const exports = page.locator('[data-report-v3="true"] details[data-v3-exports]');
+  const summary = exports.locator("summary");
+  await summary.waitFor({ state: "visible" });
+  assert.match((await summary.innerText()).trim(), /^(Share or export|Export a copy)$/);
+  if (!await exports.evaluate(node => node.open)) {
+    await summary.focus();
+    await page.keyboard.press("Enter");
+    assert.ok(await exports.evaluate(node => node.open), "keyboard did not open the export controls");
+  }
+}
+
 // The hosted action is a link, so shell link rules can override its label
 // even when the local print button and the palette both pass.
 export async function assertV3PdfContrast(page, view) {
+  await openV3Exports(page);
   const report = page.locator('[data-report-v3="true"]');
   const action = view === "local"
     ? report.getByRole("button", { name: "Print / Save PDF", exact: true })
@@ -222,6 +235,7 @@ export async function assertV3ReportAcceptance(browser, baseUrl) {
     context = await browser.newContext({ acceptDownloads: true });
     const page = await context.newPage();
     await openReport(page, baseUrl, unsupported, id);
+    await openV3Exports(page);
     const pending = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download JSON", exact: true }).click();
     const file = await (await pending).path();

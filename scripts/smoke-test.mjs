@@ -4,7 +4,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import playwrightPackage from "playwright/package.json" with { type: "json" };
 import { REPORT_PDF_MAX_BYTES } from "../lib/report-pdf-limits.ts";
-import { assertEarlyEvidenceTabs, assertV3PdfContrast, assertV3ReportAcceptance, pdfText } from "./v3-report-acceptance.mjs";
+import { assertEarlyEvidenceTabs, assertV3PdfContrast, assertV3ReportAcceptance, openV3Exports, pdfText } from "./v3-report-acceptance.mjs";
 import {
   readResponseBytesWithinLimit,
   readResponseJsonWithinLimit,
@@ -383,6 +383,7 @@ async function uiChecks() {
     await expectText(page.locator("#report"), "Global Privacy Control (Sec-GPC: 1)");
     pass("desktop UI renders v3 GPC comparison");
 
+    await openV3Exports(page);
     const shareHref = await page.getByRole("link", { name: "Open permalink" }).getAttribute("href");
     if (!shareHref || !shareHref.startsWith("/v3/reports/")) {
       fail(`v3 share permalink was not rendered: ${shareHref}`);

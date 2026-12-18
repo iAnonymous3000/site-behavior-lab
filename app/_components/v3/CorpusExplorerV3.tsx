@@ -436,9 +436,9 @@ export function CorpusExplorerV3({
             <strong role="status">
               {scanning || scanError || notice ? "Previous report" : "Live Scan Complete: Report"} {liveResult.report.reportId}
             </strong>
-            <a href={resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)} className={`${styles.btn} ${styles.btnPrimary}`}>
-              Open share link
-            </a>
+            {typeof ReportView !== "function" && (
+              <a href={resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)} className={styles.btn}>Open share link</a>
+            )}
           </div>
           {ReportView === "failed" ? (
             <div className={styles.panel}>
@@ -448,7 +448,12 @@ export function CorpusExplorerV3({
           ) : !ReportView || ReportView === "loading" ? (
             <p role="status">Loading report…</p>
           ) : (
-            <ReportView key={liveResult.report.reportId} embedded report={liveResult.report} expiresAt={liveResult.expiresAt} />
+            <ReportView
+              key={liveResult.report.reportId} embedded report={liveResult.report} expiresAt={liveResult.expiresAt}
+              shareActions={
+                <a href={resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)} className={styles.btn}>Open share link</a>
+              }
+            />
           )}
         </div>
       )}

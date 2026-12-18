@@ -1,7 +1,7 @@
 "use client";
 
 import { typingEvidenceV3, typingScopeV3 } from "@/lib/v3/typing-evidence";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import reportStyles from "./ReportViewV3.module.css";
@@ -98,10 +98,27 @@ function visitFindings(arm: ScanArmV3, highlights: readonly ReportHighlightV3[])
   };
 }
 
+// The server makes every scroll region reachable before hydration. Once layout
+// is known, remove redundant tab stops and track changes in both widths.
+function watchTableWidth(region: HTMLDivElement | null) {
+  if (!region || typeof ResizeObserver === "undefined") return;
+  const sync = () => {
+    if (region.scrollWidth > region.clientWidth) region.tabIndex = 0;
+    else region.removeAttribute("tabindex");
+  };
+  const observer = new ResizeObserver(sync);
+  observer.observe(region);
+  const table = region.querySelector("table");
+  if (table) observer.observe(table);
+  sync();
+  return () => observer.disconnect();
+}
+
 export function ReportViewV3({
   report: rawReport,
   expiresAt,
   publishedFiles,
+  shareActions,
   embedded = false,
   localOnly = false,
   originalFile = null,
@@ -113,6 +130,7 @@ export function ReportViewV3({
   report: ScanReportV3;
   expiresAt?: string | null;
   publishedFiles?: { markdown: string; json: string } | null;
+  shareActions?: ReactNode;
   embedded?: boolean;
   localOnly?: boolean;
   originalFile?: File | null;
@@ -410,20 +428,6 @@ export function ReportViewV3({
                 <p className={styles.highlightDetail}>{findings.detail}</p>
               </details>
             )}
-            <div className={reportStyles.jumps}>
-              {allArms.length > 1 && (
-                <a className={styles.link} href="#v3-visits">
-                  {comparison.available > 0 ? "Compare visits" : "Why comparisons were withheld"}
-                </a>
-              )}
-              <a className={styles.link} href={`#v3-tab-${activeTab}`}>Explore the evidence</a>
-              {publishedFiles && (
-                <>
-                  <a className={styles.link} href={publishedFiles.markdown} type="text/markdown">Markdown summary</a>
-                  <a className={styles.link} href={publishedFiles.json} type="application/json">Source JSON</a>
-                </>
-              )}
-            </div>
             <p className={styles.subtitle}>
               Measured page <span className={styles.mono} dir="ltr">{redactUrlV3(activeArm.finalUrl)}</span> · Scanned{" "}
               {formatUtcTimestamp(report.scannedAt)} · HTTP {activeArm.httpStatus ?? "n/a"} (
@@ -437,17 +441,91 @@ export function ReportViewV3({
                 Share link expires <time dateTime={expiresAt}>{formatUtcTimestamp(expiresAt)}</time>. Saved copies can outlast this link.
               </p>
             )}
-            {isOriginalDownloadFallback ? (
-              <p className={styles.subtitle} data-original-download-notice="true">
-                Projected JSON exceeds the 32 MiB reopen limit; Download original JSON preserves the unmodified opened
-                file bytes.
+            <div className={reportStyles.jumps}>
+              {allArms.length > 1 && (
+                <a className={styles.link} href="#v3-visits">
+                  {comparison.available > 0 ? "Compare visits" : "Why comparisons were withheld"}
+                </a>
+              )}
+              <a className={styles.link} href={`#v3-tab-${activeTab}`}>Explore the evidence</a>
+            </div>
+            <details className={reportStyles.exports} data-v3-exports="true">
+              <summary>{localOnly ? "Export a copy" : "Share or export"}</summary>
+              <p className={styles.subtitle}>
+                {localOnly
+                  ? "You opened a local file. Review its contents before sharing a copy."
+                  : publishedFiles
+                    ? "This is a published example. Use the source JSON to verify the original file."
+                    : "Anyone with the link can read the saved report while it is available. Review it before sharing."}
               </p>
-            ) : null}
+              <p className={styles.subtitle}>Report ID <code>{report.reportId}</code></p>
+              {isOriginalDownloadFallback ? (
+                <p className={styles.subtitle} data-original-download-notice="true">
+                  Projected JSON exceeds the 32 MiB reopen limit. Download original JSON keeps the bytes of the file you opened.
+                </p>
+              ) : null}
+              <div className={styles.actionsRow}>
+                {shareActions}
+                {localOnly ? (
+                  <>
+                    <button type="button" className={styles.btn} onClick={downloadLocalJson}>
+                      {isOriginalDownloadFallback ? "Download original JSON" : "Download JSON"}
+                    </button>
+                    <button type="button" className={styles.btn} onClick={() => openLocalPrintView(false)}>
+                      Print HTML
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.btn} ${styles.btnPrimary}`}
+                      onClick={() => openLocalPrintView(true)}
+                    >
+                      Print / Save PDF
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <a
+                      href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}`, LIVE_SCAN_API_BASE)}
+                      className={styles.btn}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      JSON
+                      <span className="visually-hidden"> (opens in a new tab)</span>
+                    </a>
+                    <a
+                      href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}/pdf?format=html`, LIVE_SCAN_API_BASE)}
+                      className={styles.btn}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Print HTML
+                      <span className="visually-hidden"> (opens in a new tab)</span>
+                    </a>
+                    <a
+                      href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}/pdf`, LIVE_SCAN_API_BASE)}
+                      className={`${styles.btn} ${styles.btnPrimary}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      PDF
+                      <span className="visually-hidden"> (opens in a new tab)</span>
+                    </a>
+                  </>
+                )}
+              </div>
+              {publishedFiles && (
+                <div className={reportStyles.jumps}>
+                  <a className={styles.link} href={publishedFiles.markdown} type="text/markdown">Markdown summary</a>
+                  <a className={styles.link} href={publishedFiles.json} type="application/json">Source JSON</a>
+                </div>
+              )}
+            </details>
           </div>
-          <div className={styles.actionsRow}>
+          <div className={reportStyles.tools}>
             <button
               type="button"
-              className={`${styles.btn} ${devMode ? styles.btnActive : ""}`}
+              className={reportStyles.tool}
               onClick={() => setDevMode((v) => !v)}
               aria-pressed={devMode}
             >
@@ -460,57 +538,10 @@ export function ReportViewV3({
                   scanApiBase: LIVE_SCAN_API_BASE,
                   basePath: STATIC_BASE_PATH
                 })}
-                className={styles.btn}
+                className={styles.link}
               >
                 View public scan history
               </a>
-            )}
-            {localOnly ? (
-              <>
-                <button type="button" className={styles.btn} onClick={downloadLocalJson}>
-                  {isOriginalDownloadFallback ? "Download original JSON" : "Download JSON"}
-                </button>
-                <button type="button" className={styles.btn} onClick={() => openLocalPrintView(false)}>
-                  Print HTML
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.btn} ${styles.btnPrimary}`}
-                  onClick={() => openLocalPrintView(true)}
-                >
-                  Print / Save PDF
-                </button>
-              </>
-            ) : (
-              <>
-                <a
-                  href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}`, LIVE_SCAN_API_BASE)}
-                  className={styles.btn}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  JSON
-                  <span className="visually-hidden"> (opens in a new tab)</span>
-                </a>
-                <a
-                  href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}/pdf?format=html`, LIVE_SCAN_API_BASE)}
-                  className={styles.btn}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  Print HTML
-                  <span className="visually-hidden"> (opens in a new tab)</span>
-                </a>
-                <a
-                  href={resolveV3ApiUrl(`/api/v3/reports/${report.reportId}/pdf`, LIVE_SCAN_API_BASE)}
-                  className={`${styles.btn} ${styles.btnPrimary}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  PDF
-                  <span className="visually-hidden"> (opens in a new tab)</span>
-                </a>
-              </>
             )}
           </div>
         </div>
@@ -935,7 +966,7 @@ export function ReportViewV3({
                 : "No matching rules appear in the recorded requests."}
             </div>
           ) : (
-            <div className={styles.tableWrap} role="region" aria-label="Blocking rule matches" tabIndex={0}>
+            <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Blocking rule matches" tabIndex={0}>
               <table className={`${styles.table} ${reportStyles.ruleTable}`}>
                 <thead>
                   <tr>
@@ -1111,7 +1142,7 @@ export function ReportViewV3({
                 </button>
               </div>
             )}
-            <div className={styles.tableWrap} role="region" aria-label="Request log" tabIndex={0}>
+            <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Request log" tabIndex={0}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -1232,7 +1263,7 @@ export function ReportViewV3({
         )}
 
         {activeTab === "beacons" && (
-          <div className={styles.tableWrap} role="region" aria-label="Analytics requests" tabIndex={0}>
+          <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Analytics requests" tabIndex={0}>
             <p className={reportStyles.evidenceIntro}>
               Beacons are requests that report events such as page views or scrolling to analytics and advertising services.
             </p>
@@ -1307,7 +1338,7 @@ export function ReportViewV3({
 
         {activeTab === "cookies" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-            <div className={styles.tableWrap} role="region" aria-label="Recorded cookies" tabIndex={0}>
+            <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Recorded cookies" tabIndex={0}>
               <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Cookies ({cookiesCount})</h3>
               {activeArm.cookies.some((cookie) => cookie.setVia === "js") && (
                 <p className={reportStyles.evidenceIntro}>
@@ -1348,7 +1379,7 @@ export function ReportViewV3({
               </table>
             </div>
 
-            <div className={styles.tableWrap} role="region" aria-label="Storage keys and stores" tabIndex={0}>
+            <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Storage keys and stores" tabIndex={0}>
               <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
                 Browser storage ({storageCount})
               </h3>
@@ -1379,7 +1410,7 @@ export function ReportViewV3({
             </div>
 
             {activeArm.websockets.length > 0 && (
-              <div className={styles.tableWrap} role="region" aria-label="WebSocket connections" tabIndex={0}>
+              <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="WebSocket connections" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
                   WebSocket connections
                 </h3>
@@ -1419,7 +1450,7 @@ export function ReportViewV3({
             )}
 
             {activeArm.serviceWorkers.length > 0 && (
-              <div className={styles.tableWrap} role="region" aria-label="Service workers" tabIndex={0}>
+              <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Service workers" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
                   Service workers
                 </h3>
@@ -1533,7 +1564,7 @@ export function ReportViewV3({
             </div>
 
             {activeCnameCloaks.length > 0 && (
-              <div className={styles.tableWrap} role="region" aria-label="First-party CNAME delegations" tabIndex={0}>
+              <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="First-party CNAME delegations" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>First-Party CNAME Delegation to Tracking Services</h3>
                 <table className={styles.table}>
                   <thead>
@@ -1561,7 +1592,7 @@ export function ReportViewV3({
             )}
 
             {activeArm.fingerprinting.length > 0 && (
-              <div className={styles.tableWrap} role="region" aria-label="Fingerprinting and replay signals" tabIndex={0}>
+              <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Fingerprinting and replay signals" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Fingerprinting &amp; DOM Replay Signals</h3>
                 <table className={styles.table}>
                   <thead>

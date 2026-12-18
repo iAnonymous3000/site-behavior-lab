@@ -8,7 +8,51 @@
   margin-block-end: 0;
 }
 
+.exports {
+  margin-top: 6px;
+  border-block: 1px solid var(--a-rule);
+}
+
+.exports[open] {
+  padding-bottom: 14px;
+}
+
+.exports > div {
+  margin-top: 12px;
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  font: 500 var(--a-t-small) / 1.4 var(--a-sans);
+}
+
+.tools a,
+.tools .tool {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.tools .tool {
+  background: none;
+  border: 0;
+  color: var(--a-link);
+  font: inherit;
+  padding: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+
+.tools .tool[aria-pressed="true"] {
+  font-weight: 700;
+}
+
+.exports summary,
 .counts summary {
+  min-height: 44px;
   width: fit-content;
   padding: 12px 0;
   cursor: pointer;
@@ -104,6 +148,8 @@ button.ruleToggle:focus-visible {
 }
 
 @media print {
+  .exports,
+  .tools,
   .jumps,
   .counts summary {
     display: none;

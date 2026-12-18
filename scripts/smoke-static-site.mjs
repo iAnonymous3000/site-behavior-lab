@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { createServer } from "node:http";
+import { openV3Exports } from "./v3-report-acceptance.mjs";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -3255,6 +3256,7 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     if (sentBodies.length !== 1 || sentBodies[0].url !== "https://example.com/" || sentBodies[0].comparisons.length !== 0) {
       fail(`homepage single v3 scan sent unexpected body: ${JSON.stringify(sentBodies[0])}`);
     }
+    await openV3Exports(page);
     const permalinkHref = await page.getByRole("link", { name: "Open permalink" }).getAttribute("href");
     if (permalinkHref !== `${liveScanApiBase}/v3/reports/${latestReceipt.reportId}`) {
       fail(`homepage v3 permalink resolved to ${permalinkHref}`);
@@ -3461,6 +3463,7 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
       fail("projected exact 32 MiB export unexpectedly showed original-file fallback notice");
     }
 
+    await openV3Exports(page);
     const projectedDownloadPromise = page.waitForEvent("download");
     await reportView.getByRole("button", { name: "Download JSON", exact: true }).click();
     const projectedDownload = await projectedDownloadPromise;
@@ -3507,6 +3510,7 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
       .setInputFiles(originalInputPath);
     await reportView.waitFor({ state: "visible", timeout: 30_000 });
     await expectText(reportView, "exact-original.example");
+    await openV3Exports(page);
     await reportView.locator('[data-original-download-notice="true"]').waitFor({ state: "visible", timeout: 10_000 });
 
     // Assert the button explicitly says "Download original JSON" BEFORE clicking (never "Download JSON").
@@ -3545,6 +3549,7 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
       .setInputFiles(originalDownloadPath);
     await reportView.waitFor({ state: "visible", timeout: 30_000 });
     await expectText(reportView, "exact-original.example");
+    await openV3Exports(page);
 
     const alerts = (await page.locator('[role="alert"]').allInnerTexts()).map((t) => t.trim()).filter(Boolean);
     if (alerts.length > 0) fail(`exact 32 MiB open->download->reopen surfaced alert: ${JSON.stringify(alerts)}`);

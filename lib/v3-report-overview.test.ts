@@ -19,6 +19,22 @@ function finding(html: string) {
   return html.slice(start, html.indexOf("</div>", start));
 }
 
+test("the measured page, acquisition conditions and expiry precede a closed export section", () => {
+  const report = makeSyntheticReportV3();
+  const expiresAt = "2026-12-20T09:12:00.000Z";
+  const html = renderTsxComponent(component, "ReportViewV3", { report, expiresAt });
+  const exportsAt = html.indexOf('data-v3-exports="true"');
+  for (const visible of ["Measured page", report.provenance.scannerVersion, "Scanned", "Share link expires", "Explore the evidence"]) {
+    assert.ok(html.indexOf(visible) > 0 && html.indexOf(visible) < exportsAt, visible);
+  }
+  assert.match(html, /<details[^>]+data-v3-exports="true"><summary>Share or export<\/summary>/);
+  assert.doesNotMatch(html, /<details[^>]*open[^>]*data-v3-exports|data-v3-exports[^>]*open/);
+  assert.ok(html.indexOf("/pdf?format=html") > exportsAt);
+  const local = renderTsxComponent(component, "ReportViewV3", { report, localOnly: true });
+  assert.match(local, /<summary>Export a copy<\/summary>/);
+  assert.doesNotMatch(local, /Anyone with the link|Share link expires/);
+});
+
 test("a request without a recorded response counts without implying delivery or failure", () => {
   const report = makeSyntheticReportV3();
   report.leadArm.probes.adblockLists = { status: "complete" };

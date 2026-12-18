@@ -461,14 +461,6 @@ export function SiteBehaviorApp({
         {activeV3Report && !loaded && !loading && (
           <Suspense fallback={<p className="muted">Preparing your report…</p>}>
             <div className="homepage-discovery-actions">
-              {activeV3Permalink && (
-                <>
-                  <a className="primary-button" href={activeV3Permalink}>
-                    Open permalink
-                  </a>
-                  <SharePermalinkCopyButton href={activeV3Permalink} />
-                </>
-              )}
               <button type="button" className="secondary-button" onClick={clearV3Report}>
                 Back to library
               </button>
@@ -476,6 +468,12 @@ export function SiteBehaviorApp({
             <LazyReportViewV3
               key={activeV3Report.reportId}
               embedded
+              shareActions={activeV3Permalink ? (
+                <>
+                  <a className="primary-button" href={activeV3Permalink}>Open permalink</a>
+                  <SharePermalinkCopyButton href={activeV3Permalink} />
+                </>
+              ) : null}
               localOnly={!activeV3Permalink}
               originalFile={activeV3OriginalFile}
               report={activeV3Report}
