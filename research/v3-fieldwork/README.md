@@ -87,8 +87,10 @@ The runner records the exact plan, a ledger and each usable CLI report.
 Each slot gets one CLI process. Its receipt records the start and finish
 in Unix milliseconds, the CLI and Chromium PIDs, a SHA-256 hash of the
 temporary profile path, whether that directory was empty before launch
-and whether the browser exited. These are local observations. They cannot
-independently authenticate the operator or prove the process started fresh.
+and whether the browser exited. If CLI cleanup returns first, the runner
+waits up to five additional seconds for the browser process to exit. A
+missing exit event still excludes the triplet. These local observations
+cannot independently authenticate the operator or prove the process started fresh.
 The page storage signal is available only in rehearsal mode.
 
 For runs with receipts, the baseline must fit between CLI launch and the

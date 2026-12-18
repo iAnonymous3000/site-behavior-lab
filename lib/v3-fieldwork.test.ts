@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { auditAttemptLedger, exampleSnapshot, readPlan, type VisitReceipt } from "../research/v3-fieldwork/attempt-ledger";
+import { confirmBrowserExit } from "../research/v3-fieldwork/acquire";
 import { runFieldwork } from "../research/v3-fieldwork/run";
 import { auditV3Coverage, families, visitIdentity } from "./v3/measurement-coverage";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
@@ -466,6 +467,23 @@ test("a pilot requires ten sites, full spacing and a fresh CLI, Chromium and pro
     Object.assign(receipts[1], { [key]: receipts[0][key] });
     assert.throws(run, /reused/);
   }
+});
+
+test("receipts can confirm a slow browser exit after CLI cleanup but cannot infer one from a timeout", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  assert.equal(await confirmBrowserExit(Promise.resolve()), true);
+  const slow = Promise.withResolvers<void>();
+  const confirmed = confirmBrowserExit(slow.promise);
+  t.mock.timers.tick(4_900);
+  slow.resolve();
+  assert.equal(await confirmed, true);
+
+  const stalled = Promise.withResolvers<void>();
+  const missing = confirmBrowserExit(stalled.promise);
+  t.mock.timers.tick(5_000);
+  assert.equal(await missing, false);
+  stalled.resolve();
+  assert.equal(await missing, false);
 });
 
 test("unconfirmed isolation and changed CLI conditions cannot produce pilot measurements", () => {
