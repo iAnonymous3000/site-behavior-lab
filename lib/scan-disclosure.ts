@@ -15,5 +15,6 @@ export const SCAN_DISCLOSURE_VISIT_REST =
 
 export const SCAN_DISCLOSURE: readonly string[] = Object.freeze([
   `${SCAN_DISCLOSURE_VISIT} ${SCAN_DISCLOSURE_VISIT_REST}`,
-  "Comparison modes run two isolated visits. The scanner observes consent controls without choosing for you. If Chromium disconnects, the scanner may repeat all visits once."
+  "Comparison modes run two isolated visits. The scanner observes consent controls without choosing for you. If Chromium disconnects, the scanner may repeat all visits once.",
+  "Only scan public URLs you have permission to test. Anyone with the link can read the unlisted report while the link is active."
 ]);

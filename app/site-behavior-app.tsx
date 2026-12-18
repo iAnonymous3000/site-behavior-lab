@@ -428,10 +428,9 @@ export function SiteBehaviorApp({
     >
       <section className="scan-workbench" id="scan" tabIndex={-1} aria-label="Find a report or plan a visit">
         <div className="workbench-lede">
-          <h1>See what a website does.</h1>
+          <h1>See what a site does.</h1>
           <p>
-            Find a saved report or plan a new visit. See which services the page contacts,
-            what it stores and what changes when you send a privacy signal or block requests.
+            Find a saved report or plan a visit to see what a page loads, stores and sends.
           </p>
           {sampleLink && (
             <a className="sample-report-link" href={sampleLink.href}>

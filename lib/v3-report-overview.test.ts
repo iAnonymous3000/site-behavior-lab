@@ -294,6 +294,34 @@ test("report tabs have a single tab stop and follow arrow, Home and End keys", (
   view.unmount();
 });
 
+test("a first-party-only visit exposes every row by default but respects an explicit empty filter", () => {
+  const [first] = makeSyntheticArmV3().network;
+  const network = Array.from({ length: 6 }, (_, n) => ({ ...first, id: n + 1, url: "https://shop.example/asset-" + n }));
+  const report = makeSyntheticReportV3({ leadArm: makeSyntheticArmV3({ network }) });
+  const view = mountWithHooksV3(component, "ReportViewV3", { report });
+  const html = view.render();
+  assert.match(html, /Showing 1 to 6 of 6 matching requests/);
+  assert.match(html, /No third-party requests or redirects appear in the recorded rows/);
+  const table = view.findElement((tag, props) => tag === "div" && props["aria-label"] === "Request log");
+  assert.equal(table.tabIndex, 0);
+  assert.equal(table.role, "region");
+  const toggle = view.findElement((tag, props) => tag === "input" && props.type === "checkbox");
+  assert.equal(toggle.checked, false);
+  (toggle.onChange as (event: unknown) => void)({ target: { checked: true } });
+  assert.match(view.render(), /0 of 6 recorded rows match/);
+  view.unmount();
+});
+
+test("unavailable comparisons explain why and preserve access to each visit", () => {
+  const variant = makeSyntheticArmV3({ armId: "other", label: "Changed page", finalUrl: "https://shop.example/different" });
+  const report = makeSyntheticReportV3({ comparisonArms: [variant] });
+  const html = render(report);
+  assert.match(html, /Why comparisons were withheld/);
+  assert.match(html, /Changed page/);
+  assert.match(html, /0 of 1 comparison available/);
+  assert.doesNotMatch(html, />Compare visits</);
+});
+
 test("filtered request rows can be restored without resetting the visit", () => {
   const view = mountWithHooksV3(component, "ReportViewV3", { report: makeSyntheticReportV3() });
   const before = view.render();

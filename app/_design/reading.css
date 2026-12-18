@@ -357,6 +357,9 @@
 
 .da.da.da .legal-page .correction-event dd > * {
   display: block;
+  min-height: 28px;
+  padding-block: 3px;
+  overflow-wrap: anywhere;
   width: fit-content;
   max-width: 100%;
 }

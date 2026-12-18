@@ -347,19 +347,15 @@ async function uiChecks() {
     pass("controlled v3 observations survive JSON download and reopen, print, PDF and offline CLI verification");
     await modeLinkChecks(browser);
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    await expectText(page.locator("h1"), "See what a site does, not just what it says.");
+    await expectText(page.locator("h1"), "See what a site does.");
     pass("home page renders tagline");
 
-    if (scanAccessToken) {
-      await openOptions(page);
-      await page.getByLabel("Scanner access key").fill(scanAccessToken);
-    }
 
     const v3PostPromise = page.waitForRequest(
       (request) => request.method() === "POST" && new URL(request.url()).pathname === "/api/v3/scan"
     );
     await page.fill("#url", "https://example.com");
-    await page.getByRole("button", { name: /^(Check now|Scan)$/ }).click();
+    await confirmPlan(page, 1);
     const loadingState = page.locator(".loading-state");
     await loadingState.waitFor({ state: "visible", timeout: 5_000 });
     const loadingSemantics = await loadingState.evaluate((element) => ({
@@ -381,7 +377,7 @@ async function uiChecks() {
     pass("desktop UI renders live v3 scan report");
 
     await page.getByRole("button", { name: "GPC diff" }).click();
-    await page.getByRole("button", { name: /^(Compare now|Compare)$/ }).click();
+    await confirmPlan(page, 2);
     await waitForV3ReportOrError(page, 90_000);
     await expectText(page.locator("#report"), "Visit comparisons");
     await expectText(page.locator("#report"), "Global Privacy Control (Sec-GPC: 1)");
@@ -449,28 +445,20 @@ async function uiChecks() {
 
     // Return to the homepage to verify private-target refusal UX.
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    if (scanAccessToken) {
-      await openOptions(page);
-      await page.getByLabel("Scanner access key").fill(scanAccessToken);
-    }
     await page.fill("#url", "http://127.0.0.1:3000");
-    await page.getByRole("button", { name: "Scan", exact: true }).click();
+    await confirmPlan(page, 1);
     await page.waitForSelector(".error-banner", { timeout: 10_000 });
     await expectText(page.locator(".error-banner"), "The scanner only visits public web pages");
     pass("UI shows private-target error");
 
     await page.setViewportSize({ width: 390, height: 900 });
     await page.goto(baseUrl, { waitUntil: "networkidle" });
-    if (scanAccessToken) {
-      await openOptions(page);
-      await page.getByLabel("Scanner access key").fill(scanAccessToken);
-    }
     const homeOverflow = await hasHorizontalOverflow(page);
     if (homeOverflow) fail("mobile home layout has page-level horizontal overflow");
     pass("mobile home layout fits viewport");
 
     await page.fill("#url", "https://example.com");
-    await page.getByRole("button", { name: /^(Check now|Scan)$/ }).click();
+    await confirmPlan(page, 1);
     await waitForV3ReportOrError(page, 60_000);
     const reportOverflow = await hasHorizontalOverflow(page);
     if (reportOverflow) fail("mobile v3 report has page-level horizontal overflow");
@@ -491,14 +479,13 @@ async function uiChecks() {
   }
 }
 
-async function openOptions(page) {
-  const options = page.locator("details.options-disclosure");
-  if ((await options.count()) === 0) return;
-
-  const isOpen = await options.evaluate((node) => node.open);
-  if (!isOpen) {
-    await options.locator("summary").click();
-  }
+async function confirmPlan(page, count) {
+  await page.getByRole("button", { name: /^Plan (a new )?visit$/ }).click();
+  const review = page.getByRole("region", { name: "Review your visit" });
+  await expectText(review, "Typing is off.");
+  if (scanAccessToken) await review.getByLabel("Scanner access key").fill(scanAccessToken);
+  const name = count === 1 ? "Start 1 visit" : "Start 2 visits";
+  await review.getByRole("button", { name, exact: true }).click();
 }
 
 async function waitForV3ReportOrError(page, timeout) {

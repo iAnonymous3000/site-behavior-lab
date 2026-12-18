@@ -418,6 +418,13 @@
 .tableWrap {
   overflow-x: auto;
   margin-top: 14px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tableWrap:focus-visible {
+  outline: 3px solid var(--a-focus);
+  outline-offset: 3px;
 }
 
 .table {

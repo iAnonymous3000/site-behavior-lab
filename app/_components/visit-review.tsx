@@ -27,7 +27,10 @@ export function VisitReview({
   children?: ReactNode;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, []);
+  useEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: "start" });
+  }, []);
   const axes = distinctV3ComparisonAxes(plan.comparisons, plan);
   const count = axes.length + 1;
   const gpc = plan.gpcEnabled ? "on" : "off";

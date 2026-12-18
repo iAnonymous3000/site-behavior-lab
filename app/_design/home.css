@@ -789,6 +789,10 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 
+  .da.da.da .segmented-control.run-mode-control {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
   .da.da.da .segmented-control:not(.run-mode-control) button:nth-child(odd) {
     border-left: 0;
   }

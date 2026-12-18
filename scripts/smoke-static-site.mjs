@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "playwright";
+import { canonicalJsonV3 } from "../lib/v3/canonical-json.ts";
+import { SCANNER_V3_VERSION } from "../lib/v3/scanner/version.ts";
 import { parse as parseDomain } from "tldts";
 import {
   readResponseBytesWithinLimit,
@@ -36,7 +38,7 @@ const scannerFixture = process.env.STATIC_SMOKE_SCANNER_FIXTURE === "1" ? {
   ok: true, status: "ok", runtime: "static-smoke-fixture", scansAvailable: true,
   openAccess: true, turnstile: true,
   capabilities: { singleScan: true, gpcComparison: true, shieldsComparison: true,
-    consentComparison: true, savedReports: true, savedReportPages: true, scheduledRescans: false }
+    consentComparison: false, savedReports: true, savedReportPages: true, scheduledRescans: false }
 } : null;
 const archivePageSize = 24;
 const maxHomeHtmlBytes = 160 * 1024;
@@ -315,7 +317,7 @@ async function main() {
 
   try {
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
-    await expectText(page.locator("h1"), "See what a site does, not just what it says.");
+    await expectText(page.locator("h1"), "See what a site does.");
     const sample = publishedRows.find((row) =>
       row.visibility === "corpus" && row.loadOutcome === "ok" && row.networkProbeStatus === "complete"
     );
@@ -350,11 +352,12 @@ async function main() {
       const disclosure = homePage.locator(".scan-panel .scan-disclosure");
       for (const clause of [
         "one automated, headless Chromium visit",
-        "never submitting the form",
+        "Typing is off unless you enable it",
         "privacy policy",
         "Comparison modes run two isolated visits",
-        "Accept all",
-        "Reject all"
+        "observes consent controls without choosing for you",
+        "Only scan public URLs you have permission to test",
+        "Anyone with the link can read the unlisted report"
       ]) {
         await expectText(disclosure, clause);
       }
@@ -367,7 +370,7 @@ async function main() {
       if ((await homePage.locator(".run-mode-unavailable").count()) !== 0) {
         fail("the first paint says a comparison is unavailable before the scanner's health answered");
       }
-      for (const name of ["GPC diff", "Blocker comparison (Brave Shields)", "Consent, experimental (accept all versus reject all)"]) {
+      for (const name of ["GPC diff", "Blocker comparison (Brave Shields)"]) {
         if (await homePage.getByRole("button", { name, exact: true }).isEnabled()) {
           fail(`${name} is offered before the scanner's health answered`);
         }
@@ -379,6 +382,12 @@ async function main() {
       if ((await page.locator(".run-mode-unavailable").count()) !== 0) fail("a comparison reads unavailable although health offered it");
       pass("run modes show checking until health answers, never a premature unavailable");
       if (scannerFixture) {
+        if (await page.locator(".turnstile-row, #run-mode-consent-description").count()) {
+          fail("lookup loaded the browser challenge or offered automatic consent");
+        }
+        await page.locator("#url").fill("unlisted.example");
+        await page.locator("#url").press("Enter");
+        await page.locator("#visit-heading:focus").waitFor({ timeout: 10_000 });
         const check = page.locator("#scan-check-note");
         if (await page.locator(".turnstile-row").count()) {
           await expectText(check, "Complete the browser check above to enable scanning.");
@@ -388,6 +397,10 @@ async function main() {
         } else {
           await expectText(page.locator(".scan-panel [role=alert]"), "The required browser check is unavailable on this page.");
         }
+        if (await page.getByRole("button", { name: "Start 1 visit", exact: true }).isEnabled()) fail("browser check not enforced");
+        await page.getByRole("button", { name: "Back to address" }).click();
+        await page.locator("#url:focus").waitFor({ timeout: 10_000 });
+        await page.locator("#url").fill("");
         await assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, publishedRows, publishedHref);
         await assertModeLinkWaitsForHealth(browser, baseUrl, manifest);
         await assertHomepageLiveV3ScanFlow(browser, baseUrl);
@@ -2664,11 +2677,16 @@ const scanPhoneViewports = [{ width: 320, height: 900 }, { width: 390, height: 8
 async function assertScanNotice(page, { days = null, comparison = false, known = false } = {}) {
   const panel = page.locator(".scan-panel");
   const notice = panel.locator("#scan-share-line");
-  const expiry = days === null ? "The link is temporary." : `The link expires after ${days} days.`;
-  const expected = `Only scan public URLs you have permission to test. Anyone with the link can read the unlisted report. ${expiry}`;
-  if ((await notice.count()) !== 1 || !(await notice.isVisible()) || (await notice.innerText()) !== expected ||
-      (await panel.locator("#mode-link-share-line").count()) !== 0) {
-    fail(`the scan form must show a single, health-backed sharing notice: ${expected}`);
+  if ((await notice.count()) !== 1 || !(await notice.isVisible()) ||
+      (await panel.locator("#mode-link-share-line").count()) !== 0) fail("missing local lookup disclosure");
+  const submit = panel.locator('button[type="submit"]');
+  await expectText(notice, (await submit.innerText()).includes("Read") ? "without visiting" : "Lookup stays on this page");
+  if (days !== null) {
+    await submit.click();
+    const review = panel.getByRole("region", { name: "Review your visit" });
+    await expectText(review, `Anyone with the link can read the unlisted report. The link expires after ${days} days.`);
+    await expectText(review, comparison ? "2 isolated visits" : "One visit");
+    await review.getByRole("button", { name: "Back to address" }).click();
   }
   const inputIds = (await panel.locator("#url").getAttribute("aria-describedby"))?.split(/\s+/);
   const submitIds = await panel.locator('button[type="submit"]').getAttribute("aria-describedby");
@@ -2698,7 +2716,7 @@ async function assertPhoneScanForm(page, { known = false, scriptsEnabled = true 
         modes: rect(".run-mode-row")?.top,
         modesEnd: rect(".run-mode-row")?.bottom,
         note: rect(".known-evidence")?.top,
-        readEnd: rect(".known-evidence-actions a")?.bottom,
+        readEnd: rect(".known-evidence")?.bottom,
         options: rect(".options-disclosure")?.top,
         optionsEnd: rect(".options-disclosure")?.bottom,
         examples: rect(".scan-examples")?.top,
@@ -2710,8 +2728,8 @@ async function assertPhoneScanForm(page, { known = false, scriptsEnabled = true 
     if (!(layout.field > 0 && layout.notice >= layout.field && layout.noticeEnd > layout.notice &&
           layout.modes >= layout.noticeEnd && layout.modesEnd > layout.modes && layout.modesEnd <= layout.viewport &&
           (known
-            ? layout.note >= layout.modesEnd && layout.readEnd > layout.note && layout.readEnd <= layout.viewport &&
-              layout.options >= layout.readEnd && layout.examples === undefined && layout.disclosure >= layout.optionsEnd
+            ? layout.note >= layout.noticeEnd && layout.readEnd > layout.note && layout.readEnd <= layout.viewport &&
+              layout.modes >= layout.readEnd && layout.options >= layout.modesEnd && layout.examples === undefined && layout.disclosure >= layout.optionsEnd
             : layout.options >= layout.modesEnd && layout.examples >= layout.optionsEnd && layout.disclosure >= layout.examplesEnd)) ||
         !(await page.locator(".scan-panel .scan-disclosure").isVisible())) {
       fail(`scan form order or first-screen placement at ${viewport.width}px: ${JSON.stringify(layout)}`);
@@ -2745,7 +2763,9 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
   const field = page.locator("#url");
   const note = page.locator(".scan-panel .known-evidence");
   const submit = page.locator('.scan-panel button[type="submit"]');
-  const readLink = note.getByRole("link", { name: /^Read the report from / });
+  const readLink = note.locator("p a").first();
+  const posts = [];
+  page.on("request", request => { if (request.method() === "POST") posts.push(request.url()); });
   const difference = note.locator("#known-evidence-difference");
   const date = (value) => new Date(value).toLocaleDateString("en-US", {
     month: "short", day: "numeric", year: "numeric", timeZone: "UTC"
@@ -2764,7 +2784,6 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
       disabled: button.disabled,
       describedBy: button.getAttribute("aria-describedby")
     }));
-  const readLinkIs = (className) => readLink.evaluate((link, name) => link.classList.contains(name), className);
   try {
     await page.goto(`${baseUrl}/`, { waitUntil: "networkidle" });
     await page.locator(".run-mode-checking").waitFor({ state: "detached" });
@@ -2776,7 +2795,7 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
       fail("an address with no evidence lost the example chips or gained a known-site note");
     }
     const unknown = await submitState();
-    if (unknown.text !== "Scan" || !unknown.primary || unknown.describedBy !== "scan-share-line") {
+    if (unknown.text !== "Plan visit" || !unknown.primary || unknown.describedBy !== "scan-share-line") {
       fail(`an address with no evidence changed the submit button: ${JSON.stringify(unknown)}`);
     }
     await assertScanNotice(page);
@@ -2790,10 +2809,10 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
       const latestHref = publishedHref(current);
       if ((await readLink.getAttribute("href")) !== latestHref ||
           (await note.getByRole("link").first().getAttribute("href")) !== latestHref ||
-          !(await readLinkIs("primary-button"))) {
+          !(await submitState()).primary) {
         fail(`the known-site note for ${site} must lead with ${latestHref}`);
       }
-      await expectText(readLink, `Read the report from ${date(current.scannedAt)}`);
+      await expectText(note, date(current.scannedAt));
       await assertScanNotice(page, { known: true });
       const archivedLink = note.getByRole("link", { name: /^Archived report from / });
       if (archive) {
@@ -2808,7 +2827,8 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
         await assertHistory(`${liveScanApiBase.replace(/\/+$/, "")}/v3/sites/${encodeURIComponent(current.canonicalDomain)}`);
       }
       await field.fill(`https://${site}/unmeasured-path`);
-      await expectText(note, `The measured page was ${current.finalUrl}.`);
+      await expectText(note, "Same site, different or unconfirmed page");
+      await expectText(readLink, current.finalUrl);
       if ((await note.textContent()).includes("unmeasured-path")) fail("a current report claimed the typed path");
     }
 
@@ -2818,14 +2838,17 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     if ((await note.getAttribute("role")) !== "status") fail("the known-site note is no longer a status region");
     const readHref = await readLink.getAttribute("href");
     if (readHref !== `${basePath}/reports/${newest.id}/`) fail(`the read link does not open ${key}'s newest report: ${readHref}`);
-    await expectText(readLink, `Read the report from ${date(newest.scannedAt)}`);
+    await expectText(note, date(newest.scannedAt));
     await assertHistory(`${basePath}/sites/${encodeURIComponent(key)}/`);
-    if (!(await readLinkIs("primary-button"))) fail("the read link is not the primary action");
     const typed = await submitState();
-    if (typed.text !== "Check now" || typed.primary || !typed.secondary) {
-      fail(`a typed corpus site does not offer "Check now" in the secondary style: ${JSON.stringify(typed)}`);
+    if (typed.text !== "Read report" || !typed.primary || typed.disabled) {
+      fail(`a typed site must offer reading even before the browser check: ${JSON.stringify(typed)}`);
     }
-    if (!typed.disabled) fail("the stubbed browser check no longer holds the submit button disabled");
+    await note.getByRole("button", { name: "Plan a new visit" }).click();
+    await page.locator("#visit-heading:focus").waitFor({ timeout: 10_000 });
+    if (await page.getByRole("button", { name: "Start 1 visit", exact: true }).isEnabled()) fail("scan gate bypassed");
+    await page.getByRole("button", { name: "Back to address" }).click();
+    await page.locator("#url:focus").waitFor({ timeout: 10_000 });
     await assertScanNotice(page, { known: true });
     await expectText(note, newest.headline);
     await expectText(difference, "a live rescan remains a standalone share report until a later corpus publication includes it");
@@ -2834,37 +2857,38 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     await page.getByRole("button", { name: /Switch (?:to (?:light|dark) )?colour theme/ }).click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
     await assertNoSeriousAxeViolations(page, "known-site note in dark theme");
-    pass("a typed corpus site leads with its newest report, and the one submit button offers Check now");
+    pass("a known site leads with its newest report and a separate action reviews the scan");
 
     // A deep path names the report's page, never the typed one, and typing on
     // within that path changes nothing the status region reports.
     await field.fill(`${newest.requestedUrl.replace(/\/+$/, "")}/gap-eight-deep-path`);
-    await expectText(note, "This evidence is for ");
-    if (!newest.requestedUrl.includes("{")) await expectText(note, `This evidence is for ${newest.requestedUrl}.`);
+    await expectText(note, "Same site, different or unconfirmed page");
+    if (!newest.requestedUrl.includes("{")) await expectText(readLink, newest.requestedUrl);
     const settled = (await note.textContent()) ?? "";
     if (settled.includes("gap-eight")) fail("the note presents the evidence as the typed page's");
     await field.pressSequentially("/and-on");
     if ((await note.textContent()) !== settled) fail("the known-site note changed on keystrokes that changed nothing it reports");
     pass("a deep path names the page the evidence is for, not the typed page");
 
-    // A comparison mode reads Compare now and counts two visits.
+    // Selecting a comparison changes the proposed visit count, never the read action.
     await page.getByRole("button", { name: "GPC diff", exact: true }).click();
     const compared = await submitState();
-    if (compared.text !== "Compare now" || !compared.secondary) {
-      fail(`a comparison mode does not offer "Compare now": ${JSON.stringify(compared)}`);
+    if (compared.text !== "Read report" || !compared.primary || compared.disabled) {
+      fail(`a comparison replaced the read action: ${JSON.stringify(compared)}`);
     }
     await assertScanNotice(page, { known: true, comparison: true });
     await page.getByRole("button", { name: "Single", exact: true }).click();
 
     // The read link works while the browser check still holds the button.
     await field.fill(key);
-    if (!(await submitState()).disabled) fail("the submit button was enabled before the browser check passed");
+    if ((await submitState()).disabled) fail("lookup was gated on a scanner challenge");
     await Promise.all([
       page.waitForURL((url) => url.pathname.endsWith(`/reports/${newest.id}/`)),
-      readLink.click()
+      field.press("Enter")
     ]);
+    if (posts.length) fail("a local lookup or preview submitted a request");
     await expectText(page.locator("h1"), newest.domain);
-    pass("the read link opens the report while the submit button waits for the browser check");
+    pass("Enter opens the saved report without starting a scan or a browser check");
 
     // An arrival from the site's own "Scan this site again" link keeps the
     // usual primary button beside the note; the first edit hands it back.
@@ -2877,11 +2901,11 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     }
     await note.waitFor();
     const arrival = await submitState();
-    if (arrival.text !== "Scan" || !arrival.primary) fail(`a scan-again arrival lost the usual button: ${JSON.stringify(arrival)}`);
-    if (!(await readLinkIs("secondary-button"))) fail("the read link stays primary beside the arrival's primary button");
+    if (arrival.text !== "Plan visit" || !arrival.primary) fail(`a scan-again arrival lost the usual button: ${JSON.stringify(arrival)}`);
+    if ((await readLink.getAttribute("href")) !== readHref) fail("the arrival lost the saved report");
     await field.fill(`${prefilled}gap-eight`);
-    if ((await submitState()).text !== "Check now") fail("editing a scan-again arrival does not offer Check now");
-    pass("a scan-again arrival keeps the usual Scan button, with the note, until the field is edited");
+    if ((await submitState()).text !== "Read report") fail("editing a scan-again arrival does not restore local lookup");
+    pass("a scan-again arrival keeps the plan action with the saved page until the field is edited");
   } finally {
     await context.close();
   }
@@ -2970,7 +2994,10 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
     if (await page.getByRole("button", { name: "Blocker comparison (Brave Shields)", exact: true }).isEnabled()) {
       fail("Blocker is offered before the scanner's health answered");
     }
-    if (!(await submitState(page)).disabled) fail("the pending scanner health check did not block submission");
+    if ((await submitState(page)).disabled) fail("the pending scanner health check blocked local review");
+    await page.locator("#url").press("Enter");
+    if (await page.getByRole("button", { name: "Start 1 visit", exact: true }).isEnabled()) fail("pending health allowed a scan");
+    await page.getByRole("button", { name: "Back to address" }).click();
     await assertScanNotice(page);
     held.release();
     await page.locator(".run-mode-checking").waitFor({ state: "detached" });
@@ -2983,8 +3010,8 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
     }
     if ((await pressed(page, "Single")) !== "false") fail("Single stayed selected beside Blocker");
     const selected = await submitState(page);
-    if (selected.text !== "Compare" || !selected.primary || selected.disabled) {
-      fail(`a mode link's comparison is not the usual enabled Compare: ${JSON.stringify(selected)}`);
+    if (selected.text !== "Plan visit" || !selected.primary || selected.disabled) {
+      fail(`a mode link did not offer review: ${JSON.stringify(selected)}`);
     }
     await assertScanNotice(page, { comparison: true, days: 3 });
     await expectText(page.locator(".run-mode-row > .run-mode-hint"), "simulation");
@@ -3015,22 +3042,24 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
     }
     await expectText(note, "Blocker comparison is not available from this scanner.");
     await assertScanNotice(page);
-    if ((await page.locator(".run-mode-unavailable").count()) !== 2 ||
+    if ((await page.locator(".run-mode-unavailable").count()) !== 1 ||
         !(await page.getByRole("button", { name: "GPC diff", exact: true }).isEnabled()) ||
         !(await page.getByRole("button", { name: "Blocker comparison (Brave Shields)" }).isDisabled()) ||
-        !(await page.getByRole("button", { name: "Consent, experimental (accept all versus reject all)" }).isDisabled())) {
+        (await page.getByRole("button", { name: /Consent, experimental/ }).count()) !== 0) {
       fail("partial scanner capabilities must enable only the offered comparison");
     }
     const options = page.locator(".scan-panel .options-disclosure");
-    await expectText(options.locator("summary"), "More options (access key required)");
+    await expectText(options.locator("summary"), "More options");
     await options.locator("summary").click();
     await expectText(options.locator(".scanner-status-note"), "Scanner ready. Access key required.");
-    const accessKey = options.getByLabel("Scanner access key");
+    await page.locator("#url").press("Enter");
+    const accessKey = page.getByLabel("Scanner access key");
+    if (await page.getByRole("button", { name: "Start 1 visit", exact: true }).isEnabled()) fail("missing access key enabled a scan");
     if (!(await accessKey.isVisible()) || (await accessKey.getAttribute("type")) !== "password") {
       fail("an authenticated scanner did not expose a masked access key field");
     }
     await assertNoHorizontalOverflow(page, "gated scanner with partial comparison support at 320px");
-    if ((await submitState(page)).text !== "Scan") fail("the Single fallback does not offer the usual Scan");
+    if ((await submitState(page)).text !== "Plan visit") fail("the Single fallback does not offer review");
     await nothingSent(page, lacking.sent, "a mode link the scanner cannot run");
 
     // An unknown mode refuses the whole link, URL included, and is scrubbed.
@@ -3066,8 +3095,8 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
     await assertScanNotice(page, { comparison: true, known: true });
     await expectText(difference, "a live rescan remains a standalone share report until a later corpus publication includes it");
     const arrival = await submitState(page);
-    if (arrival.text !== "Compare" || !arrival.primary || arrival.disabled) {
-      fail(`a corpus site's mode link lost the arrival's usual Compare: ${JSON.stringify(arrival)}`);
+    if (arrival.text !== "Plan visit" || !arrival.primary || arrival.disabled) {
+      fail(`a corpus site's mode link lost the plan action: ${JSON.stringify(arrival)}`);
     }
     await nothingSent(page, corpus.sent, "a corpus site's mode link");
     pass("a corpus site's mode link keeps the known-site note, history clause included, and adds no second line");
@@ -3076,15 +3105,57 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
   }
 }
 
+// Construct synthetic live receipts from a copy. Never change a published file
+// or reuse an archive's id, acquisition method or date as the live contract.
+function smokeReceipt(template, body) {
+  if (!/^[0-9a-f]{32}$/.test(body.requestId) || body.activeInputProbe !== false ||
+      body.comparisons.some(axis => !["gpc", "shields-standard"].includes(axis))) {
+    fail("unexpected live visit plan");
+  }
+  const report = structuredClone(template);
+  const now = Date.now();
+  report.scannedAt = new Date(now).toISOString();
+  const reportId = report.scannedAt.slice(0, 10).replaceAll("-", "") + "-" + randomBytes(16).toString("hex");
+  report.reportId = reportId;
+  report.targetUrl = body.url;
+  report.provenance.acquisition = "live-api";
+  report.provenance.scannerVersion = SCANNER_V3_VERSION;
+  report.comparisonArms = body.comparisons.map(axis =>
+    report.comparisonArms.find(arm => arm.armId === (axis === "gpc" ? "gpc-enabled" : axis)));
+  report.comparisons = report.comparisons.filter(delta => body.comparisons.includes(delta.axis));
+  for (const arm of [report.leadArm, ...report.comparisonArms]) {
+    if (!arm || arm.keystrokes.fieldsTyped || arm.keystrokes.leaks.length || arm.consent.interaction.clicked) {
+      fail("live smoke needs the untouched, observation-only example fixture");
+    }
+    arm.conditions.activeInputProbe = false;
+    arm.probes.keystrokes = { status: "skipped", reason: "probe-disabled" };
+    const phase = arm.phases.find(entry => entry.name === "active-input");
+    if (phase) Object.assign(phase, { status: "skipped", reason: "probe-disabled" });
+  }
+  report.leadArm.conditions.gpcEnabled = body.gpcEnabled ?? false;
+  report.leadArm.gpcPageReadback = report.leadArm.conditions.gpcEnabled;
+  if (report.leadArm.conditions.gpcEnabled) {
+    for (const request of report.leadArm.network) request.requestHeaders.secGpc = "1";
+  }
+  const apiPath = `/api/v3/reports/${reportId}`;
+  return {
+    ok: true, backend: "cloudflare-default", requestId: body.requestId,
+    issuedAt: report.scannedAt, expiresAt: new Date(now + 7 * 86_400_000).toISOString(), visibility: "unlisted",
+    reportDigest: createHash("sha256").update(canonicalJsonV3(report)).digest("hex"),
+    reportId, sharePath: `/v3/reports/${reportId}`, apiPath, pdfPath: apiPath + "/pdf", report
+  };
+}
+
 async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
   const v3Manifest = JSON.parse(await readFile(path.join(rootDir, "public", "v3", "manifest.json"), "utf8"));
-  const fixtureId = v3Manifest.reports[0]?.reportId;
+  const fixtureId = v3Manifest.reports.find(row => row.canonicalDomain === "example.com")?.reportId;
   if (!fixtureId) fail("no committed v3 seed report available for homepage live-scan smoke");
   const fixtureReport = JSON.parse(
     await readFile(path.join(rootDir, "public", "v3", "reports", `${fixtureId}.json`), "utf8")
   );
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const sentBodies = [];
+  let latestReceipt;
   const cancelledUrl = "https://cancel.example/";
   const holdScan = Promise.withResolvers();
   await context.route(`${liveScanApiBase}/**`, async (route) => {
@@ -3128,19 +3199,12 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
           })
         });
       }
+      latestReceipt = smokeReceipt(fixtureReport, body);
       return route.fulfill({
         status: 200,
         contentType: "application/json",
         headers: cors,
-        body: JSON.stringify({
-          ok: true,
-          backend: "local",
-          reportId: fixtureReport.reportId,
-          sharePath: `/v3/reports/${fixtureReport.reportId}`,
-          apiPath: `/api/v3/reports/${fixtureReport.reportId}`,
-          pdfPath: `/api/v3/reports/${fixtureReport.reportId}/pdf`,
-          report: fixtureReport
-        })
+        body: JSON.stringify(latestReceipt)
       });
     }
     return route.abort();
@@ -3152,14 +3216,30 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     await page.locator(".run-mode-checking").waitFor({ state: "detached" });
 
     // Single scan -> POST /api/v3/scan -> embedded ReportViewV3 + permalink + copy link
+    const review = async (count, before) => {
+      await page.getByRole("button", { name: /^Plan (a new )?visit$/ }).click();
+      await page.locator("#visit-heading:focus").waitFor({ timeout: 10_000 });
+      const panel = page.getByRole("region", { name: "Review your visit" });
+      await expectText(panel, "Anyone with the link can read the unlisted report.");
+      await expectText(panel, "Typing is off.");
+      await expectText(panel, "repeat");
+      if (sentBodies.length !== before || (await panel.innerText()).includes("smoke-secret")) {
+        fail("review exposed private text or submitted a scan");
+      }
+      const start = panel.getByRole("button", { name: count === 1 ? "Start 1 visit" : "Start 2 visits", exact: true });
+      await start.waitFor({ state: "visible", timeout: 10_000 });
+      return start;
+    };
     await page.locator("#url").fill("https://example.com/?token=smoke-secret#frag");
-    await page.locator('.scan-panel button[type="submit"]').click();
+    const first = await review(1, 0);
+    await expectText(page.getByRole("region", { name: "Review your visit" }), "query and fragment were removed");
+    await first.click();
     await page.locator('[data-report-v3="true"]').waitFor({ timeout: 30_000 });
     if (sentBodies.length !== 1 || sentBodies[0].url !== "https://example.com/" || sentBodies[0].comparisons.length !== 0) {
       fail(`homepage single v3 scan sent unexpected body: ${JSON.stringify(sentBodies[0])}`);
     }
     const permalinkHref = await page.getByRole("link", { name: "Open permalink" }).getAttribute("href");
-    if (permalinkHref !== `${liveScanApiBase}/v3/reports/${fixtureReport.reportId}`) {
+    if (permalinkHref !== `${liveScanApiBase}/v3/reports/${latestReceipt.reportId}`) {
       fail(`homepage v3 permalink resolved to ${permalinkHref}`);
     }
     await page.evaluate(() => {
@@ -3171,7 +3251,7 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     });
     await page.getByRole("button", { name: /share link/i }).click();
     const copied = await page.evaluate(() => window.__copiedShareLink);
-    if (copied !== `${liveScanApiBase}/v3/reports/${fixtureReport.reportId}`) {
+    if (copied !== `${liveScanApiBase}/v3/reports/${latestReceipt.reportId}`) {
       fail(`homepage v3 share copy button wrote ${copied}`);
     }
     await assertNoSeriousAxeViolations(page, "homepage embedded v3 report");
@@ -3182,7 +3262,7 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
 
     // GPC comparison forces baseline gpcEnabled=false + comparisons=["gpc"]
     await page.getByRole("button", { name: "GPC diff", exact: true }).click();
-    await page.locator('.scan-panel button[type="submit"]').click();
+    await (await review(2, 1)).click();
     await page.locator('[data-report-v3="true"]').waitFor({ timeout: 30_000 });
     if (sentBodies.length !== 2 || sentBodies[1].gpcEnabled !== false || sentBodies[1].comparisons[0] !== "gpc") {
       fail(`homepage GPC v3 scan sent unexpected body: ${JSON.stringify(sentBodies[1])}`);
@@ -3192,9 +3272,10 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     // The progress title belongs to the request, not the current form state.
     await page.locator("#url").fill(cancelledUrl);
     await page.getByRole("button", { name: "GPC diff", exact: true }).click();
+    const third = await review(2, 2);
     const [pending] = await Promise.all([
       page.waitForRequest((request) => request.method() === "POST" && request.url() === `${liveScanApiBase}/api/v3/scan`),
-      page.locator('.scan-panel button[type="submit"]').click()
+      third.click()
     ]);
     const body = pending.postDataJSON();
     if (body.url !== cancelledUrl || body.comparisons.length !== 1 || body.comparisons[0] !== "gpc") {
@@ -3220,7 +3301,7 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     // Private-target failure renders friendly cause text in .error-banner
     await page.locator("#url").fill("http://127.0.0.1:3000/");
     await page.getByRole("button", { name: "Single", exact: true }).click();
-    await page.locator('.scan-panel button[type="submit"]').click();
+    await (await review(1, 3)).click();
     await page.locator(".error-banner").waitFor({ state: "visible", timeout: 10_000 });
     await expectText(page.locator(".error-banner"), "The scanner only visits public web pages");
 
@@ -3462,7 +3543,7 @@ async function assertExact32MibV3RoundtripFlow(browser, baseUrl) {
 
 async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
   const v3Manifest = JSON.parse(await readFile(path.join(rootDir, "public", "v3", "manifest.json"), "utf8"));
-  const fixtureId = v3Manifest.reports[0]?.reportId;
+  const fixtureId = v3Manifest.reports.find(row => row.canonicalDomain === "example.com")?.reportId;
   if (!fixtureId) fail("no committed v3 seed report available for mounted CorpusExplorerV3 race smoke");
   const fixtureReport = JSON.parse(
     await readFile(path.join(rootDir, "public", "v3", "reports", `${fixtureId}.json`), "utf8")
@@ -3536,14 +3617,7 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
         status: 200,
         contentType: "application/json",
         headers: cors,
-        body: JSON.stringify({
-          ok: true,
-          reportId: fixtureReport.reportId,
-          sharePath: `/v3/reports/${fixtureReport.reportId}`,
-          apiPath: `/api/v3/reports/${fixtureReport.reportId}`,
-          pdfPath: `/api/v3/reports/${fixtureReport.reportId}/pdf`,
-          report: fixtureReport
-        })
+        body: JSON.stringify(smokeReceipt(fixtureReport, request.postDataJSON()))
       });
     }
     return route.abort();
@@ -3552,7 +3626,7 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
   try {
     const page = await context.newPage();
     await page.goto(`${baseUrl}/v3/explorer/`, { waitUntil: "networkidle" });
-    await page.getByRole("button", { name: "Run v3 Scan", exact: true }).waitFor({ state: "visible", timeout: 15_000 });
+    await page.getByRole("button", { name: "Plan visit", exact: true }).waitFor({ state: "visible", timeout: 15_000 });
 
     // 1. Load Filter A (`alpha`) and assert 1 matching site (`alpha-only.example`).
     const searchInput = page.getByLabel("Search domain");
@@ -3565,7 +3639,8 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
 
     // 2. Start a scan while Filter A is active (`POST /api/v3/scan` stays held open).
     await page.getByLabel("Website URL").fill("https://scanned-race.example/");
-    await page.getByRole("button", { name: "Run v3 Scan", exact: true }).click();
+    await page.getByRole("button", { name: "Plan visit", exact: true }).click();
+    await page.getByRole("button", { name: "Start 3 visits", exact: true }).click();
     await scanStarted;
 
     // 3. Switch to Filter B (`beta`) while the scan is in flight and wait for B's 2 rows to load.

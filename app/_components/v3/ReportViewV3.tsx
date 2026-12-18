@@ -148,7 +148,9 @@ export function ReportViewV3({
 
   // Request table filters
   const [reqQuery, setReqQuery] = useState("");
-  const [reqOnly3p, setReqOnly3p] = useState(true);
+  // An explicit filter can legitimately yield no matches. An untouched
+  // filter must not hide every recorded row of a first-party-only visit.
+  const [thirdPartyChoice, setReqOnly3p] = useState<boolean | null>(null);
   const [reqOnlyShields, setReqOnlyShields] = useState(false);
   const [reqPhase, setReqPhase] = useState<ScanPhaseName | "all">("all");
   const [reqInitiatorFilter, setReqInitiatorFilter] = useState<string>("");
@@ -248,6 +250,8 @@ export function ReportViewV3({
       hasThirdPartyRedirect: extractThirdPartyRedirectHopsV3(req, site).length > 0
     }));
   }, [activeArm.network, siteDomain]);
+  const hasOtherParties = requestRows.some(row => row.req.thirdParty || row.hasThirdPartyRedirect);
+  const reqOnly3p = thirdPartyChoice ?? hasOtherParties;
   const filteredRequests = useMemo(() => {
     const q = reqQuery.trim().toLowerCase();
     // Start with the exact rows counted on the card, then apply the table filters.
@@ -407,7 +411,11 @@ export function ReportViewV3({
               </details>
             )}
             <div className={reportStyles.jumps}>
-              {allArms.length > 1 && <a className={styles.link} href="#v3-visits">Compare visits</a>}
+              {allArms.length > 1 && (
+                <a className={styles.link} href="#v3-visits">
+                  {comparison.available > 0 ? "Compare visits" : "Why comparisons were withheld"}
+                </a>
+              )}
               <a className={styles.link} href={`#v3-tab-${activeTab}`}>Explore the evidence</a>
               {publishedFiles && (
                 <>
@@ -417,13 +425,16 @@ export function ReportViewV3({
               )}
             </div>
             <p className={styles.subtitle}>
-              <span className={styles.mono}>{redactUrlV3(activeArm.finalUrl)}</span> · Scanned{" "}
+              Measured page <span className={styles.mono} dir="ltr">{redactUrlV3(activeArm.finalUrl)}</span> · Scanned{" "}
               {formatUtcTimestamp(report.scannedAt)} · HTTP {activeArm.httpStatus ?? "n/a"} (
-              {formatLoadOutcomeV3(activeArm.loadOutcome)})
+              {formatLoadOutcomeV3(activeArm.loadOutcome)}) · {report.provenance.scannerVersion}
             </p>
+            {report.provenance.pageIdentityReduced && (
+              <p className={styles.subtitle}>The stored address omits parts of the visited URL. It may represent more than one page.</p>
+            )}
             {!localOnly && typeof expiresAt === "string" && Number.isFinite(Date.parse(expiresAt)) && (
               <p className={styles.subtitle}>
-                Share link expires <time dateTime={expiresAt}>{formatUtcTimestamp(expiresAt)}</time>.
+                Share link expires <time dateTime={expiresAt}>{formatUtcTimestamp(expiresAt)}</time>. Saved copies can outlast this link.
               </p>
             )}
             {isOriginalDownloadFallback ? (
@@ -924,7 +935,7 @@ export function ReportViewV3({
                 : "No matching rules appear in the recorded requests."}
             </div>
           ) : (
-            <div className={styles.tableWrap}>
+            <div className={styles.tableWrap} role="region" aria-label="Blocking rule matches" tabIndex={0}>
               <table className={`${styles.table} ${reportStyles.ruleTable}`}>
                 <thead>
                   <tr>
@@ -1079,6 +1090,11 @@ export function ReportViewV3({
                 </label>
               </div>
             </div>
+            {requestRows.length > 0 && !hasOtherParties && !reqOnly3p && (
+              <p className={styles.subtitle}>
+                No third-party requests or redirects appear in the recorded rows. First-party requests are shown.
+              </p>
+            )}
             {filtersApplied && activeArm.network.length > 0 && (
               <div className={styles.actionsRow}>
                 <span>{filteredRequests.length} of {activeArm.network.length} recorded rows match the filters.</span>
@@ -1095,7 +1111,7 @@ export function ReportViewV3({
                 </button>
               </div>
             )}
-            <div className={styles.tableWrap}>
+            <div className={styles.tableWrap} role="region" aria-label="Request log" tabIndex={0}>
               <table className={styles.table}>
                 <thead>
                   <tr>
@@ -1216,7 +1232,7 @@ export function ReportViewV3({
         )}
 
         {activeTab === "beacons" && (
-          <div className={styles.tableWrap}>
+          <div className={styles.tableWrap} role="region" aria-label="Analytics requests" tabIndex={0}>
             <p className={reportStyles.evidenceIntro}>
               Beacons are requests that report events such as page views or scrolling to analytics and advertising services.
             </p>
@@ -1291,7 +1307,7 @@ export function ReportViewV3({
 
         {activeTab === "cookies" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-            <div className={styles.tableWrap}>
+            <div className={styles.tableWrap} role="region" aria-label="Recorded cookies" tabIndex={0}>
               <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Cookies ({cookiesCount})</h3>
               {activeArm.cookies.some((cookie) => cookie.setVia === "js") && (
                 <p className={reportStyles.evidenceIntro}>
@@ -1332,7 +1348,7 @@ export function ReportViewV3({
               </table>
             </div>
 
-            <div className={styles.tableWrap}>
+            <div className={styles.tableWrap} role="region" aria-label="Storage keys and stores" tabIndex={0}>
               <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
                 Browser storage ({storageCount})
               </h3>
@@ -1363,7 +1379,7 @@ export function ReportViewV3({
             </div>
 
             {activeArm.websockets.length > 0 && (
-              <div className={styles.tableWrap}>
+              <div className={styles.tableWrap} role="region" aria-label="WebSocket connections" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
                   WebSocket connections
                 </h3>
@@ -1403,7 +1419,7 @@ export function ReportViewV3({
             )}
 
             {activeArm.serviceWorkers.length > 0 && (
-              <div className={styles.tableWrap}>
+              <div className={styles.tableWrap} role="region" aria-label="Service workers" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>
                   Service workers
                 </h3>
@@ -1517,7 +1533,7 @@ export function ReportViewV3({
             </div>
 
             {activeCnameCloaks.length > 0 && (
-              <div className={styles.tableWrap}>
+              <div className={styles.tableWrap} role="region" aria-label="First-party CNAME delegations" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>First-Party CNAME Delegation to Tracking Services</h3>
                 <table className={styles.table}>
                   <thead>
@@ -1545,7 +1561,7 @@ export function ReportViewV3({
             )}
 
             {activeArm.fingerprinting.length > 0 && (
-              <div className={styles.tableWrap}>
+              <div className={styles.tableWrap} role="region" aria-label="Fingerprinting and replay signals" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Fingerprinting &amp; DOM Replay Signals</h3>
                 <table className={styles.table}>
                   <thead>
