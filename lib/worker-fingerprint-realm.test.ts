@@ -1861,12 +1861,15 @@ test("real Chromium: a worker whose emissions queue behind a backlog at the free
   // emissions, below the realm's emission cap.
   const floodSource =
     "(async () => { const context = new OffscreenCanvas(1, 1).getContext('2d'); " +
-    "for (let index = 0; index < 45000; index += 1) { context.measureText('flood'); await null; } })();";
+    "context.measureText('flood'); postMessage('started'); await null; " +
+    "for (let index = 1; index < 45000; index += 1) { context.measureText('flood'); await null; } })();";
   const { origin, done } = await startWorkerFixture(t, {
     page: `<!doctype html><title>emission backlog</title><script>
-      new Worker("/flood.js");
+      const first = new Worker("/flood.js");
+      first.onmessage = () => fetch("/done/first");
       new Worker("/fingerprint.js");
-      new Worker("/flood.js");
+      const last = new Worker("/flood.js");
+      last.onmessage = () => fetch("/done/last");
     </script>`,
     scripts: {
       "/flood.js": floodSource,
@@ -1875,7 +1878,12 @@ test("real Chromium: a worker whose emissions queue behind a backlog at the free
   });
   const harness = await openPausedWorkerHarness(t);
   await harness.page.goto(`${origin}/`, { timeout: 10_000 });
-  await waitFor(() => done.length >= 1, 15_000);
+  // A busy browser can still hold a flood worker when the fingerprint is
+  // done. Such a worker ran nothing and is correctly excluded at the freeze.
+  // Require the first measurement in each worker before testing the backlog.
+  const allStarted = () => ["first", "fingerprint", "last"].every(name => done.includes(name));
+  await waitFor(allStarted, 15_000);
+  assert.ok(allStarted(), `missing worker activity before the freeze, received ${JSON.stringify(done)}`);
   await new Promise((resolve) => setTimeout(resolve, 100));
 
   const readout = await readWorkerRealms(harness, 500);
