@@ -1,4 +1,4 @@
-import { parseStrictJson } from "../strict-json";
+import { parseStrictJson, StrictJsonError } from "../strict-json";
 import { normalizeHttpUrlInput } from "../url-normalization";
 import { distinctV3ComparisonAxes, isV3ComparisonAxis, tooManyV3ComparisonsMessage, v3MaxComparisons } from "./comparison-limits";
 
@@ -21,15 +21,18 @@ export function parseHostedScanPlan(body: string, operator: boolean) {
   let input: unknown;
   try {
     input = parseStrictJson(body);
-  } catch {
-    return rejected("Request body must be valid JSON with unique field names.");
+  } catch (error) {
+    if (error instanceof StrictJsonError && error.reason === "duplicate-key") {
+      return rejected("Request body must use unique field names.");
+    }
+    return rejected("Request body must be valid JSON.");
   }
   if (!input || typeof input !== "object" || Array.isArray(input)) return rejected("Expected a scan request object.");
   const raw = input as Record<string, unknown>;
   if (Object.keys(raw).some(key => !options.has(key))) return rejected("Unrecognized scan option.");
-  if (typeof raw.url !== "string" || !normalizeHttpUrlInput(raw.url).ok) {
-    return rejected("A valid http(s) URL is required.", 400, "invalid-url");
-  }
+  if (typeof raw.url !== "string") return rejected("A valid http(s) URL is required.", 400, "invalid-url");
+  const address = normalizeHttpUrlInput(raw.url);
+  if (!address.ok) return rejected(address.message, 400, "invalid-url");
   for (const key of ["gpcEnabled", "scrollCheck", "activeInputProbe", "policyCheck"]) {
     if (key in raw && typeof raw[key] !== "boolean") return rejected(`${key} must be a boolean.`);
   }

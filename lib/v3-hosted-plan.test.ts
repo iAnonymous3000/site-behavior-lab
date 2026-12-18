@@ -21,6 +21,17 @@ test("hosted plans preserve explicit switches, default to observation and never 
   assert.deepEqual(explicit.request, { ...implicit.request, activeInputProbe: true, gpcEnabled: true, scrollCheck: false, policyCheck: false });
 });
 
+test("the admission gate preserves the public refusal reason without echoing submitted data", () => {
+  for (const [body, message, cause] of [
+    ["{", "Request body must be valid JSON.", "request-rejected"],
+    ['{"url":"first","u\\u0072l":"second"}', "Request body must use unique field names.", "request-rejected"],
+    [JSON.stringify({ url: "file:///example" }), "Only HTTP and HTTPS URLs can be scanned.", "invalid-url"],
+    [JSON.stringify({ url: "https://user:secret@shop.example/" }), "Credentials in URLs are not supported.", "invalid-url"]
+  ] as const) {
+    assert.deepEqual(parseHostedScanPlan(body, false), { ok: false, message, cause, status: 400 });
+  }
+});
+
 test("malformed or interactive hosted plans stop before slots, setup, storage and dispatch", async () => {
   let setups = 0;
   const { POST } = loadTsxModule<{ POST(request: Request): Promise<Response> }>("app/api/v3/scan/route.ts", {
