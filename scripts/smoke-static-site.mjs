@@ -2877,6 +2877,11 @@ async function assertKnownSiteLeadsWithItsReport(browser, baseUrl, manifest, pub
     await assertNoSeriousAxeViolations(page, "known-site note in dark theme");
     pass("a known site leads with its newest report and a separate action reviews the scan");
 
+    // A stripped parameter can distinguish routes on the same path.
+    await field.fill(newest.requestedUrl + "?view=private-smoke-value");
+    await expectText(note, "Same site, different or unconfirmed page");
+    if ((await note.innerText()).includes("private-smoke-value")) fail("a lookup repeated the private parameter");
+
     // A deep path names the report's page, never the typed one, and typing on
     // within that path changes nothing the status region reports.
     await field.fill(`${newest.requestedUrl.replace(/\/+$/, "")}/gap-eight-deep-path`);

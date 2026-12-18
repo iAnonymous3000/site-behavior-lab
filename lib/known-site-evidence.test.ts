@@ -4,20 +4,13 @@ import path from "node:path";
 import { test } from "node:test";
 import type { HomepageKnownSite } from "./homepage-discovery";
 import {
-  connectedEarlierResult,
-  connectedInspection,
-  connectedScrollCheck,
-  inspectionFormSentences,
   isScanAgainArrival,
   knownEvidenceDifference,
   knownEvidenceReport,
-  knownEvidenceTarget,
+  matchesSavedPage,
   leadsWithExistingReport,
   matchingKnownSite,
-  scanShareNotice,
-  scanSubmitLabel,
-  SCROLL_CHECK_KNOWN_EVIDENCE_DIFFERENCE,
-  scrollCheckFormSentences
+  scanShareNotice
 } from "./known-site-evidence";
 import { LIVE_RESCAN_HISTORY_CLAUSE } from "./live-rescan-copy";
 import { RUN_MODE_LABELS, type RunMode } from "./run-mode-copy";
@@ -111,21 +104,6 @@ test("the share retention is the scanner's own, and with no usable value no numb
   assert.doesNotMatch(none, /\d/);
 });
 
-test("while a check after scrolling's arrival holds, the difference line says the check saves nothing", () => {
-  assert.equal(
-    SCROLL_CHECK_KNOWN_EVIDENCE_DIFFERENCE,
-    "A check after scrolling runs one visit and saves nothing, so it makes no share report and is never added to this site's history."
-  );
-  const line = knownEvidenceDifference({ comparison: false, checking: true });
-  assert.equal(line, SCROLL_CHECK_KNOWN_EVIDENCE_DIFFERENCE);
-  assert.doesNotMatch(line, /separate share|kept for|standalone|rescan/);
-  assert.ok(line.split(/\s+/).length <= 30, "at most 30 words");
-  assert.equal(
-    knownEvidenceDifference({ comparison: false, checking: false }),
-    knownEvidenceDifference({ comparison: false })
-  );
-});
-
 test("every check explains permission, link access and expiry without promising deletion", () => {
   for (const maxAgeDays of [1, 3, 7, null]) {
     const notice = scanShareNotice(maxAgeDays);
@@ -150,14 +128,6 @@ test("the known-site note adds visit count and site history without a second exp
   }
 });
 
-test("the one submit button reads Check now or Compare now only while the report leads", () => {
-  for (const mode of RUN_MODES) {
-    const comparison = mode !== "single";
-    assert.equal(scanSubmitLabel({ comparison, leadsWithReport: true }), comparison ? "Compare now" : "Check now", mode);
-    assert.equal(scanSubmitLabel({ comparison, leadsWithReport: false }), comparison ? "Compare" : "Scan", mode);
-  }
-});
-
 test("an arrival from the site's own Scan again link keeps the usual button until the field changes", () => {
   const prefilled = "https://www.webmd.com/";
   assert.equal(isScanAgainArrival(prefilled, prefilled), true);
@@ -173,164 +143,27 @@ test("an arrival from the site's own Scan again link keeps the usual button unti
   assert.equal(leads(false, true, true), false);
 });
 
-test("a follow-up's earlier result stays connected only while the field and the comparison are the link's", () => {
-  const prefilledUrl = "https://www.webmd.com/";
-  const earlier = "20261022-0123456789abcdef0123456789abcdef";
-  const none = { gpc: false, shields: false, consent: false };
-  const connected = (overrides: Partial<Parameters<typeof connectedEarlierResult>[0]> = {}) =>
-    connectedEarlierResult({
-      prefilledUrl,
-      prefilledMode: "shields",
-      prefilledFrom: earlier,
-      fieldValue: prefilledUrl,
-      requested: { ...none, shields: true },
-      ...overrides
-    });
-  // The arrival as the link set it: the address, and its comparison alone.
-  assert.equal(connected(), earlier);
-  for (const mode of ["gpc", "shields", "consent"] as const) {
-    assert.equal(connected({ prefilledMode: mode, requested: { ...none, [mode]: true } }), earlier, mode);
+test("a local site match cannot establish the same page when an address was reduced", () => {
+  const saved = "https://www.webmd.com/";
+  for (const typed of [saved, "www.webmd.com", "https://WWW.WEBMD.COM:443/"]) {
+    assert.equal(matchesSavedPage(typed, saved), true);
   }
-  // Any edit to the address ends it, however small.
-  for (const fieldValue of ["https://www.webmd.com/x", "https://www.webmd.com", "https://webmd.com/", ` ${prefilledUrl}`, `${prefilledUrl} `, ""]) {
-    assert.equal(connected({ fieldValue }), null, JSON.stringify(fieldValue));
+  for (const typed of ["blog.webmd.com", "webmd.com", saved + "guide", saved + "?mode=private",
+    saved + "#section", "http://www.webmd.com/", "https://www.webmd.com:8443/", "https://name@www.webmd.com/"]) {
+    assert.equal(matchesSavedPage(typed, saved), false, typed);
   }
-  // So does any change of mode: Single (also what shows while health is
-  // pending, or after the Single fallback), another comparison, or two,
-  // whichever of them is listed first.
-  for (const requested of [
-    none,
-    { ...none, gpc: true },
-    { ...none, consent: true },
-    { ...none, shields: true, gpc: true },
-    { ...none, shields: true, consent: true }
-  ]) {
-    assert.equal(connected({ requested }), null, JSON.stringify(requested));
+  for (const part of ["%7Bseg%7D", "{seg}", "[redacted]", "%5Btruncated%5D"]) {
+    assert.equal(matchesSavedPage(saved + part, saved + part), false);
   }
-  // The rule is derived, as the arrival's is: putting the address and the
-  // comparison back as the link set them restores it, since the scan would
-  // again be the very comparison the link opened.
-  assert.equal(connected({ fieldValue: prefilledUrl, requested: { ...none, shields: true } }), earlier);
-  // A link that named no earlier result, and typing, connect nothing.
-  assert.equal(connected({ prefilledFrom: null }), null);
-  assert.equal(connected({ prefilledUrl: null, prefilledMode: null, prefilledFrom: null }), null);
-  assert.equal(connected({ prefilledUrl: null }), null);
+  assert.equal(matchesSavedPage(saved, null), false);
 });
 
-test("an inspection link's arrival holds only while the field is the link's page and Single is selected", () => {
-  const prefilledUrl = "https://www.webmd.com/";
-  const address = "https://pixel.example.net/{seg}";
-  const earlier = "20261022-0123456789abcdef0123456789abcdef";
-  const connected = (overrides: Partial<Parameters<typeof connectedInspection>[0]> = {}) =>
-    connectedInspection({
-      prefilledUrl,
-      prefilledInspect: address,
-      prefilledFrom: earlier,
-      fieldValue: prefilledUrl,
-      comparison: false,
-      ...overrides
-    });
-  assert.deepEqual(connected(), { address, from: earlier });
-  assert.deepEqual(connected({ prefilledFrom: null }), { address, from: null }, "a link without a share still inspects");
-  // Any edit to the address ends it, and so does any comparison.
-  for (const fieldValue of ["https://www.webmd.com/x", "https://webmd.com/", ` ${prefilledUrl}`, ""]) {
-    assert.equal(connected({ fieldValue }), null, JSON.stringify(fieldValue));
+test("the closest known host wins independently of corpus order", () => {
+  const host = site({ domain: "shop.webmd.com" });
+  for (const sites of [[site(), host], [host, site()]]) {
+    assert.equal(matchingKnownSite("shop.webmd.com", sites), host);
+    assert.equal(matchingKnownSite("a.shop.webmd.com", sites), host);
   }
-  assert.equal(connected({ comparison: true }), null);
-  // Putting both back restores it; a link that asked for none, and typing, inspect nothing.
-  assert.deepEqual(connected({ fieldValue: prefilledUrl, comparison: false }), { address, from: earlier });
-  assert.equal(connected({ prefilledInspect: null }), null);
-  assert.equal(connected({ prefilledUrl: null }), null);
-});
-
-test("a check link's arrival holds only while the field is the link's page and Single is selected", () => {
-  const prefilledUrl = "https://www.webmd.com/";
-  const earlier = "20261022-0123456789abcdef0123456789abcdef";
-  const connected = (overrides: Partial<Parameters<typeof connectedScrollCheck>[0]> = {}) =>
-    connectedScrollCheck({
-      prefilledUrl,
-      prefilledCheck: true,
-      prefilledFrom: earlier,
-      fieldValue: prefilledUrl,
-      comparison: false,
-      ...overrides
-    });
-  assert.deepEqual(connected(), { from: earlier });
-  assert.deepEqual(connected({ prefilledFrom: null }), { from: null }, "a link without a share still checks");
-  // Any edit to the address ends it, and so does any comparison.
-  for (const fieldValue of ["https://www.webmd.com/x", "https://webmd.com/", ` ${prefilledUrl}`, ""]) {
-    assert.equal(connected({ fieldValue }), null, JSON.stringify(fieldValue));
-  }
-  assert.equal(connected({ comparison: true }), null);
-  // Putting both back restores it; a link that asked for none, and typing, check nothing.
-  assert.deepEqual(connected({ fieldValue: prefilledUrl, comparison: false }), { from: earlier });
-  assert.equal(connected({ prefilledCheck: false }), null);
-  assert.equal(connected({ prefilledUrl: null }), null);
-});
-
-test("the form names the check in the approved words, and its button reads Check", () => {
-  const line = scrollCheckFormSentences("https://www.webmd.com/");
-  assert.equal(
-    line,
-    "Checking after scrolling. A new visit to https://www.webmd.com/ runs as a single scan, lets the page settle, watches it for 10 seconds without input, then scrolls down up to 8 screens. What it finds shows here only and is not saved. It takes about a minute."
-  );
-  const dashes = new RegExp(`[${String.fromCharCode(0x2013)}${String.fromCharCode(0x2014)}]`);
-  for (const sentence of line.split(/(?<=\.)\s+/)) {
-    assert.ok(sentence.split(/\s+/).length <= 30, sentence);
-    assert.equal(dashes.test(sentence), false, sentence);
-  }
-  // The page reads as a report shows it: no query value, no fragment.
-  assert.doesNotMatch(scrollCheckFormSentences("https://www.webmd.com/?utm=secret#top"), /secret|#top/);
-  for (const leadsWithReport of [false, true]) {
-    assert.equal(scanSubmitLabel({ comparison: false, leadsWithReport, checking: true }), "Check");
-  }
-  // An inspection names its own button; the arrivals never hold together.
-  assert.equal(scanSubmitLabel({ comparison: false, leadsWithReport: false, inspecting: true, checking: true }), "Inspect");
-  assert.equal(scanSubmitLabel({ comparison: false, leadsWithReport: false, checking: false }), "Scan");
-});
-
-test("the form names the inspection in the approved words, and its button reads Inspect", () => {
-  const sentences = inspectionFormSentences({ address: "https://pixel.example.net/{seg}", page: "https://www.webmd.com/" });
-  assert.equal(sentences.inspecting, "Inspecting https://pixel.example.net/….");
-  assert.equal(
-    sentences.visit,
-    "A new visit to https://www.webmd.com/ will record which scripts were running when each request to this address was made. The details show here only and are not saved."
-  );
-  const dashes = new RegExp(`[${String.fromCharCode(0x2013)}${String.fromCharCode(0x2014)}]`);
-  for (const sentence of `${sentences.inspecting} ${sentences.visit}`.split(/(?<=\.)\s+/)) {
-    assert.ok(sentence.split(/\s+/).length <= 30, sentence);
-    assert.equal(dashes.test(sentence), false, sentence);
-  }
-  // A generalized host label reads as the report shows it.
-  assert.equal(
-    inspectionFormSentences({ address: "https://{label}.example.net/api", page: "https://www.webmd.com/" }).inspecting,
-    "Inspecting https://*.example.net/api."
-  );
-  for (const leadsWithReport of [false, true]) {
-    assert.equal(scanSubmitLabel({ comparison: false, leadsWithReport, inspecting: true }), "Inspect");
-  }
-  assert.equal(scanSubmitLabel({ comparison: false, leadsWithReport: false, inspecting: false }), "Scan");
-});
-
-test("the note says which page the evidence is for, never the typed one", () => {
-  const webmd = "https://www.webmd.com/";
-  const forWebmd = "This evidence is for https://www.webmd.com/.";
-  // A deep path, a subdomain and the bare domain all match webmd.com by host suffix.
-  assert.equal(knownEvidenceTarget("https://www.webmd.com/diet/obesity/default.htm", webmd), forWebmd);
-  assert.equal(knownEvidenceTarget("blog.webmd.com", webmd), forWebmd);
-  assert.equal(knownEvidenceTarget("webmd.com", webmd), forWebmd);
-  assert.doesNotMatch(knownEvidenceTarget("https://www.webmd.com/diet/obesity/default.htm", webmd) ?? "", /diet/);
-  // A report that requested a subdomain, or a path, names it.
-  assert.equal(knownEvidenceTarget("ycombinator.com", "https://news.ycombinator.com/"), "This evidence is for https://news.ycombinator.com/.");
-  assert.equal(knownEvidenceTarget("https://www.amnesty.org/en/latest", "https://www.amnesty.org/en"), "This evidence is for https://www.amnesty.org/en.");
-  // The same host and path need no line: case, a root dot, the scheme, a query and a fragment do not count.
-  for (const typed of ["https://www.webmd.com", "www.webmd.com/", "WWW.WebMD.com.", "http://www.webmd.com/", "https://www.webmd.com/?q=1#top"]) {
-    assert.equal(knownEvidenceTarget(typed, webmd), null, typed);
-  }
-  assert.equal(knownEvidenceTarget("news.ycombinator.com", "https://news.ycombinator.com/"), null);
-  // A privacy-reduced path can never be shown to match, so it names itself in reader form.
-  assert.equal(knownEvidenceTarget("www.canada.ca", "https://www.canada.ca/{seg}"), "This evidence is for https://www.canada.ca/….");
-  assert.equal(knownEvidenceTarget("https://www.canada.ca/{seg}", "https://www.canada.ca/{seg}"), "This evidence is for https://www.canada.ca/….");
 });
 
 test("a typed host matches its corpus site by suffix, as before", () => {

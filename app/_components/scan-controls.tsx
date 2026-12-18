@@ -35,6 +35,7 @@ import {
   isScanAgainArrival,
   knownEvidenceDifference,
   knownEvidenceReport,
+  matchesSavedPage,
   leadsWithExistingReport,
   matchingKnownSite
 } from "@/lib/known-site-evidence";
@@ -181,7 +182,7 @@ export function ScanControls({
   const reportLink = published && publishedReportLink(published.latestReportId, location);
   const knownHref = knownSite && (reportLink?.href ?? committedReportLocation(knownSite.latestReportId, clientReportRuntime()).pagePath);
   const savedPage = published?.finalUrl ?? (knownSite && "requestedUrl" in knownSite ? knownSite.requestedUrl : null);
-  const pageMatches = savedPage && normalized === savedPage && !/[{}]|%7b|%7d|\[redacted|\[truncated/i.test(savedPage);
+  const pageMatches = !reviewRemoved && matchesSavedPage(form.url, savedPage);
   const review = reviewUrl && reviewUrl === normalized ? buildV3ScanRequestPayload({
     ...selection, targetUrl: reviewUrl, turnstileRequired: false, turnstileToken: ""
   }) : null;

@@ -350,12 +350,12 @@ test("the scan form's known-site note reads no retention default and keeps its i
   const read = (...parts: string[]) => readFileSync(path.join(root, ...parts), "utf8");
   const importsOf = (source: string) =>
     [...source.matchAll(/^import\s+([\s\S]*?)\s+from\s+"([^"]+)";/gm)].map((match) => ({ clause: match[1], from: match[2] }));
-  // The copy module the homepage bundles: three small copy and text modules,
+  // The homepage imports two small copy modules,
   // and the known site only as a type.
   const copy = importsOf(read("lib", "known-site-evidence.ts"));
   assert.deepEqual(
     copy.map((entry) => entry.from).sort(),
-    ["./homepage-discovery", "./live-rescan-copy", "./run-mode-copy", "./text-format"]
+    ["./homepage-discovery", "./live-rescan-copy", "./run-mode-copy"]
   );
   assert.ok(
     /^type\s/.test(copy.find((entry) => entry.from === "./homepage-discovery")?.clause ?? ""),
