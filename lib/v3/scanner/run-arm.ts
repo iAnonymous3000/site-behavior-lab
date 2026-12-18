@@ -121,6 +121,7 @@ export type RunArmOptionsV3 = {
   passiveDwellMs?: number;
   scrollDwellMs?: number;
   inputDwellMs?: number;
+  typingScenario?: string;
   armDeadlineMs?: number;
   /** Absolute deadline enforced by the parent scan through signal. */
   scanDeadlineAtMs?: number;
@@ -639,7 +640,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     await runScrollPhaseV3(startPhase("scroll-interaction"), options.conditions.scrollCheck, scrollDwellMs, collector);
     assertNotAborted();
     const typedFrames = await runTypingPhaseV3(startPhase("active-input"), {
-      enabled: options.conditions.activeInputProbe, dwellMs: inputDwellMs,
+      enabled: options.conditions.activeInputProbe, dwellMs: inputDwellMs, scenario: options.typingScenario,
       collector, probes, keystrokes, sentinelsUsed
     });
     assertNotAborted();

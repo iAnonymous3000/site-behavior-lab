@@ -287,10 +287,10 @@ test("v3 scanner marks probes.keystrokes as skipped when a page has zero eligibl
   assert.deepEqual(validateScanReportV3(report), []);
   assert.equal(report.leadArm.keystrokes.fieldsTyped, 0);
   assert.equal(report.leadArm.probes.keystrokes.status, "skipped");
-  assert.equal(report.leadArm.probes.keystrokes.reason, "no-eligible-input-fields");
+  assert.equal(report.leadArm.probes.keystrokes.reason, "input-search-excluded");
   assert.ok(
     report.leadArm.phases.some(
-      (p) => p.name === "active-input" && p.status === "skipped" && p.reason === "no-eligible-input-fields"
+      (p) => p.name === "active-input" && p.status === "skipped" && p.reason === "input-search-excluded"
     )
   );
   assert.equal(report.leadArm.probes.policy.status, "skipped");
@@ -310,13 +310,13 @@ function monitorReport(targetUrl: string) {
   const template = makeSyntheticArmV3();
   const leadArm = makeSyntheticArmV3({
     finalUrl: targetUrl,
-    conditions: { ...template.conditions, gpcEnabled: true },
+    conditions: { ...template.conditions, gpcEnabled: true, activeInputProbe: false },
     network: [{
       ...template.network[0], url: targetUrl, domain, registrableDomain: canonicalDomain, requestHeaders: { secGpc: "1" }
     }],
     cookies: [],
     keystrokes: { ...template.keystrokes, fieldsTyped: 0, fieldTypes: [] },
-    probes: { ...template.probes, keystrokes: { status: "skipped", reason: "no-eligible-input-fields" } }
+    probes: { ...template.probes, keystrokes: { status: "skipped", reason: "probe-disabled" } }
   });
   return makeSyntheticReportV3({
     targetUrl, finalUrl: targetUrl, canonicalDomain, leadArm, scannedAt: new Date().toISOString()
@@ -349,6 +349,7 @@ async function syntheticMonitorFixture(t: TestContext) {
         if ((fault === "timeout" || fault === "wrong-build-timeout") && submitted.length === 1) report.leadArm.loadOutcome = "timeout";
         if (fault === "wrong-target") report.targetUrl = "https://unrelated.example/";
         if (fault === "no-evidence") report.leadArm.network = [];
+        if (fault === "active") report.leadArm.conditions.activeInputProbe = true;
         if (fault === "dishonest") report.leadArm.probes.keystrokes = { status: "complete" };
         const days = fault === "too-long" ? 8 : fault === "too-short" ? 6 : 7;
         const skew = fault === "fast-clock" ? 30_000 : fault === "far-future" ? 120_000 : 0;
@@ -472,7 +473,8 @@ test("production v3 synthetic smoke verifies fresh POST /api/v3/scan, persistenc
     assert.equal(result.code, 0, result.stderr);
   }
   for (const [fault, error] of [
-    ["dishonest", /marked probes\.keystrokes as complete despite 0 fields typed/],
+    ["dishonest", /requested target and visit settings/],
+    ["active", /requested target and visit settings/],
     ["wrong-target", /requested target/],
     ["no-evidence", /network evidence/],
     ["wrong-id", /report ID or paths/],

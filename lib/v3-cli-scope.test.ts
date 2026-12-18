@@ -116,7 +116,17 @@ test("missing or incomplete checks cannot silently pass all-visit gates", async 
   assert.ok(omitted.run.results.some(r => r.ruleId === "SBL-INCOMPLETE-SCAN" && r.properties?.armId === gpc.armId));
   gpc.probes.network = { status: "complete" };
   gpc.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
-  assert.equal((await scan(report, "--scope", "all", "--fail-on", "keystrokes")).code, 0);
+  gpc.keystrokes.fieldsTyped = 0;
+  gpc.keystrokes.fieldTypes = [];
+  const untested = await scan(report, "--scope", "all", "--fail-on", "keystrokes");
+  assert.equal(untested.code, 3);
+  assert.equal(untested.policy?.decisions[1].kind, "insufficient-evidence");
+  const optional = await scan(report, "--scope", "all", "--fail-on", "keystrokes-if-present");
+  assert.equal(optional.code, 0);
+  assert.deepEqual(optional.policy!.decisions[1], { armId: gpc.armId, rule: "keystrokes-if-present", kind: "pass" });
+  const named = await scan(report, "--typing-scenario", "signup");
+  assert.equal(named.code, 3);
+  assert.match(named.stderr, /requested typing scenario/);
   report.comparisonArms = [];
   const missing = await scan(report, "--scope", "all", "--fail-on", "keystrokes");
   assert.equal(missing.code, 3);

@@ -17,7 +17,7 @@ import { partyKey } from "../../domain-utils";
 import { multipartBoundary, parseMultipartFormData } from "../../multipart-form-data";
 import { parseStrictJson } from "../../strict-json";
 import { MAX_TRANSIENT_BODY_CHARS } from "../capture-limits";
-import type { KeystrokeLeakV3, KeystrokeMatchV3, KeystrokeTransportV3, ScanPhaseName } from "../schema";
+import type { InputDiscoveryLimitV3, KeystrokeLeakV3, KeystrokeMatchV3, KeystrokeTransportV3, ScanPhaseName } from "../schema";
 
 export const MAX_DECOMPRESSED_BODY_BYTES = 1024 * 1024;
 export const MAX_INSPECTED_CHARS = 128_000;
@@ -497,6 +497,8 @@ export function detectFrameKeystrokeLeaksV3(
 }
 
 export type InPageTypingResultV3 = {
+  limits?: InputDiscoveryLimitV3[];
+  searchExcluded?: number;
   fieldsTyped: number;
   fieldsAttempted: number;
   readbackFailedFields: number;
@@ -510,76 +512,90 @@ export type InPageTypingResultV3 = {
  * roots, dispatches realistic input/keyup/change events without submitting any
  * form, and returns counts + field types.
  */
-export function typeCanaryInDocument(args: { canary: string; maxFields: number }): InPageTypingResultV3 {
+export function typeCanaryInDocument(args: { canary: string; maxFields: number; scenario?: string }): InPageTypingResultV3 {
   // Exclude search boxes and autocomplete/location lookup widgets because typing
   // into them legitimately fires search-suggest/geocoding requests (not covert
   // pre-submit form exfiltration).
   const ALLOWED_TYPES = new Set(["text", "email", "tel", "url", ""]);
-  const SEARCH_WIDGET_RE = /\b(?:search|query|lookup|find|location|city|zip|postal|weather|forecast|auto[- ]?(?:complete|suggest)|type[- ]?ahead|sitesearch|gsc)\b/i;
-  const PERSONAL_FORM_RE = /\b(?:email|e-mail|name|first|last|phone|tel|newsletter|subscribe|sign[- ]?up|comment|message|contact|account|login|user)\b/i;
+  const SEARCH_WIDGET_RE = /\b(?:q|search|searchbox|query|lookup|find|location|city|zip|postal|weather|forecast|auto[- ]?(?:complete|suggest)|type[- ]?ahead|sitesearch|gsc|recherche|rechercher|buscar|suche|suchen|ricerca|zoeken|pesquisar)\b|検索|搜索|검색|بحث/iu;
+  const limits = new Set<InputDiscoveryLimitV3>();
+  const excluded = new Set<Element>();
   const found: { el: HTMLInputElement | HTMLTextAreaElement; inShadow: boolean; fieldType: string }[] = [];
   const visitedRoots = new Set<Document | ShadowRoot>();
 
   const isSearchOrAutocompleteField = (el: HTMLInputElement | HTMLTextAreaElement, rawType: string): boolean => {
-    if (rawType === "search") return true;
-    const role = (el.getAttribute("role") || "").toLowerCase();
-    if (role === "searchbox" || role === "combobox") return true;
-    const ariaAutocomplete = (el.getAttribute("aria-autocomplete") || "").toLowerCase();
-    if (ariaAutocomplete && ariaAutocomplete !== "none") return true;
-    if (el.closest("form[role='search'], [role='search'], search")) return true;
-    if (rawType === "text" || rawType === "" || rawType === "textarea") {
-      // Tokenize search_query and productSearchBox the same way for both
-      // checks. Browser autofill (e.g. autocomplete="email") is unrelated.
-      const attrs = [
-        el.getAttribute("name") || "",
-        el.getAttribute("id") || "",
-        el.getAttribute("placeholder") || "",
-        el.getAttribute("aria-label") || "",
-        el.getAttribute("title") || "",
-        el.className || ""
-      ].join(" ").replaceAll("_", " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
-      if (PERSONAL_FORM_RE.test(attrs)) return false;
-      if (SEARCH_WIDGET_RE.test(attrs)) return true;
-      const formAction = (el.form?.getAttribute("action") || "").toLowerCase();
-      if (/\/search(?:\b|_)|\bq=/.test(formAction)) return true;
+    if (rawType === "search" || el.matches('[inputmode="search" i], [enterkeyhint="search" i], [list]') ||
+        el.closest('[role~="searchbox" i], [role~="combobox" i], [role~="search" i], search') ||
+        el.form?.matches('[role~="search" i]')) return true;
+    const autocomplete = el.getAttribute("aria-autocomplete")?.trim().toLowerCase();
+    if (autocomplete && autocomplete !== "none") return true;
+    // An email field may itself be a lookup. A personal-looking name never
+    // overrides a search label, accessible name, or form destination.
+    const root = el.getRootNode() as Document | ShadowRoot;
+    const labels = Array.from(el.labels ?? [], label => label.textContent);
+    for (const id of el.getAttribute("aria-labelledby")?.trim().split(/\s+/) ?? []) {
+      const label = root.getElementById(id);
+      if (!label) return true;
+      labels.push(label.textContent);
     }
-    return false;
+    return [...labels, el.name, el.id, el.className, el.placeholder, el.title, el.getAttribute("aria-label"),
+      el.form?.getAttribute("action"), el.form?.getAttribute("aria-label")].some(value =>
+        value && SEARCH_WIDGET_RE.test(value.replaceAll("_", " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2")));
   };
 
   const eligibleType = (el: HTMLInputElement | HTMLTextAreaElement) => {
     // :disabled includes disabled fieldsets and preserves the first legend exception.
     if (!el.isConnected || el.matches(":disabled") || el.readOnly) return;
+    if (args.scenario && el.getAttribute("data-sbl-scenario") !== args.scenario) return;
     const rawType = el.localName === "textarea" ? "textarea" : (el.getAttribute("type") || "text").toLowerCase();
-    if (el.localName === "input" && !ALLOWED_TYPES.has(rawType)) return;
-    if (isSearchOrAutocompleteField(el, rawType)) return;
+    if (el.localName === "input" && rawType !== "search" && !ALLOWED_TYPES.has(rawType)) return;
     if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 1 || rect.height <= 1) return;
     // Inertness follows the rendered tree, including slots and shadow hosts.
     for (let node: Element | null = el; node;) {
       if (node.hasAttribute("inert")) return;
+      if (node.matches('search, [role~="search" i], [role~="combobox" i]')) {
+        excluded.add(el);
+        return;
+      }
       const root = node.getRootNode();
       node = node.assignedSlot ?? node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+    }
+    if (isSearchOrAutocompleteField(el, rawType)) {
+      excluded.add(el);
+      return;
     }
     return rawType;
   };
 
+  // Preserve the field-first traversal. Probe one extra eligible field to
+  // distinguish exactly six from a truncated set, without ever typing into it.
+  let candidates = 0;
+  let hosts = 0;
   const collect = (root: Document | ShadowRoot, inShadow: boolean) => {
-    if (visitedRoots.has(root) || found.length >= args.maxFields) return;
+    if (visitedRoots.has(root) || limits.has("input-field-limit")) return;
     visitedRoots.add(root);
-    const elements = root.querySelectorAll("input, textarea");
-    for (const node of Array.from(elements)) {
-      if (found.length >= args.maxFields) break;
-      const el = node as HTMLInputElement | HTMLTextAreaElement;
+    for (const el of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) {
+      if (++candidates > 1500) {
+        limits.add("input-element-limit");
+        break;
+      }
       const fieldType = eligibleType(el);
-      if (fieldType) found.push({ el, inShadow, fieldType });
+      if (!fieldType) continue;
+      if (found.length >= args.maxFields) {
+        limits.add("input-field-limit");
+        return;
+      }
+      found.push({ el, inShadow, fieldType });
     }
-    if (found.length >= args.maxFields) return;
-    const all = root.querySelectorAll("*");
-    let scanned = 0;
-    for (const elem of Array.from(all)) {
-      if (++scanned > 1500 || found.length >= args.maxFields) break;
+    for (const elem of root.querySelectorAll("*")) {
+      if (++hosts > 1500) {
+        limits.add("input-element-limit");
+        return;
+      }
       if (elem.shadowRoot) collect(elem.shadowRoot, true);
+      if (limits.size) return;
     }
   };
 
@@ -593,9 +609,15 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
   for (const item of found) {
     try {
       // A previous input or this field's focus handler can change the form.
-      if (eligibleType(item.el) !== item.fieldType) continue;
+      if (eligibleType(item.el) !== item.fieldType) {
+        limits.add("input-field-changed");
+        continue;
+      }
       item.el.focus();
-      if (!item.el.matches(":focus") || eligibleType(item.el) !== item.fieldType) continue;
+      if (!item.el.matches(":focus") || eligibleType(item.el) !== item.fieldType) {
+        limits.add("input-field-changed");
+        continue;
+      }
       const valueToType = item.fieldType === "email" ? `${args.canary}@example.invalid` : args.canary;
       const proto = item.el.tagName.toLowerCase() === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
@@ -619,6 +641,8 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
   }
 
   return {
+    ...(limits.size ? { limits: [...limits] } : {}),
+    ...(excluded.size ? { searchExcluded: excluded.size } : {}),
     fieldsTyped: fieldTypes.length,
     fieldsAttempted,
     readbackFailedFields,

@@ -1,3 +1,4 @@
+import { sha256Hex } from "../../sha256";
 import type { Frame } from "playwright";
 import type { CnameProbeOutcomeV3 } from "../probes/cname-probe";
 import {
@@ -7,7 +8,7 @@ import {
   typeCanaryInDocument,
   type KeystrokePayloadCandidateV3
 } from "../probes/keystroke-probe";
-import type { KeystrokeSummaryV3, ScanArmV3 } from "../schema";
+import type { InputDiscoveryLimitV3, KeystrokeSummaryV3, ScanArmV3 } from "../schema";
 import type { CdpSessionCollectorV3 } from "./cdp-session";
 import { inlineDocumentOrigin, isInlineDocument, sleep, withEvalTimeout, type InteractionPhaseV3 } from "./interaction-phase";
 import { decideTypingTestCoverageV3, tallyTypingFrameOutcomeV3, type TypingFrameOutcomeV3 } from "./probe-coverage";
@@ -47,6 +48,7 @@ async function visibleFrameOwners(frame: Frame, main: Frame): Promise<boolean> {
 
 export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
   enabled: boolean;
+  scenario?: string;
   dwellMs: number;
   collector: Pick<CdpSessionCollectorV3, "snapshotPhaseState">;
   probes: Pick<ScanArmV3["probes"], "network" | "keystrokes">;
@@ -69,12 +71,18 @@ export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
   let readbackFailedFields = 0;
   let readbackFailedFrames = 0;
   let uncheckedFrames = 0;
+  let attempts = 0;
+  let searchExcluded = 0;
+  const limits = new Set<InputDiscoveryLimitV3>();
   const typedFrames: TypedFrameV3[] = [];
   const fieldTypes = new Set<string>();
   try {
     for (const frame of page.frames()) {
-      const { fieldsTyped } = keystrokes;
-      if (fieldsTyped >= 6 || phase.signal.aborted) break;
+      if (phase.signal.aborted) break;
+      if (attempts >= 6) {
+        limits.add("input-field-limit");
+        break;
+      }
       const url = frame.url();
       const inline = isInlineDocument(url);
       if (!inline && !url.startsWith("http://") && !url.startsWith("https://")) continue;
@@ -109,7 +117,7 @@ export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
         }
         sentinelsUsed.push(frameCanary);
         outcome = (await withEvalTimeout(
-          frame.evaluate(typeCanaryInDocument, { canary: frameCanary, maxFields: 6 - fieldsTyped }),
+          frame.evaluate(typeCanaryInDocument, { canary: frameCanary, maxFields: 6 - attempts, scenario: input.scenario }),
           remaining,
           null
         )) ?? "timeout";
@@ -120,7 +128,16 @@ export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
       readbackFailedFields += tally.readbackFailedFields;
       if (tally.readbackFailedFrame) readbackFailedFrames += 1;
       if (tally.uncheckedFrame) uncheckedFrames += 1;
-      if (!frameOrigin || typeof outcome !== "object" || outcome.fieldsAttempted === 0) continue;
+      if (!frameOrigin || typeof outcome !== "object") {
+        // The operation may still have run. Retain the matcher and avoid
+        // sending another six values after an indeterminate frame.
+        if (frameOrigin) typedFrames.push({ canary: frameCanary, origin: frameOrigin });
+        break;
+      }
+      for (const limit of outcome.limits ?? []) limits.add(limit);
+      searchExcluded += outcome.searchExcluded ?? 0;
+      attempts += outcome.fieldsAttempted;
+      if (!outcome.fieldsAttempted) continue;
 
       // A handler can send the test value and clear it in the same input
       // event. Retain the matcher without crediting a successful readback.
@@ -135,7 +152,13 @@ export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
       await sleep(dwellMs, phase.signal);
       if (!phase.signal.aborted) await collector.snapshotPhaseState();
     }
+    if (uncheckedFrames) limits.add("input-frame-unchecked");
+    keystrokes.discovery = {
+      limits: [...limits], searchExcluded,
+      ...(input.scenario ? { scenarioSha256: sha256Hex(input.scenario) } : {})
+    };
     const coverage = decideTypingTestCoverageV3({
+      discovery: keystrokes.discovery,
       fieldsTyped: keystrokes.fieldsTyped,
       deadlineExceeded: phase.deadlineExceeded,
       readbackFailedFields,

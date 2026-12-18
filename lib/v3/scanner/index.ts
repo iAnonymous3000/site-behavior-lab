@@ -85,6 +85,8 @@ export type ScanSiteV3Deps = {
   passiveDwellMs?: number;
   scrollDwellMs?: number;
   inputDwellMs?: number;
+  /** Local, author-controlled input selection. Never accepted by the hosted API. */
+  typingScenario?: string;
   armDeadlineMs?: number;
   scanDeadlineMs?: number;
   maxRequests?: number;
@@ -473,6 +475,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
               passiveDwellMs: deps.passiveDwellMs,
               scrollDwellMs: deps.scrollDwellMs,
               inputDwellMs: deps.inputDwellMs,
+              typingScenario: deps.typingScenario,
               armDeadlineMs: Math.max(1, deps.armDeadlineMs ?? V3_ARM_DEADLINE_MS),
               scanDeadlineAtMs: wholeScanDeadlineAtMs,
               maxRequests: deps.maxRequests,

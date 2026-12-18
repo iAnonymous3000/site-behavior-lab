@@ -1,5 +1,6 @@
 "use client";
 
+import { typingEvidenceV3, typingScopeV3 } from "@/lib/v3/typing-evidence";
 import { useCallback, useMemo, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
@@ -201,7 +202,9 @@ export function ReportViewV3({
   );
   const findings = visitFindings(activeArm, computedHighlights);
   const minimalFootprint = computedHighlights.find(item => item.id === "minimal-footprint");
-  const typingCount = formatArmProbeCountV3(activeArm, "keystrokes", s.keystrokeLeaksCount, {
+  const typing = typingEvidenceV3(activeArm);
+  const unknownZero = !armCountDisplayV3(activeArm, "keystrokes").label && typing.exercised && typing.observed === null;
+  const typingCount = unknownZero ? "Unknown" : formatArmProbeCountV3(activeArm, "keystrokes", s.keystrokeLeaksCount, {
     notRunLabel: "Not tested",
     forceNotRun: activeArm.keystrokes.fieldsTyped === 0 && !hasTransmissionWithoutReadbackV3(activeArm)
   });
@@ -640,7 +643,7 @@ export function ReportViewV3({
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>{typingCount}</div>
           <div className={styles.kpiLabel}>Typing test transmissions</div>
-          <div className={styles.kpiSub}>{typingTestNote(activeArm)}</div>
+          <div className={styles.kpiSub}>{typingTestNote(activeArm)} {typingScopeV3(activeArm)}</div>
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>{formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}</div>
@@ -1625,7 +1628,9 @@ export function ReportViewV3({
                 </ul>
               ) : activeArm.keystrokes.fieldsTyped === 0 ? (
                 <p className={styles.subtitle}>
-                  {activeArm.probes.keystrokes.reason === "input-readback-failed" ? (
+                  {["input-search-excluded", "probe-disabled", "input-element-limit", "input-field-limit", "input-scenario-missing", "input-field-changed", "input-frame-unchecked"].includes(activeArm.probes.keystrokes.reason ?? "") ? (
+                    <>No field was exercised. {formatProbeReasonV3(activeArm.probes.keystrokes.reason)}.</>
+                  ) : activeArm.probes.keystrokes.reason === "input-readback-failed" ? (
                     "The typing test could not finish because the test values it typed did not stay in the form fields."
                   ) : (
                     <>
@@ -1639,9 +1644,9 @@ export function ReportViewV3({
                     </>
                   )}
                 </p>
-              ) : activeArm.probes.keystrokes.status === "partial" || activeArm.probes.keystrokes.status === "unavailable" ? (
+              ) : !typing.covered ? (
                 <p className={styles.subtitle}>
-                  The typing test was {activeArm.probes.keystrokes.status}
+                  The typing test was {activeArm.probes.keystrokes.status === "complete" ? "incomplete" : activeArm.probes.keystrokes.status}
                   {activeArm.probes.keystrokes.reason
                     ? ` (${formatProbeReasonV3(activeArm.probes.keystrokes.reason)})`
                     : ""}
@@ -1728,7 +1733,7 @@ function typingTestNote(arm: ScanArmV3): string {
     if (reason === "no-eligible-input-fields") return "The scanner found no eligible input fields.";
     return reason ? `No fields were tested (${formatProbeReasonV3(reason)}).` : "No fields were tested.";
   }
-  return `Checks whether test data leaves the page before submission. Fields tested: ${fieldsTyped}.`;
+  return `Tested ${fieldsTyped} ${fieldsTyped === 1 ? "field" : "fields"} before submission.`;
 }
 
 function formatMissingPolicyNotice(probe: ProbeCoverageV3): string {

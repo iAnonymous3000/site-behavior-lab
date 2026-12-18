@@ -242,6 +242,7 @@ function sarifLog(
 // those observations and add a result only for an otherwise invisible failure.
 const OBSERVATION_RULES: Record<string, string> = {
   keystrokes: "SBL-KEYSTROKE-EXFIL",
+  "keystrokes-if-present": "SBL-KEYSTROKE-EXFIL",
   cname: "SBL-CNAME-CLOAK",
   sgtm: "SBL-SGTM-ENDPOINT",
   fingerprinting: "SBL-FINGERPRINTING",
@@ -274,12 +275,12 @@ function applyPolicy(
         if (arm) {
           if (arm.loadOutcome !== "ok" || hasInconsistentLoadV3(arm) || hasIncompleteScrollV3(arm) || hasUnverifiedDocumentV3(arm)) return true;
           if (rule.startsWith("third-parties>") && result.properties?.partyConflict) return true;
-          if (rule === "keystrokes" && result.properties?.keystrokesProbe) return true;
+          if ((rule === "keystrokes" || rule === "keystrokes-if-present") && result.properties?.keystrokesProbe) return true;
           if (rule === "beacon-pii" && result.properties?.beaconsProbe) return true;
           if (rule === "sgtm" && result.properties?.beaconsProbe &&
               arm.probes.beacons.reason === "beacon-evidence-invalid") return true;
           if (isCompleteProbeV3(arm.probes.network)) return false;
-          if (rule === "keystrokes") return isCompleteProbeV3(arm.probes.keystrokes);
+          if ((rule === "keystrokes" || rule === "keystrokes-if-present")) return isCompleteProbeV3(arm.probes.keystrokes);
           if (rule === "cname") return isCompleteProbeV3(arm.probes.cname);
           if (rule === "sgtm" || rule === "beacon-pii") return isCompleteProbeV3(arm.probes.beacons);
           return rule.startsWith("third-parties>");
@@ -392,6 +393,10 @@ function typingTransmissionGap(arm: ScanArmV3) {
   const gap = { status: "partial", reason, ...(omittedCount !== undefined ? { omittedCount } : {}) };
   if (hasTransmissionWithoutReadbackV3(arm)) return gap;
   switch (reason) {
+    case "input-element-limit":
+    case "input-frame-unchecked":
+    case "input-field-limit":
+    case "input-field-changed":
     case "typing-dispatch-unconfirmed":
     case "typing-cname-unresolved":
     case "payload-inspection-incomplete":

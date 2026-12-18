@@ -8,7 +8,7 @@ test("Chromium typing exercises only visible, editable controls", async t => {
   t.after(() => browser.close());
   const canary = "sblcanary0123456789abcdef";
 
-  async function check(html: string, expected: string[], types: string[], shadow = 0) {
+  async function check(html: string, expected: string[], types: string[], shadow = 0, extra: { limits?: string[]; searchExcluded?: number } = {}) {
     const page = await browser.newPage();
     try {
       await page.setContent(html);
@@ -23,7 +23,7 @@ test("Chromium typing exercises only visible, editable controls", async t => {
       assert.deepEqual(await page.evaluate(() => JSON.parse(document.body.dataset.sent ?? "[]")), expected);
       assert.deepEqual(result, {
         fieldsAttempted: expected.length, fieldsTyped: expected.length, readbackFailedFields: 0,
-        fieldTypes: types, shadowDomFieldsTyped: shadow
+        fieldTypes: types, shadowDomFieldsTyped: shadow, ...extra
       });
     } finally {
       await page.close();
@@ -50,16 +50,30 @@ test("Chromium typing exercises only visible, editable controls", async t => {
     <input id="k" name="site_typeahead"><textarea id="l" class="auto-suggest"></textarea>
     <form action="/search_results"><textarea id="m"></textarea></form>
     <input id="kept" name="first_name" autocomplete="given-name">
-  `, ["kept"], ["text"]));
+  `, ["kept"], ["text"], 0, { searchExcluded: 13, limits: ["input-field-changed"] }));
 
-  await t.test("contact and browser autofill fields remain eligible alongside search hints", () => check(`
+  await t.test("a conflicting search hint overrides contact names while ordinary autofill stays eligible", () => check(`
     <input id="a" name="contact_name" placeholder="Location">
     <textarea id="b" name="contact_message" placeholder="Your query"></textarea>
     <textarea id="c" name="research_notes"></textarea>
     <input id="d" autocomplete="email" type="email">
     <input id="e" autocomplete="tel" type="tel">
     <textarea id="f" name="customerComment" class="search-result"></textarea>
-  `, ["a", "b", "c", "d", "e", "f"], ["email", "tel", "text", "textarea"]));
+  `, ["c", "d", "e"], ["email", "tel", "textarea"], 0, { searchExcluded: 3 }));
+
+  await t.test("labels, alternate languages, referenced names and keyboard hints exclude lookups", () => check(`
+    <label for="a">Search this website</label><input id="a">
+    <label>Search for a contact<input id="b" name="contactSearch"></label>
+    <input type="email" aria-label="Search by email">
+    <span id="what">Suche</span><input aria-labelledby="what">
+    <input aria-label="Buscar" type="tel"><input enterkeyhint="search">
+    <input aria-label="検索"><input name="q"><input id="valid" type="email">
+  `, ["valid"], ["email"], 0, { searchExcluded: 8 }));
+
+  await t.test("a late shadow root records that discovery was cut short", () => check(`
+    <input id="quiet">${"<span></span>".repeat(1500)}<div id="root"></div>
+    <script>document.getElementById("root").attachShadow({mode:"open"}).innerHTML = '<input type="email">';</script>
+  `, ["quiet"], ["text"], 0, { limits: ["input-element-limit"] }));
 
   await t.test("inert and fully transparent controls do not spend the six-field budget", () => check(`
     <input inert id="inert"><section inert><textarea id="inside"></textarea></section>
@@ -67,7 +81,7 @@ test("Chromium typing exercises only visible, editable controls", async t => {
     <input type="password"><input readonly><input hidden>
     <input id="faint" style="opacity:0.1"><input id="below" style="position:absolute;top:3000px">
     <input id="a"><input id="b"><input id="c"><input id="d"><input id="beyond">
-  `, ["faint", "below", "a", "b", "c", "d"], ["text"]));
+  `, ["faint", "below", "a", "b", "c", "d"], ["text"], 0, { limits: ["input-field-limit"] }));
 
   await t.test("open shadow hosts and assigned slots respect their composed ancestors", () => check(`
     <div inert><div id="held"></div></div>
@@ -91,7 +105,7 @@ test("Chromium typing exercises only visible, editable controls", async t => {
       document.getElementById('removed').remove();">
     <input id="later"><input id="changed"><input id="removed">
     <input id="onFocus" onfocus="this.parentElement.style.opacity = '0'">
-  `, ["first"], ["text"]));
+  `, ["first"], ["text"], 0, { limits: ["input-field-changed"] }));
 
   await t.test("a page containing only inaccessible fields records no attempt", () => check(`
     <fieldset disabled><input id="hidden"></fieldset><textarea inert></textarea>
@@ -100,5 +114,5 @@ test("Chromium typing exercises only visible, editable controls", async t => {
   await t.test("a modal makes the rest of the document implicitly inert", () => check(`
     <input id="outside"><dialog><input id="inside" type="email"></dialog>
     <script>document.querySelector("dialog").showModal()</script>
-  `, ["inside"], ["email"]));
+  `, ["inside"], ["email"], 0, { limits: ["input-field-changed"] }));
 });

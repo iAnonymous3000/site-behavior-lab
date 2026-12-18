@@ -285,6 +285,7 @@ export function tallyTypingFrameOutcomeV3(outcome: TypingFrameOutcomeV3): Typing
 }
 
 export type TypingTestCoverageInputV3 = {
+  discovery?: ScanArmV3["keystrokes"]["discovery"];
   fieldsTyped: number;
   deadlineExceeded: boolean;
   readbackFailedFields: number;
@@ -311,6 +312,10 @@ export function decideTypingTestCoverageV3(input: TypingTestCoverageInputV3): Ty
       phaseStatus: "partial",
       phaseReason: "arm-deadline-exceeded"
     };
+  }
+  const limit = input.discovery?.limits[0];
+  if (limit && !input.readbackFailedFields) {
+    return { probe: { status: "partial", reason: limit }, phaseStatus: "partial", phaseReason: limit };
   }
   if (input.fieldsTyped > 0) {
     if (input.readbackFailedFrames > 0) {
@@ -343,9 +348,7 @@ export function decideTypingTestCoverageV3(input: TypingTestCoverageInputV3): Ty
       phaseReason: "input-frame-unchecked"
     };
   }
-  return {
-    probe: { status: "skipped", reason: "no-eligible-input-fields" },
-    phaseStatus: "skipped",
-    phaseReason: "no-eligible-input-fields"
-  };
+  const reason = input.discovery?.scenarioSha256 ? "input-scenario-missing"
+    : input.discovery?.searchExcluded ? "input-search-excluded" : "no-eligible-input-fields";
+  return { probe: { status: "skipped", reason }, phaseStatus: "skipped", phaseReason: reason };
 }

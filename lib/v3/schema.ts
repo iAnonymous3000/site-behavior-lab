@@ -469,6 +469,11 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "scroll-depth-unverified": "the browser could not confirm the final scroll position",
   "scroll-error": "the scroll check stopped with an error",
   "input-readback-failed": "typed test values did not remain in the form field",
+  "input-element-limit": "the search for fields in open shadow roots reached its element limit",
+  "input-field-limit": "the typing test reached its field limit before checking all candidates",
+  "input-field-changed": "a field changed or could not be focused during the typing test",
+  "input-scenario-missing": "no eligible input matched the requested test scenario",
+  "input-search-excluded": "search or suggestion controls were excluded from typing",
   "input-frame-unchecked": "one or more frames of the page could not be checked for input fields",
   "no-eligible-input-fields": "no eligible input fields were found on this page",
   "observer-summary-withheld": "a frame produced more fingerprinting events than the check can record",
@@ -803,7 +808,17 @@ export type KeystrokeLeakV3 = KeystrokeMatchV3 & {
   phase: ScanPhaseName;
 };
 
+export const INPUT_DISCOVERY_LIMITS = ["input-element-limit", "input-field-limit", "input-frame-unchecked", "input-field-changed"] as const;
+export type InputDiscoveryLimitV3 = typeof INPUT_DISCOVERY_LIMITS[number];
+
 export type KeystrokeSummaryV3 = {
+  /** Absent on older reports and when the discovery phase did not run. */
+  discovery?: {
+    limits: InputDiscoveryLimitV3[];
+    searchExcluded: number;
+    /** Only an explicitly named local test. Never retain DOM text or field identifiers. */
+    scenarioSha256?: string;
+  };
   /** Older reports grouped findings by host, transport, encoding and phase. */
   countingUnit?: "request-or-frame";
   fieldsTyped: number;
@@ -1606,6 +1621,17 @@ function validateArm(
       const n = ks[field];
       if (typeof n !== "number" || !Number.isFinite(n) || n < 0) {
         issues.push(`${prefix}.keystrokes.${field} must be a non-negative finite number`);
+      }
+    }
+    if (ks.discovery !== undefined) {
+      const d = ks.discovery;
+      if (!isPlainObjectV3(d) || Object.keys(d).some(k => k !== "limits" && k !== "searchExcluded" && k !== "scenarioSha256") ||
+          (d.scenarioSha256 !== undefined && (typeof d.scenarioSha256 !== "string" || !/^[a-f0-9]{64}$/.test(d.scenarioSha256))) ||
+          !Number.isSafeInteger(d.searchExcluded) || d.searchExcluded < 0 || !Array.isArray(d.limits) ||
+          d.limits.some(x => !INPUT_DISCOVERY_LIMITS.includes(x)) || new Set(d.limits).size !== d.limits.length) {
+        issues.push(`${prefix}.keystrokes.discovery must record valid search exclusions and discovery limits`);
+      } else if (d.limits.length && arm.probes?.keystrokes?.status === "complete") {
+        issues.push(`${prefix}.keystrokes.discovery cannot be bounded on a complete typing test`);
       }
     }
     if (!Array.isArray(ks.fieldTypes)) issues.push(`${prefix}.keystrokes.fieldTypes must be an array`);

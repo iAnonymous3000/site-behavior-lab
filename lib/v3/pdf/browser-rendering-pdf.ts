@@ -6,6 +6,7 @@
  * are cached by renderer version, report ID and digest.
  */
 
+import { typingEvidenceV3, typingScopeV3 } from "../typing-evidence";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
 import { toPublicScanReportV3 } from "../public-report";
 import { snapshotRedactedReportV3 } from "../redaction";
@@ -128,12 +129,14 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
       : ks.fieldsTyped === 0
         ? ksProbe.reason === "input-readback-failed"
           ? "The typing test: could not finish because the test values it typed did not stay in the form fields."
+          : ksProbe.reason === "probe-disabled" || ksProbe.reason === "input-search-excluded" || ksProbe.reason === "input-scenario-missing"
+            ? `The typing test was skipped (${formatProbeReasonV3(ksProbe.reason)}).`
           : ksProbe.status === "partial" || ksProbe.status === "unavailable"
             ? // The test could not look for fields in full, so it has no count of eligible fields to state.
               `The typing test: ${ksProbe.status} (${formatProbeReasonV3(ksProbe.reason) ?? "incomplete"}); no field was exercised, so pre-submission transmission could not be tested.`
             : `The typing test: not exercised (0 eligible input fields, so pre-submission transmission could not be tested${ksProbe.reason && ksProbe.reason !== "no-eligible-input-fields" ? `, ${formatProbeReasonV3(ksProbe.reason)}` : ""}).`
-        : ksProbe.status === "partial" || ksProbe.status === "unavailable"
-          ? `The typing test: ${ksProbe.status} (${formatProbeReasonV3(ksProbe.reason) ?? "incomplete"}) across ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"}; no pre-submission transmission observed, but capture may be incomplete.`
+        : !typingEvidenceV3(arm).covered
+          ? `The typing test: ${ksProbe.status === "complete" ? "incomplete" : ksProbe.status} (${formatProbeReasonV3(ksProbe.reason) ?? "coverage gap"}) across ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"}; no pre-submission transmission observed, but capture may be incomplete.`
           : `The typing test: complete (${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; no pre-submission transmission observed).`;
 
   const nonCompleteProbes = Object.entries(report.leadArm.probes)
@@ -226,7 +229,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
   <h2>${comparison.rows.length ? "Baseline " : ""}Check Coverage &amp; Measurement Scope</h2>
   <p>${esc(consentControlsLine)}${arm.consent.mode === "observe" ? "" : ` ${esc(describeConsentEvidenceV3(arm.consent))}`}</p>
   ${storageNote ? `<p>${esc(storageNote)}</p>` : ""}
-  <p>${esc(keystrokeCoverageLine)}</p>
+  <p>${esc([keystrokeCoverageLine, typingScopeV3(arm)].filter(Boolean).join(" "))}</p>
   ${
     nonCompleteProbes
       ? `<ul>${nonCompleteProbes}</ul>`

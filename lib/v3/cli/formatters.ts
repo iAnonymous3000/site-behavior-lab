@@ -4,6 +4,7 @@
  */
 
 import { parseStrictJson } from "../../strict-json";
+import { typingEvidenceV3, typingScopeV3 } from "../typing-evidence";
 import { sha256Hex } from "../../sha256";
 import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3, resolveBeaconCoverageV3 } from "../count-format";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
@@ -73,6 +74,7 @@ export function isRetiredFailOnRuleV3(rawRule: string): boolean {
 
 const KNOWN_SIMPLE_FAIL_ON_RULES_V3 = new Set([
   "keystrokes",
+  "keystrokes-if-present",
   "cname",
   "sgtm",
   "fingerprinting",
@@ -141,7 +143,7 @@ export type VerifyReportResultV3 = {
 };
 
 /** Check one visit's direct evidence before deciding whether an absence is meaningful. */
-function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string): PolicyGateDecisionV3 {
+function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string, scenario?: string): PolicyGateDecisionV3 {
   const decision = (kind: PolicyGateDecisionV3["kind"], message: string): PolicyGateDecisionV3 =>
     ({ armId: arm.armId, rule, kind, message });
   const violation = (message: string) => decision("policy-violation", message);
@@ -168,8 +170,6 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string)
       // could not be decoded. Capture gaps still block both beacon gates.
       if (rule === "sgtm" && name === "beacons" && probe?.status === "partial" &&
           probe.reason === "beacon-decoding-incomplete" && !probe.omittedCount) continue;
-      if (name === "keystrokes" && probe?.status === "skipped" && probe.reason === "no-eligible-input-fields" &&
-          !probe.omittedCount) continue;
       const omitted = probe?.omittedCount;
       const reason = probe?.reason ? formatProbeReasonV3(probe.reason)
         : omitted ? `${omitted} record${omitted === 1 ? "" : "s"} omitted` : null;
@@ -180,15 +180,32 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string)
   }
 
   switch (rule) {
+    case "keystrokes-if-present":
     case "keystrokes": {
       const count = arm.summary.keystrokeLeaksCount;
       if (count !== arm.keystrokes.leaks.length) return gap("The typing test count disagrees with the recorded findings.");
       if (hasEmptyCompleteTypingV3(arm)) {
         return gap("The typing test is marked complete without a valid count of tested fields.");
       }
-      return count > 0
-        ? violation(`The typing test recorded transmitted input (${count} transmission${count === 1 ? "" : "s"}).`)
-        : checkCoverage("keystrokes", "network");
+      if (count > 0) return violation(`The typing test recorded transmitted input (${count} transmission${count === 1 ? "" : "s"}).`);
+      const evidence = typingEvidenceV3(arm);
+      if (scenario && evidence.discovery?.scenarioSha256 !== sha256Hex(scenario)) {
+        return gap("The requested typing scenario is missing or differs from the recorded test.");
+      }
+      const probe = arm.probes.keystrokes;
+      if (rule === "keystrokes-if-present" && !scenario && !evidence.discovery?.scenarioSha256 &&
+          !evidence.discovery?.limits.length && arm.conditions.activeInputProbe && arm.keystrokes.fieldsTyped === 0 &&
+          probe.status === "skipped" && !probe.omittedCount &&
+          (probe.reason === "no-eligible-input-fields" || probe.reason === "input-search-excluded")) {
+        const coverage = checkCoverage("network", "websockets");
+        return coverage.kind === "pass"
+          ? decision("pass", "No eligible field was exercised. This policy explicitly permits that skip.")
+          : coverage;
+      }
+      const coverage = checkCoverage("keystrokes", "network", "websockets");
+      if (coverage.kind !== "pass") return coverage;
+      if (!evidence.covered) return gap("The typing test did not finish on an eligible field with adequate coverage.");
+      return decision("pass", "No qualifying transmission observed in the exercised fields.");
     }
     case "cname": {
       const count = filterTrackingCnameCloaksV3(
@@ -268,7 +285,8 @@ export function evaluatePolicyGatesV3(
   diff: TemporalReportDiffV3 | null,
   rules: readonly string[],
   scope: PolicyGateScopeV3 = "lead",
-  requestedArmIds: readonly string[] = []
+  requestedArmIds: readonly string[] = [],
+  typingScenario?: string
 ): PolicyGateEvaluationV3 {
   const report =
     isPreV31ScannerVersionV3(rawReport.provenance.scannerVersion) ||
@@ -289,7 +307,7 @@ export function evaluatePolicyGatesV3(
     } else if (rule === "new-entities" || rule === "regressions") {
       decisions.push(...evaluateBaselineGateV3(diff, rule));
     } else {
-      for (const arm of visits) decisions.push(evaluateVisitGateV3(report, arm, rule));
+      for (const arm of visits) decisions.push(evaluateVisitGateV3(report, arm, rule, typingScenario));
       for (const armId of missing) {
         decisions.push({ armId, rule, kind: "insufficient-evidence", message: "The requested visit was not recorded." });
       }
@@ -375,7 +393,8 @@ export function formatReportMarkdownV3(
           ? "Check did not finish"
           : "Check did not run";
   lines.push(`| Consent controls | ${consentCell} |`);
-  const typingCount = formatArmProbeCountV3(arm, "keystrokes", s.keystrokeLeaksCount);
+  const typing = typingEvidenceV3(arm);
+  const typingCount = typing.observed === null ? "Unknown" : formatArmProbeCountV3(arm, "keystrokes", s.keystrokeLeaksCount);
   const fields = arm.keystrokes.fieldsTyped;
   const keystrokeCell = isWithheldOlderScannerProbeV3(arm.probes.keystrokes)
     ? "Withheld (older or unrecognized scanner version)"
@@ -397,6 +416,8 @@ export function formatReportMarkdownV3(
     ? "Withheld (older or unrecognized scanner version)"
     : formatArmProbeCountV3(arm, "fingerprinting", countElevatedFingerprintKindsV3(arm.fingerprinting));
   lines.push(`| Typing test transmissions / CNAME cloaks / Elevated fingerprinting kinds | ${keystrokeCell} / ${cnameCell} / ${fpCell} |`);
+  const typingScope = typingScopeV3(arm);
+  if (typingScope) lines.push("", typingScope);
   if (arm.consent.mode !== "observe") lines.push("", describeConsentEvidenceV3(arm.consent));
   const storageNote = describeUnknownStorageSizesV3(arm, report.provenance.scannerVersion);
   if (storageNote) lines.push("", storageNote);

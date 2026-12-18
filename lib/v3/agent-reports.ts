@@ -10,6 +10,7 @@ import { readStatusManifestV3 } from "../status-snapshot";
 import { verifyReportV3Json } from "./cli/formatters";
 import { describeVisitComparisonsV3 } from "./comparison-presentation";
 import { armCountDisplayV3, formatDeltaV3 } from "./count-format";
+import { typingEvidenceV3, typingScopeV3 } from "./typing-evidence";
 import { checkBaseline, families, gaps, parse, sha256 } from "./measurement-coverage";
 import { toPublicScanReportV3 } from "./public-report";
 import { formatProbeNameV3, formatProbeReasonV3, type ScanReportV3 } from "./schema";
@@ -32,9 +33,10 @@ function coverageFor(report: ScanReportV3, family: Family) {
 // Preserve a witnessed transmission even if the rest of the check was
 // inconclusive. Only a completed, exercised test can support a measured zero.
 export function agentTypingObservation(report: ScanReportV3) {
-  const { fieldsTyped, leaks } = report.leadArm.keystrokes;
+  const { fieldsTyped } = report.leadArm.keystrokes;
+  const { observed } = typingEvidenceV3(report.leadArm);
   const { eligible } = coverageFor(report, "keystrokes");
-  return { fieldsTyped, observedTransmissions: leaks.length || (eligible ? 0 : null) };
+  return { fieldsTyped, observedTransmissions: observed === 0 && !eligible ? null : observed };
 }
 
 function typingText(report: ScanReportV3) {
@@ -73,7 +75,7 @@ function renderMarkdown(report: ScanReportV3, source: PublishedEntry, sourceUrl:
     network.label ? "Network counts are unavailable." :
       `HTTP request total · ${network.format(summary.totalRequests)}. Third-party domains · ${network.format(summary.thirdPartyDomains)}.`,
     ...(comparison.baseline.deliveryUnconfirmed ? ["Delivery to some destinations is unconfirmed."] : []),
-    "", typingText(report),
+    "", [typingText(report), typingScopeV3(report.leadArm)].filter(Boolean).join(" "),
     "", "## Evidence coverage", "",
     "Eligibility uses the validation chart’s prerequisites for each check. A complete probe alone may be insufficient.", "",
     "| Check | Probe status | Eligible for validation |", "| --- | --- | --- |"

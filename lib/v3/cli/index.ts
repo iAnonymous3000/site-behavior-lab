@@ -126,12 +126,13 @@ Scan options:
   --device <desktop|mobile>         Browser device profile (default: desktop)
   --region <auto|us-east|eu-central|ap-northeast>  Regional locale/timezone profile
   --compare <axes>                  Comma-separated concurrent arms (shields-standard,shields-aggressive,gpc)
+  --typing-scenario <name>           Test only inputs marked data-sbl-scenario="<name>". Requires exercise and enables the keystrokes gate.
   --no-typing                       Skip synthetic typing. Local scans type by default. Use only on pages you may test.
   --format <json|markdown|sarif>    Output format (default: markdown)
   --output <path>                   Write formatted output to a file
   --save-report <path>              Also write raw ScanReportV3 JSON to a file
   --diff <baseline.json>            Compare scan result against a baseline ScanReportV3 JSON file
-  --fail-on <rules>                 Comma-separated CI policy gates (keystrokes,cname,sgtm,fingerprinting,beacon-pii,third-parties>20,new-entities,regressions; in V1 the typing-test regression rule compares leak counts)
+  --fail-on <rules>                 Comma-separated CI policy gates (keystrokes,keystrokes-if-present,cname,sgtm,fingerprinting,beacon-pii,third-parties>20,new-entities,regressions; in V1 the typing-test regression rule compares leak counts)
                                     The sgtm rule matches first-party analytics request patterns.
   --scope <lead|all>                Apply visit checks and SARIF findings to the lead visit (default) or all visits.
                                     Baseline rules always compare only the two lead visits.
@@ -196,6 +197,7 @@ async function handleScanCommand(
   let indexLocally = false;
   let allowLoopback = false;
   let activeInputProbe = true;
+  let typingScenario: string | undefined;
   let failOnInsufficientEvidence = false;
   let scope: PolicyGateScopeV3 = "lead";
   const comparisons: ComparisonAxisV3[] = [];
@@ -217,6 +219,12 @@ async function handleScanCommand(
         return 1;
       }
       region = val;
+    } else if (flag === "--typing-scenario") {
+      typingScenario = args[++i];
+      if (!typingScenario || !/^[a-z][a-z0-9-]{0,47}$/.test(typingScenario)) {
+        err("Use a short lowercase test name for --typing-scenario, such as signup.\n");
+        return 1;
+      }
     } else if (flag === "--no-typing") {
       activeInputProbe = false;
     } else if (flag === "--compare" && args[i + 1]) {
@@ -271,6 +279,13 @@ async function handleScanCommand(
     }
   }
 
+  if (typingScenario) {
+    if (!activeInputProbe || failOnRules.includes("keystrokes-if-present")) {
+      err("A named typing scenario requires an exercised field.\n");
+      return 1;
+    }
+    if (!failOnRules.includes("keystrokes")) failOnRules.push("keystrokes");
+  }
   const invalidFailOnRules = validateFailOnRulesV3(failOnRules);
   if (invalidFailOnRules.length > 0) {
     err(formatInvalidFailOnRulesStderrV3(invalidFailOnRules));
@@ -317,7 +332,10 @@ async function handleScanCommand(
 
   try {
     const baseline = diffBaselinePath ? await loadReportJsonFile(diffBaselinePath) : null;
-    const report = await scanFn(req, allowLoopback ? { allowTargetLoopback: true } : {});
+    const report = await scanFn(req, {
+      ...(allowLoopback ? { allowTargetLoopback: true } : {}),
+      ...(typingScenario ? { typingScenario } : {})
+    });
 
     const diff = baseline ? diffScanReportsV3(baseline, report) : null;
     const policy = evaluatePolicyGatesV3(
@@ -325,7 +343,8 @@ async function handleScanCommand(
       diff,
       failOnRules,
       scope,
-      comparisons.map(axis => axis === "gpc" ? "gpc-enabled" : axis)
+      comparisons.map(axis => axis === "gpc" ? "gpc-enabled" : axis),
+      typingScenario
     );
     // The regressions rule already includes the same baseline evidence check.
     if (failOnInsufficientEvidence && diff && !policy.decisions.some(d => d.rule === "regressions")) {

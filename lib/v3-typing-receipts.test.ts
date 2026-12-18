@@ -21,6 +21,17 @@ test("typing evidence follows receiver receipts for search, contact and self-cle
     }
     res.writeHead(200, { "Content-Type": "text/html" });
     const page = '<!doctype html><link rel="icon" href="data:,"><h1>Contact</h1>';
+    if (req.url === "/bounded" || req.url === "/within" || req.url === "/seven") {
+      res.end(page + '<input name="quiet">' + (req.url === "/seven" ? "<input>".repeat(6) : "") +
+        "<span></span>".repeat(req.url === "/bounded" ? 1501 : 2) + '<div id="host"></div>' +
+        `<script>
+          const root = document.getElementById("host").attachShadow({mode:"open"});
+          root.innerHTML = '<input type="email" data-sbl-scenario="signup">';
+          root.querySelector("input").oninput = e => fetch("http://localhost:" + location.port + "/marked",
+            { method: "POST", mode: "no-cors", body: e.target.value });
+        </script>`);
+      return;
+    }
     if (req.url === "/suggestions" || req.url === "/mixed") {
       res.end(page + `<input id="short" name="search_query">
         <textarea id="long" placeholder="Search"></textarea><input id="native" type="search">
@@ -70,12 +81,12 @@ test("typing evidence follows receiver receipts for search, contact and self-cle
     await new Promise<void>(resolve => server.close(() => resolve()));
   });
   const { port } = server.address() as { port: number };
-  async function visit(path: string) {
+  async function visit(path: string, typingScenario?: string) {
     receipts.length = 0;
     const report = await scanSiteV3({
       url: `http://127.0.0.1:${port}/${path}`, activeInputProbe: true, scrollCheck: false, policyCheck: false
     }, {
-      allowLoopbackFixture: true, disableBrowserRetry: true, passiveDwellMs: 450, inputDwellMs: 500,
+      typingScenario, allowLoopbackFixture: true, disableBrowserRetry: true, passiveDwellMs: 450, inputDwellMs: 500,
       adblockEngine: { check: () => false, checkWithMethod: () => false },
       resolveCnameChain: async () => ({ chain: [], terminated: true })
     });
@@ -84,14 +95,31 @@ test("typing evidence follows receiver receipts for search, contact and self-cle
     assert.deepEqual(verifyReportV3Json(JSON.stringify(report)).issues, []);
     assert.doesNotMatch(JSON.stringify(report), /sblcanary/i);
     assert.deepEqual(toPublicScanReportV3(report).leadArm.keystrokes, arm.keystrokes);
-    return { arm, gate: evaluatePolicyGatesV3(report, null, ["keystrokes"]).decisions[0].kind };
+    return { arm, gate: evaluatePolicyGatesV3(report, null, ["keystrokes"], "lead", [], typingScenario).decisions[0].kind };
   }
   const suggestions = await visit("suggestions");
   assert.deepEqual({
     receipts, fields: suggestions.arm.keystrokes.fieldsTyped, findings: suggestions.arm.keystrokes.leaks.length,
     gate: suggestions.gate
-  }, { receipts: [], fields: 0, findings: 0, gate: "pass" });
-  assert.deepEqual(suggestions.arm.probes.keystrokes, { status: "skipped", reason: "no-eligible-input-fields" });
+  }, { receipts: [], fields: 0, findings: 0, gate: "insufficient-evidence" });
+  assert.deepEqual(suggestions.arm.probes.keystrokes, { status: "skipped", reason: "input-search-excluded" });
+  assert.equal(suggestions.arm.keystrokes.discovery?.searchExcluded, 3);
+  const reached = await visit("within", "signup");
+  assert.equal(reached.arm.keystrokes.fieldsTyped, 1);
+  assert.equal(reached.gate, "policy-violation");
+  assert.deepEqual(receipts, ["/marked"]);
+  const missing = await visit("within", "other");
+  assert.equal(missing.arm.keystrokes.fieldsTyped, 0);
+  assert.equal(missing.gate, "insufficient-evidence");
+  assert.deepEqual(receipts, []);
+  for (const [path, reason, fields] of [["bounded", "input-element-limit", 1], ["seven", "input-field-limit", 6]] as const) {
+    const limited = await visit(path);
+    assert.equal(limited.arm.keystrokes.fieldsTyped, fields);
+    assert.deepEqual(limited.arm.keystrokes.discovery?.limits, [reason]);
+    assert.equal(limited.arm.probes.keystrokes.status, "partial");
+    assert.equal(limited.gate, "insufficient-evidence");
+    assert.deepEqual(receipts, []);
+  }
 
   const mixed = await visit("mixed");
   assert.deepEqual(receipts, ["/contact"]);
