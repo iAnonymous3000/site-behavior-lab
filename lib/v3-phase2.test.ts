@@ -4296,7 +4296,7 @@ test("S3 R2 blob store round-trips valid reports up to 32 MiB (27.8 MB) and save
   assert.equal(objects.has(reportBlobKeyV3(hugeReport.reportId)), false);
 });
 
-test("F10: corpus CNAME stats exclude partial/unknown CNAME probes and CorpusSummaryCardsV3 renders accurate denominator", async () => {
+test("F10: corpus CNAME stats distinguish partial checks from complete and unknown checks", async () => {
   const { sqlite, store } = hookedSqliteIndex({});
   try {
     await store.init();
@@ -4333,19 +4333,70 @@ test("F10: corpus CNAME stats exclude partial/unknown CNAME probes and CorpusSum
     assert.equal(stats.measuredCnameSites, 1, "only complete network + complete CNAME sites enter the CNAME denominator");
     assert.equal(stats.sitesWithCnameCloaks, 1);
 
-    // Partial coverage renders explicit CNAME denominator ("1 CNAME-cloaked (1 of 3 sites complete CNAME)").
+    assert.equal(stats.partialCnameSites, 1, "a partial DNS check remains partial even on a complete network log");
+    assert.equal(stats.sitesWithCnameCloaksOnPartialVisits, 0);
     const partialHtml = renderTsxComponent("app/_components/v3/CorpusSummaryCardsV3.tsx", "CorpusSummaryCardsV3", {
       stats
     });
-    assert.match(partialHtml, /1 CNAME-cloaked \(1 of 3 sites complete CNAME\)/);
-    assert.doesNotMatch(partialHtml, /1 CNAME-cloaked · counted on 3 of 3 sites/);
+    assert.match(partialHtml, /CNAME matches on 1 site · 1\/1 complete · 0\/1 partial · 1 excluded/);
 
     // Zero measured CNAME sites renders explicit CNAME incomplete-or-unknown note rather than "0 CNAME-cloaked".
     const noneHtml = renderTsxComponent("app/_components/v3/CorpusSummaryCardsV3.tsx", "CorpusSummaryCardsV3", {
-      stats: { ...stats, measuredCnameSites: 0, sitesWithCnameCloaks: 0 }
+      stats: { ...stats, measuredCnameSites: 0, sitesWithCnameCloaks: 0, partialCnameSites: 0 }
     });
     assert.match(noneHtml, /CNAME coverage incomplete or unknown/i);
     assert.doesNotMatch(noneHtml, /0 CNAME-cloaked/);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("CNAME matches on partial visits agree across the live index, static fallback, filter and card", async () => {
+  const { sqlite, store } = hookedSqliteIndex({});
+  try {
+    await store.init();
+    const cases = [
+      // A site counts once even if both probes were partial or it had several aliases.
+      ["complete", "complete", 1], ["complete", "partial", 2], ["partial", "partial", 1],
+      ["partial", "complete", 0], ["partial", "skipped", 0], ["complete", "unavailable", 0],
+      ["partial", "partial", 2]
+    ] as const;
+    for (const [index, [network, cname, cnameCloaks]] of cases.entries()) {
+      const report = makeReport({
+        reportId: `20261210-${String(index).padStart(32, "0")}`,
+        canonicalDomain: `site${index}.example`, scannedAt: "2026-12-10T10:00:00.000Z", cnameCloaks
+      });
+      report.leadArm.probes.network = { status: network };
+      report.leadArm.probes.cname = { status: cname };
+      await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
+      if (index === cases.length - 1) {
+        sqlite.prepare("UPDATE reports SET derived_counts_version = NULL WHERE report_id = ?").run(report.reportId);
+      }
+    }
+    const stats = await store.getCorpusOverviewStats();
+    assert.deepEqual([stats.sitesWithCnameCloaks, stats.measuredCnameSites], [1, 1]);
+    assert.deepEqual([stats.sitesWithCnameCloaksOnPartialVisits, stats.partialCnameSites], [2, 3]);
+    const { items } = await store.queryCorpus();
+    const previous = { ...stats };
+    delete previous.partialCnameSites;
+    delete previous.sitesWithCnameCloaksOnPartialVisits;
+    const archive = { schemaVersion: 1 as const, generatedAt: "2026-12-10T12:00:00.000Z", items, stats: Object.freeze(previous) };
+    assert.deepEqual(staticCorpusStatsV3(archive), stats);
+    assert.equal(staticCorpusStatsV3({ ...archive, items: items.slice(1) }), previous);
+    assert.equal(staticCorpusStatsV3({ ...archive, items: items.map(() => items[0]) }), previous);
+    const filtered = filterStaticCorpusSnapshotV3(archive, {
+      q: "", entity: "", parentOrg: "", sort: "newest", hasCname: true, hasKeystrokes: false, hasSgtm: false, hasFp: false
+    });
+    assert.equal(filtered.length, 3);
+    assert.equal((await store.queryCorpus({ hasCnameCloaks: true })).total, 3);
+    const render = (value: CorpusOverviewStatsV3) =>
+      renderTsxComponent("app/_components/v3/CorpusSummaryCardsV3.tsx", "CorpusSummaryCardsV3", { stats: value });
+    assert.match(render(stats), /CNAME matches on 3 sites · 1\/1 complete · 2\/3 partial · 3 excluded/);
+    assert.match(render(previous), /CNAME matches on 1\/1 complete checks/);
+    assert.match(render({ ...stats, sitesWithCnameCloaksOnPartialVisits: 4 }), /CNAME coverage unknown/);
+    assert.match(render({ ...stats, partialCnameSites: undefined }), /CNAME coverage unknown/);
+    assert.match(render({ ...stats, measuredCnameSites: 0, sitesWithCnameCloaks: 0 }),
+      /CNAME matches on 2 sites · 2\/3 partial · 4 excluded/);
   } finally {
     sqlite.close();
   }

@@ -3493,8 +3493,8 @@ test("corpus KPI cards show Unknown when every row has unknown status and show c
     const mixedDeep = renderTsxComponent("app/_components/v3/DeepCorpusSection.tsx", "DeepCorpusSection", {
       initialStats: mixedStats
     });
-    assertPageMatchV3(mixedExplorer, /0 CNAME-cloaked · counted on 1 of 3 sites \(complete network logs under current rules\)/);
-    assertPageMatchV3(mixedDeep, /0 CNAME-cloaked · counted on 1 of 3 sites \(complete network logs under current rules\)/);
+    assertPageMatchV3(mixedExplorer, /Network logs · 1\/1 complete · 2 excluded\. CNAME matches · 0\/1 complete · 2 excluded/);
+    assertPageMatchV3(mixedDeep, /Network logs · 1\/1 complete · 2 excluded\. CNAME matches · 0\/1 complete · 2 excluded/);
   } finally {
     sqlite.close();
   }
@@ -4339,7 +4339,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
     for (const [name, html] of Object.entries(mixedCompleteRendered)) {
       assertPageMatchV3(html, /1 of 3 sites loaded with complete network logs\. Capture status unknown for 2 other sites\./, `${name} must show known-status denominator for median`);
       assertPageMatchV3(html, /at least 1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">1 complete · 1 partial · 1 untested · 2 unknown/);
-      assertPageMatchV3(html, /0\/1 complete · 0\/1 partial · 3 excluded · CNAME matches on 0\/1/);
+      assertPageMatchV3(html, /0\/1 complete · 0\/1 partial · 3 excluded\. CNAME matches · 0\/1 complete · 0\/1 partial · 3 excluded/);
     }
   } finally {
     sqlite.close();

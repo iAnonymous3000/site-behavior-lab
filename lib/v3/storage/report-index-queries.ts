@@ -455,6 +455,11 @@ export class ReportIndexQueries {
     // Count that partial test without treating a failed readback alone as a test.
     const typingTested = `${typingKnown} AND (keystroke_fields_typed > 0 OR
        (keystroke_fields_typed = 0 AND keystroke_probe_status = 'partial' AND keystroke_leaks_count > 0))`;
+    // A DNS gap can affect a complete request log. Count the site once even
+    // if both probes were partial, and never infer coverage from a missing status.
+    const partialCname = `load_outcome = 'ok' AND derived_counts_version = ?
+       AND network_probe_status IN ('complete', 'partial') AND cname_probe_status IN ('complete', 'partial')
+       AND (network_probe_status = 'partial' OR cname_probe_status = 'partial')`;
     const totals = await this.db.first<Record<string, unknown>>(
       `${latestCte}
        SELECT
@@ -469,6 +474,8 @@ export class ReportIndexQueries {
          SUM(CASE WHEN ${typingTested} THEN 1 ELSE 0 END) AS ks_tested,
          SUM(CASE WHEN ${typingTested} AND (network_probe_status != 'complete' OR load_outcome != 'ok' OR keystroke_probe_status IS NULL OR keystroke_probe_status != 'complete') THEN 1 ELSE 0 END) AS ks_partial,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND cname_probe_status = 'complete' AND derived_counts_version = ? AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
+         SUM(CASE WHEN ${partialCname} THEN 1 ELSE 0 END) AS partial_cname_sites,
+         SUM(CASE WHEN ${partialCname} AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS partial_cname_matches,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'partial' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS partial_current_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'partial' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS partial_analytics,
@@ -486,6 +493,8 @@ export class ReportIndexQueries {
         TYPING_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         TYPING_COUNTS_VERSION_V3,
+        DERIVED_COUNTS_VERSION_V3,
+        DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
         DERIVED_COUNTS_VERSION_V3,
@@ -553,6 +562,8 @@ export class ReportIndexQueries {
       sitesWithKeystrokePartialCapture,
       derivedCountsCurrentSites,
       measuredCnameSites,
+      partialCnameSites: Number(totals?.partial_cname_sites ?? 0),
+      sitesWithCnameCloaksOnPartialVisits: Number(totals?.partial_cname_matches ?? 0),
       medianThirdPartyDomains,
       sitesWithKeystrokeLeaks: Number(totals?.ks ?? 0),
       sitesWithKeystrokeProbeExercised: Number(totals?.ks_tested ?? 0),

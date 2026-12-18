@@ -293,10 +293,13 @@ function structuredValues(
 
 // CDP transports binary WebSocket frames as standard base64. Inspect only
 // the original bytes of a complete canonical frame, never the CDP wrapper.
-function readCdpBinaryFrame(body: KeystrokePayloadCandidateV3["body"]): string | null {
+function readCdpBinaryFrame(body: KeystrokePayloadCandidateV3["body"]) {
   if (typeof body !== "string" || body.length >= MAX_TRANSIENT_BODY_CHARS) return null;
   const bytes = Buffer.from(body, "base64");
-  return bytes.toString("base64") === body ? bytes.toString("latin1") : null;
+  if (bytes.toString("base64") !== body) return null;
+  // Preserve the byte-for-byte plain fallback. A gzip header in the message
+  // itself triggers the same bounded decompression as an HTTP request body.
+  return tryDecompressBodyV3(bytes.toString("latin1"));
 }
 
 type TypingOptions = {
@@ -394,15 +397,11 @@ export function detectFrameKeystrokeLeaksV3(
       }
     };
     if (candidate.isWebSocketFrame) {
-      if (candidate.isCdpBinaryFrame) {
-        const text = readCdpBinaryFrame(candidate.body);
-        if (text === null) incomplete = true;
-        else if (text) addBody("websocket", text);
-      } else {
-        const decoded = tryDecompressBodyV3(candidate.body, candidate.contentEncoding);
-        if (decoded.incomplete) incomplete = true;
-        if (decoded.text) addBody("websocket", decoded.text);
-      }
+      const decoded = candidate.isCdpBinaryFrame
+        ? readCdpBinaryFrame(candidate.body)
+        : tryDecompressBodyV3(candidate.body, candidate.contentEncoding);
+      if (!decoded || decoded.incomplete) incomplete = true;
+      if (decoded?.text) addBody("websocket", decoded.text);
     } else {
       if (candidate.url && (cnameTarget || unresolved || !isKnownSearchAutocompleteUrl(candidate.url))) {
         if (candidate.url.length > MAX_INSPECTED_CHARS) incomplete = true;

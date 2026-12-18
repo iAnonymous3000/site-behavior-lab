@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
+import { gunzipSync, gzipSync } from "node:zlib";
 import type { BrowserContext, Page } from "playwright";
 import { WebSocketServer } from "ws";
 import { makeCompleteProbesV3 } from "./v3-test-fixtures";
 import { evaluatePolicyGatesV3, verifyReportV3Json } from "./v3/cli/formatters";
+import { MAX_DECOMPRESSED_BODY_BYTES, MAX_INSPECTED_CHARS } from "./v3/probes/keystroke-probe";
 import { serializeV3ReportForDownload, toPublicScanReportV3 } from "./v3/public-report";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
-import { CdpSessionCollectorV3, MAX_V3_WEBSOCKETS } from "./v3/scanner/cdp-session";
+import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS, MAX_V3_WEBSOCKETS } from "./v3/scanner/cdp-session";
 import { resolveNetworkCoverageV3 } from "./v3/scanner/probe-coverage";
 import { detectTypedTransmissionsV3 } from "./v3/scanner/typing-phase";
 import type { ScanReportV3 } from "./v3/schema";
@@ -112,6 +114,63 @@ test("Chromium counts a WebSocket opening URL once, independently of messages an
   assert.equal(verifyReportV3Json(JSON.stringify(duplicate)).ok, false);
 });
 
+test("Chromium sends an application-compressed binary message with two copies of one typed value", async t => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(`<!doctype html><h1>Contact</h1><input type="email"><script>
+      document.querySelector("input").addEventListener("input", ({ target }) => {
+        const email = target.value;
+        const socket = new WebSocket("ws://127.0.0.1:" + location.port + "/events");
+        socket.onopen = async () => {
+          for (const event of [{ unrelated: true }, { email, copy: email }]) {
+            const data = new Blob([JSON.stringify(event)]).stream().pipeThrough(new CompressionStream("gzip"));
+            socket.send(await new Response(data).arrayBuffer());
+          }
+        };
+      }, { once: true });
+    </script>`);
+  });
+  const sockets = new WebSocketServer({ server, perMessageDeflate: false });
+  const messages: Buffer[] = [];
+  sockets.on("connection", socket => socket.on("message", (data, binary) => {
+    if (binary && Buffer.isBuffer(data)) messages.push(data);
+  }));
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    for (const client of sockets.clients) client.terminate();
+    sockets.close();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  const port = (server.address() as { port: number }).port;
+  const report = await scanSiteV3(
+    { url: `http://shop.localhost:${port}/`, scrollCheck: false, activeInputProbe: true, policyCheck: false },
+    {
+      allowLoopbackFixture: true, disableBrowserRetry: true, passiveDwellMs: 400, inputDwellMs: 600,
+      adblockEngine: { check: () => false, checkWithMethod: () => false },
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    }
+  );
+  assert.equal(messages.length, 2);
+  const [control, typed] = messages.map(message => JSON.parse(gunzipSync(message).toString()));
+  assert.deepEqual(control, { unrelated: true });
+  assert.match(typed.email, /^sblcanary[0-9a-f]+@example\.invalid$/);
+  assert.equal(typed.copy, typed.email);
+  const arm = report.leadArm;
+  assert.deepEqual(arm.websockets.map(s => [s.framesSent, s.bytesSent]), [[2, messages[0].length + messages[1].length]]);
+  assert.equal(arm.probes.keystrokes.status, "complete");
+  assert.deepEqual(arm.keystrokes.leaks.map(l => [l.domain, l.transport, l.encoding]), [
+    ["127.0.0.1", "websocket", "plain-email"]
+  ]);
+  assert.equal(arm.summary.keystrokeLeaksCount, 1);
+  const json = JSON.stringify(report);
+  assert.doesNotMatch(json, /sblcanary/);
+  assert.ok(!json.includes(messages[1].toString("base64")));
+  assert.deepEqual(verifyReportV3Json(json).issues, []);
+  assert.equal(evaluatePolicyGatesV3(report, null, ["keystrokes"]).decisions[0].kind, "policy-violation");
+});
+
 function workerFixture() {
   const collector = new CdpSessionCollectorV3({
     page: {} as Page, context: {} as BrowserContext, firstPartyHost: "shop.example",
@@ -129,8 +188,55 @@ function workerFixture() {
       snapshot.keystrokeCandidates, { cloakTargetByHost: new Map(), unresolvedHosts: new Set() }, probes);
     return { coverage: probes.keystrokes, leaks };
   };
-  return { collector, emit, inspect, url: "wss://chat.example/stream?value=" + canary };
+  return { collector, emit, inspect, canary, url: "wss://chat.example/stream?value=" + canary };
 }
+
+test("unreadable binary gzip frames leave the typing result partial without losing other sends", () => {
+  const { canary, collector, emit, inspect } = workerFixture();
+  const send = (payloadData: string) => emit("FrameSent", { response: { opcode: 2, payloadData } });
+  const compressed = gzipSync(canary);
+  const truncated = compressed.subarray(0, -1).toString("base64");
+  emit("Created", { url: "wss://chat.example/stream" });
+  send(truncated);
+  collector.setPhase("active-input");
+  emit("FrameReceived", { response: { opcode: 2, payloadData: truncated } });
+  send(gzipSync("unrelated").toString("base64"));
+  // The wrapper contains the encoded token, but the decoded bytes do not.
+  const wrapper = "X" + Buffer.from(canary).toString("base64url") + "Y";
+  assert.equal(Buffer.from(wrapper, "base64").includes(canary), false);
+  send(wrapper);
+  assert.deepEqual(inspect(), { coverage: { status: "complete" }, leaks: [] });
+  send(truncated);
+  const partial = { status: "partial", reason: "payload-inspection-incomplete" };
+  assert.deepEqual(inspect(), { coverage: partial, leaks: [] });
+  send(Buffer.from(canary).toString("base64"));
+  send(compressed.toString("base64"));
+  assert.deepEqual(inspect().leaks.map(l => l.encoding), ["plain", "plain"]);
+  assert.deepEqual(inspect().coverage, partial);
+});
+
+test("binary gzip respects the decompression, text inspection and CDP limits", () => {
+  const { canary } = workerFixture();
+  const corrupt = gzipSync(canary);
+  corrupt[corrupt.length - 8] ^= 1;
+  for (const body of [
+    corrupt,
+    Buffer.from([0x1f, 0x8b, 0xff]),
+    gzipSync("x".repeat(MAX_DECOMPRESSED_BODY_BYTES + 1)),
+    gzipSync("x".repeat(MAX_INSPECTED_CHARS) + canary),
+    gzipSync("unrelated").toString("base64") + "!",
+    "A".repeat(MAX_TRANSIENT_BODY_CHARS)
+  ]) {
+    const { collector, emit, inspect } = workerFixture();
+    collector.setPhase("active-input");
+    emit("Created", { url: "wss://chat.example/stream" });
+    const payloadData = typeof body === "string" ? body : body.toString("base64");
+    emit("FrameSent", { response: { opcode: 2, payloadData } });
+    assert.deepEqual(inspect(), {
+      coverage: { status: "partial", reason: "payload-inspection-incomplete" }, leaks: []
+    });
+  }
+});
 
 test("an attempted, failed or still pending opening is not proof of transmission", () => {
   for (const status of [undefined, 200, 403]) {

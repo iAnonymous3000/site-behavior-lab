@@ -48,30 +48,50 @@ export type CorpusSnapshotFilterStateV3 = {
 const snapshotCacheByUrl = new Map<string, Promise<StaticCorpusSnapshotV3 | null>>();
 
 /**
- * Older snapshots retain the indexed rows but only summarize analytics
- * patterns on complete visits. Read the extra counts from the full snapshot
- * before filtering or pagination. Never infer missing results from a subset.
+ * Older snapshots may omit partial analytics or CNAME counts. Use the full
+ * index before filtering or pagination. Never infer results from a subset.
  */
 export function staticCorpusStatsV3({ stats, items }: Pick<StaticCorpusSnapshotV3, "stats" | "items">): CorpusOverviewStatsV3 {
-  if (stats.partialNetworkSitesWithCurrentCounts !== undefined ||
-      stats.sitesWithFirstPartyAnalyticsOnPartialVisits !== undefined ||
+  const needAnalytics = stats.partialNetworkSitesWithCurrentCounts === undefined &&
+    stats.sitesWithFirstPartyAnalyticsOnPartialVisits === undefined;
+  const needCname = stats.measuredCnameSites !== undefined && stats.partialCnameSites === undefined &&
+    stats.sitesWithCnameCloaksOnPartialVisits === undefined;
+  if ((!needAnalytics && !needCname) ||
       stats.knownNetworkStatusSites === undefined || stats.derivedCountsCurrentSites === undefined ||
       items.length !== stats.distinctSites ||
       items.some((row) => !row?.canonicalDomain) ||
       new Set(items.map((row) => row.canonicalDomain)).size !== items.length ||
       items.filter((row) => row.networkProbeStatus != null).length !== stats.knownNetworkStatusSites) return stats;
 
-  const partial = items.filter((row) =>
-    row.loadOutcome === "ok" && row.networkProbeStatus === "partial" && hasCurrentDerivedCountsV3(row)
-  );
-  if (partial.some((row) =>
-    !Number.isSafeInteger(row.serverSideTaggingEndpoints) || row.serverSideTaggingEndpoints < 0
-  )) return stats;
-  return {
-    ...stats,
-    partialNetworkSitesWithCurrentCounts: partial.length,
-    sitesWithFirstPartyAnalyticsOnPartialVisits: partial.filter((row) => row.serverSideTaggingEndpoints > 0).length
-  };
+  const loaded = items.filter(row => row.loadOutcome === "ok" && hasCurrentDerivedCountsV3(row));
+  let result = stats;
+  if (needAnalytics) {
+    const partial = loaded.filter(row => row.networkProbeStatus === "partial");
+    if (partial.every(row => Number.isSafeInteger(row.serverSideTaggingEndpoints) && row.serverSideTaggingEndpoints >= 0)) {
+      result = {
+        ...result,
+        partialNetworkSitesWithCurrentCounts: partial.length,
+        sitesWithFirstPartyAnalyticsOnPartialVisits: partial.filter(row => row.serverSideTaggingEndpoints > 0).length
+      };
+    }
+  }
+  if (needCname) {
+    const measured = loaded.filter(row =>
+      (row.networkProbeStatus === "complete" || row.networkProbeStatus === "partial") &&
+      (row.cnameProbeStatus === "complete" || row.cnameProbeStatus === "partial")
+    );
+    const complete = measured.filter(row => row.networkProbeStatus === "complete" && row.cnameProbeStatus === "complete");
+    if (complete.length === stats.measuredCnameSites &&
+        complete.filter(row => row.cnameCloaksCount > 0).length === stats.sitesWithCnameCloaks &&
+        measured.every(row => Number.isSafeInteger(row.cnameCloaksCount) && row.cnameCloaksCount >= 0)) {
+      result = {
+        ...result,
+        partialCnameSites: measured.length - complete.length,
+        sitesWithCnameCloaksOnPartialVisits: measured.filter(row => row.cnameCloaksCount > 0).length - stats.sitesWithCnameCloaks
+      };
+    }
+  }
+  return result;
 }
 
 export function loadStaticCorpusSnapshotV3(basePath = ""): Promise<StaticCorpusSnapshotV3 | null> {

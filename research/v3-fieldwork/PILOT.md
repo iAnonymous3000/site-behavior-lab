@@ -54,3 +54,17 @@ observation time. Loading a consent platform alone cannot answer this.
   protocol and retire these cases from future evaluation. A separate
   [accuracy study](../measurement-candidate/calibration-censoring-policy-assignments.json)
   needs a power calculation and at least 100 cases per claimed class.
+
+### Rehearse the consent tally offline
+
+Run `npm run --silent test:v3:fieldwork -- --rehearse-consent` from the
+repository root. The command accepts no inputs and opens no browser.
+It uses twelve invented cases on reserved example URLs, four per group.
+The synthetic labels include disagreements, and the reports include
+deliberate mistakes and missing visits. The v4 rule resolves the labels
+independently of the reports. The scorer checks the case IDs, visit
+conditions and report addresses before counting the seven outcomes above.
+
+Use the tally to test the scoring procedure only. It measures no detector
+accuracy. Independent review, evidence commitments and permission to
+collect real cases remain prerequisites for a field study.

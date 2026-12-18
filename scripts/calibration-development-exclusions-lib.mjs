@@ -348,6 +348,7 @@ export const NOT_DEVELOPMENT_VISIT_RECORDS = Object.freeze({
   "research/v3-fieldwork/README.md": "prose over public reports and the dated fieldwork JSON, both read",
   "research/v3-fieldwork/acquire.ts": "single-visit CLI driver without a target list or recorded visits",
   "research/v3-fieldwork/attempt-ledger.ts": "offline validator without a target list or recorded visits",
+  "research/v3-fieldwork/consent-rehearsal.ts": "offline scoring exercise with invented reports and labels on reserved example URLs",
   "research/v3-fieldwork/coverage.ts": "analysis code over public/v3/reports, which is read",
   "research/v3-fieldwork/run.ts": "visit scheduler and loopback fixtures, no embedded field sites or observations",
   "research/v3-fieldwork/tsconfig.json": "compiler settings for the fieldwork tools",

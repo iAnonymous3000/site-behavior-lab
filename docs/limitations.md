@@ -134,7 +134,10 @@ distinguishes a failed load from a measurement that did not run.
   before readback. A confirmed send remains visible with partial coverage,
   even when no field retained the value. From `sbl-v3.6.0`, if a
   relevant outgoing message during typing could only be partly inspected,
-  the result is partial. Known matches remain visible. An HTTP body the
+  the result is partial. Known matches remain visible. From `sbl-v3.20.0`,
+  the scanner checks gzip data in binary WebSocket messages within its
+  decompression limits. Earlier versions could miss these transmissions
+  even when the typing test appeared complete. An HTTP body the
   scanner could not fully capture can also make beacon coverage partial.
   Starting with `sbl-v3.7.0`, requests, typing evidence, WebSocket messages
   and beacons share one cutoff before DNS enrichment. A later response
@@ -148,6 +151,8 @@ distinguishes a failed load from a measurement that did not run.
   matching signals after it. A matching default can persist across a click.
   The comparison includes activity before the click. Older scanners lack
   the activation check, so the reader withholds consent comparisons.
+  Before `sbl-v3.20.0`, a separate cookie settings link could obscure a
+  visible first-layer choice in the same page or in an embedded frame.
 - **Policy.** Only the lead visit attempts a separate read of a linked
   policy page. Those requests are outside the main counts. Missing links,
   incomplete text and context outside a quoted passage limit the result.

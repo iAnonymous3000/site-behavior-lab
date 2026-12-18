@@ -34,7 +34,7 @@ export const CMP_RULES_V3: readonly CmpRuleV3[] = [
     cmp: "OneTrust",
     accept: ["#onetrust-accept-btn-handler", "#accept-recommended-btn-handler"],
     reject: ["#onetrust-reject-all-handler"],
-    settings: ["#onetrust-pc-btn-handler", ".cookie-setting-link"],
+    settings: ["#onetrust-pc-btn-handler"],
     secondLayerReject: [".ot-pc-refuse-all-handler"]
   },
   {
@@ -222,9 +222,10 @@ export function prepareConsentControlsInPage(input: {
     return found;
   };
 
-  const find = (selectors: readonly string[], pattern: RegExp): Match | null => {
+  const find = (selectors: readonly string[], pattern: RegExp, scope?: HTMLElement): Match | null => {
     for (const selector of selectors) {
       for (const element of query(selector)) {
+        if (scope && !scope.contains(element)) continue;
         const label = labelOf(element);
         if (pattern.test(label) && pointOf(element)) return { element, label, selector };
       }
@@ -254,20 +255,41 @@ export function prepareConsentControlsInPage(input: {
     "[id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='sp_message' i], [role='dialog']";
   const bannerOf = (element: HTMLElement) =>
     element.parentElement?.closest<HTMLElement>(bannerSelector) ?? element.closest<HTMLElement>(bannerSelector);
+  const consentContext = (container: HTMLElement) =>
+    /\bcookies?\b(?!\s+policy)|\bconsent\b|\bprivacy\s+(?:choices?|preferences?|settings|controls?|options?)\b/i.test(container.innerText.slice(0, 600));
+  if (matched?.cmp === "OneTrust" && !settings) {
+    // The generic class is also used inside real OneTrust banners.
+    const primary = accept ?? reject ?? translatedReject;
+    const container = primary && bannerOf(primary.element);
+    if (container) settings = find([".cookie-setting-link"], settingsLabel, container);
+  }
   if (!matched) {
+    // A site-wide settings link can coexist with a different banner. Keep
+    // each dialog's controls together and attribute no provider by that link.
+    const groups = new Map<HTMLElement, { accept?: Match; reject?: Match; settings?: Match }>();
     for (const element of query(buttons)) {
       const label = labelOf(element);
       if (!acceptLabel.test(label) && !rejectLabel.test(label) && !settingsLabel.test(label)) continue;
       const container = bannerOf(element) ?? (window.top !== window ? document.body : null);
       // Other dialogs often contain a privacy policy link. Require visible
       // consent context beyond that link before considering a generic control.
-      const text = (container?.innerText ?? "").slice(0, 600);
-      if (!/\bcookies?\b(?!\s+policy)|\bconsent\b|\bprivacy\s+(?:choices?|preferences?|settings|controls?|options?)\b/i.test(text) ||
-          !pointOf(element)) continue;
-      if (acceptLabel.test(label)) accept ??= { element, label };
-      if (rejectLabel.test(label)) reject ??= { element, label };
-      if (settingsLabel.test(label)) settings ??= { element, label };
+      if (!container || !consentContext(container) || !pointOf(element)) continue;
+      const group = groups.get(container) ?? {};
+      if (acceptLabel.test(label)) group.accept ??= { element, label };
+      if (rejectLabel.test(label)) group.reject ??= { element, label };
+      if (settingsLabel.test(label)) group.settings ??= { element, label };
+      groups.set(container, group);
     }
+    const candidates = [...groups.values()];
+    const direct = candidates.find(group => input.mode === "accept-all" ? group.accept
+      : input.mode === "reject-all" ? group.reject : group.accept || group.reject);
+    const chosen = direct ?? candidates.find(group => group.settings) ?? candidates[0];
+    accept = chosen?.accept ?? null;
+    reject = chosen?.reject ?? null;
+    settings = chosen?.settings ?? null;
+    // Some footers use a link without a button role. pointOf still excludes
+    // navigation and hidden controls.
+    if (!chosen) settings = find([".cookie-setting-link"], /^cookie settings$/i);
   }
   const metrics: BannerInspectionMetricsV3 = {
     detected: Boolean(matched || accept || reject || settings),
@@ -278,7 +300,7 @@ export function prepareConsentControlsInPage(input: {
   };
   const selected = input.mode === "accept-all" ? accept : input.mode === "reject-all" ? reject ?? settings : null;
   const opensSettings = selected !== null && selected === settings;
-  const opener = !matched && opensSettings ? selected.element : null;
+  const opener = opensSettings ? selected.element : null;
   const banner = opener && bannerOf(opener);
   const root = opener?.getRootNode();
   const controlled = opener?.getAttribute("aria-controls")?.split(/\s+/).filter(Boolean) ?? [];
@@ -291,15 +313,18 @@ export function prepareConsentControlsInPage(input: {
     if (!second) return selected;
     if (!opened) return null;
     roots = openRoots();
-    if (matched) {
-      const control = find(matched.secondLayerReject, rejectLabel);
-      return control && !alreadyVisible.has(control.element) ? control : null;
-    }
-    // A different dialog may have appeared at the same time. Stay in the
-    // original banner or the panel the settings control explicitly names.
+    // A different dialog may have appeared at the same time.
     const panels = root instanceof Document || root instanceof ShadowRoot
       ? controlled.map(id => root.getElementById(id))
       : [];
+    if (matched) {
+      const control = find(matched.secondLayerReject, rejectLabel);
+      if (!control || alreadyVisible.has(control.element)) return null;
+      const dialog = control.element.closest<HTMLElement>("[role='dialog']");
+      if (dialog && dialog !== banner && !panels.some(panel => panel?.contains(control.element)) && !consentContext(dialog)) return null;
+      return control;
+    }
+    // Generic controls must stay in the original banner or its named panel.
     for (const element of query(buttons, 150)) {
       if (alreadyVisible.has(element)) continue;
       if (!(banner && bannerOf(element) === banner) && !panels.some(panel => panel?.contains(element))) continue;

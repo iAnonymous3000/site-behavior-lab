@@ -251,6 +251,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             first layer offers accept, reject, and a settings entry, and clicks nothing. An accept-all visit looks
             for an accept control on the first layer. A reject-all visit looks for a reject control there and may
             open settings to find one. It checks the label, visibility and availability of the control.
+            From <code>sbl-v3.20.0</code>, a visible first-layer choice in the page or a checked
+            frame takes priority over a separate cookie settings link.
             The scanner records a click only when it observes a click event on that control.
             After a click the scanner waits 1.2 seconds. A click can still leave the preference unchanged.
           </li>
@@ -448,6 +450,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             typing result is partial. From <code>sbl-v3.19.0</code>, when a field sends a test value and
             immediately clears it, the report keeps the observed transmission. The field does not count
             as having retained the value, and the partial test cannot support a comparison.
+            From <code>sbl-v3.20.0</code>, the scanner also checks gzip-compressed data inside binary
+            WebSocket messages. Damaged gzip data makes the typing test partial.
             The test checks plain, URL-encoded, hexadecimal, Base64, MD5, SHA-1, and SHA-256 forms.
             Each HTTP request, WebSocket opening URL or outgoing frame counts once, even when it
             contains several forms of the test value. Sending the same value again counts as another transmission.

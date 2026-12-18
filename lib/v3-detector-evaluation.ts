@@ -97,6 +97,10 @@ function typingCases(): Observation[] {
   pair("beacon", (value) => ({ url: receiver, resourceType: "ping", body: JSON.stringify({ value }) }));
   pair("websocket", (value) => ({ url: "wss://collector.example/socket", isWebSocketFrame: true, body: value }),
     "control", "websocket:plain");
+  pair("websocket-binary-gzip", value => ({
+    url: "wss://collector.example/socket", isWebSocketFrame: true, isCdpBinaryFrame: true,
+    body: gzipSync(JSON.stringify({ email: value + "@example.invalid" })).toString("base64")
+  }), "challenge", "websocket:plain-email");
   pair("websocket-opening", value => ({
     url: "wss://collector.example/socket?email=" + encodeURIComponent(value + "@example.invalid"),
     isWebSocketHandshake: true

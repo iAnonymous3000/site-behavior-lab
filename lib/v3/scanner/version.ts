@@ -1,2 +1,2 @@
-// Field eligibility, readback evidence and Google tag recognition changed.
-export const SCANNER_V3_VERSION = "sbl-v3.19.0";
+// Binary WebSocket inspection and first-layer consent selection changed.
+export const SCANNER_V3_VERSION = "sbl-v3.20.0";

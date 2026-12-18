@@ -98,6 +98,15 @@ function checkPilotTargets(targets: string[]) {
     if (repeated.has(domain)) throw new Error("Repeat visit sites are excluded from the pilot");
     if (examples.has(domain)) throw new Error("Published examples are excluded from the pilot");
   }
+  // The runner compiles into scratch space. Read the inventory from the
+  // checkout on each pilot command, including when a frozen plan is supplied.
+  const { deriveDevelopmentExclusions, developmentDomainsOf } =
+    require(path.resolve("scripts/calibration-development-exclusions-lib.mjs"));
+  const excluded = new Set<string>(deriveDevelopmentExclusions({ rootDir: process.cwd() }).domains);
+  for (const target of targets) {
+    const names: string[] = developmentDomainsOf(target);
+    if (names.some(name => excluded.has(name))) throw new Error("Development sites are excluded from the pilot");
+  }
 }
 
 // Development only. The executable examples mode accepts no operator URL

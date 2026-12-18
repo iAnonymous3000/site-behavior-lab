@@ -217,6 +217,44 @@ test("a lost consent click response preserves the banner and never retries in an
   assert.equal(framesRead, 1);
 });
 
+test("a pending settings fallback is released even when the preferred click fails", async () => {
+  const calls: string[] = [];
+  const handle = (name: string, direct: boolean) => async () => {
+    const controls = {
+      metrics: {
+        detected: true, cmp: null, hasFirstLayerAccept: false, hasFirstLayerReject: direct, hasSettingsEntry: !direct
+      },
+      select: () => ({ point: { x: 1, y: 1 }, label: direct ? "Reject all" : "Cookie settings" }),
+      activate() { calls.push("activate " + name); throw new Error("lost click response"); }
+    };
+    return {
+      evaluate: async (fn: (p: typeof controls) => unknown) => fn(controls),
+      dispose: async () => { calls.push("dispose " + name); }
+    };
+  };
+  const result = await runConsentPhaseInPage(
+    consentPage(handle("footer", false), handle("choices", true), handle("other", true)), "reject-all", async () => 10
+  );
+  assert.deepEqual(calls, ["dispose footer", "activate choices", "dispose choices"]);
+  assert.equal(result.reason, "consent-probe-error");
+  assert.equal(result.consent.banner.hasFirstLayerReject, true);
+  assert.equal(result.consent.interaction.clicked, false);
+});
+
+test("a settings entry cannot hide an incomplete consent search", async () => {
+  const settings = async () => ({
+    evaluate: async () => ({
+      detected: true, cmp: null, hasFirstLayerAccept: false, hasFirstLayerReject: false, hasSettingsEntry: true
+    }),
+    dispose: async () => {}
+  });
+  const broken = async () => { throw new Error("frame closed"); };
+  const result = await runConsentPhaseInPage(consentPage(settings, broken), "observe", async () => null);
+  assert.equal(result.reason, "consent-probe-error");
+  assert.equal(result.consent.banner.hasSettingsEntry, true);
+  assert.equal(result.consent.interaction.clicked, false);
+});
+
 function policyPage(...reads: Array<() => Promise<{ href: string; text: string }[]>>) {
   const frames = reads.map(evaluate => ({ evaluate }));
   return { frames: () => frames, mainFrame: () => frames[0] } as unknown as Pick<Page, "frames" | "mainFrame">;

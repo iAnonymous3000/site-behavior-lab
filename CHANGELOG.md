@@ -9,6 +9,8 @@ API, and a release tag never declares one.
 
 ### Added
 
+- An [offline consent rehearsal](research/v3-fieldwork/PILOT.md#rehearse-the-consent-tally-offline)
+  checks how twelve synthetic cases are scored when observations or labels are uncertain.
 - [Validation and reliability](https://sitebehavior.org/methodology/#validation)
   separates controlled detector results from coverage of published examples.
 - [Repeatability rehearsals](research/v3-fieldwork/README.md#run-a-controlled-rehearsal)
@@ -69,6 +71,11 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.20.0` checks gzip data in binary WebSocket messages for
+  the typing test value. It prioritizes a visible first-layer consent choice
+  over a separate settings link, including when the banner is in a frame.
+- The directory separates CNAME matches on complete and partial visits.
+  Repeatability pilot plans now exclude sites used during development.
 - Scanner `sbl-v3.19.0` skips disabled, inert and transparent controls.
   A confirmed transmission stays visible even when the field immediately
   clears itself. The typing result remains partial in that case.

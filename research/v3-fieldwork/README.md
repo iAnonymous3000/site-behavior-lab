@@ -238,7 +238,11 @@ array of ten distinct, permitted public HTTPS homepage URLs on the standard
 port in `$work/targets.json`. Exclude development cases. Before starting a
 browser, both pilot commands reject current examples, the December 17
 repeat visit sites even after the examples rotate, and addresses
-that fail the scanner's local URL checks. DNS checks run during each visit.
+that fail the scanner's local URL checks. They also check every target
+against the [development inventory](../../scripts/calibration-development-exclusions-lib.mjs),
+including earlier reports, screening studies and test panels. A match on
+the host or its registrable domain excludes the site. A missing or unreadable
+inventory source stops the pilot. DNS checks run during each visit.
 
 ```sh
 npm run --silent test:v3:fieldwork -- --prepare "$work/targets.json" "$work/plan.json"

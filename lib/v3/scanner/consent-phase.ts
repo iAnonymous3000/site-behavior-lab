@@ -1,4 +1,4 @@
-import type { Frame, Page } from "playwright";
+import type { Frame, JSHandle, Page } from "playwright";
 import {
   CMP_RULES_V3,
   buildConsentBannerFactsV3,
@@ -142,34 +142,53 @@ export async function runConsentPhaseInPage(
   const eligible = (frame: Frame) => /^https?:\/\//.test(frame.url());
   const frameLimit = 8;
   const candidateFrames = [main, ...children.slice(0, frameLimit)];
-  for (const frame of candidateFrames) {
-    signal?.throwIfAborted();
-    if (frame !== main && !eligible(frame)) continue;
-    const pending = frame.evaluateHandle(prepareConsentControlsInPage, { rules: CMP_RULES_V3, mode });
-    const probe = await read(pending, 4_000);
-    if (!probe) {
-      // A handle can still arrive after the timeout.
-      void pending.then((late) => late.dispose()).catch(() => {});
-      continue;
-    }
-    try {
+  let choice: { frame: Frame; probe: JSHandle<ReturnType<typeof prepareConsentControlsInPage>> } | undefined;
+  let direct = false;
+  try {
+    for (const frame of candidateFrames) {
       signal?.throwIfAborted();
-      const metrics = await read(probe.evaluate((p) => p.metrics), 1_000);
-      if (!metrics?.detected) continue;
-      signal?.throwIfAborted();
-      if (frame.parentFrame()) {
-        // An iframe can have internally visible controls even when a top-level
-        // overlay hides it. Apply the same test to observations and actions.
-        const points = await read(probe.evaluate((p) => p.controlPoints()), 1_000);
-        if (!points) continue;
-        signal?.throwIfAborted();
-        const visible = await Promise.all(points.map((pt) =>
-          pt ? read(consentPointExposed(frame, pt), 1_000) : false));
-        if (!visible.some(Boolean)) continue;
-        [metrics.hasFirstLayerAccept, metrics.hasFirstLayerReject, metrics.hasSettingsEntry] = visible.map(Boolean);
+      if (frame !== main && !eligible(frame)) continue;
+      const pending = frame.evaluateHandle(prepareConsentControlsInPage, { rules: CMP_RULES_V3, mode });
+      const probe = await read(pending, 4_000);
+      if (!probe) {
+        // A handle can still arrive after the timeout.
+        void pending.then((late) => late.dispose()).catch(() => {});
+        continue;
       }
-      consent.banner = buildConsentBannerFactsV3(metrics);
-      if (mode === "observe") return result;
+      try {
+        signal?.throwIfAborted();
+        const metrics = await read(probe.evaluate((p) => p.metrics), 1_000);
+        if (!metrics?.detected) continue;
+        signal?.throwIfAborted();
+        if (frame.parentFrame()) {
+          // An iframe can have internally visible controls even when a top-level
+          // overlay hides it. Apply the same test to observations and actions.
+          const points = await read(probe.evaluate((p) => p.controlPoints()), 1_000);
+          if (!points) continue;
+          signal?.throwIfAborted();
+          const visible = await Promise.all(points.map((pt) =>
+            pt ? read(consentPointExposed(frame, pt), 1_000) : false));
+          if (!visible.some(Boolean)) continue;
+          [metrics.hasFirstLayerAccept, metrics.hasFirstLayerReject, metrics.hasSettingsEntry] = visible.map(Boolean);
+        }
+        // Retain the first fallback without opening settings. A later frame
+        // can supply a direct choice, but only one frame may ever be acted on.
+        direct = mode === "accept-all" ? metrics.hasFirstLayerAccept
+          : mode === "reject-all" ? metrics.hasFirstLayerReject : metrics.hasFirstLayerAccept || metrics.hasFirstLayerReject;
+        if (!direct && choice) continue;
+        void choice?.probe.dispose().catch(() => {});
+        choice = { frame, probe };
+        consent.banner = buildConsentBannerFactsV3(metrics);
+        if (direct) break;
+      } finally {
+        if (choice?.probe !== probe) void probe.dispose().catch(() => {});
+      }
+    }
+    if (!direct && children.slice(frameLimit).some(eligible)) {
+      result.reason ??= "consent-frame-limit";
+    }
+    if (choice && mode !== "observe") {
+      const { frame, probe } = choice;
 
       // Keep the observed banner even if the action fails. An uncertain click
       // must never be retried on a different frame.
@@ -200,13 +219,9 @@ export async function runConsentPhaseInPage(
         };
         break;
       }
-      return result;
-    } finally {
-      void probe.dispose().catch(() => {});
     }
+    return result;
+  } finally {
+    void choice?.probe.dispose().catch(() => {});
   }
-  if (children.slice(frameLimit).some(eligible)) {
-    result.reason ??= "consent-frame-limit";
-  }
-  return result;
 }

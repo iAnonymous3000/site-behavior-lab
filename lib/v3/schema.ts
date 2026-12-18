@@ -1897,9 +1897,13 @@ export type CorpusOverviewStatsV3 = {
   sitesWithKeystrokePartialCapture?: number;
   derivedCountsCurrentSites?: number;
   measuredCnameSites?: number;
+  /** Loaded sites with measured network and CNAME probes, at least one partial. */
+  partialCnameSites?: number;
+  sitesWithCnameCloaksOnPartialVisits?: number;
   medianThirdPartyDomains: number;
   sitesWithKeystrokeLeaks: number;
   sitesWithKeystrokeProbeExercised?: number;
+  /** Sites with a tracking alias among the complete network and CNAME checks. */
   sitesWithCnameCloaks: number;
   /** Legacy API name. First-party request patterns on complete network captures only. */
   sitesWithServerSideTagging: number;

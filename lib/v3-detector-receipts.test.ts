@@ -8,7 +8,7 @@ import { closeSharedBrowserV3, scanSiteV3, type ScanRequestV3 } from "./v3/scann
 // Only scripted, local actions. The HTTP receiver supplies the observations
 // independently of CDP, the report, detector helpers and the public corpus.
 type Receipt = { host: string; path: string; method: string; body: string; gpc?: string };
-type Reply = { status?: number; script?: string; location?: string };
+type Reply = { status?: number; script?: string; html?: string; location?: string };
 
 after(closeSharedBrowserV3);
 
@@ -34,6 +34,10 @@ async function visit(
         return;
       }
       const response = reply?.(url.pathname, port);
+      if (response?.html) {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(response.html);
+        return;
+      }
       if (response?.location) res.setHeader("Location", response.location);
       if (response?.script) res.setHeader("Content-Type", "application/javascript");
       res.writeHead(response?.status ?? (response?.script ? 200 : 204)).end(response?.script);
@@ -101,6 +105,92 @@ test("POST redirect methods and a one-character near match agree with receiver b
     assert.deepEqual(row.redirectChain.map(hop => new URL(hop).pathname), [firstHop]);
   }
   assert.ok(!JSON.stringify(report).includes(original));
+});
+
+const cookieDialog = `<section role="dialog"><p>We use cookies for analytics.</p>
+  <button onclick="fetch('/accept-cookies')">Accept all</button>
+  <button onclick="fetch('/reject-cookies')">Reject all</button>
+</section>`;
+const invitations = `<section role="dialog"><p>Pending friend requests</p>
+  <button onclick="fetch('/accept-invitations')">Accept all</button>
+  <button onclick="fetch('/reject-invitations')">Reject all</button>
+</section>`;
+const footerSettings = `<footer><button class="cookie-setting-link" onclick="fetch('/settings')">Cookie settings</button></footer>`;
+
+for (const placement of ["page", "iframe"] as const) {
+  for (const consentMode of ["accept-all", "reject-all", "observe"] as const) {
+    test(`footer settings do not mask consent choices on the ${placement}: ${consentMode}`, async t => {
+      const framed = placement === "iframe";
+      const { receipts, arm } = await visit(t, { consentMode }, () => `
+        ${invitations}
+        ${framed ? '<iframe src="/choices"></iframe>' : cookieDialog}
+        ${footerSettings}`,
+        url => url === "/choices" ? { html: cookieDialog } : undefined);
+      const clicked = consentMode !== "observe";
+      const accept = consentMode === "accept-all";
+      const expected = framed ? ["/", "/choices"] : ["/"];
+      if (clicked) expected.push(accept ? "/accept-cookies" : "/reject-cookies");
+      assert.deepEqual(receipts.map(r => r.path), expected);
+      const { banner, interaction, verification } = arm.consent;
+      assert.equal(arm.probes.consent.status, "complete");
+      assert.equal(banner.detected, true);
+      assert.equal(banner.cmp, null);
+      assert.equal(banner.hasFirstLayerAccept, true);
+      assert.equal(banner.hasFirstLayerReject, true);
+      assert.equal(interaction.clicked, clicked);
+      assert.equal(interaction.layer, clicked ? 1 : null);
+      assert.equal(interaction.matchedText, clicked ? (accept ? "Accept all" : "Reject all") : undefined);
+      assert.equal(interaction.frameUrl && new URL(interaction.frameUrl).pathname, framed && clicked ? "/choices" : undefined);
+      assert.notEqual(verification.consistency, "verified");
+    });
+  }
+}
+
+test("a nested frame's first-layer refusal takes precedence over settings in its parent", async t => {
+  const { receipts, arm } = await visit(t, { consentMode: "reject-all" },
+    () => `${invitations}<iframe src="/wrapper" width="520" height="320"></iframe>`,
+    url => {
+      if (url === "/wrapper") return { html: `<iframe src="/choices"></iframe>${footerSettings}` };
+      if (url === "/choices") return { html: cookieDialog };
+    });
+  assert.deepEqual(receipts.map(r => r.path), ["/", "/wrapper", "/choices", "/reject-cookies"]);
+  assert.equal(arm.consent.banner.cmp, null);
+  assert.equal(arm.consent.interaction.layer, 1);
+  assert.equal(new URL(arm.consent.interaction.frameUrl!).pathname, "/choices");
+});
+
+for (const linked of [true, false]) {
+  test(`inline OneTrust settings only authorize an associated panel, linked=${linked}`, async t => {
+    const { receipts, arm } = await visit(t, { consentMode: "reject-all" }, () => `
+      ${footerSettings}
+      <section role="dialog"><p>We use cookies.</p>
+        <button id="onetrust-accept-btn-handler">Accept all</button>
+        <button class="cookie-setting-link" ${linked ? 'aria-controls="panel"' : ""}
+          onclick="fetch('/preferences'); document.getElementById('panel').hidden = false">Cookie settings</button>
+      </section>
+      <section role="dialog" id="panel" hidden>
+        <p>${linked ? "Preferences" : "Pending friend requests"}</p>
+        <button class="ot-pc-refuse-all-handler" onclick="fetch('/refused')">Reject all</button>
+      </section>`);
+    assert.deepEqual(receipts.map(r => r.path), linked ? ["/", "/preferences", "/refused"] : ["/", "/preferences"]);
+    assert.equal(arm.consent.banner.cmp, "OneTrust");
+    assert.equal(arm.consent.banner.hasSettingsEntry, true);
+    assert.equal(arm.consent.interaction.layer, linked ? 2 : null);
+    assert.equal(arm.consent.interaction.clicked, linked);
+  });
+}
+
+test("an unrelated dialog and hidden frame cannot authorize a consent choice", async t => {
+  const { receipts, arm } = await visit(t, { consentMode: "reject-all" }, () => `
+    ${invitations}
+    <iframe src="/choices" style="opacity:0"></iframe>
+    <footer><a class="cookie-setting-link" href="/settings">Cookie settings</a></footer>`,
+    url => url === "/choices" ? { html: cookieDialog } : undefined);
+  assert.deepEqual(receipts.map(r => r.path), ["/", "/choices"]);
+  assert.equal(arm.consent.interaction.clicked, false);
+  assert.equal(arm.consent.banner.detected, false);
+  assert.equal(arm.consent.banner.hasFirstLayerReject, false);
+  assert.equal(arm.consent.banner.cmp, null);
 });
 
 for (const panel of ["first layer", "inside banner", "linked panel", "unrelated only"] as const) {

@@ -37,7 +37,8 @@ function DetectorChecks() {
       <p>
         The typing and analytics detectors matched the expected results in{" "}
         <strong>{matched} of {controls.length} examples</strong>. We supplied messages with known
-        contents, including WebSocket opening URLs, Base64-encoded SHA-256 hashes, Meta Pixel multipart
+        contents, including WebSocket opening URLs, gzip-compressed binary WebSocket messages,
+        Base64-encoded SHA-256 hashes, Meta Pixel multipart
         forms, GA4 contact fields and Adobe Edge events. We also tested Google Ads request paths, blank contact fields, empty batches,
         browser permission checks and ordinary files whose paths resemble analytics endpoints.
       </p>

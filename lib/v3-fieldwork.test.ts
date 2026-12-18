@@ -482,7 +482,7 @@ test("unconfirmed isolation and changed CLI conditions cannot produce pilot meas
   assert.equal(run().sites[0].attempts[0].status, "nonstandard-baseline");
 });
 
-test("both pilot commands check every target against scanner URL rules before local preflight", async t => {
+test("both pilot commands check every target against URL rules and development exclusions before preflight", async t => {
   const directory = mkdtempSync(join(tmpdir(), "sbl-pilot-input-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const input = join(directory, "input.json");
@@ -492,7 +492,11 @@ test("both pilot commands check every target against scanner URL rules before lo
   const { plan, run } = recordedPilot();
   for (const [target, expected] of [
     ["https://other8.example/", /reached checkout check/],
+    ["https://forbes.com.example/", /reached checkout check/],
     ["https://www.npr.org/", /Repeat visit sites are excluded/],
+    // Recorded by the earlier pixel screening, outside the v3 example set.
+    ["https://forbes.com/", /Development sites are excluded/],
+    ["https://news.forbes.com./", /Development sites are excluded/],
     ["https://other8.example:8443/", /standard HTTP and HTTPS ports/],
     ["https://127.0.0.1/", /Local and private network targets/],
     ["https://other8.internal/", /Local and private network targets/]
