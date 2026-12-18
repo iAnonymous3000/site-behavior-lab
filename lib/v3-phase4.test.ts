@@ -2084,6 +2084,11 @@ const flag = (name) => {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : null;
 };
+if (process.env.FAKE_SBL_MODE === "mapped") {
+  const start = args.indexOf("--map-pages");
+  if (start < 0 || args[start + 1] !== "https://live.example/cart" || args[start + 2] !== "https://example.com") process.exit(1);
+  if (cmd === "scan" && !args.includes("--no-typing")) process.exit(1);
+}
 if (cmd === "scan") {
   const mode = process.env.FAKE_SBL_MODE || "pass";
   if (mode === "error") {
@@ -2100,6 +2105,11 @@ if (cmd === "scan") {
   if (reportOut) fs.writeFileSync(reportOut, JSON.stringify({ report: mode, scope: flag("--scope") }) + "\\n");
   process.exit(mode === "policy" ? 2 : mode === "insufficient" ? 3 : 0);
 }
+if (cmd === "diff" && process.env.FAKE_SBL_MODE === "diff-failed") process.exit(1);
+if (cmd === "diff" && flag("--format") === "markdown" && process.env.FAKE_SBL_MODE === "mapped") {
+  console.log("Declared environment comparison.");
+  process.exit(0);
+}
 if (cmd === "diff" || cmd === "summary") {
   console.log(cmd === "diff" ? JSON.stringify({ comparability: { status: "comparable" } }) : "summary");
   process.exit(0);
@@ -2110,7 +2120,8 @@ process.exit(0);
   );
 
   const runActionStep = async (opts: {
-    mode: "pass" | "policy" | "insufficient" | "error" | "crash-137" | "crash-4";
+    mode: "pass" | "policy" | "insufficient" | "error" | "crash-137" | "crash-4" | "mapped" | "diff-failed";
+    typing?: string;
     scope?: "lead" | "all";
     baseline?: string;
     reportOut?: string;
@@ -2126,6 +2137,8 @@ process.exit(0);
       env: {
         ...process.env,
         FAKE_SBL_MODE: opts.mode,
+        SBL_TYPING: opts.typing ?? "true",
+        SBL_MAPPED_BASELINE_PAGE: opts.mode === "mapped" ? "https://live.example/cart" : "",
         SBL_ACTION_PATH: fakeActionDir,
         SBL_URL: "https://example.com",
         SBL_DEVICE: "desktop",
@@ -2159,6 +2172,18 @@ process.exit(0);
   try {
     const sarifFile = path.join(workDir, "sbl-results.sarif");
     const reportFile = path.join(workDir, "sbl-report.v3.json");
+
+    const mapped = await runActionStep({ mode: "mapped", baseline: "before.json", typing: "false" });
+    assert.equal(mapped.status, 0, mapped.stderr);
+    assert.equal(mapped.outputs.baseline_comparability, "comparable");
+    assert.match(mapped.summary, /Declared environment comparison/);
+    const unreadable = await runActionStep({ mode: "diff-failed", baseline: "before.json" });
+    assert.equal(unreadable.status, 3);
+    assert.equal(unreadable.outputs.baseline_comparability, "insufficient-evidence");
+    assert.equal(unreadable.outputs.outcome, "insufficient-evidence");
+    const malformed = await runActionStep({ mode: "pass", typing: "no" });
+    assert.equal(malformed.status, 1);
+    assert.equal(malformed.outputs.outcome, "error");
 
     // 1. Policy exit 2 preserves fresh SARIF and report outputs.
     const r2 = await runActionStep({ mode: "policy", scope: "all" });

@@ -36,6 +36,10 @@ inputs:
     description: "For staging comparisons, the baseline's exact HTTP(S) page. The url input names the other page."
     required: false
     default: ""
+  typing:
+    description: "Try synthetic typing on each visit. Set false to disable it. A required typing rule then reports insufficient evidence."
+    required: false
+    default: "true"
   typing-scenario:
     description: "Optional test name. Exercise only inputs marked data-sbl-scenario with that name. Enables the strict typing check."
     required: false
@@ -101,6 +105,7 @@ runs:
         SBL_COMPARE: ${{ inputs.compare }}
         SBL_SCENARIO: ${{ inputs.scenario }}
         SBL_MAPPED_BASELINE_PAGE: ${{ inputs.mapped-baseline-page }}
+        SBL_TYPING: ${{ inputs.typing }}
         SBL_TYPING_SCENARIO: ${{ inputs.typing-scenario }}
         SBL_SCOPE: ${{ inputs.scope }}
         SBL_BASELINE: ${{ inputs.baseline }}
@@ -124,8 +129,11 @@ runs:
         if [ -n "${SBL_SCENARIO:-}" ]; then
           ARGS+=(--scenario "$SBL_SCENARIO")
         fi
+        DIFF_ARGS=(diff "$SBL_BASELINE" "$SBL_REPORT_OUT")
         if [ -n "${SBL_MAPPED_BASELINE_PAGE:-}" ]; then
-          ARGS+=(--map-pages "$SBL_MAPPED_BASELINE_PAGE" "$SBL_URL")
+          MAPPING=(--map-pages "$SBL_MAPPED_BASELINE_PAGE" "$SBL_URL")
+          ARGS+=("${MAPPING[@]}")
+          DIFF_ARGS+=("${MAPPING[@]}")
         fi
         if [ -n "${SBL_TYPING_SCENARIO:-}" ]; then
           ARGS+=(--typing-scenario "$SBL_TYPING_SCENARIO")
@@ -181,6 +189,12 @@ runs:
           exit 1
         }
 
+        case "${SBL_TYPING-true}" in
+          true) ;;
+          false) ARGS+=(--no-typing) ;;
+          *) fail_config_error "typing must be true or false." ;;
+        esac
+
         if check_same_file "$SBL_REPORT_OUT" "$SBL_SARIF_OUT"; then
           fail_config_error "report-output and sarif-output resolve to the same file; choose distinct output paths."
         fi
@@ -216,9 +230,18 @@ runs:
 
         COMPARABILITY="none"
         if [ "$COMPLETED_RUN" -eq 1 ] && [ -f "$SBL_REPORT_OUT" ] && [ -n "$SBL_BASELINE" ]; then
-          DIFF_JSON="$(node "$SBL_ACTION_PATH/bin/sbl.mjs" diff "$SBL_BASELINE" "$SBL_REPORT_OUT" --format json 2>/dev/null || true)"
-          if [ -n "$DIFF_JSON" ]; then
-            COMPARABILITY="$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d?.comparability?.status || "unknown");' "$DIFF_JSON" 2>/dev/null || echo "unknown")"
+          # Use the same page mapping for the gate, output and human-readable summary.
+          # A failed readback must not turn an attempted baseline into "none".
+          if ! COMPARABILITY="$(node "$SBL_ACTION_PATH/bin/sbl.mjs" "${DIFF_ARGS[@]}" --format json | node -e '
+            const { comparability } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+            if (!["comparable", "partial", "insufficient-evidence"].includes(comparability?.status)) process.exit(1);
+            console.log(comparability.status);
+          ')"; then
+            COMPARABILITY="insufficient-evidence"
+            echo "::warning title=Site Behavior Lab readback failed::Could not verify the saved baseline comparison."
+            if [ "$SCAN_EXIT" -eq 0 ] && [ "$SBL_FAIL_ON_INSUFFICIENT" != "false" ]; then
+              SCAN_EXIT=3
+            fi
           fi
         fi
 
@@ -264,7 +287,7 @@ runs:
               echo "- **Gate outcome:** \`${OUTCOME}\` · **Baseline comparability:** \`${COMPARABILITY}\`"
               echo ""
             } >> "$GITHUB_STEP_SUMMARY"
-            node "$SBL_ACTION_PATH/bin/sbl.mjs" diff "$SBL_BASELINE" "$SBL_REPORT_OUT" --format markdown >> "$GITHUB_STEP_SUMMARY" || true
+            node "$SBL_ACTION_PATH/bin/sbl.mjs" "${DIFF_ARGS[@]}" --format markdown >> "$GITHUB_STEP_SUMMARY" || true
           else
             node "$SBL_ACTION_PATH/bin/sbl.mjs" summary "$SBL_REPORT_OUT" >> "$GITHUB_STEP_SUMMARY" || true
           fi

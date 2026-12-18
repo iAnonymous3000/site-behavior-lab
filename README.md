@@ -497,7 +497,10 @@ To use the current controls, pin a reviewed commit that contains them.
 Use `scope: all` for all visits, `typing-scenario` for marked inputs,
 `scenario` for a public page label and `mapped-baseline-page` for the
 exact baseline URL of a staging pair. The `url` input supplies its current
-counterpart. These labels must contain no user data.
+counterpart. These labels must contain no user data. The Action uses the
+same mapping in its gate, output and step summary. Set `typing: "false"`
+to disable typing. If you still request a typing check, the skipped test
+cannot pass.
 
 ## Verify a report
 
