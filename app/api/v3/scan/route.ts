@@ -126,8 +126,20 @@ async function handleScanV3(request: Request): Promise<Response> {
     if (stage !== "persist" && request.signal.aborted) {
       error = new PublicScanError("The request ended before the scan finished.", 499);
     }
-    if (error instanceof V3ShareCapacityError) error = new PublicScanError(error.message, 503);
-    if (!(error instanceof PublicFacingError)) {
+    if (error instanceof V3ShareCapacityError) {
+      const message = stage === "persist"
+        ? `The visit ran. ${error.message} Starting again makes a new visit.`
+        : error.message;
+      error = new PublicScanError(message, 503);
+    } else if (stage === "persist" && !(error instanceof PublicFacingError)) {
+      // A store can commit and then lose the acknowledgement. Neither the
+      // provider error nor an unconfirmed report link belongs in the reply.
+      console.error("[v3/scan] could not confirm save", { stage });
+      error = new PublicScanError(
+        "The visit ran. The scanner could not confirm whether the report was saved. Starting again makes a new visit.",
+        500
+      );
+    } else if (!(error instanceof PublicFacingError)) {
       const errObj = error instanceof Error ? error : null;
       const errCode =
         error && typeof error === "object" && "code" in error && typeof (error as { code?: unknown }).code === "string"

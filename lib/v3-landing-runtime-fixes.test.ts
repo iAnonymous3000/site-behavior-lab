@@ -30,6 +30,7 @@ import {
   v3MaxComparisons
 } from "./v3/comparison-limits";
 import { prepareV3FormScanUrl } from "./v3/client-urls";
+import { V3ShareCapacityError } from "./v3/share-retention";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { V3_ARM_DEADLINE_MS } from "./v3/scanner/arm-deadline";
 import * as armRunner from "./v3/scanner/run-arm";
@@ -459,6 +460,45 @@ test("cancelling during a save leaves the slot with persistence until the write 
   saving.resolve();
   assert.equal((await pending).status, 200);
   assert.equal(scanLimitStateForTests().activeScans, 0);
+});
+
+test("an unconfirmed save reports the visit and the risk of another without exposing storage details", async (t) => {
+  const logs: string[] = [];
+  t.mock.method(console, "error", (...args: unknown[]) => {
+    logs.push(args.map(value => value instanceof Error ? value.message : JSON.stringify(value)).join(" "));
+  });
+  const { post, visits } = scanAdmissionFixture(t, async () => ({
+    sharePolicy: { maxAgeDays: 7, maxCount: null }, regionalUpstreams: []
+  }), async () => {
+    throw Object.assign(new Error("lost reply for private-object-key"), { code: "private-object-key" });
+  });
+  const response = await post("uncertain");
+  assert.equal(response.status, 500);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("retry-after"), null);
+  const body = await response.json();
+  assert.equal(body.ok, false);
+  assert.match(body.error, /visit ran.*could not confirm whether the report was saved.*new visit/i);
+  assert.doesNotMatch(JSON.stringify([body, logs]), /private-object-key/);
+  assert.equal(visits.length, 1);
+  assert.equal(scanLimitStateForTests().activeScans, 0);
+});
+
+test("capacity notices distinguish a refusal before dispatch from losing the last slot after the visit", async (t) => {
+  let available = false;
+  const { post, visits } = scanAdmissionFixture(t, async () => ({
+    sharePolicy: { maxAgeDays: 7, maxCount: 1 }, regionalUpstreams: [],
+    reportIndex: { hasShareCapacity: async () => available }
+  }), async () => { throw new V3ShareCapacityError(); });
+  const early = await post("full");
+  assert.equal(early.status, 503);
+  assert.doesNotMatch((await early.json()).error, /visit ran/i);
+  assert.equal(visits.length, 0);
+  available = true;
+  const late = await post("race");
+  assert.equal(late.status, 503);
+  assert.match((await late.json()).error, /visit ran.*saved report limit.*new visit/i);
+  assert.equal(visits.length, 1);
 });
 
 test("preflight skips DNS after cancellation and interrupts an outstanding lookup on abort or deadline", async (t) => {
