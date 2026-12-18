@@ -17,7 +17,7 @@ test("the public visit limit is per attempt and leaves room for one browser retr
   const privacy = readNormalized(file);
   const readme = readNormalized("README.md");
   assert.equal(V3_PUBLIC_MAX_COMPARISONS, 2);
-  assert.equal(scanTokenCost({ comparisons: ["gpc", "gpc", "consent-accept"] }), 3);
+  assert.equal(scanTokenCost({ comparisons: ["gpc", "gpc", "shields-standard"] }), 3);
   for (const [page, name] of [[privacy, file], [readme, "README.md"]] as const) {
     says(page, name, /up to three visits per attempt/);
     says(page, name, /Chromium(?: browser)? disconnects.*?retry (?:the whole set of |all )visits once/);
@@ -25,7 +25,11 @@ test("the public visit limit is per attempt and leaves room for one browser retr
   }
   says(privacy, file, /uses visit records from the final attempt/);
   says(privacy, file, /Only the lead visit may open a linked privacy policy/);
-  says(privacy, file, /page scripts can send the value/);
+  says(privacy, file, /page scripts can send the value/i);
+  says(privacy, file, /Typing is off by default/);
+  says(privacy, file, /observes consent controls without clicking/);
+  says(privacy, file, /Stopping does not delete a report/);
+  doesNotSay(privacy, file, /homepage consent comparison/);
 });
 
 test("live share expiry and historical correction pins have distinct scopes", () => {

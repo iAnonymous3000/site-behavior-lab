@@ -42,8 +42,9 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Your scan options</strong> include a device profile, region, Global Privacy Control (GPC)
-            setting and any requested comparisons. The homepage offers one comparison at a time. The public
-            scanner accepts up to two.
+            setting, typing preference and requested comparisons. The homepage offers one comparison at a time.
+            The public scanner accepts up to two. A random request identifier helps your browser check that
+            the reply belongs to this scan. It stays out of the report and the visit to the target.
           </li>
           <li>
             <strong>A Cloudflare Turnstile token</strong>, used to confirm the request is not automated abuse (see
@@ -83,17 +84,20 @@ export default function PrivacyPage() {
         <p>
           If the shared Chromium browser disconnects and time remains, the scanner may retry the whole set of
           visits once. The site may see traffic from both attempts, even for a visit that already finished. The
-          report uses visit records from the final attempt. If you lose the response, a visit may already have
-          happened and the scanner may have saved a report. Submitting again starts a new scan.
+          report uses visit records from the final attempt. If you stop waiting, lose the response or receive a
+          reply your browser cannot verify, a visit may already have happened and the scanner may have saved
+          a report. Stopping does not delete a report. Submitting again starts a new scan.
         </p>
         <ul>
           <li>
-            <strong>Consent.</strong> The homepage consent comparison tries to click “Accept all” in one visit and
-            “Reject all” in another. A control may be missing or the click may fail.
+            <strong>Consent.</strong> The public scanner observes consent controls without clicking them.
+            Older reports can still describe attempts to accept or reject a banner.
           </li>
           <li>
-            <strong>Typing.</strong> Each visit may try a random, synthetic value in eligible form fields. The
-            scanner does not submit the form, but page scripts can send the value as soon as it is entered.
+            <strong>Typing.</strong> Typing is off by default. If you turn it on, each visit can try a made-up
+            value in up to six eligible fields. The scanner tries to skip search and suggestion controls
+            but can misidentify a field. It does not submit forms. Page scripts can send the value or
+            trigger other actions as soon as it is entered.
             The typing test never navigates away to trigger transmissions that occur only when the page closes.
             A skipped or incomplete check cannot rule out a transmission.
           </li>

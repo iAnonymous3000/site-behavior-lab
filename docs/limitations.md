@@ -14,12 +14,12 @@ brute force or unauthorized access. Never submit a sensitive URL. Anyone
 with an unlisted report link can read the result. Use the
 [private reporting channel](../SECURITY.md) for security issues.
 
-**Expect real interaction.** The default [v3 visit](../lib/v3/scanner/run-arm.ts)
-loads the page, observes the consent banner, scrolls, tries a typing test
-and may open a policy page. A requested consent action can click an
-accept or reject control. Page scripts can transmit data in response to
-typing, scrolling or a consent choice. The scanner uses synthetic input
-and does not submit the form.
+**Expect real interaction.** A hosted [v3 visit](../lib/v3/scanner/run-arm.ts)
+loads the page, observes the consent banner without clicking, scrolls and
+may open a policy page. Hosted typing requires an explicit opt-in. The
+local CLI tries synthetic typing by default. Use `--no-typing` to skip it.
+Page scripts can respond to input or scrolling, transmit data or take
+actions even when the scanner does not submit a form.
 
 Comparisons add visits. A browser disconnect can trigger one retry of
 the entire scan within its deadline. The site can see both attempts,
@@ -129,8 +129,12 @@ distinguishes a failed load from a measurement that did not run.
   On timeout, `scrollTimeoutAt` may identify the last operation the scanner
   was waiting for. It cannot explain the delay. Earlier scanners could
   mark a timed-out scroll complete.
-- **Typing.** The test stops after six confirmed entries. Fields that could
-  not be exercised and transmissions outside the recording window can
+- **Typing.** From `sbl-v3.22.0`, six attempts per visit include entries
+  that did not persist. Discovery looks at up to 1,500 field candidates
+  and 1,500 possible shadow hosts per document. A truncated search is
+  partial. Older reports can lack that information. A complete test
+  describes only the exercised fields and qualifying third-party or
+  aliased traffic. Fields that could not be exercised and transmissions outside the recording window can
   leave gaps, including sends during page teardown. From `sbl-v3.19.0`,
   the scanner checks field and frame visibility, disabled fieldsets and
   inert ancestors. From `sbl-v3.21.0`, search hints include multi-line fields
@@ -153,7 +157,11 @@ distinguishes a failed load from a measurement that did not run.
   phase, excluding separate policy retrieval. The windows can differ.
   We require matching recorded final origins and paths, devices, scroll
   and typing settings. Query values, fragments and changes to page content
-  cannot be compared. Consent choices require an observed activation and
+  cannot be compared. For saved reports check the original targets, final
+  pages, visit order, profile and method as well. A declared scenario or
+  staging pair calls for independent confirmation that the two pages
+  served the intended task. Consent choices in older reports and controlled
+  studies require an observed activation and
   matching signals after it. A matching default can persist across a click.
   The comparison includes activity before the click. Older scanners lack
   the activation check, so the reader withholds consent comparisons.

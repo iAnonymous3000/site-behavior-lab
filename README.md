@@ -8,7 +8,7 @@
 Site Behavior Lab visits a public page in headless Chromium. You can trace
 a finding to the requests, browser activity and conditions that produced it.
 Compare visits to see what changed when the browser sent Global Privacy
-Control, blocked requests with Brave rules or tried a consent choice.
+Control or blocked requests with Brave rules.
 
 Our aim is to make claims about website behavior easy to check and correct.
 That includes showing where the evidence ends. A typing test that found no
@@ -31,9 +31,10 @@ and [release policy](RELEASE.md#current-release-state).
 ## Quick start
 
 **In the browser**, open [sitebehavior.org](https://sitebehavior.org/) and
-enter a public URL you have permission to test. The site receives a real
-visit. Avoid sensitive URLs. Anyone with a live report link can read it for
-seven days. [How scans are handled](https://sitebehavior.org/privacy/)
+enter a public URL you have permission to test. You can open an existing
+report without a visit. Review the exact page and settings before starting
+a new scan. The site receives a real visit. Avoid sensitive URLs. Anyone
+with a live report link can read it for seven days. [How scans are handled](https://sitebehavior.org/privacy/)
 
 **From a clone**, use Node.js 26.15.0 and npm 11.21.3. Start with a published
 example. These commands install dependencies, verify a report against the
@@ -47,6 +48,8 @@ node bin/sbl.mjs summary "$report"
 ```
 
 To make a new visit, install Chromium and scan from your machine.
+Local CLI scans try synthetic typing by default. Use `--no-typing` to turn
+it off. Hosted scans require an explicit choice to enable typing.
 
 ```sh
 npx playwright install chromium
@@ -74,13 +77,15 @@ for up to three visits per attempt.
 | What did the page store? | Cookie names and flags, storage keys, IndexedDB and Cache Storage names | Reports omit stored values. A snapshot can miss earlier writes or deletions. |
 | Which browser features did it use? | Recorded calls involving canvas, WebGL, audio and client hints | Calling an API alone cannot establish intent. |
 | Was text transmitted before submission? | Matches for a synthetic value in observed traffic, including some encodings and hashes | The page can transmit the value in response to typing. The scanner never submits the form. |
-| What changed between visits? | Separate GPC, simulated Brave Shields or consent conditions and eligible differences | Content, timing, experiments and bot detection can vary independently. |
+| What changed between visits? | Separate GPC or simulated Brave Shields conditions and eligible differences | Content, timing, experiments and bot detection can vary independently. |
 | What did the policy say? | Short quotes from one linked policy on the lead visit | A missing or truncated policy cannot establish what the full policy omits. |
 
 **How comparisons work.** The scanner checks the recorded final page,
 device and interaction plan. It checks GPC in the navigation request and
-the page, and requires matching signals after a consent click. Totals
-include activity before the choice. Shields uses a snapshot of Brave's
+the page. Hosted visits observe consent controls without clicking.
+In earlier reports or controlled studies, consent comparisons require
+matching signals after the click. Totals include activity before the
+choice. Shields uses a snapshot of Brave's
 rules in Chromium. A rule match, a recorded block and a change in request
 count answer different questions. See the
 [measurement limits](docs/limitations.md#gaps-in-a-v3-recording).
@@ -116,7 +121,7 @@ whether a test enforces it against the scanner source or it rests on review.
 <details>
 <summary>What the scanner can do during a visit</summary>
 
-- After loading the page and handling any consent choice, the scanner
+- After loading the page and checking the banner, the scanner
   normally requests scrolls to 35, 70 and 100 percent of the initial page
   height. The `scroll-interaction` phase groups traffic by when it began.
   From `sbl-v3.6.0`, the scanner checks the page position with Chromium
@@ -124,12 +129,16 @@ whether a test enforces it against the scanner source or it rests on review.
   original bottom. A page that fit at the start must still fit. An
   incomplete scroll rules out a comparison. Earlier versions could mark
   a timed-out scroll complete.
-- The typing test tries eligible fields in the page, frames and open shadow
-  roots, stopping at six confirmed entries. Page scripts can react to input,
-  key or change events. A visit where at least one field accepted the value
-  records how many did. If no field accepted it, a historical v1/v2 report
-  carries no typed-field count. Check v3 coverage for skipped or partial
-  tests. Transmissions that occur only at teardown can escape observation.
+- When enabled, the typing test can trigger page actions. From
+  `sbl-v3.22.0`, it attempts up to six eligible fields per visit across the
+  page, frames and open shadow roots. Discovery checks up to 1,500 field
+  candidates and 1,500 possible shadow hosts per document. It can mistake a
+  search or suggestion control for another field. A limit that prevents
+  further checks makes the test partial. Earlier reports may lack discovery
+  information. A zero covers only qualifying third-party or aliased sends
+  in the tested fields and channels. A send can occur after capture ends.
+  Historical v1/v2 reports give a typed-field count only if at least one field accepted the value. If no field accepted it, those reports carry
+  no typed-field count.
 - Live v3 allows Service Workers. When a Service Worker or shared worker runs,
   the scanner marks network capture partial. It records WebSocket connections,
   frame counts and bytes in each direction, without retaining frame contents.
@@ -362,13 +371,26 @@ curl --fail-with-body http://127.0.0.1:3000/api/v3/scan \
 | `device` | `desktop` (default) or `mobile` |
 | `gpcEnabled` | Boolean, off by default |
 | `shieldsMode` | `off` (default), `standard` or `aggressive` |
-| `consentMode` | `observe` (default), `accept-all` or `reject-all` |
-| `scrollCheck`, `activeInputProbe`, `policyCheck` | Booleans, on by default. Only the lead visit checks the policy. |
-| `comparisons` | Array of `shields-standard`, `shields-aggressive`, `gpc`, `consent-accept` or `consent-reject` |
+| `region` | `auto` (default), `us-east`, `eu-central` or `ap-northeast`. A profile alone cannot establish physical egress. |
+| `consentMode` | `observe` only |
+| `scrollCheck`, `policyCheck` | Booleans, on by default. Only the lead visit checks the policy. |
+| `activeInputProbe` | Boolean, off by default. Set `true` only with permission to try typing on each visit. |
+| `comparisons` | Array of `shields-standard`, `shields-aggressive` or `gpc` |
+| `requestId` | Optional unique 32-character lowercase hexadecimal string, echoed in this response only. |
+
+Supply one UTF-8 JSON object with unique field names. Unknown options, wrong
+types (including the string `"false"`) and requests to click consent controls
+are refused before dispatch. The separate anti-abuse attempt limit still applies.
 
 The [handler](app/api/v3/scan/route.ts) returns the redacted `report`,
-`reportId`, `sharePath`, `apiPath` and `pdfPath` in one response. Check each
-visit's outcome and coverage even on HTTP 200. A busy scanner can return
+`reportId`, `sharePath`, `apiPath` and `pdfPath` in one response. The web
+client checks the request ID, target, visit settings, scanner version,
+report identity, canonical SHA-256 (`reportDigest`), paths, visibility,
+`issuedAt` and `expiresAt` before offering a share. A matching digest from
+the same server checks consistency. Authenticating the server and
+independently confirming its observations are separate tasks. Stopping
+the wait or losing a reply can leave a saved report. Retrying starts a
+new scan. Check each visit's outcome and coverage even on HTTP 200. A busy scanner can return
 503 and a quota refusal returns 429. Respect `Retry-After` when present.
 The retired `POST /api/scan` returns `410 Gone`.
 
@@ -394,12 +416,29 @@ in one checkout.
 | `node bin/sbl.mjs verify <report.json>` | Validates a saved report and prints its SHA-256, optionally against `--expected-sha256` or `--manifest`. |
 | `node bin/sbl.mjs catalog [query]` | Searches the v3 entity catalog. |
 
-Use `--fail-on` with comma-separated checks from `keystrokes`, `cname`, `sgtm`,
+Use `--fail-on` with comma-separated checks from `keystrokes`,
+`keystrokes-if-present`, `cname`, `sgtm`,
 `fingerprinting`, `beacon-pii`, `third-parties>N`, `new-entities` and
 `regressions`. Quote rules containing `>` in your shell. The last two need
 `--diff <baseline.json>`. The typing regression check compares transmission
 counts. Pair it with `keystrokes` to fail on any detected transmission
 within the selected visits.
+
+- `keystrokes` requires an exercised field and adequate coverage for a
+  pass. A confirmed send still fails with partial coverage. Use
+  `keystrokes-if-present` only if you explicitly permit a scan that
+  looked for fields and found none eligible.
+- For a specific form, mark its intended inputs with
+  `data-sbl-scenario="signup"` and use `--typing-scenario signup`.
+  This selects those controls and requires the strict check. Review the
+  fixture to ensure the marker identifies the intended fields.
+- For two visits to a page whose recorded identity is reduced, use the
+  same public label such as `--scenario checkout` at both captures.
+  For staging, declare the exact pair with
+  `--map-pages https://prod.example/cart https://staging.example/cart`.
+  The reader checks the requested and final pages, visit order, method
+  and settings. A label or mapping records your assertion. Independently
+  verify equivalent content and repeat any change before attributing it.
 
 By default, visit checks and SARIF findings cover the lead visit. Use
 `--scope all` to include comparison visits, for example
@@ -453,9 +492,12 @@ insufficient baseline evidence fails the job. Inspect `outcome` and
 Generated paths are available on policy exits 2 and 3 and empty on
 operational failure. Review reports before uploading artifacts.
 
-In revisions that support the `scope` input, set `scope: all` to apply
-visit checks to every requested visit. The example above pins an older
-release that only checks the lead visit.
+The example pins an older release that only checks the lead visit.
+To use the current controls, pin a reviewed commit that contains them.
+Use `scope: all` for all visits, `typing-scenario` for marked inputs,
+`scenario` for a public page label and `mapped-baseline-page` for the
+exact baseline URL of a staging pair. The `url` input supplies its current
+counterpart. These labels must contain no user data.
 
 ## Verify a report
 

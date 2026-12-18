@@ -39,8 +39,9 @@ export default function MethodologyPage() {
           </p>
           <p>
             We open the page in Chromium with fresh cookies and storage. We record requests, cookie names,
-            storage keys and selected script activity. The browser may scroll, try a consent choice or type
-            a made-up value. A page can send that value before anyone submits a form.
+            storage keys and selected script activity. The public scanner observes consent banners
+            without clicking. It can scroll and, if you choose the typing test, enter a made-up value.
+            A page can send that value before anyone submits a form.
           </p>
         </header>
 
@@ -91,8 +92,9 @@ export default function MethodologyPage() {
           <details>
             <summary>What happens during a visit?</summary>
             <p>
-              The scanner runs an automated browser without a visible window. By default it leaves
-              the consent banner alone. It can scroll, try the typing test and look for a linked privacy policy.
+              The scanner runs an automated browser without a visible window. Hosted visits can scroll
+              and look for a linked privacy policy. Typing is off until you select it. A visit with typing off
+              cannot tell you what the page would send in response to typing.
             </p>
             <p>
               The scanner does not log in or deliberately submit forms. It looks for the made-up value in selected
@@ -112,8 +114,9 @@ export default function MethodologyPage() {
                 Request counts alone cannot show whether a site honored the signal.
               </li>
               <li>
-                <strong>Consent</strong> compares visits that try different banner choices. The totals include
-                requests before the choice. A click alone cannot establish which preference the site saved.
+                <strong>Consent</strong> comparisons appear in older reports and controlled studies.
+                Their totals include requests before the choice. A click alone cannot establish which
+                preference the site saved. Hosted scans only observe the banner.
               </li>
               <li>
                 <strong>Filtering</strong> uses a snapshot of Brave’s network rules in Chromium. A rule match,
@@ -247,8 +250,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             <strong>Consent banner.</strong> The scanner looks for a cookie banner in the page, in up to eight of
             its frames, and in the open shadow roots consent platforms use. It tries the controls of known consent
             platforms first, then a conservative match on whole button labels inside a container that mentions
-            cookies, consent, or privacy. A default visit only observes: it records the platform and whether the
-            first layer offers accept, reject, and a settings entry, and clicks nothing. An accept-all visit looks
+            cookies, consent, or privacy. A hosted visit records the platform and whether the
+            first layer offers accept, reject, and a settings entry. It clicks nothing.
+            The following details explain prior reports and controlled studies. An accept-all visit looks
             for an accept control on the first layer. A reject-all visit looks for a reject control there and may
             open settings to find one. It checks the label, visibility and availability of the control.
             From <code>sbl-v3.20.0</code>, a visible first-layer choice in the page or a checked
@@ -273,13 +277,16 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             </p>
           </li>
           <li>
-            <strong>Typing test.</strong> Unless the scan turned this step off, the scanner puts a random synthetic
-            value into visible text, email, telephone, URL, or multi-line fields across the page, its frames, and
-            open shadow roots. In each frame it tries only as many fields as are still needed to reach six that
-            accepted it, so at most six fields accept it. It focuses each field, fires the input, key, and change
-            events a script would see, and then leaves the field. An email field receives the value as an address at{" "}
-            <code>example.invalid</code>. Password fields, search boxes, and autocomplete widgets are skipped, and
-            the scanner submits no form. From <code>sbl-v3.19.0</code>, the scanner checks for disabled
+            <strong>Typing test.</strong> When enabled, the scanner tries a random synthetic value in visible
+            text, email, telephone, URL, or multi-line fields across the page, its frames, and open shadow roots.
+            From <code>sbl-v3.22.0</code>, it attempts at most six fields per visit, including failed entries.
+            Each frame gets only the remaining attempts. In each document it checks up to 1,500 field candidates
+            and up to 1,500 elements for open shadow roots. If a limit cuts discovery short, the test is partial
+            even when a field accepted the value. Earlier reports did not record these discovery limits.
+            The scanner focuses each field, dispatches input, key and change events and leaves the field.
+            An email field receives an address at <code>example.invalid</code>. It skips password fields and
+            excludes likely search and suggestion controls using labels, roles and other hints. These rules can
+            miss a search field or exclude a relevant one. The scanner does not submit the form. From <code>sbl-v3.19.0</code>, the scanner checks for disabled
             fieldsets, inert containers and fully transparent fields or frames before entering a value.
             From <code>sbl-v3.21.0</code>, the scanner checks multi-line fields and names such
             as <code>search_query</code> for search hints. Both consent and typing checks include
@@ -438,7 +445,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           </li>
           <li>
             <strong>Typing test.</strong> How many fields accepted the value, how many were in frames or shadow
-            roots, and each third-party or aliased destination whose outgoing request carried the value. The
+            roots, and each third-party or aliased destination whose outgoing request carried the value.
+            From <code>sbl-v3.22.0</code>, the discovery record also describes known gaps, search exclusions
+            and any restriction to fields marked for a named test. A result of zero covers only the fields and
+            channels exercised during this visit. A skipped test gives no count. The
             scanner looks for the value in request addresses, in request bodies of up to 64,000 bytes (when
             compressed, decompressed up to 1 MiB and searched up to 128,000 characters), and in outgoing
             WebSocket frames within the limits above. Request bodies stop being kept once a visit holds 12 MiB of them.
@@ -516,8 +526,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
       <section className="legal-section" id="v3-comparisons">
         <h2>Comparison visits in a v3 report</h2>
         <p>
-          The homepage offers a single visit or a pair. For example, the consent comparison tries
-          Accept All on one visit and Reject All on another. The public API allows a lead visit and
+          The homepage offers a single visit or a comparison using Global Privacy Control or
+          simulated Brave Shields. The public API allows a lead visit and
           at most two comparison visits. Each changes one setting relative to the lead visit.
           Comparison visits skip the policy check.
         </p>
@@ -544,7 +554,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           New comparisons require successful loads, the same recorded final origin and path, matching device,
           scroll and typing plans, a completed scroll when requested, and complete request evidence.
           We cannot compare query strings or fragments because the report omits them.
-          A consent comparison also requires evidence that the requested control was activated and the
+          For comparisons between saved reports, check the order, requested pages and final pages.
+          A declared mapping or scenario is the author&apos;s assertion about the pages. Even a repeatable
+          difference cannot establish its cause.
+          A historical consent comparison also requires evidence that the requested control was activated and the
           observed consent signals agree with the choice. Reports before <code>sbl-v3.6.0</code> lack the
           activation check, so the reader withholds consent comparisons on those reports.
           From <code>sbl-v3.8.0</code>, when the scanner uses generic button labels, it only looks

@@ -27,14 +27,17 @@ even when individual checks fail.
 ### Compare visits
 
 Choose desktop or mobile conditions. A comparison changes Global Privacy
-Control, simulated Brave Shields blocking or a consent choice. The homepage
+Control or simulated Brave Shields blocking. The homepage
 offers one comparison. The public API accepts up to two. Each visit uses a
 fresh browser context. Check each visit's outcome and coverage before
 attributing a difference to the setting.
 
-The [visit implementation](../lib/v3/scanner/run-arm.ts) can click a
-consent control, scroll, type synthetic text and open a policy page.
-These interactions can generate traffic even if no form is submitted.
+The [hosted scanner](../lib/v3/hosted-scan-plan.ts) observes consent banners
+without clicking. Only historical reports and controlled work may describe
+a click. The scanner can scroll and open a policy page. Synthetic typing
+requires an explicit choice on the website or hosted API. Local CLI and
+Action scans try it by default. These interactions can generate traffic
+even if no form is submitted.
 Read the [measurement limits](limitations.md) before using the results.
 
 ### Inspect and keep the evidence

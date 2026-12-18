@@ -60,8 +60,18 @@ publication and removal rules.
 ## Storage and cleanup
 
 Keep the blob store private and serve links through the scanner. Do not
-cache unlisted responses at a proxy. For uncapped shares with a missing
-index row, the scanner checks the stored deadline and the seven-day limit
+cache unlisted responses at a proxy.
+
+New saves first write a version 2 lease that requires the index. A failed
+save cannot make its leftover blob readable by itself. Only after the index
+commits can an uncapped share acquire a recovery record binding its ID,
+report digest and deadline. If that last write fails, preserve the index.
+A lost HTTP response leaves the save outcome unknown to the client. Never
+infer deletion from a timeout. Preserve the lease, JSON and committed index
+together when migrating. Older version 1 leases retain their original rules.
+
+For an eligible uncapped share with a missing index row, the scanner checks
+the stored deadline and the seven-day limit
 from scan time, whichever comes first. Only IDs dated before December 12,
 2026 UTC can use the old scan-time fallback without a lease. From the
 1.0.0 release day onward, losing both the lease and index row makes a share

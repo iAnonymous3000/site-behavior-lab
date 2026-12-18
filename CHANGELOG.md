@@ -54,6 +54,16 @@ API, and a release tag never declares one.
 
 ### Changed
 
+- Hosted scans observe banners without clicking. Typing now requires an
+  explicit choice. Review the page, settings, possible retry and sharing
+  window before starting a new visit. Reading a saved report is separate.
+- Scanner `sbl-v3.22.0` records limits on finding fields and attempts up to
+  six per visit. A confirmed transmission remains visible with incomplete
+  coverage. The strict `keystrokes` rule requires an exercised field.
+  Use `keystrokes-if-present` to permit an eligible no-field skip.
+- Saved comparisons check the requested and final pages, order, settings
+  and method. The CLI and Action support an explicit staging pair, a
+  public comparison scenario and named typing checks on marked fields.
 - The methodology opens with a short guide and a worked example. The
   technical reference and links to earlier methods remain available.
 - The corpus separates complete, partial and untested visits. Reports
@@ -74,6 +84,13 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Invalid scan settings and ambiguous JSON are rejected. The web client
+  checks the reply against its request, report digest, paths and expiry.
+  Stopping the wait leaves the save outcome uncertain. Only a committed
+  new share can recover without an index.
+- Keyboard navigation reaches the scanner and wide evidence tables.
+  First-party-only request logs open with their rows visible. A withheld
+  comparison points to its explanation.
 - Scanner `sbl-v3.21.0` checks the surrounding text before acting on a generic
   consent choice. Unrelated links no longer authorize a click. A truncated
   control search leaves consent coverage partial.

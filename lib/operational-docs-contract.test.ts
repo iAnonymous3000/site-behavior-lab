@@ -935,7 +935,7 @@ test("operator docs say restart-safe jobs, scheduled rescans and sharding no lon
         "Restart-safe queued/running execution belonged to the retired `POST /api/scan` route and its private Node routes, so it no longer runs",
         "Accountless encrypted watches no longer run",
         "The job paths the rest of this paragraph describes depended on the retired `POST /api/scan` route or on the private Node routes removed with it, so none of them runs.",
-        "| Node / Playwright | yes | yes | yes | yes | no (retired with `POST /api/scan`) |"
+        "| Hosted Node / Playwright | yes | yes | yes | no | no (retired with `POST /api/scan`) |"
       ],
       ["Restart-safe queued/running execution is implemented behind", "Production therefore uses the in-process queue plus the IDs-only restart-recovery registry"]
     ],

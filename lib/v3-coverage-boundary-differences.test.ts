@@ -186,7 +186,7 @@ const CDP_NETWORK_FILE = "lib/v3/scanner/cdp-network.ts";
 const CDP_COOKIES_FILE = "lib/v3/scanner/cdp-cookies.ts";
 const CDP_STORAGE_FILE = "lib/v3/scanner/cdp-storage.ts";
 const CAPTURE_LIMITS_FILE = "lib/v3/capture-limits.ts";
-const DISPATCH_FILE = "lib/v3/runtime/worker-dispatch.ts";
+const VISIT_PLAN_FILE = "lib/v3/visit-plan.ts";
 const FINGERPRINT_FILE = "lib/v3/probes/fingerprint-probe.ts";
 const KEYSTROKE_FILE = "lib/v3/probes/keystroke-probe.ts";
 const BEACONS_FILE = "lib/v3/probes/beacons.ts";
@@ -201,10 +201,10 @@ const METHODOLOGY_FACTS: {
     { statement: /\b390 by 844\b/, file: RUN_ARM_FILE, text: "const MOBILE_VIEWPORT = { width: 390, height: 844 };", label: "mobile viewport" },
     { statement: /\bAmerica\/New_York\b/, file: RUN_ARM_FILE, text: 'timezoneId: options.timezone ?? "America/New_York",', label: "default timezone" },
     { statement: /\bdefault locale is en-US\b/, file: RUN_ARM_FILE, text: 'locale: options.locale ?? "en-US",', label: "default locale" },
-    { statement: /\bde-DE and Europe\/Berlin\b/, file: DISPATCH_FILE, text: 'locale: "de-DE",', label: "European Union profile locale" },
-    { statement: /\bde-DE and Europe\/Berlin\b/, file: DISPATCH_FILE, text: 'timezone: "Europe/Berlin",', label: "European Union profile timezone" },
-    { statement: /\bja-JP and Asia\/Tokyo\b/, file: DISPATCH_FILE, text: 'locale: "ja-JP",', label: "Asia-Pacific profile locale" },
-    { statement: /\bja-JP and Asia\/Tokyo\b/, file: DISPATCH_FILE, text: 'timezone: "Asia/Tokyo",', label: "Asia-Pacific profile timezone" },
+    { statement: /\bde-DE and Europe\/Berlin\b/, file: VISIT_PLAN_FILE, text: 'locale: "de-DE",', label: "European Union profile locale" },
+    { statement: /\bde-DE and Europe\/Berlin\b/, file: VISIT_PLAN_FILE, text: 'timezone: "Europe/Berlin",', label: "European Union profile timezone" },
+    { statement: /\bja-JP and Asia\/Tokyo\b/, file: VISIT_PLAN_FILE, text: 'locale: "ja-JP",', label: "Asia-Pacific profile locale" },
+    { statement: /\bja-JP and Asia\/Tokyo\b/, file: VISIT_PLAN_FILE, text: 'timezone: "Asia/Tokyo",', label: "Asia-Pacific profile timezone" },
     {
       statement: /\bany other visit records the label its deployment set, or <code>local<\/code>/,
       file: SCANNER_FILE,
@@ -277,16 +277,28 @@ const METHODOLOGY_FACTS: {
       label: "incomplete scroll when the endpoint cannot be confirmed"
     },
     {
-      statement: /\bIn each frame it tries only as many fields as are still needed to reach six that accepted it, so at most six fields accept it\b/,
+      statement: /\bEach frame gets only the remaining attempts\b/,
       file: TYPING_PHASE_FILE,
-      text: "maxFields: 6 - fieldsTyped",
+      text: "maxFields: 6 - attempts",
       label: "typing-test field limit per frame"
     },
     {
-      statement: /\bso at most six fields accept it\b/,
+      statement: /\bit attempts at most six fields per visit, including failed entries\b/,
       file: TYPING_PHASE_FILE,
-      text: "if (fieldsTyped >= 6 || phase.signal.aborted) break;",
+      text: "if (attempts >= 6) {",
       label: "typing-test field limit across frames"
+    },
+    {
+      statement: /\bup to 1,500 field candidates\b/,
+      file: KEYSTROKE_FILE,
+      text: "if (++candidates > 1500) {",
+      label: "eligible field search budget"
+    },
+    {
+      statement: /\bup to 1,500 elements for open shadow roots\b/,
+      file: KEYSTROKE_FILE,
+      text: "if (++hosts > 1500) {",
+      label: "shadow host search budget"
     },
     {
       statement: /\bWhen it attempts to enter a value, the scanner then waits 1\.2\s+seconds\b/,
@@ -381,8 +393,14 @@ const METHODOLOGY_FACTS: {
     {
       statement: /\bexpires seven days after the report is saved\b/,
       file: "app/api/v3/scan/route.ts",
-      text: "new Date(Date.now() + policy.maxAgeDays * 86_400_000).toISOString()",
+      text: "new Date(issued + policy.maxAgeDays * 86_400_000).toISOString()",
       label: "report expiry the scan route sets"
+    },
+    {
+      statement: /\bexpires seven days after the report is saved\b/,
+      file: "app/api/v3/scan/route.ts",
+      text: "const issued = Date.now();",
+      label: "expiry measured from the start of saving"
     },
     { statement: /\bthree at a time\b/, file: SCANNER_FILE, text: "const MAX_CONCURRENT_ARMS_PER_SCAN = 3;", label: "visit concurrency" },
     {
@@ -393,7 +411,7 @@ const METHODOLOGY_FACTS: {
     },
     {
       statement: /\bComparison visits\s+skip the policy check\b/,
-      file: SCANNER_FILE,
+      file: VISIT_PLAN_FILE,
       text: "conditions: { ...leadConditions, gpcEnabled: true, policyCheck: false }",
       label: "policy check on comparison visits"
     },
@@ -552,7 +570,9 @@ test("the methodology guard fires on a wrong number, an unbacked surface, and a 
     ["deadline of 45 seconds", "deadline of 145 seconds"],
     ["a final check within five seconds", "a final check within fifteen seconds"],
     ["Up to 500 cookies", "Up to 1,500 cookies"],
-    ["so at most six fields accept it", "so at most sixteen fields accept it"],
+    ["1,500 field candidates", "1,501 field candidates"],
+    ["1,500 elements for open shadow roots", "15,000 elements for open shadow roots"],
+    ["it attempts at most six fields per visit, including failed entries", "it attempts at most sixteen fields per visit, including failed entries"],
     ["bodies of up to 64,000 bytes", "bodies of up to 164,000 bytes"],
     ["up to 200 outgoing frames", "up to 400 outgoing frames"],
     ["up to 200 more", "up to 400 more"]
@@ -576,7 +596,7 @@ test("the methodology guard fires on a wrong number, an unbacked surface, and a 
   );
   // The scanner changes under a stated fact.
   const read = (file: string) =>
-    file === TYPING_PHASE_FILE ? readSource(file)?.replace("maxFields: 6 - fieldsTyped", "maxFields: 8 - fieldsTyped") : readSource(file);
+    file === TYPING_PHASE_FILE ? readSource(file)?.replace("maxFields: 6 - attempts", "maxFields: 8 - attempts") : readSource(file);
   assert.equal(methodologyProblems(v3Part, METHODOLOGY_FACTS, read).length, 1);
 });
 

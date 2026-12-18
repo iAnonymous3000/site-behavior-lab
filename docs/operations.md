@@ -285,13 +285,14 @@ clients. Run the driver and scanner at the same full Git SHA and set
 | Setting | Effect |
 |---|---|
 | `SCANNER_FIDELITY_BASE_URL` | Scanner origin. Defaults to `http://127.0.0.1:3000`. |
-| `SCANNER_FIDELITY_MODE` | `single` (default), `shields` (Standard), `gpc` or `consent` (Accept All vs Reject All) |
+| `SCANNER_FIDELITY_MODE` | `single` (default), `shields` (Standard) or `gpc` |
 | `SCANNER_FIDELITY_REPETITIONS` | One to five repetitions. Defaults to one. |
 | `SCANNER_FIDELITY_MIN_REPEATABLE_TARGETS` | Minimum eligible targets for repeats |
 | `SCANNER_FIDELITY_OUTPUT` | Optional private, create-only diagnostics file outside `public/` |
 
 The default run visits [the test sites](../public/scanner-fidelity-sites.json)
-on desktop. It checks producer identity, conditions, coverage, summaries,
+on desktop with consent observation and typing disabled. It checks
+producer identity, conditions, coverage, summaries,
 comparison eligibility, differences, highlights, saved JSON and the rendered
 report. A declared refusal counts against the 60% answering floor. A
 failed visit with an accurate report counts as an answer. A scanner failure
@@ -348,7 +349,7 @@ Validate historical artifacts against their declared generation and revision.
 
 | Producer | Single scan | GPC comparison | Shields comparison | Consent comparison | Async jobs | DNS guard | Tracker catalog | Store |
 |---|---:|---:|---:|---:|---:|---|---|---|
-| Node / Playwright | yes | yes | yes | yes | no (retired with `POST /api/scan`) | connect-time public-address proxy | hand-curated service catalog | filesystem or R2 |
+| Hosted Node / Playwright | yes | yes | yes | no | no (retired with `POST /api/scan`) | connect-time public-address proxy | hand-curated service catalog | filesystem or R2 |
 | Paired GraphML + sidecar r2 import | yes (requests only) | no | no | no | no | local artifact only | bundled curated catalog | local / caller-managed |
 
 ## Checks
