@@ -426,7 +426,9 @@ counts. Pair it with `keystrokes` to fail on any detected transmission
 within the selected visits.
 
 - `keystrokes` requires an exercised field and adequate coverage for a
-  pass. A confirmed send still fails with partial coverage. Use
+  pass. The initial page must load with HTTP 200, the scanner must
+  record requests and cache setup must succeed. A confirmed send
+  still fails with partial coverage. Use
   `keystrokes-if-present` only if you explicitly permit a scan that
   looked for fields and found none eligible.
 - For a specific form, mark its intended inputs with

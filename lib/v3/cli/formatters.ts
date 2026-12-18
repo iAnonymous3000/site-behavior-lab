@@ -192,6 +192,11 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string,
       if (scenario && evidence.discovery?.scenarioSha256 !== sha256Hex(scenario)) {
         return gap("The requested typing scenario is missing or differs from the recorded test.");
       }
+      if (evidence.visitGaps.length) {
+        const coverage = checkCoverage("network", "websockets");
+        if (coverage.kind !== "pass") return coverage;
+        return gap("The typing test requires a completed HTTP 200 load, a nonempty request log and a visit without a cache setup failure.");
+      }
       const probe = arm.probes.keystrokes;
       if (rule === "keystrokes-if-present" && !scenario && !evidence.discovery?.scenarioSha256 &&
           !evidence.discovery?.limits.length && arm.conditions.activeInputProbe && arm.keystrokes.fieldsTyped === 0 &&

@@ -283,6 +283,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             Each frame gets only the remaining attempts. In each document it checks up to 1,500 field candidates
             and up to 1,500 elements for open shadow roots. If a limit cuts discovery short, the test is partial
             even when a field accepted the value. Earlier reports did not record these discovery limits.
+            A measured zero requires a completed initial load with HTTP 200, a nonempty request log,
+            successful cache setup and a completed check on at least one field.
             The scanner focuses each field, dispatches input, key and change events and leaves the field.
             An email field receives an address at <code>example.invalid</code>. It skips password fields and
             excludes likely search and suggestion controls using labels, roles and other hints. These rules can

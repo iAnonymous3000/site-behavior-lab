@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { evaluateFailOnRulesV3, evaluatePolicyGatesV3 } from "./v3/cli/formatters";
+import { agentTypingObservation } from "./v3/agent-reports";
+import { evaluateFailOnRulesV3, evaluatePolicyGatesV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { runSblCli } from "./v3/cli";
 import type { SarifLogV210 } from "./v3/cli/sarif";
 import { buildArmSummaryV3 } from "./v3/scanner/summary";
@@ -93,6 +94,30 @@ test("each single-visit gate reads its own evidence and confirmed findings outra
   }
   gpc.summary.thirdPartyDomains = 0;
   assert.equal(evaluateFailOnRulesV3(report, null, ["third-parties>0"], "all")[0]?.kind, "insufficient-evidence");
+});
+
+test("a missing load, empty trace or cache gap cannot earn a zero or a typing pass", async () => {
+  for (const gap of ["initial phase", "response", "network", "cache"]) {
+    const report = makeSyntheticReportV3();
+    const arm = report.leadArm;
+    if (gap === "initial phase") arm.phases[0].status = "failed";
+    if (gap === "response") arm.httpStatus = 206;
+    if (gap === "network") {
+      arm.network = [];
+      arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: report.canonicalDomain });
+    }
+    if (gap === "cache") arm.probes.beacons = { status: "partial", reason: "cache-disable-failed" };
+    assert.deepEqual(validateReportEvidenceV3(report), [], gap);
+    assert.equal(agentTypingObservation(report).observedTransmissions, null, gap);
+    assert.match(formatReportMarkdownV3(report), /Unknown \(1 field\)/, gap);
+    const result = await scan(report, "--fail-on", "keystrokes");
+    assert.equal(result.code, 3, gap);
+    assert.equal(result.policy?.decisions[0].kind, "insufficient-evidence");
+    arm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
+    arm.keystrokes.fieldsTyped = 0;
+    arm.keystrokes.fieldTypes = [];
+    assert.equal(evaluatePolicyGatesV3(report, null, ["keystrokes-if-present"]).decisions[0].kind, "insufficient-evidence", gap);
+  }
 });
 
 test("missing or incomplete checks cannot silently pass all-visit gates", async () => {

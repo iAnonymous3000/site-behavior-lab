@@ -13,12 +13,12 @@ import { canonicalJsonV3, storedReportV3Digest } from "./redaction";
 import { evaluateDiffComparabilityV3 } from "./runtime/watch-diff";
 import { buildArmSummaryV3 } from "./scanner/summary";
 import {
-  hasUnverifiedDocumentV3,
+  completedPhaseV3,
+  visitEvidenceGapsV3,
   inferFirstPartySiteDomainV3,
   isPreV34ScannerVersionV3,
   validateScanReportV3,
   type ScanArmV3,
-  type ScanPhaseName,
   type ScanReportV3
 } from "./schema";
 
@@ -32,17 +32,12 @@ export function visitIdentity(report: ScanReportV3) {
   return sha256(Buffer.from(canonicalJsonV3([report.provenance, report.leadArm.conditions])));
 }
 
-function completed(arm: ScanArmV3, name: ScanPhaseName) {
-  const phases = arm.phases.filter(phase => phase.name === name);
-  return phases.length === 1 && phases[0].status === "completed" && !phases[0].reason;
-}
-
 // Keep raw probe statuses alongside the stricter joint counts. These filters
 // describe the evidence a proposed study would need from a single baseline.
 // A later study must still establish an independent reference for each label.
 export function gaps(report: ScanReportV3, family: Family) {
   const arm = report.leadArm;
-  const reasons: string[] = [];
+  const reasons = visitEvidenceGapsV3(arm);
   const requireProbe = (name: keyof ScanArmV3["probes"]) => {
     const probe = arm.probes[name];
     if (probe?.status !== "complete" || probe.reason !== undefined ||
@@ -50,11 +45,6 @@ export function gaps(report: ScanReportV3, family: Family) {
       reasons.push(name);
     }
   };
-  if (arm.loadOutcome !== "ok" || arm.httpStatus !== 200 || !completed(arm, "passive-load")) reasons.push("load");
-  if (arm.gpcPageReadbackReason && hasUnverifiedDocumentV3(arm)) reasons.push(arm.gpcPageReadbackReason);
-  if (!arm.network.length) reasons.push("no-requests");
-  if (arm.conditions.scrollCheck && !completed(arm, "scroll-interaction")) reasons.push("scroll");
-  if (Object.values(arm.probes).some(probe => probe.reason === "cache-disable-failed")) reasons.push("cache");
   requireProbe(family);
   if (family === "beacons" || family === "keystrokes" || family === "cname" || family === "policy") {
     requireProbe("network");
@@ -62,13 +52,13 @@ export function gaps(report: ScanReportV3, family: Family) {
   if (family === "cname" || family === "policy") requireProbe("adblockLists");
   if (family === "keystrokes") {
     requireProbe("websockets");
-    if (!arm.conditions.activeInputProbe || !completed(arm, "active-input") ||
+    if (!arm.conditions.activeInputProbe || !completedPhaseV3(arm, "active-input") ||
         !Number.isSafeInteger(arm.keystrokes.fieldsTyped) || arm.keystrokes.fieldsTyped < 1) reasons.push("input");
   }
-  if (family === "consent" && !completed(arm, "consent-choice")) reasons.push("consent-phase");
+  if (family === "consent" && !completedPhaseV3(arm, "consent-choice")) reasons.push("consent-phase");
   if (family === "policy") {
     requireProbe("cname");
-    if (!arm.conditions.policyCheck || !completed(arm, "policy-check") || !arm.policy ||
+    if (!arm.conditions.policyCheck || !completedPhaseV3(arm, "policy-check") || !arm.policy ||
         arm.policy.truncated || !Number.isSafeInteger(arm.policy.textLength) || arm.policy.textLength < 1) {
       reasons.push("policy-text");
     }

@@ -371,11 +371,25 @@ export function isPreV311ScannerVersionV3(scannerVersion: string | undefined | n
   return isScannerVersionBeforeV3(scannerVersion, 11);
 }
 
+export function completedPhaseV3(arm: Pick<ScanArmV3, "phases">, name: ScanPhaseName): boolean {
+  const phases = arm.phases.filter(phase => phase.name === name);
+  return phases.length === 1 && phases[0].status === "completed" && phases[0].reason === undefined;
+}
+
 /** A clean network trace alone does not establish that the planned interaction ran. */
 export function hasIncompleteScrollV3(arm: Pick<ScanArmV3, "conditions" | "phases">): boolean {
-  if (!arm.conditions.scrollCheck) return false;
-  const phases = arm.phases.filter((phase) => phase.name === "scroll-interaction");
-  return phases.length !== 1 || phases[0].status !== "completed" || phases[0].reason !== undefined;
+  return arm.conditions.scrollCheck && !completedPhaseV3(arm, "scroll-interaction");
+}
+
+/** Shared prerequisites for public baseline coverage and a negative typing result. */
+export function visitEvidenceGapsV3(arm: ScanArmV3): string[] {
+  const gaps: string[] = [];
+  if (arm.loadOutcome !== "ok" || arm.httpStatus !== 200 || !completedPhaseV3(arm, "passive-load")) gaps.push("load");
+  if (arm.gpcPageReadbackReason && hasUnverifiedDocumentV3(arm)) gaps.push(arm.gpcPageReadbackReason);
+  if (!arm.network.length) gaps.push("no-requests");
+  if (hasIncompleteScrollV3(arm)) gaps.push("scroll");
+  if (Object.values(arm.probes).some(probe => probe?.reason === "cache-disable-failed")) gaps.push("cache");
+  return gaps;
 }
 
 /**

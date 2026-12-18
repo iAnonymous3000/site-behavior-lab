@@ -1,24 +1,25 @@
 import { countProbeStatusV3 } from "./count-format";
-import { formatProbeReasonV3, hasIncompleteScrollV3, hasUnverifiedDocumentV3, type ScanArmV3 } from "./schema";
+import { completedPhaseV3, formatProbeReasonV3, visitEvidenceGapsV3, type ScanArmV3 } from "./schema";
 
 /** Raw events remain usable as lower bounds when a negative statement is unavailable. */
 export function typingEvidenceV3(arm: ScanArmV3) {
   const { fieldsTyped, discovery, leaks } = arm.keystrokes;
-  const phase = arm.phases.filter(p => p.name === "active-input");
+  const visitGaps = visitEvidenceGapsV3(arm);
   const exercised = Number.isSafeInteger(fieldsTyped) && fieldsTyped > 0 && arm.conditions.activeInputProbe;
-  const completed = exercised && phase.length === 1 && phase[0].status === "completed" && !phase[0].reason;
-  const covered = completed && !discovery?.limits.length && arm.loadOutcome === "ok" &&
-    !hasUnverifiedDocumentV3(arm) && !hasIncompleteScrollV3(arm) &&
+  const covered = exercised && completedPhaseV3(arm, "active-input") && !discovery?.limits.length && !visitGaps.length &&
     [arm.probes.keystrokes, arm.probes.network, arm.probes.websockets].every(p => countProbeStatusV3(p) === "complete");
-  return { exercised, covered, discovery, observed: leaks.length || (covered ? 0 : null) };
+  return { exercised, covered, discovery, visitGaps, observed: leaks.length || (covered ? 0 : null) };
 }
 
 /** Explain discovery separately from what was observed in the fields that were reached. */
 export function typingScopeV3(arm: ScanArmV3): string {
-  const { discovery, exercised } = typingEvidenceV3(arm);
+  const { discovery, exercised, visitGaps } = typingEvidenceV3(arm);
   if (arm.probes.keystrokes.reason === "recorded-by-older-scanner") return "";
   if (!arm.conditions.activeInputProbe) return "Typing was disabled for this visit.";
   const lines: string[] = [];
+  if (visitGaps.includes("load")) lines.push("The initial load did not complete with HTTP 200.");
+  if (visitGaps.includes("no-requests")) lines.push("The network trace was empty.");
+  if (visitGaps.includes("cache")) lines.push("The scanner could not disable caching.");
   if (discovery) {
     if (discovery.scenarioSha256) lines.push("Only controls marked for the requested scenario were eligible.");
     if (discovery.limits.length) lines.push("Discovery was incomplete because " + discovery.limits.map(formatProbeReasonV3).join(" and ") + ".");
