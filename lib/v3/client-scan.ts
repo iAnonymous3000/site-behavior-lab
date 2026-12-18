@@ -100,6 +100,8 @@ export function buildV3ScanRequestPayload(input: ScanModeOptions & {
 }
 
 type SubmissionOptions = {
+  /** An advertised shorter lifetime also bounds the returned share. */
+  advertisedMaxAgeDays?: number | null;
   signal?: AbortSignal;
   resolveApiUrl: (path: string) => string;
   fetcher?: V3RuntimeScanFetcher;
@@ -195,5 +197,5 @@ export async function submitV3Visit(options: SubmissionOptions & {
   const received = Date.now();
   const { validateLiveResponseV3 } = await import("./validate-live-response");
   options.signal?.throwIfAborted();
-  return validateLiveResponseV3(payload, body, started, received);
+  return validateLiveResponseV3(payload, body, started, received, options.advertisedMaxAgeDays);
 }

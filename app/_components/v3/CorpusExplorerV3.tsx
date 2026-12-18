@@ -224,6 +224,7 @@ export function CorpusExplorerV3({
     try {
       const result = await submitV3Visit({
         body: { ...review.plan, ...(activeTurnstileToken ? { turnstileToken: activeTurnstileToken } : {}) },
+        advertisedMaxAgeDays: health?.maxAgeDays,
         accessToken: health?.authenticated ? accessToken : undefined,
         signal: operation.controller.signal,
         resolveApiUrl: path => resolveV3ApiUrl(path, LIVE_SCAN_API_BASE)

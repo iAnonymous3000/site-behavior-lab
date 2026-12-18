@@ -68,6 +68,7 @@ type ScanControlsProps = {
   setForm: Dispatch<SetStateAction<ScanFormState>>;
   onPlan: () => void;
   reviewUrl: string | null;
+  reviewRemoved: boolean;
   onConfirm: () => void;
   onBack: () => void;
   loading: boolean;
@@ -136,6 +137,7 @@ export function ScanControls({
   setForm,
   onPlan,
   reviewUrl,
+  reviewRemoved,
   onConfirm,
   onBack,
   loading,
@@ -486,7 +488,7 @@ export function ScanControls({
 
         {review && !loading && (
           <VisitReview
-            plan={review} maxAgeDays={shareReportMaxAgeDays} removed={urlNotice.startsWith("Removed")}
+            plan={review} maxAgeDays={shareReportMaxAgeDays} removed={reviewRemoved}
             disabled={scanBlocked || (scannerRequiresAccessKey && !form.accessKey.trim())}
             onConfirm={onConfirm} onBack={onBack}
           >

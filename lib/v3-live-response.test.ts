@@ -35,6 +35,23 @@ test("an ID, path, digest, lease or request mismatch never supplies a link", () 
   assert.throws(() => read(changed), /did not match/);
 });
 
+test("a reply cannot extend the advertised share lifetime by even a millisecond", async () => {
+  const request = async (extra: number, advertisedMaxAgeDays: number | null = 2) => submitV3Visit({
+    body, resolveApiUrl: path => path, advertisedMaxAgeDays,
+    fetcher: async (_, init) => {
+      const at = Date.now();
+      const report = makeSyntheticReportV3({ scannedAt: new Date(at).toISOString() });
+      const receipt = fixtureReceiptV3(report, JSON.parse(String(init.body)).requestId, at);
+      return Response.json({ ...receipt, expiresAt: new Date(at + 2 * 86_400_000 + extra).toISOString() });
+    }
+  });
+  assert.ok((await request(0)).sharePath);
+  await assert.rejects(request(1), /did not match/);
+  assert.ok((await request(-1)).sharePath);
+  assert.ok((await request(1, null)).sharePath);
+  await assert.rejects(request(5 * 86_400_000 + 1, 8), /did not match/);
+});
+
 test("a consistent envelope cannot substitute another page, arm, instrument or visit", () => {
   const change = (fn: (r: ScanReportV3) => void) => {
     const r = current();

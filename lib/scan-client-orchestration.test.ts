@@ -174,22 +174,50 @@ test("resolved gated health overrides an open-access build hint", () => {
 
 test("both forms use one credential-free bounded health read, even on invalid and oversized answers", async () => {
   for (const response of [
-    new Response('{"ok":true,"ok":false}'),
-    new Response(" ".repeat(64 * 1024) + '{"ok":true}'),
-    Response.json({ ok: true }, { status: 503 })
+    new Response('{"ok":false,"ok":true,"scansAvailable":true}'),
+    new Response(" ".repeat(64 * 1024) + '{"ok":true,"scansAvailable":true}'),
+    Response.json({ ok: true, scansAvailable: true }, { status: 503 }),
+    Response.json({ ok: true }),
+    Response.json({ ok: true, status: "error", scansAvailable: true }),
+    Response.json({ ok: true, scansAvailable: true, capabilities: { singleScan: false } }),
+    ...["openAccess", "turnstile", "authenticated"].map(key =>
+      Response.json({ ok: true, scansAvailable: true, [key]: "false" }))
   ]) {
+    const calls: { url: string; init: RequestInit }[] = [];
     const result = await fetchRuntimeScannerHealth({
       resolveApiUrl: options.resolveApiUrl,
       fetcher: async (url, init) => {
-        assert.equal(url, "https://scanner.example/api/health");
-        assert.equal(init.credentials, "omit");
-        assert.equal(init.redirect, "error");
-        assert.equal(init.headers, undefined);
+        calls.push({ url, init });
         return response;
       }
     });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://scanner.example/api/health");
+    assert.equal(calls[0].init.credentials, "omit");
+    assert.equal(calls[0].init.redirect, "error");
+    assert.equal(calls[0].init.headers, undefined);
     assert.equal(result.health, null);
     assert.match(result.error ?? "", /unavailable/);
+  }
+});
+
+test("the status label and submit button require affirmative readiness", async () => {
+  for (const scansAvailable of [undefined, false, true]) {
+    const health = { ok: true, status: "ok" as const, scansAvailable };
+    const inputs = { liveScanEnabled: true, staticExport: false, health };
+    const policy = deriveScanRuntimePolicy({
+      ...inputs, staticLiveScanEnabled: false, openAccessBuild: true, reportPage: false,
+      turnstileSiteKeyConfigured: true, turnstileToken: "", healthError: null
+    });
+    assert.equal(policy.scanBlocked, scansAvailable !== true);
+    assert.equal(liveScannerStatusLabel({ ...inputs, error: null }), scansAvailable ? "Live" : "Offline");
+    assert.equal(scannerStatusText(health, null).includes("unavailable"), scansAvailable !== true);
+    if (scansAvailable !== undefined) {
+      const result = await fetchRuntimeScannerHealth({
+        resolveApiUrl: options.resolveApiUrl, fetcher: async () => Response.json(health)
+      });
+      assert.deepEqual(result.health, health);
+    }
   }
 });
 

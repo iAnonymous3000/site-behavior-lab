@@ -148,7 +148,9 @@ export function isScanRuntimeHealth(value: unknown): value is ScanRuntimeHealth 
   if (value.status !== undefined && !isScanRuntimeStatus(value.status)) return false;
   if (value.error !== undefined && typeof value.error !== "string") return false;
   if (value.deployment !== undefined && typeof value.deployment !== "string") return false;
-  if (value.scansAvailable !== undefined && typeof value.scansAvailable !== "boolean") return false;
+  for (const flag of ["scansAvailable", "openAccess", "authenticated", "turnstile"]) {
+    if (value[flag] !== undefined && typeof value[flag] !== "boolean") return false;
+  }
   if (value.warnings !== undefined && (!Array.isArray(value.warnings) || !value.warnings.every((item) => typeof item === "string"))) {
     return false;
   }

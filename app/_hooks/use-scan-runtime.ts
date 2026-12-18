@@ -86,7 +86,8 @@ export function useScanRuntime({
   // Bumped after every network scan attempt: Turnstile tokens are single-use.
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const [urlNotice, setUrlNotice] = useState("");
-  const [reviewUrl, setReviewUrl] = useState<string | null>(null);
+  const [reviewInput, setReviewInput] = useState<{ url: string; removed: boolean } | null>(null);
+  const reviewUrl = reviewInput?.url;
   const [urlError, setUrlError] = useState("");
   // The address a site's own "Scan ... again" link prefilled, so the form can
   // tell that arrival from typing.
@@ -125,7 +126,7 @@ export function useScanRuntime({
           ...current,
           url: navigation.targetUrl ?? current.url
         }));
-        setReviewUrl(null);
+        setReviewInput(null);
         setUrlNotice("");
         setUrlError("");
         setPrefilledUrl(navigation.targetUrl);
@@ -202,7 +203,7 @@ export function useScanRuntime({
   // A change of visit conditions needs a fresh review. Completing the
   // challenge or entering the scanner access key does not change the visit.
   useEffect(() => {
-    setReviewUrl(null);
+    setReviewInput(null);
   }, [form.device, form.region, form.gpcEnabled, form.compareGpc, form.compareShields, form.shieldsStrength, form.activeInputProbe]);
 
   // A mode a scan link asked for is applied once, after health answers: the
@@ -307,6 +308,7 @@ export function useScanRuntime({
       const result = await submitV3RuntimeScan({
         targetUrl,
         ...modeOptions,
+        advertisedMaxAgeDays: policy.shareReportMaxAgeDays,
         scannerRequiresAccessKey: policy.scannerRequiresAccessKey,
         turnstileRequired: policy.turnstileRequired,
         turnstileToken,
@@ -356,7 +358,7 @@ export function useScanRuntime({
   function prepareVisit() {
     if (operationOwnerRef.current.current() !== null) return;
     const trimmed = form.url.trim();
-    setReviewUrl(null);
+    setReviewInput(null);
     // A rejected URL never reaches the network, so it is a field-level problem and
     // stays in the field. Mirroring it into `error` would raise the recovery banner,
     // pull focus out of the field the visitor still has to correct, announce the
@@ -375,28 +377,29 @@ export function useScanRuntime({
     }
     setUrlError("");
     setForm((current) => ({ ...current, url: normalized }));
+    const removed = /[?#]/.test(trimmed);
     setUrlNotice(
-      /[?#]/.test(trimmed)
+      removed
         ? "Removed the query string and fragment from the URL for privacy before scanning."
         : ""
     );
-    setReviewUrl(normalized);
+    setReviewInput({ url: normalized, removed });
   }
 
   function confirmVisit() {
     if (!reviewUrl || form.url !== reviewUrl || normalizeScanUrl(form.url) !== reviewUrl ||
         policy.scanBlocked || (policy.scannerRequiresAccessKey && !form.accessKey.trim()) || loading) return;
-    setReviewUrl(null);
+    setReviewInput(null);
     void runScan(reviewUrl);
   }
 
   function closeReview() {
-    setReviewUrl(null);
+    setReviewInput(null);
     window.requestAnimationFrame(() => document.getElementById("url")?.focus());
   }
 
   function useExample(url: string) {
-    setReviewUrl(null);
+    setReviewInput(null);
     setPrefilledUrl(null);
     setForm((current) => ({ ...current, url: `https://${url}` }));
     setUrlNotice("");
@@ -431,10 +434,11 @@ export function useScanRuntime({
     urlError,
     prefilledUrl,
     reviewUrl: reviewUrl === form.url ? reviewUrl : null,
+    reviewRemoved: reviewInput?.removed === true,
     closeReview,
     confirmVisit,
     clearUrlNotice: () => {
-      setReviewUrl(null);
+      setReviewInput(null);
       setPrefilledUrl(null);
       setHeldMode(null);
       setUrlNotice("");

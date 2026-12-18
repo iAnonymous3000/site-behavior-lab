@@ -153,7 +153,7 @@ export function parseV3ScannerHealth(payload: unknown): V3ScannerHealthSummary {
   const obj = payload as Record<string, unknown>;
   return {
     reachable: obj.ok === true,
-    scansAvailable: obj.scansAvailable !== false,
+    scansAvailable: obj.ok === true && obj.status !== "error" && obj.scansAvailable === true,
     authenticated: obj.authenticated === true,
     turnstileRequired: obj.turnstile === true
   };

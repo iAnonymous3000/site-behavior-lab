@@ -389,10 +389,12 @@ test("the form wires the note, the one submit button and the arrival as the copy
   const hook = source("app/_hooks/use-scan-runtime.ts");
   holds(
     hook,
-    /if \(navigation\.targetUrl\) \{\s*setForm\(\(current\) => \(\{\s*\.\.\.current,\s*url: navigation\.targetUrl \?\? current\.url\s*\}\)\);\s*setReviewUrl\(null\);\s*setUrlNotice\(""\);\s*setUrlError\(""\);\s*setPrefilledUrl\(navigation\.targetUrl\);\s*setHeldMode\(navigation\.mode\);\s*\}/,
+    /if \(navigation\.targetUrl\) \{\s*setForm\(\(current\) => \(\{\s*\.\.\.current,\s*url: navigation\.targetUrl \?\? current\.url\s*\}\)\);\s*setReviewInput\(null\);\s*setUrlNotice\(""\);\s*setUrlError\(""\);\s*setPrefilledUrl\(navigation\.targetUrl\);\s*setHeldMode\(navigation\.mode\);\s*\}/,
     "the hook records the address and holds the mode a prefill asked for inside the accepted-target branch"
   );
-  assert.equal(hook.match(/url: normalized/g)?.length, 1, "expected one place where a submit normalizes the field");
+  assert.equal(hook.match(/setForm\(\(current\) => \(\{ \.\.\.current, url: normalized \}\)\)/g)?.length, 1, "one normalization of the URL in the form");
+  holds(hook, /setReviewInput\(\{ url: normalized, removed \}\)/, "the review records whether parameters were removed");
+  holds(controls, /removed=\{reviewRemoved\}/, "the review does not infer URL changes from its translated notice");
   const held = hook.slice(hook.indexOf("if (heldMode === null) return;"), hook.indexOf("function resetTurnstileIfRequired"));
   holds(held, /heldRunModeOutcome\(\{\s*requested: heldMode,\s*awaitingScannerHealth: policy\.awaitingScannerHealth,/, "the held mode waits for the scanner's health");
   holds(held, /if \(outcome === "hold"\) return;\s*setHeldMode\(null\);/, "the held mode is applied once");

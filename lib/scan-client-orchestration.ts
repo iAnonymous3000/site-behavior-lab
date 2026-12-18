@@ -57,7 +57,7 @@ export function deriveScanRuntimePolicy(input: {
     !openAccessScanner &&
     (!input.staticLiveScanEnabled || input.health?.authenticated === true);
   const scannerUnavailable =
-    input.liveScanEnabled && (Boolean(input.healthError) || input.health?.scansAvailable === false);
+    input.liveScanEnabled && (Boolean(input.healthError) || (input.health !== null && !acceptsVisits(input.health)));
   const turnstileRequired = input.liveScanEnabled && input.health?.turnstile === true;
   const turnstileUnsupported = turnstileRequired && !input.turnstileSiteKeyConfigured;
   const awaitingTurnstile =
@@ -86,6 +86,11 @@ export function deriveScanRuntimePolicy(input: {
   };
 }
 
+function acceptsVisits(health: ScanRuntimeHealth) {
+  return health.ok && health.status !== "error" && health.scansAvailable === true &&
+    health.capabilities?.singleScan !== false;
+}
+
 export async function fetchRuntimeScannerHealth(options: {
   resolveApiUrl: (path: string) => string;
   fetcher?: RuntimeScanFetcher;
@@ -105,7 +110,9 @@ export async function fetchRuntimeScannerHealth(options: {
         operationTimeoutMs: options.timeoutMs ?? 8_000
       }
     );
-    if (!isScanRuntimeHealth(payload)) {
+    if (!isScanRuntimeHealth(payload) ||
+        (payload.ok && (typeof payload.scansAvailable !== "boolean" || payload.status === "error" ||
+          (payload.scansAvailable && payload.capabilities?.singleScan === false)))) {
       throw new Error("Scanner health check failed.");
     }
     if (!payload.ok) {
@@ -136,14 +143,14 @@ export function liveScannerStatusLabel(input: {
   if (!input.liveScanEnabled) return input.staticExport ? "Evidence Library" : "Controlled";
   if (input.error) return "Offline";
   if (!input.health) return "Checking";
-  if (input.health.scansAvailable === false) return "Offline";
+  if (!acceptsVisits(input.health)) return "Offline";
   return input.health.status === "ok" ? "Live" : input.health.ok ? "Limited" : "Offline";
 }
 
 export function scannerStatusText(health: ScanRuntimeHealth | null, error: string | null): string {
   if (error) return error;
   if (!health) return "Checking public scanner status...";
-  if (health.scansAvailable === false) return "Scanner temporarily unavailable. Try again later.";
+  if (!acceptsVisits(health)) return "Scanner temporarily unavailable. Try again later.";
 
   const storage = health.storage ? ` Storage: ${health.storage.toUpperCase()}.` : "";
   const minuteLimit = health.limits?.publicScanRateLimitPerMinute;

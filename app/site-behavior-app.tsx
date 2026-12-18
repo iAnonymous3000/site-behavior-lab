@@ -140,6 +140,7 @@ export function SiteBehaviorApp({
     retryScannerHealth,
     prepareVisit,
     reviewUrl,
+    reviewRemoved,
     closeReview,
     confirmVisit,
     useExample,
@@ -371,6 +372,7 @@ export function SiteBehaviorApp({
       setForm={setForm}
       onPlan={prepareVisit}
       reviewUrl={reviewUrl}
+      reviewRemoved={reviewRemoved}
       onBack={closeReview}
       onConfirm={() => {
         reportOpenOperation.cancel();
