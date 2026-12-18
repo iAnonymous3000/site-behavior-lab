@@ -17,7 +17,7 @@ inputs:
     required: false
     default: "auto"
   compare:
-    description: "Comma-separated concurrent comparison arms (e.g. shields-standard,gpc,consent-reject)."
+    description: "Comma-separated concurrent comparison arms (e.g. shields-standard,gpc)."
     required: false
     default: "shields-standard,gpc"
   scope:

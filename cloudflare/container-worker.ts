@@ -157,6 +157,7 @@ import {
   tooManyV3ComparisonsMessage,
   v3MaxComparisons
 } from "../lib/v3/comparison-limits";
+import { parseHostedScanPlan } from "../lib/v3/hosted-scan-plan";
 import {
   findDurableScanJob,
   registerDurableScanJob,
@@ -4881,7 +4882,18 @@ async function gateScanRequest(
   chargeMode: "charge" | "defer",
   signal: AbortSignal
 ): Promise<PublicScanRateLimitCharge | null> {
-  const payload = parseScanGatePayload(body);
+  // The attempt ceiling applies even to rejected bodies. Validate the hosted
+  // plan before redeeming a challenge, spending visit quota or forwarding.
+  // Deferred jobs use the separate historical admission format.
+  const plan = chargeMode === "charge" ? parseHostedScanPlan(body, Boolean(env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim())) : null;
+  if (plan && !plan.ok) {
+    const key = env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim();
+    if (key && !(await scanAccessTokenMatches(request.headers, key))) {
+      throw new EdgeScanGateError("Unauthorized scan request.", 401, "access-key-required");
+    }
+    throw new EdgeScanGateError(plan.message, plan.status, plan.cause);
+  }
+  const payload: ScanGatePayload = plan ? plan.raw : parseScanGatePayload(body);
   // Node refuses a body naming more than one comparison axis, but only after
   // this gate has already redeemed the Turnstile token and committed the
   // charge, so a request that could never run still spent the caller's quota.
@@ -4901,7 +4913,7 @@ async function gateScanRequest(
     }
   };
   const clientHash = await publicClientHash(request.headers);
-  const cost = scanTokenCost(payload);
+  const cost = scanTokenCost(plan ? plan.request : payload);
   const expectedMonitorToken = env.SITE_BEHAVIOR_LAB_SYNTHETIC_MONITOR_TOKEN?.trim();
   const suppliedMonitorToken = request.headers.get(SYNTHETIC_MONITOR_TOKEN_HEADER)?.trim();
   if (

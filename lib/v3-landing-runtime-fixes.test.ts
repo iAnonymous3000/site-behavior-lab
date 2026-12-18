@@ -227,10 +227,26 @@ test("the production Worker refuses a scan with too many comparison arms before 
     assert.deepEqual(await state(), { forwarded: [], clientMinuteCharges: [] });
     assert.deepEqual(siteverifyCalls, [], "the Turnstile token was not redeemed");
 
-    // Repeats and unknown entries are not arms: two distinct valid axes pass,
-    // at the price of three visits, exactly as the route runs them.
+    // Unknown axes, interactive plans and malformed switches must leave both
+    // the challenge and the existing visit allowance untouched.
+    for (const [i, plan] of [
+      { comparisons: ["bogus"] }, { comparisons: ["consent-reject"] },
+      { consentMode: "accept-all" }, { consentMode: "reject-all" },
+      { activeInputProbe: "false" }, { scrollCheck: 0 }, { policyCheck: null }, { gpcEnabled: "false" }
+    ].entries()) {
+      const bad: MiniflareResponse = await mf.dispatchFetch("https://scanner.invalid/api/v3/scan", {
+        method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": `203.0.113.${30 + i}` },
+        body: JSON.stringify({ url: "https://example.org/", turnstileToken: "unused", ...plan })
+      });
+      assert.equal(bad.status, 400);
+      await bad.text();
+    }
+    assert.deepEqual(await state(), { forwarded: [], clientMinuteCharges: [] });
+    assert.deepEqual(siteverifyCalls, []);
+
+    // Repeats remain deduplicated and cost one token per actual visit.
     const beforeFirstCharge = Date.now();
-    const admitted = await scan(["gpc", "gpc", "bogus", "shields-standard"], "token-admitted");
+    const admitted = await scan(["gpc", "gpc", "shields-standard"], "token-admitted");
     assert.equal(admitted.status, 200);
     await admitted.text();
     assert.deepEqual(await state(), { forwarded: ["/api/v3/scan"], clientMinuteCharges: [3] });
@@ -262,9 +278,12 @@ test("the production Worker refuses a scan with too many comparison arms before 
       cause: "request-rejected"
     });
     assert.deepEqual(await state(), { forwarded: ["/api/v3/scan"], clientMinuteCharges: [3] });
-    const operatorFour = await operatorScan(allFive.slice(0, 4), operatorKey);
-    assert.equal(operatorFour.status, 200);
-    await operatorFour.text();
+    const activeConsent = await operatorScan(allFive.slice(0, 4), operatorKey);
+    assert.equal(activeConsent.status, 400);
+    assert.match(await activeConsent.text(), /observe consent/);
+    const operatorThree = await operatorScan(allFive.slice(0, 3), operatorKey);
+    assert.equal(operatorThree.status, 200);
+    await operatorThree.text();
     // Forwarded, with no edge charge: Node's own limiter prices operator scans.
     assert.deepEqual(await state(), { forwarded: ["/api/v3/scan", "/api/v3/scan"], clientMinuteCharges: [3] });
     assert.equal(siteverifyCalls.length, 1);

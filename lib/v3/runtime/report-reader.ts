@@ -1,3 +1,6 @@
+import { sha256Hex } from "../../sha256";
+import { isRecord } from "../../guards";
+import { parseStrictJson } from "../../strict-json";
 import { assertNoUnredactedSecretsV3, redactScanReportV3, storedReportV3Digest } from "../redaction";
 import { isReportLiveV3, parseReportExpiryMsV3 } from "../report-expiry";
 import type { ScanReportV3 } from "../schema";
@@ -154,6 +157,12 @@ async function loadIndexedCorpusReportV3(
   return null;
 }
 
+// Binds a completed, uncapped save to the original bytes and deadline. This
+// detects mismatched records, it does not authenticate the storage provider.
+export function shareCommitV3(stored: ScanReportV3, expiresAt: string): string {
+  return sha256Hex(JSON.stringify([stored.reportId, expiresAt, storedReportV3Digest(stored)]));
+}
+
 async function loadUnindexedShareV3(
   ctx: ReportReadContext,
   reportId: string,
@@ -164,21 +173,28 @@ async function loadUnindexedShareV3(
   // Cleanup removes JSON before its lease. Read the lease first so a
   // concurrent cleanup cannot make a short-lived report look unleased.
   let leaseExpiryMs = Infinity;
+  let commitment: string | undefined;
   const rawLease = await ctx.blobStore.getJson(expiringRetentionBlobKeyV3(reportId));
   if (rawLease === null && reportId.slice(0, 8) >= LEASE_REQUIRED_FROM_UTC_DAY) return null;
   if (rawLease !== null) {
-    let lease: { reportId?: unknown; requiresIndex?: unknown; expiresAt?: unknown } | null;
+    let lease: unknown;
     try {
-      lease = JSON.parse(rawLease);
+      lease = parseStrictJson(rawLease);
     } catch {
       return null;
     }
-    if (lease?.reportId !== reportId || lease.requiresIndex !== undefined || typeof lease.expiresAt !== "string") return null;
+    if (!isRecord(lease) || lease.reportId !== reportId || "requiresIndex" in lease || typeof lease.expiresAt !== "string") return null;
+    // Prior uncapped leases consisted of exactly the ID and expiration.
+    if (Object.keys(lease).length !== 2) {
+      if (lease.version !== 2 || typeof lease.commit !== "string" || !/^[a-f0-9]{64}$/.test(lease.commit)) return null;
+      commitment = lease.commit;
+    }
     leaseExpiryMs = parseReportExpiryMsV3(lease.expiresAt);
     if (!(leaseExpiryMs > nowMs)) return null;
   }
   const stored = await loadReportV3(ctx.blobStore, reportId);
   if (!stored) return null;
+  if (commitment && commitment !== shareCommitV3(stored, new Date(leaseExpiryMs).toISOString())) return null;
   const servedUntilMs = Math.min(leaseExpiryMs, Date.parse(stored.scannedAt) + V3_REPORT_RETENTION_MS);
   if (!(servedUntilMs > nowMs)) return null;
   return { report: stored, visibility: null, expiresAt: new Date(servedUntilMs).toISOString() };

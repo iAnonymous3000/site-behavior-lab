@@ -9,7 +9,7 @@ import {
   clientKeyFromRequest,
   MAX_BODY_BYTES
 } from "@/lib/scan-limits";
-import { distinctV3ComparisonAxes, tooManyV3ComparisonsMessage, v3MaxComparisons } from "@/lib/v3/comparison-limits";
+import { parseHostedScanPlan } from "@/lib/v3/hosted-scan-plan";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import { redactScanReportV3 } from "@/lib/v3/redaction";
 import {
@@ -18,20 +18,12 @@ import {
   persistFreshReportV3
 } from "@/lib/v3/runtime/store-context";
 import { V3ShareCapacityError } from "@/lib/v3/share-retention";
-import { dispatchScanV3, type ScanRegionIdV3 } from "@/lib/v3/runtime/worker-dispatch";
-import { scanSiteV3, type ScanRequestV3 } from "@/lib/v3/scanner";
-import type { ConsentModeV3, ScanDeviceV3, ShieldsModeV3 } from "@/lib/v3/schema";
-import type { IndexedReportVisibilityV3 } from "@/lib/v3/storage/report-index";
+import { dispatchScanV3 } from "@/lib/v3/runtime/worker-dispatch";
+import { scanSiteV3 } from "@/lib/v3/scanner";
 import { corsPreflight, withScanCors } from "../../cors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const VALID_DEVICES = new Set<ScanDeviceV3>(["desktop", "mobile"]);
-const VALID_SHIELDS = new Set<ShieldsModeV3>(["off", "standard", "aggressive"]);
-const VALID_CONSENT = new Set<ConsentModeV3>(["observe", "accept-all", "reject-all"]);
-const VALID_REGIONS = new Set<ScanRegionIdV3>(["auto", "us-east", "eu-central", "ap-northeast"]);
-const VALID_VISIBILITY = new Set<IndexedReportVisibilityV3>(["public", "unlisted", "corpus"]);
 
 export function OPTIONS(request: Request): Response {
   return corsPreflight(request);
@@ -67,83 +59,15 @@ async function handleScanV3(request: Request): Promise<Response> {
       throw new PublicScanError("Request body is too large.", 413, "request-rejected");
     }
 
-    let raw: Record<string, unknown> | null = null;
-    try {
-      const parsed = JSON.parse(rawBody) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        raw = parsed as Record<string, unknown>;
-      }
-    } catch {
-      throw new PublicScanError("Request body must be valid JSON.", 400, "request-rejected");
-    }
-    if (!raw || typeof raw.url !== "string" || !raw.url.trim()) {
-      throw new PublicScanError("A valid http(s) URL is required.", 400, "invalid-url");
-    }
-
-    const isOperatorAuthenticated = Boolean(process.env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim());
-
-    const device: ScanDeviceV3 =
-      typeof raw.device === "string" && VALID_DEVICES.has(raw.device as ScanDeviceV3)
-        ? (raw.device as ScanDeviceV3)
-        : "desktop";
-    const shieldsMode: ShieldsModeV3 =
-      typeof raw.shieldsMode === "string" && VALID_SHIELDS.has(raw.shieldsMode as ShieldsModeV3)
-        ? (raw.shieldsMode as ShieldsModeV3)
-        : "off";
-    const consentMode: ConsentModeV3 =
-      typeof raw.consentMode === "string" && VALID_CONSENT.has(raw.consentMode as ConsentModeV3)
-        ? (raw.consentMode as ConsentModeV3)
-        : "observe";
-    const region: ScanRegionIdV3 =
-      typeof raw.region === "string" && VALID_REGIONS.has(raw.region as ScanRegionIdV3)
-        ? (raw.region as ScanRegionIdV3)
-        : "auto";
-
-    const visibility: IndexedReportVisibilityV3 =
-      typeof raw.visibility === "string" && VALID_VISIBILITY.has(raw.visibility as IndexedReportVisibilityV3)
-        ? (raw.visibility as IndexedReportVisibilityV3)
-        : "unlisted";
-    // Prevent unauthenticated callers from poisoning the public directory or
-    // curated corpus tier; public/corpus indexing requires operator authorization.
-    if ((visibility === "corpus" || visibility === "public") && !isOperatorAuthenticated) {
-      throw new PublicScanError(
-        "Public and curated corpus indexing require operator authorization; unauthenticated scans are unlisted.",
-        403,
-        "request-rejected"
-      );
-    }
-
-    // The edge gate applies the same limit before any charge
-    // (lib/v3/comparison-limits.ts); this is the Node-side refusal.
-    const gpcEnabled = Boolean(raw.gpcEnabled);
-    const comparisons = distinctV3ComparisonAxes(raw.comparisons, {
-      gpcEnabled,
-      shieldsMode,
-      consentMode
-    });
-    const maxComparisons = v3MaxComparisons(isOperatorAuthenticated);
-    if (comparisons.length > maxComparisons) {
-      throw new PublicScanError(tooManyV3ComparisonsMessage(maxComparisons), 400, "request-rejected");
-    }
+    const plan = parseHostedScanPlan(rawBody, Boolean(process.env.SITE_BEHAVIOR_LAB_SCAN_ACCESS_TOKEN?.trim()));
+    if (!plan.ok) throw new PublicScanError(plan.message, plan.status, plan.cause);
+    const { request: scanRequest, region, visibility } = plan;
 
     stage = "rate-limit";
     const clientKey = clientKeyFromRequest(request);
-    const rateCost = scanTokenCost({ comparisons, gpcEnabled, shieldsMode, consentMode });
+    const rateCost = scanTokenCost(scanRequest);
     assertRateLimit(clientKey, Date.now(), rateCost);
     releaseSlot = await acquireScanSlot(undefined, request.signal);
-
-    const scanRequest: ScanRequestV3 = {
-      url: raw.url.trim(),
-      device,
-      gpcEnabled,
-      shieldsMode,
-      consentMode,
-      scrollCheck: raw.scrollCheck !== false,
-      activeInputProbe: raw.activeInputProbe !== false,
-      policyCheck: raw.policyCheck !== false,
-      comparisons,
-      acquisition: "live-api"
-    };
 
     stage = "context";
     const ctx = await waitForScanSetup(request.signal, getV3RuntimeContext);

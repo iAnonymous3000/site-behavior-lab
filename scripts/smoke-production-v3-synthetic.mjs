@@ -162,7 +162,9 @@ function assertFreshV3ReportContract(report, submissionStartedAt, targetUrl) {
       report.comparisonArms.length || report.comparisons.length ||
       lead.armId !== "baseline" || lead.conditions.device !== "desktop" ||
       !lead.conditions.gpcEnabled || lead.conditions.shieldsMode !== "off" ||
-      lead.conditions.consentMode !== "observe" || !lead.conditions.activeInputProbe) {
+      lead.conditions.consentMode !== "observe" || lead.conditions.activeInputProbe !== false ||
+      lead.keystrokes.fieldsTyped !== 0 || lead.keystrokes.leaks.length !== 0 ||
+      lead.probes.keystrokes.status !== "skipped" || lead.probes.keystrokes.reason !== "probe-disabled") {
     fail("v3 synthetic report does not match the requested target and visit settings.");
   }
   if (lead.loadOutcome !== "ok") {

@@ -9,6 +9,7 @@
  * zero code changes required!
  */
 
+import { parseStrictJson } from "../../strict-json";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { normalizeUrl } from "../../url-safety";
 import { distinctV3ComparisonAxes, type RequestableComparisonAxisV3 } from "../comparison-limits";
@@ -179,7 +180,7 @@ export async function dispatchScanV3(
       void resp.body?.cancel().catch(() => {});
       throw new Error(`Regional worker (${upstream.region}) failed with HTTP ${resp.status}`);
     }
-    const rawReport = (await resp.json()) as ScanReportV3;
+    const rawReport = parseStrictJson(await resp.text()) as ScanReportV3;
     const initiallyRedacted = redactScanReportV3(rawReport);
     const initialIssues = validateReportEvidenceV3(initiallyRedacted);
     if (initialIssues.length > 0) {

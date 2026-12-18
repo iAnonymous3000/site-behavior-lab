@@ -8,6 +8,7 @@
  *   sbl catalog [q]    Search the 150+ global entity catalog from the terminal
  */
 
+import { parseStrictJson } from "../../strict-json";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -107,9 +108,7 @@ export type SblCliDeps = {
 const VALID_COMPARISONS = new Set<ComparisonAxisV3>([
   "shields-standard",
   "shields-aggressive",
-  "gpc",
-  "consent-accept",
-  "consent-reject"
+  "gpc"
 ]);
 
 const VALID_REGIONS = new Set<ScanRegionIdV3>(["auto", "us-east", "eu-central", "ap-northeast"]);
@@ -126,7 +125,8 @@ Usage:
 Scan options:
   --device <desktop|mobile>         Browser device profile (default: desktop)
   --region <auto|us-east|eu-central|ap-northeast>  Regional locale/timezone profile
-  --compare <axes>                  Comma-separated concurrent arms (shields-standard,shields-aggressive,gpc,consent-accept,consent-reject)
+  --compare <axes>                  Comma-separated concurrent arms (shields-standard,shields-aggressive,gpc)
+  --no-typing                       Skip synthetic typing. Local scans type by default. Use only on pages you may test.
   --format <json|markdown|sarif>    Output format (default: markdown)
   --output <path>                   Write formatted output to a file
   --save-report <path>              Also write raw ScanReportV3 JSON to a file
@@ -195,6 +195,7 @@ async function handleScanCommand(
   let diffBaselinePath: string | null = null;
   let indexLocally = false;
   let allowLoopback = false;
+  let activeInputProbe = true;
   let failOnInsufficientEvidence = false;
   let scope: PolicyGateScopeV3 = "lead";
   const comparisons: ComparisonAxisV3[] = [];
@@ -216,6 +217,8 @@ async function handleScanCommand(
         return 1;
       }
       region = val;
+    } else if (flag === "--no-typing") {
+      activeInputProbe = false;
     } else if (flag === "--compare" && args[i + 1]) {
       for (const piece of args[++i].split(",")) {
         const ax = piece.trim() as ComparisonAxisV3;
@@ -303,6 +306,7 @@ async function handleScanCommand(
       url,
       device,
       comparisons,
+      activeInputProbe,
       acquisition: "cli"
     },
     region
@@ -530,8 +534,8 @@ async function handleVerifyCommand(
   }
 
   try {
-    const raw = await readFile(filePath, "utf8");
-    const manifestJson = manifestPath ? await readFile(manifestPath, "utf8") : null;
+    const raw = await readEvidenceText(filePath);
+    const manifestJson = manifestPath ? await readEvidenceText(manifestPath) : null;
     const result = verifyReportV3Json(raw, { expectedSha256, manifestJson });
     if (asJson) {
       out(`${JSON.stringify(result, null, 2)}\n`);
@@ -584,9 +588,14 @@ function handleCatalogCommand(args: string[], out: (s: string) => void): number 
   return 0;
 }
 
+// Invalid UTF-8 and a leading BOM must never be silently rewritten before hashing.
+async function readEvidenceText(filePath: string): Promise<string> {
+  return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await readFile(filePath));
+}
+
 async function loadReportJsonFile(filePath: string): Promise<ScanReportV3> {
-  const raw = await readFile(filePath, "utf8");
-  const parsed = JSON.parse(raw) as ScanReportV3;
+  const raw = await readEvidenceText(filePath);
+  const parsed = parseStrictJson(raw) as ScanReportV3;
   const issues = validateReportEvidenceV3(parsed);
   if (issues.length > 0) {
     throw new Error(`${filePath} is not a valid ScanReportV3: ${issues.join("; ")}`);

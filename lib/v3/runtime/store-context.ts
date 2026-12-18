@@ -18,6 +18,7 @@
  *  - Optional signed HMAC regional worker upstreams (`SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON`).
  */
 
+import { parseStrictJson } from "../../strict-json";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { CloudflareBrowserRenderingConfig } from "../pdf/browser-rendering-pdf";
@@ -40,7 +41,7 @@ import {
   type D1ReportIndexStoreV3,
   type IndexedReportVisibilityV3
 } from "../storage/report-index";
-import { createReportReaderV3 } from "./report-reader";
+import { createReportReaderV3, shareCommitV3 } from "./report-reader";
 import { runSeedHydration } from "./seed-corpus";
 import { withVerifiedSeedFallbackV3 } from "./seed-freshness";
 import type { RegionalWorkerUpstreamConfigV3 } from "./worker-dispatch";
@@ -143,9 +144,10 @@ export async function persistFreshReportV3(
         JSON.stringify({
           reportId: report.reportId,
           expiresAt,
-          // A refused save must stay unreadable even if rollback fails and
-          // an operator subsequently removes the cap.
-          ...(meta.maxCount != null ? { requiresIndex: true } : {})
+          // Older readers also recognize requiresIndex and won't recover
+          // these bytes if indexing and rollback both fail.
+          version: 2,
+          requiresIndex: true
         })
       );
       wroteLease = true;
@@ -157,6 +159,18 @@ export async function persistFreshReportV3(
       await stores.blobStore.delete(leaseKey).catch(() => {});
     }
     await stores.reportIndex.indexReport(cleanReport, { r2Key, ...meta, expiresAt });
+    // A committed index row is sufficient for the ordinary reader. Only
+    // enable cross-instance recovery after the index acknowledges the write.
+    // Never roll back a committed share on a failed recovery-record update.
+    if (expiresAt !== null && meta.maxCount == null) {
+      try {
+        await stores.blobStore.putJson(leaseKey, JSON.stringify({
+          reportId: report.reportId, expiresAt, version: 2, commit: shareCommitV3(cleanReport, expiresAt)
+        }));
+      } catch {
+        console.warn("[v3/scan] Saved share may require its original index for recovery.");
+      }
+    }
   } catch (error) {
     await stores.reportIndex.deleteReportRows(report.reportId).catch(() => {});
     let reportDeleted = !saveAttempted;
@@ -302,7 +316,7 @@ export function resolveRegionalUpstreamsFromEnv(
   const raw = env.SITE_BEHAVIOR_LAB_REGIONAL_WORKERS_JSON?.trim();
   if (!raw) return [];
   try {
-    const parsed = JSON.parse(raw) as unknown;
+    const parsed = parseStrictJson(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
     const valid: RegionalWorkerUpstreamConfigV3[] = [];
     for (const item of parsed) {

@@ -3,6 +3,7 @@
  * cryptographic/redaction verifier for the Site Behavior Lab v3 `sbl` CLI.
  */
 
+import { parseStrictJson } from "../../strict-json";
 import { sha256Hex } from "../../sha256";
 import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3, resolveBeaconCoverageV3 } from "../count-format";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
@@ -615,15 +616,15 @@ export function verifyReportV3Json(
 ): VerifyReportResultV3 {
   const issues: string[] = [];
   const rawDigest = sha256Hex(rawJson);
-  const expectedNorm = options.expectedSha256 ? options.expectedSha256.trim().toLowerCase() : null;
-  const hasExternalCheck = Boolean(expectedNorm || options.manifestJson);
+  const expectedNorm = options.expectedSha256 != null ? options.expectedSha256.trim().toLowerCase() : null;
+  const hasExternalCheck = expectedNorm !== null || options.manifestJson != null;
   const verificationScope = hasExternalCheck
     ? "internal-consistency-and-digest-match (schema, comparison claims, redaction fixed-point and caller-supplied digest/manifest checked. Publisher authenticity depends on trust in the supplied digest or manifest.)"
     : "internal-consistency-only (schema, comparison claims and redaction fixed-point checked. Canonical/raw SHA-256 computed without an external digest, manifest or publisher signature.)";
 
   let parsed: ScanReportV3;
   try {
-    parsed = JSON.parse(rawJson) as ScanReportV3;
+    parsed = parseStrictJson(rawJson) as ScanReportV3;
   } catch (err) {
     return {
       ok: false,
@@ -696,7 +697,7 @@ export function verifyReportV3Json(
         bytes?: unknown;
         byteLength?: unknown;
       };
-      const manifest = JSON.parse(options.manifestJson) as {
+      const manifest = parseStrictJson(options.manifestJson) as {
         schemaVersion?: number;
         reports?: ManifestRowShape[];
         entries?: ManifestRowShape[];

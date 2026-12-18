@@ -1,3 +1,4 @@
+import { parseStrictJson } from "../../strict-json";
 import { sha256Hex } from "../../sha256";
 import { reportV3Digest } from "../redaction";
 import { canonicalReportExpiryV3, parseReportExpiryMsV3 } from "../report-expiry";
@@ -49,7 +50,7 @@ function leasePosition(value: unknown): LeasePosition | undefined {
 function readPruneProgress(raw: string | null): PruneProgress {
   if (!raw) return {};
   try {
-    const state = JSON.parse(raw) as PruneProgress;
+    const state = parseStrictJson(raw) as PruneProgress;
     return {
       indexedAfter: boundedCursor(state.indexedAfter),
       tombstoneAfter: boundedCursor(state.tombstoneAfter),
@@ -148,7 +149,7 @@ export class ReportIndexRetention {
       // metadata document as a continuation hint.
       if (!raw || raw.length > 6 * MAX_CURSOR_CHARS + 128) return;
       try {
-        return leasePosition(JSON.parse(raw));
+        return leasePosition(parseStrictJson(raw));
       } catch {
         return;
       }
@@ -212,7 +213,7 @@ export class ReportIndexRetention {
       let digest: string | undefined;
       if (raw !== null) {
         try {
-          const report = JSON.parse(raw) as ScanReportV3;
+          const report = parseStrictJson(raw) as ScanReportV3;
           if (report?.schemaVersion === 3) digest = reportV3Digest(report);
         } catch {
           // PDF prefix listing also covers reports whose JSON cannot be parsed.
@@ -260,7 +261,7 @@ export class ReportIndexRetention {
           try {
             const raw = await blobStore.getJson(leaseKey);
             if (!raw) continue;
-            const lease = JSON.parse(raw) as { reportId?: unknown; expiresAt?: unknown };
+            const lease = parseStrictJson(raw) as { reportId?: unknown; expiresAt?: unknown };
             if (lease?.reportId !== reportId || typeof lease.expiresAt !== "string") continue;
             const deadline = parseReportExpiryMsV3(lease.expiresAt);
             if (!Number.isFinite(deadline) || deadline > nowMs) continue;

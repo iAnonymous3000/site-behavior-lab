@@ -1,3 +1,4 @@
+import { parseStrictJson } from "../../strict-json";
 import { storedReportV3Digest } from "../redaction";
 import { canonicalReportExpiryV3 } from "../report-expiry";
 import { DERIVED_COUNTS_VERSION_V3, type ScanReportV3 } from "../schema";
@@ -310,7 +311,7 @@ export async function runSeedHydration(
         rejected += 1;
         return null;
       }
-      const report = JSON.parse(raw) as ScanReportV3;
+      const report = parseStrictJson(raw) as ScanReportV3;
       if (report.reportId !== entry.reportId || validateReportEvidenceV3(report).length > 0) {
         rejected += 1;
         return null;

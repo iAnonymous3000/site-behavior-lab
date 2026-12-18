@@ -12,6 +12,7 @@
  *  3. Local filesystem directory (`createFsBlobStoreV3`) for standalone/CLI/tests
  */
 
+import { parseStrictJson } from "../../strict-json";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -228,7 +229,7 @@ export async function loadReportAtKeyV3(
   }
   const raw = await store.getJson(key);
   if (raw === null) return null;
-  const parsed = JSON.parse(raw) as ScanReportV3;
+  const parsed = parseStrictJson(raw) as ScanReportV3;
   const issues = validateReportEvidenceV3(parsed);
   if (issues.length > 0) {
     throw new Error(`Stored ScanReportV3 ${reportId} failed validation: ${issues.join("; ")}`);
@@ -592,7 +593,7 @@ export async function readSeedManifestV3(seedV3Dir: string): Promise<V3SeedManif
   const manifestPath = path.resolve(seedV3Dir, "manifest.json");
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(manifestPath, "utf8")) as unknown;
+    parsed = parseStrictJson(await readFile(manifestPath, "utf8")) as unknown;
   } catch {
     return null;
   }
@@ -728,7 +729,7 @@ function normalizeWatermarkDigestsV3(
 function parseSharedSeedWatermarkJsonV3(raw: string | null): SharedSeedManifestWatermarkV3 | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Partial<SharedSeedManifestWatermarkV3>;
+    const parsed = parseStrictJson(raw) as Partial<SharedSeedManifestWatermarkV3>;
     if (
       !parsed ||
       parsed.schemaVersion !== 1 ||

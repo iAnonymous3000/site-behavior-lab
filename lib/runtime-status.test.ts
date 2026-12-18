@@ -283,7 +283,7 @@ test("runtimeStatus reports ok status when production controls are configured", 
     singleScan: true,
     gpcComparison: true,
     shieldsComparison: true,
-    consentComparison: true,
+    consentComparison: false,
     savedReports: true,
     scheduledRescans: false,
     savedReportPages: true

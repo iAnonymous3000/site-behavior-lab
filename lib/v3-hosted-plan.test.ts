@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parseHostedScanPlan } from "./v3/hosted-scan-plan";
+import { verifyReportV3Json } from "./v3/cli/formatters";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { loadTsxModule } from "./v3-test-render";
+import { scanLimitStateForTests } from "./scan-limits";
+
+const url = "https://shop.example/";
+const parse = (o: object) => parseHostedScanPlan(JSON.stringify({ url, ...o }), false);
+
+test("hosted plans preserve explicit switches, default to observation and never infer typing", () => {
+  const implicit = parse({});
+  assert.ok(implicit.ok);
+  assert.deepEqual(implicit.request, {
+    url, device: "desktop", gpcEnabled: false, shieldsMode: "off", consentMode: "observe",
+    scrollCheck: true, activeInputProbe: false, policyCheck: true, comparisons: [], acquisition: "live-api"
+  });
+  const explicit = parse({ activeInputProbe: true, gpcEnabled: true, scrollCheck: false, policyCheck: false, comparisons: ["gpc"] });
+  assert.ok(explicit.ok);
+  assert.deepEqual(explicit.request, { ...implicit.request, activeInputProbe: true, gpcEnabled: true, scrollCheck: false, policyCheck: false });
+});
+
+test("malformed or interactive hosted plans stop before slots, setup, storage and dispatch", async () => {
+  let setups = 0;
+  const { POST } = loadTsxModule<{ POST(request: Request): Promise<Response> }>("app/api/v3/scan/route.ts", {
+    "@/lib/access-control": { assertScanAccess() {} },
+    "@/lib/v3/runtime/store-context": { getV3RuntimeContext() { setups++; throw new Error("unexpected"); } }
+  });
+  const inputs = [
+    ...["gpcEnabled", "activeInputProbe", "scrollCheck", "policyCheck"].flatMap(key =>
+      ["false", 0, 1, null, [], {}].map(v => ({ [key]: v }))),
+    { comparisons: "gpc" }, { comparisons: ["gpc", "unknown"] }, { comparisons: ["consent-reject"] },
+    { consentMode: "accept-all" }, { compareConsent: true }, { compareGpc: true }, { comparisons: ["consent-accept"] },
+    { device: "other" }, { visibility: null }, { region: "elsewhere" }, { policyChek: false }, { shieldsMode: 1 }
+  ];
+  const before = scanLimitStateForTests();
+  for (const data of [...inputs.map(o => JSON.stringify({ url, ...o })),
+    '{"url":"https://shop.example","activeInputProbe":false,"active\\u0049nputProbe":true}']) {
+    assert.equal(parseHostedScanPlan(data, true).ok, false);
+    const response = await POST(new Request(url + "api/v3/scan", { method: "POST", headers: { "content-type": "application/json" }, body: data }));
+    assert.equal(response.status, 400, data);
+  }
+  assert.equal(setups, 0);
+  assert.deepEqual(scanLimitStateForTests(), before);
+});
+
+test("verification rejects ambiguous keys before digest checks at every depth", () => {
+  const doc = JSON.stringify(makeSyntheticReportV3());
+  const result = verifyReportV3Json(doc);
+  assert.ok(result.ok && result.digest);
+  assert.ok(verifyReportV3Json("  "+doc, { expectedSha256: result.digest }).ok);
+  for (const bad of ['{"report\\u0049d":"old",'+doc.slice(1), doc.replace('"probes":{', '"probes":{"network":null,')]) {
+    assert.notEqual(doc, bad);
+    const verified = verifyReportV3Json(bad, { expectedSha256: result.digest });
+    assert.equal(verified.ok, false);
+    assert.match(verified.issues.join(" "), /duplicate-key/);
+  }
+  const ambiguous = '{"reports":[],"reports":[{"reportId":"'+result.reportId+'","sha256":"'+result.rawDigest+'"}]}';
+  assert.equal(verifyReportV3Json(doc, { manifestJson: ambiguous }).manifestMatched, false);
+  assert.equal(verifyReportV3Json(doc, { expectedSha256: "" }).ok, false);
+});

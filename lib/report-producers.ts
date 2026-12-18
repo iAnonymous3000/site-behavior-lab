@@ -25,7 +25,7 @@ export const REPORT_PRODUCER_CAPABILITIES: readonly ReportProducerCapability[] =
     singleScan: true,
     gpcComparison: true,
     shieldsComparison: true,
-    consentComparison: true,
+    consentComparison: false,
     asyncJobs: true,
     dnsGuard: "node-connect-time-proxy",
     trackerCatalog: "hand-curated-service-catalog",
