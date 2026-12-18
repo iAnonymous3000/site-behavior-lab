@@ -502,42 +502,12 @@ export type ComparisonScanResult = {
   share?: ReportShare;
 };
 
-export type ScanError = {
-  ok: false;
-  error: string;
-};
-
-export type ScanJobStatus = "queued" | "running" | "succeeded" | "failed" | "expired" | "cancelled";
 export type ScanJobProgressPhase = "queued" | "waiting" | "launching" | "navigating" | "collecting" | "saving";
 
 export type ScanJobProgress = {
   phase: ScanJobProgressPhase;
   completedRuns: number;
   totalRuns: number;
-};
-
-export type ScanJobSubmissionResponse = {
-  ok: true;
-  jobId: string;
-  status: "queued";
-  statusPath: string;
-  /**
-   * The ID the finished report will be saved and shared under. Deliberately
-   * different from jobId: the status endpoint (which can carry the screenshot)
-   * is a capability held only by the submitter, so a shared report link must
-   * not reveal it. The submitter keeps this ID to recover the saved report if
-   * the in-memory job record disappears mid-poll (e.g. a container restart).
-   */
-  reportId: string;
-};
-
-export type ScanJobStatusResponse = {
-  ok: true;
-  jobId: string;
-  status: ScanJobStatus;
-  progress?: ScanJobProgress;
-  report?: ScanReport;
-  error?: string;
 };
 
 export type ScanReport = ScanResult | ComparisonScanResult;

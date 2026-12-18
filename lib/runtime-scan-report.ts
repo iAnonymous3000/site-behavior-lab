@@ -2,11 +2,7 @@ import { BUILD_COMMIT_ENV, recordedBuildCommit } from "./build-provenance";
 import { CONSENT_VERIFICATION_ENV } from "./consent-verification";
 import { resolveScannerEgressRegion } from "./scanner-egress";
 import type { EphemeralComparisonReportR2, EphemeralSingleReportR2 } from "./scan-report-v2-r2";
-import type {
-  ScanError,
-  ScanJobStatusResponse,
-  ScanReport
-} from "./types";
+import type { ScanReport } from "./types";
 
 /**
  * Runtime-only report contracts. The frozen v1 wire/API types stay untouched;
@@ -14,10 +10,6 @@ import type {
  */
 export type EphemeralScanReportR2 = EphemeralSingleReportR2 | EphemeralComparisonReportR2;
 export type RuntimeScanReport = ScanReport | EphemeralScanReportR2;
-export type RuntimeScanJobStatusResponse = Omit<ScanJobStatusResponse, "report"> & {
-  report?: RuntimeScanReport;
-};
-export type RuntimeScanJobApiResponse = RuntimeScanJobStatusResponse | ScanError;
 
 export const PUBLIC_R2_REPORTS_ENV = "SITE_BEHAVIOR_LAB_PUBLIC_R2_REPORTS";
 /**
