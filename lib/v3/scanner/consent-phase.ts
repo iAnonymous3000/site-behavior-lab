@@ -149,7 +149,7 @@ export async function runConsentPhaseInPage(
     for (const frame of candidateFrames) {
       signal?.throwIfAborted();
       if (frame !== main && !eligible(frame)) continue;
-      if (isInlineDocument(frame.url())) {
+      if (frame !== main && isInlineDocument(frame.url())) {
         const origin = await read(inlineDocumentOrigin(frame), 1_000);
         if (!origin) {
           result.reason ??= "consent-frame-unchecked";

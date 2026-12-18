@@ -46,7 +46,9 @@ test("a witnessed consent click is available to the deadline checkpoint during t
     nowCdpTimestampMs: async () => 42,
     snapshotPhaseState: async () => { snapshots++; }
   }, evidence, probes);
-  await observed.promise;
+  // If the phase finished without saving the click, fail the assertions
+  // immediately instead of waiting for an observation that cannot arrive.
+  await Promise.race([observed.promise, run]);
   assert.equal(consent.interaction.clicked, true);
   assert.equal(consent.interaction.clickedAtMs, 42);
   assert.deepEqual(records, []);
