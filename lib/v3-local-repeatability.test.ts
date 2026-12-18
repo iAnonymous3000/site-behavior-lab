@@ -12,7 +12,10 @@ const { summarizeLocalVisits } = require(path.resolve("scripts/v3-local-repeatab
 function attempted(index: number, firstPartyOnly = false) {
   const requests = makeSyntheticArmV3().network;
   const leadArm = makeSyntheticArmV3({ network: firstPartyOnly ? requests.slice(0, 1) : requests });
-  const report = makeSyntheticReportV3({ reportId: `20261126-${String(index).padStart(32, "0")}`, leadArm });
+  const report = makeSyntheticReportV3({
+    reportId: `20261126-${String(index).padStart(32, "0")}`, leadArm,
+    scannedAt: new Date(Date.UTC(2026, 10, 26, 12, index)).toISOString()
+  });
   return { report, receipts: leadArm.network.map((row) => row.url), pageHash: "fixed" };
 }
 

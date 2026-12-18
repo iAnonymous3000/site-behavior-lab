@@ -112,7 +112,7 @@ test("an incomplete saved beacon cannot supply the negative side of a new contac
   current.scannedAt = "2026-11-27T12:00:00.000Z";
   const bytes = JSON.stringify(saved);
   for (const [before, after] of [[saved, current], [current, saved]]) {
-    const diff = diffScanReportsV3(before, after);
+    const diff = diffScanReportsV3(before, { ...after, scannedAt: "2026-11-28T12:00:00.000Z" });
     assert.equal(diff.comparability.families.beacons.status, "insufficient-evidence");
     assert.equal(diff.comparability.families.network.status, "comparable");
     assert.deepEqual(diff.regressions, []);

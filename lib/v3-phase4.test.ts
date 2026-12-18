@@ -42,6 +42,7 @@ import { assertPageMatchV3, assertPageNoMatchV3, loadTsxModule } from "./v3-test
 
 function makeFixtureReport(opts: {
   reportId: string;
+  scannedAt?: string;
   domain: string;
   thirdPartyDomains: number;
   darkPatternScore: number;
@@ -78,7 +79,7 @@ function makeFixtureReport(opts: {
   return redactScanReportV3({
     schemaVersion: 3,
     reportId: opts.reportId,
-    scannedAt: "2026-11-25T15:00:00.000Z",
+    scannedAt: opts.scannedAt ?? `${opts.reportId.slice(0, 4)}-${opts.reportId.slice(4, 6)}-${opts.reportId.slice(6, 8)}T12:00:00.000Z`,
     targetUrl: `https://${opts.domain}/`,
     finalUrl: `https://${opts.domain}/`,
     canonicalDomain: opts.domain,
@@ -116,7 +117,8 @@ function makeFixtureReport(opts: {
       durationMs: 2100,
       phases: [
         { name: "passive-load", startedAtMs: 0, endedAtMs: 1200, status: "completed" },
-        { name: "scroll-interaction", startedAtMs: 1200, endedAtMs: 2100, status: "completed" }
+        { name: "scroll-interaction", startedAtMs: 1200, endedAtMs: 1800, status: "completed" },
+        { name: "active-input", startedAtMs: 1800, endedAtMs: 2100, status: "completed" }
       ],
       probes: {
         network: { status: "complete" },
@@ -254,7 +256,7 @@ test("SARIF 2.1.0 exporter emits valid rules & results for reports and regressio
     extraEntity: "Criteo"
   });
 
-  const diff = diffScanReportsV3(base, risky);
+  const diff = diffScanReportsV3(base, risky, { baseline: base.targetUrl, current: risky.targetUrl });
   const sarif = reportToSarifV3(risky, diff);
   assert.equal(sarif.version, "2.1.0");
   assert.equal(sarif.runs.length, 1);
@@ -378,7 +380,7 @@ test("Markdown and print separate configured GPC, consent activation, signals an
 test("evaluateFailOnRulesV3 enforces every CI privacy gate cleanly", () => {
   const clean = makeFixtureReport({
     reportId: "20261120-11111111111111111111111111111111",
-    domain: "clean.example",
+    domain: "shop.example",
     thirdPartyDomains: 3,
     darkPatternScore: 0
   });
@@ -396,7 +398,7 @@ test("evaluateFailOnRulesV3 enforces every CI privacy gate cleanly", () => {
 
   const risky = makeFixtureReport({
     reportId: "20261125-22222222222222222222222222222222",
-    domain: "risky.example",
+    domain: "shop.example",
     thirdPartyDomains: 15,
     darkPatternScore: 45,
     keystrokeLeaks: 1,
@@ -538,7 +540,7 @@ test("diff refuses a baseline with an unsupported typing count before it can pro
   await writeFile(after, JSON.stringify(clean));
   base.leadArm.summary.keystrokeLeaksCount = 1;
   await writeFile(before, JSON.stringify(base));
-  for (const [previous, current] of [[base, clean], [clean, base]]) {
+  for (const [previous, current] of [[base, clean], [clean, { ...base, scannedAt: "2026-12-16T16:00:00.000Z" }]]) {
     const diff = diffScanReportsV3(previous, current);
     assert.equal(diff.comparability.families.keystrokes.status, "insufficient-evidence");
     assert.equal(diff.comparability.families.network.status, "comparable");
@@ -586,6 +588,9 @@ test("runSblCli executes scan, diff, verify, catalog, and CI exit codes end-to-e
         "eu-central",
         "--compare",
         "shields-standard,gpc",
+        "--map-pages",
+        baseline.targetUrl,
+        staging.targetUrl,
         "--diff",
         baselinePath,
         "--format",
@@ -638,7 +643,7 @@ test("runSblCli executes scan, diff, verify, catalog, and CI exit codes end-to-e
     // Diff command with markdown output + regression exit code
     stdout = "";
     stderr = "";
-    const diffCode = await runSblCli(["diff", baselinePath, stagingPath, "--fail-on-regression"], {
+    const diffCode = await runSblCli(["diff", baselinePath, stagingPath, "--map-pages", baseline.targetUrl, staging.targetUrl, "--fail-on-regression"], {
       stdout: (s) => {
         stdout += s;
       },
@@ -662,9 +667,9 @@ test("runSblCli executes scan, diff, verify, catalog, and CI exit codes end-to-e
     assert.ok(catJson.total >= 5);
 
     // Markdown formatter smoke check
-    const md = formatReportMarkdownV3(staging, diffScanReportsV3(baseline, staging));
+    const md = formatReportMarkdownV3(staging, diffScanReportsV3(baseline, staging, { baseline: baseline.targetUrl, current: staging.targetUrl }));
     assertPageMatchV3(md, /Site Behavior Lab v3/);
-    assertPageMatchV3(formatDiffMarkdownV3(diffScanReportsV3(baseline, staging)), /Entities added.*Criteo/);
+    assertPageMatchV3(formatDiffMarkdownV3(diffScanReportsV3(baseline, staging, { baseline: baseline.targetUrl, current: staging.targetUrl })), /Entities added.*Criteo/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -698,7 +703,7 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
     });
     const zeroFieldsCurrent = makeFixtureReport({
       reportId: "20261125-bbbb2222222222222222222222222222",
-      domain: "staging.shop.example",
+      domain: "shop.example",
       thirdPartyDomains: 5,
       darkPatternScore: 10,
       keystrokeLeaks: 0
@@ -739,7 +744,7 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
       }
     });
     assert.equal(reverseDiffCode, 3);
-    assertPageMatchV3(stderr, /baseline typed into 0 fields/i);
+    assertPageMatchV3(stderr, /strictly later/i);
 
     // 3. sbl scan --diff --fail-on regressions exits 3 and emits SBL-DIFF-INSUFFICIENT-EVIDENCE in SARIF
     stdout = "";
@@ -747,7 +752,7 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
     const scanCode = await runSblCli(
       [
         "scan",
-        "https://staging.shop.example/",
+        "https://shop.example/",
         "--diff",
         baselinePath,
         "--format",
@@ -780,7 +785,7 @@ test("CLI, SARIF, and Markdown make unevaluable baselines explicit with exit cod
     const actionModeCode = await runSblCli(
       [
         "scan",
-        "https://staging.shop.example/",
+        "https://shop.example/",
         "--diff",
         baselinePath,
         "--fail-on",
@@ -913,6 +918,7 @@ test("regression gate exits 0 on a cookies-only comparability gap while exiting 
       thirdPartyDomains: 3,
       darkPatternScore: 0
     });
+    cookiesGapCurrent.scannedAt = "2026-12-03T13:00:00.000Z";
     cookiesGapCurrent.leadArm.probes.cookies = {
       status: "partial",
       reason: "cookie-cap-reached",
@@ -925,6 +931,7 @@ test("regression gate exits 0 on a cookies-only comparability gap while exiting 
       thirdPartyDomains: 3,
       darkPatternScore: 0
     });
+    keystrokesGapCurrent.scannedAt = "2026-12-03T13:00:00.000Z";
     keystrokesGapCurrent.leadArm.probes.keystrokes = {
       status: "partial",
       reason: "input-readback-failed"
@@ -2222,6 +2229,7 @@ test("changing the typing counting rule cannot create an improvement or regressi
   const options = { domain: "typing.example", thirdPartyDomains: 2, darkPatternScore: 0 };
   const older = makeFixtureReport({ ...options, reportId: "20261210-e1000000000000000000000000000001", keystrokeLeaks: 2 });
   const current = makeFixtureReport({ ...options, reportId: "20261210-e1000000000000000000000000000002", keystrokeLeaks: 1 });
+  current.scannedAt = "2026-12-10T13:00:00.000Z";
   older.leadArm.keystrokes.leaks[1].encoding = "plain-email";
   current.leadArm.keystrokes.countingUnit = "request-or-frame";
   current.leadArm.keystrokes.leaks[0].encoding = "plain-email";
@@ -2252,6 +2260,7 @@ test("documented V1 typing diff rule compares leak counts while --fail-on keystr
     darkPatternScore: 0,
     keystrokeLeaks: 1
   });
+  current.scannedAt = "2026-12-10T13:00:00.000Z";
   baseline.leadArm.keystrokes.leaks[0].domain = "evil-a.example";
   current.leadArm.keystrokes.leaks[0].domain = "evil-b.example";
 

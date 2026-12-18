@@ -252,15 +252,11 @@ function destination(url: string): URL | null {
   }
 }
 
-/** Different environments are comparable only when each was targeted explicitly
- * and both visits landed on the same path. A redirect to another origin in a
- * repeat visit to one target is not an environment comparison. */
-export function sameFinalPageV3(left: string, right: string, targets?: readonly [string, string]): boolean {
+/** Within a visit, a different origin or route is a different page. */
+export function sameFinalPageV3(left: string, right: string): boolean {
   const a = destination(left);
   const b = destination(right);
-  if (!a || !b || a.pathname !== b.pathname) return false;
-  if (a.origin === b.origin) return true;
-  return !!targets && destination(targets[0])?.origin === a.origin && destination(targets[1])?.origin === b.origin;
+  return !!a && !!b && a.pathname === b.pathname && a.origin === b.origin;
 }
 
 /** Only replaying a previously recorded comparison permits an absent legacy page reading. */

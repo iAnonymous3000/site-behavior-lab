@@ -24,7 +24,7 @@ test("identical request rows cannot support a new five-domain spike even with a 
   assert.match(check.issues.join(", "), /leadArm\.summary\.thirdPartyDomains/);
   assert.match(validateReportEvidenceV3(after, "reader")[0], /request total for the lead visit .*summary says 7, but the evidence supports 2/);
   for (const [a, b] of [[before, after], [after, before]]) {
-    const diff = diffScanReportsV3(a, b);
+    const diff = diffScanReportsV3(a, { ...b, scannedAt: "2026-11-27T12:00:00.000Z" });
     assert.equal(diff.comparability.families.network.status, "insufficient-evidence");
     assert.equal(diff.metrics.thirdPartyDomainsDelta, 0);
     assert.deepEqual(diff.regressions, []);
@@ -107,7 +107,7 @@ for (const previous of ["sbl-v3.6.0", "sbl-v3.7.0", "sbl-v3.8.0", "sbl-v3.9.0", 
     assert.equal(SCANNER_V3_VERSION, "sbl-v3.22.0");
     const older = makeSyntheticReportV3();
     older.provenance.scannerVersion = previous;
-    const current = makeSyntheticReportV3({ reportId: "20261216-1122334455667788" });
+    const current = makeSyntheticReportV3({ reportId: "20261216-1122334455667788", scannedAt: "2026-12-16T00:00:00.000Z" });
     const diff = diffScanReportsV3(older, current);
     assert.equal(diff.comparability.status, "insufficient-evidence");
     assert.deepEqual(diff.regressions, []);

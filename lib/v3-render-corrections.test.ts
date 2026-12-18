@@ -1256,6 +1256,7 @@ test("shared CNAME tracking rule with exact www exclusion applies across summary
   // 7. watch-diff compares filtered CNAME counts (not stored unfiltered rows).
   const prevClean = makeSyntheticReportV3({
     reportId: "20261126-aaaa0000000000000000000000000010",
+    scannedAt: "2026-11-26T09:00:00.000Z",
     canonicalDomain: "shop.example",
     finalUrl: "https://www.shop.example/"
   });
@@ -1370,6 +1371,9 @@ test("stored reports derive first-party proxy vs server-side tagging from firstP
     canonicalDomain: "proxy.example",
     finalUrl: "https://proxy.example/"
   });
+  prevClean.scannedAt = "2026-11-26T10:00:00.000Z";
+  prevClean.leadArm.finalUrl = storedProxyReport.leadArm.finalUrl = prevClean.finalUrl;
+  prevClean.targetUrl = storedProxyReport.targetUrl = prevClean.finalUrl;
   const diff = diffScanReportsV3(prevClean, storedProxyReport);
   assert.equal(diff.regressions.some((r) => r.kind === "new-server-side-tagging"), false);
 
@@ -2921,7 +2925,7 @@ test("requests tab, probe coverage lists, watch-diff reasons, and family labels 
   assertPageMatchV3(md, /The typing test: skipped \(no eligible input fields were found on this page\)/);
 
   // 2. Watch-diff reasons, context notes, SiteHistoryViewV3 family labels, and diff Markdown must avoid raw tokens, commits, and scanner version strings
-  const prev = makeSyntheticReportV3({ reportId: "20261120-55550000000000000000000000000001" });
+  const prev = makeSyntheticReportV3({ reportId: "20261120-55550000000000000000000000000001", scannedAt: "2026-11-20T12:00:00.000Z" });
   prev.provenance.buildCommit = "aaa111222333";
   prev.leadArm.probes.network = { status: "partial", reason: "request-cap-reached" };
   prev.leadArm.probes.keystrokes = { status: "skipped", reason: "no-eligible-input-fields" };
@@ -2964,6 +2968,7 @@ test("requests tab, probe coverage lists, watch-diff reasons, and family labels 
 
   const loadFailCurr = makeSyntheticReportV3({ reportId: "20261126-55550000000000000000000000000004" });
   loadFailCurr.leadArm.loadOutcome = "bot-wall";
+  loadFailCurr.scannedAt = "2026-11-26T13:00:00.000Z";
   const loadFailDiff = diffScanReportsV3(makeSyntheticReportV3(), loadFailCurr);
   assert.doesNotMatch(loadFailDiff.comparability.reasons.join(" "), /loadOutcome=|bot-wall/);
 });
@@ -2981,7 +2986,7 @@ test("reader text replaces leftover keystroke, probe, Root Cause, n/t, and basel
   assertPageMatchV3(testedPdf, /Check Coverage/);
 
   // 2. watch-diff improvement sentence must not say "Keystroke leaks dropped"
-  const withLeak = makeSyntheticReportV3({ reportId: "20261120-66660000000000000000000000000001" });
+  const withLeak = makeSyntheticReportV3({ reportId: "20261120-66660000000000000000000000000001", scannedAt: "2026-11-20T12:00:00.000Z" });
   withLeak.leadArm.keystrokes.fieldsTyped = 2;
   withLeak.leadArm.keystrokes.leaks = [
     {
@@ -4885,7 +4890,7 @@ test("L1: a CNAME cloak whose target only a filter list knows is not an added en
 
   const buildPair = (cloak: ReturnType<typeof makeCnameCloakFixtureV3>, currentDigest: string) => {
     const previous = makeSyntheticReportV3({ reportId: "20261201-a1000000000000000000000000000001" });
-    const current = makeSyntheticReportV3({ reportId: "20261202-a1000000000000000000000000000002" });
+    const current = makeSyntheticReportV3({ reportId: "20261202-a1000000000000000000000000000002", scannedAt: "2026-12-02T13:00:00.000Z" });
     current.provenance.engineVersions.filterListsDigest = currentDigest;
     current.leadArm.cnameCloaks = [cloak];
     return { previous, current };
@@ -4933,7 +4938,7 @@ test("L1: a CNAME cloak whose target only a filter list knows is not an added en
 
 test("L2: the filter-list comparability note appears only when the entities family is comparable", () => {
   const previous = makeSyntheticReportV3({ reportId: "20261201-a2000000000000000000000000000001" });
-  const current = makeSyntheticReportV3({ reportId: "20261202-a2000000000000000000000000000002" });
+  const current = makeSyntheticReportV3({ reportId: "20261202-a2000000000000000000000000000002", scannedAt: "2026-12-02T13:00:00.000Z" });
   current.provenance.engineVersions.filterListsDigest = "lists-digest-v2";
 
   const listsOnly = diffScanReportsV3(previous, current);
@@ -4947,7 +4952,7 @@ test("L2: the filter-list comparability note appears only when the entities fami
 
   const scrollPrev = makeSyntheticReportV3({ reportId: "20261201-a2000000000000000000000000000003" });
   scrollPrev.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
-  const scrollCurr = makeSyntheticReportV3({ reportId: "20261202-a2000000000000000000000000000004" });
+  const scrollCurr = makeSyntheticReportV3({ reportId: "20261202-a2000000000000000000000000000004", scannedAt: "2026-12-02T13:00:00.000Z" });
   scrollCurr.leadArm.conditions = { ...scrollCurr.leadArm.conditions, scrollCheck: false };
   const scrollMismatch = diffScanReportsV3(scrollPrev, scrollCurr);
   assert.equal(scrollMismatch.comparability.families.entities.status, "insufficient-evidence");
@@ -5016,6 +5021,7 @@ test("L3: a consent-mode visit with no click prints no click-time sentence, a ba
   baseline.leadArm.consent.interaction = { attempted: true, clicked: true, layer: 1 };
   baseline.leadArm.consent.verification.reason = "consent-click-time-unavailable";
   const current = makeNoClickConsentReportV3("20261202-a3000000000000000000000000000003");
+  current.scannedAt = "2026-12-02T13:00:00.000Z";
   current.leadArm.consent.interaction = { attempted: true, clicked: true, layer: 1, clickedAtMs: 400 };
   current.leadArm.consent.verification.consistency = "verified";
   const diff = diffScanReportsV3(baseline, current);
@@ -5046,8 +5052,8 @@ test("L4: comparing passive sbl-v3.0.0 visits withholds typing, fingerprinting a
   const OLDER_DIFF_REASON =
     "Insufficient evidence: at least one visit was recorded by an older or unrecognized scanner version, whose typing test, fingerprinting and consent rules have since changed.";
   const buildOlderPair = (withThirdPartyChange: boolean) => {
-    const previous = makeSyntheticReportV3({ reportId: "20261101-a4000000000000000000000000000001" });
-    const current = makeSyntheticReportV3({ reportId: "20261102-a4000000000000000000000000000002" });
+    const previous = makeSyntheticReportV3({ reportId: "20261101-a4000000000000000000000000000001", scannedAt: "2026-11-01T12:00:00.000Z" });
+    const current = makeSyntheticReportV3({ reportId: "20261102-a4000000000000000000000000000002", scannedAt: "2026-11-02T13:00:00.000Z" });
     for (const r of [previous, current]) {
       r.provenance.scannerVersion = "sbl-v3.0.0";
       r.provenance.buildCommit = "a".repeat(40);
@@ -6373,7 +6379,7 @@ test("SARIF SBL-CNAME-CLOAK full description explains known tracking company and
 
 test("watch-diff entity comparison notes name Brave Shields filter lists and entity catalog in plain prose", () => {
   const prev = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000001" });
-  const curr = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000002" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000002", scannedAt: "2026-12-03T13:00:00.000Z" });
   prev.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
   const unavailableDiff = diffScanReportsV3(prev, curr);
   assert.ok(
@@ -6384,7 +6390,7 @@ test("watch-diff entity comparison notes name Brave Shields filter lists and ent
   );
 
   const prev2 = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000003" });
-  const curr2 = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000004" });
+  const curr2 = makeSyntheticReportV3({ reportId: "20261203-e1000000000000000000000000000004", scannedAt: "2026-12-03T13:00:00.000Z" });
   prev2.provenance.engineVersions.filterListsDigest = "lists-a";
   curr2.provenance.engineVersions.filterListsDigest = "lists-b";
   const changedDiff = diffScanReportsV3(prev2, curr2);
@@ -6398,7 +6404,7 @@ test("watch-diff entity comparison notes name Brave Shields filter lists and ent
 
 test("watch-diff names Brave Shields filter lists when filter lists changed between visits", () => {
   const prev = makeSyntheticReportV3({ reportId: "20261203-e2000000000000000000000000000001" });
-  const curr = makeSyntheticReportV3({ reportId: "20261203-e2000000000000000000000000000002" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e2000000000000000000000000000002", scannedAt: "2026-12-03T13:00:00.000Z" });
   prev.provenance.engineVersions.filterListsDigest = "lists-a";
   curr.provenance.engineVersions.filterListsDigest = "lists-b";
   const diff = diffScanReportsV3(prev, curr);
@@ -6412,7 +6418,7 @@ test("watch-diff names Brave Shields filter lists when filter lists changed betw
 
 test("watch-diff names Brave Shields filter-list matching for unavailable baseline or current CNAME comparisons", () => {
   const prev = makeSyntheticReportV3({ reportId: "20261203-e3000000000000000000000000000001" });
-  const curr = makeSyntheticReportV3({ reportId: "20261203-e3000000000000000000000000000002" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e3000000000000000000000000000002", scannedAt: "2026-12-03T13:00:00.000Z" });
   prev.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
   const baseDiff = diffScanReportsV3(prev, curr);
   assert.ok(
@@ -6423,7 +6429,7 @@ test("watch-diff names Brave Shields filter-list matching for unavailable baseli
   );
 
   const prev2 = makeSyntheticReportV3({ reportId: "20261203-e3000000000000000000000000000003" });
-  const curr2 = makeSyntheticReportV3({ reportId: "20261203-e3000000000000000000000000000004" });
+  const curr2 = makeSyntheticReportV3({ reportId: "20261203-e3000000000000000000000000000004", scannedAt: "2026-12-03T13:00:00.000Z" });
   curr2.leadArm.probes.adblockLists = { status: "unavailable", reason: "adblock-engine-unavailable" };
   const currDiff = diffScanReportsV3(prev2, curr2);
   assert.ok(
@@ -6436,7 +6442,7 @@ test("watch-diff names Brave Shields filter-list matching for unavailable baseli
 
 test("watch-diff entities reason names network capture for entity attribution", () => {
   const prev = makeSyntheticReportV3({ reportId: "20261203-e4000000000000000000000000000001" });
-  const curr = makeSyntheticReportV3({ reportId: "20261203-e4000000000000000000000000000002" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e4000000000000000000000000000002", scannedAt: "2026-12-03T13:00:00.000Z" });
   curr.leadArm.probes.network = { status: "partial", reason: "request-cap-reached" };
   const diff = diffScanReportsV3(prev, curr);
   assert.ok(
@@ -6449,7 +6455,7 @@ test("watch-diff entities reason names network capture for entity attribution", 
 
 test("watch-diff new-cname-cloak alert names first-party subdomains and their tracking hosts", () => {
   const prev = makeSyntheticReportV3({ reportId: "20261203-e5000000000000000000000000000001" });
-  const curr = makeSyntheticReportV3({ reportId: "20261203-e5000000000000000000000000000002" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e5000000000000000000000000000002", scannedAt: "2026-12-03T13:00:00.000Z" });
   curr.leadArm.cnameCloaks = [
     {
       host: "metrics.shop.example",
@@ -6476,7 +6482,7 @@ test("watch-diff new-cname-cloak alert names first-party subdomains and their tr
 
 test("watch-diff policy-disclosure regression uses plain privacy policy page phrasing", () => {
   const prev = makeSyntheticReportV3({ reportId: "20261203-e6000000000000000000000000000001" });
-  const curr = makeSyntheticReportV3({ reportId: "20261203-e6000000000000000000000000000002" });
+  const curr = makeSyntheticReportV3({ reportId: "20261203-e6000000000000000000000000000002", scannedAt: "2026-12-03T13:00:00.000Z" });
   prev.leadArm.policy = {
     url: "https://shop.example/privacy",
     language: "en",

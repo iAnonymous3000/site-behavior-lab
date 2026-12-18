@@ -38,7 +38,7 @@ test("a shared brand or a sibling service does not establish a service name matc
 test("all unmatched names survive export, including changes above 30, while historical limits stay explicit", () => {
   const names = Array.from({ length: 36 }, (_, i) => `Vendor ${i + 1}`);
   const baseline = makeSyntheticReportV3();
-  const current = makeSyntheticReportV3({ reportId: "20261216-22222222222222222222222222222222" });
+  const current = makeSyntheticReportV3({ reportId: "20261216-22222222222222222222222222222222", scannedAt: "2026-12-16T00:00:00.000Z" });
   baseline.leadArm.policy = policy("Privacy notice.", names.slice(0, 31));
   current.leadArm.policy = policy("Privacy notice.", [...names, ...names]);
   const json = serializeV3ReportForDownload(current);

@@ -161,7 +161,8 @@ function makeReport(overrides: {
       durationMs: 2500,
       phases: [
         { name: "passive-load", startedAtMs: 0, endedAtMs: 1200, status: "completed" },
-        { name: "scroll-interaction", startedAtMs: 1200, endedAtMs: 2000, status: "completed" }
+        { name: "scroll-interaction", startedAtMs: 1200, endedAtMs: 2000, status: "completed" },
+        { name: "active-input", startedAtMs: 2000, endedAtMs: 2500, status: "completed" }
       ],
       probes: {
         network: { status: "complete" },
@@ -771,8 +772,9 @@ test("diffScanReportsV3 identifies regressions and improvements accurately", () 
   assert.deepEqual(diff.entitiesAdded, ["Criteo"]);
   assert.equal(diff.metrics.thirdPartyDomainsDelta, 7);
 
-  // Reverse diff detects improvements
-  const improved = diffScanReportsV3(regressed, prev);
+  assert.deepEqual(diffScanReportsV3(regressed, prev).improvements, []);
+  const recovered = { ...prev, scannedAt: "2026-11-26T00:00:00.000Z", reportId: "20261126-00000000000000000000000000000003" };
+  const improved = diffScanReportsV3(regressed, recovered);
   assert.equal(improved.regressions.length, 0);
   assert.ok(improved.improvements.some((s) => /Pre-submission typing test transmissions dropped/i.test(s)));
   assert.ok(improved.improvements.some((s) => /Removed fingerprinting signals/i.test(s)));
@@ -812,6 +814,8 @@ test("diffScanReportsV3 compares first-party request patterns without inferring 
   assert.doesNotMatch(pattern.title + pattern.detail, /sGTM|server.side tagging|gateway/i);
 
   const reverse = structuredClone(previous);
+  reverse.scannedAt = "2026-11-26T00:00:00.000Z";
+  reverse.reportId = "20261126-00000000000000000000000000000015";
   reverse.leadArm.beacons[0].identifierCategories.push("phone");
   const fields = diffScanReportsV3(current, reverse).regressions.find((alert) => alert.kind === "new-beacon-identifiers");
   assert.ok(fields);
@@ -2302,7 +2306,7 @@ test("diffScanReportsV3 gates keystroke, condition, and load-outcome judgments o
   assert.equal(leakToZero.metrics.keystrokeLeaksDelta, -1, "raw delta stays inspectable");
 
   // 2. Reverse order (0 fields typed -> leak): MUST NOT claim a confirmed keystroke regression in diff
-  const zeroToLeak = diffScanReportsV3(zeroFieldsVisit, leakVisit);
+  const zeroToLeak = diffScanReportsV3(zeroFieldsVisit, { ...leakVisit, scannedAt: "2026-11-26T00:00:00.000Z" });
   assert.equal(zeroToLeak.comparability.status, "partial");
   assert.equal(zeroToLeak.comparability.families.keystrokes.status, "insufficient-evidence");
   assert.match(zeroToLeak.comparability.families.keystrokes.reasons.join(" "), /baseline typed into 0 fields/i);
@@ -2344,7 +2348,11 @@ test("diffScanReportsV3 gates keystroke, condition, and load-outcome judgments o
   const stagingVisit = structuredClone(leakVisit);
   stagingVisit.reportId = "20261126-ffff0000000000000000000000000006";
   stagingVisit.canonicalDomain = "staging.checkout.example";
-  const stagingDiff = diffScanReportsV3(cleanTestedVisit, stagingVisit);
+  stagingVisit.targetUrl = stagingVisit.leadArm.finalUrl = stagingVisit.finalUrl = "https://staging.checkout.example/";
+  assert.deepEqual(diffScanReportsV3(cleanTestedVisit, stagingVisit).regressions, []);
+  const stagingDiff = diffScanReportsV3(cleanTestedVisit, stagingVisit, {
+    baseline: cleanTestedVisit.targetUrl, current: stagingVisit.targetUrl
+  });
   assert.equal(stagingDiff.comparability.status, "comparable");
   assert.ok(stagingDiff.comparability.notes.some((n) => /different domains/i.test(n)));
   assert.ok(stagingDiff.regressions.some((r) => r.kind === "new-keystroke-leak"));
@@ -2391,6 +2399,7 @@ test("diffScanReportsV3 gates keystroke, condition, and load-outcome judgments o
     }
   ];
   const sgtmReplaced = structuredClone(sgtmBase);
+  sgtmReplaced.scannedAt = "2026-11-26T00:00:00.000Z";
   sgtmReplaced.reportId = "20261126-aaaa0000000000000000000000000010";
   sgtmReplaced.leadArm.beacons[0].endpointHost = "sgtm-b.checkout.example";
   const sgtmDiff = diffScanReportsV3(sgtmBase, sgtmReplaced);

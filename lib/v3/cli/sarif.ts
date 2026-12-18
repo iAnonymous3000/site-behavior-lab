@@ -626,11 +626,12 @@ function diffResults(diff: TemporalReportDiffV3, artifactUri: string): SarifResu
     return {
       ruleId: "SBL-REGRESSION",
       level: reg.severity === "critical" || reg.severity === "high" ? "error" : "warning",
-      message: { text: `${reg.title}. ${reg.detail}` },
+      message: { text: [reg.title + ".", reg.detail, ...diff.comparability.notes].filter(Boolean).join(" ") },
       partialFingerprints: makeFingerprint("SBL-REGRESSION", `${diff.canonicalDomain}:${reg.kind}`),
       locations: makeLocation(artifactUri),
       properties: {
         kind: reg.kind,
+        comparisonBasis: diff.comparability.basis,
         severity: reg.severity,
         previousReportId: diff.previousReportId,
         currentReportId: diff.currentReportId

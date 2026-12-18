@@ -14,6 +14,7 @@ import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node
 import path from "node:path";
 import { getCatalogDirectoryV3 } from "../dev-mode";
 import { serializeV3ReportForDownload } from "../public-report";
+import { pageMappingV3, type PageMappingV3 } from "../runtime/visit-pair";
 import { diffScanReportsV3 } from "../runtime/watch-diff";
 import type { ScanRequestV3, ScanSiteV3Deps } from "../scanner";
 import { SCANNER_V3_VERSION } from "../scanner/version";
@@ -126,6 +127,8 @@ Scan options:
   --device <desktop|mobile>         Browser device profile (default: desktop)
   --region <auto|us-east|eu-central|ap-northeast>  Regional locale/timezone profile
   --compare <axes>                  Comma-separated concurrent arms (shields-standard,shields-aggressive,gpc)
+  --scenario <name>                  Bind a local, public scenario label to this report. Use the same label for matching reduced page identities.
+  --map-pages <before> <after>       With --diff, name two exact HTTP(S) pages for a cross-origin comparison.
   --typing-scenario <name>           Test only inputs marked data-sbl-scenario="<name>". Requires exercise and enables the keystrokes gate.
   --no-typing                       Skip synthetic typing. Local scans type by default. Use only on pages you may test.
   --format <json|markdown|sarif>    Output format (default: markdown)
@@ -141,6 +144,7 @@ Scan options:
   --allow-loopback                  Permit scanning localhost/127.0.0.1 staging servers
 
 Diff options:
+  --map-pages <before> <after>       Declare the baseline and current pages for a cross-origin comparison.
   --format <markdown|json|sarif>    Output format (default: markdown)
   --output <path>                   Write output to a file
   --fail-on-regression              Exit with code 2 on confirmed regression, or code 3 on insufficient comparable evidence
@@ -198,6 +202,8 @@ async function handleScanCommand(
   let allowLoopback = false;
   let activeInputProbe = true;
   let typingScenario: string | undefined;
+  let comparisonScenario: string | undefined;
+  let mapping: PageMappingV3 | undefined;
   let failOnInsufficientEvidence = false;
   let scope: PolicyGateScopeV3 = "lead";
   const comparisons: ComparisonAxisV3[] = [];
@@ -219,6 +225,19 @@ async function handleScanCommand(
         return 1;
       }
       region = val;
+    } else if (flag === "--scenario") {
+      comparisonScenario = args[++i];
+      if (!comparisonScenario || !/^[a-z][a-z0-9-]{0,47}$/.test(comparisonScenario)) {
+        err("Use a short public scenario label, such as checkout.\n");
+        return 1;
+      }
+    } else if (flag === "--map-pages") {
+      try {
+        mapping = pageMappingV3(args[++i], args[++i]);
+      } catch (error) {
+        err(`${(error as Error).message}\n`);
+        return 1;
+      }
     } else if (flag === "--typing-scenario") {
       typingScenario = args[++i];
       if (!typingScenario || !/^[a-z][a-z0-9-]{0,47}$/.test(typingScenario)) {
@@ -279,6 +298,10 @@ async function handleScanCommand(
     }
   }
 
+  if (mapping && !diffBaselinePath) {
+    err("--map-pages requires --diff and a baseline file.\n");
+    return 1;
+  }
   if (typingScenario) {
     if (!activeInputProbe || failOnRules.includes("keystrokes-if-present")) {
       err("A named typing scenario requires an exercised field.\n");
@@ -332,12 +355,17 @@ async function handleScanCommand(
 
   try {
     const baseline = diffBaselinePath ? await loadReportJsonFile(diffBaselinePath) : null;
+    if (mapping && (baseline?.targetUrl !== mapping.baseline || new URL(req.url).href !== mapping.current)) {
+      err("The scan and baseline must match the declared environment mapping before the visit.\n");
+      return 1;
+    }
     const report = await scanFn(req, {
+      ...(comparisonScenario ? { comparisonScenario } : {}),
       ...(allowLoopback ? { allowTargetLoopback: true } : {}),
       ...(typingScenario ? { typingScenario } : {})
     });
 
-    const diff = baseline ? diffScanReportsV3(baseline, report) : null;
+    const diff = baseline ? diffScanReportsV3(baseline, report, mapping) : null;
     const policy = evaluatePolicyGatesV3(
       report,
       diff,
@@ -430,6 +458,7 @@ async function handleDiffCommand(
   let format: CliOutputFormatV3 = "markdown";
   let outputPath: string | null = null;
   let failOnRegression = false;
+  let mapping: PageMappingV3 | undefined;
 
   for (let i = 2; i < args.length; i += 1) {
     const flag = args[i];
@@ -442,6 +471,13 @@ async function handleDiffCommand(
       format = val;
     } else if (flag === "--output" && args[i + 1]) {
       outputPath = args[++i];
+    } else if (flag === "--map-pages") {
+      try {
+        mapping = pageMappingV3(args[++i], args[++i]);
+      } catch (error) {
+        err(`${(error as Error).message}\n`);
+        return 1;
+      }
     } else if (flag === "--fail-on-regression") {
       failOnRegression = true;
     } else {
@@ -470,7 +506,7 @@ async function handleDiffCommand(
       loadReportJsonFile(beforePath),
       loadReportJsonFile(afterPath)
     ]);
-    const diff = diffScanReportsV3(before, after);
+    const diff = diffScanReportsV3(before, after, mapping);
     const policy: PolicyGateEvaluationV3 | undefined = failOnRegression
       ? { scope: "lead", decisions: evaluateBaselineGateV3(diff, "regressions") }
       : undefined;

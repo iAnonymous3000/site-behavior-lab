@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
+import { pageMappingV3 } from "./v3/runtime/visit-pair";
+import { diffToSarifV3 } from "./v3/cli/sarif";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import { buildArmSummaryV3, canCompareArmsV3 } from "./v3/scanner/summary";
 import type { ScanArmV3, ScanReportV3 } from "./v3/schema";
@@ -108,22 +110,74 @@ test("a saved consent setting alone cannot establish a post-choice comparison", 
   }
 });
 
-test("different final pages block repeat claims but equivalent staging and production paths remain comparable", () => {
+test("even a complete probe label cannot override missing phases or discovery limitations in a comparison", () => {
+  for (const impair of [
+    (arm: ScanArmV3) => { arm.phases = arm.phases.filter(p => p.name !== "active-input"); },
+    (arm: ScanArmV3) => { arm.keystrokes.discovery = { limits: ["input-field-limit"], searchExcluded: 0 }; },
+    (arm: ScanArmV3) => { arm.probes.websockets = { status: "partial", reason: "worker-requests-unobserved" }; }
+  ]) {
+    const { before, after } = visits();
+    assert.equal(diffScanReportsV3(before, after).comparability.families.keystrokes.status, "comparable");
+    impair(after.leadArm);
+    const result = diffScanReportsV3(before, after);
+    assert.equal(result.comparability.families.keystrokes.status, "insufficient-evidence");
+    assert.equal(result.regressions[0]?.kind, "new-fingerprint-signal");
+  }
+});
+
+test("only explicit full-page environment mappings admit cross-origin comparisons", () => {
   const { before, after } = visits();
   after.finalUrl = after.leadArm.finalUrl = "https://shop.example/?view=another#section";
-  assert.equal(diffScanReportsV3(before, after).comparability.status, "comparable");
+  assert.equal(diffScanReportsV3(before, after).comparability.status, "insufficient-evidence");
   after.finalUrl = after.leadArm.finalUrl = "https://shop.example/login";
   assertWithheld(before, after, /final pages/);
   after.finalUrl = after.leadArm.finalUrl = "https://staging.shop.example/";
   assertWithheld(before, after, /final pages/);
   after.targetUrl = after.finalUrl;
   after.canonicalDomain = "staging.shop.example";
-  const diff = diffScanReportsV3(before, after);
+  const unmapped = diffScanReportsV3(before, after);
+  assert.equal(unmapped.comparability.status, "insufficient-evidence");
+  assert.match(JSON.stringify(diffToSarifV3(unmapped)), /different domains/);
+  assert.deepEqual(unmapped.regressions, []);
+  const mapping = pageMappingV3(before.targetUrl, after.targetUrl);
+  const diff = diffScanReportsV3(before, after, mapping);
   assert.equal(diff.comparability.status, "comparable");
+  assert.equal(diff.comparability.basis, "mapped-pages");
   assert.match(diff.comparability.notes.join(" "), /different domains/);
   assert.equal(diff.regressions[0]?.kind, "new-fingerprint-signal");
   after.finalUrl = after.leadArm.finalUrl = "https://staging.shop.example/login";
   assertWithheld(before, after, /final pages/);
+  assert.equal(diffScanReportsV3(before, after, mapping).comparability.status, "insufficient-evidence");
+  assert.throws(() => pageMappingV3(before.targetUrl, "https://staging.example/?private=1"));
+});
+
+test("a good pair cannot become a directional alert with reversed time, a reduced subject or a changed method", () => {
+  const { before, after } = visits();
+  assert.equal(diffScanReportsV3(before, after).regressions[0]?.kind, "new-fingerprint-signal");
+  assert.deepEqual(diffScanReportsV3(after, before).improvements, []);
+  for (const alter of [
+    (r: ScanReportV3) => { r.scannedAt = before.scannedAt; },
+    (r: ScanReportV3) => { r.scannedAt = "2026-02-30T00:00:00Z"; },
+    (r: ScanReportV3) => { r.finalUrl = "https://shop.example/elsewhere"; },
+    (r: ScanReportV3) => { r.targetUrl = "https://shop.example/start"; },
+    (r: ScanReportV3) => { r.targetUrl = "https://other.example/"; },
+    (r: ScanReportV3) => { r.provenance.egressRegion = "other"; },
+    (r: ScanReportV3) => { r.provenance.engineVersions.chromium = "changed"; },
+    (r: ScanReportV3) => { r.provenance.acquisition = "cli"; },
+    (r: ScanReportV3) => { r.provenance.pageIdentityReduced = true; },
+    (r: ScanReportV3) => { r.leadArm.keystrokes.discovery = { limits: [], searchExcluded: 0, scenarioSha256: "d".repeat(64) }; }
+  ]) {
+    const altered = structuredClone(after);
+    alter(altered);
+    const diff = diffScanReportsV3(before, altered);
+    assert.equal(diff.comparability.status, "insufficient-evidence");
+    assert.deepEqual(diff.regressions, []);
+    assert.deepEqual(diff.improvements, []);
+    assert.ok(evaluateFailOnRulesV3(altered, diff, ["new-entities", "regressions"]).every(x => x.kind === "insufficient-evidence"));
+  }
+  after.provenance.pageIdentityReduced = before.provenance.pageIdentityReduced = true;
+  after.provenance.scenarioSha256 = before.provenance.scenarioSha256 = "c".repeat(64);
+  assert.equal(diffScanReportsV3(before, after).regressions[0]?.kind, "new-fingerprint-signal");
 });
 
 test("a different scroll or typing setting cannot produce a new fingerprint regression", () => {

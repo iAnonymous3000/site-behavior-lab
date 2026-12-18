@@ -22,6 +22,7 @@ function assertRejected(report: ScanReportV3, field: RegExp, reader: RegExp) {
 test("a top-level HTTP error cannot certify a successful visit, even when its digest matches", () => {
   const before = redactScanReportV3(makeSyntheticReportV3());
   const after = structuredClone(before);
+  after.scannedAt = "2026-11-27T12:00:00.000Z";
   after.reportId = "20261216-1122334455667788";
   after.leadArm.httpStatus = after.leadArm.network[0].status = 403;
   assertRejected(after, /leadArm\.loadOutcome/, /HTTP 403.*lead visit/);
@@ -56,6 +57,7 @@ test("recomputed totals cannot turn contradictory party labels into either a vio
   const before = redactScanReportV3(makeSyntheticReportV3());
   for (const duplicate of [true, false]) {
     const after = structuredClone(before);
+    after.scannedAt = "2026-11-27T12:00:00.000Z";
     after.reportId = "20261216-1122334455667788";
     const arm = after.leadArm;
     if (duplicate) arm.network.push({ ...arm.network[0], id: 3, thirdParty: true });
@@ -79,6 +81,7 @@ test("a contradictory party label cannot create a new service regression", () =>
   arm.summary = buildArmSummaryV3({ ...arm, firstPartyDomain: before.canonicalDomain });
   assert.deepEqual(validateReportEvidenceV3(before), []);
   const after = structuredClone(before);
+  after.scannedAt = "2026-11-27T12:00:00.000Z";
   after.reportId = "20261216-1122334455667788";
   after.leadArm.network[2].thirdParty = true;
   after.leadArm.summary = buildArmSummaryV3({ ...after.leadArm, firstPartyDomain: after.canonicalDomain });

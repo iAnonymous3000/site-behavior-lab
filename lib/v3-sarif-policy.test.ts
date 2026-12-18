@@ -55,7 +55,7 @@ test("watch comparisons with a transmission and failed readback never infer a re
   observed.reportId = "20261126-11112222333344445555666677778889";
   for (const other of [makeSyntheticReportV3(), readbackVisit(0), readbackVisit(2)]) {
     for (const [before, after] of [[observed, other], [other, observed]]) {
-      const diff = diffScanReportsV3(before, after);
+      const diff = diffScanReportsV3(before, { ...after, scannedAt: "2026-11-27T12:00:00.000Z" });
       assert.equal(diff.comparability.families.keystrokes.status, "insufficient-evidence");
       assert.ok(!diff.regressions.some(r => r.kind === "new-keystroke-leak"));
       const markdown = formatDiffMarkdownV3(diff);
@@ -140,6 +140,7 @@ test("SARIF attaches baseline decisions once to the lead comparison and excludes
   const report = makeSyntheticReportV3({ leadArm: visit("baseline", 1), comparisonArms: [visit("gpc-enabled", 1)] });
   report.leadArm.probes.fingerprinting.status = "partial";
   report.leadArm.probes.cookies.status = "partial";
+  report.scannedAt = "2026-11-27T12:00:00.000Z";
   const diff = diffScanReportsV3(baseline, report);
   const policy = evaluatePolicyGatesV3(report, diff, ["regressions"], "all");
   const [scan] = reportToSarifV3(report, diff, undefined, policy).runs;

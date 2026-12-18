@@ -28,6 +28,14 @@ inputs:
     description: "Optional path to a baseline ScanReportV3 JSON file for temporal or staging-vs-prod regression diffing."
     required: false
     default: ""
+  scenario:
+    description: "Public scenario label for comparable visits. Use the same name on both captures of a reduced page identity."
+    required: false
+    default: ""
+  mapped-baseline-page:
+    description: "For staging comparisons, the baseline's exact HTTP(S) page. The url input names the other page."
+    required: false
+    default: ""
   typing-scenario:
     description: "Optional test name. Exercise only inputs marked data-sbl-scenario with that name. Enables the strict typing check."
     required: false
@@ -91,6 +99,8 @@ runs:
         SBL_DEVICE: ${{ inputs.device }}
         SBL_REGION: ${{ inputs.region }}
         SBL_COMPARE: ${{ inputs.compare }}
+        SBL_SCENARIO: ${{ inputs.scenario }}
+        SBL_MAPPED_BASELINE_PAGE: ${{ inputs.mapped-baseline-page }}
         SBL_TYPING_SCENARIO: ${{ inputs.typing-scenario }}
         SBL_SCOPE: ${{ inputs.scope }}
         SBL_BASELINE: ${{ inputs.baseline }}
@@ -111,6 +121,12 @@ runs:
           --output "$SBL_SARIF_OUT"
           --save-report "$SBL_REPORT_OUT"
         )
+        if [ -n "${SBL_SCENARIO:-}" ]; then
+          ARGS+=(--scenario "$SBL_SCENARIO")
+        fi
+        if [ -n "${SBL_MAPPED_BASELINE_PAGE:-}" ]; then
+          ARGS+=(--map-pages "$SBL_MAPPED_BASELINE_PAGE" "$SBL_URL")
+        fi
         if [ -n "${SBL_TYPING_SCENARIO:-}" ]; then
           ARGS+=(--typing-scenario "$SBL_TYPING_SCENARIO")
         fi

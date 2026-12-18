@@ -1060,6 +1060,10 @@ export type ReportHighlightV3 = {
 };
 
 export type ReportProvenanceV3 = {
+  /** The public route omitted part of the requested or final address. */
+  pageIdentityReduced?: true;
+  /** Optional local scenario label commitment, independent of input-field selection. */
+  scenarioSha256?: string;
   schemaVersion: typeof SCAN_REPORT_V3_SCHEMA_VERSION;
   scannerVersion: string;
   buildCommit: string;
@@ -1197,6 +1201,10 @@ export function validateScanReportV3(value: unknown): string[] {
     issues.push("provenance is required");
   } else {
     const prov = report.provenance as Partial<ReportProvenanceV3>;
+    if (prov.pageIdentityReduced !== undefined && prov.pageIdentityReduced !== true) issues.push("Invalid page identity reduction flag");
+    if (prov.scenarioSha256 !== undefined && (typeof prov.scenarioSha256 !== "string" || !/^[a-f0-9]{64}$/.test(prov.scenarioSha256))) {
+      issues.push("Invalid comparison scenario digest");
+    }
     if (prov.schemaVersion !== SCAN_REPORT_V3_SCHEMA_VERSION) {
       issues.push("provenance.schemaVersion must be 3");
     }
@@ -2006,7 +2014,9 @@ export type DiffComparabilityV3 = {
   status: "comparable" | "partial" | "insufficient-evidence";
   /** Global blockers preventing judgment across all families. */
   reasons: string[];
-  /** Non-blocking context advisories (e.g. staging vs. production domain or differing egress region). */
+  /** Explicitly mapped environments use the same evidence checks as repeated visits. */
+  basis?: "same-page" | "mapped-pages";
+  /** Non-blocking context about what the comparison can establish. */
   notes: string[];
   /** Per-family comparability decisions gating every regression alert and improvement claim. */
   families: Record<DiffFamilyNameV3, DiffFamilyComparabilityV3>;

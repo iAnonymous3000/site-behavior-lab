@@ -8,15 +8,16 @@
  * probe coverage.
  */
 
+import { visitPairIssuesV3, type PageMappingV3 } from "./visit-pair";
 import { resolveBeaconCoverageV3 } from "../count-format";
+import { typingEvidenceV3 } from "../typing-evidence";
 import {
   armHasCacheDisableFailureV3,
   extractAllArmEntitiesV3,
   gpcObservedV3,
   hasIncompleteFilterListsV3,
   isCompleteProbeV3,
-  matchesConsentChoiceV3,
-  sameFinalPageV3
+  matchesConsentChoiceV3
 } from "../scanner/summary";
 import { networkPartyIssueV3, networkSummaryMatchesV3, recordedCookieCountsV3, recordedNetworkCounts } from "../summary-evidence";
 import {
@@ -227,7 +228,11 @@ function evaluateKeystrokeComparability(prevArm: ScanArmV3, currArm: ScanArmV3):
   if (prevArm.summary.keystrokeLeaksCount !== prevLeaks || currArm.summary.keystrokeLeaksCount !== currLeaks) {
     reasons.push("The typing test count disagrees with the recorded findings.");
   }
-  return [...reasons, ...evaluateProbePair("the typing test", prevArm.probes.keystrokes, currArm.probes.keystrokes)];
+  reasons.push(...evaluateProbePair("the typing test", prevArm.probes.keystrokes, currArm.probes.keystrokes));
+  if (!reasons.length && (!typingEvidenceV3(prevArm).covered || !typingEvidenceV3(currArm).covered)) {
+    reasons.push("Insufficient evidence for the typing test. Both visits need completed field discovery, typing, network and WebSocket coverage.");
+  }
+  return reasons;
 }
 
 function evaluatePolicyComparability(prevArm: ScanArmV3, currArm: ScanArmV3): string[] {
@@ -263,12 +268,16 @@ function evaluatePolicyComparability(prevArm: ScanArmV3, currArm: ScanArmV3): st
 
 export function evaluateDiffComparabilityV3(
   previous: ScanReportV3,
-  current: ScanReportV3
+  current: ScanReportV3,
+  mapping?: PageMappingV3
 ): DiffComparabilityV3 {
   const prevArm = previous.leadArm;
   const currArm = current.leadArm;
-  const globalReasons: string[] = [];
+  const globalReasons = visitPairIssuesV3(previous, current, mapping);
+  const basis = mapping ? "mapped-pages" : "same-page";
   const notes: string[] = [];
+  if (mapping) notes.push("Declared environment comparison. The mapping comes from the caller.");
+  if (!globalReasons.length) notes.push("Single pair of visits. Repeat the observation before attributing a difference to a deployment.");
 
   if (previous.reportId === current.reportId) {
     globalReasons.push(
@@ -296,10 +305,6 @@ export function evaluateDiffComparabilityV3(
       (!gpcObservedV3(prevArm) || !gpcObservedV3(currArm))) {
     // This is a new comparison, even when the inputs are archived reports.
     globalReasons.push("Insufficient evidence: GPC was enabled but the document header and page signal could not both be verified in each visit.");
-  }
-
-  if (!sameFinalPageV3(prevArm.finalUrl, currArm.finalUrl, [previous.targetUrl, current.targetUrl])) {
-    globalReasons.push("Insufficient evidence: the visits ended on different or unknown final pages.");
   }
 
   if (previous.provenance.scannerVersion !== current.provenance.scannerVersion) {
@@ -359,17 +364,11 @@ export function evaluateDiffComparabilityV3(
     );
   }
 
-  // Non-blocking context advisories so developers can inspect and compare
-  // staging vs. production or cross-region snapshots honestly.
   if (previous.canonicalDomain.toLowerCase() !== current.canonicalDomain.toLowerCase()) {
-    notes.push(
-      `Comparing different domains (${previous.canonicalDomain} vs ${current.canonicalDomain}); interpret host and entity deltas in environment context (e.g. staging vs production).`
-    );
+    notes.push(`Comparing different domains (${previous.canonicalDomain} and ${current.canonicalDomain}).`);
   }
   if (previous.provenance.egressRegion !== current.provenance.egressRegion) {
-    notes.push(
-      `Egress regions differ (${previous.provenance.egressRegion} vs ${current.provenance.egressRegion}); geo-dependent consent banners or vendors may vary.`
-    );
+    notes.push("Egress regions differ. Location can change the content and services a page loads.");
   }
   if (previous.provenance.buildCommit !== current.provenance.buildCommit) {
     notes.push("The scanner build changed between visits.");
@@ -382,6 +381,7 @@ export function evaluateDiffComparabilityV3(
     }
     return {
       status: "insufficient-evidence",
+      basis,
       reasons: globalReasons,
       notes,
       families,
@@ -611,6 +611,7 @@ export function evaluateDiffComparabilityV3(
 
   return {
     status,
+    basis,
     reasons: globalReasons,
     notes,
     families,
@@ -645,10 +646,10 @@ function beaconContactFields(arm: ScanArmV3): Set<string> {
   }));
 }
 
-export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3): TemporalReportDiffV3 {
+export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3, mapping?: PageMappingV3): TemporalReportDiffV3 {
   const prevS = previous.leadArm.summary;
   const currS = current.leadArm.summary;
-  const comparability = evaluateDiffComparabilityV3(previous, current);
+  const comparability = evaluateDiffComparabilityV3(previous, current, mapping);
 
   const prevSiteDomain = inferFirstPartySiteDomainV3({
     canonicalDomain: previous.canonicalDomain,

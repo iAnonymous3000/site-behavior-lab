@@ -9,6 +9,7 @@
  *   before returning a clean `ScanReportV3`
  */
 
+import { sha256Hex } from "../../sha256";
 import { randomBytes } from "node:crypto";
 import net from "node:net";
 import { chromium, type Browser } from "playwright";
@@ -87,6 +88,7 @@ export type ScanSiteV3Deps = {
   inputDwellMs?: number;
   /** Local, author-controlled input selection. Never accepted by the hosted API. */
   typingScenario?: string;
+  comparisonScenario?: string;
   armDeadlineMs?: number;
   scanDeadlineMs?: number;
   maxRequests?: number;
@@ -556,6 +558,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
         provenance: {
           schemaVersion: SCAN_REPORT_V3_SCHEMA_VERSION,
           scannerVersion: SCANNER_V3_VERSION,
+          ...(deps.comparisonScenario ? { scenarioSha256: sha256Hex(deps.comparisonScenario) } : {}),
           buildCommit: process.env.SITE_BEHAVIOR_LAB_BUILD_COMMIT?.trim() || "local-dev",
           engineVersions: {
             chromium: browser.version(),
@@ -579,6 +582,10 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
       },
       allSentinels
     );
+
+    if (preRedactedReport.targetUrl !== targetUrl || preRedactedReport.finalUrl !== leadResult.arm.finalUrl) {
+      preRedactedReport.provenance.pageIdentityReduced = true;
+    }
 
     // Build highlights AFTER arm redaction so policy URLs & prose never carry raw query strings
     const redacted: ScanReportV3 = redactScanReportV3(

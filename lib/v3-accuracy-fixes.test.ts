@@ -117,6 +117,7 @@ test("stored v3 reports with legacy dark-pattern scores and highlights render fa
   (baseline.leadArm.summary as Record<string, unknown>).darkPatternScore = 0;
   (baseline.leadArm.consent.banner as Record<string, unknown>).darkPatternScore = 0;
   (baseline.leadArm.consent.banner as Record<string, unknown>).darkPatternFlags = [];
+  baseline.scannedAt = "2026-11-20T00:00:00.000Z";
   const diff = diffScanReportsV3(baseline, stored);
   assert.equal(
     diff.regressions.some((r) => (r.kind as string) === "dark-pattern-regression"),
@@ -5021,6 +5022,7 @@ test("F05: rejected Network.setCacheDisabled command downgrades network coverage
     }
   ];
   currRep.leadArm.summary.fingerprintKindsCount = 1;
+  currRep.scannedAt = "2026-12-10T12:00:00.000Z";
   const diff = diffScanReportsV3(prevRep, currRep);
   assert.equal(diff.comparability.families.network.status, "insufficient-evidence");
   assert.equal(diff.comparability.families.beacons.status, "insufficient-evidence");
@@ -5196,6 +5198,7 @@ test("F07: identical pre-v3.4 requests across a redirect counting change never f
   oldReport.provenance.scannerVersion = "sbl-v3.3.0";
   const newReport = structuredClone(oldReport);
   newReport.reportId = "20261210-f0700000000000000000000000000002";
+  newReport.scannedAt = "2026-12-10T12:00:00.000Z";
   oldReport.provenance.buildCommit = "5cdb238f2b1b11e7c5449c6ab72b21d6c544d95b";
   newReport.provenance.buildCommit = "436212b9a84cfc34074140cd78ef72c2a2d1fb5c";
   oldReport.leadArm.summary.thirdPartyDomains = 65;
@@ -5282,6 +5285,7 @@ test("F08: changed Brave Shields filter lists withhold network, cookie, and beac
   ];
   current.leadArm.summary = buildArmSummaryV3({ ...current.leadArm, firstPartyDomain: current.canonicalDomain });
 
+  current.scannedAt = "2026-12-10T12:00:00.000Z";
   const diff = diffScanReportsV3(baseline, current);
   assert.equal(diff.comparability.families.network.status, "insufficient-evidence");
   assert.equal(diff.comparability.families.entities.status, "insufficient-evidence");
