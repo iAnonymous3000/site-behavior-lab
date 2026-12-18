@@ -121,7 +121,10 @@ function minimalReport(id: string, domain: string): ScanReportV3 {
       beacons: [],
       cnameCloaks: [],
       fingerprinting: [],
-      keystrokes: { fieldsTyped: 0, iframeFieldsTyped: 0, shadowDomFieldsTyped: 0, fieldTypes: [], leaks: [] },
+      keystrokes: {
+        discovery: { limits: [], searchExcluded: 0 },
+        fieldsTyped: 0, iframeFieldsTyped: 0, shadowDomFieldsTyped: 0, fieldTypes: [], leaks: []
+      },
       consent: {
         mode: "observe",
         banner: {
@@ -1195,6 +1198,7 @@ function historicalStorageReport() {
   const reportId = "20261211-aaaabbbbccccdddd1111222233334444";
   const historical = minimalReport(reportId, "shop.example");
   historical.provenance.scannerVersion = "sbl-v3.4.0";
+  delete historical.leadArm.keystrokes.discovery;
   // Preserve the original archive bytes, including the older typing status.
   historical.leadArm.probes.keystrokes = { status: "complete" };
   historical.leadArm.storage.push({
