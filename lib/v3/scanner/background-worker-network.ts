@@ -9,7 +9,10 @@ type ServiceTarget = {
   enabled: boolean;
   cacheDisabled: boolean;
   bootstrap: boolean;
+  startedAt?: number;
 };
+
+type WorkerSnapshot = ReturnType<CdpSessionCollectorV3["snapshotServiceWorkers"]>;
 
 /**
  * The measured page's recursive target channel already holds service workers
@@ -29,6 +32,7 @@ export class BackgroundWorkerNetworkV3 {
   private readonly sharedSessions = new Set<string>();
   private readonly requests = new Map<string, number>();
   private closed = false;
+  private witnessedService = false;
   private channelLost = false;
   private incomplete = false;
   private cacheDisableFailed = false;
@@ -58,7 +62,10 @@ export class BackgroundWorkerNetworkV3 {
   // Compare multiplicities as well as addresses. Retain no additional raw URLs.
   private readonly onRequest = (request: Request) => {
     const worker = request.serviceWorker();
-    if (worker) this.count(worker.url(), request.method(), request.url(), -1);
+    if (worker) {
+      this.witnessedService = true;
+      this.count(worker.url(), request.method(), request.url(), -1);
+    }
   };
 
   private count(script: string, method: string, url: string, delta: number): void {
@@ -82,6 +89,7 @@ export class BackgroundWorkerNetworkV3 {
     if (method === "Target.attachedToTarget") {
       const info = params.targetInfo as Record<string, unknown> | undefined;
       if (info?.type !== "service_worker" || info.browserContextId !== this.contextId) return;
+      this.witnessedService = true;
       const id = info.targetId, script = info.url, sid = params.sessionId;
       if (typeof id !== "string" || !id || typeof sid !== "string" || !sid || typeof script !== "string" || !script ||
           this.targets.has(id) || this.services.has(sid)) {
@@ -110,7 +118,10 @@ export class BackgroundWorkerNetworkV3 {
       else {
         // The service worker's main script uses the target ID as its request ID.
         if (params.requestId === target.id && request.url === target.script && params.type === "Script" && request.method === "GET") {
+          if (target.bootstrap) this.incomplete = true;
           target.bootstrap = true;
+          const time = params.timestamp;
+          if (typeof time === "number" && Number.isFinite(time) && time > 0) target.startedAt = time;
         }
         this.count(target.script, request.method, request.url, 1);
       }
@@ -145,12 +156,29 @@ export class BackgroundWorkerNetworkV3 {
     return this.closed || this.channelLost;
   }
 
-  hasGap(snapshot: Pick<ReturnType<CdpSessionCollectorV3["snapshotNetworkEvidence"]>,
-    "serviceWorkerTargetIds" | "serviceWorkerLaunches" | "serviceWorkers" | "serviceWorkersObserved">): boolean {
+  sawServiceWorker(): boolean {
+    return this.witnessedService || this.discovered.size > 0;
+  }
+
+  // A fresh context has no earlier registrations. Use only CDP's monotonic
+  // clock, never the order in which the two DevTools connections delivered events.
+  verifiedStarts(snapshot: WorkerSnapshot): ReadonlyMap<string, number> | undefined {
+    if (this.isChannelLost() || !this.services.size || this.hasGap(snapshot)) return;
+    const starts = new Map<string, number>();
+    for (const { script, startedAt } of this.services.values()) {
+      if (!startedAt || !URL.canParse(script)) return;
+      const { origin, protocol } = new URL(script);
+      if (protocol !== "https:" && protocol !== "http:") return;
+      starts.set(origin, Math.min(starts.get(origin) ?? Infinity, startedAt));
+    }
+    return starts;
+  }
+
+  hasGap(snapshot: WorkerSnapshot): boolean {
     if (this.closed || this.incomplete || this.sharedTargets.size || this.requests.size ||
         this.discovered.size !== this.targets.size || snapshot.serviceWorkerLaunches !== this.services.size) return true;
     if (snapshot.serviceWorkerTargetIds.size !== this.targets.size) return true;
-    if (!this.services.size) return snapshot.serviceWorkersObserved > 0 || snapshot.serviceWorkers.length > 0;
+    if (!this.services.size) return this.sawServiceWorker() || snapshot.serviceWorkersObserved > 0 || snapshot.serviceWorkers.length > 0;
     const scripts = new Set(snapshot.serviceWorkers.map(sw => sw.scriptUrl));
     if (scripts.size !== this.services.size) return true;
     for (const target of this.services.values()) {

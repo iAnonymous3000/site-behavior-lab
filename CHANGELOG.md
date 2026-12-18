@@ -69,6 +69,10 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.17.0` keeps queued requests visible when service worker
+  interception can be ruled out. Delivery remains unconfirmed without
+  separate evidence. An uncertain redirect destination no longer hides
+  the earlier server response or receives credit for it.
 - Scanner `sbl-v3.16.0` records service worker startup scripts and checks
   worker requests against a second browser log. It also records shared
   worker traffic after attachment. Shared workers keep request and

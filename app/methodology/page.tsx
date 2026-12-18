@@ -329,6 +329,14 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             Fingerprinting coverage is assessed separately.
           </li>
           <li>
+            <strong>Pending requests.</strong> A service worker can answer a page request without
+            contacting the server. From <code>sbl-v3.17.0</code>, the scanner checks which document
+            asked for a resource and when its service workers started. If no worker could have
+            handled the request, the report can show it with delivery unconfirmed. If local handling
+            is still possible, the scanner withholds the uncertain destination and marks request
+            coverage partial. Earlier servers that returned redirects still count.
+          </li>
+          <li>
             <strong>Proxy limits.</strong>{" "}
             A shared proxy failure can also make several visits partial. Its impact on a single visit is
             unknown. Earlier reports can overstate per-visit loss counts.

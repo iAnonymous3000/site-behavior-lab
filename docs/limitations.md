@@ -83,8 +83,15 @@ distinguishes a failed load from a measurement that did not run.
   matching worker identities and agreement between Chromium and Playwright
   on each service worker's requests, including repeated sends. These two
   observations come from the same browser. They cannot prove delivery.
-  A page request omitted because the browser could not resolve a possible
-  local interception also keeps HTTP coverage partial. Shared worker traffic
+  From `sbl-v3.17.0`, a queued subresource request can stay in the log
+  when the scanner verifies its document, frame and loader and finds
+  that no service worker for that origin had started loading. The check
+  uses the requesting document's origin, including its port. A worker
+  controlling that document can also handle requests to other origins.
+  A logged attempt alone cannot establish a typing leak. An unresolved
+  interception still keeps HTTP coverage partial. The scanner withholds
+  the uncertain destination and retains any verified earlier redirect.
+  Shared worker traffic
   is recorded only after attachment. Shared workers and missed worker
   sessions keep HTTP and WebSocket coverage partial. A complete network
   record does not establish complete fingerprinting coverage.

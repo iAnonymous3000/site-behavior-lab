@@ -198,3 +198,44 @@ test("loss of either background channel is observable even before a worker appea
     assert.equal(f.observer.isChannelLost(), true);
   }
 });
+
+test("only reconciled worker startups have a usable time for each origin", async () => {
+  const f = await fixture();
+  const workers = [target, { ...target, url: script + "?second", targetId: "second" }];
+  const snapshot = {
+    ...observed, serviceWorkerLaunches: 2,
+    serviceWorkerTargetIds: new Set(workers.map(w => w.targetId)),
+    serviceWorkers: workers.map(w => ({ ...registration, scriptUrl: w.url }))
+  };
+  for (const w of workers) {
+    f.discovery.emit("Target.targetCreated", { targetInfo: w });
+    f.page.emit("Target.attachedToTarget", { targetInfo: w, sessionId: w.targetId, waitingForDebugger: true });
+    f.page.emit("Network.requestWillBeSent", {
+      requestId: w.targetId, type: "Script", timestamp: w === target ? 8 : 7.9999,
+      request: { method: "GET", url: w.url }
+    }, w.targetId);
+    f.witness(w.url, "GET", w.url);
+  }
+  assert.equal(f.observer.verifiedStarts(snapshot), undefined);
+  await settle();
+  assert.deepEqual(f.observer.verifiedStarts(snapshot), new Map([["https://shop.example", 7.9999]]));
+  f.witness(endpoint);
+  assert.equal(f.observer.verifiedStarts(snapshot), undefined);
+  f.discovery.transport.close();
+  assert.equal(f.observer.verifiedStarts(snapshot), undefined);
+});
+
+test("discovery, attachment or an owned request can witness a worker before registration", async () => {
+  for (const signal of ["discovery", "attach", "request"]) {
+    const f = await fixture();
+    assert.equal(f.observer.sawServiceWorker(), false);
+    if (signal === "request") f.witness(script);
+    if (signal === "discovery") f.discovery.emit("Target.targetCreated", { targetInfo: target });
+    if (signal === "attach") f.page.emit("Target.attachedToTarget", {
+      targetInfo: target, sessionId: "service-session", waitingForDebugger: true
+    });
+    assert.equal(f.observer.sawServiceWorker(), true);
+    assert.equal(f.observer.hasGap(empty), true);
+    assert.equal(f.observer.verifiedStarts(empty), undefined);
+  }
+});

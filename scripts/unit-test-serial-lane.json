@@ -67,6 +67,7 @@
   "lib/v3-document-evidence.test.ts": "launches Chromium to replace the main document during a local visit",
   "lib/v3-failure-fixtures.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 failure-path and clean-page fixtures under short arm deadlines",
   "lib/v3-independent-observations.test.ts": "launches Chromium through the v3 scanner and compares concurrent visits with loopback HTTP request logs",
+  "lib/v3-interception.test.ts": "launches Chromium with a bounded loopback connection pool and a delayed service worker response",
   "lib/v3-landing-runtime-fixes.test.ts": "boots a wrangler bundle in Miniflare and races loopback connect attempts and a millisecond whole-scan deadline",
   "lib/v3-landing-scanner-fixes.test.ts": "launches Chromium through the v3 scanner against live local 127.0.0.1 consent and typing fixtures",
   "lib/v3-payload-coverage.test.ts": "launches Chromium through the v3 scanner against a loopback HTTP fixture with bounded dwell times",

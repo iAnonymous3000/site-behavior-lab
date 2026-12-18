@@ -161,7 +161,7 @@ export class CdpWorkersV3 {
   }
 
   getObservedServiceWorkerCount(): number {
-    return this.observedServiceWorkerCount + this.serviceWorkers.size;
+    return Math.max(this.serviceWorkerTargetIds.size, this.observedServiceWorkerCount + this.serviceWorkers.size);
   }
 
   buildServiceWorkers(): ServiceWorkerRecordV3[] {

@@ -32,6 +32,7 @@ import type {
   WebSocketRecordV3
 } from "../schema";
 import { CdpCookiesV3 } from "./cdp-cookies";
+import type { BackgroundWorkerNetworkV3 } from "./background-worker-network";
 import { CdpNetworkV3, type AttemptedFailedRequestV3, type CdpNetworkOptionsV3 } from "./cdp-network";
 import { raceTimeout, type CdpReadSourceV3 } from "./cdp-read";
 import { CdpStorageV3, type StorageReadCoverageV3 } from "./cdp-storage";
@@ -336,31 +337,40 @@ export class CdpSessionCollectorV3 {
     this.workers.bindRegistrationEvents(cdp, isCurrent);
   }
 
+  snapshotServiceWorkers() {
+    return {
+      serviceWorkers: this.buildServiceWorkers(),
+      serviceWorkersObserved: Math.max(this.getObservedServiceWorkerCount(), Number(this.network.sawServiceWorker())),
+      serviceWorkerTargetIds: new Set(this.workers.serviceWorkerTargetIds),
+      serviceWorkerLaunches: this.workers.serviceWorkerLaunches
+    };
+  }
+
   /**
    * Read all network evidence in one synchronous turn. CDP stays attached for
    * document changes, but a redirect, dispatch signal or frame arriving during
    * fingerprint readout or DNS must not change just one part of this visit.
    * Payloads are transient inputs to the probes, never part of the report.
    */
-  snapshotNetworkEvidence(sourcePageUrl: string, includeTyping: boolean) {
+  snapshotNetworkEvidence(sourcePageUrl: string, includeTyping: boolean, observer?: BackgroundWorkerNetworkV3 | null) {
+    const workers = this.snapshotServiceWorkers();
+    const starts = this.documentCommits === 1 ? observer?.verifiedStarts(workers) : undefined;
+    const unresolved = this.network.unresolvedInterceptions(starts, observer?.sawServiceWorker());
     return {
-      network: this.buildNetworkRequests(sourcePageUrl),
+      network: this.network.buildNetworkRequests(sourcePageUrl, unresolved),
       omittedRequests: this.getOmittedRequestCount(),
-      beaconInputs: this.buildBeaconInputs(),
-      incompleteBeaconPayload: this.hasIncompleteBeaconPayload(),
+      beaconInputs: this.network.buildBeaconInputs(unresolved),
+      incompleteBeaconPayload: this.network.hasIncompleteBeaconPayload(unresolved),
       websockets: this.buildWebSockets(),
       omittedWs: this.getOmittedWebSocketCount(),
       omittedSocketTraffic: this.network.hasOmittedSocketTraffic(),
       omittedActiveInputWsOpenings: this.network.getOmittedActiveInputWsOpeningCount(),
-      serviceWorkers: this.buildServiceWorkers(),
+      ...workers,
       dedicatedWorkersObserved: this.getObservedDedicatedWorkerCount(),
       sharedWorkersObserved: this.getObservedSharedWorkerCount(),
-      serviceWorkersObserved: this.getObservedServiceWorkerCount(),
-      serviceWorkerTargetIds: new Set(this.workers.serviceWorkerTargetIds),
-      serviceWorkerLaunches: this.workers.serviceWorkerLaunches,
-      unresolvedServiceInterception: this.network.hasUnresolvedServiceInterception(),
+      unresolvedServiceInterception: unresolved.size > 0,
       cacheDisableFailed: this.getCacheDisableFailed(),
-      keystrokeCandidates: includeTyping ? this.buildKeystrokeCandidates() : [],
+      keystrokeCandidates: includeTyping ? this.network.buildKeystrokeCandidates(unresolved) : [],
       omittedActiveInputWs: this.getOmittedActiveInputWsFrameCount(),
       omittedUntrackedActiveInputWs: this.network.getOmittedUntrackedActiveInputWsFrameCount(),
       omittedRedirectHops: this.getOmittedRedirectKeystrokeHopCount()

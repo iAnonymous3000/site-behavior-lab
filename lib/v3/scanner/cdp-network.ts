@@ -160,11 +160,22 @@ type MutableRequest = {
   rawContentEncoding: string | null;
   blockedByRoute: boolean;
   fromServiceWorker: boolean;
-  fromPageTarget: boolean;
+  clientOrigin: string | null;
   requestExtraInfoCount: number;
   responseExtraInfoCount: number;
   priorExtraInfoPairs: number;
 };
+
+function httpOrigin(value: unknown): string | null {
+  if (typeof value !== "string" || !URL.canParse(value)) return null;
+  const { origin, protocol } = new URL(value);
+  return protocol === "https:" || protocol === "http:" ? origin : null;
+}
+
+// Fetch uses the requesting document's controller for subresources.
+// https://www.w3.org/TR/service-workers/#handle-fetch
+// Never apply this test to navigations or worker-owned requests.
+const documentSubresources = new Set(["Fetch", "XHR", "Script", "Image", "Stylesheet", "Font", "Media", "Ping", "EventSource"]);
 
 function hasDispatchEvidence(entry: MutableRequest): boolean {
   return entry.completed || entry.status !== null ||
@@ -206,6 +217,8 @@ export class CdpNetworkV3 {
   private readonly maxRequests: number;
   private cdpClockOriginSec: number | null = null;
   private mainFrameId: string | null = null;
+  private readonly documents = new Map<string, { loaderId: string; origin: string }>();
+  private serviceObserved = false;
   private committedLoaderId: string | null = null;
   private readonly documentStatuses = new Map<string, number>();
   private nextRequestSeq = 1;
@@ -359,9 +372,9 @@ export class CdpNetworkV3 {
     return this.omittedRedirectKeystrokeHops;
   }
 
-  hasIncompleteBeaconPayload(): boolean {
+  hasIncompleteBeaconPayload(unresolved = this.unresolvedInterceptions()): boolean {
     return this.incompleteRedirectBeacon || this.orderedRequests.some((entry) =>
-      entry.incompleteBody && !entry.rolledBackBeaconHop && this.canInspectPayload(entry)
+      entry.incompleteBody && !entry.rolledBackBeaconHop && this.canInspectPayload(entry, unresolved)
     );
   }
 
@@ -377,6 +390,7 @@ export class CdpNetworkV3 {
     params: Record<string, unknown>
   ): void {
     if (this.signal.aborted) return;
+    if (workerType === "service") this.serviceObserved = true;
     const rawReqId = params.requestId;
     const scopedParams =
       typeof rawReqId === "string" && rawReqId.length > 0
@@ -411,6 +425,18 @@ export class CdpNetworkV3 {
   }
 
   bindEvents(cdp: CDPSession, isCurrent: () => boolean): void {
+    cdp.on("Page.frameNavigated", ({ frame }) => {
+      if (!isCurrent()) return;
+      this.documents.delete(frame.id);
+      const origin = httpOrigin(frame.securityOrigin);
+      if (frame.id && frame.loaderId && origin && !frame.unreachableUrl &&
+          origin === httpOrigin(frame.url) && this.documents.size < this.maxRequests) {
+        this.documents.set(frame.id, { loaderId: frame.loaderId, origin });
+      }
+    });
+    cdp.on("Page.frameDetached", ({ frameId }) => {
+      if (isCurrent()) this.documents.delete(frameId);
+    });
     cdp.on("Network.requestWillBeSent", (params) => {
       if (!isCurrent()) return;
       if (params.type === "Document" && params.frameId === this.mainFrameId && params.loaderId !== this.committedLoaderId) {
@@ -506,6 +532,14 @@ export class CdpNetworkV3 {
     entry.rawContentEncoding = headers["content-encoding"] ?? (body.rawPostData !== null ? entry.rawContentEncoding : null);
   }
 
+  private clientOrigin(params: Record<string, unknown>): string | null {
+    if (typeof params.frameId !== "string" || typeof params.type !== "string" ||
+        !documentSubresources.has(params.type)) return null;
+    const document = this.documents.get(params.frameId);
+    if (!document || document.loaderId !== params.loaderId || document.origin !== httpOrigin(params.documentURL)) return null;
+    return document.origin;
+  }
+
   private onRequestWillBeSent(
     params: Record<string, unknown>,
     workerType?: "dedicated" | "shared" | "service"
@@ -522,7 +556,12 @@ export class CdpNetworkV3 {
       // Reserve the previous hop's pair before judging the new destination.
       if (params.redirectHasExtraInfo !== false) existing.priorExtraInfoPairs++;
       const redirectFromSw = redirectResponse.fromServiceWorker === true;
+      // A redirect can arrive after the document was replaced. Never infer
+      // control from a different loader or from the destination URL.
+      if (existing.clientOrigin !== this.clientOrigin(params)) existing.clientOrigin = null;
       if (redirectFromSw) {
+        this.serviceObserved = true;
+        existing.clientOrigin = null;
         // A Service Worker locally synthesized this redirect; the named hop
         // never received an upstream HTTP request on this page session.
         existing.rawUrl = rawUrl;
@@ -678,7 +717,7 @@ export class CdpNetworkV3 {
       rawContentEncoding: headers["content-encoding"] ?? null,
       blockedByRoute: false,
       fromServiceWorker: false,
-      fromPageTarget: !workerType,
+      clientOrigin: workerType ? null : this.clientOrigin(params),
       requestExtraInfoCount: early?.requestExtraInfoCount ?? 0,
       responseExtraInfoCount: early?.responseExtraInfoCount ?? 0,
       priorExtraInfoPairs: 0
@@ -737,6 +776,7 @@ export class CdpNetworkV3 {
     }
     if (typeof resp.protocol === "string") entry.protocol = resp.protocol;
     if (resp.fromServiceWorker === true) {
+      this.serviceObserved = true;
       entry.fromServiceWorker = true;
       this.workers.recordInterception(entry.rawUrl);
     }
@@ -924,36 +964,52 @@ export class CdpNetworkV3 {
     }
   }
 
-  /**
-   * True when a page-level request is still unresolved at scan end while a
-   * Service Worker is active and Chromium never emitted a wire-dispatch signal
-   * (`Network.requestWillBeSentExtraInfo`, non-SW `responseReceived`, or
-   * redirect hop). Such a request may be held locally by the Service Worker
-   * and must not be reported as a confirmed network contact or typing recipient;
-   * any request the Service Worker actually forwards upstream is captured on
-   * the Service Worker's own target (`fromPageTarget: false`).
-   */
-  private isUnconfirmedServiceWorkerInterception(entry: MutableRequest): boolean {
-    if (entry.fromServiceWorker) return true;
-    // Explicitly Shields-blocked requests were aborted before wire dispatch by
-    // our route handler and must remain in the network log marked `blocked`
-    // (while staying excluded from beacons, typing leaks, and confirmed contacts).
-    if (this.shieldsMode !== "off" && entry.blockedByRoute) return false;
-    if (!entry.fromPageTarget) return false;
-    if (hasDispatchEvidence(entry)) return false;
-    if (entry.redirectChain.length > 0) return false;
-    return this.workers.getObservedServiceWorkerCount() > 0;
+  sawServiceWorker(): boolean {
+    return this.serviceObserved || this.workers.getObservedServiceWorkerCount() > 0;
   }
 
-  hasUnresolvedServiceInterception(): boolean {
-    return this.orderedRequests.some(entry => !entry.preconnectionFailed && !entry.fromServiceWorker &&
-      this.isUnconfirmedServiceWorkerInterception(entry));
+  /**
+   * Compute one decision per request for the entire snapshot. In a fresh
+   * context a verified service worker cannot control another origin or a
+   * subresource requested before its script started loading. This says
+   * nothing about whether the destination received the request.
+   */
+  unresolvedInterceptions(starts?: ReadonlyMap<string, number>, witnessed = false): Set<number> {
+    const unresolved = new Set<number>();
+    if (!witnessed && !this.sawServiceWorker()) return unresolved;
+    for (const entry of this.orderedRequests) {
+      if (entry.preconnectionFailed || entry.fromServiceWorker || entry.initiator?.workerType === "service" ||
+          (this.shieldsMode !== "off" && entry.blockedByRoute) || hasDispatchEvidence(entry)) continue;
+      if (entry.clientOrigin && starts?.size) {
+        const earliest = starts.get(entry.clientOrigin);
+        // cdpTimestamp times the original request. A later redirect may have
+        // crossed worker startup and cannot borrow the first hop's time.
+        if (earliest === undefined ||
+            (!entry.lastRedirectedHop && entry.cdpTimestamp > 0 && entry.cdpTimestamp < earliest)) continue;
+      }
+      unresolved.add(entry.id);
+    }
+    return unresolved;
+  }
+
+  // A prior server redirect is still evidence of that hop. Do not mutate
+  // the live row: a later snapshot can have a response for the final URL.
+  private visibleRequest(entry: MutableRequest, unresolved: ReadonlySet<number>): MutableRequest[] {
+    if (entry.preconnectionFailed) return [];
+    if (!unresolved.has(entry.id)) return [entry];
+    const prior = entry.lastRedirectedHop;
+    if (!prior) return [];
+    const chain = entry.redirectChain;
+    return [{
+      ...entry, ...prior, thirdParty: prior.registrableDomain !== this.firstPartyReg,
+      redirectChain: chain.at(-1) === prior.rawUrl ? chain.slice(0, -1) : chain
+    }];
   }
 
   /** Produce finalized NetworkRequestV3[] with Shields BlockerResult + Entity attribution. */
-  buildNetworkRequests(sourcePageUrl: string): NetworkRequestV3[] {
+  buildNetworkRequests(sourcePageUrl: string, unresolved = this.unresolvedInterceptions()): NetworkRequestV3[] {
     return this.orderedRequests
-      .filter((entry) => !entry.preconnectionFailed && (entry.fromServiceWorker || !this.isUnconfirmedServiceWorkerInterception(entry)))
+      .flatMap(entry => this.visibleRequest(entry, unresolved))
       .map((entry) => {
       const subFrame = Boolean(this.mainFrameId && entry.initiator?.frameId && entry.initiator.frameId !== this.mainFrameId);
       const adblockType = mapRequestType(entry.resourceType, { subFrame });
@@ -1023,14 +1079,14 @@ export class CdpNetworkV3 {
       }));
   }
 
-  private canInspectPayload(entry: MutableRequest): boolean {
-    return !entry.preconnectionFailed && !this.isUnconfirmedServiceWorkerInterception(entry) &&
+  private canInspectPayload(entry: MutableRequest, unresolved: ReadonlySet<number>): boolean {
+    return !entry.preconnectionFailed && !entry.fromServiceWorker && !unresolved.has(entry.id) &&
       !(this.shieldsMode !== "off" && entry.blockedByRoute);
   }
 
-  buildBeaconInputs(): BeaconInputV3[] {
+  buildBeaconInputs(unresolved = this.unresolvedInterceptions()): BeaconInputV3[] {
     const finalInputs: BeaconInputV3[] = this.orderedRequests
-      .filter((entry) => this.canInspectPayload(entry) && !entry.rolledBackBeaconHop)
+      .filter((entry) => this.canInspectPayload(entry, unresolved) && !entry.rolledBackBeaconHop)
       .map((entry) => ({
         url: entry.rawUrl,
         method: entry.method,
@@ -1044,9 +1100,9 @@ export class CdpNetworkV3 {
     return [...finalInputs, ...this.redirectHopBeaconInputs.map(hop => ({ ...hop }))];
   }
 
-  buildKeystrokeCandidates(): KeystrokePayloadCandidateV3[] {
+  buildKeystrokeCandidates(unresolved = this.unresolvedInterceptions()): KeystrokePayloadCandidateV3[] {
     const httpCandidates: KeystrokePayloadCandidateV3[] = this.orderedRequests
-      .filter((entry) => this.canInspectPayload(entry) && !entry.rolledBackKeystrokeHop)
+      .filter((entry) => this.canInspectPayload(entry, unresolved) && !entry.rolledBackKeystrokeHop)
       .map((entry) => ({
         domain: entry.domain,
         registrableDomain: entry.registrableDomain,

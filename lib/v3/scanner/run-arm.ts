@@ -446,7 +446,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       // Input can reach the wire before the frame acknowledges the field.
       // Keep candidates transient. Detection still requires a typed frame.
       const includeTyping = keystrokes.fieldsTyped > 0 || (deadlineExceeded && sentinelsUsed.length > 0);
-      const captured = activeCollector.snapshotNetworkEvidence(finalUrl, includeTyping);
+      const captured = activeCollector.snapshotNetworkEvidence(finalUrl, includeTyping, serviceWorkerNetworkObserver);
       const dedicatedWorkersObserved = Math.max(
         dedicatedWorkerWitness.count(),
         captured.dedicatedWorkersObserved
