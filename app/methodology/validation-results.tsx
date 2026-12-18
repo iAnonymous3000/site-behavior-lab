@@ -38,8 +38,8 @@ function DetectorChecks() {
         The typing and analytics detectors matched the expected results in{" "}
         <strong>{matched} of {controls.length} examples</strong>. We supplied messages with known
         contents, including WebSocket opening URLs, Base64-encoded SHA-256 hashes, Meta Pixel multipart
-        forms and Adobe Edge events. We also tested blank contact fields, Google Ads script downloads
-        and browser permission checks that resemble tracking messages.
+        forms and Adobe Edge events. We also tested blank contact fields, empty batches,
+        browser permission checks and ordinary files whose paths resemble analytics endpoints.
       </p>
       <p>
         We separately tested {limits.length} large or incomplete messages.{" "}
@@ -55,6 +55,7 @@ function PublishedCoverage() {
   const read = (file: string) => readFileSync(path.join(process.cwd(), "public", "v3", file));
   const sample = auditV3Coverage(read("manifest.json"), read);
   const rows = sample.coverage.toSorted((a, b) => b.coveredBaselines - a.coveredBaselines);
+  const network = rows.find(row => row.family === "network")!;
   const policy = rows.find(row => row.family === "policy")!;
   return (
     <>
@@ -74,6 +75,13 @@ function PublishedCoverage() {
           </div>
         ))}
       </dl>
+      {network.reported.complete > network.coveredBaselines && (
+        <p className="method-note">
+          The scanner recorded {network.reported.complete} complete network logs. Only{" "}
+          {network.coveredBaselines} visits also met the requirements for this chart, including
+          a stable page and completion of any requested scroll check.
+        </p>
+      )}
       {policy.reported.complete > policy.coveredBaselines && (
         <p className="method-note">
           The scanner read {policy.reported.complete} policies. Only {policy.coveredBaselines} visits

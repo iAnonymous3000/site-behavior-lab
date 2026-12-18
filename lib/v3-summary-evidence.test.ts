@@ -102,9 +102,9 @@ test("persistence and readback reject a contradictory modern report without rewr
   assert.equal(JSON.stringify(report), original);
 });
 
-for (const previous of ["sbl-v3.6.0", "sbl-v3.7.0", "sbl-v3.8.0", "sbl-v3.9.0", "sbl-v3.10.0", "sbl-v3.11.0", "sbl-v3.12.0", "sbl-v3.13.0", "sbl-v3.14.0", "sbl-v3.15.0", "sbl-v3.16.0"]) {
+for (const previous of ["sbl-v3.6.0", "sbl-v3.7.0", "sbl-v3.8.0", "sbl-v3.9.0", "sbl-v3.10.0", "sbl-v3.11.0", "sbl-v3.12.0", "sbl-v3.13.0", "sbl-v3.14.0", "sbl-v3.15.0", "sbl-v3.16.0", "sbl-v3.17.0"]) {
   test(`a change in measurement rules cannot establish a site regression against ${previous}`, () => {
-    assert.equal(SCANNER_V3_VERSION, "sbl-v3.17.0");
+    assert.equal(SCANNER_V3_VERSION, "sbl-v3.18.0");
     const older = makeSyntheticReportV3();
     older.provenance.scannerVersion = previous;
     const current = makeSyntheticReportV3({ reportId: "20261216-1122334455667788" });

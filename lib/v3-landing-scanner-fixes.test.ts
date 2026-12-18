@@ -266,14 +266,14 @@ test("corpus summary cards use the singular for one site in every count they pri
 
   // One site of two has an unknown status: measured branches.
   const measured = subs(base);
-  assert.equal(measured[1], "Across 1/1 known-status sites (1 site with unknown capture status)");
+  assert.equal(measured[1], "1 of 1 site loaded with complete network logs. Capture status unknown for 1 other site.");
   assert.equal(measured[2], "1 complete · 0 partial · 0 untested · 1 unknown");
 
   // One site of two has an unknown status: nothing measured or tested yet.
   const unmeasured = subs({ ...base, measuredNetworkSites: 0, derivedCountsCurrentSites: 0, sitesWithKeystrokeProbeExercised: 0 });
-  assert.equal(unmeasured[1], "0/1 complete among known-status sites (1 site with unknown capture status)");
+  assert.equal(unmeasured[1], "0 of 1 site loaded with complete network logs. Capture status unknown for 1 other site.");
   assert.equal(unmeasured[2], "0 complete · 0 partial · 1 untested · 1 unknown");
-  assert.equal(unmeasured[3], "0/1 complete among known-status sites (1 site with unknown capture status)");
+  assert.equal(unmeasured[3], "0 of 1 site loaded with complete network logs. Capture status unknown for 1 other site.");
 
   // One indexed site, counted under current rules.
   const single = subs({ ...base, distinctSites: 1, totalReports: 1 });
@@ -281,7 +281,7 @@ test("corpus summary cards use the singular for one site in every count they pri
 
   // Plurals stay plural.
   const plural = subs({ ...base, distinctSites: 3, totalReports: 3 });
-  assert.equal(plural[1], "Across 1/1 known-status sites (2 sites with unknown capture status)");
+  assert.equal(plural[1], "1 of 1 site loaded with complete network logs. Capture status unknown for 2 other sites.");
   assert.equal(plural[2], "1 complete · 0 partial · 0 untested · 2 unknown");
   assert.equal(plural[3], "0 CNAME-cloaked · counted on 1 of 3 sites (complete network logs under current rules)");
 });

@@ -3445,7 +3445,7 @@ test("corpus KPI cards show Unknown when every row has unknown status and show c
       ["DeepCorpusSection", unknownDeep]
     ] as const) {
       assertPageNoMatchV3(html, /Not measured/, `${label} must not print Not measured when every row has unknown status`);
-      assertPageNoMatchV3(html, /0\/2 complete visits/, `${label} must not print 0/2 complete visits when every row has unknown status`);
+      assertPageNoMatchV3(html, /0 of 2 sites loaded with complete network logs/, `${label} must not print 0 of 2 sites loaded with complete network logs when every row has unknown status`);
       assertPageNoMatchV3(html, /Not tested/, `${label} must not print Not tested when every row has unknown status`);
       assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Median third-party domains/);
       assertPageMatchV3(html, /Unknown<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions/);
@@ -4267,8 +4267,8 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
     for (const [name, html] of Object.entries(mixedZeroRendered)) {
       assertPageNoMatchV3(html, /Not measured/, `${name} must not print Not measured over unknown rows`);
       assertPageNoMatchV3(html, /Not tested/, `${name} must not print Not tested over unknown rows`);
-      assertPageNoMatchV3(html, /0\/3 complete visits/, `${name} must not blame unknown rows as 0/3 complete`);
-      assertPageMatchV3(html, /0\/1 complete among known-status sites \(2 sites with unknown capture status\)/);
+      assertPageNoMatchV3(html, /0 of 3 sites loaded with complete network logs/, `${name} must not blame unknown rows as 0/3 complete`);
+      assertPageMatchV3(html, /0 of 1 site loaded with complete network logs\. Capture status unknown for 2 other sites\./);
       assertPageMatchV3(html, /0 complete · 0 partial · 1 untested · 2 unknown/);
     }
 
@@ -4328,7 +4328,7 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
     assert.equal(mixedCompleteStats.sitesWithKeystrokePartialCapture, 1);
     const mixedCompleteRendered = renderBoth(mixedCompleteStats);
     for (const [name, html] of Object.entries(mixedCompleteRendered)) {
-      assertPageMatchV3(html, /Across 1\/3 known-status sites \(2 sites with unknown capture status\)/, `${name} must show known-status denominator for median`);
+      assertPageMatchV3(html, /1 of 3 sites loaded with complete network logs\. Capture status unknown for 2 other sites\./, `${name} must show known-status denominator for median`);
       assertPageMatchV3(html, /at least 1<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">1 complete · 1 partial · 1 untested · 2 unknown/);
       assertPageMatchV3(html, /0\/1 complete · 0\/1 partial · 3 excluded · CNAME matches on 0\/1/);
     }
@@ -4356,9 +4356,9 @@ test("shared corpus summary cards cover all-unknown, mixed, partial-network typi
   };
   const allKnownUnmeasuredRendered = renderBoth(allKnownUnmeasured);
   for (const [name, html] of Object.entries(allKnownUnmeasuredRendered)) {
-    assertPageMatchV3(html, /Not measured<\/div><div class="kpiLabel">Median third-party domains<\/div><div class="kpiSub">0\/2 complete visits/, `${name} must show Not measured for all-known unmeasured`);
+    assertPageMatchV3(html, /Not measured<\/div><div class="kpiLabel">Median third-party domains<\/div><div class="kpiSub">0 of 2 sites loaded with complete network logs/, `${name} must show Not measured for all-known unmeasured`);
     assertPageMatchV3(html, /Not tested<\/div><div class="kpiLabel">Sites with [Tt]yping [Tt]est [Tt]ransmissions<\/div><div class="kpiSub">0 complete · 0 partial · 2 untested</, `${name} must show Not tested for all-known untested`);
-    assertPageMatchV3(html, /Not measured<\/div><div class="kpiLabel">Sites with first-party analytics patterns<\/div><div class="kpiSub">0\/2 complete visits/, `${name} must show Not measured on sGTM card for all-known unmeasured`);
+    assertPageMatchV3(html, /Not measured<\/div><div class="kpiLabel">Sites with first-party analytics patterns<\/div><div class="kpiSub">0 of 2 sites loaded with complete network logs/, `${name} must show Not measured on sGTM card for all-known unmeasured`);
   }
 
   const allKnownOldRules: import("./v3/schema").CorpusOverviewStatsV3 = {
@@ -5725,7 +5725,7 @@ test("L17g: a typed visit that timed out with complete network capture makes the
   }
 });
 
-test("L17h: the all-known median card names how many known sites had a complete visit when some did not", () => {
+test("L17h: the median counts complete network logs independently of scroll and page checks", () => {
   const stats: import("./v3/schema").CorpusOverviewStatsV3 = {
     totalReports: 3,
     distinctSites: 3,
@@ -5745,7 +5745,7 @@ test("L17h: the all-known median card names how many known sites had a complete 
   };
   const html = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", { initialStats: stats });
   assert.equal(kpiValueForLabelV3(html, "Median third-party domains"), "5");
-  assert.equal(kpiSubForLabelV3(html, /<div class="kpiLabel">Median third-party domains<\/div>/), "Across 2/3 complete visits");
+  assert.equal(kpiSubForLabelV3(html, /<div class="kpiLabel">Median third-party domains<\/div>/), "2 of 3 sites loaded with complete network logs. The methodology also checks scrolling and page changes.");
 });
 
 test("older public view omits typing-test phase status and reason while keeping recorded network phase labels", () => {
@@ -6658,7 +6658,7 @@ test("corpus KPI cards explain unknown-status counts in plain phrases", () => {
   const zeroHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
     initialStats: statsZero
   });
-  assertPageMatchV3(zeroHtml, /0\/1 complete among known-status sites \(2 sites with unknown capture status\)/);
+  assertPageMatchV3(zeroHtml, /0 of 1 site loaded with complete network logs\. Capture status unknown for 2 other sites\./);
   assertPageMatchV3(zeroHtml, /0 complete · 0 partial · 1 untested · 2 unknown/);
 
   const statsSome: import("./v3/schema").CorpusOverviewStatsV3 = {
@@ -6674,7 +6674,7 @@ test("corpus KPI cards explain unknown-status counts in plain phrases", () => {
   const someHtml = renderTsxComponent("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {
     initialStats: statsSome
   });
-  assertPageMatchV3(someHtml, /Across 1\/3 known-status sites \(2 sites with unknown capture status\)/);
+  assertPageMatchV3(someHtml, /1 of 3 sites loaded with complete network logs\. Capture status unknown for 2 other sites\./);
   assertPageMatchV3(someHtml, /2 complete · 0 partial · 1 untested · 2 unknown/);
 });
 

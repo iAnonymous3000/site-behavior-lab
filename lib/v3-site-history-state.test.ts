@@ -41,7 +41,7 @@ function mountHistory(totalHistoryCount = 3) {
       makeIndexedRowV3({ reportId: ID_NEWEST, scannedAt: "2026-11-26T12:00:00.000Z" }),
       makeIndexedRowV3({ reportId: ID_MIDDLE, scannedAt: "2026-11-25T12:00:00.000Z" }),
       makeIndexedRowV3({ reportId: ID_OLDEST, scannedAt: "2026-11-24T12:00:00.000Z" })
-    ]
+    ].slice(0, totalHistoryCount)
   });
 }
 
@@ -54,6 +54,33 @@ async function showFirstPair(view: ReturnType<typeof mountHistory>): Promise<voi
   const markup = await view.waitFor((m) => m.includes(DIFF_HEADING) && !m.includes(COMPUTING), "the first pair's diff");
   assert.equal(markup.includes(NOT_FOUND), false);
 }
+
+test("public history offers comparison only when two scans are available", async () => {
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls++;
+    return jsonResponse(200, { ok: true, diff: pairDiff(ID_MIDDLE, ID_NEWEST) });
+  };
+  for (const count of [0, 1, 2]) {
+    const view = mountHistory(count);
+    const html = view.render();
+    assert.match(html, /Public scan history for shop\.example/);
+    assert.match(html, /Unlisted scans do not appear here/);
+    assert.equal(html.includes("<table"), count > 0);
+    assert.equal(html.match(/Open Report/g)?.length ?? 0, count);
+    assert.equal(html.match(/<select /g)?.length ?? 0, count === 2 ? 2 : 0);
+    if (count < 2) {
+      assert.match(html, /A comparison needs two public scans/);
+      assert.doesNotMatch(html, /Choose two|Select any two|Computing/);
+      assert.equal(calls, 0);
+    } else {
+      assert.match(html, /Choose two different scans/);
+      await showFirstPair(view);
+      assert.equal(calls, 1);
+    }
+    view.unmount();
+  }
+});
 
 test("the corpus route looks up the entire history domain, never a truncated prefix", async () => {
   const domain = ["a".repeat(63), "b".repeat(63), "c".repeat(63), "d".repeat(61)].join(".");

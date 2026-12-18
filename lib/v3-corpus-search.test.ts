@@ -108,7 +108,7 @@ test("partial visits retain observed analytics matches outside the complete-visi
     ...live, measuredNetworkSites: 0, derivedCountsCurrentSites: 0, measuredCnameSites: 0
   })[3];
   assert.equal(partialOnly.value, "1");
-  assert.match(partialOnly.sub, /No complete visits counted · 1\/2 partial/);
+  assert.match(partialOnly.sub, /No complete logs counted · 1\/2 partial/);
 });
 
 test("typing coverage distinguishes incomplete tests from untested sites and unavailable history", () => {

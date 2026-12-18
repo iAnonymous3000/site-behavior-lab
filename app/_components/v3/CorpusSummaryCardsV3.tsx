@@ -85,21 +85,12 @@ export function buildCorpusSummaryCardsV3(
     medianSub = "Coverage status unknown";
   } else {
     const unknownNet = stats.distinctSites - knownNet;
-    if (measuredNet === 0) {
-      if (unknownNet > 0) {
-        medianValue = "Unknown";
-        medianSub = `0/${knownNet} complete among known-status sites (${siteCountV3(unknownNet)} with unknown capture status)`;
-      } else {
-        medianValue = "Not measured";
-        medianSub = `0/${knownNet} complete visits`;
-      }
-    } else {
-      medianValue = String(stats.medianThirdPartyDomains);
-      if (unknownNet > 0) {
-        medianSub = `Across ${measuredNet}/${knownNet} known-status sites (${siteCountV3(unknownNet)} with unknown capture status)`;
-      } else {
-        medianSub = `Across ${measuredNet}/${knownNet} complete visits`;
-      }
+    medianValue = measuredNet > 0 ? String(stats.medianThirdPartyDomains) : unknownNet > 0 ? "Unknown" : "Not measured";
+    medianSub = `${measuredNet} of ${siteCountV3(knownNet)} loaded with complete network logs.`;
+    if (unknownNet > 0) {
+      medianSub += ` Capture status unknown for ${unknownNet} other ${unknownNet === 1 ? "site" : "sites"}.`;
+    } else if (measuredNet > 0) {
+      medianSub += " The methodology also checks scrolling and page changes.";
     }
   }
 
@@ -149,7 +140,7 @@ export function buildCorpusSummaryCardsV3(
     const matches = completeMatches + partialMatches;
     sgtmValue = matches > 0 ? String(matches) : "None seen";
     const coverage = [
-      complete ? `${completeMatches}/${complete} complete` : "No complete visits counted",
+      complete ? `${completeMatches}/${complete} complete` : "No complete logs counted",
       `${partialMatches}/${partial} partial`
     ];
     const excluded = stats.distinctSites - complete - partial;

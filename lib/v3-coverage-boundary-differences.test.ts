@@ -459,10 +459,10 @@ const METHODOLOGY_FACTS: {
     { statement: /\bscript writes to\s*(?:\{" "\}\s*)?<code>document\.cookie<\/code>/, file: FINGERPRINT_FILE, text: 'Object.defineProperty(Document.prototype, "cookie", {', label: "document.cookie hook" },
     // The beacon protocols decoded only at their own service's hosts.
     ...[
-      'if (hostMatches(host, "clarity.ms") && pathLower.includes("/collect")) {',
-      'if (hostMatches(host, "mixpanel.com") && (pathLower.startsWith("/track") || pathLower.startsWith("/engage"))) {',
-      'if (hostMatches(host, "bat.bing.com") && pathLower.startsWith("/action/")) {',
-      'if (hostMatches(host, "ct.pinterest.com") && pathLower.startsWith("/v3")) {',
+      'if (hostMatches(host, "clarity.ms") && matchesEndpoint(pathLower, "/collect")) {',
+      'if (hostMatches(host, "mixpanel.com") && (matchesEndpoint(pathLower, "/track") || matchesEndpoint(pathLower, "/engage"))) {',
+      'if (hostMatches(host, "bat.bing.com") && /^\\/action\\/\\d+\\/?$/.test(pathLower)) {',
+      'if (hostMatches(host, "ct.pinterest.com") && matchesEndpoint(pathLower, "/v3")) {',
       'if (hostMatches(host, "tr.snapchat.com") && (pathLower === "/p" || pathLower.startsWith("/p/") || pathLower.startsWith("/cm/"))) {',
       'if (hostMatches(host, "linkedin.com") && matchesEndpoint(pathLower, "/collect")) {',
       'if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && matchesEndpoint(pathLower, "/i/adsct")) {',
@@ -483,10 +483,10 @@ const METHODOLOGY_FACTS: {
       'if (!isMetaHost && !(query.get("ev")?.trim() && query.get("id")?.trim())) {',
       'const pixelPath = matchesEndpoint(pathLower, "/api/v2/pixel") ||',
       'if (isTikTokHost || (rawName && (label !== CUSTOM_EVENT_LABEL || populatedString(rec.pixel_code)))) {',
-      'if (pathLower.includes("/b/ss/")) {',
+      'if (/^\\/b\\/ss\\/[^/]+\\/\\d+(?:\\/|$)/.test(pathLower)) {',
       '(hostMatches(host, "segment.io") || hostMatches(host, "segment.com") || looksLikeJson(input.postData)) &&',
-      'pathLower === "/2/httpapi"',
-      "looksPostHogProxy"
+      'matchesEndpoint(pathLower, "/2/httpapi")',
+      'const capture = matchesEndpoint(pathLower, "/e") || matchesEndpoint(pathLower, "/capture");'
     ].map((text) => ({
       statement: /\bEight of them \(GA4,\s+Meta, TikTok, Adobe, Segment, Amplitude, PostHog, and Cloudflare Zaraz\) are recognized by the shape of\s+the request\b/,
       file: BEACONS_FILE,

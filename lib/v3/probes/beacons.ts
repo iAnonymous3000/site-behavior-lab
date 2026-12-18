@@ -235,6 +235,9 @@ export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | nul
 }
 
 function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
+  // A preflight repeats the destination URL, including any event parameters.
+  // The request log and typing probe still inspect that URL independently.
+  if (input.method?.toUpperCase() === "OPTIONS") return null;
   let parsed: URL;
   try {
     parsed = new URL(input.url);
@@ -272,8 +275,7 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
   // viewthroughconversion request can both load as scripts.
   if (
     (hostMatches(host, "googleadservices.com") || hostMatches(host, "doubleclick.net") || hostMatches(host, "google.com")) &&
-    /^\/pagead\/(?:conversion|1p-conversion|viewthroughconversion)\/\d+\/?$/.test(pathLower) &&
-    input.method?.toUpperCase() !== "OPTIONS"
+    /^\/pagead\/(?:conversion|1p-conversion|viewthroughconversion)\/\d+\/?$/.test(pathLower)
   ) {
     const gcm = parseGoogleConsentMode(params);
     const ids = extractIdentifiersFromParams(params);
@@ -326,7 +328,9 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
   }
 
   // 7. Adobe Analytics Classic (`/b/ss/` — host-agnostic, frequently CNAME-cloaked)
-  if (pathLower.includes("/b/ss/")) {
+  // The report suite and numeric collection mode distinguish a hit from
+  // an unrelated document that happens to contain the same path fragment.
+  if (/^\/b\/ss\/[^/]+\/\d+(?:\/|$)/.test(pathLower)) {
     return decodeAdobeClassic(host, parsed, input.postData, firstPartyEndpoint);
   }
 
@@ -363,12 +367,12 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
   }
 
   // 11. Pinterest Tag
-  if (hostMatches(host, "ct.pinterest.com") && pathLower.startsWith("/v3")) {
+  if (hostMatches(host, "ct.pinterest.com") && matchesEndpoint(pathLower, "/v3")) {
     return decodePinterest(host, parsed, firstPartyEndpoint);
   }
 
   // 12. Microsoft / Bing UET
-  if (hostMatches(host, "bat.bing.com") && pathLower.startsWith("/action/")) {
+  if (hostMatches(host, "bat.bing.com") && /^\/action\/\d+\/?$/.test(pathLower)) {
     const evt = params.get("evt")?.trim() || "pageLoad";
     const normalized = evt === "pageLoad" ? "PageLoad" : CUSTOM_EVENT_LABEL;
     const gcm = parseGoogleConsentMode(params);
@@ -414,39 +418,33 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
     (hostMatches(host, "segment.io") || hostMatches(host, "segment.com") || looksLikeJson(input.postData)) &&
     /^\/v1\/(?:t|p|i|b|track|page|identify|batch)$/.test(pathLower)
   ) {
-    const decoded = decodeSegment(host, pathLower, input.postData, firstPartyEndpoint);
-    if (decoded) return decoded;
+    return decodeSegment(host, pathLower, input.postData, firstPartyEndpoint);
   }
 
   // 15. Amplitude
   if (
-    (hostMatches(host, "amplitude.com") && (pathLower.includes("/httpapi") || pathLower.endsWith("/batch") || pathLower === "/")) ||
-    pathLower === "/2/httpapi"
+    (input.method === undefined || input.method.toUpperCase() === "POST") &&
+    (matchesEndpoint(pathLower, "/2/httpapi") || (hostMatches(host, "amplitude.com") &&
+      (matchesEndpoint(pathLower, "/httpapi") || matchesEndpoint(pathLower, "/batch") || pathLower === "/")))
   ) {
-    const decoded = decodeAmplitude(host, input.postData, firstPartyEndpoint);
-    if (decoded) return decoded;
+    return decodeAmplitude(host, input.postData, firstPartyEndpoint, pathLower === "/");
   }
 
   // 16. Mixpanel
-  if (hostMatches(host, "mixpanel.com") && (pathLower.startsWith("/track") || pathLower.startsWith("/engage"))) {
+  if (hostMatches(host, "mixpanel.com") && (matchesEndpoint(pathLower, "/track") || matchesEndpoint(pathLower, "/engage"))) {
     return decodeMixpanel(host, pathLower, parsed, input.postData, firstPartyEndpoint);
   }
 
-  // 17. PostHog (host-agnostic when `/e/` or `/capture/` carries PostHog JSON/query)
-  const looksPostHogProxy =
-    (pathLower === "/e" || pathLower === "/e/" || pathLower.startsWith("/capture")) &&
-    Boolean(input.postData) &&
-    /"api_key"\s*:\s*"phc_/i.test(input.postData ?? "");
-  if (
-    (hostMatches(host, "posthog.com") &&
-      (pathLower.startsWith("/e") || pathLower.startsWith("/capture") || pathLower.startsWith("/batch") || pathLower.startsWith("/s/"))) ||
-    looksPostHogProxy
-  ) {
-    return decodePostHog(host, pathLower, input.postData, firstPartyEndpoint);
+  // 17. PostHog. Only /e and /capture support first-party proxies.
+  const capture = matchesEndpoint(pathLower, "/e") || matchesEndpoint(pathLower, "/capture");
+  const replay = matchesEndpoint(pathLower, "/s");
+  const isPostHogHost = hostMatches(host, "posthog.com");
+  if (capture || (isPostHogHost && (matchesEndpoint(pathLower, "/batch") || replay))) {
+    return decodePostHog(host, replay, input.postData, firstPartyEndpoint, isPostHogHost);
   }
 
   // 18. Microsoft Clarity
-  if (hostMatches(host, "clarity.ms") && pathLower.includes("/collect")) {
+  if (hostMatches(host, "clarity.ms") && matchesEndpoint(pathLower, "/collect")) {
     return {
       platform: "Microsoft Clarity",
       product: "Microsoft Clarity Session Replay",
@@ -853,7 +851,7 @@ function decodePinterest(host: string, parsed: URL, firstPartyEndpoint: boolean)
   const rawEv = params.get("event") ?? "";
   const event = rawEv && isSafeEventToken(rawEv) ? catalogEventName(rawEv, PINTEREST_EVENTS) : "pagevisit";
   const ids = new Set<IdentifierCategoryV3>(extractIdentifiersFromParams(params));
-  if (params.get("pd[em]")) ids.add("email");
+  if (params.getAll("pd[em]").some(populatedString)) ids.add("email");
   return {
     platform: "Pinterest",
     product: "Pinterest Tag",
@@ -877,47 +875,39 @@ function decodeSegment(
 ): DecodedBeacon | null {
   const parsed = safeParseJson(postData);
   const isSegmentHost = hostMatches(host, "segment.io") || hostMatches(host, "segment.com");
-  const endpointType = /\/(?:i|identify)$/.test(pathLower) ? "identify"
+  const endpointType = /\/(?:b|batch)$/.test(pathLower) ? null
+    : /\/(?:i|identify)$/.test(pathLower) ? "identify"
     : /\/(?:p|page)$/.test(pathLower) ? "page" : "track";
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    if (!isSegmentHost) return null;
-    return {
-      platform: "Twilio Segment",
-      product: "Segment CDP",
-      format: "segment",
-      endpointHost: host,
-      firstPartyEndpoint,
-      serverSideTagging: false,
-      events: [endpointType],
-      scrollDepths: [],
-      consentModeSignals: [],
-      identifierCategories: [],
-      complete: false
-    };
-  }
-  const rec = parsed as Record<string, unknown>;
-  // Require the Segment payload shape on other hosts.
-  if (!isSegmentHost && typeof rec.writeKey !== "string" && !Array.isArray(rec.batch) && typeof rec.anonymousId !== "string") {
-    return null;
+  const batch = isRecord(parsed) && Array.isArray(parsed.batch) ? parsed.batch : null;
+  if (batch?.length === 0) return null;
+  if (!isSegmentHost && !batch) {
+    if (!isRecord(parsed) || !(populatedString(parsed.writeKey) || populatedString(parsed.anonymousId))) return null;
   }
   const events: string[] = [];
   const ids = new Set<IdentifierCategoryV3>();
-  const inspect = (msg: Record<string, unknown>) => {
-    const type = typeof msg.type === "string" ? msg.type : endpointType;
-    events.push(["page", "identify", "track", "screen", "group", "alias"].includes(type) ? type : CUSTOM_EVENT_LABEL);
+  let complete = true;
+  for (const msg of batch ?? [parsed]) {
+    // A batch does not imply a track call. Each message supplies its own type.
+    if (!isRecord(msg) || !Object.keys(msg).length) {
+      complete = false;
+      continue;
+    }
+    const type = batch ? msg.type : endpointType && (msg.type ?? endpointType);
+    if (typeof type !== "string" || !["page", "identify", "track", "screen", "group", "alias"].includes(type)) {
+      complete = false;
+      // At a known endpoint the contact fields are still observable even
+      // when a label is missing. Unmatched proxy records lack that evidence.
+      if (!isSegmentHost) continue;
+    } else {
+      events.push(type);
+    }
     if (typeof msg.userId === "string" && msg.userId.trim()) ids.add("external_id");
     extractIdentifiersFromObject(msg.traits, ids, type === "identify" ? SEGMENT_IDENTIFY_KEYS : IDENTIFIER_KEY_MAP);
     if (type === "identify" && isRecord(msg.traits) && isRecord(msg.traits.address) && populatedString(msg.traits.address.street)) {
       ids.add("address");
     }
-  };
-  if (Array.isArray(rec.batch)) {
-    for (const item of rec.batch) {
-      if (item && typeof item === "object" && !Array.isArray(item)) inspect(item as Record<string, unknown>);
-    }
-  } else {
-    inspect(rec);
   }
+  if (!isSegmentHost && !events.length) return null;
   return {
     platform: "Twilio Segment",
     product: firstPartyEndpoint ? "Segment request pattern" : "Segment CDP",
@@ -929,53 +919,43 @@ function decodeSegment(
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete: true
+    complete
   };
 }
 
 function decodeAmplitude(
   host: string,
   postData: string | null | undefined,
-  firstPartyEndpoint: boolean
+  firstPartyEndpoint: boolean,
+  rootPath: boolean
 ): DecodedBeacon | null {
   const parsed = safeParseJson(postData);
-  const isAmpHost = hostMatches(host, "amplitude.com");
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return isAmpHost
-      ? {
-          platform: "Amplitude",
-          product: "Amplitude Analytics",
-          format: "amplitude",
-          endpointHost: host,
-          firstPartyEndpoint,
-          serverSideTagging: false,
-          events: [CUSTOM_EVENT_LABEL],
-          scrollDepths: [],
-          consentModeSignals: [],
-          identifierCategories: [],
-          complete: false
-        }
-      : null;
-  }
-  const rec = parsed as Record<string, unknown>;
-  if (!isAmpHost && !Array.isArray(rec.events)) return null;
+  const list = isRecord(parsed) && Array.isArray(parsed.events) ? parsed.events : null;
+  if (list?.length === 0) return null;
+  const knownEndpoint = !rootPath && hostMatches(host, "amplitude.com");
   const events: string[] = [];
   const ids = new Set<IdentifierCategoryV3>();
-  const list = Array.isArray(rec.events) ? rec.events : [];
-  for (const item of list) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const ev = item as Record<string, unknown>;
-    const evType = typeof ev.event_type === "string" ? ev.event_type : "";
+  let complete = list !== null;
+  for (const ev of list ?? []) {
+    if (!isRecord(ev) || !populatedString(ev.event_type)) {
+      complete = false;
+      if (knownEndpoint && isRecord(ev)) extractIdentifiersFromObject(ev.user_properties, ids);
+      continue;
+    }
+    const evType = ev.event_type;
     if (evType === "[Amplitude] Page Viewed" || evType === "page_view") events.push("page_view");
     else if (evType === "$identify") events.push("identify");
     else if (evType === "session_start" || evType === "session_end") events.push(evType);
-    else if (evType) events.push(CUSTOM_EVENT_LABEL);
+    else events.push(CUSTOM_EVENT_LABEL);
     extractIdentifiersFromObject(ev.user_properties, ids);
     if (evType === "$identify" && isRecord(ev.user_properties)) {
       extractIdentifiersFromObject(ev.user_properties.$set, ids, PROFILE_KEYS);
       extractIdentifiersFromObject(ev.user_properties.$setOnce, ids, PROFILE_KEYS);
     }
   }
+  // An unreadable body at a known API endpoint leaves coverage partial.
+  // An unrelated host or the homepage needs a recognizable event.
+  if (!events.length && !knownEndpoint) return null;
   return {
     platform: "Amplitude",
     product: firstPartyEndpoint ? "Amplitude request pattern" : "Amplitude Analytics",
@@ -983,11 +963,11 @@ function decodeAmplitude(
     endpointHost: host,
     firstPartyEndpoint,
     serverSideTagging: false,
-    events: events.length > 0 ? events : [CUSTOM_EVENT_LABEL],
+    events,
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete: true
+    complete
   };
 }
 
@@ -997,7 +977,7 @@ function decodeMixpanel(
   parsed: URL,
   postData: string | null | undefined,
   firstPartyEndpoint: boolean
-): DecodedBeacon {
+): DecodedBeacon | null {
   const events: string[] = [];
   const ids = new Set<IdentifierCategoryV3>();
   let rawData = parsed.searchParams.get("data") ?? null;
@@ -1013,19 +993,26 @@ function decodeMixpanel(
       json = safeParseJson(decoded);
     } catch {}
   }
-  const items = Array.isArray(json) ? json : json && typeof json === "object" ? [json] : [];
+  if (Array.isArray(json) && !json.length) return null;
+  const items = Array.isArray(json) ? json : [json];
   const profileUpdate = matchesEndpoint(pathLower, "/engage");
-  for (const item of items) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const rec = item as Record<string, unknown>;
-    const name = typeof rec.event === "string" ? rec.event : "";
-    if (name === "$mp_web_page_view" || name === "Page View") events.push("page_view");
-    else if (name) events.push(CUSTOM_EVENT_LABEL);
+  let complete = true;
+  for (const rec of items) {
+    if (!isRecord(rec)) {
+      complete = false;
+      continue;
+    }
+    if (profileUpdate) {
+      if (["$set", "$set_once", "$add", "$append", "$union", "$remove", "$unset", "$delete"].some(k => Object.hasOwn(rec, k))) {
+        events.push("identify");
+      } else complete = false;
+    } else if (!populatedString(rec.event)) complete = false;
+    else if (rec.event === "$mp_web_page_view" || rec.event === "Page View") events.push("page_view");
+    else events.push(CUSTOM_EVENT_LABEL);
     extractIdentifiersFromObject(rec.properties, ids);
     extractIdentifiersFromObject(rec.$set, ids, profileUpdate ? MIXPANEL_SET_KEYS : IDENTIFIER_KEY_MAP);
     if (profileUpdate) extractIdentifiersFromObject(rec.$set_once, ids, MIXPANEL_PROFILE_KEYS);
   }
-  if (events.length === 0) events.push(pathLower.startsWith("/engage") ? "identify" : CUSTOM_EVENT_LABEL);
   return {
     platform: "Mixpanel",
     product: "Mixpanel Analytics",
@@ -1037,45 +1024,49 @@ function decodeMixpanel(
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete: json !== null
+    complete
   };
 }
 
 function decodePostHog(
   host: string,
-  pathLower: string,
+  replay: boolean,
   postData: string | null | undefined,
-  firstPartyEndpoint: boolean
-): DecodedBeacon {
+  firstPartyEndpoint: boolean,
+  isPostHogHost: boolean
+): DecodedBeacon | null {
   const events: string[] = [];
   const ids = new Set<IdentifierCategoryV3>();
   const json = safeParseJson(postData);
-  const eventEndpoint = ["/e", "/capture", "/batch"].some(path => matchesEndpoint(pathLower, path));
-  const items = Array.isArray(json)
-    ? json
-    : json && typeof json === "object" && Array.isArray((json as Record<string, unknown>).batch)
-      ? ((json as Record<string, unknown>).batch as unknown[])
-      : json && typeof json === "object"
-        ? [json]
-        : [];
-  for (const item of items) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const rec = item as Record<string, unknown>;
-    const name = typeof rec.event === "string" ? rec.event : "";
-    if (name === "$pageview") events.push("page_view");
+  const items = Array.isArray(json) ? json : isRecord(json) && Array.isArray(json.batch) ? json.batch : [json];
+  if (!items.length) return null;
+  const hasProxyKey = (item: unknown) => isRecord(item) && typeof item.api_key === "string" && /^phc_.+/i.test(item.api_key);
+  const envelopeKey = hasProxyKey(json);
+  let complete = true;
+  for (const rec of items) {
+    if (!isRecord(rec)) {
+      complete = false;
+      continue;
+    }
+    const name = rec.event;
+    if (!isPostHogHost && (!populatedString(name) || !(envelopeKey || hasProxyKey(rec)))) {
+      complete = false;
+      continue;
+    }
+    if (!populatedString(name)) complete = false;
+    else if (name === "$pageview") events.push("page_view");
     else if (name === "$autocapture") events.push("autocapture");
     else if (name === "$pageleave") events.push("page_leave");
     else if (name === "$identify") events.push("identify");
     else if (name === "$snapshot") events.push("session_replay");
-    else if (name) events.push(CUSTOM_EVENT_LABEL);
+    else events.push(CUSTOM_EVENT_LABEL);
     extractIdentifiersFromObject(rec.properties, ids);
-    if (eventEndpoint && rec.properties && typeof rec.properties === "object" && !Array.isArray(rec.properties)) {
-      const properties = rec.properties as Record<string, unknown>;
-      extractIdentifiersFromObject(properties.$set, ids, PROFILE_KEYS);
-      extractIdentifiersFromObject(properties.$set_once, ids, PROFILE_KEYS);
+    if (!replay && isRecord(rec.properties)) {
+      extractIdentifiersFromObject(rec.properties.$set, ids, PROFILE_KEYS);
+      extractIdentifiersFromObject(rec.properties.$set_once, ids, PROFILE_KEYS);
     }
   }
-  if (events.length === 0) events.push(pathLower.startsWith("/s/") ? "session_replay" : "capture");
+  if (!isPostHogHost && !events.length) return null;
   return {
     platform: "PostHog",
     product: firstPartyEndpoint ? "PostHog request pattern" : "PostHog Product Analytics",
@@ -1087,7 +1078,7 @@ function decodePostHog(
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete: json !== null
+    complete
   };
 }
 

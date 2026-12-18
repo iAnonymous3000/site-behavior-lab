@@ -32,8 +32,8 @@ export async function generateMetadata(context: {
   const { domain } = await context.params;
   const normalized = safeDecodeDomain(domain);
   if (!normalized) return { title: "Site not found", alternates: { canonical: null }, robots: { index: false, follow: false } };
-  const title = `${normalized}: Scan History and Temporal Diff`;
-  const description = `Historical multi-arm privacy scans and side-by-side regression diffs for ${normalized}.`;
+  const title = `Public scan history for ${normalized}`;
+  const description = `Browse public scans of ${normalized} and compare compatible visits when available.`;
   // Served only by the scan host and noindex, as the report page is; the
   // social unfurl names this page's own address, not the home page's.
   const pageUrl = `${siteBaseUrl()}/v3/sites/${normalized}`;

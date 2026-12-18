@@ -438,7 +438,7 @@ export function ReportViewV3({
                 })}
                 className={styles.btn}
               >
-                Compare past scans
+                View public scan history
               </a>
             )}
             {localOnly ? (

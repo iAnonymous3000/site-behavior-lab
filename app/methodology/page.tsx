@@ -399,6 +399,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             From <code>sbl-v3.15.0</code>, the scanner distinguishes Google Ads script downloads
             from conversion requests. It checks Adobe Edge collection messages and excludes
             the browser&apos;s permission checks from Adobe event counts.
+            From <code>sbl-v3.18.0</code>, these checks stay in the request log and are excluded
+            from all analytics counts. The scanner checks collection paths more closely and
+            ignores empty Amplitude, Segment, Mixpanel and PostHog batches.
           </li>
           <li>
             <strong>CNAME cloaking.</strong> The scanner checks first-party subdomains, including those

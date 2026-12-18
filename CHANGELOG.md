@@ -69,6 +69,12 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.18.0` excludes browser permission checks from analytics
+  counts while retaining network and typing evidence. It rejects lookalike
+  paths and empty batches. Unreadable messages at recognized endpoints
+  keep coverage partial. Saved reports retain their original results.
+- Reports link to public scan history and explain when comparison is
+  available. The directory identifies which network logs enter the median.
 - Scanner `sbl-v3.17.0` keeps queued requests visible when service worker
   interception can be ruled out. Delivery remains unconfirmed without
   separate evidence. An uncertain redirect destination no longer hides

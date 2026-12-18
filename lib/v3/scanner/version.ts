@@ -1,2 +1,2 @@
-// A queued request can now be ruled out as a possible service worker interception.
-export const SCANNER_V3_VERSION = "sbl-v3.17.0";
+// Analytics decoding excludes preflights, unrelated paths and empty batches.
+export const SCANNER_V3_VERSION = "sbl-v3.18.0";

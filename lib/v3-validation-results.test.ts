@@ -58,10 +58,14 @@ test("the public validation section distinguishes decoder cases, eligible baseli
   // retrieval alone cannot support a comparison with the network log.
   const event = controls.find(row => row.expectedLabel)!;
   event.labels = ["wrong-event"];
+  const network = sample.coverage.find(row => row.family === "network")!;
+  network.reported.complete = 7;
+  network.coveredBaselines = 5;
   const policy = sample.coverage.find(row => row.family === "policy")!;
   policy.reported.complete = 3;
   policy.coveredBaselines = 2;
   const changed = render();
   assert.ok(changed.includes(`${controls.length - 1} of ${controls.length} examples`));
+  assert.ok(changed.includes("recorded 7 complete network logs. Only 5 visits"));
   assert.ok(changed.includes("read 3 policies. Only 2 visits"));
 });

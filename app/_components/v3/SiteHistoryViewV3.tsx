@@ -50,6 +50,7 @@ export function SiteHistoryViewV3({
 }) {
   const [loadedHistory, setLoadedHistory] = useState<IndexedReportRowV3[]>(history);
   const totalCount = Math.max(history.length, totalHistoryCount ?? history.length);
+  const hasPair = loadedHistory.length >= 2;
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [currentId, setCurrentId] = useState(history[0]?.reportId ?? "");
@@ -145,14 +146,17 @@ export function SiteHistoryViewV3({
   return (
     <>
       <section className={styles.panel}>
-        <h1 className={styles.title}>{domain}: Scan History and Temporal Diff</h1>
+        <h1 className={styles.title}>Public scan history for {domain}</h1>
         <p className={styles.subtitle}>
           {totalCount} archived v3 snapshot{totalCount === 1 ? "" : "s"}
-          {loadedHistory.length < totalCount ? ` (showing ${loadedHistory.length})` : ""}. Select any two scans below to
-          inspect metric deltas, added/removed trackers, and automated privacy regression alerts.
+          {loadedHistory.length < totalCount ? ` (showing ${loadedHistory.length})` : ""}.{" "}
+          {hasPair
+            ? "Choose two different scans to see which results can be compared."
+            : "A comparison needs two public scans."}{" "}
+          Unlisted scans do not appear here.
         </p>
 
-        {loadedHistory.length >= 2 && (
+        {hasPair && (
           <div className={styles.formGrid} style={{ marginTop: 14 }}>
             <label className={styles.fieldLabel}>
               Baseline (Previous Scan)
@@ -339,7 +343,7 @@ export function SiteHistoryViewV3({
         </section>
       )}
 
-      <section className={styles.panel}>
+      {totalCount > 0 && <section className={styles.panel}>
         <h2 className={styles.sectionTitle}>All Snapshots</h2>
         <div className={styles.tableWrap}>
           <table className={styles.table}>
@@ -392,7 +396,7 @@ export function SiteHistoryViewV3({
             </button>
           </div>
         )}
-      </section>
+      </section>}
     </>
   );
 }

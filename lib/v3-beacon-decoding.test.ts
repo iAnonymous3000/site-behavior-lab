@@ -151,6 +151,86 @@ function contactChanges(before: ReturnType<typeof visit>, after: ReturnType<type
   return diff.regressions.map(r => r.kind);
 }
 
+test("preflights cannot add contact fields, events or uncertainty to an observed request", () => {
+  for (const url of [
+    "https://api.segment.io/v1/identify", "https://c.clarity.ms/collect",
+    "https://www.facebook.com/tr/?id=123&ev=Purchase&ud[em]=fixture",
+    "https://shop.example/b/ss/rsid/1/JS-2.22.0/s1?email=fixture",
+    "https://www.google-analytics.com/g/collect?v=2&en=purchase&gcs=G111"
+  ]) {
+    const preflight = { ...mixpanel, url, method: "options" };
+    assert.deepEqual(summarizeBeaconEventsV3([preflight]), [], url);
+  }
+  const request = { ...mixpanel, url: "https://api.segment.io/v1/identify", postData: '{"anonymousId":"a"}' };
+  const rows = summarizeBeaconEventsV3([{ ...request, method: "OPTIONS", postData: null }, request]);
+  assert.deepEqual(rows, summarizeBeaconEventsV3([request]));
+  assert.equal(rows[0].requests, 1);
+  assert.equal(coverage(rows).beacons.status, "complete");
+});
+
+test("unrelated routes and invalid proxy messages cannot supply events or contact fields", () => {
+  for (const [url, body] of [
+    ["https://shop.example/assets/b/ss/logo.svg?email=fixture", null],
+    ["https://shop.example/b/ss/guide/1.css", null],
+    ["https://shop.example/2/httpapi", { events: [null, { event_type: " ", user_properties: { email } }] }],
+    ["https://shop.example/v1/batch", { batch: [{ traits: { email } }] }],
+    ["https://shop.example/capture", { api_key: "phc_fixture", batch: [] }],
+    ["https://shop.example/capture", { event: "$identify", properties: { email, api_key: "phc_fixture" } }]
+  ] as const) {
+    const input = { ...mixpanel, url, thirdParty: false, postData: body && JSON.stringify(body) };
+    assert.deepEqual(summarizeBeaconEventsV3([input]), [], url);
+  }
+});
+
+test("empty batches, unreadable bodies and partially readable batches have distinct outcomes", () => {
+  for (const [url, wrap, first, second, expected] of [
+    ["https://api2.amplitude.com/2/httpapi", "events", { event_type: "page_view" }, { user_properties: { email } }, "page_view"],
+    ["https://api.segment.io/v1/batch", "batch", { type: "page" }, { traits: { email } }, "page"],
+    [mixpanel.url, "", { event: "Page View" }, { properties: { email } }, "page_view"],
+    ["https://us.i.posthog.com/batch/", "batch", { event: "$pageview" }, { properties: { email } }, "page_view"]
+  ] as const) {
+    const body = (items: unknown[]) => JSON.stringify(wrap ? { [wrap]: items } : items);
+    const decode = (postData: string) => summarizeBeaconEventsV3([{ ...mixpanel, url, postData }]);
+    assert.deepEqual(decode(body([])), [], url);
+    const truncated = decode('{"events":');
+    assert.deepEqual(truncated[0].events, []);
+    assert.equal(truncated[0].complete, false);
+    const partial = decode(body([first, second]));
+    assert.deepEqual(partial[0].events, [expected]);
+    assert.deepEqual(partial[0].identifierCategories, ["email"]);
+    assert.equal(partial[0].complete, false);
+    assert.equal(JSON.stringify(partial).includes(email), false);
+    for (const [rows, kind] of [[truncated, "insufficient-evidence"], [partial, "policy-violation"]] as const) {
+      const report = visit(rows, coverage(rows).beacons, url);
+      assert.deepEqual(validateReportEvidenceV3(report), []);
+      assert.equal(evaluatePolicyGatesV3(report, null, ["beacon-pii"]).decisions[0].kind, kind);
+    }
+  }
+});
+
+test("unmatched proxy items cannot supply contact data to valid siblings", () => {
+  for (const [path, body] of [
+    ["/2/httpapi", { events: [{ event_type: "page_view" }, { user_properties: { email } }] }],
+    ["/v1/batch", { batch: [{ type: "page", anonymousId: "a" }, { traits: { email } }] }],
+    ["/capture/", [{ api_key: "phc_fixture", event: "$pageview" }, { event: "$identify", properties: { email } }]]
+  ] as const) {
+    const [row] = summarizeBeaconEventsV3([{
+      ...mixpanel, url: "https://shop.example" + path, thirdParty: false, postData: JSON.stringify(body)
+    }]);
+    assert.deepEqual(row.identifierCategories, []);
+    assert.equal(row.complete, false);
+    assert.equal(row.events.length, 1);
+  }
+});
+
+test("Pinterest contact evidence requires a populated value among all matching keys", () => {
+  const get = (query: string) => summarizeBeaconEventsV3([{
+    ...mixpanel, method: "GET", url: "https://ct.pinterest.com/v3/?event=checkout&" + query
+  }])[0].identifierCategories;
+  assert.deepEqual(get("pd[em]=%20"), []);
+  assert.deepEqual(get("pd[em]=&pd[em]=fixture"), ["email"]);
+});
+
 const meta: BeaconInputV3 = {
   url: "https://www.facebook.com/tr/", method: "POST", phase: "passive-load",
   thirdParty: true, contentType: "multipart/form-data; boundary=fixture"

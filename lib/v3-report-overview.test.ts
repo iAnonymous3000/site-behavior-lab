@@ -92,16 +92,17 @@ test("visit overview follows the selected conditions and presents the leading fi
   view.unmount();
 });
 
-test("a local report offers history only if the host serves it", () => {
+test("report links open public history by domain only, when the host serves it", () => {
   const report = makeSyntheticReportV3();
-  for (const base of ["", "https://scan.example"]) {
-    const view = mountWithHooksV3(component, "ReportViewV3", { report, localOnly: true }, {
-      "@/app/client-runtime": { STATIC_EXPORT: true, STATIC_BASE_PATH: "/lab", LIVE_SCAN_API_BASE: base }
+  for (const [localOnly, base] of [[true, ""], [true, "https://scan.example"], [false, ""]] as const) {
+    const view = mountWithHooksV3(component, "ReportViewV3", { report, localOnly }, {
+      "@/app/client-runtime": { STATIC_EXPORT: localOnly, STATIC_BASE_PATH: "/lab", LIVE_SCAN_API_BASE: base }
     });
     const html = view.render();
-    assert.equal(html.includes("Compare past scans"), Boolean(base));
-    assert.equal(html.includes(`href="${base}/v3/sites/${report.canonicalDomain}"`), Boolean(base));
-    assert.ok(html.includes("Print / Save PDF"));
+    assert.doesNotMatch(html, /Compare past scans/);
+    assert.equal(html.includes("View public scan history"), !localOnly || Boolean(base));
+    assert.equal(html.includes(`href="${base}/v3/sites/${report.canonicalDomain}"`), !localOnly || Boolean(base));
+    if (localOnly) assert.ok(html.includes("Print / Save PDF"));
     view.unmount();
   }
 });
