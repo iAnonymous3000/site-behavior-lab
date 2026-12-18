@@ -1,4 +1,6 @@
-.review {
+/* Both forms live in the site shell. Match its three-class reset before
+   applying these local rules, including when the home form is expanded. */
+:global(.da.da.da) .review {
   min-width: 0;
   margin: 20px 0 8px;
   padding: 18px 0 0;
@@ -8,34 +10,34 @@
   overflow-wrap: anywhere;
 }
 
-.review h2 {
+:global(.da.da.da) .review h2 {
   margin: 0;
   font: 600 var(--a-t-h3) / 1.3 var(--a-sans);
   scroll-margin-top: 1.5rem;
 }
 
-.review p, .review ul {
+:global(.da.da.da) .review :is(p, ul) {
   max-width: 72ch;
   margin: 10px 0;
 }
 
-.review ul {
+:global(.da.da.da) .review ul {
   padding-inline-start: 1.25rem;
 }
 
-.target {
+:global(.da.da.da) .target {
   font: 500 var(--a-t-small) / 1.5 var(--a-mono);
   unicode-bidi: isolate;
 }
 
-.actions {
+:global(.da.da.da) .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
   margin: 16px 0;
 }
 
-.confirm, .back {
+:global(.da.da.da) .actions button {
   min-height: 44px;
   padding: 9px 16px;
   border: 1px solid var(--a-carbon);
@@ -44,28 +46,36 @@
   cursor: pointer;
 }
 
-.confirm {
+:global(.da.da.da) .actions .confirm {
   color: var(--a-paper);
-  background: var(--a-carbon);
+  border-color: var(--a-prussian);
+  background: var(--a-prussian);
 }
 
-.back {
+:global(.da.da.da) .actions .back {
   color: inherit;
   background: transparent;
 }
 
-.confirm:disabled {
+:global(.da.da.da) .actions .confirm:disabled {
   cursor: not-allowed;
   background: var(--a-rule);
   border-color: transparent;
   color: var(--a-carbon);
 }
 
-.actions button:focus-visible {
+:global(.da.da.da) .actions button:focus-visible {
   outline: 3px solid var(--a-focus);
   outline-offset: 3px;
 }
 
-.actions button:enabled:hover {
+:global(.da.da.da) .actions button:enabled:hover {
   text-decoration: underline;
+}
+
+@media (max-width: 28rem) {
+  :global(.da.da.da) .actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

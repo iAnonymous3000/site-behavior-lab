@@ -57,7 +57,7 @@ test("the homepage renders the disclosure on the server, under the URL field", (
     'className="run-mode-row"',
     'className="options-disclosure"',
     'className="scan-examples"',
-    "{disclosure}"
+    "{(!review || loading) && disclosure}"
   ].map((marker) => controls.indexOf(marker));
   assert.ok(order.every((at, index) => at >= 0 && (index === 0 || at > order[index - 1])),
     "the field, share notice and run controls precede advanced settings, examples and visit details");

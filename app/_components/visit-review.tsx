@@ -39,7 +39,7 @@ export function VisitReview({
       <h2 id="visit-heading" ref={heading} tabIndex={-1}>Review your visit</h2>
       <p className={styles.target} dir="ltr">{plan.url}</p>
       {removed && <p>The query and fragment were removed before sending this address.</p>}
-      <p><strong>{count === 1 ? "One visit" : `${count} isolated visits`}</strong> in Chromium using a {plan.device} profile.
+      <p><strong>{count === 1 ? "One visit" : `${count} isolated visits`}</strong> in headless Chromium using a {plan.device} profile.
         {" "}{profiles[plan.region]}. These settings do not guarantee the location of the scanner.</p>
       <ul>
         <li>Lead visit with Global Privacy Control {gpc}. The scanner may also open a linked privacy policy.</li>
@@ -49,7 +49,8 @@ export function VisitReview({
             : `Separate visit with simulated Brave Shields (${axis === "shields-aggressive" ? "aggressive" : "standard"}) and Global Privacy Control ${gpc}.`}</li>
         ))}
       </ul>
-      <p>The scanner scrolls and observes consent controls without clicking them.
+      <p>The scanner records requests, cookie names, storage keys and script signals.
+        It scrolls and observes consent controls without clicking them.
         {" "}{plan.activeInputProbe
           ? "It types synthetic values in eligible fields. A page can send those values or act on them immediately."
           : "Typing is off. This visit cannot test whether a form sends text before submission."}</p>

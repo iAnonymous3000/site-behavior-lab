@@ -2668,6 +2668,7 @@ async function assertChallengeBeforeConfirmation(context, baseUrl) {
     await page.locator("#url").fill("unlisted.example");
     await page.locator("#url").press("Enter");
     await page.locator("#visit-heading:focus").waitFor({ timeout: 10_000 });
+    if (await page.locator(".scan-disclosure").count()) fail("the general disclosure repeats the visit plan");
     const check = page.locator("#scan-check-note");
     if (await page.locator(".turnstile-row").count()) {
       await expectText(check, "Complete the browser check above to enable scanning.");
@@ -2677,9 +2678,15 @@ async function assertChallengeBeforeConfirmation(context, baseUrl) {
     } else {
       await expectText(page.locator(".scan-panel [role=alert]"), "The required browser check is unavailable on this page.");
     }
+    for (const viewport of scanPhoneViewports) {
+      await page.setViewportSize(viewport);
+      await assertVisitActions(page.getByRole("region", { name: "Review your visit" }));
+      await assertNoHorizontalOverflow(page, "visit review at " + viewport.width + "px");
+    }
     if (await page.getByRole("button", { name: "Start 1 visit", exact: true }).isEnabled()) fail("browser check not enforced");
     await page.getByRole("button", { name: "Back to address" }).click();
     await page.locator("#url:focus").waitFor({ timeout: 10_000 });
+    await page.locator(".scan-disclosure").waitFor({ state: "visible", timeout: 5_000 });
     await page.locator("#url").fill("");
     const theme = page.getByRole("button", { name: /Switch (?:to (?:light|dark) )?colour theme/ });
     for (let step = 0; step < 10; step++) {
@@ -3251,6 +3258,7 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
       }
       const start = panel.getByRole("button", { name: count === 1 ? "Start 1 visit" : "Start 2 visits", exact: true });
       await start.waitFor({ state: "visible", timeout: 10_000 });
+      await assertVisitActions(panel);
       return start;
     };
     await page.locator("#url").fill("https://example.com/?token=smoke-secret#frag");
@@ -3667,6 +3675,7 @@ async function assertMountedCorpusExplorerRaceFlow(browser, baseUrl) {
     // 2. Start a scan while Filter A is active (`POST /api/v3/scan` stays held open).
     await page.getByLabel("Website URL").fill("https://scanned-race.example/");
     await page.getByRole("button", { name: "Plan visit", exact: true }).click();
+    await assertVisitActions(page.getByRole("region", { name: "Review your visit" }));
     await page.getByRole("button", { name: "Start 3 visits", exact: true }).click();
     await scanStarted;
 
@@ -3817,6 +3826,18 @@ async function waitForEvidenceState(page, expected, message) {
   } catch {
     fail(message);
   }
+}
+
+async function assertVisitActions(review) {
+  const buttons = review.getByRole("button", { name: /^(Start [1-3] visits?|Back to address)$/ });
+  if (await buttons.count() !== 2) fail("the visit review must have a start and a back action");
+  await expectText(review, "records requests, cookie names, storage keys and script signals");
+  await assertMinimumTargetSize(buttons, 44, "visit review");
+  const separation = await buttons.evaluateAll(elements => {
+    const [a, b] = elements.map(button => button.getBoundingClientRect());
+    return Math.max(b.left - a.right, a.left - b.right, b.top - a.bottom);
+  });
+  if (separation < 8) fail("start and back actions need separate targets");
 }
 
 async function assertMinimumTargetSize(locator, minimumCssPixels, label) {

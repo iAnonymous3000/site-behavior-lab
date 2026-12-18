@@ -558,7 +558,7 @@ export function ScanControls({
         )}
       </div>
 
-      {disclosure}
+      {(!review || loading) && disclosure}
     </form>
   );
 }
