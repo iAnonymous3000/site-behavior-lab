@@ -11,6 +11,15 @@ export function typingEvidenceV3(arm: ScanArmV3) {
   return { exercised, covered, discovery, visitGaps, observed: leaks.length || (covered ? 0 : null) };
 }
 
+/** Only for a visit with fields exercised, no observed sends and incomplete coverage. */
+export function incompleteTypingNoticeV3(arm: ScanArmV3): string {
+  const { fieldsTyped } = arm.keystrokes;
+  const { status, reason } = arm.probes.keystrokes;
+  const state = status === "complete" ? "incomplete" : status;
+  const detail = reason ? ` (${formatProbeReasonV3(reason)})` : "";
+  return `The typing test was ${state}${detail}. The scanner tested ${fieldsTyped} ${fieldsTyped === 1 ? "field" : "fields"}. The transmission count is unknown.`;
+}
+
 /** Explain discovery separately from what was observed in the fields that were reached. */
 export function typingScopeV3(arm: ScanArmV3): string {
   const { discovery, exercised, visitGaps } = typingEvidenceV3(arm);

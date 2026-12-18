@@ -3192,6 +3192,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   const partialNetworkFixture = fixtureAt("20261126-f1000000000000000000000000000004", "sbl-v3.5.0");
   partialNetworkFixture.leadArm.probes.network = { status: "partial", reason: "worker-requests-unobserved" };
   const partialNetworkHtml = renderReportV3PrintHtml(partialNetworkFixture);
+  assertPageMatchV3(partialNetworkHtml, /The transmission count is unknown\./);
+  assertPageNoMatchV3(partialNetworkHtml, /no pre-submission transmission observed/);
   const unconfirmedFixture = fixtureAt("20261126-f1000000000000000000000000000006", "sbl-v3.14.0");
   unconfirmedFixture.leadArm.network[1].status = null;
   const unconfirmedHtml = renderReportV3PrintHtml(unconfirmedFixture);
@@ -3234,6 +3236,7 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // v12 qualifies totals when a recorded request lacks evidence of delivery.
   // v13 distinguishes a failed field readback from an untested form.
   // v14 identifies discovery bounds, exclusions and recipient scope.
+  // v15 states that an incomplete test has an unknown transmission count.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
@@ -3247,7 +3250,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v11: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60",
     v12: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60",
     v13: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60",
-    v14: "f5cce429960851f423ac81d65e802ef202153500467db7891cd54459f579856a"
+    v14: "f5cce429960851f423ac81d65e802ef202153500467db7891cd54459f579856a",
+    v15: "f5cce429960851f423ac81d65e802ef202153500467db7891cd54459f579856a"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
@@ -3260,7 +3264,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v11: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
     v12: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
     v13: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
-    v14: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33"
+    v14: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
+    v15: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
@@ -3271,18 +3276,21 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v11: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
     v12: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
     v13: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
-    v14: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93"
+    v14: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
+    v15: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93"
   };
   const PINNED_PARTIAL_NETWORK_PDF_HTML_BY_VERSION: Record<string, string> = {
     v11: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
     v12: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
     v13: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
-    v14: "df5fe98179b2f6c5583425bb2ae314c7b222ad85585dd8616c0ecc7289b976a7"
+    v14: "df5fe98179b2f6c5583425bb2ae314c7b222ad85585dd8616c0ecc7289b976a7",
+    v15: "1a7d60fba860afe75816f63672433b29fb218e20c4e5738d505e7baf4ad90e4f"
   };
   const PINNED_UNCONFIRMED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v12: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e",
     v13: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e",
-    v14: "4d260d68717bfd804f0cb30f12856b64e8109bf62d7047706054fc0690052f4f"
+    v14: "4d260d68717bfd804f0cb30f12856b64e8109bf62d7047706054fc0690052f4f",
+    v15: "4d260d68717bfd804f0cb30f12856b64e8109bf62d7047706054fc0690052f4f"
   };
   const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd",
@@ -3291,7 +3299,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v11: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe",
     v12: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe",
     v13: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe",
-    v14: "3199789949d2ab2d6df81cea42d1597638ba2513510d9919c0ae9b1cf4f20828"
+    v14: "3199789949d2ab2d6df81cea42d1597638ba2513510d9919c0ae9b1cf4f20828",
+    v15: "3199789949d2ab2d6df81cea42d1597638ba2513510d9919c0ae9b1cf4f20828"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.
@@ -4583,7 +4592,10 @@ test("diff Markdown rows and SiteHistoryViewV3 delta cards print Not comparable 
   assert.equal(diffMarkdownCellV3(cookiesOnlyMd, "Cookies"), "Not comparable");
   const cookiesOnlyHistory = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
     domain: prev.canonicalDomain,
-    history: [makeIndexedRowV3({ reportId: cookiesOnlyCurr.reportId }), makeIndexedRowV3({ reportId: prev.reportId })],
+    history: [
+      makeIndexedRowV3({ reportId: cookiesOnlyCurr.reportId, scannedAt: cookiesOnlyCurr.scannedAt }),
+      makeIndexedRowV3({ reportId: prev.reportId, scannedAt: prev.scannedAt })
+    ],
     initialDiff: cookiesOnlyDiff
   });
   assert.equal(kpiValueForLabelV3(cookiesOnlyHistory, "Change in third-party domains"), "no change");
@@ -5669,6 +5681,23 @@ test("L17b: isPreV31ScannerVersionV3 over released, older, newer, empty, missing
   assert.equal(isPreV31ScannerVersionV3(missing.provenance.scannerVersion), true, "a report with no scannerVersion field");
 });
 
+test("history suppresses the cards if either visit ID matches a different capture time", () => {
+  const previous = makeSyntheticReportV3({ reportId: "20261201-af000000000000000000000000000003", scannedAt: "2026-12-01T01:00:00.000Z" });
+  const current = makeSyntheticReportV3({ reportId: "20261201-af000000000000000000000000000004", scannedAt: "2026-12-01T02:00:00.000Z" });
+  const initialDiff = diffScanReportsV3(previous, current);
+  for (const stale of [current, previous]) {
+    const history = [current, previous].map(report => makeIndexedRowV3({
+      reportId: report.reportId,
+      scannedAt: report === stale ? "2026-12-01T01:30:00.000Z" : report.scannedAt
+    }));
+    const html = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
+      domain: current.canonicalDomain, history, initialDiff
+    });
+    assertPageMatchV3(html, /does not match the selected snapshots/);
+    assert.equal(kpiValueForLabelV3(html, "Change in third-party domains"), null);
+  }
+});
+
 test("L17d: a diff with no cookies family reads Not comparable for cookies in Markdown and the history card", () => {
   const prev = makeSyntheticReportV3({ reportId: "20261201-af000000000000000000000000000001", scannedAt: "2026-12-01T01:00:00.000Z" });
   const curr = makeSyntheticReportV3({ reportId: "20261201-af000000000000000000000000000002", scannedAt: "2026-12-01T02:00:00.000Z" });
@@ -5679,7 +5708,10 @@ test("L17d: a diff with no cookies family reads Not comparable for cookies in Ma
   assert.equal(diffMarkdownCellV3(formatDiffMarkdownV3(diff), "Cookies"), "Not comparable");
   const historyHtml = renderTsxComponent("app/_components/v3/SiteHistoryViewV3.tsx", "SiteHistoryViewV3", {
     domain: prev.canonicalDomain,
-    history: [makeIndexedRowV3({ reportId: curr.reportId }), makeIndexedRowV3({ reportId: prev.reportId })],
+    history: [
+      makeIndexedRowV3({ reportId: curr.reportId, scannedAt: curr.scannedAt }),
+      makeIndexedRowV3({ reportId: prev.reportId, scannedAt: prev.scannedAt })
+    ],
     initialDiff: diff
   });
   assert.equal(kpiValueForLabelV3(historyHtml, "Change in cookies"), "Not comparable");

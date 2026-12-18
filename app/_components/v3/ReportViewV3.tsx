@@ -1,6 +1,6 @@
 "use client";
 
-import { typingEvidenceV3, typingScopeV3 } from "@/lib/v3/typing-evidence";
+import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3 } from "@/lib/v3/typing-evidence";
 import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
@@ -1698,16 +1698,7 @@ export function ReportViewV3({
                   )}
                 </p>
               ) : !typing.covered ? (
-                <p className={styles.subtitle}>
-                  The typing test was {activeArm.probes.keystrokes.status === "complete" ? "incomplete" : activeArm.probes.keystrokes.status}
-                  {activeArm.probes.keystrokes.reason
-                    ? ` (${formatProbeReasonV3(activeArm.probes.keystrokes.reason)})`
-                    : ""}
-                  ;{" "}
-                  {activeArm.keystrokes.fieldsTyped}{" "}
-                  {activeArm.keystrokes.fieldsTyped === 1 ? "field was" : "fields were"} exercised with no observed
-                  pre-submission transmission, but capture may be incomplete.
-                </p>
+                <p className={styles.subtitle}>{incompleteTypingNoticeV3(activeArm)}</p>
               ) : (
                 <p className={styles.subtitle}>
                   The typing test exercised {activeArm.keystrokes.fieldsTyped} input{" "}
