@@ -1631,6 +1631,21 @@ function validateArm(
         issues.push(`${prefix}.keystrokes.${field} must be a non-negative finite number`);
       }
     }
+    // Earlier reports predate the discovery record. Since 3.22 a completed
+    // search (including a genuine no-field outcome) must carry its bounds.
+    if (!isScannerVersionBeforeV3(scannerVersion, 22)) {
+      const probe = arm.probes?.keystrokes;
+      if (ks.discovery === undefined && (probe?.status === "complete" || probe?.reason === "no-eligible-input-fields" ||
+          probe?.reason === "input-search-excluded" || probe?.reason === "input-scenario-missing")) {
+        issues.push(`${prefix}.keystrokes.discovery is required for this typing result`);
+      }
+      for (const field of ["fieldsTyped", "iframeFieldsTyped", "shadowDomFieldsTyped"] as const) {
+        const n = ks[field];
+        if (typeof n !== "number" || !Number.isSafeInteger(n) || n > Math.min(ks.fieldsTyped ?? 0, 6)) {
+          issues.push(`${prefix}.keystrokes.${field} must be a whole count within the recorded fields and the six-attempt limit`);
+        }
+      }
+    }
     if (ks.discovery !== undefined) {
       const d = ks.discovery;
       if (!isPlainObjectV3(d) || Object.keys(d).some(k => k !== "limits" && k !== "searchExcluded" && k !== "scenarioSha256") ||

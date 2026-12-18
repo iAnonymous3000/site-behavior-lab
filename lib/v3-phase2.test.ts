@@ -220,6 +220,7 @@ function makeReport(overrides: {
         evidence: { observed: true }
       })),
       keystrokes: {
+        discovery: { limits: [], searchExcluded: 0 },
         fieldsTyped: 2,
         iframeFieldsTyped: 0,
         shadowDomFieldsTyped: 1,

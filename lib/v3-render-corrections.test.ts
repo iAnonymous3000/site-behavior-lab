@@ -3148,8 +3148,8 @@ test("PDF and local print qualify delivery on the affected visit without changin
 });
 
 test("PDF renderer HTML drift guard fails if print HTML changes without bumping PDF_RENDERER_VERSION_V3", () => {
-  const fixtureAt = (reportId: string, scannerVersion: string) =>
-    makeSyntheticReportV3({
+  const fixtureAt = (reportId: string, scannerVersion: string) => {
+    const report = makeSyntheticReportV3({
       reportId,
       scannedAt: "2026-11-26T12:00:00.000Z",
       canonicalDomain: "shop.example",
@@ -3172,6 +3172,10 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
         acquisition: "live-api"
       }
     });
+    // Keep the original wire input. These versions predate field discovery metadata.
+    delete report.leadArm.keystrokes.discovery;
+    return report;
+  };
   // A report recorded by the current scanner, and one recorded by an older
   // scanner version, so both branches of the print HTML are pinned.
   // A fixed version, not SCANNER_V3_VERSION: the print HTML names the version, so
@@ -3193,6 +3197,7 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   const unconfirmedHtml = renderReportV3PrintHtml(unconfirmedFixture);
   const multiVisitFixture = makeLegacyStoredReportV3();
   multiVisitFixture.provenance.scannerVersion = "sbl-v3.4.0";
+  for (const arm of [multiVisitFixture.leadArm, ...multiVisitFixture.comparisonArms]) delete arm.keystrokes.discovery;
   multiVisitFixture.comparisonArms[0].probes.cookies = { status: "unavailable", reason: "cookie-read-failed" };
   const multiVisitHtml = renderReportV3PrintHtml(multiVisitFixture);
   assertPageMatchV3(multiVisitHtml, /2 of 2 visits measured\. 1 of 1 comparison available\./);

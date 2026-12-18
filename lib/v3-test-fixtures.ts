@@ -179,6 +179,7 @@ export function makeSyntheticArmV3(overrides: Partial<ScanArmV3> = {}): ScanArmV
     cnameCloaks: [],
     fingerprinting: [],
     keystrokes: {
+      discovery: { limits: [], searchExcluded: 0 },
       fieldsTyped: 1,
       iframeFieldsTyped: 0,
       shadowDomFieldsTyped: 0,

@@ -180,6 +180,7 @@ function makeFixtureReport(opts: {
           ]
         : [],
       keystrokes: {
+        discovery: { limits: [], searchExcluded: 0 },
         fieldsTyped: 1,
         iframeFieldsTyped: 0,
         shadowDomFieldsTyped: 1,

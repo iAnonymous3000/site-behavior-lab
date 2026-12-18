@@ -10,6 +10,29 @@ import { SCANNER_V3_VERSION } from "./v3/scanner/version";
 import { loadReportV3, saveReportV3, type BlobStoreV3 } from "./v3/storage/blob-store";
 import { validateReportEvidenceV3 } from "./v3/summary-evidence";
 
+test("current typing reports preserve discovery and credible field counts across every arm", () => {
+  const report = makeSyntheticReportV3({ comparisonArms: [makeSyntheticArmV3({ armId: "other" })] });
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+  for (const arm of [report.leadArm, ...report.comparisonArms]) {
+    const original = structuredClone(arm.keystrokes);
+    delete arm.keystrokes.discovery;
+    assert.match(validateReportEvidenceV3(report).join(" "), /discovery is required/);
+    assert.equal(verifyReportV3Json(JSON.stringify(report), { expectedSha256: reportV3Digest(report) }).ok, false);
+    arm.keystrokes = original;
+    for (const field of ["iframeFieldsTyped", "shadowDomFieldsTyped", "fieldsTyped"] as const) {
+      for (const value of [1.5, 7, ...(field === "fieldsTyped" ? [] : [2])]) {
+        const prior = original[field];
+        arm.keystrokes[field] = value;
+        assert.match(validateReportEvidenceV3(report).join(" "), /six-attempt limit/);
+        arm.keystrokes[field] = prior;
+      }
+    }
+  }
+  report.provenance.scannerVersion = "sbl-v3.21.0";
+  delete report.leadArm.keystrokes.discovery;
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+});
+
 test("identical request rows cannot support a new five-domain spike even with a matching file digest", () => {
   const before = redactScanReportV3(makeSyntheticReportV3());
   const after = structuredClone(before);
