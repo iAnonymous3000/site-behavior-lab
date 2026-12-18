@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { evaluatePolicyGatesV3 } from "./v3/cli/formatters";
+import { evaluatePolicyGatesV3, formatDiffMarkdownV3, formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { diffToSarifV3, reportToSarifV3 } from "./v3/cli/sarif";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
 import type { ScanArmV3 } from "./v3/schema";
@@ -15,6 +15,61 @@ function visit(armId: string, sends: number) {
   arm.summary.keystrokeLeaksCount = sends;
   return arm;
 }
+
+function readbackVisit(sends: number) {
+  const arm = visit("baseline", sends);
+  arm.keystrokes.countingUnit = "request-or-frame";
+  arm.keystrokes.fieldsTyped = 0;
+  arm.keystrokes.fieldTypes = [];
+  arm.probes.keystrokes = { status: sends ? "partial" : "skipped", reason: "input-readback-failed", omittedCount: 1 };
+  return makeSyntheticReportV3({ leadArm: arm });
+}
+
+test("a transmission before the field cleared survives partial coverage in Markdown, policy and SARIF", () => {
+  const report = readbackVisit(1);
+  const policy = evaluatePolicyGatesV3(report, null, ["keystrokes"]);
+  assert.equal(policy.decisions[0].kind, "policy-violation");
+  const markdown = formatReportMarkdownV3(report);
+  assert.match(markdown, /Typing test transmissions .*\| at least 1 /);
+  assert.doesNotMatch(markdown, /not tested|0 fields/i);
+  for (const gate of [undefined, policy]) {
+    const { results } = reportToSarifV3(report, null, undefined, gate).runs[0];
+    assert.equal(results.length, 2);
+    const warning = results.find(r => r.ruleId === "SBL-INCOMPLETE-SCAN");
+    assert.deepEqual(warning?.properties?.keystrokesProbe, report.leadArm.probes.keystrokes);
+    assert.equal(warning?.level, "warning");
+    const finding = results.find(r => r.ruleId === "SBL-KEYSTROKE-EXFIL");
+    assert.equal(finding?.level, "error");
+    assert.deepEqual(finding?.properties?.policyRules, gate && ["keystrokes"]);
+  }
+  report.provenance.scannerVersion = "sbl-v3.1.0";
+  assert.match(formatReportMarkdownV3(report), /Withheld \(older or unrecognized scanner version\)/);
+  assert.doesNotMatch(JSON.stringify(reportToSarifV3(report)), /SBL-KEYSTROKE-EXFIL|tracker\.example/);
+  const skipped = readbackVisit(0);
+  assert.match(formatReportMarkdownV3(skipped), /not tested \(0 fields\)/);
+  assert.equal(evaluatePolicyGatesV3(skipped, null, ["keystrokes"]).decisions[0].kind, "insufficient-evidence");
+});
+
+test("watch comparisons with a transmission and failed readback never infer a regression or an untested visit", () => {
+  const observed = readbackVisit(1);
+  observed.reportId = "20261126-11112222333344445555666677778889";
+  for (const other of [makeSyntheticReportV3(), readbackVisit(0), readbackVisit(2)]) {
+    for (const [before, after] of [[observed, other], [other, observed]]) {
+      const diff = diffScanReportsV3(before, after);
+      assert.equal(diff.comparability.families.keystrokes.status, "insufficient-evidence");
+      assert.ok(!diff.regressions.some(r => r.kind === "new-keystroke-leak"));
+      const markdown = formatDiffMarkdownV3(diff);
+      assert.match(markdown, /Typing test transmissions \| Not comparable/);
+      const where = other.leadArm.keystrokes.leaks.length ? "both visits" :
+        before === observed ? "the baseline visit" : "the current visit";
+      for (const text of [markdown, JSON.stringify(diffToSarifV3(diff))]) {
+        assert.ok(text.includes(`at least one pre-submission transmission in ${where}`));
+        assert.match(text, /did not remain|did not stay/);
+        assert.doesNotMatch(text, /could not run|0 fields|not tested/i);
+      }
+    }
+  }
+});
 
 test("all-visit SARIF labels actual observations and keeps fingerprints stable across visit order", () => {
   const report = makeSyntheticReportV3({

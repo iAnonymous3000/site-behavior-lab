@@ -1850,12 +1850,14 @@ test("pruneExpiredReports deletes the PDF under every renderer version ever used
       `v3/pdfs/v10/${expiring.reportId}.pdf`,
       `v3/pdfs/v11/${expiring.reportId}.pdf`,
       `v3/pdfs/v12/${expiring.reportId}.pdf`,
+      `v3/pdfs/v13/${expiring.reportId}.pdf`,
       `v3/pdfs/v7/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
       `v3/pdfs/v8/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
       `v3/pdfs/v9/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
       `v3/pdfs/v10/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
       `v3/pdfs/v11/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
       `v3/pdfs/v12/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
+      `v3/pdfs/v13/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
       `v3/pdfs/${expiring.reportId}.pdf`
     ];
     for (const key of pdfKeys) {
@@ -1950,6 +1952,29 @@ test("a prune pass still running after the interval is abandoned, and its late e
   assert.equal(finishers.length, 3, "a call one interval after the replacement pass starts a pass");
   finishers[2](0);
   assert.equal(await next, 0);
+});
+
+test("v3 PDF keeps confirmed transmissions visible when no field retained the test value", () => {
+  const report = makeReport({
+    reportId: "20261217-11111111111111111111111111111111",
+    canonicalDomain: "readback.example",
+    scannedAt: "2026-12-17T00:00:00.000Z",
+    keystrokeLeaks: 1
+  });
+  report.leadArm.keystrokes.fieldsTyped = 0;
+  report.leadArm.keystrokes.fieldTypes = [];
+  report.leadArm.probes.keystrokes = { status: "partial", reason: "input-readback-failed", omittedCount: 1 };
+  const before = JSON.stringify(report);
+  const html = renderReportV3PrintHtml(report);
+  assert.match(html, /The typing test: partial \(typed test values did not remain in the form field\)/);
+  assert.match(html, /The scanner observed 1 pre-submission transmission\./);
+  assert.doesNotMatch(html, /0 fields exercised|no field was exercised|could not be tested/);
+  assert.equal(JSON.stringify(report), before);
+
+  report.provenance.scannerVersion = "sbl-v3.0.0";
+  const older = renderReportV3PrintHtml(report);
+  assert.match(older, /The typing test: withheld/);
+  assert.doesNotMatch(older, /1 pre-submission transmission/);
 });
 
 test("v3 PDF HTML, Markdown formatter, and corpus index distinguish unexercised keystroke probes from tested zeros", async () => {

@@ -289,7 +289,7 @@ const METHODOLOGY_FACTS: {
       label: "typing-test field limit across frames"
     },
     {
-      statement: /\bWhen at least one field accepted the\s+value, the scanner then waits 1\.2\s+seconds\b/,
+      statement: /\bWhen it attempts to enter a value, the scanner then waits 1\.2\s+seconds\b/,
       file: RUN_ARM_FILE,
       text: "const inputDwellMs = options.inputDwellMs ?? 1_200;",
       label: "wait after the typing test"

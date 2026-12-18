@@ -423,6 +423,27 @@ export function resolveArmComparisonsV3(report: ScanReportV3) {
   });
 }
 
+// The request log includes attempts that do not count as HTTP contacts.
+function minimalFootprintTitle(arm: ScanArmV3, historicalJson: boolean): string | null {
+  if (historicalJson) {
+    return arm.websockets.some(ws => ws.thirdParty)
+      ? "No third-party HTTP requests recorded during this visit"
+      : "No third-party domains contacted during this visit";
+  }
+  let blocked = false;
+  let local = false;
+  for (const req of arm.network) {
+    if (!req.thirdParty) continue;
+    if (req.fromServiceWorker) local = true;
+    else if (req.shields.blocked) blocked = true;
+    else return null; // A zero summary cannot establish what happened to this request.
+  }
+  if (blocked && local) return "Third-party HTTP requests were blocked or handled locally";
+  if (blocked) return "Shields blocked all recorded third-party HTTP requests";
+  if (local) return "Service workers handled all recorded third-party HTTP requests";
+  return "No third-party HTTP requests recorded during this visit";
+}
+
 /** Generate site-behavior-first highlights gated on load outcome and probe status. */
 export function buildReportHighlightsV3(
   leadArm: ScanArmV3,
@@ -721,6 +742,8 @@ export function buildReportHighlightsV3(
           : `${trackingCount} of ${totalCount} ${unconfirmed ? "recorded" : "contacted"} requests were third-party requests that matched a tracking service or a Brave Shields filter rule (Brave Shields matched ${standardCount} standard / ${aggressiveCount} aggressive of the third-party requests).`
     });
   } else if (isCompleteProbeV3(leadArm.probes.network) && !incompleteScroll && !unverifiedDocument) {
+    const title = minimalFootprintTitle(leadArm, historicalJson);
+    if (!title) return highlights;
     const cookieStatus = historicalJson ? leadArm.probes.cookies.status : countProbeStatusV3(leadArm.probes.cookies);
     const cookieClause =
       cookieStatus === "complete"
@@ -734,9 +757,7 @@ export function buildReportHighlightsV3(
       id: "minimal-footprint",
       severity: "info",
       category: "third-parties",
-      title: historicalJson && !leadArm.websockets.some((ws) => ws.thirdParty)
-        ? "No third-party domains contacted during this visit"
-        : "No third-party HTTP requests recorded during this visit",
+      title,
       detail: `Recorded ${s.totalRequests} first-party ${plural(s.totalRequests, "request")}${cookieClause}` +
         (leadArm.websockets.some((ws) => ws.thirdParty) ? " A separate third-party WebSocket was recorded." : "")
     });

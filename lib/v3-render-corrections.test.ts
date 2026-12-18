@@ -869,6 +869,7 @@ test("PDF cache key includes renderer version so stale pre-fix cached PDFs are n
   const v8Key = pdfBlobKeyV3(report.reportId, undefined, "v8", reportV3Digest(report));
   const v10Key = pdfBlobKeyV3(report.reportId, undefined, "v10", reportV3Digest(report));
   const v11Key = pdfBlobKeyV3(report.reportId, undefined, "v11", reportV3Digest(report));
+  const v12Key = pdfBlobKeyV3(report.reportId, undefined, "v12", reportV3Digest(report));
   const currentKey = pdfBlobKeyV3(report.reportId, undefined, PDF_RENDERER_VERSION_V3, reportV3Digest(report));
   assert.notEqual(currentKey, oldKey, "pdfBlobKeyV3 must include a renderer version token");
 
@@ -876,6 +877,7 @@ test("PDF cache key includes renderer version so stale pre-fix cached PDFs are n
   await store.putBinary(v8Key, new Uint8Array(Buffer.from("%PDF-1.7\n123 omitted")), "application/pdf");
   await store.putBinary(v10Key, new Uint8Array(Buffer.from("%PDF-1.7\nSTALE_EXACT_COUNTS")), "application/pdf");
   await store.putBinary(v11Key, new Uint8Array(Buffer.from("%PDF-1.7\nSTALE_CONTACT_CLAIM")), "application/pdf");
+  await store.putBinary(v12Key, new Uint8Array(Buffer.from("%PDF-1.7\nSTALE_FIELD_COUNT")), "application/pdf");
 
   let renderCalls = 0;
   const first = await renderReportV3Pdf(report, {
@@ -3216,6 +3218,7 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // v10 separates filter-list coverage from the total request count.
   // v11 marks lower bounds in the entity heading and table for partial captures.
   // v12 qualifies totals when a recorded request lacks evidence of delivery.
+  // v13 distinguishes a failed field readback from an untested form.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
@@ -3227,7 +3230,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v9: "0d0a60d94088a6323d2d6c10a62362863b16e0a39f43fd1732c0e51a3abb3dbd",
     v10: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60",
     v11: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60",
-    v12: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60"
+    v12: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60",
+    v13: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
@@ -3238,7 +3242,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v9: "2df85a0012c0ba28fe574c9885f11e00b7a658f4e87c861763fd490a27a2df91",
     v10: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
     v11: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
-    v12: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33"
+    v12: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
+    v13: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
@@ -3247,21 +3252,25 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v9: "a6dab8591e3f1fb81dddea3694177f13293f32fb8dbb80e0354678ab60f9e73a",
     v10: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
     v11: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
-    v12: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93"
+    v12: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
+    v13: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93"
   };
   const PINNED_PARTIAL_NETWORK_PDF_HTML_BY_VERSION: Record<string, string> = {
     v11: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
-    v12: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e"
+    v12: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
+    v13: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e"
   };
   const PINNED_UNCONFIRMED_PDF_HTML_BY_VERSION: Record<string, string> = {
-    v12: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e"
+    v12: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e",
+    v13: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e"
   };
   const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd",
     v9: "2c92604bcaedc44d1195915ecc57221ba3dc21c4980738935a637a4408c41c86",
     v10: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe",
     v11: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe",
-    v12: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe"
+    v12: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe",
+    v13: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.
@@ -5440,21 +5449,32 @@ test("L8: a consent check cut by a late arm deadline names the time limit on the
   assert.equal(skipped.mdRow, "| Consent controls | Check did not run |");
 });
 
-test("L9: the initiator empty state is true when Shields blocked every third-party request", () => {
-  const blockedArm = makeSyntheticArmV3({
-    conditions: { ...makeSyntheticArmV3().conditions, shieldsMode: "standard" }
+test("L9: the selected Shields visit distinguishes a blocked attempt from no recorded requests", () => {
+  // Reduced from the Creative Commons Shields Standard visit of 2026-12-17.
+  const leadArm = makeSyntheticArmV3();
+  const [doc, request] = leadArm.network;
+  const blocked = {
+    ...request, id: 3, url: "https://www.googletagmanager.com/gtag/js", domain: "www.googletagmanager.com",
+    registrableDomain: "googletagmanager.com", method: "GET", resourceType: "script", entity: null,
+    status: null, durationMs: null, protocol: null,
+    shields: { ...request.shields, blocked: true, rule: "||googletagmanager.com^" }
+  };
+  const variant = makeSyntheticArmV3({
+    armId: "shields-standard", conditions: { ...leadArm.conditions, shieldsMode: "standard" }, network: [doc, blocked]
   });
-  blockedArm.network = blockedArm.network.map((req) =>
-    req.thirdParty ? { ...req, status: null, shields: { ...req.shields, blocked: true } } : req
-  );
-  assert.equal(blockedArm.network.some((r) => r.thirdParty && !r.shields.blocked), false);
-  assert.equal(blockedArm.network.some((r) => r.thirdParty && r.shields.blocked), true);
-  const report = makeSyntheticReportV3({ reportId: "20261202-a9000000000000000000000000000001", leadArm: blockedArm });
-  const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report, initialTab: "requests" });
+  const report = makeSyntheticReportV3({ leadArm, comparisonArms: [variant] });
+  const original = JSON.stringify(report);
+  const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report, initialArmId: variant.armId
+  });
+  assertPageMatchV3(html, /googletagmanager\.com\/gtag\/js[\s\S]*Blocked/);
+  assertPageNoMatchV3(html, /No third-party HTTP requests recorded/);
   const emptyState = textAfterV3(html, "What started the requests?", "</section>");
   assert.ok(emptyState);
-  assert.equal(emptyState.includes("No third-party HTTP requests recorded during this visit."), true, emptyState);
-  assert.equal(html.includes("No third-party requests recorded"), false);
+  assert.match(emptyState, /Shields blocked all recorded third-party HTTP requests/);
+  assert.equal(variant.summary.thirdPartyDomains, 0);
+  assert.equal(variant.summary.totalRequests, 1);
+  assert.equal(JSON.stringify(report), original);
 });
 
 test("L10: the beacon identifier column is headed Contact-Data Fields on the page and PDF", () => {

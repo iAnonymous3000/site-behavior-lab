@@ -28,6 +28,7 @@ import {
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
   hasInconsistentLoadV3,
+  hasTransmissionWithoutReadbackV3,
   hasUnverifiedDocumentV3,
   haveComparableTypingCountsV3,
   inferFirstPartySiteDomainV3,
@@ -165,6 +166,15 @@ function evaluateKeystrokeComparability(prevArm: ScanArmV3, currArm: ScanArmV3):
   const currFields = currArm.keystrokes.fieldsTyped;
   const prevLeaks = prevArm.keystrokes.leaks.length;
   const currLeaks = currArm.keystrokes.leaks.length;
+
+  const prevSent = hasTransmissionWithoutReadbackV3(prevArm);
+  const currSent = hasTransmissionWithoutReadbackV3(currArm);
+  if (prevSent || currSent) {
+    const where = prevSent && currSent ? "both visits" : prevSent ? "the baseline visit" : "the current visit";
+    return [
+      `The scanner observed at least one pre-submission transmission in ${where} even though the typed values did not remain in the field. The partial typing test prevents a comparison.`
+    ];
+  }
 
   const prevReadbackFailed = prevArm.probes.keystrokes.reason === "input-readback-failed";
   const currReadbackFailed = currArm.probes.keystrokes.reason === "input-readback-failed";

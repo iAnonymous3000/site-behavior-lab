@@ -444,8 +444,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
       }
 
       // Input can reach the wire before the frame acknowledges the field.
-      // Keep candidates transient. Detection still requires a typed frame.
-      const includeTyping = keystrokes.fieldsTyped > 0 || (deadlineExceeded && sentinelsUsed.length > 0);
+      // Keep candidates transient even if the page cleared every field.
+      const includeTyping = keystrokes.fieldsTyped > 0 || probes.keystrokes.reason === "input-readback-failed" ||
+        (deadlineExceeded && sentinelsUsed.length > 0);
       const captured = activeCollector.snapshotNetworkEvidence(finalUrl, includeTyping, serviceWorkerNetworkObserver);
       const dedicatedWorkersObserved = Math.max(
         dedicatedWorkerWitness.count(),
@@ -821,6 +822,14 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     probes.cname = resolveCnameCoverageV3(probes.cname, cnameOutcome, Boolean(options.adblockEngine));
 
     keystrokes.leaks = detectTypedTransmissionsV3(typedFrames, captured.keystrokeCandidates, cnameOutcome, probes);
+    // A confirmed send is positive evidence even when no value remained in
+    // the form. Keep the readback gap and withhold comparisons.
+    if (keystrokes.leaks.length && probes.keystrokes.status === "skipped" &&
+        probes.keystrokes.reason === "input-readback-failed") {
+      probes.keystrokes = { ...probes.keystrokes, status: "partial" };
+      const typing = phases.find(p => p.name === "active-input");
+      if (typing) typing.status = "partial";
+    }
     verifyConsentChoiceV3(evidence, consentApis, collected);
 
     evidence.policy = await runPolicyPhaseV3(startPhase("policy-check"), {

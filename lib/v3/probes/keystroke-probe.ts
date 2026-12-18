@@ -544,6 +544,24 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
     return false;
   };
 
+  const eligibleType = (el: HTMLInputElement | HTMLTextAreaElement) => {
+    // :disabled includes disabled fieldsets and preserves the first legend exception.
+    if (!el.isConnected || el.matches(":disabled") || el.readOnly) return;
+    const rawType = el.localName === "textarea" ? "textarea" : (el.getAttribute("type") || "text").toLowerCase();
+    if (el.localName === "input" && !ALLOWED_TYPES.has(rawType)) return;
+    if (isSearchOrAutocompleteField(el, rawType)) return;
+    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1) return;
+    // Inertness follows the rendered tree, including slots and shadow hosts.
+    for (let node: Element | null = el; node;) {
+      if (node.hasAttribute("inert")) return;
+      const root = node.getRootNode();
+      node = node.assignedSlot ?? node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+    }
+    return rawType;
+  };
+
   const collect = (root: Document | ShadowRoot, inShadow: boolean) => {
     if (visitedRoots.has(root) || found.length >= args.maxFields) return;
     visitedRoots.add(root);
@@ -551,16 +569,8 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
     for (const node of Array.from(elements)) {
       if (found.length >= args.maxFields) break;
       const el = node as HTMLInputElement | HTMLTextAreaElement;
-      if (el.disabled || el.readOnly) continue;
-      const tag = el.tagName.toLowerCase();
-      const rawType = tag === "textarea" ? "textarea" : (el.getAttribute("type") || "text").toLowerCase();
-      if (tag === "input" && !ALLOWED_TYPES.has(rawType)) continue;
-      if (isSearchOrAutocompleteField(el, rawType)) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 1 || rect.height <= 1) continue;
-      const style = window.getComputedStyle(el);
-      if (style.visibility === "hidden" || style.display === "none") continue;
-      found.push({ el, inShadow, fieldType: rawType || "text" });
+      const fieldType = eligibleType(el);
+      if (fieldType) found.push({ el, inShadow, fieldType });
     }
     if (found.length >= args.maxFields) return;
     const all = root.querySelectorAll("*");
@@ -579,10 +589,12 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
   const fieldTypes: string[] = [];
 
   for (const item of found) {
-    fieldsAttempted += 1;
     try {
-      const valueToType = item.fieldType === "email" ? `${args.canary}@example.invalid` : args.canary;
+      // A previous input or this field's focus handler can change the form.
+      if (eligibleType(item.el) !== item.fieldType) continue;
       item.el.focus();
+      if (!item.el.matches(":focus") || eligibleType(item.el) !== item.fieldType) continue;
+      const valueToType = item.fieldType === "email" ? `${args.canary}@example.invalid` : args.canary;
       const proto = item.el.tagName.toLowerCase() === "textarea" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
       if (setter) setter.call(item.el, valueToType);
@@ -601,6 +613,7 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
     } catch {
       readbackFailedFields += 1;
     }
+    fieldsAttempted += 1;
   }
 
   return {

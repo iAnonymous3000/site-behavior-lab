@@ -22,6 +22,7 @@ import {
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
   hasInconsistentLoadV3,
+  hasTransmissionWithoutReadbackV3,
   hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
   isElevatedFingerprintDetectionV3,
@@ -388,13 +389,15 @@ function typingTransmissionGap(arm: ScanArmV3) {
   const probe = arm.probes.keystrokes;
   if (countProbeStatusV3(probe) !== "partial") return;
   const { reason, omittedCount } = probe;
+  const gap = { status: "partial", reason, ...(omittedCount !== undefined ? { omittedCount } : {}) };
+  if (hasTransmissionWithoutReadbackV3(arm)) return gap;
   switch (reason) {
     case "typing-dispatch-unconfirmed":
     case "typing-cname-unresolved":
     case "payload-inspection-incomplete":
     case "websocket-cap-reached":
     case "websocket-frame-cap-reached":
-      return { status: "partial", reason, ...(omittedCount !== undefined ? { omittedCount } : {}) };
+      return gap;
   }
 }
 

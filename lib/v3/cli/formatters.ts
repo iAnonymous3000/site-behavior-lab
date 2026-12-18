@@ -32,6 +32,7 @@ import {
   getContactIdentifierCategoriesV3,
   hasIncompleteScrollV3,
   hasInconsistentLoadV3,
+  hasTransmissionWithoutReadbackV3,
   hasUnverifiedDocumentV3,
   inferFirstPartySiteDomainV3,
   isPreV31ScannerVersionV3,
@@ -373,15 +374,19 @@ export function formatReportMarkdownV3(
           ? "Check did not finish"
           : "Check did not run";
   lines.push(`| Consent controls | ${consentCell} |`);
+  const typingCount = formatArmProbeCountV3(arm, "keystrokes", s.keystrokeLeaksCount);
+  const fields = arm.keystrokes.fieldsTyped;
   const keystrokeCell = isWithheldOlderScannerProbeV3(arm.probes.keystrokes)
     ? "Withheld (older or unrecognized scanner version)"
     : arm.probes.keystrokes.status === "unavailable" || arm.probes.network.status === "unavailable"
       ? "Unavailable"
       : !comparison.baseline.showCounts
         ? "Not measured"
-        : report.leadArm.keystrokes.fieldsTyped === 0
-          ? "not tested (0 fields)"
-          : `${formatArmProbeCountV3(arm, "keystrokes", s.keystrokeLeaksCount)} (${report.leadArm.keystrokes.fieldsTyped} ${report.leadArm.keystrokes.fieldsTyped === 1 ? "field" : "fields"})`;
+        : hasTransmissionWithoutReadbackV3(arm)
+          ? `${typingCount} (no field retained the test value)`
+          : fields === 0
+            ? "not tested (0 fields)"
+            : `${typingCount} (${fields} ${fields === 1 ? "field" : "fields"})`;
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(
     arm.cnameCloaks,
     inferFirstPartySiteDomainV3({ canonicalDomain: report.canonicalDomain, finalUrl: arm.finalUrl })

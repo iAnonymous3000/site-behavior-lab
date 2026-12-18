@@ -45,6 +45,7 @@ import {
   isTypingTestWithheldV3,
   isWithheldOlderScannerReasonV3,
   policyNamesMayBeCappedV3,
+  hasTransmissionWithoutReadbackV3,
   type ProbeCoverageV3,
   type ReportHighlightV3,
   type ScanArmV3,
@@ -197,9 +198,10 @@ export function ReportViewV3({
     [activeArmIndex, activeArm, report]
   );
   const findings = visitFindings(activeArm, computedHighlights);
+  const minimalFootprint = computedHighlights.find(item => item.id === "minimal-footprint");
   const typingCount = formatArmProbeCountV3(activeArm, "keystrokes", s.keystrokeLeaksCount, {
     notRunLabel: "Not tested",
-    forceNotRun: activeArm.keystrokes.fieldsTyped === 0
+    forceNotRun: activeArm.keystrokes.fieldsTyped === 0 && !hasTransmissionWithoutReadbackV3(activeArm)
   });
   const fingerprinting = activeArm.probes.fingerprinting;
   const fingerprintStatus = countProbeStatusV3(fingerprinting);
@@ -836,9 +838,9 @@ export function ReportViewV3({
 
         {causalityRoots.length === 0 ? (
           <div className={styles.emptyState}>
-            {!activeVisit.showCounts || network.partial
-              ? "Third-party request data is unavailable or incomplete for this visit."
-              : "No third-party HTTP requests recorded during this visit."}
+            {minimalFootprint
+              ? `${minimalFootprint.title}.`
+              : "Third-party request data is unavailable or incomplete for this visit."}
           </div>
         ) : (
           <div className={styles.causalityGrid} style={{ marginTop: 12 }}>
@@ -1426,9 +1428,7 @@ export function ReportViewV3({
             <p className={reportStyles.evidenceIntro}>
               Tracking aliases via CNAME ({formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}) ·{" "}
               Fingerprinting signals ({formatArmProbeCountV3(activeArm, "fingerprinting", activeArm.fingerprinting.length)}) ·{" "}
-              Typing test transmissions ({formatArmProbeCountV3(activeArm, "keystrokes", activeArm.keystrokes.leaks.length, {
-                notRunLabel: "Not tested", forceNotRun: activeArm.keystrokes.fieldsTyped === 0
-              })})
+              Typing test transmissions ({typingCount})
             </p>
             <div className={styles.causalityCard}>
               <strong>
@@ -1704,6 +1704,9 @@ function typingTestNote(arm: ScanArmV3): string {
   const { reason } = arm.probes.keystrokes;
   if (reason === "recorded-by-older-scanner") return "The typing test: withheld (older or unrecognized scanner version)";
   if (reason === "input-readback-failed") {
+    if (hasTransmissionWithoutReadbackV3(arm)) {
+      return "The scanner observed a transmission even though no field kept the test value. Coverage is partial.";
+    }
     return fieldsTyped === 0
       ? "The test could not finish because the form did not keep the typed values."
       : `Tested ${fieldsTyped} ${fieldsTyped === 1 ? "field" : "fields"}. Other fields did not keep the typed values.`;

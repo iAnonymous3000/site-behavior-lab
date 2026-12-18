@@ -811,6 +811,12 @@ export type KeystrokeSummaryV3 = {
   leaks: KeystrokeLeakV3[];
 };
 
+/** A field can send a test value and clear it before the scanner reads it back. */
+export function hasTransmissionWithoutReadbackV3(arm: ScanArmV3): boolean {
+  return arm.probes.keystrokes.status === "partial" && arm.probes.keystrokes.reason === "input-readback-failed" &&
+    arm.keystrokes.fieldsTyped === 0 && arm.keystrokes.leaks.length > 0;
+}
+
 export function haveComparableTypingCountsV3(a: KeystrokeSummaryV3, b: KeystrokeSummaryV3): boolean {
   if (a.countingUnit === b.countingUnit) return true;
   // A historical zero is unambiguous. Positive rows lack the request

@@ -450,6 +450,11 @@ export class ReportIndexQueries {
           )
       )`;
 
+    const typingKnown = "network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ?";
+    // A page can send a test value and clear the field before readback.
+    // Count that partial test without treating a failed readback alone as a test.
+    const typingTested = `${typingKnown} AND (keystroke_fields_typed > 0 OR
+       (keystroke_fields_typed = 0 AND keystroke_probe_status = 'partial' AND keystroke_leaks_count > 0))`;
     const totals = await this.db.first<Record<string, unknown>>(
       `${latestCte}
        SELECT
@@ -459,10 +464,10 @@ export class ReportIndexQueries {
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' THEN 1 ELSE 0 END) AS measured_network_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS derived_current_sites,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND cname_probe_status = 'complete' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS measured_cname_sites,
-         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? THEN 1 ELSE 0 END) AS known_keystroke_status_sites,
-         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? AND keystroke_fields_typed > 0 AND keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
-         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? AND keystroke_fields_typed > 0 THEN 1 ELSE 0 END) AS ks_tested,
-         SUM(CASE WHEN network_probe_status IS NOT NULL AND derived_counts_version = ? AND typing_counts_version = ? AND keystroke_fields_typed > 0 AND (network_probe_status != 'complete' OR load_outcome != 'ok' OR keystroke_probe_status IS NULL OR keystroke_probe_status != 'complete') THEN 1 ELSE 0 END) AS ks_partial,
+         SUM(CASE WHEN ${typingKnown} THEN 1 ELSE 0 END) AS known_keystroke_status_sites,
+         SUM(CASE WHEN ${typingTested} AND keystroke_leaks_count > 0 THEN 1 ELSE 0 END) AS ks,
+         SUM(CASE WHEN ${typingTested} THEN 1 ELSE 0 END) AS ks_tested,
+         SUM(CASE WHEN ${typingTested} AND (network_probe_status != 'complete' OR load_outcome != 'ok' OR keystroke_probe_status IS NULL OR keystroke_probe_status != 'complete') THEN 1 ELSE 0 END) AS ks_partial,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND cname_probe_status = 'complete' AND derived_counts_version = ? AND cname_cloaks_count > 0 THEN 1 ELSE 0 END) AS cname,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'complete' AND derived_counts_version = ? AND server_side_tagging_endpoints > 0 THEN 1 ELSE 0 END) AS sgtm,
          SUM(CASE WHEN load_outcome = 'ok' AND network_probe_status = 'partial' AND derived_counts_version = ? THEN 1 ELSE 0 END) AS partial_current_sites,

@@ -274,7 +274,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             accepted it, so at most six fields accept it. It focuses each field, fires the input, key, and change
             events a script would see, and then leaves the field. An email field receives the value as an address at{" "}
             <code>example.invalid</code>. Password fields, search boxes, and autocomplete widgets are skipped, and
-            the scanner submits no form. When at least one field accepted the value, the scanner then waits 1.2
+            the scanner submits no form. From <code>sbl-v3.19.0</code>, the scanner checks for disabled
+            fieldsets, inert containers and fully transparent fields or frames before entering a value.
+            When it attempts to enter a value, the scanner then waits 1.2
             seconds. From <code>sbl-v3.7.0</code>, the request log, beacons, WebSocket messages and typing
             findings share one cutoff. Traffic that arrives later, while the scanner checks tracking aliases,
             falls outside the visit.
@@ -402,6 +404,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             From <code>sbl-v3.18.0</code>, these checks stay in the request log and are excluded
             from all analytics counts. The scanner checks collection paths more closely and
             ignores empty Amplitude, Segment, Mixpanel and PostHog batches.
+            From <code>sbl-v3.19.0</code>, it checks GA4 event parameters and user properties for
+            populated contact fields. It also recognizes Google Ads remarketing and user list requests.
+            These requests cannot establish a conversion or membership in an audience.
           </li>
           <li>
             <strong>CNAME cloaking.</strong> The scanner checks first-party subdomains, including those
@@ -440,7 +445,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             If a server refuses the browser&apos;s permission check (CORS preflight), the scanner
             still checks the URL of that request but excludes the body the browser never sent. If Chromium
             reports a request containing the test value and the scanner cannot confirm that it went out, the
-            typing result is partial. The test checks plain, URL-encoded, hexadecimal, Base64, MD5, SHA-1, and SHA-256 forms.
+            typing result is partial. From <code>sbl-v3.19.0</code>, when a field sends a test value and
+            immediately clears it, the report keeps the observed transmission. The field does not count
+            as having retained the value, and the partial test cannot support a comparison.
+            The test checks plain, URL-encoded, hexadecimal, Base64, MD5, SHA-1, and SHA-256 forms.
             Each HTTP request, WebSocket opening URL or outgoing frame counts once, even when it
             contains several forms of the test value. Sending the same value again counts as another transmission.
             The scanner ignores a transfer to the site of the frame where it entered the value, except when

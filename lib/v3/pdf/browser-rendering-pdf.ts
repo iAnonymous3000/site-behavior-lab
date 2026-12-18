@@ -19,6 +19,7 @@ import {
   formatProbeNameV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
+  hasTransmissionWithoutReadbackV3,
   type ScanReportV3
 } from "../schema";
 import { pdfBlobKeyV3, type BlobStoreV3 } from "../storage/blob-store";
@@ -120,6 +121,8 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
   const keystrokeCoverageLine =
     ksProbe.reason === "recorded-by-older-scanner"
       ? "The typing test: withheld (recorded by an older or unrecognized scanner version)."
+      : hasTransmissionWithoutReadbackV3(arm)
+      ? `The typing test: partial (${formatProbeReasonV3(ksProbe.reason)}). The scanner observed ${ks.leaks.length} pre-submission ${ks.leaks.length === 1 ? "transmission" : "transmissions"}.`
       : ks.leaks.length > 0
       ? `The typing test: ${ks.fieldsTyped} ${ks.fieldsTyped === 1 ? "field" : "fields"} exercised; ${ks.leaks.length} pre-submission transmission(s) observed.`
       : ks.fieldsTyped === 0

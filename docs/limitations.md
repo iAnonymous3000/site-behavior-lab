@@ -127,7 +127,12 @@ distinguishes a failed load from a measurement that did not run.
   mark a timed-out scroll complete.
 - **Typing.** The test stops after six confirmed entries. Fields that could
   not be exercised and transmissions outside the recording window can
-  leave gaps, including sends during page teardown. From `sbl-v3.6.0`, if a
+  leave gaps, including sends during page teardown. From `sbl-v3.19.0`,
+  the scanner checks field and frame visibility, disabled fieldsets and
+  inert ancestors. These checks cannot establish that a person could reach
+  a particular field. A handler may send the value and clear the field
+  before readback. A confirmed send remains visible with partial coverage,
+  even when no field retained the value. From `sbl-v3.6.0`, if a
   relevant outgoing message during typing could only be partly inspected,
   the result is partial. Known matches remain visible. An HTTP body the
   scanner could not fully capture can also make beacon coverage partial.

@@ -69,6 +69,13 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.19.0` skips disabled, inert and transparent controls.
+  A confirmed transmission stays visible even when the field immediately
+  clears itself. The typing result remains partial in that case.
+- The scanner recognizes populated GA4 contact fields in event parameters
+  and user properties, plus Google Ads remarketing and user list requests.
+  Reports distinguish blocked attempts from an empty request log. Existing
+  report files and counts stay unchanged.
 - Scanner `sbl-v3.18.0` excludes browser permission checks from analytics
   counts while retaining network and typing evidence. It rejects lookalike
   paths and empty batches. Unreadable messages at recognized endpoints

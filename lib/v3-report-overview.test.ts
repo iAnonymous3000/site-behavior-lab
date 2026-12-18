@@ -174,6 +174,44 @@ test("network gaps prevent an empty capture from becoming a finding of absence",
   }
 });
 
+test("blocked and locally handled requests stay visible without becoming third-party contacts", () => {
+  const { network: [doc, request], conditions } = makeSyntheticArmV3();
+  const blocked = { ...request, status: null, shields: { ...request.shields, blocked: true } };
+  const local = { ...request, id: 3, fromServiceWorker: true as const };
+  for (const [rows, title] of [
+    [[doc], "No third-party HTTP requests recorded during this visit"],
+    [[doc, blocked], "Shields blocked all recorded third-party HTTP requests"],
+    [[doc, local], "Service workers handled all recorded third-party HTTP requests"],
+    [[doc, local, blocked], "Third-party HTTP requests were blocked or handled locally"]
+  ] as const) {
+    const leadArm = makeSyntheticArmV3({ conditions: { ...conditions, shieldsMode: "standard" }, network: [...rows] });
+    const report = makeSyntheticReportV3({ leadArm });
+    report.provenance.scannerVersion = "sbl-v3.5.0";
+    report.provenance.acquisition = "ci-corpus";
+    const archived = toPublicScanReportV3(report);
+    const html = render(report);
+    assert.ok(html.includes(title));
+    assert.equal(archived.highlights.find(h => h.id === "minimal-footprint")?.title,
+      "No third-party domains contacted during this visit");
+    assert.deepEqual(toPublicScanReportV3(report), archived);
+    assert.equal(leadArm.summary.thirdPartyDomains, 0);
+
+    leadArm.probes.network = { status: "partial", reason: "service-worker-response-unresolved" };
+    const partial = render(report);
+    assert.match(partial, /Third-party request data is unavailable or incomplete/);
+    assert.ok(!partial.includes(title));
+  }
+});
+
+test("a zero summary cannot turn an unconfirmed third-party attempt into a block", () => {
+  const [doc, request] = makeSyntheticArmV3().network;
+  const leadArm = makeSyntheticArmV3({ network: [doc] });
+  leadArm.network.push({ ...request, status: null, durationMs: null, protocol: null });
+  const report = makeSyntheticReportV3({ leadArm });
+  assert.equal(report.highlights.some(h => h.id === "minimal-footprint"), false);
+  assert.match(render(report), /Delivery unconfirmed/);
+});
+
 test("report metrics keep unavailable storage separate from a measured cookie and an untested field", () => {
   const report = makeSyntheticReportV3();
   report.leadArm.probes.storage = { status: "unavailable" };
@@ -323,6 +361,24 @@ test("the typing summary distinguishes failed readback from an unattempted test 
   arm.keystrokes.fieldsTyped = 1;
   arm.probes.keystrokes = { status: "partial", reason: "input-readback-failed", omittedCount: 1 };
   assert.match(render(report), /Tested 1 field\. Other fields did not keep the typed values/);
+});
+
+test("both typing summaries show a confirmed send when no field kept its value", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  arm.keystrokes.fieldsTyped = 0;
+  arm.keystrokes.leaks = [{
+    domain: "tracker.example", registrableDomain: "tracker.example", thirdParty: true,
+    transport: "http-body", encoding: "plain", phase: "active-input"
+  }];
+  arm.summary.keystrokeLeaksCount = 1;
+  arm.probes.keystrokes = { status: "partial", reason: "input-readback-failed", omittedCount: 1 };
+  const html = render(report, "privacy-signals");
+  assert.match(html, />at least 1<\/div><div class="kpiLabel">Typing test transmissions/);
+  assert.match(html, /Typing test transmissions \(at least 1\)/);
+  assert.match(html, /even though no field kept the test value/);
+  assert.match(html, /tracker\.example \(http-body, plain\)/);
+  assert.doesNotMatch(html, /Not tested|no eligible input fields|0 fields typed/i);
 });
 
 test("the privacy tab distinguishes unread frames and workers from dropped fingerprinting events", () => {

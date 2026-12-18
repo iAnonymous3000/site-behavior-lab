@@ -3,6 +3,8 @@ import test from "node:test";
 import { makeIndexedRowV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule } from "./v3-test-render";
 import { filterStaticCorpusSnapshotV3, staticCorpusStatsV3, type CorpusSnapshotFilterStateV3 } from "./v3/corpus-snapshot-client";
+import { indexedSignalsV3 } from "./v3/count-format";
+import { serializePublicSeedReportV3, storedReportV3Digest } from "./v3/redaction";
 import type { CorpusOverviewStatsV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
 
@@ -109,6 +111,57 @@ test("partial visits retain observed analytics matches outside the complete-visi
   })[3];
   assert.equal(partialOnly.value, "1");
   assert.match(partialOnly.sub, /No complete logs counted · 1\/2 partial/);
+});
+
+test("a confirmed transmission counts as a partial typing test even if the field cleared itself", async t => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  t.after(close);
+  const raw = makeSyntheticReportV3();
+  const arm = raw.leadArm;
+  arm.probes.keystrokes = { status: "partial", reason: "input-readback-failed", omittedCount: 1 };
+  Object.assign(arm.phases.find(p => p.name === "active-input")!, { status: "partial", reason: "input-readback-failed" });
+  const request = arm.network[1];
+  request.phase = "active-input";
+  request.url += "?email=sblcanary1122334455667788%40example.invalid";
+  arm.keystrokes.fieldsTyped = 0;
+  arm.keystrokes.fieldTypes = [];
+  arm.keystrokes.leaks = [{
+    domain: request.domain, registrableDomain: request.registrableDomain, thirdParty: true,
+    phase: "active-input", transport: "http-url", encoding: "url-encoded-email"
+  }];
+  arm.summary.keystrokeLeaksCount = 1;
+  const { report, serialized } = serializePublicSeedReportV3(raw);
+  await store.indexReport(report, { r2Key: report.reportId, visibility: "corpus", source: "verified-seed" });
+  const { items } = await store.queryCorpus({ hasKeystrokeLeaks: true });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].keystrokeFieldsTyped, 0);
+  assert.equal(items[0].keystrokeProbeStatus, "partial");
+  assert.equal(indexedSignalsV3(items[0])?.typing, "at least 1");
+  assert.equal(items[0].reportDigest, storedReportV3Digest(JSON.parse(serialized)));
+  assert.doesNotMatch(serialized + JSON.stringify(items), /sblcanary|email=/);
+  const stats = await store.getCorpusOverviewStats();
+  assert.equal(stats.sitesWithKeystrokeLeaks, 1);
+  assert.equal(stats.sitesWithKeystrokeProbeExercised, 1);
+  assert.equal(stats.sitesWithKeystrokePartialCapture, 1);
+});
+
+test("zero retained fields without a transmission do not enlarge the corpus typing denominator", async t => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  t.after(close);
+  for (const [i, status] of (["skipped", "partial"] as const).entries()) {
+    const report = makeSyntheticReportV3({
+      reportId: `20261126-${String(i + 1).padStart(32, "0")}`, canonicalDomain: `site${i}.example`
+    });
+    report.leadArm.keystrokes.fieldsTyped = 0;
+    report.leadArm.keystrokes.fieldTypes = [];
+    report.leadArm.probes.keystrokes = { status, reason: "input-readback-failed", omittedCount: 1 };
+    await store.indexReport(report, { r2Key: report.reportId, visibility: "corpus" });
+  }
+  const stats = await store.getCorpusOverviewStats();
+  assert.equal(stats.knownKeystrokeStatusSites, 2);
+  assert.equal(stats.sitesWithKeystrokeLeaks, 0);
+  assert.equal(stats.sitesWithKeystrokeProbeExercised, 0);
+  assert.equal(stats.sitesWithKeystrokePartialCapture, 0);
 });
 
 test("typing coverage distinguishes incomplete tests from untested sites and unavailable history", () => {

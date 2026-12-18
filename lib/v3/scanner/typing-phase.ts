@@ -1,3 +1,4 @@
+import type { Frame } from "playwright";
 import type { CnameProbeOutcomeV3 } from "../probes/cname-probe";
 import {
   buildSentinelEncodingsV3,
@@ -11,9 +12,38 @@ import type { CdpSessionCollectorV3 } from "./cdp-session";
 import { sleep, withEvalTimeout, type InteractionPhaseV3 } from "./interaction-phase";
 import { decideTypingTestCoverageV3, tallyTypingFrameOutcomeV3, type TypingFrameOutcomeV3 } from "./probe-coverage";
 
-// The sentinels and the frame where each one was accepted stay separate
+// The sentinels and the frame where each one was attempted stay separate
 // from the report. A timeout must still return every sentinel for redaction.
 type TypedFrameV3 = { canary: string; origin: string };
+
+// A cross-origin document cannot inspect its embedding element. Check each
+// owner in its own document before dispatching any events in the child.
+async function visibleFrameOwners(frame: Frame, main: Frame): Promise<boolean> {
+  while (frame !== main) {
+    const parent = frame.parentFrame();
+    if (!parent) throw new Error("Typing frame detached");
+    const owner = await frame.frameElement();
+    try {
+      const visible = await owner.evaluate(el => {
+        if (!(el instanceof HTMLElement) || !el.isConnected) throw new Error("Typing frame detached");
+        if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 1 || rect.height <= 1) return false;
+        for (let node: Element | null = el; node;) {
+          if (node.hasAttribute("inert")) return false;
+          const root = node.getRootNode();
+          node = node.assignedSlot ?? node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+        }
+        return true;
+      });
+      if (!visible) return false;
+    } finally {
+      await owner.dispose().catch(() => {});
+    }
+    frame = parent;
+  }
+  return true;
+}
 
 export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
   enabled: boolean;
@@ -54,12 +84,24 @@ export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
         continue;
       }
       const frameCanary = createKeystrokeCanaryV3();
-      sentinelsUsed.push(frameCanary);
       let outcome: TypingFrameOutcomeV3;
       try {
+        let remaining = 5_000;
+        if (frame !== page.mainFrame()) {
+          const start = performance.now();
+          const visible = await withEvalTimeout(visibleFrameOwners(frame, page.mainFrame()), remaining, null);
+          if (phase.signal.aborted) break;
+          if (visible === false) continue;
+          remaining -= performance.now() - start;
+          if (visible === null || remaining <= 0) {
+            uncheckedFrames++;
+            continue;
+          }
+        }
+        sentinelsUsed.push(frameCanary);
         outcome = (await withEvalTimeout(
           frame.evaluate(typeCanaryInDocument, { canary: frameCanary, maxFields: 6 - fieldsTyped }),
-          5_000,
+          remaining,
           null
         )) ?? "timeout";
       } catch {
@@ -69,9 +111,10 @@ export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
       readbackFailedFields += tally.readbackFailedFields;
       if (tally.readbackFailedFrame) readbackFailedFrames += 1;
       if (tally.uncheckedFrame) uncheckedFrames += 1;
-      if (typeof outcome !== "object" || outcome.fieldsTyped === 0) continue;
+      if (typeof outcome !== "object" || outcome.fieldsAttempted === 0) continue;
 
-      // Publish each acknowledged frame before the next browser wait.
+      // A handler can send the test value and clear it in the same input
+      // event. Retain the matcher without crediting a successful readback.
       typedFrames.push({ canary: frameCanary, origin: frameOrigin });
       keystrokes.fieldsTyped += outcome.fieldsTyped;
       keystrokes.shadowDomFieldsTyped += outcome.shadowDomFieldsTyped;
@@ -79,7 +122,7 @@ export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
       for (const fieldType of outcome.fieldTypes) fieldTypes.add(fieldType);
       keystrokes.fieldTypes = [...fieldTypes].sort();
     }
-    if (keystrokes.fieldsTyped > 0) {
+    if (typedFrames.length > 0) {
       await sleep(dwellMs, phase.signal);
       if (!phase.signal.aborted) await collector.snapshotPhaseState();
     }

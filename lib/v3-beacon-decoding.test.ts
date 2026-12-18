@@ -322,6 +322,57 @@ test("a contact array requires a populated value before it can trigger a finding
   }, []);
 });
 
+const ga4Url = "https://www.google-analytics.com/g/collect?v=2&tid=G-FIXTURE";
+function ga4Visit(params: URLSearchParams, batch = false) {
+  const event = "en=sign_up&" + params;
+  const rows = summarizeBeaconEventsV3([{
+    url: batch ? ga4Url : ga4Url + "&" + event, method: batch ? "POST" : "GET",
+    postData: batch ? "en=page_view\r\n" + event : null, thirdParty: true, phase: "passive-load"
+  }]);
+  assert.equal(rows[0].complete, true);
+  assert.deepEqual(rows[0].events, batch ? ["page_view", "sign_up"] : ["sign_up"]);
+  const report = visit(rows, coverage(rows).beacons, ga4Url.split("?")[0]);
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+  const policy = evaluatePolicyGatesV3(report, null, ["beacon-pii"]);
+  const sarif = reportToSarifV3(report, null, undefined, policy);
+  assert.doesNotMatch(JSON.stringify({ report, policy, sarif }), /fixture(@|%40)example|fixture-(phone|name|street)/);
+  return { report, ids: rows[0].identifierCategories, decision: policy.decisions[0].kind, rules: sarif.runs[0].results.map(r => r.ruleId) };
+}
+
+test("GA4 event parameters and user properties agree with direct fields in queries and batched events", () => {
+  const direct = ga4Visit(new URLSearchParams({ email }));
+  for (const prefix of ["ep.", "up."]) {
+    for (const batch of [false, true]) {
+      const params = new URLSearchParams({ [prefix + "email"]: " " });
+      const empty = ga4Visit(params, batch);
+      assert.equal(empty.decision, "pass");
+      params.append(prefix + "email", email);
+      const populated = ga4Visit(params, batch);
+      assert.deepEqual(populated.ids, ["email"]);
+      assert.equal(populated.decision, "policy-violation");
+      assert.deepEqual(populated.rules, ["SBL-BEACON-PII"]);
+      assert.deepEqual(contactChanges(populated.report, direct.report), []);
+      assert.deepEqual(contactChanges(empty.report, populated.report), ["new-beacon-identifiers"]);
+    }
+  }
+});
+
+test("only exact GA4 long-form contact keys can add categories", () => {
+  const fields = new URLSearchParams({
+    "up.hashed_email": email, "ep.phone_number": "fixture-phone",
+    "up.first_name": "fixture-name", "ep.street_address": "fixture-street"
+  });
+  assert.deepEqual(ga4Visit(fields, true).ids, ["email", "phone", "name", "address"]);
+  const near = new URLSearchParams({
+    "ep.email_opt_in": "yes", "up.email_count": "1", "ep.em": email, "up.fn": "fixture-name",
+    "epn.email": email, "ep.up.email": email, "other.ep.email": email, "ep.email ": email,
+    "ep.url": "https://shop.example/?q=1&up.email=" + email
+  });
+  assert.equal(ga4Visit(near).decision, "pass");
+  const [other] = summarizeBeaconEventsV3([{ ...mixpanel, url: "https://www.google.com/pagead/conversion/123/?" + fields }]);
+  assert.deepEqual(other.identifierCategories, []);
+});
+
 test("Google Ads scripts can deliver a conversion beacon or just load the library", () => {
   const script = (url: string) => ({ url, method: "GET", resourceType: "script", phase: "passive-load" as const, thirdParty: true });
   const base = "https://www.googleadservices.com/pagead/";
@@ -339,6 +390,41 @@ test("Google Ads scripts can deliver a conversion beacon or just load the librar
   for (const url of [base + "conversion/123?label=Lead", "https://www.google.com/pagead/1p-conversion/123/?label=Lead"]) {
     const [row] = summarizeBeaconEventsV3([{ ...script(url), method: "POST" }]);
     assert.deepEqual(row.events, ["Conversion"]);
+  }
+});
+
+const adsRemarketing = "https://www.google.com/rmkt/collect/417091839/";
+const adsUserList = "https://www.google.com/pagead/1p-user-list/417091839/";
+
+test("Google Ads remarketing and user-list requests require matching hosts, paths and methods", () => {
+  const post = { ...mixpanel, url: adsRemarketing + "?label=Lead" };
+  const get = { ...mixpanel, url: adsUserList + "?label=Lead", method: "GET" };
+  const rows = summarizeBeaconEventsV3([post, get]);
+  assert.deepEqual(rows.map(r => [r.format, r.requests, r.events, r.complete]),
+    [["google-ads", 2, ["Remarketing request", "User list request"], true]]);
+  assert.deepEqual(summarizeBeaconEventsV3([get, post]), rows);
+  for (const input of [post, get]) {
+    for (const url of [
+      input.url.replace("www.google.com", "www.google.com.example"), input.url.replace("www.google.com", "google.com"),
+      input.url.replace("/417091839/", "/docs/"), input.url.replace("/417091839/", "/417091839/help")
+    ]) assert.deepEqual(summarizeBeaconEventsV3([{ ...input, url }]), []);
+    for (const method of [undefined, "OPTIONS", input.method === "GET" ? "POST" : "GET"]) {
+      assert.deepEqual(summarizeBeaconEventsV3([{ ...input, method }]), []);
+    }
+  }
+});
+
+test("uninspected Google Ads bodies prevent a clean verdict but preserve confirmed query evidence", () => {
+  for (const [query, expected] of [["", "insufficient-evidence"], ["?email=" + email, "policy-violation"]]) {
+    const rows = summarizeBeaconEventsV3([{
+      ...mixpanel, url: adsRemarketing + query, contentType: "application/octet-stream", postData: "unreadable"
+    }]);
+    assert.equal(rows[0]?.complete, false);
+    const report = visit(rows, coverage(rows).beacons, adsRemarketing);
+    assert.deepEqual(validateReportEvidenceV3(report), []);
+    const policy = evaluatePolicyGatesV3(report, null, ["beacon-pii"]);
+    assert.equal(policy.decisions[0].kind, expected);
+    assert.equal(JSON.stringify({ report, policy }).includes(email), false);
   }
 });
 

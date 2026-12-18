@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chromium } from "playwright";
+import { typeCanaryInDocument } from "./v3/probes/keystroke-probe";
+
+test("Chromium typing exercises only visible, editable controls", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const canary = "sblcanary0123456789abcdef";
+
+  async function check(html: string, expected: string[], types: string[], shadow = 0) {
+    const page = await browser.newPage();
+    try {
+      await page.setContent(html);
+      await page.evaluate(() => {
+        const sent: string[] = [];
+        document.addEventListener("input", event => {
+          sent.push((event.composedPath()[0] as HTMLElement).id);
+          document.body.dataset.sent = JSON.stringify(sent);
+        }, true);
+      });
+      const result = await page.evaluate(typeCanaryInDocument, { canary, maxFields: 6 });
+      assert.deepEqual(await page.evaluate(() => JSON.parse(document.body.dataset.sent ?? "[]")), expected);
+      assert.deepEqual(result, {
+        fieldsAttempted: expected.length, fieldsTyped: expected.length, readbackFailedFields: 0,
+        fieldTypes: types, shadowDomFieldsTyped: shadow
+      });
+    } finally {
+      await page.close();
+    }
+  }
+
+  await t.test("a disabled fieldset permits its first legend only", () => check(`
+    <fieldset disabled>
+      <legend><span><input id="legend" type="email"></span><input disabled id="direct"></legend>
+      <textarea id="disabled"></textarea>
+      <legend><input id="second"></legend>
+    </fieldset>
+    <textarea id="comment"></textarea>
+  `, ["legend", "comment"], ["email", "textarea"]));
+
+  await t.test("inert and fully transparent controls do not spend the six-field budget", () => check(`
+    <input inert id="inert"><section inert><textarea id="inside"></textarea></section>
+    <input style="opacity:0" id="transparent"><div style="opacity:0"><input id="faded"></div>
+    <input type="password"><input readonly><input hidden>
+    <input id="faint" style="opacity:0.1"><input id="below" style="position:absolute;top:3000px">
+    <input id="a"><input id="b"><input id="c"><input id="d"><input id="beyond">
+  `, ["faint", "below", "a", "b", "c", "d"], ["text"]));
+
+  await t.test("open shadow hosts and assigned slots respect their composed ancestors", () => check(`
+    <div inert><div id="held"></div></div>
+    <div style="opacity:0" id="clear"></div>
+    <div id="slotHost"><input id="slotted"></div>
+    <div id="usable"></div>
+    <script>
+      for (const host of ["held", "clear", "usable"]) {
+        document.getElementById(host).attachShadow({mode:"open"}).innerHTML =
+          '<input type="tel" id="' + host + '-field">';
+      }
+      document.getElementById("slotHost").attachShadow({mode:"open"}).innerHTML =
+        '<div inert><slot></slot></div>';
+    </script>
+  `, ["usable-field"], ["tel"], 1));
+
+  await t.test("input and focus handlers can revoke eligibility before a value is set", () => check(`
+    <input id="first" oninput="
+      document.getElementById('later').disabled = true;
+      document.getElementById('changed').type = 'password';
+      document.getElementById('removed').remove();">
+    <input id="later"><input id="changed"><input id="removed">
+    <input id="onFocus" onfocus="this.parentElement.style.opacity = '0'">
+  `, ["first"], ["text"]));
+
+  await t.test("a page containing only inaccessible fields records no attempt", () => check(`
+    <fieldset disabled><input id="hidden"></fieldset><textarea inert></textarea>
+  `, [], []));
+
+  await t.test("a modal makes the rest of the document implicitly inert", () => check(`
+    <input id="outside"><dialog><input id="inside" type="email"></dialog>
+    <script>document.querySelector("dialog").showModal()</script>
+  `, ["inside"], ["email"]));
+});

@@ -74,6 +74,8 @@ test("the next typing frame sees the remaining budget while prior results and al
     })
   }, {
     url: () => "https://frame.example/",
+    parentFrame: () => phase.page.mainFrame(),
+    frameElement: async () => ({ evaluate: async () => true, dispose: async () => {} }),
     evaluate: (_fn: unknown, { maxFields }: { maxFields: number }) => {
       started.resolve(maxFields);
       return pending.promise;

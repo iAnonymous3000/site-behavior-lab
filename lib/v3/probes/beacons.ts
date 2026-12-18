@@ -4,7 +4,7 @@
  *
  * Protocols covered (16+):
  *   1. GA4 (`/g/collect`, `v=2`) + Google Consent Mode (`gcs` / `gcd`)
- *   2. Google Ads conversion (`/pagead/1p-conversion/`, `/pagead/conversion/`, `tid=AW-*`)
+ *   2. Google Ads conversion, remarketing and user-list requests
  *   3. Meta Pixel (`/tr`, `ev=`, `ud[*]`, bounded URL-encoded and multipart forms)
  *   4. TikTok Pixel (`/api/v2/pixel`, JSON batches)
  *   5. X (Twitter) Pixel (`/i/adsct`)
@@ -273,24 +273,31 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
 
   // 3. Google Ads. The library conversion_async.js and an actual
   // viewthroughconversion request can both load as scripts.
-  if (
+  const conversionPath =
     (hostMatches(host, "googleadservices.com") || hostMatches(host, "doubleclick.net") || hostMatches(host, "google.com")) &&
-    /^\/pagead\/(?:conversion|1p-conversion|viewthroughconversion)\/\d+\/?$/.test(pathLower)
-  ) {
+    /^\/pagead\/(?:conversion|1p-conversion|viewthroughconversion)\/\d+\/?$/.test(pathLower);
+  // These routes identify the request pattern even when a label is present.
+  // Neither establishes a conversion or membership in an audience.
+  const remarketing = host === "www.google.com" && input.method === "POST" && /^\/rmkt\/collect\/\d+\/$/.test(path);
+  const userList = host === "www.google.com" && input.method === "GET" && /^\/pagead\/1p-user-list\/\d+\/$/.test(path);
+  if (conversionPath || remarketing || userList) {
     const gcm = parseGoogleConsentMode(params);
     const ids = extractIdentifiersFromParams(params);
+    const event = remarketing ? "Remarketing request" : userList ? "User list request"
+      : params.get("label") ? "Conversion" : "Remarketing";
     return {
       platform: "Google Ads",
-      product: "Google Ads Conversion Tag",
+      product: "Google Ads tag",
       format: "google-ads",
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: [params.get("label") ? "Conversion" : "Remarketing"],
+      events: [event],
       scrollDepths: [],
       consentModeSignals: gcm ? [gcm] : [],
       identifierCategories: ids,
-      complete: true
+      // Only the URL is decoded for the two additional request patterns.
+      complete: conversionPath || !input.postData
     };
   }
 
@@ -540,7 +547,7 @@ function decodeGa4(
   const scrollDepths: number[] = [];
   const consentSignals: GoogleConsentModeSignalV3[] = [];
   const seenGcm = new Set<string>();
-  const ids = new Set<IdentifierCategoryV3>(extractIdentifiersFromParams(parsed.searchParams));
+  const ids = new Set<IdentifierCategoryV3>();
 
   const collectEvent = (params: URLSearchParams) => {
     for (const rawName of params.getAll("en")) {
@@ -570,7 +577,18 @@ function decodeGa4(
         consentSignals.push(lineGcm);
       }
     }
-    for (const id of extractIdentifiersFromParams(params)) ids.add(id);
+    // GA4 uses ep. for string event parameters and up. for user properties.
+    // Keep abbreviated keys from other protocols out of these namespaces.
+    for (const [key, value] of params) {
+      if (!value.trim()) continue;
+      if (key.startsWith("ep.") || key.startsWith("up.")) {
+        const field = key.slice(3);
+        if (Object.hasOwn(PROFILE_KEYS, field)) ids.add(PROFILE_KEYS[field]);
+      } else {
+        const mapped = lookupIdentifierKey(key);
+        if (mapped) ids.add(mapped);
+      }
+    }
   };
 
   collectEvent(parsed.searchParams);

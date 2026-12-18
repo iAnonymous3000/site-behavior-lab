@@ -225,6 +225,10 @@ function beaconCases(): Observation[] {
     ["google-async-library", null, "https://www.googleadservices.com/pagead/conversion_async.js"],
     ["google-conversion", "google-ads:Conversion", "https://www.googleadservices.com/pagead/conversion/123/?label=Lead"],
     ["google-viewthrough", "google-ads:Remarketing", "https://googleads.g.doubleclick.net/pagead/viewthroughconversion/123/"],
+    ["google-remarketing", "google-ads:Remarketing request", "https://www.google.com/rmkt/collect/123/", undefined, undefined, "POST"],
+    ["google-user-list", "google-ads:User list request", "https://www.google.com/pagead/1p-user-list/123/?label=demo"],
+    ["google-remarketing-preflight", null, "https://www.google.com/rmkt/collect/123/", undefined, undefined, "OPTIONS"],
+    ["google-user-list-asset", null, "https://www.google.com/pagead/1p-user-list/123.js"],
     ["adobe-collect", "adobe-web-sdk:page_view", adobeCollect,
       '{"events":[{"xdm":{"eventType":"web.webpagedetails.pageViews"}}]}'],
     ["adobe-preflight", null, "https://edge.adobedc.net/ee/v2/interact", undefined, undefined, "OPTIONS"],
@@ -290,6 +294,11 @@ function contactCases(): Observation[] {
       observe(id + "-" + expected, expected, category, url, JSON.stringify(message(value)), "application/json");
     }
   }
+  const ga4 = "https://www.google-analytics.com/g/collect?v=2&tid=G-123";
+  observe("ga4-event-email", "present", "email", ga4 + "&en=sign_up&ep.email=fixture%40example.invalid", "", "text/plain");
+  observe("ga4-property-email", "present", "email", ga4, "en=page_view\nen=sign_up&up.email=fixture%40example.invalid", "text/plain");
+  observe("ga4-blank", "absent", "email", ga4, "en=sign_up&up.email=%20&ep.email=", "text/plain");
+  observe("ga4-preference", "absent", "email", ga4, "en=sign_up&ep.email_opt_in=true", "text/plain");
   pair("adobe-identity", "https://edge.adobedc.net/ee/v1/interact", email => ({
     events: [{ xdm: { identityMap: { email: [{ id: email, authenticatedState: "ambiguous" }] } } }]
   }));
