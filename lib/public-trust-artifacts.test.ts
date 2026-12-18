@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { initFixtureRepo, runFixtureGit } from "./git-fixture";
+import { mountWithHooksV3 } from "./v3-test-hooks";
+import { renderTsxComponent } from "./v3-test-render";
 import Ajv2020 from "ajv/dist/2020";
 import { createGpcComparisonReport } from "./compare-reports";
 import { planPrivacyReplacement } from "./privacy-replacement";
@@ -86,15 +88,54 @@ test("the public corrections ledger validates against its published schema", () 
 });
 
 test("correction dispositions are visible on the ledger and affected report pages", () => {
-  const correctionsPage = read("app/corrections/page.tsx");
+  const correctionsPage = read("app/corrections/CorrectionLedger.tsx");
   const reportPage = read("app/reports/[id]/page.tsx");
   const reportContext = read("app/_components/report-page-context.tsx");
+  assert.match(read("app/corrections/page.tsx"), /<CorrectionLedger events=\{\[\.\.\.ledger\.entries\]\.reverse\(\)\} removedIds=\{\[\.\.\.removedReportIds\]\}/);
   assert.match(correctionsPage, /Published correction events/);
   assert.match(correctionsPage, /Read the public review record/);
   assert.match(reportPage, /reportCorrections\(correctionsLedger, id\)/);
   assert.match(reportPage, /STATIC_EXPORT && !correction\.suppressIndexing/);
   assert.match(reportPage, /correction\.suppressIndexing[\s\S]*\? null[\s\S]*buildReportDataset/);
   assert.match(reportContext, /Public corrections ledger/);
+});
+
+test("the searchable ledger retains every reference, groups large records and never links a removed report", () => {
+  const model = parseCorrectionsLedger(JSON.parse(read("public/corrections.json")));
+  const removedIds = [...parsedCorrectionsLedgerPrivacyRemovedReportIds(model)];
+  const props = { events: [...model.entries].reverse(), removedIds };
+  const file = "app/corrections/CorrectionLedger.tsx";
+  const plain = renderTsxComponent(file, "CorrectionLedger", props);
+  assert.ok(!plain.includes('type="search"'), "the server does not promise a search without JavaScript");
+  const check = (html: string, id: string) => {
+    assert.ok(html.includes("<code>" + id + "</code>"), id);
+    assert.equal(html.includes('href="/reports/' + id + '/"'), !removedIds.includes(id), id);
+  };
+  for (const event of props.events) {
+    assert.ok(plain.includes(event.eventId));
+    for (const id of [...event.reportIds, ...event.replacementReportIds ?? []]) check(plain, id);
+  }
+  const view = mountWithHooksV3(file, "CorrectionLedger", props);
+  view.render();
+  const search = (value: string) => {
+    const input = view.findElement((tag, p) => tag === "input" && p.type === "search");
+    (input.onChange as (e: unknown) => void)({ target: { value } });
+    return view.render();
+  };
+  const big = props.events.find(e => e.reportIds.length > 10)!;
+  const one = big.reportIds[big.reportIds.length - 1];
+  const selected = search(one.toUpperCase());
+  assert.ok(selected.includes(big.eventId));
+  assert.ok(selected.indexOf(one) >= 0 && selected.indexOf(one) < selected.indexOf("<details>"));
+  assert.ok(!search("unmatched").includes("<article"));
+  const privateEvent = props.events.find(e => e.state === "privacy-superseded")!;
+  for (const query of [privateEvent.reportIds[0], privateEvent.replacementReportIds![0], privateEvent.eventId.toLowerCase()]) {
+    const html = search(query);
+    assert.ok(html.includes(privateEvent.eventId));
+    for (const id of [...privateEvent.reportIds, ...privateEvent.replacementReportIds!]) check(html, id);
+  }
+  assert.equal((search("").match(/<article/g) ?? []).length, props.events.length);
+  view.unmount();
 });
 
 test("every committed correction event links a review record this site builds", () => {
@@ -120,7 +161,7 @@ test("every committed correction event links a review record this site builds", 
 });
 
 test("reports removed for privacy are named as plain IDs, never linked to a page that no longer exists", () => {
-  const correctionsPage = read("app/corrections/page.tsx");
+  const correctionsPage = read("app/corrections/CorrectionLedger.tsx");
   const reportContext = read("app/_components/report-page-context.tsx");
   // Every report link on the ledger page goes through the one reference that
   // checks the removed set, and the new state has its own label rather than
@@ -128,7 +169,7 @@ test("reports removed for privacy are named as plain IDs, never linked to a page
   assert.equal(correctionsPage.match(/href=\{`\/reports\//g)?.length, 1);
   assert.match(correctionsPage, /removedReportIds\.has\(id\)\s*\?\s*<span><code>\{id\}<\/code> \(removed\)<\/span>/);
   assert.match(correctionsPage, /event\.reportIds\.map\(\(id\) => <ReportIdReference/);
-  assert.match(correctionsPage, /event\.replacementReportIds\?\.map\(\(id\) => <ReportIdReference/);
+  assert.match(correctionsPage, /event\.replacementReportIds\.map\(\(id\) => <ReportIdReference/);
   assert.match(correctionsPage, /state === "privacy-superseded"\s*\?\s*"Replaced for privacy"/);
   // A replacement page explains why its original's events apply, naming the
   // removed original as plain text.

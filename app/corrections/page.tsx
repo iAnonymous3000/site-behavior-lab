@@ -1,9 +1,8 @@
-import Link from "next/link";
+import { CorrectionLedger } from "./CorrectionLedger";
 import corrections from "@/public/corrections.json";
 import {
   parseCorrectionsLedger,
-  parsedCorrectionsLedgerPrivacyRemovedReportIds,
-  type CorrectionsLedgerEvent
+  parsedCorrectionsLedgerPrivacyRemovedReportIds
 } from "@/lib/corrections-ledger";
 import { publicPageMetadata } from "@/lib/seo-metadata";
 import { sitePagesBasePath } from "@/lib/site-url";
@@ -86,9 +85,7 @@ export default function CorrectionsPage() {
           <a href={sitePagesBasePath() + "/corrections.schema.json"}>versioned JSON Schema</a>.
         </p>
         {ledger.entries.length > 0 && (
-          <div className="correction-ledger" aria-label="Published correction events">
-            {[...ledger.entries].reverse().map((event) => <CorrectionEvent event={event} key={event.eventId} />)}
-          </div>
+          <CorrectionLedger events={[...ledger.entries].reverse()} removedIds={[...removedReportIds]} />
         )}
       </section>
 
@@ -103,59 +100,4 @@ export default function CorrectionsPage() {
     </div>
     </SiteChrome>
   );
-}
-
-function CorrectionEvent({ event }: { event: CorrectionsLedgerEvent }) {
-  return (
-    <article className={`correction-event state-${event.state}`}>
-      <div className="correction-event-heading">
-        <div>
-          <p className="eyebrow">{event.eventId}</p>
-          <h3>{correctionStateLabel(event.state)}</h3>
-        </div>
-        <time dateTime={event.publishedAt}>{formatPublishedAt(event.publishedAt)}</time>
-      </div>
-      <p>{event.summary}</p>
-      <dl>
-        <div>
-          <dt>Questioned reports</dt>
-          <dd>{event.reportIds.map((id) => <ReportIdReference id={id} key={id} />)}</dd>
-        </div>
-        {(event.replacementReportIds?.length ?? 0) > 0 && (
-          <div>
-            <dt>Replacement evidence</dt>
-            <dd>{event.replacementReportIds?.map((id) => <ReportIdReference id={id} key={id} />)}</dd>
-          </div>
-        )}
-      </dl>
-      <p><a href={event.detailsUrl}>Read the public review record</a></p>
-    </article>
-  );
-}
-
-function ReportIdReference({ id }: { id: string }) {
-  return removedReportIds.has(id)
-    ? <span><code>{id}</code> (removed)</span>
-    : <Link href={`/reports/${id}/`}><code>{id}</code></Link>;
-}
-
-function correctionStateLabel(state: CorrectionsLedgerEvent["state"]): string {
-  return state === "active"
-    ? "Reviewed clarification"
-    : state === "corrected"
-      ? "Evidence corrected"
-      : state === "superseded"
-        ? "Evidence superseded"
-        : state === "privacy-superseded"
-          ? "Replaced for privacy"
-          : "Evidence withdrawn";
-}
-
-function formatPublishedAt(value: string): string {
-  return new Date(value).toLocaleString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC"
-  });
 }

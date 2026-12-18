@@ -355,7 +355,42 @@
   margin: 2px 0 0;
 }
 
-.da.da.da .legal-page .correction-event dd > * {
+.da.da.da .legal-page .correction-event summary {
+  min-height: 44px;
+  padding-block: 10px;
+  font-size: var(--a-t-small);
+}
+
+.da.da.da .legal-page .correction-search {
+  margin-bottom: 18px;
+  font: 600 var(--a-t-small) / 1.5 var(--a-sans);
+}
+
+.da.da.da .legal-page .correction-search > div {
+  display: flex;
+  max-width: 36rem;
+  gap: 12px;
+  margin-block: 6px;
+}
+
+.da.da.da .legal-page .correction-search input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--a-slate);
+  background: transparent;
+  color: var(--a-carbon);
+  font: 400 var(--a-t-body) / 1.5 var(--a-mono);
+}
+
+.da.da.da .legal-page .correction-search p {
+  margin: 0;
+  color: var(--a-slate);
+  font: 400 var(--a-t-small) / 1.5 var(--a-sans);
+}
+
+.da.da.da .legal-page .correction-event .correction-references > * {
   display: block;
   min-height: 28px;
   padding-block: 3px;
