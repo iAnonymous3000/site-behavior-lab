@@ -16,6 +16,7 @@ import { getCatalogDirectoryV3 } from "../dev-mode";
 import { serializeV3ReportForDownload } from "../public-report";
 import { pageMappingV3, type PageMappingV3 } from "../runtime/visit-pair";
 import { diffScanReportsV3 } from "../runtime/watch-diff";
+import { evaluateRepeatV3 } from "../runtime/repeat-check";
 import type { ScanRequestV3, ScanSiteV3Deps } from "../scanner";
 import { SCANNER_V3_VERSION } from "../scanner/version";
 import type { ComparisonAxisV3, ScanDeviceV3, ScanRegionIdV3, ScanReportV3 } from "../schema";
@@ -119,6 +120,8 @@ export const SBL_CLI_HELP = `Site Behavior Lab CLI (${SCANNER_V3_VERSION})
 Usage:
   sbl scan <url> [options]
   sbl diff <before.json> <after.json> [options]
+  sbl repeat <baseline.json> <first.json> <repeat.json> [--map-pages <baseline-url> <current-url>]
+                                    Offline JSON. A mismatched series exits 3. In a valid series any alert exits 2, gaps alone exit 3.
   sbl summary <report.json>
   sbl verify <report.json> [--expected-sha256 <hex>] [--manifest <manifest.json>] [--json]
   sbl catalog [query] [--json]
@@ -147,12 +150,12 @@ Diff options:
   --map-pages <before> <after>       Declare the baseline and current pages for a cross-origin comparison.
   --format <markdown|json|sarif>    Output format (default: markdown)
   --output <path>                   Write output to a file
-  --fail-on-regression              Exit with code 2 on confirmed regression, or code 3 on insufficient comparable evidence
+  --fail-on-regression              Exit with code 2 on a regression alert, or code 3 on insufficient comparable evidence
 
 Exit codes:
   0  Pass (and baseline comparable when regression gate is enabled)
   1  Invocation or runtime error
-  2  Policy gate or confirmed privacy regression failure
+  2  Policy violation or observed regression alert
   3  Unevaluable check or baseline comparison (insufficient evidence)
 `;
 
@@ -172,6 +175,7 @@ export async function runSblCli(argv: readonly string[], deps: SblCliDeps = {}):
   const [command, ...rest] = argv;
   if (command === "scan") return handleScanCommand(rest, deps, out, err);
   if (command === "diff") return handleDiffCommand(rest, out, err);
+  if (command === "repeat") return handleRepeatCommand(rest, out, err);
   if (command === "summary") return handleSummaryCommand(rest, out, err);
   if (command === "verify") return handleVerifyCommand(rest, out, err);
   if (command === "catalog") return handleCatalogCommand(rest, out);
@@ -443,6 +447,25 @@ async function handleScanCommand(
   }
 }
 
+/** Local only. A repeated category is a different question from admitting a new scan. */
+async function handleRepeatCommand(args: string[], out: (s: string) => void, err: (s: string) => void) {
+  if (!(args.length === 3 || (args.length === 6 && args[3] === "--map-pages")) ||
+      args.slice(0, 3).some(file => !file || file.startsWith("-"))) {
+    err("Usage: sbl repeat <baseline.json> <first.json> <repeat.json> [--map-pages <baseline-url> <current-url>]\n");
+    return 1;
+  }
+  try {
+    const mapping = args.length === 6 ? pageMappingV3(args[4], args[5]) : undefined;
+    const [before, first, repeat] = await Promise.all(args.slice(0, 3).map(loadReportJsonFile));
+    const result = evaluateRepeatV3(before, first, repeat, mapping);
+    out(JSON.stringify(result, null, 2) + "\n");
+    return result.outcome === "policy-violation" ? 2 : result.outcome === "insufficient-evidence" ? 3 : 0;
+  } catch (error) {
+    err(`sbl repeat failed: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 1;
+  }
+}
+
 async function handleDiffCommand(
   args: string[],
   out: (s: string) => void,
@@ -525,7 +548,7 @@ async function handleDiffCommand(
 
     if (policy) {
       if (policy.decisions.some(d => d.kind === "policy-violation")) {
-        err(`Detected ${diff.regressions.length} privacy regression(s).\n`);
+        err(`Recorded ${diff.regressions.length} regression alert(s). A pair of visits cannot establish a cause.\n`);
         return 2;
       }
       const gap = policy.decisions.find(d => d.kind === "insufficient-evidence");

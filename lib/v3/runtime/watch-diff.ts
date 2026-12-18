@@ -82,15 +82,18 @@ const ALL_DIFF_FAMILIES: readonly DiffFamilyNameV3[] = [
  * "Not comparable" in tables and JSON, but do not trigger exit code 3 on
  * regression gates.
  */
-export const REGRESSION_DIFF_FAMILIES_V3: readonly DiffFamilyNameV3[] = [
-  "keystrokes",
-  "cname",
-  "beacons",
-  "fingerprinting",
-  "network",
-  "entities",
-  "policy"
-];
+export const REGRESSION_RULE_FAMILIES_V3 = {
+  "new-keystroke-leak": "keystrokes",
+  "new-cname-cloak": "cname",
+  "new-server-side-tagging": "beacons",
+  "new-beacon-identifiers": "beacons",
+  "new-fingerprint-signal": "fingerprinting",
+  "third-party-domain-spike": "network",
+  "new-tracking-entities": "entities",
+  "policy-disclosure-regression": "policy"
+} as const satisfies Record<WatchRegressionKindV3, DiffFamilyNameV3>;
+
+export const REGRESSION_DIFF_FAMILIES_V3: readonly DiffFamilyNameV3[] = [...new Set(Object.values(REGRESSION_RULE_FAMILIES_V3))];
 
 const REGRESSION_DIFF_FAMILY_SET_V3: ReadonlySet<DiffFamilyNameV3> = new Set(REGRESSION_DIFF_FAMILIES_V3);
 
@@ -266,6 +269,8 @@ function evaluatePolicyComparability(prevArm: ScanArmV3, currArm: ScanArmV3): st
   return [...new Set(reasons)];
 }
 
+export const SINGLE_PAIR_NOTE = "Single pair of visits. Repeat the observation before attributing a difference to a deployment.";
+
 export function evaluateDiffComparabilityV3(
   previous: ScanReportV3,
   current: ScanReportV3,
@@ -277,7 +282,7 @@ export function evaluateDiffComparabilityV3(
   const basis = mapping ? "mapped-pages" : "same-page";
   const notes: string[] = [];
   if (mapping) notes.push("Declared environment comparison. The mapping comes from the caller.");
-  if (!globalReasons.length) notes.push("Single pair of visits. Repeat the observation before attributing a difference to a deployment.");
+  if (!globalReasons.length) notes.push(SINGLE_PAIR_NOTE);
 
   if (previous.reportId === current.reportId) {
     globalReasons.push(

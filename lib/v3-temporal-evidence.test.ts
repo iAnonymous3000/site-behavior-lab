@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { runSblCli } from "./v3/cli";
 import test from "node:test";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { pageMappingV3 } from "./v3/runtime/visit-pair";
 import { diffToSarifV3 } from "./v3/cli/sarif";
 import { diffScanReportsV3 } from "./v3/runtime/watch-diff";
+import { evaluateRepeatV3 } from "./v3/runtime/repeat-check";
 import { buildArmSummaryV3, canCompareArmsV3 } from "./v3/scanner/summary";
 import type { ScanArmV3, ScanReportV3 } from "./v3/schema";
 
@@ -231,5 +236,82 @@ test("cookie deltas follow the retained rows while a contradictory summary withh
     assert.equal(diff.metrics.cookiesDelta, 0);
     assert.equal(diff.metrics.longLivedCookiesDelta, 0);
     assert.equal(diff.regressions[0]?.kind, "new-fingerprint-signal");
+  }
+});
+
+test("a repeat describes recurrence of an alert category without suppressing a one-off observation", () => {
+  const { before, after } = visits();
+  const again = (source: ScanReportV3) => ({
+    ...structuredClone(source), reportId: "20261217-" + "3".repeat(32), scannedAt: "2026-12-17T12:00:00.000Z"
+  });
+  const quiet = { ...structuredClone(before), reportId: after.reportId, scannedAt: after.scannedAt };
+  for (const [first, last, expected] of [
+    [after, again(after), "both"], [after, again(before), "first-only"],
+    [quiet, again(after), "repeat-only"], [quiet, again(before), "neither"]
+  ] as const) {
+    const result = evaluateRepeatV3(before, first, last);
+    const match = result.checks.find(c => c.rule === "new-fingerprint-signal")!;
+    assert.equal(match.result, expected);
+    assert.equal(result.outcome, expected === "neither" ? "pass" : "policy-violation");
+    assert.match(result.notes.join(" "), /causes can differ/);
+  }
+  const incomplete = again(after);
+  incomplete.leadArm.probes.fingerprinting = { status: "partial", reason: "worker-requests-unobserved" };
+  const result = evaluateRepeatV3(before, after, incomplete);
+  const fp = result.checks.find(c => c.rule === "new-fingerprint-signal")!;
+  assert.equal(fp.result, "insufficient-evidence");
+  assert.equal(fp.firstAlert?.kind, fp.rule);
+  assert.ok(fp.reasons.length);
+  assert.equal(result.outcome, "policy-violation");
+  assert.equal(evaluateRepeatV3(before, quiet, incomplete).outcome, "insufficient-evidence");
+});
+
+test("repeat checks bind all three visits and permit only an explicitly mapped environment", () => {
+  const { before, after } = visits();
+  const repeat = structuredClone(after);
+  repeat.reportId = "20261217-" + "3".repeat(32);
+  repeat.scannedAt = "2026-12-17T12:00:00.000Z";
+  for (const last of [after, before, { ...repeat, scannedAt: after.scannedAt }, { ...repeat, reportId: before.reportId }]) {
+    const result = evaluateRepeatV3(before, after, last);
+    assert.ok(result.checks.every(c => c.result === "insufficient-evidence" && c.reasons.length));
+    assert.equal(result.outcome, "insufficient-evidence");
+    assert.ok(result.blockers.length);
+  }
+  for (const visit of [after, repeat]) {
+    visit.targetUrl = visit.finalUrl = visit.leadArm.finalUrl = "https://staging.shop.example/";
+    visit.canonicalDomain = "staging.shop.example";
+  }
+  assert.equal(evaluateRepeatV3(before, after, repeat).outcome, "insufficient-evidence");
+  const mapping = pageMappingV3(before.targetUrl, after.targetUrl);
+  const result = evaluateRepeatV3(before, after, repeat, mapping);
+  assert.equal(result.checks.find(c => c.rule === "new-fingerprint-signal")!.result, "both");
+  repeat.targetUrl += "another";
+  assert.ok(evaluateRepeatV3(before, after, repeat, mapping).checks.every(c => c.result === "insufficient-evidence"));
+});
+
+test("repeat reads only saved evidence and distinguishes alert, gap, pass and invalid input", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "sbl-repeat-"));
+  const { before, after } = visits();
+  const quiet = { ...before, scannedAt: after.scannedAt, reportId: after.reportId };
+  const repeat = { ...before, scannedAt: "2026-12-17T12:00:00.000Z", reportId: "20261217-" + "3".repeat(32) };
+  const files = ["baseline", "first", "later"].map(name => path.join(dir, name + ".json"));
+  const run = async (inputs: string[]) => {
+    let out = "", err = "";
+    const code = await runSblCli(["repeat", ...inputs], { stdout: s => out += s, stderr: s => err += s });
+    return { code, out, err };
+  };
+  try {
+    await Promise.all([before, after, repeat].map((report, i) => writeFile(files[i], JSON.stringify(report))));
+    const alert = await run(files);
+    assert.equal(alert.code, 2, alert.err);
+    assert.match(alert.out, /"first-only"/);
+    assert.equal((await run([files[0], files[2], files[1]])).code, 3);
+    await writeFile(files[1], JSON.stringify(quiet));
+    assert.equal((await run(files)).code, 0);
+    await writeFile(files[1], '{"a":0,"a":1}');
+    assert.equal((await run(files)).code, 1);
+    assert.equal((await run(files.slice(1))).code, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

@@ -304,18 +304,17 @@ export function SiteHistoryViewV3({
             </div>
           ) : diff.comparability.status === "comparable" ? (
             <p className={styles.subtitle} style={{ marginTop: 14 }}>
-              No privacy regressions detected across comparable probe families.
+              No regression rule fired for this pair of visits.
             </p>
           ) : diff.comparability.status === "partial" ? (
             <p className={styles.subtitle} style={{ marginTop: 14 }}>
-              No regressions detected in comparable probe families; unevaluable families are listed under insufficient
-              evidence above.
+              No regression rule fired for the comparable measurements. See the gaps above for checks without a result.
             </p>
           ) : null}
 
           {diff.improvements.length > 0 && (
             <div style={{ marginTop: 16 }}>
-              <h3 style={{ margin: "0 0 8px", fontSize: 15 }}>Observed Improvements</h3>
+              <h3 style={{ margin: "0 0 8px", fontSize: 15 }}>Observed decreases</h3>
               <ul className={styles.highlightsList}>
                 {diff.improvements.map((imp, i) => (
                   <li key={i} className={`${styles.highlightItem}`}>

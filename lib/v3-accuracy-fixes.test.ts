@@ -1432,7 +1432,8 @@ test("labels restrict personal identifiers to contact data, distinguish first-pa
   assert.match(historyWithDiffHtml, /Comparable evidence/);
   assert.match(historyWithDiffHtml, /Change in third-party domains/);
   assert.match(historyWithDiffHtml, /Regression Alerts/);
-  assert.match(historyWithDiffHtml, /Observed Improvements/);
+  assert.match(historyWithDiffHtml, /Observed decreases/);
+  assert.doesNotMatch(historyWithDiffHtml, /Observed Improvements/);
   assert.match(historyWithDiffHtml, /\+ Entity: Pixel Vendor/);
   assert.match(historyWithDiffHtml, /- Entity: Google Analytics/);
 

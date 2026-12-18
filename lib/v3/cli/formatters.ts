@@ -268,7 +268,7 @@ export function evaluateBaselineGateV3(
     }
   } else {
     if (rule === "regressions" && diff.regressions.length > 0) {
-      record("policy-violation", `${diff.regressions.length} privacy regression(s) detected relative to baseline.`);
+      record("policy-violation", `${diff.regressions.length} regression alert(s) relative to baseline. The pair alone cannot establish a cause.`);
     }
     const gap = getRegressionGateInsufficientEvidenceV3(diff.comparability);
     if (gap.reasons.length || gap.items.length) {
@@ -568,11 +568,11 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
     }
   } else if (diff.comparability.status === "comparable") {
     lines.push("");
-    lines.push("No privacy regressions detected relative to baseline.");
+    lines.push("No regression rule fired for this pair of visits.");
   } else if (diff.comparability.status === "partial") {
     lines.push("");
     lines.push(
-      "No privacy regressions detected across comparable probe families; unevaluable families are listed under Insufficient Evidence above."
+      "No regression rule fired for the comparable measurements. See Insufficient Evidence for checks without a result."
     );
   } else {
     lines.push("");
@@ -581,7 +581,7 @@ export function formatDiffMarkdownV3(diff: TemporalReportDiffV3): string {
 
   if (diff.improvements.length > 0) {
     lines.push("");
-    lines.push("#### Improvements");
+    lines.push("#### Observed decreases");
     for (const imp of diff.improvements) {
       lines.push(`- ${imp}`);
     }

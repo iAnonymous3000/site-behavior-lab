@@ -412,6 +412,7 @@ in one checkout.
 |---|---|
 | `node bin/sbl.mjs scan <url>` | One visit, printed as Markdown. `--format json` or `--format sarif` changes the output, `--save-report <path>` keeps the ScanReport v3 JSON, and `--compare shields-standard,gpc` adds comparison arms. |
 | `node bin/sbl.mjs diff <before.json> <after.json>` | Compares two saved reports. |
+| `node bin/sbl.mjs repeat <baseline.json> <first.json> <repeat.json>` | Checks two later observations against the same baseline and reports which alert rules fired twice. Offline JSON only. |
 | `node bin/sbl.mjs summary <report.json>` | Prints the Markdown summary of a saved report. |
 | `node bin/sbl.mjs verify <report.json>` | Validates a saved report and prints its SHA-256, optionally against `--expected-sha256` or `--manifest`. |
 | `node bin/sbl.mjs catalog [query]` | Searches the v3 entity catalog. |
@@ -451,8 +452,16 @@ always compare the two lead visits.
 |---|---|
 | 0 | Passed the requested checks |
 | 1 | Invocation, configuration or runtime error |
-| 2 | Policy violation or confirmed regression |
+| 2 | Policy violation or a regression alert in the observed visits |
 | 3 | Insufficient evidence for a requested check |
+
+The `repeat` command checks the order and compatibility of all three
+reports. For a declared staging pair use the same `--map-pages` option as
+for `diff`. Each alert rule can fire for both visits, just the first, just
+the repeat or neither. An incompatible series returns 3. In a compatible
+series, even one alert returns 2. Without an alert, missing evidence
+for any regression rule returns 3. A repeated rule can involve different recipients or content.
+Investigate any individual observation before attributing it to a change.
 
 Run `node bin/sbl.mjs --help` for all options. For a local fixture,
 `--allow-loopback` permits only the target's loopback host and port through
