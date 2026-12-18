@@ -1,6 +1,5 @@
 "use client";
 
-import type { FormEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { ScanFormState } from "../_components/scan-controls";
 import {
@@ -42,7 +41,7 @@ const INITIAL_SCAN_FORM: ScanFormState = {
   compareGpc: false,
   compareShields: false,
   shieldsStrength: "standard",
-  compareConsent: false,
+  activeInputProbe: false,
   accessKey: ""
 };
 
@@ -87,6 +86,7 @@ export function useScanRuntime({
   // Bumped after every network scan attempt: Turnstile tokens are single-use.
   const [turnstileResetNonce, setTurnstileResetNonce] = useState(0);
   const [urlNotice, setUrlNotice] = useState("");
+  const [reviewUrl, setReviewUrl] = useState<string | null>(null);
   const [urlError, setUrlError] = useState("");
   // The address a site's own "Scan ... again" link prefilled, so the form can
   // tell that arrival from typing.
@@ -125,6 +125,9 @@ export function useScanRuntime({
           ...current,
           url: navigation.targetUrl ?? current.url
         }));
+        setReviewUrl(null);
+        setUrlNotice("");
+        setUrlError("");
         setPrefilledUrl(navigation.targetUrl);
         setHeldMode(navigation.mode);
       }
@@ -192,10 +195,15 @@ export function useScanRuntime({
     setForm((current) => ({
       ...current,
       compareGpc: current.compareGpc && policy.gpcComparisonEnabled,
-      compareShields: current.compareShields && policy.shieldsComparisonEnabled,
-      compareConsent: current.compareConsent && policy.consentComparisonEnabled
+      compareShields: current.compareShields && policy.shieldsComparisonEnabled
     }));
-  }, [policy.consentComparisonEnabled, policy.gpcComparisonEnabled, policy.shieldsComparisonEnabled]);
+  }, [policy.gpcComparisonEnabled, policy.shieldsComparisonEnabled]);
+
+  // A change of visit conditions needs a fresh review. Completing the
+  // challenge or entering the scanner access key does not change the visit.
+  useEffect(() => {
+    setReviewUrl(null);
+  }, [form.device, form.region, form.gpcEnabled, form.compareGpc, form.compareShields, form.shieldsStrength, form.activeInputProbe]);
 
   // A mode a scan link asked for is applied once, after health answers: the
   // effect above clears any comparison set before then, since a static build
@@ -210,21 +218,24 @@ export function useScanRuntime({
       offered: {
         gpc: policy.gpcComparisonEnabled,
         shields: policy.shieldsComparisonEnabled,
-        consent: policy.consentComparisonEnabled
+        consent: false
       }
     });
     if (outcome === "hold") return;
     setHeldMode(null);
+    if (outcome !== "select") {
+      setUrlNotice(heldMode === "consent"
+        ? "This link requested an older consent comparison. New visits only observe consent controls."
+        : "This scanner cannot run the linked comparison. Review the available visit settings.");
+    }
     setForm((current) => ({
       ...current,
       compareGpc: outcome === "select" && heldMode === "gpc",
-      compareShields: outcome === "select" && heldMode === "shields",
-      compareConsent: outcome === "select" && heldMode === "consent"
+      compareShields: outcome === "select" && heldMode === "shields"
     }));
   }, [
     heldMode,
     policy.awaitingScannerHealth,
-    policy.consentComparisonEnabled,
     policy.gpcComparisonEnabled,
     policy.shieldsComparisonEnabled
   ]);
@@ -284,8 +295,7 @@ export function useScanRuntime({
     const modeOptions = {
       form,
       gpcComparisonEnabled: policy.gpcComparisonEnabled,
-      shieldsComparisonEnabled: policy.shieldsComparisonEnabled,
-      consentComparisonEnabled: policy.consentComparisonEnabled
+      shieldsComparisonEnabled: policy.shieldsComparisonEnabled
     };
     setSubmittedMode(submittedRunMode(modeOptions));
     setError(null);
@@ -343,10 +353,10 @@ export function useScanRuntime({
     setScannerHealthAttempt((attempt) => attempt + 1);
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function prepareVisit() {
     if (operationOwnerRef.current.current() !== null) return;
     const trimmed = form.url.trim();
+    setReviewUrl(null);
     // A rejected URL never reaches the network, so it is a field-level problem and
     // stays in the field. Mirroring it into `error` would raise the recovery banner,
     // pull focus out of the field the visitor still has to correct, announce the
@@ -370,10 +380,24 @@ export function useScanRuntime({
         ? "Removed the query string and fragment from the URL for privacy before scanning."
         : ""
     );
-    void runScan(normalized);
+    setReviewUrl(normalized);
+  }
+
+  function confirmVisit() {
+    if (!reviewUrl || form.url !== reviewUrl || normalizeScanUrl(form.url) !== reviewUrl ||
+        policy.scanBlocked || (policy.scannerRequiresAccessKey && !form.accessKey.trim()) || loading) return;
+    setReviewUrl(null);
+    void runScan(reviewUrl);
+  }
+
+  function closeReview() {
+    setReviewUrl(null);
+    window.requestAnimationFrame(() => document.getElementById("url")?.focus());
   }
 
   function useExample(url: string) {
+    setReviewUrl(null);
+    setPrefilledUrl(null);
     setForm((current) => ({ ...current, url: `https://${url}` }));
     setUrlNotice("");
     setUrlError("");
@@ -406,7 +430,13 @@ export function useScanRuntime({
     urlNotice,
     urlError,
     prefilledUrl,
+    reviewUrl: reviewUrl === form.url ? reviewUrl : null,
+    closeReview,
+    confirmVisit,
     clearUrlNotice: () => {
+      setReviewUrl(null);
+      setPrefilledUrl(null);
+      setHeldMode(null);
       setUrlNotice("");
       setUrlError("");
     },
@@ -419,7 +449,7 @@ export function useScanRuntime({
       staticExport: STATIC_EXPORT
     }),
     retryScannerHealth,
-    handleSubmit,
+    prepareVisit,
     useExample,
     updateAccessKey,
     cancelActiveScan,

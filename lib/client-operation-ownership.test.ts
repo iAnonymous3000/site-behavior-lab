@@ -131,7 +131,10 @@ test("the hook claims ownership before v3 submission and fences completion, canc
   assert.match(runScan, /await submitV3RuntimeScan[\s\S]*assertClientOperationOwner\(operationOwnerRef\.current, operation\)/);
   assert.match(runScan, /catch[\s\S]*operationOwnerRef\.current\.owns\(operation\)/);
   assert.match(runScan, /finally[\s\S]*operationOwnerRef\.current\.owns\(operation\)/);
-  assert.match(source, /function handleSubmit[\s\S]*operationOwnerRef\.current\.current\(\) !== null[\s\S]*void runScan/);
+  const preparation = source.slice(source.indexOf("function prepareVisit"), source.indexOf("function confirmVisit"));
+  assert.match(preparation, /operationOwnerRef\.current\.current\(\) !== null/);
+  assert.doesNotMatch(preparation, /runScan\(|submitV3RuntimeScan|fetch\(/);
+  assert.match(source, /function confirmVisit[\s\S]*form\.url !== reviewUrl[\s\S]*policy\.scanBlocked[\s\S]*void runScan\(reviewUrl\)/);
   assert.match(source, /function cancelActiveScan[\s\S]*operationOwnerRef\.current\.cancelCurrent\(\)/);
   assert.match(source, /useEffect\(\s*\(\) => \(\) => \{\s*operationOwnerRef\.current\.cancelCurrent\(\);/);
 });

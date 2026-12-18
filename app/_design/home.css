@@ -682,15 +682,7 @@
 
     .da.da.da .run-mode-control {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .da.da.da .run-mode-control button:nth-child(odd) {
-      border-left: 0;
-    }
-
-    .da.da.da .run-mode-control button:nth-child(n + 3) {
-      border-top: 1px solid var(--a-rule);
+      grid-template-columns: repeat(3, minmax(0, 1fr));
     }
 
     .da.da.da .scan-followups {
@@ -797,11 +789,11 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 
-  .da.da.da .segmented-control button:nth-child(odd) {
+  .da.da.da .segmented-control:not(.run-mode-control) button:nth-child(odd) {
     border-left: 0;
   }
 
-  .da.da.da .segmented-control button:nth-child(n + 3) {
+  .da.da.da .segmented-control:not(.run-mode-control) button:nth-child(n + 3) {
     border-top: 1px solid var(--a-rule);
   }
 }

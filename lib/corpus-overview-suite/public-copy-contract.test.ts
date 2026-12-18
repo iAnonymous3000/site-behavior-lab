@@ -271,7 +271,7 @@ test("public metric copy keeps request rows and distinct service entities separa
 test("a rejected URL stays a field problem instead of erasing the homepage", () => {
   const hook = source("app/_hooks/use-scan-runtime.ts");
   const home = source("app/site-behavior-app.tsx");
-  const submit = hook.slice(hook.indexOf("function handleSubmit"), hook.indexOf("function useExample"));
+  const submit = hook.slice(hook.indexOf("function prepareVisit"), hook.indexOf("function confirmVisit"));
 
   // The library (the corpus numbers, the featured cards and the actions) renders
   // whenever no report is loading or loaded. It is deliberately NOT gated on
@@ -289,7 +289,7 @@ test("a rejected URL stays a field problem instead of erasing the homepage", () 
   assert.doesNotMatch(submit, /setError\(/, "URL validation must not raise the scan-recovery banner");
 });
 
-test("a completed cancellation reads as done, not as a failure", () => {
+test("stopping a local wait uses a status notice and leaves the server outcome open", () => {
   const hook = source("app/_hooks/use-scan-runtime.ts");
   const banner = source("app/_components/scan-recovery-banner.tsx");
 

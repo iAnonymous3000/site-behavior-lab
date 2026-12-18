@@ -369,43 +369,27 @@ test("the form wires the note, the one submit button and the arrival as the copy
   const source = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
   const holds = (text: string, pattern: RegExp, expectation: string) => assert.ok(pattern.test(text), `expected ${expectation}`);
   const controls = source("app/_components/scan-controls.tsx");
-  assert.equal(controls.match(/type="submit"/g)?.length, 1, "expected exactly one submit control: it carries every scan gate");
-  holds(controls, /scanAgainArrival: isScanAgainArrival\(prefilledUrl, form\.url\),\s*scanBusy: loading/, "the arrival and a busy scan both decide whether the report leads");
-  holds(controls, /className=\{`\$\{leadsWithReport \? "secondary-button" : "primary-button"\}\$\{loading \? " is-loading" : ""\}`\}/, "the submit button steps down only while the report leads");
-  holds(
-    controls,
-    /disabled=\{loading \|\| scanBlocked\}\s*aria-describedby=\{knownSite \? "scan-share-line known-evidence-difference" : "scan-share-line"\}/,
-    "the single submit control keeps its gates and always references the share notice"
-  );
+  assert.equal(controls.match(/type="submit"/g)?.length, 1, "Enter performs the lookup action");
+  holds(controls, /scanAgainArrival: isScanAgainArrival\(prefilledUrl, form\.url\),\s*scanBusy: loading/, "the arrival and a busy scan decide whether the report leads");
+  holds(controls, /if \(leadsWithReport && knownHref\) window\.location\.assign\(knownHref\);\s*else onPlan\(\)/, "keyboard lookup agrees with the visible action");
+  holds(controls, /type="submit"\s*disabled=\{loading\}/, "scanner availability cannot block a read");
+  holds(controls, /"Read JSON" : "Read report"\) : "Plan visit"/, "lookup names the action");
+  holds(controls, /type="button" className="secondary-button" onClick=\{onPlan\}>Plan a new visit/, "new visits use a separate action");
+  holds(controls, /<VisitReview[\s\S]*disabled=\{scanBlocked \|\| \(scannerRequiresAccessKey/, "confirmation retains the gates");
   const field = controls.slice(controls.indexOf('id="url"'), controls.indexOf('value={form.url}'));
-  holds(field, /aria-describedby=\{[^}]*"scan-share-line"/, "the URL field also describes sharing before Enter can submit");
-  assert.equal(controls.match(/id="scan-share-line"/g)?.length, 1);
-  holds(
-    controls,
-    /id="scan-share-line">\s*\{scanShareNotice\(shareReportMaxAgeDays\)\}\s*<\/p>/,
-    "the visible share notice gets the scanner's reported expiry"
-  );
-  holds(
-    controls,
-    /\{scanSubmitLabel\(\{ comparison, leadsWithReport \}\)\}/,
-    "the button's label comes from the copy module"
-  );
-  holds(
-    controls,
-    /<p id="known-evidence-difference">\s*\{knownEvidenceDifference\(\{ comparison \}\)\}\s*<\/p>/,
-    "the difference line reflects the chosen mode"
-  );
-  holds(controls, /<div className="known-evidence" role="status">/, "the note stays a status region");
-  holds(controls, /className=\{leadsWithReport \? "primary-button" : "secondary-button"\}/, "the report link is primary exactly when the button is not");
-  holds(controls, /Read the report from \{formatKnownEvidenceDate\(knownSite\.scannedAt\)\}/, "the report link names its date");
-  const note = controls.slice(controls.indexOf('<div className="known-evidence" role="status">'), controls.indexOf('<div className="scanner-health-row"'));
-  const order = ["Read the report from", "knownEvidenceReport(knownSite)", 'id="known-evidence-difference"'].map((marker) => note.indexOf(marker));
-  assert.ok(order.every((index, position) => index !== -1 && (position === 0 || index > order[position - 1])), "expected the report link before the longer lines");
-  assert.ok(!/form\.url/.test(note), "expected no typed text rendered in the live region");
+  holds(field, /aria-describedby=\{[^}]*"scan-share-line"/, "the URL field describes lookup");
+  const review = source("app/_components/visit-review.tsx");
+  holds(review, /scanShareNotice\(maxAgeDays\)/, "confirmation states the scanner's expiry");
+  holds(review, /type="button" disabled=\{disabled\} onClick=\{onConfirm\}/, "confirmation is never an implicit form submission");
+  const note = controls.slice(controls.indexOf('id="saved-page-match" role="status">'), controls.indexOf('<div className="run-mode-row"'));
+  holds(note, /formatKnownEvidenceDate\(knownSite\.scannedAt\)/, "the report names its date");
+  holds(note, /displayPublicUrl\(savedPage\)/, "the measured address is visible");
+  holds(note, /knownEvidenceDifference\(\{ comparison \}\)/, "the difference reflects the chosen mode");
+  assert.ok(!/form\.url/.test(note), "no typed text in the live region");
   const hook = source("app/_hooks/use-scan-runtime.ts");
   holds(
     hook,
-    /if \(navigation\.targetUrl\) \{\s*setForm\(\(current\) => \(\{\s*\.\.\.current,\s*url: navigation\.targetUrl \?\? current\.url\s*\}\)\);\s*setPrefilledUrl\(navigation\.targetUrl\);\s*setHeldMode\(navigation\.mode\);\s*\}/,
+    /if \(navigation\.targetUrl\) \{\s*setForm\(\(current\) => \(\{\s*\.\.\.current,\s*url: navigation\.targetUrl \?\? current\.url\s*\}\)\);\s*setReviewUrl\(null\);\s*setUrlNotice\(""\);\s*setUrlError\(""\);\s*setPrefilledUrl\(navigation\.targetUrl\);\s*setHeldMode\(navigation\.mode\);\s*\}/,
     "the hook records the address and holds the mode a prefill asked for inside the accepted-target branch"
   );
   assert.equal(hook.match(/url: normalized/g)?.length, 1, "expected one place where a submit normalizes the field");

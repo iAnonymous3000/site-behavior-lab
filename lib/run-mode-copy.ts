@@ -9,7 +9,7 @@ export const RUN_MODE_LABELS: Record<RunMode, string> = {
   single: "Single",
   gpc: "GPC diff",
   shields: "Blocker",
-  consent: "Consent · experimental"
+  consent: "Consent · archived"
 };
 
 export type ComparisonRunMode = Exclude<RunMode, "single">;
@@ -71,7 +71,7 @@ export const RUN_MODE_TITLES: Record<RunMode, string> = {
   single: "One controlled visit.",
   gpc: "Two visits: with and without the Global Privacy Control opt-out signal.",
   shields: "Two visits: one normal, one with Brave's ad-block engine and default Shields lists actively blocking (a simulation, not a live Brave-browser visit).",
-  consent: 'Experimental. Two visits: one asked to click "Accept all" on the cookie banner, one "Reject all".'
+  consent: "Archived consent comparison. New hosted visits only observe consent controls."
 };
 
 /**
@@ -87,7 +87,7 @@ export function runModeHint(mode: RunMode): string {
     return 'Runs two concurrent visits in isolated browser contexts: one normal and one sending Global Privacy Control (GPC), a legal "do not sell or share my data" signal. The report shows the difference between this one pair of visits; request counts cannot prove that the site received or honored the signal.';
   }
   if (mode === "consent") {
-    return 'Experimental: coverage varies across consent banners. Runs two concurrent visits in isolated browser contexts, attempting "Accept all" and "Reject all". A comparison requires recorded choices and adequate measurement; if no banner control is found, that visit stays pre-consent. Results describe this pair of visits.';
+    return RUN_MODE_TITLES.consent;
   }
   return "One controlled visit that records the requests, cookies, and scripts the page loads, up to a recording cap that is flagged when hit.";
 }

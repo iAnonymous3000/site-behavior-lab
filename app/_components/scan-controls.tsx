@@ -2,7 +2,6 @@
 
 import {
   ChevronDown,
-  Cookie,
   Globe2,
   Loader2,
   Monitor,
@@ -12,7 +11,7 @@ import {
   SlidersHorizontal,
   Smartphone
 } from "lucide-react";
-import type { Dispatch, FormEventHandler, ReactNode, SetStateAction } from "react";
+import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   LIVE_SCAN_TURNSTILE_SITE_KEY,
@@ -28,16 +27,16 @@ import {
 } from "@/lib/turnstile-script-loader";
 import { selectTurnstileWidgetSize, type TurnstileWidgetSize } from "@/lib/turnstile-widget-size";
 import type { HomeSite } from "@/lib/homepage-discovery";
+import { VisitReview } from "./visit-review";
+import { normalizeScanUrl } from "@/lib/scan-prefill";
+import { buildV3ScanRequestPayload, submittedRunMode } from "@/lib/v3/client-scan";
 import { publishedReportLink, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import {
   isScanAgainArrival,
   knownEvidenceDifference,
   knownEvidenceReport,
-  knownEvidenceTarget,
   leadsWithExistingReport,
-  matchingKnownSite,
-  scanShareNotice,
-  scanSubmitLabel
+  matchingKnownSite
 } from "@/lib/known-site-evidence";
 import { committedReportLocation } from "@/lib/report-locator";
 import {
@@ -46,8 +45,7 @@ import {
   RUN_MODE_TITLES,
   runModeAvailability,
   runModeDescription,
-  runModeHint,
-  type RunMode
+  runModeHint
 } from "@/lib/run-mode-copy";
 import { displayHost, displayPublicUrl } from "@/lib/text-format";
 import type { ScanDevice } from "@/lib/types";
@@ -61,14 +59,17 @@ export type ScanFormState = {
   compareGpc: boolean;
   compareShields: boolean;
   shieldsStrength: "standard" | "aggressive";
-  compareConsent: boolean;
+  activeInputProbe: boolean;
   accessKey: string;
 };
 
 type ScanControlsProps = {
   form: ScanFormState;
   setForm: Dispatch<SetStateAction<ScanFormState>>;
-  onSubmit: FormEventHandler<HTMLFormElement>;
+  onPlan: () => void;
+  reviewUrl: string | null;
+  onConfirm: () => void;
+  onBack: () => void;
   loading: boolean;
   scanBlocked: boolean;
   urlNotice: string;
@@ -84,7 +85,6 @@ type ScanControlsProps = {
   awaitingTurnstile: boolean;
   gpcComparisonEnabled: boolean;
   shieldsComparisonEnabled: boolean;
-  consentComparisonEnabled: boolean;
   /** Health has not answered: no comparison is offered or refused yet. */
   awaitingScannerHealth: boolean;
   scannerRequiresAccessKey: boolean;
@@ -131,21 +131,13 @@ declare global {
   }
 }
 
-function isComparisonMode(form: ScanFormState): boolean {
-  return form.compareGpc || form.compareShields || form.compareConsent;
-}
-
-// One plain-language line under the run controls. "Brave Shields" and "GPC"
-// are jargon to a first-time visitor, so the selected mode always explains
-// itself; lib/run-mode-copy.ts owns and tests the copy.
-function selectedRunMode(form: ScanFormState): RunMode {
-  return form.compareShields ? "shields" : form.compareGpc ? "gpc" : form.compareConsent ? "consent" : "single";
-}
-
 export function ScanControls({
   form,
   setForm,
-  onSubmit,
+  onPlan,
+  reviewUrl,
+  onConfirm,
+  onBack,
   loading,
   scanBlocked,
   urlNotice,
@@ -161,7 +153,6 @@ export function ScanControls({
   awaitingTurnstile,
   gpcComparisonEnabled,
   shieldsComparisonEnabled,
-  consentComparisonEnabled,
   awaitingScannerHealth,
   scannerRequiresAccessKey,
   onAccessKeyChange,
@@ -173,13 +164,11 @@ export function ScanControls({
   disclosure
 }: ScanControlsProps) {
   const turnstileSiteKeyConfigured = Boolean(LIVE_SCAN_TURNSTILE_SITE_KEY);
-  const knownSite = matchingKnownSite(form.url, knownSites);
-  const comparison = isComparisonMode(form);
-  // For a site with evidence the existing report is the primary action and the
-  // one submit button offers "Check now", so the button keeps every gate it
-  // already has. A visitor who followed the site's own "Scan ... again" link
-  // asked to scan, and a running scan keeps the usual button: in those cases
-  // the button stays primary and the report link steps down.
+  const normalized = normalizeScanUrl(form.url);
+  const knownSite = normalized ? matchingKnownSite(normalized, knownSites) : null;
+  const selection = { form, gpcComparisonEnabled, shieldsComparisonEnabled };
+  const mode = submittedRunMode(selection);
+  const comparison = mode !== "single";
   const leadsWithReport = leadsWithExistingReport({
     siteMatched: knownSite !== null,
     scanAgainArrival: isScanAgainArrival(prefilledUrl, form.url),
@@ -188,25 +177,31 @@ export function ScanControls({
   const published = knownSite && "finalUrl" in knownSite ? knownSite : null;
   const location = { staticExport: STATIC_EXPORT, basePath: STATIC_BASE_PATH, scanApiBase: LIVE_SCAN_API_BASE };
   const reportLink = published && publishedReportLink(published.latestReportId, location);
-  const evidenceTarget = published
-    ? `The measured page was ${displayPublicUrl(published.finalUrl)}.`
-    : knownSite && "requestedUrl" in knownSite ? knownEvidenceTarget(form.url, knownSite.requestedUrl) : null;
-  const mode = selectedRunMode(form);
+  const knownHref = knownSite && (reportLink?.href ?? committedReportLocation(knownSite.latestReportId, clientReportRuntime()).pagePath);
+  const savedPage = published?.finalUrl ?? (knownSite && "requestedUrl" in knownSite ? knownSite.requestedUrl : null);
+  const pageMatches = savedPage && normalized === savedPage && !/[{}]|%7b|%7d|\[redacted|\[truncated/i.test(savedPage);
+  const review = reviewUrl && reviewUrl === normalized ? buildV3ScanRequestPayload({
+    ...selection, targetUrl: reviewUrl, turnstileRequired: false, turnstileToken: ""
+  }) : null;
   // Until health answers, a comparison is neither offered nor refused: the
   // buttons stay off and one line says the scanner is being checked.
   const gpcAvailability = runModeAvailability(gpcComparisonEnabled, awaitingScannerHealth);
   const shieldsAvailability = runModeAvailability(shieldsComparisonEnabled, awaitingScannerHealth);
-  const consentAvailability = runModeAvailability(consentComparisonEnabled, awaitingScannerHealth);
   const gpcDescription = runModeDescription("gpc", gpcAvailability);
   const shieldsDescription = runModeDescription("shields", shieldsAvailability);
-  const consentDescription = runModeDescription("consent", consentAvailability);
   // The verification widget failing is a problem with this control, not with a
   // scan. Routing it up to the shell let a challenge error tear down the
   // progress UI of a scan that was still running.
   const [turnstileError, setTurnstileError] = useState<string | null>(null);
 
   return (
-    <form className="scan-panel" onSubmit={onSubmit}>
+    <form className="scan-panel" onSubmit={event => {
+      event.preventDefault();
+      if (loading) return;
+      // Enter in the address field always performs the visible lookup action.
+      if (leadsWithReport && knownHref) window.location.assign(knownHref);
+      else onPlan();
+    }}>
       <div className="scan-address">
         <label className="url-label" htmlFor="url">
           Public URL
@@ -219,11 +214,13 @@ export function ScanControls({
             autoComplete="url"
             spellCheck={false}
             aria-invalid={urlError ? true : undefined}
+            aria-controls={knownSite ? "saved-page-match" : undefined}
             aria-describedby={
               [
                 urlError ? "url-error" : urlNotice ? "url-notice" : null,
                 "scan-share-line",
-                awaitingTurnstile ? "scan-check-note" : null
+                knownSite ? "saved-page-match" : null,
+                review && awaitingTurnstile ? "scan-check-note" : null
               ].filter(Boolean).join(" ")
             }
             value={form.url}
@@ -234,136 +231,38 @@ export function ScanControls({
             placeholder="https://example.com"
           />
           <button
-            className={`${leadsWithReport ? "secondary-button" : "primary-button"}${loading ? " is-loading" : ""}`}
+            className={`primary-button${loading ? " is-loading" : ""}`}
             type="submit"
-            disabled={loading || scanBlocked}
+            disabled={loading}
             aria-describedby={knownSite ? "scan-share-line known-evidence-difference" : "scan-share-line"}
           >
             {loading ? <Loader2 className="spin" size={18} aria-hidden="true" /> : <Search size={18} aria-hidden="true" />}
-            {scanSubmitLabel({ comparison, leadsWithReport })}
+            {leadsWithReport ? (reportLink?.jsonOnly ? "Read JSON" : "Read report") : "Plan visit"}
           </button>
         </div>
 
         {urlNotice && <p className="scanner-status-note url-privacy-note" id="url-notice">{urlNotice}</p>}
         {urlError && <p className="scanner-status-note scanner-status-note-error" id="url-error" role="alert">{urlError}</p>}
         <p className="scan-share-line" id="scan-share-line">
-          {scanShareNotice(shareReportMaxAgeDays)}
+          {leadsWithReport
+            ? "Read the saved report without visiting the site again."
+            : "Lookup stays on this page. New visits scroll and save an unlisted report. You review the plan before starting."}
         </p>
-      </div>
-
-      {/* The comparison modes are the differentiator, so they stay visible. Burying
-          them in the disclosure also hid the reason a mode was unavailable. */}
-      <div className="run-mode-row">
-        <fieldset className="control-group run-mode-group">
-          <legend>Run</legend>
-          <div className="segmented-control run-mode-control" role="group" aria-label="Run mode">
-            <button
-              type="button"
-              aria-pressed={!isComparisonMode(form)}
-              aria-describedby="run-mode-single-description"
-              className={!isComparisonMode(form) ? "active" : ""}
-              onClick={() =>
-                setForm((current) => ({
-                  ...current,
-                  compareGpc: false,
-                  compareShields: false,
-                  compareConsent: false
-                }))
-              }
-            >
-              <Search size={16} aria-hidden="true" />
-              {RUN_MODE_LABELS.single}
-            </button>
-            <button
-              type="button"
-              aria-pressed={form.compareGpc}
-              aria-describedby="run-mode-gpc-description"
-              className={form.compareGpc ? "active" : ""}
-              disabled={gpcAvailability !== "available"}
-              onClick={() =>
-                setForm((current) => ({
-                  ...current,
-                  compareGpc: gpcComparisonEnabled,
-                  compareShields: false,
-                  compareConsent: false
-                }))
-              }
-            >
-              <ShieldCheck size={16} aria-hidden="true" />
-              {RUN_MODE_LABELS.gpc}
-            </button>
-            <button
-              type="button"
-              aria-pressed={form.compareShields}
-              aria-describedby="run-mode-shields-description"
-              className={form.compareShields ? "active" : ""}
-              disabled={shieldsAvailability !== "available"}
-              aria-label="Blocker comparison (Brave Shields)"
-              onClick={() =>
-                setForm((current) => ({
-                  ...current,
-                  compareGpc: false,
-                  compareShields: shieldsComparisonEnabled,
-                  compareConsent: false
-                }))
-              }
-            >
-              <Shield size={16} aria-hidden="true" />
-              {RUN_MODE_LABELS.shields}
-            </button>
-            <button
-              type="button"
-              aria-pressed={form.compareConsent}
-              aria-describedby="run-mode-consent-description"
-              className={form.compareConsent ? "active" : ""}
-              disabled={consentAvailability !== "available"}
-              aria-label="Consent, experimental (accept all versus reject all)"
-              onClick={() =>
-                setForm((current) => ({
-                  ...current,
-                  compareGpc: false,
-                  compareShields: false,
-                  compareConsent: consentComparisonEnabled
-                }))
-              }
-            >
-              <Cookie size={16} aria-hidden="true" />
-              {RUN_MODE_LABELS.consent}
-            </button>
-          </div>
-          <div className="run-mode-descriptions">
-            <p className="visually-hidden" id="run-mode-single-description">{RUN_MODE_TITLES.single}</p>
-            <p className={gpcDescription.shown ? "run-mode-unavailable" : "visually-hidden"} id="run-mode-gpc-description">
-              {gpcDescription.text}
-            </p>
-            <p className={shieldsDescription.shown ? "run-mode-unavailable" : "visually-hidden"} id="run-mode-shields-description">
-              {shieldsDescription.text}
-            </p>
-            <p className={consentDescription.shown ? "run-mode-unavailable" : "visually-hidden"} id="run-mode-consent-description">
-              {consentDescription.text}
-            </p>
-            {awaitingScannerHealth && <p className="run-mode-checking">{RUN_MODE_CHECKING_NOTE}</p>}
-          </div>
-        </fieldset>
-        <p className="run-mode-hint" aria-live="polite">{RUN_MODE_TITLES[mode]}</p>
-      </div>
-
-      <div className="scan-followups">
         {/* Announce the matched evidence and visit count without echoing the
             typed URL into the status region on each keystroke. */}
         {knownSite && (
-          <div className="known-evidence" role="status">
+          <div className="known-evidence" id="saved-page-match" role="status">
             <p>
-              Evidence already exists for <strong>{displayHost(knownSite.domain)}</strong> from {formatKnownEvidenceDate(knownSite.scannedAt)}.
-              {evidenceTarget && <> {evidenceTarget}</>}
+              <strong>{pageMatches ? "Saved page" : "Same site, different or unconfirmed page"}</strong>
+              {" · "}{formatKnownEvidenceDate(knownSite.scannedAt)}
+              <br /><a href={knownHref ?? undefined}>{savedPage ? displayPublicUrl(savedPage) : displayHost(knownSite.domain)}</a>
             </p>
             <div className="known-evidence-actions">
-              <a
-                className={leadsWithReport ? "primary-button" : "secondary-button"}
-                href={reportLink?.href ?? committedReportLocation(knownSite.latestReportId, clientReportRuntime()).pagePath}
-              >
-                Read the report from {formatKnownEvidenceDate(knownSite.scannedAt)}{reportLink?.jsonOnly ? " (JSON)" : ""}
-              </a>
+              {leadsWithReport ? (
+                <button type="button" className="secondary-button" onClick={onPlan}>Plan a new visit</button>
+              ) : knownHref && (
+                <a href={knownHref}>Read the saved report{reportLink?.jsonOnly ? " (JSON)" : ""}</a>
+              )}
               {published?.archiveId && published.archivedAt && (
                 <a href={committedReportLocation(published.archiveId, clientReportRuntime()).pagePath}>
                   Archived report from {formatKnownEvidenceDate(published.archivedAt)}
@@ -381,7 +280,81 @@ export function ScanControls({
             </p>
           </div>
         )}
+      </div>
 
+      {/* The comparison modes are the differentiator, so they stay visible. Burying
+          them in the disclosure also hid the reason a mode was unavailable. */}
+      <div className="run-mode-row">
+        <fieldset className="control-group run-mode-group">
+          <legend>Run</legend>
+          <div className="segmented-control run-mode-control" role="group" aria-label="Run mode">
+            <button
+              type="button"
+              aria-pressed={!comparison}
+              aria-describedby="run-mode-single-description"
+              className={!comparison ? "active" : ""}
+              onClick={() =>
+                setForm((current) => ({
+                  ...current,
+                  compareGpc: false,
+                  compareShields: false
+                }))
+              }
+            >
+              <Search size={16} aria-hidden="true" />
+              {RUN_MODE_LABELS.single}
+            </button>
+            <button
+              type="button"
+              aria-pressed={form.compareGpc}
+              aria-describedby="run-mode-gpc-description"
+              className={form.compareGpc ? "active" : ""}
+              disabled={gpcAvailability !== "available"}
+              onClick={() =>
+                setForm((current) => ({
+                  ...current,
+                  compareGpc: gpcComparisonEnabled,
+                  compareShields: false
+                }))
+              }
+            >
+              <ShieldCheck size={16} aria-hidden="true" />
+              {RUN_MODE_LABELS.gpc}
+            </button>
+            <button
+              type="button"
+              aria-pressed={form.compareShields}
+              aria-describedby="run-mode-shields-description"
+              className={form.compareShields ? "active" : ""}
+              disabled={shieldsAvailability !== "available"}
+              aria-label="Blocker comparison (Brave Shields)"
+              onClick={() =>
+                setForm((current) => ({
+                  ...current,
+                  compareGpc: false,
+                  compareShields: shieldsComparisonEnabled
+                }))
+              }
+            >
+              <Shield size={16} aria-hidden="true" />
+              {RUN_MODE_LABELS.shields}
+            </button>
+          </div>
+          <div className="run-mode-descriptions">
+            <p className="visually-hidden" id="run-mode-single-description">{RUN_MODE_TITLES.single}</p>
+            <p className={gpcDescription.shown ? "run-mode-unavailable" : "visually-hidden"} id="run-mode-gpc-description">
+              {gpcDescription.text}
+            </p>
+            <p className={shieldsDescription.shown ? "run-mode-unavailable" : "visually-hidden"} id="run-mode-shields-description">
+              {shieldsDescription.text}
+            </p>
+            {awaitingScannerHealth && <p className="run-mode-checking">{RUN_MODE_CHECKING_NOTE}</p>}
+          </div>
+        </fieldset>
+        <p className="run-mode-hint" aria-live="polite">{RUN_MODE_TITLES[mode]}</p>
+      </div>
+
+      <div className="scan-followups">
         {/* The operator status line (rate limits, storage, comparison list)
             sits under More options. A failure stays here, with its retry: the
             live region is always mounted so the failure is announced when it
@@ -401,41 +374,10 @@ export function ScanControls({
           )}
         </div>
 
-        {turnstileRequired && turnstileSiteKeyConfigured && (
-          <div className="turnstile-row">
-            <TurnstileWidget
-              siteKey={LIVE_SCAN_TURNSTILE_SITE_KEY}
-              resetNonce={turnstileResetNonce}
-              onToken={(token) => {
-                if (token) setTurnstileError(null);
-                onTurnstileToken(token);
-              }}
-              onError={setTurnstileError}
-            />
-            {turnstileError && (
-              <p className="scanner-status-note scanner-status-note-error" role="alert">
-                {turnstileError}
-              </p>
-            )}
-          </div>
-        )}
-
-        {turnstileUnsupported && (
-          <p className="scanner-status-note scanner-status-note-error" role="alert">
-            The required browser check is unavailable on this page. You can still read saved reports.
-          </p>
-        )}
-
-        {awaitingTurnstile && (
-          <p className="scanner-status-note" id="scan-check-note" role="status">
-            Complete the browser check above to enable scanning.
-          </p>
-        )}
-
         <details className="options-disclosure">
           <summary>
             <SlidersHorizontal size={15} aria-hidden="true" />
-            <span>More options{scannerRequiresAccessKey && !awaitingScannerHealth && " (access key required)"}</span>
+            <span>More options{form.activeInputProbe ? " · Typing on" : " · Typing off"}</span>
             <ChevronDown className="disclosure-chevron" size={15} aria-hidden="true" />
           </summary>
           <p className="run-mode-hint">{runModeHint(mode)}</p>
@@ -528,6 +470,26 @@ export function ScanControls({
               </fieldset>
             )}
 
+            <fieldset className="control-group">
+              <legend>Typing test</legend>
+              <label className="switch-row">
+                <input type="checkbox" checked={form.activeInputProbe} aria-describedby="typing-help"
+                  onChange={event => setForm(current => ({ ...current, activeInputProbe: event.target.checked }))} />
+                <span>Type synthetic values</span>
+              </label>
+              <p className="control-help" id="typing-help">
+                Only enable this on a site you can test. A page can send text or take action before a form is submitted.
+              </p>
+            </fieldset>
+          </div>
+        </details>
+
+        {review && !loading && (
+          <VisitReview
+            plan={review} maxAgeDays={shareReportMaxAgeDays} removed={urlNotice.startsWith("Removed")}
+            disabled={scanBlocked || (scannerRequiresAccessKey && !form.accessKey.trim())}
+            onConfirm={onConfirm} onBack={onBack}
+          >
             {scannerRequiresAccessKey && (
               <fieldset className="control-group access-group">
                 <legend>Access</legend>
@@ -545,10 +507,42 @@ export function ScanControls({
                 </label>
               </fieldset>
             )}
-          </div>
-        </details>
+            {turnstileRequired && turnstileSiteKeyConfigured && (
+              <div className="turnstile-row">
+                <TurnstileWidget
+                  siteKey={LIVE_SCAN_TURNSTILE_SITE_KEY}
+                  resetNonce={turnstileResetNonce}
+                  onToken={(token) => {
+                    if (token) setTurnstileError(null);
+                    onTurnstileToken(token);
+                  }}
+                  onError={setTurnstileError}
+                />
+                {turnstileError && (
+                  <p className="scanner-status-note scanner-status-note-error" role="alert">
+                    {turnstileError}
+                  </p>
+                )}
+              </div>
+            )}
 
-        {!knownSite && (
+            {turnstileUnsupported && (
+              <p className="scanner-status-note scanner-status-note-error" role="alert">
+                The required browser check is unavailable on this page. You can still read saved reports.
+              </p>
+            )}
+
+            {awaitingTurnstile && (
+              <p className="scanner-status-note" id="scan-check-note" role="status">
+                Complete the browser check above to enable scanning.
+              </p>
+            )}
+            {awaitingScannerHealth && <p role="status">Checking scanner availability…</p>}
+            {scannerStatusError && <p role="status">{scannerStatus}</p>}
+          </VisitReview>
+        )}
+
+        {!knownSite && !review && (
           <div className="scan-examples" aria-label="Example sites">
             <span>Try</span>
             {examples.map((example) => (

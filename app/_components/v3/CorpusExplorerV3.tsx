@@ -9,6 +9,7 @@ import {
 } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import formStyles from "./ScannerFormV3.module.css";
+import { VisitReview } from "../visit-review";
 import { ClientOperationOwner } from "@/lib/client-operation-ownership";
 import { friendlyScanError } from "@/lib/scan-client-orchestration";
 import { STOPPED_WAITING_V3, submitV3Visit, type V3LiveScanResult } from "@/lib/v3/client-scan";
@@ -62,6 +63,8 @@ export function CorpusExplorerV3({
   const [device, setDevice] = useState<ScanDeviceV3>("desktop");
   const [region, setRegion] = useState<ScanRegionIdV3>("auto");
   const [selectedComparisons, setSelectedComparisons] = useState<ComparisonAxisV3[]>(["shields-standard", "gpc"]);
+  const [activeInputProbe, setActiveInputProbe] = useState(false);
+  const [review, setReview] = useState<{ plan: ReturnType<typeof buildV3ScanBody>; removed: boolean } | null>(null);
   const [scanning, setScanning] = useState(false);
   const owner = useRef(new ClientOperationOwner<"submit">());
   const [notice, setNotice] = useState<string | null>(null);
@@ -92,6 +95,7 @@ export function CorpusExplorerV3({
   const [health, setHealth] = useState<(V3ScannerHealthSummary & {
     maxAgeDays: number | null;
     shieldsUnavailable: boolean;
+    gpcUnavailable: boolean;
   }) | null>(null);
   const [healthStatus, setHealthStatus] = useState<"loading" | "ready" | "error">("loading");
   const [turnstileToken, setTurnstileToken] = useState("");
@@ -114,7 +118,7 @@ export function CorpusExplorerV3({
   // A choice can be made while health is loading. Use the same eligible list
   // for the checkboxes, the selection limit and the visits charged on submit.
   const comparisonAvailable = (axis: ComparisonAxisV3) =>
-    !health?.shieldsUnavailable || (axis !== "shields-standard" && axis !== "shields-aggressive");
+    axis === "gpc" ? !health?.gpcUnavailable : !health?.shieldsUnavailable;
   const availableCount = comparisonChoices.filter(([axis]) => comparisonAvailable(axis)).length;
   const maxComparisons = Math.min(v3MaxComparisons(health?.authenticated === true), availableCount);
   const comparisons = selectedComparisons.filter(comparisonAvailable).slice(0, maxComparisons);
@@ -128,6 +132,7 @@ export function CorpusExplorerV3({
   }, [invalidAddress]);
 
   const loadHealth = useCallback(async (signal?: AbortSignal) => {
+    setReview(null);
     setHealthStatus("loading");
     setHealth(null);
     setTurnstileToken("");
@@ -147,7 +152,8 @@ export function CorpusExplorerV3({
       setHealth({
         ...parseV3ScannerHealth(data),
         maxAgeDays: shareReportMaxAgeDays(data),
-        shieldsUnavailable: data.capabilities?.shieldsComparison === false ||
+        gpcUnavailable: data.capabilities?.gpcComparison !== true,
+        shieldsUnavailable: data.capabilities?.shieldsComparison !== true ||
           adblock?.active === false || adblock?.engine === "unavailable"
       });
       setHealthStatus("ready");
@@ -165,6 +171,7 @@ export function CorpusExplorerV3({
 
   function toggleComparison(axis: ComparisonAxisV3) {
     if (!comparisonAvailable(axis)) return;
+    setReview(null);
     setSelectedComparisons((prev) => {
       const current = prev.filter(comparisonAvailable);
       if (current.includes(axis)) return current.filter((a) => a !== axis);
@@ -187,9 +194,9 @@ export function CorpusExplorerV3({
     setNotice(STOPPED_WAITING_V3);
   }
 
-  async function handleRunScan(e: React.FormEvent) {
+  function prepareVisit(e: React.FormEvent) {
     e.preventDefault();
-    if (scanBlocked || owner.current.current()) return;
+    if (scanning || owner.current.current() || healthStatus !== "ready" || !health?.scansAvailable) return;
     // The query string, fragment and credentials never leave the browser: the
     // home form's own rule, which the privacy page promises for every form.
     const prepared = prepareV3FormScanUrl(scanUrl);
@@ -197,9 +204,20 @@ export function CorpusExplorerV3({
       setScanError(prepared.error);
       return;
     }
+    setScanError(null);
+    setTurnstileError(null);
     setScanUrl(prepared.url);
+    setReview({
+      plan: buildV3ScanBody({ url: prepared.url, device, region, comparisons, activeInputProbe }),
+      removed: /[?#]/.test(scanUrl)
+    });
+  }
+
+  async function handleRunScan() {
+    if (scanBlocked || !review || review.plan.url !== scanUrl) return;
     const operation = owner.current.claim("submit");
     if (!operation) return;
+    setReview(null);
     setNotice(null);
     setScanning(true);
     void loadViewer();
@@ -207,13 +225,7 @@ export function CorpusExplorerV3({
     const activeTurnstileToken = turnstileRequired ? turnstileToken : "";
     try {
       const result = await submitV3Visit({
-        body: buildV3ScanBody({
-          url: prepared.url,
-          device,
-          region,
-          comparisons,
-          turnstileToken: activeTurnstileToken
-        }),
+        body: { ...review.plan, ...(activeTurnstileToken ? { turnstileToken: activeTurnstileToken } : {}) },
         accessToken: health?.authenticated ? accessToken : undefined,
         signal: operation.controller.signal,
         resolveApiUrl: path => resolveV3ApiUrl(path, LIVE_SCAN_API_BASE)
@@ -238,7 +250,7 @@ export function CorpusExplorerV3({
         </p>
 
         {!snapshotOnly && (
-          <form onSubmit={handleRunScan} className={formStyles.form} noValidate>
+          <form onSubmit={prepareVisit} className={formStyles.form} noValidate>
             <div className={formStyles.fields}>
               <label className={styles.fieldLabel}>
                 Website URL
@@ -256,6 +268,7 @@ export function CorpusExplorerV3({
                   placeholder="example.com"
                   value={scanUrl}
                   onChange={(e) => {
+                    setReview(null);
                     setScanUrl(e.target.value);
                     setScanError(null);
                   }}
@@ -268,7 +281,7 @@ export function CorpusExplorerV3({
                   disabled={scanning}
                   aria-describedby="scan-profile"
                   value={region}
-                  onChange={(e) => setRegion(e.target.value as ScanRegionIdV3)}
+                  onChange={e => { setReview(null); setRegion(e.target.value as ScanRegionIdV3); }}
                 >
                   <option value="auto">Scanner default</option>
                   <option value="us-east">English · New York</option>
@@ -282,7 +295,7 @@ export function CorpusExplorerV3({
                   className={styles.select}
                   disabled={scanning}
                   value={device}
-                  onChange={(e) => setDevice(e.target.value as ScanDeviceV3)}
+                  onChange={e => { setReview(null); setDevice(e.target.value as ScanDeviceV3); }}
                 >
                   <option value="desktop">Desktop</option>
                   <option value="mobile">Mobile</option>
@@ -300,6 +313,7 @@ export function CorpusExplorerV3({
                 Each choice adds a separate visit. {comparisons.length} of {maxComparisons} selected.
                 {comparisons.length >= maxComparisons && maxComparisons < availableCount && " Clear a choice to try another."}
                 {health?.shieldsUnavailable && " Brave Shields comparisons are currently unavailable."}
+                {health?.gpcUnavailable && " Global Privacy Control comparisons are currently unavailable."}
               </p>
               <div className={styles.checkboxRow}>
                 {comparisonChoices.map(([axis, label]) => {
@@ -320,45 +334,12 @@ export function CorpusExplorerV3({
               </div>
             </fieldset>
 
-            {health?.scansAvailable && health.authenticated && (
-              <div style={{ marginTop: 12, maxWidth: 360 }}>
-                <label className={styles.fieldLabel}>
-                  Scanner access token (required)
-                  <input
-                    className={styles.input}
-                    type="password"
-                    required
-                    readOnly={scanning}
-                    autoComplete="off"
-                    spellCheck={false}
-                    placeholder="Enter access key"
-                    value={accessToken}
-                    onChange={(e) => setAccessToken(e.target.value)}
-                  />
-                </label>
-              </div>
-            )}
-
-            {turnstileRequired && turnstileSiteKeyConfigured && (
-              <TurnstileCheckV3
-                siteKey={LIVE_SCAN_TURNSTILE_SITE_KEY}
-                resetNonce={turnstileResetNonce}
-                onToken={setTurnstileToken}
-                onError={setTurnstileError}
-              />
-            )}
-
-            {awaitingTurnstile && !turnstileError && (
-              <p className={styles.subtitle} role="status" style={{ marginTop: 8 }}>
-                Complete the Cloudflare browser check above to enable live scanning.
-              </p>
-            )}
-
-            {turnstileError && (
-              <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginTop: 10 }}>
-                {turnstileError}
-              </div>
-            )}
+            <label className={styles.checkboxLabel}>
+              <input type="checkbox" checked={activeInputProbe} disabled={scanning}
+                onChange={e => { setReview(null); setActiveInputProbe(e.target.checked); }} />
+              Type synthetic values in eligible fields
+            </label>
+            <p className={formStyles.hint}>A page can send text or take action as soon as a value is typed.</p>
 
             {(healthStatus === "error" || health?.scansAvailable === false) && (
               <div className={formStyles.actions} role="alert">
@@ -383,13 +364,60 @@ export function CorpusExplorerV3({
               <button
                 type="submit"
                 className={`${styles.btn} ${styles.btnPrimary}`}
-                disabled={scanBlocked}
+                disabled={scanning || healthStatus !== "ready" || !health?.scansAvailable}
                 aria-describedby="scan-notice"
               >
-                {scanning ? "Scanning…" : healthStatus === "loading" ? "Checking…" : "Run v3 Scan"}
+                {scanning ? "Scanning…" : healthStatus === "loading" ? "Checking…" : "Plan visit"}
               </button>
               {scanning && <button type="button" className={styles.btn} onClick={stopWaiting}>Stop waiting</button>}
             </div>
+            {review && (
+              <VisitReview
+                plan={review.plan} maxAgeDays={health?.maxAgeDays ?? null} removed={review.removed}
+                disabled={scanBlocked} onConfirm={handleRunScan}
+                onBack={() => { setReview(null); urlInput.current?.focus(); }}
+              >
+                {health?.scansAvailable && health.authenticated && (
+                  <div style={{ marginTop: 12, maxWidth: 360 }}>
+                    <label className={styles.fieldLabel}>
+                      Scanner access token (required)
+                      <input
+                        className={styles.input}
+                        type="password"
+                        required
+                        readOnly={scanning}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="Enter access key"
+                        value={accessToken}
+                        onChange={(e) => setAccessToken(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {turnstileRequired && turnstileSiteKeyConfigured && (
+                  <TurnstileCheckV3
+                    siteKey={LIVE_SCAN_TURNSTILE_SITE_KEY}
+                    resetNonce={turnstileResetNonce}
+                    onToken={setTurnstileToken}
+                    onError={setTurnstileError}
+                  />
+                )}
+
+                {awaitingTurnstile && !turnstileError && (
+                  <p className={styles.subtitle} role="status" style={{ marginTop: 8 }}>
+                    Complete the Cloudflare browser check above to enable live scanning.
+                  </p>
+                )}
+
+                {turnstileError && (
+                  <div className={`${styles.highlightItem} ${styles.hlHigh}`} role="alert" style={{ marginTop: 10 }}>
+                    {turnstileError}
+                  </div>
+                )}
+              </VisitReview>
+            )}
             <div role="status" className={formStyles.hint}>
               {healthStatus === "loading" ? "Checking scanner availability…" :
                 scanning ? "The scanner is visiting the page. You can browse reports below while you wait." : notice}

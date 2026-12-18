@@ -50,14 +50,10 @@ test("every comparison mode defines its jargon in the tooltip and hint", () => {
   assert.match(runModeHint("single"), /One controlled visit/);
 });
 
-test("consent mode explains both choices and the honest failure state", () => {
-  assert.match(RUN_MODE_TITLES.consent, /"Accept all"/);
-  assert.match(RUN_MODE_TITLES.consent, /"Reject all"/);
-  assert.match(runModeHint("consent"), /"Accept all"/);
-  assert.match(runModeHint("consent"), /"Reject all"/);
-  // The hint must state what happens when no control is found, so the mode
-  // never implies the choice was measured when it was not.
-  assert.match(runModeHint("consent"), /pre-consent/);
+test("consent comparisons describe archived reports only", () => {
+  assert.match(RUN_MODE_TITLES.consent, /Archived consent comparison/);
+  assert.match(runModeHint("consent"), /only observe/);
+  assert.doesNotMatch(runModeHint("consent"), /attempts|click|accept all|reject all/i);
 });
 
 test("no comparison is claimed available or unavailable before the scanner's health answers", () => {
@@ -82,7 +78,7 @@ test("comparison hints never promise which visit runs first", () => {
   }
   assert.match(runModeHint("gpc"), /concurrent visits in isolated browser contexts/);
   assert.match(runModeHint("shields"), /concurrent visits in isolated browser contexts/);
-  assert.match(runModeHint("consent"), /concurrent visits in isolated browser contexts/);
+  assert.doesNotMatch(runModeHint("consent"), /runs two/i);
 });
 
 test("an unavailable comparison is never blamed on a scanner the visitor should use instead", () => {
@@ -97,7 +93,8 @@ test("an unavailable comparison is never blamed on a scanner the visitor should 
 test("the scan form shows the run modes as checking until health answers", () => {
   const source = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
   const controls = source("app/_components/scan-controls.tsx");
-  for (const mode of ["gpc", "shields", "consent"] as const) {
+  assert.doesNotMatch(controls, /run-mode-consent-description|compareConsent/);
+  for (const mode of ["gpc", "shields"] as const) {
     assert.match(controls, new RegExp(`const ${mode}Availability = runModeAvailability\\(${mode}ComparisonEnabled, awaitingScannerHealth\\);`));
     assert.match(controls, new RegExp(`disabled=\\{${mode}Availability !== "available"\\}`));
     assert.match(controls, new RegExp(`id="run-mode-${mode}-description">\\s*\\{${mode}Description\\.text\\}`));

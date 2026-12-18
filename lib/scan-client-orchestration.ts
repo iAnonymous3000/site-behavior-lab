@@ -110,9 +110,8 @@ export function deriveScanRuntimePolicy(input: {
   const shieldsComparisonEnabled = input.health
     ? input.health.capabilities?.shieldsComparison === true
     : !input.staticExport;
-  const consentComparisonEnabled = input.health
-    ? input.health.capabilities?.consentComparison === true
-    : !input.staticExport;
+  // An older edge can still advertise the retired interactive mode.
+  const consentComparisonEnabled = false;
   // The build flag is only a pre-health rendering hint. Once the live edge has
   // answered, its resolved posture is authoritative so an activation-time
   // access gate cannot be hidden by an older open-access Pages build.
@@ -600,7 +599,7 @@ export function scannerStatusText(health: ScanRuntimeHealth | null, error: strin
   const comparisons = [
     health.capabilities?.gpcComparison ? "GPC" : null,
     health.capabilities?.shieldsComparison ? "Brave Shields" : null,
-    health.capabilities?.consentComparison ? "Consent" : null
+
   ].filter((label): label is string => label !== null);
   const comparison =
     comparisons.length > 1

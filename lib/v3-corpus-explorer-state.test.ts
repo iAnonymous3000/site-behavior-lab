@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test, type TestContext } from "node:test";
+import { isValidElement, type ReactNode } from "react";
+import { fixtureReceiptV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { scanTokenCost } from "./edge-scan-gate";
 import type { CorpusOverviewStatsV3, IndexedReportRowV3 } from "./v3/schema";
 import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
@@ -155,7 +157,7 @@ test("CorpusExplorerV3 blocks unverified submit when /api/health fails, recovers
   );
   (retryHealthBtn.onClick as () => void)();
   const recovered = await view.waitFor(
-    (m) => m.includes("Run v3 Scan") && !m.includes("Retry status check"),
+    (m) => m.includes("Plan visit") && !m.includes("Retry status check"),
     "recovered scan form"
   );
   assert.equal(recovered.includes("Scanner status unavailable"), false);
@@ -195,6 +197,36 @@ function submitScan(view: ReturnType<typeof mountSearch>) {
   return (form.onSubmit as (event: { preventDefault(): void }) => Promise<void>)({ preventDefault() {} });
 }
 
+function confirmScan(view: ReturnType<typeof mountSearch>) {
+  const find = (node: ReactNode): (() => Promise<void>) | null => {
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const handler = find(child);
+        if (handler) return handler;
+      }
+      return null;
+    }
+    if (!isValidElement<{ onConfirm?: () => Promise<void>; disabled?: boolean; children?: ReactNode }>(node)) return null;
+    if (node.props.onConfirm) {
+      assert.equal(node.props.disabled, false);
+      return node.props.onConfirm;
+    }
+    return find(node.props.children);
+  };
+  const confirm = find(view.tree());
+  assert.ok(confirm, "explicit confirmation must be present");
+  return confirm();
+}
+
+function freshResponse(submission: Record<string, unknown>) {
+  const report = makeSyntheticReportV3({ scannedAt: new Date().toISOString(), targetUrl: String(submission.url) });
+  report.leadArm.conditions.activeInputProbe = false;
+  report.leadArm.keystrokes = { fieldsTyped: 0, fieldTypes: [], iframeFieldsTyped: 0, shadowDomFieldsTyped: 0, leaks: [] };
+  report.leadArm.probes.keystrokes = { status: "skipped", reason: "probe-disabled" };
+  report.leadArm.phases[3].status = "skipped";
+  return Response.json(fixtureReceiptV3(report, String(submission.requestId)));
+}
+
 test("the static explorer without a scanner links to published JSON and omits live controls", (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const paths: string[] = [];
@@ -208,7 +240,7 @@ test("the static explorer without a scanner links to published JSON and omits li
   }, ["./useCorpusSearchV3"]);
   const markup = view.render();
   assert.ok(markup.includes(`href="/lab/v3/reports/${row.reportId}.json"`));
-  assert.doesNotMatch(markup, /<form|Run v3 Scan|\/v3\/sites\//);
+  assert.doesNotMatch(markup, /<form|Plan visit|\/v3\/sites\//);
   assert.equal(paths.some(path => path.includes("/api/health")), false);
   view.unmount();
 });
@@ -218,16 +250,17 @@ test("the advanced scanner explains unlisted access and only states the live sca
   const store = { healthy: true, schemaReady: true, blobBackend: "r2", indexBackend: "d1-http" };
   for (const [maxAgeDays, expected] of [[1, "expires after 1 day."], [3, "expires after 3 days."], [8, "is temporary."]] as const) {
     globalThis.fetch = async () => Response.json({
-      ok: true, scansAvailable: true, checks: { v3ReportStore: { ...store, maxAgeDays } }
+      ok: true, scansAvailable: true, capabilities: { shieldsComparison: true, gpcComparison: true },
+      checks: { v3ReportStore: { ...store, maxAgeDays } }
     });
     const view = mountSearch(null);
     const pending = view.render();
     assert.match(pending, /Checking scanner availability/);
     assert.match(pending, /The link is temporary/);
-    const ready = await view.waitFor(m => m.includes("Run v3 Scan"), "available scanner");
+    const ready = await view.waitFor(m => m.includes("Plan visit"), "available scanner");
     assert.match(ready, /Anyone with the link can read the unlisted report/);
     assert.ok(ready.includes(`The link ${expected}`));
-    assert.ok(ready.indexOf("unlisted report") < ready.indexOf("Run v3 Scan"));
+    assert.ok(ready.indexOf("unlisted report") < ready.indexOf("Plan visit"));
     assert.match(ready, /2 of 2 selected\. Clear a choice/);
     const input = view.findElement((tag, props) => tag === "input" && props.type === "url");
     assert.match(String(input["aria-describedby"]), /scan-notice/);
@@ -273,19 +306,22 @@ for (const scenario of ["available", "unavailable", "unavailable after selecting
     health.resolve(Response.json({
       ok: true, scansAvailable: true, status: "degraded",
       ...(scenario === "engine unavailable"
-        ? { checks: { adblock: { engine: "unavailable" } } }
+        ? { capabilities: { gpcComparison: true, shieldsComparison: true }, checks: { adblock: { engine: "unavailable" } } }
         : { capabilities: { shieldsComparison: available, gpcComparison: true, consentComparison: true } })
     }));
-    const ready = await view.waitFor(m => m.includes("Run v3 Scan"), "available scanner");
+    const ready = await view.waitFor(m => m.includes("Plan visit"), "available scanner");
     assert.equal(ready.includes("Brave Shields comparisons are currently unavailable"), !available);
-    assert.match(ready, available ? /2 of 2 selected/ : /1 of 2 selected/);
+    assert.match(ready, available ? /2 of 2 selected/ : /1 of 1 selected/);
     assert.equal(choice(standard).checked, available);
     assert.equal(choice(standard).disabled, !available);
     assert.equal(choice(aggressive).checked, false);
     assert.equal(choice(aggressive).disabled, true);
     assert.equal(choice("Global Privacy Control (GPC)").checked, true);
-    assert.equal(choice("Try to reject all cookies").disabled, available);
+    assert.doesNotMatch(ready, /Try to reject all cookies/);
     await submitScan(view);
+    assert.match(view.render(), available ? /3 isolated visits/ : /2 isolated visits/);
+    assert.equal(requests.length, 0);
+    await confirmScan(view);
     assert.equal(requests.length, 1);
     assert.deepEqual(requests[0].comparisons, available ? ["shields-standard", "gpc"] : ["gpc"]);
     assert.equal(scanTokenCost(requests[0]), available ? 3 : 2);
@@ -320,8 +356,11 @@ test("form submission by keyboard respects health, operator access and an in-fli
   await submitScan(view);
   health = { ok: true, scansAvailable: true, authenticated: true };
   retry();
-  await view.waitFor(m => m.includes("Scanner access token"), "operator scanner");
+  await view.waitFor(m => m.includes("Plan visit"), "operator scanner");
   await submitScan(view);
+  assert.match(view.render(), /Scanner access token/);
+  assert.match(view.render(), /disabled=""[^>]*>Start 1 visit/);
+  assert.equal(requests.length, 0);
   changeScanInput(view, "password", "operator-test-token");
   changeScanInput(view, "url", "https://user:secret@unknown.example/");
   await submitScan(view);
@@ -329,15 +368,20 @@ test("form submission by keyboard respects health, operator access and an in-fli
   assert.equal(requests.length, 0);
   const valid = changeScanInput(view, "url", "unknown.example/path?secret=1#secret");
   assert.doesNotMatch(valid, /aria-invalid="true"/);
-  const first = submitScan(view);
-  const repeated = submitScan(view);
+  await submitScan(view);
+  const plan = view.render();
+  assert.match(plan, /Review your visit/);
+  assert.doesNotMatch(plan, /secret=1|#secret/);
+  assert.equal(requests.length, 0);
+  const first = confirmScan(view);
+  const repeated = confirmScan(view);
   assert.match(view.render(), /The scanner is visiting the page/);
   scan.resolve(new Response(null, { status: 429 }));
   await Promise.all([first, repeated]);
   assert.equal(requests.length, 1);
   assert.equal(JSON.parse(String(requests[0].body)).url, "https://unknown.example/path");
   assert.equal(new Headers(requests[0].headers).get("x-site-behavior-lab-access-token"), "operator-test-token");
-  assert.match(view.render(), /role="alert"[^>]*>The scanner has reached its limit/);
+  assert.match(view.render(), /role="alert"[^>]*>The scanner has reached a request limit/);
   view.unmount();
 });
 
@@ -360,18 +404,20 @@ test("F23: completing an unlisted scan leaves the current filter and its public 
   const view = mountSearch(null);
   view.render();
   t.mock.timers.tick(200);
-  await view.waitFor((m) => m.includes("site-1.example") && m.includes("Run v3 Scan"), "first page and scan form");
+  await view.waitFor((m) => m.includes("site-1.example") && m.includes("Plan visit"), "first page and scan form");
   const url = view.findElement((type, props) => type === "input" && props.type === "url");
   (url.onChange as (event: { target: { value: string } }) => void)({ target: { value: "https://unlisted.example" } });
   view.render();
-  const form = view.findElement((type) => type === "form");
-  const pending = (form.onSubmit as (event: { preventDefault(): void }) => Promise<void>)({ preventDefault() {} });
+  await submitScan(view);
+  assert.match(view.render(), /Review your visit/);
+  assert.equal(Boolean(submission), false);
+  const pending = confirmScan(view);
   assert.ok(submission);
   assert.equal(submission.visibility ?? "unlisted", "unlisted");
   changeDomain(view, "site-2");
   t.mock.timers.tick(200);
   await view.waitFor((m) => m.includes("site-2.example"), "second filter");
-  scan.resolve(Response.json({ ok: true, report: { reportId: "fixture" } }));
+  scan.resolve(freshResponse(submission));
   await pending;
   const markup = view.render();
   assert.match(markup, /Embedded report/);
@@ -389,7 +435,7 @@ test("the explorer can retry a failed viewer chunk without losing the unlisted l
   globalThis.fetch = async (input, init) => {
     if (init?.method === "POST") {
       scans++;
-      return Response.json({ ok: true, report: { reportId: "saved" }, expiresAt: "expiry" });
+      return freshResponse(JSON.parse(String(init.body)));
     }
     return Response.json(String(input).endsWith("/api/health") ? { ok: true, scansAvailable: true } : {});
   };
@@ -403,17 +449,20 @@ test("the explorer can retry a failed viewer chunk without losing the unlisted l
     }
   }, ["./useCorpusSearchV3"]);
   t.after(() => view.unmount());
-  await view.waitFor(m => m.includes("Run v3 Scan"), "available scanner");
+  await view.waitFor(m => m.includes("Plan visit"), "available scanner");
   changeScanInput(view, "url", "example.org");
   assert.equal(loads, 0);
   await submitScan(view);
+  assert.match(view.render(), /Review your visit/);
+  assert.equal(scans, 0);
+  await confirmScan(view);
   const failed = await view.waitFor(m => m.includes("Retry report viewer"), "viewer failure");
-  assert.match(failed, /href="[^"]*\/v3\/reports\/saved"/);
+  assert.match(failed, /href="[^"]*\/v3\/reports\/20261126-11112222333344445555666677778888"/);
   assert.match(failed, /Live Scan Complete/);
   const retry = view.findElement((tag, props) => tag === "button" && props.children === "Retry report viewer");
   await (retry.onClick as () => Promise<void>)();
   const recovered = view.render();
-  assert.match(recovered, /Recovered saved with expiry/);
+  assert.match(recovered, /Recovered 20261126-11112222333344445555666677778888 with \d{4}-\d{2}-\d{2}T/);
   assert.doesNotMatch(recovered, /Retry report viewer/);
   assert.equal(scans, 1);
   assert.equal(loads, 2);

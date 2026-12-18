@@ -11,9 +11,9 @@ export const SCAN_DISCLOSURE_VISIT =
   "Single mode requests one automated, headless Chromium visit. The scanner scrolls to observe lazy-loaded traffic and records requests, cookie names, storage keys and script signals.";
 
 export const SCAN_DISCLOSURE_VISIT_REST =
-  "It may type a made-up value into eligible fields, never submitting the form. The page can send that value. Only the lead visit checks for a linked privacy policy.";
+  "Typing is off unless you enable it. A page can send a made-up value as soon as it is typed. Only the lead visit checks for a linked privacy policy.";
 
 export const SCAN_DISCLOSURE: readonly string[] = Object.freeze([
   `${SCAN_DISCLOSURE_VISIT} ${SCAN_DISCLOSURE_VISIT_REST}`,
-  "Comparison modes run two isolated visits. Consent mode tries to click Accept all in one and Reject all in the other. If Chromium disconnects, the scanner may repeat all visits once."
+  "Comparison modes run two isolated visits. The scanner observes consent controls without choosing for you. If Chromium disconnects, the scanner may repeat all visits once."
 ]);

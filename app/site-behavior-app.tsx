@@ -138,7 +138,10 @@ export function SiteBehaviorApp({
     scannerStatus,
     statusLabel,
     retryScannerHealth,
-    handleSubmit,
+    prepareVisit,
+    reviewUrl,
+    closeReview,
+    confirmVisit,
     useExample,
     updateAccessKey,
     cancelActiveScan,
@@ -147,7 +150,6 @@ export function SiteBehaviorApp({
   const {
     gpcComparisonEnabled,
     shieldsComparisonEnabled,
-    consentComparisonEnabled,
     liveApiServesReportPages,
     scannerRequiresAccessKey,
     turnstileRequired,
@@ -367,10 +369,13 @@ export function SiteBehaviorApp({
     <ScanControls
       form={form}
       setForm={setForm}
-      onSubmit={(event) => {
+      onPlan={prepareVisit}
+      reviewUrl={reviewUrl}
+      onBack={closeReview}
+      onConfirm={() => {
         reportOpenOperation.cancel();
         setUploadedV3(null);
-        void handleSubmit(event);
+        confirmVisit();
       }}
       loading={loading}
       scanBlocked={scanBlocked}
@@ -387,7 +392,6 @@ export function SiteBehaviorApp({
       awaitingTurnstile={awaitingTurnstile}
       gpcComparisonEnabled={gpcComparisonEnabled}
       shieldsComparisonEnabled={shieldsComparisonEnabled}
-      consentComparisonEnabled={consentComparisonEnabled}
       awaitingScannerHealth={awaitingScannerHealth}
       scannerRequiresAccessKey={scannerRequiresAccessKey}
       onAccessKeyChange={updateAccessKey}
@@ -418,16 +422,16 @@ export function SiteBehaviorApp({
           {statusLabel}
         </span>
       }
-      skipToId="report"
+      skipToId="scan"
       /* "da" opts this route into the direction A stylesheet (app/_design/). */
       shellClassName="da"
     >
-      <section className="scan-workbench" id="scan">
+      <section className="scan-workbench" id="scan" tabIndex={-1} aria-label="Find a report or plan a visit">
         <div className="workbench-lede">
-          <h1>See what a site does, not just what it says.</h1>
+          <h1>See what a website does.</h1>
           <p>
-            See which services a website contacts, what it stores during a visit and what changes
-            when you send a privacy signal or block requests.
+            Find a saved report or plan a new visit. See which services the page contacts,
+            what it stores and what changes when you send a privacy signal or block requests.
           </p>
           {sampleLink && (
             <a className="sample-report-link" href={sampleLink.href}>
@@ -837,12 +841,6 @@ function loadingCopy(mode: "single" | "gpc" | "shields" | "consent"): { title: s
     return {
       title: "Running blocker comparison visits",
       detail: "Launching isolated Chromium arms normally and with Brave's adblock-rust filter lists actively blocking."
-    };
-  }
-  if (mode === "consent") {
-    return {
-      title: "Running consent comparison visits",
-      detail: "Launching isolated Chromium arms attempting Accept all and Reject all on the consent banner."
     };
   }
   return {

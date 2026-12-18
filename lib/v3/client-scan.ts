@@ -161,6 +161,9 @@ export async function submitV3Visit(options: SubmissionOptions & {
     );
     payload = result.payload;
   } catch (error) {
+    if (error instanceof ClientInvalidJsonError && status === 429) {
+      throw new ScanRequestError(unreadableScannerAnswer(status), "request-limit");
+    }
     if (error instanceof ClientInvalidJsonError && (status < 200 || status >= 300)) {
       throw new Error(unreadableScannerAnswer(status));
     }

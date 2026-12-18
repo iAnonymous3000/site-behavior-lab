@@ -1394,7 +1394,10 @@ test("the /v3 and /v3/explorer form posts only the prepared address", async () =
     assert.match(await readFile(page, "utf8"), /<CorpusExplorerV3 \/>/, page);
   }
   const form = await readFile("app/_components/v3/CorpusExplorerV3.tsx", "utf8");
-  const handler = form.slice(form.indexOf("async function handleRunScan"), form.indexOf("return (", form.indexOf("async function handleRunScan")));
+  const handler = form.slice(form.indexOf("function prepareVisit"), form.indexOf("return (", form.indexOf("async function handleRunScan")));
+  assert.match(form, /<form onSubmit=\{prepareVisit\}/);
+  assert.match(form, /onConfirm=\{handleRunScan\}/);
+  assert.match(handler, /body: \{ \.\.\.review\.plan/);
   assert.ok(handler.length > 0, "the submit handler was not found");
   assert.match(handler, /const prepared = prepareV3FormScanUrl\(scanUrl\);\s*if \(!prepared\.ok\) \{\s*setScanError\(prepared\.error\);\s*return;\s*\}/);
   assert.ok(handler.indexOf("prepareV3FormScanUrl(") < handler.indexOf("submitV3Visit("), "the address is prepared before the request");

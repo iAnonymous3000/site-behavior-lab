@@ -1279,10 +1279,10 @@ a {
 }
 
 .run-mode-control {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
-/* Keep all four modes on one row when the control itself has room, independent
+/* Keep all three modes on one row when the control itself has room, independent
    of the surrounding workbench layout. */
 .segmented-control.run-mode-control button {
   gap: 6px;
@@ -1290,12 +1290,6 @@ a {
   padding: 0 6px;
   /* Labels must fit the available cell with wider system fonts as well. */
   white-space: normal;
-}
-
-@container (max-width: 380px) {
-  .run-mode-control {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 .segmented-control button {
