@@ -118,13 +118,31 @@ test("a successful diff response must name the selected reports in the selected 
   for (const diff of [
     pairDiff(ID_NEWEST, ID_MIDDLE),
     pairDiff(ID_OLDEST, ID_NEWEST),
-    { ...pairDiff(ID_MIDDLE, ID_NEWEST), canonicalDomain: "other.example" }
+    { ...pairDiff(ID_MIDDLE, ID_NEWEST), canonicalDomain: "other.example" },
+    { ...pairDiff(ID_MIDDLE, ID_NEWEST), previousScannedAt: "2026-11-18T12:00:00.000Z" },
+    { ...pairDiff(ID_MIDDLE, ID_NEWEST), currentScannedAt: "2026-11-19T12:00:00.000Z" }
   ]) {
     globalThis.fetch = async () => jsonResponse(200, { ok: true, diff });
     const view = mountHistory();
     const markup = await view.waitFor((m) => !m.includes(COMPUTING), "comparison result");
     assert.ok(!markup.includes(DIFF_HEADING));
     assert.match(markup, /does not match the selected snapshots/);
+    view.unmount();
+  }
+});
+
+test("ambiguous and oversized history replies leave the report rows available without a comparison", async () => {
+  const pair = JSON.stringify(pairDiff(ID_MIDDLE, ID_NEWEST));
+  for (const response of [
+    new Response('{"ok":false,"ok":true,"diff":' + pair + '}'),
+    new Response('{"ok":true,"diff":' + pair + '}', { headers: { "content-length": "9000000" } })
+  ]) {
+    globalThis.fetch = async () => response;
+    const view = mountHistory();
+    const html = await view.waitFor(m => !m.includes(COMPUTING), "refused comparison");
+    assert.ok(!html.includes(DIFF_HEADING));
+    assert.ok(html.includes("All Snapshots"));
+    assert.match(html, /Saved comparison/);
     view.unmount();
   }
 });

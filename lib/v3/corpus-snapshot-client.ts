@@ -7,6 +7,7 @@
  * implementation.
  */
 
+import { fetchJsonWithPolicy, MAX_DIRECTORY_JSON_BYTES } from "../client-fetch-policy";
 import { corpusVendorNamesV3 } from "./corpus-vendor";
 import {
   hasCurrentDerivedCountsV3,
@@ -106,10 +107,12 @@ export function loadStaticCorpusSnapshotV3(basePath = ""): Promise<StaticCorpusS
       if (snapshotCacheByUrl.get(url) === pending) snapshotCacheByUrl.delete(url);
       return null;
     };
-    const pending: Promise<StaticCorpusSnapshotV3 | null> = fetch(url)
-      .then(async (resp) => {
-        if (!resp.ok) return forget();
-        const parsed = (await resp.json()) as Partial<StaticCorpusSnapshotV3>;
+    const pending: Promise<StaticCorpusSnapshotV3 | null> = fetchJsonWithPolicy(
+      url, { credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" },
+      { label: "Published scan index", maxBytes: MAX_DIRECTORY_JSON_BYTES }
+    )
+      .then((payload) => {
+        const parsed = payload as Partial<StaticCorpusSnapshotV3>;
         if (parsed?.schemaVersion !== 1 || !parsed.stats || !Array.isArray(parsed.items)) return null;
         const snapshot = parsed as StaticCorpusSnapshotV3;
         return { ...snapshot, stats: staticCorpusStatsV3(snapshot) };

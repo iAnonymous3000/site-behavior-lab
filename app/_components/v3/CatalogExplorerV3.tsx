@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
+import { fetchJsonWithPolicy, MAX_DIRECTORY_JSON_BYTES } from "@/lib/client-fetch-policy";
 import { catalogImpactV3 } from "@/lib/v3/catalog-impact";
 import { publishedReportLink, resolveV3ApiUrl } from "@/lib/v3/client-urls";
 import {
@@ -104,14 +105,12 @@ export function CatalogExplorerV3({
         const cached = sameBatch ? live.get(name) : undefined;
         if (cached) return cached;
         try {
-          const resp = await fetch(
+          const data = await fetchJsonWithPolicy(
             resolveV3ApiUrl(`/api/v3/corpus?footprint=${encodeURIComponent(name)}`, LIVE_SCAN_API_BASE),
-            { signal }
-          );
-          if (resp.ok) {
-            const data = (await resp.json()) as { footprint?: EntityFootprintResultV3 };
-            return data.footprint ?? null;
-          }
+            { signal, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" },
+            { label: "Vendor footprint", maxBytes: MAX_DIRECTORY_JSON_BYTES }
+          ) as { ok?: boolean; footprint?: EntityFootprintResultV3 };
+          if (data?.ok !== false && data?.footprint?.name === name) return data.footprint;
         } catch {
           // Aborted selections are discarded before updating the cache or loading a snapshot.
         }

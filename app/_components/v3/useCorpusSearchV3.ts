@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH } from "@/app/client-runtime";
+import { fetchJsonWithPolicy, MAX_DIRECTORY_JSON_BYTES } from "@/lib/client-fetch-policy";
 import { resolveV3ApiUrl } from "@/lib/v3/client-urls";
 import {
   filterStaticCorpusSnapshotV3,
@@ -49,9 +50,11 @@ function queryString(filters: Filters, offset: number) {
 
 async function fetchCorpus<T>(query: URLSearchParams | string, signal: AbortSignal): Promise<T | null> {
   try {
-    const response = await fetch(resolveV3ApiUrl(`/api/v3/corpus?${query}`, LIVE_SCAN_API_BASE), { signal });
-    if (!response.ok) return null;
-    const data = await response.json() as (T & { ok?: boolean }) | null;
+    const data = await fetchJsonWithPolicy(
+      resolveV3ApiUrl(`/api/v3/corpus?${query}`, LIVE_SCAN_API_BASE),
+      { signal, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" },
+      { label: "Public scan index", maxBytes: MAX_DIRECTORY_JSON_BYTES }
+    ) as (T & { ok?: boolean }) | null;
     return data?.ok === false ? null : data;
   } catch {
     // Offline, interrupted, or a static host serving HTML for an unknown path.

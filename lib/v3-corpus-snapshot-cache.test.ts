@@ -49,6 +49,15 @@ test("a served snapshot that fails the shape check stays cached and is fetched o
   });
 });
 
+test("a duplicate snapshot field never supplies or poisons the saved fallback", async () => {
+  const duplicate = '{"items":null,' + JSON.stringify(SNAPSHOT).slice(1);
+  await withFetch([async () => new Response(duplicate), okJson(SNAPSHOT)], async (calls) => {
+    assert.equal(await loadStaticCorpusSnapshotV3("/cache-case-duplicate"), null);
+    assert.deepEqual(await loadStaticCorpusSnapshotV3("/cache-case-duplicate"), SNAPSHOT);
+    assert.equal(calls(), 2);
+  });
+});
+
 test("a good snapshot stays cached and is fetched once", async () => {
   await withFetch([okJson(SNAPSHOT)], async (calls) => {
     assert.deepEqual(await loadStaticCorpusSnapshotV3("/cache-case-good"), SNAPSHOT);

@@ -38,6 +38,11 @@ function mountCatalog(snapshot: unknown) {
 
 for (const failure of [
   { name: "an error status", fetch: async () => new Response("{}", { status: 503 }) },
+  { name: "a conflicting success flag", fetch: async () => new Response('{"ok":false,"ok":true,"footprint":{"name":"Example Vendor","totalSites":0,"corpusSites":17,"sites":[]}}') },
+  { name: "a different vendor's empty match", fetch: async () =>
+    Response.json({ footprint: { name: "Unrelated", totalSites: 0, corpusSites: 17, sites: [] } }) },
+  { name: "a malformed result", fetch: async () =>
+    Response.json({ footprint: { name: VENDOR, totalSites: -1, corpusSites: 17, sites: [] } }) },
   {
     name: "a network failure",
     fetch: async (): Promise<Response> => {

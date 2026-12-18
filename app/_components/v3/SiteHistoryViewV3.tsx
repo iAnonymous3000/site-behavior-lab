@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import { isRecord } from "@/lib/guards";
+import { fetchJsonResponseWithPolicy, fetchJsonWithPolicy, MAX_DIRECTORY_JSON_BYTES } from "@/lib/client-fetch-policy";
 import { resolveV3ApiUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import { formatDeltaV3, formatIndexedCountV3 } from "@/lib/v3/count-format";
 import { formatDiffFamilyNameV3, type IndexedReportRowV3, type TemporalReportDiffV3 } from "@/lib/v3/schema";
@@ -63,7 +64,10 @@ export function SiteHistoryViewV3({
   const selected = comparing && result?.previousId === previousId && result.currentId === currentId ? result : null;
   const diffLoading = comparing && !selected;
   const received = selected?.diff;
+  const matchesSnapshot = (id: string, scannedAt: string) =>
+    loadedHistory.some(row => row.reportId === id && row.scannedAt === scannedAt);
   const diff = received?.previousReportId === previousId && received.currentReportId === currentId &&
+    matchesSnapshot(previousId, received.previousScannedAt) && matchesSnapshot(currentId, received.currentScannedAt) &&
     typeof received.canonicalDomain === "string" && received.canonicalDomain.toLowerCase() === domain ? received : null;
   const diffError = received && !diff
     ? "Insufficient evidence. This comparison does not match the selected snapshots."
@@ -74,17 +78,17 @@ export function SiteHistoryViewV3({
     setLoadingMore(true);
     setLoadMoreError(null);
     try {
-      const resp = await fetch(
+      const data = await fetchJsonWithPolicy(
         resolveV3ApiUrl(
           `/api/v3/corpus?domain=${encodeURIComponent(domain)}&limit=30&offset=${loadedHistory.length}`,
           LIVE_SCAN_API_BASE
-        )
-      );
-      if (!resp.ok) {
-        setLoadMoreError(`Could not load older snapshots (HTTP ${resp.status}).`);
-        return;
-      }
-      const data = (await resp.json()) as {
+        ),
+        { credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" },
+        {
+          label: "Older snapshots", maxBytes: MAX_DIRECTORY_JSON_BYTES,
+          httpError: resp => new Error(`Could not load older snapshots (HTTP ${resp.status}).`)
+        }
+      ) as {
         ok?: boolean;
         domain?: string;
         history?: IndexedReportRowV3[];
@@ -97,7 +101,9 @@ export function SiteHistoryViewV3({
         data.ok !== true || data.domain !== domain || data.total !== totalCount ||
         !Array.isArray(data.history) || data.history.length !== Math.min(30, totalCount - loadedHistory.length) ||
         data.history.some((row) => {
-          if (typeof row?.reportId !== "string" || !row.reportId || row.canonicalDomain !== domain || seen.has(row.reportId)) return true;
+          if (typeof row?.reportId !== "string" || !/^\d{8}-[a-f0-9]{16,64}$/.test(row.reportId) ||
+              typeof row.canonicalDomain !== "string" || row.canonicalDomain.toLowerCase() !== domain ||
+              !Number.isFinite(Date.parse(row.scannedAt)) || seen.has(row.reportId)) return true;
           seen.add(row.reportId);
           return false;
         })
@@ -120,14 +126,15 @@ export function SiteHistoryViewV3({
     const { signal } = controller;
     async function loadDiff() {
       try {
-        const resp = await fetch(
+        const { response: resp, payload } = await fetchJsonResponseWithPolicy(
           resolveV3ApiUrl(
             `/api/v3/watches/diff?previous=${encodeURIComponent(previousId)}&current=${encodeURIComponent(currentId)}`,
             LIVE_SCAN_API_BASE
           ),
-          { signal }
+          { signal, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" },
+          { label: "Saved comparison", maxBytes: MAX_DIRECTORY_JSON_BYTES, acceptResponse: () => true }
         );
-        const data = (await resp.json()) as { ok?: boolean; diff?: TemporalReportDiffV3; error?: string };
+        const data = payload as { ok?: boolean; diff?: TemporalReportDiffV3; error?: string };
         if (signal.aborted) return;
         if (!resp.ok || data?.ok !== true || !data.diff || !hasDiffDisplayFields(data.diff)) {
           const message = typeof data?.error === "string" && data.error;

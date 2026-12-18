@@ -30,11 +30,16 @@ export function catalogImpactV3(
   const byDomain = new Map<string, { reportId: string; rows: Map<string, Site> }>();
   const effective: EntityFootprintResultV3[] = [];
   for (const [vendor, fp] of footprints) {
-    if (fp.corpusSites !== corpusSites || fp.totalSites > corpusSites) return null;
+    if (fp?.name !== vendor || !Number.isSafeInteger(corpusSites) || fp.corpusSites !== corpusSites ||
+        !Number.isSafeInteger(fp.totalSites) || fp.totalSites > corpusSites || !Array.isArray(fp.sites) ||
+        fp.totalSites < fp.sites.length) return null;
     if (!coveredByParent(vendor, selected, parentByEntity)) effective.push(fp);
     for (const site of fp.sites) {
+      if (typeof site?.canonicalDomain !== "string" || !site.canonicalDomain ||
+          typeof site.reportId !== "string" || !site.reportId ||
+          !Number.isSafeInteger(site.requestCount) || site.requestCount < 0) return null;
       const match = byDomain.get(site.canonicalDomain) ?? { reportId: site.reportId, rows: new Map<string, Site>() };
-      if (match.reportId !== site.reportId) return null;
+      if (match.reportId !== site.reportId || match.rows.has(vendor)) return null;
       match.rows.set(vendor, site);
       byDomain.set(site.canonicalDomain, match);
     }

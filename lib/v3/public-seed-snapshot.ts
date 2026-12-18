@@ -5,6 +5,7 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { parseStrictJson } from "../strict-json";
 import path from "node:path";
 import { safeParseUrl } from "../report-url";
 import { siteProfileKey } from "../site-profile";
@@ -64,7 +65,7 @@ export function loadSeedSnapshotMap(): ReadonlyMap<string, IndexedReportRowV3> {
   const filePath = path.join(process.cwd(), "public", "v3", "corpus-snapshot.json");
   if (existsSync(filePath)) {
     try {
-      const parsed = JSON.parse(readFileSync(filePath, "utf8")) as PublicSeedSnapshotFile;
+      const parsed = parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(filePath))) as PublicSeedSnapshotFile;
       if (parsed?.schemaVersion === 1 && Array.isArray(parsed.items)) {
         cachedByDomain = indexSeededV3Profiles(parsed.items);
         return cachedByDomain;
