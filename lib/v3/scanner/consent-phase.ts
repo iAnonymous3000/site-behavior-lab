@@ -11,7 +11,7 @@ import {
 } from "../probes/consent-probe";
 import type { ConsentSummaryV3, ScanArmV3 } from "../schema";
 import type { CdpSessionCollectorV3, CollectedStorageAndCookiesV3 } from "./cdp-session";
-import { sleep, withEvalTimeout, type InteractionPhaseV3 } from "./interaction-phase";
+import { inlineDocumentOrigin, isInlineDocument, sleep, withEvalTimeout, type InteractionPhaseV3 } from "./interaction-phase";
 
 export async function runConsentChoicePhaseV3(
   phase: InteractionPhaseV3,
@@ -113,7 +113,8 @@ async function consentPointExposed(frame: Frame, point: { x: number; y: number }
 
 type ConsentPhaseResultV3 = {
   consent: ConsentSummaryV3;
-  reason?: "consent-probe-error" | "consent-probe-timeout" | "consent-frame-limit";
+  reason?: "consent-probe-error" | "consent-probe-timeout" | "consent-frame-limit" |
+    "consent-control-limit" | "consent-frame-unchecked";
 };
 
 export async function runConsentPhaseInPage(
@@ -139,7 +140,7 @@ export async function runConsentPhaseInPage(
 
   const main = page.mainFrame();
   const children = page.frames().filter((frame) => frame !== main);
-  const eligible = (frame: Frame) => /^https?:\/\//.test(frame.url());
+  const eligible = (frame: Frame) => /^https?:\/\//.test(frame.url()) || isInlineDocument(frame.url());
   const frameLimit = 8;
   const candidateFrames = [main, ...children.slice(0, frameLimit)];
   let choice: { frame: Frame; probe: JSHandle<ReturnType<typeof prepareConsentControlsInPage>> } | undefined;
@@ -148,6 +149,14 @@ export async function runConsentPhaseInPage(
     for (const frame of candidateFrames) {
       signal?.throwIfAborted();
       if (frame !== main && !eligible(frame)) continue;
+      if (isInlineDocument(frame.url())) {
+        const origin = await read(inlineDocumentOrigin(frame), 1_000);
+        if (!origin) {
+          result.reason ??= "consent-frame-unchecked";
+          continue;
+        }
+        signal?.throwIfAborted();
+      }
       const pending = frame.evaluateHandle(prepareConsentControlsInPage, { rules: CMP_RULES_V3, mode });
       const probe = await read(pending, 4_000);
       if (!probe) {
@@ -158,6 +167,7 @@ export async function runConsentPhaseInPage(
       try {
         signal?.throwIfAborted();
         const metrics = await read(probe.evaluate((p) => p.metrics), 1_000);
+        if (metrics?.searchIncomplete) result.reason ??= "consent-control-limit";
         if (!metrics?.detected) continue;
         signal?.throwIfAborted();
         if (frame.parentFrame()) {
@@ -194,12 +204,16 @@ export async function runConsentPhaseInPage(
       // must never be retried on a different frame.
       for (const layer of [1, 2] as const) {
         signal?.throwIfAborted();
-        const action = await read(probe.evaluate((p, second) => p.select(second), layer === 2), 2_000);
-        if (action === undefined) break;
+        const selection = await read(probe.evaluate(async (p, second) => ({
+          action: await p.select(second), incomplete: second && p.searchIncomplete()
+        }), layer === 2), 2_000);
+        if (!selection) break;
+        const { action, incomplete } = selection;
+        if (incomplete) result.reason ??= "consent-control-limit";
         signal?.throwIfAborted();
         const exposed = action ? await read(consentPointExposed(frame, action.point), 1_000) : false;
         if (exposed === undefined) break;
-        if (layer === 2) consent.banner.secondLayerRejectDetected = exposed;
+        if (layer === 2 && (exposed || !incomplete)) consent.banner.secondLayerRejectDetected = exposed;
         if (!action || !exposed) break;
         signal?.throwIfAborted();
         const witnessed = await read(probe.evaluate((p, pt) => p.activate(pt), action.point), 1_000);
@@ -215,7 +229,7 @@ export async function runConsentPhaseInPage(
           ...(clickedAtMs !== null ? { clickedAtMs } : {}),
           ...(action.selector ? { selector: action.selector } : {}),
           matchedText: action.label,
-          ...(frame !== main && frame.url() ? { frameUrl: frame.url() } : {})
+          ...(frame !== main && /^https?:\/\//.test(frame.url()) ? { frameUrl: frame.url() } : {})
         };
         break;
       }

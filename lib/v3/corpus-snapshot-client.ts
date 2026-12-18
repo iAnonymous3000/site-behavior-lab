@@ -7,6 +7,7 @@
  * implementation.
  */
 
+import { corpusVendorNamesV3 } from "./corpus-vendor";
 import {
   hasCurrentDerivedCountsV3,
   hasCurrentTypingCountsV3,
@@ -134,10 +135,10 @@ function searchDomain(value: string): string {
   return query.replace(/^www\./, "");
 }
 
-function matchingDomains(index: Record<string, string[]> | undefined, term: string): Set<string> | null {
-  const key = term.trim().slice(0, 128).toLowerCase();
-  if (!key) return null;
-  return new Set(Object.entries(index ?? {}).flatMap(([name, domains]) => name.toLowerCase() === key ? domains : []));
+function matchingDomains(index: Record<string, string[]> | undefined, terms: string[]): Set<string> | null {
+  const keys = terms.map((term) => term.toLowerCase()).filter(Boolean);
+  if (!keys.length) return null;
+  return new Set(Object.entries(index ?? {}).flatMap(([name, domains]) => keys.includes(name.toLowerCase()) ? domains : []));
 }
 
 export function filterStaticCorpusSnapshotV3(
@@ -145,8 +146,8 @@ export function filterStaticCorpusSnapshotV3(
   filters: CorpusSnapshotFilterStateV3
 ): IndexedReportRowV3[] {
   const qNorm = searchDomain(filters.q);
-  const entitySet = matchingDomains(snapshot.entityDomains, filters.entity);
-  const parentSet = matchingDomains(snapshot.parentOrgDomains, filters.parentOrg);
+  const entitySet = matchingDomains(snapshot.entityDomains, corpusVendorNamesV3(filters.entity.trim().slice(0, 128)));
+  const parentSet = matchingDomains(snapshot.parentOrgDomains, [filters.parentOrg.trim().slice(0, 128)]);
 
   const matched = snapshot.items.filter((row) => {
     if (qNorm && !row.canonicalDomain.toLowerCase().includes(qNorm) && !row.finalUrl?.toLowerCase().includes(qNorm)) {

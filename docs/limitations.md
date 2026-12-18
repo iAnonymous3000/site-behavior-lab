@@ -99,6 +99,10 @@ distinguishes a failed load from a measurement that did not run.
   without message contents. They are separate from HTTP totals. A request
   row alone does not show delivery. First-party analytics request patterns
   cannot establish server-side processing or forwarding.
+  From `sbl-v3.21.0`, Google Ads, X, LinkedIn, Snap, Pinterest, Bing and
+  Reddit checks read explicitly URL-encoded forms. An undecoded body
+  leaves the result partial even when the URL supplies an event or a
+  contact field. Older scanners could report complete coverage in this case.
 - **Browser state.** Cookies and storage are snapshots. Values can appear
   and disappear between reads. A key's phase records when the scanner first
   saw it. The page may have written it earlier. The report includes storage keys, IndexedDB
@@ -129,7 +133,9 @@ distinguishes a failed load from a measurement that did not run.
   not be exercised and transmissions outside the recording window can
   leave gaps, including sends during page teardown. From `sbl-v3.19.0`,
   the scanner checks field and frame visibility, disabled fieldsets and
-  inert ancestors. These checks cannot establish that a person could reach
+  inert ancestors. From `sbl-v3.21.0`, search hints include multi-line fields
+  and compound names. Ambiguous labels can still lead to misclassification.
+  These checks cannot establish that a person could reach
   a particular field. A handler may send the value and clear the field
   before readback. A confirmed send remains visible with partial coverage,
   even when no field retained the value. From `sbl-v3.6.0`, if a
@@ -153,6 +159,10 @@ distinguishes a failed load from a measurement that did not run.
   the activation check, so the reader withholds consent comparisons.
   Before `sbl-v3.20.0`, a separate cookie settings link could obscure a
   visible first-layer choice in the same page or in an embedded frame.
+  Before `sbl-v3.21.0`, incidental links could also cause unrelated clicks,
+  and the control search could end early without indicating partial coverage.
+  Consent and typing checks now include inline `srcdoc` frames with a
+  verified inherited origin. Opaque origins preclude interaction.
 - **Policy.** Only the lead visit attempts a separate read of a linked
   policy page. Those requests are outside the main counts. Missing links,
   incomplete text and context outside a quoted passage limit the result.

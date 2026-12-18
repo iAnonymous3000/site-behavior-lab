@@ -253,6 +253,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             open settings to find one. It checks the label, visibility and availability of the control.
             From <code>sbl-v3.20.0</code>, a visible first-layer choice in the page or a checked
             frame takes priority over a separate cookie settings link.
+            From <code>sbl-v3.21.0</code>, a cookie link beside unrelated buttons cannot
+            establish that they are consent choices. If the scanner reaches its control
+            search limit before it can finish, it marks the check partial.
             The scanner records a click only when it observes a click event on that control.
             After a click the scanner waits 1.2 seconds. A click can still leave the preference unchanged.
           </li>
@@ -278,6 +281,10 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             <code>example.invalid</code>. Password fields, search boxes, and autocomplete widgets are skipped, and
             the scanner submits no form. From <code>sbl-v3.19.0</code>, the scanner checks for disabled
             fieldsets, inert containers and fully transparent fields or frames before entering a value.
+            From <code>sbl-v3.21.0</code>, the scanner checks multi-line fields and names such
+            as <code>search_query</code> for search hints. Both consent and typing checks include
+            inline frames created with <code>srcdoc</code>. If the scanner cannot verify the
+            inherited origin, it skips interaction in that frame and marks the check partial.
             When it attempts to enter a value, the scanner then waits 1.2
             seconds. From <code>sbl-v3.7.0</code>, the request log, beacons, WebSocket messages and typing
             findings share one cutoff. Traffic that arrives later, while the scanner checks tracking aliases,
@@ -409,6 +416,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             From <code>sbl-v3.19.0</code>, it checks GA4 event parameters and user properties for
             populated contact fields. It also recognizes Google Ads remarketing and user list requests.
             These requests cannot establish a conversion or membership in an audience.
+            From <code>sbl-v3.21.0</code>, the scanner checks URL-encoded form fields for
+            Google Ads, X, LinkedIn, Snap, Pinterest, Bing and Reddit. When it cannot read the
+            body, it keeps evidence from the URL and marks the result partial.
           </li>
           <li>
             <strong>CNAME cloaking.</strong> The scanner checks first-party subdomains, including those

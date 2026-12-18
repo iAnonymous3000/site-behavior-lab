@@ -494,6 +494,8 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "consent-probe-error": "the consent check stopped with an error",
   "consent-probe-timeout": "the consent check timed out",
   "consent-frame-limit": "the scanner reached its frame limit before checking all frames for consent controls",
+  "consent-control-limit": "the scanner reached its search limit before checking all consent controls",
+  "consent-frame-unchecked": "the scanner could not confirm the origin of an inline consent frame",
   "input-probe-error": "the typing test stopped with an error",
   "policy-link-timeout": "the search for a privacy policy link timed out",
   "policy-fetch-failed": "fetching the privacy policy page failed",
@@ -1332,6 +1334,8 @@ function validateArm(
   const olderScanner = isPreV31ScannerVersionV3(scannerVersion);
   const olderConsentVerification = isPreV32ScannerVersionV3(scannerVersion);
   const typingWithheld = isTypingTestWithheldV3(scannerVersion);
+  // Earlier scanners took the socket snapshot before collecting typing evidence.
+  const sharedSocketCutoff = !isPreV37ScannerVersionV3(scannerVersion);
   const recordedOpenings = !isScannerVersionBeforeV3(scannerVersion, 15);
   const issues: string[] = [];
   if (typeof arm.armId !== "string" || !arm.armId) issues.push(`${prefix}.armId is required`);
@@ -1432,8 +1436,10 @@ function validateArm(
       }
     }
   }
-  // An opening URL can account for at most one finding per confirmed socket.
+  // The opening and each outbound frame are separate sends. A socket
+  // opened before typing can carry typed input later in the visit.
   const openings = new Map<string, number>();
+  const sentFrames = new Map<string, number>();
   if (!Array.isArray(arm.websockets)) {
     issues.push(`${prefix}.websockets must be an array`);
   } else {
@@ -1447,13 +1453,16 @@ function validateArm(
         issues.push(`${prefix}.websockets[${i}] must include url, domain, and phase`);
         continue;
       }
-      const host = recordedOpenings ? confirmedWebSocketHostV3(ws) : null;
-      if (ws.handshakeConfirmed !== undefined && (ws.handshakeConfirmed !== true || !host)) {
+      const host = sharedSocketCutoff ? confirmedWebSocketHostV3(ws) : null;
+      if (ws.handshakeConfirmed !== undefined && (!recordedOpenings || ws.handshakeConfirmed !== true || !host)) {
         issues.push(`${prefix}.websockets[${i}].handshakeConfirmed requires true and a matching WebSocket endpoint`);
       }
-      if (host && ws.phase === "active-input" && typeof ws.thirdParty === "boolean") {
+      if (host && typeof ws.thirdParty === "boolean") {
         const key = `${ws.thirdParty}:${host}`;
-        openings.set(key, (openings.get(key) ?? 0) + 1);
+        if (recordedOpenings && ws.phase === "active-input") openings.set(key, (openings.get(key) ?? 0) + 1);
+        if (ws.framesSent > 0 && VALID_PHASE_NAMES_V3.has(ws.phase) && ws.phase !== "policy-check") {
+          sentFrames.set(key, (sentFrames.get(key) ?? 0) + ws.framesSent);
+        }
       }
     }
   }
@@ -1625,16 +1634,21 @@ function validateArm(
           issues.push(`${prefix}.keystrokes.leaks[${i}].additionalMatches must contain transport and encoding pairs`);
         } else if (leak.additionalMatches?.some(m => (m.transport === "websocket-url") !== (leak.transport === "websocket-url"))) {
           issues.push(`${prefix}.keystrokes.leaks[${i}] cannot combine a WebSocket opening with other transports`);
-        } else if (leak.transport === "websocket-url") {
+        } else if (sharedSocketCutoff && leak.additionalMatches?.some(m => (m.transport === "websocket") !== (leak.transport === "websocket"))) {
+          issues.push(`${prefix}.keystrokes.leaks[${i}] cannot combine a WebSocket frame with other transports`);
+        } else if (leak.transport === "websocket-url" || (sharedSocketCutoff && leak.transport === "websocket")) {
+          const opening = leak.transport === "websocket-url";
+          const evidence = opening ? openings : sentFrames;
           const key = `${leak.thirdParty === true}:${leak.domain}`;
-          const remaining = openings.get(key) ?? 0;
+          const remaining = evidence.get(key) ?? 0;
           const recipient = leak.thirdParty === true ? !leak.cnameTarget :
             leak.thirdParty === false && !!leak.cnameTarget && Array.isArray(arm.cnameCloaks) &&
             arm.cnameCloaks.some(c => c?.host === leak.domain && c.targetDomain === leak.cnameTarget);
           if (!remaining || leak.phase !== "active-input" || !recipient) {
-            issues.push(`${prefix}.keystrokes.leaks[${i}] requires a matching confirmed WebSocket opening`);
+            const required = opening ? "confirmed WebSocket opening" : "sent WebSocket frame";
+            issues.push(`${prefix}.keystrokes.leaks[${i}] requires a matching ${required}`);
           } else {
-            openings.set(key, remaining - 1);
+            evidence.set(key, remaining - 1);
           }
         }
       }

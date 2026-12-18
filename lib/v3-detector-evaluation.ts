@@ -247,6 +247,7 @@ function beaconCases(): Observation[] {
       multipartBody({ id: "123", ev: "Purchase", dl: nestedLink }), multipartType],
     ["linkedin-collection", null, "https://www.linkedin.com/collections/reading"],
     ["x-help", null, "https://analytics.twitter.com/i/adsct-help.html"],
+    ["snap-form", "snap-pixel:PURCHASE", "https://tr.snapchat.com/p", "ev=PURCHASE"],
     ["reddit-backup", null, "https://alb.reddit.com/rp.gif.txt"]
   ];
   function observe([id, event, url, postData, contentType, method]: Message, group: Group, unknown = false): Observation {
@@ -303,6 +304,19 @@ function contactCases(): Observation[] {
   observe("ga4-property-email", "present", "email", ga4, "en=page_view\nen=sign_up&up.email=fixture%40example.invalid", "text/plain");
   observe("ga4-blank", "absent", "email", ga4, "en=sign_up&up.email=%20&ep.email=", "text/plain");
   observe("ga4-preference", "absent", "email", ga4, "en=sign_up&ep.email_opt_in=true", "text/plain");
+  for (const [id, url, event] of [
+    ["ads", "https://www.google.com/pagead/1p-conversion/123/", "label=Lead"],
+    ["x", "https://analytics.twitter.com/i/adsct", "tw_order_quantity=1"],
+    ["linkedin", "https://px.ads.linkedin.com/collect/", "conversionId=456"],
+    ["snap", "https://tr.snapchat.com/p", "ev=PURCHASE"],
+    ["pinterest", "https://ct.pinterest.com/v3/", "event=checkout"],
+    ["bing", "https://bat.bing.com/action/0", "evt=pageLoad"],
+    ["reddit", "https://alb.reddit.com/rp.gif", "event=Lead"]
+  ]) {
+    const format = "application/x-www-form-urlencoded";
+    observe(id + "-form-email", "present", "email", url, event + "&email=fixture%40example.invalid", format);
+    observe(id + "-form-blank", "absent", "email", url, event + "&email=%20&email_opt_in=true", format);
+  }
   pair("adobe-identity", "https://edge.adobedc.net/ee/v1/interact", email => ({
     events: [{ xdm: { identityMap: { email: [{ id: email, authenticatedState: "ambiguous" }] } } }]
   }));

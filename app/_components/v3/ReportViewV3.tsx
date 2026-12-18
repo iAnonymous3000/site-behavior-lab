@@ -878,16 +878,21 @@ export function ReportViewV3({
                   </div>
                 </div>
                 <div className={styles.causalityEntities}>
-                  {root.entities.map((ent) => (
-                    <a
-                      key={ent.entity}
-                      href={resolveV3StaticPageUrl(`/catalog/?entity=${encodeURIComponent(ent.entity)}#vendor-simulator`, STATIC_BASE_PATH)}
-                      className={`${styles.chip} ${!lists.label && ent.trackingRequests > 0 ? styles.chipLoud : styles.chipInfo}`}
-                      style={{ textDecoration: "none" }}
-                    >
-                      {ent.entity} ({ent.parentOrg}) · {ent.requests}
-                    </a>
-                  ))}
+                  {root.entities.map((ent) => {
+                    const label = `${ent.entity} (${ent.parentOrg}) · ${ent.requests}`;
+                    const chip = `${styles.chip} ${!lists.label && ent.trackingRequests > 0 ? styles.chipLoud : styles.chipInfo}`;
+                    if (!ent.attributed) return <span key={ent.entity} className={chip}>{label}</span>;
+                    return (
+                      <a
+                        key={ent.entity}
+                        href={resolveV3StaticPageUrl(`/catalog/?entity=${encodeURIComponent(ent.entity)}#vendor-simulator`, STATIC_BASE_PATH)}
+                        className={chip}
+                        style={{ textDecoration: "none" }}
+                      >
+                        {label}
+                      </a>
+                    );
+                  })}
                 </div>
               </div>
             ))}

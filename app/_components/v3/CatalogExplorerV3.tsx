@@ -24,10 +24,14 @@ const V3_LOCATION = {
 
 function describeImpact(simulation: NonNullable<ReturnType<typeof catalogImpactV3>>) {
   const { impactedSiteCount, corpusSites, pct, totalRequests, hasTruncatedDetail, impactedSites } = simulation;
+  if (!corpusSites) return "No indexed baseline visits are available.";
+  if (!impactedSiteCount) {
+    return `No vendor or parent matches in baseline visits to ${corpusSites} indexed ${corpusSites === 1 ? "site" : "sites"}.`;
+  }
   const qualifier = simulation.isExactSiteCount ? "" : "at least ";
   const sites = `Observed on ${qualifier}${impactedSiteCount} of ${corpusSites} indexed sites (${qualifier}${pct}%)`;
   if (totalRequests === null) return `${sites}. Unique request totals are unavailable for this selection.`;
-  if (totalRequests === 0) return `${sites}.`;
+  if (totalRequests === 0) return `${sites} in baseline visits.`;
   const requests = `${totalRequests.toLocaleString()} baseline requests`;
   return hasTruncatedDetail
     ? `${sites}, accounting for at least ${requests} across the top ${impactedSites.length} sites shown.`
@@ -256,9 +260,11 @@ export function CatalogExplorerV3({
               </table>
             </div>
           ) : (
-            simulation && (
+            simulation && simulation.corpusSites > 0 && (
               <div className={styles.emptyState}>
-                No indexed sites currently contact {selectedVendors.join(", ")}.
+                {simulation.impactedSiteCount > 0
+                  ? "Individual site details are unavailable for these baseline visits."
+                  : "This lookup excludes unattributed domains and comparison visits."}
               </div>
             )
           )}

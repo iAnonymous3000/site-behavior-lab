@@ -234,6 +234,36 @@ export function decodeBeaconRequestV3(input: BeaconInputV3): DecodedBeacon | nul
   return { ...decoded, ...beaconDisplayNamesV3(decoded), complete: decoded.complete && !input.incompleteBody };
 }
 
+// At a known pixel endpoint the query remains evidence even if the body
+// cannot be inspected. Only merge fields from an explicitly encoded form.
+function pixelFields(query: URLSearchParams, input: BeaconInputV3) {
+  const body = input.postData;
+  const unread = { params: query, complete: false };
+  if (input.incompleteBody) return unread;
+  if (!body) return { params: query, complete: true };
+  const mediaType = input.contentType?.split(";", 1)[0].trim().toLowerCase();
+  if ((input.method && input.method.toUpperCase() !== "POST") ||
+      mediaType !== "application/x-www-form-urlencoded" || body.length > MAX_BEACON_BODY_CHARS ||
+      looksLikeJson(body) || body.split("&").some(pair => pair.indexOf("=") < 1)) return unread;
+  // URLSearchParams recovers malformed escapes and UTF-8 as literal text.
+  // Validate first, then split the original form so encoded links stay values.
+  try {
+    decodeURIComponent(body);
+  } catch {
+    return unread;
+  }
+  const params = new URLSearchParams(query);
+  new URLSearchParams(body).forEach((value, key) => params.append(key, value));
+  return { params, complete: true };
+}
+
+// Preserve the conventional label for a bodyless pixel URL. When a body
+// exists, a missing event field alone cannot establish a page view or sale.
+function pixelEvents(label: string | null, fallback: string, input: BeaconInputV3): string[] {
+  if (label) return [label];
+  return input.postData || input.incompleteBody ? [] : [fallback];
+}
+
 function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
   // A preflight repeats the destination URL, including any event parameters.
   // The request log and typing probe still inspect that URL independently.
@@ -281,10 +311,10 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
   const remarketing = host === "www.google.com" && input.method === "POST" && /^\/rmkt\/collect\/\d+\/$/.test(path);
   const userList = host === "www.google.com" && input.method === "GET" && /^\/pagead\/1p-user-list\/\d+\/$/.test(path);
   if (conversionPath || remarketing || userList) {
-    const gcm = parseGoogleConsentMode(params);
-    const ids = extractIdentifiersFromParams(params);
+    const { params: fields, complete } = pixelFields(params, input);
+    const gcm = parseGoogleConsentMode(fields);
     const event = remarketing ? "Remarketing request" : userList ? "User list request"
-      : params.get("label") ? "Conversion" : "Remarketing";
+      : fields.get("label")?.trim() ? "Conversion" : null;
     return {
       platform: "Google Ads",
       product: "Google Ads tag",
@@ -292,12 +322,11 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: [event],
+      events: pixelEvents(event, "Remarketing", input),
       scrollDepths: [],
       consentModeSignals: gcm ? [gcm] : [],
-      identifierCategories: ids,
-      // Only the URL is decoded for the two additional request patterns.
-      complete: conversionPath || !input.postData
+      identifierCategories: extractIdentifiersFromParams(fields),
+      complete
     };
   }
 
@@ -317,8 +346,10 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
 
   // 6. X (Twitter) Pixel
   if ((hostMatches(host, "analytics.twitter.com") || host === "t.co") && matchesEndpoint(pathLower, "/i/adsct")) {
-    const sale = Number(params.get("tw_sale_amount") ?? "0");
-    const qty = Number(params.get("tw_order_quantity") ?? "0");
+    const { params: fields, complete } = pixelFields(params, input);
+    const sale = Number(fields.get("tw_sale_amount") ?? "0");
+    const qty = Number(fields.get("tw_order_quantity") ?? "0");
+    const purchase = (Number.isFinite(sale) && sale > 0) || (Number.isFinite(qty) && qty > 0);
     return {
       platform: "X",
       product: "X (Twitter) Pixel",
@@ -326,11 +357,11 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: [(Number.isFinite(sale) && sale > 0) || (Number.isFinite(qty) && qty > 0) ? "Purchase" : "Conversion tracking"],
+      events: pixelEvents(purchase ? "Purchase" : null, "Conversion tracking", input),
       scrollDepths: [],
       consentModeSignals: [],
-      identifierCategories: [],
-      complete: true
+      identifierCategories: extractIdentifiersFromParams(fields, PROFILE_KEYS),
+      complete
     };
   }
 
@@ -352,7 +383,8 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
 
   // 9. LinkedIn Insight Tag
   if (hostMatches(host, "linkedin.com") && matchesEndpoint(pathLower, "/collect")) {
-    const conv = params.get("conversionId");
+    const { params: fields, complete } = pixelFields(params, input);
+    const conv = fields.get("conversionId")?.trim();
     return {
       platform: "LinkedIn",
       product: "LinkedIn Insight Tag",
@@ -360,29 +392,30 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: [conv ? "Conversion" : "PageView"],
+      events: pixelEvents(conv ? "Conversion" : null, "PageView", input),
       scrollDepths: [],
       consentModeSignals: [],
-      identifierCategories: extractIdentifiersFromParams(params),
-      complete: true
+      identifierCategories: extractIdentifiersFromParams(fields),
+      complete
     };
   }
 
   // 10. Snap Pixel
   if (hostMatches(host, "tr.snapchat.com") && (pathLower === "/p" || pathLower.startsWith("/p/") || pathLower.startsWith("/cm/"))) {
-    return decodeSnap(host, parsed, input.postData, firstPartyEndpoint);
+    return decodeSnap(host, params, input, firstPartyEndpoint);
   }
 
   // 11. Pinterest Tag
   if (hostMatches(host, "ct.pinterest.com") && matchesEndpoint(pathLower, "/v3")) {
-    return decodePinterest(host, parsed, firstPartyEndpoint);
+    return decodePinterest(host, params, input, firstPartyEndpoint);
   }
 
   // 12. Microsoft / Bing UET
   if (hostMatches(host, "bat.bing.com") && /^\/action\/\d+\/?$/.test(pathLower)) {
-    const evt = params.get("evt")?.trim() || "pageLoad";
+    const { params: fields, complete } = pixelFields(params, input);
+    const evt = fields.get("evt")?.trim();
     const normalized = evt === "pageLoad" ? "PageLoad" : CUSTOM_EVENT_LABEL;
-    const gcm = parseGoogleConsentMode(params);
+    const gcm = parseGoogleConsentMode(fields);
     return {
       platform: "Microsoft",
       product: "Microsoft Advertising UET",
@@ -390,11 +423,11 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: [normalized],
+      events: pixelEvents(evt ? normalized : null, "PageLoad", input),
       scrollDepths: [],
       consentModeSignals: gcm ? [gcm] : [],
-      identifierCategories: extractIdentifiersFromParams(params),
-      complete: true
+      identifierCategories: extractIdentifiersFromParams(fields),
+      complete
     };
   }
 
@@ -403,8 +436,9 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
     (hostMatches(host, "alb.reddit.com") && matchesEndpoint(pathLower, "/rp.gif")) ||
     (hostMatches(host, "events.redditmedia.com") && /\/events\/?$/.test(pathLower))
   ) {
-    const rawEvent = params.get("event") ?? "";
-    const event = rawEvent && isSafeEventToken(rawEvent) ? catalogEventName(rawEvent, REDDIT_EVENTS) : "PageVisit";
+    const { params: fields, complete } = pixelFields(params, input);
+    const rawEvent = fields.get("event") ?? "";
+    const event = rawEvent && isSafeEventToken(rawEvent) ? catalogEventName(rawEvent, REDDIT_EVENTS) : null;
     return {
       platform: "Reddit",
       product: "Reddit Pixel",
@@ -412,11 +446,11 @@ function decodeRequest(input: BeaconInputV3): DecodedBeacon | null {
       endpointHost: host,
       firstPartyEndpoint,
       serverSideTagging: false,
-      events: [event],
+      events: pixelEvents(event, "PageVisit", input),
       scrollDepths: [],
       consentModeSignals: [],
-      identifierCategories: extractIdentifiersFromParams(params),
-      complete: true
+      identifierCategories: extractIdentifiersFromParams(fields),
+      complete
     };
   }
 
@@ -832,23 +866,17 @@ function decodeAdobeWebSdk(
 
 function decodeSnap(
   host: string,
-  parsed: URL,
-  postData: string | null | undefined,
+  query: URLSearchParams,
+  input: BeaconInputV3,
   firstPartyEndpoint: boolean
 ): DecodedBeacon {
-  const params = new URLSearchParams(parsed.search);
-  const json = safeParseJson(postData);
-  const events: string[] = [];
+  const json = safeParseJson(input.postData);
+  const { params, complete } = isRecord(json) ? { params: query, complete: true } : pixelFields(query, input);
   const ids = new Set<IdentifierCategoryV3>(extractIdentifiersFromParams(params));
-  const rawEv =
-    params.get("ev") ??
-    (json && typeof json === "object" && !Array.isArray(json) ? firstString(json as Record<string, unknown>, ["ev", "event_type"]) : null);
-  if (rawEv) {
-    events.push(isSafeEventToken(rawEv) ? catalogEventName(rawEv, SNAP_EVENTS) : CUSTOM_EVENT_LABEL);
-  }
-  if (json && typeof json === "object" && !Array.isArray(json)) {
-    extractIdentifiersFromObject(json as Record<string, unknown>, ids);
-  }
+  const rawEv = params.get("ev")?.trim() || params.get("event_type")?.trim() ||
+    (isRecord(json) ? firstString(json, ["ev", "event_type"]) : null);
+  const event = !rawEv ? null : isSafeEventToken(rawEv) ? catalogEventName(rawEv, SNAP_EVENTS) : CUSTOM_EVENT_LABEL;
+  extractIdentifiersFromObject(json, ids);
   return {
     platform: "Snap",
     product: "Snap Pixel",
@@ -856,18 +884,18 @@ function decodeSnap(
     endpointHost: host,
     firstPartyEndpoint,
     serverSideTagging: false,
-    events: events.length > 0 ? events : ["PAGE_VIEW"],
+    events: pixelEvents(event, "PAGE_VIEW", input),
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete: true
+    complete
   };
 }
 
-function decodePinterest(host: string, parsed: URL, firstPartyEndpoint: boolean): DecodedBeacon {
-  const params = parsed.searchParams;
+function decodePinterest(host: string, query: URLSearchParams, input: BeaconInputV3, firstPartyEndpoint: boolean): DecodedBeacon {
+  const { params, complete } = pixelFields(query, input);
   const rawEv = params.get("event") ?? "";
-  const event = rawEv && isSafeEventToken(rawEv) ? catalogEventName(rawEv, PINTEREST_EVENTS) : "pagevisit";
+  const event = rawEv && isSafeEventToken(rawEv) ? catalogEventName(rawEv, PINTEREST_EVENTS) : null;
   const ids = new Set<IdentifierCategoryV3>(extractIdentifiersFromParams(params));
   if (params.getAll("pd[em]").some(populatedString)) ids.add("email");
   return {
@@ -877,11 +905,11 @@ function decodePinterest(host: string, parsed: URL, firstPartyEndpoint: boolean)
     endpointHost: host,
     firstPartyEndpoint,
     serverSideTagging: false,
-    events: [event],
+    events: pixelEvents(event, "pagevisit", input),
     scrollDepths: [],
     consentModeSignals: [],
     identifierCategories: [...ids],
-    complete: true
+    complete
   };
 }
 
@@ -1154,11 +1182,11 @@ function lookupIdentifierKey(key: string, keys: IdentifierKeys = IDENTIFIER_KEY_
   return Object.hasOwn(keys, lower) ? keys[lower] : undefined;
 }
 
-function extractIdentifiersFromParams(params: URLSearchParams): IdentifierCategoryV3[] {
+function extractIdentifiersFromParams(params: URLSearchParams, keys?: IdentifierKeys): IdentifierCategoryV3[] {
   const ids = new Set<IdentifierCategoryV3>();
   for (const [key, value] of params) {
     if (!value.trim()) continue;
-    const mapped = lookupIdentifierKey(key);
+    const mapped = lookupIdentifierKey(key, keys);
     if (mapped) ids.add(mapped);
   }
   return [...ids];

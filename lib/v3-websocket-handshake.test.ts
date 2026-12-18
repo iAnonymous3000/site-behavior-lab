@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import http from "node:http";
 import { test } from "node:test";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { BrowserContext, Page } from "playwright";
 import { WebSocketServer } from "ws";
-import { makeCompleteProbesV3 } from "./v3-test-fixtures";
+import { makeCompleteProbesV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { evaluatePolicyGatesV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { MAX_DECOMPRESSED_BODY_BYTES, MAX_INSPECTED_CHARS } from "./v3/probes/keystroke-probe";
 import { serializeV3ReportForDownload, toPublicScanReportV3 } from "./v3/public-report";
@@ -14,6 +15,7 @@ import { resolveNetworkCoverageV3 } from "./v3/scanner/probe-coverage";
 import { detectTypedTransmissionsV3 } from "./v3/scanner/typing-phase";
 import type { ScanReportV3 } from "./v3/schema";
 import { loadReportV3, saveReportV3, type BlobStoreV3 } from "./v3/storage/blob-store";
+import { validateReportEvidenceV3 } from "./v3/summary-evidence";
 
 const alias = "chat.shop.localhost";
 const target = "www.google-analytics.com";
@@ -118,15 +120,14 @@ test("Chromium sends an application-compressed binary message with two copies of
   const server = http.createServer((_req, res) => {
     res.writeHead(200, { "Content-Type": "text/html" });
     res.end(`<!doctype html><h1>Contact</h1><input type="email"><script>
-      document.querySelector("input").addEventListener("input", ({ target }) => {
+      const socket = new WebSocket("ws://127.0.0.1:" + location.port + "/events");
+      document.querySelector("input").addEventListener("input", async ({ target }) => {
         const email = target.value;
-        const socket = new WebSocket("ws://127.0.0.1:" + location.port + "/events");
-        socket.onopen = async () => {
-          for (const event of [{ unrelated: true }, { email, copy: email }]) {
-            const data = new Blob([JSON.stringify(event)]).stream().pipeThrough(new CompressionStream("gzip"));
-            socket.send(await new Response(data).arrayBuffer());
-          }
-        };
+        if (socket.readyState === WebSocket.CONNECTING) await new Promise(resolve => socket.onopen = resolve);
+        for (const event of [{ unrelated: true }, { email, copy: email }]) {
+          const data = new Blob([JSON.stringify(event)]).stream().pipeThrough(new CompressionStream("gzip"));
+          socket.send(await new Response(data).arrayBuffer());
+        }
       }, { once: true });
     </script>`);
   });
@@ -159,6 +160,7 @@ test("Chromium sends an application-compressed binary message with two copies of
   assert.equal(typed.copy, typed.email);
   const arm = report.leadArm;
   assert.deepEqual(arm.websockets.map(s => [s.framesSent, s.bytesSent]), [[2, messages[0].length + messages[1].length]]);
+  assert.equal(arm.websockets[0].phase, "passive-load");
   assert.equal(arm.probes.keystrokes.status, "complete");
   assert.deepEqual(arm.keystrokes.leaks.map(l => [l.domain, l.transport, l.encoding]), [
     ["127.0.0.1", "websocket", "plain-email"]
@@ -190,6 +192,76 @@ function workerFixture() {
   };
   return { collector, emit, inspect, canary, url: "wss://chat.example/stream?value=" + canary };
 }
+
+function frameReport() {
+  const { collector, emit, inspect, canary } = workerFixture();
+  emit("Created", { url: "wss://chat.example/stream" });
+  collector.setPhase("active-input");
+  const payloadData = JSON.stringify({ plain: canary, copy: Buffer.from(canary).toString("base64") });
+  emit("FrameSent", { response: { opcode: 1, payloadData } });
+  return makeSyntheticReportV3({ leadArm: makeSyntheticArmV3({
+    websockets: collector.buildWebSockets(),
+    keystrokes: { ...makeSyntheticArmV3().keystrokes, countingUnit: "request-or-frame", leaks: inspect().leaks }
+  }) });
+}
+
+test("a frame on an earlier socket supports one typing finding, including multiple encodings", () => {
+  const report = frameReport();
+  const arm = report.leadArm;
+  assert.equal(arm.websockets[0].phase, "passive-load");
+  const [leak] = arm.keystrokes.leaks;
+  assert.equal(leak.phase, "active-input");
+  assert.deepEqual(leak.additionalMatches, [{ transport: "websocket", encoding: "base64" }]);
+  assert.deepEqual(verifyReportV3Json(serializeV3ReportForDownload(toPublicScanReportV3(report))).issues, []);
+  arm.keystrokes.leaks.push(structuredClone(leak));
+  arm.summary.keystrokeLeaksCount++;
+  assert.match(validateReportEvidenceV3(report).join(" "), /sent WebSocket frame/);
+  arm.websockets.push({ ...arm.websockets[0], id: 2 });
+  arm.summary.websocketsTotal++;
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+});
+
+test("a matching digest cannot establish a send on a missing, receive-only or unrelated socket", () => {
+  for (const patch of [
+    null, { framesSent: 0, framesReceived: 1 }, { framesSent: 0, handshakeConfirmed: true },
+    { url: "wss://other.example/" }, { thirdParty: false }, { framesSent: 0.5 },
+    { phase: "policy-check" }, { phase: "unknown" }
+  ]) {
+    const report = frameReport();
+    const arm = report.leadArm;
+    if (patch) Object.assign(arm.websockets[0], patch);
+    else {
+      arm.websockets = [];
+      arm.summary.websocketsTotal = 0;
+    }
+    const json = JSON.stringify(report);
+    const verified = verifyReportV3Json(json, { expectedSha256: createHash("sha256").update(json).digest("hex") });
+    assert.equal(verified.digestMatched, true);
+    assert.equal(verified.ok, false);
+    assert.match(verified.issues.join(" "), /sent WebSocket frame/);
+    assert.match(validateReportEvidenceV3(report, "reader").join(" "), /sent WebSocket frame/);
+  }
+});
+
+test("an HTTP request and a WebSocket frame cannot be two encodings of one send", () => {
+  for (const transport of ["websocket", "http-body"] as const) {
+    const report = frameReport();
+    const [leak] = report.leadArm.keystrokes.leaks;
+    leak.transport = transport;
+    leak.additionalMatches = [{ transport: transport === "websocket" ? "http-body" : "websocket", encoding: "base64" }];
+    assert.match(validateReportEvidenceV3(report).join(" "), /cannot combine a WebSocket frame/);
+  }
+});
+
+test("before v3.7 an earlier socket snapshot could miss a later send", () => {
+  const report = frameReport();
+  report.leadArm.websockets = [];
+  report.leadArm.summary.websocketsTotal = 0;
+  report.provenance.scannerVersion = "sbl-v3.6.0";
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+  report.provenance.scannerVersion = "sbl-v3.7.0";
+  assert.match(validateReportEvidenceV3(report).join(" "), /sent WebSocket frame/);
+});
 
 test("unreadable binary gzip frames leave the typing result partial without losing other sends", () => {
   const { canary, collector, emit, inspect } = workerFixture();

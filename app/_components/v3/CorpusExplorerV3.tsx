@@ -23,6 +23,7 @@ import {
 } from "@/lib/v3/client-urls";
 import { v3MaxComparisons } from "@/lib/v3/comparison-limits";
 import { useCorpusSearchV3 } from "./useCorpusSearchV3";
+import { CorpusVendorInputV3 } from "./CorpusVendorInputV3";
 import { CorpusSignalsV3 } from "./CorpusSignalsV3";
 import { formatIndexedCountV3 } from "@/lib/v3/count-format";
 import {
@@ -458,12 +459,7 @@ export function CorpusExplorerV3({
           </label>
           <label className={styles.fieldLabel}>
             Filter by Entity
-            <input
-              className={styles.input}
-              value={filters.entity}
-              onChange={(e) => update({ entity: e.target.value })}
-              placeholder="e.g. Google Analytics, Meta Pixel"
-            />
+            <CorpusVendorInputV3 value={filters.entity} onChange={(entity) => update({ entity })} stats={stats} />
           </label>
           <label className={styles.fieldLabel}>
             Parent Org

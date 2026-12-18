@@ -13,7 +13,7 @@ import { renderTsxComponent } from "./v3-test-render";
 const VENDOR = "Example Vendor";
 const QUERYING = "Querying corpus footprint…";
 const UNAVAILABLE = "Live corpus lookup is currently unavailable.";
-const EMPTY_LINE = `No indexed sites currently contact ${VENDOR}.`;
+const EMPTY_LINE = "No vendor or parent matches in baseline visits to 17 indexed sites.";
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -55,7 +55,7 @@ for (const failure of [
   });
 }
 
-test("a lookup that loads and finds no site still says no indexed site contacts the vendor", async () => {
+test("an empty lookup only rules out indexed vendor matches in baseline visits", async () => {
   const footprint: EntityFootprintResultV3 = {
     name: VENDOR,
     totalSites: 0,
@@ -72,6 +72,19 @@ test("a lookup that loads and finds no site still says no indexed site contacts 
   const markup = await view.waitFor((m) => !m.includes(QUERYING), "the lookup to settle");
   assert.equal(markup.includes(UNAVAILABLE), false);
   assert.ok(markup.includes(EMPTY_LINE));
+  assert.match(markup, /excludes unattributed domains and comparison visits/);
+  assert.doesNotMatch(markup, /currently contact|Observed on 0/);
+  view.unmount();
+});
+
+test("a catalog with no baseline visits does not claim zero prevalence", async () => {
+  globalThis.fetch = async () => Response.json({
+    footprint: { name: VENDOR, totalSites: 0, corpusSites: 0, prevalencePct: 0, sites: [] }
+  });
+  const view = mountCatalog(null);
+  const markup = await view.waitFor((m) => !m.includes(QUERYING), "the empty index");
+  assert.match(markup, /No indexed baseline visits are available/);
+  assert.doesNotMatch(markup, /0 of 0|0%|currently contact/);
   view.unmount();
 });
 

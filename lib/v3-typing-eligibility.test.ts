@@ -39,6 +39,28 @@ test("Chromium typing exercises only visible, editable controls", async t => {
     <textarea id="comment"></textarea>
   `, ["legend", "comment"], ["email", "textarea"]));
 
+  await t.test("search and suggestion controls do not consume the field budget", () => check(`
+    <input id="a" name="search_query"><input id="b" name="productSearchBox">
+    <textarea id="c" placeholder="Search"></textarea>
+    <textarea id="d" aria-label="site-search"></textarea>
+    <input id="e" class="address_auto_complete"><input id="f" name="gsc_input">
+    <input id="g" type="search"><textarea id="h" role="searchbox"></textarea>
+    <textarea id="i" aria-autocomplete="list"></textarea>
+    <input id="j" onfocus="this.name='search_query'">
+    <input id="k" name="site_typeahead"><textarea id="l" class="auto-suggest"></textarea>
+    <form action="/search_results"><textarea id="m"></textarea></form>
+    <input id="kept" name="first_name" autocomplete="given-name">
+  `, ["kept"], ["text"]));
+
+  await t.test("contact and browser autofill fields remain eligible alongside search hints", () => check(`
+    <input id="a" name="contact_name" placeholder="Location">
+    <textarea id="b" name="contact_message" placeholder="Your query"></textarea>
+    <textarea id="c" name="research_notes"></textarea>
+    <input id="d" autocomplete="email" type="email">
+    <input id="e" autocomplete="tel" type="tel">
+    <textarea id="f" name="customerComment" class="search-result"></textarea>
+  `, ["a", "b", "c", "d", "e", "f"], ["email", "tel", "text", "textarea"]));
+
   await t.test("inert and fully transparent controls do not spend the six-field budget", () => check(`
     <input inert id="inert"><section inert><textarea id="inside"></textarea></section>
     <input style="opacity:0" id="transparent"><div style="opacity:0"><input id="faded"></div>

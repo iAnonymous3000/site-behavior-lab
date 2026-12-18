@@ -1,3 +1,4 @@
+import { corpusVendorNamesV3 } from "../corpus-vendor";
 import { CURATED_DOTTED_PARENT_ORGS_LOWER_V3 } from "../entity-catalog";
 import { redactUrlV3 } from "../redaction";
 import { isReportLiveV3, parseReportExpiryMsV3 } from "../report-expiry";
@@ -245,9 +246,11 @@ export class ReportIndexQueries {
       const pat = `%${normalized}%`;
       params.push(pat, pat);
     }
-    if (filters.entity) {
-      clauses.push(`EXISTS (SELECT 1 FROM report_entities e WHERE e.report_id = r.report_id AND lower(e.entity) = lower(?))`);
-      params.push(filters.entity);
+    if (filters.entity?.trim()) {
+      const names = corpusVendorNamesV3(filters.entity);
+      const placeholders = names.map(() => "lower(?)").join(", ");
+      clauses.push(`EXISTS (SELECT 1 FROM report_entities e WHERE e.report_id = r.report_id AND lower(e.entity) IN (${placeholders}))`);
+      params.push(...names);
     }
     if (filters.parentOrg) {
       const supportedParent = supportedParentOrgSql("r", "e");

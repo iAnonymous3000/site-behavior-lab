@@ -117,6 +117,78 @@ const invitations = `<section role="dialog"><p>Pending friend requests</p>
 </section>`;
 const footerSettings = `<footer><button class="cookie-setting-link" onclick="fetch('/settings')">Cookie settings</button></footer>`;
 
+for (const [mode, kind, incidental, expected] of [
+  ["accept-all", "settings link", '<a href="/choices">Cookie settings</a>', "/accept-cookies"],
+  ["reject-all", "privacy link", '<a href="/choices">Your privacy choices</a>', "/reject-cookies"],
+  ["reject-all", "settings button", '<button onclick="fetch(\'/settings\')">Manage cookies</button>', "/reject-cookies"]
+] as const) {
+  test(`an incidental ${kind} cannot authorize invitation clicks`, async t => {
+    const { receipts, arm } = await visit(t, { consentMode: mode }, () =>
+      invitations.replace("</section>", `<footer>${incidental}</footer></section>`) + cookieDialog);
+    assert.deepEqual(receipts.map(r => r.path), ["/", expected]);
+    assert.equal(arm.consent.interaction.layer, 1);
+    assert.equal(arm.probes.consent.status, "complete");
+  });
+}
+
+test("a CSS-hidden menu inside a cookie dialog cannot mask a visible refusal", async t => {
+  const { arm, receipts } = await visit(t, { consentMode: "reject-all" }, () =>
+    cookieDialog.replace("<p>", `<div style="display:none">${"<button>item</button>".repeat(210)}</div><p>`));
+  assert.deepEqual(receipts.map(r => r.path), ["/", "/reject-cookies"]);
+  assert.equal(arm.probes.consent.status, "complete");
+});
+
+test("incomplete dialog text cannot establish a missing consent choice", async t => {
+  const { arm, receipts } = await visit(t, { consentMode: "reject-all" }, () =>
+    cookieDialog.replace("<p>", "<p>" + "word ".repeat(121)));
+  assert.deepEqual(receipts.map(r => r.path), ["/"]);
+  assert.deepEqual(arm.probes.consent, { status: "partial", reason: "consent-control-limit" });
+});
+
+test("an incidental cookie link alone cannot establish an invitation dialog as consent", async t => {
+  const { receipts, arm } = await visit(t, { consentMode: "reject-all" }, () =>
+    invitations.replace("</section>", '<a href="/choices">Cookie settings</a></section>'));
+  assert.deepEqual(receipts.map(r => r.path), ["/"]);
+  assert.equal(arm.consent.banner.detected, false);
+  assert.equal(arm.consent.interaction.clicked, false);
+});
+
+test("a settings button cannot authorize a rerendered invitation control", async t => {
+  const { receipts, arm } = await visit(t, { consentMode: "reject-all" }, () =>
+    invitations.replace("</section>", `<button onclick="fetch('/settings'); const first = document.querySelector('section');
+      first.innerHTML = first.innerHTML">Cookie settings</button></section>`));
+  assert.deepEqual(receipts.map(r => r.path), ["/", "/settings"]);
+  assert.equal(arm.consent.interaction.clicked, false);
+  assert.equal(arm.consent.banner.hasFirstLayerReject, false);
+});
+
+for (const layer of [1, 2]) {
+  test(`hidden navigation cannot consume the consent search on layer ${layer}`, async t => {
+    const menu = `<nav hidden>${"<button>Open item</button>".repeat(220)}</nav>`;
+    const settings = `<button aria-controls="panel" onclick="fetch('/settings'); document.getElementById('panel').hidden=false">
+      Cookie settings</button>`;
+    const { receipts, arm } = await visit(t, { consentMode: "reject-all" }, () => menu + (layer === 1 ? cookieDialog :
+      `<section role="dialog">We use cookies. ${settings}</section>
+       <section hidden id="panel"><button onclick="fetch('/reject-cookies')">Reject all</button></section>`));
+    assert.deepEqual(receipts.map(r => r.path), layer === 1 ? ["/", "/reject-cookies"] : ["/", "/settings", "/reject-cookies"]);
+    assert.equal(arm.probes.consent.status, "complete");
+    assert.equal(arm.consent.interaction.layer, layer);
+  });
+
+  test(`exhausting the consent control budget on layer ${layer} leaves partial evidence`, async t => {
+    const controls = "<button>Open item</button>".repeat(layer === 1 ? 201 : 151);
+    const { receipts, arm } = await visit(t, { consentMode: "reject-all" }, () => layer === 1
+      ? `<section role="dialog">Cookie choices ${controls}</section>`
+      : `<section role="dialog">Cookie choices
+          <button aria-controls="details" onclick="fetch('/settings'); document.getElementById('details').hidden=false">Settings</button>
+        </section><section hidden id="details">${controls}</section>`);
+    assert.deepEqual(receipts.map(r => r.path), layer === 1 ? ["/"] : ["/", "/settings"]);
+    assert.deepEqual(arm.probes.consent, { status: "partial", reason: "consent-control-limit" });
+    assert.equal(arm.consent.interaction.clicked, false);
+    assert.equal(arm.consent.banner.secondLayerRejectDetected, undefined);
+  });
+}
+
 for (const placement of ["page", "iframe"] as const) {
   for (const consentMode of ["accept-all", "reject-all", "observe"] as const) {
     test(`footer settings do not mask consent choices on the ${placement}: ${consentMode}`, async t => {

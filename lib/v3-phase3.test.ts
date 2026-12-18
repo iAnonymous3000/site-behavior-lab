@@ -300,7 +300,7 @@ test("buildInitiatorCausalityTreeV3 shows delivered requests only and carries no
   assert.deepEqual(withBlocked, without);
   for (const root of withBlocked) {
     for (const entity of root.entities) {
-      assert.deepEqual(Object.keys(entity).sort(), ["category", "domains", "entity", "parentOrg", "requests", "trackingRequests"]);
+      assert.deepEqual(Object.keys(entity).sort(), ["attributed", "category", "domains", "entity", "parentOrg", "requests", "trackingRequests"]);
     }
   }
 });

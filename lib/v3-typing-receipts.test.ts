@@ -5,7 +5,7 @@ import { evaluatePolicyGatesV3, verifyReportV3Json } from "./v3/cli/formatters";
 import { closeSharedBrowserV3, scanSiteV3 } from "./v3/scanner";
 import { toPublicScanReportV3 } from "./v3/public-report";
 
-test("typing evidence follows receiver receipts even when a field clears itself", async t => {
+test("typing evidence follows receiver receipts for search, contact and self-clearing fields", async t => {
   const receipts: string[] = [];
   const server = http.createServer((req, res) => {
     if (req.method === "POST") {
@@ -13,18 +13,43 @@ test("typing evidence follows receiver receipts even when a field clears itself"
       req.setEncoding("utf8");
       req.on("data", part => { body += part; });
       req.on("end", () => {
-        receipts.push(/^sblcanary[0-9a-f]+@example\.invalid$/.test(body) ? req.url! : "unexpected");
+        const expected = req.url?.startsWith("/suggest/") ? /^sblcanary[0-9a-f]+$/ : /^sblcanary[0-9a-f]+@example\.invalid$/;
+        receipts.push(expected.test(body) ? req.url! : "unexpected");
         res.writeHead(204).end();
       });
       return;
     }
     res.writeHead(200, { "Content-Type": "text/html" });
     const page = '<!doctype html><link rel="icon" href="data:,"><h1>Contact</h1>';
+    if (req.url === "/suggestions" || req.url === "/mixed") {
+      res.end(page + `<input id="short" name="search_query">
+        <textarea id="long" placeholder="Search"></textarea><input id="native" type="search">
+        ${req.url === "/mixed" ? '<input type="email" autocomplete="email" id="contact">' : ""}
+        <script>
+          document.addEventListener("input", ({ target }) => {
+            const path = target.id === "contact" ? "/contact" : "/suggest/" + target.id;
+            fetch("http://localhost:" + location.port + path, { method: "POST", mode: "no-cors", body: target.value });
+          });
+        </script>`);
+      return;
+    }
     if (req.url === "/frames") {
       const src = "http://localhost:" + req.socket.localPort;
       res.end(page + `<iframe style="opacity:0" src="${src}/transparent"></iframe>
         <div inert><iframe src="${src}/inert"></iframe></div>
         <iframe src="${src}/visible"></iframe>`);
+      return;
+    }
+    if (req.url === "/inline-host") {
+      res.end(page + `<iframe width="500" height="250" src="http://localhost:${req.socket.localPort}/host"></iframe>`);
+      return;
+    }
+    if (req.url === "/host") {
+      // A different base URL must not change the origin inherited from
+      // this embedded document or turn a send to itself into a finding.
+      res.end(page + `<iframe srcdoc="<base href='http://127.0.0.1:${req.socket.localPort}/'>
+        <input type='email' oninput=&quot;fetch('http://localhost:${req.socket.localPort}/inline-self',
+          {method:'POST', body:this.value})&quot;>"></iframe>`);
       return;
     }
     res.end(page + `<input type="email"><script>
@@ -61,6 +86,20 @@ test("typing evidence follows receiver receipts even when a field clears itself"
     assert.deepEqual(toPublicScanReportV3(report).leadArm.keystrokes, arm.keystrokes);
     return { arm, gate: evaluatePolicyGatesV3(report, null, ["keystrokes"]).decisions[0].kind };
   }
+  const suggestions = await visit("suggestions");
+  assert.deepEqual({
+    receipts, fields: suggestions.arm.keystrokes.fieldsTyped, findings: suggestions.arm.keystrokes.leaks.length,
+    gate: suggestions.gate
+  }, { receipts: [], fields: 0, findings: 0, gate: "pass" });
+  assert.deepEqual(suggestions.arm.probes.keystrokes, { status: "skipped", reason: "no-eligible-input-fields" });
+
+  const mixed = await visit("mixed");
+  assert.deepEqual(receipts, ["/contact"]);
+  assert.equal(mixed.arm.keystrokes.fieldsTyped, 1);
+  assert.deepEqual(mixed.arm.keystrokes.fieldTypes, ["email"]);
+  assert.equal(mixed.arm.keystrokes.leaks.length, 1);
+  assert.equal(mixed.gate, "policy-violation");
+
   const sent = await visit("clear");
   assert.deepEqual(receipts, ["/clear"]);
   assert.equal(sent.arm.keystrokes.fieldsTyped, 0);
@@ -81,4 +120,11 @@ test("typing evidence follows receiver receipts even when a field clears itself"
   assert.equal(frames.arm.keystrokes.iframeFieldsTyped, 1);
   assert.equal(frames.arm.keystrokes.leaks.length, 0);
   assert.equal(frames.gate, "pass");
+
+  const nested = await visit("inline-host");
+  assert.deepEqual(receipts, ["/inline-self"]);
+  assert.equal(nested.arm.keystrokes.iframeFieldsTyped, 1);
+  assert.equal(nested.arm.keystrokes.leaks.length, 0);
+  assert.equal(nested.arm.probes.keystrokes.status, "complete");
+  assert.equal(nested.gate, "pass");
 });

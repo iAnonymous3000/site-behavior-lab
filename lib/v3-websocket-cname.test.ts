@@ -86,7 +86,16 @@ test("a WebSocket-only tracking alias carrying typed input survives storage and 
   for (const patch of [{ framesSent: 0 }, { url: "ws://other.shop.localhost/" }, { thirdParty: true }]) {
     const altered = structuredClone(loaded);
     Object.assign(altered.leadArm.websockets[0], patch);
+    assert.match(validateReportEvidenceV3(altered).join(" "), /sent WebSocket frame/);
+    // Check alias attribution independently of the unsupported typing finding.
+    altered.leadArm.keystrokes.leaks = [];
+    altered.leadArm.summary.keystrokeLeaksCount = 0;
     assert.match(validateReportEvidenceV3(altered).join(" "), /requestCount/);
+  }
+  for (const cnameTarget of [undefined, "other.example"]) {
+    const altered = structuredClone(loaded);
+    altered.leadArm.keystrokes.leaks[0].cnameTarget = cnameTarget;
+    assert.match(validateReportEvidenceV3(altered).join(" "), /sent WebSocket frame/);
   }
   loaded.provenance.scannerVersion = "sbl-v3.10.0";
   assert.match(validateReportEvidenceV3(loaded).join(" "), /requestCount/);

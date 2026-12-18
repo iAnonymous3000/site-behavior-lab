@@ -15,8 +15,8 @@ test("the complete reference and prediction table counts each observation exactl
 
 test("the current detectors recognize the labeled requests and reject their near misses", () => {
   const report = evaluateV3Detectors();
-  assert.equal(new Set(report.cases.map((row) => row.id)).size, 134);
-  assert.equal(report.cases.length, 134);
+  assert.equal(new Set(report.cases.map((row) => row.id)).size, 149);
+  assert.equal(report.cases.length, 149);
   assert.deepEqual(report.cases.find(row => row.id === "websocket-binary-gzip-sent")?.labels, ["websocket:plain-email"]);
   assert.equal(report.cases.find(row => row.id === "websocket-binary-gzip-other")?.incompleteInspection, false);
   assert.deepEqual(report.cases.find(row => row.id === "email-form-sent")?.labels, ["http-body:url-encoded-email"]);
@@ -27,7 +27,7 @@ test("the current detectors recognize the labeled requests and reject their near
   }
   for (const summary of report.summaries) {
     const counts = countDetectorCases(covered.filter((row) => row.detector === summary.detector));
-    const expected = { typing: [23, 24], beacon: [28, 30], contact: [12, 13] };
+    const expected = { typing: [23, 24], beacon: [29, 30], contact: [19, 20] };
     assert.deepEqual([counts.truePositive, counts.trueNegative], expected[summary.detector]);
     assert.deepEqual(summary.wrongLabels, []);
   }
@@ -75,8 +75,8 @@ test("disabling both production probes loses every in-scope positive without cha
   const disabled = evaluateV3Detectors();
   assert.deepEqual(reference(disabled), reference(before));
   const counts = countDetectorCases(disabled.cases.filter((row) => row.group !== "limited"));
-  assert.equal(counts.falseNegative, 51);
-  assert.equal(counts.unknownPrediction, 25, "No decoded messages give no evidence about their contact fields");
+  assert.equal(counts.falseNegative, 52);
+  assert.equal(counts.unknownPrediction, 39, "No decoded messages give no evidence about their contact fields");
   assert.equal(counts.truePositive, 0);
 });
 
@@ -87,10 +87,10 @@ test("fabricated positive responses create false alarms and cannot pass the even
   }]);
   const report = evaluateV3Detectors();
   const counts = countDetectorCases(report.cases.filter((row) => row.group !== "limited"));
-  assert.equal(counts.falsePositive, 67);
+  assert.equal(counts.falsePositive, 74);
   assert.equal(counts.trueNegative, 0);
   const wrongLabels = report.summaries.find((row) => row.detector === "beacon")?.wrongLabels;
-  assert.equal(wrongLabels?.length, 29, "28 ordinary events plus the fabricated label on an over-limit body");
+  assert.equal(wrongLabels?.length, 30, "29 ordinary events plus the fabricated label on an over-limit body");
   assert.ok(wrongLabels?.includes("over-limit"));
 });
 

@@ -9,7 +9,7 @@ import {
 } from "../probes/keystroke-probe";
 import type { KeystrokeSummaryV3, ScanArmV3 } from "../schema";
 import type { CdpSessionCollectorV3 } from "./cdp-session";
-import { sleep, withEvalTimeout, type InteractionPhaseV3 } from "./interaction-phase";
+import { inlineDocumentOrigin, isInlineDocument, sleep, withEvalTimeout, type InteractionPhaseV3 } from "./interaction-phase";
 import { decideTypingTestCoverageV3, tallyTypingFrameOutcomeV3, type TypingFrameOutcomeV3 } from "./probe-coverage";
 
 // The sentinels and the frame where each one was attempted stay separate
@@ -76,13 +76,9 @@ export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
       const { fieldsTyped } = keystrokes;
       if (fieldsTyped >= 6 || phase.signal.aborted) break;
       const url = frame.url();
-      if (!url.startsWith("http://") && !url.startsWith("https://")) continue;
-      let frameOrigin: string;
-      try {
-        frameOrigin = new URL(url).origin;
-      } catch {
-        continue;
-      }
+      const inline = isInlineDocument(url);
+      if (!inline && !url.startsWith("http://") && !url.startsWith("https://")) continue;
+      let frameOrigin: string | undefined;
       const frameCanary = createKeystrokeCanaryV3();
       let outcome: TypingFrameOutcomeV3;
       try {
@@ -98,6 +94,19 @@ export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
             continue;
           }
         }
+        if (inline) {
+          const start = performance.now();
+          const origin = await withEvalTimeout(inlineDocumentOrigin(frame), remaining, null);
+          if (phase.signal.aborted) break;
+          remaining -= performance.now() - start;
+          if (!origin || remaining <= 0) {
+            uncheckedFrames++;
+            continue;
+          }
+          frameOrigin = origin;
+        } else {
+          frameOrigin = new URL(url).origin;
+        }
         sentinelsUsed.push(frameCanary);
         outcome = (await withEvalTimeout(
           frame.evaluate(typeCanaryInDocument, { canary: frameCanary, maxFields: 6 - fieldsTyped }),
@@ -111,7 +120,7 @@ export async function runTypingPhaseV3(phase: InteractionPhaseV3, input: {
       readbackFailedFields += tally.readbackFailedFields;
       if (tally.readbackFailedFrame) readbackFailedFrames += 1;
       if (tally.uncheckedFrame) uncheckedFrames += 1;
-      if (typeof outcome !== "object" || outcome.fieldsAttempted === 0) continue;
+      if (!frameOrigin || typeof outcome !== "object" || outcome.fieldsAttempted === 0) continue;
 
       // A handler can send the test value and clear it in the same input
       // event. Retain the matcher without crediting a successful readback.

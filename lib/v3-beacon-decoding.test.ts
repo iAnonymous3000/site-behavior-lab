@@ -396,6 +396,91 @@ test("Google Ads scripts can deliver a conversion beacon or just load the librar
 const adsRemarketing = "https://www.google.com/rmkt/collect/417091839/";
 const adsUserList = "https://www.google.com/pagead/1p-user-list/417091839/";
 
+const pixelCases = [
+  ["Google Ads", "https://www.google.com/pagead/conversion/123/", "label=Lead", "Conversion", "Remarketing"],
+  ["X", "https://analytics.twitter.com/i/adsct", "tw_order_quantity=1", "Purchase", "Conversion tracking"],
+  ["LinkedIn", "https://px.ads.linkedin.com/collect/", "conversionId=456", "Conversion", "PageView"],
+  ["Snap", "https://tr.snapchat.com/p", "ev=PURCHASE", "PURCHASE", "PAGE_VIEW"],
+  ["Pinterest", "https://ct.pinterest.com/v3/", "event=checkout", "checkout", "pagevisit"],
+  ["Bing", "https://bat.bing.com/action/0", "evt=pageLoad", "PageLoad", "PageLoad"],
+  ["Reddit", "https://alb.reddit.com/rp.gif", "event=Lead", "Lead", "PageVisit"]
+] as const;
+
+function pixelVerdict(input: BeaconInputV3) {
+  const rows = summarizeBeaconEventsV3([input]);
+  assert.equal(rows.length, 1);
+  const report = visit(rows, coverage(rows).beacons, input.url.split("?")[0]);
+  assert.deepEqual(validateReportEvidenceV3(report), []);
+  const policy = evaluatePolicyGatesV3(report, null, ["beacon-pii"]);
+  assert.ok(!JSON.stringify({ report, policy }).includes(email));
+  const [{ events, complete, identifierCategories: ids }] = rows;
+  return { events, complete, ids, decision: policy.decisions[0].kind };
+}
+
+for (const [platform, endpoint, fields, event, fallback] of pixelCases) {
+  test(`${platform} keeps URL evidence when a pixel body cannot be read`, () => {
+    const input = { ...mixpanel, url: endpoint, contentType: "application/octet-stream", postData: "email=" + email };
+    const partial = { complete: false, ids: [], decision: "insufficient-evidence" };
+    assert.deepEqual(pixelVerdict(input), { ...partial, events: [] });
+    const url = endpoint + "?" + fields;
+    assert.deepEqual(pixelVerdict({ ...input, url }), { ...partial, events: [event] });
+    assert.deepEqual(pixelVerdict({ ...input, url: url + "&email=" + email }), {
+      events: [event], complete: false, ids: ["email"], decision: "policy-violation"
+    });
+    assert.deepEqual(pixelVerdict({ ...input, method: "GET", postData: null }), {
+      events: [fallback], complete: true, ids: [], decision: "pass"
+    });
+  });
+
+  test(`${platform} reads explicit form fields without interpreting links inside them`, () => {
+    const input = { ...mixpanel, url: endpoint, contentType: "application/x-www-form-urlencoded; charset=utf-8" };
+    const link = new URLSearchParams({ link: "https://example.test/?q=1&email=" + email, email: " " });
+    assert.deepEqual(pixelVerdict({ ...input, postData: fields + "&" + link }), {
+      events: [event], complete: true, ids: [], decision: "pass"
+    });
+    assert.deepEqual(pixelVerdict({ ...input, postData: fields + "&email=&email=" + encodeURIComponent(email) }), {
+      events: [event], complete: true, ids: ["email"], decision: "policy-violation"
+    });
+  });
+}
+
+test("malformed Snap bodies cannot manufacture a page view or a clean verdict", () => {
+  const url = "https://tr.snapchat.com/p";
+  const input = { ...mixpanel, url, contentType: "application/json" };
+  for (const postData of ['{"ev":"PURCHASE","email":', "[]", "invalid", " ".repeat(MAX_BEACON_BODY_CHARS + 1)]) {
+    assert.deepEqual(pixelVerdict({ ...input, postData }), {
+      events: [], complete: false, ids: [], decision: "insufficient-evidence"
+    });
+  }
+  assert.deepEqual(pixelVerdict({ ...input, postData: JSON.stringify({ event_type: "PURCHASE", email }) }), {
+    events: ["PURCHASE"], complete: true, ids: ["email"], decision: "policy-violation"
+  });
+  const rows = summarizeBeaconEventsV3([
+    { ...input, postData: JSON.stringify({ ev: "PURCHASE", email }) },
+    { ...input, postData: '{"ev":' }
+  ]);
+  assert.deepEqual(rows.map(r => [r.requests, r.events, r.identifierCategories, r.complete]),
+    [[2, ["PURCHASE"], ["email"], false]]);
+  const report = visit(rows, coverage(rows).beacons, url);
+  assert.equal(evaluatePolicyGatesV3(report, null, ["beacon-pii"]).decisions[0].kind, "policy-violation");
+});
+
+test("invalid or truncated pixel forms cannot establish a contact field", () => {
+  const input = { ...mixpanel, url: "https://ct.pinterest.com/v3/?event=checkout" };
+  for (const data of [
+    { postData: "unreadable" }, { postData: "email=%GG" }, { postData: "email=%DF" },
+    { postData: "email=" + email, incompleteBody: true },
+    { postData: "email=" + email + "x".repeat(MAX_BEACON_BODY_CHARS) }
+  ]) {
+    assert.deepEqual(pixelVerdict({ ...input, ...data }), {
+      events: ["checkout"], complete: false, ids: [], decision: "insufficient-evidence"
+    });
+  }
+  assert.deepEqual(pixelVerdict({ ...input, postData: "pd%5Bem%5D=" + email }), {
+    events: ["checkout"], complete: true, ids: ["email"], decision: "policy-violation"
+  });
+});
+
 test("Google Ads remarketing and user-list requests require matching hosts, paths and methods", () => {
   const post = { ...mixpanel, url: adsRemarketing + "?label=Lead" };
   const get = { ...mixpanel, url: adsUserList + "?label=Lead", method: "GET" };

@@ -129,6 +129,7 @@ export type BannerInspectionMetricsV3 = {
   hasFirstLayerAccept: boolean;
   hasFirstLayerReject: boolean;
   hasSettingsEntry: boolean;
+  searchIncomplete?: boolean;
 };
 
 /**
@@ -211,15 +212,28 @@ export function prepareConsentControlsInPage(input: {
     return roots;
   };
   let roots = openRoots();
-  const query = (selector: string, limit = 200): HTMLElement[] => {
-    const found: HTMLElement[] = [];
-    for (const root of roots) {
+  let incomplete = false;
+  const query = (selector: string, limit = 200, scopes: (Document | ShadowRoot | HTMLElement)[] = roots): HTMLElement[] => {
+    const found = new Set<HTMLElement>();
+    let inspected = 0;
+    for (const root of scopes) {
       for (const el of root.querySelectorAll(selector)) {
-        if (el instanceof HTMLElement) found.push(el);
-        if (found.length === limit) return found;
+        if (!(el instanceof HTMLElement) || found.has(el)) continue;
+        // Keep layout checks bounded even if a page has thousands of
+        // hidden buttons. Only visible candidates spend the control budget.
+        if (++inspected > 1_000) {
+          incomplete = true;
+          return [...found];
+        }
+        if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+        if (found.size === limit) {
+          incomplete = true;
+          return [...found];
+        }
+        found.add(el);
       }
     }
-    return found;
+    return [...found];
   };
 
   const find = (selectors: readonly string[], pattern: RegExp, scope?: HTMLElement): Match | null => {
@@ -250,13 +264,39 @@ export function prepareConsentControlsInPage(input: {
     settings = find([...rule.settings, ...rule.reject], settingsLabel);
     break;
   }
-  const buttons = "button, a[role='button'], input[type='button']";
+  const buttons = ":is(button, a[role='button'], input[type='button']):not([hidden], [hidden] *, [inert] *, [aria-hidden='true' i] *)";
   const bannerSelector =
     "[id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='sp_message' i], [role='dialog']";
   const bannerOf = (element: HTMLElement) =>
     element.parentElement?.closest<HTMLElement>(bannerSelector) ?? element.closest<HTMLElement>(bannerSelector);
-  const consentContext = (container: HTMLElement) =>
-    /\bcookies?\b(?!\s+policy)|\bconsent\b|\bprivacy\s+(?:choices?|preferences?|settings|controls?|options?)\b/i.test(container.innerText.slice(0, 600));
+  // A footer link or another button's label cannot authorize an unrelated
+  // Accept all or Reject all. Read the visible surrounding copy once.
+  const contexts = new Map<HTMLElement, boolean>();
+  const consentContext = (container: HTMLElement) => {
+    const cached = contexts.get(container);
+    if (cached !== undefined) return cached;
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    let text = "";
+    let inspected = 0;
+    let clipped = false;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (++inspected > 400 || text.length >= 600) {
+        clipped = true;
+        break;
+      }
+      const parent = node.parentElement;
+      if (!parent || parent.closest("a, button, input, select, textarea, [role='link'], [role='button'], [hidden], [aria-hidden='true' i]") ||
+          !parent.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+      const value = node.nodeValue ?? "";
+      const remaining = 600 - text.length;
+      if (value.length > remaining) clipped = true;
+      text += " " + value.slice(0, remaining);
+    }
+    const found = /\bcookies?\b(?!\s+policy)|\bconsent\b|\bprivacy\s+(?:choices?|preferences?|settings|controls?|options?)\b/i.test(text);
+    if (clipped && !found) incomplete = true;
+    contexts.set(container, found);
+    return found;
+  };
   if (matched?.cmp === "OneTrust" && !settings) {
     // The generic class is also used inside real OneTrust banners.
     const primary = accept ?? reject ?? translatedReject;
@@ -267,13 +307,15 @@ export function prepareConsentControlsInPage(input: {
     // A site-wide settings link can coexist with a different banner. Keep
     // each dialog's controls together and attribute no provider by that link.
     const groups = new Map<HTMLElement, { accept?: Match; reject?: Match; settings?: Match }>();
-    for (const element of query(buttons)) {
+    // Only frames can use their body as the consent container. Filter before
+    // counting candidates so ordinary page navigation cannot exhaust the cap.
+    const banner = `:is(${bannerSelector})`;
+    const candidatesSelector = window.top === window ? `${banner} ${buttons}, ${banner}${buttons}` : buttons;
+    for (const element of query(candidatesSelector)) {
       const label = labelOf(element);
       if (!acceptLabel.test(label) && !rejectLabel.test(label) && !settingsLabel.test(label)) continue;
       const container = bannerOf(element) ?? (window.top !== window ? document.body : null);
-      // Other dialogs often contain a privacy policy link. Require visible
-      // consent context beyond that link before considering a generic control.
-      if (!container || !consentContext(container) || !pointOf(element)) continue;
+      if (!container || (!/\bcookies?\b/i.test(label) && !consentContext(container)) || !pointOf(element)) continue;
       const group = groups.get(container) ?? {};
       if (acceptLabel.test(label)) group.accept ??= { element, label };
       if (rejectLabel.test(label)) group.reject ??= { element, label };
@@ -301,22 +343,29 @@ export function prepareConsentControlsInPage(input: {
   const selected = input.mode === "accept-all" ? accept : input.mode === "reject-all" ? reject ?? settings : null;
   const opensSettings = selected !== null && selected === settings;
   const opener = opensSettings ? selected.element : null;
-  const banner = opener && bannerOf(opener);
+  const container = opener && bannerOf(opener);
+  // A settings button can identify itself without establishing that its
+  // neighbors are consent controls. Only a named panel is safe in that case.
+  const banner = container && (matched || consentContext(container)) ? container : null;
   const root = opener?.getRootNode();
   const controlled = opener?.getAttribute("aria-controls")?.split(/\s+/).filter(Boolean) ?? [];
+  const linkedPanels = () => root instanceof Document || root instanceof ShadowRoot
+    ? controlled.map(id => root.getElementById(id)).filter((panel): panel is HTMLElement => panel instanceof HTMLElement)
+    : [];
+  const relatedButtons = (panels: HTMLElement[], limit: number) =>
+    query(buttons, limit, banner ? [banner, ...panels] : panels);
   const alreadyVisible = new Set(opensSettings
-    ? (matched ? matched.secondLayerReject.flatMap((selector) => query(selector)) : query(buttons))
+    ? (matched ? matched.secondLayerReject.flatMap((selector) => query(selector)) : relatedButtons(linkedPanels(), 200))
         .filter((el) => pointOf(el))
     : []);
+  if (incomplete) metrics.searchIncomplete = true;
   let opened = false;
   const choose = (second: boolean) => {
     if (!second) return selected;
     if (!opened) return null;
     roots = openRoots();
     // A different dialog may have appeared at the same time.
-    const panels = root instanceof Document || root instanceof ShadowRoot
-      ? controlled.map(id => root.getElementById(id))
-      : [];
+    const panels = linkedPanels();
     if (matched) {
       const control = find(matched.secondLayerReject, rejectLabel);
       if (!control || alreadyVisible.has(control.element)) return null;
@@ -325,7 +374,7 @@ export function prepareConsentControlsInPage(input: {
       return control;
     }
     // Generic controls must stay in the original banner or its named panel.
-    for (const element of query(buttons, 150)) {
+    for (const element of relatedButtons(panels, 150)) {
       if (alreadyVisible.has(element)) continue;
       if (!(banner && bannerOf(element) === banner) && !panels.some(panel => panel?.contains(element))) continue;
       const label = labelOf(element);
@@ -360,7 +409,7 @@ export function prepareConsentControlsInPage(input: {
     return witnessed;
   };
   const controlPoints = () => [accept, reject ?? translatedReject, settings].map((m) => m && pointOf(m.element));
-  return { metrics, controlPoints, select, activate };
+  return { metrics, controlPoints, select, activate, searchIncomplete: () => incomplete };
 }
 
 export type RawConsentApisSnapshotV3 = {

@@ -23,6 +23,7 @@ import {
 
 export type CausalityEntityNodeV3 = {
   entity: string;
+  attributed: boolean;
   parentOrg: string;
   category: ServiceCategoryV3;
   requests: number;
@@ -154,8 +155,7 @@ export function buildInitiatorCausalityTreeV3(
         string,
         {
           entity: string;
-          parentOrg: string;
-          category: ServiceCategoryV3;
+          attribution: NetworkRequestV3["entity"];
           requests: Set<number>;
           trackingRequests: Set<number>;
           domains: Set<string>;
@@ -250,14 +250,16 @@ export function buildInitiatorCausalityTreeV3(
       if (!service) {
         service = {
           entity: name,
-          parentOrg: entity?.parentOrg ?? "Independent / Unattributed",
-          category: entity?.category ?? "other",
+          attribution: entity,
           requests: new Set(),
           trackingRequests: new Set(),
           domains: new Set()
         };
         entities.set(name, service);
       }
+      // A later list match can identify a service by the same domain
+      // previously used as a display label for an unattributed request.
+      service.attribution ??= entity;
       service.requests.add(index);
       if (!adblockUnavailable && tracking) service.trackingRequests.add(index);
       service.domains.add(host);
@@ -276,8 +278,9 @@ export function buildInitiatorCausalityTreeV3(
       const entities: CausalityEntityNodeV3[] = [...node.entityMap.values()]
         .map((e) => ({
           entity: e.entity,
-          parentOrg: e.parentOrg,
-          category: e.category,
+          attributed: Boolean(e.attribution),
+          parentOrg: e.attribution?.parentOrg ?? "Independent / Unattributed",
+          category: e.attribution?.category ?? "other",
           requests: e.requests.size,
           trackingRequests: e.trackingRequests.size,
           domains: [...e.domains].sort()

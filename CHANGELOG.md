@@ -71,6 +71,18 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.21.0` checks the surrounding text before acting on a generic
+  consent choice. Unrelated links no longer authorize a click. A truncated
+  control search leaves consent coverage partial.
+- Consent and typing checks now cover inline `srcdoc` frames with a verified
+  origin. The typing test also recognizes multi-line search controls and
+  search hints in field names such as `search_query`.
+- Seven analytics integrations now check URL-encoded form bodies. Unreadable
+  bodies leave coverage partial and preserve independently observed URL fields.
+- Reports keep unattributed domains visible without linking them to empty
+  vendor lookups. Vendor filters accept “Meta Pixel” and “Google Ads”.
+- Report verification checks WebSocket typing findings against outbound
+  frame counts for scanners with a shared recording cutoff.
 - Scanner `sbl-v3.20.0` checks gzip data in binary WebSocket messages for
   the typing test value. It prioritizes a visible first-layer consent choice
   over a separate settings link, including when the banner is in a frame.

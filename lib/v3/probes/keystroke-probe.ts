@@ -515,8 +515,8 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
   // into them legitimately fires search-suggest/geocoding requests (not covert
   // pre-submit form exfiltration).
   const ALLOWED_TYPES = new Set(["text", "email", "tel", "url", ""]);
-  const SEARCH_WIDGET_RE = /\b(?:search|query|lookup|find|location|city|zip|postal|weather|forecast|autocomplete|site[-_]?search|gsc)\b/i;
-  const PERSONAL_FORM_RE = /\b(?:email|e-mail|name|first|last|phone|tel|newsletter|subscribe|signup|sign[-_]?up|comment|message|contact|account|login|user)\b/i;
+  const SEARCH_WIDGET_RE = /\b(?:search|query|lookup|find|location|city|zip|postal|weather|forecast|auto[- ]?(?:complete|suggest)|type[- ]?ahead|sitesearch|gsc)\b/i;
+  const PERSONAL_FORM_RE = /\b(?:email|e-mail|name|first|last|phone|tel|newsletter|subscribe|sign[- ]?up|comment|message|contact|account|login|user)\b/i;
   const found: { el: HTMLInputElement | HTMLTextAreaElement; inShadow: boolean; fieldType: string }[] = [];
   const visitedRoots = new Set<Document | ShadowRoot>();
 
@@ -527,7 +527,9 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
     const ariaAutocomplete = (el.getAttribute("aria-autocomplete") || "").toLowerCase();
     if (ariaAutocomplete && ariaAutocomplete !== "none") return true;
     if (el.closest("form[role='search'], [role='search'], search")) return true;
-    if (rawType === "text" || rawType === "") {
+    if (rawType === "text" || rawType === "" || rawType === "textarea") {
+      // Tokenize search_query and productSearchBox the same way for both
+      // checks. Browser autofill (e.g. autocomplete="email") is unrelated.
       const attrs = [
         el.getAttribute("name") || "",
         el.getAttribute("id") || "",
@@ -535,10 +537,11 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number }
         el.getAttribute("aria-label") || "",
         el.getAttribute("title") || "",
         el.className || ""
-      ].join(" ");
-      if (SEARCH_WIDGET_RE.test(attrs) && !PERSONAL_FORM_RE.test(attrs)) return true;
+      ].join(" ").replaceAll("_", " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2");
+      if (PERSONAL_FORM_RE.test(attrs)) return false;
+      if (SEARCH_WIDGET_RE.test(attrs)) return true;
       const formAction = (el.form?.getAttribute("action") || "").toLowerCase();
-      if (/\/search\b|\bq=/.test(formAction) && !PERSONAL_FORM_RE.test(attrs)) return true;
+      if (/\/search(?:\b|_)|\bq=/.test(formAction)) return true;
     }
     return false;
   };

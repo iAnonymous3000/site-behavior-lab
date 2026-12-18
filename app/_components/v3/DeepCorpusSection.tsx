@@ -8,6 +8,7 @@ import { publishedReportLink, resolveV3DynamicPageUrl } from "@/lib/v3/client-ur
 import { displayHost } from "@/lib/text-format";
 import { formatEvidenceDate } from "@/lib/site-evidence-row";
 import { useCorpusSearchV3 } from "./useCorpusSearchV3";
+import { CorpusVendorInputV3 } from "./CorpusVendorInputV3";
 import { CorpusSignalsV3 } from "./CorpusSignalsV3";
 import { formatIndexedCountV3 } from "@/lib/v3/count-format";
 import {
@@ -83,13 +84,7 @@ export function DeepCorpusSection({
         )}
         <label className={styles.fieldLabel}>
           Vendor / entity
-          <input
-            className={styles.input}
-            type="text"
-            value={filters.entity}
-            onChange={(e) => update({ entity: e.target.value })}
-            placeholder="e.g. Google Analytics, Criteo"
-          />
+          <CorpusVendorInputV3 value={filters.entity} onChange={(entity) => update({ entity })} stats={stats} />
         </label>
         <label className={styles.fieldLabel}>
           Parent organization

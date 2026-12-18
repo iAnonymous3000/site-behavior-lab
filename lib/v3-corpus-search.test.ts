@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeIndexedRowV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { loadTsxModule } from "./v3-test-render";
+import { makeIndexedRowV3, makeRecordedVisitV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { loadTsxModule, renderTsxComponent } from "./v3-test-render";
 import { filterStaticCorpusSnapshotV3, staticCorpusStatsV3, type CorpusSnapshotFilterStateV3 } from "./v3/corpus-snapshot-client";
 import { indexedSignalsV3 } from "./v3/count-format";
+import { GLOBAL_ENTITY_CATALOG_V3 } from "./v3/entity-catalog";
 import { serializePublicSeedReportV3, storedReportV3Digest } from "./v3/redaction";
 import type { CorpusOverviewStatsV3 } from "./v3/schema";
 import { openNodeSqliteReportIndex } from "./v3/storage/report-index";
@@ -59,6 +60,58 @@ test("snapshot filters and order match the live corpus route over the same sites
   for (const sort of ["newest", "tracking-requests", "third-parties", "cookies"]) await check({ sort });
   await check({ entity: " google analytics ", parentOrg: "ALPHABET", q: "example" });
   await check({ parentOrg: "missing" });
+});
+
+test("vendor filters accept specific product names without matching siblings or changing parent searches", async (t) => {
+  const { store, close } = await openNodeSqliteReportIndex(":memory:");
+  t.after(close);
+  const vendors = ["Meta Pixel / Facebook", "Google Ads / DoubleClick", "Google Analytics", "Instagram", "Meta Pixel"];
+  const entityDomains: Record<string, string[]> = {};
+  for (const [i, entity] of vendors.entries()) {
+    const canonicalDomain = `shop-${i}.example`;
+    entityDomains[entity] = [canonicalDomain];
+    const parentOrg = entity.startsWith("Google") ? "Alphabet" : "Meta";
+    const leadArm = makeRecordedVisitV3(canonicalDomain, 1, [
+      { entity, parentOrg, category: "advertising", requests: 1, domains: 1 }
+    ], makeSyntheticArmV3());
+    const report = makeSyntheticReportV3({
+      reportId: `20261126-${String(i + 1).padStart(32, "0")}`, canonicalDomain, leadArm
+    });
+    await store.indexReport(report, { r2Key: report.reportId, visibility: "corpus" });
+  }
+  const { items } = await store.queryCorpus();
+  const stats = await store.getCorpusOverviewStats();
+  const snapshot = {
+    schemaVersion: 1 as const, generatedAt: items[0].scannedAt, stats, items, entityDomains,
+    parentOrgDomains: { Meta: ["shop-0.example", "shop-3.example", "shop-4.example"] }
+  };
+  const check = async (entity: string, expected: number[], parentOrg = "") => {
+    const names = expected.map((i) => `shop-${i}.example`);
+    const live = await store.queryCorpus({ entity, parentOrg });
+    const local = filterStaticCorpusSnapshotV3(snapshot, {
+      q: "", entity, parentOrg, sort: "newest",
+      hasKeystrokes: false, hasCname: false, hasSgtm: false, hasFp: false
+    });
+    for (const rows of [live.items, local]) assert.deepEqual(rows.map((row) => row.canonicalDomain).sort(), names, entity);
+  };
+  for (const [alias, full] of [["meta pixel", vendors[0]], ["google ads", vendors[1]]]) {
+    const matches = GLOBAL_ENTITY_CATALOG_V3.filter((v) => v.entity.toLowerCase() === alias || v.aliases?.includes(alias));
+    assert.deepEqual(matches.map((v) => v.entity), [full]);
+  }
+  await check(" mETa Pixel ", [0, 4]);
+  await check("Google Ads", [1]);
+  await check("Meta Pixel / Facebook", [0]);
+  await check("Google Ads / DoubleClick", [1]);
+  await check("Google Ads", [], "Meta");
+  await check("", [0, 3, 4], "Meta");
+  await check("", [], "Meta Pixel");
+  for (const term of ["Google", "Meta", "Google A", "Google %", "Pixel", "Google Ads Extra"]) await check(term, []);
+
+  for (const component of ["CorpusExplorerV3", "DeepCorpusSection"]) {
+    const html = renderTsxComponent(`app/_components/v3/${component}.tsx`, component, { initialItems: items, initialStats: stats });
+    assert.match(html, /list="([^"]+)"[^>]*placeholder="e.g. Meta Pixel or Google Ads"[^>]*><datalist id="\1">/);
+    assert.match(html, /<option value="Google Ads \/ DoubleClick"/);
+  }
 });
 
 test("partial visits retain observed analytics matches outside the complete-visit count", async (t) => {

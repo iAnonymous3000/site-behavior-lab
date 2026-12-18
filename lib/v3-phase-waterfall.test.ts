@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { buildInitiatorCausalityTreeV3, buildPhaseTimelineV3 } from "./v3/dev-mode";
 import type { NetworkRequestV3, ScanArmV3 } from "./v3/schema";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
-import { renderTsxComponent } from "./v3-test-render";
+import { assertPageMatchV3, assertPageNoMatchV3, renderTsxComponent } from "./v3-test-render";
 
 // The visit phase waterfall draws each phase as three segments: first-party,
 // third-party that is not tracking, and tracking. Tracking requests are a
@@ -115,9 +115,34 @@ test("the waterfall and script cards count contacted redirects once and attribut
     ["Google Analytics", 3, 3], ["fonts.example", 1, 0], ["relay.example", 1, 0]
   ]);
   assert.deepEqual(root.entities[0].domains, ["region1.google-analytics.com", "www.google-analytics.com"]);
+  const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: makeSyntheticReportV3({ leadArm: arm })
+  });
+  assertPageMatchV3(html, /catalog\/\?entity=Google%20Analytics#vendor-simulator/);
+  assertPageMatchV3(html, /fonts\.example \(Independent \/ Unattributed\) · 1/);
+  assertPageMatchV3(html, /relay\.example \(Independent \/ Unattributed\) · 1/);
+  assertPageNoMatchV3(html, /catalog\/\?entity=(fonts|relay)\.example/);
   arm.probes.adblockLists = { status: "unavailable" };
   for (const row of [buildPhaseTimelineV3(arm)[0], buildInitiatorCausalityTreeV3(arm)[0]]) {
     assert.equal(row.trackingUnavailable, true);
     assert.equal(row.trackingRequests, 0);
   }
+});
+
+test("a list attribution keeps the vendor link even if an earlier request only supplied the domain", () => {
+  const unattributed = request(TRACKING, 2, NON_TRACKING_THIRD_PARTY);
+  const listed = request(TRACKING, 3, {
+    ...NON_TRACKING_THIRD_PARTY,
+    shields: TRACKING.shields,
+    entity: {
+      entity: "fonts.example", parentOrg: "fonts.example", matchedDomain: "fonts.example",
+      confidence: "shields-list", category: "other", region: "GLOBAL"
+    }
+  });
+  const leadArm = makeSyntheticArmV3({ network: [FIRST_PARTY, unattributed, listed] });
+  const html = renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
+    report: makeSyntheticReportV3({ leadArm })
+  });
+  assertPageMatchV3(html, /catalog\/\?entity=fonts\.example#vendor-simulator/);
+  assertPageMatchV3(html, /fonts\.example \(fonts\.example\) · 2/);
 });
