@@ -546,7 +546,7 @@ export function ScanControls({
         )}
 
         {!knownSite && !review && (
-          <div className="scan-examples" aria-label="Example sites">
+          <div className="scan-examples" role="group" aria-label="Example sites">
             <span>Try</span>
             {examples.map((example) => (
               <button key={example.url} type="button" onClick={() => onPickExample(example.url)}>

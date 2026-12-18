@@ -225,7 +225,7 @@ export function CorpusSummaryCardsV3({
     );
   }
   return (
-    <div className={styles.kpiGrid} aria-label={ariaLabel}>
+    <div className={styles.kpiGrid} role="group" aria-label={ariaLabel}>
       {content}
     </div>
   );

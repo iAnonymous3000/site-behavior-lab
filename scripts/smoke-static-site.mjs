@@ -840,6 +840,10 @@ async function main() {
     const cookieDelta = page.locator(".delta-tile").filter({ has: page.getByText("Cookies", { exact: true }) });
     await expectText(cookieDelta, "+2");
     await expectText(cookieDelta, "Before: 3 · After: 5");
+    const cookieVoice = await cookieDelta.ariaSnapshot();
+    if (!cookieVoice.includes("After minus Before") || !cookieVoice.includes("+2")) {
+      fail("the signed cookie change lost its direction or value in the accessibility tree");
+    }
     const storageDelta = page.locator(".delta-tile", { hasText: "Storage keys" });
     await expectText(storageDelta, "+1");
     await expectText(storageDelta, "Before: 3 · After: 4");
@@ -2398,6 +2402,10 @@ async function assertPrimaryLandmarks(page, label) {
 }
 
 async function assertNoSeriousAxeViolations(page, label) {
+  // Some engines classify these as manual review even when the element
+  // has no role that accepts a name. Check the rendered markup directly.
+  const unsupported = page.locator(":is(div, span, b, strong):not([role]):is([aria-label], [aria-labelledby])");
+  if (await unsupported.count()) fail(`${label} names a generic or emphasis element without a supporting role`);
   const result = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
     .analyze();

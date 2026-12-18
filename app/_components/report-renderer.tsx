@@ -820,7 +820,7 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
           <VisitPhasesAndStateChanges run={displayedRun} />
         </div>
 
-        <div className="report-evidence-tables" aria-label="Raw report evidence">
+        <div className="report-evidence-tables" role="group" aria-label="Raw report evidence">
           {tables}
         </div>
 
@@ -850,7 +850,7 @@ function RunEvidence({ reportView, displayedFacts, arm, printComplete, overview,
           <VisitPhasesAndStateChanges run={displayedRun} />
         </div>
 
-        <div className="report-evidence-tables" aria-label="Raw report evidence">
+        <div className="report-evidence-tables" role="group" aria-label="Raw report evidence">
           {tables}
         </div>
 

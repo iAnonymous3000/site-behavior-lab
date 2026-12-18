@@ -313,7 +313,7 @@ function StaticReportGallery({
           </span>
         </div>
       </div>
-      <div className="static-gallery-controls" aria-label="Filter saved reports">
+      <div className="static-gallery-controls" role="group" aria-label="Filter saved reports">
         <label className="static-gallery-search">
           <Search size={16} aria-hidden="true" />
           <span className="visually-hidden">Search reports</span>

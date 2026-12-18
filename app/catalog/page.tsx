@@ -59,7 +59,7 @@ export default function CatalogPage() {
         </p>
       </header>
 
-      <div className={styles.summary} aria-label="Catalog summary">
+      <div className={styles.summary} role="group" aria-label="Catalog summary">
         <article><strong>{records.length}</strong><span>maintainer-reviewed domain mappings</span></article>
         <article><strong>{entities}</strong><span>named services or operators</span></article>
         <article><strong>{categories}</strong><span>functional labels</span></article>

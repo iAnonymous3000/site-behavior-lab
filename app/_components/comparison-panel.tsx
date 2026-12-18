@@ -397,7 +397,10 @@ function DeltaTile({
   return (
     <div className="delta-tile delta-flat">
       <span>{label}</span>
-      <strong aria-label={`${labels.variant} minus ${labels.baseline}: ${formattedDelta}`}>{formattedDelta}</strong>
+      <strong>
+        <span className="visually-hidden">{labels.variant} minus {labels.baseline}, </span>
+        {formattedDelta}
+      </strong>
       <small>
         {labels.baseline}: {metric.before.toLocaleString("en-US")} · {labels.variant}: {metric.after.toLocaleString("en-US")}
       </small>
@@ -512,7 +515,11 @@ function DomainRequestDeltaList({
                 <EvidenceLink domain={change.domain} arm="variant" armLabel={labels.variant} />
               </small>
             </span>
-            <b aria-label={`${labels.variant} minus ${labels.baseline}: ${formattedDelta} requests`}>{formattedDelta}</b>
+            <b>
+              <span className="visually-hidden">{labels.variant} minus {labels.baseline}, </span>
+              {formattedDelta}
+              <span className="visually-hidden">{Math.abs(change.delta) === 1 ? " request" : " requests"}</span>
+            </b>
           </div>
         );
       }}
@@ -556,8 +563,9 @@ function ChangeList({
               <EvidenceLink domain={change.domain} arm={arm} armLabel={armLabel} />
             </small>
           </span>
-          <b aria-label={`${change.requests.toLocaleString("en-US")} requests with ${armLabel}`}>
+          <b>
             {change.requests.toLocaleString("en-US")}
+            <span className="visually-hidden">{change.requests === 1 ? " request" : " requests"} with {armLabel}</span>
           </b>
         </div>
         );
