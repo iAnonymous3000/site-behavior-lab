@@ -5,7 +5,7 @@ import { distinctV3ComparisonAxes, isV3ComparisonAxis, tooManyV3ComparisonsMessa
 // Both hosted admission points use the same parser. Keep historical evidence
 // and controlled research protocols readable even when a new visit is refused.
 const options = new Set([
-  "url", "device", "region", "visibility", "shieldsMode", "consentMode", "comparisons", "turnstileToken",
+  "url", "device", "region", "visibility", "shieldsMode", "consentMode", "comparisons", "turnstileToken", "requestId",
   "gpcEnabled", "scrollCheck", "activeInputProbe", "policyCheck",
   // The fixed synthetic monitor sends the three legacy flags, all false.
   "compareGpc", "compareShields", "compareConsent"
@@ -35,6 +35,9 @@ export function parseHostedScanPlan(body: string, operator: boolean) {
   }
   for (const key of ["compareGpc", "compareShields", "compareConsent"]) {
     if (key in raw && raw[key] !== false) return rejected(key === "compareConsent" ? OBSERVE_ONLY : "Use comparisons to request a comparison.");
+  }
+  if ("requestId" in raw && (typeof raw.requestId !== "string" || !/^[a-f0-9]{32}$/.test(raw.requestId))) {
+    return rejected("Invalid request identifier.");
   }
   if ("turnstileToken" in raw && typeof raw.turnstileToken !== "string") return rejected("Invalid Turnstile token.");
   const { device = "desktop", region = "auto", visibility = "unlisted", shieldsMode = "off", comparisons = [] } = raw;

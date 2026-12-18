@@ -898,7 +898,7 @@ function LoadingState({
       </div>
       {onCancel && (
         <button className="secondary-button" type="button" onClick={onCancel}>
-          Cancel scan
+          Stop waiting
         </button>
       )}
       <ul className="scan-checks">

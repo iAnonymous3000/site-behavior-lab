@@ -294,8 +294,8 @@ test("a completed cancellation reads as done, not as a failure", () => {
   const banner = source("app/_components/scan-recovery-banner.tsx");
 
   const cancel = hook.slice(hook.indexOf("function cancelActiveScan"), hook.indexOf("function dismissBanner"));
-  assert.match(cancel, /setScanNotice\("Scan cancelled\."\)/);
-  assert.doesNotMatch(cancel, /setError\("Scan cancelled\."\)/);
+  assert.match(cancel, /setScanNotice\(STOPPED_WAITING_V3\)/);
+  assert.doesNotMatch(cancel, /setError\(STOPPED_WAITING_V3\)/);
   assert.match(banner, /const settled = Boolean\(notice\) && !failed/);
 });
 

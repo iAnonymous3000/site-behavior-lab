@@ -1397,8 +1397,9 @@ test("the /v3 and /v3/explorer form posts only the prepared address", async () =
   const handler = form.slice(form.indexOf("async function handleRunScan"), form.indexOf("return (", form.indexOf("async function handleRunScan")));
   assert.ok(handler.length > 0, "the submit handler was not found");
   assert.match(handler, /const prepared = prepareV3FormScanUrl\(scanUrl\);\s*if \(!prepared\.ok\) \{\s*setScanError\(prepared\.error\);\s*return;\s*\}/);
-  assert.ok(handler.indexOf("prepareV3FormScanUrl(") < handler.indexOf("fetch("), "the address is prepared before the request");
+  assert.ok(handler.indexOf("prepareV3FormScanUrl(") < handler.indexOf("submitV3Visit("), "the address is prepared before the request");
   assert.match(handler, /buildV3ScanBody\(\{\s*url: prepared\.url,/);
+  assert.doesNotMatch(handler, /\.json\(|fetch\(/, "share the bounded scan submission and binding checks");
   assert.equal(handler.match(/\burl:/g)?.length, 1, "no other address reaches the body");
 });
 

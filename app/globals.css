@@ -1806,7 +1806,7 @@ a {
 }
 
 /* Recovery states that are progress or a completed request, not a failure. Same
-   shell, neutral tone, so "Cancelling…" and "Scan cancelled." stop reading as errors. */
+   shell and neutral tone for local status updates. */
 .error-banner-progress {
   border-color: var(--border);
   color: var(--text);

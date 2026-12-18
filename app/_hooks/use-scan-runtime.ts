@@ -32,7 +32,7 @@ import {
 } from "@/lib/scan-client-orchestration";
 import type { ScanRuntimeHealth } from "@/lib/scan-runtime-health";
 import type { LoadedReport } from "@/lib/scan-report-view";
-import { submittedRunMode, submitV3RuntimeScan, type V3LiveScanResult } from "@/lib/v3/client-scan";
+import { STOPPED_WAITING_V3, submittedRunMode, submitV3RuntimeScan, type V3LiveScanResult } from "@/lib/v3/client-scan";
 
 const INITIAL_SCAN_FORM: ScanFormState = {
   url: "",
@@ -59,7 +59,7 @@ type ScanLifecycleOperationKind = "submit";
  * Own the browser-side v3 live scan lifecycle while keeping local report upload
  * adapters independent. Submissions run synchronously against `POST /api/v3/scan`
  * under an abortable `ClientOperationOwner` lease so duplicate clicks never fire
- * a second scan and cancelling aborts cleanly.
+ * a second scan and stopping the wait fences late replies.
  */
 export function useScanRuntime({
   reportPage,
@@ -74,7 +74,7 @@ export function useScanRuntime({
   const [loading, setLoading] = useState(initialLoading);
   const [submittedMode, setSubmittedMode] = useState<RunMode | null>(null);
   // A completed lifecycle action that the visitor asked for is not an error. Routing
-  // it through `error` would style a successful cancellation as a red failure alert.
+  // it through `error` would style stopping the local wait as a server failure.
   const [scanNotice, setScanNotice] = useState<string | null>(null);
   // State updates are asynchronous and therefore cannot be the ownership
   // boundary for paid work. This ref is claimed synchronously before any
@@ -328,7 +328,7 @@ export function useScanRuntime({
     setLoading(false);
     setSubmittedMode(null);
     setError(null);
-    setScanNotice("Scan cancelled.");
+    setScanNotice(STOPPED_WAITING_V3);
   }
 
   function dismissBanner(): void {

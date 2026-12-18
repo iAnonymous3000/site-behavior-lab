@@ -37,9 +37,9 @@ const MIN_REPEATABLE_TARGETS = boundedInteger(process.env.SCANNER_FIDELITY_MIN_R
   max: 1000,
   label: "SCANNER_FIDELITY_MIN_REPEATABLE_TARGETS"
 });
-const MODES = new Set(["single", "shields", "gpc", "consent"]);
+const MODES = new Set(["single", "shields", "gpc"]);
 if (!MODES.has(MODE)) {
-  throw new Error("SCANNER_FIDELITY_MODE must be single, shields, gpc, or consent.");
+  throw new Error("SCANNER_FIDELITY_MODE must be single, shields, or gpc.");
 }
 if (DEVICE !== "desktop" && DEVICE !== "mobile") {
   throw new Error("SCANNER_FIDELITY_DEVICE must be desktop or mobile.");

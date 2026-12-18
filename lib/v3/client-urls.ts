@@ -110,36 +110,31 @@ export function prepareV3FormScanUrl(raw: string): { ok: true; url: string } | {
 }
 
 /** Build JSON payload for `POST /api/v3/scan`. */
-export function buildV3ScanBody(options: {
+export type V3ClientScanBody = {
   url: string;
   device: ScanDeviceV3;
   region: ScanRegionIdV3;
   comparisons: readonly ComparisonAxisV3[];
   gpcEnabled?: boolean;
+  activeInputProbe?: boolean;
   shieldsMode?: ShieldsModeV3;
   consentMode?: ConsentModeV3;
   turnstileToken?: string;
-}): Record<string, unknown> {
-  const body: Record<string, unknown> = {
+};
+
+export function buildV3ScanBody(options: V3ClientScanBody) {
+  const turnstile = options.turnstileToken?.trim();
+  return {
     url: options.url.trim(),
     device: options.device,
     region: options.region,
-    comparisons: [...options.comparisons]
+    comparisons: [...options.comparisons],
+    activeInputProbe: options.activeInputProbe === true,
+    ...(options.gpcEnabled !== undefined ? { gpcEnabled: options.gpcEnabled } : {}),
+    ...(options.shieldsMode !== undefined ? { shieldsMode: options.shieldsMode } : {}),
+    ...(options.consentMode !== undefined ? { consentMode: options.consentMode } : {}),
+    ...(turnstile ? { turnstileToken: turnstile } : {})
   };
-  if (options.gpcEnabled !== undefined) {
-    body.gpcEnabled = options.gpcEnabled;
-  }
-  if (options.shieldsMode !== undefined) {
-    body.shieldsMode = options.shieldsMode;
-  }
-  if (options.consentMode !== undefined) {
-    body.consentMode = options.consentMode;
-  }
-  const turnstile = options.turnstileToken?.trim();
-  if (turnstile) {
-    body.turnstileToken = turnstile;
-  }
-  return body;
 }
 
 /** Parse `/api/health` into v3 client gating posture. */

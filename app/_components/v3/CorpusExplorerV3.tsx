@@ -9,11 +9,13 @@ import {
 } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import formStyles from "./ScannerFormV3.module.css";
+import { ClientOperationOwner } from "@/lib/client-operation-ownership";
+import { friendlyScanError } from "@/lib/scan-client-orchestration";
+import { STOPPED_WAITING_V3, submitV3Visit, type V3LiveScanResult } from "@/lib/v3/client-scan";
 import { scanShareNotice } from "@/lib/known-site-evidence";
 import { isScanRuntimeHealth, shareReportMaxAgeDays } from "@/lib/scan-runtime-health";
 import {
   buildV3ScanBody,
-  buildV3ScanHeaders,
   parseV3ScannerHealth,
   publishedReportLink,
   prepareV3FormScanUrl,
@@ -31,8 +33,7 @@ import {
   type CorpusOverviewStatsV3,
   type IndexedReportRowV3,
   type ScanDeviceV3,
-  type ScanRegionIdV3,
-  type ScanReportV3
+  type ScanRegionIdV3
 } from "@/lib/v3/schema";
 import { CORPUS_EXPLORER_CARD_LABELS_V3, CorpusSummaryCardsV3 } from "./CorpusSummaryCardsV3";
 import { TurnstileCheckV3 } from "./TurnstileCheckV3";
@@ -46,8 +47,7 @@ const snapshotOnly = STATIC_EXPORT && !LIVE_SCAN_API_BASE;
 const comparisonChoices: [ComparisonAxisV3, string][] = [
   ["shields-standard", "Brave Shields rules (standard)"],
   ["shields-aggressive", "Brave Shields rules (aggressive)"],
-  ["gpc", "Global Privacy Control (GPC)"],
-  ["consent-reject", "Try to reject all cookies"]
+  ["gpc", "Global Privacy Control (GPC)"]
 ];
 
 export function CorpusExplorerV3({
@@ -63,10 +63,15 @@ export function CorpusExplorerV3({
   const [region, setRegion] = useState<ScanRegionIdV3>("auto");
   const [selectedComparisons, setSelectedComparisons] = useState<ComparisonAxisV3[]>(["shields-standard", "gpc"]);
   const [scanning, setScanning] = useState(false);
-  const submitting = useRef(false);
+  const owner = useRef(new ClientOperationOwner<"submit">());
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    const active = owner.current;
+    return () => { active.cancelCurrent(); };
+  }, []);
   const urlInput = useRef<HTMLInputElement>(null);
   const [scanError, setScanError] = useState<string | null>(null);
-  const [liveResult, setLiveResult] = useState<{ report: ScanReportV3; sharePath: string; expiresAt?: string } | null>(null);
+  const [liveResult, setLiveResult] = useState<V3LiveScanResult | null>(null);
 
   // Load the viewer alongside the scan. A failed chunk must never discard a
   // completed report or require another visit to the submitted site.
@@ -168,9 +173,23 @@ export function CorpusExplorerV3({
     });
   }
 
+  function finishWait() {
+    setScanning(false);
+    if (turnstileRequired) {
+      setTurnstileToken("");
+      setTurnstileResetNonce(n => n + 1);
+    }
+  }
+
+  function stopWaiting() {
+    if (!owner.current.cancelCurrent()) return;
+    finishWait();
+    setNotice(STOPPED_WAITING_V3);
+  }
+
   async function handleRunScan(e: React.FormEvent) {
     e.preventDefault();
-    if (scanBlocked || submitting.current) return;
+    if (scanBlocked || owner.current.current()) return;
     // The query string, fragment and credentials never leave the browser: the
     // home form's own rule, which the privacy page promises for every form.
     const prepared = prepareV3FormScanUrl(scanUrl);
@@ -179,59 +198,31 @@ export function CorpusExplorerV3({
       return;
     }
     setScanUrl(prepared.url);
-    submitting.current = true;
+    const operation = owner.current.claim("submit");
+    if (!operation) return;
+    setNotice(null);
     setScanning(true);
     void loadViewer();
     setScanError(null);
     const activeTurnstileToken = turnstileRequired ? turnstileToken : "";
     try {
-      const resp = await fetch(resolveV3ApiUrl("/api/v3/scan", LIVE_SCAN_API_BASE), {
-        method: "POST",
-        headers: buildV3ScanHeaders({
-          turnstileToken: activeTurnstileToken,
-          accessToken: health?.authenticated ? accessToken : undefined
+      const result = await submitV3Visit({
+        body: buildV3ScanBody({
+          url: prepared.url,
+          device,
+          region,
+          comparisons,
+          turnstileToken: activeTurnstileToken
         }),
-        body: JSON.stringify(
-          buildV3ScanBody({
-            url: prepared.url,
-            device,
-            region,
-            comparisons,
-            turnstileToken: activeTurnstileToken
-          })
-        )
+        accessToken: health?.authenticated ? accessToken : undefined,
+        signal: operation.controller.signal,
+        resolveApiUrl: path => resolveV3ApiUrl(path, LIVE_SCAN_API_BASE)
       });
-      if (resp.status === 429) {
-        setScanError("The scanner has reached its limit. Please wait before trying again.");
-        return;
-      }
-      const data = (await resp.json()) as {
-        ok?: boolean;
-        error?: string;
-        report?: ScanReportV3;
-        sharePath?: string;
-        expiresAt?: string;
-      };
-      if (!resp.ok || !data.ok || !data.report) {
-        setScanError(typeof data.error === "string" && data.error.trim()
-          ? data.error : "The scanner could not finish this visit. Check the address and try again.");
-        return;
-      }
-      // This form submits unlisted scans. They do not change public rows or statistics.
-      setLiveResult({
-        report: data.report,
-        sharePath: data.sharePath ?? `/v3/reports/${data.report.reportId}`,
-        expiresAt: data.expiresAt
-      });
-    } catch {
-      setScanError("The scanner did not return a report. Check your connection before trying again.");
+      if (owner.current.owns(operation)) setLiveResult(result);
+    } catch (error) {
+      if (owner.current.owns(operation)) setScanError(friendlyScanError(error, !health?.authenticated));
     } finally {
-      submitting.current = false;
-      setScanning(false);
-      if (turnstileRequired) {
-        setTurnstileToken("");
-        setTurnstileResetNonce((n) => n + 1);
-      }
+      if (owner.current.release(operation)) finishWait();
     }
   }
 
@@ -397,10 +388,11 @@ export function CorpusExplorerV3({
               >
                 {scanning ? "Scanning…" : healthStatus === "loading" ? "Checking…" : "Run v3 Scan"}
               </button>
+              {scanning && <button type="button" className={styles.btn} onClick={stopWaiting}>Stop waiting</button>}
             </div>
             <div role="status" className={formStyles.hint}>
               {healthStatus === "loading" ? "Checking scanner availability…" :
-                scanning ? "The scanner is visiting the page. You can browse reports below while you wait." : null}
+                scanning ? "The scanner is visiting the page. You can browse reports below while you wait." : notice}
             </div>
             {scanError && (
               <div id="scan-error" role="alert" className={`${styles.highlightItem} ${styles.hlCritical}`}>
@@ -415,7 +407,7 @@ export function CorpusExplorerV3({
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div className={`${styles.panel} ${formStyles.actions}`}>
             <strong role="status">
-              {scanning || scanError ? "Previous report" : "Live Scan Complete: Report"} {liveResult.report.reportId}
+              {scanning || scanError || notice ? "Previous report" : "Live Scan Complete: Report"} {liveResult.report.reportId}
             </strong>
             <a href={resolveV3DynamicPageUrl(liveResult.sharePath, V3_LOCATION)} className={`${styles.btn} ${styles.btnPrimary}`}>
               Open share link

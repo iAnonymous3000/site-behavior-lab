@@ -1,0 +1,46 @@
+import { liveReportDigestV3, liveReportPathsV3 } from "./live-response";
+import { parseReportExpiryMsV3 } from "./report-expiry";
+import { SCANNER_V3_VERSION } from "./scanner/version";
+import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "./share-retention";
+import { validateReportEvidenceV3 } from "./summary-evidence";
+import { applyRegionalProfileV3 } from "./visit-plan";
+import { visitMatchIssuesV3 } from "./visit-match";
+import type { ScanReportV3 } from "./schema";
+import type { buildV3ScanBody } from "./client-urls";
+
+const DAY_MS = 86_400_000;
+
+/** Received JSON is untrusted even when the embedded visit is internally
+ * consistent. Bind a fresh result to this submission before offering any link. */
+export function validateLiveResponseV3(
+  payload: Record<string, unknown>,
+  sent: ReturnType<typeof buildV3ScanBody> & { requestId: string },
+  started: number, received: number
+) {
+  const report = payload.report as ScanReportV3;
+  const issues = validateReportEvidenceV3(report);
+  if (issues.length) throw new Error(`The scan report failed validation. ${issues[0]}`);
+  const { reportId } = report;
+  const paths = liveReportPathsV3(reportId);
+  const regional = payload.backend === "regional-http-worker";
+  const request = applyRegionalProfileV3(
+    { ...sent, acquisition: "live-api" }, sent.region, { verifiedEgress: regional }
+  );
+  const issued = parseReportExpiryMsV3(payload.issuedAt);
+  const expiry = parseReportExpiryMsV3(payload.expiresAt);
+  if (
+    !/^\d{8}-[a-f0-9]{32}$/.test(reportId) || payload.reportId !== reportId ||
+    payload.requestId !== sent.requestId || payload.visibility !== "unlisted" ||
+    payload.sharePath !== paths.sharePath || payload.apiPath !== paths.apiPath || payload.pdfPath !== paths.pdfPath ||
+    !(issued >= started - 60_000 && issued <= received + 60_000 &&
+      issued >= parseReportExpiryMsV3(report.scannedAt) - 60_000 && expiry > issued && expiry > received &&
+      expiry - issued <= DEFAULT_V3_REPORT_MAX_AGE_DAYS * DAY_MS) ||
+    (regional ? sent.region === "auto" : payload.backend !== "cloudflare-default") ||
+    report.provenance.scannerVersion !== SCANNER_V3_VERSION ||
+    visitMatchIssuesV3(report, request, started, received).length ||
+    payload.reportDigest !== liveReportDigestV3(report)
+  ) {
+    throw new Error("The scanner response did not match this request or its saved report. A report may have been saved. No links were opened.");
+  }
+  return { report, reportId, ...paths, expiresAt: new Date(expiry).toISOString() };
+}

@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { fixtureReceiptV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { loadTsxModule } from "./v3-test-render";
+import { submitV3Visit } from "./v3/client-scan";
+import { buildV3ScanBody } from "./v3/client-urls";
+import type { ScanReportV3 } from "./v3/schema";
+import { validateLiveResponseV3 } from "./v3/validate-live-response";
+
+const body = buildV3ScanBody({
+  url: "https://shop.example/", device: "desktop", region: "auto", comparisons: [], activeInputProbe: true
+});
+const now = Date.parse("2026-12-18T00:00:00.000Z");
+const sent = { ...body, requestId: "1234567890abcdef".repeat(2) };
+const current = () => makeSyntheticReportV3({ scannedAt: new Date(now).toISOString() });
+const read = (payload: Record<string, unknown>) => validateLiveResponseV3(payload, sent, now - 100, now);
+
+test("an ID, path, digest, lease or request mismatch never supplies a link", () => {
+  const receipt = fixtureReceiptV3(current(), sent.requestId, now);
+  assert.equal(read(receipt).reportId, receipt.reportId);
+  for (const [key, values] of Object.entries({
+    reportId: ["20261218-" + "b".repeat(32)], reportDigest: ["0".repeat(64)],
+    requestId: ["a".repeat(32)], visibility: ["public", "corpus"],
+    sharePath: ["//example.org/other", receipt.sharePath + "/"], pdfPath: [receipt.apiPath],
+    apiPath: ["https://elsewhere.example/", receipt.apiPath + "?v=1"], backend: ["regional-http-worker", "other"],
+    issuedAt: ["2026-12-18", new Date(now + 120_000).toISOString()],
+    expiresAt: [null, new Date(now).toISOString(), "2027-02-30T00:00:00Z", new Date(now + 604_800_001).toISOString()]
+  })) {
+    for (const value of [...values, undefined]) {
+      assert.throws(() => read({ ...receipt, [key]: value }), /did not match/, key);
+    }
+  }
+  const changed = structuredClone(receipt);
+  changed.report.provenance.buildCommit = "d".repeat(40);
+  assert.throws(() => read(changed), /did not match/);
+});
+
+test("a consistent envelope cannot substitute another page, arm, instrument or visit", () => {
+  const change = (fn: (r: ScanReportV3) => void) => {
+    const r = current();
+    fn(r);
+    return fixtureReceiptV3(r, sent.requestId, now);
+  };
+  for (const alter of [
+    (r: ScanReportV3) => { r.reportId = "../other-report"; },
+    (r: ScanReportV3) => { r.scannedAt = new Date(now - 3600_000).toISOString(); },
+    (r: ScanReportV3) => { r.targetUrl += "checkout"; },
+    (r: ScanReportV3) => { r.canonicalDomain = "other.example"; },
+    (r: ScanReportV3) => { r.finalUrl += "unconfirmed-redirect"; },
+    (r: ScanReportV3) => { r.provenance.acquisition = "cli"; },
+    (r: ScanReportV3) => { r.provenance.scannerVersion = "sbl-v3.1.0"; },
+    (r: ScanReportV3) => { r.provenance.locale = "ja-JP"; },
+    (r: ScanReportV3) => { r.leadArm.conditions.device = "mobile"; },
+    (r: ScanReportV3) => { r.leadArm.conditions.scrollCheck = false; },
+    (r: ScanReportV3) => { r.leadArm.conditions.activeInputProbe = false; },
+    (r: ScanReportV3) => { r.leadArm.conditions.policyCheck = false; },
+    (r: ScanReportV3) => { r.comparisonArms.push({ ...r.leadArm, armId: "gpc-enabled" }); }
+  ]) assert.throws(() => read(change(alter)));
+  const redirect = change(r => {
+    r.finalUrl = r.leadArm.finalUrl = "https://shop.example/en/welcome";
+  });
+  assert.equal(read(redirect).report.finalUrl, redirect.report.finalUrl);
+  const copy = change(() => {});
+  assert.throws(() => validateLiveResponseV3(copy, { ...sent, comparisons: ["gpc"] }, now, now));
+});
+
+test("a real route response binds only this POST, keeps its nonce out of storage and rejects replay", async () => {
+  const saved: ScanReportV3[] = [];
+  const { POST } = loadTsxModule<{ POST(req: Request): Promise<Response> }>("app/api/v3/scan/route.ts", {
+    "@/lib/access-control": { assertScanAccess() {} },
+    "@/lib/v3/runtime/store-context": {
+      getV3RuntimeContext: async () => ({ sharePolicy: { maxAgeDays: 2, maxCount: null } }),
+      persistFreshReportV3: async (_: unknown, report: ScanReportV3) => { saved.push(report); },
+      maybePruneExpiredV3Reports() {}
+    },
+    "@/lib/v3/scanner": {
+      scanSiteV3: async (req: Record<string, unknown>) => {
+        assert.equal(req.requestId, undefined);
+        return makeSyntheticReportV3({ scannedAt: new Date().toISOString() });
+      }
+    }
+  });
+  let replay: Response;
+  let nonce = "";
+  const resolveApiUrl = (path: string) => "https://scan.example" + path;
+  const result = await submitV3Visit({ body, resolveApiUrl, fetcher: async (url, init) => {
+    nonce = JSON.parse(String(init.body)).requestId;
+    const res = await POST(new Request(url, init));
+    replay = res.clone();
+    return res;
+  } });
+  assert.match(nonce, /^[a-f0-9]{32}$/);
+  assert.equal(JSON.stringify(saved).includes(nonce), false);
+  assert.deepEqual(saved.map(r => r.reportId), [result.reportId]);
+  assert.equal(result.sharePath, "/v3/reports/" + result.reportId);
+  await assert.rejects(submitV3Visit({ body, resolveApiUrl, fetcher: async () => replay }), /did not match/);
+});

@@ -992,6 +992,7 @@ test("H6/M1/M7/L1: CLI policy gates fail closed, SARIF has partialFingerprints, 
       url: "https://example.com",
       device: "desktop",
       region: "auto",
+      activeInputProbe: false,
       comparisons: ["shields-standard", "gpc"],
       turnstileToken: "ts-tok"
     }

@@ -3204,10 +3204,10 @@ async function assertHomepageLiveV3ScanFlow(browser, baseUrl) {
     await page.getByRole("button", { name: "Single", exact: true }).click();
     await assertScanNotice(page);
     await expectText(page.locator("#scan-loading-title"), "Running GPC comparison visits");
-    await page.getByRole("button", { name: "Cancel scan", exact: true }).click();
+    await page.getByRole("button", { name: "Stop waiting", exact: true }).click();
     const cancelled = page.locator('.error-banner[role="status"]');
     await page.locator('.error-banner[role="status"]:focus').waitFor({ timeout: 10_000 });
-    await expectText(cancelled, "Scan cancelled.");
+    await expectText(cancelled, "Stopped waiting. The visit may have run and a report may have been saved. Starting again makes a new visit.");
     holdScan.resolve();
     await cancelled.getByRole("button", { name: "Dismiss", exact: true }).click();
     await page.locator("#url:focus").waitFor({ timeout: 10_000 });

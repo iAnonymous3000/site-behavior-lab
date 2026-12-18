@@ -16,7 +16,7 @@ import { chromium, type Browser } from "playwright";
 import { adblockListMeta, checkAdblockDetailed, getDetailedAdblockEngine } from "../../adblock-engine";
 import { browserProcessEnvironment } from "../../browser-process-env";
 import { chromiumSandboxEnabled } from "../../chromium-sandbox";
-import { partyKey } from "../../domain-utils";
+import { canonicalVisitDomainV3 } from "../visit-match";
 import { NODE_ADBLOCK_ENGINE_VERSION, NODE_PLAYWRIGHT_VERSION } from "../../legacy-methodology";
 import {
   startPublicScanProxy,
@@ -28,19 +28,10 @@ import { PublicScanError } from "../../public-errors";
 import { scannerEgressRegion } from "../../scanner-egress";
 import { runScannerCleanupWithinDeadline } from "../../scanner-resource-lifecycle";
 import { assertPublicHttpUrl, normalizeUrl } from "../../url-safety";
-import { distinctV3ComparisonAxes } from "../comparison-limits";
+import { planVisitArmsV3, type ScanRequestV3 } from "../visit-plan";
 import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "../entity-catalog";
 import { assertNoUnredactedSecretsV3, redactScanReportV3 } from "../redaction";
-import {
-  SCAN_REPORT_V3_SCHEMA_VERSION,
-  type ArmConditionsV3,
-  type ComparisonAxisV3,
-  type ConsentModeV3,
-  type ScanArmV3,
-  type ScanDeviceV3,
-  type ScanReportV3,
-  type ShieldsModeV3
-} from "../schema";
+import { SCAN_REPORT_V3_SCHEMA_VERSION, type ScanArmV3, type ScanReportV3 } from "../schema";
 import { validateReportEvidenceV3 } from "../summary-evidence";
 import type { CnameResolverFnV3 } from "../probes/cname-probe";
 import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
@@ -51,22 +42,7 @@ import { waitForScanOperationV3 } from "./wait-for-operation";
 
 export { SCANNER_V3_VERSION };
 
-export type ScanRequestV3 = {
-  url: string;
-  device?: ScanDeviceV3;
-  gpcEnabled?: boolean;
-  shieldsMode?: ShieldsModeV3;
-  consentMode?: ConsentModeV3;
-  scrollCheck?: boolean;
-  activeInputProbe?: boolean;
-  policyCheck?: boolean;
-  /** Optional comparison arms executed concurrently alongside the lead arm. */
-  comparisons?: readonly ComparisonAxisV3[];
-  locale?: string;
-  timezone?: string;
-  egressRegion?: string;
-  acquisition?: "live-api" | "cli" | "ci-corpus" | "watch";
-};
+export type { ScanRequestV3 };
 
 export type ScanSiteV3Deps = {
   browser?: Browser;
@@ -385,64 +361,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     };
     let browser = suppliedBrowser ?? await borrow();
 
-    const leadConditions: ArmConditionsV3 = {
-      device: request.device ?? "desktop",
-      gpcEnabled: request.gpcEnabled ?? false,
-      shieldsMode: request.shieldsMode ?? "off",
-      consentMode: request.consentMode ?? "observe",
-      scrollCheck: request.scrollCheck ?? true,
-      activeInputProbe: request.activeInputProbe ?? true,
-      policyCheck: request.policyCheck ?? true
-    };
-
-    const leadLabel =
-      leadConditions.consentMode === "accept-all"
-        ? "Consent: Accept All"
-        : leadConditions.consentMode === "reject-all"
-          ? "Consent: Reject All"
-          : "Baseline visit";
-    const armSpecs: { armId: string; label: string; axis?: ComparisonAxisV3; conditions: ArmConditionsV3 }[] = [
-      { armId: "baseline", label: leadLabel, conditions: leadConditions }
-    ];
-
-    for (const axis of distinctV3ComparisonAxes(request.comparisons, leadConditions)) {
-      if (axis === "shields-standard") {
-        armSpecs.push({
-          armId: "shields-standard",
-          label: "Brave Shields (Standard)",
-          axis,
-          conditions: { ...leadConditions, shieldsMode: "standard", policyCheck: false }
-        });
-      } else if (axis === "shields-aggressive") {
-        armSpecs.push({
-          armId: "shields-aggressive",
-          label: "Brave Shields (Aggressive)",
-          axis,
-          conditions: { ...leadConditions, shieldsMode: "aggressive", policyCheck: false }
-        });
-      } else if (axis === "gpc") {
-        armSpecs.push({
-          armId: "gpc-enabled",
-          label: "Global Privacy Control (Sec-GPC: 1)",
-          axis,
-          conditions: { ...leadConditions, gpcEnabled: true, policyCheck: false }
-        });
-      } else if (axis === "consent-accept") {
-        armSpecs.push({
-          armId: "consent-accept",
-          label: "Consent: Accept All",
-          axis,
-          conditions: { ...leadConditions, consentMode: "accept-all", policyCheck: false }
-        });
-      } else if (axis === "consent-reject") {
-        armSpecs.push({
-          armId: "consent-reject",
-          label: "Consent: Reject All",
-          axis,
-          conditions: { ...leadConditions, consentMode: "reject-all", policyCheck: false }
-        });
-      }
-    }
+    const armSpecs = planVisitArmsV3(request);
 
     // Run arms in bounded concurrency batches with Promise.allSettled so sibling
     // contexts always finish teardown cleanly before the proxy closes.
@@ -519,21 +438,7 @@ export async function scanSiteV3(request: ScanRequestV3, deps: ScanSiteV3Deps = 
     const [leadResult, ...comparisonResults] = armResults;
     const allSentinels = armResults.flatMap((r) => r.sentinelsUsed);
 
-    const resolveSafeCanonicalDomain = (finalUrlCandidate: string, fallbackTarget: string): string => {
-      for (const candidate of [finalUrlCandidate, fallbackTarget]) {
-        try {
-          const u = new URL(candidate);
-          if ((u.protocol === "http:" || u.protocol === "https:") && u.hostname.includes(".")) {
-            const key = partyKey(u.hostname).toLowerCase();
-            if (/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])$/i.test(key) && key.includes(".")) {
-              return key;
-            }
-          }
-        } catch {}
-      }
-      return new URL(fallbackTarget).hostname.toLowerCase();
-    };
-    const canonicalDomain = resolveSafeCanonicalDomain(leadResult.arm.finalUrl, targetUrl);
+    const canonicalDomain = canonicalVisitDomainV3(leadResult.arm.finalUrl, targetUrl);
     const comparisons = comparisonResults
       .map((res, idx) =>
         canCompareArmsV3(leadResult.arm, res.arm, armSpecs[idx + 1].axis ?? "custom")

@@ -30,6 +30,7 @@ test("malformed or interactive hosted plans stop before slots, setup, storage an
   const inputs = [
     ...["gpcEnabled", "activeInputProbe", "scrollCheck", "policyCheck"].flatMap(key =>
       ["false", 0, 1, null, [], {}].map(v => ({ [key]: v }))),
+    { requestId: null }, { requestId: "" }, { requestId: "x".repeat(32) },
     { comparisons: "gpc" }, { comparisons: ["gpc", "unknown"] }, { comparisons: ["consent-reject"] },
     { consentMode: "accept-all" }, { compareConsent: true }, { compareGpc: true }, { comparisons: ["consent-accept"] },
     { device: "other" }, { visibility: null }, { region: "elsewhere" }, { policyChek: false }, { shieldsMode: 1 }

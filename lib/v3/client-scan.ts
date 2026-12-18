@@ -18,12 +18,12 @@ import { ScanRequestError } from "../scan-client-orchestration";
 import { NO_USABLE_SCANNER_ANSWER, reachScanner, unreadableScannerAnswer } from "../scan-job-polling";
 import { buildV3ScanBody, buildV3ScanHeaders } from "./client-urls";
 import type { RunMode } from "../run-mode-copy";
-import type { ComparisonAxisV3, ConsentModeV3, ScanDeviceV3, ScanRegionIdV3, ScanReportV3 } from "./schema";
+import type { ComparisonAxisV3, ScanDeviceV3, ScanRegionIdV3, ScanReportV3 } from "./schema";
 
 export type V3LiveScanResult = {
   report: ScanReportV3;
   reportId: string;
-  expiresAt?: string;
+  expiresAt: string;
   sharePath: string;
   apiPath: string;
   pdfPath: string;
@@ -36,11 +36,15 @@ export type V3RuntimeScanForm = {
   compareGpc: boolean;
   compareShields: boolean;
   shieldsStrength: "standard" | "aggressive";
-  compareConsent: boolean;
+  compareConsent?: boolean;
+  activeInputProbe?: boolean;
   accessKey: string;
 };
 
 export type V3RuntimeScanFetcher = (input: string, init: RequestInit) => Promise<Response>;
+
+export const STOPPED_WAITING_V3 =
+  "Stopped waiting. The visit may have run and a report may have been saved. Starting again makes a new visit.";
 
 const SINGLE_V3_SCAN_DEADLINE_MS = 180_000;
 const COMPARISON_V3_SCAN_DEADLINE_MS = 300_000;
@@ -50,14 +54,14 @@ type ScanModeOptions = {
   form: V3RuntimeScanForm;
   gpcComparisonEnabled: boolean;
   shieldsComparisonEnabled: boolean;
-  consentComparisonEnabled: boolean;
+  consentComparisonEnabled?: boolean;
 };
 
 /** Use the same effective mode for the submitted body and its progress text. */
 export function submittedRunMode(input: ScanModeOptions): RunMode {
   if (input.gpcComparisonEnabled && input.form.compareGpc) return "gpc";
   if (input.shieldsComparisonEnabled && input.form.compareShields) return "shields";
-  if (input.consentComparisonEnabled && input.form.compareConsent) return "consent";
+  if (input.form.compareConsent) throw new Error("Hosted scans observe consent controls only.");
   return "single";
 }
 
@@ -65,12 +69,11 @@ export function buildV3ScanRequestPayload(input: ScanModeOptions & {
   targetUrl: string;
   turnstileRequired: boolean;
   turnstileToken: string;
-}): Record<string, unknown> {
+}) {
   const mode = submittedRunMode(input);
 
   const comparisons: ComparisonAxisV3[] = [];
   let gpcEnabled = input.form.gpcEnabled;
-  let consentMode: ConsentModeV3 = "observe";
 
   if (mode === "gpc") {
     // Baseline runs without GPC so the comparison arm isolates Sec-GPC: 1.
@@ -78,10 +81,6 @@ export function buildV3ScanRequestPayload(input: ScanModeOptions & {
     comparisons.push("gpc");
   } else if (mode === "shields") {
     comparisons.push(input.form.shieldsStrength === "aggressive" ? "shields-aggressive" : "shields-standard");
-  } else if (mode === "consent") {
-    // Two-arm Accept All vs Reject All comparison.
-    consentMode = "accept-all";
-    comparisons.push("consent-reject");
   }
 
   return buildV3ScanBody({
@@ -89,41 +88,50 @@ export function buildV3ScanRequestPayload(input: ScanModeOptions & {
     device: input.form.device,
     region: input.form.region,
     gpcEnabled,
-    consentMode,
+    consentMode: "observe",
+    activeInputProbe: input.form.activeInputProbe,
     comparisons,
     turnstileToken: input.turnstileRequired ? input.turnstileToken : undefined
   });
 }
 
-export async function submitV3RuntimeScan(options: {
-  targetUrl: string;
-  form: V3RuntimeScanForm;
-  gpcComparisonEnabled: boolean;
-  shieldsComparisonEnabled: boolean;
-  consentComparisonEnabled: boolean;
-  scannerRequiresAccessKey: boolean;
-  turnstileRequired: boolean;
-  turnstileToken: string;
+type SubmissionOptions = {
   signal?: AbortSignal;
   resolveApiUrl: (path: string) => string;
   fetcher?: V3RuntimeScanFetcher;
   responseConnectTimeoutMs?: number;
   responseOperationTimeoutMs?: number;
-}): Promise<V3LiveScanResult> {
-  const fetcher = options.fetcher ?? ((input, init) => fetch(input, init));
-  const body = buildV3ScanRequestPayload(options);
-  const comparisons = Array.isArray(body.comparisons) ? body.comparisons : [];
-  const connectTimeoutMs =
-    options.responseConnectTimeoutMs ??
-    (comparisons.length > 0 ? COMPARISON_V3_SCAN_DEADLINE_MS : SINGLE_V3_SCAN_DEADLINE_MS);
-  const operationTimeoutMs =
-    options.responseOperationTimeoutMs ?? connectTimeoutMs + CLIENT_FETCH_OPERATION_TIMEOUT_MS;
+};
 
-  const headers = buildV3ScanHeaders({
-    turnstileToken: options.turnstileRequired ? options.turnstileToken : undefined,
+export function submitV3RuntimeScan(options: ScanModeOptions & SubmissionOptions & {
+  targetUrl: string;
+  scannerRequiresAccessKey: boolean;
+  turnstileRequired: boolean;
+  turnstileToken: string;
+}): Promise<V3LiveScanResult> {
+  return submitV3Visit({
+    ...options,
+    body: buildV3ScanRequestPayload(options),
     accessToken: options.scannerRequiresAccessKey ? options.form.accessKey : undefined
   });
+}
 
+/** Both forms share submission, interruption, byte limits and receipt checks.
+ * Never send this random correlation id to the target or put it in the report. */
+export async function submitV3Visit(options: SubmissionOptions & {
+  body: ReturnType<typeof buildV3ScanBody>;
+  accessToken?: string;
+}): Promise<V3LiveScanResult> {
+  const fetcher = options.fetcher ?? ((input, init) => fetch(input, init));
+  const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
+  const body = { ...options.body, requestId };
+  const connectTimeoutMs =
+    options.responseConnectTimeoutMs ??
+    (body.comparisons.length > 0 ? COMPARISON_V3_SCAN_DEADLINE_MS : SINGLE_V3_SCAN_DEADLINE_MS);
+  const operationTimeoutMs =
+    options.responseOperationTimeoutMs ?? connectTimeoutMs + CLIENT_FETCH_OPERATION_TIMEOUT_MS;
+  const headers = buildV3ScanHeaders({ turnstileToken: body.turnstileToken, accessToken: options.accessToken });
+  const started = Date.now();
   let status = 0;
   let payload: unknown = null;
   try {
@@ -169,28 +177,8 @@ export async function submitV3RuntimeScan(options: {
     throw new Error("The scanner returned an unexpected v3 scan response.");
   }
 
-  const { validateReportEvidenceV3 } = await import("./summary-evidence");
-  const report = payload.report as ScanReportV3;
-  const issues = validateReportEvidenceV3(report);
-  if (issues.length > 0) {
-    throw new Error(`The scan report failed validation. ${issues[0]}`);
-  }
-
-  const reportId = typeof payload.reportId === "string" && payload.reportId ? payload.reportId : report.reportId;
-  const sharePath =
-    typeof payload.sharePath === "string" && payload.sharePath.startsWith("/")
-      ? payload.sharePath
-      : `/v3/reports/${reportId}`;
-  const apiPath =
-    typeof payload.apiPath === "string" && payload.apiPath.startsWith("/")
-      ? payload.apiPath
-      : `/api/v3/reports/${reportId}`;
-  const pdfPath =
-    typeof payload.pdfPath === "string" && payload.pdfPath.startsWith("/")
-      ? payload.pdfPath
-      : `/api/v3/reports/${reportId}/pdf`;
-
-  const expiresAt = typeof payload.expiresAt === "string" && Number.isFinite(Date.parse(payload.expiresAt))
-    ? payload.expiresAt : undefined;
-  return { report, reportId, sharePath, apiPath, pdfPath, expiresAt };
+  const received = Date.now();
+  const { validateLiveResponseV3 } = await import("./validate-live-response");
+  options.signal?.throwIfAborted();
+  return validateLiveResponseV3(payload, body, started, received);
 }

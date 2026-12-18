@@ -35,7 +35,9 @@ type Options = {
   origin: string;
   url: string;
   expectedBuildCommit: string;
-  mode: "single" | "gpc" | "shields" | "consent";
+  mode: "single" | "gpc" | "shields";
+  /** Controlled input fixtures can explicitly exercise this separate protocol. */
+  activeInputProbe?: boolean;
   device: ScanDeviceV3;
   fetchImpl?: typeof fetch;
 };
@@ -105,7 +107,9 @@ function checkArm(arm: ScanArmV3, canonicalDomain: string, elapsed: number, fail
         const networkLoss = ["network", "beacons", "cname", "keystrokes"].includes(name) && probes.network.reason === reason;
         if (status !== "partial" || (!typingLoss && !networkLoss)) fail(`${name} unsupported request cap`);
       }
-      if (reason === "probe-disabled" && (name !== "policy" || arm.conditions.policyCheck)) fail(`${name} unexpectedly disabled`);
+      const disabled = (name === "policy" && !arm.conditions.policyCheck) ||
+        (name === "keystrokes" && !arm.conditions.activeInputProbe);
+      if (reason === "probe-disabled" && !disabled) fail(`${name} unexpectedly disabled`);
       if (status !== "skipped") censored.add(name);
     }
     if (omittedCount !== undefined && (!Number.isSafeInteger(omittedCount) || omittedCount < 0)) {
@@ -117,6 +121,9 @@ function checkArm(arm: ScanArmV3, canonicalDomain: string, elapsed: number, fail
       if (probes[name].status === "complete") fail(`${name} claims complete coverage despite network loss`);
     }
   }
+  if (!arm.conditions.activeInputProbe && arm.loadOutcome === "ok" &&
+      (probes.keystrokes.status !== "skipped" || probes.keystrokes.reason !== "probe-disabled" ||
+        arm.keystrokes.fieldsTyped || arm.keystrokes.leaks.length)) fail("typing was not disabled");
   if (probes.keystrokes.status === "complete" && arm.keystrokes.fieldsTyped === 0) fail("typing test never exercised");
   if (probes.policy.status === "complete" && (!arm.policy || arm.policy.truncated || !arm.conditions.policyCheck)) {
     fail("policy incorrectly marked complete");
@@ -150,19 +157,18 @@ function checkReport(report: ScanReportV3, options: Options, started: number) {
   if (report.targetUrl !== redactUrlV3(options.url) || report.finalUrl !== leadArm.finalUrl) failures.push("URL mismatch");
   if (canonicalDomain !== expectedCanonicalDomain(leadArm.finalUrl, options.url)) failures.push("canonical domain mismatch");
   const expected: ArmConditionsV3 = {
-    device, gpcEnabled: false, shieldsMode: "off", consentMode: mode === "consent" ? "accept-all" : "observe",
-    scrollCheck: true, activeInputProbe: true, policyCheck: true
+    device, gpcEnabled: false, shieldsMode: "off", consentMode: "observe",
+    scrollCheck: true, activeInputProbe: options.activeInputProbe === true, policyCheck: true
   };
   if (leadArm.armId !== "baseline" || !isDeepStrictEqual(leadArm.conditions, expected)) failures.push("wrong baseline");
   const variant = comparisonArms[0];
   const deltas = [];
   if (comparisonArms.length !== (mode === "single" ? 0 : 1)) failures.push("wrong number of comparison arms");
   if (variant && mode !== "single") {
-    const axis = mode === "shields" ? "shields-standard" : mode === "consent" ? "consent-reject" : "gpc";
+    const axis = mode === "shields" ? "shields-standard" : "gpc";
     const conditions: ArmConditionsV3 = {
       ...expected, policyCheck: false, gpcEnabled: mode === "gpc",
-      shieldsMode: mode === "shields" ? "standard" : "off",
-      consentMode: mode === "consent" ? "reject-all" : "observe"
+      shieldsMode: mode === "shields" ? "standard" : "off"
     };
     if (variant.armId !== (mode === "gpc" ? "gpc-enabled" : axis) || !isDeepStrictEqual(variant.conditions, conditions)) {
       failures.push("wrong comparison conditions");
@@ -203,9 +209,9 @@ export async function scanFidelityV3(options: Options) {
       form: {
         device, region: "auto", gpcEnabled: false, accessKey: "",
         compareGpc: mode === "gpc", compareShields: mode === "shields", shieldsStrength: "standard",
-        compareConsent: mode === "consent"
+        activeInputProbe: options.activeInputProbe === true
       },
-      gpcComparisonEnabled: true, shieldsComparisonEnabled: true, consentComparisonEnabled: true,
+      gpcComparisonEnabled: true, shieldsComparisonEnabled: true,
       scannerRequiresAccessKey: false, turnstileRequired: false, turnstileToken: "",
       resolveApiUrl: (path) => origin + path,
       fetcher: fetchImpl
@@ -217,8 +223,7 @@ export async function scanFidelityV3(options: Options) {
     throw error;
   }
   const { report, reportId } = result;
-  // The client supplies defaults for omitted links. Check its effective
-  // destinations and construct all readbacks from the validated ID here.
+  // Independently derive the readback destinations from the validated ID.
   const apiPath = `/api/v3/reports/${reportId}`;
   const sharePath = `/v3/reports/${reportId}`;
   if (!V3_REPORT_ID_RE.test(reportId) || reportId !== report.reportId || result.apiPath !== apiPath ||

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { fixtureReceiptV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { verifyReportV3Json } from "./v3/cli/formatters";
 import { submitV3RuntimeScan } from "./v3/client-scan";
 import { serializeV3ReportForDownload, toPublicScanReportV3 } from "./v3/public-report";
@@ -14,13 +14,15 @@ function browserRead(report: ScanReportV3) {
   return submitV3RuntimeScan({
     targetUrl: report.targetUrl,
     form: {
-      device: "desktop", region: "auto", gpcEnabled: false, compareGpc: false,
+      device: "desktop", region: "auto", gpcEnabled: false, compareGpc: false, activeInputProbe: true,
       compareShields: false, shieldsStrength: "standard", compareConsent: false, accessKey: ""
     },
     gpcComparisonEnabled: false, shieldsComparisonEnabled: false, consentComparisonEnabled: false,
     scannerRequiresAccessKey: false, turnstileRequired: false, turnstileToken: "",
     resolveApiUrl: path => "https://scan.example" + path,
-    fetcher: async () => Response.json({ ok: true, report })
+    fetcher: async (_, init) => Response.json(fixtureReceiptV3(
+      { ...report, scannedAt: new Date().toISOString() }, JSON.parse(String(init.body)).requestId
+    ))
   });
 }
 

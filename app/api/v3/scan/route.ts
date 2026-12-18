@@ -9,6 +9,7 @@ import {
   clientKeyFromRequest,
   MAX_BODY_BYTES
 } from "@/lib/scan-limits";
+import { liveReportDigestV3, liveReportPathsV3 } from "@/lib/v3/live-response";
 import { parseHostedScanPlan } from "@/lib/v3/hosted-scan-plan";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import { redactScanReportV3 } from "@/lib/v3/redaction";
@@ -101,7 +102,8 @@ async function handleScanV3(request: Request): Promise<Response> {
     const report = redactScanReportV3(toPublicScanReportV3(identifiedReport));
 
     stage = "persist";
-    const expiresAt = policy ? new Date(Date.now() + policy.maxAgeDays * 86_400_000).toISOString() : null;
+    const issued = Date.now();
+    const expiresAt = policy ? new Date(issued + policy.maxAgeDays * 86_400_000).toISOString() : null;
     await persistFreshReportV3(ctx, report, { visibility, expiresAt, maxCount: policy?.maxCount });
     void maybePruneExpiredV3Reports(ctx);
 
@@ -109,14 +111,16 @@ async function handleScanV3(request: Request): Promise<Response> {
       {
         ok: true,
         backend,
+        requestId: plan.raw.requestId,
         reportId: report.reportId,
+        reportDigest: liveReportDigestV3(report),
+        visibility,
+        issuedAt: new Date(issued).toISOString(),
         expiresAt,
-        sharePath: `/v3/reports/${report.reportId}`,
-        apiPath: `/api/v3/reports/${report.reportId}`,
-        pdfPath: `/api/v3/reports/${report.reportId}/pdf`,
+        ...liveReportPathsV3(report.reportId),
         report
       },
-      { headers: { "x-content-type-options": "nosniff" } }
+      { headers: { "x-content-type-options": "nosniff", "cache-control": "private, no-store" } }
     );
   } catch (error) {
     if (stage !== "persist" && request.signal.aborted) {

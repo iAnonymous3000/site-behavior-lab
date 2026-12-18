@@ -4,7 +4,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { ScanRequestError } from "./scan-client-orchestration";
 import { buildV3ScanRequestPayload, submitV3RuntimeScan, type V3RuntimeScanForm } from "./v3/client-scan";
-import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { fixtureReceiptV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 
 function source(relativePath: string): string {
   return readFileSync(path.join(process.cwd(), relativePath), "utf8");
@@ -24,7 +24,7 @@ function baseForm(overrides: Partial<V3RuntimeScanForm> = {}): V3RuntimeScanForm
   };
 }
 
-test("homepage v3 payload builder maps Single, GPC diff, Blocker, and Consent modes accurately", () => {
+test("homepage v3 payload builder maps Single, GPC and Blocker modes and refuses consent activation", () => {
   const single = buildV3ScanRequestPayload({
     targetUrl: "https://example.com/",
     form: baseForm({ device: "mobile", region: "eu-central", gpcEnabled: true }),
@@ -40,6 +40,7 @@ test("homepage v3 payload builder maps Single, GPC diff, Blocker, and Consent mo
     region: "eu-central",
     gpcEnabled: true,
     consentMode: "observe",
+    activeInputProbe: false,
     comparisons: []
   });
 
@@ -59,6 +60,7 @@ test("homepage v3 payload builder maps Single, GPC diff, Blocker, and Consent mo
     region: "auto",
     gpcEnabled: false,
     consentMode: "observe",
+    activeInputProbe: false,
     comparisons: ["gpc"],
     turnstileToken: "ts-tok"
   });
@@ -74,7 +76,7 @@ test("homepage v3 payload builder maps Single, GPC diff, Blocker, and Consent mo
   });
   assert.deepEqual(shieldsAgg.comparisons, ["shields-aggressive"]);
 
-  const consent = buildV3ScanRequestPayload({
+  assert.throws(() => buildV3ScanRequestPayload({
     targetUrl: "https://example.com/",
     form: baseForm({ compareConsent: true }),
     gpcComparisonEnabled: true,
@@ -82,18 +84,16 @@ test("homepage v3 payload builder maps Single, GPC diff, Blocker, and Consent mo
     consentComparisonEnabled: true,
     turnstileRequired: false,
     turnstileToken: ""
-  });
-  assert.equal(consent.consentMode, "accept-all");
-  assert.deepEqual(consent.comparisons, ["consent-reject"]);
+  }), /observe consent controls only/);
 });
 
 test("submitV3RuntimeScan posts to /api/v3/scan, forwards headers, validates report, and surfaces declared causes", async () => {
-  const report = makeSyntheticReportV3();
+  const report = makeSyntheticReportV3({ scannedAt: new Date().toISOString() });
   let capturedUrl = "";
   let capturedHeaders: Record<string, string> = {};
   const result = await submitV3RuntimeScan({
-    targetUrl: "https://example.com/",
-    form: baseForm({ accessKey: "secret-key" }),
+    targetUrl: report.targetUrl,
+    form: baseForm({ accessKey: "secret-key", gpcEnabled: false, activeInputProbe: true }),
     gpcComparisonEnabled: true,
     shieldsComparisonEnabled: true,
     consentComparisonEnabled: true,
@@ -105,14 +105,7 @@ test("submitV3RuntimeScan posts to /api/v3/scan, forwards headers, validates rep
       capturedUrl = url;
       capturedHeaders = (init.headers ?? {}) as Record<string, string>;
       return new Response(
-        JSON.stringify({
-          ok: true,
-          reportId: report.reportId,
-          sharePath: `/v3/reports/${report.reportId}`,
-          apiPath: `/api/v3/reports/${report.reportId}`,
-          pdfPath: `/api/v3/reports/${report.reportId}/pdf`,
-          report
-        }),
+        JSON.stringify(fixtureReceiptV3(report, JSON.parse(String(init.body)).requestId)),
         { status: 200, headers: { "content-type": "application/json" } }
       );
     }
@@ -155,7 +148,7 @@ test("homepage scan UI exposes polite cancellation and dismissible recovery bann
   const banner = source("app/_components/scan-recovery-banner.tsx");
   const app = source("app/site-behavior-app.tsx");
 
-  assert.match(hook, /function cancelActiveScan\(\): void[\s\S]*operationOwnerRef\.current\.cancelCurrent\(\)[\s\S]*setScanNotice\("Scan cancelled\."\)/);
+  assert.match(hook, /function cancelActiveScan\(\): void[\s\S]*operationOwnerRef\.current\.cancelCurrent\(\)[\s\S]*setScanNotice\(STOPPED_WAITING_V3\)/);
   assert.match(hook, /function dismissBanner\(\): void/);
   assert.match(banner, /Dismiss/);
   assert.match(app, /onDismiss=\{dismissBanner\}/);

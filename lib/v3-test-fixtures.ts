@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { canonicalJsonV3 } from "./v3/canonical-json";
 import { SCANNER_V3_VERSION } from "./v3/scanner";
 import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
 import {
@@ -10,6 +12,18 @@ import {
   type ScanArmV3,
   type ScanReportV3
 } from "./v3/schema";
+
+/** Build the wire contract separately from the production issuer and reader. */
+export function fixtureReceiptV3(report: ScanReportV3, requestId: string, now = Date.now()) {
+  const reportId = report.reportId;
+  const apiPath = "/api/v3/reports/" + reportId;
+  return {
+    ok: true, backend: "cloudflare-default", visibility: "unlisted", requestId,
+    issuedAt: new Date(now).toISOString(), expiresAt: new Date(now + 7 * 86_400_000).toISOString(),
+    reportId, reportDigest: createHash("sha256").update(canonicalJsonV3(report)).digest("hex"),
+    apiPath, sharePath: "/v3/reports/" + reportId, pdfPath: apiPath + "/pdf", report
+  };
+}
 
 export function makeCompleteProbesV3(
   overrides: Partial<Record<ProbeName, ProbeCoverageV3>> = {}

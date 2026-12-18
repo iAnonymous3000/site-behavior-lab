@@ -6,7 +6,7 @@ import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { makeRecordedVisitV3 } from "./v3-test-fixtures";
+import { fixtureReceiptV3, makeRecordedVisitV3 } from "./v3-test-fixtures";
 import {
   evaluateFailOnRulesV3,
   formatDiffMarkdownV3,
@@ -1709,7 +1709,12 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   //    (b) serialized by serializeV3ReportForDownload at exact 33,554,432 bytes (no newline overflow),
   //    (c) written by CLI `sbl scan --save-report` at exact 33,554,432 bytes,
   //    (d) reopened cleanly through the real ReportUploadButton `<input type="file">` picker.
-  const exactReport = toPublicScanReportV3(structuredClone(nearLimit));
+  // The archive case above contains older consent arms. A fresh receipt must
+  // match today's single visit, even exactly at the byte ceiling.
+  const exactReport = toPublicScanReportV3({
+    ...structuredClone(nearLimit), comparisonArms: [], comparisons: [], scannedAt: new Date().toISOString(),
+    provenance: { ...nearLimit.provenance, acquisition: "live-api" }
+  });
   const currentCompactBytes = Buffer.byteLength(JSON.stringify(exactReport), "utf8");
   assert.ok(currentCompactBytes < BROWSER_V3_SCAN_RESPONSE_MAX_BYTES, "seed exact-limit report must start under 32 MiB");
   const paddingNeeded = BROWSER_V3_SCAN_RESPONSE_MAX_BYTES - currentCompactBytes;
@@ -1725,15 +1730,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   assert.deepEqual(validateReportEvidenceV3(exactReport), []);
 
   // (a) Live API response envelope ({ ok, backend, reportId, sharePath, apiPath, pdfPath, report })
-  const liveEnvelope = JSON.stringify({
-    ok: true,
-    backend: "r2",
-    reportId: exactReport.reportId,
-    sharePath: `/v3/reports/${exactReport.reportId}`,
-    apiPath: `/api/v3/reports/${exactReport.reportId}`,
-    pdfPath: `/api/v3/reports/${exactReport.reportId}/pdf`,
-    report: exactReport
-  });
+  const liveEnvelope = JSON.stringify(fixtureReceiptV3(exactReport, "0".repeat(32)));
   const liveEnvelopeBytes = Buffer.byteLength(liveEnvelope, "utf8");
   assert.ok(
     liveEnvelopeBytes > BROWSER_V3_SCAN_RESPONSE_MAX_BYTES && liveEnvelopeBytes <= BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES,
@@ -1742,6 +1739,7 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
   const liveScanRes = await submitV3RuntimeScan({
     targetUrl: "https://large-import.example/",
     form: {
+      activeInputProbe: true,
       device: "desktop",
       region: "auto",
       gpcEnabled: false,
@@ -1758,8 +1756,8 @@ test("F22: browser report import accepts 8-32 MiB v3 reports regardless of key o
     turnstileRequired: false,
     turnstileToken: "",
     resolveApiUrl: (p) => `https://scan.example${p}`,
-    fetcher: async () =>
-      new Response(liveEnvelope, {
+    fetcher: async (_, init) =>
+      new Response(liveEnvelope.replace('"requestId":"' + "0".repeat(32), '"requestId":"' + JSON.parse(String(init.body)).requestId), {
         status: 200,
         headers: { "content-type": "application/json; charset=utf-8" }
       })
