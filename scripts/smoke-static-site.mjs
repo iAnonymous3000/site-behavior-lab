@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1698,7 +1698,7 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
   assertCanonicalAndSocialUrl(reportHtml, reportUrl, "permanent report");
   assertCanonicalAndSocialUrl(profileHtml, profileUrl, "site profile");
   assertTrailingSlashProfileLinks(reportHtml, "permanent report");
-  for (const route of ["directory", "glossary", "methodology", "privacy", "status", "security", "corrections", "catalog"]) {
+  for (const route of ["directory", "glossary", "methodology", "privacy", "status", "security", "corrections", "catalog", "agents"]) {
     const routeUrl = `${publicBase}/${route}/`;
     const routeHtml = await readFile(path.join(outDir, route, "index.html"), "utf8");
     assertCanonicalAndSocialUrl(routeHtml, routeUrl, route);
@@ -1758,7 +1758,7 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
   if (!expectedProfileDate || !profileEntry.includes(`<lastmod>${expectedProfileDate}`)) {
     fail("profile sitemap date is not derived from its latest scan");
   }
-  for (const route of ["status", "security", "corrections", "catalog"]) {
+  for (const route of ["status", "security", "corrections", "catalog", "agents"]) {
     sitemapUrlEntry(sitemapXml, `${publicBase}/${route}/`);
   }
   // The paginated directory routes still resolve, so nothing already linked or
@@ -1820,6 +1820,7 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
   if (!Array.isArray(v3Manifest?.reports) || v3Manifest.reports.length === 0) {
     fail("/v3/manifest.json listed no reports");
   }
+  const summaries = await assertStaticAgentIndex(publicBase, v3Manifest, manifestBytes, publishedRows);
   const newestBySite = new Map();
   for (const entry of v3Manifest.reports) {
     const { response: reportResponse, value: bytes } = await fetchBytesResource(
@@ -1839,6 +1840,7 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
     if (entry.reportId !== report.reportId || entry.canonicalDomain !== report.canonicalDomain || entry.scannedAt !== report.scannedAt) {
       fail(`/v3/${entry.file} identity or scan date disagrees with its manifest entry`);
     }
+    await assertStaticAgentSummary(publicBase, summaries.get(entry.reportId), entry, report);
     const previous = newestBySite.get(report.canonicalDomain);
     if (!previous || Date.parse(previous) < Date.parse(report.scannedAt)) newestBySite.set(report.canonicalDomain, report.scannedAt);
   }
@@ -1848,6 +1850,115 @@ async function assertStaticSeoContract(manifest, firstReport, corrections, baseU
       v3Status.oldestScannedAt !== dates[0] || v3Status.latestScannedAt !== dates.at(-1) ||
       JSON.stringify(v3Status.siteDates) !== JSON.stringify(dates)) {
     fail("the v3 status summary disagrees with the served manifest or the latest report for each site");
+  }
+  pass(`agent discovery, source hashes and coverage checked for all ${summaries.size} published v3 baselines`);
+}
+
+async function assertStaticAgentIndex(publicBase, manifest, manifestBytes, publishedRows) {
+  const directory = path.join(outDir, "v3", "summaries");
+  const [source, indexText, guide, methodology, discovery] = await Promise.all([
+    readFile(path.join(rootDir, "public", "v3", "manifest.json")),
+    readFile(path.join(directory, "index.json"), "utf8"),
+    readFile(path.join(outDir, "agents", "index.html"), "utf8"),
+    readFile(path.join(outDir, "agents", "methodology.json"), "utf8"),
+    readFile(path.join(outDir, "llms.txt"), "utf8")
+  ]);
+  const index = JSON.parse(indexText);
+  if (!source.equals(manifestBytes) || index.schemaVersion !== 1 || index.scope !== "published-v3-baselines" ||
+      index.manifestUrl !== `${publicBase}/v3/manifest.json` ||
+      index.manifestSha256 !== createHash("sha256").update(source).digest("hex") ||
+      index.methodologyUrl !== `${publicBase}/agents/methodology.json` || JSON.parse(methodology).schemaVersion !== 1 ||
+      !Array.isArray(index.reports) || index.reports.length !== manifest.reports.length) {
+    fail("agent index is stale or disagrees with the published v3 manifest or methodology");
+  }
+  const guideUrl = `${publicBase}/agents/`;
+  const links = new Set([...guide.matchAll(/<a\b[^>]*\shref="([^"]+)"/g)].map(m => new URL(m[1], guideUrl).href));
+  for (const url of [guideUrl, index.methodologyUrl, `${publicBase}/v3/summaries/index.json`]) {
+    if (!discovery.includes(`(${url})`) || (url !== guideUrl && !links.has(url))) {
+      fail(`agent discovery omits ${url}`);
+    }
+  }
+  if (!links.has(`${publicBase}/llms.txt`) ||
+      !index.reports.some(row => links.has(row.markdownUrl) && links.has(row.sourceUrl))) {
+    fail("agent guide omits llms.txt or a matching published summary and source pair");
+  }
+  const rows = new Map(index.reports.map(row => [row.reportId, row]));
+  // The snapshot contains only the latest visit per site and can be capped.
+  if (publishedRows.some(row => row.visibility !== "corpus" || !rows.has(row.reportId))) {
+    fail("published snapshot must be a subset of the agent index");
+  }
+  const expected = new Set(["index.json"]);
+  for (const { reportId, file } of manifest.reports) {
+    if (!/^\d{8}-[0-9a-f]{16,64}$/.test(reportId) || file !== `reports/${reportId}.json` ||
+        !rows.has(reportId) || expected.has(reportId)) {
+      fail(`agent index must list each published corpus report exactly once (${reportId})`);
+    }
+    expected.add(reportId);
+    expected.add(path.join(reportId, "report.md"));
+  }
+  // An unlinked draft left in the export is still publicly downloadable.
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    const relative = path.relative(directory, path.join(entry.parentPath, entry.name));
+    if (!expected.delete(relative) || entry.isSymbolicLink()) fail(`unexpected agent summary path: ${relative}`);
+  }
+  if (expected.size) fail(`missing agent summary path: ${[...expected][0]}`);
+  for (const entry of await readdir(path.join(outDir, "v3", "reports"), { withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".json") || !rows.has(entry.name.slice(0, -5))) {
+      fail(`unexpected published source path: ${entry.name}`);
+    }
+  }
+  return rows;
+}
+
+async function assertStaticAgentSummary(publicBase, row, entry, report) {
+  const { reportId, canonicalDomain, scannedAt, reportDigest, sha256 } = entry;
+  const { scannerVersion } = report.provenance;
+  const sourceUrl = `${publicBase}/v3/${entry.file}`;
+  const markdown = await readFile(path.join(outDir, "v3", "summaries", reportId, "report.md"));
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(markdown);
+  if (row.canonicalDomain !== canonicalDomain || row.scannedAt !== scannedAt || row.scannerVersion !== scannerVersion ||
+      row.sourceUrl !== sourceUrl || row.sourceSha256 !== sha256 || row.reportDigest !== reportDigest ||
+      row.markdownUrl !== `${publicBase}/v3/summaries/${reportId}/report.md` ||
+      row.markdownSha256 !== createHash("sha256").update(markdown).digest("hex") ||
+      ![reportId, canonicalDomain, scannedAt, scannerVersion, sourceUrl, sha256, reportDigest].every(value => text.includes(value))) {
+    fail(`agent summary identity or bytes disagree with the published source for ${reportId}`);
+  }
+  const arm = report.leadArm;
+  if (JSON.stringify(row.comparisonAxes) !== JSON.stringify(report.comparisons.map(delta => delta.axis))) {
+    fail(`agent summary names unsupported or missing comparisons for ${reportId}`);
+  }
+  const scroll = arm.phases.filter(phase => phase.name === "scroll-interaction");
+  const incomplete = arm.loadOutcome !== "ok" || ["document-changed", "document-unverified"].includes(arm.gpcPageReadbackReason) ||
+    (arm.conditions.scrollCheck && (scroll.length !== 1 || scroll[0].status !== "completed" || scroll[0].reason));
+  for (const name of ["network", "keystrokes", "beacons", "consent", "fingerprinting", "cname", "policy"]) {
+    const coverage = row.coverage?.[name];
+    const probe = arm.probes[name];
+    const needsNetwork = ["keystrokes", "beacons", "cname", "policy"].includes(name);
+    if (coverage?.status !== probe.status || !Array.isArray(coverage.gaps) || coverage.eligible !== (coverage.gaps.length === 0) ||
+        (coverage.eligible && (incomplete || probe.status !== "complete" || probe.reason || probe.omittedCount ||
+          (needsNetwork && !row.coverage.network.eligible)))) {
+      fail(`agent summary misstates ${name} coverage for ${reportId}`);
+    }
+  }
+  const fields = arm.keystrokes.fieldsTyped;
+  const transmissions = arm.keystrokes.leaks.length;
+  const eligible = row.coverage.keystrokes.eligible;
+  if ((eligible && !fields) || row.typing?.fieldsTyped !== fields ||
+      row.typing.observedTransmissions !== (transmissions || (eligible ? 0 : null)) ||
+      text.includes("observed no qualifying transmission") !== (eligible && !transmissions) ||
+      text.includes("cannot rule out a transmission") !== (!eligible && !transmissions)) {
+    fail(`agent summary misstates typing evidence for ${reportId}`);
+  }
+  const probe = arm.probes.network;
+  const measured = ["ok", "timeout"].includes(arm.loadOutcome) && ["complete", "partial"].includes(probe.status);
+  const partial = Boolean(arm.loadOutcome === "timeout" || probe.status === "partial" || probe.reason || probe.omittedCount);
+  const prefix = partial ? "at least " : "";
+  if (measured ? (
+    row.network?.recordedRequests !== arm.summary.totalRequests || row.network.thirdPartyDomains !== arm.summary.thirdPartyDomains ||
+    row.network.partial !== partial || !text.includes(`HTTP request total · ${prefix}${arm.summary.totalRequests}.`) ||
+    !text.includes(`Third-party domains · ${prefix}${arm.summary.thirdPartyDomains}.`)
+  ) : row.network !== null || !text.includes("Network counts are unavailable.")) {
+    fail(`agent summary misstates network counts or their limits for ${reportId}`);
   }
 }
 
@@ -3747,6 +3858,7 @@ function contentType(filePath) {
   if (extension === ".json") return "application/json; charset=utf-8";
   if (extension === ".svg") return "image/svg+xml";
   if (extension === ".txt") return "text/plain; charset=utf-8";
+  if (extension === ".md") return "text/markdown; charset=utf-8";
   return "application/octet-stream";
 }
 

@@ -9,6 +9,9 @@ API, and a release tag never declares one.
 
 ### Added
 
+- The [agent guide](https://sitebehavior.org/agents/) links to a versioned
+  index, Markdown summaries and machine-readable measurement rules for the
+  published v3 reports. Each published report links to its summary and source JSON.
 - An [offline consent rehearsal](research/v3-fieldwork/PILOT.md#rehearse-the-consent-tally-offline)
   checks how twelve synthetic cases are scored when observations or labels are uncertain.
 - [Validation and reliability](https://sitebehavior.org/methodology/#validation)

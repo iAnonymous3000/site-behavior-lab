@@ -100,6 +100,7 @@ function visitFindings(arm: ScanArmV3, highlights: readonly ReportHighlightV3[])
 export function ReportViewV3({
   report: rawReport,
   expiresAt,
+  publishedFiles,
   embedded = false,
   localOnly = false,
   originalFile = null,
@@ -110,6 +111,7 @@ export function ReportViewV3({
 }: {
   report: ScanReportV3;
   expiresAt?: string | null;
+  publishedFiles?: { markdown: string; json: string } | null;
   embedded?: boolean;
   localOnly?: boolean;
   originalFile?: File | null;
@@ -404,6 +406,12 @@ export function ReportViewV3({
             <div className={reportStyles.jumps}>
               {allArms.length > 1 && <a className={styles.link} href="#v3-visits">Compare visits</a>}
               <a className={styles.link} href={`#v3-tab-${activeTab}`}>Explore the evidence</a>
+              {publishedFiles && (
+                <>
+                  <a className={styles.link} href={publishedFiles.markdown} type="text/markdown">Markdown summary</a>
+                  <a className={styles.link} href={publishedFiles.json} type="application/json">Source JSON</a>
+                </>
+              )}
             </div>
             <p className={styles.subtitle}>
               <span className={styles.mono}>{redactUrlV3(activeArm.finalUrl)}</span> · Scanned{" "}

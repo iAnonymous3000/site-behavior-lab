@@ -329,6 +329,20 @@ and the process for refreshing reports and Brave lists.
 See the [dated provider review](docs/provider-review.md) for rate limits,
 log handling and deletion rules.
 
+## Published evidence for agents
+
+The [agent guide](https://sitebehavior.org/agents/) shows how to check a claim
+about typing or Global Privacy Control against a published visit. Reading these
+files starts no scans and uses no scan quota. The collection excludes unlisted reports.
+
+Start with the [versioned JSON index](https://sitebehavior.org/v3/summaries/index.json).
+Each entry links to a Markdown summary and the redacted source JSON. Verify the
+downloaded bytes against `markdownSha256` or `sourceSha256`, then cite the report
+ID, time, scanner version and relevant JSON paths. The
+[measurement rules](https://sitebehavior.org/agents/methodology.json) explain the
+coverage requirements. An unknown typing count is `null`. Only an eligible test
+can report zero observed transmissions.
+
 ## API
 
 Send JSON to `POST /api/v3/scan` on your own scanner. This example uses a

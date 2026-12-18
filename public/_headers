@@ -55,3 +55,13 @@
 # Status facts must revalidate independently of a long-lived page tab.
 /status/snapshot.json
   Cache-Control: no-store
+
+# Pages serves the exported response bodies without Next's route headers.
+/v3/summaries/*/report.md
+  Content-Type: text/markdown; charset=utf-8
+
+/v3/summaries/index.json
+  Cache-Control: no-cache
+
+/llms.txt
+  Content-Type: text/plain; charset=utf-8

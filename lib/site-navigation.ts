@@ -47,6 +47,7 @@ export const SITE_TRUST_LINKS: readonly SiteNavLink[] = [
   { href: "/status/", label: "Status" },
   { href: "/catalog/", label: "Catalog" },
   { href: "/methodology/", label: "Methodology" },
+  { href: "/agents/", label: "For agents" },
   { href: "/privacy/", label: "Privacy" },
   { href: "/security/", label: "Security" },
   { href: "/corrections/", label: "Corrections" }

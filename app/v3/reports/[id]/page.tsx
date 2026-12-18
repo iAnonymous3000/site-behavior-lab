@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cache } from "react";
@@ -5,10 +7,12 @@ import { staticAssetPath } from "@/app/client-runtime";
 import { SiteChrome } from "@/app/_components/site-chrome";
 import { ReportViewV3 } from "@/app/_components/v3/ReportViewV3";
 import styles from "@/app/v3/v3.module.css";
-import { siteBaseUrl, siteUrl } from "@/lib/site-url";
+import { publicLibraryUrl, siteBaseUrl, sitePagesBasePath, siteUrl } from "@/lib/site-url";
+import { readStatusManifestV3 } from "@/lib/status-snapshot";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
+import { storedReportV3Digest } from "@/lib/v3/redaction";
 import { isReportLiveV3 } from "@/lib/v3/report-expiry";
-import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
+import { getV3RuntimeContext, loadServableReportV3, type ServableReportV3 } from "@/lib/v3/runtime/store-context";
 import { armCountDisplayV3 } from "@/lib/v3/count-format";
 import { formatLoadOutcomeV3 } from "@/lib/v3/schema";
 import { V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
@@ -56,12 +60,31 @@ const earlyEvidenceTabs = `(() => {
   }
 })();`;
 
+// A permanent corpus row can outlive its publication or come from a
+// different seed directory. Match the library manifest before projection.
+async function publishedFiles(id: string, { visibility, expiresAt, report }: ServableReportV3) {
+  if (visibility !== "corpus" || expiresAt !== null || report.reportId !== id) return null;
+  try {
+    const bytes = await readFile(path.join(process.cwd(), "public", "v3", "manifest.json"));
+    const entry = readStatusManifestV3(bytes).reports.find(row => row.reportId === id);
+    if (!entry || entry.canonicalDomain !== report.canonicalDomain || entry.scannedAt !== report.scannedAt ||
+        entry.reportDigest !== storedReportV3Digest(report)) return null;
+    const base = publicLibraryUrl(`${sitePagesBasePath()}/v3`);
+    return { markdown: `${base}/summaries/${id}/report.md`, json: `${base}/${entry.file}` };
+  } catch {
+    // The reader has independently verified this report. A missing or
+    // invalid publication manifest only removes the library links.
+    return null;
+  }
+}
+
 const loadCachedReportV3 = cache(async (id: string) => {
   if (!V3_REPORT_ID_RE.test(id)) return null;
   const ctx = await getV3RuntimeContext();
   const servable = await loadServableReportV3(ctx, id);
   if (!servable || !isReportLiveV3(servable.expiresAt, Date.now())) return null;
-  return { report: toPublicScanReportV3(servable.report), expiresAt: servable.expiresAt };
+  const files = await publishedFiles(id, servable);
+  return { report: toPublicScanReportV3(servable.report), expiresAt: servable.expiresAt, files };
 });
 
 // Metadata and page rendering can consume the same projection at different times.
@@ -126,7 +149,7 @@ export default async function V3ReportPage(context: {
             <li aria-current="page">{report.canonicalDomain}</li>
           </ol>
         </nav>
-        <ReportViewV3 report={report} expiresAt={expiresAt} />
+        <ReportViewV3 report={report} expiresAt={expiresAt} publishedFiles={saved.files} />
       </div>
     </SiteChrome>
   );
