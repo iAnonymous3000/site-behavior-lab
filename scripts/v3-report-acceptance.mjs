@@ -251,8 +251,18 @@ export async function assertV3ReportAcceptance(browser, baseUrl) {
     checkMeaning(await pdfText(await print.pdf({ format: "A4" })), id, "browser print");
     const serverPrint = await browser.newPage({ javaScriptEnabled: false, offline: true });
     try {
-      await serverPrint.setContent(load("pdf/browser-rendering-pdf").renderReportV3PrintHtml(reopened));
+      const html = load("pdf/browser-rendering-pdf").renderReportV3PrintHtml(reopened);
+      await serverPrint.setContent(html);
       checkMeaning(await pdfText(await serverPrint.pdf({ format: "A4" })), id, "server PDF template");
+
+      // Leave room for the coverage heading but not the whole section.
+      // A detached digest on a final sheet loses the limits it belongs with.
+      const pressure = ".comparisons { break-before: page; min-height: 240mm; }";
+      await serverPrint.setContent(html.replace("</style>", pressure + "</style>"));
+      const sheets = (await pdfText(await serverPrint.pdf({ format: "A4" }))).split("\n");
+      const finalSheet = sheets.at(-1).replace(/\s/g, "");
+      assert.ok(sheets.length >= 3 && finalSheet.includes("CheckCoverage&MeasurementScope"));
+      assert.ok(finalSheet.includes("CanonicalSHA-256:" + reportV3Digest(projected)));
     } finally {
       await serverPrint.close();
     }

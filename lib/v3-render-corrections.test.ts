@@ -886,7 +886,7 @@ test("PDF cache key includes renderer version so stale pre-fix cached PDFs are n
       renderCalls += 1;
       assertPageNoMatchV3(html, /123 omitted/);
       assertPageMatchV3(html, /the network proxy reached its capture limit/);
-      assert.match(html, /Corporate Groups \(at least \d+ entities \/ at least \d+ parent orgs\)/);
+      assert.match(html, /Corporate Groups \(at least \d+ entit(?:y|ies) \/ at least \d+ parent organizations?\)/);
       assert.ok(html.includes(`Canonical SHA-256: ${reportV3Digest(report)}.`));
       assert.equal(html, renderReportV3PrintHtml(report));
       return new Uint8Array(Buffer.from("%PDF-1.7\nFRESH_PUBLIC_RENDER"));
@@ -3110,16 +3110,16 @@ test("PDF entity totals and per-service request and domain counts reflect networ
     assert.ok(html.includes(`Top Entities &amp; Corporate Groups (${heading})</h2>`), heading);
     assert.ok(html.includes(`<td class="num">${cell}</td><td class="num">${cell}</td></tr>`), cell);
   };
-  check("1 entities / 1 parent orgs", "1");
+  check("1 entity / 1 parent organization", "1");
   arm.probes.network = { status: "partial", reason: "worker-requests-unobserved" };
-  check("at least 1 entities / at least 1 parent orgs", "at least 1");
+  check("at least 1 entity / at least 1 parent organization", "at least 1");
   arm.probes.network = { status: "complete", omittedCount: 2 };
-  check("at least 1 entities / at least 1 parent orgs", "at least 1");
+  check("at least 1 entity / at least 1 parent organization", "at least 1");
   arm.probes.network = { status: "unavailable" };
   check("Unavailable", "Unavailable");
   arm.probes.network = { status: "complete" };
   arm.loadOutcome = "timeout";
-  check("at least 1 entities / at least 1 parent orgs", "at least 1");
+  check("at least 1 entity / at least 1 parent organization", "at least 1");
 });
 
 test("PDF and local print qualify delivery on the affected visit without changing the saved report", () => {
@@ -3237,6 +3237,7 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // v13 distinguishes a failed field readback from an untested form.
   // v14 identifies discovery bounds, exclusions and recipient scope.
   // v15 states that an incomplete test has an unknown transmission count.
+  // v16 keeps coverage limits and the source digest together on paper.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
@@ -3251,7 +3252,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v12: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60",
     v13: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60",
     v14: "f5cce429960851f423ac81d65e802ef202153500467db7891cd54459f579856a",
-    v15: "f5cce429960851f423ac81d65e802ef202153500467db7891cd54459f579856a"
+    v15: "f5cce429960851f423ac81d65e802ef202153500467db7891cd54459f579856a",
+    v16: "23c9c908356764250b8e523fddfb68a1e372597ca039db01456447b07c88fa08"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
@@ -3265,7 +3267,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v12: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
     v13: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
     v14: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
-    v15: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33"
+    v15: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
+    v16: "e37726534063041c04351346de525f4b69f541b8ee0dcc147338bf0b0f5b5df1"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
@@ -3277,20 +3280,23 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v12: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
     v13: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
     v14: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
-    v15: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93"
+    v15: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
+    v16: "095137cb0e30d71654cac6c0881be4ddffa5c7fddfd69dcb1fd9c97d260d698e"
   };
   const PINNED_PARTIAL_NETWORK_PDF_HTML_BY_VERSION: Record<string, string> = {
     v11: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
     v12: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
     v13: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
     v14: "df5fe98179b2f6c5583425bb2ae314c7b222ad85585dd8616c0ecc7289b976a7",
-    v15: "1a7d60fba860afe75816f63672433b29fb218e20c4e5738d505e7baf4ad90e4f"
+    v15: "1a7d60fba860afe75816f63672433b29fb218e20c4e5738d505e7baf4ad90e4f",
+    v16: "45a667801c9b96da5d9f80b6b2274f20c16cc46ec75ea71ef2498f2281956859"
   };
   const PINNED_UNCONFIRMED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v12: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e",
     v13: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e",
     v14: "4d260d68717bfd804f0cb30f12856b64e8109bf62d7047706054fc0690052f4f",
-    v15: "4d260d68717bfd804f0cb30f12856b64e8109bf62d7047706054fc0690052f4f"
+    v15: "4d260d68717bfd804f0cb30f12856b64e8109bf62d7047706054fc0690052f4f",
+    v16: "fca8ea157460ed5e3f727bed6b4ab319cbf51a28867b672757545af2dd6d61fd"
   };
   const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd",
@@ -3300,7 +3306,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v12: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe",
     v13: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe",
     v14: "3199789949d2ab2d6df81cea42d1597638ba2513510d9919c0ae9b1cf4f20828",
-    v15: "3199789949d2ab2d6df81cea42d1597638ba2513510d9919c0ae9b1cf4f20828"
+    v15: "3199789949d2ab2d6df81cea42d1597638ba2513510d9919c0ae9b1cf4f20828",
+    v16: "f821dc8dd9a499ce398f8945abeb0a48f701b7d458fa2c34f4789bd4e2f437ea"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.

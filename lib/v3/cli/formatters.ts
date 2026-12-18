@@ -6,7 +6,7 @@
 import { parseStrictJson } from "../../strict-json";
 import { typingEvidenceV3, typingScopeV3 } from "../typing-evidence";
 import { sha256Hex } from "../../sha256";
-import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3, resolveBeaconCoverageV3 } from "../count-format";
+import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3, formatEntityCountsV3, resolveBeaconCoverageV3 } from "../count-format";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
 import { reportSiteDomainV3, toPublicScanReportV3 } from "../public-report";
@@ -365,7 +365,7 @@ export function formatReportMarkdownV3(
   lines.push("| Metric | Observed |");
   lines.push("| --- | ---: |");
   const domainsCell = network.label ??
-    `**${network.format(s.thirdPartyDomains)}** (${network.format(s.distinctEntities)} entities / ${network.format(s.distinctParentOrgs)} parent orgs)`;
+    `**${network.format(s.thirdPartyDomains)}** (${formatEntityCountsV3(arm)})`;
   const tracking = lists.label ?? `**${lists.format(s.trackingRequests)}**`;
   const requestsCell = network.label ?? `${tracking} / ${network.format(s.totalRequests)}`;
   const cookiesCell = cookies.label ??

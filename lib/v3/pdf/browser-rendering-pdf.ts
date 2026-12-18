@@ -11,7 +11,7 @@ import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../com
 import { toPublicScanReportV3 } from "../public-report";
 import { snapshotRedactedReportV3 } from "../redaction";
 import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
-import { armCountDisplayV3, countProbeStatusV3 } from "../count-format";
+import { armCountDisplayV3, countProbeStatusV3, formatEntityCountsV3 } from "../count-format";
 import { UNCONFIRMED_DELIVERY_NOTE_V3 } from "../summary-evidence";
 import {
   beaconDisplayNamesV3,
@@ -78,8 +78,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
     .join("");
 
   const network = armCountDisplayV3(arm, "network");
-  const entityCounts = network.label ??
-    `${network.format(s.distinctEntities)} entities / ${network.format(s.distinctParentOrgs)} parent orgs`;
+  const entityCounts = formatEntityCountsV3(arm);
   const entityRows = s.topEntities
     .map(
       (e) =>
@@ -161,7 +160,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
 <title>Site Behavior Lab Report: ${esc(report.canonicalDomain)}</title>
 <style>
   @page { size: A4; margin: 16mm; }
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111827; font-size: 11px; line-height: 1.45; margin: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111827; font-size: 11px; line-height: 1.45; margin: 0; overflow-wrap: anywhere; }
   header { border-bottom: 2px solid #111827; padding-bottom: 10px; margin-bottom: 14px; }
   h1 { font-size: 18px; margin: 0 0 4px; }
   .meta { color: #4b5563; font-size: 10px; }
@@ -169,7 +168,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
   .card { border: 1px solid #d1d5db; border-radius: 6px; padding: 8px; }
   .card .val { font-size: 16px; font-weight: 700; }
   .card .lbl { font-size: 9px; color: #6b7280; text-transform: uppercase; }
-  h2 { font-size: 13px; margin: 14px 0 6px; border-bottom: 1px solid #e5e7eb; padding-bottom: 3px; }
+  h2 { break-after: avoid; font-size: 13px; margin: 14px 0 6px; border-bottom: 1px solid #e5e7eb; padding-bottom: 3px; }
   ul.hl-list { list-style: none; padding: 0; margin: 0; }
   li.hl { border-left: 3px solid #6b7280; padding: 6px 8px; margin-bottom: 6px; background: #f9fafb; }
   li.hl-critical { border-left-color: #dc2626; background: #fef2f2; }
@@ -178,8 +177,9 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
   table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 10px; }
   th, td { border-bottom: 1px solid #e5e7eb; padding: 4px 6px; text-align: left; }
   th { background: #f3f4f6; font-weight: 600; }
+  th.endpoint { min-width: 16ch; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-  .comparisons { break-inside: avoid; }
+  tr, li.hl, .comparisons, .coverage { break-inside: avoid; }
   .comparisons li { margin-bottom: 4px; }
   caption { text-align: left; margin-bottom: 4px; }
   footer { margin-top: 16px; padding-top: 8px; border-top: 1px solid #d1d5db; font-size: 9px; color: #6b7280; }
@@ -216,7 +216,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
   ${
     beaconRows
       ? `<h2>Decoded Beacons</h2>
-  <table><thead><tr><th>Request format</th><th>Endpoint Host</th><th>Endpoint Mode</th><th>Events</th><th>Contact-Data Fields</th></tr></thead><tbody>${beaconRows}</tbody></table>`
+  <table><thead><tr><th>Request format</th><th class="endpoint">Endpoint Host</th><th>Endpoint Mode</th><th>Events</th><th>Contact-Data Fields</th></tr></thead><tbody>${beaconRows}</tbody></table>`
       : ""
   }
 
@@ -226,21 +226,23 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
 
   ${renderVisitComparisonsHtmlV3(comparison, esc)}
 
-  <h2>${comparison.rows.length ? "Baseline " : ""}Check Coverage &amp; Measurement Scope</h2>
-  <p>${esc(consentControlsLine)}${arm.consent.mode === "observe" ? "" : ` ${esc(describeConsentEvidenceV3(arm.consent))}`}</p>
-  ${storageNote ? `<p>${esc(storageNote)}</p>` : ""}
-  <p>${esc([keystrokeCoverageLine, typingScopeV3(arm)].filter(Boolean).join(" "))}</p>
-  ${
-    nonCompleteProbes
-      ? `<ul>${nonCompleteProbes}</ul>`
-      : `<p>All ${Object.keys(report.leadArm.probes).length} checks reported complete coverage for this visit.</p>`
-  }
+  <div class="coverage">
+    <h2>${comparison.rows.length ? "Baseline " : ""}Check Coverage &amp; Measurement Scope</h2>
+    <p>${esc(consentControlsLine)}${arm.consent.mode === "observe" ? "" : ` ${esc(describeConsentEvidenceV3(arm.consent))}`}</p>
+    ${storageNote ? `<p>${esc(storageNote)}</p>` : ""}
+    <p>${esc([keystrokeCoverageLine, typingScopeV3(arm)].filter(Boolean).join(" "))}</p>
+    ${
+      nonCompleteProbes
+        ? `<ul>${nonCompleteProbes}</ul>`
+        : `<p>All ${Object.keys(report.leadArm.probes).length} checks reported complete coverage for this visit.</p>`
+    }
 
-  <footer>
-    Site Behavior Lab v3 (${esc(report.provenance.scannerVersion)}, commit ${esc(report.provenance.buildCommit)}).
-    Redacted source report. Canonical SHA-256: ${esc(digest)}.
-    The report omits cookie values, storage values and URL query strings.
-  </footer>
+    <footer>
+      Site Behavior Lab v3 (${esc(report.provenance.scannerVersion)}, commit ${esc(report.provenance.buildCommit)}).
+      Redacted source report. Canonical SHA-256: ${esc(digest)}.
+      The report omits cookie values, storage values and URL query strings.
+    </footer>
+  </div>
 </body>
 </html>`;
 }

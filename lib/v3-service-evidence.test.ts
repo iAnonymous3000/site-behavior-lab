@@ -31,9 +31,9 @@ test("the reader, CLI, PDF and index use one service despite an unsupported coun
   assert.equal(check.digestMatched, true);
   assert.equal(check.ok, false);
   assert.deepEqual(toPublicScanReportV3(report, "display").leadArm.summary, supported);
-  assert.match(formatReportMarkdownV3(report), /1 entities \/ 1 parent orgs/);
+  assert.match(formatReportMarkdownV3(report), /1 entity \/ 1 parent organization/);
   const html = renderReportV3PrintHtml(report);
-  assert.match(html, /1 entities \/ 1 parent orgs/);
+  assert.match(html, /1 entity \/ 1 parent organization/);
   assert.doesNotMatch(html, /Invented Service|500 entities/);
   const blobs: BlobStoreV3 = {
     getJson: async () => raw, putJson: async () => assert.fail("unexpected write"),

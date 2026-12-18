@@ -61,6 +61,15 @@ export function armCountDisplayV3(arm: ScanArmV3, name: keyof ScanArmV3["probes"
     : countDisplay(arm.loadOutcome, status);
 }
 
+/** The PDF and command-line summaries use the same service totals and coverage limit. */
+export function formatEntityCountsV3(arm: ScanArmV3): string {
+  const network = armCountDisplayV3(arm, "network");
+  if (network.label) return network.label;
+  const { distinctEntities, distinctParentOrgs } = arm.summary;
+  return `${network.format(distinctEntities)} ${distinctEntities === 1 ? "entity" : "entities"} / ` +
+    `${network.format(distinctParentOrgs)} parent ${distinctParentOrgs === 1 ? "organization" : "organizations"}`;
+}
+
 /**
  * Format a numeric count for an indexed corpus/history row gated on load outcome
  * and probe coverage so failed visits never read as zero and partial visits read
