@@ -11,10 +11,10 @@ import styles from "@/app/v3/v3.module.css";
 import formStyles from "./ScannerFormV3.module.css";
 import { VisitReview } from "../visit-review";
 import { ClientOperationOwner } from "@/lib/client-operation-ownership";
-import { friendlyScanError } from "@/lib/scan-client-orchestration";
+import { fetchRuntimeScannerHealth, friendlyScanError } from "@/lib/scan-client-orchestration";
 import { STOPPED_WAITING_V3, submitV3Visit, type V3LiveScanResult } from "@/lib/v3/client-scan";
 import { scanShareNotice } from "@/lib/known-site-evidence";
-import { isScanRuntimeHealth, shareReportMaxAgeDays } from "@/lib/scan-runtime-health";
+import { shareReportMaxAgeDays } from "@/lib/scan-runtime-health";
 import {
   buildV3ScanBody,
   parseV3ScannerHealth,
@@ -138,13 +138,11 @@ export function CorpusExplorerV3({
     setTurnstileToken("");
     setTurnstileError(null);
     try {
-      const timeout = AbortSignal.timeout(15_000);
-      const resp = await fetch(resolveV3ApiUrl("/api/health", LIVE_SCAN_API_BASE), {
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+      const { health: data } = await fetchRuntimeScannerHealth({
+        resolveApiUrl: path => resolveV3ApiUrl(path, LIVE_SCAN_API_BASE), signal, timeoutMs: 15_000
       });
-      const data: unknown = resp.ok ? await resp.json() : null;
       if (signal?.aborted) return;
-      if (!isScanRuntimeHealth(data) || !data.ok || typeof data.scansAvailable !== "boolean") {
+      if (!data || typeof data.scansAvailable !== "boolean") {
         setHealthStatus("error");
         return;
       }

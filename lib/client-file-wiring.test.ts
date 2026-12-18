@@ -61,7 +61,6 @@ test("browser modules cannot import the historical server report ceiling", () =>
     "app/reports/[id]/saved-report-client.tsx",
     "app/_components/static-gallery.tsx",
     "app/_components/file-upload-button.tsx",
-    "lib/scan-job-polling.ts",
     "lib/scan-client-orchestration.ts",
     "lib/v3/client-scan.ts"
   ]) {

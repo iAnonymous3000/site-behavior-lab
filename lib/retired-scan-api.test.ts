@@ -122,38 +122,20 @@ test("the text that calls the old job features retired holds only while the code
     .map(([file]) => file);
   assert.deepEqual(sessionWriters, [], "a live file writes sessionStorage again: app/privacy/page.tsx says a live scan writes no recovery record in the tab");
 
-  // Status polling and cancellation, the only other requests that carried the
-  // scanner access key. app/privacy/page.tsx says the key goes only with the
-  // scan request.
-  const orchestration = "lib/scan-client-orchestration.ts";
-  const polling = "lib/scan-job-polling.ts";
-  for (const [sender, file] of [
-    ["submitRuntimeScan", orchestration],
-    ["recoverRuntimeScanAdmission", orchestration],
-    ["recoverRuntimeScanAdmissionThroughCommitWindow", orchestration],
-    ["resumeRuntimeScan", orchestration],
-    ["cancelRuntimeScan", orchestration],
-    ["pollAcceptedScanJob", polling]
-  ] as const) {
-    const definer = readFileSync(path.join(root, file), "utf8");
-    assert.ok(
-      new RegExp(`export (?:async )?function ${sender}\\(`).test(definer),
-      `${file} no longer defines ${sender}; if it was deleted, drop it from this list`
-    );
-    assert.deepEqual(
-      namedOutside(sources, sender, [orchestration, polling]),
-      [],
-      `${sender} has a live caller again: app/privacy/page.tsx says the access key is sent only with the scan request`
-    );
+  // The browser no longer has a second sender or a job-status client. A
+  // retired name must stay absent even as an unreferenced definition.
+  for (const sender of [
+    "submitRuntimeScan", "recoverRuntimeScanAdmission", "recoverRuntimeScanAdmissionThroughCommitWindow",
+    "resumeRuntimeScan", "cancelRuntimeScan", "pollAcceptedScanJob", "scanJobWithCurrentAccessKey"
+  ]) {
+    assert.deepEqual(namedOutside(sources, sender, []), [], `${sender} reintroduced a retired browser operation`);
   }
 
-  // Any request that carries the access key builds its header with one of
-  // these two helpers. Only the scan request uses the v3 one, once per file;
-  // the older one serves only the dead senders above.
+  // Both forms send the access key through one bounded client.
   const keyHeaderFiles = (helper: string) => namedOutside(sources, helper, []).sort();
   assert.deepEqual(
     keyHeaderFiles("buildV3ScanHeaders"),
-    ["app/_components/v3/CorpusExplorerV3.tsx", "lib/v3/client-scan.ts", "lib/v3/client-urls.ts"],
+    ["lib/v3/client-scan.ts", "lib/v3/client-urls.ts"],
     "a new file builds access key headers: app/privacy/page.tsx says the key is sent only with the scan request"
   );
   for (const [file, text] of sources) {
@@ -163,11 +145,11 @@ test("the text that calls the old job features retired holds only while the code
   }
   assert.deepEqual(
     keyHeaderFiles("bearerAuthorization"),
-    [orchestration, polling],
+    [],
     "a new file sends the access key as a bearer header: app/privacy/page.tsx says the key is sent only with the scan request"
   );
-  // A header built by hand. The known writers are the v3 scan helper, the dead
-  // senders above, and two server-side fetchers that send a Cloudflare API
+  // A header built by hand. The known writers are the v3 scan helper
+  // and two server-side fetchers that send a Cloudflare API
   // token, not the scanner access key. The exact helper list above stays
   // because a new file calling the sanctioned helper is the event to review.
   const headerName = "(?:authorization|x-site-behavior-lab-access-token|x-sbl-scan-token)";
@@ -182,8 +164,6 @@ test("the text that calls the old job features retired holds only while the code
   ];
   const knownHeaderWriters = [
     "lib/v3/client-urls.ts",
-    orchestration,
-    polling,
     "lib/v3/pdf/browser-rendering-pdf.ts",
     "lib/v3/storage/report-index.ts"
   ];

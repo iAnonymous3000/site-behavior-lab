@@ -15,7 +15,6 @@ import {
 import { isRecord } from "../guards";
 import { BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES } from "../report-resource-limits";
 import { ScanRequestError } from "../scan-client-orchestration";
-import { NO_USABLE_SCANNER_ANSWER, reachScanner, unreadableScannerAnswer } from "../scan-job-polling";
 import { buildV3ScanBody, buildV3ScanHeaders } from "./client-urls";
 import type { RunMode } from "../run-mode-copy";
 import type { ComparisonAxisV3, ScanDeviceV3, ScanRegionIdV3, ScanReportV3 } from "./schema";
@@ -48,7 +47,12 @@ export const STOPPED_WAITING_V3 =
 
 const SINGLE_V3_SCAN_DEADLINE_MS = 180_000;
 const COMPARISON_V3_SCAN_DEADLINE_MS = 300_000;
-const REQUEST_MAY_HAVE_ARRIVED = `${NO_USABLE_SCANNER_ANSWER} The request may or may not have been received.`;
+const REQUEST_MAY_HAVE_ARRIVED =
+  "No usable answer came back from the scanner, which may mean it could not be reached. The request may or may not have been received.";
+
+function unreadableScannerAnswer(status: number) {
+  return `The scanner answered HTTP ${status} without a readable reason.`;
+}
 
 type ScanModeOptions = {
   form: V3RuntimeScanForm;
@@ -59,9 +63,9 @@ type ScanModeOptions = {
 
 /** Use the same effective mode for the submitted body and its progress text. */
 export function submittedRunMode(input: ScanModeOptions): RunMode {
+  if (input.form.compareConsent) throw new Error("Hosted scans observe consent controls only.");
   if (input.gpcComparisonEnabled && input.form.compareGpc) return "gpc";
   if (input.shieldsComparisonEnabled && input.form.compareShields) return "shields";
-  if (input.form.compareConsent) throw new Error("Hosted scans observe consent controls only.");
   return "single";
 }
 
@@ -152,7 +156,15 @@ export async function submitV3Visit(options: SubmissionOptions & {
         maxBytes: BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES,
         connectTimeoutMs,
         operationTimeoutMs,
-        fetchImpl: reachScanner(fetcher, REQUEST_MAY_HAVE_ARRIVED) as typeof fetch,
+        fetchImpl: (async (input: string, init: RequestInit) => {
+          try {
+            return await fetcher(input, init);
+          } catch (error) {
+            // Fetch cannot distinguish a lost reply from a request never sent.
+            if (error instanceof TypeError) throw new Error(REQUEST_MAY_HAVE_ARRIVED);
+            throw error;
+          }
+        }) as typeof fetch,
         acceptResponse: (response) => {
           status = response.status;
           return true;

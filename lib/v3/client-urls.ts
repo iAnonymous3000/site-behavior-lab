@@ -90,6 +90,9 @@ export function buildV3ScanHeaders(options: {
   }
   const access = options.accessToken?.trim();
   if (access) {
+    if (/[\x00\r\n]|[^\x00-\xff]/.test(access)) {
+      throw new Error("The access key holds a character a request cannot carry, so nothing was sent. Enter the key again.");
+    }
     headers["x-site-behavior-lab-access-token"] = access;
   }
   return headers;
