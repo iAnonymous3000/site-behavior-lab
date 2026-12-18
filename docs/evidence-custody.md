@@ -28,7 +28,7 @@ digests and how to check a file against the attested static build.
 ### Before a share expires
 
 Save the evidence before the UTC deadline shown on the report. The public
-scanner gives you seven days from the time it saves the report.
+scanner serves a link for up to seven days from scan time.
 [Self-hosted scanners](v3-share-retention.md) can use a shorter window.
 Cleanup of stored objects and cached PDFs can take longer. A live share
 does not enter the historical transparency log or carry an individual

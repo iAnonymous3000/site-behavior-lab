@@ -16,7 +16,7 @@ guides for deployment, testing and release credentials.
   separately. R2 can store reports while the index stays in local SQLite.
   Preserve the SQLite volume if the index must survive a replacement.
   The alternative D1 index needs the host credentials below.
-- By default, unlisted v3 reports expire seven days after saving. See the
+- By default, unlisted v3 reports expire within seven days of the scan. See the
   [self-hosted retention guide](v3-share-retention.md) for capacity limits,
   storage requirements and how changes affect existing links. Review
   [provider controls](operations.md#health-checks-and-provider-controls)

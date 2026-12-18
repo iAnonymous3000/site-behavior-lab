@@ -18,7 +18,8 @@ import {
   maybePruneExpiredV3Reports,
   persistFreshReportV3
 } from "@/lib/v3/runtime/store-context";
-import { V3ShareCapacityError } from "@/lib/v3/share-retention";
+import { parseReportExpiryMsV3 } from "@/lib/v3/report-expiry";
+import { latestShareExpiryMsV3, V3ShareCapacityError } from "@/lib/v3/share-retention";
 import { dispatchScanV3 } from "@/lib/v3/runtime/worker-dispatch";
 import { scanSiteV3 } from "@/lib/v3/scanner";
 import { corsPreflight, withScanCors } from "../../cors";
@@ -103,7 +104,11 @@ async function handleScanV3(request: Request): Promise<Response> {
 
     stage = "persist";
     const issued = Date.now();
-    const expiresAt = policy ? new Date(issued + policy.maxAgeDays * 86_400_000).toISOString() : null;
+    const deadline = policy
+      ? latestShareExpiryMsV3(parseReportExpiryMsV3(report.scannedAt), issued, policy.maxAgeDays)
+      : null;
+    if (deadline !== null && !(deadline > issued)) throw new Error("Invalid share deadline");
+    const expiresAt = deadline === null ? null : new Date(deadline).toISOString();
     await persistFreshReportV3(ctx, report, { visibility, expiresAt, maxCount: policy?.maxCount });
     void maybePruneExpiredV3Reports(ctx);
 

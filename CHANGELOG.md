@@ -86,8 +86,10 @@ API, and a release tag never declares one.
 
 - Invalid scan settings and ambiguous JSON are rejected. The web client
   checks the reply against its request, report digest, paths and expiry.
-  Stopping the wait leaves the save outcome uncertain. Only a committed
-  new share can recover without an index.
+  Stopping the wait leaves the save outcome uncertain. New uncapped shares
+  require a confirmed recovery record before returning a link. The link
+  keeps the same deadline if a replacement scanner starts with an empty
+  index.
 - Keyboard navigation reaches the scanner and wide evidence tables.
   First-party-only request logs open with their rows visible. A withheld
   comparison points to its explanation.

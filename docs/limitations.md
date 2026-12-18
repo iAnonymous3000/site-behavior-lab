@@ -186,8 +186,8 @@ distinguishes a failed load from a measurement that did not run.
   Historical reports can show a header-only comparison. Neither check
   establishes the signal in worker scripts,
   delivery on every request or how a server interpreted the signal.
-- **Sharing.** The public scanner expires unlisted v3 links seven days after
-  saving the report and has no share-count cap. [Self-hosted scanners](v3-share-retention.md)
+- **Sharing.** The public scanner expires unlisted v3 links within seven days
+  of the scan and has no share-count cap. [Self-hosted scanners](v3-share-retention.md)
   can shorten the window or refuse new saves at a limit. Check the expiry
   time on the report. Stored copies and cached PDFs can persist longer.
   [Redaction](../lib/v3/redaction.ts) can miss sensitive information in

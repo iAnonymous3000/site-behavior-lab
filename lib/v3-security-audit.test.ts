@@ -1669,6 +1669,7 @@ test("The scan POST returns the same public redacted report it persists for both
   t.after(close);
   const blobStore = createFsBlobStoreV3(dir);
   const report = minimalReport("20261211-11110000222200003333000044440000", "shop.example");
+  report.scannedAt = new Date().toISOString();
   report.finalUrl += "?item=42";
   (report.leadArm.consent.banner as Record<string, unknown>).darkPatternScore = 99;
   for (const backend of ["cloudflare-default", "regional-http-worker"]) {

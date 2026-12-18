@@ -16,7 +16,7 @@ cannot reproduce its digest.
 
 For a live share, save the report JSON from `GET /api/v3/reports/:id`
 before the deadline shown on the report. Public scanner links expire
-seven days after the report is saved. [Self-hosted scanners](v3-share-retention.md)
+within seven days of the scan. [Self-hosted scanners](v3-share-retention.md)
 can set a shorter lifetime. Keep the link and report ID private.
 For a CLI scan, use the file written by `--save-report`.
 

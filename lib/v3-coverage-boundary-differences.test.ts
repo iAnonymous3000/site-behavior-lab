@@ -385,22 +385,28 @@ const METHODOLOGY_FACTS: {
     { statement: /\bat most 220\s+characters\b/, file: "lib/v3/redaction.ts", text: "quote: redactProseString(c.quote, 220, sentinels)", label: "policy quote limit" },
     { statement: /\b128 random bits\b/, file: SCANNER_FILE, text: "const reportId = `${ymd}-${randomBytes(16).toString(\"hex\")}`;", label: "report id entropy" },
     {
-      statement: /\bexpires seven days after the report is saved\b/,
+      statement: /\bexpires within seven days of the scan\b/,
       file: "lib/v3/share-retention.ts",
       text: "export const DEFAULT_V3_REPORT_MAX_AGE_DAYS = 7;",
       label: "default report expiry period"
     },
     {
-      statement: /\bexpires seven days after the report is saved\b/,
+      statement: /\bexpires within seven days of the scan\b/,
       file: "app/api/v3/scan/route.ts",
-      text: "new Date(issued + policy.maxAgeDays * 86_400_000).toISOString()",
+      text: "latestShareExpiryMsV3(parseReportExpiryMsV3(report.scannedAt), issued, policy.maxAgeDays)",
       label: "report expiry the scan route sets"
     },
     {
-      statement: /\bexpires seven days after the report is saved\b/,
+      statement: /\bexpires within seven days of the scan\b/,
       file: "app/api/v3/scan/route.ts",
       text: "const issued = Date.now();",
-      label: "expiry measured from the start of saving"
+      label: "the operator window starts at save time"
+    },
+    {
+      statement: /\bexpires within seven days of the scan\b/,
+      file: "lib/v3/share-retention.ts",
+      text: "Math.min(issued + maxAgeDays * 86_400_000, scannedAtMs + V3_REPORT_RETENTION_MS)",
+      label: "expiry honors both the scan and save limits"
     },
     { statement: /\bthree at a time\b/, file: SCANNER_FILE, text: "const MAX_CONCURRENT_ARMS_PER_SCAN = 3;", label: "visit concurrency" },
     {

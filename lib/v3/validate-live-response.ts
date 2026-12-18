@@ -1,14 +1,12 @@
 import { liveReportDigestV3, liveReportPathsV3 } from "./live-response";
 import { parseReportExpiryMsV3 } from "./report-expiry";
 import { SCANNER_V3_VERSION } from "./scanner/version";
-import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "./share-retention";
+import { DEFAULT_V3_REPORT_MAX_AGE_DAYS, latestShareExpiryMsV3 } from "./share-retention";
 import { validateReportEvidenceV3 } from "./summary-evidence";
 import { applyRegionalProfileV3 } from "./visit-plan";
 import { visitMatchIssuesV3 } from "./visit-match";
 import type { ScanReportV3 } from "./schema";
 import type { buildV3ScanBody } from "./client-urls";
-
-const DAY_MS = 86_400_000;
 
 /** Received JSON is untrusted even when the embedded visit is internally
  * consistent. Bind a fresh result to this submission before offering any link. */
@@ -26,6 +24,7 @@ export function validateLiveResponseV3(
   const request = applyRegionalProfileV3(
     { ...sent, acquisition: "live-api" }, sent.region, { verifiedEgress: regional }
   );
+  const scannedAt = parseReportExpiryMsV3(report.scannedAt);
   const issued = parseReportExpiryMsV3(payload.issuedAt);
   const expiry = parseReportExpiryMsV3(payload.expiresAt);
   const maxAgeDays = Math.min(advertisedMaxAgeDays ?? DEFAULT_V3_REPORT_MAX_AGE_DAYS, DEFAULT_V3_REPORT_MAX_AGE_DAYS);
@@ -34,8 +33,8 @@ export function validateLiveResponseV3(
     payload.requestId !== sent.requestId || payload.visibility !== "unlisted" ||
     payload.sharePath !== paths.sharePath || payload.apiPath !== paths.apiPath || payload.pdfPath !== paths.pdfPath ||
     !(issued >= started - 60_000 && issued <= received + 60_000 &&
-      issued >= parseReportExpiryMsV3(report.scannedAt) - 60_000 && expiry > issued && expiry > received &&
-      expiry - issued <= maxAgeDays * DAY_MS) ||
+      issued >= scannedAt - 60_000 && expiry > issued && expiry > received &&
+      expiry <= latestShareExpiryMsV3(scannedAt, issued, maxAgeDays)) ||
     (regional ? sent.region === "auto" : payload.backend !== "cloudflare-default") ||
     report.provenance.scannerVersion !== SCANNER_V3_VERSION ||
     visitMatchIssuesV3(report, request, started, received).length ||

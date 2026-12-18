@@ -1,7 +1,7 @@
 # Saved v3 reports on a self-hosted scanner
 
-The public scanner serves a new live share for seven days after save, with
-no count cap. A self-hosted scanner can shorten the lifetime or limit the
+The public scanner serves a new live share for up to seven days from scan
+time with no count cap. A self-hosted scanner can shorten the lifetime or limit the
 number of live shares. Set these variables on the Node scanner, or on the
 container Worker that passes them to Node.
 
@@ -40,6 +40,11 @@ existing indexed share keeps its recorded deadline. At that instant the
 JSON, report page, printable HTML and PDF become unavailable. Readers get
 the same response as for a missing report. Downloaded copies can survive.
 
+For new links the deadline is the earlier of the configured window from
+the start of saving and seven days from the report's scan time. The
+response, index and recovery record use the same instant, even if a
+replacement container starts with an empty index.
+
 New saves use UTC timestamps with milliseconds. The index, report readers
 and cleanup compare the same instant even when an older timestamp includes
 a numeric time-zone offset. An invalid deadline cannot authorize a read or
@@ -65,7 +70,9 @@ cache unlisted responses at a proxy.
 New saves first write a version 2 lease that requires the index. A failed
 save cannot make its leftover blob readable by itself. Only after the index
 commits can an uncapped share acquire a recovery record binding its ID,
-report digest and deadline. If that last write fails, preserve the index.
+report digest and deadline. If that last write cannot be confirmed,
+preserve the index and withhold the link. A byte-for-byte readback can
+confirm a lost write response.
 A lost HTTP response leaves the save outcome unknown to the client. Never
 infer deletion from a timeout. Preserve the lease, JSON and committed index
 together when migrating. Older version 1 leases retain their original rules.

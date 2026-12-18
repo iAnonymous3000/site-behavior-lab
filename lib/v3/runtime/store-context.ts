@@ -135,6 +135,7 @@ export async function persistFreshReportV3(
   let wroteLease = false;
   let saveAttempted = false;
   let r2Key: string | null = null;
+  const cleanReport = redactScanReportV3(report);
   try {
     // Write the durable expiry lease BEFORE writing report JSON so a crash or
     // failed rollback can never strand an expiring blob outside cleanup.
@@ -152,25 +153,12 @@ export async function persistFreshReportV3(
       );
       wroteLease = true;
     }
-    const cleanReport = redactScanReportV3(report);
     saveAttempted = true;
     r2Key = await saveReportV3(stores.blobStore, cleanReport);
     if (expiresAt === null) {
       await stores.blobStore.delete(leaseKey).catch(() => {});
     }
     await stores.reportIndex.indexReport(cleanReport, { r2Key, ...meta, expiresAt });
-    // A committed index row is sufficient for the ordinary reader. Only
-    // enable cross-instance recovery after the index acknowledges the write.
-    // Never roll back a committed share on a failed recovery-record update.
-    if (expiresAt !== null && meta.maxCount == null) {
-      try {
-        await stores.blobStore.putJson(leaseKey, JSON.stringify({
-          reportId: report.reportId, expiresAt, version: 2, commit: shareCommitV3(cleanReport, expiresAt)
-        }));
-      } catch {
-        console.warn("[v3/scan] Saved share may require its original index for recovery.");
-      }
-    }
   } catch (error) {
     await stores.reportIndex.deleteReportRows(report.reportId).catch(() => {});
     let reportDeleted = !saveAttempted;
@@ -188,6 +176,19 @@ export async function persistFreshReportV3(
       await stores.blobStore.delete(leaseKey).catch(() => {});
     }
     throw error;
+  }
+  // The index committed. Never roll it back here. A replacement container
+  // may have an empty index, so confirm its recovery record before sharing
+  // an uncapped link. A matching read can settle a lost PUT response.
+  if (expiresAt !== null && meta.maxCount == null) {
+    const completion = JSON.stringify({
+      reportId: report.reportId, expiresAt, version: 2, commit: shareCommitV3(cleanReport, expiresAt)
+    });
+    try {
+      await stores.blobStore.putJson(leaseKey, completion);
+    } catch (error) {
+      if (await stores.blobStore.getJson(leaseKey).catch(() => null) !== completion) throw error;
+    }
   }
   return r2Key;
 }

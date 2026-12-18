@@ -353,12 +353,16 @@ async function syntheticMonitorFixture(t: TestContext) {
         if (fault === "dishonest") report.leadArm.probes.keystrokes = { status: "complete" };
         const days = fault === "too-long" ? 8 : fault === "too-short" ? 6 : 7;
         const skew = fault === "fast-clock" ? 30_000 : fault === "far-future" ? 120_000 : 0;
-        if (fault === "lost-index") report.scannedAt = new Date(Date.now() - 20_000).toISOString();
-        expiresAt = new Date(Date.now() + days * 86_400_000 + skew).toISOString();
+        const issued = Date.now() + skew;
+        if (fault === "fast-clock") report.scannedAt = new Date(issued).toISOString();
+        if (fault === "lost-index" || fault === "split-expiry") report.scannedAt = new Date(issued - 20_000).toISOString();
+        const start = fault === "split-expiry" ? issued : Math.min(issued, Date.parse(report.scannedAt));
+        expiresAt = new Date(start + days * 86_400_000).toISOString();
         const apiPath = `/api/v3/reports/${report.reportId}`;
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({
           ok: true, reportId: fault === "wrong-id" ? "unrelated" : report.reportId,
+          issuedAt: fault === "missing-issue" ? null : new Date(issued).toISOString(),
           expiresAt: fault === "missing-expiry" ? null : expiresAt,
           sharePath: `/v3/reports/${report.reportId}`, apiPath,
           pdfPath: fault === "wrong-path" ? "/other.pdf" : `${apiPath}/pdf`,
@@ -380,7 +384,7 @@ async function syntheticMonitorFixture(t: TestContext) {
     if (req.method === "GET" && req.url === `/v3/reports/${report.reportId}`) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       let displayed: string | null = expiresAt;
-      if (fault === "lost-index") displayed = new Date(Date.parse(report.scannedAt) + 7 * 86_400_000).toISOString();
+      if (fault === "lost-index" || fault === "split-expiry") displayed = new Date(Date.parse(report.scannedAt) + 7 * 86_400_000).toISOString();
       if (fault === "wrong-display") displayed = new Date(Date.parse(expiresAt) + 1_000).toISOString();
       if (fault === "no-display") displayed = null;
       res.end(renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report, expiresAt: displayed }));
@@ -479,6 +483,8 @@ test("production v3 synthetic smoke verifies fresh POST /api/v3/scan, persistenc
     ["no-evidence", /network evidence/],
     ["wrong-id", /report ID or paths/],
     ["wrong-path", /report ID or paths/],
+    ["missing-issue", /7-day expiry/],
+    ["split-expiry", /7-day expiry/],
     ["missing-expiry", /7-day expiry/],
     ["too-short", /7-day expiry/],
     ["too-long", /7-day expiry/],

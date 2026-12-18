@@ -622,7 +622,7 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
         </p>
         <p>
           A report from the scan form or the public API is unlisted: it is reachable only by its ID, which contains
-          128 random bits. On the public scanner the link expires seven days after the report is saved. Self-hosted
+          128 random bits. On the public scanner the link expires within seven days of the scan. Self-hosted
           scanners can shorten this period for new reports and refuse new saves when full. The report shows the
           link’s deadline. Reports in the public v3 corpus come from the
           seed workflow&apos;s scan runs (weekly, or started by a maintainer), are committed under{" "}

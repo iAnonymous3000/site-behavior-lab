@@ -23,7 +23,7 @@ import {
   reportBlobKeyV3,
   reportPdfBlobKeyV3
 } from "./v3/storage/blob-store";
-import { D1ReportIndexStoreV3, type SqlExecutorV3 } from "./v3/storage/report-index";
+import { D1ReportIndexStoreV3, openNodeSqliteReportIndex, type SqlExecutorV3 } from "./v3/storage/report-index";
 
 const age = "SITE_BEHAVIOR_LAB_V3_REPORT_MAX_AGE_DAYS";
 const count = "SITE_BEHAVIOR_LAB_V3_REPORT_MAX_COUNT";
@@ -106,6 +106,40 @@ test("the scan route returns a durable deadline, refuses saves before another vi
   t.mock.timers.tick(day);
   assert.equal(await loadServableReportV3(invalid, saved.reportId), null);
   assert.equal(await invalid.reportIndex.hasShareCapacity(1), true, "capacity returns without waiting for deletion");
+});
+
+test("the POST and an empty replacement index agree to the millisecond on the seven-day deadline", async t => {
+  const ctx = await getV3RuntimeContext(await tempEnv(t));
+  const item = report(14);
+  t.mock.timers.tick(12_619);
+  const { POST } = loadTsxModule<{ POST(req: Request): Promise<Response> }>("app/api/v3/scan/route.ts", {
+    "@/lib/access-control": { assertScanAccess() {} },
+    "@/lib/scan-limits": {
+      MAX_BODY_BYTES: 1024, clientKeyFromRequest: () => "test", assertRateLimit() {}, acquireScanSlot: async () => () => {}
+    },
+    "@/lib/v3/runtime/worker-dispatch": { dispatchScanV3: async () => ({ report: item, backend: "cloudflare-default" }) },
+    "@/lib/v3/runtime/store-context": { getV3RuntimeContext: async () => ctx, maybePruneExpiredV3Reports() {}, persistFreshReportV3 }
+  });
+  const post = () => POST(new Request("https://example.test/api/v3/scan", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: item.targetUrl })
+  }));
+  const res = await post();
+  assert.equal(res.status, 200);
+  const wire = await res.json();
+  const end = start + 7 * day;
+  assert.equal(Date.parse(wire.issuedAt), start + 12_619);
+  assert.equal(Date.parse(wire.expiresAt), end);
+  const empty = await openNodeSqliteReportIndex(":memory:");
+  t.after(empty.close);
+  for (const target of [ctx, { ...ctx, reportIndex: empty.store }]) {
+    assert.equal((await loadServableReportV3(target, item.reportId, end - 1))?.expiresAt, wire.expiresAt);
+    assert.equal(await loadServableReportV3(target, item.reportId, end), null);
+  }
+  item.reportId = report(15).reportId;
+  t.mock.timers.tick(7 * day);
+  assert.equal((await post()).status, 500);
+  assert.equal(await ctx.reportIndex.getReportMeta(item.reportId), null);
+  assert.equal(await ctx.blobStore.getJson(reportBlobKeyV3(item.reportId)), null);
 });
 
 test("shortening the age does not truncate prior shares or relax a recorded deadline after index loss", async (t) => {
@@ -257,10 +291,42 @@ test("an interrupted recovery write never undoes the index commit", async t => {
     if (k === key && JSON.parse(value).commit) throw new Error("final write failure");
     return ctx.blobStore.putJson(k, value);
   } };
-  await persistFreshReportV3({ ...ctx, blobStore }, item, { visibility: "unlisted", expiresAt: deadline });
+  await assert.rejects(persistFreshReportV3({ ...ctx, blobStore }, item, {
+    visibility: "unlisted", expiresAt: deadline
+  }), /final write failure/);
   assert.ok(await loadServableReportV3(ctx, item.reportId));
   await ctx.reportIndex.deleteReportRows(item.reportId);
   assert.equal(await loadServableReportV3(ctx, item.reportId), null);
+});
+
+test("a lost recovery acknowledgement needs an exact readback before returning a link", async t => {
+  const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
+  t.after(ctx.close);
+  for (const [i, fault] of ["lost", "different", "unavailable"].entries()) {
+    const item = report(20 + i);
+    const key = expiringRetentionBlobKeyV3(item.reportId);
+    const store = ctx.blobStore;
+    const blobStore = {
+      ...store,
+      async putJson(k: string, value: string) {
+        await store.putJson(k, value);
+        if (k === key && JSON.parse(value).commit) throw new Error("unknown write outcome");
+      },
+      async getJson(k: string) {
+        if (k === key && fault === "unavailable") throw new Error("read failed");
+        const value = await store.getJson(k);
+        if (k === key && fault === "different") return JSON.stringify({ ...JSON.parse(value!), commit: "a".repeat(64) });
+        return value;
+      }
+    };
+    const save = persistFreshReportV3({ ...ctx, blobStore }, item, { visibility: "unlisted", expiresAt: deadline });
+    if (fault === "lost") assert.equal(await save, reportBlobKeyV3(item.reportId));
+    else await assert.rejects(save, /unknown write outcome/);
+    assert.ok(await ctx.reportIndex.getReportMeta(item.reportId));
+    await ctx.reportIndex.deleteReportRows(item.reportId);
+    assert.ok(await loadServableReportV3(ctx, item.reportId, start + day - 1));
+    assert.equal(await loadServableReportV3(ctx, item.reportId, start + day), null);
+  }
 });
 
 test("a failed rollback leaves a rejected save unreadable even when the cap is removed", async (t) => {

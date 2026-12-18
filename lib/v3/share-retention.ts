@@ -1,6 +1,14 @@
 /** An operator can shorten the default lifetime. Existing shares keep their recorded deadline. */
 export const DEFAULT_V3_REPORT_MAX_AGE_DAYS = 7;
 
+export const V3_REPORT_RETENTION_MS = DEFAULT_V3_REPORT_MAX_AGE_DAYS * 86_400_000;
+
+/** A new link must also work after losing its index. Honor both the
+ * operator's save window and the fallback reader's limit from scan time. */
+export function latestShareExpiryMsV3(scannedAtMs: number, issued: number, maxAgeDays: number): number {
+  return Math.min(issued + maxAgeDays * 86_400_000, scannedAtMs + V3_REPORT_RETENTION_MS);
+}
+
 export type V3SharePolicy = Readonly<{
   maxAgeDays: number;
   maxCount: number | null;

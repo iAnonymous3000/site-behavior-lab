@@ -238,12 +238,13 @@ async function runV3SyntheticAttempt(targetUrl) {
       body.sharePath !== `/v3/reports/${reportId}` || body.pdfPath !== `${body.apiPath}/pdf`) {
     fail("POST /api/v3/scan returned an inconsistent report ID or paths.");
   }
-  // The API sets expiry at persistence, after scanning and before it replies.
-  const expiryMs = typeof body.expiresAt === "string" ? Date.parse(body.expiresAt) : NaN;
-  const persistedAt = expiryMs - retentionMs;
+  // Recalculate the public deadline independently. A fresh share must
+  // keep its advertised lifetime after a container loses the local index.
+  const issuedMs = typeof body.issuedAt === "string" ? Date.parse(body.issuedAt) : NaN;
   const scannedAt = Date.parse(body.report.scannedAt);
-  if (!Number.isFinite(expiryMs) || new Date(expiryMs).toISOString() !== body.expiresAt ||
-      persistedAt < Math.max(scannedAt, submissionStartedAt) - clockSkewMs || persistedAt > Date.now() + clockSkewMs) {
+  if (!Number.isFinite(issuedMs) || new Date(issuedMs).toISOString() !== body.issuedAt ||
+      issuedMs < Math.max(scannedAt, submissionStartedAt) - clockSkewMs || issuedMs > Date.now() + clockSkewMs ||
+      new Date(Math.min(scannedAt, issuedMs) + retentionMs).toISOString() !== body.expiresAt) {
     fail(`POST /api/v3/scan did not return the expected ${DEFAULT_V3_REPORT_MAX_AGE_DAYS}-day expiry.`);
   }
 
@@ -299,11 +300,9 @@ async function runV3SyntheticAttempt(targetUrl) {
   if (!html.includes(reportId)) {
     fail(`GET /v3/reports/${reportId} HTML did not include the saved reportId.`);
   }
-  // A missing index row limits the lease to seven days from scan time.
-  // The page must show the indexed or fallback deadline, down to the millisecond.
+  // The page must show exactly the deadline returned by the POST.
   const renderedExpiry = /Share link expires\s*<time\s+datetime="([^"]+)"/i.exec(html)?.[1];
-  const fallbackExpiry = new Date(Math.min(expiryMs, scannedAt + retentionMs)).toISOString();
-  if (renderedExpiry !== body.expiresAt && renderedExpiry !== fallbackExpiry) {
+  if (renderedExpiry !== body.expiresAt) {
     fail("The saved report page did not display the expected share expiry.");
   }
 

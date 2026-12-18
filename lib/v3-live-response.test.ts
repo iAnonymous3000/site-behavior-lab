@@ -15,6 +15,18 @@ const sent = { ...body, requestId: "1234567890abcdef".repeat(2) };
 const current = () => makeSyntheticReportV3({ scannedAt: new Date(now).toISOString() });
 const read = (payload: Record<string, unknown>) => validateLiveResponseV3(payload, sent, now - 100, now);
 
+test("the client rejects even a one-millisecond extension past recovery after a delayed save", () => {
+  const scanTime = now - 12_619;
+  const report = makeSyntheticReportV3({ scannedAt: new Date(scanTime).toISOString() });
+  const receipt = fixtureReceiptV3(report, sent.requestId, now);
+  const end = scanTime + 7 * 86_400_000;
+  const check = (extra: number) => validateLiveResponseV3(
+    { ...receipt, expiresAt: new Date(end + extra).toISOString() }, sent, scanTime, now
+  );
+  assert.equal(check(0).reportId, report.reportId);
+  assert.throws(() => check(1), /did not match/);
+});
+
 test("an ID, path, digest, lease or request mismatch never supplies a link", () => {
   const receipt = fixtureReceiptV3(current(), sent.requestId, now);
   assert.equal(read(receipt).reportId, receipt.reportId);

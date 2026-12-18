@@ -23,7 +23,6 @@ import { assertNoUnredactedSecretsV3, redactScanReportV3, reportV3Digest } from 
 import { PDF_RENDERER_VERSIONS_EVER_USED_V3, PDF_RENDERER_VERSION_V3 } from "../pdf-renderer-version";
 import type { ScanReportV3 } from "../schema";
 import { validateReportEvidenceV3 } from "../summary-evidence";
-import { DEFAULT_V3_REPORT_MAX_AGE_DAYS } from "../share-retention";
 
 const R2_FETCH_TIMEOUT_MS = 10_000;
 const R2_CONTROL_RESPONSE_MAX_BYTES = 64 * 1024;
@@ -50,7 +49,7 @@ export type BlobStoreV3 = {
  * Default lifetime and upper bound for legacy reports with no index row.
  * A shorter stored deadline always takes precedence.
  */
-export const V3_REPORT_RETENTION_MS = DEFAULT_V3_REPORT_MAX_AGE_DAYS * 86_400_000;
+export { V3_REPORT_RETENTION_MS } from "../share-retention";
 
 export const V3_REPORT_ID_RE = /^\d{8}-[a-f0-9]{16,64}$/;
 export { PDF_RENDERER_VERSION_V3 };

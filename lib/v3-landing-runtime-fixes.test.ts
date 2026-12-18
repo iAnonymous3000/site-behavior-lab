@@ -371,7 +371,7 @@ function scanAdmissionFixture(t: TestContext, getV3RuntimeContext: () => Promise
     "@/lib/v3/scanner": {
       async scanSiteV3({ url }: { url: string }) {
         visits.push(url);
-        return makeSyntheticReportV3();
+        return makeSyntheticReportV3({ scannedAt: new Date().toISOString() });
       }
     }
   });
