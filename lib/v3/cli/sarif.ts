@@ -29,7 +29,6 @@ import {
   isPreV31ScannerVersionV3,
   isPreV34ScannerVersionV3,
   isServerSideTaggingBeaconV3,
-  isSingleWebgpuProbeOnlyV3,
   isTypingTestWithheldV3,
   OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
@@ -129,9 +128,9 @@ const RULES: Record<string, SarifRule> = {
   "SBL-FINGERPRINTING": {
     id: "SBL-FINGERPRINTING",
     name: "FingerprintingOrDomReplay",
-    shortDescription: { text: "Browser fingerprinting or DOM-wide session replay observed" },
-    fullDescription: { text: "High-entropy browser fingerprinting APIs or root-level DOM mutation replay were observed during page load." },
-    help: { text: "Review third-party scripts invoking canvas/WebGL/audio/WebGPU/font/client-hint fingerprinting APIs." },
+    shortDescription: { text: "Browser signals associated with fingerprinting or session replay" },
+    fullDescription: { text: "Warnings use the fingerprinting gate. Notes describe telemetry alone. Neither establishes intent." },
+    help: { text: "Review the recorded API calls, their context and their purpose before drawing conclusions." },
     defaultConfiguration: { level: "warning" },
     properties: { tags: ["privacy", "fingerprinting"] }
   },
@@ -530,12 +529,11 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
     }
   }
 
-  const HIGH_ENTROPY_FP = new Set(["canvas", "webgl", "audio", "webgpu", "mutation-observer-replay"]);
   for (const fp of arm.fingerprinting) {
     if (fp.kind === "document-cookie-writes") continue;
     results.push({
       ruleId: "SBL-FINGERPRINTING",
-      level: HIGH_ENTROPY_FP.has(fp.kind) && !isSingleWebgpuProbeOnlyV3(fp) ? "warning" : "note",
+      level: isElevatedFingerprintDetectionV3(fp) ? "warning" : "note",
       message: {
         text: `Observed ${fp.kind} signal (${fp.count} calls) across realms: ${fp.realms.join(", ")}${fp.scriptDomains.length > 0 ? ` (scripts: ${fp.scriptDomains.join(", ")})` : ""}.`
       },

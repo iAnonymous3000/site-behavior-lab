@@ -11,11 +11,10 @@
  *  - Distinct primary font families tested by one caller with `document.fonts.check`
  *  - DOM-wide `MutationObserver` session-replay instrumentation (rrweb/Clarity/FullStory/1p)
  *  - WebRTC (`RTCPeerConnection`)
- *  - Screen / hardware fingerprinting surface
  *  - JavaScript `document.cookie` setter attempts
  *
- * Pure init-script string + pure analyzer so every heuristic is 100% unit-testable
- * without a browser and safe to inject into pages, iframes, and workers.
+ * WebGL, audio and WebRTC come only from the reference observer. The
+ * bounded auxiliary queue holds evidence that its own consumer uses.
  */
 
 import type { FingerprintDetectionSummary } from "../../types";
@@ -97,7 +96,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
           value: function(...args) {
             try {
               const detail = extractDetail ? extractDetail(this, args) : undefined;
-              record(api, detail);
+              if (detail !== null) record(api, detail);
             } catch {}
             return orig.apply(this, args);
           }
@@ -173,42 +172,12 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       wrapMethod(OffscreenCanvasRenderingContext2D.prototype, "measureText", "offscreen2d.measureText", (ctx) => ({ font: String(ctx.font || "").slice(0, 64) }));
     }
 
-    // 2. WebGL
-    const WEBGL_ENTROPY_PARAMS = new Set([37445, 37446, 7936, 7937, 7938, 35724, 3379, 34076, 36347, 36348]);
-    for (const ctor of [typeof WebGLRenderingContext !== "undefined" ? WebGLRenderingContext : null, typeof WebGL2RenderingContext !== "undefined" ? WebGL2RenderingContext : null]) {
-      if (!ctor) continue;
-      wrapMethod(ctor.prototype, "getParameter", "webgl.getParameter", (_ctx, args) => {
-        const param = Number(args[0]);
-        return WEBGL_ENTROPY_PARAMS.has(param) ? { param } : { param: 0 };
-      });
-      wrapMethod(ctor.prototype, "getSupportedExtensions", "webgl.getSupportedExtensions");
-      wrapMethod(ctor.prototype, "readPixels", "webgl.readPixels");
-    }
-
-    // 3. AudioContext
-    if (typeof BaseAudioContext !== "undefined") {
-      wrapMethod(BaseAudioContext.prototype, "createAnalyser", "audio.createAnalyser");
-      wrapMethod(BaseAudioContext.prototype, "createDynamicsCompressor", "audio.createDynamicsCompressor");
-      wrapMethod(BaseAudioContext.prototype, "createOscillator", "audio.createOscillator");
-    } else if (typeof OfflineAudioContext !== "undefined") {
-      wrapMethod(OfflineAudioContext.prototype, "createAnalyser", "audio.createAnalyser");
-      wrapMethod(OfflineAudioContext.prototype, "createDynamicsCompressor", "audio.createDynamicsCompressor");
-      wrapMethod(OfflineAudioContext.prototype, "createOscillator", "audio.createOscillator");
-    }
-    if (typeof OfflineAudioContext !== "undefined") {
-      wrapMethod(OfflineAudioContext.prototype, "startRendering", "audio.startRendering");
-    }
-    if (typeof AnalyserNode !== "undefined") {
-      wrapMethod(AnalyserNode.prototype, "getFloatFrequencyData", "audio.getFloatFrequencyData");
-      wrapMethod(AnalyserNode.prototype, "getByteFrequencyData", "audio.getByteFrequencyData");
-    }
-
-    // 4. WebGPU
+    // 2. WebGPU
     if (typeof navigator !== "undefined" && navigator.gpu) {
       wrapMethod(Object.getPrototypeOf(navigator.gpu), "requestAdapter", "webgpu.requestAdapter");
     }
 
-    // 5. High-Entropy Client Hints (strictly allowlisted W3C hint names)
+    // 3. High-Entropy Client Hints (strictly allowlisted W3C hint names)
     if (typeof navigator !== "undefined" && navigator.userAgentData) {
       wrapMethod(Object.getPrototypeOf(navigator.userAgentData), "getHighEntropyValues", "clientHints.getHighEntropyValues", (_u, args) => ({
         hints: Array.isArray(args[0])
@@ -221,7 +190,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       }));
     }
 
-    // 6. Only record valid checks. The native parser throws on invalid CSS.
+    // 4. Only record valid checks. The native parser throws on invalid CSS.
     if (typeof FontFaceSet !== "undefined") {
       const check = FontFaceSet.prototype.check;
       if (typeof check === "function") {
@@ -244,40 +213,20 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       }
     }
 
-    // 7. MutationObserver DOM-wide session replay
+    // 5. Only the root + subtree + attributes + characterData combination
+    // is evidence for the replay heuristic. Skip other observers before
+    // reading a stack or using an event slot. childList is optional.
     if (typeof MutationObserver !== "undefined") {
       wrapMethod(MutationObserver.prototype, "observe", "mutationObserver.observe", (_obs, args) => {
-        const target = args[0];
-        const opts = args[1] || {};
-        const isRoot = typeof document !== "undefined" && (target === document || target === document.documentElement || target === document.body);
-        return {
-          root: Boolean(isRoot),
-          subtree: Boolean(opts.subtree),
-          attributes: Boolean(opts.attributes),
-          characterData: Boolean(opts.characterData),
-          childList: Boolean(opts.childList)
-        };
+        const [target, opts] = args;
+        if (!target || typeof document === "undefined" ||
+            (target !== document && target !== document.documentElement && target !== document.body)) return null;
+        if (!opts || !opts.subtree || !opts.attributes || !opts.characterData) return null;
+        return { root: true, subtree: true, attributes: true, characterData: true };
       });
     }
 
-    // 8. WebRTC
-    if (typeof RTCPeerConnection !== "undefined") {
-      const OrigRTC = RTCPeerConnection;
-      wrapMethod(OrigRTC.prototype, "createDataChannel", "webrtc.RTCPeerConnection.createDataChannel");
-      wrapMethod(OrigRTC.prototype, "createOffer", "webrtc.RTCPeerConnection.createOffer");
-      wrapMethod(OrigRTC.prototype, "setLocalDescription", "webrtc.RTCPeerConnection.setLocalDescription");
-      try {
-        const WrappedRTC = function(...args) {
-          record("webrtc.RTCPeerConnection");
-          return new OrigRTC(...args);
-        };
-        WrappedRTC.prototype = OrigRTC.prototype;
-        Object.setPrototypeOf(WrappedRTC, OrigRTC);
-        globalThis.RTCPeerConnection = WrappedRTC;
-      } catch {}
-    }
-
-    // 9. Count setter attempts without inspecting the argument. Chromium
+    // 6. Count setter attempts without inspecting the argument. Chromium
     // can reject a write silently, and a later jar snapshot cannot prove it.
     if (typeof Document !== "undefined") {
       try {

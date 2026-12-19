@@ -288,8 +288,7 @@ export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "displ
     highlights: buildReportHighlightsV3(
       leadArm,
       report.canonicalDomain,
-      view === "json" && report.provenance.acquisition === "ci-corpus" &&
-        isPreV36ScannerVersionV3(report.provenance.scannerVersion)
+      view === "json" && report.provenance.acquisition === "ci-corpus" ? report.provenance.scannerVersion : undefined
     ).map((highlight) => ({
       ...highlight,
       title: highlight.title.slice(0, MAX_HIGHLIGHT_TITLE_CHARS_V3),

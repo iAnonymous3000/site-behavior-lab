@@ -443,7 +443,12 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             <code>document.cookie</code>, with the realm that made the call and the domain of the calling script
             where the call stack named one. The font check looks for at least ten distinct primary font
             families checked by a single script in one context. Changing only the font size does not add a
-            family. A match cannot establish the purpose of the calls.
+            family. A match cannot establish the purpose of the calls. A single WebGPU adapter request and
+            client hints are informational. Cookie setter calls are recorded separately. Other detected kinds
+            count toward the fingerprinting gate. From <code>sbl-v3.23.0</code>, the highlights and SARIF
+            warnings use that same rule. Earlier published JSON keeps its original highlight criteria.
+            The auxiliary event log holds up to 600 events per context. When it drops events, coverage is partial.
+            WebGL, audio and WebRTC use a separate observer that does not report script domains.
           </li>
           <li>
             <strong>Typing test.</strong> How many fields accepted the value, how many were in frames or shadow

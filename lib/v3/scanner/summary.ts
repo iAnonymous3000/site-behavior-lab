@@ -51,8 +51,9 @@ import {
   isPreV31ScannerVersionV3,
   isPreV34ScannerVersionV3,
   isPreV36ScannerVersionV3,
+  isPreV323ScannerVersionV3,
   isServerSideTaggingBeaconV3,
-  isSingleWebgpuProbeOnlyV3,
+  isElevatedFingerprintDetectionV3,
   isTypingTestWithheldV3,
   isWithheldOlderScannerProbeV3,
   OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3,
@@ -444,8 +445,9 @@ function minimalFootprintTitle(arm: ScanArmV3, historicalJson: boolean): string 
 export function buildReportHighlightsV3(
   leadArm: ScanArmV3,
   canonicalDomain?: string | null,
-  historicalJson = false
+  publishedVersion?: string
 ): ReportHighlightV3[] {
+  const historicalJson = publishedVersion !== undefined && isPreV36ScannerVersionV3(publishedVersion);
   const highlights: ReportHighlightV3[] = [];
   const s = leadArm.summary;
   const netStatus = historicalJson ? leadArm.probes.network.status : countProbeStatusV3(leadArm.probes.network);
@@ -650,22 +652,18 @@ export function buildReportHighlightsV3(
   }
 
   if (leadArm.probes.fingerprinting.status !== "unavailable" && leadArm.probes.fingerprinting.status !== "skipped") {
-    const replayFp = leadArm.fingerprinting.filter(
-      (f) =>
-        (f.kind === "canvas" ||
-          f.kind === "webgl" ||
-          f.kind === "audio" ||
-          f.kind === "webgpu" ||
-          f.kind === "mutation-observer-replay") &&
-        !isSingleWebgpuProbeOnlyV3(f)
-    );
+    // Preserve pinned corpus JSON without trusting stored highlight text.
+    // All displays and newly generated reports use the same gate as SARIF.
+    const archived = publishedVersion !== undefined && isPreV323ScannerVersionV3(publishedVersion);
+    const replayFp = leadArm.fingerprinting.filter(f => isElevatedFingerprintDetectionV3(f) &&
+      (!archived || ["canvas", "webgl", "audio", "webgpu", "mutation-observer-replay"].includes(f.kind)));
     if (replayFp.length > 0) {
       highlights.push({
         id: "fingerprinting-and-replay",
         severity: "high",
         category: "fingerprinting",
-        title: `${replayFp.length} high-entropy fingerprinting or DOM-replay ${plural(replayFp.length, "signal")} observed`,
-        detail: `Detected ${replayFp.map((f) => f.kind).join(", ")} across ${[...new Set(replayFp.flatMap((f) => f.realms))].join(", ")}.`
+        title: `${replayFp.length} ${archived ? "high-entropy" : "elevated"} fingerprinting or DOM-replay ${plural(replayFp.length, "signal")} observed`,
+        detail: `Detected ${replayFp.map((f) => f.kind).join(", ")} across ${[...new Set(replayFp.flatMap((f) => f.realms))].join(", ")}.${archived ? "" : " These signals can have legitimate uses."}`
       });
     }
   }

@@ -188,6 +188,7 @@ const CDP_STORAGE_FILE = "lib/v3/scanner/cdp-storage.ts";
 const CAPTURE_LIMITS_FILE = "lib/v3/capture-limits.ts";
 const VISIT_PLAN_FILE = "lib/v3/visit-plan.ts";
 const FINGERPRINT_FILE = "lib/v3/probes/fingerprint-probe.ts";
+const REFERENCE_OBSERVER = "lib/fingerprint-observer.ts";
 const KEYSTROKE_FILE = "lib/v3/probes/keystroke-probe.ts";
 const BEACONS_FILE = "lib/v3/probes/beacons.ts";
 
@@ -473,13 +474,13 @@ const METHODOLOGY_FACTS: {
     // The fingerprinting list, surface by surface.
     { statement: /\bcanvas readback\b/, file: FINGERPRINT_FILE, text: 'wrapMethod(HTMLCanvasElement.prototype, "toDataURL", "canvas.toDataURL"', label: "canvas readback hook" },
     { statement: /\bcanvas font measurement\b/, file: FINGERPRINT_FILE, text: '"canvas2d.measureText"', label: "canvas font measurement hook" },
-    { statement: /\bWebGL\b/, file: FINGERPRINT_FILE, text: '"webgl.getParameter"', label: "WebGL hook" },
-    { statement: /\baudio, WebGPU\b/, file: FINGERPRINT_FILE, text: '"audio.createOscillator"', label: "audio hook" },
+    { statement: /\bWebGL\b/, file: REFERENCE_OBSERVER, text: '"webgl.getParameter"', label: "WebGL hook" },
+    { statement: /\baudio, WebGPU\b/, file: REFERENCE_OBSERVER, text: '"audio.OfflineAudioContext.createOscillator"', label: "audio hook" },
     { statement: /\baudio, WebGPU\b/, file: FINGERPRINT_FILE, text: '"webgpu.requestAdapter"', label: "WebGPU hook" },
     { statement: /\bhigh-entropy client hints\b/, file: FINGERPRINT_FILE, text: '"clientHints.getHighEntropyValues"', label: "client hints hook" },
     { statement: /\bDOM font enumeration\b/, file: FINGERPRINT_FILE, text: '"fonts.check"', label: "font enumeration hook" },
     { statement: /\bpage-wide DOM observation\b/, file: FINGERPRINT_FILE, text: '"mutationObserver.observe"', label: "DOM observation hook" },
-    { statement: /\bsession-replay scripts use, WebRTC\b/, file: FINGERPRINT_FILE, text: '"webrtc.RTCPeerConnection.createOffer"', label: "WebRTC hook" },
+    { statement: /\bsession-replay scripts use, WebRTC\b/, file: REFERENCE_OBSERVER, text: '"webrtc.RTCPeerConnection.createOffer"', label: "WebRTC hook" },
     { statement: /\bscript writes to\s*(?:\{" "\}\s*)?<code>document\.cookie<\/code>/, file: FINGERPRINT_FILE, text: 'Object.defineProperty(Document.prototype, "cookie", {', label: "document.cookie hook" },
     // The beacon protocols decoded only at their own service's hosts.
     ...[
