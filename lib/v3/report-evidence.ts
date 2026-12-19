@@ -8,6 +8,9 @@ import {
   type ScanArmV3
 } from "./schema";
 
+export const FINGERPRINT_COUNT_SCOPE_V3 =
+  "Counts are grouped by signal for this visit. A listed script domain may account for only part of the activity.";
+
 // The reference observer counts matching canvases or contexts. Only the
 // individual method counters describe calls. Older reports can lack them.
 function fingerprintActivity({ kind, count, evidence }: FingerprintDetectionV3): string[] {

@@ -174,8 +174,11 @@ distinguishes a failed load from a measurement that did not run.
   WebGL, audio and WebRTC it counts matches across observed contexts. A single
   match can involve many calls. The report and SARIF show matches alongside
   available method counters, such as `evidence.measureTextCalls`. A missing
-  counter cannot establish zero calls. Counts apply only to the observations
-  that contributed to the finding.
+  counter cannot establish zero calls. Counts group activity by signal for
+  the visit. For example, the canvas font count includes measurements in
+  matching contexts. The scanner lists a script domain separately when its
+  log shows at least 20 distinct font settings for that domain. Other scripts
+  can contribute to the measurement count even when just one domain is listed.
 - **Client Hints attribution.** From `sbl-v3.27.0`, a call to
   `getHighEntropyValues` qualifies once if its array contains at least one
   recognized high-entropy name. Only qualifying calls contribute to `count`,

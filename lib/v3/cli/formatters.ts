@@ -239,7 +239,7 @@ function evaluateVisitGateV3(report: ScanReportV3, arm: ScanArmV3, rule: string,
     case "fingerprinting": {
       const count = countElevatedFingerprintKindsV3(arm.fingerprinting);
       return count > 0
-        ? violation(`Fingerprinting or DOM-replay signals detected (${count} kinds).`)
+        ? violation(`Fingerprinting or DOM-replay signals detected (${count} ${count === 1 ? "kind" : "kinds"}).`)
         : checkCoverage("fingerprinting");
     }
     default: {

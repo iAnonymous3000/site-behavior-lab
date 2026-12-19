@@ -8,7 +8,10 @@ import styles from "@/app/v3/v3.module.css";
 import reportStyles from "./ReportViewV3.module.css";
 import { formatDeltaV3 } from "@/lib/v3/count-format";
 import { describeGpcEvidenceV3, describeVisitComparisonsV3, matchedWithoutBlockV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
-import { describeConsentEvidenceV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "@/lib/v3/report-evidence";
+import {
+  describeConsentEvidenceV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3,
+  FINGERPRINT_COUNT_SCOPE_V3, policyExcerptsV3
+} from "@/lib/v3/report-evidence";
 import { readerNoticesV3 } from "@/lib/v3/reader-notices";
 import { redactUrlV3, storedReportV3Digest } from "@/lib/v3/redaction";
 import {
@@ -1636,6 +1639,7 @@ export function ReportViewV3({
             {activeArm.fingerprinting.length > 0 && (
               <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Fingerprinting and replay signals" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Fingerprinting &amp; DOM Replay Signals</h3>
+                <p className={reportStyles.evidenceIntro}>{FINGERPRINT_COUNT_SCOPE_V3}</p>
                 <table className={`${styles.table} ${reportStyles.fingerprintTable}`}>
                   <thead>
                     <tr>

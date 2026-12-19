@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FingerprintDetectionV3, ProbeCoverageV3, ScanReportV3 } from "./v3/schema";
+import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import { resolveFingerprintingProbeCoverageV3 } from "./v3/scanner/probe-coverage";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
@@ -41,6 +42,25 @@ test("the report and SARIF distinguish fingerprint matches from recorded API cal
   }
   assert.doesNotMatch(html, />Calls<|0 createOscillator/);
   assert.equal(JSON.stringify(report), original);
+});
+
+test("a single listed domain need not account for every recorded canvas font measurement", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.fingerprinting = [{
+    kind: "canvas-font", count: 1, realms: ["main"], apis: ["canvas2d.measureText"],
+    scriptDomains: ["chart.example"], evidence: { measureTextCalls: 58 }
+  }];
+  const row = reportToSarifV3(report).runs[0].results.find(r => r.ruleId === "SBL-FINGERPRINTING");
+  assert.ok(row);
+  for (const text of [render(report, "privacy-signals"), row.message.text]) {
+    assert.match(text, /58 measureText calls/);
+    assert.match(text, /chart\.example/);
+    assert.match(text, /A listed script domain may account for only part of the activity/);
+  }
+  const warning = () => evaluateFailOnRulesV3(report, null, ["fingerprinting"])[0].message;
+  assert.match(warning(), /\(1 kind\)/);
+  report.leadArm.fingerprinting.push({ kind: "canvas", count: 2, realms: ["main"], apis: [], scriptDomains: [], evidence: {} });
+  assert.match(warning(), /\(2 kinds\)/);
 });
 
 test("missing or invalid method counts never turn a matching context into an API call", () => {
