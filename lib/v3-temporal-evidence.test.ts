@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { runSblCli } from "./v3/cli";
 import test from "node:test";
+import { loadTsxModule } from "./v3-test-render";
+import { compareReportViewsV3, publicDiffV3 } from "./v3/runtime/public-diff";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { pageMappingV3 } from "./v3/runtime/visit-pair";
@@ -314,4 +316,75 @@ test("repeat reads only saved evidence and distinguishes alert, gap, pass and in
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("JSON withholds unsupported families without erasing observed zeros or other results", () => {
+  const { before, after } = visits();
+  const compare = () => publicDiffV3(compareReportViewsV3(before, after));
+  const full = compare();
+  assert.equal(full.metrics.totalRequestsDelta, 0);
+  assert.deepEqual(full.entitiesAdded, []);
+  assert.deepEqual(full.fingerprintsAdded, ["canvas"]);
+  after.leadArm.probes.fingerprinting = { status: "partial", reason: "event-cap-reached", omittedCount: 1 };
+  const partial = compare();
+  assert.equal(partial.comparability.status, "partial");
+  assert.equal(partial.metrics.fingerprintKindsDelta, null);
+  assert.equal(partial.fingerprintsAdded, null);
+  assert.equal(partial.fingerprintsRemoved, null);
+  assert.equal(partial.metrics.totalRequestsDelta, 0);
+  assert.deepEqual(partial.entitiesAdded, []);
+  after.leadArm.probes.cname = { status: "unavailable" };
+  const limited = compare();
+  assert.equal(limited.entitiesAdded, null);
+  assert.equal(limited.metrics.cnameCloaksDelta, null);
+  assert.equal(limited.metrics.totalRequestsDelta, 0);
+});
+
+test("the diff API and both CLI JSON paths suppress every directional value for a reversed pair", async t => {
+  const { before, after } = visits();
+  const dir = await mkdtemp(path.join(os.tmpdir(), "sbl-json-diff-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const files = [path.join(dir, "late.json"), path.join(dir, "early.json")];
+  await writeFile(files[0], JSON.stringify(after));
+  await writeFile(files[1], JSON.stringify(before));
+  const cli = async (args: string[]) => {
+    let stdout = "", stderr = "";
+    const status = await runSblCli(args, {
+      stdout: s => stdout += s, stderr: s => stderr += s,
+      scanImpl: async () => before, closeBrowserImpl: async () => {}
+    });
+    assert.equal(status, 0, stderr);
+    return JSON.parse(stdout);
+  };
+  for (const flag of ["--expected-sha256", "--manifest"]) {
+    let stderr = "";
+    assert.equal(await runSblCli(["verify", files[0], flag, "one", flag, "two"], {
+      stdout: () => assert.fail("conflicting references"), stderr: s => stderr += s
+    }), 1);
+    assert.match(stderr, /only once/);
+  }
+  const diff = await cli(["diff", ...files, "--format", "json"]);
+  assert.equal(diff.comparability.status, "insufficient-evidence");
+  assert.match(diff.comparability.reasons.join(" "), /strictly later/);
+  assert.equal(Object.keys(diff.metrics).length, 8);
+  for (const value of Object.values(diff.metrics)) assert.equal(value, null);
+  for (const key of ["entitiesAdded", "entitiesRemoved", "beaconsAdded", "beaconsRemoved", "fingerprintsAdded", "fingerprintsRemoved"]) {
+    assert.equal(diff[key], null, key);
+  }
+  assert.deepEqual(diff.regressions, []);
+  assert.deepEqual(diff.improvements, []);
+  assert.deepEqual((await cli(["scan", before.targetUrl, "--diff", files[0], "--format", "json"])).diff, diff);
+  const { GET } = loadTsxModule<{ GET(req: Request): Promise<Response> }>("app/api/v3/watches/diff/route.ts", {
+    "@/lib/scan-limits": { clientKeyFromRequest: () => "test", assertReportReadRateLimit() {} },
+    "@/lib/v3/runtime/store-context": {
+      getV3RuntimeContext: async () => ({}),
+      loadServableReportV3: async (_: unknown, id: string) => ({
+        report: id === after.reportId ? after : before, visibility: "corpus", expiresAt: null
+      })
+    }
+  });
+  const params = new URLSearchParams({ previous: after.reportId, current: before.reportId });
+  const response = await GET(new Request("https://example.test/api/v3/watches/diff?" + params));
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).diff, diff);
 });

@@ -34,8 +34,10 @@ data the redactor misses.
   report. Different files can represent the same data.
 
 Add `--expected-sha256` with an independently obtained digest. The verifier
-accepts a match against **either** hash. For exact file identity compare
-the raw digest specifically, using `shasum -a 256 sbl-report.v3.json`.
+accepts a match against **either** hash. With `--json`, `matchedDigestKind`
+identifies `canonical`, `raw`, `both` or `none`. Without a supplied digest
+it is `null`. For exact file identity require `raw` or `both`, or use
+`shasum -a 256 sbl-report.v3.json`. Supply each reference only once.
 
 Exit `0` means the requested checks passed. Exit `2` means the report or a
 reference failed verification. Exit `1` indicates a command or read error.

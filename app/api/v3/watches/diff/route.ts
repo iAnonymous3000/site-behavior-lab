@@ -3,7 +3,7 @@ import { toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
 import { isReportLiveV3 } from "@/lib/v3/report-expiry";
 import { getV3RuntimeContext, loadServableReportV3 } from "@/lib/v3/runtime/store-context";
-import { diffScanReportsV3 } from "@/lib/v3/runtime/watch-diff";
+import { compareReportViewsV3, publicDiffV3 } from "@/lib/v3/runtime/public-diff";
 import { V3_REPORT_ID_RE } from "@/lib/v3/storage/blob-store";
 import { corsPreflight, withScanCors } from "../../../cors";
 
@@ -49,14 +49,14 @@ async function handleDiffGet(request: Request): Promise<Response> {
     ]);
     if (!previous || !current) return diffNotFound();
 
-    const diff = diffScanReportsV3(previous.report, current.report);
+    const diff = publicDiffV3(compareReportViewsV3(previous.report, current.report));
     const response = NextResponse.json(
       {
         ok: true,
         comparability: diff.comparability,
         diff
       },
-      { headers: { "x-content-type-options": "nosniff" } }
+      { headers: { "x-content-type-options": "nosniff", "cache-control": "private, no-store" } }
     );
     // Either share can expire while reading its peer or serializing the diff.
     const responseNow = Date.now();

@@ -1,3 +1,4 @@
+import { toPublicScanReportV3 } from "../public-report";
 import type { ScanReportV3, WatchRegressionKindV3 } from "../schema";
 import type { PageMappingV3 } from "./visit-pair";
 import {
@@ -10,6 +11,10 @@ import {
 export function evaluateRepeatV3(
   baseline: ScanReportV3, first: ScanReportV3, repeat: ScanReportV3, mapping?: PageMappingV3
 ) {
+  // Qualify historical evidence once per input, consistently with pair comparisons.
+  baseline = toPublicScanReportV3(baseline, "display");
+  first = toPublicScanReportV3(first, "display");
+  repeat = toPublicScanReportV3(repeat, "display");
   const left = diffScanReportsV3(baseline, first, mapping);
   const right = diffScanReportsV3(baseline, repeat, mapping);
   const followUp = evaluateDiffComparabilityV3(first, repeat);

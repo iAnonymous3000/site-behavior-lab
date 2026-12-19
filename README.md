@@ -449,7 +449,9 @@ within the selected visits.
   For staging, declare the exact pair with
   `--map-pages https://prod.example/cart https://staging.example/cart`.
   The reader checks the requested and final pages, visit order, method
-  and settings. A label or mapping records your assertion. Independently
+  and settings. For mapped environments, visit each final address
+  directly. Even a redirect from the apex to `www` changes the declared
+  page. A label or mapping records your assertion. Independently
   verify equivalent content and repeat any change before attributing it.
 
 By default, visit checks and SARIF findings cover the lead visit. Use
@@ -457,7 +459,14 @@ By default, visit checks and SARIF findings cover the lead visit. Use
 `node bin/sbl.mjs scan https://example.org --compare gpc --scope all --fail-on keystrokes`.
 An incomplete requested check can return exit 3. A confirmed violation
 takes precedence and returns 2. The `new-entities` and `regressions` rules
-always compare the two lead visits.
+always compare the two lead visits. A missing policy can leave
+`regressions` incomplete. Use a narrower rule such as `new-entities` only
+when that is the scope you intend to test.
+
+In JSON from `diff`, `scan --diff` and `/api/v3/watches/diff`, a withheld
+delta or added/removed list is `null`. Zero and `[]` require comparable
+measurements. Check `comparability` for each family. A partial comparison
+can still have results for independently supported families.
 
 | Exit | Meaning |
 |---|---|

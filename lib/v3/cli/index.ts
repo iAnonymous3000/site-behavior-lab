@@ -15,7 +15,7 @@ import path from "node:path";
 import { getCatalogDirectoryV3 } from "../dev-mode";
 import { serializeV3ReportForDownload } from "../public-report";
 import { pageMappingV3, type PageMappingV3 } from "../runtime/visit-pair";
-import { diffScanReportsV3 } from "../runtime/watch-diff";
+import { compareReportViewsV3, publicDiffV3 } from "../runtime/public-diff";
 import { evaluateRepeatV3 } from "../runtime/repeat-check";
 import type { ScanRequestV3, ScanSiteV3Deps } from "../scanner";
 import { SCANNER_V3_VERSION } from "../scanner/version";
@@ -369,7 +369,7 @@ async function handleScanCommand(
       ...(typingScenario ? { typingScenario } : {})
     });
 
-    const diff = baseline ? diffScanReportsV3(baseline, report, mapping) : null;
+    const diff = baseline ? compareReportViewsV3(baseline, report, mapping) : null;
     const policy = evaluatePolicyGatesV3(
       report,
       diff,
@@ -387,7 +387,7 @@ async function handleScanCommand(
     const rendered =
       format === "json"
         ? diff
-          ? `${JSON.stringify({ report, diff }, null, 2)}\n`
+          ? `${JSON.stringify({ report, diff: publicDiffV3(diff) }, null, 2)}\n`
           : serializeV3ReportForDownload(report)
         : format === "sarif"
           ? `${JSON.stringify(
@@ -529,13 +529,13 @@ async function handleDiffCommand(
       loadReportJsonFile(beforePath),
       loadReportJsonFile(afterPath)
     ]);
-    const diff = diffScanReportsV3(before, after, mapping);
+    const diff = compareReportViewsV3(before, after, mapping);
     const policy: PolicyGateEvaluationV3 | undefined = failOnRegression
       ? { scope: "lead", decisions: evaluateBaselineGateV3(diff, "regressions") }
       : undefined;
     const rendered =
       format === "json"
-        ? `${JSON.stringify(diff, null, 2)}\n`
+        ? `${JSON.stringify(publicDiffV3(diff), null, 2)}\n`
         : format === "sarif"
           ? `${JSON.stringify(diffToSarifV3(diff, undefined, policy), null, 2)}\n`
           : formatDiffMarkdownV3(diff);
@@ -599,6 +599,11 @@ async function handleVerifyCommand(
   let manifestPath: string | null = null;
   for (let i = 1; i < args.length; i += 1) {
     const flag = args[i];
+    if ((flag === "--expected-sha256" && expectedSha256 !== null) ||
+        (flag === "--manifest" && manifestPath !== null)) {
+      err(`Supply ${flag} only once.\n`);
+      return 1;
+    }
     if (flag === "--json") {
       asJson = true;
     } else if (flag === "--expected-sha256" && args[i + 1]) {
@@ -619,7 +624,11 @@ async function handleVerifyCommand(
       out(`${JSON.stringify(result, null, 2)}\n`);
     } else if (result.ok) {
       const externalParts: string[] = [];
-      if (result.digestMatched) externalParts.push("expected SHA-256 matched");
+      if (result.digestMatched) {
+        const scope = result.matchedDigestKind === "both" ? "raw bytes and canonical JSON" :
+          result.matchedDigestKind === "raw" ? "raw bytes only" : "canonical JSON only";
+        externalParts.push(`expected SHA-256 matched ${scope}`);
+      }
       if (result.manifestMatched) externalParts.push("manifest entry matched");
       const scopeSuffix =
         externalParts.length > 0

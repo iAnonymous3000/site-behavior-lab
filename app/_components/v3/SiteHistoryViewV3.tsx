@@ -7,7 +7,8 @@ import { isRecord } from "@/lib/guards";
 import { fetchJsonResponseWithPolicy, fetchJsonWithPolicy, MAX_DIRECTORY_JSON_BYTES } from "@/lib/client-fetch-policy";
 import { resolveV3ApiUrl, resolveV3DynamicPageUrl } from "@/lib/v3/client-urls";
 import { formatDeltaV3, formatIndexedCountV3 } from "@/lib/v3/count-format";
-import { formatDiffFamilyNameV3, type IndexedReportRowV3, type TemporalReportDiffV3 } from "@/lib/v3/schema";
+import type { PublicDiffV3 } from "@/lib/v3/runtime/public-diff";
+import { formatDiffFamilyNameV3, type IndexedReportRowV3 } from "@/lib/v3/schema";
 
 const V3_LOCATION = {
   staticExport: STATIC_EXPORT,
@@ -18,24 +19,30 @@ const V3_LOCATION = {
 type ComparisonResult = {
   previousId: string;
   currentId: string;
-} & ({ diff: TemporalReportDiffV3; error?: never } | { error: string; diff?: never });
+} & ({ diff: PublicDiffV3; error?: never } | { error: string; diff?: never });
 
 // Check the fields the history panel reads before accepting a live response.
 // A missing family still withholds its card. A missing count is never zero.
-function hasDiffDisplayFields(diff: TemporalReportDiffV3): boolean {
+function hasDiffDisplayFields(diff: PublicDiffV3): boolean {
   const { comparability: evidence, metrics } = diff;
   const strings = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === "string");
+  const withheld = (family: "network" | "cookies" | "entities") =>
+    evidence.reasons.length > 0 || evidence.status === "insufficient-evidence" ||
+    evidence.families[family]?.status !== "comparable";
+  const metric = (value: unknown, family: "network" | "cookies") =>
+    Number.isSafeInteger(value) || (value === null && withheld(family));
+  const entities = (value: unknown) => strings(value) || (value === null && withheld("entities"));
   return isRecord(evidence) && isRecord(evidence.families) &&
     ["comparable", "partial", "insufficient-evidence"].includes(evidence.status) &&
     strings(evidence.reasons) && strings(evidence.notes) &&
     Array.isArray(evidence.insufficientEvidence) && evidence.insufficientEvidence.every((item) =>
       typeof item?.family === "string" && typeof item.reason === "string" &&
       typeof formatDiffFamilyNameV3(item.family) === "string") &&
-    isRecord(metrics) && Number.isSafeInteger(metrics.thirdPartyDomainsDelta) &&
-    Number.isSafeInteger(metrics.thirdPartyRequestsDelta) && Number.isSafeInteger(metrics.cookiesDelta) &&
+    isRecord(metrics) && metric(metrics.thirdPartyDomainsDelta, "network") &&
+    metric(metrics.thirdPartyRequestsDelta, "network") && metric(metrics.cookiesDelta, "cookies") &&
     Array.isArray(diff.regressions) && diff.regressions.every((item) =>
       typeof item?.kind === "string" && typeof item.title === "string" && typeof item.detail === "string") &&
-    strings(diff.improvements) && strings(diff.entitiesAdded) && strings(diff.entitiesRemoved);
+    strings(diff.improvements) && entities(diff.entitiesAdded) && entities(diff.entitiesRemoved);
 }
 
 export function SiteHistoryViewV3({
@@ -47,7 +54,7 @@ export function SiteHistoryViewV3({
   domain: string;
   history: IndexedReportRowV3[];
   totalHistoryCount?: number;
-  initialDiff?: TemporalReportDiffV3 | null;
+  initialDiff?: PublicDiffV3 | null;
 }) {
   const [loadedHistory, setLoadedHistory] = useState<IndexedReportRowV3[]>(history);
   const totalCount = Math.max(history.length, totalHistoryCount ?? history.length);
@@ -134,7 +141,7 @@ export function SiteHistoryViewV3({
           { signal, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" },
           { label: "Saved comparison", maxBytes: MAX_DIRECTORY_JSON_BYTES, acceptResponse: () => true }
         );
-        const data = payload as { ok?: boolean; diff?: TemporalReportDiffV3; error?: string };
+        const data = payload as { ok?: boolean; diff?: PublicDiffV3; error?: string };
         if (signal.aborted) return;
         if (!resp.ok || data?.ok !== true || !data.diff || !hasDiffDisplayFields(data.diff)) {
           const message = typeof data?.error === "string" && data.error;
@@ -334,12 +341,12 @@ export function SiteHistoryViewV3({
 
           {diff.comparability.reasons.length === 0 && diff.comparability.families.entities?.status === "comparable" && (
             <div className={styles.chipsRow} style={{ marginTop: 14 }}>
-              {diff.entitiesAdded.map((e) => (
+              {diff.entitiesAdded?.map((e) => (
                 <span key={`add-${e}`} className={`${styles.chip} ${styles.chipLoud}`}>
                   + Entity: {e}
                 </span>
               ))}
-              {diff.entitiesRemoved.map((e) => (
+              {diff.entitiesRemoved?.map((e) => (
                 <span key={`rem-${e}`} className={`${styles.chip} ${styles.chipOk}`}>
                   - Entity: {e}
                 </span>

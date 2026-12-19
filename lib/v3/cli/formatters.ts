@@ -139,6 +139,7 @@ export type VerifyReportResultV3 = {
   redactionIdempotent: boolean;
   expectedSha256: string | null;
   digestMatched: boolean | null;
+  matchedDigestKind: "canonical" | "raw" | "both" | "none" | null;
   manifestMatched: boolean | null;
   verificationScope: string;
   issues: string[];
@@ -664,7 +665,8 @@ export function verifyReportV3Json(
       rawDigest,
       redactionIdempotent: false,
       expectedSha256: expectedNorm,
-      digestMatched: expectedNorm ? false : null,
+      digestMatched: expectedNorm !== null ? false : null,
+      matchedDigestKind: expectedNorm !== null ? "none" : null,
       manifestMatched: options.manifestJson ? false : null,
       verificationScope,
       issues: [`Invalid JSON: ${err instanceof Error ? err.message : String(err)}`]
@@ -833,6 +835,8 @@ export function verifyReportV3Json(
     redactionIdempotent,
     expectedSha256: expectedNorm,
     digestMatched,
+    matchedDigestKind: expectedNorm === null ? null : !digestMatched ? "none" :
+      expectedNorm !== rawDigest ? "canonical" : expectedNorm === digest ? "both" : "raw",
     manifestMatched,
     verificationScope,
     issues

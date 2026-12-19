@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { parseHostedScanPlan } from "./v3/hosted-scan-plan";
+import { canonicalJsonV3 } from "./v3/canonical-json";
 import { verifyReportV3Json } from "./v3/cli/formatters";
 import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { loadTsxModule } from "./v3-test-render";
@@ -97,4 +98,22 @@ test("a stale page or a producer change after health is refused before admission
   }
   assert.equal(setups, 0);
   assert.deepEqual(scanLimitStateForTests(), before);
+});
+
+test("the verifier names the matched identity without conflating canonical JSON and file bytes", () => {
+  const report = makeSyntheticReportV3();
+  const file = JSON.stringify(report, null, 2) + "\n";
+  const result = verifyReportV3Json(file);
+  assert.ok(result.ok && result.digest && result.rawDigest);
+  assert.notEqual(result.digest, result.rawDigest);
+  assert.equal(result.matchedDigestKind, null);
+  assert.equal(verifyReportV3Json(file, { expectedSha256: result.digest }).matchedDigestKind, "canonical");
+  assert.equal(verifyReportV3Json(file, { expectedSha256: result.rawDigest }).matchedDigestKind, "raw");
+  assert.equal(verifyReportV3Json(canonicalJsonV3(report), { expectedSha256: result.digest }).matchedDigestKind, "both");
+  for (const expectedSha256 of ["", "0".repeat(64), "bad"]) {
+    const failed = verifyReportV3Json(file, { expectedSha256 });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.digestMatched, false);
+    assert.equal(failed.matchedDigestKind, "none");
+  }
 });
