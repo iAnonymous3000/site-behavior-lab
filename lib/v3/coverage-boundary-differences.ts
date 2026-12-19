@@ -115,13 +115,17 @@ export const COVERAGE_BOUNDARY_V3_DIFFERENCES: readonly CoverageBoundaryV3Differ
   {
     entryId: "client-hints",
     note:
-      "A v3 visit observes calls to navigator.userAgentData.getHighEntropyValues in the page and its frames, and, when at least one high-entropy hint was asked for, records which of the standard hint names were requested. Client-hint request headers are still not kept. The only request headers a v3 report retains are Sec-GPC, DNT, Origin, the origin of the Referer, Sec-Fetch-Site, and Sec-Fetch-Mode.",
+      "A v3 visit observes calls to navigator.userAgentData.getHighEntropyValues in the page and its frames. When an array requests a recognized high-entropy hint, the finding lists standard names requested, without their returned values. From scanner 3.26, repeated names cannot crowd out another hint in the same array. The first request for each recognized high-entropy hint survives a full event log. Client-hint request headers are still not kept. The only request headers a v3 report retains are Sec-GPC, DNT, Origin, the origin of the Referer, Sec-Fetch-Site, and Sec-Fetch-Mode.",
     evidence: [
       {
         file: FINGERPRINT_PROBE,
-        text: 'wrapMethod(Object.getPrototypeOf(navigator.userAgentData), "getHighEntropyValues", "clientHints.getHighEntropyValues", (_u, args) => ({'
+        text: 'wrapMethod(Object.getPrototypeOf(navigator.userAgentData), "getHighEntropyValues", "clientHints.getHighEntropyValues", (_u, args) => {'
       },
       { file: FINGERPRINT_PROBE, text: "const ALLOWED_CLIENT_HINTS = new Set([" },
+      { file: FINGERPRINT_PROBE, text: "if (Array.isArray(args[0])) {" },
+      { file: FINGERPRINT_PROBE, text: "if (allowedHints.has(hint)) hints.add(hint);" },
+      { file: FINGERPRINT_PROBE, text: "if (newHint) hintExamples.add(event);" },
+      { file: FINGERPRINT_PROBE, text: "for (const e of hintExamples) if (!retained.has(e)) thresholdEvidence.push(copy(e));" },
       { file: FINGERPRINT_PROBE, text: "if (requestedHints.some((h) => HIGH_ENTROPY_HINTS.has(h))) {" },
       { file: CDP_NETWORK, text: 'if (headers["sec-gpc"]) out.secGpc = headers["sec-gpc"].slice(0, 16);' },
       { file: CDP_NETWORK, text: 'if (headers["sec-fetch-mode"]) out.secFetchMode = headers["sec-fetch-mode"].slice(0, 32);' }
