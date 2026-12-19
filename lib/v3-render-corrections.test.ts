@@ -3893,7 +3893,9 @@ test("derived counts drift guard pins CNAME, sGTM, FP, and tracking counts for D
       // non-identified domain placeholders while keeping all 4 legacy counters unchanged.
       "v3.3": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130",
       // Re-evaluate page subject eligibility without changing the four counters.
-      "v3.4": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130"
+      "v3.4": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130",
+      // Recheck lone documents with cookie headers, including version 3.23.
+      "v3.5": "d784f7a24953fc602baf686f6a6e8a8c86a63e8c11bc7bd0369128249752e130"
     };
     assert.equal(
       actualSha256,

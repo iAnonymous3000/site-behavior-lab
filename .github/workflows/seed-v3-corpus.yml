@@ -137,6 +137,7 @@ jobs:
           const path = require("node:path");
           const { validateScanReportV3 } = require("./.unit-test-dist/lib/v3/schema.js");
           const { SCANNER_V3_VERSION } = require("./.unit-test-dist/lib/v3/scanner/version.js");
+          const { qualifyPageSubjectV3 } = require("./.unit-test-dist/lib/v3/page-subject.js");
           const { assertObservationOnlySeed } = require("./scripts/seed-v3-corpus.mjs");
           const { assertNoUnredactedSecretsV3, reportV3Digest } = require("./.unit-test-dist/lib/v3/redaction.js");
           const { openNodeSqliteReportIndex } = require("./.unit-test-dist/lib/v3/storage/report-index.js");
@@ -169,6 +170,11 @@ jobs:
                 const schemaIssues = validateScanReportV3(report);
                 if (schemaIssues.length > 0) throw new Error(`Schema invalid for ${entry.reportId}: ${schemaIssues.join("; ")}`);
                 assertObservationOnlySeed(report);
+                for (const arm of [report.leadArm, ...report.comparisonArms]) {
+                  if (qualifyPageSubjectV3(arm, SCANNER_V3_VERSION).loadOutcome !== arm.loadOutcome) {
+                    throw new Error("Recorded page outcome is unsupported by the captured response.");
+                  }
+                }
                 if (report.provenance.buildCommit !== process.env.GITHUB_SHA ||
                     report.provenance.scannerVersion !== SCANNER_V3_VERSION ||
                     report.reportId !== entry.reportId || report.leadArm.loadOutcome !== "ok") {

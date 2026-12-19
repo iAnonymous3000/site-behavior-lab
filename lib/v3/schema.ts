@@ -476,6 +476,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "cache-disable-failed": "browser HTTP cache parity could not be enforced",
   "page-subject-unverified": "page text could not be read to verify the page",
   "minimal-document-shell": "a lone small response had no identifiable page content",
+  "minimal-document-state": "one small response sent cookie headers and the requested page could not be verified",
   "minimal-document-unverified": "the archived visit cannot confirm the content of a lone small response",
   "adblock-engine-unavailable": "the Brave Shields filter lists did not load",
   "observer-read-timeout": "the fingerprinting check ran out of time before its results could be read",
@@ -1888,7 +1889,7 @@ export type ScanRegionIdV3 = "auto" | "us-east" | "eu-central" | "ap-northeast";
 export type IndexedReportVisibilityV3 = "public" | "unlisted" | "corpus";
 
 /** Version tag recorded on index rows whose derived counts (CNAME, sGTM, FP, tracking) used current rules. */
-export const DERIVED_COUNTS_VERSION_V3 = "v3.4";
+export const DERIVED_COUNTS_VERSION_V3 = "v3.5";
 
 /** True when an indexed row's derived counts were written under the current rule set. */
 export function hasCurrentDerivedCountsV3(

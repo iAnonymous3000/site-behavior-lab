@@ -54,6 +54,10 @@ API, and a release tag never declares one.
 
 ### Changed
 
+- Scanner `sbl-v3.24.0` marks a lone small HTTP 200 response with cookie
+  headers as unverified. Visible text alone could still be an intermediate
+  message. The reader applies the same rule to earlier records and the
+  index excludes these visits from measured baselines.
 - Scanner `sbl-v3.23.0` checks whether a tiny, single-document response
   reached a recognizable page, observes storage in Chromium frame partitions
   and filters unrelated activity before it consumes the fingerprinting

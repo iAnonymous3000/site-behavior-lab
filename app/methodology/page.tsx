@@ -241,10 +241,12 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           <li>
             <strong>Load.</strong> The scanner navigates to the address and waits up to 20 seconds for the document
             to be parsed. It then waits up to 2.2 seconds for the network to go quiet and a further 1.5 seconds. It
-            reads the page title and text to classify what loaded: a page, an HTTP error, a consent wall, a
-            challenge or bot wall, or a page whose text could not be read. A load that does not finish is reported
-            as a timeout or a navigation error. Only a visit classified as a page runs the later phases. The
-            others are reported as what they were.
+            checks the title and visible text for signs of an error, a consent wall or a challenge.
+            If the only response is an HTTP 200 document of up to 2,048 encoded bytes, the scanner
+            withholds a page verdict when the text is empty or a placeholder, or the response sends cookie
+            headers. Even a readable message can be an intermediate step. This can also exclude a working
+            small page. A load that does not finish is reported as a timeout or a navigation error.
+            Only a visit classified as a page proceeds to the later phases.
           </li>
           <li>
             <strong>Consent banner.</strong> The scanner looks for a cookie banner in the page, in up to eight of

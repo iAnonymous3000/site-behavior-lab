@@ -12,7 +12,7 @@
  */
 
 import type { Browser, BrowserContext, Page } from "playwright";
-import { lacksPageContentV3 } from "../page-subject";
+import { lacksPageContentV3, minimalDocumentIssueV3 } from "../page-subject";
 import { checkAdblockDetailed, mapRequestType } from "../../adblock-engine";
 import {
   classifyPageSubject,
@@ -279,6 +279,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
   let httpStatus: number | null = null;
   let finalUrl = options.targetUrl;
   let pageSignal: PageSignal | null = null;
+  let lacksContent = false;
   let loadOutcome: ScanArmV3["loadOutcome"] = "ok";
 
   const runVisit = async (): Promise<RunArmResultV3> => {
@@ -587,10 +588,13 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         } else if (subjectState === PAGE_SUBJECT_UNVERIFIED_STATE && loadOutcome === "ok" && !deadlineExceeded) {
           loadOutcome = "page-unverified";
           passivePhaseReason = "page-subject-unverified";
-        } else if (loadOutcome === "ok" && !deadlineExceeded && httpStatus === 200 &&
-            lacksPageContentV3(pageTextRead.value) && collector.hasSingleSmallDocument()) {
-          loadOutcome = "page-unverified";
-          passivePhaseReason = "minimal-document-shell";
+        } else if (loadOutcome === "ok" && !deadlineExceeded && httpStatus === 200) {
+          lacksContent = lacksPageContentV3(pageTextRead.value);
+          const issue = collector.minimalDocumentIssue(lacksContent);
+          if (issue) {
+            loadOutcome = "page-unverified";
+            passivePhaseReason = issue;
+          }
         }
       }
 
@@ -678,6 +682,17 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
 
     const { captured, coverage } = freezeNetwork();
     const { network, serviceWorkers } = captured;
+    // Response metadata can arrive after the passive check. The frozen
+    // trace must support the same claim as the live collector.
+    if (loadOutcome === "ok" && httpStatus === 200 && !deadlineExceeded && !coverage.omittedRequests) {
+      const issue = minimalDocumentIssueV3(network, lacksContent);
+      const passive = phases.find(phase => phase.name === "passive-load");
+      if (issue && passive) {
+        loadOutcome = "page-unverified";
+        passive.status = "partial";
+        passive.reason = issue;
+      }
+    }
     const { cacheDisableFailed } = coverage;
     Object.assign(probes, resolveNetworkCoverageV3(probes, { ...coverage, fieldsTyped: keystrokes.fieldsTyped }));
     const resolvedWorkerReadout = await withEvalTimeout(

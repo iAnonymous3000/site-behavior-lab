@@ -498,13 +498,15 @@ export function buildReportHighlightsV3(
 
   if (leadArm.loadOutcome !== "ok") {
     const minimal = leadArm.phases.find(p => p.name === "passive-load")?.reason;
-    if (minimal === "minimal-document-shell" || minimal === "minimal-document-unverified") {
+    if (minimal === "minimal-document-shell" || minimal === "minimal-document-unverified" || minimal === "minimal-document-state") {
       highlights.push({
         id: "visit-incomplete", severity: "info", category: "third-parties",
         title: "The requested page was not verified",
-        detail: minimal === "minimal-document-shell"
-          ? "The browser received one small document with no recognizable page content. The visit cannot establish which services the working page contacts."
-          : "Only one small document was recorded. This earlier capture cannot establish what was displayed or whether the browser reached the working page."
+        detail: minimal === "minimal-document-state"
+          ? "One small document sent cookie headers. The browser recorded no further requests to confirm whether a working page or an intermediate message loaded."
+          : minimal === "minimal-document-shell"
+            ? "The browser received one small document with no recognizable page content. The visit cannot establish which services the working page contacts."
+            : "Only one small document was recorded. This earlier capture cannot establish what was displayed or whether the browser reached the working page."
       });
       return highlights;
     }

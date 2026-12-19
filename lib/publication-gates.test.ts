@@ -151,6 +151,7 @@ test("scheduled v3 corpus refresh isolates untrusted scanning, keeps the Chromiu
   assert.doesNotMatch(proposeJob, /name: v3-corpus-seed-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(proposeJob, /npm ci --ignore-scripts/);
   assert.match(proposeJob, /validateScanReportV3/);
+  assert.match(proposeJob, /qualifyPageSubjectV3\(arm, SCANNER_V3_VERSION\)\.loadOutcome !== arm\.loadOutcome/);
   assert.match(proposeJob, /assertNoUnredactedSecretsV3/);
   assert.match(proposeJob, /PROPOSAL_BRANCH: automation\/seed-v3-corpus-/);
   assert.match(proposeJob, /gh pr create/);

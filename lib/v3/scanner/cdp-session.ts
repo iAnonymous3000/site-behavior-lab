@@ -172,8 +172,8 @@ export class CdpSessionCollectorV3 {
     return this.network.getRecordedRequestCount();
   }
 
-  hasSingleSmallDocument(): boolean {
-    return this.network.hasSingleSmallDocument();
+  minimalDocumentIssue(lacksContent: boolean) {
+    return this.network.minimalDocumentIssue(lacksContent);
   }
 
   getAttachFailureReason(): string | null {

@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { chromium, type Page } from "playwright";
 import { findPolicyLinkV3, readPassivePageV3, runConsentPhaseInPage, runScanArmV3 } from "./v3/scanner/run-arm";
 import { qualifyPageSubjectV3 } from "./v3/page-subject";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { buildReportHighlightsV3, canCompareArmsV3, isVisitMeasuredV3 } from "./v3/scanner/summary";
 
 function passivePage() {
@@ -361,11 +362,45 @@ test("a replacement after a successful reading cannot borrow the previous docume
   }
 });
 
+test("a state-setting intermediate response cannot establish absence, including in 3.23 records", () => {
+  const arm = makeSyntheticReportV3().leadArm;
+  arm.httpStatus = 200;
+  arm.loadOutcome = "ok";
+  arm.probes.network = { status: "complete" };
+  arm.phases = [{ name: "passive-load", startedAtMs: 0, endedAtMs: 100, status: "completed" }];
+  const document = {
+    ...arm.network[0], status: 200, resourceType: "document", redirectChain: [],
+    encodedBytes: 649, responseHeaders: { setCookieCount: 4 }
+  };
+  for (const encodedBytes of [641, 649, 2048]) {
+    for (const setCookieCount of [1, 4]) {
+      const source = { ...arm, network: [{ ...document, encodedBytes, responseHeaders: { setCookieCount } }] };
+      const result = qualifyPageSubjectV3(source, "sbl-v3.23.0");
+      assert.equal(result.loadOutcome, "page-unverified");
+      assert.equal(result.phases[0].reason, "minimal-document-state");
+      assert.equal(isVisitMeasuredV3(result), false);
+      assert.equal(source.phases[0].status, "completed");
+      assert.equal(source.loadOutcome, "ok");
+      assert.equal(qualifyPageSubjectV3(result, "sbl-v3.23.0"), result);
+    }
+  }
+  for (const network of [
+    [{ ...document, encodedBytes: 2049 }],
+    [{ ...document, responseHeaders: {} }],
+    [{ ...document, responseHeaders: { setCookieCount: 0 } }],
+    [document, { ...document, resourceType: "image" }]
+  ]) {
+    const source = { ...arm, network };
+    assert.equal(qualifyPageSubjectV3(source, "sbl-v3.23.0"), source);
+  }
+});
+
 test("a tiny HTTP 200 response needs content evidence, and real text survives the same byte budget", async t => {
   const bodies = [
     ["blank", "", "page-unverified"],
     ["shell", "<script>window.ready=true</script><p>Loading…</p>", "page-unverified"],
     ["prose", "<p>Hello.</p>", "ok"],
+    ["intermediate", "<p>Hello.</p>", "page-unverified"],
     ["form", '<input name="email" oninput="fetch(\'/interaction\')"><div role="dialog">Cookie preferences <button onclick="fetch(\'/interaction\')">Accept all</button></div>', "ok"]
   ] as const;
   const { assertObservationOnlySeed } = require(path.resolve("scripts/seed-v3-corpus.mjs"));
@@ -374,6 +409,9 @@ test("a tiny HTTP 200 response needs content evidence, and real text survives th
     if (req.url === "/interaction") interactions++;
     const entry = bodies.find(([path]) => "/" + path === req.url);
     if (!entry) return void res.writeHead(404).end();
+    if (entry[0] === "intermediate") {
+      res.setHeader("Set-Cookie", ["locale=en", "session=1; HttpOnly", "step=1", "region=a"]);
+    }
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
     res.end(('<!doctype html><title>Fixture</title><link rel="icon" href="data:,"><body>' + entry[1]).padEnd(480));
   });
@@ -403,7 +441,13 @@ test("a tiny HTTP 200 response needs content evidence, and real text survives th
     }
     const headlines = buildReportHighlightsV3(arm).map(h => h.title).join(" ");
     if (expected !== "ok") {
-      assert.equal(arm.phases.find(p => p.name === "passive-load")?.reason, "minimal-document-shell");
+      assert.equal(arm.phases.find(p => p.name === "passive-load")?.reason,
+        path === "intermediate" ? "minimal-document-state" : "minimal-document-shell");
+      if (path === "intermediate") {
+        assert.equal(arm.network[0].responseHeaders.setCookieCount, 4);
+        assert.equal(arm.cookies.length, 4, "keep positive observations");
+        assert.match(buildReportHighlightsV3(arm)[0].detail, /cookie/i);
+      }
       assert.equal(isVisitMeasuredV3(arm), false);
       assert.doesNotMatch(headlines, /No third-party|challenge|bot wall/i);
       assert.match(headlines, /not verified/i);

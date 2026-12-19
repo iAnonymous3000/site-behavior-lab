@@ -129,7 +129,7 @@ test("a real route response binds only this POST, keeps its nonce out of storage
 });
 
 test("a compatible rollout accepts only the precise advertised producer and receipt", async () => {
-  const next = "sbl-v3.24.0";
+  const next = "sbl-v3.25.0";
   const report = current();
   report.provenance.scannerVersion = next;
   const receipt = fixtureReceiptV3(report, sent.requestId, now);

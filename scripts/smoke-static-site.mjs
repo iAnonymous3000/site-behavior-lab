@@ -1929,7 +1929,8 @@ async function assertStaticAgentSummary(publicBase, row, entry, report) {
   // from an older scanner lacks evidence about the rendered subject.
   const unsupported = visit => {
     const doc = visit.network[0];
-    return Number(/^sbl-v3\.(\d+)\./.exec(scannerVersion)?.[1]) < 23 &&
+    const prior = Number(/^sbl-v3\.(\d+)\./.exec(scannerVersion)?.[1]) < 23;
+    return (prior || doc?.responseHeaders?.setCookieCount > 0) &&
       visit.loadOutcome === "ok" && visit.httpStatus === 200 && visit.probes.network.status === "complete" &&
       visit.network.length === 1 && doc.resourceType === "document" && doc.status === 200 &&
       !doc.redirectChain.length && doc.encodedBytes > 0 && doc.encodedBytes <= 2048;
