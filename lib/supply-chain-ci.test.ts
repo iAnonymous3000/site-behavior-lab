@@ -345,6 +345,68 @@ test("both container build jobs use the reviewed Buildx and BuildKit image", () 
   }
 });
 
+test("each job installs Trivy once and only its verified binary is reused across scans", () => {
+  const install = readFileSync("scripts/install-ci-trivy.sh", "utf8");
+  assert.match(install, /set -euo pipefail/);
+  assert.match(install, /--retry 1 --retry-delay 2 --retry-connrefused --connect-timeout 15 --max-time 150/);
+  assert.match(install, /github\.com\/aquasecurity\/trivy\/releases\/download\/v0\.77\.0\//);
+  assert.match(install, /archive=trivy_0\.77\.0_Linux-64bit\.tar\.gz/);
+  assert.match(install, /archive_sha=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6/);
+  assert.match(install, /binary_sha=ced1c210b96d6c27142c6d08b2abcd5a818cc3248c9d98deb23e8f93ed39ac37/);
+  const commands = ["curl --fail", "sha256sum --check -", "tar -xOzf", "sha256sum --check -", "chmod 500 trivy", "GITHUB_OUTPUT"];
+  let cursor = 0;
+  for (const command of commands) {
+    const next = install.indexOf(command, cursor);
+    assert.ok(next >= cursor, command);
+    cursor = next + command.length;
+  }
+  for (const [job, count] of [[supplyChainJob, 1], [dockerJob, 3]] as const) {
+    const setup = "id: trivy_install\n        run: bash scripts/install-ci-trivy.sh";
+    assert.equal(job.split(setup).length, 2);
+    const steps = job.split("\n      - name:").filter(step => step.includes("uses: aquasecurity/trivy-action@"));
+    assert.equal(steps.length, count);
+    for (const step of steps) {
+      assert.ok(job.indexOf(setup) < job.indexOf(step));
+      assert.match(step, /TRIVY_CMD: \$\{\{ steps\.trivy_install\.outputs\.executable \}\}/);
+      assert.match(step, /skip-setup-trivy: "true"/);
+      assert.match(step, /cache: "false"/);
+      assert.doesNotMatch(step, /^\s*(?:skip-db-update|skip-java-db-update|TRIVY_SKIP_DB_UPDATE):/m);
+    }
+  }
+});
+
+test("a failed download or a changed archive exposes no Trivy path to the next step", t => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), "sbl-trivy-test-"));
+  t.after(() => rmSync(temp, { force: true, recursive: true }));
+  const output = path.join(temp, "outputs");
+  writeFileSync(output, "");
+  const controller = [
+    'curl() {',
+    '  if [[ "$FAILED" == 1 ]]; then return 28; fi',
+    '  while [[ "$#" -gt 1 ]]; do',
+    '    if [[ "$1" == --output ]]; then echo invalid > "$2"; return 0; fi',
+    '    shift',
+    '  done',
+    '  return 1',
+    '}',
+    'tar() { echo "unexpected extraction" >> "$GITHUB_OUTPUT"; return 1; }',
+    'source scripts/install-ci-trivy.sh'
+  ].join("\n");
+  for (const failed of ["1", "0"]) {
+    const result = spawnSyncBounded("bash", ["--noprofile", "--norc", "-c", controller], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH ?? "", RUNNER_TEMP: temp, GITHUB_OUTPUT: output, FAILED: failed },
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    if (failed === "1") assert.equal(result.status, 28);
+    else {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stdout + result.stderr, /FAILED|did not match|checksum mismatch/i);
+    }
+    assert.equal(readFileSync(output, "utf8"), "");
+  }
+});
+
 test("Trivy is immutable, exact-versioned, fresh, and scans deployable configuration", () => {
   const start = supplyChainJob.indexOf("- name: Scan repository and container configuration with Trivy");
   const end = supplyChainJob.indexOf("- name: Preserve supply-chain security reports", start);

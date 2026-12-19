@@ -155,6 +155,10 @@ jobs:
           done
           exit "$audit_status"
 
+      - name: Verify the Trivy executable for this job
+        id: trivy_install
+        run: bash scripts/install-ci-trivy.sh
+
       # Filesystem mode covers lockfiles plus the deployable Dockerfile and
       # repository configuration. Action caching is disabled and DB updates are
       # mandatory so the gate cannot pass on a stale cached vulnerability DB.
@@ -162,7 +166,10 @@ jobs:
         id: trivy_scan
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_CMD: ${{ steps.trivy_install.outputs.executable }}
         with:
+          skip-setup-trivy: "true"
           version: v0.77.0
           scan-type: fs
           scan-ref: .
@@ -905,10 +912,17 @@ jobs:
             type=gha,scope=scanner-amd64-v2,version=2
           cache-to: type=gha,scope=scanner-runner-base-amd64-v2,version=2,mode=max
 
+      - name: Verify the Trivy executable for this job
+        id: trivy_install
+        run: bash scripts/install-ci-trivy.sh
+
       - name: Scan runner OS packages before compiling the application
         id: trivy_base
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_CMD: ${{ steps.trivy_install.outputs.executable }}
         with:
+          skip-setup-trivy: "true"
           version: v0.77.0
           scan-type: image
           image-ref: site-behavior-lab:runner-base
@@ -1023,7 +1037,10 @@ jobs:
         id: trivy_image_scan
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_CMD: ${{ steps.trivy_install.outputs.executable }}
         with:
+          skip-setup-trivy: "true"
           version: v0.77.0
           scan-type: image
           image-ref: site-behavior-lab:smoke
@@ -1059,7 +1076,10 @@ jobs:
         id: trivy_image_license_scan
         continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_CMD: ${{ steps.trivy_install.outputs.executable }}
         with:
+          skip-setup-trivy: "true"
           version: v0.77.0
           scan-type: image
           image-ref: site-behavior-lab:smoke
