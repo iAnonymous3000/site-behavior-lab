@@ -1,6 +1,7 @@
 import type { CDPSession } from "playwright";
 import { checkAdblockDetailed, mapRequestType, shortFilterListName } from "../../adblock-engine";
 import { partyKey } from "../../domain-utils";
+import { singleSmallDocumentV3 } from "../page-subject";
 import { MAX_TRANSIENT_BODY_CHARS } from "../capture-limits";
 import { attributeDomainV3 } from "../entity-catalog";
 import type { BeaconInputV3 } from "../probes/beacons";
@@ -346,6 +347,10 @@ export class CdpNetworkV3 {
 
   getRecordedRequestCount(): number {
     return this.orderedRequests.length;
+  }
+
+  hasSingleSmallDocument(): boolean {
+    return !this.omittedRequests && singleSmallDocumentV3(this.orderedRequests) && this.orderedRequests[0].completed;
   }
 
   getOmittedWebSocketCount(): number {

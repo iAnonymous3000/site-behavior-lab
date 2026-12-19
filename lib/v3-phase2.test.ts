@@ -1417,9 +1417,10 @@ test("every save of a freshly minted report goes through persistFreshReportV3", 
   assert.equal(seed.match(/\bpersistFreshReportV3\(ctx, report, \{ visibility: "corpus" \}\)/g)?.length, 1, "the seed scan loop no longer saves through persistFreshReportV3");
   assert.deepEqual(
     seed.match(/\bsaveReportV3\([^)]*\)/g),
-    ["saveReportV3(ctx.blobStore, item.report)"],
+    ["saveReportV3(ctx.blobStore, item.report, key)"],
     "the seed script saves a report directly outside the seed sync"
   );
+  assert.match(seed, /const key = reportDigestBlobKeyV3\(item\.report\.reportId, reportV3Digest\(item\.report\)\)/);
 });
 
 test("a read by id with no index row serves a stored report until seven days after its own scan time", async () => {

@@ -1925,11 +1925,23 @@ async function assertStaticAgentSummary(publicBase, row, entry, report) {
     fail(`agent summary identity or bytes disagree with the published source for ${reportId}`);
   }
   const arm = report.leadArm;
-  if (JSON.stringify(row.comparisonAxes) !== JSON.stringify(report.comparisons.map(delta => delta.axis))) {
+  // Recheck independently of the report reader. A lone small document
+  // from an older scanner lacks evidence about the rendered subject.
+  const unsupported = visit => {
+    const doc = visit.network[0];
+    return Number(/^sbl-v3\.(\d+)\./.exec(scannerVersion)?.[1]) < 23 &&
+      visit.loadOutcome === "ok" && visit.httpStatus === 200 && visit.probes.network.status === "complete" &&
+      visit.network.length === 1 && doc.resourceType === "document" && doc.status === 200 &&
+      !doc.redirectChain.length && doc.encodedBytes > 0 && doc.encodedBytes <= 2048;
+  };
+  const expectedAxes = unsupported(arm) ? [] : report.comparisons.filter(delta =>
+    !report.comparisonArms.some(visit => visit.armId === delta.variantArmId && unsupported(visit))
+  ).map(delta => delta.axis);
+  if (JSON.stringify(row.comparisonAxes) !== JSON.stringify(expectedAxes)) {
     fail(`agent summary names unsupported or missing comparisons for ${reportId}`);
   }
   const scroll = arm.phases.filter(phase => phase.name === "scroll-interaction");
-  const incomplete = arm.loadOutcome !== "ok" || ["document-changed", "document-unverified"].includes(arm.gpcPageReadbackReason) ||
+  const incomplete = unsupported(arm) || arm.loadOutcome !== "ok" || ["document-changed", "document-unverified"].includes(arm.gpcPageReadbackReason) ||
     (arm.conditions.scrollCheck && (scroll.length !== 1 || scroll[0].status !== "completed" || scroll[0].reason));
   for (const name of ["network", "keystrokes", "beacons", "consent", "fingerprinting", "cname", "policy"]) {
     const coverage = row.coverage?.[name];
@@ -1951,7 +1963,7 @@ async function assertStaticAgentSummary(publicBase, row, entry, report) {
     fail(`agent summary misstates typing evidence for ${reportId}`);
   }
   const probe = arm.probes.network;
-  const measured = ["ok", "timeout"].includes(arm.loadOutcome) && ["complete", "partial"].includes(probe.status);
+  const measured = !unsupported(arm) && ["ok", "timeout"].includes(arm.loadOutcome) && ["complete", "partial"].includes(probe.status);
   const partial = Boolean(arm.loadOutcome === "timeout" || probe.status === "partial" || probe.reason || probe.omittedCount);
   const prefix = partial ? "at least " : "";
   if (measured ? (

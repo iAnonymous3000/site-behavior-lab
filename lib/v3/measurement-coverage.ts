@@ -11,6 +11,7 @@ import { summarizeStatusManifestV3 } from "../status-snapshot-v3";
 import { parseStrictJson } from "../strict-json";
 import { canonicalJsonV3, storedReportV3Digest } from "./redaction";
 import { evaluateDiffComparabilityV3 } from "./runtime/watch-diff";
+import { qualifyPageSubjectV3 } from "./page-subject";
 import { buildArmSummaryV3 } from "./scanner/summary";
 import {
   completedPhaseV3,
@@ -37,7 +38,7 @@ export function visitIdentity(report: ScanReportV3) {
 // A later study must still establish an independent reference for each label.
 export function gaps(report: ScanReportV3, family: Family) {
   const arm = report.leadArm;
-  const reasons = visitEvidenceGapsV3(arm);
+  const reasons = visitEvidenceGapsV3(qualifyPageSubjectV3(arm, report.provenance.scannerVersion));
   const requireProbe = (name: keyof ScanArmV3["probes"]) => {
     const probe = arm.probes[name];
     if (probe?.status !== "complete" || probe.reason !== undefined ||

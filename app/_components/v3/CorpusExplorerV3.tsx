@@ -23,6 +23,7 @@ import {
   prepareV3FormScanUrl,
   resolveV3ApiUrl,
   resolveV3DynamicPageUrl,
+  resolveV3StaticPageUrl,
   type V3ScannerHealthSummary
 } from "@/lib/v3/client-urls";
 import { v3MaxComparisons } from "@/lib/v3/comparison-limits";
@@ -54,8 +55,10 @@ const comparisonChoices: [ComparisonAxisV3, string][] = [
 
 export function CorpusExplorerV3({
   initialItems,
-  initialStats = null
+  initialStats = null,
+  published
 }: {
+  published?: { version: string; baselines: number; partial: number };
   initialItems?: IndexedReportRowV3[];
   initialStats?: CorpusOverviewStatsV3 | null;
 } = {}) {
@@ -465,7 +468,13 @@ export function CorpusExplorerV3({
         </div>
       )}
 
-      {/* O(1) SQL Corpus Overview KPIs */}
+      {published && (
+        <p className={styles.subtitle}>
+          Published sample · {published.version} · {published.baselines} baseline visits · {published.partial} partial network logs.
+          {" "}The live index can include other reports. Compare only visits made with the same measurement rules.
+          {" "}<a className={styles.link} href={resolveV3StaticPageUrl("/methodology/#validation", STATIC_BASE_PATH)}>Coverage details</a>
+        </p>
+      )}
       {stats && (
         <CorpusSummaryCardsV3
           stats={stats}

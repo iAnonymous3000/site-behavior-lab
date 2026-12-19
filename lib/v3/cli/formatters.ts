@@ -9,6 +9,7 @@ import { sha256Hex } from "../../sha256";
 import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3, formatEntityCountsV3, resolveBeaconCoverageV3 } from "../count-format";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
+import { qualifyPageSubjectV3 } from "../page-subject";
 import { readerNoticesV3 } from "../reader-notices";
 import { reportSiteDomainV3, toPublicScanReportV3 } from "../public-report";
 import {
@@ -301,7 +302,8 @@ export function evaluatePolicyGatesV3(
       : rawReport;
   // A comparison row can legitimately be withheld while the visit still
   // contains direct evidence. Read the visits themselves for every check.
-  const visits = scope === "all" ? [report.leadArm, ...report.comparisonArms] : [report.leadArm];
+  const visits = (scope === "all" ? [report.leadArm, ...report.comparisonArms] : [report.leadArm])
+    .map(arm => qualifyPageSubjectV3(arm, report.provenance.scannerVersion));
   const missing = scope === "all" ? requestedArmIds.filter(id => !report.comparisonArms.some(a => a.armId === id)) : [];
   const decisions: PolicyGateDecisionV3[] = [];
   for (const rawRule of rules) {

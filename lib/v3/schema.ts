@@ -423,7 +423,7 @@ const LOAD_OUTCOME_LABELS_V3: Record<string, string> = {
   "navigation-error": "page failed to load",
   timeout: "visit timed out before finishing",
   unavailable: "visit did not run because a required check was unavailable",
-  "page-unverified": "page text could not be read to verify the page"
+  "page-unverified": "the requested page could not be verified"
 };
 
 /** Map an internal `loadOutcome` token to a plain reader-facing phrase. */
@@ -474,6 +474,8 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "network-enable-failed": "the browser's network recorder could not start",
   "cache-disable-failed": "browser HTTP cache parity could not be enforced",
   "page-subject-unverified": "page text could not be read to verify the page",
+  "minimal-document-shell": "a lone small response had no identifiable page content",
+  "minimal-document-unverified": "the archived visit cannot confirm the content of a lone small response",
   "adblock-engine-unavailable": "the Brave Shields filter lists did not load",
   "observer-read-timeout": "the fingerprinting check ran out of time before its results could be read",
   "probe-disabled": "this check was disabled for this visit",
@@ -1883,7 +1885,7 @@ export type ScanRegionIdV3 = "auto" | "us-east" | "eu-central" | "ap-northeast";
 export type IndexedReportVisibilityV3 = "public" | "unlisted" | "corpus";
 
 /** Version tag recorded on index rows whose derived counts (CNAME, sGTM, FP, tracking) used current rules. */
-export const DERIVED_COUNTS_VERSION_V3 = "v3.3";
+export const DERIVED_COUNTS_VERSION_V3 = "v3.4";
 
 /** True when an indexed row's derived counts were written under the current rule set. */
 export function hasCurrentDerivedCountsV3(

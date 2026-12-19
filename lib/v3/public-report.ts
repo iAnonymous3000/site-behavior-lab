@@ -10,6 +10,7 @@
  */
 
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
+import { qualifyPageSubjectV3 } from "./page-subject";
 import { resolveBeaconCoverageV3 } from "./count-format";
 import { extractAllArmEntitiesWithOwnershipV3, projectedServicesV3, visitFirstPartyV3 } from "./entity-evidence";
 import { MAX_HIGHLIGHT_DETAIL_CHARS_V3, MAX_HIGHLIGHT_TITLE_CHARS_V3 } from "./highlight-limits";
@@ -262,7 +263,10 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
  * historical network omission field and its associated JSON highlight.
  */
 export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "display" = "json"): ScanReportV3 {
-  const projectArm = (arm: ScanArmV3) => sanitizeArm(arm, report, view);
+  const projectArm = (arm: ScanArmV3) => {
+    const projected = sanitizeArm(arm, report, view);
+    return view === "display" ? qualifyPageSubjectV3(projected, report.provenance.scannerVersion) : projected;
+  };
   const leadArm = projectArm(report.leadArm);
   const comparisonArms = report.comparisonArms.map(projectArm);
   // There is no null representation for the request deltas. Omit unsupported

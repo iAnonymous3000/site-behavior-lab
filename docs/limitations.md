@@ -54,6 +54,16 @@ distinguishes a failed load from a measurement that did not run.
 
 1. **Check the page.** Compare `finalUrl`, `httpStatus` and `loadOutcome`.
    Even a successful HTTP response can contain a challenge or consent wall.
+   From `sbl-v3.23.0`, a lone HTTP 200 document of up to 2,048 encoded bytes
+   with empty or placeholder text during passive loading leaves the page
+   unverified. A small page with visible prose can still qualify. This
+   narrow check cannot recognize every shell or verify the site's identity.
+   Earlier captures did not retain that text. When such a capture has one
+   small document and a complete network log, the reader withholds absence
+   claims and the index excludes it from measured-site counts. The original
+   JSON still describes what the earlier scanner concluded. For the
+   December 17 CNN sample the data cannot establish a challenge or the
+   content of a working news page.
 2. **Check each probe.** A probe can be `complete`, `partial`, `skipped` or
    `unavailable`. Read the reason and any omitted count. A skipped typing
    test with `no-eligible-input-fields` says nothing about what the site

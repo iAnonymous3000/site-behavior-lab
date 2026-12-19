@@ -3,7 +3,8 @@ import http from "node:http";
 import { test } from "node:test";
 import { chromium, type Page } from "playwright";
 import { findPolicyLinkV3, readPassivePageV3, runConsentPhaseInPage, runScanArmV3 } from "./v3/scanner/run-arm";
-import { canCompareArmsV3 } from "./v3/scanner/summary";
+import { qualifyPageSubjectV3 } from "./v3/page-subject";
+import { buildReportHighlightsV3, canCompareArmsV3, isVisitMeasuredV3 } from "./v3/scanner/summary";
 
 function passivePage() {
   const reply = Promise.withResolvers<boolean | undefined>();
@@ -355,6 +356,58 @@ test("a replacement after a successful reading cannot borrow the previous docume
     if (change !== "none") {
       const off = { ...arm, conditions: { ...arm.conditions, gpcEnabled: false } };
       assert.equal(canCompareArmsV3(off, off), false);
+    }
+  }
+});
+
+test("a tiny HTTP 200 response needs content evidence, and real text survives the same byte budget", async t => {
+  const bodies = [
+    ["blank", "", "page-unverified"],
+    ["shell", "<script>window.ready=true</script><p>Loading…</p>", "page-unverified"],
+    ["prose", "<p>Hello.</p>", "ok"]
+  ] as const;
+  const server = http.createServer((req, res) => {
+    const entry = bodies.find(([path]) => "/" + path === req.url);
+    if (!entry) return void res.writeHead(404).end();
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(('<!doctype html><title>Fixture</title><link rel="icon" href="data:,"><body>' + entry[1]).padEnd(480));
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [path, , expected] of bodies) {
+    const { arm } = await runScanArmV3({
+      browser, armId: "baseline", label: "Document subject", targetUrl: "http://127.0.0.1:" + addr.port + "/" + path,
+      conditions: {
+        device: "desktop", gpcEnabled: false, shieldsMode: "off", consentMode: "observe",
+        scrollCheck: false, activeInputProbe: false, policyCheck: false
+      },
+      allowLoopbackFixture: true, passiveDwellMs: 80, adblockEngine: null,
+      resolveCnameChain: async () => ({ chain: [], terminated: true })
+    });
+    assert.equal(arm.httpStatus, 200);
+    assert.equal(arm.network.length, 1);
+    assert.ok(arm.network[0].encodedBytes > 0 && arm.network[0].encodedBytes < 2048);
+    assert.equal(arm.loadOutcome, expected, path);
+    const headlines = buildReportHighlightsV3(arm).map(h => h.title).join(" ");
+    if (expected !== "ok") {
+      assert.equal(arm.phases.find(p => p.name === "passive-load")?.reason, "minimal-document-shell");
+      assert.equal(isVisitMeasuredV3(arm), false);
+      assert.doesNotMatch(headlines, /No third-party|challenge|bot wall/i);
+      assert.match(headlines, /not verified/i);
+    } else {
+      assert.equal(qualifyPageSubjectV3(arm, "sbl-v3.23.0").loadOutcome, "ok");
+      // Reconstruct the archived shape independently of local worker
+      // availability. The old capture reported complete network coverage.
+      const archived = qualifyPageSubjectV3({
+        ...arm, probes: { ...arm.probes, network: { status: "complete" } },
+        network: [{ ...arm.network[0], encodedBytes: 641 }]
+      }, "sbl-v3.15.0");
+      assert.equal(archived.loadOutcome, "page-unverified");
+      assert.equal(arm.loadOutcome, "ok", "reader qualification never changes the source");
     }
   }
 });

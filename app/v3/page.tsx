@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { auditV3Coverage } from "@/lib/v3/measurement-coverage";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SiteChrome } from "@/app/_components/site-chrome";
@@ -18,6 +21,9 @@ export const metadata: Metadata = publicPageMetadata({
 });
 
 export default function V3HomePage() {
+  const read = (file: string) => readFileSync(path.join(process.cwd(), "public", "v3", file));
+  const sample = auditV3Coverage(read("manifest.json"), read);
+  const network = sample.coverage.find(row => row.family === "network")!;
   return (
     <SiteChrome activePath="/" shellClassName="da">
       <div className={styles.page}>
@@ -28,7 +34,9 @@ export default function V3HomePage() {
             <li aria-current="page">Multi-arm scan &amp; signal index</li>
           </ol>
         </nav>
-        <CorpusExplorerV3 />
+        <CorpusExplorerV3 published={{
+          version: sample.scannerVersion, baselines: sample.baselines, partial: network.reported.partial
+        }} />
       </div>
     </SiteChrome>
   );

@@ -1,3 +1,4 @@
+import { qualifyPageSubjectV3 } from "../page-subject";
 import { isKnownCuratedParentOrgV3 } from "../entity-catalog";
 import { redactUrlV3, reportV3Digest, storedReportV3Digest } from "../redaction";
 import { countProbeStatusV3 } from "../count-format";
@@ -156,7 +157,7 @@ export function prepareIndexedReportWrite(
     visibility,
     egress_region: report.provenance.egressRegion,
     device: report.leadArm.conditions.device,
-    load_outcome: report.leadArm.loadOutcome,
+    load_outcome: qualifyPageSubjectV3(report.leadArm, report.provenance.scannerVersion).loadOutcome,
     http_status: report.leadArm.httpStatus,
     total_requests: s.totalRequests,
     third_party_requests: s.thirdPartyRequests,

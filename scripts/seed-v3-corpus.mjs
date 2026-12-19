@@ -171,7 +171,7 @@ async function runPublicSeed(opts, modules, targets) {
     reportV3Digest,
     entityFootprintRowsV3,
     openNodeSqliteReportIndex,
-    reportBlobKeyV3,
+    reportBlobKeyV3, reportDigestBlobKeyV3,
     deleteCachedReportPdfsV3,
     getV3RuntimeContext,
     saveReportV3
@@ -289,7 +289,10 @@ async function runPublicSeed(opts, modules, targets) {
         // Wait for any bundled seed writes before updating the same rows.
         await ctx.ensureSeedCorpus?.();
         for (const item of staged) {
-          const r2Key = await saveReportV3(ctx.blobStore, item.report);
+          // A sync may repair an existing ID. Publish only its immutable
+          // digest key, with no fresh-save rollback of an existing row.
+          const key = reportDigestBlobKeyV3(item.report.reportId, reportV3Digest(item.report));
+          const r2Key = await saveReportV3(ctx.blobStore, item.report, key);
           await deleteCachedReportPdfsV3(ctx.blobStore, item.report.reportId);
           await ctx.reportIndex.indexReport(item.report, { r2Key, visibility: "corpus" });
         }
@@ -336,7 +339,7 @@ async function main() {
   const { scanSiteV3, closeSharedBrowserV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/scanner/index.js"));
   const { getV3RuntimeContext, persistFreshReportV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/runtime/store-context.js"));
   const { dispatchScanV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/runtime/worker-dispatch.js"));
-  const { saveReportV3, reportBlobKeyV3, deleteCachedReportPdfsV3 } = require(
+  const { saveReportV3, reportBlobKeyV3, reportDigestBlobKeyV3, deleteCachedReportPdfsV3 } = require(
     path.join(ROOT, ".unit-test-dist/lib/v3/storage/blob-store.js")
   );
   const { openNodeSqliteReportIndex, entityFootprintRowsV3 } = require(path.join(ROOT, ".unit-test-dist/lib/v3/storage/report-index.js"));
@@ -356,7 +359,7 @@ async function main() {
         reportV3Digest,
         entityFootprintRowsV3,
         openNodeSqliteReportIndex,
-        reportBlobKeyV3,
+        reportBlobKeyV3, reportDigestBlobKeyV3,
         deleteCachedReportPdfsV3,
         getV3RuntimeContext,
         saveReportV3

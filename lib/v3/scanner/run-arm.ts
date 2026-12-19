@@ -12,6 +12,7 @@
  */
 
 import type { Browser, BrowserContext, Page } from "playwright";
+import { lacksPageContentV3 } from "../page-subject";
 import { checkAdblockDetailed, mapRequestType } from "../../adblock-engine";
 import {
   classifyPageSubject,
@@ -584,6 +585,10 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
         } else if (subjectState === PAGE_SUBJECT_UNVERIFIED_STATE && loadOutcome === "ok" && !deadlineExceeded) {
           loadOutcome = "page-unverified";
           passivePhaseReason = "page-subject-unverified";
+        } else if (loadOutcome === "ok" && !deadlineExceeded && httpStatus === 200 &&
+            lacksPageContentV3(pageTextRead.value) && collector.hasSingleSmallDocument()) {
+          loadOutcome = "page-unverified";
+          passivePhaseReason = "minimal-document-shell";
         }
       }
 

@@ -12,6 +12,7 @@ import { describeVisitComparisonsV3 } from "./comparison-presentation";
 import { armCountDisplayV3, formatDeltaV3 } from "./count-format";
 import { typingEvidenceV3, typingScopeV3 } from "./typing-evidence";
 import { checkBaseline, families, gaps, parse, sha256 } from "./measurement-coverage";
+import { readerNoticesV3 } from "./reader-notices";
 import { toPublicScanReportV3 } from "./public-report";
 import { formatProbeNameV3, formatProbeReasonV3, type ScanReportV3 } from "./schema";
 
@@ -72,6 +73,8 @@ function renderMarkdown(report: ScanReportV3, source: PublishedEntry, sourceUrl:
     "GPC and Shields were off. Consent mode was set to observation only.", "",
     `[Source JSON](${sourceUrl}) · [Manifest](${siteUrl("/v3/manifest.json")}) · [Measurement rules](${siteUrl("/agents/methodology.json")})`,
     "", "## What this visit recorded", "",
+    ...readerNoticesV3(report),
+    ...(arm.loadOutcome === "page-unverified" ? ["The response did not establish that the working page was reached."] : []),
     network.label ? "Network counts are unavailable." :
       `HTTP request total · ${network.format(summary.totalRequests)}. Third-party domains · ${network.format(summary.thirdPartyDomains)}.`,
     ...(comparison.baseline.deliveryUnconfirmed ? ["Delivery to some destinations is unconfirmed."] : []),

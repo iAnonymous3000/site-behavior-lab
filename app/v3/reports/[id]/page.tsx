@@ -9,6 +9,7 @@ import { ReportViewV3 } from "@/app/_components/v3/ReportViewV3";
 import styles from "@/app/v3/v3.module.css";
 import { publicLibraryUrl, siteBaseUrl, sitePagesBasePath, siteUrl } from "@/lib/site-url";
 import { readStatusManifestV3 } from "@/lib/status-snapshot";
+import { qualifyPageSubjectV3 } from "@/lib/v3/page-subject";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import { storedReportV3Digest } from "@/lib/v3/redaction";
 import { isReportLiveV3 } from "@/lib/v3/report-expiry";
@@ -101,7 +102,7 @@ export async function generateMetadata(context: {
   if (!report) {
     return { title: "Report not found", alternates: { canonical: null }, robots: { index: false, follow: false } };
   }
-  const arm = report.leadArm;
+  const arm = qualifyPageSubjectV3(report.leadArm, report.provenance.scannerVersion);
   const network = armCountDisplayV3(arm, "network");
   const cookies = armCountDisplayV3(arm, "cookies");
   const cookieSummary = cookies.label === "Unavailable" ? ", cookie capture unavailable"

@@ -496,6 +496,17 @@ export function buildReportHighlightsV3(
   }
 
   if (leadArm.loadOutcome !== "ok") {
+    const minimal = leadArm.phases.find(p => p.name === "passive-load")?.reason;
+    if (minimal === "minimal-document-shell" || minimal === "minimal-document-unverified") {
+      highlights.push({
+        id: "visit-incomplete", severity: "info", category: "third-parties",
+        title: "The requested page was not verified",
+        detail: minimal === "minimal-document-shell"
+          ? "The browser received one small document with no recognizable page content. The visit cannot establish which services the working page contacts."
+          : "Only one small document was recorded. This earlier capture cannot establish what was displayed or whether the browser reached the working page."
+      });
+      return highlights;
+    }
     const pageTextUnverified =
       leadArm.loadOutcome === "page-unverified" ||
       leadArm.phases.some((p) => p.reason === "page-subject-unverified");

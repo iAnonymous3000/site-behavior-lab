@@ -9,6 +9,7 @@
  */
 
 import { visitPairIssuesV3, type PageMappingV3 } from "./visit-pair";
+import { qualifyPageSubjectV3 } from "../page-subject";
 import { resolveBeaconCoverageV3 } from "../count-format";
 import { typingEvidenceV3 } from "../typing-evidence";
 import {
@@ -276,8 +277,8 @@ export function evaluateDiffComparabilityV3(
   current: ScanReportV3,
   mapping?: PageMappingV3
 ): DiffComparabilityV3 {
-  const prevArm = previous.leadArm;
-  const currArm = current.leadArm;
+  const prevArm = qualifyPageSubjectV3(previous.leadArm, previous.provenance.scannerVersion);
+  const currArm = qualifyPageSubjectV3(current.leadArm, current.provenance.scannerVersion);
   const globalReasons = visitPairIssuesV3(previous, current, mapping);
   const basis = mapping ? "mapped-pages" : "same-page";
   const notes: string[] = [];
