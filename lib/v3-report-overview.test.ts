@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ProbeCoverageV3, ScanReportV3 } from "./v3/schema";
+import type { FingerprintDetectionV3, ProbeCoverageV3, ScanReportV3 } from "./v3/schema";
+import { reportToSarifV3 } from "./v3/cli/sarif";
 import { resolveFingerprintingProbeCoverageV3 } from "./v3/scanner/probe-coverage";
 import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { toPublicScanReportV3 } from "./v3/public-report";
@@ -13,6 +14,92 @@ const component = "app/_components/v3/ReportViewV3.tsx";
 function render(report: ScanReportV3, initialTab = "requests") {
   return renderTsxComponent(component, "ReportViewV3", { report, initialTab });
 }
+
+test("the report and SARIF distinguish fingerprint matches from recorded API calls", () => {
+  const report = makeSyntheticReportV3();
+  report.provenance.scannerVersion = "sbl-v3.24.0";
+  const examples: [FingerprintDetectionV3["kind"], FingerprintDetectionV3["evidence"], string][] = [
+    ["canvas", { maxTextWriteCalls: 7 }, "1 matching canvas"],
+    ["canvas-font", { measureTextCalls: 58 }, "1 match, 58 measureText calls"],
+    ["webgl", { getParameterCalls: 25, readPixelsCalls: 12 }, "1 match, 25 getParameter calls, 12 readPixels calls"],
+    ["audio", { offlineRenderCalls: 1, analyserCalls: 2, oscillatorCalls: 0 }, "1 match, 1 startRendering call, 2 createAnalyser calls"],
+    ["webrtc", { constructorCalls: 1, createOfferCalls: 1 }, "1 match, 1 RTCPeerConnection constructor call, 1 createOffer call"],
+    ["webgpu", { adapterRequests: 1 }, "1 requestAdapter call"]
+  ];
+  report.leadArm.fingerprinting = examples.map(([kind, evidence]) => ({
+    kind, count: 1, evidence, apis: [kind], scriptDomains: [], realms: ["main"]
+  }));
+  const original = JSON.stringify(report);
+  const html = render(report, "privacy-signals");
+  const results = reportToSarifV3(report).runs[0].results;
+  for (const [kind, , expected] of examples) {
+    for (const item of expected.split(", ")) assert.ok(html.includes(`>${item}<`), item);
+    const row = results.find(r => r.ruleId === "SBL-FINGERPRINTING" && r.properties?.kind === kind);
+    assert.ok(row, kind);
+    assert.ok(row.message.text.includes(expected), kind);
+    assert.doesNotMatch(row.message.text, /1 calls/);
+  }
+  assert.doesNotMatch(html, />Calls<|0 createOscillator/);
+  assert.equal(JSON.stringify(report), original);
+});
+
+test("missing or invalid method counts never turn a matching context into an API call", () => {
+  const report = makeSyntheticReportV3();
+  for (const value of [undefined, 0, -1, 2.5, Number.MAX_SAFE_INTEGER + 1, "12", false]) {
+    report.leadArm.fingerprinting = [{
+      kind: "canvas-font", count: 2, realms: ["main"], apis: ["canvas2d.measureText"],
+      scriptDomains: [], evidence: value === undefined ? {} : { measureTextCalls: value }
+    }];
+    const row = reportToSarifV3(report).runs[0].results.find(r => r.ruleId === "SBL-FINGERPRINTING");
+    assert.ok(row);
+    assert.match(row.message.text, /2 matches/);
+    assert.doesNotMatch(row.message.text, /calls?\b/);
+  }
+});
+
+test("historical Client Hints evidence stays pooled in JSON and cannot name high-entropy callers in readers", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.fingerprinting = [{
+    kind: "client-hints-high-entropy", count: 2, realms: ["main", "iframe"],
+    scriptDomains: ["layout.example", "device.example"], apis: ["clientHints.getHighEntropyValues"],
+    evidence: { calls: 2, requestedHints: ["model", "platform"] }
+  }];
+  for (const version of ["sbl-v3.24.0", "sbl-v3.26.0", "sbl-v3.27.0-rc.1"]) {
+    report.provenance.scannerVersion = version;
+    const original = JSON.stringify(report);
+    const html = render(report, "privacy-signals");
+    const row = reportToSarifV3(report).runs[0].results.find(r => r.ruleId === "SBL-FINGERPRINTING");
+    assert.ok(row);
+    assert.equal(row.level, "note");
+    for (const output of [html, row.message.text]) {
+      assert.match(output, /2 total Client Hints calls/);
+      assert.match(output, /high-entropy requests/i);
+      assert.doesNotMatch(output, /layout\.example|device\.example|main, iframe/);
+    }
+    assert.deepEqual(row.properties?.scriptDomains, []);
+    assert.deepEqual(row.properties?.realms, []);
+    assert.deepEqual(toPublicScanReportV3(report, "json").leadArm.fingerprinting, report.leadArm.fingerprinting);
+    assert.equal(JSON.stringify(report), original);
+  }
+});
+
+test("the reader and SARIF preserve attribution for a high-entropy request and warn about unread contexts", () => {
+  const report = makeSyntheticReportV3();
+  report.leadArm.fingerprinting = [{
+    kind: "client-hints-high-entropy", count: 1, realms: ["iframe"], scriptDomains: ["device.example"],
+    apis: ["clientHints.getHighEntropyValues"], evidence: { calls: 1, requestedHints: ["model"] }
+  }];
+  report.leadArm.probes.fingerprinting = { status: "partial", reason: "unreadable-frame" };
+  const row = reportToSarifV3(report).runs[0].results.find(r => r.ruleId === "SBL-FINGERPRINTING");
+  assert.ok(row);
+  for (const text of [render(report, "privacy-signals"), row.message.text]) {
+    assert.match(text, /1 call requesting high-entropy hints/);
+    assert.match(text, /iframe/);
+    assert.match(text, /device\.example/);
+    assert.match(text, /Counts and script lists may be incomplete/);
+    assert.doesNotMatch(text, /grouped all calls/);
+  }
+});
 
 function finding(html: string) {
   const start = html.indexOf('data-visit-finding="true"');
@@ -467,7 +554,7 @@ test("the privacy tab distinguishes unread frames and workers from dropped finge
   }
   assert.match(note(resolveFingerprintingProbeCoverageV3({ ...input, droppedFingerprintEvents: 1 })), /1 event omitted/);
   const capped = note(resolveFingerprintingProbeCoverageV3({ ...input, droppedFingerprintEvents: 4 }));
-  assert.match(capped, /4 events omitted from the log\. Call counts may be incomplete\./);
+  assert.match(capped, /4 events omitted from the log\. Counts and script lists may be incomplete\./);
   assert.match(capped, /a document or worker reached its fingerprinting event limit/);
   assert.equal(note(resolveFingerprintingProbeCoverageV3(input)), "");
 });

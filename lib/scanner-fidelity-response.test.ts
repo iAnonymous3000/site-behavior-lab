@@ -93,7 +93,7 @@ async function evaluate(report: ScanReportV3, options: {
         const { requestId, ...requested } = JSON.parse(String(init.body));
         assert.match(requestId, /^[a-f0-9]{32}$/);
         assert.deepEqual(requested, {
-          receiptVersion: 1, expectedScannerVersion: "sbl-v3.26.0",
+          receiptVersion: 1, expectedScannerVersion: "sbl-v3.27.0",
           url: base.url, region: "auto", device: "desktop", gpcEnabled: false, activeInputProbe: options.activeInputProbe ?? true,
           consentMode: "observe", comparisons: { single: [], gpc: ["gpc"], shields: ["shields-standard"] }[mode]
         });

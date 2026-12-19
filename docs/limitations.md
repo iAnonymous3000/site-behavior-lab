@@ -169,6 +169,23 @@ distinguishes a failed load from a measurement that did not run.
   the extra capacity can still hide late activity. Any log loss keeps
   coverage partial and blocks a clean negative fingerprinting decision.
   The separate observer for WebGL, audio and WebRTC has its own limits.
+- **Reading fingerprint counts.** In v3 JSON, `count` depends on the signal.
+  For canvas readback it counts matching canvases. For canvas font measurement,
+  WebGL, audio and WebRTC it counts matches across observed contexts. A single
+  match can involve many calls. The report and SARIF show matches alongside
+  available method counters, such as `evidence.measureTextCalls`. A missing
+  counter cannot establish zero calls. Counts apply only to the observations
+  that contributed to the finding.
+- **Client Hints attribution.** From `sbl-v3.27.0`, a call to
+  `getHighEntropyValues` qualifies once if its array contains at least one
+  recognized high-entropy name. Only qualifying calls contribute to `count`,
+  `evidence.calls`, `scriptDomains`, `realms` and `evidence.requestedHints`.
+  The names can include a low-entropy hint requested alongside a high-entropy
+  one. The record does not link each name to a particular caller or include
+  returned values. When the log fills, later callers requesting an already
+  recorded hint can be absent. Earlier scanners combined all calls when any
+  one qualified. Their original JSON retains the pooled evidence. The report
+  and SARIF withhold high-entropy caller and realm attribution for those scans.
 - **Scrolling.** The scanner normally requests scrolls to 35, 70 and 100
   percent of the initial document height. From `sbl-v3.6.0`, the original
   document must acknowledge all three commands and a final check within

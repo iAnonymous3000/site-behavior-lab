@@ -255,8 +255,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
         // another requested name, even within a single call.
         const hints = new Set();
         if (Array.isArray(args[0])) {
-          args[0].forEach(value => {
-            const hint = String(value || "").trim();
+          args[0].forEach(hint => {
             if (allowedHints.has(hint)) hints.add(hint);
           });
         }
@@ -577,29 +576,24 @@ export function analyzeFingerprintTelemetryV3(
     });
   }
 
-  // 2. High-Entropy Client Hints (allowlist standard W3C hint tokens and require
-  //    at least one genuinely high-entropy hint beyond low-entropy brands/mobile/platform)
-  const chEvents = events.filter((e) => e.api === "clientHints.getHighEntropyValues");
-  if (chEvents.length > 0) {
-    const requestedHints = [
-      ...new Set(
-        chEvents
-          .flatMap((e) => String(e.detail?.hints ?? "").split(","))
-          .map((h) => h.trim())
-          .filter((h) => ALLOWED_CLIENT_HINTS.has(h))
-      )
-    ].sort();
-    if (requestedHints.some((h) => HIGH_ENTROPY_HINTS.has(h))) {
-      detections.push({
-        kind: "client-hints-high-entropy",
-        count: chEvents.length,
-        ...collectMeta(chEvents),
-        evidence: {
-          calls: chEvents.length,
-          requestedHints
-        }
-      });
-    }
+  // Qualify each call before combining evidence. One script's request for
+  // a model must not implicate another script that only asked for platform.
+  const hintRequests: RawFingerprintEventV3[] = [];
+  const requestedHints = new Set<string>();
+  for (const event of events) {
+    if (event.api !== "clientHints.getHighEntropyValues" || typeof event.detail?.hints !== "string") continue;
+    const names = event.detail.hints.split(",");
+    if (!names.some(name => HIGH_ENTROPY_HINTS.has(name))) continue;
+    hintRequests.push(event);
+    for (const name of names) if (ALLOWED_CLIENT_HINTS.has(name)) requestedHints.add(name);
+  }
+  if (hintRequests.length) {
+    detections.push({
+      kind: "client-hints-high-entropy",
+      count: hintRequests.length,
+      ...collectMeta(hintRequests),
+      evidence: { calls: hintRequests.length, requestedHints: [...requestedHints].sort() }
+    });
   }
 
   // 3. Require ten primary families from one script in one context. Only

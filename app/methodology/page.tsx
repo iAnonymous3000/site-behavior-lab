@@ -462,7 +462,14 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             first request for each high-entropy hint. The scanner can check the caller of up to 6,000
             additional font calls outside the log. It counts each observation once. Any loss from the log
             makes coverage partial. A signal can still be present while its total count remains unknown.
-            WebGL, audio and WebRTC use a separate observer that does not report script domains.
+            The report distinguishes matching canvases from recorded method calls. WebGL, audio and WebRTC
+            use a separate observer that does not report script domains.
+          </li>
+          <li>
+            <strong>Client Hints.</strong> From <code>sbl-v3.27.0</code>, a call counts once if it requests
+            at least one recognized high-entropy hint. Only those calls contribute script domains and realms.
+            A request does not tell us which values the browser returned. Earlier reports grouped all
+            Client Hints calls, so they cannot reliably identify which scripts requested high-entropy hints.
           </li>
           <li>
             <strong>Typing test.</strong> How many fields accepted the value, how many were in frames or shadow

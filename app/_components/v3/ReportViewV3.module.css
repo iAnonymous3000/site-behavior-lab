@@ -100,6 +100,21 @@ button.initiatorButton {
 .ruleTable th:nth-child(4) { width: 7%; }
 .ruleTable th:nth-child(5) { width: 21%; }
 
+/* Keep each signal next to its count. Long domain lists must leave room for API names. */
+@media screen {
+  .fingerprintTable {
+    table-layout: fixed;
+    min-width: 56rem;
+    overflow-wrap: anywhere;
+  }
+
+  .fingerprintTable th:nth-child(1) { width: 13%; }
+  .fingerprintTable th:nth-child(2) { width: 23%; }
+  .fingerprintTable th:nth-child(3) { width: 12%; }
+  .fingerprintTable th:nth-child(4) { width: 9%; }
+  .fingerprintTable th:nth-child(5) { width: 19%; }
+}
+
 button.ruleToggle {
   display: block;
   min-height: 32px;

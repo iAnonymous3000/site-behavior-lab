@@ -8,7 +8,7 @@ import styles from "@/app/v3/v3.module.css";
 import reportStyles from "./ReportViewV3.module.css";
 import { formatDeltaV3 } from "@/lib/v3/count-format";
 import { describeGpcEvidenceV3, describeVisitComparisonsV3, matchedWithoutBlockV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
-import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "@/lib/v3/report-evidence";
+import { describeConsentEvidenceV3, describeFingerprintEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "@/lib/v3/report-evidence";
 import { readerNoticesV3 } from "@/lib/v3/reader-notices";
 import { redactUrlV3, storedReportV3Digest } from "@/lib/v3/redaction";
 import {
@@ -1636,30 +1636,37 @@ export function ReportViewV3({
             {activeArm.fingerprinting.length > 0 && (
               <div ref={watchTableWidth} className={styles.tableWrap} role="region" aria-label="Fingerprinting and replay signals" tabIndex={0}>
                 <h3 style={{ margin: "0 0 8px", fontSize: 14 }}>Fingerprinting &amp; DOM Replay Signals</h3>
-                <table className={styles.table}>
+                <table className={`${styles.table} ${reportStyles.fingerprintTable}`}>
                   <thead>
                     <tr>
-                      <th>Signal Kind</th>
-                      <th>Level</th>
-                      <th>Realms</th>
-                      <th>Calling Scripts</th>
-                      <th className={styles.num}>Calls</th>
-                      <th>APIs</th>
+                      <th scope="col">Signal kind</th>
+                      <th scope="col">Recorded activity</th>
+                      <th scope="col">Level</th>
+                      <th scope="col">Realms</th>
+                      <th scope="col">Script domains</th>
+                      <th scope="col">APIs</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {activeArm.fingerprinting.map((f) => (
-                      <tr key={f.kind}>
-                        <td className={styles.mono}>{f.kind}</td>
-                        <td>{isElevatedFingerprintDetectionV3(f) ? "Elevated" : "Informational"}</td>
-                        <td className={styles.mono}>{f.realms.join(", ")}</td>
-                        <td className={styles.mono}>
-                          {f.scriptDomains.length > 0 ? f.scriptDomains.join(", ") : "No script attributed"}
-                        </td>
-                        <td className={styles.num}>{f.count}</td>
-                        <td className={styles.mono}>{f.apis.join(", ")}</td>
-                      </tr>
-                    ))}
+                    {activeArm.fingerprinting.map((f) => {
+                      const { activity, limitation, realms, scriptDomains } = describeFingerprintEvidenceV3(f, report.provenance.scannerVersion);
+                      return (
+                        <tr key={f.kind}>
+                          <td className={styles.mono}>{f.kind}</td>
+                          <td>{activity.map(item => <div key={item}>{item}</div>)}</td>
+                          <td>{isElevatedFingerprintDetectionV3(f) ? "Elevated" : "Informational"}</td>
+                          {limitation ? (
+                            <td colSpan={2}>{limitation}</td>
+                          ) : (
+                            <>
+                              <td className={styles.mono}>{realms.join(", ")}</td>
+                              <td className={styles.mono}>{scriptDomains.join(", ") || "No script attributed"}</td>
+                            </>
+                          )}
+                          <td className={styles.mono}>{f.apis.join(", ")}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1682,8 +1689,9 @@ export function ReportViewV3({
                 Fingerprinting check {fingerprintStatus}
                 {fingerprinting.reason ? ` (${formatProbeReasonV3(fingerprinting.reason)})` : ""}
                 {fingerprintStatus === "partial" && Number.isSafeInteger(droppedEvents) && droppedEvents > 0
-                  ? `, ${droppedEvents} ${droppedEvents === 1 ? "event" : "events"} omitted from the log. Call counts may be incomplete.`
+                  ? `, ${droppedEvents} ${droppedEvents === 1 ? "event" : "events"} omitted from the log.`
                   : "."}
+                {(fingerprintStatus === "partial" || activeArm.fingerprinting.length > 0) && " Counts and script lists may be incomplete."}
               </div>
             )}
 

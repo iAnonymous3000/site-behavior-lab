@@ -118,6 +118,13 @@ API, and a release tag never declares one.
 
 ### Fixed
 
+- Scanner `sbl-v3.27.0` counts only Client Hints calls that request a
+  recognized high-entropy hint when identifying the scripts and realms
+  behind that finding. Earlier reports retain their original JSON. The
+  reader and SARIF explain that earlier counts combined all requests.
+- Fingerprinting rows in reports and SARIF distinguish matches from API
+  calls. For example, a single canvas font match can include many recorded
+  `measureText` calls. [How to read the counts](docs/limitations.md).
 - Rechecked the 27 examples collected on December 17 by `sbl-v3.15.0`
   against their original manifest. All 81 visits retain their original evidence. The
   updated print template changes the text of all 27 reports, and the CLI

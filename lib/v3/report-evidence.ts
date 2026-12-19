@@ -2,9 +2,71 @@ import { checkedConsentSignalsV3 } from "./probes/consent-probe";
 import {
   isConsentClickTimeUnavailableV3,
   isPreV36ScannerVersionV3,
+  isPreV327ScannerVersionV3,
   type ConsentSummaryV3,
+  type FingerprintDetectionV3,
   type ScanArmV3
 } from "./schema";
+
+// The reference observer counts matching canvases or contexts. Only the
+// individual method counters describe calls. Older reports can lack them.
+function fingerprintActivity({ kind, count, evidence }: FingerprintDetectionV3): string[] {
+  const matches = `${count} ${count === 1 ? "match" : "matches"}`;
+  function calls(value: number, method: string): string {
+    return `${value} ${method} call${value === 1 ? "" : "s"}`;
+  }
+  function withCounters(...methods: [string, unknown][]): string[] {
+    const activity = [matches];
+    for (const [method, value] of methods) {
+      if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) activity.push(calls(value, method));
+    }
+    return activity;
+  }
+  switch (kind) {
+    case "canvas":
+      return [`${count} matching ${count === 1 ? "canvas" : "canvases"}`];
+    case "canvas-font":
+      return withCounters(["measureText", evidence.measureTextCalls]);
+    case "webgl":
+      return withCounters(
+        ["getParameter", evidence.getParameterCalls],
+        ["readPixels", evidence.readPixelsCalls]
+      );
+    case "audio":
+      return withCounters(
+        ["startRendering", evidence.offlineRenderCalls],
+        ["createOscillator", evidence.oscillatorCalls],
+        ["createDynamicsCompressor", evidence.compressorCalls],
+        ["createAnalyser", evidence.analyserCalls]
+      );
+    case "webrtc":
+      return withCounters(
+        ["RTCPeerConnection constructor", evidence.constructorCalls],
+        ["createDataChannel", evidence.createDataChannelCalls],
+        ["createOffer", evidence.createOfferCalls],
+        ["setLocalDescription", evidence.setLocalDescriptionCalls]
+      );
+    case "webgpu": return [calls(count, "requestAdapter")];
+    case "dom-font-enumeration": return [calls(count, "fonts.check")];
+    case "mutation-observer-replay": return [calls(count, "observe")];
+    case "document-cookie-writes": return [`${count} write attempt${count === 1 ? "" : "s"}`];
+    case "client-hints-high-entropy": return [`${count} call${count === 1 ? "" : "s"} requesting high-entropy hints`];
+    case "screen-hardware": return [matches];
+  }
+}
+
+/** The UI and SARIF must make the same claim without changing stored evidence. */
+export function describeFingerprintEvidenceV3(fp: FingerprintDetectionV3, scannerVersion: string) {
+  if (fp.kind === "client-hints-high-entropy" && isPreV327ScannerVersionV3(scannerVersion)) {
+    return {
+      activity: [`${fp.count} total Client Hints call${fp.count === 1 ? "" : "s"}`],
+      limitation: "This scanner grouped all calls. It did not separate counts, scripts or realms for high-entropy requests.",
+      realms: [],
+      scriptDomains: []
+    };
+  }
+  return { activity: fingerprintActivity(fp), realms: fp.realms, scriptDomains: fp.scriptDomains };
+}
 
 /** Use the public view. A click and the signals read afterward are separate observations. */
 export function describeConsentEvidenceV3(consent: ConsentSummaryV3): string {

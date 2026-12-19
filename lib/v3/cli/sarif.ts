@@ -9,6 +9,7 @@ import { sha256Hex } from "../../sha256";
 import { countProbeStatusV3 } from "../count-format";
 import { toPublicScanReportV3 } from "../public-report";
 import { redactScanReportV3 } from "../redaction";
+import { describeFingerprintEvidenceV3 } from "../report-evidence";
 import { REGRESSION_DIFF_FAMILIES_V3, type TemporalReportDiffV3 } from "../runtime/watch-diff";
 import { buildReportHighlightsV3, isCompleteProbeV3 } from "../scanner/summary";
 import { SCANNER_V3_VERSION } from "../scanner/version";
@@ -528,15 +529,19 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
 
   for (const fp of arm.fingerprinting) {
     if (fp.kind === "document-cookie-writes") continue;
+    const { activity, limitation, realms, scriptDomains } = describeFingerprintEvidenceV3(fp, report.provenance.scannerVersion);
+    const scope = limitation ? `. ${limitation}` :
+      ` in ${realms.join(", ")}${scriptDomains.length ? ` (script domains ${scriptDomains.join(", ")})` : ""}.`;
+    const incomplete = countProbeStatusV3(arm.probes.fingerprinting) !== "complete";
     results.push({
       ruleId: "SBL-FINGERPRINTING",
       level: isElevatedFingerprintDetectionV3(fp) ? "warning" : "note",
       message: {
-        text: `Observed ${fp.kind} signal (${fp.count} calls) across realms: ${fp.realms.join(", ")}${fp.scriptDomains.length > 0 ? ` (scripts: ${fp.scriptDomains.join(", ")})` : ""}.`
+        text: `Observed ${fp.kind} signal (${activity.join(", ")})${scope}${incomplete ? " Counts and script lists may be incomplete." : ""}`
       },
       partialFingerprints: makeFingerprint("SBL-FINGERPRINTING", `${report.canonicalDomain}:${fp.kind}`),
       locations: makeLocation(artifactUri),
-      properties: { kind: fp.kind, realms: fp.realms, apis: fp.apis, scriptDomains: fp.scriptDomains }
+      properties: { kind: fp.kind, realms, apis: fp.apis, scriptDomains }
     });
   }
 

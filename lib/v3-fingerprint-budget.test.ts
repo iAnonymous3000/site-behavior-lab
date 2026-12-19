@@ -309,6 +309,77 @@ test("the font reserve is bounded across callers and snapshots never share mutab
     { checkCalls: 600, distinctFonts: 600 });
 });
 
+test("only calls requesting a recognized high-entropy hint contribute callers, realms and names", () => {
+  function request(scriptDomain: string | null, hints: string, realm: RawFingerprintEventV3["realm"]): RawFingerprintEventV3 {
+    return { api: "clientHints.getHighEntropyValues", realm, scriptDomain, detail: { hints } };
+  }
+  const unrelated = [
+    request("layout.example", "platform,mobile", "main"),
+    request("other.example", "unknown", "dedicated-worker"),
+    request("malformed.example", " model ,MODEL", "main"),
+    request("empty.example", "", "iframe")
+  ];
+  assert.deepEqual(analyzeFingerprintTelemetryV3(unrelated), []);
+  const calls = [
+    ...unrelated,
+    request("device.example", "brands,model,model,private", "iframe"),
+    request(null, "architecture,model", "iframe")
+  ];
+  for (const events of [calls, [...calls].reverse()]) {
+    assert.deepEqual(analyzeFingerprintTelemetryV3(events), [{
+      kind: "client-hints-high-entropy", count: 2,
+      realms: ["iframe"], scriptDomains: ["device.example"], apis: ["clientHints.getHighEntropyValues"],
+      evidence: { calls: 2, requestedHints: ["architecture", "brands", "model"] }
+    }]);
+  }
+});
+
+test("a script requesting no recognized high-entropy hints stays out of the finding even when it fills the log", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ serviceWorkers: "block", offline: true });
+  await page.addInitScript({ content: buildFingerprintInitScriptV3() });
+  await page.route("**/*", route => {
+    const { hostname, pathname } = new URL(route.request().url());
+    if (hostname === "layout.example") {
+      const n = pathname === "/busy.js" ? 600 : 1;
+      return route.fulfill({ contentType: "text/javascript", body:
+        `for (let i = 0; i < ${n}; i++) navigator.userAgentData.getHighEntropyValues(["platform", " model "]);` });
+    }
+    if (hostname === "device.example") {
+      return route.fulfill({ contentType: "text/javascript", body:
+        'navigator.userAgentData.getHighEntropyValues(["model", "model", "architecture"]);' });
+    }
+    return route.fulfill({ contentType: "text/html", body:
+      `<script src="https://layout.example${pathname}"></script><script src="https://device.example/app.js"></script>` });
+  });
+  for (const file of ["small.js", "busy.js"]) {
+    await page.goto(`https://fixture.example/${file}`);
+    const snapshot = await page.evaluate(key => Reflect.get(window, key) as RawFingerprintSnapshotV3, FINGERPRINT_V3_GLOBAL_KEY);
+    assert.equal(snapshot.droppedEvents, file === "busy.js" ? 1 : 0);
+    assert.equal(snapshot.events[0].scriptDomain, "layout.example");
+    const report = makeSyntheticReportV3();
+    const arm = report.leadArm;
+    arm.fingerprinting = analyzeFingerprintTelemetryV3(fingerprintEvidenceV3(snapshot));
+    if (snapshot.droppedEvents) arm.probes.fingerprinting = { status: "partial", reason: "event-cap-reached", omittedCount: 1 };
+    arm.summary = buildArmSummaryV3(arm);
+    const [finding] = arm.fingerprinting;
+    assert.equal(finding.count, 1);
+    assert.deepEqual(finding.evidence, { calls: 1, requestedHints: ["architecture", "model"] });
+    assert.deepEqual(finding.scriptDomains, ["device.example"]);
+    assert.equal(arm.summary.fingerprintKindsCount, 0);
+    const [failure] = evaluateFailOnRulesV3(report, null, ["fingerprinting"]);
+    assert.equal(failure?.kind, snapshot.droppedEvents ? "insufficient-evidence" : undefined);
+    const row = reportToSarifV3(report).runs[0].results.find(r => r.ruleId === "SBL-FINGERPRINTING");
+    assert.ok(row);
+    assert.equal(row.level, "note");
+    assert.deepEqual(row.properties?.scriptDomains, ["device.example"]);
+    assert.match(row.message.text, /1 call requesting high-entropy hints/);
+    assert.doesNotMatch(row.message.text, /layout\.example/);
+    assert.equal(row.message.text.includes("may be incomplete"), !!snapshot.droppedEvents);
+  }
+});
+
 test("repeated low-entropy names cannot crowd out a later hint in the same request", async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -338,7 +409,8 @@ test("repeated low-entropy names cannot crowd out a later hint in the same reque
   assert.deepEqual(after.thresholdEvidence?.map(e => e.detail?.hints), high.map(h => "platform," + h));
   const [found] = analyzeFingerprintTelemetryV3(fingerprintEvidenceV3(after));
   assert.equal(found.kind, "client-hints-high-entropy");
-  assert.equal(found.count, 600 + high.length);
+  assert.equal(found.count, high.length);
+  assert.equal(found.evidence.calls, high.length);
   assert.deepEqual(found.evidence.requestedHints, ["platform", ...high].sort());
 });
 
@@ -370,9 +442,10 @@ test("one high-entropy client hint survives a busy hint API without duplicating 
   for (const [index, snapshot] of snapshots.entries()) {
     const [found] = analyzeFingerprintTelemetryV3(fingerprintEvidenceV3(snapshot));
     assert.equal(found.kind, "client-hints-high-entropy");
-    assert.equal(found.count, index ? 601 : 600);
+    assert.equal(found.count, index ? 2 : 1);
+    assert.equal(found.evidence.calls, found.count);
     assert.deepEqual(found.evidence.requestedHints, index
-      ? ["architecture", "bitness", "model", "platform"] : ["bitness", "model", "platform"]);
+      ? ["architecture", "bitness", "model"] : ["bitness", "model"]);
     assert.doesNotMatch(JSON.stringify(snapshot), /private/);
   }
 });
