@@ -8,6 +8,8 @@ import {
   applicableSiteConsentCookie,
   COOKIEBOT_CONSENT_COOKIE,
   ONETRUST_CONSENT_COOKIE,
+  onetrustObservedState,
+  tcfObservedState,
   tcfReadIsSettledAndApplies
 } from "../../consent-verification";
 import { isThirdParty } from "../../domain-utils";
@@ -175,6 +177,11 @@ export function prepareConsentControlsInPage(input: {
   const acceptLabel = /^(?:accept all|allow all)(?: cookies)?$/i;
   const rejectLabel = /^(?:(?:reject|decline|deny|refuse) all(?: cookies)?|disagree(?: to all)?|reject non-essential(?: cookies)?|(?:strictly )?(?:necessary|essential) only)$/i;
   const settingsLabel = /^(?:cookie settings|manage preferences|manage cookies|manage my cookies|more options|customize|preferences|options|settings)$/i;
+  // Recognize additional labels as observations only, including in
+  // controlled protocols that can request English controls.
+  const translatedAccept = /^(?:tout accepter|alle akzeptieren|aceptar tod[oa]s?|accetta tutt[io]|aceitar tod[oa]s|alles accepteren|すべて(?:のCookieを|に)?(?:許可|同意)(?:する)?)$/i;
+  const translatedReject = /^(?:tout refuser|alle ablehnen|rechazar tod[oa]s?|rifiuta tutt[io]|rejeitar tod[oa]s|alles weigeren|すべて(?:のCookieを|を)?拒否(?:する)?)$/i;
+  const translatedSettings = /^(?:paramètres des cookies|cookie-einstellungen|configuración de cookies|impostazioni dei cookie|preferências de cookies|cookie-instellingen|cookie(?:の)?設定)$/i;
   const labelOf = (el: HTMLElement) =>
     (el.innerText || (el instanceof HTMLInputElement ? el.value : "") || el.getAttribute("aria-label") || "")
       .replace(/\s+/g, " ").trim();
@@ -251,22 +258,20 @@ export function prepareConsentControlsInPage(input: {
   let accept: Match | null = null;
   let reject: Match | null = null;
   let settings: Match | null = null;
-  let translatedReject: Match | null = null;
   for (const rule of input.rules) {
     const selectors = [...rule.accept, ...rule.reject, ...rule.settings];
     if (!selectors.some((sel) => query(sel).some((el) => pointOf(el)))) continue;
     matched = rule;
-    accept = find(rule.accept, acceptLabel);
-    reject = find(rule.reject, rejectLabel);
+    accept = find(rule.accept, acceptLabel) ?? find(rule.accept, translatedAccept);
+    reject = find(rule.reject, rejectLabel) ?? find(rule.reject, translatedReject);
     // A secondary CMP selector can also point to Partners, Save or Settings.
-    // Retain recognition of a translated refusal without activating it.
-    translatedReject = find(rule.reject, /^(?:tout refuser|alle ablehnen|rechazar todo|rifiuta tutto)$/i);
-    settings = find([...rule.settings, ...rule.reject], settingsLabel);
+    const secondary = [...rule.settings, ...rule.reject];
+    settings = find(secondary, settingsLabel) ?? find(secondary, translatedSettings);
     break;
   }
   const buttons = ":is(button, a[role='button'], input[type='button']):not([hidden], [hidden] *, [inert] *, [aria-hidden='true' i] *)";
   const bannerSelector =
-    "[id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='sp_message' i], [role='dialog']";
+    "[id*='cookie' i], [class*='cookie' i], [id*='consent' i], [class*='consent' i], [id*='sp_message' i], [role='dialog'], dialog";
   const bannerOf = (element: HTMLElement) =>
     element.parentElement?.closest<HTMLElement>(bannerSelector) ?? element.closest<HTMLElement>(bannerSelector);
   // A footer link or another button's label cannot authorize an unrelated
@@ -292,14 +297,21 @@ export function prepareConsentControlsInPage(input: {
       if (value.length > remaining) clipped = true;
       text += " " + value.slice(0, remaining);
     }
-    const found = /\bcookies?\b(?!\s+policy)|\bconsent\b|\bprivacy\s+(?:choices?|preferences?|settings|controls?|options?)\b/i.test(text);
+    // A generic dialog can be about a recipe or a consent form. Require
+    // surrounding text about browser storage, its purpose, or privacy choices.
+    const copy = text.replace(/\s+/g, " ");
+    const found = /\b(?:cookies?[ -]|privacy )(?:choices?|preferences?|settings|controls?|options?|consent)\b/i.test(copy) ||
+      /\b(?:(?:we|website|site|partners) (?:may )?(?:uses?|stores?|sets?)|manage|allow|optional|essential|tracking|analytics|advertising|marketing|third[ -]party) (?:our )?cookies?\b(?! policy)/i.test(copy) ||
+      /\bcookies? (?:are used|for (?:analytics|advertising|marketing|personalization)|on (?:this|our) (?:site|website))\b/i.test(copy) ||
+      /\b(?:store|access) (?:and\/or access )?information on (?:a|your) device\b/i.test(copy) ||
+      /\b(?:verwenden|nutzen|utilisons des|utilizamos|usamos|utilizziamo i|gebruiken) cookies\b|\bcookie-einstellungen\b|cookie(?:の使用|を使用|の設定)/i.test(copy);
     if (clipped && !found) incomplete = true;
     contexts.set(container, found);
     return found;
   };
   if (matched?.cmp === "OneTrust" && !settings) {
     // The generic class is also used inside real OneTrust banners.
-    const primary = accept ?? reject ?? translatedReject;
+    const primary = accept ?? reject;
     const container = primary && bannerOf(primary.element);
     if (container) settings = find([".cookie-setting-link"], settingsLabel, container);
   }
@@ -313,13 +325,16 @@ export function prepareConsentControlsInPage(input: {
     const candidatesSelector = window.top === window ? `${banner} ${buttons}, ${banner}${buttons}` : buttons;
     for (const element of query(candidatesSelector)) {
       const label = labelOf(element);
-      if (!acceptLabel.test(label) && !rejectLabel.test(label) && !settingsLabel.test(label)) continue;
+      const accepts = acceptLabel.test(label) || translatedAccept.test(label);
+      const rejects = rejectLabel.test(label) || translatedReject.test(label);
+      const configures = settingsLabel.test(label) || translatedSettings.test(label);
+      if (!accepts && !rejects && !configures) continue;
       const container = bannerOf(element) ?? (window.top !== window ? document.body : null);
       if (!container || (!/\bcookies?\b/i.test(label) && !consentContext(container)) || !pointOf(element)) continue;
       const group = groups.get(container) ?? {};
-      if (acceptLabel.test(label)) group.accept ??= { element, label };
-      if (rejectLabel.test(label)) group.reject ??= { element, label };
-      if (settingsLabel.test(label)) group.settings ??= { element, label };
+      if (accepts) group.accept ??= { element, label };
+      if (rejects) group.reject ??= { element, label };
+      if (configures) group.settings ??= { element, label };
       groups.set(container, group);
     }
     const candidates = [...groups.values()];
@@ -337,10 +352,13 @@ export function prepareConsentControlsInPage(input: {
     detected: Boolean(matched || accept || reject || settings),
     cmp: matched?.cmp ?? null,
     hasFirstLayerAccept: Boolean(accept),
-    hasFirstLayerReject: Boolean(reject || translatedReject),
+    hasFirstLayerReject: Boolean(reject),
     hasSettingsEntry: Boolean(settings)
   };
-  const selected = input.mode === "accept-all" ? accept : input.mode === "reject-all" ? reject ?? settings : null;
+  const selected = input.mode === "accept-all" && accept && acceptLabel.test(accept.label) ? accept
+    : input.mode !== "reject-all" ? null
+    : reject ? (rejectLabel.test(reject.label) ? reject : null)
+    : settings && settingsLabel.test(settings.label) ? settings : null;
   const opensSettings = selected !== null && selected === settings;
   const opener = opensSettings ? selected.element : null;
   const container = opener && bannerOf(opener);
@@ -408,16 +426,19 @@ export function prepareConsentControlsInPage(input: {
     if (witnessed && opensSettings) opened = true;
     return witnessed;
   };
-  const controlPoints = () => [accept, reject ?? translatedReject, settings].map((m) => m && pointOf(m.element));
+  const controlPoints = () => [accept, reject, settings].map((m) => m && pointOf(m.element));
   return { metrics, controlPoints, select, activate, searchIncomplete: () => incomplete };
 }
 
 export type RawConsentApisSnapshotV3 = {
+  incomplete?: boolean;
   tcf: {
     present: boolean;
     gdprApplies: boolean | null;
     eventStatus: string | null;
     purposeConsents: Record<string, boolean>;
+    purposeLegitimateInterests?: Record<string, boolean>;
+    publisherRestrictions?: "none" | "present" | "unknown";
   };
   gpp: {
     present: boolean;
@@ -430,108 +451,15 @@ export type RawConsentApisSnapshotV3 = {
   };
 };
 
-/**
- * Self-contained page function reading `__tcfapi`, `__gpp`, and `__uspapi`
- * with bounded local timeouts. Raw TC/GPP strings stay inside the page.
- */
-export async function readAllConsentApisInPage(timeoutMs = 1200): Promise<RawConsentApisSnapshotV3> {
-  const win = window as unknown as {
-    __tcfapi?: (cmd: string, ver: number, cb: (data: unknown, ok: boolean) => void) => void;
-    __gpp?: (cmd: string, cb: (data: unknown, ok: boolean) => void) => void;
-    __uspapi?: (cmd: string, ver: number, cb: (data: unknown, ok: boolean) => void) => void;
-  };
-
-  const tcf: RawConsentApisSnapshotV3["tcf"] = {
-    present: typeof win.__tcfapi === "function",
-    gdprApplies: null,
-    eventStatus: null,
-    purposeConsents: {}
-  };
-  if (typeof win.__tcfapi === "function") {
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, timeoutMs);
-      try {
-        win.__tcfapi!("getTCData", 2, (data, ok) => {
-          clearTimeout(timer);
-          if (ok && data && typeof data === "object") {
-            const rec = data as Record<string, unknown>;
-            if (typeof rec.gdprApplies === "boolean") tcf.gdprApplies = rec.gdprApplies;
-            if (typeof rec.eventStatus === "string") {
-              tcf.eventStatus = rec.eventStatus.trim().slice(0, 64) || null;
-            }
-            const purpose = rec.purpose as Record<string, unknown> | undefined;
-            const consents = purpose?.consents as Record<string, unknown> | undefined;
-            if (consents && typeof consents === "object") {
-              for (let i = 1; i <= 11; i++) {
-                const k = String(i);
-                if (typeof consents[k] === "boolean") tcf.purposeConsents[k] = consents[k] as boolean;
-              }
-            }
-          }
-          resolve();
-        });
-      } catch {
-        clearTimeout(timer);
-        resolve();
-      }
-    });
+// Use the same interpretation as the reference collector. Raw fields stay
+// transient and are never part of a report.
+function asConsentSignal(state: ReturnType<typeof tcfObservedState>): ConsentSignalStateV3 {
+  switch (state) {
+    case "accepted-all": return "granted";
+    case "rejected-all": return "denied";
+    case "partial": return "mixed";
+    case "unknown": return "unknown";
   }
-
-  const gpp: RawConsentApisSnapshotV3["gpp"] = {
-    present: typeof win.__gpp === "function",
-    applicableSections: [],
-    gppStringPresent: false
-  };
-  if (typeof win.__gpp === "function") {
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, timeoutMs);
-      try {
-        win.__gpp!("ping", (data) => {
-          clearTimeout(timer);
-          if (data && typeof data === "object") {
-            const rec = data as Record<string, unknown>;
-            if (Array.isArray(rec.applicableSections)) {
-              gpp.applicableSections = rec.applicableSections
-                .filter((n): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0)
-                .slice(0, 64);
-            }
-            gpp.gppStringPresent = typeof rec.gppString === "string" && rec.gppString.length > 0;
-          }
-          resolve();
-        });
-      } catch {
-        clearTimeout(timer);
-        resolve();
-      }
-    });
-  }
-
-  const usp: RawConsentApisSnapshotV3["usp"] = {
-    present: typeof win.__uspapi === "function",
-    uspString: null
-  };
-  if (typeof win.__uspapi === "function") {
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, timeoutMs);
-      try {
-        win.__uspapi!("getUSPData", 1, (data, ok) => {
-          clearTimeout(timer);
-          if (ok && data && typeof data === "object") {
-            const raw = (data as Record<string, unknown>).uspString;
-            if (typeof raw === "string" && /^[1-9][YN-]{3}$/i.test(raw)) {
-              usp.uspString = raw.toUpperCase();
-            }
-          }
-          resolve();
-        });
-      } catch {
-        clearTimeout(timer);
-        resolve();
-      }
-    });
-  }
-
-  return { tcf, gpp, usp };
 }
 
 export const CONSENT_POST_CLICK_SETTLE_MS = 300;
@@ -623,16 +551,15 @@ export function evaluateConsentVerificationV3(input: {
   /** Hostname of the page the cookies were read for; null means no cookie can speak for it. */
   pageHostname: string | null;
 }): ConsentVerificationV3 {
-  // 1. TCF state. Purpose values speak for a registration only when GDPR
-  // applies and the CMP reports a settled status (the older rule's gate).
-  let tcfState: ConsentSignalStateV3 = "unavailable";
-  if (input.apis.tcf.present) {
-    const entries = Object.values(input.apis.tcf.purposeConsents);
-    if (entries.length === 0 || !tcfReadIsSettledAndApplies(input.apis.tcf)) tcfState = "unknown";
-    else if (entries.every((v) => v === true)) tcfState = "granted";
-    else if (entries.every((v) => v === false)) tcfState = "denied";
-    else tcfState = "mixed";
-  }
+  const raw = input.apis.tcf;
+  const eventStatus = raw.eventStatus === "useractioncomplete" || raw.eventStatus === "tcloaded" ||
+    raw.eventStatus === "cmpuishown" ? raw.eventStatus : null;
+  const tcfState = !raw.present ? "unavailable" as const : asConsentSignal(tcfObservedState({
+    status: "read", gdprApplies: raw.gdprApplies, eventStatus,
+    purposeConsents: raw.purposeConsents,
+    purposeLegitimateInterests: raw.purposeLegitimateInterests ?? {},
+    publisherRestrictions: raw.publisherRestrictions ?? "unknown"
+  }));
 
   // 2. GPP state
   const gppState: ConsentSignalStateV3 = !input.apis.gpp.present
@@ -661,22 +588,12 @@ export function evaluateConsentVerificationV3(input: {
   const cmpCookies: ConsentVerificationV3["cmpCookies"] = [];
   for (const cookie of siteCookies) {
     if (cookie.name === "OptanonConsent") {
-      const groupsMatch = /groups=([^&]+)/.exec(decodeSafe(cookie.value));
-      if (groupsMatch) {
-        const pairs = groupsMatch[1]
-          .split(",")
-          .map((p) => p.split(":"))
-          .filter((p) => p.length === 2);
-        // Ignore strictly necessary C0001 when summarizing optional consent groups.
-        const optional = pairs.filter(([id]) => id !== "C0001");
-        let state: ConsentSignalStateV3 = "unknown";
-        if (optional.length > 0) {
-          if (optional.every(([, v]) => v === "1")) state = "granted";
-          else if (optional.every(([, v]) => v === "0")) state = "denied";
-          else state = "mixed";
-        }
-        cmpCookies.push({ cmp: "OneTrust", cookieName: "OptanonConsent", state });
-      }
+      const params = decodeSafe(cookie.value).split("&").filter(p => p.trim().startsWith("groups="));
+      const parsed = params.length === 1 ? onetrustObservedState(cookie.value) : { parsed: false as const };
+      cmpCookies.push({
+        cmp: "OneTrust", cookieName: ONETRUST_CONSENT_COOKIE,
+        state: parsed.parsed ? asConsentSignal(parsed.observed) : "unknown"
+      });
     } else if (cookie.name === "CookieConsent") {
       const val = decodeSafe(cookie.value);
       const marketing = /marketing:(true|false)/i.exec(val)?.[1]?.toLowerCase();
@@ -703,10 +620,10 @@ export function evaluateConsentVerificationV3(input: {
   const tcf = {
     present: input.apis.tcf.present,
     gdprApplies: input.apis.tcf.gdprApplies,
-    eventStatus: input.apis.tcf.eventStatus,
+    eventStatus,
     state: tcfState
   };
-  const consistency = click && time !== null
+  const consistency = click && time !== null && !input.apis.incomplete
     ? consentVerdictV3(input.mode, { tcf, cmpCookies, googleConsentMode }, time, settleMs)
     : "unavailable";
 

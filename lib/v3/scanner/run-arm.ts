@@ -61,7 +61,8 @@ import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
 import { createArmLifecycleV3 } from "./arm-lifecycle";
 import { buildMeasuredArmV3, buildUnstartedArmV3, emptyArmEvidenceV3, interruptArmPhasesV3 } from "./arm-result";
 import { CdpSessionCollectorV3, MAX_TRANSIENT_BODY_CHARS, releaseCdpSessionV3 } from "./cdp-session";
-import { emptyConsentApisV3, readConsentApisV3, runConsentChoicePhaseV3, verifyConsentChoiceV3 } from "./consent-phase";
+import { emptyConsentApisV3, installConsentApiRuntimeV3, readConsentApisV3 } from "./consent-apis";
+import { runConsentChoicePhaseV3, verifyConsentChoiceV3 } from "./consent-phase";
 import { sleep, withEvalTimeout, type InteractionPhaseV3 } from "./interaction-phase";
 import { runPolicyPhaseV3, type PolicyCacheV3 } from "./policy-phase";
 import {
@@ -297,6 +298,7 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     // stack-attribution and v3-only probe wrapper outside it (plus GPC when enabled).
     await waitForSetup(() => context.addInitScript(fingerprintObserverInitScript, firstPartyReg));
     await waitForSetup(() => context.addInitScript(buildFingerprintInitScriptV3("main")));
+    await waitForSetup(() => context.addInitScript(installConsentApiRuntimeV3));
     if (options.conditions.gpcEnabled) {
       await waitForSetup(() => context.addInitScript(() => {
         try {
@@ -669,6 +671,9 @@ export async function runScanArmV3(options: RunArmOptionsV3): Promise<RunArmResu
     const consentApis = loadOutcome === "ok" && !deadlineExceeded
       ? await readConsentApisV3(page)
       : emptyConsentApisV3();
+    if (consentApis.incomplete && probes.consent.status === "complete") {
+      probes.consent = { status: "partial", reason: "consent-probe-error" };
+    }
     assertNotAborted();
 
     const { captured, coverage } = freezeNetwork();

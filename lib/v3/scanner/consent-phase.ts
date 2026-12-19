@@ -6,7 +6,6 @@ import {
   emptyConsentSummaryV3,
   evaluateConsentVerificationV3,
   prepareConsentControlsInPage,
-  readAllConsentApisInPage,
   type RawConsentApisSnapshotV3
 } from "../probes/consent-probe";
 import type { ConsentSummaryV3, ScanArmV3 } from "../schema";
@@ -44,19 +43,6 @@ export async function runConsentChoicePhaseV3(
   if (phase.deadlineExceeded) reason = "arm-deadline-exceeded";
   if (reason) probes.consent = { status: "partial", reason };
   phase.finish(reason ? { status: "partial", reason } : { status: "completed" });
-}
-
-export function emptyConsentApisV3(): RawConsentApisSnapshotV3 {
-  return {
-    tcf: { present: false, gdprApplies: null, eventStatus: null, purposeConsents: {} },
-    gpp: { present: false, applicableSections: [], gppStringPresent: false },
-    usp: { present: false, uspString: null }
-  };
-}
-
-export function readConsentApisV3(page: Pick<Page, "evaluate">): Promise<RawConsentApisSnapshotV3> {
-  const empty = emptyConsentApisV3();
-  return withEvalTimeout(page.evaluate(readAllConsentApisInPage, 1_200), 4_000, empty).catch(() => empty);
 }
 
 /** Use the settled APIs and cookies with the same frozen request evidence

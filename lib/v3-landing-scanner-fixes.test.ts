@@ -745,7 +745,8 @@ test("consent verification applies the older party, applicability and single-cop
   // TCF purpose values count only when GDPR applies and the status is settled.
   const tcf = (gdprApplies: boolean | null, eventStatus: string | null): RawConsentApisSnapshotV3 => ({
     ...noApis,
-    tcf: { present: true, gdprApplies, eventStatus, purposeConsents: { "1": true, "3": true } }
+    tcf: { present: true, gdprApplies, eventStatus, purposeConsents: { "1": true, "3": true },
+        purposeLegitimateInterests: { "1": false, "3": false }, publisherRestrictions: "none" }
   });
   assert.equal(verify([], "www.shop.example", tcf(true, "useractioncomplete")).tcf.state, "granted");
   assert.equal(verify([], "www.shop.example", tcf(true, "tcloaded")).tcf.state, "granted");

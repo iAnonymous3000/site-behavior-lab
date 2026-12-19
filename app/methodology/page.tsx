@@ -498,7 +498,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             carried by requests, and the known consent-platform cookies that belong to the scanned site and apply to
             the page. The scanner looks for agreement in applicable TCF readings, supported cookies or settled
             Google Consent Mode messages. A matching signal could already have been the default.
-            The totals include activity before the click.
+            The totals include activity before the click. Public visits observe controls without selecting them.
+            Detection is heuristic and covers a limited set of languages. The reader withholds earlier
+            TCF and OneTrust judgments when it cannot reconstruct their inputs.
           </li>
           <li>
             <strong>Privacy-policy cross-check.</strong> The scanner looks for short, direct statements

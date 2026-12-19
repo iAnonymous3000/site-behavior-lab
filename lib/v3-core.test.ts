@@ -594,7 +594,8 @@ test("consent control observation and multi-standard verification record facts w
     clicked: true,
     clickedAtMs: 500,
     apis: {
-      tcf: { present: true, gdprApplies: true, eventStatus: "useractioncomplete", purposeConsents: { "1": true, "3": true } },
+      tcf: { present: true, gdprApplies: true, eventStatus: "useractioncomplete", purposeConsents: { "1": true, "3": true },
+        purposeLegitimateInterests: { "1": false, "3": false }, publisherRestrictions: "none" },
       gpp: { present: true, applicableSections: [7], gppStringPresent: true },
       usp: { present: true, uspString: "1YYN" }
     },

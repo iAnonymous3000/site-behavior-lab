@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chromium } from "playwright";
+import { onetrustObservedState, tcfObservedState, type TcfApiReadOutcome } from "./consent-verification";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { toPublicScanReportV3 } from "./v3/public-report";
+import { evaluateConsentVerificationV3, type RawConsentApisSnapshotV3 } from "./v3/probes/consent-probe";
+import { emptyConsentApisV3, installConsentApiRuntimeV3, readConsentApisV3 } from "./v3/scanner/consent-apis";
+import { runConsentPhaseInPage } from "./v3/scanner/consent-phase";
+
+const verify = (apis: RawConsentApisSnapshotV3, value?: string) => evaluateConsentVerificationV3({
+  mode: "reject-all", clicked: true, clickedAtMs: 1, googleConsentMode: [], apis,
+  rawCmpCookies: value ? [{
+    name: "OptanonConsent", value, domain: "site.example", path: "/", appliesToPage: true
+  }] : [],
+  pageHostname: "site.example"
+});
+
+test("TCF requires matching purposes and both legal bases, subject to publisher restrictions", () => {
+  const states = { "accepted-all": "granted", "rejected-all": "denied", partial: "mixed", unknown: "unknown" };
+  for (const publisherRestrictions of ["none", "present", "unknown"] as const) {
+    for (let mask = 0; mask < 16; ++mask) {
+      const tcf: Extract<TcfApiReadOutcome, { status: "read" }> = {
+        status: "read", gdprApplies: true, eventStatus: "useractioncomplete",
+        purposeConsents: { 1: !!(mask & 1), 11: !!(mask & 2) },
+        purposeLegitimateInterests: { 1: !!(mask & 4), 11: !!(mask & 8) },
+        publisherRestrictions
+      };
+      const result = verify({ ...emptyConsentApisV3(), tcf: { present: true, ...tcf } });
+      assert.equal(result.tcf.state, states[tcfObservedState(tcf)]);
+      if (mask === 0) assert.equal(result.consistency, "verified");
+      if (mask === 4 || (publisherRestrictions !== "none" && mask === 3)) {
+        assert.equal(result.consistency, "inconclusive");
+      }
+      assert.doesNotMatch(JSON.stringify(result), /purpose|publisher|legitimate/i);
+    }
+  }
+  const missing: (Record<string, boolean> | undefined)[] = [undefined, { 1: false }, { 1: false, 3: false }];
+  for (const purposeLegitimateInterests of missing) {
+    const result = verify({ ...emptyConsentApisV3(), tcf: {
+      present: true, eventStatus: "tcloaded", gdprApplies: true,
+      purposeConsents: { 1: false }, purposeLegitimateInterests, publisherRestrictions: "none"
+    } });
+    assert.equal(result.tcf.state, "unknown");
+    assert.equal(result.consistency, "inconclusive");
+  }
+});
+
+test("custom OneTrust IDs, repeated IDs and ambiguous active groups never get C0001 semantics", () => {
+  for (const [groups, expected] of [
+    ["base:1,analytics:0,ads:0", "denied"], ["base:1,analytics:1,ads:1", "granted"],
+    ["base:1", "unknown"], ["X:1,Y:1,Z:0", "unknown"], ["X:1,X:0", "unknown"],
+    ["base:1,bad", "unknown"], ["base:1,ads:0&groups=base:1,ads:1", "unknown"]
+  ]) {
+    const value = encodeURIComponent("groups=" + groups);
+    const result = verify(emptyConsentApisV3(), value);
+    assert.equal(result.cmpCookies[0].state, expected);
+    const reference = onetrustObservedState(value);
+    if (reference.parsed && !groups.includes("&")) {
+      assert.equal(reference.observed, expected === "denied" ? "rejected-all" : expected === "granted" ? "accepted-all" : "unknown");
+    }
+  }
+});
+
+test("browser consent APIs use captured own data and bounded clocks, with only projected evidence reaching the host", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(installConsentApiRuntimeV3);
+  await page.goto("data:text/html,test");
+  await page.evaluate(`(() => {
+    window.__tcfapi = (_, __, cb) => {
+      const consents = Object.create({2:true});
+      consents[1]=false;
+      Object.defineProperty(consents, "3", {get(){throw Error("getter read")}});
+      consents[11]=false;
+      cb({gdprApplies:true,eventStatus:"useractioncomplete",tcString:"private",
+        purpose:{consents,legitimateInterests:{1:false,11:false}}},true);
+      cb({gdprApplies:false},true);
+    };
+    window.__uspapi = (_,__,cb) => cb({uspString:"1YNN"},true);
+    window.__gpp = (_,cb) => cb({gppString:"private", applicableSections:[7,8,-1]});
+    const never=()=>{throw Error("ambient primitive")};
+    window.Promise=window.setTimeout=window.clearTimeout=Object.values=Object.getOwnPropertyDescriptor=never;
+  })()`);
+  const apis = await readConsentApisV3(page);
+  assert.deepEqual(apis.tcf.purposeConsents, { "1": false, "11": false });
+  assert.deepEqual(apis.gpp.applicableSections, [7, 8]);
+  assert.equal(apis.usp.uspString, "1YNN");
+  assert.doesNotMatch(JSON.stringify(apis), /private/);
+  assert.equal(verify(apis).consistency, "verified");
+  await page.evaluate("window.__tcfapi=()=>{}; window.__gpp=()=>{}; void 0");
+  const incomplete = await readConsentApisV3(page);
+  assert.equal(incomplete.incomplete, true);
+  assert.equal(verify(incomplete, "groups=base:1,ads:0").consistency, "unavailable");
+});
+
+test("ordinary choices about recipes and consent forms are separate from cookie controls", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  for (const [context, accept, reject, detected] of [
+    ["Recipe submissions. Review recipes for chocolate chip cookies.", "Accept all", "Reject all", false],
+    ["Participation requests. Choose how to respond to all pending consent forms.", "Accept all", "Reject all", false],
+    ["Cookie choices. Save your preferences for optional cookies.", "Accept all", "Reject all", true],
+    ["Wir verwenden Cookies.", "Alle akzeptieren", "Alle ablehnen", true],
+    ["Nous utilisons des cookies.", "Tout accepter", "Tout refuser", true],
+    ["Cookieを使用しています。", "すべて許可", "すべて拒否", true],
+    ["Utilizamos cookies.", "Aceptar todas", "Rechazar todas", true]
+  ] as const) {
+    await page.setContent(`<section role="dialog"><p>${context}</p><button>${accept}</button><button>${reject}</button></section>
+      <script>window.clicks = 0; document.onclick = () => window.clicks++</script>`);
+    for (const mode of ["observe", "reject-all", "accept-all"] as const) {
+      if (detected && accept === "Accept all" && mode !== "observe") continue;
+      const { consent } = await runConsentPhaseInPage(page, mode, async () => 100);
+      assert.equal(consent.banner.detected, detected, context);
+      assert.equal(consent.banner.hasFirstLayerAccept, detected, context);
+      assert.equal(consent.banner.hasFirstLayerReject, detected, context);
+      assert.equal(consent.interaction.clicked, false);
+      assert.equal(await page.evaluate("window.clicks"), 0);
+    }
+  }
+});
+
+test("pre-3.23 consent verdicts are withheld without rewriting the recorded signal or click", () => {
+  const report = makeSyntheticReportV3();
+  report.provenance.scannerVersion = "sbl-v3.22.0";
+  const arm = report.leadArm;
+  arm.conditions.consentMode = arm.consent.mode = "reject-all";
+  arm.consent.interaction = { attempted: true, clicked: true, layer: 1, clickedAtMs: 1 };
+  arm.consent.verification = verify(emptyConsentApisV3(), "groups=base:1,ads:0");
+  assert.equal(toPublicScanReportV3(report).leadArm.consent.verification.consistency, "verified");
+  const view = toPublicScanReportV3(report, "display").leadArm.consent;
+  assert.equal(view.verification.reason, "recorded-by-older-scanner");
+  assert.equal(view.verification.consistency, "unavailable");
+  assert.equal(view.interaction.clicked, true);
+  assert.equal(arm.consent.verification.consistency, "verified");
+});

@@ -290,7 +290,7 @@ function banner(withReject: boolean, evidence: "registered" | "absent" = "regist
   // The page only exposes a settled TCF choice after the handler runs.
   const register = (granted: boolean) => evidence === "absent" ? "" : `
     window.__tcfapi = (cmd, version, callback) => callback({
-      gdprApplies: true, eventStatus: 'useractioncomplete', purpose: {consents: {1: ${granted}, 3: ${granted}}}
+      gdprApplies: true, eventStatus: 'useractioncomplete', purpose: {consents: {1: ${granted}, 3: ${granted}}, legitimateInterests: {1: false, 3: false}}
     }, true);`;
   return `<div role="dialog"><p>We use cookies for analytics.</p>
     <button id="onetrust-accept-btn-handler" onclick="${register(true)} fetch('accepted'); fetch('analytics')">Accept All</button>

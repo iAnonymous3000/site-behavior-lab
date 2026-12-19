@@ -58,7 +58,7 @@ test("v3 CDP-native scanner executes concurrent multi-arm scans against a live f
     // 1. Register __tcfapi & __uspapi
     let rejected = false;
     window.__tcfapi = (cmd, ver, cb) => {
-      cb({ gdprApplies: true, eventStatus: "useractioncomplete", purpose: { consents: { "1": !rejected, "3": !rejected } } }, true);
+      cb({ gdprApplies: true, eventStatus: "useractioncomplete", purpose: { consents: { "1": !rejected, "3": !rejected }, legitimateInterests: { "1": false, "3": false } } }, true);
     };
     window.__uspapi = (cmd, ver, cb) => cb({ uspString: "1YNN" }, true);
 

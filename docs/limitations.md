@@ -190,6 +190,16 @@ distinguishes a failed load from a measurement that did not run.
   and the control search could end early without indicating partial coverage.
   Consent and typing checks now include inline `srcdoc` frames with a
   verified inherited origin. Opaque origins preclude interaction.
+  From `sbl-v3.23.0`, a generic dialog needs evidence of a privacy choice
+  beyond the words “cookies” or “consent”. Some translated labels are
+  recognized only for observation. A missed banner or control remains
+  possible, especially in unsupported languages. The hosted scanner never
+  selects a consent option. In controlled tests, TCF interpretation needs
+  matching consent and legitimate-interest vectors for multiple purposes.
+  Publisher restrictions limit what can be inferred. OneTrust uses
+  site-specific group IDs. The reader withholds older judgments derived
+  from those signals because the original raw values are unavailable.
+  A matching signal cannot establish compliance.
 - **Policy.** Only the lead visit attempts a separate read of a linked
   policy page. Those requests are outside the main counts. Missing links,
   incomplete text and context outside a quoted passage limit the result.

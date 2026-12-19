@@ -1069,6 +1069,7 @@ for (const stop of ["arm deadline", "scan deadline", "caller abort"] as const) {
 for (const [stage, stop] of [
   ["first script", "scan deadline"],
   ["second script", "caller abort"],
+  ["consent reader", "caller abort"],
   ["GPC script", "arm deadline"],
   ["route", "scan deadline"],
   ["navigation", "arm deadline"],
@@ -1084,7 +1085,7 @@ for (const [stage, stop] of [
       return stage === name ? pending.promise : Promise.resolve();
     };
     const context = {
-      addInitScript: () => step(["first script", "second script", "GPC script"][calls.length]),
+      addInitScript: () => step(["first script", "second script", "consent reader", "GPC script"][calls.length]),
       newPage: async () => ({ on() {}, goto: () => step("navigation") }),
       route: () => step("route"),
       close: () => step("close")

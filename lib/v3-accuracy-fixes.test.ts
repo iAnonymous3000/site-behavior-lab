@@ -2164,7 +2164,7 @@ test("consent verification records click time with settle window on delayed-upda
           let tcfConsents = { "1": true, "2": true };
           window.__tcfapi = (cmd, _ver, cb) => {
             if (cmd === "getTCData") {
-              cb({ gdprApplies: true, eventStatus: "useractioncomplete", purpose: { consents: tcfConsents } }, true);
+              cb({ gdprApplies: true, eventStatus: "useractioncomplete", purpose: { consents: tcfConsents, legitimateInterests: { "1": false, "2": false } } }, true);
             }
           };
           document.getElementById("qc-more").addEventListener("click", () => {

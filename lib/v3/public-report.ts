@@ -27,6 +27,7 @@ import {
   isGpcPageReadbackReasonV3,
   isPreV31ScannerVersionV3,
   isPreV32ScannerVersionV3,
+  isPreV323ScannerVersionV3,
   isPreV34ScannerVersionV3,
   isPreV36ScannerVersionV3,
   isServerSideTaggingBeaconV3,
@@ -113,7 +114,14 @@ export function reportSiteDomainV3(
 function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "display"): ScanArmV3 {
   const { scannerVersion, engineVersions } = report.provenance;
   const olderScanner = isPreV31ScannerVersionV3(scannerVersion);
-  const olderConsentVerification = isPreV32ScannerVersionV3(scannerVersion);
+  // Earlier TCF and OneTrust verdicts cannot be replayed against the
+  // corrected rules. The raw vectors and cookie values were never saved.
+  const observed = arm.consent.verification;
+  const hasLegacyVerdict = (state: string) => state !== "unknown" && state !== "unavailable";
+  const olderConsentVerification = isPreV32ScannerVersionV3(scannerVersion) ||
+    (view === "display" && isPreV323ScannerVersionV3(scannerVersion) &&
+      ((observed.tcf.present && hasLegacyVerdict(observed.tcf.state)) ||
+        observed.cmpCookies.some(c => c.cmp === "OneTrust" && hasLegacyVerdict(c.state))));
   const typingWithheld = isTypingTestWithheldV3(scannerVersion);
   const siteDomain = reportSiteDomainV3(report, arm);
   const filteredCnameCloaks = filterTrackingCnameCloaksV3(arm.cnameCloaks, siteDomain);
