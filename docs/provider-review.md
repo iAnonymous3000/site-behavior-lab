@@ -53,6 +53,21 @@ could report a connection failure without showing the retry interval.
 
 ### Report expiry
 
+On **December 19, 2026, 08:06–08:08 Pacific**, the production bucket
+dashboard showed one enabled eight-day deletion rule on each of
+`reports/`, `v3/reports/` and `v3/pdfs/`. No deletion rule covered
+`v3/corpus/`, `v3/meta/` or `v3/retention/`. The rule without a prefix
+aborts unfinished multipart uploads. There were no bucket locks.
+
+Each plain v3 report key in the listing had a matching expiry lease
+name and vice versa. All 15 digest keys under the older prefix matched
+the changed IDs and digests in the [December 10 examples as corrected](https://github.com/iAnonymous3000/site-behavior-lab/blob/4fcde6e096b17dbaed7cb01bda9ec9f67fa4747c/public/v3/manifest.json).
+Those examples rotated out of the active manifest. Their published bytes
+remain in Git. The comparison used names from successive dashboard pages.
+It did not inspect unlisted reports or establish the contents of each
+lease, the time of erasure or the handling of backups.
+
+The following observations describe the **December 12** configuration.
 The [application](../lib/v3/storage/blob-store.ts) gives unlisted v3 shares
 seven days. The bucket showed enabled eight-day deletion rules on
 `reports/`, `v3/reports/` and `v3/pdfs/`. The public development URL and
