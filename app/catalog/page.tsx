@@ -88,8 +88,8 @@ export default function CatalogPage() {
         <h2 id="catalog-heading">Historical v1 and v2 catalog</h2>
         <p className={styles.sectionIntro}>
           These {records.length} domain mappings belong to the earlier report formats. Each includes
-          a reviewer, date and rationale. Official links identify products or organizations and may
-          leave the individual suffix and category unconfirmed.
+          a reviewer, date and rationale. Each official link identifies the named entity or product only.
+          It is not presented as a citation for every suffix or functional category.
         </p>
         <CatalogSearch records={records} />
         <p className={styles.digest}>

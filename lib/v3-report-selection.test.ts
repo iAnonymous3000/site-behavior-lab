@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { mountWithHooksV3 } from "./v3-test-hooks";
+import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
+import { PUBLISHED_CATALOG_DIGEST_V3 } from "./v3/published-catalog";
 
 for (const duplicateOf of ["variant", "lead"] as const) {
   test(`a visit sharing the ${duplicateOf} ID shows its own evidence when selected`, () => {
@@ -108,9 +110,18 @@ test("a script card follows tracking redirects back to the visit site under the 
     { ...doc, id: 3, url: "https://shop.example/sibling", redirectChain: ["https://cdn.shop.example/start"] }
   ] });
   leadArm.probes.adblockLists = { status: "complete" };
-  const view = mountWithHooksV3("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", {
-    report: makeSyntheticReportV3({ canonicalDomain: "google-analytics.com", leadArm })
-  });
+  const report = makeSyntheticReportV3({ canonicalDomain: "google-analytics.com", leadArm });
+  const open = (digest: string) => {
+    report.provenance.engineVersions.entityCatalogDigest = digest;
+    return mountWithHooksV3("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report });
+  };
+  const unknown = open("0".repeat(64));
+  assert.match(unknown.render(), /1 request · Unknown tracking/);
+  unknown.unmount();
+  const historical = open(PUBLISHED_CATALOG_DIGEST_V3);
+  assert.match(historical.render(), /1 request · 1 tracking/);
+  historical.unmount();
+  const view = open(GLOBAL_ENTITY_CATALOG_V3_STATS.digest);
   const before = view.render();
   assert.match(before, /1 request · 1 tracking/);
   const card = view.findElement((type, { children }) => {

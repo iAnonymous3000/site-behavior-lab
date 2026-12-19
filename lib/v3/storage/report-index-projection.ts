@@ -2,6 +2,7 @@ import { qualifyPageSubjectV3 } from "../page-subject";
 import { isKnownCuratedParentOrgV3 } from "../entity-catalog";
 import { redactUrlV3, reportV3Digest, storedReportV3Digest } from "../redaction";
 import { countProbeStatusV3 } from "../count-format";
+import { trackingCoverageV3 } from "../summary-evidence";
 import { countThirdPartyTrackingRequestsV3 } from "../scanner/summary";
 import {
   extractAllArmEntitiesWithOwnershipV3,
@@ -85,7 +86,9 @@ export function prepareIndexedReportWrite(
   const sgtmEndpointsCount = report.leadArm.beacons.filter((b) => isServerSideTaggingBeaconV3(b)).length;
   const adblockListsStatus: ProbeCoverageStatus | null = isAdblockListsUnavailableV3(report.leadArm)
     ? "unavailable"
-    : (countProbeStatusV3(report.leadArm.probes.adblockLists) ?? null);
+    : (countProbeStatusV3(trackingCoverageV3(
+        report.leadArm, siteDomain, report.provenance.engineVersions.entityCatalogDigest
+      )) ?? null);
   const indexedTrackingRequests =
     adblockListsStatus === "unavailable"
       ? 0

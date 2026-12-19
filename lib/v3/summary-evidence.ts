@@ -117,6 +117,18 @@ export function countThirdPartyTrackingRequestsV3(
   return trackingRequests;
 }
 
+// A redirect may have contributed to the original tracking count even
+// when the final request went back to the first party. Only the original
+// catalog can resolve that hop. Keep independently known matches as a floor.
+export function trackingCoverageV3(arm: ScanArmV3, site: string | null, catalogDigest: string) {
+  const probe = arm.probes.adblockLists;
+  if (probe?.status !== "complete" || hasEntityCatalogV3(catalogDigest)) return probe;
+  const uncertain = arm.network.some(req =>
+    !req.fromServiceWorker && !isFinalHopTrackingV3(req) && extractThirdPartyRedirectHopsV3(req, site).length > 0
+  );
+  return uncertain ? { ...probe, status: "partial" as const, reason: "redirect-catalog-unavailable" } : probe;
+}
+
 // Final hops carry the recorded decision. Redirects carry only their URLs,
 // so after a catalog change they can widen the range by at most one per row.
 function trackingCountSupported(report: ScanReportV3, arm: ScanArmV3, site: string): boolean {

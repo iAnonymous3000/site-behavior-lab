@@ -10,6 +10,7 @@
  */
 
 import { BROWSER_V3_SCAN_RESPONSE_MAX_BYTES } from "../report-resource-limits";
+import { trackingCoverageV3 } from "./summary-evidence";
 import { qualifyPageSubjectV3 } from "./page-subject";
 import { resolveBeaconCoverageV3 } from "./count-format";
 import { extractAllArmEntitiesWithOwnershipV3, projectedServicesV3, visitFirstPartyV3 } from "./entity-evidence";
@@ -165,10 +166,13 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
     ? resolveBeaconCoverageV3(arm.probes.beacons, arm.beacons) : arm.probes.beacons;
   const hideOmissions = network.status === "partial" && network.omittedCount !== undefined &&
     (isPreV36ScannerVersionV3(scannerVersion) ? view === "display" : network.reason !== "request-cap-reached");
+  const lists = view === "display"
+    ? trackingCoverageV3(arm, siteDomain, engineVersions.entityCatalogDigest) : arm.probes.adblockLists;
   const probes =
-    olderScanner || typingWithheld || hideOmissions || beacons !== arm.probes.beacons
+    olderScanner || typingWithheld || hideOmissions || beacons !== arm.probes.beacons || lists !== arm.probes.adblockLists
       ? {
           ...arm.probes,
+          ...(lists && { adblockLists: lists }),
           beacons,
           ...(hideOmissions ? { network: { status: network.status, reason: network.reason } } : {}),
           ...(olderScanner

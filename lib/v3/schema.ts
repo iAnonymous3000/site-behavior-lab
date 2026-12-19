@@ -531,6 +531,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "policy-text-truncated": "the privacy policy page exceeded the text inspection limit",
   "no-policy-link-found": "no privacy policy link was found on the page",
   "policy-probe-error": "the privacy policy check stopped with an error",
+  "redirect-catalog-unavailable": "the original service catalog is unavailable for one or more redirects",
   "recorded-by-older-scanner": "withheld because this visit was recorded by an older or unrecognized scanner version"
 };
 
