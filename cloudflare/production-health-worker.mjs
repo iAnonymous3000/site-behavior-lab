@@ -5,7 +5,7 @@ import { checkTime, ping, uuid } from "../scripts/production-health-signal.mjs";
 
 const groups = {
   HC_SERVICE: ["pages", "scanner", "ingress", "corpus"],
-  HC_PUBLICATION: ["production", "deployment", "publication", "brave", "historical", "v3Corpus"],
+  HC_PUBLICATION: ["production", "deployment", "publication", "brave", "historical", "v3Corpus", "reportSample"],
   HC_SCHEDULE: ["workflow", "scheduled"],
   HC_HOURLY: ["hourly"]
 };
@@ -62,16 +62,32 @@ export async function observe(scheduledTime, env, { fetcher = fetch, clock = Dat
   checkTime(scheduledTime, clock());
   // Eight quarter-hour deliveries normally cover both alert thresholds.
   // The checker reports an inconclusive short window on a delivery burst.
-  const { observedAt, checks } = await checkProductionHealth({ fetcher, clock, runPageSize: 8 });
+  const { observedAt, checks } = await checkProductionHealth({ fetcher, clock, runPageSize: 8, sampleReport: true });
   checkTime(scheduledTime, clock());
   const delivered = await Promise.all(Object.entries(groups).map(async ([channel, names]) => {
     const { issues, suffix } = summarize(names, checks);
-    return ping(fetcher, env[channel], suffix, { observedAt, issues });
+    const received = await ping(fetcher, env[channel], suffix, { observedAt, issues });
+    return [channel, {
+      signal: suffix === "/log" ? "pending" : suffix === "/fail" ? "failure" : "success",
+      acknowledgedAt: received ? new Date(clock()).toISOString() : null
+    }];
   }));
-  const missing = Object.keys(groups).filter((_, index) => !delivered[index]);
+  const receipts = Object.fromEntries(delivered);
+  const missing = Object.keys(groups).filter(channel => !receipts[channel].acknowledgedAt);
   checkTime(scheduledTime, clock());
   const acknowledged = await ping(fetcher, env.HC_OBSERVER, missing.length ? "/fail" : "", {
-    observedAt, scheduledAt: new Date(scheduledTime).toISOString(), missing
+    observedAt, scheduledAt: new Date(scheduledTime).toISOString(), missing, receipts,
+    // Delivery, public readback and receiver acknowledgement answer different
+    // questions. Neither a heartbeat nor a deep delivery proves a scan ran.
+    nativeDelivery: {
+      any: checks.scheduled?.createdAt ?? null,
+      deep: checks.hourly?.createdAt ?? null
+    },
+    reportSample: {
+      status: checks.reportSample.status,
+      checkedAt: checks.reportSample.checkedAt ?? null,
+      index: checks.reportSample.index ?? null
+    }
   });
   if (!acknowledged || missing.length) throw new Error("Independent health signals were not all acknowledged");
 }

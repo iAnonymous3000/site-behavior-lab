@@ -25,17 +25,35 @@ and test both failure and recovery notifications to the operator.
 | Worker secret | What must pass | First response |
 | --- | --- | --- |
 | `HC_SERVICE` | Pages receipt, scanner readiness, public ingress preflight and corpus statistics | Identify the failing read. Distinguish an HTTP failure from a timeout or malformed response. |
-| `HC_PUBLICATION` | Production, Pages and scanner agree on the revision. The status snapshot matches Pages and the v3 manifest. Brave inputs and every v3 site are current. | Check for a rollout in progress, then compare revisions and source dates. The retired benchmark has no freshness deadline. |
+| `HC_PUBLICATION` | Production, Pages and scanner agree on the revision. The status snapshot matches Pages and the v3 manifest. Brave inputs and every v3 site are current. One rotating published report matches its manifest bytes. | Check for a rollout in progress, then compare revisions and source dates. The retired benchmark has no freshness deadline. |
 | `HC_SCHEDULE` | Workflow active and the latest scheduled run successful within 45 minutes | Review [scheduled runs](https://github.com/iAnonymous3000/site-behavior-lab/actions/workflows/production-health.yml?query=event%3Aschedule). Manual runs cannot fill missed intervals. |
 | `HC_HOURLY` | Latest hourly run successful within 90 minutes | Check the specific run and which probes ran. A successful conclusion can include deferred probes. |
 | `HC_OBSERVER` | Cron arrived on time and the receiver acknowledged all four signals | Inspect Cloudflare cron event status, CPU limits, missing channels and receiver availability before drawing a conclusion about the site. |
 
 Each invocation runs the [same public checks as the CLI](../scripts/check-production-health.mjs).
-Nine anonymous GET requests have individual ten-second deadlines covering
-headers and bounded response bodies. The Worker uses a [public fetch path](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
+The nine base GET requests and one optional report read are anonymous.
+Each has a ten-second deadline covering headers and bounded response bodies. The Worker uses a [public fetch path](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)
 even in the site's own zone. It never submits a scan, triggers a workflow
 or consumes a scan token. It cannot replace the deployment-linked scan,
 report readback and deletion checks.
+
+The observer also checks a rotating public report without relying on a
+GitHub run. Each UTC quarter-hour selects one entry in the exact manifest
+bound to the Pages status snapshot. The observer checks the decompressed
+length and SHA-256 of the public file. It refuses redirects and reports
+over 8 MiB, and alerts if verification is unavailable. This proves delivery
+of that sample at that time. It cannot verify measurement accuracy or
+privileged scan, save and delete operations.
+
+Each observer heartbeat distinguishes the direct service observation
+(`observedAt` and `receipts.HC_SERVICE.signal`), the independent readback
+(`reportSample`), native GitHub creation times (`nativeDelivery`) and the
+four receiver acknowledgements (`receipts`). A failed check can have a
+valid acknowledgement. A missing acknowledgement has a null time and fails
+the heartbeat. Use the receiver's event history for the heartbeat's own
+arrival and test operator notifications separately. The backup signal
+described below reports the latest verified posture and deep steps, which
+can come from different runs. A backup never clears a native gap.
 
 The CLI and observer check the active v3 store, including its seven-day
 limit and uncapped share count. The [production workflow](../.github/workflows/production-health.yml)
@@ -109,7 +127,8 @@ observations. Local execution cannot measure production CPU usage or prove
 that a notification reaches a person.
 
 For a one-time read of the real public endpoints, run
-`node scripts/check-production-health.mjs`. This command never contacts
+`node scripts/check-production-health.mjs`. Add `--sample-report` to include
+the same rotating report read as the observer. This command never contacts
 the alert receiver. Exit 0 means all checks passed, 1 means an observed
 failure and 2 means pending or incomplete evidence.
 

@@ -44,7 +44,7 @@ const ok = { status: "ok" };
 
 // Keep both wall time and decompressed response size bounded. Never forward
 // headers, raw error messages or response samples into the scheduler's log.
-async function read(fetcher, url, timeoutMs) {
+async function read(fetcher, url, timeoutMs, report = null) {
   const metadata = url.startsWith(github) || url === manifestUrl || url === snapshotUrl;
   const start = performance.now();
   let phase = "headers";
@@ -63,16 +63,23 @@ async function read(fetcher, url, timeoutMs) {
         };
       }
       phase = "body";
-      const maxBytes = url === snapshotUrl ? 64 * 1024 : metadata ? 1024 * 1024 : 128 * 1024;
+      const maxBytes = report ? report.bytes : url === snapshotUrl ? 64 * 1024 : metadata ? 1024 * 1024 : 128 * 1024;
       const bytes = await readResponseBytesWithinLimit(response, { label: "production read", maxBytes });
+      // The sample checks the exact published bytes without parsing or
+      // forwarding any report content to the receiver.
+      if (report) return { hashBytes: bytes };
       const data = parseStrictJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes), maxBytes);
-      return { data, manifestBytes: url === manifestUrl ? bytes : undefined, elapsedMs: Math.round(performance.now() - start) };
+      return { data, hashBytes: url === manifestUrl ? bytes : undefined, elapsedMs: Math.round(performance.now() - start) };
     });
-    if (!result.manifestBytes) return result;
+    if (!result.hashBytes) return result;
     // Hash the exact bounded bytes after the network operation has completed.
     // Web Crypto may dispatch to a separate thread even for a small manifest.
-    const hash = await crypto.subtle.digest("SHA-256", result.manifestBytes);
+    const hash = await crypto.subtle.digest("SHA-256", result.hashBytes);
     const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+    if (report) {
+      const verified = result.hashBytes.byteLength === report.bytes && digest === report.sha256;
+      return { ...(verified ? ok : failure("report-mismatch")), elapsedMs: Math.round(performance.now() - start) };
+    }
     return { data: result.data, elapsedMs: result.elapsedMs, digest };
   } catch (error) {
     return {
@@ -227,7 +234,7 @@ function scheduled(data, now, deep, pageSize) {
 }
 
 export async function checkProductionHealth({
-  fetcher = fetch, clock = Date.now, timeoutMs = 10_000, runPageSize = 24
+  fetcher = fetch, clock = Date.now, timeoutMs = 10_000, runPageSize = 24, sampleReport = false
 } = {}) {
   if (!Number.isSafeInteger(runPageSize) || runPageSize < 1 || runPageSize > 24) {
     throw new RangeError("Invalid health check sample size");
@@ -294,6 +301,23 @@ export async function checkProductionHealth({
     checks.historical = historicalCheck(snapshot.data, now);
     checks.v3Corpus = v3Check(snapshot.data.v3Corpus, manifest, now);
   }
+  if (sampleReport) {
+    // v3Check first validates every ID, exact relative filename, length
+    // and digest and binds the manifest to the served status snapshot.
+    // A stale but validated manifest can still prove delivery integrity.
+    const corpusCheck = checks.v3Corpus;
+    if (corpusCheck?.status === "ok" || corpusCheck?.reason === "stale") {
+      const entries = manifest.data.reports;
+      const index = Math.floor(now / (15 * minute)) % entries.length;
+      const entry = entries[index];
+      const result = entry.bytes > 8 * 1024 * 1024
+        ? unverified("report-size-limit")
+        : await read(fetcher, new URL(entry.file, manifestUrl).href, timeoutMs, entry);
+      checks.reportSample = { ...result, index, checkedAt: new Date(clock()).toISOString() };
+    } else {
+      checks.reportSample = unverified("missing-manifest-evidence");
+    }
+  }
   const issues = Object.keys(checks).filter(key => checks[key].status !== "ok");
   const exitCode = issues.some(key => checks[key].status === "failed") ? 1 : issues.length ? 2 : 0;
   return {
@@ -303,7 +327,7 @@ export async function checkProductionHealth({
 }
 
 if (import.meta.main) {
-  checkProductionHealth().then(report => {
+  checkProductionHealth({ sampleReport: process.argv.includes("--sample-report") }).then(report => {
     console.log(JSON.stringify(report));
     process.exitCode = report.exitCode;
   }).catch(() => {

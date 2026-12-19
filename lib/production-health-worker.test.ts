@@ -64,7 +64,11 @@ test("receipt failures never leak a URL or body and never suppress a different c
     await assert.rejects(observe(Date.now(), bindings, { fetcher }),
       { message: "Independent health signals were not all acknowledged" });
     assert.deepEqual([...messages.keys()].sort(), channels.map(key => url(key, "/fail")).sort());
-    assert.deepEqual(JSON.parse(messages.get(url("HC_OBSERVER", "/fail"))!).missing, ["HC_HOURLY"]);
+    const heartbeat = JSON.parse(messages.get(url("HC_OBSERVER", "/fail"))!);
+    assert.deepEqual(heartbeat.missing, ["HC_HOURLY"]);
+    assert.equal(heartbeat.receipts.HC_HOURLY.acknowledgedAt, null);
+    assert.equal(heartbeat.receipts.HC_SERVICE.signal, "failure");
+    assert.ok(Number.isFinite(Date.parse(heartbeat.receipts.HC_SERVICE.acknowledgedAt)));
     for (const body of messages.values()) assert.ok(!body.includes(marker) && !body.includes("https:"));
   }
 });
@@ -122,10 +126,12 @@ function fixture() {
   const workflowPath = ".github/workflows/production-health.yml";
   const commit = "c".repeat(40);
   const reportId = ago(0).slice(0, 10).replaceAll("-", "") + "-" + "b".repeat(32);
+  const sample = { reportId, privateText: marker };
+  const rawSample = JSON.stringify(sample);
   const manifest = {
     schemaVersion: 1, reports: [{
       reportId, canonicalDomain: "example.org", file: `reports/${reportId}.json`, scannedAt: ago(0),
-      bytes: 42, sha256: "e".repeat(64), reportDigest: "a".repeat(64)
+      bytes: Buffer.byteLength(rawSample), sha256: createHash("sha256").update(rawSample).digest("hex"), reportDigest: "a".repeat(64)
     }]
   };
   const delivery = (id: number, age: number, deep: boolean) => ({
@@ -168,9 +174,10 @@ function fixture() {
         manifestSha256: createHash("sha256").update(JSON.stringify(manifest)).digest("hex")
       }
     },
+    ["https://sitebehavior.org/v3/reports/" + reportId + ".json"]: sample,
     "https://sitebehavior.org/v3/manifest.json": manifest
   };
-  return { endpoints, health, runs, delivery };
+  return { endpoints, health, runs, delivery, manifest, sample };
 }
 
 test("only refused GitHub reads can wait for grace, and a log never reports recovery", async () => {
@@ -302,6 +309,13 @@ test("workerd reports missing checks, pending work, independent service failure 
     };
     await tick({ HC_SCHEDULE: "/fail", HC_HOURLY: "/fail" });
     assert.match(pings.get("POST " + url("HC_HOURLY", "/fail"))!, /"reason":"stale"/);
+    const heartbeat = JSON.parse(pings.get("POST " + url("HC_OBSERVER"))!);
+    assert.equal(heartbeat.nativeDelivery.deep, runs.workflow_runs[0].created_at);
+    assert.equal(heartbeat.nativeDelivery.any, runs.workflow_runs[1].created_at);
+    assert.equal(heartbeat.receipts.HC_HOURLY.signal, "failure");
+    assert.equal(heartbeat.receipts.HC_SERVICE.signal, "success");
+    assert.equal(heartbeat.reportSample.status, "ok");
+    assert.ok(Date.parse(heartbeat.receipts.HC_PUBLICATION.acknowledgedAt) >= Date.parse(heartbeat.reportSample.checkedAt));
     runs.workflow_runs[1] = delivery(3, 3, false);
     health.scansAvailable = false;
     await tick({ HC_SERVICE: "/fail", HC_HOURLY: "/fail" });
@@ -331,4 +345,67 @@ test("workerd reports missing checks, pending work, independent service failure 
     await mf?.dispose();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("the public readback rotates, rejects byte drift and never follows an unverified manifest", async () => {
+  const { endpoints, manifest, sample, runs, delivery } = fixture();
+  runs.workflow_runs = [delivery(9, 1, true)];
+  runs.total_count = 1;
+  const first = manifest.reports[0];
+  const secondId = first.reportId.replace(/b+$/, "c".repeat(32));
+  const secondBody = JSON.stringify({ ...sample, reportId: secondId });
+  const second = {
+    ...first, reportId: secondId, file: "reports/" + secondId + ".json",
+    sha256: createHash("sha256").update(secondBody).digest("hex")
+  };
+  manifest.reports.push(second);
+  const snapshot = endpoints["https://sitebehavior.org/status/snapshot.json"] as {
+    v3Corpus: { reportCount: number; manifestSha256: string }
+  };
+  snapshot.v3Corpus.reportCount = 2;
+  const bindManifest = () => {
+    snapshot.v3Corpus.manifestSha256 = createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
+  };
+  bindManifest();
+  let now = Date.now();
+  let override: string | undefined;
+  const reads: string[] = [];
+  const messages = new Map<string, string>();
+  const fetcher = (target: string, init: RequestInit) => {
+    if (init.method === "GET") {
+      const key = target.split("?monitor=")[0];
+      if (key.includes("/reports/")) {
+        reads.push(key);
+        return new Response(override ?? (key.endsWith(second.file) ? secondBody : JSON.stringify(sample)));
+      }
+      return Response.json(endpoints[key]);
+    }
+    messages.set(target, String(init.body));
+    return new Response("OK");
+  };
+  const tick = async (ok: boolean) => {
+    reads.length = 0;
+    messages.clear();
+    await observe(now, bindings, { fetcher, clock: () => now });
+    assert.ok(messages.has(url("HC_PUBLICATION", ok ? "" : "/fail")));
+    assert.ok(messages.has(url("HC_OBSERVER")));
+    for (const sent of messages.values()) assert.ok(!sent.includes(marker) && !sent.includes(first.reportId));
+  };
+  for (let i = 0; i < 2; i++, now += 15 * 60_000) {
+    await tick(true);
+    assert.deepEqual(reads, ["https://sitebehavior.org/v3/" + manifest.reports[Math.floor(now / 900_000) % 2].file]);
+  }
+  const body = Math.floor(now / 900_000) % 2 ? secondBody : JSON.stringify(sample);
+  for (override of [body.replace(marker, marker.toUpperCase()), body.slice(1), body + " "]) {
+    await tick(false);
+    assert.equal(reads.length, 1);
+  }
+  for (const entry of manifest.reports) entry.bytes = 9 * 1024 * 1024;
+  bindManifest();
+  await tick(false);
+  assert.deepEqual(reads, []);
+  for (const entry of manifest.reports) entry.file = "https://untrusted.invalid/reports/x";
+  bindManifest();
+  await tick(false);
+  assert.deepEqual(reads, []);
 });
