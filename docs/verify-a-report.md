@@ -61,7 +61,12 @@ domain, scan time, filename and byte count. Use files from the same
 snapshot. Reformatting a report can break a raw match without changing
 its canonical digest.
 
-The PDF prints the canonical digest of the redacted source report.
+The PDF prints two canonical hashes. Compare **Public JSON** to `digest`
+from verifying the JSON served by `/api/v3/reports/<id>`. **Redacted
+source report** identifies the evidence before public projection. They
+can differ when an older field or an unsupported comparison is removed.
+Local Print HTML identifies the parsed report opened in the viewer. Use
+the input file for that check, since a new download can change fields.
 Current readers can withhold an unsupported claim without changing the
 downloaded sample. In particular, the network omission counts in older
 JSON files can include a shared proxy failure more than once. See

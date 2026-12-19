@@ -450,6 +450,7 @@ export function buildReportHighlightsV3(
   publishedVersion?: string,
   catalogDigest?: string
 ): ReportHighlightV3[] {
+  const archived = publishedVersion !== undefined && isPreV323ScannerVersionV3(publishedVersion);
   const historicalJson = publishedVersion !== undefined && isPreV36ScannerVersionV3(publishedVersion);
   const highlights: ReportHighlightV3[] = [];
   const s = leadArm.summary;
@@ -668,7 +669,6 @@ export function buildReportHighlightsV3(
   if (leadArm.probes.fingerprinting.status !== "unavailable" && leadArm.probes.fingerprinting.status !== "skipped") {
     // Preserve pinned corpus JSON without trusting stored highlight text.
     // All displays and newly generated reports use the same gate as SARIF.
-    const archived = publishedVersion !== undefined && isPreV323ScannerVersionV3(publishedVersion);
     const replayFp = leadArm.fingerprinting.filter(f => isElevatedFingerprintDetectionV3(f) &&
       (!archived || ["canvas", "webgl", "audio", "webgpu", "mutation-observer-replay"].includes(f.kind)));
     if (replayFp.length > 0) {
@@ -727,9 +727,10 @@ export function buildReportHighlightsV3(
     const lists = armCountDisplayV3(leadArm, "adblockLists");
     // Retain the original wording for archived corpus JSON only. The reader
     // qualifies both Shields counts and the tracking numerator independently.
-    const trackingCount = historicalJson ? formatCountWithCoverageV3(thirdPartyTracking, partialNetwork) : lists.format(thirdPartyTracking);
-    const standardCount = historicalJson ? thirdPartyStandard : lists.format(thirdPartyStandard);
-    const aggressiveCount = historicalJson ? thirdPartyAggressive : lists.format(thirdPartyAggressive);
+    const recordedCount = (count: number) => archived && lists.partial && count === 0 ? "at least 0" : lists.format(count);
+    const trackingCount = historicalJson ? formatCountWithCoverageV3(thirdPartyTracking, partialNetwork) : recordedCount(thirdPartyTracking);
+    const standardCount = historicalJson ? thirdPartyStandard : recordedCount(thirdPartyStandard);
+    const aggressiveCount = historicalJson ? thirdPartyAggressive : recordedCount(thirdPartyAggressive);
     const totalCount = formatCountWithCoverageV3(s.totalRequests, partialNetwork);
     const ownershipSuffix =
       identifiedParentOrgs > 0
@@ -757,7 +758,9 @@ export function buildReportHighlightsV3(
       cookieStatus === "complete"
         ? ` and ${s.cookiesTotal} ${plural(s.cookiesTotal, "cookie")}.`
         : cookieStatus === "partial"
-          ? ` and at least ${s.cookiesTotal} ${plural(s.cookiesTotal, "cookie")}.`
+          ? !archived && s.cookiesTotal === 0
+            ? ". Cookie capture was incomplete and the count is unknown."
+            : ` and at least ${s.cookiesTotal} ${plural(s.cookiesTotal, "cookie")}.`
           : cookieStatus === "unavailable"
             ? "; cookie capture was unavailable."
             : ".";

@@ -71,7 +71,7 @@ async function handleReportPdfV3(
 
     if (isHtmlPreview) {
       // Pass the stored report so `renderReportV3PrintHtml` projects the body through
-      // `toPublicScanReportV3` while hashing the stored report for Canonical SHA-256.
+      // `toPublicScanReportV3` and prints both public and source identities.
       const html = renderReportV3PrintHtml(report);
       const nowMs = Date.now();
       if (!isReportLiveV3(expiresAt, nowMs)) return reportNotFound();

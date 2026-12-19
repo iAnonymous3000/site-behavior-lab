@@ -86,7 +86,7 @@ test("network omissions qualify both request counts, while cookies retain their 
   probes.cookies = { status: "complete", reason: "cookie-cap-reached" };
   const partial = render(report);
   assert.match(partial.page, /Cookies \(at least 1\)/);
-  assert.match(partial.markdown, /CHIPS\) \| at least 1 \(at least 1 \/ at least 0\)/);
+  assert.match(partial.markdown, /CHIPS\) \| at least 1 \(at least 1 \/ Unknown\)/);
   assert.match(partial.pdf, /at least 1 \(at least 1 &gt;30d\)/);
   await store.indexReport(report, { r2Key: reportBlobKeyV3(report.reportId), visibility: "corpus" });
   const row = await store.getReportMeta(report.reportId);
@@ -160,4 +160,18 @@ test("the index preserves omissions and coverage reasons for CNAME and typing ch
   assert.equal(row?.cnameProbeStatus, "partial");
   assert.equal(row?.keystrokeProbeStatus, "partial");
   assert.equal(row?.networkProbeStatus, "complete");
+});
+
+test("missing fingerprint or CNAME coverage cannot establish a zero", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  arm.cnameCloaks = [];
+  arm.fingerprinting = [];
+  for (const status of ["complete", "partial"] as const) {
+    arm.probes.fingerprinting = { status };
+    arm.probes.cname = { status };
+    const { markdown, page, pdf } = render(report);
+    assert.ok(markdown.includes(status === "complete" ? " / 0 / 0 |" : " / Unknown / Unknown |"));
+    for (const text of [markdown, page, pdf]) assert.doesNotMatch(text, /at least 0\b/);
+  }
 });

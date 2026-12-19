@@ -30,16 +30,19 @@ function visitWindow(arm: ScanArmV3): string {
   return Number.isFinite(ms) && ms > 0 ? ` · ${(ms / 1000).toFixed(2)} s visit window` : "";
 }
 
+/** Only a routed subresource could have been blocked by this simulation. */
+export function matchedWithoutBlockV3(row: ScanArmV3["network"][number], mode: ScanArmV3["conditions"]["shieldsMode"]) {
+  return mode !== "off" && row.resourceType !== "document" && !row.fromServiceWorker &&
+    row.shields.matched === true && row.shields.blocked === false &&
+    (mode === "standard" ? row.shields.shouldBlockStandard : row.shields.shouldBlockAggressive) === true;
+}
+
 // Playwright can continue a redirect without routing its destination through
 // the simulator. The recorded match alone proves neither dispatch nor cause.
 function shieldsRedirectNote(arm: ScanArmV3): string {
   const mode = arm.conditions.shieldsMode;
   if (mode === "off" || armCountDisplayV3(arm, "adblockLists").label) return "";
-  const found = arm.network.some(row =>
-    row.resourceType !== "document" && !row.fromServiceWorker && row.redirectChain?.length > 0 &&
-    row.shields.matched === true && row.shields.blocked === false &&
-    (mode === "standard" ? row.shields.shouldBlockStandard : row.shields.shouldBlockAggressive) === true
-  );
+  const found = arm.network.some(row => row.redirectChain?.length > 0 && matchedWithoutBlockV3(row, mode));
   return found ? " · A redirected request matched a blocking rule for this Shields mode, but the scanner recorded no block for it" : "";
 }
 

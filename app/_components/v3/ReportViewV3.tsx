@@ -1,15 +1,16 @@
 "use client";
 
 import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3 } from "@/lib/v3/typing-evidence";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import reportStyles from "./ReportViewV3.module.css";
 import { formatDeltaV3 } from "@/lib/v3/count-format";
-import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
-import { describeConsentEvidenceV3, policyExcerptsV3 } from "@/lib/v3/report-evidence";
+import { describeGpcEvidenceV3, describeVisitComparisonsV3, matchedWithoutBlockV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
+import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "@/lib/v3/report-evidence";
 import { readerNoticesV3 } from "@/lib/v3/reader-notices";
-import { redactUrlV3 } from "@/lib/v3/redaction";
+import { redactUrlV3, storedReportV3Digest } from "@/lib/v3/redaction";
 import {
   resolveV3ApiUrl,
   resolveV3DynamicPageUrl,
@@ -155,6 +156,20 @@ export function ReportViewV3({
     initialArmId ? Math.max(0, allArms.findIndex((arm) => arm.armId === initialArmId)) : 0
   );
   const [scopeOpen, setScopeOpen] = useState(initialScopeOpen);
+  const [printingDigest, setPrintingDigest] = useState<string | null>(null);
+  // Compute only for print, including browser-initiated printing. Hash the
+  // parsed input even when the current reader withholds an older field.
+  useEffect(() => {
+    if (!localOnly || typeof window === "undefined") return;
+    const begin = () => flushSync(() => setPrintingDigest(storedReportV3Digest(rawReport)));
+    const end = () => setPrintingDigest(null);
+    window.addEventListener("beforeprint", begin);
+    window.addEventListener("afterprint", end);
+    return () => {
+      window.removeEventListener("beforeprint", begin);
+      window.removeEventListener("afterprint", end);
+    };
+  }, [localOnly, rawReport]);
   const [devMode, setDevMode] = useState(initialDevMode);
   const [expandedRuleCells, setExpandedRuleCells] = useState<ReadonlySet<string>>(() => new Set());
   const [activeTab, setActiveTab] = useState<EvidenceTab>(initialTab);
@@ -186,8 +201,7 @@ export function ReportViewV3({
     ? `tracking ${lists.label.toLowerCase()}` : `${lists.format(count)} tracking`;
   const policyExcerpts = policyExcerptsV3(activeArm);
   const shields = activeArm.conditions.shieldsMode;
-  const unmatchedBlocks = useMemo(() => shields === "off" ? 0 : activeArm.network.filter(({ shields: s }) =>
-    (shields === "standard" ? s.shouldBlockStandard : s.shouldBlockAggressive) && !s.blocked).length,
+  const unmatchedBlocks = useMemo(() => activeArm.network.filter(row => matchedWithoutBlockV3(row, shields)).length,
     [activeArm, shields]);
   const activeConsentComplete =
     activeArm.loadOutcome === "ok" && activeArm.probes.consent.status === "complete";
@@ -394,7 +408,7 @@ export function ReportViewV3({
       window.print();
       return;
     }
-    const html = renderLocalSummaryHtmlV3(report, activeArm, computedHighlights);
+    const html = renderLocalSummaryHtmlV3(rawReport, activeArm, computedHighlights);
     const blob = new Blob([html], { type: "text/html;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     window.open(url, "_blank", "noopener,noreferrer");
@@ -578,7 +592,7 @@ export function ReportViewV3({
           </button>
         </div>
 
-        {scopeOpen && (
+        {(scopeOpen || printingDigest) && (
           <div className={styles.scopeDrawer}>
             <div>
               <strong>Runtime &amp; Provenance</strong>
@@ -593,6 +607,7 @@ export function ReportViewV3({
                 adblock-rust: {report.provenance.engineVersions.adblockRust}
                 <br />
                 Locale / time zone: {report.provenance.locale} / {report.provenance.timezone}
+                {printingDigest && <p style={{ overflowWrap: "anywhere" }}>Opened JSON · Canonical SHA-256 <code>{printingDigest}</code></p>}
               </div>
             </div>
             <div>
@@ -608,6 +623,7 @@ export function ReportViewV3({
             </div>
             <div>
               <strong>Measurement Boundaries</strong>
+              {printingDigest && <p>{describeConsentEvidenceV3(activeArm.consent)} {describeGpcEvidenceV3(activeArm)} {LOCAL_PRINT_LIMITS}</p>}
               <p style={{ margin: "6px 0 0", color: "var(--a-slate)" }}>
                 The report omits cookie values, storage values, URL query strings and typing test values.
               </p>
@@ -1826,12 +1842,33 @@ function escapeLocalHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
+const LOCAL_PRINT_LIMITS = "This visit describes one browser session. Missing observations cannot establish absence or compliance. A hash can identify data. It cannot verify the publisher or the accuracy of a measurement.";
+
 export function renderLocalSummaryHtmlV3(
   report: ScanReportV3,
   arm: ScanArmV3,
   highlights: readonly { title: string; detail: string }[]
 ): string {
-  const comparison = describeVisitComparisonsV3(toPublicScanReportV3(report, "display"));
+  const display = toPublicScanReportV3(report, "display");
+  const comparison = describeVisitComparisonsV3(display);
+  const { scannerVersion, buildCommit, engineVersions: engines, egressRegion, locale, timezone, acquisition } = report.provenance;
+  const provenance = [
+    `${scannerVersion} · commit ${buildCommit} · ${acquisition}`,
+    `Chromium ${engines.chromium} · Playwright ${engines.playwright} · adblock-rust ${engines.adblockRust}`,
+    `${egressRegion} · ${locale} · ${timezone} · ${arm.conditions.device} · ${arm.durationMs} ms`,
+    `Service catalog digest ${engines.entityCatalogDigest}`,
+    `Filter lists digest ${engines.filterListsDigest}`
+  ];
+  const coverage = Object.entries(arm.probes).flatMap(([key, probe]) => {
+    if (!probe) return [];
+    const detail = [formatProbeReasonV3(probe.reason), probe.omittedCount ? `${probe.omittedCount} omitted` : ""]
+      .filter(Boolean).join(" · ");
+    return [`<tr><th scope="row">${escapeLocalHtml(formatProbeNameV3(key))}</th><td>${escapeLocalHtml(countProbeStatusV3(probe) ?? "unknown")}</td><td>${escapeLocalHtml(detail)}</td></tr>`];
+  }).join("");
+  const notes = [
+    ...readerNoticesV3(display), describeConsentEvidenceV3(arm.consent), describeGpcEvidenceV3(arm),
+    describeUnknownStorageSizesV3(arm, scannerVersion), typingScopeV3(arm)
+  ].filter(Boolean);
   const deliveryUnconfirmed = !armCountDisplayV3(arm, "network").label && arm.network.some(hasUnconfirmedDeliveryV3);
   const thirdPartyDomainsText = formatArmProbeCountV3(arm, "network", arm.summary.thirdPartyDomains);
   const totalRequestsText = formatArmProbeCountV3(arm, "network", arm.summary.totalRequests);
@@ -1851,6 +1888,8 @@ export function renderLocalSummaryHtmlV3(
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
   <title>Site Behavior Lab — ${escapeLocalHtml(report.canonicalDomain)}</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 820px; margin: 24px auto; padding: 0 16px; color: #0f172a; }
@@ -1860,7 +1899,10 @@ export function renderLocalSummaryHtmlV3(
     .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 16px 0; }
     .card { border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; }
     .card strong { display: block; font-size: 18px; }
-    .comparisons { break-inside: avoid; }
+    body { overflow-wrap: anywhere; }
+    h2 { break-after: avoid; font-size: 17px; }
+    .comparisons, tr, footer { break-inside: avoid; }
+    @media screen and (max-width: 560px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     caption, th, td { text-align: left; padding: 6px; }
     th, td { border-bottom: 1px solid #cbd5e1; }
@@ -1880,6 +1922,18 @@ export function renderLocalSummaryHtmlV3(
   <h2>Key Observed Behaviors</h2>
   <ul>${highlightItems}</ul>
   ${renderVisitComparisonsHtmlV3(comparison, escapeLocalHtml)}
+  <h2>Check coverage for the selected visit</h2>
+  <table>
+    <thead><tr><th scope="col">Check</th><th scope="col">Coverage</th><th scope="col">Limits</th></tr></thead>
+    <tbody>${coverage}</tbody>
+  </table>
+  ${notes.map(note => `<p>${escapeLocalHtml(note)}</p>`).join("")}
+  <footer>
+    <h2>Report provenance</h2>
+    <p class="meta">${provenance.map(escapeLocalHtml).join("<br>")}</p>
+    <p>Opened JSON · Canonical SHA-256 <code>${storedReportV3Digest(report)}</code></p>
+    <p>${LOCAL_PRINT_LIMITS}</p>
+  </footer>
 </body>
 </html>`;
 }

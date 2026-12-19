@@ -497,6 +497,9 @@ test("the Shields redirect warning needs an eligible row and the active blocking
   const row = arm.network[1];
   const description = () => describeVisitComparisonsV3(report).baseline.description;
   const warning = /A redirected request matched/;
+  const unblocked = () => /recorded row matched the aggressive rules without a recorded block/i.test(
+    renderTsxComponent("app/_components/v3/ReportViewV3.tsx", "ReportViewV3", { report })
+  );
   arm.probes.adblockLists = { status: "complete" };
   row.redirectChain = ["https://shop.example/start"];
   assert.doesNotMatch(description(), warning, "Shields off");
@@ -505,13 +508,16 @@ test("the Shields redirect warning needs an eligible row and the active blocking
   assert.doesNotMatch(description(), warning, "aggressive-only rule");
   arm.conditions.shieldsMode = "aggressive";
   assert.match(description(), warning);
+  assert.ok(unblocked());
   for (const patch of [
     { redirectChain: [] }, { resourceType: "document" }, { fromServiceWorker: true },
     { shields: { ...row.shields, blocked: true } },
+    { shields: { ...row.shields, matched: false } },
     { shields: { ...row.shields, shouldBlockAggressive: false } }
   ]) {
     arm.network[1] = { ...row, ...patch };
     assert.doesNotMatch(description(), warning);
+    assert.equal(unblocked(), "redirectChain" in patch, JSON.stringify(patch));
   }
   arm.network[1] = row;
   arm.probes.adblockLists = { status: "unavailable" };

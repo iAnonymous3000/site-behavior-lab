@@ -45,7 +45,7 @@ function countDisplay(load: IndexedReportRowV3["loadOutcome"], ...statuses: Stat
     : null;
   const partial = !label && (load === "timeout" || statuses.includes("partial"));
   const format = (count: number, formatNumber: (n: number) => string = String) =>
-    label ?? (partial ? `at least ${formatNumber(count)}` : formatNumber(count));
+    label ?? (partial ? (count > 0 ? `at least ${formatNumber(count)}` : "Unknown") : formatNumber(count));
   return { label, partial, format };
 }
 
@@ -72,8 +72,7 @@ export function formatEntityCountsV3(arm: ScanArmV3): string {
 
 /**
  * Format a numeric count for an indexed corpus/history row gated on load outcome
- * and probe coverage so failed visits never read as zero and partial visits read
- * "at least N".
+ * and probe coverage. Only a positive partial count provides a useful floor.
  */
 export function formatIndexedCountV3(
   row: Pick<

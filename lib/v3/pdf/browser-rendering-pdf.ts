@@ -10,7 +10,7 @@ import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3 } from "../ty
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
 import { readerNoticesV3 } from "../reader-notices";
 import { toPublicScanReportV3 } from "../public-report";
-import { snapshotRedactedReportV3 } from "../redaction";
+import { snapshotRedactedReportV3, storedReportV3Digest } from "../redaction";
 import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
 import { armCountDisplayV3, countProbeStatusV3, formatEntityCountsV3 } from "../count-format";
 import { UNCONFIRMED_DELIVERY_NOTE_V3 } from "../summary-evidence";
@@ -63,7 +63,11 @@ export function renderReportV3PrintHtml(rawReport: ScanReportV3): string {
 }
 
 function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedReportV3>): string {
-  const report = toPublicScanReportV3(JSON.parse(canonical) as ScanReportV3, "display");
+  const source = JSON.parse(canonical) as ScanReportV3;
+  // Bind the exact JSON API representation separately from the redacted
+  // evidence behind the cache key. Display-only qualifications are neither.
+  const publicDigest = storedReportV3Digest(toPublicScanReportV3(source));
+  const report = toPublicScanReportV3(source, "display");
   const arm = report.leadArm;
   const s = arm.summary;
   const computedHighlights = report.highlights;
@@ -240,7 +244,9 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
 
     <footer>
       Site Behavior Lab v3 (${esc(report.provenance.scannerVersion)}, commit ${esc(report.provenance.buildCommit)}).
+      Public JSON. Canonical SHA-256: ${esc(publicDigest)}.
       Redacted source report. Canonical SHA-256: ${esc(digest)}.
+      These hashes cover canonical JSON. File formatting can change the byte hash.
       The report omits cookie values, storage values and URL query strings.
     </footer>
   </div>

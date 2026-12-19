@@ -273,6 +273,12 @@ test("public JSON route, report page props, and PDF HTML drop legacy dark-patter
     directHtml.includes(`Canonical SHA-256: ${indexedDigest}.`),
     `Direct PDF print HTML footer Canonical SHA-256 must match index digest ${indexedDigest}`
   );
+  const servedDigest = createHash("sha256").update(canonicalJsonV3(parsedJson)).digest("hex");
+  assert.notEqual(servedDigest, indexedDigest);
+  for (const html of [pdfHtml, directHtml]) {
+    assert.ok(html.includes(`Public JSON. Canonical SHA-256: ${servedDigest}.`));
+    assert.ok(html.includes(`Redacted source report. Canonical SHA-256: ${indexedDigest}.`));
+  }
 });
 
 test("the report routes, page and watch diff serve a report with no index row until seven days after its scan, and a row's expiry still wins", async (t) => {
@@ -3147,6 +3153,38 @@ test("PDF and local print qualify delivery on the affected visit without changin
   assert.equal(JSON.stringify(report), original);
 });
 
+test("print digests distinguish old public JSON from its source and the locally opened input", () => {
+  const { renderLocalSummaryHtmlV3 } = loadTsxModule<{
+    renderLocalSummaryHtmlV3: (source: ScanReportV3, arm: ScanArmV3, highlights: ScanReportV3["highlights"]) => string;
+  }>("app/_components/v3/ReportViewV3.tsx");
+  const source = makeLegacyStoredReportV3();
+  source.provenance.scannerVersion = "sbl-v3.1.0";
+  source.provenance.buildCommit = "example</p><script>bad</script>";
+  source.comparisonArms[0].probes.network = { status: "partial", reason: "worker-requests-unobserved" };
+  source.comparisonArms[0].probes.cookies = { status: "partial", reason: "cookie-cap-reached", omittedCount: 1 };
+  const saved = JSON.stringify(source);
+  const publicDigest = reportV3Digest(toPublicScanReportV3(redactScanReportV3(source)));
+  assert.notEqual(publicDigest, reportV3Digest(source));
+  const html = renderReportV3PrintHtml(source);
+  assert.ok(html.includes(`Public JSON. Canonical SHA-256: ${publicDigest}.`));
+  const display = toPublicScanReportV3(source, "display");
+  const active = display.comparisonArms[0];
+  const print = renderLocalSummaryHtmlV3(source, active, []);
+  const inputDigest = createHash("sha256").update(canonicalJsonV3(source)).digest("hex");
+  assert.ok(print.includes(`Opened JSON · Canonical SHA-256 <code>${inputDigest}</code>`));
+  assert.ok(print.includes(source.provenance.engineVersions.entityCatalogDigest));
+  assert.ok(print.includes(source.provenance.engineVersions.filterListsDigest));
+  assert.match(print, /sbl-v3\.1\.0 · commit example&lt;\/p&gt;&lt;script&gt;/);
+  assert.doesNotMatch(print, /<script>/i);
+  assert.match(print, /default-src 'none'/);
+  assert.equal(print.match(/<th scope="row">/g)?.length, Object.keys(active.probes).length);
+  assert.match(print, /Network capture<\/th><td>partial<\/td><td>[^<]*workers ran outside network capture/);
+  assert.match(print, /Cookies<\/th><td>partial<\/td><td>[^<]*1 omitted/);
+  assert.match(print, /scanner requested no consent choice/i);
+  assert.match(print, /Missing observations cannot establish absence/);
+  assert.equal(JSON.stringify(source), saved);
+});
+
 test("PDF renderer HTML drift guard fails if print HTML changes without bumping PDF_RENDERER_VERSION_V3", () => {
   const fixtureAt = (reportId: string, scannerVersion: string) => {
     const report = makeSyntheticReportV3({
@@ -3238,6 +3276,7 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
   // v14 identifies discovery bounds, exclusions and recipient scope.
   // v15 states that an incomplete test has an unknown transmission count.
   // v16 keeps coverage limits and the source digest together on paper.
+  // v17 adds the canonical public JSON digest and identifies the hash inputs.
   const PINNED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v2: "36c5e99f4d8c45a51e32eb812d42cc24d8f0650578b80f89d925cebeae20e91d",
     v3: "333370f4c7e237a3053dffb75e8702db30eee48b16b9fa3560975470f32ae845",
@@ -3253,7 +3292,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v13: "2d5d05bfa4e979be30495cec2b659b5a63fca612a89ef0c7f9c97b9f841f9a60",
     v14: "f5cce429960851f423ac81d65e802ef202153500467db7891cd54459f579856a",
     v15: "f5cce429960851f423ac81d65e802ef202153500467db7891cd54459f579856a",
-    v16: "23c9c908356764250b8e523fddfb68a1e372597ca039db01456447b07c88fa08"
+    v16: "23c9c908356764250b8e523fddfb68a1e372597ca039db01456447b07c88fa08",
+    v17: "c3ee88885f8ef7819896a914cbd8800e07232df99be3fd35882202fbeae99a77"
   };
   const PINNED_OLDER_REPORT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v4: "5f59b05d984681baf4b538219a0cb4257c0d14985e66937b83007856be9c0cba",
@@ -3268,7 +3308,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v13: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
     v14: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
     v15: "d836c8f1d602cf2188f4ba0c515f19f06c8a2d9025a2c85e39024929cc3fee33",
-    v16: "e37726534063041c04351346de525f4b69f541b8ee0dcc147338bf0b0f5b5df1"
+    v16: "e37726534063041c04351346de525f4b69f541b8ee0dcc147338bf0b0f5b5df1",
+    v17: "51ad7f80660d5b7386e77b1a398b169762066eba7a40366c4e5751d62f6a1112"
   };
   const PINNED_PARTIAL_TYPING_PDF_HTML_BY_VERSION: Record<string, string> = {
     v6: "0f664dac5f3a0dcdd538303f2c15bf1db3a25d6219522f985570f96aeb2a302a",
@@ -3281,7 +3322,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v13: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
     v14: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
     v15: "fb2ee3d3fda5c7ca7c6adeb46a42f9f976e2763809e85918e8ec609081d47b93",
-    v16: "095137cb0e30d71654cac6c0881be4ddffa5c7fddfd69dcb1fd9c97d260d698e"
+    v16: "095137cb0e30d71654cac6c0881be4ddffa5c7fddfd69dcb1fd9c97d260d698e",
+    v17: "a0b7e8283cb9e960f13cb4493c996a0c2e780fc9707367eb0387bf3174a59fec"
   };
   const PINNED_PARTIAL_NETWORK_PDF_HTML_BY_VERSION: Record<string, string> = {
     v11: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
@@ -3289,14 +3331,16 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v13: "993720a28d84fd929ec8c7581400aa9d5891f1535584062c35b885d83672fa2e",
     v14: "df5fe98179b2f6c5583425bb2ae314c7b222ad85585dd8616c0ecc7289b976a7",
     v15: "1a7d60fba860afe75816f63672433b29fb218e20c4e5738d505e7baf4ad90e4f",
-    v16: "45a667801c9b96da5d9f80b6b2274f20c16cc46ec75ea71ef2498f2281956859"
+    v16: "45a667801c9b96da5d9f80b6b2274f20c16cc46ec75ea71ef2498f2281956859",
+    v17: "afd276d8cbff892c6c12bdc442314c7b7a6fa2137f6713c8ee05a007b510903c"
   };
   const PINNED_UNCONFIRMED_PDF_HTML_BY_VERSION: Record<string, string> = {
     v12: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e",
     v13: "298a54c25644eb45434a3e07c32f4b950ac1b1ad45c63148dab7da733b1da76e",
     v14: "4d260d68717bfd804f0cb30f12856b64e8109bf62d7047706054fc0690052f4f",
     v15: "4d260d68717bfd804f0cb30f12856b64e8109bf62d7047706054fc0690052f4f",
-    v16: "fca8ea157460ed5e3f727bed6b4ab319cbf51a28867b672757545af2dd6d61fd"
+    v16: "fca8ea157460ed5e3f727bed6b4ab319cbf51a28867b672757545af2dd6d61fd",
+    v17: "80f5f8b66f262d2e3032b4f8c8cdd2e67b67aef17c17afaf3252f968d196360d"
   };
   const PINNED_MULTI_VISIT_PDF_HTML_BY_VERSION: Record<string, string> = {
     v8: "ee2ffe98c471920a8baff38cebec87b5483801191619f1d2b7cd763d515457cd",
@@ -3307,7 +3351,8 @@ test("PDF renderer HTML drift guard fails if print HTML changes without bumping 
     v13: "b8bf2ce52e2d9c5f1b3df48de2a4f9d8a03331579155ad0802ed492c27123fbe",
     v14: "3199789949d2ab2d6df81cea42d1597638ba2513510d9919c0ae9b1cf4f20828",
     v15: "3199789949d2ab2d6df81cea42d1597638ba2513510d9919c0ae9b1cf4f20828",
-    v16: "f821dc8dd9a499ce398f8945abeb0a48f701b7d458fa2c34f4789bd4e2f437ea"
+    v16: "f821dc8dd9a499ce398f8945abeb0a48f701b7d458fa2c34f4789bd4e2f437ea",
+    v17: "b743eceeff034dc7fd60eb9915dec5b1a0972ed1872ab001621162414c7b0245"
   };
   // Every version ever used has a row, and the list the expiry prune reads ends
   // with the current version, so a renderer step cannot skip either.

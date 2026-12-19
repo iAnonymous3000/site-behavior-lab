@@ -4799,10 +4799,13 @@ test("F04: unavailable or partial cookie reads never become exact zero in minima
   assert.match(unavailHl.detail, /cookie capture was unavailable/i);
   assert.doesNotMatch(unavailHl.detail, /\b0 cookies\b/i);
 
-  // Partial -> "at least 0 cookies"
+  // Only positive partial counts establish a meaningful lower bound.
   baseArm.probes.cookies = { status: "partial", reason: "cookie-cap-reached", omittedCount: 2 };
   const partialHl = buildReportHighlightsV3(baseArm, "shop.example").find((h) => h.id === "minimal-footprint");
-  assert.ok(partialHl && partialHl.detail.includes("at least 0 cookies"), `expected qualified count, got ${partialHl?.detail}`);
+  assert.match(partialHl?.detail ?? "", /cookie capture was incomplete and the count is unknown/i);
+  assert.doesNotMatch(partialHl!.detail, /\b0 cookies\b/i);
+  baseArm.summary.cookiesTotal = 2;
+  assert.match(buildReportHighlightsV3(baseArm, "shop.example").find(h => h.id === "minimal-footprint")!.detail, /at least 2 cookies/);
 });
 
 test("F05: baseline and pass-through Shields arms make equal origin hits on cacheable page and worker fetches", async (t) => {
