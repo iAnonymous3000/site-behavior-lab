@@ -34,6 +34,7 @@ import { assertNoUnredactedSecretsV3, redactScanReportV3 } from "../redaction";
 import { SCAN_REPORT_V3_SCHEMA_VERSION, type ScanArmV3, type ScanReportV3 } from "../schema";
 import { validateReportEvidenceV3 } from "../summary-evidence";
 import type { CnameResolverFnV3 } from "../probes/cname-probe";
+import { partitionedStorageProfileV3 } from "./chromium-profile";
 import { V3_ARM_DEADLINE_MS } from "./arm-deadline";
 import { runScanArmV3, type SharedArmCachesV3 } from "./run-arm";
 import { buildComparisonDeltaV3, buildReportHighlightsV3, canCompareArmsV3 } from "./summary";
@@ -157,11 +158,14 @@ function launchSharedBrowser(): Promise<Browser> {
   const launch: Promise<Browser> = (async () => {
     const devtoolsPort = await reserveLoopbackPort();
     shutdown.throwIfAborted();
+    const storage = partitionedStorageProfileV3();
     const browser = await chromium.launch({
       headless: true,
+      ignoreDefaultArgs: storage.ignoreDefaultArgs,
       chromiumSandbox: chromiumSandboxEnabled(),
       env: browserProcessEnvironment(),
       args: [
+        ...storage.args,
         "--disable-background-networking",
         "--disable-sync",
         "--metrics-recording-only",

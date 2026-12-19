@@ -382,7 +382,12 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           <li>
             <strong>Storage.</strong> Up to 1,000 storage records per visit: local and session storage keys in the
             page and its frames with the UTF-8 byte size of each measured value. For IndexedDB databases
-            and Cache Storage caches we record names per frame origin and leave size unmeasured. A zero
+            and Cache Storage caches we record names only and leave size unmeasured.
+            The scanner reads the default storage bucket at the end of the visit.
+            From <code>sbl-v3.23.0</code>, the hosted browser uses Chromium’s storage partitioning.
+            We check each accessible frame’s storage key and mark gaps in coverage if a partition cannot
+            be inspected. Identical names in different partitions count separately. The phase records when
+            the scanner first saw a name. It gives no creation time. A zero
             recorded for a name before <code>sbl-v3.6.0</code> does not mean the database or cache was empty.
             Older local and session storage sizes counted UTF-16 code units. Reports omit stored values
             and database contents.

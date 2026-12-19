@@ -1410,6 +1410,10 @@ export function ReportViewV3({
                 Browser storage ({storageCount})
               </h3>
               <p className={reportStyles.evidenceIntro}>
+                The phase shows when the scanner first saw a key. The page may have written it earlier.
+                IndexedDB and cache names are checked only at the end. Separate storage partitions can contain the same name.
+              </p>
+              <p className={reportStyles.evidenceIntro}>
                 WebSocket connections ({formatArmProbeCountV3(activeArm, "websockets", s.websocketsTotal)}) ·
                 Service workers ({formatArmProbeCountV3(activeArm, "serviceWorkers", s.serviceWorkersTotal)})
               </p>
@@ -1419,6 +1423,7 @@ export function ReportViewV3({
                     <th>Area</th>
                     <th>Origin</th>
                     <th>Key / Store (values redacted)</th>
+                    <th>First observed</th>
                     <th className={styles.num}>Value size or entry count</th>
                   </tr>
                 </thead>
@@ -1428,6 +1433,7 @@ export function ReportViewV3({
                       <td className={styles.mono}>{st.area}</td>
                       <td className={styles.mono}>{st.origin}</td>
                       <td className={styles.mono}>{st.keyOrStore}</td>
+                      <td className={styles.mono}>{st.phase}</td>
                       <td className={styles.num}>{storageMeasurement(st, legacyStorageUnits)}</td>
                     </tr>
                   ))}

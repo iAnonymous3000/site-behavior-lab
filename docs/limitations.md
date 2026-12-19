@@ -117,6 +117,15 @@ distinguishes a failed load from a measurement that did not run.
   and disappear between reads. A key's phase records when the scanner first
   saw it. The page may have written it earlier. The report includes storage keys, IndexedDB
   database names and Cache Storage names across frames, omitting values.
+  Database and cache names are read only at the end, in the default bucket.
+  Earlier visits can miss stores in embedded frames. From `sbl-v3.23.0`,
+  the scanner removes [Playwright's partitioning override](https://github.com/microsoft/playwright/blob/v1.65.1/packages/playwright-core/src/server/chromium/chromiumSwitches.ts)
+  on its own browser. It resolves the [Chromium storage key](https://github.com/ChromeDevTools/devtools-protocol/blob/master/pdl/domains/Storage.pdl)
+  on each frame's browser connection and reads each partition once.
+  The same origin and name can occur in multiple partitions. Their
+  serialized keys stay in memory. Missing frame connections, unreadable
+  keys and the five-second inventory deadline limit coverage. Scans
+  supplied with another browser retain that browser's configuration.
   From `sbl-v3.6.0`, local and session value sizes use UTF-8 bytes. Older
   sizes count UTF-16 code units. A name-only database or cache has no
   measured size, even if an older report lists zero. HttpOnly identifies

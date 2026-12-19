@@ -253,6 +253,7 @@ export type StorageRecordV3 = {
   entryCount?: number;
   /** UTF-8 bytes for measured values since v3.6. Names alone supply no size. */
   valueBytes: number | null;
+  /** Observation phase. Database and cache names are sampled at the final read. */
   phase: ScanPhaseName;
   entity: EntityAttributionV3 | null;
 };

@@ -1,4 +1,4 @@
-import type { Page } from "playwright";
+import type { Frame } from "playwright";
 import { partyKey } from "../../domain-utils";
 import { attributeDomainV3 } from "../entity-catalog";
 import {
@@ -8,10 +8,27 @@ import {
 } from "../probes/fingerprint-probe";
 import type { ScanPhaseName, StorageRecordV3 } from "../schema";
 import { raceTimeout, safeHostname, type CdpReadSourceV3 } from "./cdp-read";
+import { readStoragePartitionsV3, type StorageFrame } from "./cdp-storage-partitions";
+import { waitForScanOperationV3 } from "./wait-for-operation";
 
 export const MAX_V3_STORAGE = 1_000;
 const FRAME_EVAL_TIMEOUT_MS = 5_000;
-type StorageSource = Pick<CdpReadSourceV3, "page" | "cdp" | "firstPartyReg" | "currentPhase">;
+// Distinguish an A-B-A chain from A-A even for the same key name. This
+// history is limited to the document APIs, which supply no CDP storage key.
+function documentPartition(frame: Frame, origin: string): string {
+  const site = (url: URL) => url.protocol + "//" + partyKey(url.hostname).toLowerCase();
+  const ownSite = site(new URL(origin));
+  try {
+    let parent = frame.parentFrame?.();
+    while (parent) {
+      if (site(new URL(parent.url())) !== ownSite) return origin + "|cross-site";
+      parent = parent.parentFrame?.();
+    }
+  } catch {
+    return origin + "|unknown";
+  }
+  return origin + "|same-site";
+}
 
 export type StorageFamilyReadStatsV3 = {
   attempted: number;
@@ -30,7 +47,7 @@ export type StorageReadCoverageV3 = {
 export class CdpStorageV3 {
   private readonly firstSeenStoragePhase = new Map<string, ScanPhaseName>();
 
-  constructor(private readonly source: StorageSource) {}
+  constructor(private readonly source: CdpReadSourceV3) {}
 
   clearPhases(): void {
     this.firstSeenStoragePhase.clear();
@@ -67,12 +84,13 @@ export class CdpStorageV3 {
         });
         const remember = (snap: Awaited<typeof pending>) => {
           if (!isCurrent() || frame.isDetached() || this.source.page.isClosed()) return;
+          const partition = documentPartition(frame, origin);
           for (const k of snap.local) {
-            const sk = `${origin}|localStorage|${k}`;
+            const sk = `${partition}|localStorage|${k}`;
             if (!this.firstSeenStoragePhase.has(sk)) this.firstSeenStoragePhase.set(sk, phase);
           }
           for (const k of snap.session) {
-            const sk = `${origin}|sessionStorage|${k}`;
+            const sk = `${partition}|sessionStorage|${k}`;
             if (!this.firstSeenStoragePhase.has(sk)) this.firstSeenStoragePhase.set(sk, phase);
           }
         };
@@ -99,7 +117,7 @@ export class CdpStorageV3 {
 class StorageRead {
   readonly storage: StorageRecordV3[] = [];
   omittedStorage = 0;
-  private readonly frameOrigins = new Set<string>();
+  private readonly frames: StorageFrame[] = [];
   private readonly seenStorageKeys = new Set<string>();
   readonly storageCoverage: StorageReadCoverageV3 = {
     localStorage: { attempted: 0, succeeded: 0, failed: 0 },
@@ -109,7 +127,7 @@ class StorageRead {
   };
 
   constructor(
-    private readonly source: StorageSource,
+    private readonly source: CdpReadSourceV3,
     private readonly firstSeenStoragePhase: ReadonlyMap<string, ScanPhaseName>
   ) {}
 
@@ -124,26 +142,8 @@ class StorageRead {
     this.storage.push(rec);
   }
 
-  private resolveFramePartitionKey(frame: ReturnType<Page["frames"]>[number], origin: string): string {
-    let hasCrossSiteAncestor = false;
-    try {
-      let parent = typeof frame.parentFrame === "function" ? frame.parentFrame() : null;
-      while (parent) {
-        const pHost = safeHostname(parent.url());
-        if (pHost && partyKey(pHost).toLowerCase() !== this.source.firstPartyReg) {
-          hasCrossSiteAncestor = true;
-          break;
-        }
-        parent = typeof parent.parentFrame === "function" ? parent.parentFrame() : null;
-      }
-    } catch {
-      // Detached parent frame
-    }
-    return `${origin}|${hasCrossSiteAncestor ? "cross-site-ancestor" : "same-site"}`;
-  }
-
   async readFrames(fingerprintEvents: RawFingerprintEventV3[], signal?: AbortSignal): Promise<number> {
-    const { frameOrigins, storageCoverage } = this;
+    const { storageCoverage } = this;
     const seenOmissionPartitions = new Set<string>();
     let droppedFingerprintEvents = 0;
     const frames = signal?.aborted ? [] : this.source.page.frames();
@@ -158,14 +158,14 @@ class StorageRead {
         const parsed = new URL(frameUrl);
         origin = parsed.origin;
         host = parsed.hostname.toLowerCase();
-        frameOrigins.add(origin);
+        this.frames.push({ frame, url: frameUrl });
       } catch {
         continue;
       }
       const reg = partyKey(host).toLowerCase();
       const thirdParty = reg !== this.source.firstPartyReg;
       const entity = attributeDomainV3(host, { registrableDomain: reg });
-      const partitionKey = this.resolveFramePartitionKey(frame, origin);
+      const partitionKey = documentPartition(frame, origin);
 
       storageCoverage.localStorage.attempted += 1;
       storageCoverage.sessionStorage.attempted += 1;
@@ -254,7 +254,7 @@ class StorageRead {
               area: "localStorage",
               keyOrStore: item.key,
               valueBytes: item.bytes,
-              phase: this.firstSeenStoragePhase.get(`${origin}|localStorage|${item.key}`) ?? this.source.currentPhase,
+              phase: this.firstSeenStoragePhase.get(`${partitionKey}|localStorage|${item.key}`) ?? this.source.currentPhase,
               entity
             },
             partitionKey
@@ -276,7 +276,7 @@ class StorageRead {
               area: "sessionStorage",
               keyOrStore: item.key,
               valueBytes: item.bytes,
-              phase: this.firstSeenStoragePhase.get(`${origin}|sessionStorage|${item.key}`) ?? this.source.currentPhase,
+              phase: this.firstSeenStoragePhase.get(`${partitionKey}|sessionStorage|${item.key}`) ?? this.source.currentPhase,
               entity
             },
             partitionKey
@@ -298,104 +298,46 @@ class StorageRead {
     return droppedFingerprintEvents;
   }
 
-  async readInventories(signal?: AbortSignal): Promise<void> {
-    const { frameOrigins, storageCoverage } = this;
-    if (this.source.cdp) {
-      for (const origin of frameOrigins) {
-        if (signal?.aborted) break;
-        const host = safeHostname(origin);
-        if (!host) continue;
-        const reg = partyKey(host).toLowerCase();
-        const thirdParty = reg !== this.source.firstPartyReg;
-        const entity = attributeDomainV3(host, { registrableDomain: reg });
+  async readInventories(caller?: AbortSignal): Promise<void> {
+    // One deadline across the whole inventory, even on pages with many frames.
+    const deadline = AbortSignal.timeout(5_000);
+    const signal = caller ? AbortSignal.any([caller, deadline]) : deadline;
+    const missing = await readStoragePartitionsV3(this.source, this.frames, signal, async (session, origin, scope) => {
+      const host = safeHostname(origin);
+      const reg = partyKey(host).toLowerCase();
+      const thirdParty = reg !== this.source.firstPartyReg;
+      const entity = attributeDomainV3(host, { registrableDomain: reg });
+      const partition = "storageKey" in scope ? scope.storageKey : origin + "/";
 
-        storageCoverage.indexedDB.attempted += 1;
+      for (const area of ["indexedDB", "cacheStorage"] as const) {
+        const stats = this.storageCoverage[area];
+        stats.attempted++;
         try {
-          const idb = await raceTimeout(
-            this.source.cdp.send("IndexedDB.requestDatabaseNames", { securityOrigin: origin }) as Promise<{
-              databaseNames?: string[];
-            }>,
-            2_500,
-            null,
-            signal
-          );
-          if (!idb) {
-            storageCoverage.indexedDB.failed += 1;
-          } else {
-            storageCoverage.indexedDB.succeeded += 1;
-            const dbNames = idb.databaseNames ?? [];
-            if (dbNames.length > 50) {
-              this.omittedStorage += dbNames.length - 50;
-            }
-            for (const dbName of dbNames.slice(0, 50)) {
-              this.pushStorage(
-                {
-                  origin,
-                  domain: host,
-                  thirdParty,
-                  area: "indexedDB",
-                  keyOrStore: dbName,
-                  valueBytes: null,
-                  phase: this.source.currentPhase,
-                  entity
-                },
-                origin
-              );
-            }
+          signal.throwIfAborted();
+          const names = area === "indexedDB"
+            ? (await waitForScanOperationV3(session.send("IndexedDB.requestDatabaseNames", scope), signal)).databaseNames
+            : (await waitForScanOperationV3(session.send("CacheStorage.requestCacheNames", scope), signal)).caches
+                .map(cache => cache.cacheName);
+          if (!Array.isArray(names) || !names.every(name => typeof name === "string")) {
+            stats.failed++;
+            continue;
+          }
+          stats.succeeded++;
+          this.omittedStorage += Math.max(0, names.length - 50);
+          for (const keyOrStore of names.slice(0, 50)) {
+            this.pushStorage({
+              origin, domain: host, thirdParty, area, keyOrStore,
+              valueBytes: null, phase: this.source.currentPhase, entity
+            }, partition);
           }
         } catch {
-          // IndexedDB query unsupported or origin closed
-          storageCoverage.indexedDB.failed += 1;
-        }
-
-        if (signal?.aborted) break;
-        storageCoverage.cacheStorage.attempted += 1;
-        try {
-          const caches = await raceTimeout(
-            this.source.cdp.send("CacheStorage.requestCacheNames", { securityOrigin: origin }) as Promise<{
-              caches?: { cacheName?: string }[];
-            }>,
-            2_500,
-            null,
-            signal
-          );
-          if (!caches) {
-            storageCoverage.cacheStorage.failed += 1;
-          } else {
-            storageCoverage.cacheStorage.succeeded += 1;
-            const cacheNames = (caches.caches ?? [])
-              .map((c) => c.cacheName)
-              .filter((name): name is string => typeof name === "string" && name.length > 0);
-            if (cacheNames.length > 50) {
-              this.omittedStorage += cacheNames.length - 50;
-            }
-            for (const cacheName of cacheNames.slice(0, 50)) {
-              this.pushStorage(
-                {
-                  origin,
-                  domain: host,
-                  thirdParty,
-                  area: "cacheStorage",
-                  keyOrStore: cacheName,
-                  valueBytes: null,
-                  phase: this.source.currentPhase,
-                  entity
-                },
-                origin
-              );
-            }
-          }
-        } catch {
-          // CacheStorage query unsupported
-          storageCoverage.cacheStorage.failed += 1;
+          stats.failed++;
         }
       }
-    } else if (frameOrigins.size > 0) {
-      // Without a DevTools session, IndexedDB and CacheStorage were never read.
-      storageCoverage.indexedDB.attempted += frameOrigins.size;
-      storageCoverage.indexedDB.failed += frameOrigins.size;
-      storageCoverage.cacheStorage.attempted += frameOrigins.size;
-      storageCoverage.cacheStorage.failed += frameOrigins.size;
+    });
+    for (const family of [this.storageCoverage.indexedDB, this.storageCoverage.cacheStorage]) {
+      family.attempted += missing;
+      family.failed += missing;
     }
   }
 }

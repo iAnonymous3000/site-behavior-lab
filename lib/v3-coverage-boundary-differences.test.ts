@@ -335,12 +335,18 @@ const METHODOLOGY_FACTS: {
       text: `${area}.push({ key: k, bytes: encoder.encode(v).byteLength });`,
       label: `UTF-8 length for ${area} storage`
     })),
-    ...[["indexedDB", "dbName"], ["cacheStorage", "cacheName"]].map(([area, key]) => ({
-      statement: /\bwe record names per frame origin and leave size unmeasured\b/,
+    ...["IndexedDB.requestDatabaseNames", "CacheStorage.requestCacheNames"].map(method => ({
+      statement: /\bwe record names only and leave size unmeasured\b/,
       file: CDP_STORAGE_FILE,
-      text: `area: "${area}",\n                  keyOrStore: ${key},\n                  valueBytes: null,`,
-      label: `absence of value size measurements for ${area}`
+      text: `session.send("${method}", scope)`,
+      label: `name inventory for ${method}`
     })),
+    {
+      statement: /\bwe record names only and leave size unmeasured\b/,
+      file: CDP_STORAGE_FILE,
+      text: "valueBytes: null, phase: this.source.currentPhase, entity",
+      label: "unmeasured sizes and observation time for database and cache names"
+    },
     {
       statement: /\bin request bodies of up to 64,000 bytes\b/,
       file: CAPTURE_LIMITS_FILE,
