@@ -134,7 +134,8 @@ export function rootInitiatorDomainV3(req: NetworkRequestV3): string {
  */
 export function buildInitiatorCausalityTreeV3(
   arm: ScanArmV3,
-  firstPartyDomain: string | null = visitFirstPartyV3(arm, "")
+  firstPartyDomain: string | null = visitFirstPartyV3(arm, ""),
+  catalogDigest?: string
 ): CausalityRootNodeV3[] {
   const site = normalizeFirstPartyRegV3(firstPartyDomain, arm.network);
   const adblockUnavailable = isAdblockListsUnavailableV3(arm);
@@ -238,7 +239,7 @@ export function buildInitiatorCausalityTreeV3(
     }
 
     root.requestIndexes.push(index);
-    if (!adblockUnavailable && isThirdPartyTrackingRequestV3(req, site)) root.trackingRequests += 1;
+    if (!adblockUnavailable && isThirdPartyTrackingRequestV3(req, site, catalogDigest)) root.trackingRequests += 1;
     if (contact.finalThirdPartyContact && !adblockUnavailable && req.shields.matched) root.shieldsMatchedRequests += 1;
 
     // Count a row once per service, even when a redirect visits the same
@@ -311,7 +312,8 @@ export function buildInitiatorCausalityTreeV3(
 /** Build phase-by-phase waterfall counts for the on-screen Phase Timeline visual. */
 export function buildPhaseTimelineV3(
   arm: ScanArmV3,
-  firstPartyDomain: string | null = visitFirstPartyV3(arm, "")
+  firstPartyDomain: string | null = visitFirstPartyV3(arm, ""),
+  catalogDigest?: string
 ): PhaseWaterfallRowV3[] {
   const site = normalizeFirstPartyRegV3(firstPartyDomain, arm.network);
   const adblockUnavailable = isAdblockListsUnavailableV3(arm);
@@ -347,7 +349,7 @@ export function buildPhaseTimelineV3(
       totalRequests += 1;
       if (contact.thirdParty) {
         thirdPartyRequests += 1;
-        if (!adblockUnavailable && isThirdPartyTrackingRequestV3(r, site)) trackingRequests += 1;
+        if (!adblockUnavailable && isThirdPartyTrackingRequestV3(r, site, catalogDigest)) trackingRequests += 1;
       }
     }
 

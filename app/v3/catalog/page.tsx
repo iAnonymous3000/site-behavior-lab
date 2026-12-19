@@ -13,7 +13,7 @@ import "@/app/_design/pages.css";
 
 export const metadata: Metadata = publicPageMetadata({
   path: "/v3/catalog/",
-  title: "Corporate Ownership & Block-Impact Simulator",
+  title: "V3 service catalog and footprint estimates",
   description:
     "Browse 180+ global tracking and infrastructure entities across US, EU, UK, APAC, CN, RU, and LATAM, run reverse corpus lookups, and simulate blocking vendor footprints."
 });
@@ -30,7 +30,7 @@ export default function V3CatalogPage() {
             <li aria-hidden="true">/</li>
             <li><Link href="/catalog/">Catalog</Link></li>
             <li aria-hidden="true">/</li>
-            <li aria-current="page">Corporate ownership &amp; block simulator</li>
+            <li aria-current="page">V3 service catalog</li>
           </ol>
         </nav>
         <CatalogExplorerV3

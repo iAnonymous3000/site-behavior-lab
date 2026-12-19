@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -15,6 +16,8 @@ const { buildVendorSnapshotV3 } = require(path.resolve("scripts/seed-v3-corpus.m
 
 test("the same request can match a child, its parent and a CNAME alias without increasing the parent count", async t => {
   const report = makeSyntheticReportV3();
+  // Replaying the redirect URLs requires the exact suffix table.
+  report.provenance.engineVersions.entityCatalogDigest = GLOBAL_ENTITY_CATALOG_V3_STATS.digest;
   const arm = report.leadArm;
   const request = arm.network[1];
   request.redirectChain = ["https://x.bidswitch.net/a", "https://events.shop.example/b", "https://ssp-sync.criteo.com/c"];

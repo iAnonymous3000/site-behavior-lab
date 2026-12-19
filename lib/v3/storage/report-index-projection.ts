@@ -41,6 +41,7 @@ export function entityFootprintRowsV3(report: ScanReportV3): ArmEntityWithOwners
   if (leadArm.network.length > 0) {
     return extractAllArmEntitiesWithOwnershipV3({
       network: leadArm.network,
+      catalogDigest: report.provenance.engineVersions.entityCatalogDigest,
       cnameCloaks: leadArm.cnameCloaks,
       firstPartyDomain: inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: leadArm.finalUrl })
     });
@@ -88,7 +89,7 @@ export function prepareIndexedReportWrite(
     adblockListsStatus === "unavailable"
       ? 0
       : report.leadArm.network.length > 0
-        ? countThirdPartyTrackingRequestsV3(report.leadArm.network, siteDomain)
+        ? countThirdPartyTrackingRequestsV3(report.leadArm.network, siteDomain, report.provenance.engineVersions.entityCatalogDigest)
         : s.trackingRequests;
   const entitiesToIndex = entityFootprintRowsV3(report);
   const services = projectedServicesV3(report, report.leadArm, entitiesToIndex);

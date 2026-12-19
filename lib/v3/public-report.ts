@@ -110,14 +110,15 @@ export function reportSiteDomainV3(
 }
 
 function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "display"): ScanArmV3 {
-  const { scannerVersion } = report.provenance;
+  const { scannerVersion, engineVersions } = report.provenance;
   const olderScanner = isPreV31ScannerVersionV3(scannerVersion);
   const olderConsentVerification = isPreV32ScannerVersionV3(scannerVersion);
   const typingWithheld = isTypingTestWithheldV3(scannerVersion);
   const siteDomain = reportSiteDomainV3(report, arm);
   const filteredCnameCloaks = filterTrackingCnameCloaksV3(arm.cnameCloaks, siteDomain);
   const services = projectedServicesV3(report, arm, extractAllArmEntitiesWithOwnershipV3({
-    network: arm.network, cnameCloaks: filteredCnameCloaks, firstPartyDomain: siteDomain
+    network: arm.network, cnameCloaks: filteredCnameCloaks, firstPartyDomain: siteDomain,
+    catalogDigest: engineVersions.entityCatalogDigest
   }));
   // Keep the original rows verifiable in JSON. Display readers use only
   // supported groups, with coverage derived from all rows below.
@@ -237,7 +238,7 @@ function sanitizeArm(arm: ScanArmV3, report: ScanReportV3, view: "json" | "displ
     summary: sanitizeSummary(arm.summary, {
       trackingRequests:
         arm.network.length > 0
-          ? countThirdPartyTrackingRequestsV3(arm.network, siteDomain)
+          ? countThirdPartyTrackingRequestsV3(arm.network, siteDomain, engineVersions.entityCatalogDigest)
           : arm.summary.trackingRequests,
       distinctEntities: services.distinctEntities,
       distinctParentOrgs: services.distinctParentOrgs,
@@ -288,7 +289,8 @@ export function toPublicScanReportV3(report: ScanReportV3, view: "json" | "displ
     highlights: buildReportHighlightsV3(
       leadArm,
       report.canonicalDomain,
-      view === "json" && report.provenance.acquisition === "ci-corpus" ? report.provenance.scannerVersion : undefined
+      view === "json" && report.provenance.acquisition === "ci-corpus" ? report.provenance.scannerVersion : undefined,
+      report.provenance.engineVersions.entityCatalogDigest
     ).map((highlight) => ({
       ...highlight,
       title: highlight.title.slice(0, MAX_HIGHLIGHT_TITLE_CHARS_V3),

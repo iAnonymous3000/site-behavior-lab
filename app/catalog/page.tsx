@@ -39,8 +39,8 @@ const BUILD_COMMIT = DECLARED_BUILD_COMMIT && /^[0-9a-f]{40}$/.test(DECLARED_BUI
 export default function CatalogPage() {
   const records = trackerCatalogRecords();
   const validationRows = detectorValidationRows();
-  const entities = new Set(records.map((record) => record.entity)).size;
-  const categories = new Set(records.map((record) => record.category)).size;
+  const catalogSource = githubSourceUrlAtBuildCommit(SOURCE_REPOSITORY, "lib/v3/entity-catalog.ts", BUILD_COMMIT);
+  const catalogNotes = githubSourceUrlAtBuildCommit(SOURCE_REPOSITORY, "docs/v3-service-labels.md", BUILD_COMMIT);
   const realChromiumCases = validationRows.reduce((sum, row) => sum + row.realChromiumCases, 0);
   const calibration = committedDetectorCalibrationReadiness();
   const globalCatalog = getCatalogDirectoryV3();
@@ -52,38 +52,19 @@ export default function CatalogPage() {
         <p className="eyebrow">Public evidence register</p>
         <h1>Known-service catalog and validation fixtures</h1>
         <p>
-          The catalog contains maintainer-assigned mappings from domain suffixes to recognizable services. Each
-          mapping has a reviewer, review date, and functional rationale. Its official link identifies the named
-          entity or product; it may not list that suffix or support the maintainer&apos;s category. A match is a useful
-          lower-bound label, not proof of why a request occurred, what it carried, or whether it complied with law.
+          Live scans use the v3 catalog below. The most specific matching host suffix supplies a service
+          label. A label alone cannot establish what a request sent, why it ran or who controls the data.
+          The v3 entries have no per-domain review record.
         </p>
       </header>
 
       <div className={styles.summary} role="group" aria-label="Catalog summary">
-        <article><strong>{records.length}</strong><span>maintainer-reviewed domain mappings</span></article>
-        <article><strong>{entities}</strong><span>named services or operators</span></article>
-        <article><strong>{categories}</strong><span>functional labels</span></article>
+        <article><strong>{globalCatalog.stats.domains}</strong><span>v3 domain suffixes</span></article>
+        <article><strong>{globalCatalog.stats.entities}</strong><span>v3 service labels</span></article>
+        <article><strong>{globalCatalog.stats.parentOrgs}</strong><span>v3 organization labels</span></article>
         <article><strong>{detectorValidationMetadata.cases}</strong><span>source-pinned validation cases</span></article>
         <article><strong>{calibration.eligibleCalibrationStudies}</strong><span>eligible calibration studies</span></article>
       </div>
-
-      <section className={styles.section} aria-labelledby="catalog-heading">
-        <h2 id="catalog-heading">Search the service catalog</h2>
-        <p className={styles.sectionIntro}>
-          This is the effective catalog used for report labels. It is maintained in-repository and does not import a
-          competitor tracker dataset. Functional categories are review prompts, not privacy grades.
-        </p>
-        <p className={`${styles.note} a-lim`}>
-          Reference scope: an official page identifies the named entity or product only. It is not presented as a
-          citation for every suffix or as support for the maintainer-assigned category. The mapping and category remain
-          reviewable project assertions; report evidence should always be checked in context.
-        </p>
-        <CatalogSearch records={records} />
-        <p className={styles.digest}>
-          Catalog {trackerCatalogMetadata.version} · provenance {trackerCatalogMetadata.provenanceVersion} · effective
-          digest {trackerCatalogMetadata.digest} · provenance digest {trackerCatalogMetadata.provenanceDigest}
-        </p>
-      </section>
 
       <CatalogExplorerV3
         embedded
@@ -91,6 +72,31 @@ export default function CatalogPage() {
         parentOrgs={globalCatalog.parentOrgs}
         totalDomains={globalCatalog.stats.domains}
       />
+      <p className={styles.digest}>
+        V3 catalog SHA-256 {globalCatalog.stats.digest}
+        {catalogSource && <> · <a href={catalogSource}>Mapping source</a></>}
+        {catalogNotes && <> · <a href={catalogNotes}>Changes and sources</a></>}
+      </p>
+      <p className={styles.note} id="catalog-corrections">
+        Older reports retain the labels used at capture. In particular, the previous catalog grouped
+        Rakuten with unrelated affiliate services and SpeedCurve with Akamai. Disregard those groupings.
+        Shared asset hosts can serve many purposes. The current catalog treats them separately from
+        advertising and analytics endpoints.
+      </p>
+
+      <section className={styles.section} aria-labelledby="catalog-heading">
+        <h2 id="catalog-heading">Historical v1 and v2 catalog</h2>
+        <p className={styles.sectionIntro}>
+          These {records.length} domain mappings belong to the earlier report formats. Each includes
+          a reviewer, date and rationale. Official links identify products or organizations and may
+          leave the individual suffix and category unconfirmed.
+        </p>
+        <CatalogSearch records={records} />
+        <p className={styles.digest}>
+          Catalog {trackerCatalogMetadata.version} · provenance {trackerCatalogMetadata.provenanceVersion} · effective
+          digest {trackerCatalogMetadata.digest} · provenance digest {trackerCatalogMetadata.provenanceDigest}
+        </p>
+      </section>
 
       <section className={styles.section} aria-labelledby="validation-heading">
         <h2 id="validation-heading">Detector validation fixture coverage</h2>

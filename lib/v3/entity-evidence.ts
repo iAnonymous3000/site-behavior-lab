@@ -3,7 +3,7 @@ import { partyKey } from "../domain-utils";
 import { cnameHostsForRequestV3, cnameHostsForWebSocketsV3 } from "./cname-hosts";
 import {
   attributeDomainV3,
-  GLOBAL_ENTITY_CATALOG_V3_STATS,
+  hasEntityCatalogV3,
   hasIdentifiedCorporateOwnerV3,
   isTrackingCategoryV3,
   lookupEntityV3
@@ -109,6 +109,7 @@ export function extractAllArmEntitiesWithOwnershipV3(input: {
   cnameCloaks: readonly CnameCloakV3[];
   firstPartyDomain?: string | null;
   excludeListAttributed?: boolean;
+  catalogDigest?: string;
   /** Replay only a historical writer whose alias counts were added separately. */
   additiveAliases?: boolean;
   /** A different catalog cannot tell us how a redirect was attributed at scan time. */
@@ -121,7 +122,12 @@ export function extractAllArmEntitiesWithOwnershipV3(input: {
   // target only a filter list attributed is told apart by the curated catalog.
   const trackingCnameCloaks = input.excludeListAttributed
     ? allTrackingCnameCloaks.filter((c) => {
-        const entry = lookupEntityV3(c.targetDomain);
+        // An unknown catalog cannot be reconstructed. List-only CNAME
+        // labels have category "other", never a recorded tracking category.
+        if (input.catalogDigest !== undefined && !hasEntityCatalogV3(input.catalogDigest)) {
+          return isTrackingCategoryV3(c.entity.category);
+        }
+        const entry = lookupEntityV3(c.targetDomain, input.catalogDigest);
         return entry !== null && isTrackingCategoryV3(entry.category);
       })
     : allTrackingCnameCloaks;
@@ -188,7 +194,7 @@ export function extractAllArmEntitiesWithOwnershipV3(input: {
         input.unclassifiedRedirects.requests.add(requestId);
         continue;
       }
-      const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain });
+      const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain, catalogDigest: input.catalogDigest });
       if (!hopEntity) continue;
       recordEntity(hopEntity, hop.host, hasIdentifiedCorporateOwnerV3(hopEntity)).requestIds.add(requestId);
     }
@@ -200,7 +206,7 @@ export function extractAllArmEntitiesWithOwnershipV3(input: {
     const identifiedParentOrg = input.unclassifiedRedirects
       ? !(cloak.entity.category === "other" && cloak.entity.entity === cloak.entity.parentOrg &&
           cloak.entity.entity === cloak.entity.matchedDomain)
-      : hasIdentifiedCorporateOwnerV3(cloak.entity, cloak.targetDomain);
+      : hasIdentifiedCorporateOwnerV3(cloak.entity, cloak.targetDomain, input.catalogDigest);
     const row = recordEntity(cloak.entity, cloak.host, identifiedParentOrg);
     const ids = aliasRequests.get(cloak.host.toLowerCase())!;
     input.onAliasCount?.(cloak, ids.size);
@@ -235,6 +241,7 @@ export function extractAllArmEntitiesV3(input: {
   cnameCloaks: readonly CnameCloakV3[];
   firstPartyDomain?: string | null;
   excludeListAttributed?: boolean;
+  catalogDigest?: string;
 }): ArmEntityRollupV3[] {
   return extractAllArmEntitiesWithOwnershipV3(input).map(publicEntityRowV3);
 }
@@ -279,10 +286,11 @@ function hostKey(host: string) {
 
 function attributionIssue(
   arm: ScanArmV3,
-  matchingCatalog: boolean,
+  catalogDigest: string,
   firstParty: string,
   allowSocketAliases: boolean
 ): string | null {
+  const matchingCatalog = hasEntityCatalogV3(catalogDigest);
   for (const [i, req] of arm.network.entries()) {
     const field = `network[${i}].entity`;
     if (req.entity != null && !validIdentity(req.entity)) return field;
@@ -294,7 +302,7 @@ function attributionIssue(
       }
     }
     const expected = attributeDomainV3(req.domain, {
-      shieldsMatched: req.shields.shouldBlockAggressive, registrableDomain: req.registrableDomain
+      catalogDigest, shieldsMatched: req.shields.shouldBlockAggressive, registrableDomain: req.registrableDomain
     });
     if (!sameIdentity(req.entity, expected)) return field;
   }
@@ -318,7 +326,7 @@ function attributionIssue(
     )) return field + ".targetDomain";
     if (!matchingCatalog) continue;
     const expected = attributeDomainV3(cloak.targetDomain, {
-      shieldsMatched: cloak.shieldsMatched, registrableDomain: partyKey(cloak.targetDomain)
+      catalogDigest, shieldsMatched: cloak.shieldsMatched, registrableDomain: partyKey(cloak.targetDomain)
     });
     if (!expected || !sameIdentity(cloak.entity, { ...expected, confidence: "cname-uncloaked" })) {
       return field + ".entity";
@@ -394,9 +402,10 @@ function serviceSummaryIssue(
 export function indexedServiceRowsV3(report: ScanReportV3): ArmEntityWithOwnershipV3[] {
   const { leadArm: arm, canonicalDomain, provenance } = report;
   const input = {
-    network: arm.network, cnameCloaks: arm.cnameCloaks, firstPartyDomain: visitFirstPartyV3(arm, canonicalDomain)
+    network: arm.network, cnameCloaks: arm.cnameCloaks, firstPartyDomain: visitFirstPartyV3(arm, canonicalDomain),
+    catalogDigest: provenance.engineVersions.entityCatalogDigest
   };
-  if (provenance.engineVersions.entityCatalogDigest === GLOBAL_ENTITY_CATALOG_V3_STATS.digest ||
+  if (hasEntityCatalogV3(input.catalogDigest) ||
       (!arm.cnameCloaks.length && !arm.network.some(req => req.redirectChain?.length)) ||
       serviceEvidenceIssueV3(report, arm)) {
     return extractAllArmEntitiesWithOwnershipV3(input);
@@ -416,15 +425,16 @@ export function indexedServiceRowsV3(report: ScanReportV3): ArmEntityWithOwnersh
 
 /** Validate each visit before projection. Never reassign old redirects with today's catalog. */
 export function serviceEvidenceIssueV3(report: ScanReportV3, arm: ScanArmV3): string | null {
-  const matchingCatalog = report.provenance.engineVersions.entityCatalogDigest === GLOBAL_ENTITY_CATALOG_V3_STATS.digest;
+  const catalogDigest = report.provenance.engineVersions.entityCatalogDigest;
+  const matchingCatalog = hasEntityCatalogV3(catalogDigest);
   const firstPartyDomain = visitFirstPartyV3(arm, report.canonicalDomain);
-  const invalid = attributionIssue(arm, matchingCatalog, firstPartyDomain,
+  const invalid = attributionIssue(arm, catalogDigest, firstPartyDomain,
     !isPreV311ScannerVersionV3(report.provenance.scannerVersion));
   if (invalid) return invalid;
   const unclassifiedRedirects = matchingCatalog ? undefined : { hosts: new Set<string>(), requests: new Set<number>() };
   const legacy = isPreV37ScannerVersionV3(report.provenance.scannerVersion);
   let aliasMismatch = false;
-  const input = { network: arm.network, cnameCloaks: arm.cnameCloaks, firstPartyDomain, unclassifiedRedirects };
+  const input = { network: arm.network, cnameCloaks: arm.cnameCloaks, firstPartyDomain, catalogDigest, unclassifiedRedirects };
   const rows = extractAllArmEntitiesWithOwnershipV3({
     ...input, onAliasCount(cloak, count) { if (count !== cloak.requestCount) aliasMismatch = true; }
   });
@@ -464,7 +474,7 @@ export function projectedServicesV3(
   }
   if (!serviceSummaryIssue(arm.summary, rows, undefined, arm.network.length)) return arm.summary;
   const olderAliases = isPreV37ScannerVersionV3(version) && arm.cnameCloaks.length > 0;
-  const newCatalog = report.provenance.engineVersions.entityCatalogDigest !== GLOBAL_ENTITY_CATALOG_V3_STATS.digest;
+  const newCatalog = !hasEntityCatalogV3(report.provenance.engineVersions.entityCatalogDigest);
   if ((olderAliases || newCatalog) && !serviceEvidenceIssueV3(report, arm)) return arm.summary;
   return derived;
 }

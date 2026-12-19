@@ -9,6 +9,7 @@ import { sha256Hex } from "../../sha256";
 import { armCountDisplayV3, countProbeStatusV3, formatDeltaV3, formatEntityCountsV3, resolveBeaconCoverageV3 } from "../count-format";
 import { describeVisitComparisonsV3 } from "../comparison-presentation";
 import { buildDeveloperRuleBreakdownV3, buildInitiatorCausalityTreeV3 } from "../dev-mode";
+import { readerNoticesV3 } from "../reader-notices";
 import { reportSiteDomainV3, toPublicScanReportV3 } from "../public-report";
 import {
   assertNoUnredactedSecretsV3,
@@ -361,6 +362,7 @@ export function formatReportMarkdownV3(
   lines.push(`- **Report ID:** \`${report.reportId}\` · **SHA-256:** \`${sha256Hex(canonicalJsonV3(redacted)).slice(0, 16)}...\``);
   lines.push(`- **${comparison.rows.length ? "Baseline visit" : comparison.summary}** · ${comparison.baseline.description}`);
   lines.push(`- ${comparison.baseline.gpcEvidence}`);
+  for (const note of readerNoticesV3(report)) lines.push(`- ${note}`);
   lines.push("");
   lines.push("| Metric | Observed |");
   lines.push("| --- | ---: |");
@@ -475,7 +477,7 @@ export function formatReportMarkdownV3(
     }
   }
 
-  const roots = network.label ? [] : buildInitiatorCausalityTreeV3(arm, reportSiteDomainV3(report, arm)).slice(0, 5);
+  const roots = network.label ? [] : buildInitiatorCausalityTreeV3(arm, reportSiteDomainV3(report, arm), report.provenance.engineVersions.entityCatalogDigest).slice(0, 5);
   if (roots.length > 0) {
     lines.push("");
     lines.push("### Top Recorded Request Initiators");

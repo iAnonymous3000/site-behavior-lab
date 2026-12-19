@@ -5,7 +5,7 @@ import {
   serviceEvidenceIssueV3,
   visitFirstPartyV3
 } from "./entity-evidence";
-import { attributeDomainV3, GLOBAL_ENTITY_CATALOG_V3_STATS, isTrackingCategoryV3 } from "./entity-catalog";
+import { attributeDomainV3, hasEntityCatalogV3, isTrackingCategoryV3 } from "./entity-catalog";
 import { checkedConsentSignalsV3 } from "./probes/consent-probe";
 import {
   countElevatedFingerprintKindsV3,
@@ -77,11 +77,12 @@ export function recomputeContactedNetworkCountsV3(
 
 function hasTrackingRedirectHopV3(
   req: NetworkRequestV3,
-  firstPartyReg: string | null
+  firstPartyReg: string | null,
+  catalogDigest?: string
 ): boolean {
   const hops = extractThirdPartyRedirectHopsV3(req, firstPartyReg);
   for (const hop of hops) {
-    const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain });
+    const hopEntity = attributeDomainV3(hop.host, { registrableDomain: hop.registrableDomain, catalogDigest });
     if (hopEntity && isTrackingCategoryV3(hopEntity.category)) return true;
   }
   return false;
@@ -95,21 +96,23 @@ export function isFinalHopTrackingV3(req: NetworkRequestV3): boolean {
 /** A request can contact a tracker before a first-party or blocked final hop. */
 export function isThirdPartyTrackingRequestV3(
   req: NetworkRequestV3,
-  firstPartyReg?: string | null
+  firstPartyReg?: string | null,
+  catalogDigest?: string
 ): boolean {
   return !req.fromServiceWorker &&
-    (isFinalHopTrackingV3(req) || hasTrackingRedirectHopV3(req, firstPartyReg ?? null));
+    (isFinalHopTrackingV3(req) || hasTrackingRedirectHopV3(req, firstPartyReg ?? null, catalogDigest));
 }
 
 /** Count contacted third-party tracking requests, excluding first-party list matches. */
 export function countThirdPartyTrackingRequestsV3(
   network: readonly NetworkRequestV3[],
-  firstPartyDomain?: string | null
+  firstPartyDomain?: string | null,
+  catalogDigest?: string
 ): number {
   const firstPartyReg = normalizeFirstPartyRegV3(firstPartyDomain, network);
   let trackingRequests = 0;
   for (const req of network) {
-    if (isThirdPartyTrackingRequestV3(req, firstPartyReg)) trackingRequests += 1;
+    if (isThirdPartyTrackingRequestV3(req, firstPartyReg, catalogDigest)) trackingRequests += 1;
   }
   return trackingRequests;
 }
@@ -119,8 +122,9 @@ export function countThirdPartyTrackingRequestsV3(
 function trackingCountSupported(report: ScanReportV3, arm: ScanArmV3, site: string): boolean {
   const count = arm.summary.trackingRequests;
   if (!Number.isSafeInteger(count)) return false;
-  if (report.provenance.engineVersions.entityCatalogDigest === GLOBAL_ENTITY_CATALOG_V3_STATS.digest) {
-    return count === countThirdPartyTrackingRequestsV3(arm.network, site);
+  const catalogDigest = report.provenance.engineVersions.entityCatalogDigest;
+  if (hasEntityCatalogV3(catalogDigest)) {
+    return count === countThirdPartyTrackingRequestsV3(arm.network, site, catalogDigest);
   }
   let known = 0;
   let uncertain = 0;

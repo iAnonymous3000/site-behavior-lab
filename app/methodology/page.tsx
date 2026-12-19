@@ -389,10 +389,11 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
           </li>
           <li>
             <strong>Service labels.</strong> A request, cookie, or storage record whose host matches the
-            hand-maintained service catalog is labeled with the service, its parent organization, a category, and
-            a home region. A host that is not in the catalog, but whose request matched a Brave filter rule, is
-            labeled with its own domain instead. Each label says which of the two it is. A match is a lower-bound
-            label, not proof of why a request occurred.
+            <Link href="/catalog/">v3 catalog</Link> gets the most specific matching service and category.
+            The organization and region are estimates. A filter-list match with no catalog entry keeps a
+            domain label. Third-party counts follow registrable domain boundaries, so an asset host can count
+            even if it shares an owner with the site. A catalog match alone cannot establish tracking intent.
+            Archived visits use the catalog digest recorded at capture when that version is available.
           </li>
           <li>
             <strong>Analytics and advertising beacons.</strong> Requests in recognized protocols, including GA4,

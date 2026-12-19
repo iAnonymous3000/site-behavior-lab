@@ -676,6 +676,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
     (previous.leadArm.network.length > 0
       ? extractAllArmEntitiesV3({
           network: previous.leadArm.network,
+          catalogDigest: previous.provenance.engineVersions.entityCatalogDigest,
           cnameCloaks: prevCnameCloaks,
           firstPartyDomain: prevSiteDomain,
           excludeListAttributed: excludeListAttributedEntities
@@ -687,6 +688,7 @@ export function diffScanReportsV3(previous: ScanReportV3, current: ScanReportV3,
     (current.leadArm.network.length > 0
       ? extractAllArmEntitiesV3({
           network: current.leadArm.network,
+          catalogDigest: current.provenance.engineVersions.entityCatalogDigest,
           cnameCloaks: currCnameCloaks,
           firstPartyDomain: currSiteDomain,
           excludeListAttributed: excludeListAttributedEntities

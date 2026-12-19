@@ -91,10 +91,11 @@ export function buildArmSummaryV3(input: {
   keystrokes: KeystrokeSummaryV3;
   consent: ConsentSummaryV3;
   firstPartyDomain?: string | null;
+  catalogDigest?: string;
 }): ArmSummaryV3 {
   const firstPartyReg = normalizeFirstPartyRegV3(input.firstPartyDomain, input.network);
   const contacts = recomputeContactedNetworkCountsV3(input.network, input.firstPartyDomain);
-  const trackingRequests = countThirdPartyTrackingRequestsV3(input.network, firstPartyReg);
+  const trackingRequests = countThirdPartyTrackingRequestsV3(input.network, firstPartyReg, input.catalogDigest);
   const recorded = recordedVisitCountsV3(input);
 
   const trackingCnameCloaks = filterTrackingCnameCloaksV3(input.cnameCloaks, input.firstPartyDomain);
@@ -149,10 +150,11 @@ export function areArmComparisonFamiliesComparableV3(
   return { cookies, beacons, fingerprinting, keystrokes };
 }
 
-function comparisonEntitiesV3(arm: ScanArmV3, canonicalDomain?: string | null, legacy = false) {
+function comparisonEntitiesV3(arm: ScanArmV3, canonicalDomain?: string | null, legacy = false, catalogDigest?: string) {
   // Before v3.4 the scanner attributed the final hop only. Applying today's
   // redirect rule here would change the meaning of stored comparisons.
   const entities = extractAllArmEntitiesV3({
+    catalogDigest,
     network: legacy ? arm.network.map((r) => r.redirectChain?.length ? { ...r, redirectChain: [] } : r) : arm.network,
     cnameCloaks: arm.cnameCloaks,
     firstPartyDomain: inferFirstPartySiteDomainV3({ canonicalDomain, finalUrl: arm.finalUrl })
@@ -343,13 +345,13 @@ function matchesIntervention(baseline: ScanArmV3, variant: ScanArmV3, axis: Comp
   }
 }
 
-function comparisonEvidenceV3(arm: ScanArmV3, canonicalDomain: string, legacy: boolean) {
+function comparisonEvidenceV3(arm: ScanArmV3, canonicalDomain: string, legacy: boolean, catalogDigest: string) {
   const summary = arm.summary;
   // Older report summaries used a different request-counting rule and can
   // lack individual observations. Keep those recorded totals as the inputs.
   return {
     requests: validNetworkTotalsV3(arm, canonicalDomain, legacy),
-    entities: comparisonEntitiesV3(arm, canonicalDomain, legacy),
+    entities: comparisonEntitiesV3(arm, canonicalDomain, legacy, catalogDigest),
     cookies: summary.cookiesTotal === arm.cookies.length,
     beacons: summary.beaconPlatforms === new Set(arm.beacons.map((b) => b.platform)).size,
     fingerprinting: summary.fingerprintKindsCount === countElevatedFingerprintKindsV3(arm.fingerprinting),
@@ -389,8 +391,8 @@ export function resolveArmComparisonsV3(report: ScanReportV3) {
       return { arm, delta: null, reason: "ambiguous comparison" };
     }
     if (!delta) return { arm, delta: null, reason: "no unique comparison recorded" };
-    base ??= comparisonEvidenceV3(leadArm, report.canonicalDomain, legacy);
-    const visit = comparisonEvidenceV3(arm, report.canonicalDomain, legacy);
+    base ??= comparisonEvidenceV3(leadArm, report.canonicalDomain, legacy, report.provenance.engineVersions.entityCatalogDigest);
+    const visit = comparisonEvidenceV3(arm, report.canonicalDomain, legacy, report.provenance.engineVersions.entityCatalogDigest);
     const expected = comparisonDeltaV3(leadArm, arm, delta.axis, base.entities, visit.entities);
     if (!matchesIntervention(leadArm, arm, delta.axis) ||
         !base.requests || !visit.requests ||
@@ -445,7 +447,8 @@ function minimalFootprintTitle(arm: ScanArmV3, historicalJson: boolean): string 
 export function buildReportHighlightsV3(
   leadArm: ScanArmV3,
   canonicalDomain?: string | null,
-  publishedVersion?: string
+  publishedVersion?: string,
+  catalogDigest?: string
 ): ReportHighlightV3[] {
   const historicalJson = publishedVersion !== undefined && isPreV36ScannerVersionV3(publishedVersion);
   const highlights: ReportHighlightV3[] = [];
@@ -701,7 +704,7 @@ export function buildReportHighlightsV3(
     const identifiedParentOrgs = s.distinctParentOrgs;
     const orgCount = formatCountWithCoverageV3(identifiedParentOrgs, partialNetwork);
     const thirdPartyTracking =
-      leadArm.network.length > 0 ? countThirdPartyTrackingRequestsV3(leadArm.network, siteDomain) : s.trackingRequests;
+      leadArm.network.length > 0 ? countThirdPartyTrackingRequestsV3(leadArm.network, siteDomain, catalogDigest) : s.trackingRequests;
     const thirdPartyStandard =
       leadArm.network.length > 0
         ? leadArm.network.filter((r) => !r.shields.blocked && !r.fromServiceWorker && r.thirdParty && r.shields.shouldBlockStandard).length

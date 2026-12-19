@@ -53,6 +53,7 @@ export function CatalogExplorerV3({
   embedded?: boolean;
 }) {
   const [search, setSearch] = useState("");
+  const [showAll, setShowAll] = useState(false);
   const [region, setRegion] = useState<EntityRegionV3 | "ALL">("ALL");
   const [category, setCategory] = useState<ServiceCategoryV3 | "ALL">("ALL");
 
@@ -171,20 +172,21 @@ export function CatalogExplorerV3({
       id="vendor-simulator"
       aria-labelledby="vendor-simulator-heading"
     >
-      <p className={styles.eyebrow}>Global corporate ownership &amp; footprint simulator</p>
+      <p className={styles.eyebrow}>Live scanner</p>
       {embedded ? (
         <h2 id="vendor-simulator-heading" className={styles.sectionTitle}>
-          Corporate ownership &amp; block-impact simulator
+          V3 service catalog and footprint estimates
         </h2>
       ) : (
         <h1 id="vendor-simulator-heading" className={styles.title}>
-          Corporate ownership &amp; block-impact simulator
+          V3 service catalog and footprint estimates
         </h1>
       )}
       <p className={styles.subtitle}>
-        {entries.length} global entities · {parentOrgs.length} parent organizations · {totalDomains} tracking domains
-        across US, EU, UK, APAC, CN, RU, and LATAM. Select any corporate parent or vendor below to run a reverse
-        lookup across the indexed corpus and simulate blocking its footprint.
+        {entries.length} service labels · {parentOrgs.length} organization labels · {totalDomains} domain suffixes.
+        Organization and region are catalog estimates. They cannot establish legal ownership or data location.
+        Select a service to find recorded matches in baseline visits. A simulation cannot predict how a page
+        would respond to blocking. Older visits can use different labels.
       </p>
 
       <div className={styles.chipsRow} role="group" aria-label="Filter by major parent organization">
@@ -325,6 +327,7 @@ export function CatalogExplorerV3({
               <option value="anti-bot">Anti-Bot</option>
               <option value="error-monitoring">Error Monitoring</option>
               <option value="cdn-infra">CDN / Infra</option>
+              <option value="other">Other</option>
             </select>
           </label>
         </div>
@@ -342,7 +345,7 @@ export function CatalogExplorerV3({
               </tr>
             </thead>
             <tbody>
-              {filtered.slice(0, 60).map((item) => {
+              {(showAll ? filtered : filtered.slice(0, 60)).map((item) => {
                 const active = selectedVendors.includes(item.entity);
                 return (
                   <tr key={item.entity}>
@@ -352,7 +355,7 @@ export function CatalogExplorerV3({
                     <td>{item.parentOrg}</td>
                     <td className={styles.mono}>{item.category}</td>
                     <td className={styles.mono}>{item.region}</td>
-                    <td className={styles.mono}>{item.domains.slice(0, 5).join(", ")}</td>
+                    <td className={styles.mono}>{item.domains.join(", ")}</td>
                     <td>
                       <button
                         type="button"
@@ -370,8 +373,10 @@ export function CatalogExplorerV3({
           </table>
           {filtered.length > 60 && (
             <p className={styles.subtitle}>
-              Showing the first 60 of {filtered.length} matching entities. Narrow the search, region, or category above
-              to inspect others.
+              Showing {showAll ? filtered.length : 60} of {filtered.length} matching services.{" "}
+              <button type="button" className={styles.btn} onClick={() => setShowAll(value => !value)}>
+                {showAll ? "Show first 60" : "Show all matches"}
+              </button>
             </p>
           )}
         </div>

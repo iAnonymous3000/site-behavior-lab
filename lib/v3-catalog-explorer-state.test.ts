@@ -266,7 +266,7 @@ test("CatalogExplorerV3 deduplicates parent + subsidiary requests, uses full-cou
   await dedupView.waitFor((m) => m.includes("90 baseline requests"), "child vendor load");
   // Standalone mode (#331) renders <h2> section headings under <h1>, not skipped <h3>
   const standaloneHtml = dedupView.render();
-  assert.match(standaloneHtml, /<h1[^>]*>Corporate ownership/);
+  assert.match(standaloneHtml, /<h1[^>]*>V3 service catalog and footprint estimates/);
   assert.match(standaloneHtml, /<h2[^>]*>Global entity &amp; parent-company register/);
   assert.doesNotMatch(standaloneHtml, /<h3[^>]*>Global entity &amp; parent-company register/);
 

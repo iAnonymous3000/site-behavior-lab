@@ -8,6 +8,7 @@
 
 import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3 } from "../typing-evidence";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
+import { readerNoticesV3 } from "../reader-notices";
 import { toPublicScanReportV3 } from "../public-report";
 import { snapshotRedactedReportV3 } from "../redaction";
 import { describeConsentEvidenceV3, describeUnknownStorageSizesV3, policyExcerptsV3 } from "../report-evidence";
@@ -194,7 +195,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
     <div class="meta">Final URL: ${esc(report.finalUrl)} · Outcome: ${esc(formatLoadOutcomeV3(report.leadArm.loadOutcome))} (HTTP ${report.leadArm.httpStatus ?? "n/a"})</div>
     <div class="meta">${comparison.rows.length ? "Baseline visit" : esc(comparison.summary)} · ${esc(comparison.baseline.description)}</div>
     ${comparison.rows.length ? "" : `<div class="meta">${esc(comparison.baseline.gpcEvidence)}</div>`}
-  </header>
+  </header>${readerNoticesV3(report).map(note => `<p>${esc(note)}</p>`).join("")}
 
   <section class="grid">
     <div class="card"><div class="val">${esc(thirdPartyDomainsLabel)}</div><div class="lbl">Third-Party Domains</div></div>

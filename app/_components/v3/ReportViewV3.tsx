@@ -8,6 +8,7 @@ import reportStyles from "./ReportViewV3.module.css";
 import { formatDeltaV3 } from "@/lib/v3/count-format";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "@/lib/v3/comparison-presentation";
 import { describeConsentEvidenceV3, policyExcerptsV3 } from "@/lib/v3/report-evidence";
+import { readerNoticesV3 } from "@/lib/v3/reader-notices";
 import { redactUrlV3 } from "@/lib/v3/redaction";
 import {
   resolveV3ApiUrl,
@@ -209,16 +210,18 @@ export function ReportViewV3({
   const leadCookies = armCountDisplayV3(report.leadArm, "cookies");
 
   const siteDomain = reportSiteDomainV3(report, activeArm);
-  const phaseTimeline = useMemo(() => buildPhaseTimelineV3(activeArm, siteDomain), [activeArm, siteDomain]);
+  const catalogDigest = report.provenance.engineVersions.entityCatalogDigest;
+  const readerNotices = useMemo(() => readerNoticesV3(report), [report]);
+  const phaseTimeline = useMemo(() => buildPhaseTimelineV3(activeArm, siteDomain, catalogDigest), [activeArm, siteDomain, catalogDigest]);
   const causalityRoots = useMemo(
-    () => activeVisit.showCounts ? buildInitiatorCausalityTreeV3(activeArm, siteDomain) : [],
-    [activeArm, activeVisit.showCounts, siteDomain]
+    () => activeVisit.showCounts ? buildInitiatorCausalityTreeV3(activeArm, siteDomain, catalogDigest) : [],
+    [activeArm, activeVisit.showCounts, siteDomain, catalogDigest]
   );
   const selectedInitiator = causalityRoots.find((root) => root.rootId === reqInitiatorFilter);
   const devRules = useMemo(() => devMode ? buildDeveloperRuleBreakdownV3(activeArm) : [], [activeArm, devMode]);
   const computedHighlights = useMemo(
-    () => activeArmIndex === 0 ? report.highlights : buildReportHighlightsV3(activeArm, report.canonicalDomain),
-    [activeArmIndex, activeArm, report]
+    () => activeArmIndex === 0 ? report.highlights : buildReportHighlightsV3(activeArm, report.canonicalDomain, undefined, catalogDigest),
+    [activeArmIndex, activeArm, report, catalogDigest]
   );
   const findings = visitFindings(activeArm, computedHighlights);
   const minimalFootprint = computedHighlights.find(item => item.id === "minimal-footprint");
@@ -422,6 +425,7 @@ export function ReportViewV3({
               <p className={styles.subtitle}>{activeVisit.description.replace("GPC ", "Global Privacy Control ")}</p>
               {activeVisit.deliveryUnconfirmed && <p className={styles.subtitle}>{UNCONFIRMED_DELIVERY_NOTE_V3}</p>}
             </div>
+            {readerNotices.map(note => <p key={note} className={styles.subtitle}>{note}</p>)}
             {findings.explainContacts && (
               <details className={reportStyles.counts}>
                 <summary>How the scanner classified these requests</summary>

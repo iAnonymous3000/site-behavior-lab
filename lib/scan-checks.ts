@@ -11,7 +11,7 @@ import { humanList } from "./text-format";
  * (app/site-behavior-app.tsx).
  */
 export const SCAN_CHECKS: readonly { label: string; question: string }[] = [
-  { label: "Catalog matches", question: "Which request rows matched the reviewed service catalog, and what roles does that catalog assign?" },
+  { label: "Catalog matches", question: "Which hosts matched the v3 service catalog, and what labels did it assign?" },
   { label: "Third-party cookie records", question: "Which cookie records crossed the site's registrable-domain boundary?" },
   {
     label: "Named platforms",

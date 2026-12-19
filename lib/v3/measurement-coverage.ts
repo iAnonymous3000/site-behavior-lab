@@ -84,7 +84,9 @@ export function checkBaseline(report: ScanReportV3, acquisition: "cli" | "ci-cor
   const finalUrl = new URL(report.finalUrl);
   if (!["https:", "http:"].includes(finalUrl.protocol) || partyKey(finalUrl.hostname) !== report.canonicalDomain ||
       !/^https?:$/.test(new URL(report.targetUrl).protocol)) throw new Error("Invalid baseline address");
-  if (!isDeepStrictEqual(arm.summary, buildArmSummaryV3({ ...arm, firstPartyDomain: inferFirstPartySiteDomainV3(report) }))) {
+  if (!isDeepStrictEqual(arm.summary, buildArmSummaryV3({
+    ...arm, firstPartyDomain: inferFirstPartySiteDomainV3(report), catalogDigest: entityCatalogDigest
+  }))) {
     throw new Error("Stored baseline summary disagrees with observations");
   }
 }

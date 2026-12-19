@@ -544,7 +544,7 @@ function visitResults(report: ScanReportV3, arm: ScanArmV3, artifactUri: string)
   }
 
   // Use the public reader's recomputed coverage checks, including truncation.
-  const highlights = arm === report.leadArm ? report.highlights : buildReportHighlightsV3(arm, report.canonicalDomain);
+  const highlights = arm === report.leadArm ? report.highlights : buildReportHighlightsV3(arm, report.canonicalDomain, undefined, report.provenance.engineVersions.entityCatalogDigest);
   if (arm.policy && highlights.some(({ id }) => id === "policy-unmentioned-entities")) {
     results.push({
       ruleId: "SBL-POLICY-GAP",
