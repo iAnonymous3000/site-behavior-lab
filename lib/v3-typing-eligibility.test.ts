@@ -70,6 +70,17 @@ test("Chromium typing exercises only visible, editable controls", async t => {
     <input aria-label="検索"><input name="q"><input id="valid" type="email">
   `, ["valid"], ["email"], 0, { searchExcluded: 8 }));
 
+  await t.test("unresolved labels limit coverage separately from actual lookup hints", () => check(`
+    <input aria-labelledby="missing"><span id="outer">Email</span>
+    <div id="host"></div><script>
+      document.getElementById("host").attachShadow({ mode: "open" }).innerHTML =
+        '<input id="cross-root" aria-labelledby="outer">';
+    </script>
+    <span id="find">Search contacts</span><input aria-labelledby="missing find">
+    <input name="postal_code"><input name="billingCity">
+    <input id="valid" type="email" aria-labelledby="outer">
+  `, ["valid"], ["email"], 0, { searchExcluded: 3, limits: ["input-label-unresolved"] }));
+
   await t.test("a late shadow root records that discovery was cut short", () => check(`
     <input id="quiet">${"<span></span>".repeat(1500)}<div id="root"></div>
     <script>document.getElementById("root").attachShadow({mode:"open"}).innerHTML = '<input type="email">';</script>

@@ -460,7 +460,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             <strong>Typing test.</strong> How many fields accepted the value, how many were in frames or shadow
             roots, and each third-party or aliased destination whose outgoing request carried the value.
             From <code>sbl-v3.22.0</code>, the discovery record also describes known gaps, search exclusions
-            and any restriction to fields marked for a named test. A result of zero covers only the fields and
+            and any restriction to fields marked for a named test. The scanner skips possible location
+            lookups, including some checkout fields labeled city, ZIP or postal code. A missing label
+            reference limits coverage. A result of zero covers only the fields and
             channels exercised during this visit. A skipped test gives no count. The
             scanner looks for the value in request addresses, in request bodies of up to 64,000 bytes (when
             compressed, decompressed up to 1 MiB and searched up to 128,000 characters), and in outgoing

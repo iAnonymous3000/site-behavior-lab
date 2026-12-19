@@ -523,7 +523,7 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number; 
   const found: { el: HTMLInputElement | HTMLTextAreaElement; inShadow: boolean; fieldType: string }[] = [];
   const visitedRoots = new Set<Document | ShadowRoot>();
 
-  const isSearchOrAutocompleteField = (el: HTMLInputElement | HTMLTextAreaElement, rawType: string): boolean => {
+  const isSearchOrAutocompleteField = (el: HTMLInputElement | HTMLTextAreaElement, rawType: string): boolean | null => {
     if (rawType === "search" || el.matches('[inputmode="search" i], [enterkeyhint="search" i], [list]') ||
         el.closest('[role~="searchbox" i], [role~="combobox" i], [role~="search" i], search') ||
         el.form?.matches('[role~="search" i]')) return true;
@@ -533,14 +533,17 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number; 
     // overrides a search label, accessible name, or form destination.
     const root = el.getRootNode() as Document | ShadowRoot;
     const labels = Array.from(el.labels ?? [], label => label.textContent);
-    for (const id of el.getAttribute("aria-labelledby")?.trim().split(/\s+/) ?? []) {
+    let unresolved = false;
+    const references = el.getAttribute("aria-labelledby")?.trim();
+    for (const id of references ? references.split(/\s+/) : []) {
       const label = root.getElementById(id);
-      if (!label) return true;
-      labels.push(label.textContent);
+      if (label) labels.push(label.textContent);
+      else unresolved = true;
     }
-    return [...labels, el.name, el.id, el.className, el.placeholder, el.title, el.getAttribute("aria-label"),
+    const search = [...labels, el.name, el.id, el.className, el.placeholder, el.title, el.getAttribute("aria-label"),
       el.form?.getAttribute("action"), el.form?.getAttribute("aria-label")].some(value =>
         value && SEARCH_WIDGET_RE.test(value.replaceAll("_", " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2")));
+    return search || (unresolved ? null : false);
   };
 
   const eligibleType = (el: HTMLInputElement | HTMLTextAreaElement) => {
@@ -562,7 +565,12 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number; 
       const root = node.getRootNode();
       node = node.assignedSlot ?? node.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
     }
-    if (isSearchOrAutocompleteField(el, rawType)) {
+    const search = isSearchOrAutocompleteField(el, rawType);
+    if (search === null) {
+      limits.add("input-label-unresolved");
+      return;
+    }
+    if (search) {
       excluded.add(el);
       return;
     }

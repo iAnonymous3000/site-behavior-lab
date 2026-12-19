@@ -492,9 +492,10 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "input-readback-failed": "typed test values did not remain in the form field",
   "input-element-limit": "the search for fields in open shadow roots reached its element limit",
   "input-field-limit": "the typing test reached its field limit before checking all candidates",
+  "input-label-unresolved": "a field referenced a label the scanner could not resolve",
   "input-field-changed": "a field changed or could not be focused during the typing test",
   "input-scenario-missing": "no eligible input matched the requested test scenario",
-  "input-search-excluded": "search or suggestion controls were excluded from typing",
+  "input-search-excluded": "possible search, suggestion or location controls were excluded from typing",
   "input-frame-unchecked": "one or more frames of the page could not be checked for input fields",
   "no-eligible-input-fields": "no eligible input fields were found on this page",
   "observer-summary-withheld": "a frame produced more fingerprinting events than the check can record",
@@ -829,7 +830,7 @@ export type KeystrokeLeakV3 = KeystrokeMatchV3 & {
   phase: ScanPhaseName;
 };
 
-export const INPUT_DISCOVERY_LIMITS = ["input-element-limit", "input-field-limit", "input-frame-unchecked", "input-field-changed"] as const;
+export const INPUT_DISCOVERY_LIMITS = ["input-element-limit", "input-field-limit", "input-frame-unchecked", "input-field-changed", "input-label-unresolved"] as const;
 export type InputDiscoveryLimitV3 = typeof INPUT_DISCOVERY_LIMITS[number];
 
 export type KeystrokeSummaryV3 = {

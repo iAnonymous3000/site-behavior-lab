@@ -29,6 +29,7 @@ import {
   isPreV31ScannerVersionV3,
   isPreV34ScannerVersionV3,
   isServerSideTaggingBeaconV3,
+  INPUT_DISCOVERY_LIMITS,
   isTypingTestWithheldV3,
   OLDER_SCANNER_CONSENT_TYPING_WITHHELD_NOTICE_V3,
   OLDER_SCANNER_WITHHELD_NOTICE_V3,
@@ -390,12 +391,8 @@ function typingTransmissionGap(arm: ScanArmV3) {
   if (countProbeStatusV3(probe) !== "partial") return;
   const { reason, omittedCount } = probe;
   const gap = { status: "partial", reason, ...(omittedCount !== undefined ? { omittedCount } : {}) };
-  if (hasTransmissionWithoutReadbackV3(arm)) return gap;
+  if (hasTransmissionWithoutReadbackV3(arm) || INPUT_DISCOVERY_LIMITS.some(limit => limit === reason)) return gap;
   switch (reason) {
-    case "input-element-limit":
-    case "input-frame-unchecked":
-    case "input-field-limit":
-    case "input-field-changed":
     case "typing-dispatch-unconfirmed":
     case "typing-cname-unresolved":
     case "payload-inspection-incomplete":

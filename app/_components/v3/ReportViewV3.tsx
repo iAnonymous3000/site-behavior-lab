@@ -43,6 +43,7 @@ import {
   formatProbeNameV3,
   formatProbeReasonV3,
   getContactIdentifierCategoriesV3,
+  INPUT_DISCOVERY_LIMITS,
   isElevatedFingerprintDetectionV3,
   isPreV36ScannerVersionV3,
   isTypingTestWithheldV3,
@@ -1707,7 +1708,7 @@ export function ReportViewV3({
                 </ul>
               ) : activeArm.keystrokes.fieldsTyped === 0 ? (
                 <p className={styles.subtitle}>
-                  {["input-search-excluded", "probe-disabled", "input-element-limit", "input-field-limit", "input-scenario-missing", "input-field-changed", "input-frame-unchecked"].includes(activeArm.probes.keystrokes.reason ?? "") ? (
+                  {["input-search-excluded", "probe-disabled", "input-scenario-missing", ...INPUT_DISCOVERY_LIMITS].includes(activeArm.probes.keystrokes.reason ?? "") ? (
                     <>No field was exercised. {formatProbeReasonV3(activeArm.probes.keystrokes.reason)}.</>
                   ) : activeArm.probes.keystrokes.reason === "input-readback-failed" ? (
                     "The typing test could not finish because the test values it typed did not stay in the form fields."

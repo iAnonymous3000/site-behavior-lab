@@ -32,6 +32,10 @@ test("typing evidence follows receiver receipts for search, contact and self-cle
         </script>`);
       return;
     }
+    if (req.url === "/unresolved") {
+      res.end(page + `<input type="email" aria-labelledby="missing" oninput="fetch('/unexpected', {method: 'POST', body: this.value})">`);
+      return;
+    }
     if (req.url === "/suggestions" || req.url === "/mixed") {
       res.end(page + `<input id="short" name="search_query">
         <textarea id="long" placeholder="Search"></textarea><input id="native" type="search">
@@ -97,6 +101,11 @@ test("typing evidence follows receiver receipts for search, contact and self-cle
     assert.deepEqual(toPublicScanReportV3(report).leadArm.keystrokes, arm.keystrokes);
     return { arm, gate: evaluatePolicyGatesV3(report, null, ["keystrokes"], "lead", [], typingScenario).decisions[0].kind };
   }
+  const unresolved = await visit("unresolved");
+  assert.deepEqual(receipts, []);
+  assert.equal(unresolved.arm.keystrokes.discovery?.searchExcluded, 0);
+  assert.deepEqual(unresolved.arm.probes.keystrokes, { status: "partial", reason: "input-label-unresolved" });
+  assert.equal(unresolved.gate, "insufficient-evidence");
   const suggestions = await visit("suggestions");
   assert.deepEqual({
     receipts, fields: suggestions.arm.keystrokes.fieldsTyped, findings: suggestions.arm.keystrokes.leaks.length,
