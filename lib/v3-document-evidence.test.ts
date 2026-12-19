@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import http from "node:http";
+import path from "node:path";
 import { test } from "node:test";
 import { chromium, type Page } from "playwright";
 import { findPolicyLinkV3, readPassivePageV3, runConsentPhaseInPage, runScanArmV3 } from "./v3/scanner/run-arm";
@@ -364,9 +365,13 @@ test("a tiny HTTP 200 response needs content evidence, and real text survives th
   const bodies = [
     ["blank", "", "page-unverified"],
     ["shell", "<script>window.ready=true</script><p>Loading…</p>", "page-unverified"],
-    ["prose", "<p>Hello.</p>", "ok"]
+    ["prose", "<p>Hello.</p>", "ok"],
+    ["form", '<input name="email" oninput="fetch(\'/interaction\')"><div role="dialog">Cookie preferences <button onclick="fetch(\'/interaction\')">Accept all</button></div>', "ok"]
   ] as const;
+  const { assertObservationOnlySeed } = require(path.resolve("scripts/seed-v3-corpus.mjs"));
+  let interactions = 0;
   const server = http.createServer((req, res) => {
+    if (req.url === "/interaction") interactions++;
     const entry = bodies.find(([path]) => "/" + path === req.url);
     if (!entry) return void res.writeHead(404).end();
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
@@ -392,6 +397,10 @@ test("a tiny HTTP 200 response needs content evidence, and real text survives th
     assert.equal(arm.network.length, 1);
     assert.ok(arm.network[0].encodedBytes > 0 && arm.network[0].encodedBytes < 2048);
     assert.equal(arm.loadOutcome, expected, path);
+    if (path === "form") {
+      assert.equal(interactions, 0);
+      assertObservationOnlySeed({ provenance: { acquisition: "ci-corpus" }, leadArm: arm, comparisonArms: [] });
+    }
     const headlines = buildReportHighlightsV3(arm).map(h => h.title).join(" ");
     if (expected !== "ok") {
       assert.equal(arm.phases.find(p => p.name === "passive-load")?.reason, "minimal-document-shell");

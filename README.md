@@ -222,6 +222,9 @@ explains how to raise an issue for each collection.
   scanners](docs/v3-share-retention.md) can set a shorter lifetime or a
   limit on saved shares. Stored copies and cached PDFs can be cleaned up
   later. Keep unlisted links and IDs out of public issues.
+- The v3 corpus job observes consent controls and disables synthetic typing
+  on every visit. Older reports may include typing. Check the visit settings
+  before comparing them.
 - Published v3 seed reports under `public/v3/` have their own manifest.
   They are public and do not use the live-share expiry period. Replacing a
   snapshot requires a new report ID, even after removal. Neither live

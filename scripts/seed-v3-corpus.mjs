@@ -96,9 +96,36 @@ export function parseArgs(argv) {
       comparisons = argv[++i].split(",").map((s) => s.trim()).filter(Boolean);
     }
   }
+  if (comparisons.some(axis => !["shields-standard", "shields-aggressive", "gpc"].includes(axis))) {
+    throw new Error("Corpus comparisons support only Shields and GPC.");
+  }
   const defaultLimit = publicSeed && urls.length === 0 ? DEFAULT_PUBLIC_SEED_URLS.length : 20;
   limit = Math.max(1, Math.min(50, limit || defaultLimit));
   return { urls, featured, publicSeed, limit, region, device, comparisons, outDir, syncRuntime };
+}
+
+// Visiting a curated public URL does not grant permission to fill forms
+// or make a consent choice. Set this explicitly in both seed modes.
+export function seedRequest(url, opts) {
+  return {
+    url, device: opts.device, comparisons: opts.comparisons,
+    consentMode: "observe", activeInputProbe: false, acquisition: "ci-corpus"
+  };
+}
+
+export function assertObservationOnlySeed(report) {
+  if (report.provenance.acquisition !== "ci-corpus") throw new Error("Invalid seed provenance.");
+  for (const arm of [report.leadArm, ...report.comparisonArms]) {
+    const { keystrokes, consent, conditions } = arm;
+    if (conditions.activeInputProbe !== false || conditions.consentMode !== "observe" ||
+        consent.mode !== "observe" || consent.interaction.attempted !== false || consent.interaction.clicked !== false ||
+        arm.probes.keystrokes.status !== "skipped" || arm.probes.keystrokes.reason !== "probe-disabled" ||
+        arm.phases.some(phase => phase.name === "active-input" && phase.status !== "skipped") ||
+        keystrokes.fieldsTyped !== 0 || keystrokes.iframeFieldsTyped !== 0 || keystrokes.shadowDomFieldsTyped !== 0 ||
+        keystrokes.fieldTypes.length || keystrokes.leaks.length) {
+      throw new Error("Expected an observation-only corpus visit.");
+    }
+  }
 }
 
 export async function resolveTargets(opts) {
@@ -189,12 +216,7 @@ async function runPublicSeed(opts, modules, targets) {
       const started = Date.now();
       try {
         const { report: rawReport } = await dispatchScanV3(
-          {
-            url,
-            device: opts.device,
-            comparisons: opts.comparisons,
-            acquisition: "ci-corpus"
-          },
+          seedRequest(url, opts),
           {
             region: opts.region,
             upstreams: [],
@@ -211,6 +233,7 @@ async function runPublicSeed(opts, modules, targets) {
           continue;
         }
 
+        assertObservationOnlySeed(rawReport);
         const { report: clean, serialized } = serializePublicSeedReportV3(rawReport);
         const sha256 = createHash("sha256").update(serialized, "utf8").digest("hex");
 
@@ -379,18 +402,14 @@ async function main() {
       const started = Date.now();
       try {
         const { report } = await dispatchScanV3(
-          {
-            url,
-            device: opts.device,
-            comparisons: opts.comparisons,
-            acquisition: "ci-corpus"
-          },
+          seedRequest(url, opts),
           {
             region: opts.region,
             upstreams: ctx.regionalUpstreams,
             defaultExecutor: (req) => scanSiteV3(req)
           }
         );
+        assertObservationOnlySeed(report);
         await persistFreshReportV3(ctx, report, { visibility: "corpus" });
         succeeded += 1;
         console.log(

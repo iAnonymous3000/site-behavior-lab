@@ -136,6 +136,8 @@ jobs:
           const fs = require("node:fs");
           const path = require("node:path");
           const { validateScanReportV3 } = require("./.unit-test-dist/lib/v3/schema.js");
+          const { SCANNER_V3_VERSION } = require("./.unit-test-dist/lib/v3/scanner/version.js");
+          const { assertObservationOnlySeed } = require("./scripts/seed-v3-corpus.mjs");
           const { assertNoUnredactedSecretsV3, reportV3Digest } = require("./.unit-test-dist/lib/v3/redaction.js");
           const { openNodeSqliteReportIndex } = require("./.unit-test-dist/lib/v3/storage/report-index.js");
 
@@ -166,6 +168,12 @@ jobs:
                 const report = JSON.parse(raw);
                 const schemaIssues = validateScanReportV3(report);
                 if (schemaIssues.length > 0) throw new Error(`Schema invalid for ${entry.reportId}: ${schemaIssues.join("; ")}`);
+                assertObservationOnlySeed(report);
+                if (report.provenance.buildCommit !== process.env.GITHUB_SHA ||
+                    report.provenance.scannerVersion !== SCANNER_V3_VERSION ||
+                    report.reportId !== entry.reportId || report.leadArm.loadOutcome !== "ok") {
+                  throw new Error("Seed report does not match this producer, manifest or page outcome.");
+                }
                 assertNoUnredactedSecretsV3(report);
                 const expectedDigest = reportV3Digest(report);
                 if (entry.reportDigest !== expectedDigest) {

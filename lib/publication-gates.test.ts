@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
+import { planVisitArmsV3 } from "./v3/visit-plan";
+import { makeSyntheticReportV3 } from "./v3-test-fixtures";
 
 const root = process.cwd();
 
@@ -153,4 +155,39 @@ test("scheduled v3 corpus refresh isolates untrusted scanning, keeps the Chromiu
   assert.match(proposeJob, /PROPOSAL_BRANCH: automation\/seed-v3-corpus-/);
   assert.match(proposeJob, /gh pr create/);
   assert.doesNotMatch(proposeJob, /git push origin main|git push origin HEAD:refs\/heads\/main/);
+});
+
+test("corpus visits disable synthetic input and consent actions before dispatch and reject contradictory evidence", () => {
+  const { parseArgs, seedRequest, assertObservationOnlySeed } = require(path.join(root, "scripts/seed-v3-corpus.mjs"));
+  for (const args of [[], ["--public-seed"], ["--compare", "shields-aggressive,gpc"]]) {
+    const request = seedRequest("https://example.org/", parseArgs(args));
+    const plans = planVisitArmsV3(request);
+    assert.equal(plans.length, 3);
+    for (const { conditions } of plans) {
+      assert.equal(conditions.activeInputProbe, false);
+      assert.equal(conditions.consentMode, "observe");
+    }
+  }
+  for (const axis of ["consent-accept", "consent-reject", "gpc,custom"]) {
+    assert.throws(() => parseArgs(["--compare", axis]), /only Shields and GPC/);
+  }
+  const report = makeSyntheticReportV3();
+  report.provenance.acquisition = "ci-corpus";
+  const arm = report.leadArm;
+  arm.conditions.activeInputProbe = false;
+  arm.probes.keystrokes = { status: "skipped", reason: "probe-disabled" };
+  arm.phases = arm.phases.filter(phase => phase.name !== "active-input");
+  arm.keystrokes = { fieldsTyped: 0, iframeFieldsTyped: 0, shadowDomFieldsTyped: 0, fieldTypes: [], leaks: [] };
+  const other = structuredClone(arm);
+  report.comparisonArms = [other];
+  assert.doesNotThrow(() => assertObservationOnlySeed(report));
+  other.consent.interaction.attempted = true;
+  assert.throws(() => assertObservationOnlySeed(report), /observation-only/);
+  other.consent.interaction.attempted = false;
+  arm.keystrokes.fieldsTyped = 1;
+  assert.throws(() => assertObservationOnlySeed(report), /observation-only/);
+  const workflow = source(".github/workflows/seed-v3-corpus.yml");
+  assert.match(workflow, /assertObservationOnlySeed\(report\)/);
+  assert.match(workflow, /report\.provenance\.buildCommit !== process\.env\.GITHUB_SHA/);
+  assert.match(workflow, /report\.provenance\.scannerVersion !== SCANNER_V3_VERSION/);
 });
