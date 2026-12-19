@@ -1861,6 +1861,7 @@ test("pruneExpiredReports deletes the PDF under every renderer version ever used
       `v3/pdfs/v15/${expiring.reportId}.pdf`,
       `v3/pdfs/v16/${expiring.reportId}.pdf`,
       `v3/pdfs/v17/${expiring.reportId}.pdf`,
+      `v3/pdfs/v18/${expiring.reportId}.pdf`,
       `v3/pdfs/v7/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
       `v3/pdfs/v8/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
       `v3/pdfs/v9/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
@@ -1872,6 +1873,7 @@ test("pruneExpiredReports deletes the PDF under every renderer version ever used
       `v3/pdfs/v15/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
       `v3/pdfs/v16/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
       `v3/pdfs/v17/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
+      `v3/pdfs/v18/${expiring.reportId}-${reportV3Digest(expiring)}.pdf`,
       `v3/pdfs/${expiring.reportId}.pdf`
     ];
     for (const key of pdfKeys) {

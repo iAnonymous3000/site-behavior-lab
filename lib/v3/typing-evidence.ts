@@ -20,6 +20,15 @@ export function incompleteTypingNoticeV3(arm: ScanArmV3): string {
   return `The typing test was ${state}${detail}. The scanner tested ${fieldsTyped} ${fieldsTyped === 1 ? "field" : "fields"}. The transmission count is unknown.`;
 }
 
+/** The scope already explains a requested skip. Keep other reasons and observed sends. */
+export function typingSummaryV3(arm: ScanArmV3, detail: string): string {
+  const scope = typingScopeV3(arm);
+  const probe = arm.probes.keystrokes;
+  if (!arm.conditions.activeInputProbe && probe.status === "skipped" && probe.reason === "probe-disabled" &&
+      arm.keystrokes.fieldsTyped === 0 && !arm.keystrokes.leaks.length) return scope;
+  return [detail, scope].filter(Boolean).join(" ");
+}
+
 /** Explain discovery separately from what was observed in the fields that were reached. */
 export function typingScopeV3(arm: ScanArmV3): string {
   const { discovery, exercised, visitGaps } = typingEvidenceV3(arm);

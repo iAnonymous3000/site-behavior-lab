@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProbeCoverageV3, ScanReportV3 } from "./v3/schema";
 import { resolveFingerprintingProbeCoverageV3 } from "./v3/scanner/probe-coverage";
+import { renderReportV3PrintHtml } from "./v3/pdf/browser-rendering-pdf";
 import { toPublicScanReportV3 } from "./v3/public-report";
 import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { mountWithHooksV3 } from "./v3-test-hooks";
@@ -387,6 +388,18 @@ test("request search follows redacted redirects even when the final URL is first
   assert.match(view.render(), /shop\.example\/welcome/);
   assert.equal(JSON.stringify(report), original);
   view.unmount();
+});
+
+test("a disabled typing test has one explanation in the visit card and print summary", () => {
+  const report = makeSyntheticReportV3();
+  const arm = report.leadArm;
+  arm.conditions.activeInputProbe = false;
+  arm.probes.keystrokes = { status: "skipped", reason: "probe-disabled" };
+  arm.keystrokes = { ...arm.keystrokes, fieldsTyped: 0, fieldTypes: [] };
+  const note = "Typing was disabled for this visit.";
+  const card = render(report).match(/>Not tested<\/div><div class="kpiLabel">Typing test transmissions<\/div><div class="kpiSub">([^<]*)/);
+  assert.equal(card?.[1], note);
+  assert.ok(renderReportV3PrintHtml(report).includes(`<p>${note}</p>`));
 });
 
 test("the typing summary distinguishes failed readback from an unattempted test and preserves successful fields", () => {

@@ -9,7 +9,7 @@
 import { REPORT_PDF_MAX_BYTES } from "../../report-pdf-limits";
 import { readUpstreamV3 } from "../runtime/upstream-response";
 import { waitForScanOperationV3 } from "../scanner/wait-for-operation";
-import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3 } from "../typing-evidence";
+import { incompleteTypingNoticeV3, typingEvidenceV3, typingSummaryV3 } from "../typing-evidence";
 import { describeVisitComparisonsV3, renderVisitComparisonsHtmlV3 } from "../comparison-presentation";
 import { readerNoticesV3 } from "../reader-notices";
 import { toPublicScanReportV3 } from "../public-report";
@@ -238,7 +238,7 @@ function printHtml({ canonical, digest }: ReturnType<typeof snapshotRedactedRepo
     <h2>${comparison.rows.length ? "Baseline " : ""}Check Coverage &amp; Measurement Scope</h2>
     <p>${esc(consentControlsLine)}${arm.consent.mode === "observe" ? "" : ` ${esc(describeConsentEvidenceV3(arm.consent))}`}</p>
     ${storageNote ? `<p>${esc(storageNote)}</p>` : ""}
-    <p>${esc([keystrokeCoverageLine, typingScopeV3(arm)].filter(Boolean).join(" "))}</p>
+    <p>${esc(typingSummaryV3(arm, keystrokeCoverageLine))}</p>
     ${
       nonCompleteProbes
         ? `<ul>${nonCompleteProbes}</ul>`

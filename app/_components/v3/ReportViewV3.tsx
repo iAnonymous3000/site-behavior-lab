@@ -1,6 +1,6 @@
 "use client";
 
-import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3 } from "@/lib/v3/typing-evidence";
+import { incompleteTypingNoticeV3, typingEvidenceV3, typingScopeV3, typingSummaryV3 } from "@/lib/v3/typing-evidence";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { LIVE_SCAN_API_BASE, STATIC_BASE_PATH, STATIC_EXPORT } from "@/app/client-runtime";
@@ -198,6 +198,10 @@ export function ReportViewV3({
   const network = armCountDisplayV3(activeArm, "network");
   const lists = armCountDisplayV3(activeArm, "adblockLists");
   const cookies = armCountDisplayV3(activeArm, "cookies");
+  const unknownTracking = lists.partial && s.trackingRequests === 0;
+  const requestTotalNote = network.partial && s.totalRequests === 0
+    ? "The total request count is also unknown."
+    : `The scanner recorded ${network.format(s.totalRequests)} ${s.totalRequests === 1 ? "request" : "requests"}.`;
   const trackingLabel = (count: number) => lists.label
     ? `tracking ${lists.label.toLowerCase()}` : `${lists.format(count)} tracking`;
   const policyExcerpts = policyExcerptsV3(activeArm);
@@ -640,17 +644,22 @@ export function ReportViewV3({
           </div>
           <div className={styles.kpiLabel}>Third-party domains</div>
           <div className={styles.kpiSub}>
-            {activeVisit.showCounts
-              ? `${network.format(s.distinctEntities)} identified ${s.distinctEntities === 1 ? "service" : "services"} · ${network.format(s.distinctParentOrgs)} parent ${s.distinctParentOrgs === 1 ? "organization" : "organizations"}`
-              : `Outcome: ${formatLoadOutcomeV3(activeArm.loadOutcome)}`}
+            {!activeVisit.showCounts
+              ? `Outcome: ${formatLoadOutcomeV3(activeArm.loadOutcome)}`
+              : network.partial && s.distinctEntities === 0 && s.distinctParentOrgs === 0
+                ? "The network log is incomplete. Service and owner counts are unknown."
+                : `${network.format(s.distinctEntities)} identified ${s.distinctEntities === 1 ? "service" : "services"} · ${network.format(s.distinctParentOrgs)} parent ${s.distinctParentOrgs === 1 ? "organization" : "organizations"}`}
           </div>
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>
-            {lists.label ?? `${lists.format(s.trackingRequests)} of ${network.format(s.totalRequests)}`}
+            {lists.label || unknownTracking
+              ? lists.format(s.trackingRequests)
+              : `${lists.format(s.trackingRequests)} of ${network.format(s.totalRequests)}`}
           </div>
           <div className={styles.kpiLabel}>Requests classified as tracking</div>
           <div className={styles.kpiSub}>
+            {unknownTracking ? `${requestTotalNote} ` : null}
             {network.label
               ? network.label === "Unavailable" ? "Shields matching unavailable" : network.label
               : lists.label
@@ -706,7 +715,7 @@ export function ReportViewV3({
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>{typingCount}</div>
           <div className={styles.kpiLabel}>Typing test transmissions</div>
-          <div className={styles.kpiSub}>{typingTestNote(activeArm)} {typingScopeV3(activeArm)}</div>
+          <div className={styles.kpiSub}>{typingSummaryV3(activeArm, typingTestNote(activeArm))}</div>
         </div>
         <div className={styles.kpiCard}>
           <div className={styles.kpiValue}>{formatArmProbeCountV3(activeArm, "cname", activeCnameCloaks.length)}</div>

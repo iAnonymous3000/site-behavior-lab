@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { makeIndexedRowV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
+import { makeIndexedRowV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { renderTsxComponent } from "./v3-test-render";
 import { formatReportMarkdownV3 } from "./v3/cli/formatters";
 import { formatIndexedCountV3 } from "./v3/count-format";
@@ -93,6 +93,32 @@ test("network omissions qualify both request counts, while cookies retain their 
   assert.equal(row?.networkProbeStatus, "partial");
   assert.equal(row?.cookiesProbeStatus, "partial");
   assert.equal(row?.adblockListsProbeStatus, "complete");
+});
+
+test("an unknown tracking count stands alone without hiding the independent request count", () => {
+  const [first] = makeSyntheticArmV3().network;
+  for (const [rows, status, total] of [
+    [[first], "complete", "1 request"],
+    [[first, { ...first, id: first.id + 1 }], "partial", "at least 2 requests"],
+    [[], "partial", null]
+  ] as const) {
+    const arm = makeSyntheticArmV3({ network: [...rows] });
+    arm.probes.network = { status };
+    arm.probes.adblockLists = { status: "partial" };
+    const report = makeSyntheticReportV3({ leadArm: arm });
+    const { card, page } = render(report);
+    assert.equal(card, "Unknown");
+    const note = page.match(/Requests classified as tracking<\/div><div class="kpiSub">([^<]*)/)?.[1];
+    assert.ok(note);
+    assert.ok(note.includes(total ? `The scanner recorded ${total}.` : "The total request count is also unknown."));
+    assert.match(note, /Shields rule matches/);
+    assert.doesNotMatch(page, /Unknown of |Unknown identified services/);
+    if (status === "partial") assert.match(page, /The network log is incomplete/);
+    else {
+      arm.probes.adblockLists = { status: "complete" };
+      assert.equal(render(report).card, "0 of 1");
+    }
+  }
 });
 
 test("a skipped check stays unmeasured during a timeout and a failed visit never reports a count", () => {
