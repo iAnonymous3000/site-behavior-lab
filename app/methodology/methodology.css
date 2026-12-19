@@ -40,6 +40,9 @@
 }
 
 .da.da.da .methodology .method-note {
+  /* Anchor the shared limit mark even when the guide opens directly. */
+  position: relative;
+  padding-left: 22px;
   margin-top: var(--a-s3);
 }
 

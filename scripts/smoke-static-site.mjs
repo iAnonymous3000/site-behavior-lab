@@ -175,6 +175,20 @@ async function checkMethodologyGuide(browser, baseUrl) {
     await reference.locator('a[href="#guide"]').click();
     await guide.locator('a[href="#technical-reference"]').click();
     if (!await reference.isVisible()) fail("full methodology reference did not open");
+    // A direct visit loads no homepage stylesheet. Each limit mark must
+    // stay beside its own note, including the one-line return link.
+    const anchored = await guide.locator(".method-note:visible").evaluateAll(notes =>
+      notes.length > 0 && notes.every(note => {
+        const style = getComputedStyle(note);
+        const mark = getComputedStyle(note, "::before");
+        const width = parseFloat(mark.width);
+        const height = parseFloat(mark.height);
+        return style.position === "relative" && mark.position === "absolute" &&
+          width > 0 && width < parseFloat(style.paddingLeft) &&
+          height > 0 && height <= note.getBoundingClientRect().height;
+      })
+    );
+    if (!anchored) fail("methodology limit markers must stay inside their notes and clear of text");
     if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) {
       fail("expanded methodology overflows a 320px screen");
     }
