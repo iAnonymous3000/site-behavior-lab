@@ -25,7 +25,7 @@ export default function V3HomePage() {
   const sample = auditV3Coverage(read("manifest.json"), read);
   const network = sample.coverage.find(row => row.family === "network")!;
   return (
-    <SiteChrome activePath="/" shellClassName="da">
+    <SiteChrome activePath="/v3/" shellClassName="da">
       <div className={styles.page}>
         <nav className="page-breadcrumbs" aria-label="Breadcrumb">
           <ol>

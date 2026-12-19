@@ -47,6 +47,7 @@ test("every comparison mode defines its jargon in the tooltip and hint", () => {
   assert.match(runModeHint("shields"), /does not treat that difference as a causal blocking rate/);
   assert.match(runModeHint("gpc"), /Global Privacy Control \(GPC\)/);
   assert.match(runModeHint("gpc"), /cannot prove that the site received or honored the signal/);
+  assert.doesNotMatch(runModeHint("gpc"), /legal|every request/i);
   assert.match(runModeHint("single"), /One controlled visit/);
 });
 

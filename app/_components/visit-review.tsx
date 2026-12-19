@@ -1,16 +1,10 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
+import { BROWSER_PROFILE_LABELS } from "@/lib/v3/browser-plans";
 import { scanShareNotice } from "@/lib/known-site-evidence";
 import type { V3ClientScanBody } from "@/lib/v3/client-urls";
 import { distinctV3ComparisonAxes } from "@/lib/v3/comparison-limits";
-
-const profiles = {
-  auto: "English (US), New York time",
-  "us-east": "English (US), New York time",
-  "eu-central": "German, Berlin time",
-  "ap-northeast": "Japanese, Tokyo time"
-};
 
 /** The two forms describe the effective request, without any credentials.
  * Only an explicit activation of the last button may submit a paid visit. */
@@ -39,7 +33,7 @@ export function VisitReview({
       <p className="visit-review-target" dir="ltr">{plan.url}</p>
       {removed && <p>The query and fragment were removed before sending this address.</p>}
       <p><strong>{count === 1 ? "One visit" : `${count} isolated visits`}</strong> in headless Chromium using a {plan.device} profile.
-        {" "}{profiles[plan.region]}. These settings do not guarantee the location of the scanner.</p>
+        {" "}{BROWSER_PROFILE_LABELS[plan.region]}. These settings do not guarantee the location of the scanner.</p>
       <ul>
         <li>Lead visit with Global Privacy Control {gpc}. The scanner may also open a linked privacy policy.</li>
         {axes.map(axis => (

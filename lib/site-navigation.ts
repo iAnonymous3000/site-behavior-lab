@@ -35,6 +35,7 @@ export type SiteNavLink = {
  */
 export const SITE_PRIMARY_NAV: readonly SiteNavLink[] = [
   { href: "/", label: "Scan" },
+  { href: "/v3/", label: "Compare" },
   { href: "/directory/", label: "Sites" },
   { href: "/catalog/", label: "Catalog" },
   { href: "/methodology/", label: "Methodology" },

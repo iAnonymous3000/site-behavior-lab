@@ -354,7 +354,9 @@ export function ScanControls({
             {awaitingScannerHealth && <p className="run-mode-checking">{RUN_MODE_CHECKING_NOTE}</p>}
           </div>
         </fieldset>
-        <p className="run-mode-hint" aria-live="polite">{RUN_MODE_TITLES[mode]}</p>
+        <p className="run-mode-hint" aria-live="polite">{RUN_MODE_TITLES[mode]}{
+          mode !== "gpc" && ` Global Privacy Control ${form.gpcEnabled ? "on" : "off"}.`
+        }</p>
       </div>
 
       <div className="scan-followups">
@@ -443,7 +445,8 @@ export function ScanControls({
                     <span>Send GPC</span>
                   </label>
                   <p className="control-help" id="gpc-signal-description">
-                    Global Privacy Control is a legal “do not sell or share my data” signal sent with every request.
+                    Global Privacy Control asks sites to limit selling or sharing personal data. The scanner checks
+                    the header on recorded requests and the signal on the page. Worker scripts are outside this check.
                   </p>
                 </>
               )}

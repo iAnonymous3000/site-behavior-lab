@@ -71,7 +71,7 @@ test("the primary nav is well formed and points at real routes", () => {
 
   // The two halves of the product must be able to reach each other from every
   // page. Before one shell existed, thirteen of fifteen routes linked neither.
-  for (const required of ["/", "/directory/"]) {
+  for (const required of ["/", "/v3/", "/directory/"]) {
     assert.ok(
       SITE_PRIMARY_NAV.some((link) => link.href === required),
       `${required} must stay in the primary nav`

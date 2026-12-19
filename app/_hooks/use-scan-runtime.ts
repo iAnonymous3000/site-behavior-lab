@@ -31,19 +31,10 @@ import {
 } from "@/lib/scan-client-orchestration";
 import type { ScanRuntimeHealth } from "@/lib/scan-runtime-health";
 import type { LoadedReport } from "@/lib/scan-report-view";
+import { SINGLE_VISIT_DEFAULTS } from "@/lib/v3/browser-plans";
 import { STOPPED_WAITING_V3, submittedRunMode, submitV3RuntimeScan, type V3LiveScanResult } from "@/lib/v3/client-scan";
 
-const INITIAL_SCAN_FORM: ScanFormState = {
-  url: "",
-  device: "desktop",
-  region: "auto",
-  gpcEnabled: true,
-  compareGpc: false,
-  compareShields: false,
-  shieldsStrength: "standard",
-  activeInputProbe: false,
-  accessKey: ""
-};
+const INITIAL_SCAN_FORM: ScanFormState = { ...SINGLE_VISIT_DEFAULTS, url: "", accessKey: "" };
 
 type UseScanRuntimeOptions = {
   reportPage: boolean;

@@ -84,7 +84,7 @@ export function runModeHint(mode: RunMode): string {
     return "Runs two concurrent visits in isolated browser contexts: one normal and one with Brave's ad-block engine and Shields' default filter lists actively blocking, a simulation of Brave Shields inside this scanner's browser (not a live Brave visit). Standard mode (default) blocks matched third-party requests plus rules that target first-party requests, while Aggressive mode blocks every matched request. The report shows the difference between this one pair of visits; it does not treat that difference as a causal blocking rate.";
   }
   if (mode === "gpc") {
-    return 'Runs two concurrent visits in isolated browser contexts: one normal and one sending Global Privacy Control (GPC), a legal "do not sell or share my data" signal. The report shows the difference between this one pair of visits; request counts cannot prove that the site received or honored the signal.';
+    return "Runs two concurrent visits in isolated browser contexts, one with Global Privacy Control (GPC) off and one with it on. The scanner checks the request header and the page signal. Request counts cannot prove that the site received or honored the signal.";
   }
   if (mode === "consent") {
     return RUN_MODE_TITLES.consent;

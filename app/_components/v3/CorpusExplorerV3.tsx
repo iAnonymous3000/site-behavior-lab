@@ -9,6 +9,7 @@ import {
 } from "@/app/client-runtime";
 import styles from "@/app/v3/v3.module.css";
 import formStyles from "./ScannerFormV3.module.css";
+import { BROWSER_PROFILE_LABELS, COMPARISON_DEFAULTS } from "@/lib/v3/browser-plans";
 import { VisitReview } from "../visit-review";
 import { ClientOperationOwner } from "@/lib/client-operation-ownership";
 import { LIVE_UPDATE_MESSAGE } from "@/lib/v3/live-contract";
@@ -64,10 +65,10 @@ export function CorpusExplorerV3({
 } = {}) {
   // Live scanner form state
   const [scanUrl, setScanUrl] = useState("");
-  const [device, setDevice] = useState<ScanDeviceV3>("desktop");
-  const [region, setRegion] = useState<ScanRegionIdV3>("auto");
-  const [selectedComparisons, setSelectedComparisons] = useState<ComparisonAxisV3[]>(["shields-standard", "gpc"]);
-  const [activeInputProbe, setActiveInputProbe] = useState(false);
+  const [device, setDevice] = useState<ScanDeviceV3>(COMPARISON_DEFAULTS.device);
+  const [region, setRegion] = useState<ScanRegionIdV3>(COMPARISON_DEFAULTS.region);
+  const [selectedComparisons, setSelectedComparisons] = useState<ComparisonAxisV3[]>([...COMPARISON_DEFAULTS.comparisons]);
+  const [activeInputProbe, setActiveInputProbe] = useState<boolean>(COMPARISON_DEFAULTS.activeInputProbe);
   const [review, setReview] = useState<{ plan: ReturnType<typeof buildV3ScanBody>; removed: boolean } | null>(null);
   const [scanning, setScanning] = useState(false);
   const owner = useRef(new ClientOperationOwner<"submit">());
@@ -215,7 +216,10 @@ export function CorpusExplorerV3({
     setTurnstileError(null);
     setScanUrl(prepared.url);
     setReview({
-      plan: buildV3ScanBody({ url: prepared.url, device, region, comparisons, activeInputProbe }),
+      plan: buildV3ScanBody({
+        url: prepared.url, device, region, comparisons, activeInputProbe,
+        gpcEnabled: COMPARISON_DEFAULTS.gpcEnabled, consentMode: "observe"
+      }),
       removed: /[?#]/.test(scanUrl)
     });
   }
@@ -293,9 +297,9 @@ export function CorpusExplorerV3({
                   onChange={e => { setReview(null); setRegion(e.target.value as ScanRegionIdV3); }}
                 >
                   <option value="auto">Scanner default</option>
-                  <option value="us-east">English · New York</option>
-                  <option value="eu-central">German · Frankfurt</option>
-                  <option value="ap-northeast">Japanese · Tokyo</option>
+                  <option value="us-east">{BROWSER_PROFILE_LABELS["us-east"]}</option>
+                  <option value="eu-central">{BROWSER_PROFILE_LABELS["eu-central"]}</option>
+                  <option value="ap-northeast">{BROWSER_PROFILE_LABELS["ap-northeast"]}</option>
                 </select>
               </label>
               <label className={styles.fieldLabel}>
@@ -319,6 +323,8 @@ export function CorpusExplorerV3({
             <fieldset className={formStyles.comparisons} disabled={scanning} aria-describedby="scan-choices">
               <legend>Compare with the first visit</legend>
               <p id="scan-choices" className={formStyles.hint} aria-live="polite">
+                The baseline has Global Privacy Control (GPC) off. The Scan page starts with one visit and GPC on.{" "}
+                {comparisons.length ? `${1 + comparisons.length} visits planned.` : "One visit planned."}{" "}
                 Each choice adds a separate visit. {comparisons.length} of {maxComparisons} selected.
                 {comparisons.length >= maxComparisons && maxComparisons < availableCount && " Clear a choice to try another."}
                 {health?.shieldsUnavailable && " Brave Shields comparisons are currently unavailable."}
