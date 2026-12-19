@@ -7,7 +7,9 @@ import {
   deleteCachedReportPdfsV3,
   EXPIRING_RETENTION_BLOB_PREFIX_V3,
   expiringRetentionBlobKeyV3,
+  isValidReportBlobKeyForIdV3,
   reportBlobKeyV3,
+  SHARE_REPORT_PREFIX_V3,
   type BlobStoreV3
 } from "./blob-store";
 import {
@@ -166,8 +168,15 @@ export class ReportIndexRetention {
     const initialPosition = progress.leases;
 
     const deleteBlobs = async (reportId: string, key: string, reportDigest?: string) => {
+      // A damaged or stale expiry row must never authorize deletion of
+      // permanent evidence, another report, or an arbitrary object key.
+      if (!key.startsWith(SHARE_REPORT_PREFIX_V3) || !isValidReportBlobKeyForIdV3(reportId, key)) {
+        throw new Error("Invalid expiring report key");
+      }
       await deleteCachedReportPdfsV3(blobStore, reportId, { reportDigest });
       await blobStore.delete(key);
+      const legacyKey = reportBlobKeyV3(reportId);
+      if (key !== legacyKey) await blobStore.delete(legacyKey);
       await blobStore.delete(expiringRetentionBlobKeyV3(reportId));
     };
 

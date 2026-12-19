@@ -67,12 +67,14 @@ publication and removal rules.
 Keep the blob store private and serve links through the scanner. Do not
 cache unlisted responses at a proxy.
 
-New saves first write a version 2 lease that requires the index. A failed
-save cannot make its leftover blob readable by itself. Only after the index
-commits can an uncapped share acquire a recovery record binding its ID,
-report digest and deadline. If that last write cannot be confirmed,
-preserve the index and withhold the link. A byte-for-byte readback can
-confirm a lost write response.
+A capped save requires a committed index. New uncapped saves start with a
+pending version 2 lease. Both indexed and unindexed readers withhold the
+report until the writer replaces that lease with a record binding the ID,
+digest and deadline. An interrupted final write leaves the index available
+for cleanup. A matching readback can confirm a lost write response. If the
+outcome remains uncertain the scanner withholds the link. During rollout,
+older readers can still honor their own committed index. Earlier version 2
+leases that require the index have no separate pending state.
 A lost HTTP response leaves the save outcome unknown to the client. Never
 infer deletion from a timeout. Preserve the lease, JSON and committed index
 together when migrating. Older version 1 leases retain their original rules.
@@ -87,7 +89,9 @@ A share created under a cap always requires a committed
 index row, even if a later configuration removes the cap.
 
 The scanner starts bounded cleanup at startup and after successful saves.
-It resumes large backlogs across passes. For a local SQLite index backed
+An open server also checks every ten minutes without a new save. A stopped
+or suspended container resumes cleanup on the next start. It processes at
+most 100 reports per pass and resumes large backlogs across passes. For a local SQLite index backed
 by shared blobs, `v3/retention/lease-position-v1.json` records where to
 resume listing leases after an index restart. Losing that position can
 delay cleanup. It cannot extend a link or authorize a deletion.
@@ -108,6 +112,32 @@ when testing in an isolated store.
   account for each object's creation time. Exclude permanent
   evidence from deletion rules and avoid bucket-wide expiry. A shorter
   application window does not shorten an external lifecycle rule.
+
+## Moving permanent evidence
+
+New permanent corpus objects and corrections use
+`v3/corpus/reports/<id>.<digest>.json`. Bundled examples still have a
+manifest-verified file in the application. Hydration moves older indexed
+digest keys in the current manifest to the permanent prefix. If a stale
+mutable copy already exists, a corrected cache copy can remain under
+`v3/reports/` while older readers finish. A finite deadline always wins.
+Readers verify the report ID and digest at either location.
+
+Before relying on a bucket, run `node scripts/r2-lifecycle-readback.mjs`
+with read access. The exit status covers both the original receipt policy
+and the v3 rules. The v3 checks require separate backstops of at least
+eight days for `v3/reports/` and `v3/pdfs/`. They reject deletion rules
+touching `v3/corpus/`, `v3/meta/` or `v3/retention/`. An archived legacy
+receipt alone cannot establish these conditions.
+
+Inventory older operator-published objects against their authoritative
+index before their original backstop. For records outside the active
+manifest, verify corpus visibility, a null deadline, ID and canonical
+digest before copying the exact bytes to the new digest key. Verify the
+readback and update the matching index pointer before draining old readers.
+Preserve the index backup. Never infer permanence from a filename, a missing
+lease or an empty replacement index. Reconcile unknown objects against
+publication and withdrawal records first.
 
 To verify a policy change, save a harmless test report, confirm the displayed
 deadline matches the response, restart the scanner and check that deadline

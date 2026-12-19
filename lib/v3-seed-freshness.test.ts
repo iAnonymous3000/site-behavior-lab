@@ -68,9 +68,14 @@ for (const indexed of [true, false]) {
       assert.ok(await writeSharedSeedWatermarkV3(ctx.blobStore, newer, [reportId], { [reportId]: digest }));
       assert.equal(await ctx.blobStore.getJson(r2Key), null, "the layered store must suppress the superseded file");
       assert.equal(await read(), null, "missing corrected bytes cannot revive the old seed");
+      const legacyDigestKey = reportDigestBlobKeyV3(reportId, digest, "v3/reports/");
+      await ctx.blobStore.putJson(legacyDigestKey, replacement.serialized);
+      assert.equal((await read())?.report.finalUrl, replacement.report.finalUrl, "read previous digest locations during rollout");
+      // A mismatched permanent object must not be hidden by a valid legacy copy.
       await ctx.blobStore.putJson(key, JSON.stringify(report));
       await assert.rejects(read(), /integrity mismatch against newer shared watermark/);
       await ctx.blobStore.putJson(key, replacement.serialized);
+      await ctx.blobStore.delete(legacyDigestKey);
       const current = await read();
       assert.equal(current?.report.finalUrl, replacement.report.finalUrl);
       assert.equal(current?.expiresAt, indexed ? expiresAt : null);

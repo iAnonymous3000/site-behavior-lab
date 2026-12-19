@@ -79,7 +79,8 @@ import {
   verifyControlledPublicationDirectory
 } from "./controlled-publication-receipt-lib.mjs";
 import {
-  validateR2LifecycleReadbackReceipt
+  validateR2LifecycleReadbackReceipt,
+  validateV3LifecycleRules
 } from "./r2-lifecycle-lib.mjs";
 import { checkReviewLedger } from "./third-party-reviews-lib.mjs";
 import { evaluateAaStudy } from "./aa-study-lib.mjs";
@@ -3398,6 +3399,8 @@ function evaluateLifecycleReceipt(
     reasons.push(
       "the authenticated lifecycle source does not satisfy the production reports/ backstop policy"
     );
+  } else {
+    reasons.push(...validateV3LifecycleRules(receipt.rules).violations);
   }
   const staleness = timestampProblem("recordedAt", receipt.recordedAt, now, gate.maxAgeDays);
   if (staleness) reasons.push(staleness);

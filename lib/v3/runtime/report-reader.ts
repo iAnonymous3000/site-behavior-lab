@@ -13,6 +13,8 @@ import {
   loadReportV3,
   reportBlobKeyV3,
   reportDigestBlobKeyV3,
+  SHARE_REPORT_PREFIX_V3,
+  CORPUS_REPORT_PREFIX_V3,
   V3_REPORT_RETENTION_MS,
   type BlobStoreV3
 } from "../storage/blob-store";
@@ -76,8 +78,14 @@ async function loadIndexedPrimaryReportV3(
 ): Promise<ScanReportV3 | null> {
   const legacyKey = reportBlobKeyV3(reportId);
   if (r2Key && r2Key !== legacyKey && isValidReportBlobKeyForIdV3(reportId, r2Key)) {
-    const atDigestKey = await loadReportAtKeyV3(blobStore, reportId, r2Key);
-    if (atDigestKey !== null) return atDigestKey;
+    // Previous deployments stored immutable corrections alongside expiring
+    // reports. Only an absent object permits fallback. The caller verifies
+    // the ID and digest even when an earlier generation supplies the bytes.
+    const suffix = r2Key.slice(r2Key.lastIndexOf("/") + 1);
+    for (const prefix of [CORPUS_REPORT_PREFIX_V3, SHARE_REPORT_PREFIX_V3]) {
+      const stored = await loadReportAtKeyV3(blobStore, reportId, prefix + suffix);
+      if (stored !== null) return stored;
+    }
   }
   return loadReportV3(blobStore, reportId);
 }
@@ -160,7 +168,36 @@ async function loadIndexedCorpusReportV3(
 // Binds a completed, uncapped save to the original bytes and deadline. This
 // detects mismatched records, it does not authenticate the storage provider.
 export function shareCommitV3(stored: ScanReportV3, expiresAt: string): string {
-  return sha256Hex(JSON.stringify([stored.reportId, expiresAt, storedReportV3Digest(stored)]));
+  return shareCommitFromDigest(stored.reportId, expiresAt, storedReportV3Digest(stored));
+}
+
+function shareCommitFromDigest(reportId: string, expiresAt: string, digest: string): string {
+  return sha256Hex(JSON.stringify([reportId, expiresAt, digest]));
+}
+
+// A pending write is never a receipt. Capped saves require the index,
+// completed uncapped saves bind both readers to the same bytes and time.
+async function readShareLeaseV3(blobStore: BlobStoreV3, reportId: string, nowMs: number) {
+  const raw = await blobStore.getJson(expiringRetentionBlobKeyV3(reportId));
+  if (raw === null) {
+    return reportId.slice(0, 8) < LEASE_REQUIRED_FROM_UTC_DAY ? { expires: Infinity } : null;
+  }
+  let lease: unknown;
+  try {
+    lease = parseStrictJson(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(lease) || lease.reportId !== reportId || typeof lease.expiresAt !== "string") return null;
+  const expires = parseReportExpiryMsV3(lease.expiresAt);
+  if (!(expires > nowMs)) return null;
+  const size = Object.keys(lease).length;
+  // Original uncapped leases carried only an ID and deadline.
+  if (size === 2) return { expires };
+  if ("pending" in lease || lease.version !== 2 || size !== 4) return null;
+  if (lease.requiresIndex === true) return { expires, requiresIndex: true };
+  if (typeof lease.commit !== "string" || !/^[a-f0-9]{64}$/.test(lease.commit)) return null;
+  return { expires, commit: lease.commit };
 }
 
 async function loadUnindexedShareV3(
@@ -168,33 +205,15 @@ async function loadUnindexedShareV3(
   reportId: string,
   nowMs: number
 ): Promise<ServableReportV3 | null> {
-  // An unindexed share is outside the count and may be an unfinished save.
   if (ctx.sharePolicy?.maxCount != null) return null;
   // Cleanup removes JSON before its lease. Read the lease first so a
   // concurrent cleanup cannot make a short-lived report look unleased.
-  let leaseExpiryMs = Infinity;
-  let commitment: string | undefined;
-  const rawLease = await ctx.blobStore.getJson(expiringRetentionBlobKeyV3(reportId));
-  if (rawLease === null && reportId.slice(0, 8) >= LEASE_REQUIRED_FROM_UTC_DAY) return null;
-  if (rawLease !== null) {
-    let lease: unknown;
-    try {
-      lease = parseStrictJson(rawLease);
-    } catch {
-      return null;
-    }
-    if (!isRecord(lease) || lease.reportId !== reportId || "requiresIndex" in lease || typeof lease.expiresAt !== "string") return null;
-    // Prior uncapped leases consisted of exactly the ID and expiration.
-    if (Object.keys(lease).length !== 2) {
-      if (lease.version !== 2 || typeof lease.commit !== "string" || !/^[a-f0-9]{64}$/.test(lease.commit)) return null;
-      commitment = lease.commit;
-    }
-    leaseExpiryMs = parseReportExpiryMsV3(lease.expiresAt);
-    if (!(leaseExpiryMs > nowMs)) return null;
-  }
+  const lease = await readShareLeaseV3(ctx.blobStore, reportId, nowMs);
+  if (!lease || lease.requiresIndex) return null;
+  const leaseExpiryMs = lease.expires;
   const stored = await loadReportV3(ctx.blobStore, reportId);
   if (!stored) return null;
-  if (commitment && commitment !== shareCommitV3(stored, new Date(leaseExpiryMs).toISOString())) return null;
+  if (lease.commit && lease.commit !== shareCommitV3(stored, new Date(leaseExpiryMs).toISOString())) return null;
   const servedUntilMs = Math.min(leaseExpiryMs, Date.parse(stored.scannedAt) + V3_REPORT_RETENTION_MS);
   if (!(servedUntilMs > nowMs)) return null;
   return { report: stored, visibility: null, expiresAt: new Date(servedUntilMs).toISOString() };
@@ -222,8 +241,16 @@ async function loadVerifiedReportV3(
       return loadIndexedCorpusReportV3(ctx, ctx.seedDir, reportId, meta);
     }
     if (isPendingReportDigestV3(meta.reportDigest)) return null;
-    const stored = await loadIndexedPrimaryReportV3(ctx.blobStore, reportId, meta.r2Key);
+    const checkLease = meta.visibility !== "corpus" && meta.expiresAt !== null;
+    const [stored, lease] = await Promise.all([
+      loadIndexedPrimaryReportV3(ctx.blobStore, reportId, meta.r2Key),
+      checkLease ? readShareLeaseV3(ctx.blobStore, reportId, nowMs) : null
+    ]);
     if (!stored) return null;
+    if (checkLease) {
+      if (!lease || (lease.expires !== Infinity && lease.expires !== parseReportExpiryMsV3(meta.expiresAt))) return null;
+      if (lease.commit && lease.commit !== shareCommitFromDigest(reportId, new Date(lease.expires).toISOString(), meta.reportDigest)) return null;
+    }
     if (stored.reportId !== reportId || storedReportV3Digest(stored) !== meta.reportDigest) {
       throw new Error(`Stored ScanReportV3 ${reportId} integrity mismatch against index metadata.`);
     }

@@ -63,7 +63,10 @@ JSON. A failed read after expiry cannot establish when either was erased.
 
 Check [cleanup and recovery](../lib/v3/storage/report-index-retention.ts) separately,
 including expiry bookkeeping under `v3/retention/expiring/`. The observed
-rules do not establish retention for that prefix. The
+rules do not establish retention for that prefix. Recheck the live bucket
+against the [current v3 policy](v3-share-retention.md#moving-permanent-evidence)
+before relying on permanent object storage. This dated observation does
+not verify a migration or a later provider configuration. The
 [published sample](../public/v3/manifest.json) has a separate publication
 and removal process.
 

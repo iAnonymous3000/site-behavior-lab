@@ -405,3 +405,77 @@ test("a correction cannot clear the cleanup lease when a legacy corpus deadline 
   assert.equal(await primary.getJson(blobStore.reportDigestBlobKeyV3(reportId, entry.reportDigest)), null);
   assert.equal((await store.getReportMeta(reportId))?.expiresAt, "");
 });
+
+test("a warm generation migrates permanent digest keys before lifecycle expiry, without changing finite rows", async t => {
+  const { store, primary, seedDir, seeds } = await fixture(t, 2);
+  const ctx = { reportIndex: store, blobStore: primary, seedDir: null };
+  await hydrateV3SeedCorpus(store, seedDir, primary);
+  const [permanent, finite] = seeds;
+  const legacyDigest = (seed: typeof permanent) =>
+    blobStore.reportDigestBlobKeyV3(seed.entry.reportId, seed.entry.reportDigest, "v3/reports/");
+  for (const seed of seeds) {
+    const r2Key = legacyDigest(seed);
+    await primary.putJson(r2Key, seed.serialized);
+    await store.indexReport(seed.report, {
+      visibility: "corpus", r2Key, expiresAt: seed === permanent ? null : newer
+    });
+  }
+  // No local seed fallback here. Both previous-generation keys are readable.
+  const read = (seed: typeof permanent, at = generation) => loadServableReportV3(ctx, seed.entry.reportId, Date.parse(at));
+  assert.equal((await read(permanent))?.report.reportId, permanent.entry.reportId);
+  assert.deepEqual(await hydrateV3SeedCorpus(store, seedDir, primary), { hydrated: 1, skipped: 1, rejected: 0 });
+  const key = blobStore.reportDigestBlobKeyV3(permanent.entry.reportId, permanent.entry.reportDigest);
+  assert.equal((await store.getReportMeta(permanent.entry.reportId))?.r2Key, key);
+  assert.equal(await primary.getJson(key), permanent.serialized);
+  await primary.delete(legacyDigest(permanent));
+  assert.equal((await read(permanent))?.report.reportId, permanent.entry.reportId);
+  assert.equal((await store.getReportMeta(finite.entry.reportId))?.r2Key, legacyDigest(finite));
+  assert.equal((await read(finite))?.expiresAt, newer);
+  assert.equal(await read(finite, newer), null);
+  assert.equal(await store.pruneExpiredReports(primary, newer), 1);
+  assert.equal(await primary.getJson(legacyDigest(finite)), null);
+  assert.equal(await primary.getJson(key), permanent.serialized);
+});
+
+test("expiry rows cannot delete permanent evidence or unrelated objects", async t => {
+  const { store, primary, seeds, dbPath } = await fixture(t, 2);
+  const ctx = { reportIndex: store, blobStore: primary };
+  const [permanent, share] = seeds;
+  const key = await persistFreshReportV3(ctx, permanent.report, { visibility: "corpus" });
+  assert.equal(key, "v3/corpus/reports/" + permanent.entry.reportId + "." + permanent.entry.reportDigest + ".json");
+  const shareKey = await persistFreshReportV3(ctx, share.report, { visibility: "unlisted", expiresAt: newer });
+  assert.equal(shareKey, "v3/reports/" + share.entry.reportId + ".json");
+  const db = new DatabaseSync(dbPath);
+  try {
+    const damage = db.prepare("UPDATE reports SET r2_key = ? WHERE report_id = ?");
+    damage.run(shareKey, permanent.entry.reportId);
+    db.prepare("UPDATE reports SET expires_at = ? WHERE report_id = ?").run(generation, permanent.entry.reportId);
+    assert.equal(await store.pruneExpiredReports(primary, generation), 0);
+    assert.ok(await primary.getJson(shareKey), "an invalid row cannot delete another share");
+    damage.run(key, share.entry.reportId);
+    damage.run(key, permanent.entry.reportId);
+    assert.equal(await store.pruneExpiredReports(primary, newer), 0);
+    assert.ok(await primary.getJson(key));
+  } finally {
+    db.close();
+  }
+});
+
+test("idle runtime schedules bounded cleanup and cancels it on close", async t => {
+  const { env } = await fixture(t, 0);
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: Date.parse(generation) });
+  try {
+    const ctx = await getV3RuntimeContext({ ...env, SITE_BEHAVIOR_LAB_V3_SEED_DIR: "none" });
+    resetV3ExpiredPruneForTests();
+    const sweep = t.mock.method(ctx.reportIndex, "pruneExpiredReports", async () => 0);
+    t.mock.timers.tick(600_000);
+    assert.equal(sweep.mock.callCount(), 1);
+    assert.equal(sweep.mock.calls[0].arguments[2], 100);
+    await ctx.close();
+    t.mock.timers.tick(1_800_000);
+    assert.equal(sweep.mock.callCount(), 1);
+  } finally {
+    await resetV3RuntimeContextForTests();
+    resetV3ExpiredPruneForTests();
+  }
+});

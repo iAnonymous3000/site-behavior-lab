@@ -53,12 +53,8 @@ function rulePrefix(rule) {
   return typeof prefix === "string" ? prefix : "";
 }
 
-function intersectsReports(prefix) {
-  return (
-    prefix === "" ||
-    REPORTS_PREFIX.startsWith(prefix) ||
-    prefix.startsWith(REPORTS_PREFIX)
-  );
+function intersects(prefix, scope) {
+  return scope.startsWith(prefix) || prefix.startsWith(scope);
 }
 
 function deletionAgeDays(rule) {
@@ -84,6 +80,36 @@ function enabledDeletionRule(rule) {
  * observed lists every enabled deletion rule whose scope intersects reports/.
  */
 export function validateReportsLifecycleRules(rules) {
+  return validateBackstop(rules, REPORTS_PREFIX);
+}
+
+// Preserve the meaning and canonical bytes of older receipts. Apply the
+// current deployment policy independently to their original source rules.
+export function validateV3LifecycleRules(rules) {
+  if (!Array.isArray(rules)) return { ok: false, violations: ["lifecycle rules must be an array"] };
+  const violations = ["v3/reports/", "v3/pdfs/"].flatMap(
+    scope => validateBackstop(rules, scope).violations
+  );
+  for (const rule of rules) {
+    if (!isRecord(rule) || typeof rule.enabled !== "boolean") {
+      violations.push("every lifecycle rule must declare whether it is enabled");
+      continue;
+    }
+    if (!rule.enabled || rule.deleteObjectsTransition == null) continue;
+    if (!enabledDeletionRule(rule)) {
+      violations.push("unrecognized object deletion rule");
+      continue;
+    }
+    for (const scope of ["v3/corpus/", "v3/meta/", "v3/retention/"]) {
+      if (intersects(rulePrefix(rule), scope)) {
+        violations.push(`enabled deletion rule ${rule.id ?? "(unnamed rule)"} overlaps protected ${scope}`);
+      }
+    }
+  }
+  return { ok: violations.length === 0, violations };
+}
+
+function validateBackstop(rules, scope) {
   const violations = [];
   if (!Array.isArray(rules)) {
     return {
@@ -97,7 +123,7 @@ export function validateReportsLifecycleRules(rules) {
   for (const rule of rules) {
     if (!enabledDeletionRule(rule)) continue;
     const prefix = rulePrefix(rule);
-    if (!intersectsReports(prefix)) continue;
+    if (!intersects(prefix, scope)) continue;
     observed.push({
       id: typeof rule.id === "string" ? rule.id : "(unnamed rule)",
       prefix,
@@ -105,14 +131,14 @@ export function validateReportsLifecycleRules(rules) {
     });
   }
 
-  const exactRules = observed.filter((rule) => rule.prefix === REPORTS_PREFIX);
+  const exactRules = observed.filter((rule) => rule.prefix === scope);
   if (exactRules.length === 0) {
     violations.push(
-      `no enabled ${REPORTS_PREFIX} deletion backstop with the exact ${REPORTS_PREFIX} prefix exists; the documented policy requires exactly one at ${MINIMUM_BACKSTOP_DAYS} days or later`
+      `no enabled ${scope} deletion backstop with the exact ${scope} prefix exists; the documented policy requires exactly one at ${MINIMUM_BACKSTOP_DAYS} days or later`
     );
   } else if (exactRules.length > 1) {
     violations.push(
-      `${exactRules.length} enabled deletion rules use the exact ${REPORTS_PREFIX} prefix; exactly one is permitted`
+      `${exactRules.length} enabled deletion rules use the exact ${scope} prefix; exactly one is permitted`
     );
   }
 
@@ -122,7 +148,7 @@ export function validateReportsLifecycleRules(rules) {
       violations.push(
         `enabled deletion rule ${rule.id} with prefix ${JSON.stringify(
           rule.prefix || "(all objects)"
-        )} intersects ${REPORTS_PREFIX}; no ancestor, child, bucket-wide, or second exact deletion rule is permitted`
+        )} intersects ${scope}; no ancestor, child, bucket-wide, or second exact deletion rule is permitted`
       );
     }
   }
@@ -136,7 +162,7 @@ export function validateReportsLifecycleRules(rules) {
       );
     } else if (exactRule.effectiveDays < MINIMUM_BACKSTOP_DAYS) {
       violations.push(
-        `rule ${exactRule.id} deletes ${REPORTS_PREFIX} after ${exactRule.effectiveDays} days; the backstop must never be shorter than ${MINIMUM_BACKSTOP_DAYS} days (it would race application deletion)`
+        `rule ${exactRule.id} deletes ${scope} after ${exactRule.effectiveDays} days; the backstop must never be shorter than ${MINIMUM_BACKSTOP_DAYS} days (it would race application deletion)`
       );
     }
   }

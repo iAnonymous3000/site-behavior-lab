@@ -10,7 +10,8 @@ import {
   buildR2LifecycleReadbackReceipt,
   PRODUCTION_R2_BUCKET,
   R2_LIFECYCLE_SOURCE_MAX_BYTES,
-  serializeR2LifecycleReadbackReceipt
+  serializeR2LifecycleReadbackReceipt,
+  validateV3LifecycleRules
 } from "./r2-lifecycle-lib.mjs";
 import {
   readResponseBytesWithinLimit,
@@ -155,10 +156,11 @@ for (const rule of receipt.observedReportsDeletionRules) {
     )} days`
   );
 }
-if (receipt.ok) {
-  console.log("Lifecycle rules match the documented retention policy.");
+const current = validateV3LifecycleRules(receipt.rules);
+if (receipt.ok && current.ok) {
+  console.log("Lifecycle rules match the documented legacy and v3 retention policies.");
 } else {
-  for (const violation of receipt.violations) {
+  for (const violation of [...receipt.violations, ...current.violations]) {
     console.log(`VIOLATION ${violation}`);
   }
   process.exitCode = 1;

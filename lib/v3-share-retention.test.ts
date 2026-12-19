@@ -262,7 +262,7 @@ test("unindexed reads require a completed save after a crash or a failed rollbac
   assert.equal(await ctx.blobStore.getJson(reportBlobKeyV3(item.reportId)), null);
 });
 
-test("fallback binds the digest and deadline, preserving old uncapped leases", async t => {
+test("both readers bind the digest and deadline, preserving old uncapped leases", async t => {
   const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
   t.after(ctx.close);
   const item = report(9);
@@ -270,19 +270,22 @@ test("fallback binds the digest and deadline, preserving old uncapped leases", a
   await persistFreshReportV3(ctx, item, { visibility: "unlisted", expiresAt: deadline });
   const lease = JSON.parse((await ctx.blobStore.getJson(key))!);
   assert.match(lease.commit, /^[a-f0-9]{64}$/);
-  await ctx.reportIndex.deleteReportRows(item.reportId);
-  assert.ok(await loadServableReportV3(ctx, item.reportId));
-  for (const patch of [{ version: 3 }, { commit: undefined }, { commit: "a".repeat(64) },
-    { expiresAt: new Date(start + 2 * day).toISOString() }]) {
-    await ctx.blobStore.putJson(key, JSON.stringify({ ...lease, ...patch }));
-    assert.equal(await loadServableReportV3(ctx, item.reportId), null);
+  for (const indexed of [true, false]) {
+    if (!indexed) await ctx.reportIndex.deleteReportRows(item.reportId);
+    await ctx.blobStore.putJson(key, JSON.stringify(lease));
+    assert.ok(await loadServableReportV3(ctx, item.reportId));
+    for (const patch of [{ version: 3 }, { commit: undefined }, { commit: "a".repeat(64) },
+      { pending: true }, { expiresAt: new Date(start + 2 * day).toISOString() }]) {
+      await ctx.blobStore.putJson(key, JSON.stringify({ ...lease, ...patch }));
+      assert.equal(await loadServableReportV3(ctx, item.reportId), null);
+    }
   }
   await ctx.blobStore.putJson(key, JSON.stringify({ reportId: item.reportId, expiresAt: deadline }));
   assert.ok(await loadServableReportV3(ctx, item.reportId));
   assert.equal(await loadServableReportV3(ctx, item.reportId, start + day), null);
 });
 
-test("an interrupted recovery write never undoes the index commit", async t => {
+test("an interrupted recovery write keeps cleanup metadata but neither reader can serve it", async t => {
   const ctx = await openLocalV3RuntimeContext(await tempEnv(t));
   t.after(ctx.close);
   const item = report(10);
@@ -294,9 +297,13 @@ test("an interrupted recovery write never undoes the index commit", async t => {
   await assert.rejects(persistFreshReportV3({ ...ctx, blobStore }, item, {
     visibility: "unlisted", expiresAt: deadline
   }), /final write failure/);
-  assert.ok(await loadServableReportV3(ctx, item.reportId));
+  assert.ok(await ctx.reportIndex.getReportMeta(item.reportId));
+  assert.equal(await loadServableReportV3(ctx, item.reportId, start), null);
   await ctx.reportIndex.deleteReportRows(item.reportId);
-  assert.equal(await loadServableReportV3(ctx, item.reportId), null);
+  assert.equal(await loadServableReportV3(ctx, item.reportId, start), null);
+  assert.equal(await ctx.reportIndex.pruneExpiredReports(ctx.blobStore, deadline), 1);
+  assert.equal(await ctx.blobStore.getJson(key), null);
+  assert.equal(await ctx.blobStore.getJson(reportBlobKeyV3(item.reportId)), null);
 });
 
 test("a lost recovery acknowledgement needs an exact readback before returning a link", async t => {

@@ -22,7 +22,7 @@ import { parseStrictJson } from "../../strict-json";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { CloudflareBrowserRenderingConfig } from "../pdf/browser-rendering-pdf";
-import { redactScanReportV3 } from "../redaction";
+import { redactScanReportV3, storedReportV3Digest } from "../redaction";
 import type { ScanReportV3 } from "../schema";
 import { resolveV3SharePolicy, type V3SharePolicy } from "../share-retention";
 import {
@@ -30,6 +30,7 @@ import {
   createS3R2BlobStoreV3,
   expiringRetentionBlobKeyV3,
   reportBlobKeyV3,
+  reportDigestBlobKeyV3,
   saveReportV3,
   type BlobStoreV3
 } from "../storage/blob-store";
@@ -130,12 +131,14 @@ export async function persistFreshReportV3(
   meta: { visibility: IndexedReportVisibilityV3; expiresAt?: string | null; maxCount?: number | null }
 ): Promise<string> {
   const leaseKey = expiringRetentionBlobKeyV3(report.reportId);
-  const targetKey = reportBlobKeyV3(report.reportId);
   const expiresAt = canonicalReportExpiryV3(meta.expiresAt);
   let wroteLease = false;
   let saveAttempted = false;
   let r2Key: string | null = null;
   const cleanReport = redactScanReportV3(report);
+  const targetKey = expiresAt === null && meta.visibility === "corpus"
+    ? reportDigestBlobKeyV3(cleanReport.reportId, storedReportV3Digest(cleanReport))
+    : reportBlobKeyV3(cleanReport.reportId);
   try {
     // Write the durable expiry lease BEFORE writing report JSON so a crash or
     // failed rollback can never strand an expiring blob outside cleanup.
@@ -148,13 +151,16 @@ export async function persistFreshReportV3(
           // Older readers also recognize requiresIndex and won't recover
           // these bytes if indexing and rollback both fail.
           version: 2,
-          requiresIndex: true
+          requiresIndex: true,
+          // A capped save commits at the index. An uncapped save also
+          // needs the recovery record, even on the writing container.
+          ...(meta.maxCount == null ? { pending: true } : {})
         })
       );
       wroteLease = true;
     }
     saveAttempted = true;
-    r2Key = await saveReportV3(stores.blobStore, cleanReport);
+    r2Key = await saveReportV3(stores.blobStore, cleanReport, targetKey);
     if (expiresAt === null) {
       await stores.blobStore.delete(leaseKey).catch(() => {});
     }
@@ -177,9 +183,9 @@ export async function persistFreshReportV3(
     }
     throw error;
   }
-  // The index committed. Never roll it back here. A replacement container
-  // may have an empty index, so confirm its recovery record before sharing
-  // an uncapped link. A matching read can settle a lost PUT response.
+  // The durable index is needed for cleanup. The pending lease prevents
+  // both readers from serving an interrupted save. A matching read can
+  // settle a lost PUT response without rolling back a completed save.
   if (expiresAt !== null && meta.maxCount == null) {
     const completion = JSON.stringify({
       reportId: report.reportId, expiresAt, version: 2, commit: shareCommitV3(cleanReport, expiresAt)
@@ -434,11 +440,16 @@ export async function getV3RuntimeContext(env: NodeJS.ProcessEnv = process.env):
       regionalUpstreams: resolveRegionalUpstreamsFromEnv(env),
       dataDir,
       close() {
+        clearInterval(sweep);
         if (cachedContextPromise === opening) cachedDataDirKey = null;
         state.closing ??= Promise.allSettled([state.seedPass, ...state.prunes]).then(() => close());
         return state.closing;
       }
     };
+    // Retry cleanup on a running server even if no more shares are saved.
+    // Never hold a process open or let a timer outlive its underlying store.
+    const sweep = setInterval(() => void maybePruneExpiredV3Reports(runtimeCtx), EXPIRED_PRUNE_INTERVAL_MS);
+    sweep.unref();
     // Opening a store is sufficient for scans and independent shares. Only
     // callers that need the complete corpus join the initial pass or retry.
     if (ensureSeedCorpus) void ensureSeedCorpus().then(() => maybePruneExpiredV3Reports(runtimeCtx));

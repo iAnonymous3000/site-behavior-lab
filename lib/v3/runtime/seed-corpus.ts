@@ -12,6 +12,7 @@ import {
   readVerifiedSeedReportJsonV3,
   reportBlobKeyV3,
   reportDigestBlobKeyV3,
+  SHARE_REPORT_PREFIX_V3,
   writeSharedSeedWatermarkV3,
   type BlobStoreV3,
   type V3SeedManifestEntryV3,
@@ -47,6 +48,8 @@ function canFastSkipSeedEntryV3(
   existing: {
     visibility: IndexedReportVisibilityV3;
     reportDigest: string;
+    r2Key: string;
+    expiresAt: string | null;
     entityCount: number;
     beaconCount: number;
     cnameProbeStatus: string | null;
@@ -60,6 +63,10 @@ function canFastSkipSeedEntryV3(
   if (!existing || existing.visibility !== "corpus" || isPendingReportDigestV3(existing.reportDigest)) {
     return false;
   }
+  // Rehydrate old digest keys from the verified manifest before the bucket
+  // backstop expires. Unmodified bundled seeds need no object-store copy.
+  if (existing.expiresAt === null && existing.r2Key.startsWith(SHARE_REPORT_PREFIX_V3) &&
+      existing.r2Key !== reportBlobKeyV3(entry.reportId)) return false;
   // Never fast-skip rows upgraded from pre-F10 schemas where `cname_probe_status`
   // is still NULL or where `derived_counts_version` belongs to an older version.
   // Historical pre-v3.1 rows intentionally keep `derivedCountsVersion === null`
@@ -345,7 +352,10 @@ export async function runSeedHydration(
   const writeEntry = async (prepared: PreparedEntry): Promise<boolean> => {
     const { report, raw, expectedDigest, existing, legacyKey, primaryLegacyRaw, sharedDigestCorrection } = prepared;
     try {
-      const digestKey = reportDigestBlobKeyV3(report.reportId, expectedDigest);
+      const expiresAt = canonicalReportExpiryV3(existing?.expiresAt);
+      const digestKey = reportDigestBlobKeyV3(
+        report.reportId, expectedDigest, expiresAt === null ? undefined : SHARE_REPORT_PREFIX_V3
+      );
       const expectedState = reportIndex.expectedDerivedState(report);
       const existingPending = existing !== undefined && isPendingReportDigestV3(existing.reportDigest);
       const countsMatch =
@@ -364,10 +374,7 @@ export async function runSeedHydration(
       if (primaryBlobStore) {
         const existingUsesDigestKey = Boolean(existing?.r2Key && existing.r2Key !== legacyKey);
         const digestCorrection = existing !== undefined && !digestMatches;
-        if (primaryLegacyRaw !== null && primaryLegacyRaw !== raw) {
-          needsPrimarySync = true;
-          useDigestKey = true;
-        } else if (digestCorrection || existingUsesDigestKey || sharedDigestCorrection) {
+        if (primaryLegacyRaw !== null || digestCorrection || existingUsesDigestKey || sharedDigestCorrection) {
           const existingDigestRaw = await primaryBlobStore.getJson(digestKey);
           if (existingDigestRaw !== raw) {
             needsPrimarySync = true;
@@ -383,9 +390,6 @@ export async function runSeedHydration(
         skipped += 1;
         return true;
       }
-      // Validate legacy deadlines before publishing bytes or removing leases.
-      // Only a null expiry establishes that the replacement is permanent.
-      const expiresAt = canonicalReportExpiryV3(existing?.expiresAt);
       // Re-check manifest generation immediately before any primary or index mutation
       // so an older hydration paused mid-boot cannot overwrite a newer promotion.
       if (effectiveManifestIso && (await isSupersededByNewerManifest())) {
@@ -462,8 +466,8 @@ export async function runSeedHydration(
         primaryLegacyRaw !== raw &&
         (!effectiveManifestIso || !(await isSupersededByNewerManifest()))
       ) {
-        // Best-effort sync of the legacy mutable key for pre-fix binaries still
-        // serving during a rolling deployment; upgraded readers always follow `meta.r2Key`.
+        // Refresh only a pre-existing stale copy for older readers during
+        // rollout. The verified permanent copy above outlives this cache.
         await primaryBlobStore.putJson(legacyKey, raw).catch(() => {});
       }
       existingStates.set(report.reportId, {
@@ -501,8 +505,8 @@ export async function runSeedHydration(
     const prepared = (await Promise.all(batch.map(prepareEntry))).filter((entry) => entry !== null);
     if (
       batchSize > 1 && effectiveManifestIso && prepared.length > 0 &&
-      prepared.every(({ existing, primaryLegacyRaw, raw, sharedDigestCorrection }) =>
-        !existing && !sharedDigestCorrection && (primaryLegacyRaw === null || primaryLegacyRaw === raw)
+      prepared.every(({ existing, primaryLegacyRaw, sharedDigestCorrection }) =>
+        !existing && !sharedDigestCorrection && primaryLegacyRaw === null
       )
     ) {
       const rows = prepared.map(({ report, legacyKey }) => ({ report, r2Key: legacyKey }));

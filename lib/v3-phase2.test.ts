@@ -2644,6 +2644,12 @@ test("hydrateV3SeedCorpus refreshes stale corpus primary JSON, digest, and PDF c
     const corpusMeta = await reopened.store.getReportMeta(corpusReportCorrected.reportId);
     assert.equal(corpusMeta?.visibility, "corpus");
     assert.equal(corpusMeta?.reportDigest, reportV3Digest(corpusReportCorrected));
+    const durableKey = reportDigestBlobKeyV3(corpusReportCorrected.reportId, corpusMeta.reportDigest);
+    assert.equal(corpusMeta.r2Key, durableKey);
+    assert.ok(durableKey.startsWith("v3/corpus/reports/"));
+    await rawPrimary.delete(reportBlobKeyV3(corpusReportCorrected.reportId));
+    assert.equal(await rawPrimary.getJson(durableKey), corpusSeedJson,
+      "removing the lifecycle-covered compatibility copy must leave the corrected bytes intact");
 
     // Same-ID non-corpus row: visibility, expiry, primary JSON, and cached PDF stayed intact.
     const nonCorpusMeta = await reopened.store.getReportMeta(nonCorpusSeed.reportId);

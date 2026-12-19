@@ -1,10 +1,9 @@
 /**
  * Direct O(1) blob store for ScanReportV3 JSON & cached PDFs.
  *
- * Eliminates R2 `ListObjectsV2` + 1,000-HEAD pruning entirely:
- *  - Metadata & search live in D1 (`D1ReportIndexStoreV3`)
- *  - Expiry of transient shares is handled natively by R2 bucket lifecycle rules
- *  - Reads & writes are single O(1) PUT / GET / DELETE operations
+ * Expiring shares stay under the existing provider lifecycle backstop.
+ * Permanent evidence belongs outside that prefix. PDF caches are rebuildable.
+ * The index and recovery leases enforce serving and cleanup independently.
  *
  * Supports:
  *  1. Cloudflare Workers R2 bucket binding (`createWorkerR2BlobStoreV3`)
@@ -54,20 +53,23 @@ export { V3_REPORT_RETENTION_MS } from "../share-retention";
 export const V3_REPORT_ID_RE = /^\d{8}-[a-f0-9]{16,64}$/;
 export { PDF_RENDERER_VERSION_V3 };
 
-export function reportBlobKeyV3(reportId: string, prefix = "v3/reports/"): string {
+export const SHARE_REPORT_PREFIX_V3 = "v3/reports/";
+export const CORPUS_REPORT_PREFIX_V3 = "v3/corpus/reports/";
+
+export function reportBlobKeyV3(reportId: string, prefix = SHARE_REPORT_PREFIX_V3): string {
   assertSafeReportIdV3(reportId);
   return `${prefix}${reportId}.json`;
 }
 
 /**
- * Immutable content-addressed key for a specific report digest under `v3/reports/`.
+ * Immutable key for a correction or a permanent corpus report.
  * Used by seed-corpus hydration when publishing or updating a shared report ID so
  * a paused older deployment can never overwrite a newer generation's bytes.
  */
 export function reportDigestBlobKeyV3(
   reportId: string,
   reportDigest: string,
-  prefix = "v3/reports/"
+  prefix = CORPUS_REPORT_PREFIX_V3
 ): string {
   assertSafeReportIdV3(reportId);
   const normalized = reportDigest.trim().toLowerCase();
@@ -80,10 +82,11 @@ export function reportDigestBlobKeyV3(
 export function isValidReportBlobKeyForIdV3(reportId: string, key: string): boolean {
   assertSafeReportIdV3(reportId);
   if (key === reportBlobKeyV3(reportId)) return true;
-  const digestPrefix = `v3/reports/${reportId}.`;
-  if (!key.startsWith(digestPrefix) || !key.endsWith(".json")) return false;
-  const digestPart = key.slice(digestPrefix.length, -".json".length);
-  return SEED_SHA256_RE.test(digestPart);
+  if (!key.endsWith(".json")) return false;
+  return [CORPUS_REPORT_PREFIX_V3, SHARE_REPORT_PREFIX_V3].some(prefix => {
+    const start = `${prefix}${reportId}.`;
+    return key.startsWith(start) && SEED_SHA256_RE.test(key.slice(start.length, -".json".length));
+  });
 }
 
 export const EXPIRING_RETENTION_BLOB_PREFIX_V3 = "v3/retention/expiring/";
@@ -199,7 +202,11 @@ export function assertSafeReportIdV3(reportId: string): void {
   }
 }
 
-export async function saveReportV3(store: BlobStoreV3, report: ScanReportV3): Promise<string> {
+export async function saveReportV3(
+  store: BlobStoreV3,
+  report: ScanReportV3,
+  key = reportBlobKeyV3(report.reportId)
+): Promise<string> {
   const clean = redactScanReportV3(report);
   assertNoUnredactedSecretsV3(clean);
   const issues = validateReportEvidenceV3(clean);
@@ -213,7 +220,9 @@ export async function saveReportV3(store: BlobStoreV3, report: ScanReportV3): Pr
       `Refusing to store ScanReportV3 larger than ${R2_BLOB_JSON_MAX_BYTES} bytes (${byteLength} bytes)`
     );
   }
-  const key = reportBlobKeyV3(clean.reportId);
+  if (key !== reportBlobKeyV3(clean.reportId) && key !== reportDigestBlobKeyV3(clean.reportId, reportV3Digest(clean))) {
+    throw new Error("Invalid destination for v3 report");
+  }
   await store.putJson(key, serialized);
   return key;
 }
