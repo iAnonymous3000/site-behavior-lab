@@ -7,8 +7,9 @@ import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
 import { reportToSarifV3 } from "./v3/cli/sarif";
 import {
   analyzeFingerprintTelemetryV3, buildFingerprintInitScriptV3, FINGERPRINT_V3_GLOBAL_KEY,
-  mergeReferenceFingerprintDetectionsV3, type RawFingerprintSnapshotV3
+  fingerprintEvidenceV3, mergeReferenceFingerprintDetectionsV3, type RawFingerprintEventV3, type RawFingerprintSnapshotV3
 } from "./v3/probes/fingerprint-probe";
+import { CdpWorkersV3 } from "./v3/scanner/cdp-workers";
 import { resolveFingerprintingProbeCoverageV3 } from "./v3/scanner/probe-coverage";
 import { buildArmSummaryV3, buildReportHighlightsV3 } from "./v3/scanner/summary";
 import type { FingerprintSignalKindV3 } from "./v3/schema";
@@ -164,6 +165,183 @@ test("several overflowing APIs share the same cap while retaining their earliest
   assert.equal(fonts.kind, "dom-font-enumeration");
   assert.deepEqual(fonts.scriptDomains, ["chart.example"]);
   assert.deepEqual(fonts.evidence, { checkCalls: 200, distinctFonts: 200 });
+});
+
+test("a full log cannot erase a script's ten distinct primary families or merge callers", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript({ content: buildFingerprintInitScriptV3() });
+  const scripts = new Map<string, string>();
+  await page.route("**/*", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/") return route.fulfill({
+      contentType: "text/html",
+      body: '<!doctype html><link rel="icon" href="data:,">' +
+        [...scripts.keys()].map(src => `<script src="${src}"></script>`).join("")
+    });
+    return route.fulfill({ contentType: "text/javascript", body: scripts.get(path) ?? "" });
+  });
+  const repeat = (n: number) => `for(let i=0;i<${n};i++) document.fonts.check("12px Inter");`;
+  const families = (start: number, count: number) =>
+    `for(let i=${start};i<${start + count};i++) document.fonts.check("12px Candidate"+i);`;
+  const chart = (n: number) =>
+    `const ctx=document.createElement("canvas").getContext("2d"); for(let i=0;i<${n};i++) ctx.measureText("label");`;
+  const cases = [
+    { name: "last qualifying check displaced", a: repeat(590), b: families(0, 10), c: chart(1), total: 601, count: 10 },
+    { name: "all qualifying checks displaced", a: repeat(300), b: families(0, 10), c: chart(300), total: 610, count: 10 },
+    { name: "one API already full", a: repeat(600), b: families(0, 20), c: "", total: 620, count: 10 },
+    { name: "partial overlap", a: repeat(591), b: families(0, 10), c: "", total: 601, count: 10 },
+    { name: "exact threshold with no loss", a: repeat(590), b: families(0, 10), c: "", total: 600, count: 10 },
+    { name: "same CDN, two scripts", a: repeat(600), b: families(0, 5), c: families(5, 5), total: 610, count: 0 },
+    { name: "styling and fallback changes", a: repeat(600), b: families(0, 9),
+      c: 'for(let i=0;i<20;i++) document.fonts.check((12+i)+"px Inter, Fallback"+i);', total: 629, count: 0 },
+    { name: "multiple scripts count separately", a: repeat(600), b: families(0, 10),
+      c: families(0, 10), total: 620, count: 20 },
+    { name: "one family with varying sizes", a: repeat(600),
+      b: 'for(let i=0;i<20;i++) document.fonts.check((12+i)+"px Inter, Fallback"+i);', c: "", total: 620, count: 0 },
+    { name: "last extra stack read", a: repeat(6590), b: families(0, 10), c: "", total: 6600, count: 10 },
+    { name: "extra stack reads exhausted", a: repeat(6591), b: families(0, 10), c: "", total: 6601, count: 0 },
+    { name: "below threshold", a: "", b: families(0, 9), c: "", total: 9, count: 0 }
+  ];
+  for (const { name, a, b, c, total, count } of cases) {
+    scripts.set("/layout.js", a);
+    scripts.set("/probe.js", b);
+    scripts.set("/next.js", c);
+    await page.goto("https://fixture.example/");
+    const snapshot = await page.evaluate(key => Reflect.get(window, key) as RawFingerprintSnapshotV3, FINGERPRINT_V3_GLOBAL_KEY);
+    assert.equal(snapshot.events.length, Math.min(600, total), name);
+    assert.equal(snapshot.droppedEvents, Math.max(0, total - 600), name);
+    assert.doesNotMatch(JSON.stringify(snapshot), /\.js|https?:/);
+    const report = makeSyntheticReportV3();
+    const arm = report.leadArm;
+    arm.fingerprinting = analyzeFingerprintTelemetryV3(fingerprintEvidenceV3(snapshot));
+    const fonts = arm.fingerprinting.find(f => f.kind === "dom-font-enumeration");
+    assert.equal(fonts?.count ?? 0, count, name);
+    if (count) {
+      assert.deepEqual(fonts?.scriptDomains, ["fixture.example"]);
+      assert.deepEqual(fonts?.evidence, { checkCalls: count, distinctFonts: 10 }, name);
+    }
+    arm.probes.fingerprinting = resolveFingerprintingProbeCoverageV3({
+      observerReadReturned: true, unreadWorkerRealms: 0, unobservedServiceWorkers: 0, unreadableFrames: 0,
+      canvasWithheldFrames: 0, workerChannelUnavailable: false, deadlineExceeded: false,
+      droppedFingerprintEvents: snapshot.droppedEvents
+    });
+    arm.summary = buildArmSummaryV3(arm);
+    assert.equal(arm.probes.fingerprinting.status, total > 600 ? "partial" : "complete", name);
+    assert.equal(evaluateFailOnRulesV3(report, null, ["fingerprinting"])[0]?.kind,
+      count ? "policy-violation" : total > 600 ? "insufficient-evidence" : undefined, name);
+  }
+});
+
+test("the worker collector carries displaced calls without combining separate workers", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const script = buildFingerprintInitScriptV3("dedicated-worker");
+  await page.route("**/*", route => route.request().url().endsWith("/plot.js")
+    ? route.fulfill({ contentType: "text/javascript", body: `${script}
+        const chart = new OffscreenCanvas(20, 20).getContext("2d");
+        for(let i=0;i<600;i++)chart.measureText("axis");
+        for(let i=0;i<600;i++)self.fonts.check("12px Family0");
+        self.onmessage = ({data}) => {
+          for(let i=data;i<data+5;i++)self.fonts.check("12px Family"+i);
+          self.postMessage("done");
+        }` })
+    : route.fulfill({ contentType: "text/html", body: "<main>Charts</main>" }));
+  await page.goto("https://fixture.example/");
+  const send = (index: number, start: number) => page.evaluate(({ index, start }) => {
+    const plots: Worker[] = Reflect.get(window, "plots") ?? [];
+    Reflect.set(window, "plots", plots);
+    const plot = plots[index] ??= new Worker("/plot.js");
+    return new Promise<void>((resolve, reject) => {
+      plot.onmessage = () => resolve();
+      plot.onerror = () => reject(new Error("worker failed"));
+      plot.postMessage(start);
+    });
+  }, { index, start });
+  await send(0, 0);
+  await send(1, 5);
+  const workers = new CdpWorkersV3(page, page.context(), new AbortController().signal);
+  const read = async (expectedDrops: number) => {
+    const events: RawFingerprintEventV3[] = [];
+    assert.equal(await workers.collectTelemetry(events), expectedDrops);
+    return analyzeFingerprintTelemetryV3(events).find(f => f.kind === "dom-font-enumeration");
+  };
+  assert.equal(await read(1210), undefined);
+  await send(0, 5);
+  const match = await read(1215);
+  assert.deepEqual(match?.realms, ["dedicated-worker"]);
+  // 300 retained checks of Family0 plus the nine other primary families.
+  assert.deepEqual(match?.evidence, { checkCalls: 309, distinctFonts: 10 });
+});
+
+test("the font reserve is bounded across callers and snapshots never share mutable data", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript({ content: buildFingerprintInitScriptV3() });
+  await page.route("**/*", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/") return route.fulfill({
+      contentType: "text/html",
+      body: '<script>for(let i=0;i<600;i++)document.cookie="test=1"</script>' +
+        Array.from({ length: 61 }, (_, i) => `<script src="/${i}.js"></script>`).join("")
+    });
+    return route.fulfill({
+      contentType: "text/javascript",
+      body: `for(let i=0;i<10;i++)document.fonts.check("12px Family${Number.parseInt(path.slice(1))}_"+i);`
+    });
+  });
+  await page.goto("https://fixture.example/");
+  const snapshot = await page.evaluate(key => {
+    const first = Reflect.get(window, key) as RawFingerprintSnapshotV3;
+    first.thresholdEvidence![0].detail!.font = "changed";
+    first.thresholdEvidence!.pop();
+    return Reflect.get(window, key) as RawFingerprintSnapshotV3;
+  }, FINGERPRINT_V3_GLOBAL_KEY);
+  assert.equal(snapshot.events.length, 600);
+  assert.equal(snapshot.droppedEvents, 610);
+  assert.equal(snapshot.thresholdEvidence?.length, 300);
+  assert.doesNotMatch(JSON.stringify(snapshot), /changed|Family60_|\.js/);
+  const found = analyzeFingerprintTelemetryV3(fingerprintEvidenceV3(snapshot));
+  assert.deepEqual(found.find(f => f.kind === "dom-font-enumeration")?.evidence,
+    { checkCalls: 600, distinctFonts: 600 });
+});
+
+test("one high-entropy client hint survives a busy hint API without duplicating calls", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<main>Test</main>" }));
+  await page.goto("https://fixture.example/");
+  await page.evaluate(() => {
+    class Hints { getHighEntropyValues() { return Promise.resolve({}); } }
+    Object.defineProperty(navigator, "userAgentData", { value: new Hints() });
+  });
+  await page.evaluate(buildFingerprintInitScriptV3());
+  const snapshots = await page.evaluate(key => {
+    const hints = Reflect.get(navigator, "userAgentData");
+    const read = () => Reflect.get(window, key) as RawFingerprintSnapshotV3;
+    for (let i = 0; i < 599; i++) hints.getHighEntropyValues(["platform"]);
+    hints.getHighEntropyValues(["model", "bitness", "private"]);
+    const full = read();
+    document.cookie = "seen=1";
+    hints.getHighEntropyValues(["model", "bitness"]);
+    hints.getHighEntropyValues(["architecture"]);
+    return [full, read()];
+  }, FINGERPRINT_V3_GLOBAL_KEY);
+  assert.equal(snapshots[0].thresholdEvidence?.length, 0);
+  assert.equal(snapshots[1].thresholdEvidence?.length, 2);
+  assert.equal(snapshots[1].droppedEvents, 3);
+  for (const [index, snapshot] of snapshots.entries()) {
+    const [found] = analyzeFingerprintTelemetryV3(fingerprintEvidenceV3(snapshot));
+    assert.equal(found.kind, "client-hints-high-entropy");
+    assert.equal(found.count, index ? 601 : 600);
+    assert.deepEqual(found.evidence.requestedHints, index
+      ? ["architecture", "bitness", "model", "platform"] : ["bitness", "model", "platform"]);
+    assert.doesNotMatch(JSON.stringify(snapshot), /private/);
+  }
 });
 
 test("summary, highlights, SARIF and the strict gate agree on every fingerprint kind", () => {

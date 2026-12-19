@@ -457,7 +457,11 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             warnings use that same rule. Earlier published JSON keeps its original highlight criteria.
             Each document or worker can retain 600 events in its auxiliary log. From <code>sbl-v3.25.0</code>,
             when the log is full, less frequent APIs can take slots from the busiest API. Earlier versions
-            kept only the first 600 events. Any loss makes coverage partial.
+            kept only the first 600 events. From <code>sbl-v3.26.0</code>, a separate record keeps the
+            first ten distinct primary families per script, up to 600 script and family pairs, and the
+            first request for each high-entropy hint. The scanner can check the caller of up to 6,000
+            additional font calls outside the log. It counts each observation once. Any loss from the log
+            makes coverage partial. A signal can still be present while its total count remains unknown.
             WebGL, audio and WebRTC use a separate observer that does not report script domains.
           </li>
           <li>

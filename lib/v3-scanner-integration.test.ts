@@ -5,6 +5,8 @@ import http from "node:http";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { NODE_ADBLOCK_ENGINE_VERSION } from "./legacy-methodology";
+import { evaluateFailOnRulesV3 } from "./v3/cli/formatters";
+import { reportToSarifV3 } from "./v3/cli/sarif";
 import { makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { makeTestPdfV3 } from "./v3-test-pdf";
 import { renderTsxComponent } from "./v3-test-render";
@@ -298,6 +300,48 @@ test("v3 scanner marks probes.keystrokes as skipped when a page has zero eligibl
   const fonts = report.leadArm.fingerprinting.find((f) => f.kind === "dom-font-enumeration");
   assert.equal(fonts?.evidence.distinctFonts, 10);
   assert.equal(JSON.stringify(report).includes("Candidate9"), false);
+});
+
+test("a displaced font observation crosses the frame collector, report, CLI and SARIF once", async t => {
+  const server = http.createServer((req, res) => {
+    if (req.url === "/fonts.js") {
+      res.writeHead(200, { "Content-Type": "text/javascript" });
+      res.end('for(let i=0;i<10;i++)document.fonts.check("12px PrivateFamily"+i)');
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/html" });
+    const header = '<!doctype html><link rel="icon" href="data:,"><h1>Travel planner</h1>';
+    res.end(req.url === "/chart" ? header + `
+      <script>for(let i=0;i<590;i++)document.fonts.check("12px Inter")</script>
+      <script src="/fonts.js"></script>
+      <script>document.createElement("canvas").getContext("2d").measureText("label")</script>`
+      : header + '<p>Timetable and local departures</p><iframe src="/chart"></iframe>');
+  });
+  await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await closeSharedBrowserV3();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const report = await scanSiteV3({
+    url: `http://127.0.0.1:${address.port}/`, scrollCheck: false, activeInputProbe: false, policyCheck: false
+  }, {
+    allowLoopbackFixture: true, disableBrowserRetry: true, passiveDwellMs: 300,
+    resolveCnameChain: async () => ({ chain: [], terminated: true })
+  });
+  assert.deepEqual(validateScanReportV3(report), []);
+  assert.deepEqual(report.leadArm.probes.fingerprinting,
+    { status: "partial", reason: "event-cap-reached", omittedCount: 1 });
+  const fonts = report.leadArm.fingerprinting.find(f => f.kind === "dom-font-enumeration");
+  assert.deepEqual(fonts?.realms, ["iframe"]);
+  assert.deepEqual(fonts?.evidence, { checkCalls: 10, distinctFonts: 10 });
+  assert.equal(report.leadArm.summary.fingerprintKindsCount, 1);
+  assert.equal(evaluateFailOnRulesV3(report, null, ["fingerprinting"])[0]?.kind, "policy-violation");
+  const sarif = reportToSarifV3(report);
+  assert.deepEqual(sarif.runs[0].results.filter(r => r.ruleId === "SBL-FINGERPRINTING").map(r => r.level), ["warning"]);
+  assert.doesNotMatch(JSON.stringify([report, sarif]), /PrivateFamily|thresholdEvidence/);
 });
 
 // A scheduled workflow can run from main while production pins a different checkout.

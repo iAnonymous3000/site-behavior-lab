@@ -1,6 +1,7 @@
 import type { BrowserContext, CDPSession, Page } from "playwright";
 import {
   buildFingerprintInitScriptV3,
+  fingerprintEvidenceV3,
   FINGERPRINT_V3_GLOBAL_KEY,
   type RawFingerprintEventV3,
   type RawFingerprintSnapshotV3
@@ -186,7 +187,7 @@ export class CdpWorkersV3 {
           signal
         );
         if (wSnap?.events?.length) {
-          for (const ev of wSnap.events) {
+          for (const ev of fingerprintEvidenceV3(wSnap)) {
             if (ev.detail && ev.detail.cid !== undefined && ev.detail.ctx === undefined) {
               fingerprintEvents.push({ ...ev, detail: { ...ev.detail, ctx: `worker:${workerIdx}` } });
             } else {

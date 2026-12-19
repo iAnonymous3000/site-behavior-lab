@@ -151,10 +151,23 @@ distinguishes a failed load from a measurement that did not run.
   later signal after a chart filled the log with text measurements. From
   `sbl-v3.25.0`, a less frequent API can replace the latest retained event
   from the busiest API if that brings their counts closer. Within each
-  API the earliest events survive. Late calls and particular callers can
-  still be missed. Each dropped or replaced event counts once toward loss.
-  The visit stays partial even if it contains a confirmed signal. The
-  separate observer for WebGL, audio and WebRTC has its own limits.
+  API the earliest events survive. In 3.25 a later chart measurement
+  could displace the tenth font family from one script and remove a finding.
+- **Font and client hint evidence.** From `sbl-v3.26.0`, each document or
+  worker also keeps the first check of up to ten distinct primary families
+  per script. It tracks at most 600 script addresses and 600 script and
+  family pairs in total. It can read the calling stack for up to 6,000
+  additional font checks refused a log slot. Scripts sharing a host keep
+  separate identities when their addresses differ. Calls without a usable
+  script address cannot qualify. The first request for each of the nine
+  high-entropy hints also survives displacement. Only calls missing from
+  the log contribute extra evidence. Neither script addresses from stacks
+  nor font names appear in the finding.
+  Each dropped or replaced log event counts once toward loss even if it
+  helped establish a finding. Call counts can be lower bounds. Exhausting
+  the extra capacity can still hide late activity. Any log loss keeps
+  coverage partial and blocks a clean negative fingerprinting decision.
+  The separate observer for WebGL, audio and WebRTC has its own limits.
 - **Scrolling.** The scanner normally requests scrolls to 35, 70 and 100
   percent of the initial document height. From `sbl-v3.6.0`, the original
   document must acknowledge all three commands and a final check within

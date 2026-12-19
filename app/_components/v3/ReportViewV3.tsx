@@ -1682,7 +1682,7 @@ export function ReportViewV3({
                 Fingerprinting check {fingerprintStatus}
                 {fingerprinting.reason ? ` (${formatProbeReasonV3(fingerprinting.reason)})` : ""}
                 {fingerprintStatus === "partial" && Number.isSafeInteger(droppedEvents) && droppedEvents > 0
-                  ? `, ${droppedEvents} ${droppedEvents === 1 ? "event" : "events"} omitted.`
+                  ? `, ${droppedEvents} ${droppedEvents === 1 ? "event" : "events"} omitted from the log. Call counts may be incomplete.`
                   : "."}
               </div>
             )}

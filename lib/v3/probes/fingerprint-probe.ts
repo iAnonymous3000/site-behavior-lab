@@ -21,6 +21,12 @@ import type { FingerprintDetectionSummary } from "../../types";
 import type { FingerprintDetectionV3, FingerprintRealmV3, FingerprintSignalKindV3 } from "../schema";
 
 export const FINGERPRINT_V3_GLOBAL_KEY = "__sblV3FpTelemetry";
+const FONT_FAMILY_THRESHOLD = 10;
+const HIGH_ENTROPY_HINTS = new Set([
+  "architecture", "bitness", "formFactors", "fullVersionList",
+  "model", "platformVersion", "uaFullVersion", "wow64"
+]);
+const ALLOWED_CLIENT_HINTS = new Set(["brands", "mobile", "platform", ...HIGH_ENTROPY_HINTS]);
 
 export type RawFingerprintEventV3 = {
   api: string;
@@ -32,7 +38,15 @@ export type RawFingerprintEventV3 = {
 export type RawFingerprintSnapshotV3 = {
   events: RawFingerprintEventV3[];
   droppedEvents: number;
+  /** Calls supporting a threshold that are no longer in the raw log. */
+  thresholdEvidence?: RawFingerprintEventV3[];
 };
+
+export function fingerprintEvidenceV3(snapshot: RawFingerprintSnapshotV3): RawFingerprintEventV3[] {
+  return snapshot.thresholdEvidence?.length
+    ? snapshot.events.concat(snapshot.thresholdEvidence)
+    : snapshot.events;
+}
 
 /**
  * Self-contained browser init script installed via `context.addInitScript` (runs
@@ -48,10 +62,15 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     const state = { events: [], droppedEvents: 0 };
     const keptByApi = new Map();
     const fontSources = new Map();
-    const ALLOWED_CLIENT_HINTS = new Set([
-      "architecture", "bitness", "brands", "formFactors", "fullVersionList",
-      "mobile", "model", "platform", "platformVersion", "uaFullVersion", "wow64"
-    ]);
+    const familyOf = (${checkedFontFamily.toString()});
+    const minFamilies = ${FONT_FAMILY_THRESHOLD};
+    const fontExamples = new Map();
+    let familySlots = MAX_EVENTS;
+    // Bound the extra stack reads on pages that check the same font in a loop.
+    let extraFontReads = MAX_EVENTS * minFamilies;
+    const highEntropy = new Set(${JSON.stringify([...HIGH_ENTROPY_HINTS])});
+    const hintExamples = new Set();
+    const allowedHints = new Set(${JSON.stringify([...ALLOWED_CLIENT_HINTS])});
 
     function extractScriptDomain(fontDetail) {
       try {
@@ -64,7 +83,9 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
             // Different scripts can share a CDN. Keep only a realm-local
             // source number in telemetry, never the URL from the stack.
             if (fontDetail && parsed.href.length <= 2048) {
-              if (!fontSources.has(parsed.href)) fontSources.set(parsed.href, fontSources.size + 1);
+              if (!fontSources.has(parsed.href) && fontSources.size < MAX_EVENTS) {
+                fontSources.set(parsed.href, fontSources.size + 1);
+              }
               fontDetail.source = fontSources.get(parsed.href);
             }
             if (parsed.hostname) return parsed.hostname.toLowerCase();
@@ -74,8 +95,29 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       return null;
     }
 
+    // The first distinct families per script establish the threshold even
+    // if unrelated traffic later displaces them. Keep references to the
+    // actual calls so an observation can never be counted twice.
+    function rememberFont(event) {
+      if (!familySlots || !event.scriptDomain || !event.detail.source) return;
+      const source = event.detail.source;
+      let examples = fontExamples.get(source);
+      if (examples && examples.size === minFamilies) return;
+      const family = familyOf(event.detail.font);
+      if (!family) return;
+      if (!examples) {
+        examples = new Map();
+        fontExamples.set(source, examples);
+      }
+      if (!examples.has(family)) {
+        examples.set(family, event);
+        familySlots--;
+      }
+    }
+
     function record(api, detail) {
       const kept = keptByApi.get(api) || 0;
+      let retain = true;
       if (state.events.length >= MAX_EVENTS) {
         // Always count one loss. Let a less frequent API take the last
         // slot of the busiest one only if this reduces the imbalance.
@@ -89,15 +131,30 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
             largest = count;
           }
         }
-        if (donor === null) return;
-        state.events.splice(state.events.findLastIndex(e => e.api === donor), 1);
-        keptByApi.set(donor, largest - 1);
+        if (donor === null) retain = false;
+        else {
+          state.events.splice(state.events.findLastIndex(e => e.api === donor), 1);
+          keptByApi.set(donor, largest - 1);
+        }
+      }
+      const font = api === "fonts.check";
+      let newHint = false;
+      if (api === "clientHints.getHighEntropyValues" && highEntropy.size) {
+        for (const h of detail.hints.split(",")) if (highEntropy.delete(h)) newHint = true;
+      }
+      if (!retain && !newHint) {
+        if (!font || !familySlots || !extraFontReads) return;
+        extraFontReads--;
       }
       // Reserve the slot before stack formatting can run page code.
       const event = { api, realm: effectiveRealm, scriptDomain: null, detail: detail || undefined };
-      state.events.push(event);
-      keptByApi.set(api, kept + 1);
-      event.scriptDomain = extractScriptDomain(api === "fonts.check" ? detail : undefined);
+      if (retain) {
+        state.events.push(event);
+        keptByApi.set(api, kept + 1);
+      }
+      event.scriptDomain = extractScriptDomain(font ? detail : undefined);
+      if (font) rememberFont(event);
+      if (newHint) hintExamples.add(event);
     }
 
     function wrapMethod(proto, prop, api, extractDetail) {
@@ -197,7 +254,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
         hints: Array.isArray(args[0])
           ? args[0]
               .map((h) => String(h || "").trim())
-              .filter((h) => ALLOWED_CLIENT_HINTS.has(h))
+              .filter((h) => allowedHints.has(h))
               .slice(0, 12)
               .join(",")
           : ""
@@ -260,13 +317,23 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
       } catch {}
     }
 
-    // Expose only an immutable cloned snapshot via a non-configurable getter so
-    // untrusted page scripts cannot mutate or forge telemetry arrays.
+    // Return copies of both lists. Mutating one read cannot change the next.
     try {
       Object.defineProperty(globalThis, ${JSON.stringify(FINGERPRINT_V3_GLOBAL_KEY)}, {
         get() {
+          const copy = e => ({ ...e, detail: e.detail ? { ...e.detail } : undefined });
+          const thresholdEvidence = [];
+          if (state.droppedEvents) {
+            const retained = new Set(state.events);
+            for (const examples of fontExamples.values()) {
+              if (examples.size !== minFamilies) continue;
+              for (const e of examples.values()) if (!retained.has(e)) thresholdEvidence.push(copy(e));
+            }
+            for (const e of hintExamples) if (!retained.has(e)) thresholdEvidence.push(copy(e));
+          }
           return {
-            events: state.events.map((e) => ({ ...e, detail: e.detail ? { ...e.detail } : undefined })),
+            events: state.events.map(copy),
+            thresholdEvidence,
             droppedEvents: state.droppedEvents
           };
         },
@@ -509,14 +576,6 @@ export function analyzeFingerprintTelemetryV3(
 
   // 2. High-Entropy Client Hints (allowlist standard W3C hint tokens and require
   //    at least one genuinely high-entropy hint beyond low-entropy brands/mobile/platform)
-  const ALLOWED_HINTS = new Set([
-    "architecture", "bitness", "brands", "formFactors", "fullVersionList",
-    "mobile", "model", "platform", "platformVersion", "uaFullVersion", "wow64"
-  ]);
-  const HIGH_ENTROPY_HINTS = new Set([
-    "architecture", "bitness", "formFactors", "fullVersionList",
-    "model", "platformVersion", "uaFullVersion", "wow64"
-  ]);
   const chEvents = events.filter((e) => e.api === "clientHints.getHighEntropyValues");
   if (chEvents.length > 0) {
     const requestedHints = [
@@ -524,7 +583,7 @@ export function analyzeFingerprintTelemetryV3(
         chEvents
           .flatMap((e) => String(e.detail?.hints ?? "").split(","))
           .map((h) => h.trim())
-          .filter((h) => ALLOWED_HINTS.has(h))
+          .filter((h) => ALLOWED_CLIENT_HINTS.has(h))
       )
     ].sort();
     if (requestedHints.some((h) => HIGH_ENTROPY_HINTS.has(h))) {
@@ -558,7 +617,7 @@ export function analyzeFingerprintTelemetryV3(
     caller.families.add(family);
     caller.checks.push(event);
   }
-  const qualified = [...callers.values()].filter((caller) => caller.families.size >= 10);
+  const qualified = [...callers.values()].filter((caller) => caller.families.size >= FONT_FAMILY_THRESHOLD);
   if (qualified.length > 0) {
     const fontChecks = qualified.flatMap((caller) => caller.checks);
     const distinctDomFonts = new Set(qualified.flatMap((caller) => [...caller.families]));

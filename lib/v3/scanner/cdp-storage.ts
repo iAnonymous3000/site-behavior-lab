@@ -2,6 +2,7 @@ import type { Frame } from "playwright";
 import { partyKey } from "../../domain-utils";
 import { attributeDomainV3 } from "../entity-catalog";
 import {
+  fingerprintEvidenceV3,
   FINGERPRINT_V3_GLOBAL_KEY,
   type RawFingerprintEventV3,
   type RawFingerprintSnapshotV3
@@ -237,7 +238,7 @@ class StorageRead {
         if (snapshot.sessionOk) storageCoverage.sessionStorage.succeeded += 1;
         else storageCoverage.sessionStorage.failed += 1;
 
-        for (const ev of snapshot.fp.events) {
+        for (const ev of fingerprintEvidenceV3(snapshot.fp)) {
           if (ev.detail && ev.detail.cid !== undefined && ev.detail.ctx === undefined) {
             fingerprintEvents.push({ ...ev, detail: { ...ev.detail, ctx: `frame:${frameIdx}` } });
           } else {
