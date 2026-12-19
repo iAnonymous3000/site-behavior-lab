@@ -72,3 +72,29 @@ test("verification rejects ambiguous keys before digest checks at every depth", 
   assert.equal(verifyReportV3Json(doc, { manifestJson: ambiguous }).manifestMatched, false);
   assert.equal(verifyReportV3Json(doc, { expectedSha256: "" }).ok, false);
 });
+
+test("a stale page or a producer change after health is refused before admission", async () => {
+  const requestId = "a".repeat(32);
+  const expectedScannerVersion = makeSyntheticReportV3().provenance.scannerVersion;
+  const binding = { requestId, receiptVersion: 1, expectedScannerVersion };
+  assert.ok(parse(binding).ok);
+  assert.ok(parse({}).ok);
+  const before = scanLimitStateForTests();
+  let setups = 0;
+  const { POST } = loadTsxModule<{ POST(request: Request): Promise<Response> }>("app/api/v3/scan/route.ts", {
+    "@/lib/access-control": { assertScanAccess() {} },
+    "@/lib/v3/runtime/store-context": { getV3RuntimeContext() { setups++; throw new Error("unexpected"); } }
+  });
+  for (const stale of [{ requestId }, { receiptVersion: 1, expectedScannerVersion },
+    { ...binding, receiptVersion: "1" }, { ...binding, receiptVersion: 2 },
+    { ...binding, expectedScannerVersion: "sbl-v3.22.0" }, { ...binding, expectedScannerVersion: "sbl-v3.24.2" }]) {
+    assert.equal(parse(stale).ok, false);
+    const response = await POST(new Request(url + "api/v3/scan", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url, ...stale })
+    }));
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /No visit started/);
+  }
+  assert.equal(setups, 0);
+  assert.deepEqual(scanLimitStateForTests(), before);
+});

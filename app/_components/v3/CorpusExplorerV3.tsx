@@ -11,6 +11,7 @@ import styles from "@/app/v3/v3.module.css";
 import formStyles from "./ScannerFormV3.module.css";
 import { VisitReview } from "../visit-review";
 import { ClientOperationOwner } from "@/lib/client-operation-ownership";
+import { LIVE_UPDATE_MESSAGE } from "@/lib/v3/live-contract";
 import { fetchRuntimeScannerHealth, friendlyScanError } from "@/lib/scan-client-orchestration";
 import { STOPPED_WAITING_V3, submitV3Visit, type V3LiveScanResult } from "@/lib/v3/client-scan";
 import { scanShareNotice } from "@/lib/known-site-evidence";
@@ -94,9 +95,11 @@ export function CorpusExplorerV3({
   // Edge health, Cloudflare Turnstile & optional operator token state
   const [health, setHealth] = useState<(V3ScannerHealthSummary & {
     maxAgeDays: number | null;
+    scannerVersion?: string;
     shieldsUnavailable: boolean;
     gpcUnavailable: boolean;
   }) | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
   const [healthStatus, setHealthStatus] = useState<"loading" | "ready" | "error">("loading");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [turnstileError, setTurnstileError] = useState<string | null>(null);
@@ -134,15 +137,17 @@ export function CorpusExplorerV3({
   const loadHealth = useCallback(async (signal?: AbortSignal) => {
     setReview(null);
     setHealthStatus("loading");
+    setHealthError(null);
     setHealth(null);
     setTurnstileToken("");
     setTurnstileError(null);
     try {
-      const { health: data } = await fetchRuntimeScannerHealth({
+      const { health: data, error } = await fetchRuntimeScannerHealth({
         resolveApiUrl: path => resolveV3ApiUrl(path, LIVE_SCAN_API_BASE), signal, timeoutMs: 15_000
       });
       if (signal?.aborted) return;
       if (!data || typeof data.scansAvailable !== "boolean") {
+        setHealthError(error === LIVE_UPDATE_MESSAGE ? error : null);
         setHealthStatus("error");
         return;
       }
@@ -150,6 +155,7 @@ export function CorpusExplorerV3({
       setHealth({
         ...parseV3ScannerHealth(data),
         maxAgeDays: shareReportMaxAgeDays(data),
+        scannerVersion: data.liveScan?.scannerVersion,
         gpcUnavailable: data.capabilities?.gpcComparison !== true,
         shieldsUnavailable: data.capabilities?.shieldsComparison !== true ||
           adblock?.active === false || adblock?.engine === "unavailable"
@@ -225,6 +231,7 @@ export function CorpusExplorerV3({
       const result = await submitV3Visit({
         body: { ...review.plan, ...(activeTurnstileToken ? { turnstileToken: activeTurnstileToken } : {}) },
         advertisedMaxAgeDays: health?.maxAgeDays,
+        advertisedScannerVersion: health?.scannerVersion,
         accessToken: health?.authenticated ? accessToken : undefined,
         signal: operation.controller.signal,
         resolveApiUrl: path => resolveV3ApiUrl(path, LIVE_SCAN_API_BASE)
@@ -343,7 +350,7 @@ export function CorpusExplorerV3({
             {(healthStatus === "error" || health?.scansAvailable === false) && (
               <div className={formStyles.actions} role="alert">
                 <span>{healthStatus === "error"
-                  ? "Scanner status unavailable. Try again or browse the reports below."
+                  ? healthError || "Scanner status unavailable. Try again or browse the reports below."
                   : "The scanner is temporarily closed to new visits. You can still browse reports below."}</span>
                 <button type="button" className={styles.btn} onClick={() => void loadHealth()}>
                   Retry status check

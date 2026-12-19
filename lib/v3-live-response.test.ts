@@ -11,7 +11,10 @@ const body = buildV3ScanBody({
   url: "https://shop.example/", device: "desktop", region: "auto", comparisons: [], activeInputProbe: true
 });
 const now = Date.parse("2026-12-18T00:00:00.000Z");
-const sent = { ...body, requestId: "1234567890abcdef".repeat(2) };
+const sent = {
+  ...body, requestId: "1234567890abcdef".repeat(2), receiptVersion: 1,
+  expectedScannerVersion: makeSyntheticReportV3().provenance.scannerVersion
+};
 const current = () => makeSyntheticReportV3({ scannedAt: new Date(now).toISOString() });
 const read = (payload: Record<string, unknown>) => validateLiveResponseV3(payload, sent, now - 100, now);
 
@@ -32,7 +35,7 @@ test("an ID, path, digest, lease or request mismatch never supplies a link", () 
   assert.equal(read(receipt).reportId, receipt.reportId);
   for (const [key, values] of Object.entries({
     reportId: ["20261218-" + "b".repeat(32)], reportDigest: ["0".repeat(64)],
-    requestId: ["a".repeat(32)], visibility: ["public", "corpus"],
+    requestId: ["a".repeat(32)], receiptVersion: [0, "1", 2], visibility: ["public", "corpus"],
     sharePath: ["//example.org/other", receipt.sharePath + "/"], pdfPath: [receipt.apiPath],
     apiPath: ["https://elsewhere.example/", receipt.apiPath + "?v=1"], backend: ["regional-http-worker", "other"],
     issuedAt: ["2026-12-18", new Date(now + 120_000).toISOString()],
@@ -123,4 +126,35 @@ test("a real route response binds only this POST, keeps its nonce out of storage
   assert.deepEqual(saved.map(r => r.reportId), [result.reportId]);
   assert.equal(result.sharePath, "/v3/reports/" + result.reportId);
   await assert.rejects(submitV3Visit({ body, resolveApiUrl, fetcher: async () => replay }), /did not match/);
+});
+
+test("a compatible rollout accepts only the precise advertised producer and receipt", async () => {
+  const next = "sbl-v3.24.0";
+  const report = current();
+  report.provenance.scannerVersion = next;
+  const receipt = fixtureReceiptV3(report, sent.requestId, now);
+  const request = { ...sent, expectedScannerVersion: next };
+  assert.equal(validateLiveResponseV3(receipt, request, now, now).reportId, report.reportId);
+  assert.throws(() => read(receipt), /did not match/);
+  assert.throws(() => validateLiveResponseV3({ ...receipt, receiptVersion: 2 }, request, now, now), /did not match/);
+  for (const version of ["sbl-v2.8.0", "sbl-v3.22.0", "sbl-v3.23.0-beta", "sbl-v3.99", "sbl-v3.023.0"]) {
+    let submissions = 0;
+    await assert.rejects(submitV3Visit({
+      body, advertisedScannerVersion: version, resolveApiUrl: path => path,
+      fetcher: async () => { submissions++; throw new Error("must not send"); }
+    }), /No visit started/);
+    assert.equal(submissions, 0);
+  }
+  let posts = 0;
+  await assert.rejects(submitV3Visit({
+    body, advertisedScannerVersion: next, resolveApiUrl: path => path,
+    fetcher: async (_, init) => {
+      posts++;
+      const posted = JSON.parse(String(init.body));
+      assert.equal(posted.expectedScannerVersion, next);
+      assert.equal(posted.receiptVersion, 1);
+      return Response.json({ ok: false, error: "Unrecognized scan option." }, { status: 400 });
+    }
+  }), /Refresh the page/);
+  assert.equal(posts, 1, "never resubmit after an old edge refuses the new contract");
 });

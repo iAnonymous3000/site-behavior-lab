@@ -1,4 +1,5 @@
 import { parseStrictJson, StrictJsonError } from "../strict-json";
+import { LIVE_SCAN_CONTRACT_V3, LIVE_UPDATE_MESSAGE } from "./live-contract";
 import { normalizeHttpUrlInput } from "../url-normalization";
 import { distinctV3ComparisonAxes, isV3ComparisonAxis, tooManyV3ComparisonsMessage, v3MaxComparisons } from "./comparison-limits";
 
@@ -6,7 +7,7 @@ import { distinctV3ComparisonAxes, isV3ComparisonAxis, tooManyV3ComparisonsMessa
 // and controlled research protocols readable even when a new visit is refused.
 const options = new Set([
   "url", "device", "region", "visibility", "shieldsMode", "consentMode", "comparisons", "turnstileToken", "requestId",
-  "gpcEnabled", "scrollCheck", "activeInputProbe", "policyCheck",
+  "gpcEnabled", "scrollCheck", "activeInputProbe", "policyCheck", "receiptVersion", "expectedScannerVersion",
   // The fixed synthetic monitor sends the three legacy flags, all false.
   "compareGpc", "compareShields", "compareConsent"
 ]);
@@ -41,6 +42,14 @@ export function parseHostedScanPlan(body: string, operator: boolean) {
   }
   if ("requestId" in raw && (typeof raw.requestId !== "string" || !/^[a-f0-9]{32}$/.test(raw.requestId))) {
     return rejected("Invalid request identifier.");
+  }
+  // A browser that needs a receipt must be able to use it before we
+  // authorize a visit. Plain API and monitor calls do not request one.
+  if ("requestId" in raw || "receiptVersion" in raw || "expectedScannerVersion" in raw) {
+    if (!("requestId" in raw) || raw.receiptVersion !== LIVE_SCAN_CONTRACT_V3.receiptVersion ||
+        raw.expectedScannerVersion !== LIVE_SCAN_CONTRACT_V3.scannerVersion) {
+      return rejected(LIVE_UPDATE_MESSAGE, 409);
+    }
   }
   if ("turnstileToken" in raw && typeof raw.turnstileToken !== "string") return rejected("Invalid Turnstile token.");
   const { device = "desktop", region = "auto", visibility = "unlisted", shieldsMode = "off", comparisons = [] } = raw;

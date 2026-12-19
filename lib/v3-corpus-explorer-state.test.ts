@@ -7,6 +7,8 @@ import type { CorpusOverviewStatsV3, IndexedReportRowV3 } from "./v3/schema";
 import { filterStaticCorpusSnapshotV3 } from "./v3/corpus-snapshot-client";
 import { mountWithHooksV3 } from "./v3-test-hooks";
 
+const liveScan = { receiptVersion: 1, scannerVersion: makeSyntheticReportV3().provenance.scannerVersion };
+
 // The corpus explorer lists reports in an effect, first through the live
 // corpus route and then through the committed snapshot. These tests run the
 // real component's effects against a stubbed fetch and a stubbed snapshot
@@ -123,7 +125,7 @@ test("CorpusExplorerV3 blocks unverified submit when /api/health fails, recovers
       healthAttempts += 1;
       if (healthAttempts === 1) return new Response("{}", { status: 503 });
       return new Response(
-        JSON.stringify({ ok: true, authenticated: false, turnstile: false, scansAvailable: true }),
+        JSON.stringify({ ok: true, authenticated: false, turnstile: false, scansAvailable: true, liveScan }),
         { status: 200, headers: { "content-type": "application/json" } }
       );
     }
@@ -250,7 +252,7 @@ test("the advanced scanner explains unlisted access and only states the live sca
   const store = { healthy: true, schemaReady: true, blobBackend: "r2", indexBackend: "d1-http" };
   for (const [maxAgeDays, expected] of [[1, "expires after 1 day."], [3, "expires after 3 days."], [8, "is temporary."]] as const) {
     globalThis.fetch = async () => Response.json({
-      ok: true, scansAvailable: true, capabilities: { shieldsComparison: true, gpcComparison: true },
+      ok: true, scansAvailable: true, liveScan, capabilities: { shieldsComparison: true, gpcComparison: true },
       checks: { v3ReportStore: { ...store, maxAgeDays } }
     });
     const view = mountSearch(null);
@@ -304,7 +306,7 @@ for (const scenario of ["available", "unavailable", "unavailable after selecting
     }
     // An unrelated degradation alone must leave the Shields choices intact.
     health.resolve(Response.json({
-      ok: true, scansAvailable: true, status: "degraded",
+      ok: true, scansAvailable: true, liveScan, status: "degraded",
       ...(scenario === "engine unavailable"
         ? { capabilities: { gpcComparison: true, shieldsComparison: true }, checks: { adblock: { engine: "unavailable" } } }
         : { capabilities: { shieldsComparison: available, gpcComparison: true, consentComparison: true } })
@@ -354,7 +356,7 @@ test("form submission by keyboard respects health, operator access and an in-fli
   retry();
   await view.waitFor(m => m.includes("temporarily closed"), "closed scanner");
   await submitScan(view);
-  health = { ok: true, scansAvailable: true, authenticated: true };
+  health = { ok: true, scansAvailable: true, liveScan, authenticated: true };
   retry();
   await view.waitFor(m => m.includes("Plan visit"), "operator scanner");
   await submitScan(view);
@@ -392,7 +394,7 @@ test("F23: completing an unlisted scan leaves the current filter and its public 
   let submission: Record<string, unknown> | undefined;
   globalThis.fetch = async (input, init) => {
     const url = new URL(String(input), "http://localhost");
-    if (url.pathname === "/api/health") return Response.json({ ok: true, authenticated: false, turnstile: false, scansAvailable: true });
+    if (url.pathname === "/api/health") return Response.json({ ok: true, authenticated: false, turnstile: false, scansAvailable: true, liveScan });
     if (url.pathname === "/api/v3/scan") {
       submission = JSON.parse(String(init?.body));
       return scan.promise;
@@ -437,7 +439,7 @@ test("the explorer can retry a failed viewer chunk without losing the unlisted l
       scans++;
       return freshResponse(JSON.parse(String(init.body)));
     }
-    return Response.json(String(input).endsWith("/api/health") ? { ok: true, scansAvailable: true } : {});
+    return Response.json(String(input).endsWith("/api/health") ? { ok: true, scansAvailable: true, liveScan } : {});
   };
   const view = mountWithHooksV3("app/_components/v3/CorpusExplorerV3.tsx", "CorpusExplorerV3", {}, {
     "./ReportViewV3": {
@@ -560,7 +562,7 @@ for (const name of ["CorpusExplorerV3", "DeepCorpusSection"]) {
       const requests: URLSearchParams[] = [];
       globalThis.fetch = async (input) => {
         const url = new URL(String(input), "http://localhost");
-        if (url.pathname === "/api/health") return Response.json({ ok: true, scansAvailable: true });
+        if (url.pathname === "/api/health") return Response.json({ ok: true, scansAvailable: true, liveScan });
         if (url.pathname !== "/api/v3/corpus" || url.searchParams.has("view")) return Response.json({});
         requests.push(url.searchParams);
         if (url.searchParams.has("offset")) return Response.json(secondPage);

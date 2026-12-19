@@ -34,6 +34,7 @@ import {
   publicR2ReportsReadiness,
   type PublicR2ReportsReadiness
 } from "./runtime-scan-report";
+import { LIVE_SCAN_CONTRACT_V3 } from "./v3/live-contract";
 import { asScanRuntimeHealth, type ScanRuntimeCapabilities } from "./scan-runtime-health";
 import {
   V2_SHADOW_DIR_ENV,
@@ -108,6 +109,7 @@ export type RuntimeStatus = {
   timestamp: string;
   /** Full source SHA for production images, otherwise "unknown". */
   deployment: string;
+  liveScan: typeof LIVE_SCAN_CONTRACT_V3;
   authenticated: boolean;
   openAccess: boolean;
   turnstile: boolean;
@@ -242,6 +244,7 @@ export async function runtimeStatus(
     status: warnings.length === 0 ? "ok" : "degraded",
     timestamp: new Date().toISOString(),
     deployment: scannerBuildCommit(),
+    liveScan: LIVE_SCAN_CONTRACT_V3,
     // The static Pages UI reads these to gate the access-key field and open-access
     // behaviour when it points at this container (Option B two-origin topology).
     // A gated container that omitted `authenticated` would make the UI skip the

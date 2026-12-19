@@ -1,6 +1,6 @@
 import { liveReportDigestV3, liveReportPathsV3 } from "./live-response";
 import { parseReportExpiryMsV3 } from "./report-expiry";
-import { SCANNER_V3_VERSION } from "./scanner/version";
+import { LIVE_RECEIPT_VERSION_V3, supportsLiveReceiptV3 } from "./live-contract";
 import { DEFAULT_V3_REPORT_MAX_AGE_DAYS, latestShareExpiryMsV3 } from "./share-retention";
 import { validateReportEvidenceV3 } from "./summary-evidence";
 import { applyRegionalProfileV3 } from "./visit-plan";
@@ -12,7 +12,7 @@ import type { buildV3ScanBody } from "./client-urls";
  * consistent. Bind a fresh result to this submission before offering any link. */
 export function validateLiveResponseV3(
   payload: Record<string, unknown>,
-  sent: ReturnType<typeof buildV3ScanBody> & { requestId: string },
+  sent: ReturnType<typeof buildV3ScanBody> & { requestId: string; expectedScannerVersion: string; receiptVersion: number },
   started: number, received: number, advertisedMaxAgeDays?: number | null
 ) {
   const report = payload.report as ScanReportV3;
@@ -36,7 +36,9 @@ export function validateLiveResponseV3(
       issued >= scannedAt - 60_000 && expiry > issued && expiry > received &&
       expiry <= latestShareExpiryMsV3(scannedAt, issued, maxAgeDays)) ||
     (regional ? sent.region === "auto" : payload.backend !== "cloudflare-default") ||
-    report.provenance.scannerVersion !== SCANNER_V3_VERSION ||
+    sent.receiptVersion !== LIVE_RECEIPT_VERSION_V3 || payload.receiptVersion !== sent.receiptVersion ||
+    !supportsLiveReceiptV3(sent.expectedScannerVersion) ||
+    report.provenance.scannerVersion !== sent.expectedScannerVersion ||
     visitMatchIssuesV3(report, request, started, received).length ||
     payload.reportDigest !== liveReportDigestV3(report)
   ) {

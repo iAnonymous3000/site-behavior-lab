@@ -91,6 +91,10 @@ async function handleScanV3(request: Request): Promise<Response> {
     });
     request.signal.throwIfAborted();
 
+    if (plan.raw.requestId && dispatchedReport.provenance.scannerVersion !== plan.raw.expectedScannerVersion) {
+      throw new PublicScanError("The visit ran with a different scanner version. No link was created. Refresh before trying again.", 503);
+    }
+
     // Always mint a coordinator-owned reportId for regional-worker results so a
     // remote worker can never overwrite an existing report in R2 or D1.
     const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, "");
@@ -117,6 +121,7 @@ async function handleScanV3(request: Request): Promise<Response> {
         ok: true,
         backend,
         requestId: plan.raw.requestId,
+        receiptVersion: plan.raw.receiptVersion,
         reportId: report.reportId,
         reportDigest: liveReportDigestV3(report),
         visibility,

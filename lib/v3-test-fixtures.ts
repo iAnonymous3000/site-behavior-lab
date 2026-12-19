@@ -18,7 +18,7 @@ export function fixtureReceiptV3(report: ScanReportV3, requestId: string, now = 
   const reportId = report.reportId;
   const apiPath = "/api/v3/reports/" + reportId;
   return {
-    ok: true, backend: "cloudflare-default", visibility: "unlisted", requestId,
+    ok: true, backend: "cloudflare-default", visibility: "unlisted", requestId, receiptVersion: 1,
     issuedAt: new Date(now).toISOString(),
     expiresAt: new Date(Math.min(now, Date.parse(report.scannedAt)) + 7 * 86_400_000).toISOString(),
     reportId, reportDigest: createHash("sha256").update(canonicalJsonV3(report)).digest("hex"),

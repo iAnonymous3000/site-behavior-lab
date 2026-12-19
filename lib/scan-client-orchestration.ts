@@ -2,6 +2,7 @@
  * Live submissions use the synchronous v3 endpoint in v3/client-scan.ts. */
 import { fetchJsonResponseWithPolicy } from "./client-fetch-policy";
 import { isRecord } from "./guards";
+import { LIVE_RECEIPT_VERSION_V3, LIVE_UPDATE_MESSAGE, supportsLiveReceiptV3 } from "./v3/live-contract";
 import { scanFailureText, type ScanFailureNotice } from "./scan-failure-causes";
 import { isScanRuntimeHealth, shareReportMaxAgeDays, type ScanRuntimeHealth } from "./scan-runtime-health";
 
@@ -120,6 +121,10 @@ export async function fetchRuntimeScannerHealth(options: {
         health: null,
         error: payload.error || "The public scanner is not ready for scans right now."
       };
+    }
+    if (payload.scansAvailable && (payload.liveScan?.receiptVersion !== LIVE_RECEIPT_VERSION_V3 ||
+        !supportsLiveReceiptV3(payload.liveScan.scannerVersion))) {
+      return { health: null, error: LIVE_UPDATE_MESSAGE };
     }
     return { health: payload, error: null };
   } catch {

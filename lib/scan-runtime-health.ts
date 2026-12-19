@@ -45,6 +45,7 @@ export type ScanRuntimeHealth = {
   runtime?: string;
   scanner?: string;
   deployment?: string;
+  liveScan?: { receiptVersion: number; scannerVersion: string };
   storage?: string;
   authenticated?: boolean;
   openAccess?: boolean;
@@ -148,6 +149,8 @@ export function isScanRuntimeHealth(value: unknown): value is ScanRuntimeHealth 
   if (value.status !== undefined && !isScanRuntimeStatus(value.status)) return false;
   if (value.error !== undefined && typeof value.error !== "string") return false;
   if (value.deployment !== undefined && typeof value.deployment !== "string") return false;
+  if (value.liveScan !== undefined && (!isRecord(value.liveScan) ||
+      !Number.isSafeInteger(value.liveScan.receiptVersion) || typeof value.liveScan.scannerVersion !== "string")) return false;
   for (const flag of ["scansAvailable", "openAccess", "authenticated", "turnstile"]) {
     if (value[flag] !== undefined && typeof value[flag] !== "boolean") return false;
   }

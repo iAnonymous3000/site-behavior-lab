@@ -309,6 +309,7 @@ export function useScanRuntime({
         targetUrl,
         ...modeOptions,
         advertisedMaxAgeDays: policy.shareReportMaxAgeDays,
+        advertisedScannerVersion: scannerHealth?.liveScan?.scannerVersion,
         scannerRequiresAccessKey: policy.scannerRequiresAccessKey,
         turnstileRequired: policy.turnstileRequired,
         turnstileToken,
@@ -460,4 +461,3 @@ export function useScanRuntime({
     dismissBanner
   };
 }
-

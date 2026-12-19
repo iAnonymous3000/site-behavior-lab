@@ -376,7 +376,16 @@ curl --fail-with-body http://127.0.0.1:3000/api/v3/scan \
 | `scrollCheck`, `policyCheck` | Booleans, on by default. Only the lead visit checks the policy. |
 | `activeInputProbe` | Boolean, off by default. Set `true` only with permission to try typing on each visit. |
 | `comparisons` | Array of `shields-standard`, `shields-aggressive` or `gpc` |
-| `requestId` | Optional unique 32-character lowercase hexadecimal string, echoed in this response only. |
+| `requestId`, `receiptVersion`, `expectedScannerVersion` | Optional group for a verifiable live response. Supply all three together. |
+
+For a live receipt, read `GET /api/health` with caching disabled. Check
+`liveScan.receiptVersion` is 1. Send that number, the advertised
+`liveScan.scannerVersion` as `expectedScannerVersion` and a fresh 32-character
+lowercase hexadecimal `requestId`. The scanner echoes the request ID and
+receipt version only in the response. A stale version or a request ID
+alone gets HTTP 409 before dispatch. Refresh and review the current
+settings. Never automatically retry a visit after an uncertain response.
+Simple requests without the group continue to work.
 
 Supply one UTF-8 JSON object with unique field names. Unknown options, wrong
 types (including the string `"false"`) and requests to click consent controls

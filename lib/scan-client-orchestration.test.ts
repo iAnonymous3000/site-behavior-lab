@@ -203,7 +203,8 @@ test("both forms use one credential-free bounded health read, even on invalid an
 
 test("the status label and submit button require affirmative readiness", async () => {
   for (const scansAvailable of [undefined, false, true]) {
-    const health = { ok: true, status: "ok" as const, scansAvailable };
+    const health = { ok: true, status: "ok" as const, scansAvailable,
+      liveScan: { receiptVersion: 1, scannerVersion: "sbl-v3.23.0" } };
     const inputs = { liveScanEnabled: true, staticExport: false, health };
     const policy = deriveScanRuntimePolicy({
       ...inputs, staticLiveScanEnabled: false, openAccessBuild: true, reportPage: false,
@@ -415,4 +416,19 @@ test("a scanner-side verification outage is never rewritten as a bad address", (
   assert.doesNotMatch(declared, /only visits public web pages/);
   assert.doesNotMatch(declared, /site may be down/);
   assert.match(declared, /took too long/);
+});
+
+test("a page with an incompatible scanner withholds new visits until a compatible health check", async () => {
+  const health = (liveScan: unknown) => fetchRuntimeScannerHealth({
+    resolveApiUrl: path => path,
+    fetcher: async () => Response.json({ ok: true, scansAvailable: true, liveScan })
+  });
+  for (const offer of [undefined, { receiptVersion: 2, scannerVersion: "sbl-v3.23.0" },
+    { receiptVersion: 1, scannerVersion: "sbl-v3.22.0" }, { receiptVersion: 1, scannerVersion: "sbl-v2.23.0" }]) {
+    const result = await health(offer);
+    assert.equal(result.health, null);
+    assert.match(result.error!, /Refresh the page/);
+  }
+  const next = { receiptVersion: 1, scannerVersion: "sbl-v3.24.1" };
+  assert.deepEqual((await health(next)).health?.liveScan, next);
 });

@@ -37,6 +37,7 @@ const liveScanApiBase = process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_SCAN_API_BASE?
 const openAccessScanner = process.env.NEXT_PUBLIC_SITE_BEHAVIOR_LAB_OPEN_ACCESS === "1";
 const scannerFixture = process.env.STATIC_SMOKE_SCANNER_FIXTURE === "1" ? {
   ok: true, status: "ok", runtime: "static-smoke-fixture", scansAvailable: true,
+  liveScan: { receiptVersion: 1, scannerVersion: SCANNER_V3_VERSION },
   openAccess: true, turnstile: true,
   capabilities: { singleScan: true, gpcComparison: true, shieldsComparison: true,
     consentComparison: false, savedReports: true, savedReportPages: true, scheduledRescans: false }
@@ -3146,7 +3147,8 @@ async function assertModeLinkWaitsForHealth(browser, baseUrl, manifest) {
 // Construct synthetic live receipts from a copy. Never change a published file
 // or reuse an archive's id, acquisition method or date as the live contract.
 function smokeReceipt(template, body) {
-  if (!/^[0-9a-f]{32}$/.test(body.requestId) || body.activeInputProbe !== false ||
+  if (body.receiptVersion !== 1 || body.expectedScannerVersion !== SCANNER_V3_VERSION ||
+      !/^[0-9a-f]{32}$/.test(body.requestId) || body.activeInputProbe !== false ||
       body.comparisons.some(axis => !["gpc", "shields-standard"].includes(axis))) {
     fail("unexpected live visit plan");
   }
@@ -3177,7 +3179,7 @@ function smokeReceipt(template, body) {
   }
   const apiPath = `/api/v3/reports/${reportId}`;
   return {
-    ok: true, backend: "cloudflare-default", requestId: body.requestId,
+    ok: true, backend: "cloudflare-default", requestId: body.requestId, receiptVersion: 1,
     issuedAt: report.scannedAt, expiresAt: new Date(now + 7 * 86_400_000).toISOString(), visibility: "unlisted",
     reportDigest: createHash("sha256").update(canonicalJsonV3(report)).digest("hex"),
     reportId, sharePath: `/v3/reports/${reportId}`, apiPath, pdfPath: apiPath + "/pdf", report

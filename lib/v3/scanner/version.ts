@@ -1,2 +1,2 @@
-// Record discovery bounds and exclude search and ambiguous lookup fields.
-export const SCANNER_V3_VERSION = "sbl-v3.22.0";
+// Changes to attribution, page coverage and browser observation affect comparisons.
+export const SCANNER_V3_VERSION = "sbl-v3.23.0";

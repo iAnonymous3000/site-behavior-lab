@@ -16,6 +16,7 @@ import { isRecord } from "../guards";
 import { BROWSER_V3_LIVE_SCAN_ENVELOPE_MAX_BYTES } from "../report-resource-limits";
 import { ScanRequestError } from "../scan-client-orchestration";
 import { buildV3ScanBody, buildV3ScanHeaders } from "./client-urls";
+import { LIVE_SCAN_CONTRACT_V3, LIVE_UPDATE_MESSAGE, supportsLiveReceiptV3 } from "./live-contract";
 import type { RunMode } from "../run-mode-copy";
 import type { ComparisonAxisV3, ScanDeviceV3, ScanRegionIdV3, ScanReportV3 } from "./schema";
 
@@ -102,6 +103,8 @@ export function buildV3ScanRequestPayload(input: ScanModeOptions & {
 type SubmissionOptions = {
   /** An advertised shorter lifetime also bounds the returned share. */
   advertisedMaxAgeDays?: number | null;
+  /** Browser forms use the health response. Direct callers pin their local build. */
+  advertisedScannerVersion?: string;
   signal?: AbortSignal;
   resolveApiUrl: (path: string) => string;
   fetcher?: V3RuntimeScanFetcher;
@@ -130,7 +133,9 @@ export async function submitV3Visit(options: SubmissionOptions & {
 }): Promise<V3LiveScanResult> {
   const fetcher = options.fetcher ?? ((input, init) => fetch(input, init));
   const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
-  const body = { ...options.body, requestId };
+  const expectedScannerVersion = options.advertisedScannerVersion ?? LIVE_SCAN_CONTRACT_V3.scannerVersion;
+  if (!supportsLiveReceiptV3(expectedScannerVersion)) throw new Error(LIVE_UPDATE_MESSAGE);
+  const body = { ...options.body, requestId, expectedScannerVersion, receiptVersion: LIVE_SCAN_CONTRACT_V3.receiptVersion };
   const connectTimeoutMs =
     options.responseConnectTimeoutMs ??
     (body.comparisons.length > 0 ? COMPARISON_V3_SCAN_DEADLINE_MS : SINGLE_V3_SCAN_DEADLINE_MS);
@@ -185,6 +190,9 @@ export async function submitV3Visit(options: SubmissionOptions & {
   }
 
   if (isRecord(payload) && payload.ok === false && typeof payload.error === "string") {
+    // The previous edge refused unfamiliar fields before running a visit.
+    if ((status === 400 && payload.error === "Unrecognized scan option.") ||
+        (status === 409 && payload.error === LIVE_UPDATE_MESSAGE)) throw new Error(LIVE_UPDATE_MESSAGE);
     throw new ScanRequestError(payload.error, payload.cause, payload.retryAfterSeconds);
   }
   if (status < 200 || status >= 300) {
