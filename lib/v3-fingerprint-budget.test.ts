@@ -309,6 +309,39 @@ test("the font reserve is bounded across callers and snapshots never share mutab
     { checkCalls: 600, distinctFonts: 600 });
 });
 
+test("repeated low-entropy names cannot crowd out a later hint in the same request", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<main>Test</main>" }));
+  await page.goto("https://fixture.example/");
+  await page.evaluate(buildFingerprintInitScriptV3());
+  const high = [
+    "architecture", "bitness", "formFactors", "fullVersionList",
+    "model", "platformVersion", "uaFullVersion", "wow64"
+  ];
+  const [before, after] = await page.evaluate(async ({ key, high }) => {
+    const hints = Reflect.get(navigator, "userAgentData");
+    const read = () => Reflect.get(window, key) as RawFingerprintSnapshotV3;
+    const prefix = Array(16).fill("platform");
+    for (let i = 0; i < 600; i++) await hints.getHighEntropyValues(prefix);
+    const full = read();
+    for (const hint of high) {
+      await hints.getHighEntropyValues([...prefix, "private", hint, hint]);
+      await hints.getHighEntropyValues([...prefix, hint]);
+    }
+    return [full, read()];
+  }, { key: FINGERPRINT_V3_GLOBAL_KEY, high });
+  assert.deepEqual(analyzeFingerprintTelemetryV3(fingerprintEvidenceV3(before)), []);
+  assert.equal(after.events.length, 600);
+  assert.equal(after.droppedEvents, high.length * 2);
+  assert.deepEqual(after.thresholdEvidence?.map(e => e.detail?.hints), high.map(h => "platform," + h));
+  const [found] = analyzeFingerprintTelemetryV3(fingerprintEvidenceV3(after));
+  assert.equal(found.kind, "client-hints-high-entropy");
+  assert.equal(found.count, 600 + high.length);
+  assert.deepEqual(found.evidence.requestedHints, ["platform", ...high].sort());
+});
+
 test("one high-entropy client hint survives a busy hint API without duplicating calls", async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());

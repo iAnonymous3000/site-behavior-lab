@@ -159,8 +159,9 @@ distinguishes a failed load from a measurement that did not run.
   family pairs in total. It can read the calling stack for up to 6,000
   additional font checks refused a log slot. Scripts sharing a host keep
   separate identities when their addresses differ. Calls without a usable
-  script address cannot qualify. The first request for each of the nine
-  high-entropy hints also survives displacement. Only calls missing from
+  script address cannot qualify. For array arguments, the probe keeps
+  the first request for each of the eight recognized high-entropy hints.
+  Repeated names in one array count once. Only calls missing from
   the log contribute extra evidence. Neither script addresses from stacks
   nor font names appear in the finding.
   Each dropped or replaced log event counts once toward loss even if it

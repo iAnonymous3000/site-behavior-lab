@@ -250,15 +250,18 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
 
     // 3. High-Entropy Client Hints (strictly allowlisted W3C hint names)
     if (typeof navigator !== "undefined" && navigator.userAgentData) {
-      wrapMethod(Object.getPrototypeOf(navigator.userAgentData), "getHighEntropyValues", "clientHints.getHighEntropyValues", (_u, args) => ({
-        hints: Array.isArray(args[0])
-          ? args[0]
-              .map((h) => String(h || "").trim())
-              .filter((h) => allowedHints.has(h))
-              .slice(0, 12)
-              .join(",")
-          : ""
-      }));
+      wrapMethod(Object.getPrototypeOf(navigator.userAgentData), "getHighEntropyValues", "clientHints.getHighEntropyValues", (_u, args) => {
+        // Bound the set by the vocabulary. A duplicate must not displace
+        // another requested name, even within a single call.
+        const hints = new Set();
+        if (Array.isArray(args[0])) {
+          args[0].forEach(value => {
+            const hint = String(value || "").trim();
+            if (allowedHints.has(hint)) hints.add(hint);
+          });
+        }
+        return { hints: [...hints].join(",") };
+      });
     }
 
     // 4. Only record valid checks. The native parser throws on invalid CSS.
