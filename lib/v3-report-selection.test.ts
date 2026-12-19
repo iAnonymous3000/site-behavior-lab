@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { sharePageValuesV3 } from "./v3/report-page-props";
+import { toPublicScanReportV3 } from "./v3/public-report";
 import { makeLegacyStoredReportV3, makeSyntheticArmV3, makeSyntheticReportV3 } from "./v3-test-fixtures";
 import { mountWithHooksV3 } from "./v3-test-hooks";
 import { GLOBAL_ENTITY_CATALOG_V3_STATS } from "./v3/entity-catalog";
@@ -176,4 +179,36 @@ test("Developer Mode reveals the remaining rule hosts and initiators independent
   assert.doesNotMatch(panel(), /host-7\.example|shop\.example\/5\.js/);
   assert.equal(JSON.stringify(report), original);
   view.unmount();
+});
+
+test("page serialization shares repeated network evidence only within the same report", () => {
+  const report = makeSyntheticReportV3();
+  const row = report.leadArm.network[1];
+  const copy = structuredClone(row);
+  copy.id++;
+  const other = structuredClone(row);
+  other.id += 2;
+  other.shields.blocked = !other.shields.blocked;
+  report.leadArm.network.push(copy, other);
+  const original = JSON.stringify(report);
+  const result = sharePageValuesV3(report);
+  const [, one, two, three] = result.leadArm.network;
+  assert.equal(one.shields, two.shields);
+  assert.notEqual(one.shields, three.shields);
+  assert.notEqual(one.shields, sharePageValuesV3(structuredClone(report)).leadArm.network[1].shields);
+  assert.equal(JSON.stringify(report), original);
+  assert.equal(JSON.stringify(result), original);
+});
+
+test("permalink props preserve every byte of the JSON projection for every published report", () => {
+  const manifest = JSON.parse(readFileSync("public/v3/manifest.json", "utf8"));
+  assert.ok(manifest.reports.length > 0);
+  for (const { reportId } of manifest.reports) {
+    assert.match(reportId, /^\d{8}-[a-f0-9]{16,64}$/);
+    const raw = JSON.parse(readFileSync(`public/v3/reports/${reportId}.json`, "utf8"));
+    const report = toPublicScanReportV3(raw);
+    const bytes = JSON.stringify(report);
+    assert.equal(JSON.stringify(sharePageValuesV3(report)), bytes, reportId);
+    assert.equal(JSON.stringify(report), bytes, reportId);
+  }
 });

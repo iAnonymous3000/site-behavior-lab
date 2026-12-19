@@ -10,6 +10,7 @@ import styles from "@/app/v3/v3.module.css";
 import { publicLibraryUrl, siteBaseUrl, sitePagesBasePath, siteUrl } from "@/lib/site-url";
 import { readStatusManifestV3 } from "@/lib/status-snapshot";
 import { qualifyPageSubjectV3 } from "@/lib/v3/page-subject";
+import { sharePageValuesV3 } from "@/lib/v3/report-page-props";
 import { toPublicScanReportV3 } from "@/lib/v3/public-report";
 import { storedReportV3Digest } from "@/lib/v3/redaction";
 import { isReportLiveV3 } from "@/lib/v3/report-expiry";
@@ -150,7 +151,7 @@ export default async function V3ReportPage(context: {
             <li aria-current="page">{report.canonicalDomain}</li>
           </ol>
         </nav>
-        <ReportViewV3 report={report} expiresAt={expiresAt} publishedFiles={saved.files} />
+        <ReportViewV3 report={sharePageValuesV3(report)} expiresAt={expiresAt} publishedFiles={saved.files} />
       </div>
     </SiteChrome>
   );
