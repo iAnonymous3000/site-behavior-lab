@@ -54,6 +54,22 @@ API, and a release tag never declares one.
 
 ### Changed
 
+- Scanner `sbl-v3.23.0` checks whether a tiny, single-document response
+  reached a recognizable page, observes storage in Chromium frame partitions
+  and filters unrelated activity before it consumes the fingerprinting
+  capture budget. Its [service catalog](docs/v3-service-labels.md) separates
+  shared infrastructure from tracking services and corrects affiliate labels.
+- The scheduled corpus job disables synthetic typing and consent choices
+  across all visits. The publishing job checks those conditions and the exact
+  source and scanner version. An older sample keeps its original settings.
+- The homepage starts with one GPC-enabled visit. Compare starts with GPC
+  off and shows the additional visits. Browser clients negotiate the live
+  receipt format and scanner version before starting a scan.
+- Permanent corpus objects now use a separate [storage prefix](docs/v3-share-retention.md).
+  New uncapped shares require a completion record even on the writing
+  container. Scan admission checks quota before redeeming a challenge.
+- The [independent observer](docs/production-health-monitor.md) can check a
+  rotating report file directly and record when each signal was acknowledged.
 - Hosted scans observe banners without clicking. Typing now requires an
   explicit choice. Review the page, settings, possible retry and sharing
   window before starting a new visit. Reading a saved report is separate.
@@ -83,6 +99,29 @@ API, and a release tag never declares one.
   The public v3 scanner uses its own policy detector.
 
 ### Fixed
+
+- Rechecked the 27 examples collected on December 17 by `sbl-v3.15.0`
+  against their original manifest. All 81 visits retain their original evidence. The
+  updated print template changes the text of all 27 reports, and the CLI
+  Markdown changes for 16. The template distinguishes the public JSON
+  digest from the redacted source digest. The verifier identifies whether
+  an expected digest matched the file bytes, canonical JSON or both.
+- Eight of those 27 reports have different reader highlights, including
+  six with revised fingerprinting warnings. The CLI, SARIF and reader now
+  apply the same elevated-signal test. Two reports include catalog corrections
+  for NPR and USA Today. Seven visits in three reports omit historical
+  consent judgments that cannot be reconstructed.
+- All three CNN visits in that sample retain a single 641-byte response
+  without proof of page content. Readers withhold absence claims. Rebuilding
+  the derived index changed measured baselines from 18 to 17. Nine had
+  partial network logs and one had an unverified page. The median third-party
+  domain count remained zero.
+- JSON comparisons now withhold unsupported deltas and lists. A partial
+  count of zero is unknown. The public report page shares repeated evidence
+  across rows without changing the JSON projection.
+- The Worker answers retired job paths before reading or charging for
+  reports. Regional responses and PDF generation have time and byte limits.
+  CI verifies the Trivy download and executable once per job.
 
 - Invalid scan settings and ambiguous JSON are rejected. The web client
   checks the reply against its request, report digest, paths and expiry.

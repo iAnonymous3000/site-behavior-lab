@@ -21,6 +21,11 @@ local CLI tries synthetic typing by default. Use `--no-typing` to skip it.
 Page scripts can respond to input or scrolling, transmit data or take
 actions even when the scanner does not submit a form.
 
+Automated corpus visits from `sbl-v3.23.0` disable typing and observe
+consent without choosing an option. Scrolling and reading a policy can
+still cause requests. Earlier samples can contain typing. Disabled typing
+cannot establish that a site would keep typed values local.
+
 Comparisons add visits. A browser disconnect can trigger one retry of
 the entire scan within its deadline. The site can see both attempts,
 while the report contains evidence from the final attempt only.
@@ -41,6 +46,11 @@ drawing a broader conclusion.
 - **Use in decisions.** Findings need independent corroboration.
   [Release policy](../RELEASE_READINESS.json) excludes standalone legal
   determinations and sole use as a court exhibit.
+- **Service labels.** Read [how the catalogs differ](v3-service-labels.md).
+  An organization can operate several registrable domains. A shared host
+  alone cannot prove the purpose of a request. Older JSON retains its
+  original labels, including disputed ones. Without the original catalog,
+  a redirect recorded only as a URL can leave the tracking count incomplete.
 - **Verification.** [Verify the JSON](verify-a-report.md) and record
   where and when you obtained it. A matching hash can show that two
   copies agree. It cannot establish what the website served.
