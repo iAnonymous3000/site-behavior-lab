@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { toPublicError } from "@/lib/public-errors";
 import { assertReportReadRateLimit, clientKeyFromRequest } from "@/lib/scan-limits";
 import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
-import { isSiteDomainV3, type ServiceCategoryV3 } from "@/lib/v3/schema";
+import { isSiteHistoryDomainV3, type ServiceCategoryV3 } from "@/lib/v3/schema";
 import type { CorpusQueryFiltersV3 } from "@/lib/v3/storage/report-index";
 import { corsPreflight, withScanCors } from "../../cors";
 
@@ -76,7 +76,7 @@ async function handleCorpusQueryV3(request: Request): Promise<Response> {
 
     const domain = params.get("domain")?.trim().toLowerCase();
     if (domain !== undefined) {
-      if (!isSiteDomainV3(domain)) {
+      if (!isSiteHistoryDomainV3(domain)) {
         return NextResponse.json({ ok: false, error: "Invalid site history domain." }, { status: 400 });
       }
       const limit = parsePositiveInt(params.get("limit"), 25, 100);

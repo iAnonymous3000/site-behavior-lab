@@ -1,6 +1,7 @@
 import { edgeClientIdentity } from "./client-identity";
 import { scanCorsHeaders } from "./cors";
 import { V3_REPORT_ID_RE } from "./v3/report-id";
+import { isSiteHistoryDomainV3 } from "./v3/schema";
 import { REPORT_ID_PATTERN } from "./report-validation";
 import { sha256Hex } from "./sha256";
 import { decodePathSegment } from "./edge-path-segment";
@@ -138,43 +139,41 @@ export function parsePublicReportReadPath(method: string, pathname: string): Pub
   if (!PUBLIC_REPORT_READ_METHODS.has(method)) return null;
   const route = splitReportRoute(pathname);
   if (!route) return null;
+  const rawSegments = route.rest;
+  if (rawSegments.at(-1) === "") rawSegments.pop();
   if (route.v3 === "corpus" || route.v3 === "watches-diff") {
+    if (rawSegments.length !== 0) return null;
     return { reportId: route.v3, resource: "json", quota: "report-json-read" };
   }
   if (route.v3 === "sites") {
-    const rawSegs = [...route.rest];
-    if (rawSegs.at(-1) === "") rawSegs.pop();
-    if (rawSegs.length !== 1) return null;
-    const domainSeg = decodePathSegment(rawSegs[0]);
-    if (!domainSeg) return null;
+    if (rawSegments.length !== 1) return null;
+    const domainSeg = decodePathSegment(rawSegments[0])?.trim().toLowerCase();
+    if (!domainSeg || !isSiteHistoryDomainV3(domainSeg)) return null;
     return { reportId: domainSeg, resource: "page", quota: "report-read" };
   }
-  const rawSegments = [...route.rest];
-  if (rawSegments.at(-1) === "") rawSegments.pop();
   if (rawSegments.length !== 1 && rawSegments.length !== 2) return null;
   const segments = rawSegments.map(decodePathSegment);
   if (segments.some((segment) => segment === null)) return null;
   const [reportId, routeResource] = segments as string[];
-  // Legacy v1/v2 routes use exact 32-hex IDs (`REPORT_ID_PATTERN`), while v3
-  // routes accept 16-64 hex IDs (`V3_REPORT_ID_RE`); align the edge matcher
-  // so valid non-32-hex v3 report IDs can never bypass Durable Object quotas.
-  // The bundled sample is also downloadable as /v3/reports/<id>.json.
-  if (route.v3 === "reports" && route.family === "page" && routeResource === undefined &&
-      reportId.endsWith(".json") && V3_REPORT_ID_RE.test(reportId.slice(0, -5))) {
-    return { reportId: reportId.slice(0, -5), resource: "json", quota: "report-json-read" };
-  }
   const idPattern = route.v3 === "reports" ? V3_REPORT_ID_RE : REPORT_ID_PATTERN;
+  // The container also serves bundled JSON. Only the legacy archive has
+  // an index and per-report provenance files under the reports prefix.
+  if (route.family === "page" && routeResource === undefined && reportId.endsWith(".json")) {
+    if (!route.v3 && reportId === "index.json") {
+      return { reportId: "index", resource: "json", quota: "report-json-read" };
+    }
+    const suffix = !route.v3 && reportId.endsWith(".provenance.json") ? ".provenance.json" : ".json";
+    const id = reportId.slice(0, -suffix.length);
+    return idPattern.test(id) ? { reportId: id, resource: "json", quota: "report-json-read" } : null;
+  }
   if (!idPattern.test(reportId)) return null;
   if (route.family === "api") {
     if (routeResource === undefined) return { reportId, resource: "json", quota: "report-json-read" };
     if (routeResource === "pdf") return { reportId, resource: "pdf", quota: "report-pdf" };
     return null;
   }
-  if (
-    routeResource !== undefined &&
-    routeResource !== "opengraph-image" &&
-    routeResource !== "print"
-  ) {
+  if (routeResource !== undefined &&
+      (route.v3 || (routeResource !== "opengraph-image" && routeResource !== "print"))) {
     return null;
   }
   const resource = routeResource ?? "page";
@@ -206,10 +205,8 @@ export function refusePublicReportRouteMethod(method: string, pathname: string):
  * The edge's whole answer for a report route, or null when the request goes on
  * to the container.
  *
- * Only the Worker's public fetch path calls this. The reads the Worker makes
- * for itself (a finished job's saved report, fetched with forwardToContainer)
- * and the PDF renderer's loopback read of the print page do not pass through
- * it, so they spend no reader's quota and cannot be refused by it.
+ * Only the Worker's public fetch path calls this. The PDF renderer's
+ * loopback read of the print page spends no reader's quota.
  *
  * A non-read method is answered first and spends nothing. A read is charged in
  * the quota its path names: one unit of that quota's per-client bucket and
@@ -228,7 +225,8 @@ export async function enforcePublicReportRouteEdge(
 ): Promise<Response | null> {
   const { pathname } = new URL(request.url);
   const route = splitReportRoute(pathname);
-  const family = route?.family;
+  if (!route) return null;
+  const family = route.family;
   const corsHeaders =
     family === "api" ? scanCorsHeaders(request.headers.get("origin"), allowedOrigin) : {};
 
@@ -246,8 +244,8 @@ export async function enforcePublicReportRouteEdge(
 
   const read = parsePublicReportReadPath(request.method, pathname);
   if (!read) {
-    if (route?.v3 !== "reports") return null;
-    return reportReadGateResponse(400, "Invalid report address.", null, corsHeaders, request.method === "HEAD");
+    const message = route.v3 === "sites" ? "Invalid site history address." : "Invalid report address.";
+    return reportReadGateResponse(400, message, null, corsHeaders, request.method === "HEAD");
   }
 
   let decision: PublicReportReadDecision;

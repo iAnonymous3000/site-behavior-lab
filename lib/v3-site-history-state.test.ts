@@ -99,7 +99,7 @@ test("the corpus route looks up the entire history domain, never a truncated pre
   const request = (name: string) => new Request("https://scanner.example/api/v3/corpus?domain=" + name);
   const response = await route.GET(request(domain.toUpperCase()));
   assert.deepEqual(await response.json(), { ok: true, domain, history: [], total: 0 });
-  for (const invalid of [domain + "e", "", "%20"]) {
+  for (const invalid of [domain + "e", "", "%20", "empty..label", "site.-invalid", "a".repeat(64) + ".example"]) {
     assert.equal((await route.GET(request(invalid))).status, 400);
   }
   assert.deepEqual(lookups, [domain, domain]);

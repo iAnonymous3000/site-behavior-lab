@@ -125,10 +125,15 @@ test(
       assert.equal(preflight.headers.get("access-control-allow-origin"), "https://sitebehavior.org");
       assert.equal((await forwarded()).length, 2, "no method that is not a read reaches the container");
 
-      // A path that is not a report read goes on to the container uncharged.
-      assert.equal((await send("GET", "/api/reports/not-a-report")).status, 404);
-      assert.equal((await send("GET", `${PDF_PATH}/extra`)).status, 404);
-      assert.deepEqual((await forwarded()).slice(2), ["GET /api/reports/not-a-report", `GET ${PDF_PATH}/extra`]);
+      // Invalid reads must never wake the container or spend a reader's budget.
+      for (const path of ["/api/reports/not-a-report", `${PDF_PATH}/extra`, "/reports/bad",
+        "/v3/sites/example.org/extra", "/v3/sites/no-domain", "/reports/bad.provenance.json"]) {
+        assert.equal((await send("GET", path)).status, 400, path);
+        const head = await send("HEAD", path);
+        assert.equal(head.status, 400, path);
+        assert.equal(head.text, "");
+      }
+      assert.deepEqual(await forwarded(), [`GET ${JSON_PATH}`, `HEAD ${JSON_PATH}`]);
       assert.equal((await ledger())["report-api-read-global"], 2);
 
       // The reader's 120 JSON reads, then a refusal the static site can read
@@ -256,7 +261,8 @@ test(
     // known, so the Worker does not rely on it.
     const harness = await startHarnessWorker();
     try {
-      const paths = ["/api/health", `/reports/${REPORT_ID}`, JSON_PATH, "/api/reports/not-a-report", "/favicon.ico"];
+      const paths = ["/api/health", `/reports/${REPORT_ID}`, JSON_PATH, "/v3/sites/example.org",
+        `/reports/${REPORT_ID}.json`, `/reports/${REPORT_ID}.provenance.json`, "/reports/index.json", "/favicon.ico"];
       for (const requestPath of paths) {
         for (const value of ["65535", "nan"]) {
           await harness.mf.dispatchFetch(`https://scanner.invalid${requestPath}`, {

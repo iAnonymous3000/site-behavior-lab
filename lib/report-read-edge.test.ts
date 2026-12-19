@@ -634,16 +634,12 @@ test("a report read that cannot be charged is refused, never forwarded", async (
   }
 });
 
-test("a path that is not a report read is passed through uncharged", async () => {
+test("routes outside report and site history paths are passed through uncharged", async () => {
   await withEdge(async (edge) => {
     for (const pathname of [
-      // A malformed id: Node answers 404 without reading the store.
-      "/api/reports/not-a-report",
-      "/api/reports/not-a-report/pdf",
-      `/api/reports/${REPORT_ID.toUpperCase()}`,
-      `/api/reports/${REPORT_ID}/pdf/extra`,
-      "/reports/not-a-report",
-      // Not report routes at all.
+      "/reports-old",
+      "/v3/",
+      "/v3/sites-map",
       "/api/health",
       `/api/scans/${REPORT_ID}`,
       "/",
@@ -857,7 +853,7 @@ test("the Worker charges public report reads once before forwarding and has no j
   assert.doesNotMatch(source, /reportUrl\.pathname\s*=|recoverDurableScanJob/);
 });
 
-test("invalid v3 report requests stop at the edge and bundled JSON uses the JSON quota", async () => {
+test("malformed legacy, v3 and site history reads stop at the edge before any charge", async () => {
   const origin = "https://sitebehavior.org";
   const id = `20261218-${"a".repeat(32)}`;
   const charges: PublicReportReadQuota[] = [];
@@ -866,7 +862,16 @@ test("invalid v3 report requests stop at the edge and bundled JSON uses the JSON
     origin, async input => { charges.push(input.quota); return { allowed: true }; }
   );
   for (const path of ["/api/v3/reports/bad", "/v3/reports/bad", "/%61pi/v3/reports/bad/pdf",
-    "/api/v3/reports/", "/v3/reports/bad.json", `/api/v3/reports/${id}/unknown`]) {
+    "/api/v3/reports/", "/v3/reports/bad.json", `/api/v3/reports/${id}/unknown`,
+    "/v3/reports/index.json", `/v3/reports/${id}.provenance.json`, `/v3/reports/${id}/print`,
+    "/api/v3/corpus/extra", "/api/v3/watches/diff/extra",
+    "/api/reports/not-a-report", "/api/reports/not-a-report/pdf", `/api/reports/${REPORT_ID.toUpperCase()}`,
+    `/api/reports/${REPORT_ID}/pdf/extra`, "/reports/not-a-report", "/reports/invalid.json",
+    "/reports/invalid.provenance.json", `/reports/${REPORT_ID}.json/print`, "/api/reports/index.json",
+    `/api/reports/${REPORT_ID}.json`, "/%72eports/bad", "/reports/", "/reports//extra",
+    "/v3/sites", "/v3/sites/", "/v3/sites/localhost", "/v3/sites/invalid%20domain.test",
+    "/v3/sites/example.org/more", "/v3/sites/example.org%2Fmore", "/v3/%73ites/example.org/extra",
+    "/v3/sites/two..dots.test", "/v3/sites/example.-invalid", "/v3/sites/long." + "a".repeat(64)]) {
     for (const method of ["GET", "HEAD"]) {
       const result = await read(path, method);
       assert.equal(result?.status, 400, path);
@@ -877,10 +882,28 @@ test("invalid v3 report requests stop at the edge and bundled JSON uses the JSON
     }
   }
   assert.equal((await read("/api/v3/reports/bad", "OPTIONS"))?.status, 204);
+  assert.equal((await read("/api/reports/bad", "OPTIONS"))?.status, 204);
+  assert.equal((await read("/v3/sites/example.org", "POST"))?.status, 405);
   assert.equal((await read("/v3/reports/bad", "POST"))?.status, 405);
   assert.deepEqual(charges, []);
-  for (const path of [`/v3/reports/${id}.json`, `/api/v3/reports/${id}/`, `/v3/reports/${id}`, `/api/v3/reports/${id}/pdf`]) {
+  for (const path of [`/v3/reports/${id}.json`, `/api/v3/reports/${id}/`, `/v3/reports/${id}`, `/api/v3/reports/${id}/pdf`,
+    "/v3/sites/Example%2Eorg/", "/v3/sites/xn--bcher-kva.example", "/reports/index.json",
+    `/reports/${REPORT_ID}%2Eprovenance.json`, `/reports/${REPORT_ID}.json`]) {
     assert.equal(await read(path), null);
   }
-  assert.deepEqual(charges, ["report-json-read", "report-json-read", "report-read", "report-pdf"]);
+  assert.deepEqual(charges, ["report-json-read", "report-json-read", "report-read", "report-pdf",
+    "report-read", "report-read", "report-json-read", "report-json-read", "report-json-read"]);
+});
+
+test("every archived JSON and provenance file remains a metered download", () => {
+  const files = readdirSync(path.join(process.cwd(), "public/reports")).filter(name => name.endsWith(".json"));
+  assert.ok(files.includes("index.json"));
+  assert.ok(files.some(name => name.endsWith(".provenance.json")));
+  for (const file of files) {
+    for (const method of ["GET", "HEAD"]) {
+      const match = parsePublicReportReadPath(method, "/reports/" + file);
+      assert.equal(match?.quota, "report-json-read", file);
+      assert.equal(match.resource, "json");
+    }
+  }
 });

@@ -6,7 +6,7 @@ import { SiteHistoryViewV3 } from "@/app/_components/v3/SiteHistoryViewV3";
 import styles from "@/app/v3/v3.module.css";
 import { siteBaseUrl, siteUrl } from "@/lib/site-url";
 import { getV3RuntimeContext } from "@/lib/v3/runtime/store-context";
-import { isSiteDomainV3 } from "@/lib/v3/schema";
+import { isSiteHistoryDomainV3 } from "@/lib/v3/schema";
 import "@/app/_design/fonts.css";
 import "@/app/_design/tokens.css";
 import "@/app/_design/base.css";
@@ -23,7 +23,7 @@ function safeDecodeDomain(raw: string): string | null {
     return null;
   }
   const normalized = decoded.trim().toLowerCase();
-  return isSiteDomainV3(normalized) ? normalized : null;
+  return isSiteHistoryDomainV3(normalized) ? normalized : null;
 }
 
 export async function generateMetadata(context: {
