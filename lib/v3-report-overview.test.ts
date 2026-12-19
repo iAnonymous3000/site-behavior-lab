@@ -466,6 +466,8 @@ test("the privacy tab distinguishes unread frames and workers from dropped finge
     assert.doesNotMatch(note({ status: "partial", reason: "event-cap-reached", omittedCount }), /event[s]? omitted/);
   }
   assert.match(note(resolveFingerprintingProbeCoverageV3({ ...input, droppedFingerprintEvents: 1 })), /1 event omitted/);
-  assert.match(note(resolveFingerprintingProbeCoverageV3({ ...input, droppedFingerprintEvents: 4 })), /4 events omitted/);
+  const capped = note(resolveFingerprintingProbeCoverageV3({ ...input, droppedFingerprintEvents: 4 }));
+  assert.match(capped, /4 events omitted/);
+  assert.match(capped, /a document or worker reached its fingerprinting event limit/);
   assert.equal(note(resolveFingerprintingProbeCoverageV3(input)), "");
 });

@@ -80,6 +80,92 @@ test("unrelated browser calls leave room for late evidence and genuine overflow 
   }), { status: "partial", reason: "event-cap-reached", omittedCount: 3 });
 });
 
+test("busy canvas and font APIs cannot displace every observation of a different API", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const busy of ["measureText", "fillText", "strokeText", "fonts.check", "offscreen", "cookie"]) {
+    await t.test(busy, async t => {
+      const page = await browser.newPage();
+      t.after(() => page.close());
+      await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<main>Chart</main>" }));
+      await page.goto("https://chart.example/");
+      await page.evaluate(() => {
+        class FakeGPU { requestAdapter() { return Promise.resolve(null); } }
+        Object.defineProperty(navigator, "gpu", { value: new FakeGPU() });
+      });
+      await page.evaluate(buildFingerprintInitScriptV3());
+      const read = () => page.evaluate(key => Reflect.get(window, key) as RawFingerprintSnapshotV3, FINGERPRINT_V3_GLOBAL_KEY);
+      await page.evaluate(kind => {
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        const off = new OffscreenCanvas(32, 32).getContext("2d")!;
+        for (let i = 0; i < 600; i++) {
+          if (kind === "measureText") ctx.measureText("label");
+          else if (kind === "fillText") ctx.fillText("label", 0, 0);
+          else if (kind === "strokeText") ctx.strokeText("label", 0, 0);
+          else if (kind === "fonts.check") document.fonts.check("12px Arial");
+          else if (kind === "offscreen") off.measureText("label");
+          else document.cookie = "chart=1";
+        }
+      }, busy);
+      const boundary = await read();
+      assert.equal(boundary.events.length, 600);
+      assert.equal(boundary.droppedEvents, 0);
+      const firstApi = boundary.events[0].api;
+      assert.ok(boundary.events.every(event => event.api === firstApi));
+      await page.evaluate(async () => {
+        const observer = new MutationObserver(() => {});
+        observer.observe(document, { subtree: true, attributes: true, characterData: true });
+        await Reflect.get(navigator, "gpu").requestAdapter();
+        await Reflect.get(navigator, "gpu").requestAdapter();
+        await Reflect.get(navigator, "userAgentData").getHighEntropyValues(["architecture"]);
+        document.cookie = "after=1";
+        document.createElement("canvas").toDataURL();
+      });
+      const result = await read();
+      assert.equal(result.events.length, 600);
+      assert.equal(result.droppedEvents, 6);
+      const counts = new Map<string, number>();
+      for (const event of result.events) counts.set(event.api, (counts.get(event.api) ?? 0) + 1);
+      assert.equal(counts.get(firstApi), busy === "cookie" ? 595 : 594);
+      assert.equal(counts.get("canvas.toDataURL"), 1);
+      const findings = analyzeFingerprintTelemetryV3(result.events);
+      assert.deepEqual(findings.map(f => [f.kind, f.count]), [
+        ["webgpu", 2], ["client-hints-high-entropy", 1], ["mutation-observer-replay", 1],
+        ["document-cookie-writes", busy === "cookie" ? 595 : 1]
+      ]);
+    });
+  }
+});
+
+test("several overflowing APIs share the same cap while retaining their earliest evidence", async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript({ content: buildFingerprintInitScriptV3() });
+  await page.route("**/*", route => route.fulfill({
+    contentType: "text/html",
+    body: `<script>
+      const ctx = document.createElement("canvas").getContext("2d");
+      for (let i = 0; i < 800; i++) ctx.measureText("a".repeat(i + 1));
+      for (let i = 0; i < 700; i++) document.fonts.check("12px Face" + i);
+      for (let i = 0; i < 900; i++) ctx.fillText("chart", 0, 0);
+      for (let i = 0; i < 500; i++) ctx.measureText("later");
+    </script>`
+  }));
+  await page.goto("https://chart.example/");
+  const result = await page.evaluate(key => Reflect.get(window, key) as RawFingerprintSnapshotV3, FINGERPRINT_V3_GLOBAL_KEY);
+  assert.equal(result.events.length, 600);
+  assert.equal(result.droppedEvents, 2_300);
+  assert.deepEqual(result.events.map(e => e.api), [
+    ...Array(200).fill("canvas2d.measureText"), ...Array(200).fill("fonts.check"), ...Array(200).fill("canvas2d.fillText")
+  ]);
+  assert.equal(result.events[199].detail?.len, 200);
+  const [fonts] = analyzeFingerprintTelemetryV3(result.events);
+  assert.equal(fonts.kind, "dom-font-enumeration");
+  assert.deepEqual(fonts.scriptDomains, ["chart.example"]);
+  assert.deepEqual(fonts.evidence, { checkCalls: 200, distinctFonts: 200 });
+});
+
 test("summary, highlights, SARIF and the strict gate agree on every fingerprint kind", () => {
   const expectations: Record<FingerprintSignalKindV3, "warning" | "note" | undefined> = {
     canvas: "warning", "canvas-font": "warning", audio: "warning", webgl: "warning", webgpu: "warning",

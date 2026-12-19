@@ -501,7 +501,7 @@ const PROBE_REASON_LABELS_V3: Record<string, string> = {
   "no-eligible-input-fields": "no eligible input fields were found on this page",
   "observer-summary-withheld": "a frame produced more fingerprinting events than the check can record",
   "unreadable-frame": "one or more frames could not be read",
-  "event-cap-reached": "the per-visit fingerprinting event limit was reached",
+  "event-cap-reached": "a document or worker reached its fingerprinting event limit",
   "dns-lookup-failures": "one or more DNS CNAME lookups failed",
   "host-cap-reached": "the per-visit CNAME host lookup limit was reached",
   "websocket-cap-reached": "the per-visit WebSocket recording limit was reached",

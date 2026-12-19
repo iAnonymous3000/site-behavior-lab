@@ -146,6 +146,15 @@ distinguishes a failed load from a measurement that did not run.
   an HTTP-set cookie. A script write attempt cannot identify which cookie
   survived or whether the browser accepted the write.
   Browser API calls alone cannot establish an intent to fingerprint.
+- **Fingerprinting events.** Each instrumented document or worker has
+  600 slots for auxiliary observations. Earlier scanners could miss every
+  later signal after a chart filled the log with text measurements. From
+  `sbl-v3.25.0`, a less frequent API can replace the latest retained event
+  from the busiest API if that brings their counts closer. Within each
+  API the earliest events survive. Late calls and particular callers can
+  still be missed. Each dropped or replaced event counts once toward loss.
+  The visit stays partial even if it contains a confirmed signal. The
+  separate observer for WebGL, audio and WebRTC has its own limits.
 - **Scrolling.** The scanner normally requests scrolls to 35, 70 and 100
   percent of the initial document height. From `sbl-v3.6.0`, the original
   document must acknowledge all three commands and a final check within
@@ -172,6 +181,10 @@ distinguishes a failed load from a measurement that did not run.
   the scanner checks field and frame visibility, disabled fieldsets and
   inert ancestors. From `sbl-v3.21.0`, search hints include multi-line fields
   and compound names. Ambiguous labels can still lead to misclassification.
+  A missing label reference can leave a test partial. In `sbl-v3.23.0`
+  and `sbl-v3.24.0` it could also prevent discovery of later shadow roots.
+  From `sbl-v3.25.0`, that field stays untested and discovery continues
+  within the remaining budget.
   These checks cannot establish that a person could reach
   a particular field. A handler may send the value and clear the field
   before readback. A confirmed send remains visible with partial coverage,

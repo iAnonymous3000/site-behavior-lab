@@ -46,6 +46,7 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     const isTop = typeof window !== "undefined" && window === window.top;
     const effectiveRealm = ${JSON.stringify(realm)} === "main" && !isTop ? "iframe" : ${JSON.stringify(realm)};
     const state = { events: [], droppedEvents: 0 };
+    const keptByApi = new Map();
     const fontSources = new Map();
     const ALLOWED_CLIENT_HINTS = new Set([
       "architecture", "bitness", "brands", "formFactors", "fullVersionList",
@@ -74,16 +75,29 @@ export function buildFingerprintInitScriptV3(realm: FingerprintRealmV3 = "main")
     }
 
     function record(api, detail) {
+      const kept = keptByApi.get(api) || 0;
       if (state.events.length >= MAX_EVENTS) {
+        // Always count one loss. Let a less frequent API take the last
+        // slot of the busiest one only if this reduces the imbalance.
+        // Keys are the fixed hook names, never page-controlled strings.
         state.droppedEvents += 1;
-        return;
+        let donor = null;
+        let largest = kept + 1;
+        for (const [name, count] of keptByApi) {
+          if (count > largest) {
+            donor = name;
+            largest = count;
+          }
+        }
+        if (donor === null) return;
+        state.events.splice(state.events.findLastIndex(e => e.api === donor), 1);
+        keptByApi.set(donor, largest - 1);
       }
-      state.events.push({
-        api,
-        realm: effectiveRealm,
-        scriptDomain: extractScriptDomain(api === "fonts.check" ? detail : undefined),
-        detail: detail || undefined
-      });
+      // Reserve the slot before stack formatting can run page code.
+      const event = { api, realm: effectiveRealm, scriptDomain: null, detail: detail || undefined };
+      state.events.push(event);
+      keptByApi.set(api, kept + 1);
+      event.scriptDomain = extractScriptDomain(api === "fonts.check" ? detail : undefined);
     }
 
     function wrapMethod(proto, prop, api, extractDetail) {

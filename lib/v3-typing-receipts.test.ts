@@ -21,8 +21,11 @@ test("typing evidence follows receiver receipts for search, contact and self-cle
     }
     res.writeHead(200, { "Content-Type": "text/html" });
     const page = '<!doctype html><link rel="icon" href="data:,"><h1>Contact</h1>';
-    if (req.url === "/bounded" || req.url === "/within" || req.url === "/seven") {
-      res.end(page + '<input name="quiet">' + (req.url === "/seven" ? "<input>".repeat(6) : "") +
+    if (req.url === "/bounded" || req.url === "/within" || req.url === "/seven" || req.url === "/broken-label") {
+      const first = req.url === "/broken-label"
+        ? `<input aria-labelledby="missing" oninput="fetch('/unexpected', { method: 'POST', body: this.value })">`
+        : '<input name="quiet">';
+      res.end(page + first + (req.url === "/seven" ? "<input>".repeat(6) : "") +
         "<span></span>".repeat(req.url === "/bounded" ? 1501 : 2) + '<div id="host"></div>' +
         `<script>
           const root = document.getElementById("host").attachShadow({mode:"open"});
@@ -106,6 +109,13 @@ test("typing evidence follows receiver receipts for search, contact and self-cle
   assert.equal(unresolved.arm.keystrokes.discovery?.searchExcluded, 0);
   assert.deepEqual(unresolved.arm.probes.keystrokes, { status: "partial", reason: "input-label-unresolved" });
   assert.equal(unresolved.gate, "insufficient-evidence");
+  const shadow = await visit("broken-label");
+  assert.deepEqual(receipts, ["/marked"]);
+  assert.equal(shadow.arm.keystrokes.fieldsTyped, 1);
+  assert.equal(shadow.arm.keystrokes.shadowDomFieldsTyped, 1);
+  assert.deepEqual(shadow.arm.keystrokes.leaks.map(l => [l.domain, l.transport]), [["localhost", "http-body"]]);
+  assert.deepEqual(shadow.arm.probes.keystrokes, { status: "partial", reason: "input-label-unresolved" });
+  assert.equal(shadow.gate, "policy-violation");
   const suggestions = await visit("suggestions");
   assert.deepEqual({
     receipts, fields: suggestions.arm.keystrokes.fieldsTyped, findings: suggestions.arm.keystrokes.leaks.length,

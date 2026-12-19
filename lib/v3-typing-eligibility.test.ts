@@ -74,12 +74,30 @@ test("Chromium typing exercises only visible, editable controls", async t => {
     <input aria-labelledby="missing"><span id="outer">Email</span>
     <div id="host"></div><script>
       document.getElementById("host").attachShadow({ mode: "open" }).innerHTML =
-        '<input id="cross-root" aria-labelledby="outer">';
+        '<input id="cross-root" aria-labelledby="outer"><input id="reachable" type="tel">';
     </script>
     <span id="find">Search contacts</span><input aria-labelledby="missing find">
     <input name="postal_code"><input name="billingCity">
     <input id="valid" type="email" aria-labelledby="outer">
-  `, ["valid"], ["email"], 0, { searchExcluded: 3, limits: ["input-label-unresolved"] }));
+  `, ["valid", "reachable"], ["email", "tel"], 1, { searchExcluded: 3, limits: ["input-label-unresolved"] }));
+
+  await t.test("one shadow root with a missing label cannot hide nested or sibling inputs", () => check(`
+    <div id="one"></div><div id="two"></div>
+    <script>
+      const first = document.getElementById("one").attachShadow({ mode: "open" });
+      first.innerHTML = '<input aria-labelledby="missing"><div id="inner"></div>';
+      first.getElementById("inner").attachShadow({ mode: "open" }).innerHTML =
+        '<input type="search"><input type="email" id="nested">';
+      document.getElementById("two").attachShadow({ mode: "open" }).innerHTML =
+        '<input type="password"><textarea id="sibling"></textarea>';
+    </script>
+  `, ["nested", "sibling"], ["email", "textarea"], 2, { searchExcluded: 1, limits: ["input-label-unresolved"] }));
+
+  await t.test("a missing label does not relax the field limit", () => check(`
+    <input aria-labelledby="missing"><input id="a"><input id="b"><input id="c">
+    <input id="d"><input id="e"><input id="f"><div id="root"></div>
+    <script>document.getElementById("root").attachShadow({ mode: "open" }).innerHTML = '<input id="extra">';</script>
+  `, ["a", "b", "c", "d", "e", "f"], ["text"], 0, { limits: ["input-label-unresolved", "input-field-limit"] }));
 
   await t.test("a late shadow root records that discovery was cut short", () => check(`
     <input id="quiet">${"<span></span>".repeat(1500)}<div id="root"></div>

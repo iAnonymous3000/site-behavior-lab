@@ -455,7 +455,9 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             client hints are informational. Cookie setter calls are recorded separately. Other detected kinds
             count toward the fingerprinting gate. From <code>sbl-v3.23.0</code>, the highlights and SARIF
             warnings use that same rule. Earlier published JSON keeps its original highlight criteria.
-            The auxiliary event log holds up to 600 events per context. When it drops events, coverage is partial.
+            Each document or worker can retain 600 events in its auxiliary log. From <code>sbl-v3.25.0</code>,
+            when the log is full, less frequent APIs can take slots from the busiest API. Earlier versions
+            kept only the first 600 events. Any loss makes coverage partial.
             WebGL, audio and WebRTC use a separate observer that does not report script domains.
           </li>
           <li>
@@ -464,7 +466,8 @@ function TechnicalReference({ calibration }: { calibration: ReturnType<typeof co
             From <code>sbl-v3.22.0</code>, the discovery record also describes known gaps, search exclusions
             and any restriction to fields marked for a named test. The scanner skips possible location
             lookups, including some checkout fields labeled city, ZIP or postal code. A missing label
-            reference limits coverage. A result of zero covers only the fields and
+            reference limits coverage. From <code>sbl-v3.25.0</code>, the scanner skips that field and
+            continues looking in open shadow roots within the same limits. A result of zero covers only the fields and
             channels exercised during this visit. A skipped test gives no count. The
             scanner looks for the value in request addresses, in request bodies of up to 64,000 bytes (when
             compressed, decompressed up to 1 MiB and searched up to 128,000 characters), and in outgoing

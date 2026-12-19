@@ -581,30 +581,32 @@ export function typeCanaryInDocument(args: { canary: string; maxFields: number; 
   // distinguish exactly six from a truncated set, without ever typing into it.
   let candidates = 0;
   let hosts = 0;
-  const collect = (root: Document | ShadowRoot, inShadow: boolean) => {
-    if (visitedRoots.has(root) || limits.has("input-field-limit")) return;
+  // Only an exhausted traversal budget stops other roots. A missing label
+  // rules out one field and limits the conclusion for the whole visit.
+  const collect = (root: Document | ShadowRoot, inShadow: boolean): boolean => {
+    if (visitedRoots.has(root)) return true;
     visitedRoots.add(root);
     for (const el of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) {
       if (++candidates > 1500) {
         limits.add("input-element-limit");
-        break;
+        return false;
       }
       const fieldType = eligibleType(el);
       if (!fieldType) continue;
       if (found.length >= args.maxFields) {
         limits.add("input-field-limit");
-        return;
+        return false;
       }
       found.push({ el, inShadow, fieldType });
     }
     for (const elem of root.querySelectorAll("*")) {
       if (++hosts > 1500) {
         limits.add("input-element-limit");
-        return;
+        return false;
       }
-      if (elem.shadowRoot) collect(elem.shadowRoot, true);
-      if (limits.size) return;
+      if (elem.shadowRoot && !collect(elem.shadowRoot, true)) return false;
     }
+    return true;
   };
 
   collect(document, false);

@@ -54,6 +54,14 @@ API, and a release tag never declares one.
 
 ### Changed
 
+- Scanner `sbl-v3.25.0` continues checking open shadow roots after an
+  unresolved label. A busy canvas or font API can no longer fill the
+  auxiliary log to the exclusion of other APIs. Both incomplete field
+  discovery and lost events still limit conclusions. The report and PDF
+  identify the event limit as applying to a document or worker.
+- The scanner edge rejects malformed report and site history addresses
+  before starting the container. Legacy JSON, provenance files and the
+  archive index remain available under the JSON read quota.
 - Scanner `sbl-v3.24.0` marks a lone small HTTP 200 response with cookie
   headers as unverified. Visible text alone could still be an intermediate
   message. The reader applies the same rule to earlier records and the

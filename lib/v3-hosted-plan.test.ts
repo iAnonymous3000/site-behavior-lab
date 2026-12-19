@@ -88,7 +88,8 @@ test("a stale page or a producer change after health is refused before admission
   });
   for (const stale of [{ requestId }, { receiptVersion: 1, expectedScannerVersion },
     { ...binding, receiptVersion: "1" }, { ...binding, receiptVersion: 2 },
-    { ...binding, expectedScannerVersion: "sbl-v3.22.0" }, { ...binding, expectedScannerVersion: "sbl-v3.24.2" }]) {
+    { ...binding, expectedScannerVersion: "sbl-v3.22.0" }, { ...binding, expectedScannerVersion: "sbl-v3.24.0" },
+    { ...binding, expectedScannerVersion: "sbl-v3.25.2" }]) {
     assert.equal(parse(stale).ok, false);
     const response = await POST(new Request(url + "api/v3/scan", {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url, ...stale })

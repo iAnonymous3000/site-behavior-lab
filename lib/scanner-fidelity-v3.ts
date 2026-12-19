@@ -28,7 +28,7 @@ import { V3_REPORT_ID_RE } from "./v3/storage/blob-store";
 
 // A new scanner version must be checked against these invariants before its
 // answers can qualify. The positive tests use the actual producer version.
-const FIDELITY_SCANNER_VERSION = "sbl-v3.24.0";
+const FIDELITY_SCANNER_VERSION = "sbl-v3.25.0";
 const VISIT_PHASES = ["passive-load", "consent-choice", "scroll-interaction", "active-input", "policy-check"];
 
 type Options = {
